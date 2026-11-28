@@ -120,6 +120,16 @@ internal static class EditorVisuals
         {
             Setters = { new Setter(ContentPresenter.BackgroundProperty, Raised) }
         });
+        app.Styles.Add(new Style(s => s.OfType<Button>().Class("workspace-menu-item").Class(":focus-visible")
+            .Template().Name("PART_ContentPresenter"))
+        {
+            Setters = { new Setter(ContentPresenter.BackgroundProperty, Selected) }
+        });
+        app.Styles.Add(new Style(s => s.OfType<Button>().Class("workspace-menu-open")
+            .Template().Name("PART_ContentPresenter"))
+        {
+            Setters = { new Setter(ContentPresenter.BackgroundProperty, Selected) }
+        });
         app.Styles.Add(new Style(s => s.OfType<TextBox>().Class("workspace-input"))
         {
             Setters =

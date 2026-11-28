@@ -1,9 +1,9 @@
 # Spec 0155 — Windows Editor Menu and Toolbar
 
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Codex
 - **Created:** 2026-11-29
-- **Approval:** Pending joint human review
+- **Approval:** [Maintainer joint approval of 68468fb3](https://github.com/slmao/Atlantis/pull/473#issuecomment-7243183163), 2026-11-29 (Asia/Singapore).
 - **Related Plan:** [Plan 0155](../plans/0155-editor-menu-and-toolbar.md)
 - **Related ADR:** None. See Architectural Impact.
 - **Selected design:** [Bistro menu study](../images/0155-editor-menu-and-toolbar/README.md)

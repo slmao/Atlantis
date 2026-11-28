@@ -43,7 +43,7 @@ public static partial class Program
         bool hierarchyFilterRace = false, postProcessingRace = false, postProcessingLegacy = false;
         bool staticGroupReceipt = false, batchRenameReceipts = false;
         string? bistroReferenceReport = null, sceneStatisticsReport = null, batchRenameReport = null;
-        string? meshThumbnailReport = null, bookmarkProjectionReport = null, visualRefinementReport = null;
+        string? meshThumbnailReport = null, bookmarkProjectionReport = null, visualRefinementReport = null, menuReport = null;
         string? assetDropReceipt = null, tasksReport = null, recoveryReport = null, layoutReport = null, placementReport = null,
             staticGroupReport = null, bistroTuningReport = null, bistroLocatorReport = null, materialBindingReport = null;
         for (int i = 0; i < args.Length; ++i)
@@ -60,6 +60,7 @@ public static partial class Program
             else if (args[i] == "--post-processing-legacy") postProcessingLegacy = true;
             else if (args[i] == "--scene-recovery-ui" && i + 1 < args.Length) recoveryReport = args[++i];
             else if (args[i] == "--tasks-ui" && i + 1 < args.Length) tasksReport = args[++i];
+            else if (args[i] == "--menu-ui" && i + 1 < args.Length) menuReport = args[++i];
             else if (args[i] == "--visual-refinement-ui" && i + 1 < args.Length) visualRefinementReport = args[++i];
             else if (args[i] == "--workspace-layout-ui" && i + 1 < args.Length) layoutReport = args[++i];
             else if (args[i] == "--viewport-placement" && i + 1 < args.Length) placementReport = args[++i];
@@ -82,6 +83,8 @@ public static partial class Program
             return runtime is null ? Usage() : RunNameUiSmoke(runtime, recoveryReport, "--scene-recovery-ui");
         if (tasksReport is not null)
             return runtime is null ? Usage() : RunNameUiSmoke(runtime, tasksReport, "--tasks-ui");
+        if (menuReport is not null)
+            return runtime is null ? Usage() : RunMenuUi(runtime, menuReport);
         if (visualRefinementReport is not null)
             return runtime is null ? Usage() : RunVisualRefinementUi(runtime, scene, visualRefinementReport);
         if (layoutReport is not null)
@@ -228,6 +231,7 @@ public static partial class Program
         Console.Error.WriteLine("       Atlantis.Editor.Tests --guide-captures --runtime <exe> [--scene <name>]");
         Console.Error.WriteLine("       Atlantis.Editor.Tests --hierarchy-filter-race --runtime <exe> [--scene <name>]");
         Console.Error.WriteLine("       Atlantis.Editor.Tests --bistro-locator <evidence dir> --runtime <exe> --scene <name>");
+        Console.Error.WriteLine("       Atlantis.Editor.Tests --menu-ui <evidence> --runtime <exe>");
         Console.Error.WriteLine("       Atlantis.Editor.Tests --visual-refinement-ui <report.json> --runtime <exe> [--scene <name>]");
         Console.Error.WriteLine("       Atlantis.Editor.Tests --bookmark-projection-race <evidence dir> --runtime <exe> --scene <manual scene>");
         return 2;

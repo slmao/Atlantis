@@ -165,7 +165,7 @@ public static partial class Program
         window.Height = 860;
         await Task.Delay(250);
         await NameUiWait(() => window.ClientSize.Width > 1300, "standard layout is restored");
-        Verify("standard view and surface commands return", Visible<Button>("View") is { } && Visible<Button>("Surface") is { });
+        Verify("standard view and surface commands return", Visible<Button>("Viewport View") is { } && Visible<Button>("Viewport Surface") is { });
 
         // Independently query the Runtime for a geometry hit using physical child pixels,
         // then use actual Windows pointer input at exactly that screen coordinate.
@@ -174,11 +174,13 @@ public static partial class Program
         async Task<(PixelPoint Pixel, EntityGuid Surface)> VerifyPick(string profile)
         {
             hierarchy.SelectedItems!.Clear();
-            await NameUiWait(() => selection.Node is null, "reset the selection before checking native picking");
+            await NameUiWait(() => selection.Node is null && Field<GizmoSnapshot>("_gizmoShown")?.Node is null,
+                "selection and the previous Gizmo snapshot settle before checking a geometry pick");
             var revision = await Task.Run(() => peer.Control.Status().SceneGeneration);
             CameraMatrices? camera = null;
-            await NameUiWait(() => (camera = (CameraMatrices?)projection.Invoke(window, [viewport])) is not null,
-                "the settled viewport has a picking projection");
+            await NameUiWait(() => viewport.RuntimeChildHasExtent(viewport.Width, viewport.Height) &&
+                (camera = (CameraMatrices?)projection.Invoke(window, [viewport])) is not null,
+                "the settled native child has the current picking projection");
             var rect = new Atlantis.Editor.Model.PixelRect(0, 0, viewport.Width, viewport.Height);
             EntityGuid? expected = null;
             PixelPoint click = default;
@@ -202,11 +204,26 @@ public static partial class Program
             window.Activate();
             await NameUiWait(() => GetForegroundWindow() == hwnd, "Editor is foreground for the pointer check");
             if (!SetCursorPos(click.X, click.Y)) throw new InvalidOperationException("Native pointer unavailable.");
-            await Task.Delay(60);
-            mouse_event(2, 0, 0, 0, 0);
-            await Task.Delay(60);
-            mouse_event(4, 0, 0, 0, 0);
-            await NameUiWait(() => selection.Node == expected, "native click selects independently queried geometry");
+            nint Hit() => WindowFromPoint(new(click.X, click.Y));
+            await NameUiWait(() => Hit() == viewport.RuntimeChild || Hit() == viewport.Handle,
+                "the target pixel is owned by the viewport and clear for native input");
+            ViewportPointerEvent? release = null;
+            void CaptureRelease(ViewportPointerEvent e)
+            {
+                if (e.Kind == ViewportPointer.LeftUp) release = e;
+            }
+            viewport.Pointer += CaptureRelease;
+            try
+            {
+                await Task.Delay(60);
+                mouse_event(2, 0, 0, 0, 0);
+                await Task.Delay(60);
+                mouse_event(4, 0, 0, 0, 0);
+                await NameUiWait(() => release is not null, "the child forwarded the native pick release");
+                await NameUiWait(() => selection.Node == expected,
+                    $"native release {release} selects independently queried geometry {expected}");
+            }
+            finally { viewport.Pointer -= CaptureRelease; }
             var generation = await Task.Run(() => peer.Control.Status().SceneGeneration);
             Verify("real viewport click remains aligned in " + profile,
                 selection.Node == expected && generation == revision, $"{dpi} DPI, {click}, {expected}");
