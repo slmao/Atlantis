@@ -594,11 +594,7 @@ public sealed partial class MainWindow : Window
         ToolTip.SetShowOnDisabled(_duplicate, true);
         _undo.Click += (_, _) => _worker?.Undo();
         _redo.Click += (_, _) => _worker?.Redo();
-        _save.Click += (_, _) =>
-        {
-            SettleInspectorBlur();
-            _worker?.Save();
-        };
+        _save.Click += (_, _) => SaveWorkspaceDocument();
         _reopen.AddHandler(PointerPressedEvent, (_, _) => _leaveArmed = true, RoutingStrategies.Tunnel);
         _reopen.AddHandler(PointerReleasedEvent, (_, _) => Dispatcher.UIThread.Post(() => _leaveArmed = false),
             RoutingStrategies.Tunnel);
@@ -631,18 +627,23 @@ public sealed partial class MainWindow : Window
         _step.Click += (_, _) => _worker?.StepFrame();
         Deactivated += (_, _) => CancelGroupGesture();
         Deactivated += (_, _) => CancelAlignment();
+        Deactivated += (_, _) => RetireMenuNavigation();
         Deactivated += (_, _) => RetireViewportOleTarget(expireRelease: true);
         ScalingChanged += (_, _) => RetireViewportOleTarget(expireRelease: true);
         PositionChanged += (_, _) => RetireViewportOleTarget(expireRelease: true);
         _viewportPlacementTimer.Tick += (_, _) => PreviewViewportPlacement();
         AddHandler(GotFocusEvent, (_, e) =>
         {
-            if (e.Source is Control next && !ReferenceEquals(next, _reopen) && !ReferenceEquals(next, _resetWorkspaceLayout) &&
-                TopLevel.GetTopLevel(next) == this)
+            if (e.Source is not Control next || TopLevel.GetTopLevel(next) != this) return;
+            if (_activeWorkspaceMenu is null && _menuFocus is not null && !_menuSwitching &&
+                !_workspaceMenus.Any(menu => ReferenceEquals(menu.Trigger, next)))
+                _menuFocus = null;
+            if (!ReferenceEquals(next, _reopen) && !ReferenceEquals(next, _resetWorkspaceLayout))
                 SettleInspectorBlur();
         }, RoutingStrategies.Bubble);
         AddHandler(KeyDownEvent, (_, e) =>
         {
+            if (HandleMainMenuKey(e)) return;
             if (e.Key == Key.R && e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift) && _reopen.IsEnabled)
             {
                 e.Handled = true;
@@ -651,6 +652,7 @@ public sealed partial class MainWindow : Window
             }
             if (e.Key == Key.Escape && (CancelAlignment() || CancelGroupGesture())) e.Handled = true;
         }, RoutingStrategies.Tunnel);
+        AddHandler(KeyUpEvent, (_, e) => EnterMainMenuFromAlt(e), RoutingStrategies.Tunnel);
         KeyDown += (_, e) =>
         {
             if (_leaveInProgress || _recoveryDecision) return;
@@ -871,9 +873,10 @@ public sealed partial class MainWindow : Window
             _tasksPanel.IsVisible = tasksToggle.IsChecked == true;
             _tasksPanel.Refresh();
         };
+        var mainMenu = BuildMainMenuBar(sceneSection, tasksToggle, diagnosticsToggle);
         var status = BuildWorkspaceStatus(tasksToggle, statusToggle, diagnosticsToggle);
-        var root = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto,Auto,Auto,Auto") };
-        foreach (Control control in new Control[] { commands, grid, status, _tasksPanel, statusDetails, diagnosticPanel })
+        var root = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*,Auto,Auto,Auto,Auto") };
+        foreach (Control control in new Control[] { mainMenu, commands, grid, status, _tasksPanel, statusDetails, diagnosticPanel })
         {
             Grid.SetRow(control, root.Children.Count);
             root.Children.Add(control);
@@ -884,12 +887,18 @@ public sealed partial class MainWindow : Window
     private Border BuildWorkspaceCommandBar()
     {
         EditorVisuals.WorkspaceGlyph(_save, EditorVisuals.Save);
-        EditorVisuals.WorkspaceGlyph(_undo, EditorVisuals.Undo, "Undo");
-        EditorVisuals.WorkspaceGlyph(_redo, EditorVisuals.Redo, "Redo");
-        EditorVisuals.WorkspaceGlyph(_play, EditorVisuals.Play);
-        EditorVisuals.WorkspaceGlyph(_pause, EditorVisuals.Pause);
-        EditorVisuals.WorkspaceGlyph(_step, EditorVisuals.Step);
-        foreach (Button button in new[] { _play, _pause, _step }) button.MinWidth = 62;
+        EditorVisuals.WorkspaceGlyph(_undo, EditorVisuals.Undo, "");
+        EditorVisuals.WorkspaceGlyph(_redo, EditorVisuals.Redo, "");
+        EditorVisuals.WorkspaceGlyph(_play, EditorVisuals.Play, "");
+        EditorVisuals.WorkspaceGlyph(_pause, EditorVisuals.Pause, "");
+        EditorVisuals.WorkspaceGlyph(_step, EditorVisuals.Step, "");
+        foreach (Button button in new[] { _save, _undo, _redo, _play, _pause, _step })
+        {
+            AutomationProperties.SetName(button, button.Content?.ToString());
+            ToolTip.SetTip(button, button.Content);
+            ToolTip.SetShowOnDisabled(button, true);
+        }
+        foreach (Button button in new[] { _play, _pause, _step }) button.MinWidth = 36;
         var transport = new Border
         {
             Background = EditorVisuals.Inset, CornerRadius = new CornerRadius(6), Padding = new Thickness(3),
@@ -898,40 +907,11 @@ public sealed partial class MainWindow : Window
         var center = new Grid { Children = { transport } };
         _transportState.Margin = new Thickness(10, 0, 0, 0);
         _transportState.VerticalAlignment = VerticalAlignment.Center;
-        var menuActions = EditorVisuals.Stack(3);
-        var workspace = CreateWorkspaceMenu("Workspace", menuActions);
-        _sceneStatisticsButton.Classes.Add("workspace-command");
-        _resetWorkspaceLayout.Classes.Add("workspace-command");
-        _resetWorkspaceLayout.IsVisible = _workspaceStore is not null;
-        ToolTip.SetShowOnDisabled(_resetWorkspaceLayout, true);
-        _workspaceLayoutFeedback.IsVisible = false;
-        _workspaceLayoutFeedback.TextWrapping = TextWrapping.Wrap;
-        var utilities = WorkspaceRow(_transportState, workspace);
+        var utilities = WorkspaceRow(_transportState);
         utilities.HorizontalAlignment = HorizontalAlignment.Right;
         var left = WorkspaceRow(_save, _undo, _redo);
         var bar = EditorVisuals.Bar(EditorVisuals.Columns("*,Auto,*", left, center, utilities));
-        void Reflow(double width)
-        {
-            bool compact = width < 1100;
-            if (compact != menuActions.Children.Contains(_sceneStatisticsButton) ||
-                !menuActions.Children.Contains(_resetWorkspaceLayout))
-            {
-                workspace.Flyout?.Hide();
-                menuActions.Children.Clear();
-                utilities.Children.Remove(_sceneStatisticsButton);
-                if (compact) menuActions.Children.Add(_sceneStatisticsButton);
-                else utilities.Children.Insert(1, _sceneStatisticsButton);
-                menuActions.Children.Add(_resetWorkspaceLayout);
-                menuActions.Children.Add(_workspaceLayoutFeedback);
-            }
-            _transportState.IsVisible = width >= 840;
-        }
-        Reflow(1400);
-        bar.SizeChanged += (_, e) =>
-        {
-            workspace.Flyout?.Hide();
-            Reflow(e.NewSize.Width);
-        };
+        bar.Height = 42;
         return bar;
     }
 
@@ -943,20 +923,23 @@ public sealed partial class MainWindow : Window
         return row;
     }
 
-    private Button CreateWorkspaceMenu(string title, Panel contents)
+    private Button CreateWorkspaceMenu(string title, Panel contents, bool main = false)
     {
-        var popup = new Flyout { Content = contents, Placement = PlacementMode.BottomEdgeAlignedLeft };
-        var trigger = new Button { Content = EditorVisuals.WorkspaceLabel(EditorVisuals.Branch, title), Flyout = popup };
+        var popup = new Flyout
+        {
+            Content = contents,
+            Placement = title == "More" ? PlacementMode.BottomEdgeAlignedRight : PlacementMode.BottomEdgeAlignedLeft,
+        };
+        var trigger = new Button
+        {
+            Content = main ? title : EditorVisuals.WorkspaceLabel(EditorVisuals.Branch, title),
+            Flyout = popup,
+        };
         trigger.Classes.Add("workspace-command");
+        if (!main && title is "View" or "Surface") title = "Viewport " + title;
         AutomationProperties.SetName(trigger, title);
         _workspaceMenus.Add((trigger, popup));
-        popup.Closed += (_, _) =>
-        {
-            var focused = FocusManager?.GetFocusedElement();
-            if (trigger.IsEffectivelyVisible && (focused is null ||
-                focused is Visual visual && visual.GetVisualAncestors().Contains(contents)))
-                trigger.Focus();
-        };
+        WireWorkspaceMenu(trigger, popup, contents);
         return trigger;
     }
 
@@ -982,12 +965,15 @@ public sealed partial class MainWindow : Window
         var surfaceMenu = CreateWorkspaceMenu("Surface", surfaceActions);
         var moreMenu = CreateWorkspaceMenu("More", moreActions);
         AutomationProperties.SetHelpText(moreMenu, "Additional viewport commands");
-        var viewTools = new Control[] { _navigationSpeed, _viewportGuides, _bistroViews, _viewBookmarks };
+        var viewTools = new Control[] { _viewDirection, _viewportGuides, _navigationSpeed, _bistroViews, _viewBookmarks };
+        _alignSurfaces.Focusable = true;
+        ToolTip.SetTip(_navigationSpeed, "Navigation speed");
+        moreActions.MinWidth = 184;
         var surfaceTools = new Control[] { _alignSurfaces, _locateSurfaceMaterial, _locateGlass };
-        var essentials = new Control[] { _gizmoMode, _gizmoSpace, _gizmoSnap, _focusSelection, _resetCamera };
-        var row = new WrapPanel();
-        foreach (Control control in essentials) row.Children.Add(control);
-        var bar = EditorVisuals.Bar(row);
+        _viewportGuides.Content = "Viewport guides";
+        var tools = new WrapPanel { Children = { _gizmoMode, _gizmoSpace, _gizmoSnap, _focusSelection } };
+        var views = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Children = { _resetCamera } };
+        var bar = EditorVisuals.Bar(EditorVisuals.Columns("*,Auto", tools, views));
         int layout = -1;
         void Reflow(double width)
         {
@@ -995,39 +981,47 @@ public sealed partial class MainWindow : Window
             if (next == layout) return;
             bool restoreMenuFocus = new[] { viewMenu, surfaceMenu, moreMenu }.Any(button =>
                 button.IsKeyboardFocusWithin || button.Flyout is Flyout { IsOpen: true }) || _viewDirection.IsKeyboardFocusWithin;
+            bool hadMenuOrigin = _menuFocus is not null;
             CloseWorkspaceMenus();
             layout = next;
-            row.Children.Remove(heading);
-            row.Children.Remove(_viewDirection);
-            row.Children.Remove(viewMenu);
-            row.Children.Remove(surfaceMenu);
-            row.Children.Remove(moreMenu);
+            tools.Children.Remove(heading);
+            views.Children.Remove(viewMenu);
+            views.Children.Remove(surfaceMenu);
+            views.Children.Remove(moreMenu);
             viewActions.Children.Clear();
             surfaceActions.Children.Clear();
             moreActions.Children.Clear();
             _focusSelection.ContentTemplate = new FuncDataTemplate<string>((_, _) =>
                 EditorVisuals.WorkspaceLabel(EditorVisuals.FocusSelection, next == 0 ? "Focus" : ""));
+            _resetCamera.ContentTemplate = new FuncDataTemplate<string>((_, _) =>
+                EditorVisuals.WorkspaceLabel(EditorVisuals.Camera, next == 0 ? "Scene camera" : ""));
             ToolTip.SetTip(_focusSelection, "Focus selection");
-            if (next != 2) row.Children.Insert(0, heading);
+            ToolTip.SetTip(_resetCamera, "Reset to scene camera");
+            if (next != 2) tools.Children.Insert(0, heading);
             if (next == 0)
             {
                 foreach (Control control in viewTools) viewActions.Children.Add(control);
                 foreach (Control control in surfaceTools) surfaceActions.Children.Add(control);
-                row.Children.Add(_viewDirection);
-                row.Children.Add(viewMenu);
-                row.Children.Add(surfaceMenu);
+                views.Children.Add(viewMenu);
+                views.Children.Add(surfaceMenu);
             }
             else
             {
-                moreActions.Children.Add(_viewDirection);
                 foreach (Control control in viewTools) moreActions.Children.Add(control);
+                moreActions.Children.Add(new Separator());
                 foreach (Control control in surfaceTools) moreActions.Children.Add(control);
-                row.Children.Add(moreMenu);
+                views.Children.Add(moreMenu);
             }
-            foreach (Control control in row.Children)
+            foreach (Control control in tools.Children.Concat(views.Children))
                 control.Margin = new Thickness(0, 0, 4, 2);
-            if (restoreMenuFocus)
-                Dispatcher.UIThread.Post(() => (layout == 0 ? viewMenu : moreMenu).Focus(), DispatcherPriority.Loaded);
+            if (restoreMenuFocus && !hadMenuOrigin)
+            {
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (FocusManager?.GetFocusedElement() is not TextBox)
+                        (layout == 0 ? viewMenu : moreMenu).Focus();
+                }, DispatcherPriority.Loaded);
+            }
         }
         foreach (Button button in surfaceTools.OfType<Button>().Append(_viewBookmarks))
             button.Click += (_, _) => Dispatcher.UIThread.Post(CloseWorkspaceMenus, DispatcherPriority.Input);
@@ -1149,18 +1143,12 @@ public sealed partial class MainWindow : Window
         WorkspaceTab desiredTab = _workspaceLayout.AvailableTab(_savedWorkspace is not null);
         _assetTabs.SelectedItem = tabs.First(tab => Equals(tab.Tag, desiredTab));
 
-        void CommitTab(TabItem tab)
-        {
-            if (!ReferenceEquals(_assetTabs.SelectedItem, tab) || tab.Tag is not WorkspaceTab choice) return;
-            _workspaceLayout = _workspaceLayout with { Tab = choice };
-            WriteWorkspaceLayout(store => store.SetTab(choice), "Tab changed for this window. Settings could not be saved.");
-        }
         foreach (var tab in tabs)
         {
             tab.AddHandler(PointerPressedEvent, (_, e) =>
             {
                 if (e.GetCurrentPoint(tab).Properties.IsLeftButtonPressed)
-                    AfterWorkspaceInput(() => CommitTab(tab));
+                    AfterWorkspaceInput(() => CommitWorkspaceTab(tab));
             }, RoutingStrategies.Tunnel);
         }
         _assetTabs.AddHandler(KeyDownEvent, (_, e) =>
@@ -1173,7 +1161,7 @@ public sealed partial class MainWindow : Window
             AfterWorkspaceInput(() =>
             {
                 if (_assetTabs.SelectedItem is TabItem chosen && (!ReferenceEquals(chosen, prior) ||
-                    (activation && ReferenceEquals(chosen, source)))) CommitTab(chosen);
+                    (activation && ReferenceEquals(chosen, source)))) CommitWorkspaceTab(chosen);
             });
         }, RoutingStrategies.Tunnel);
 
@@ -1665,6 +1653,7 @@ public sealed partial class MainWindow : Window
             _creatingObject = false;
             ++_meshRequest;
             _meshDocumentLifetime = lifetime;
+            CloseWorkspaceMenus();
             CancelAlignment("Document reopened.");
             ++_pickRequest;
             ClearBatchInspector();
@@ -1913,7 +1902,7 @@ public sealed partial class MainWindow : Window
     private bool MovingFocusToNavigation()
     {
         var focused = FocusManager?.GetFocusedElement();
-        if (_navigationToolbarPointer || _workspaceMenus.Any(menu => menu.Popup.IsOpen ||
+        if (_menuFocus is not null || _navigationToolbarPointer || _workspaceMenus.Any(menu => menu.Popup.IsOpen ||
             IsNavigationTarget(menu.Trigger))) return true;
         if (focused is Button copy && copy.Classes.Contains("workspace-copy")) return true;
         return IsNavigationTarget(_resetCamera) || IsNavigationTarget(_focusSelection) ||
@@ -5697,7 +5686,8 @@ public sealed partial class MainWindow : Window
             BuildInspector(snapshot);
             return;
         }
-        if (_inspectorShown is not null && snapshot.Subject == _inspectorShown.Subject && TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is TextBox focused &&
+        var active = _menuFocus?.Origin ?? FocusManager?.GetFocusedElement();
+        if (_inspectorShown is not null && snapshot.Subject == _inspectorShown.Subject && active is TextBox focused &&
             !ReferenceEquals(focused, _invalidatedInput) && _inspectorPanel.GetVisualDescendants().Contains(focused))
         {
             _inspectorDeferred = snapshot;

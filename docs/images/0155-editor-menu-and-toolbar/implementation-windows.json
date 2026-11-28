@@ -1,0 +1,1301 @@
+{
+  "buildBase": "f2c0402b5312a95449a98ebeb8d8a4e9fda306f5",
+  "approval": "https://github.com/slmao/Atlantis/pull/473#issuecomment-7243183163",
+  "editorReleaseDllSha256": "a995ab512fd39f134d37e00d49059ecb84d0cd7108fbfc833b27a51b16f22d5b",
+  "runtimeSource": "ba644218b6a36682abd421eed10788fe7ead6562",
+  "runtimeReleaseSha256": "3f977ef84e8cbd68b7491549420755a243149323566f0567b0e993e4ac1374d0",
+  "profiles": [
+    {
+      "profile": "standard",
+      "scale": 1,
+      "dpi": 96,
+      "client": {
+        "width": 1400,
+        "height": 860
+      },
+      "viewport": {
+        "Left": 822,
+        "Top": 562,
+        "Width": 768,
+        "Height": 432
+      },
+      "usableViewportDip": {
+        "Width": 802,
+        "Height": 648
+      },
+      "topRows": 78,
+      "selected": "3fe35ed7-7733-8bdf-8475-c9c83397143f",
+      "pose": {
+        "WorldMatrix": [
+          0.4867021,
+          0,
+          -0.873568,
+          0,
+          0.016349725,
+          0.9998248,
+          0.009109132,
+          0,
+          0.873415,
+          -0.018716032,
+          0.48661688,
+          0,
+          -5,
+          1.5,
+          16,
+          1
+        ],
+        "Lens": {
+          "FovYRadians": 1.0472,
+          "NearZ": 0.1,
+          "FarZ": 200
+        }
+      },
+      "focus": {
+        "origin": "Position, X Y Z",
+        "draft": "0.25 0 0",
+        "originFocusedWhileOpen": false,
+        "menuItem": "Avalonia.Controls.Button",
+        "positionTopLeft": {
+          "X": 1737,
+          "Y": 669
+        },
+        "positionBottomRight": {
+          "X": 1947,
+          "Y": 697
+        },
+        "popupTopLeft": {
+          "X": 842,
+          "Y": 324
+        },
+        "popupBottomRight": {
+          "X": 1038,
+          "Y": 554
+        }
+      },
+      "nativeScreenshots": {
+        "open": {
+          "file": "standard-96-open.png",
+          "physicalPixels": [
+            1402,
+            892
+          ]
+        },
+        "closed": {
+          "file": "standard-96-closed.png",
+          "physicalPixels": [
+            1402,
+            892
+          ]
+        }
+      }
+    },
+    {
+      "profile": "compact",
+      "scale": 1,
+      "dpi": 96,
+      "client": {
+        "width": 1060,
+        "height": 700
+      },
+      "viewport": {
+        "Left": 770,
+        "Top": 545,
+        "Width": 544,
+        "Height": 306
+      },
+      "usableViewportDip": {
+        "Width": 569,
+        "Height": 488
+      },
+      "topRows": 78,
+      "selected": "3fe35ed7-7733-8bdf-8475-c9c83397143f",
+      "pose": {
+        "WorldMatrix": [
+          0.4867021,
+          0,
+          -0.873568,
+          0,
+          0.016349725,
+          0.9998248,
+          0.009109132,
+          0,
+          0.873415,
+          -0.018716032,
+          0.48661688,
+          0,
+          -5,
+          1.5,
+          16,
+          1
+        ],
+        "Lens": {
+          "FovYRadians": 1.0472,
+          "NearZ": 0.1,
+          "FarZ": 200
+        }
+      },
+      "focus": {
+        "origin": "Position, X Y Z",
+        "draft": "0.25 0 0",
+        "originFocusedWhileOpen": false,
+        "menuItem": "Avalonia.Controls.Primitives.ToggleButton",
+        "positionTopLeft": {
+          "X": 1457,
+          "Y": 669
+        },
+        "positionBottomRight": {
+          "X": 1607,
+          "Y": 697
+        },
+        "popupTopLeft": {
+          "X": 1116,
+          "Y": 402
+        },
+        "popupBottomRight": {
+          "X": 1300,
+          "Y": 679
+        }
+      },
+      "nativeScreenshots": {
+        "open": {
+          "file": "compact-96-open.png",
+          "physicalPixels": [
+            1062,
+            732
+          ]
+        },
+        "closed": {
+          "file": "compact-96-closed.png",
+          "physicalPixels": [
+            1062,
+            732
+          ]
+        }
+      }
+    },
+    {
+      "profile": "standard",
+      "scale": 1.5,
+      "dpi": 144,
+      "client": {
+        "width": 1400,
+        "height": 860
+      },
+      "viewport": {
+        "Left": 594,
+        "Top": 484,
+        "Width": 1152,
+        "Height": 648
+      },
+      "usableViewportDip": {
+        "Width": 802,
+        "Height": 647.3333333333334
+      },
+      "topRows": 78,
+      "selected": "3fe35ed7-7733-8bdf-8475-c9c83397143f",
+      "pose": {
+        "WorldMatrix": [
+          0.4867021,
+          0,
+          -0.873568,
+          0,
+          0.016349725,
+          0.9998248,
+          0.009109132,
+          0,
+          0.873415,
+          -0.018716032,
+          0.48661688,
+          0,
+          -5,
+          1.5,
+          16,
+          1
+        ],
+        "Lens": {
+          "FovYRadians": 1.0472,
+          "NearZ": 0.1,
+          "FarZ": 200
+        }
+      },
+      "focus": {
+        "origin": "Position, X Y Z",
+        "draft": "0.25 0 0",
+        "originFocusedWhileOpen": false,
+        "menuItem": "Avalonia.Controls.Button",
+        "positionTopLeft": {
+          "X": 1966,
+          "Y": 644
+        },
+        "positionBottomRight": {
+          "X": 2280,
+          "Y": 686
+        },
+        "popupTopLeft": {
+          "X": 621,
+          "Y": 126
+        },
+        "popupBottomRight": {
+          "X": 915,
+          "Y": 472
+        }
+      },
+      "nativeScreenshots": {
+        "open": {
+          "file": "standard-144-open.png",
+          "physicalPixels": [
+            2102,
+            1336
+          ]
+        },
+        "closed": {
+          "file": "standard-144-closed.png",
+          "physicalPixels": [
+            2102,
+            1336
+          ]
+        }
+      }
+    },
+    {
+      "profile": "compact",
+      "scale": 1.5,
+      "dpi": 144,
+      "client": {
+        "width": 1060,
+        "height": 700
+      },
+      "viewport": {
+        "Left": 516,
+        "Top": 458,
+        "Width": 816,
+        "Height": 459
+      },
+      "usableViewportDip": {
+        "Width": 568.6666666666666,
+        "Height": 487.3333333333333
+      },
+      "topRows": 78,
+      "selected": "3fe35ed7-7733-8bdf-8475-c9c83397143f",
+      "pose": {
+        "WorldMatrix": [
+          0.4867021,
+          0,
+          -0.873568,
+          0,
+          0.016349725,
+          0.9998248,
+          0.009109132,
+          0,
+          0.873415,
+          -0.018716032,
+          0.48661688,
+          0,
+          -5,
+          1.5,
+          16,
+          1
+        ],
+        "Lens": {
+          "FovYRadians": 1.0472,
+          "NearZ": 0.1,
+          "FarZ": 200
+        }
+      },
+      "focus": {
+        "origin": "Position, X Y Z",
+        "draft": "0.25 0 0",
+        "originFocusedWhileOpen": false,
+        "menuItem": "Avalonia.Controls.Primitives.ToggleButton",
+        "positionTopLeft": {
+          "X": 1547,
+          "Y": 644
+        },
+        "positionBottomRight": {
+          "X": 1771,
+          "Y": 686
+        },
+        "popupTopLeft": {
+          "X": 1034,
+          "Y": 244
+        },
+        "popupBottomRight": {
+          "X": 1310,
+          "Y": 660
+        }
+      },
+      "nativeScreenshots": {
+        "open": {
+          "file": "compact-144-open.png",
+          "physicalPixels": [
+            1592,
+            1096
+          ]
+        },
+        "closed": {
+          "file": "compact-144-closed.png",
+          "physicalPixels": [
+            1592,
+            1096
+          ]
+        }
+      }
+    }
+  ],
+  "testReports": {
+    "comparison96": {
+      "exit": 0,
+      "checks": [
+        {
+          "Name": "real requested Windows scaling",
+          "Ok": true,
+          "Detail": "96"
+        },
+        {
+          "Name": "main menu order matches the selected design",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "standard has the specified physical client extent",
+          "Ok": true,
+          "Detail": "1400, 860"
+        },
+        {
+          "Name": "standard terrace view admitted",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "standard fixture has exact subject and focused Position",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "standard top rows use the approved 78 DIP budget",
+          "Ok": true,
+          "Detail": "78"
+        },
+        {
+          "Name": "standard playback is centered on the full client",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "standard uses a distinct native popup",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "standard leaves Position visible while open",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "standard Esc keeps text, caret, selection, history and projection",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "standard supports independent mouse and native keyboard routes",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "Reset layout retains its active-draft guard",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "standard dismissal retains the document and the draft",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact has the specified physical client extent",
+          "Ok": true,
+          "Detail": "1060, 700"
+        },
+        {
+          "Name": "compact terrace view admitted",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact fixture has exact subject and focused Position",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact top rows use the approved 78 DIP budget",
+          "Ok": true,
+          "Detail": "78"
+        },
+        {
+          "Name": "compact playback is centered on the full client",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact uses a distinct native popup",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact leaves Position visible while open",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact Esc keeps text, caret, selection, history and projection",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact supports independent mouse and native keyboard routes",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact dismissal retains the document and the draft",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "File uses existing authorization and imported-scene guards",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "explicit authorized tab choice follows the workspace preference contract",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "Undo and Redo match their existing button guards",
+          "Ok": true,
+          "Detail": ""
+        }
+      ]
+    },
+    "finalOverlap96": {
+      "exit": 0,
+      "checks": [
+        {
+          "Name": "real requested Windows scaling",
+          "Ok": true,
+          "Detail": "96"
+        },
+        {
+          "Name": "main menu order matches the selected design",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "standard has the specified physical client extent",
+          "Ok": true,
+          "Detail": "1400, 860"
+        },
+        {
+          "Name": "standard fixture has exact subject and focused Position",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "standard top rows use the approved 78 DIP budget",
+          "Ok": true,
+          "Detail": "78"
+        },
+        {
+          "Name": "standard playback is centered on the full client",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "standard uses a distinct native popup",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "standard leaves Position visible while open",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "standard Esc keeps text, caret, selection, history and projection",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "standard command overlaps the actual Runtime child",
+          "Ok": true,
+          "Detail": "point=940, 499, drawable=(805, 454, 802, 648), hit HWND=AD12AA"
+        },
+        {
+          "Name": "standard popup click did not send a release to the child",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact has the specified physical client extent",
+          "Ok": true,
+          "Detail": "1060, 700"
+        },
+        {
+          "Name": "compact fixture has exact subject and focused Position",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact top rows use the approved 78 DIP budget",
+          "Ok": true,
+          "Detail": "78"
+        },
+        {
+          "Name": "compact playback is centered on the full client",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact uses a distinct native popup",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact leaves Position visible while open",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact Esc keeps text, caret, selection, history and projection",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact command overlaps the actual Runtime child",
+          "Ok": true,
+          "Detail": "point=1175, 456, drawable=(758, 454, 569, 488), hit HWND=950E54"
+        },
+        {
+          "Name": "compact popup click did not send a release to the child",
+          "Ok": true,
+          "Detail": ""
+        }
+      ]
+    },
+    "comparison144": {
+      "exit": 0,
+      "checks": [
+        {
+          "Name": "real requested Windows scaling",
+          "Ok": true,
+          "Detail": "144"
+        },
+        {
+          "Name": "main menu order matches the selected design",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "standard has the specified physical client extent",
+          "Ok": true,
+          "Detail": "1400, 860"
+        },
+        {
+          "Name": "standard terrace view admitted",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "standard fixture has exact subject and focused Position",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "standard top rows use the approved 78 DIP budget",
+          "Ok": true,
+          "Detail": "78"
+        },
+        {
+          "Name": "standard playback is centered on the full client",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "standard uses a distinct native popup",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "standard leaves Position visible while open",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "standard Esc keeps text, caret, selection, history and projection",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "standard supports independent mouse and native keyboard routes",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "Reset layout retains its active-draft guard",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "standard dismissal retains the document and the draft",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact has the specified physical client extent",
+          "Ok": true,
+          "Detail": "1060, 700"
+        },
+        {
+          "Name": "compact terrace view admitted",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact fixture has exact subject and focused Position",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact top rows use the approved 78 DIP budget",
+          "Ok": true,
+          "Detail": "78"
+        },
+        {
+          "Name": "compact playback is centered on the full client",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact uses a distinct native popup",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact leaves Position visible while open",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact Esc keeps text, caret, selection, history and projection",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact supports independent mouse and native keyboard routes",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact dismissal retains the document and the draft",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "File uses existing authorization and imported-scene guards",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "explicit authorized tab choice follows the workspace preference contract",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "Undo and Redo match their existing button guards",
+          "Ok": true,
+          "Detail": ""
+        }
+      ]
+    },
+    "finalOverlap144": {
+      "exit": 0,
+      "checks": [
+        {
+          "Name": "real requested Windows scaling",
+          "Ok": true,
+          "Detail": "144"
+        },
+        {
+          "Name": "main menu order matches the selected design",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "standard has the specified physical client extent",
+          "Ok": true,
+          "Detail": "1400, 860"
+        },
+        {
+          "Name": "standard fixture has exact subject and focused Position",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "standard top rows use the approved 78 DIP budget",
+          "Ok": true,
+          "Detail": "78"
+        },
+        {
+          "Name": "standard playback is centered on the full client",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "standard uses a distinct native popup",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "standard leaves Position visible while open",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "standard Esc keeps text, caret, selection, history and projection",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "standard command overlaps the actual Runtime child",
+          "Ok": true,
+          "Detail": "point=768, 389, drawable=(568, 322, 1202, 970), hit HWND=C0F50"
+        },
+        {
+          "Name": "standard popup click did not send a release to the child",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact has the specified physical client extent",
+          "Ok": true,
+          "Detail": "1060, 700"
+        },
+        {
+          "Name": "compact fixture has exact subject and focused Position",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact top rows use the approved 78 DIP budget",
+          "Ok": true,
+          "Detail": "78"
+        },
+        {
+          "Name": "compact playback is centered on the full client",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact uses a distinct native popup",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact leaves Position visible while open",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact Esc keeps text, caret, selection, history and projection",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact command overlaps the actual Runtime child",
+          "Ok": true,
+          "Detail": "point=1123, 324, drawable=(498, 322, 853, 730), hit HWND=B12D6"
+        },
+        {
+          "Name": "compact popup click did not send a release to the child",
+          "Ok": true,
+          "Detail": ""
+        }
+      ]
+    },
+    "s2Overlap96": {
+      "exit": 0,
+      "checks": [
+        {
+          "Name": "real requested Windows scaling",
+          "Ok": true,
+          "Detail": "96"
+        },
+        {
+          "Name": "standard fixture has exact subject and focused Position",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "standard uses a distinct native popup",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "standard leaves Position visible while open",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "standard Esc keeps text, caret, selection, history and projection",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "standard command overlaps the actual Runtime child",
+          "Ok": true,
+          "Detail": "point=937, 493, drawable=(805, 456, 802, 646), hit HWND=1411A2"
+        },
+        {
+          "Name": "standard popup click did not send a release to the child",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact fixture has exact subject and focused Position",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact uses a distinct native popup",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact leaves Position visible while open",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact Esc keeps text, caret, selection, history and projection",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact command overlaps the actual Runtime child",
+          "Ok": true,
+          "Detail": "point=1156, 493, drawable=(758, 456, 569, 486), hit HWND=E50B30"
+        },
+        {
+          "Name": "compact popup click did not send a release to the child",
+          "Ok": true,
+          "Detail": ""
+        }
+      ]
+    },
+    "commands96": {
+      "exit": 0,
+      "checks": [
+        {
+          "Name": "real requested Windows scaling",
+          "Ok": true,
+          "Detail": "96"
+        },
+        {
+          "Name": "main menu order matches the selected design",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "standard has the specified physical client extent",
+          "Ok": true,
+          "Detail": "1400, 860"
+        },
+        {
+          "Name": "standard terrace view admitted",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "standard fixture has exact subject and focused Position",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "standard top rows use the approved 78 DIP budget",
+          "Ok": true,
+          "Detail": "78"
+        },
+        {
+          "Name": "standard playback is centered on the full client",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "standard uses a distinct native popup",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "standard leaves Position visible while open",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "standard Esc keeps text, caret, selection, history and projection",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "standard supports independent mouse and native keyboard routes",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "Reset layout retains its active-draft guard",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "standard dismissal retains the document and the draft",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact has the specified physical client extent",
+          "Ok": true,
+          "Detail": "1060, 700"
+        },
+        {
+          "Name": "compact terrace view admitted",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact fixture has exact subject and focused Position",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact top rows use the approved 78 DIP budget",
+          "Ok": true,
+          "Detail": "78"
+        },
+        {
+          "Name": "compact playback is centered on the full client",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact uses a distinct native popup",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact leaves Position visible while open",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact Esc keeps text, caret, selection, history and projection",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact supports independent mouse and native keyboard routes",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact dismissal retains the document and the draft",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "File uses existing authorization and imported-scene guards",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "explicit authorized tab choice follows the workspace preference contract",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "Undo and Redo match their existing button guards",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "opening the authorized New scene form does not submit a write",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "opening the Scene preset menu does not create a node",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "Edit Undo and Redo each dispatch exactly one guarded authoring operation",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "File Save reuses the protected Save route",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "the View command issues one camera intent",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "the disposable imported source can reopen via the shared client",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "a retired menu action cannot move to another tab",
+          "Ok": true,
+          "Detail": ""
+        }
+      ]
+    },
+    "visualRefinement96": {
+      "passed": 42,
+      "exitCode": 0,
+      "checks": [
+        {
+          "Name": "real Windows DPI agrees with logical scaling",
+          "Ok": true,
+          "Detail": "96"
+        },
+        {
+          "Name": "initial transport state agrees with the Runtime",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "paused guard exposes Play and Step",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "running guard disables Play and Step",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact reflow retains the same selected node, field and uncommitted vector",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "transport stays horizontally centered",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact direct control stays arranged",
+          "Ok": true,
+          "Detail": "Save"
+        },
+        {
+          "Name": "compact direct control stays arranged",
+          "Ok": true,
+          "Detail": "Undo"
+        },
+        {
+          "Name": "compact direct control stays arranged",
+          "Ok": true,
+          "Detail": "Redo"
+        },
+        {
+          "Name": "compact direct control stays arranged",
+          "Ok": true,
+          "Detail": "Play"
+        },
+        {
+          "Name": "compact direct control stays arranged",
+          "Ok": true,
+          "Detail": "Pause"
+        },
+        {
+          "Name": "compact direct control stays arranged",
+          "Ok": true,
+          "Detail": "Step"
+        },
+        {
+          "Name": "compact direct control stays arranged",
+          "Ok": true,
+          "Detail": "Transform mode"
+        },
+        {
+          "Name": "compact direct control stays arranged",
+          "Ok": true,
+          "Detail": "Coordinate space"
+        },
+        {
+          "Name": "compact direct control stays arranged",
+          "Ok": true,
+          "Detail": "Avalonia.Controls.CheckBox"
+        },
+        {
+          "Name": "compact direct control stays arranged",
+          "Ok": true,
+          "Detail": "Focus selection"
+        },
+        {
+          "Name": "compact direct control stays arranged",
+          "Ok": true,
+          "Detail": "Reset to scene camera"
+        },
+        {
+          "Name": "overflow owns the existing guarded command",
+          "Ok": true,
+          "Detail": "_viewDirection"
+        },
+        {
+          "Name": "overflow owns the existing guarded command",
+          "Ok": true,
+          "Detail": "_navigationSpeed"
+        },
+        {
+          "Name": "overflow owns the existing guarded command",
+          "Ok": true,
+          "Detail": "_viewportGuides"
+        },
+        {
+          "Name": "overflow owns the existing guarded command",
+          "Ok": true,
+          "Detail": "_bistroViews"
+        },
+        {
+          "Name": "overflow owns the existing guarded command",
+          "Ok": true,
+          "Detail": "_viewBookmarks"
+        },
+        {
+          "Name": "overflow owns the existing guarded command",
+          "Ok": true,
+          "Detail": "_alignSurfaces"
+        },
+        {
+          "Name": "overflow owns the existing guarded command",
+          "Ok": true,
+          "Detail": "_locateSurfaceMaterial"
+        },
+        {
+          "Name": "overflow owns the existing guarded command",
+          "Ok": true,
+          "Detail": "_locateGlass"
+        },
+        {
+          "Name": "overflow did not submit the Inspector vector",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "filtering retains the selected identity but hides its row",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "standard view and surface commands return",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "a distinct geometry hit exists for standard layout",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "real viewport click remains aligned in standard layout",
+          "Ok": true,
+          "Detail": "96 DPI, 972, 866, 627b2d92-1854-4e38-9e92-537136c50c88"
+        },
+        {
+          "Name": "native Move handle aligns in standard layout",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "a distinct geometry hit exists for compact layout",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "real viewport click remains aligned in compact layout",
+          "Ok": true,
+          "Detail": "96 DPI, 808, 786, 627b2d92-1854-4e38-9e92-537136c50c88"
+        },
+        {
+          "Name": "native Move handle aligns in compact layout",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "native asset placement preview aligns after reflow",
+          "Ok": true,
+          "Detail": "96 DPI, 808, 786, 627b2d92-1854-4e38-9e92-537136c50c88"
+        },
+        {
+          "Name": "cancelling native drag preserves the document revision",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "the failure fixture uses the explicitly named disposable catalog",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "the chosen artifact is within the disposable build",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "failed reload is shown with its reason and the existing retry in one status group",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "accepted edit stayed undoable while the previous projection remained active",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "repairing the document does not retry the failed projection",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "successful explicit retry clears the failure treatment",
+          "Ok": true,
+          "Detail": ""
+        }
+      ]
+    }
+  },
+  "modelChecks": {
+    "passed": 953,
+    "failed": 0
+  },
+  "managedReleaseBuild": {
+    "warnings": 0,
+    "errors": 0
+  },
+  "performanceApplicability": {
+    "applies": false,
+    "matched": []
+  },
+  "notes": [
+    "First 150% fixture attempt was one native client pixel short of the requested height. The harness measures the actual client extent and corrects the test window size before capture.",
+    "Windows foreground activation was confirmed before native input. Initial runs that did not acquire foreground were retained locally.",
+    "The previous visual-regression helper found a pre-existing recovery modal covering the viewport. The successful rerun used an isolated user profile and waited for actual child extent and settled prior Gizmo selection. The existing recovery copy was retained.",
+    "Vulkan validation was enabled for the embedded Runtime. GPU/image evidence from the unchanged native build remains applicable."
+  ]
+}

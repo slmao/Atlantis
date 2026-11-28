@@ -1,9 +1,9 @@
 # Plan 0155 — Windows Editor Menu and Toolbar
 
 - **Spec:** [Spec 0155](../specs/0155-editor-menu-and-toolbar.md)
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Codex
-- **Joint Human Review:** Pending
+- **Joint Human Review:** [Spec and Plan 0155, J1–J4 and S2–S4 approved at 68468fb3](https://github.com/slmao/Atlantis/pull/473#issuecomment-7243183163). The maintainer merged the design at `f2c0402b`.
 
 ## Objective
 
