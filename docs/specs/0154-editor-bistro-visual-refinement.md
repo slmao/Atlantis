@@ -1,9 +1,9 @@
 # Spec 0154 — Windows Editor Bistro Visual Refinement
 
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Codex
 - **Created:** 2026-11-28
-- **Approval:** Pending joint human review
+- **Approval:** [Maintainer joint approval of 4ff88725](https://github.com/slmao/Atlantis/pull/471#issuecomment-7241930942), 2026-11-29 (Asia/Singapore).
 - **Related Plan:** [Plan 0154](../plans/0154-editor-bistro-visual-refinement.md)
 - **Related ADR:** None. See Architectural Impact.
 - **Visual baseline:** [Editor Bistro](../images/editor_bistro.png) and [matched Windows captures and design studies](../images/0154-editor-bistro-visual-refinement/README.md).

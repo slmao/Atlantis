@@ -5,6 +5,7 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Templates;
 using Avalonia.Data;
 using Avalonia.Input;
@@ -40,6 +41,7 @@ internal static class EditorVisuals
     internal static readonly IBrush Success = Brush(0xA2D3BB);
     internal static readonly IBrush Warning = Brush(0xF1C990);
     internal static readonly IBrush Error = Brush(0xFFC0BF);
+    internal static readonly IBrush ApplyFailure = Brush(0x392A2D);
 
     private static IBrush Brush(uint rgb) => new SolidColorBrush(Color.FromUInt32(0xff000000 | rgb));
 
@@ -102,6 +104,38 @@ internal static class EditorVisuals
         app.Styles.Add(new Style(s => s.OfType<ListBoxItem>())
         {
             Setters = { new Setter(ListBoxItem.MinHeightProperty, 30d), new Setter(ListBoxItem.PaddingProperty, new Thickness(7, 3)) }
+        });
+        app.Styles.Add(new Style(s => s.OfType<Button>().Class("workspace-command"))
+        {
+            Setters =
+            {
+                new Setter(Button.MinHeightProperty, 28d),
+                new Setter(Button.PaddingProperty, new Thickness(7, 4)),
+                new Setter(Button.BackgroundProperty, Brushes.Transparent),
+                new Setter(Button.BorderThicknessProperty, new Thickness(0)),
+            }
+        });
+        app.Styles.Add(new Style(s => s.OfType<Button>().Class("workspace-command").Class(":pointerover")
+            .Template().Name("PART_ContentPresenter"))
+        {
+            Setters = { new Setter(ContentPresenter.BackgroundProperty, Raised) }
+        });
+        app.Styles.Add(new Style(s => s.OfType<TextBox>().Class("workspace-input"))
+        {
+            Setters =
+            {
+                new Setter(TextBox.MinHeightProperty, 28d),
+                new Setter(TextBox.PaddingProperty, new Thickness(7, 3)),
+                new Setter(TextBox.BorderBrushProperty, Brushes.Transparent),
+            }
+        });
+        app.Styles.Add(new Style(s => s.OfType<ListBoxItem>().Class("workspace-hierarchy-row"))
+        {
+            Setters =
+            {
+                new Setter(ListBoxItem.MinHeightProperty, 26d),
+                new Setter(ListBoxItem.PaddingProperty, new Thickness(7, 2)),
+            }
         });
         app.Styles.Add(new Style(s => s.OfType<ListBoxItem>().Class(":selected"))
         {
@@ -188,19 +222,28 @@ internal static class EditorVisuals
         Text = text, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center,
     };
 
-    private static readonly Dictionary<string, Geometry> Icons = new();
+    private static readonly Dictionary<(string Path, double Stroke), Geometry> Icons = new();
 
-    private static PathIcon LineIcon(string path)
+    private static PathIcon LineIcon(string path, double stroke = 1.2)
     {
-        if (!Icons.TryGetValue(path, out Geometry? geometry))
+        var key = (path, stroke);
+        if (!Icons.TryGetValue(key, out Geometry? geometry))
         {
-            geometry = Geometry.Parse(path).GetWidenedGeometry(new Pen(Muted, 1.2, lineCap: PenLineCap.Round));
-            Icons.Add(path, geometry);
+            geometry = Geometry.Parse(path).GetWidenedGeometry(new Pen(Muted, stroke, lineCap: PenLineCap.Round));
+            Icons.Add(key, geometry);
         }
         return new PathIcon { Data = geometry, Width = 16, Height = 16, Foreground = Muted,
             VerticalAlignment = VerticalAlignment.Center };
     }
 
+    internal const string Branch = "M3,6 L8,11 13,6";
+    internal const string Folder = "M2,5 H6 L8,7 H14 V13 H2 Z";
+    internal const string Camera = "M2,5 H10 V12 H2 Z M10,7 L14,5 V12 L10,10";
+    internal const string FocusSelection = "M2,6 V2 H6 M10,2 H14 V6 M14,10 V14 H10 M6,14 H2 V10 M6,8 H10 M8,6 V10";
+    internal const string Screen = "M1,3 H15 V12 H1 Z M5,14 H11";
+    internal const string Clear = "M4,4 L12,12 M12,4 L4,12";
+    internal const string WarningMark = "M8,1.5 L15,14 H1 Z M8,5 V9 M8,11.5 V12";
+    internal const string Light = "M8,2 V4 M8,12 V14 M2,8 H4 M12,8 H14 M4,4 L5,5 M11,11 L12,12 M4,12 L5,11 M11,5 L12,4 M8,5 A3,3 0 0,1 8,11 A3,3 0 0,1 8,5";
     internal const string Cube = "M8,2 L14,5.5 14,11 8,14.5 2,11 2,5.5 Z M2,5.5 L8,9 14,5.5 M8,9 L8,14.5";
     private const string Material = "M8,2 L14,6 8,10 2,6 Z M2,9 L8,13 14,9";
     internal const string File = "M4,2 H9 L13,6 V14 H4 Z M9,2 V6 H13 M6,10 H11";
@@ -223,6 +266,22 @@ internal static class EditorVisuals
 
     internal static void Glyph(Button button, string path, string? shortLabel = null) =>
         button.ContentTemplate = LabelTemplate(path, shortLabel);
+
+    internal static PathIcon WorkspaceIcon(string path) => LineIcon(path, 1.5);
+
+    internal static Control WorkspaceLabel(string path, string text)
+    {
+        if (text.Length == 0) return WorkspaceIcon(path);
+        var label = new TextBlock { Text = text, FontSize = 12, VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(5, 0, 0, 0) };
+        return Columns("Auto,Auto", WorkspaceIcon(path), label);
+    }
+
+    internal static void WorkspaceGlyph(Button button, string path, string? label = null)
+    {
+        button.Classes.Add("workspace-command");
+        button.ContentTemplate = new FuncDataTemplate<string>((text, _) => WorkspaceLabel(path, label ?? text ?? ""));
+    }
 
     internal static string AssetName(AssetSummary asset) => AssetBrowseProjection.AssetName(asset);
     internal static string? ManagedTextureName(AssetSummary asset, string suffix) =>

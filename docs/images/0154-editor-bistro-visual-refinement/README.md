@@ -3,8 +3,7 @@
 These are paired 100% views. The left column shows the Windows Editor
 built from main at 6d5c3df0. The right column shows the proposed visual
 treatment using the same captured scene region at its original pixel size.
-The right-column images are design studies. A fresh Windows application run
-will provide the implementation evidence after joint approval.
+The right-column images are design studies. Actual after captures appear below.
 
 | Window | Current Editor at 96 DPI | Design study |
 | --- | --- | --- |
@@ -24,6 +23,27 @@ each pair. [Baseline geometry and camera](baseline.json) records the
 setup. The stock imported Bistro scene is used for the visual
 fixture. A separate disposable editable copy is planned for Save/Apply
 behavior checks.
+
+## Implementation captures
+
+The Windows build uses the same selected awning GUID, Terrace camera and
+focused Position field in all four captures. The 100% pairs match the original
+client and drawable sizes. The 150% captures preserve the logical client size
+and drawable aspect. Click the images for the original Windows pixels.
+
+| Layout | Before, Windows 100% | After, Windows 100% | After, Windows 150% |
+| --- | --- | --- | --- |
+| Standard | [1,402 × 892](standard-before.jpg) | [1,402 × 892](standard-after-96.png) | [2,102 × 1,336](standard-after-144.png) |
+| Compact | [1,062 × 732](compact-before.jpg) | [1,062 × 732](compact-after-96.png) | [1,592 × 1,096](compact-after-144.png) |
+
+[Native DPI, viewport, selection and focus readbacks](implementation-windows.json)
+include the transition from 96 to 144 DPI in the same window with a focused
+and unsubmitted Position vector.
+
+The same build showed a real failed reload beside its enabled Retry Apply
+action at [96 DPI](apply-failed-96.png) and [144 DPI](apply-failed-144.png).
+Undo restored the binding while the prior projection stayed active. The
+explicit retry applied the corrected document and cleared the failure.
 
 ## What to compare
 
