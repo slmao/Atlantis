@@ -659,9 +659,18 @@ internal sealed partial class ToolRegistry(IAtlantisSession session)
 
         string guidance = request is null ? "" : "Glass capture outcome unknown. Confirm the request finished before " +
             $"retrying and check both output paths: {request.NormalPath}, {request.BlendAlphaPath}.";
-        var response = request is null
-            ? session.Request("control.pickGlassMaterialBinding", Codec.Encode(observation))
-            : session.Request("control.captureGlassDiagnostic", Codec.Encode(request));
+        bool mayHaveSent = false;
+        JsonValue response;
+        try
+        {
+            response = request is null
+                ? session.Request("control.pickGlassMaterialBinding", Codec.Encode(observation))
+                : session.Request("control.captureGlassDiagnostic", Codec.Encode(request), out mayHaveSent);
+        }
+        catch (RemoteException transport)
+        {
+            return Error(request is not null && mayHaveSent ? transport.Message + " " + guidance : transport.Message);
+        }
         if (response.Find("error") is { } error)
             return request is null ? Forward(error, true) :
                 Forward(JsonValue.NewObject().Set("error", error).Set("guidance", JsonValue.String(guidance)), true);
