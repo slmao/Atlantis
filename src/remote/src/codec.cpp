@@ -1119,6 +1119,8 @@ Value encode(const connection::RuntimeStatus& status) {
   if (status.supportsNormalRoughnessDiagnosticCapture)
     out.set("supportsNormalRoughnessDiagnosticCapture", Value::boolean(true));
   if (status.supportsGlassDiagnosticCapture) out.set("supportsGlassDiagnosticCapture", Value::boolean(true));
+  if (status.supportsMetallicEnvironmentDiagnosticCapture)
+    out.set("supportsMetallicEnvironmentDiagnosticCapture", Value::boolean(true));
   return out;
 }
 
@@ -1152,13 +1154,15 @@ std::optional<connection::RuntimeStatus> decodeStatus(const Value& value) {
   }
   const auto* normalRoughness = value.find("supportsNormalRoughnessDiagnosticCapture");
   const auto* glass = value.find("supportsGlassDiagnosticCapture");
+  const auto* metallicEnvironment = value.find("supportsMetallicEnvironmentDiagnosticCapture");
   return connection::RuntimeStatus{paused->asBool(), *f, *s, generation,
                                    renderLook && renderLook->isBool() && renderLook->asBool(),
                                    extent && extent->isBool() && extent->asBool(),
                                    diagnostic && diagnostic->isBool() && diagnostic->asBool(),
                                    shadow && shadow->isBool() && shadow->asBool(), environment,
                                    normalRoughness && normalRoughness->isBool() && normalRoughness->asBool(),
-                                   glass && glass->isBool() && glass->asBool()};
+                                   glass && glass->isBool() && glass->asBool(),
+                                   metallicEnvironment && metallicEnvironment->isBool() && metallicEnvironment->asBool()};
 }
 
 namespace {
@@ -1242,11 +1246,17 @@ Value encode(const connection::MaterialDiagnosticRequest& request) {
 Value encode(const connection::NormalRoughnessDiagnosticRequest& request) {
   return encodeMaterialDiagnosticRequest(request);
 }
+Value encode(const connection::MetallicEnvironmentDiagnosticRequest& request) {
+  return encodeMaterialDiagnosticRequest(request);
+}
 std::optional<connection::MaterialDiagnosticRequest> decodeMaterialDiagnosticRequest(const Value& value) {
   return decodeMaterialDiagnosticRequestOf<connection::MaterialDiagnosticRequest>(value);
 }
 std::optional<connection::NormalRoughnessDiagnosticRequest> decodeNormalRoughnessDiagnosticRequest(const Value& value) {
   return decodeMaterialDiagnosticRequestOf<connection::NormalRoughnessDiagnosticRequest>(value);
+}
+std::optional<connection::MetallicEnvironmentDiagnosticRequest> decodeMetallicEnvironmentDiagnosticRequest(const Value& value) {
+  return decodeMaterialDiagnosticRequestOf<connection::MetallicEnvironmentDiagnosticRequest>(value);
 }
 
 Value encode(const connection::MaterialDiagnosticPair& pair) {
@@ -1521,6 +1531,75 @@ std::optional<connection::NormalRoughnessDiagnosticTriplet> decodeNormalRoughnes
     const auto* capture = entry.find("capture");
     if (!entry.isObject() || entry.asObject().size() != 2 || !role || !role->isString() ||
         role->asString() != connection::kNormalRoughnessRoles[i] || !capture) return {};
+    auto report = decodeFrameReport(*capture);
+    if (!report || report->frame != 0 || report->applied || !report->image ||
+        report->image->path != request.paths[i] || report->image->width != request.extent.width ||
+        report->image->height != request.extent.height ||
+        (i != 0 && (report->data.view != result.frames[0].view ||
+                    report->data.projection != result.frames[0].projection))) return {};
+    result.frames[i] = std::move(report->data);
+    result.images[i] = std::move(*report->image);
+  }
+  return result;
+}
+
+Value encode(const connection::MetallicEnvironmentDiagnosticTriplet& result) {
+  Value out = Value::object(), captures = Value::array();
+  out.set("document", encode(result.document));
+  out.set("applyId", Value::string(authoring::toString(result.apply)));
+  out.set("generation", Value::number(result.generation));
+  out.set("target", encodeDiagnosticTarget(result.target));
+  out.set("packedMap", result.packedMap ? encodeAsset(*result.packedMap) : Value());
+  out.set("metallicFactor", Value::number(result.metallicFactor));
+  auto environment = Value::object();
+  environment.set("state", Value::string(result.usesEnvironmentSpecular ? "Ibl" : "NoEnvironment"));
+  environment.set("asset", result.environmentAsset ? encodeAsset(*result.environmentAsset) : Value());
+  out.set("environment", std::move(environment));
+  for (std::size_t i = 0; i < result.frames.size(); ++i) {
+    Value entry = Value::object();
+    entry.set("role", Value::string(std::string(connection::kMetallicEnvironmentRoles[i])));
+    entry.set("capture", encode(connection::FrameReport{0, false, result.frames[i], result.images[i]}));
+    captures.push(std::move(entry));
+  }
+  out.set("captures", std::move(captures));
+  return out;
+}
+
+std::optional<connection::MetallicEnvironmentDiagnosticTriplet> decodeMetallicEnvironmentDiagnosticTriplet(
+    const Value& value, const connection::MetallicEnvironmentDiagnosticRequest& request) {
+  if (!value.isObject() || value.asObject().size() != 8) return {};
+  const auto* document = value.find("document");
+  const auto* apply = value.find("applyId");
+  const auto* generation = value.find("generation");
+  const auto* target = value.find("target");
+  const auto* environment = value.find("environment");
+  const auto* packedMap = value.find("packedMap");
+  const auto* factor = value.find("metallicFactor");
+  const auto* captures = value.find("captures");
+  if (!document || decodeDocumentToken(*document) != request.document ||
+      !apply || !apply->isString() || apply->asString() != authoring::toString(request.apply) ||
+      !generation || decodeUInt64(*generation) != request.generation ||
+      !target || *target != encodeDiagnosticTarget(request.target) ||
+      !environment || !environment->isObject() || environment->asObject().size() != 2 ||
+      (!isStringMember(*environment, "state", "Ibl") && !isStringMember(*environment, "state", "NoEnvironment")) ||
+      !packedMap || !factor ||
+      !captures || !captures->isArray() || captures->asArray().size() != 3) return {};
+  const auto* asset = environment->find("asset");
+  if (!asset) return {};
+  const auto env = asset->isNull() ? std::nullopt : decodeAsset(*asset);
+  const auto p = packedMap->isNull() ? std::nullopt : decodeAsset(*packedMap);
+  const auto r = decodeFloat(*factor);
+  if ((!asset->isNull() && (!env || *env == AssetGuid{})) ||
+      (!packedMap->isNull() && (!p || *p == AssetGuid{})) ||
+      !r || !std::isfinite(*r) || *r < 0 || *r > 1) return {};
+  connection::MetallicEnvironmentDiagnosticTriplet result{
+      request.document, request.apply, request.generation, request.target, p, *r, isStringMember(*environment, "state", "Ibl"), env, {}, {}};
+  for (std::size_t i = 0; i < result.frames.size(); ++i) {
+    const auto& entry = captures->asArray()[i];
+    const auto* role = entry.find("role");
+    const auto* capture = entry.find("capture");
+    if (!entry.isObject() || entry.asObject().size() != 2 || !role || !role->isString() ||
+        role->asString() != connection::kMetallicEnvironmentRoles[i] || !capture) return {};
     auto report = decodeFrameReport(*capture);
     if (!report || report->frame != 0 || report->applied || !report->image ||
         report->image->path != request.paths[i] || report->image->width != request.extent.width ||

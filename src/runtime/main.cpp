@@ -548,7 +548,7 @@ int main(int argc, char** argv) {
       return app.captureDirectionalShadowDiagnostic(request, *activeCamera, config);
     };
 #if defined(ATLANTIS_RUNTIME_BASE_COLOR_SHADER_DIR) || defined(ATLANTIS_RUNTIME_NORMAL_ROUGHNESS_SHADER_DIR) || \
-    defined(ATLANTIS_RUNTIME_GLASS_OPACITY_SHADER_DIR)
+    defined(ATLANTIS_RUNTIME_GLASS_OPACITY_SHADER_DIR) || defined(ATLANTIS_RUNTIME_METALLIC_ENVIRONMENT_SHADER_DIR)
     const auto reviewDiagnosticProjection = [&authoring](const auto& request)
         -> std::optional<atlantis::connection::RenderLookCaptureError> {
       namespace ac = atlantis::connection::authoring;
@@ -598,6 +598,16 @@ int main(int argc, char** argv) {
       const auto catalog = assets.catalog();
       if (!catalog) return R::Err(atlantis::connection::RenderLookCaptureError::Unavailable);
       return app.captureNormalRoughnessDiagnostic(request, *catalog, config, ATLANTIS_RUNTIME_NORMAL_ROUGHNESS_SHADER_DIR);
+    };
+#endif
+#if defined(ATLANTIS_RUNTIME_METALLIC_ENVIRONMENT_SHADER_DIR)
+    target.captureMetallicEnvironmentDiagnostic = [&app, &assets, &config, reviewDiagnostic](
+        const atlantis::connection::MetallicEnvironmentDiagnosticRequest& request) {
+      using R = atlantis::connection::MetallicEnvironmentDiagnosticResult;
+      if (const auto error = reviewDiagnostic(request)) return R::Err(*error);
+      const auto catalog = assets.catalog();
+      if (!catalog) return R::Err(atlantis::connection::RenderLookCaptureError::Unavailable);
+      return app.captureMetallicEnvironmentDiagnostic(request, *catalog, config, ATLANTIS_RUNTIME_METALLIC_ENVIRONMENT_SHADER_DIR);
     };
 #endif
 #if defined(ATLANTIS_RUNTIME_GLASS_OPACITY_SHADER_DIR)

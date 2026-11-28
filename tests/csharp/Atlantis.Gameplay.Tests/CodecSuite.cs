@@ -8,6 +8,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Numerics;
 using System.Text;
 using Atlantis.Gameplay.Remote;
@@ -46,6 +47,7 @@ public static class CodecSuite
         ApplyOutcomeEdges(t, wires);
         RecoveryEdges(t);
         NormalRoughnessEdges(t);
+        MetallicEnvironmentEdges(t);
         GlassEdges(t);
         AssetCodecSuite.Run(t);
         OverlayEdges(t, wires);
@@ -121,6 +123,43 @@ public static class CodecSuite
                     failure.Message.Contains("all three output paths", StringComparison.Ordinal),
                     "lost triplet preserves connection error and gives output-check guidance");
             }, exact: ("control.captureNormalRoughnessDiagnostic", wire));
+    }
+
+    private static void MetallicEnvironmentEdges(TestContext t)
+    {
+        var entity = EntityGuid.Parse("52052052-0001-4052-8052-000000000001");
+        var asset = AssetGuid.Parse("52052052-0002-4052-8052-000000000002");
+        var request = new MetallicEnvironmentDiagnosticRequest(new A.DocumentToken(entity, 7), new A.ApplyId(entity.Value), 4,
+            new ViewportCamera([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,5,1], 1, 0.1f, 100), new(960, 540),
+            new(entity, asset, asset), "D:/normal.png", "D:/control.png", "D:/metallic.png");
+        var wire = Codec.Encode(request);
+        var status = new RuntimeStatus(false, 0, asset, request.Generation)
+        {
+            SupportsMetallicEnvironmentDiagnosticCapture = true
+        };
+        foreach (var unsupported in new[] { Codec.Encode(status with { SupportsMetallicEnvironmentDiagnosticCapture = false }),
+                     Codec.Encode(status).Set("supportsMetallicEnvironmentDiagnosticCapture", JsonValue.String("true")) })
+        {
+            LiveAssetSuite.WithPeer(t, asset, _ => JsonValue.NewObject().Set("result", unsupported),
+                client => t.Check(client.Control.CaptureMetallicEnvironmentDiagnostic(request).Error == RenderLookCaptureError.Unsupported,
+                    "missing or invalid metallic capability refuses before send"), exact: ("control.status", JsonValue.NewObject()));
+        }
+
+        foreach (var error in new[] { RemoteError.Disconnected, RemoteError.ProtocolError })
+        {
+            LiveAssetSuite.WithPeer(t, asset, method => method == "control.status"
+                ? JsonValue.NewObject().Set("result", Codec.Encode(status))
+                : error == RemoteError.ProtocolError ? Json.Parse("""{"result":{"ok":{"captures":[]}}}""") : null,
+                client =>
+                {
+                    var failure = t.Throws<RemoteException>(() => client.Control.CaptureMetallicEnvironmentDiagnostic(request),
+                        "sent metallic capture lacks a valid receipt");
+                    t.Check(failure?.Error == error && failure.Message.Contains("outcome unknown", StringComparison.Ordinal) &&
+                        new[] { request.NormalPath, request.WithoutTargetEnvironmentSpecularPath, request.MetallicPath }
+                            .All(path => failure.Message.Contains(path, StringComparison.Ordinal)),
+                        "uncertain metallic capture retains the original category and all three output paths");
+                }, exact: ("control.captureMetallicEnvironmentDiagnostic", wire));
+        }
     }
 
     private static void RecoveryEdges(TestContext t)
@@ -267,6 +306,8 @@ public static class CodecSuite
                 ? Json.Write(Codec.Encode(glass)) : null;
             case "NormalRoughnessDiagnosticRequest": return Codec.DecodeNormalRoughnessDiagnosticRequest(wire) is { } request
                 ? W(Codec.Encode(request)) : null;
+            case "MetallicEnvironmentDiagnosticRequest": return Codec.DecodeMetallicEnvironmentDiagnosticRequest(wire) is { } metallic
+                ? W(Codec.Encode(metallic)) : null;
             case "StepRequest": return Codec.DecodeStepRequest(wire) is StepRequest r ? W(Codec.Encode(r)) : null;
             case "FrameReport": return Codec.DecodeFrameReport(wire) is FrameReport fr ? W(Codec.Encode(fr)) : null;
             case "DiagnosticBatch":

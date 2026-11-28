@@ -3131,6 +3131,21 @@ public sealed partial class EditorWorker : IDisposable
                     view.Matches(set.Roughness.Data.View, set.Roughness.Data.Projection) ? set : null, captured.Error);
             }, completed);
 
+    internal void CaptureMetallicEnvironmentDiagnostic(LocatedMaterialBinding binding, ViewportObservation view,
+        string normalPath, string controlPath, string metallicPath, Action<MetallicEnvironmentDiagnosticTriplet?, string> completed) =>
+        CaptureLocatedDiagnostic(binding, view, status => status.SupportsMetallicEnvironmentDiagnosticCapture,
+            "Update the Runtime to compare metallic and environment specular.",
+            (session, camera, target) =>
+            {
+                var request = new MetallicEnvironmentDiagnosticRequest(binding.Document, binding.Apply, binding.Request.SceneGeneration,
+                    camera, view.Extent, target, normalPath, controlPath, metallicPath, binding.Request.Viewport);
+                var captured = session.Control.CaptureMetallicEnvironmentDiagnostic(request);
+                return (captured.Triplet is { } set &&
+                    view.Matches(set.Normal.Data.View, set.Normal.Data.Projection) &&
+                    view.Matches(set.WithoutTargetEnvironmentSpecular.Data.View, set.WithoutTargetEnvironmentSpecular.Data.Projection) &&
+                    view.Matches(set.Metallic.Data.View, set.Metallic.Data.Projection) ? set : null, captured.Error);
+            }, completed);
+
     private void CaptureLocatedDiagnostic<T>(LocatedMaterialBinding binding, ViewportObservation view,
         Func<RuntimeStatus, bool> supported, string upgrade,
         Func<RemoteSession, ViewportCamera, MaterialDiagnosticTarget, (T? Result, RenderLookCaptureError? Error)> capture,

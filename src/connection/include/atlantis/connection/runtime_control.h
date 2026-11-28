@@ -44,6 +44,7 @@ struct RuntimeStatus {
   std::optional<EffectiveSceneEnvironment> sceneEnvironment{};  // presence advertises support
   bool supportsNormalRoughnessDiagnosticCapture = false;
   bool supportsGlassDiagnosticCapture = false;
+  bool supportsMetallicEnvironmentDiagnosticCapture = false;
   friend bool operator==(const RuntimeStatus&, const RuntimeStatus&) = default;
 };
 
@@ -347,6 +348,36 @@ struct NormalRoughnessDiagnosticTriplet {
 
 using NormalRoughnessDiagnosticResult = Result<NormalRoughnessDiagnosticTriplet, RenderLookCaptureError>;
 
+struct MetallicEnvironmentDiagnosticRequest {
+  authoring::DocumentToken document;
+  authoring::ApplyId apply;
+  std::uint64_t generation;
+  ViewportCamera camera;
+  RenderLookExtent extent;
+  MaterialDiagnosticTarget target;
+  // Fresh absolute PNG paths in normal, without-target-environment-specular, metallic order.
+  std::array<std::string, 3> paths;
+  std::optional<ViewportStamp> viewport;
+};
+
+inline constexpr std::array<std::string_view, 3> kMetallicEnvironmentRoles{
+    "normal", "withoutTargetEnvironmentSpecular", "metallic"};
+
+struct MetallicEnvironmentDiagnosticTriplet {
+  authoring::DocumentToken document;
+  authoring::ApplyId apply;
+  std::uint64_t generation;
+  MaterialDiagnosticTarget target;
+  std::optional<asset_system::AssetGuid> packedMap;
+  float metallicFactor;
+  bool usesEnvironmentSpecular;
+  std::optional<asset_system::AssetGuid> environmentAsset;
+  std::array<FrameData, 3> frames;
+  std::array<CapturedImage, 3> images;
+};
+
+using MetallicEnvironmentDiagnosticResult = Result<MetallicEnvironmentDiagnosticTriplet, RenderLookCaptureError>;
+
 struct DirectionalShadowDiagnosticRequest {
   authoring::DocumentToken document;
   authoring::ApplyId apply;
@@ -593,6 +624,10 @@ class RuntimeControl {
   [[nodiscard]] virtual NormalRoughnessDiagnosticResult captureNormalRoughnessDiagnostic(
       const NormalRoughnessDiagnosticRequest&) {
     return NormalRoughnessDiagnosticResult::Err(RenderLookCaptureError::Unsupported);
+  }
+  [[nodiscard]] virtual MetallicEnvironmentDiagnosticResult captureMetallicEnvironmentDiagnostic(
+      const MetallicEnvironmentDiagnosticRequest&) {
+    return MetallicEnvironmentDiagnosticResult::Err(RenderLookCaptureError::Unsupported);
   }
   [[nodiscard]] virtual MaterialDiagnosticResult captureMaterialDiagnostic(const MaterialDiagnosticRequest&) {
     return MaterialDiagnosticResult::Err(RenderLookCaptureError::Unsupported);

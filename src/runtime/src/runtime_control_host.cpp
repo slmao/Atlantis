@@ -149,7 +149,8 @@ connection::RuntimeStatus RuntimeControlHost::status() {
                                    target_.sceneEnvironment ? std::optional{target_.sceneEnvironment()} : std::nullopt,
                                    static_cast<bool>(target_.captureNormalRoughnessDiagnostic),
                                    static_cast<bool>(target_.pickGlassMaterialBinding) &&
-                                       static_cast<bool>(target_.captureGlassDiagnostic)};
+                                       static_cast<bool>(target_.captureGlassDiagnostic),
+                                   static_cast<bool>(target_.captureMetallicEnvironmentDiagnostic)};
 }
 
 connection::DirectionalShadowDiagnosticResult RuntimeControlHost::captureDirectionalShadowDiagnostic(
@@ -163,6 +164,13 @@ connection::NormalRoughnessDiagnosticResult RuntimeControlHost::captureNormalRou
   return target_.captureNormalRoughnessDiagnostic ? target_.captureNormalRoughnessDiagnostic(request)
                                                  : RuntimeControl::captureNormalRoughnessDiagnostic(request);
 }
+
+connection::MetallicEnvironmentDiagnosticResult RuntimeControlHost::captureMetallicEnvironmentDiagnostic(
+    const connection::MetallicEnvironmentDiagnosticRequest& request) {
+  return target_.captureMetallicEnvironmentDiagnostic ? target_.captureMetallicEnvironmentDiagnostic(request)
+                                                 : RuntimeControl::captureMetallicEnvironmentDiagnostic(request);
+}
+
 
 connection::GlassBindingPickResult RuntimeControlHost::pickGlassMaterialBinding(
     const connection::GlassObservation& observation) {

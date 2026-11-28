@@ -1,11 +1,13 @@
 #include "compile_and_validate.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <fstream>
 #include <iostream>
 #include <optional>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -149,8 +151,20 @@ void logDiagnostics(const std::string& toolLabel, const std::string& diagnostics
 // always fail for a stage that legitimately declares fewer bindings.
 // The fix is narrow: filter `expected` down to just the entries whose
 // own `.stage` matches the stage being validated before comparing.
+[[nodiscard]] std::string_view specularDiagnosticBaseContract(std::string_view contract) {
+  constexpr std::string_view suffix = "-without-specular";
+  if (!contract.ends_with(suffix)) return {};
+  contract.remove_suffix(suffix.size());
+  constexpr std::array allowed{std::string_view("pbr-ibl"), std::string_view("pbr-ibl-normal-map"),
+      std::string_view("pbr-ibl-occlusion"), std::string_view("pbr-ibl-occlusion-packed"),
+      std::string_view("pbr-ibl-normal-map-occlusion"), std::string_view("pbr-ibl-normal-map-occlusion-packed")};
+  return std::ranges::find(allowed, contract) != allowed.end() ? contract : std::string_view{};
+}
+
 [[nodiscard]] bool validateDescriptorContractForStage(const ReflectionMetadata& metadata, ShaderStage stage,
-                                                        const std::string& expectedContract) {
+                                                        std::string_view requestedContract) {
+  const auto base = specularDiagnosticBaseContract(requestedContract);
+  const auto expectedContract = base.empty() ? requestedContract : base;
   std::vector<DescriptorBinding> fullContract;
   if (expectedContract == "minimal-renderer") {
     fullContract = minimalRendererExpectedDescriptorContract();
@@ -226,6 +240,13 @@ void logDiagnostics(const std::string& toolLabel, const std::string& diagnostics
   } else {
     std::cerr << "atlantis_shader_compiler: unknown --expected-contract value '" << expectedContract << "'\n";
     return false;
+  }
+  if (!base.empty()) {
+    // The isolated pipeline keeps the production layout but this fragment
+    // variant never reads the prefiltered cubemap or the DFG texture.
+    std::erase_if(fullContract, [](const DescriptorBinding& binding) {
+      return binding.stage == ShaderStage::Fragment && (binding.binding == 2 || binding.binding == 3);
+    });
   }
   std::vector<DescriptorBinding> scoped;
   std::copy_if(fullContract.begin(), fullContract.end(), std::back_inserter(scoped),
@@ -502,13 +523,15 @@ int compileAndValidate(const CompileAndValidateRequest& request) {
     return 1;
   }
 
+  const auto specularBase = specularDiagnosticBaseContract(request.expectedContract);
+  const std::string layoutContract = specularBase.empty() ? request.expectedContract : std::string(specularBase);
   bool validationOk =
       validateDescriptorContractForStage(vertexResult->metadata, ShaderStage::Vertex, request.expectedContract) &&
       validateDescriptorContractForStage(fragmentResult->metadata, ShaderStage::Fragment, request.expectedContract) &&
-      validatePushConstantsForVertexStage(vertexResult->metadata, request.expectedContract) &&
+      validatePushConstantsForVertexStage(vertexResult->metadata, layoutContract) &&
       validateUniqueVertexInputLocations(vertexResult->metadata) &&
       validateCrossStageInterface(vertexResult->metadata, fragmentResult->metadata);
-  if (validationOk && (request.expectedContract == "pbr-direct-lit" || request.expectedContract == "pbr-ibl" ||
+  if (validationOk && (!specularBase.empty() || request.expectedContract == "pbr-direct-lit" || request.expectedContract == "pbr-ibl" ||
                        request.expectedContract == "pbr-ibl-occlusion" ||
                        request.expectedContract == "pbr-ibl-occlusion-packed" ||
                        request.expectedContract == "pbr-ibl-normal-map-occlusion" ||

@@ -1,10 +1,10 @@
 # Plan 0153 — Metallic and Environment Reflection Diagnostics V1
 
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Codex
 - **Spec:** [Spec 0153](../specs/0153-metal-environment-diagnostics.md)
-- **Related ADR:** [ADR-0199](../adr/0199-isolated-environment-specular-diagnostic.md) (Proposed)
-- **Joint Human Review:** Pending
+- **Related ADR:** [ADR-0199](../adr/0199-isolated-environment-specular-diagnostic.md) (Accepted)
+- **Joint Human Review:** [Maintainer joint approval of a38a3a26](https://github.com/slmao/Atlantis/pull/469#issuecomment-7240001806) on 2026-11-28 approves J1–J4, ADR-0199 and authorizes S2–S4 after maintainer merge `098623cf`.
 
 ## Objective
 

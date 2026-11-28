@@ -670,6 +670,18 @@ std::vector<RenderableExtractionInput> collectRenderables(atlantis::world::Baked
   return inNodeOrder(std::move(collected));
 }
 
+std::vector<std::pair<atlantis::world::ecs::EntityId, RenderableExtractionInput>>
+collectCaptureRenderableOccurrences(atlantis::world::BakedScene& scene) {
+  std::vector<std::pair<atlantis::world::ecs::EntityId, RenderableExtractionInput>> collected;
+  scene.world.query<const atlantis::world::Renderable, const atlantis::world::WorldMatrix>(
+      [&collected](auto id, const auto& renderable, const auto& worldMatrix) {
+        collected.emplace_back(id, RenderableExtractionInput{renderable, atlantis::world::toColumnMajor(worldMatrix)});
+      });
+  std::stable_sort(collected.begin(), collected.end(),
+                   [](const auto& lhs, const auto& rhs) { return lhs.first.index() < rhs.first.index(); });
+  return collected;
+}
+
 std::vector<RenderableExtractionInput> collectVisibleRenderables(atlantis::world::BakedScene& scene,
     const std::function<bool(atlantis::world::ecs::EntityId)>& visible) {
   std::vector<std::pair<atlantis::world::ecs::EntityId, RenderableExtractionInput>> collected;

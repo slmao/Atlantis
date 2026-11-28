@@ -94,6 +94,8 @@ class RuntimeControlHost final : public atlantis::connection::RuntimeControl {
         const atlantis::connection::RenderLookCaptureRequest&)> captureRenderLook{};
     std::function<atlantis::connection::NormalRoughnessDiagnosticResult(
         const atlantis::connection::NormalRoughnessDiagnosticRequest&)> captureNormalRoughnessDiagnostic{};
+    std::function<atlantis::connection::MetallicEnvironmentDiagnosticResult(
+        const atlantis::connection::MetallicEnvironmentDiagnosticRequest&)> captureMetallicEnvironmentDiagnostic{};
     std::function<connection::GlassBindingPickResult(const connection::GlassObservation&)> pickGlassMaterialBinding{};
     std::function<connection::GlassDiagnosticResult(const connection::GlassDiagnosticRequest&)> captureGlassDiagnostic{};
     std::function<atlantis::connection::MaterialDiagnosticResult(
@@ -131,6 +133,8 @@ class RuntimeControlHost final : public atlantis::connection::RuntimeControl {
   void setViewportCamera(std::optional<atlantis::connection::ViewportCamera> camera) override;
   [[nodiscard]] atlantis::connection::NormalRoughnessDiagnosticResult captureNormalRoughnessDiagnostic(
       const atlantis::connection::NormalRoughnessDiagnosticRequest& request) override;
+  [[nodiscard]] atlantis::connection::MetallicEnvironmentDiagnosticResult captureMetallicEnvironmentDiagnostic(
+      const atlantis::connection::MetallicEnvironmentDiagnosticRequest& request) override;
   [[nodiscard]] atlantis::connection::MaterialDiagnosticResult captureMaterialDiagnostic(
       const atlantis::connection::MaterialDiagnosticRequest& request) override;
   [[nodiscard]] atlantis::connection::DirectionalShadowDiagnosticResult captureDirectionalShadowDiagnostic(

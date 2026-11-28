@@ -194,6 +194,9 @@ class RuntimeApplication {
   [[nodiscard]] connection::NormalRoughnessDiagnosticResult captureNormalRoughnessDiagnostic(
       const connection::NormalRoughnessDiagnosticRequest& request, const asset_system::AssetCatalog& catalog,
       const BootstrapConfig& config, const std::filesystem::path& shaderDirectory);
+  [[nodiscard]] connection::MetallicEnvironmentDiagnosticResult captureMetallicEnvironmentDiagnostic(
+      const connection::MetallicEnvironmentDiagnosticRequest& request, const asset_system::AssetCatalog& catalog,
+      const BootstrapConfig& config, const std::filesystem::path& shaderDirectory);
   [[nodiscard]] connection::GlassBindingPickResult pickGlassMaterialBinding(
       const connection::GlassObservation& observation, const asset_system::AssetCatalog& catalog) const;
   [[nodiscard]] connection::GlassDiagnosticResult captureGlassDiagnostic(
@@ -369,14 +372,16 @@ class RuntimeApplication {
       connection::RenderLookExtent size, std::uint64_t generation, std::span<const std::string> paths) const;
   [[nodiscard]] std::optional<connection::RenderLookCaptureError> captureNormalFrames(
       rhi::Extent2D extent, const CameraMatrices& camera, std::span<detail::CaptureVariant> variants,
-      std::span<std::vector<std::uint8_t>> pngs, const BootstrapConfig& config);
+      std::span<std::vector<std::uint8_t>> pngs, const BootstrapConfig& config,
+      std::unique_ptr<renderer::Material> substitutedMaterial = {});
   [[nodiscard]] connection::MaterialBindingPickResult pickMaterialBindingWithAlphaMode(
       const connection::MaterialBindingPickRequest& request, const asset_system::AssetCatalog* catalog,
       asset_system::MaterialAlphaMode mode) const;
   [[nodiscard]] Result<detail::MaterialDiagnosticBasis, connection::RenderLookCaptureError> resolveMaterialDiagnostic(
       const connection::MaterialDiagnosticTarget& target, const std::optional<connection::ViewportStamp>& viewport,
       const connection::ViewportCamera& camera, rhi::Extent2D extent, const asset_system::AssetCatalog& catalog,
-      asset_system::MaterialAlphaMode mode = asset_system::MaterialAlphaMode::Opaque) const;
+      asset_system::MaterialAlphaMode mode = asset_system::MaterialAlphaMode::Opaque,
+      bool locateDrawOrdinal = false) const;
   [[nodiscard]] std::optional<connection::RenderLookCaptureError> captureMaterialData(
       rhi::Extent2D extent, const CameraMatrices& camera, const renderer::DrawItem& item,
       std::unique_ptr<rhi::Pipeline> pipeline, const rhi::SampledTexture* texture,
@@ -386,7 +391,8 @@ class RuntimeApplication {
   // Plan 0055 P8: the DrawItems runFrame() draws, rebuilt between frames
   // (frame_capture.cpp).
   [[nodiscard]] std::vector<atlantis::renderer::DrawItem> assembleCaptureDrawItems(
-      const std::vector<RenderableExtractionInput>& renderables) const;
+      const std::vector<RenderableExtractionInput>& renderables,
+      std::optional<std::size_t>* trackedOrdinal = nullptr) const;
 
   friend atlantis::Result<RuntimeApplication, RuntimeInitError> createRuntimeApplication(const BootstrapConfig&);
   // Plan 0014 Section D-Step 6: the one narrowly-scoped friend needed for

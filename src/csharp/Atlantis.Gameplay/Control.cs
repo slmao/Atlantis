@@ -18,6 +18,7 @@ public sealed record RuntimeStatus(bool Paused, ulong Frame, AssetGuid Scene, ul
     public bool SupportsMaterialDiagnosticCapture { get; init; }
     public bool SupportsNormalRoughnessDiagnosticCapture { get; init; }
     public bool SupportsGlassDiagnosticCapture { get; init; }
+    public bool SupportsMetallicEnvironmentDiagnosticCapture { get; init; }
     public EffectiveSceneEnvironment? SceneEnvironment { get; init; }
 }
 
@@ -157,6 +158,17 @@ public sealed record NormalRoughnessDiagnosticTriplet(Authoring.DocumentToken Do
     float RoughnessFactor, FrameReport Shaded, FrameReport ShadingNormal, FrameReport Roughness);
 
 public sealed record NormalRoughnessDiagnosticResult(NormalRoughnessDiagnosticTriplet? Triplet, RenderLookCaptureError? Error);
+
+public sealed record MetallicEnvironmentDiagnosticRequest(Authoring.DocumentToken Document, Authoring.ApplyId Apply,
+    ulong Generation, ViewportCamera Camera, RenderLookExtent Extent, MaterialDiagnosticTarget Target,
+    string NormalPath, string WithoutTargetEnvironmentSpecularPath, string MetallicPath, ViewportStamp? Viewport = null);
+
+public sealed record MetallicEnvironmentDiagnosticTriplet(Authoring.DocumentToken Document, Authoring.ApplyId Apply,
+    ulong Generation, MaterialDiagnosticTarget Target, AssetGuid? PackedMap,
+    float MetallicFactor, bool UsesEnvironmentSpecular, AssetGuid? EnvironmentAsset,
+    FrameReport Normal, FrameReport WithoutTargetEnvironmentSpecular, FrameReport Metallic);
+
+public sealed record MetallicEnvironmentDiagnosticResult(MetallicEnvironmentDiagnosticTriplet? Triplet, RenderLookCaptureError? Error);
 
 public sealed record DirectionalShadowDiagnosticRequest(Authoring.DocumentToken Document, Authoring.ApplyId Apply,
     ulong Generation, ViewportCamera Camera, RenderLookExtent Extent, string NormalPath,

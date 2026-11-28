@@ -535,6 +535,7 @@ public static partial class Codec
                 .Set("asset", EncodeEnvironmentChoice(new A.SceneEnvironmentChoice(environment.Asset))));
         if (status.SupportsNormalRoughnessDiagnosticCapture) value.Set("supportsNormalRoughnessDiagnosticCapture", JsonValue.Bool(true));
         if (status.SupportsGlassDiagnosticCapture) value.Set("supportsGlassDiagnosticCapture", JsonValue.Bool(true));
+        if (status.SupportsMetallicEnvironmentDiagnosticCapture) value.Set("supportsMetallicEnvironmentDiagnosticCapture", JsonValue.Bool(true));
         return value;
     }
 
@@ -568,6 +569,7 @@ public static partial class Codec
             SupportsMaterialDiagnosticCapture = value.Find("supportsMaterialDiagnosticCapture") is { IsBool: true, AsBool: true },
             SupportsNormalRoughnessDiagnosticCapture = value.Find("supportsNormalRoughnessDiagnosticCapture") is { IsBool: true, AsBool: true },
             SupportsGlassDiagnosticCapture = value.Find("supportsGlassDiagnosticCapture") is { IsBool: true, AsBool: true },
+            SupportsMetallicEnvironmentDiagnosticCapture = value.Find("supportsMetallicEnvironmentDiagnosticCapture") is { IsBool: true, AsBool: true },
             SceneEnvironment = environment
         };
     }
@@ -666,6 +668,10 @@ public static partial class Codec
         EncodeMaterialDiagnostic(request.Document, request.Apply, request.Generation, request.Camera, request.Extent,
             request.Target, request.Viewport, [request.ShadedPath, request.ShadingNormalPath, request.RoughnessPath]);
 
+    public static JsonValue Encode(MetallicEnvironmentDiagnosticRequest request) =>
+        EncodeMaterialDiagnostic(request.Document, request.Apply, request.Generation, request.Camera, request.Extent,
+            request.Target, request.Viewport, [request.NormalPath, request.WithoutTargetEnvironmentSpecularPath, request.MetallicPath]);
+
     private static JsonValue EncodeMaterialDiagnostic(A.DocumentToken document, A.ApplyId apply, ulong generation,
         ViewportCamera camera, RenderLookExtent extent, MaterialDiagnosticTarget target, ViewportStamp? viewport, string[] paths)
     {
@@ -691,6 +697,11 @@ public static partial class Codec
                 parsed.Paths[0], parsed.Paths[1], parsed.Stamp) : null;
 
     public static NormalRoughnessDiagnosticRequest? DecodeNormalRoughnessDiagnosticRequest(JsonValue value) =>
+        DecodeMaterialDiagnostic(value, 3) is { } parsed
+            ? new(parsed.Document, parsed.Apply, parsed.Generation, parsed.Camera, parsed.Size, parsed.Target,
+                parsed.Paths[0], parsed.Paths[1], parsed.Paths[2], parsed.Stamp) : null;
+
+    public static MetallicEnvironmentDiagnosticRequest? DecodeMetallicEnvironmentDiagnosticRequest(JsonValue value) =>
         DecodeMaterialDiagnostic(value, 3) is { } parsed
             ? new(parsed.Document, parsed.Apply, parsed.Generation, parsed.Camera, parsed.Size, parsed.Target,
                 parsed.Paths[0], parsed.Paths[1], parsed.Paths[2], parsed.Stamp) : null;
@@ -767,6 +778,36 @@ public static partial class Codec
             return null;
         return new(request.Document, request.Apply, request.Generation, request.Target, normalMap, packedMap, factor,
             shaded, normal, roughness);
+    }
+
+    public static MetallicEnvironmentDiagnosticTriplet? DecodeMetallicEnvironmentDiagnosticTriplet(
+        JsonValue value, MetallicEnvironmentDiagnosticRequest request)
+    {
+        if (!Exact(value, 8) || value.Find("document") is not { } doc || DecodeDocumentToken(doc) != request.Document ||
+            value.Find("applyId") is not { IsString: true } a || a.AsString != request.Apply.ToString() ||
+            value.Find("generation") is not { } g || DecodeUInt64(g) != request.Generation ||
+            value.Find("target") is not { } t || DecodeMaterialDiagnosticTarget(t) != request.Target ||
+            value.Find("environment") is not { } environment || !Exact(environment, 2) ||
+            environment.Find("state") is not { IsString: true, AsString: "Ibl" or "NoEnvironment" } state ||
+            environment.Find("asset") is not { } asset || value.Find("packedMap") is not { } p ||
+            value.Find("metallicFactor") is not { } scalar || DecodeFloat(scalar) is not float factor ||
+            !float.IsFinite(factor) || factor is < 0 or > 1 ||
+            value.Find("captures") is not { IsArray: true } captures || captures.Items.Count != 3)
+            return null;
+        var environmentAsset = asset.IsNull ? null : DecodeAsset(asset);
+        var packedMap = p.IsNull ? null : DecodeAsset(p);
+        if ((!asset.IsNull && environmentAsset is not { IsNil: false }) || (!p.IsNull && packedMap is not { IsNil: false }))
+            return null;
+        var normal = ReadMaterialDiagnosticFrame(captures.Items[0], "normal", request.NormalPath, request.Extent);
+        var control = ReadMaterialDiagnosticFrame(captures.Items[1], "withoutTargetEnvironmentSpecular",
+            request.WithoutTargetEnvironmentSpecularPath, request.Extent);
+        var metallic = ReadMaterialDiagnosticFrame(captures.Items[2], "metallic", request.MetallicPath, request.Extent);
+        if (normal is null || control is null || metallic is null ||
+            !normal.Data.View.SequenceEqual(control.Data.View) || !normal.Data.View.SequenceEqual(metallic.Data.View) ||
+            !normal.Data.Projection.SequenceEqual(control.Data.Projection) || !normal.Data.Projection.SequenceEqual(metallic.Data.Projection))
+            return null;
+        return new(request.Document, request.Apply, request.Generation, request.Target, packedMap, factor,
+            state.AsString == "Ibl", environmentAsset, normal, control, metallic);
     }
 
     public static JsonValue Encode(DirectionalShadowDiagnosticRequest request)

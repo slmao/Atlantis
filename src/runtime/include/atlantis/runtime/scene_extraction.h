@@ -468,6 +468,9 @@ struct RenderableExtractionInput {
 // Every entity with a Renderable, in node order. One call per frame feeds both
 // the referenced-material list and the DrawItem walk.
 [[nodiscard]] std::vector<RenderableExtractionInput> collectRenderables(atlantis::world::BakedScene& scene);
+// The offscreen target substitution also needs the identity before assembling each draw.
+[[nodiscard]] std::vector<std::pair<atlantis::world::ecs::EntityId, RenderableExtractionInput>>
+collectCaptureRenderableOccurrences(atlantis::world::BakedScene& scene);
 [[nodiscard]] std::vector<RenderableExtractionInput> collectVisibleRenderables(
     atlantis::world::BakedScene& scene, const std::function<bool(atlantis::world::ecs::EntityId)>& visible);
 
