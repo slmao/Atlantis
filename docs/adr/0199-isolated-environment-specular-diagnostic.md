@@ -1,6 +1,7 @@
 # ADR 0199 — Isolated Environment Specular Diagnostic
 
-- **Status:** Proposed
+- **Status:** Accepted
+- **Acceptance:** [Maintainer joint approval of a38a3a26](https://github.com/slmao/Atlantis/pull/469#issuecomment-7240001806) on 2026-11-28.
 - **Date:** 2026-11-28
 - **Deciders:** Atlantis maintainer
 - **Related Spec:** [Spec 0153](../specs/0153-metal-environment-diagnostics.md)

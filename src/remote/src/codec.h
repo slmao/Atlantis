@@ -161,6 +161,11 @@ class OwnedSchema {
 [[nodiscard]] Value encode(const connection::NormalRoughnessDiagnosticTriplet& result);
 [[nodiscard]] std::optional<connection::NormalRoughnessDiagnosticTriplet> decodeNormalRoughnessDiagnosticTriplet(
     const Value& value, const connection::NormalRoughnessDiagnosticRequest& request);
+[[nodiscard]] Value encode(const connection::MetallicEnvironmentDiagnosticRequest& request);
+[[nodiscard]] std::optional<connection::MetallicEnvironmentDiagnosticRequest> decodeMetallicEnvironmentDiagnosticRequest(const Value& value);
+[[nodiscard]] Value encode(const connection::MetallicEnvironmentDiagnosticTriplet& result);
+[[nodiscard]] std::optional<connection::MetallicEnvironmentDiagnosticTriplet> decodeMetallicEnvironmentDiagnosticTriplet(
+    const Value& value, const connection::MetallicEnvironmentDiagnosticRequest& request);
 [[nodiscard]] Value encode(const connection::MaterialDiagnosticRequest& request);
 [[nodiscard]] std::optional<connection::MaterialDiagnosticRequest> decodeMaterialDiagnosticRequest(const Value& value);
 [[nodiscard]] Value encode(const connection::MaterialDiagnosticPair& pair);

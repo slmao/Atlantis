@@ -352,11 +352,15 @@ float4 fragmentMain(Varying input) : SV_Target {
     float3 kD = (float3(1.0, 1.0, 1.0) - Fibl) * (1.0 - metallic);
     float3 irradiance = max(evaluateIrradianceSH(N), float3(0.0, 0.0, 0.0));
     float3 diffuseIbl = kD * baseColor * irradiance / kPi;
+#ifdef ATLANTIS_OMIT_TARGET_ENVIRONMENT_SPECULAR
+    const float3 specularIbl = float3(0.0, 0.0, 0.0);
+#else
     float3 R = reflect(-V, N);
     float lod = roughness * (kSpecularMipCount - 1.0);
     float3 prefiltered = environmentSampler.SampleLevel(R, lod).rgb;
     float2 dfg = dfgLutSampler.Sample(float2(NdotV, roughness)).rg;
     float3 specularIbl = prefiltered * (F0 * dfg.x + dfg.y);
+#endif
     #ifdef ATLANTIS_OCCLUSION
     accumulated += occlusionSampler.Sample(input.uv).r * (diffuseIbl + specularIbl);
     #else

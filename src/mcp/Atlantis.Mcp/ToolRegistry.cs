@@ -223,6 +223,9 @@ internal sealed partial class ToolRegistry(IAtlantisSession session)
             "Locate the unique front Blend binding at a settled bookmark pixel.", ControlModel, ToolSchemas.GlassDiagnostic(false)),
         Declare("control.capture_glass_diagnostic", "control.captureGlassDiagnostic",
             "Capture normal shading and isolated Blend Alpha for a verified foreground slot.", ControlModel, ToolSchemas.GlassDiagnostic(true)),
+        Declare("control.capture_metallic_environment_diagnostic", "control.captureMetallicEnvironmentDiagnostic",
+            "Compare shading with and without one opaque slot's environment specular and capture effective metallic.",
+            ControlModel, ToolSchemas.MaterialDiagnosticCapture(3)),
         Declare("control.capture_normal_roughness_diagnostic", "control.captureNormalRoughnessDiagnostic",
             "Capture normal shading, world-space shading normal and effective roughness for one verified slot.", ControlModel,
             ToolSchemas.MaterialDiagnosticCapture(3)),
@@ -320,6 +323,8 @@ internal sealed partial class ToolRegistry(IAtlantisSession session)
             if (mapping.Method == "control.captureMaterialDiagnostic") return CaptureMaterialDiagnostic(wireParameters);
             if (mapping.Method == "control.pickGlassMaterialBinding") return GlassDiagnostic(wireParameters, false);
             if (mapping.Method == "control.captureGlassDiagnostic") return GlassDiagnostic(wireParameters, true);
+            if (mapping.Method == "control.captureMetallicEnvironmentDiagnostic")
+                return CaptureMetallicEnvironmentDiagnostic(wireParameters);
             if (mapping.Method == "control.captureNormalRoughnessDiagnostic") return CaptureNormalRoughnessDiagnostic(wireParameters);
             if (mapping.Method == "control.captureRenderLook") return CaptureRenderLook(wireParameters);
             if (mapping.Method == "control.pickAlignmentFaces") return PickAlignmentFaces(wireParameters);
@@ -709,6 +714,33 @@ internal sealed partial class ToolRegistry(IAtlantisSession session)
         if (result.Find("ok") is { } pair && Codec.DecodeMaterialDiagnosticPair(pair, request) is not null)
             return Forward(result, false);
         return Error("ProtocolError: capture outcome unknown. Verify both output paths before retrying.");
+    }
+
+    private CallToolResult CaptureMetallicEnvironmentDiagnostic(JsonValue parameters)
+    {
+        if (Codec.DecodeMetallicEnvironmentDiagnosticRequest(parameters) is not { } request)
+            return Error("InvalidArguments: expected a verified binding and bounded capture.");
+        var status = session.Request("control.status", JsonValue.NewObject());
+        if (status.Find("error") is { } failure) return Forward(failure, true);
+        if (status.Find("result") is not { } value || Codec.DecodeStatus(value) is not { } runtime)
+            return Error("ProtocolError: malformed control status.");
+        if (!runtime.SupportsMetallicEnvironmentDiagnosticCapture)
+            return Forward(JsonValue.NewObject().Set("err", JsonValue.String("Unsupported")), true);
+        string guidance = "Capture outcome unknown. Confirm the request finished and check all three paths before retrying: " +
+            $"{request.NormalPath}, {request.WithoutTargetEnvironmentSpecularPath}, {request.MetallicPath}.";
+        bool mayHaveSent = false;
+        JsonValue response;
+        try { response = session.Request("control.captureMetallicEnvironmentDiagnostic", Codec.Encode(request), out mayHaveSent); }
+        catch (RemoteException transport) { return Error(transport.Message + (mayHaveSent ? " " + guidance : "")); }
+        if (response.Find("error") is { } error)
+            return Forward(JsonValue.NewObject().Set("error", error).Set("guidance", JsonValue.String(guidance)), true);
+        if (response.Find("result") is not { IsObject: true } result || result.Members.Count != 1)
+            return Error("ProtocolError: " + guidance);
+        if (result.Find("err") is { } refusal && Codec.DecodeRenderLookCaptureError(refusal) is not null)
+            return Forward(result, true);
+        if (result.Find("ok") is { } triplet && Codec.DecodeMetallicEnvironmentDiagnosticTriplet(triplet, request) is not null)
+            return Forward(result, false);
+        return Error("ProtocolError: " + guidance);
     }
 
     private CallToolResult CaptureNormalRoughnessDiagnostic(JsonValue parameters)

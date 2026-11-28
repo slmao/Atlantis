@@ -280,6 +280,7 @@ if(WIN32)
   add_subdirectory(shaders/base_color_diagnostic)
   add_subdirectory(shaders/glass_opacity_diagnostic)
   add_subdirectory(shaders/normal_roughness_diagnostic)
+  add_subdirectory(shaders/metallic_environment_diagnostic)
 endif()
 endif()
 # Plan 0013 Section D1: must come after add_subdirectory(assets),

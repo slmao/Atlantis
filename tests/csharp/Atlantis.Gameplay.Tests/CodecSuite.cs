@@ -267,6 +267,8 @@ public static class CodecSuite
                 ? Json.Write(Codec.Encode(glass)) : null;
             case "NormalRoughnessDiagnosticRequest": return Codec.DecodeNormalRoughnessDiagnosticRequest(wire) is { } request
                 ? W(Codec.Encode(request)) : null;
+            case "MetallicEnvironmentDiagnosticRequest": return Codec.DecodeMetallicEnvironmentDiagnosticRequest(wire) is { } metallic
+                ? W(Codec.Encode(metallic)) : null;
             case "StepRequest": return Codec.DecodeStepRequest(wire) is StepRequest r ? W(Codec.Encode(r)) : null;
             case "FrameReport": return Codec.DecodeFrameReport(wire) is FrameReport fr ? W(Codec.Encode(fr)) : null;
             case "DiagnosticBatch":

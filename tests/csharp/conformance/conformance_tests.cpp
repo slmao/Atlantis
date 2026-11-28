@@ -443,6 +443,12 @@ void authoringVectors(std::vector<Vector>& out) {
   out.push_back({"pick.glass", "GlassObservation", codec::encode(glass)});
   out.push_back({"capture.glass", "GlassDiagnosticRequest", codec::encode(connection::GlassDiagnosticRequest{
       glass, {kEntity, kAsset, kAsset}, {"D:/normal.png", "D:/alpha.png"}})});
+  diagnosticStatus.supportsMetallicEnvironmentDiagnosticCapture = true;
+  out.push_back({"status.metallic_environment", "RuntimeStatus", codec::encode(diagnosticStatus)});
+  const connection::MetallicEnvironmentDiagnosticRequest metallic{
+      {kEntity, 7}, {kEntity.bytes}, 4, observation, {960, 540}, {kEntity, kAsset, kAsset},
+      {"D:/normal.png", "D:/control.png", "D:/metallic.png"}, {}};
+  out.push_back({"capture.metallic_environment", "MetallicEnvironmentDiagnosticRequest", codec::encode(metallic)});
   out.push_back({"step.plain", "StepRequest", codec::encode(connection::StepRequest{1, std::nullopt})});
   out.push_back({"step.image", "StepRequest",
                  codec::encode(connection::StepRequest{3, std::string("C:\\captures\\beacon \"k\" \xc3\xa9.png")})});

@@ -481,6 +481,26 @@ public sealed class RemoteControl
         }
     }
 
+    public MetallicEnvironmentDiagnosticResult CaptureMetallicEnvironmentDiagnostic(MetallicEnvironmentDiagnosticRequest request)
+    {
+        const string method = "control.captureMetallicEnvironmentDiagnostic";
+        if (!request.Extent.IsValid) return new(null, RenderLookCaptureError.InvalidRequest);
+        if (!Status().SupportsMetallicEnvironmentDiagnosticCapture) return new(null, RenderLookCaptureError.Unsupported);
+        var id = _session.Send(method, Codec.Encode(request));
+        try
+        {
+            var outcome = _session.InBand<MetallicEnvironmentDiagnosticTriplet, RenderLookCaptureError>(
+                _session.AwaitResult(id), method,
+                value => Codec.DecodeMetallicEnvironmentDiagnosticTriplet(value, request), Codec.DecodeRenderLookCaptureError);
+            return outcome.IsOk ? new(outcome.Value, null) : new(null, outcome.Error);
+        }
+        catch (RemoteException error)
+        {
+            throw new RemoteException(error.Error, "Metallic environment capture outcome unknown. Check all three paths and confirm " +
+                $"the request finished before retrying: {request.NormalPath}, {request.WithoutTargetEnvironmentSpecularPath}, {request.MetallicPath}. " + error.Message);
+        }
+    }
+
     public NormalRoughnessDiagnosticResult CaptureNormalRoughnessDiagnostic(NormalRoughnessDiagnosticRequest request)
     {
         const string method = "control.captureNormalRoughnessDiagnostic";

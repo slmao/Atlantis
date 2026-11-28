@@ -208,6 +208,53 @@ TEST_CASE("normal and roughness triplet is exact and additive", "[remote][codec]
   CHECK_FALSE(codec::decodeStatus(statusWire)->supportsNormalRoughnessDiagnosticCapture);
 }
 
+TEST_CASE("metallic and environment triplet is exact and additive", "[remote][codec]") {
+  namespace c = atlantis::connection;
+  c::ViewportCamera camera{};
+  camera.worldMatrix = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,5,1};
+  camera.fovYRadians = 1;
+  camera.nearZ = 0.1f;
+  camera.farZ = 100;
+  const c::MetallicEnvironmentDiagnosticRequest request{{entity(1), 7}, {entity(2).bytes}, 4, camera,
+      {960, 540}, {entity(3), asset(4), asset(5)}, {"normal.png", "control.png", "metallic.png"}, {}};
+  const auto wire = overTheWire(codec::encode(request));
+  const auto decoded = codec::decodeMetallicEnvironmentDiagnosticRequest(wire);
+  REQUIRE(decoded);
+  CHECK(decoded->paths == request.paths);
+  CHECK_FALSE(codec::decodeMaterialDiagnosticRequest(wire));
+  auto malformed = wire;
+  malformed.set("extra", atlantis::connection::json::Value());
+  CHECK_FALSE(codec::decodeMetallicEnvironmentDiagnosticRequest(malformed));
+  c::MetallicEnvironmentDiagnosticTriplet set{
+      request.document, request.apply, request.generation, request.target, asset(6), 0.5f, true, asset(7), {}, {}};
+  for (std::size_t i = 0; i < set.images.size(); ++i) set.images[i] = {request.paths[i], 960, 540};
+  auto reply = overTheWire(codec::encode(set));
+  const auto parsed = codec::decodeMetallicEnvironmentDiagnosticTriplet(reply, request);
+  REQUIRE(parsed);
+  CHECK(parsed->packedMap == asset(6));
+  CHECK(parsed->usesEnvironmentSpecular);
+  CHECK(parsed->environmentAsset == asset(7));
+  set.usesEnvironmentSpecular = false;
+  const auto directOnly = codec::decodeMetallicEnvironmentDiagnosticTriplet(codec::encode(set), request);
+  REQUIRE(directOnly);
+  CHECK_FALSE(directOnly->usesEnvironmentSpecular);
+  CHECK(directOnly->environmentAsset == asset(7));
+  reply.set("metallicFactor", atlantis::connection::json::Value::number(2.0f));
+  CHECK_FALSE(codec::decodeMetallicEnvironmentDiagnosticTriplet(reply, request));
+  set.frames[2].projection[0] = 1;
+  CHECK_FALSE(codec::decodeMetallicEnvironmentDiagnosticTriplet(codec::encode(set), request));
+  set.frames[2].projection[0] = 0;
+  set.images[2].path = request.paths[1];
+  CHECK_FALSE(codec::decodeMetallicEnvironmentDiagnosticTriplet(codec::encode(set), request));
+  c::RuntimeStatus status{};
+  status.supportsMetallicEnvironmentDiagnosticCapture = true;
+  CHECK(codec::decodeStatus(overTheWire(codec::encode(status))) == status);
+  auto statusWire = codec::encode(status);
+  statusWire.set("supportsMetallicEnvironmentDiagnosticCapture", atlantis::connection::json::Value::string("true"));
+  REQUIRE(codec::decodeStatus(statusWire));
+  CHECK_FALSE(codec::decodeStatus(statusWire)->supportsMetallicEnvironmentDiagnosticCapture);
+}
+
 TEST_CASE("glass diagnostics correlate the bookmark pixel and exact output roles", "[remote][codec]") {
   namespace c = atlantis::connection;
   using c::json::Value;

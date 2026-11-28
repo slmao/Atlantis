@@ -1210,6 +1210,30 @@ ordered `output` rows. MCP exposes the exact
 `control.pick_glass_material_binding` and `control.capture_glass_diagnostic`
 tools. Other capture and pick methods retain their existing wire shapes.
 
+### Metallic and environment specular diagnostic capture
+
+`control.capture_metallic_environment_diagnostic` (Spec 0153, ADR-0199)
+is available when `control.status.supportsMetallicEnvironmentDiagnosticCapture`
+is the boolean `true`. Its request has the same exact members as the normal and
+roughness diagnostic. The three fresh absolute paths are ordered `normal`,
+`withoutTargetEnvironmentSpecular`, then `metallic`. The correlated response
+repeats `document`, `applyId`, `generation` and `target`, and includes
+`packedMap` (GUID or null), `metallicFactor` (0–1), `environment` and
+the three ordered `captures`. Each capture has identical view and projection
+matrices, the requested dimensions and its own path.
+
+`environment` has exactly `state` (`Ibl` or `NoEnvironment`) and `asset`
+(the effective environment GUID or null). The state describes whether the
+selected draw uses environment specular. A DirectLit realization can report
+`NoEnvironment` while the scene draws a sky from an environment asset.
+In that case the two shaded PNGs are identical. In the IBL case the second
+PNG removes only the selected draw's environment specular term. Metallic is
+the clamped factor times the linear packed texture B sample, with a default
+factor of 1 when unspecified and a sample of 1 when unbound. The metallic PNG
+uses opaque grayscale for covered fragments and transparent pixels elsewhere.
+A failed or lost receipt follows the render-look capture failure and output
+ownership rules above.
+
 ### Directional shadow diagnostic capture
 
 `control.status` advertises the optional true

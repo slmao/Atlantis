@@ -23,6 +23,7 @@ internal static partial class Program
         "control.capture_normal_roughness_diagnostic",
         "control.pick_glass_material_binding",
         "control.capture_glass_diagnostic",
+        "control.capture_metallic_environment_diagnostic",
     });
 
     private static (string Tool, string Args, string Commands)[] CompositionCases =>
@@ -45,8 +46,8 @@ internal static partial class Program
 
     private static void CompositionChecks(string repo)
     {
-        Check(ToolRegistry.AllMappings.Length == 103 && ToolRegistry.AllMappings.Select(m => m.Tool.Name).Distinct().Count() == 103,
-            "103 unique approved tools including both glass diagnostic operations");
+        Check(ToolRegistry.AllMappings.Length == 104 && ToolRegistry.AllMappings.Select(m => m.Tool.Name).Distinct().Count() == 104,
+            "104 unique approved tools including metallic and environment diagnostics");
         FakeSession oldCapture = new() { Response =
             $$$"""{"result":{"paused":false,"frame":5,"scene":"{{{Entity}}}","sceneGeneration":1}}""" };
         JsonValue values = JsonValue.NewArray();
@@ -97,6 +98,10 @@ internal static partial class Program
         Check(new ToolRegistry(legacyTriplet).Invoke(
                 Request("control.capture_normal_roughness_diagnostic", Json.Write(diagnosticArguments))).IsError == true &&
             legacyTriplet.Calls.Single().Method == "control.status", "triplet refuses an older host before sending");
+        var legacyMetallic = new FakeSession { Response = diagnosticLegacy.Response };
+        Check(new ToolRegistry(legacyMetallic).Invoke(
+                Request("control.capture_metallic_environment_diagnostic", Json.Write(diagnosticArguments))).IsError == true &&
+            legacyMetallic.Calls.Single().Method == "control.status", "metallic capture refuses an older host before sending");
         var glass = JsonValue.NewObject()
             .Set("document", diagnosticArguments.Find("document")!).Set("applyId", JsonValue.String(Entity))
             .Set("generation", JsonValue.Number(1UL)).Set("camera", Json.Parse(Camera))

@@ -151,7 +151,10 @@ public sealed partial class MainWindow
         _materialDiagnosticWindow?.Close();
     }
 
-    private void CompareMaterialDiagnostic(LocatedMaterialBinding binding, Button action, bool normalRoughness = false)
+    private enum MaterialDiagnosticMode { BaseColor, NormalRoughness, MetallicEnvironment }
+
+    private void CompareMaterialDiagnostic(LocatedMaterialBinding binding, Button action,
+        MaterialDiagnosticMode mode = MaterialDiagnosticMode.BaseColor)
     {
         if (!CanUseLocatedMaterial(binding) || _worker is not { } worker || _activeBookmark is not { } bookmark ||
             !_bistroReady || !BookmarkProjectionCurrent || _bookmarkProjection != binding.Request.SceneGeneration ||
@@ -170,12 +173,18 @@ public sealed partial class MainWindow
             CanUseLocatedMaterial(binding) && _bistroReady && BookmarkProjectionCurrent;
 
         string stem = Path.Combine(_workDirectory, "material-diagnostic-" + Guid.NewGuid().ToString("N"));
-        string[] paths = normalRoughness
-            ? [stem + "-shaded.png", stem + "-shading-normal.png", stem + "-roughness.png"]
-            : [stem + "-normal.png", stem + "-base-color.png"];
+        string[] paths = mode switch
+        {
+            MaterialDiagnosticMode.NormalRoughness => [stem + "-shaded.png", stem + "-shading-normal.png", stem + "-roughness.png"],
+            MaterialDiagnosticMode.MetallicEnvironment => [stem + "-normal.png", stem + "-without-specular.png", stem + "-metallic.png"],
+            _ => [stem + "-normal.png", stem + "-base-color.png"]
+        };
         action.IsEnabled = false;
         _editLine.Text = "Capturing the settled material binding…";
-        if (normalRoughness)
+        if (mode == MaterialDiagnosticMode.MetallicEnvironment)
+            worker.CaptureMetallicEnvironmentDiagnostic(binding, bookmark.View, paths[0], paths[1], paths[2], (set, message) =>
+                Show(set is null ? null : images => BuildMetallicEnvironmentDiagnostic(binding, bookmark.View, set, images), message));
+        else if (mode == MaterialDiagnosticMode.NormalRoughness)
             worker.CaptureNormalRoughnessDiagnostic(binding, bookmark.View, paths[0], paths[1], paths[2], (set, message) =>
                 Show(set is null ? null : images => BuildNormalRoughnessDiagnostic(binding, bookmark.View, set, images), message));
         else
@@ -255,16 +264,37 @@ public sealed partial class MainWindow
             ["Normal shading", "Shading normal · world XYZ", "Roughness · linear 0–1"], images);
     }
 
+    private static Window BuildMetallicEnvironmentDiagnostic(LocatedMaterialBinding binding, ViewportObservation view,
+        MetallicEnvironmentDiagnosticTriplet set, Bitmap[] images)
+    {
+        var identity = EditorVisuals.Secondary($"{binding.Name} · {MaterialBindingPick.Slot} · {set.Target.Material}");
+        var inputs = EditorVisuals.Secondary(FormattableString.Invariant(
+            $"Metallic factor {set.MetallicFactor:G4} · {(set.PackedMap is { } map ? "Linear B × factor · " + map : "Factor only")}"));
+        var state = set.UsesEnvironmentSpecular
+            ? $"Environment specular active · {set.EnvironmentAsset}"
+            : $"No active environment specular for this slot. Shaded images match. Environment {set.EnvironmentAsset?.ToString() ?? "None"}.";
+        var conditions = EditorVisuals.Secondary(
+            $"Revision {set.Document.DocumentRevision} · Projection {set.Generation} · {view.Extent.Width} × {view.Extent.Height}\n{state}");
+        var treatment = EditorVisuals.Secondary(
+            "The shaded pair keeps direct highlights, diffuse lighting and camera effects. Bloom may spread a change beyond the surface. " +
+            "Metallic is linear grayscale. The checkerboard marks pixels outside the isolated surface.");
+        foreach (var block in new[] { identity, inputs, conditions, treatment }) block.TextWrapping = TextWrapping.Wrap;
+        return BuildDiagnosticComparison("Metallic and Environment Specular Diagnostic",
+            EditorVisuals.Stack(6, identity, inputs, conditions, treatment),
+            ["Normal shading", "Without target environment specular", "Metallic · linear 0–1"], images,
+            CheckerBackground(), diagnosticIndex: 2);
+    }
+
     private static Window BuildDiagnosticComparison(string title, string controlLabel, StackPanel summary,
         Bitmap normal, Bitmap control) =>
         BuildDiagnosticComparison(title, summary, ["Normal shading", controlLabel], [normal, control]);
 
     private static Window BuildDiagnosticComparison(string title, StackPanel summary, string[] labels, Bitmap[] images,
-        IBrush? diagnosticBackground = null)
+        IBrush? diagnosticBackground = null, int diagnosticIndex = 1)
     {
         var views = images.Select(bitmap => new Image { Source = bitmap, Stretch = Stretch.Uniform, Height = 350 }).ToArray();
         var cells = views.Select((view, i) => EditorVisuals.Stack(6, EditorVisuals.Heading(labels[i]),
-            new Border { Background = i == 1 ? diagnosticBackground ?? Brushes.DimGray : Brushes.DimGray, Child = view })).ToArray();
+            new Border { Background = i == diagnosticIndex ? diagnosticBackground ?? Brushes.DimGray : Brushes.DimGray, Child = view })).ToArray();
         var columns = EditorVisuals.Columns(string.Join(",", labels.Select(_ => "*")), cells);
         columns.ColumnSpacing = 12;
         summary.Children.Add(columns);

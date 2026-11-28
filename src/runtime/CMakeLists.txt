@@ -414,7 +414,10 @@ if(WIN32)
     ATLANTIS_RUNTIME_NORMAL_ROUGHNESS_SHADER_DIR="${ATLANTIS_NORMAL_ROUGHNESS_SHADER_OUTPUT_DIR}")
   target_compile_definitions(atlantis_runtime PRIVATE
     ATLANTIS_RUNTIME_GLASS_OPACITY_SHADER_DIR="${ATLANTIS_glass_opacity_diagnostic_SHADER_OUTPUT_DIR}")
-  add_dependencies(atlantis_runtime base_color_diagnostic_shaders glass_opacity_diagnostic_shaders
+  target_compile_definitions(atlantis_runtime PRIVATE
+    ATLANTIS_RUNTIME_METALLIC_ENVIRONMENT_SHADER_DIR="${ATLANTIS_METALLIC_ENVIRONMENT_SHADER_OUTPUT_DIR}")
+  add_dependencies(atlantis_runtime ${ATLANTIS_METALLIC_ENVIRONMENT_SHADER_TARGETS}
+    base_color_diagnostic_shaders glass_opacity_diagnostic_shaders
     normal_roughness_shading_normal_shaders normal_roughness_shading_normal_map_shaders
     normal_roughness_roughness_shaders normal_roughness_roughness_map_shaders)
 endif()

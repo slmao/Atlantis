@@ -484,6 +484,14 @@ namespace ac = atlantis::connection::authoring;
     if (result.isOk()) return Outcome::Ok(codec::ok(codec::encode(result.value())));
     return Outcome::Ok(codec::err(Value::string(std::string(atlantis::connection::toString(result.error())))));
   }
+  if (method == "control.captureMetallicEnvironmentDiagnostic") {
+    const auto request = codec::decodeMetallicEnvironmentDiagnosticRequest(p);
+    using E = atlantis::connection::RenderLookCaptureError;
+    const auto result = request ? control.captureMetallicEnvironmentDiagnostic(*request)
+                                : atlantis::connection::MetallicEnvironmentDiagnosticResult::Err(E::InvalidRequest);
+    if (result.isOk()) return Outcome::Ok(codec::ok(codec::encode(result.value())));
+    return Outcome::Ok(codec::err(Value::string(std::string(atlantis::connection::toString(result.error())))));
+  }
   if (method == "control.captureRenderLook") {
     using E = atlantis::connection::RenderLookCaptureError;
     const auto request = codec::decodeRenderLookCaptureRequest(p);

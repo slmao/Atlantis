@@ -440,6 +440,27 @@ class RemoteControl final : public atlantis::connection::RuntimeControl {
     return R::Err(E::OutcomeUnknown);
   }
 
+  atlantis::connection::MetallicEnvironmentDiagnosticResult captureMetallicEnvironmentDiagnostic(
+      const atlantis::connection::MetallicEnvironmentDiagnosticRequest& request) override {
+    using R = atlantis::connection::MetallicEnvironmentDiagnosticResult;
+    using E = atlantis::connection::RenderLookCaptureError;
+    if (!request.extent.valid()) return R::Err(E::InvalidRequest);
+    if (!status().supportsMetallicEnvironmentDiagnosticCapture)
+      return R::Err(state_->failure ? E::Unavailable : E::Unsupported);
+    const auto id = state_->send("control.captureMetallicEnvironmentDiagnostic", codec::encode(request));
+    if (id == 0) return R::Err(E::Unavailable);
+    const auto envelope = state_->awaitResponse(id);
+    const auto* result = envelope ? envelope->find("result") : nullptr;
+    if (result && !envelope->find("error") && result->isObject() && result->asObject().size() == 1) {
+      if (const auto* ok = result->find("ok"))
+        if (auto pair = codec::decodeMetallicEnvironmentDiagnosticTriplet(*ok, request)) return R::Ok(std::move(*pair));
+      if (const auto* err = result->find("err"))
+        if (const auto failure = codec::decodeRenderLookCaptureError(*err)) return R::Err(*failure);
+      state_->fail(RemoteError::ProtocolError);
+    }
+    return R::Err(E::OutcomeUnknown);
+  }
+
   atlantis::connection::NormalRoughnessDiagnosticResult captureNormalRoughnessDiagnostic(
       const atlantis::connection::NormalRoughnessDiagnosticRequest& request) override {
     using R = atlantis::connection::NormalRoughnessDiagnosticResult;

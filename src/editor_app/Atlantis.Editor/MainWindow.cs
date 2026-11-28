@@ -2074,7 +2074,15 @@ public sealed partial class MainWindow : Window
             e.Handled = true;
             _editLine.Text = "Finish the current draft or gesture before comparing material inputs.";
         }, RoutingStrategies.Tunnel);
-        normalRoughness.Click += (_, _) => CompareMaterialDiagnostic(binding, normalRoughness, normalRoughness: true);
+        normalRoughness.Click += (_, _) => CompareMaterialDiagnostic(binding, normalRoughness, MaterialDiagnosticMode.NormalRoughness);
+        var metallic = new Button { Content = "Compare Metallic & Environment Specular" };
+        metallic.AddHandler(PointerPressedEvent, (_, e) =>
+        {
+            if (!BistroLocatorProtected()) return;
+            e.Handled = true;
+            _editLine.Text = "Finish the current draft or gesture before comparing material inputs.";
+        }, RoutingStrategies.Tunnel);
+        metallic.Click += (_, _) => CompareMaterialDiagnostic(binding, metallic, MaterialDiagnosticMode.MetallicEnvironment);
         copyNote.Click += async (_, _) =>
         {
             if (_publishedMaterialCopy is not { } review || review.Scene != binding.Scene ||
@@ -2106,7 +2114,7 @@ public sealed partial class MainWindow : Window
                 Content = EditorVisuals.Details(string.Join("\n", binding.KnownUses))
             }),
             EditorVisuals.Secondary("A shared edit affects every use after activation, including uses outside this document."),
-            diagnose, normalRoughness, EditorVisuals.Actions(edit, duplicate), copyNote, note, replace));
+            diagnose, normalRoughness, metallic, EditorVisuals.Actions(edit, duplicate), copyNote, note, replace));
     }
 
     private void OpenLocatedMaterial(MaterialMode mode, LocatedMaterialBinding binding, Button origin)

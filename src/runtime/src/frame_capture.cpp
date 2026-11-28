@@ -45,6 +45,7 @@
 #include <cstring>
 #include <span>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #if defined(_WIN32)
@@ -76,6 +77,7 @@ struct RenderLookResources {
   std::unique_ptr<rhi::OffscreenTarget> output;
   std::unique_ptr<rhi::RenderTarget> target;
   std::unique_ptr<rhi::Pipeline> diagnosticPipeline;
+  std::unique_ptr<renderer::Material> substitutedMaterial;
 };
 
 struct CaptureVariant {
@@ -84,6 +86,7 @@ struct CaptureVariant {
   std::vector<DrawItem> items;
   std::vector<rhi::Pipeline*> pipelines;
   bool omitDirectionalShadowCasters = false;
+  std::span<const DrawItem> originalShadowCasters{};
 };
 
 connection::FrameData toFrameData(const FrameLightingData& lighting, const CameraMatrices& camera,
@@ -282,7 +285,8 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::checkCaptu
 
 std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNormalFrames(
     rhi::Extent2D extent, const CameraMatrices& camera, std::span<detail::CaptureVariant> variants,
-    std::span<std::vector<std::uint8_t>> pngs, const BootstrapConfig& config) {
+    std::span<std::vector<std::uint8_t>> pngs, const BootstrapConfig& config,
+    std::unique_ptr<renderer::Material> substitutedMaterial) {
   using E = connection::RenderLookCaptureError;
   const auto bytes = static_cast<std::size_t>(extent.width) * extent.height * 4;
   auto& output = isSrgbFormat(*lastSeenFormat_) ? outputTransformSrgbPipeline_ : outputTransformUnormPipeline_;
@@ -292,6 +296,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     return variant.camera.camera.bloom.strength > 0.0f;
   });
   auto scratch = std::make_shared<detail::RenderLookResources>();
+  scratch->substitutedMaterial = std::move(substitutedMaterial);
   if (wantsBloom && !bloomPipelines_.front()) {
     auto localPipelines = createRenderLookBloomPipelines(config);
     if (!localPipelines) return E::Unavailable;
@@ -360,7 +365,8 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     }
     const auto position = extractCameraWorldPosition(active.worldMatrix);
     const auto casters = variant.omitDirectionalShadowCasters || variant.lighting.directionalLightCount == 0
-        ? std::span<const DrawItem>{} : std::span(variant.items);
+        ? std::span<const DrawItem>{}
+        : (variant.originalShadowCasters.empty() ? std::span(variant.items) : variant.originalShadowCasters);
     renderer_.drawFrame(*commands.value(), *scratch->target, *scratch->depth, *scratch->camera, variant.items,
         rhi::ResourceState::TransferSource, *scratch->hdr, *fullscreenTriangleVertexBuffer_,
         *fullscreenTriangleIndexBuffer_, *output, *outputTransformSampler_, active.camera.exposureCompensationEv,
@@ -552,13 +558,14 @@ struct MaterialDiagnosticBasis {
   const asset_system::MaterialAssetData* recipe;
   CameraMatrices camera;
   CaptureVariant normal;
+  std::optional<std::size_t> drawOrdinal;
 };
 }  // namespace detail
 
 Result<detail::MaterialDiagnosticBasis, connection::RenderLookCaptureError> RuntimeApplication::resolveMaterialDiagnostic(
     const connection::MaterialDiagnosticTarget& requestedTarget, const std::optional<connection::ViewportStamp>& viewport,
     const connection::ViewportCamera& observation, rhi::Extent2D extent, const asset_system::AssetCatalog& catalog,
-    asset_system::MaterialAlphaMode mode) const {
+    asset_system::MaterialAlphaMode mode, bool locateDrawOrdinal) const {
   using E = connection::RenderLookCaptureError;
   using R = Result<detail::MaterialDiagnosticBasis, E>;
   if (!scene_) return R::Err(E::Unavailable);
@@ -588,14 +595,31 @@ Result<detail::MaterialDiagnosticBasis, connection::RenderLookCaptureError> Runt
   if (camera.isErr()) return R::Err(E::InvalidRequest);
   auto view = *active;
   view.worldMatrix = observation.worldMatrix;
-  const auto sceneRenderables = collectRenderables(*scene_);
+  std::vector<RenderableExtractionInput> sceneRenderables;
+  std::optional<std::size_t> drawOrdinal;
+  if (locateDrawOrdinal) {
+    const auto occurrences = collectCaptureRenderableOccurrences(*scene_);
+    sceneRenderables.reserve(occurrences.size());
+    for (const auto& [entity, input] : occurrences) {
+      if (entity == *id) {
+        if (drawOrdinal) return R::Err(E::TargetChanged);
+        drawOrdinal = sceneRenderables.size();
+      }
+      sceneRenderables.push_back(input);
+    }
+    if (!drawOrdinal) return R::Err(E::TargetChanged);
+  } else {
+    sceneRenderables = collectRenderables(*scene_);
+  }
   for (const auto& object : sceneRenderables) {
     if (!meshResourceMap_.contains(object.renderable.meshAsset) ||
         (object.renderable.materialAsset && !materialResourceMap_.contains(*object.renderable.materialAsset)))
       return R::Err(E::Unavailable);
   }
+  auto draws = assembleCaptureDrawItems(sceneRenderables, locateDrawOrdinal ? &drawOrdinal : nullptr);
+  if (locateDrawOrdinal && !drawOrdinal) return R::Err(E::TargetChanged);
   return R::Ok({target.front(), &recipe->second, camera.value(),
-      detail::CaptureVariant{view, lighting.value(), assembleCaptureDrawItems(sceneRenderables), {}}});
+      detail::CaptureVariant{view, lighting.value(), std::move(draws), {}}, drawOrdinal});
 }
 
 connection::GlassBindingPickResult RuntimeApplication::pickGlassMaterialBinding(
@@ -806,6 +830,113 @@ connection::NormalRoughnessDiagnosticResult RuntimeApplication::captureNormalRou
   return R::Ok(std::move(result));
 }
 
+connection::MetallicEnvironmentDiagnosticResult RuntimeApplication::captureMetallicEnvironmentDiagnostic(
+    const connection::MetallicEnvironmentDiagnosticRequest& request, const asset_system::AssetCatalog& catalog,
+    const BootstrapConfig& config, const std::filesystem::path& shaderDirectory) {
+  using E = connection::RenderLookCaptureError;
+  using R = connection::MetallicEnvironmentDiagnosticResult;
+  if (const auto error = checkCaptureAdmission(request.extent, request.generation, request.paths)) return R::Err(*error);
+  const rhi::Extent2D extent{request.extent.width, request.extent.height};
+  auto resolved = resolveMaterialDiagnostic(request.target, request.viewport, request.camera, extent, catalog,
+                                             asset_system::MaterialAlphaMode::Opaque, true);
+  if (resolved.isErr()) return R::Err(resolved.error());
+  auto& basis = resolved.value();
+  const auto& material = *basis.target.material;
+  if (basis.normal.items[*basis.drawOrdinal].material != &material) return R::Err(E::TargetChanged);
+  const auto* packed = material.metallicRoughnessMap();
+  const auto* ao = material.occlusionMap();
+  const bool normal = material.normalMapTexture() != nullptr;
+  std::optional<asset_system::AssetGuid> packedMap;
+  if ((basis.recipe->metallicRoughnessMap != 0) != (packed != nullptr) ||
+      (basis.recipe->normalMapTexture != 0) != normal) return R::Err(E::Unavailable);
+  if (packed) {
+    const auto* record = catalog.find(basis.recipe->metallicRoughnessMap);
+    if (!record || record->type != asset_system::CatalogAssetType::Texture) return R::Err(E::Unavailable);
+    packedMap = record->guid;
+  }
+
+  const auto environment = sceneEnvironment();
+  const bool ibl = material.environmentBinding() == renderer::MaterialEnvironmentBinding::Ibl;
+  // The existing material path uses DirectLit for packed recipes with no AO,
+  // even when the scene has IBL. Report the draw's actual contribution.
+  const bool expectsIbl = environment.enabled && (!packed || basis.recipe->occlusionMap != 0);
+  if (environment.enabled != environmentLightingResources_.has_value() ||
+      ibl != expectsIbl || (ibl && ((basis.recipe->occlusionMap != 0) != (ao != nullptr))))
+    return R::Err(E::Unavailable);
+
+  const std::string_view numeric = packed ? "metallic_map" : "metallic";
+  const auto vertex = readDiagnosticSpirv(shaderDirectory / (std::string(numeric) + ".vert.spv"));
+  const auto fragment = readDiagnosticSpirv(shaderDirectory / (std::string(numeric) + ".frag.spv"));
+  if (!vertex || !fragment) return R::Err(E::Unavailable);
+  constexpr auto format = rhi::Format::Rgba8Unorm;
+  rhi::VertexInputLayout numericLayout{asset_system::kMeshArtifactVertexStrideBytes,
+      {{0, asset_system::kMeshArtifactPositionOffsetBytes, rhi::VertexAttributeFormat::Float3}}};
+  if (packed) numericLayout.attributes.push_back(
+      {1, asset_system::kMeshArtifactUv0OffsetBytes, rhi::VertexAttributeFormat::Float2});
+  auto pipeline = device_->createPipeline({
+      .vertexShader = {vertex->data(), vertex->size()}, .fragmentShader = {fragment->data(), fragment->size()},
+      .vertexInputLayout = std::move(numericLayout), .colorFormat = format, .depthFormat = rhi::DepthFormat::D32Sfloat,
+      .pushConstantSizeBytes = sizeof(Mat4), .sampledTextureBindingCount = packed ? 1u : 0u,
+      .isolatedBindingsOnly = true});
+  if (pipeline.isErr()) return R::Err(E::CaptureFailed);
+  const std::array bindings{pipeline.value().get()};
+  const auto check = device_->checkIsolatedBindings(bindings);
+  if (check.isErr()) return R::Err(check.error() == rhi::CommandListCreateError::IsolatedBindingBudgetExceeded
+      ? E::BudgetExceeded : E::CaptureFailed);
+
+  std::array<std::vector<std::uint8_t>, 3> pngs;
+  std::array variants{std::move(basis.normal), detail::CaptureVariant{}};
+  std::unique_ptr<renderer::Material> controlMaterial;
+  if (ibl) {
+    std::string shaderName = normal ? "without_specular_pbr_ibl_normal_map" : "without_specular_pbr_ibl";
+    if (ao) shaderName += packed ? "_occlusion_packed" : "_occlusion";
+    const auto quiet = readDiagnosticSpirv(shaderDirectory / (shaderName + ".frag.spv"));
+    if (!quiet) return R::Err(E::Unavailable);
+    const auto& ordinaryVertex = normal ? pbrIblNormalMapVertexSpirv_ : pbrIblVertexSpirv_;
+    auto isolated = device_->createPipeline({
+        .vertexShader = {ordinaryVertex.data(), ordinaryVertex.size()},
+        .fragmentShader = {quiet->data(), quiet->size()},
+        .vertexInputLayout = normal ? pbrIblNormalMapVertexInputLayout_ : pbrIblVertexInputLayout_,
+        .colorFormat = rhi::HdrFormat::Rgba16Float, .depthFormat = rhi::DepthFormat::D32Sfloat,
+        .pushConstantSizeBytes = 112,
+        .sampledTextureBindingCount = sampledTextureBindingCountFor(basis.recipe->kind, true, normal) +
+                                      (packed ? 1u : 0u) + (ao ? 1u : 0u),
+        .isolatedBindingsOnly = true});
+    if (isolated.isErr()) return R::Err(E::CaptureFailed);
+
+    controlMaterial = std::make_unique<renderer::Material>(std::move(isolated.value()), material.pushConstantLayout(),
+        material.sampledTexture(), material.sampler(), material.baseColorFactor(), material.metallicFactor(),
+        material.roughnessFactor(), material.environmentBinding(), material.normalMapTexture(), 0.0f, 0.0f,
+        std::array<float, 3>{}, 0.0f, 0.0f, 0.0f, material.emissiveFactor(), material.alphaMode(),
+        material.alphaCutoff(), material.emissiveTexture(), packed, ao);
+    variants[1] = variants[0];
+    variants[1].items[*basis.drawOrdinal].material = controlMaterial.get();
+    variants[1].originalShadowCasters = variants[0].items;
+  }
+  const std::size_t shadedCount = ibl ? 2 : 1;
+  if (const auto error = captureNormalFrames(extent, basis.camera, std::span(variants).first(shadedCount),
+      std::span(pngs).first(shadedCount), config, std::move(controlMaterial))) return R::Err(*error);
+  if (!ibl) pngs[1] = pngs[0];
+
+  const float factor = material.metallicFactor();
+  if (const auto error = captureMaterialData(extent, basis.camera, basis.target,
+          std::move(pipeline.value()), packed, {factor, 0, 0, 0}, format, pngs[2])) return R::Err(*error);
+  if (!saveDiagnosticOutputs(request.paths, pngs)) return R::Err(E::CaptureFailed);
+  const auto& ordinary = variants[0];
+  const auto frame = detail::toFrameData(ordinary.lighting, basis.camera, ordinary.items.size(),
+      ordinary.camera.camera.exposureCompensationEv);
+  connection::FrameData metallic{};
+  metallic.view = basis.camera.view;
+  metallic.projection = basis.camera.projection;
+  metallic.drawItemCount = 1;
+  connection::MetallicEnvironmentDiagnosticTriplet result{
+      request.document, request.apply, request.generation, request.target, packedMap, factor, ibl, environment.asset,
+      {frame, frame, std::move(metallic)}, {}};
+  for (std::size_t i = 0; i < result.images.size(); ++i)
+    result.images[i] = {request.paths[i], extent.width, extent.height};
+  return R::Ok(std::move(result));
+}
+
 // Plan 0055 P8: the DrawItems runFrame() hands drawFrame() -- the same
 // resolution, in the same order, against the same resources -- rebuilt
 // between frames. This duplicates runFrame()'s DrawItem walk rather than
@@ -815,7 +946,9 @@ connection::NormalRoughnessDiagnosticResult RuntimeApplication::captureNormalRou
 // frame realized is published, so there are no per-frame candidates; and
 // nothing is logged (the frame already did).
 std::vector<DrawItem> RuntimeApplication::assembleCaptureDrawItems(
-    const std::vector<RenderableExtractionInput>& renderables) const {
+    const std::vector<RenderableExtractionInput>& renderables,
+    std::optional<std::size_t>* trackedOrdinal) const {
+  const auto inputOrdinal = trackedOrdinal ? std::exchange(*trackedOrdinal, std::nullopt) : std::nullopt;
   std::vector<atlantis::asset_system::AssetId> knownMeshAssetIds;
   knownMeshAssetIds.reserve(meshResourceMap_.size());
   for (const auto& [assetId, mesh] : meshResourceMap_) knownMeshAssetIds.push_back(assetId);
@@ -844,6 +977,7 @@ std::vector<DrawItem> RuntimeApplication::assembleCaptureDrawItems(
     item.mesh = &meshResourceMap_.at(renderable.renderable.meshAsset);
     item.material = resolvedMaterial;
     item.objectToWorld = renderable.worldMatrix;
+    if (inputOrdinal && &renderable == &renderables[*inputOrdinal]) *trackedOrdinal = drawItems.size();
     drawItems.push_back(item);
   }
   return drawItems;
