@@ -1,9 +1,9 @@
 # Plan 0154 — Windows Editor Bistro Visual Refinement
 
 - **Spec:** [Spec 0154](../specs/0154-editor-bistro-visual-refinement.md)
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Codex
-- **Joint Human Review:** Pending
+- **Joint Human Review:** [J1–J4 and S2–S4 approved at 4ff88725](https://github.com/slmao/Atlantis/pull/471#issuecomment-7241930942). The maintainer merged the design at `48875da6`.
 
 ## Objective
 
