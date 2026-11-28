@@ -1,0 +1,798 @@
+{
+  "designMerge": "48875da6445a7f19166b7255556aeeecba9cdfcc",
+  "editorReleaseDllSha256": "967a6de5e629b63ec9717620127eea98679fc762fbe972d6cdaf7004ec775394",
+  "runtimeSource": "ba644218b6a36682abd421eed10788fe7ead6562",
+  "runtimeReleaseSha256": "3f977ef84e8cbd68b7491549420755a243149323566f0567b0e993e4ac1374d0",
+  "runtimeDebugSha256": "b6fff8b3f8d74e08464713d901a3a8a98f206970be35e29077bea0252ef3d9fa",
+  "nativeCaptures": {
+    "standard-96": {
+      "physicalScreen": "0, 0, 2560, 1400",
+      "dpi": 96,
+      "clientWidth": 1400,
+      "clientHeight": 860,
+      "selected": "3fe35ed7-7733-8bdf-8475-c9c83397143f",
+      "pose": {
+        "WorldMatrix": [
+          0.4867021,
+          0,
+          -0.873568,
+          0,
+          0.016349725,
+          0.9998248,
+          0.009109132,
+          0,
+          0.873415,
+          -0.018716032,
+          0.48661688,
+          0,
+          -5,
+          1.5,
+          16,
+          1
+        ],
+        "Lens": {
+          "FovYRadians": 1.0472,
+          "NearZ": 0.1,
+          "FarZ": 200
+        }
+      },
+      "view": {
+        "Name": "Storefront Terrace",
+        "Eye": {
+          "X": -5,
+          "Y": 1.5,
+          "Z": 16
+        },
+        "Forward": {
+          "X": -0.873415,
+          "Y": 0.018716032,
+          "Z": -0.48661688
+        },
+        "Lens": {
+          "FovYRadians": 1.0472,
+          "NearZ": 0.1,
+          "FarZ": 200
+        },
+        "Extent": {
+          "Width": 960,
+          "Height": 540,
+          "IsValid": true
+        },
+        "Size": {
+          "Item1": 960,
+          "Item2": 540
+        },
+        "IsValid": true
+      },
+      "viewport": {
+        "x": 242,
+        "y": 264,
+        "width": 768,
+        "height": 432
+      },
+      "focus": {
+        "name": "Position, X Y Z",
+        "value": "0 0 0",
+        "isFocused": true,
+        "x": 1157,
+        "y": 353
+      },
+      "selectedHierarchy": true,
+      "tab": 0,
+      "generation": 0,
+      "image": "standard-after-96.png",
+      "physicalWindowPixels": [
+        1402,
+        892
+      ]
+    },
+    "compact-96": {
+      "physicalScreen": "0, 0, 2560, 1400",
+      "dpi": 96,
+      "clientWidth": 1060,
+      "clientHeight": 700,
+      "selected": "3fe35ed7-7733-8bdf-8475-c9c83397143f",
+      "pose": {
+        "WorldMatrix": [
+          0.4867021,
+          0,
+          -0.873568,
+          0,
+          0.016349725,
+          0.9998248,
+          0.009109132,
+          0,
+          0.873415,
+          -0.018716032,
+          0.48661688,
+          0,
+          -5,
+          1.5,
+          16,
+          1
+        ],
+        "Lens": {
+          "FovYRadians": 1.0472,
+          "NearZ": 0.1,
+          "FarZ": 200
+        }
+      },
+      "view": {
+        "Name": "Storefront Terrace",
+        "Eye": {
+          "X": -5,
+          "Y": 1.5,
+          "Z": 16
+        },
+        "Forward": {
+          "X": -0.873415,
+          "Y": 0.018716032,
+          "Z": -0.48661688
+        },
+        "Lens": {
+          "FovYRadians": 1.0472,
+          "NearZ": 0.1,
+          "FarZ": 200
+        },
+        "Extent": {
+          "Width": 960,
+          "Height": 540,
+          "IsValid": true
+        },
+        "Size": {
+          "Item1": 960,
+          "Item2": 540
+        },
+        "IsValid": true
+      },
+      "viewport": {
+        "x": 190,
+        "y": 246,
+        "width": 544,
+        "height": 306
+      },
+      "focus": {
+        "name": "Position, X Y Z",
+        "value": "0 0 0",
+        "isFocused": true,
+        "x": 877,
+        "y": 353
+      },
+      "selectedHierarchy": true,
+      "tab": 0,
+      "generation": 0,
+      "image": "compact-after-96.png",
+      "physicalWindowPixels": [
+        1062,
+        732
+      ]
+    },
+    "standard-144": {
+      "physicalScreen": "0, 0, 2560, 1380",
+      "dpi": 144,
+      "clientWidth": 1400,
+      "clientHeight": 860,
+      "selected": "3fe35ed7-7733-8bdf-8475-c9c83397143f",
+      "pose": {
+        "WorldMatrix": [
+          0.4867021,
+          0,
+          -0.873568,
+          0,
+          0.016349725,
+          0.9998248,
+          0.009109132,
+          0,
+          0.873415,
+          -0.018716032,
+          0.48661688,
+          0,
+          -5,
+          1.5,
+          16,
+          1
+        ],
+        "Lens": {
+          "FovYRadians": 1.0472,
+          "NearZ": 0.1,
+          "FarZ": 200
+        }
+      },
+      "view": {
+        "Name": "Storefront Terrace",
+        "Eye": {
+          "X": -5,
+          "Y": 1.5,
+          "Z": 16
+        },
+        "Forward": {
+          "X": -0.873415,
+          "Y": 0.018716032,
+          "Z": -0.48661688
+        },
+        "Lens": {
+          "FovYRadians": 1.0472,
+          "NearZ": 0.1,
+          "FarZ": 200
+        },
+        "Extent": {
+          "Width": 960,
+          "Height": 540,
+          "IsValid": true
+        },
+        "Size": {
+          "Item1": 960,
+          "Item2": 540
+        },
+        "IsValid": true
+      },
+      "viewport": {
+        "x": 242.66666666666669,
+        "y": 263.3333333333333,
+        "width": 1152,
+        "height": 648
+      },
+      "focus": {
+        "name": "Position, X Y Z",
+        "value": "0 0 0",
+        "isFocused": true,
+        "x": 1157.3333333333333,
+        "y": 352.6666666666667
+      },
+      "selectedHierarchy": true,
+      "tab": 0,
+      "generation": 0,
+      "image": "standard-after-144.png",
+      "physicalWindowPixels": [
+        2102,
+        1336
+      ]
+    },
+    "compact-144": {
+      "physicalScreen": "0, 0, 2560, 1380",
+      "dpi": 144,
+      "clientWidth": 1060,
+      "clientHeight": 700,
+      "selected": "3fe35ed7-7733-8bdf-8475-c9c83397143f",
+      "pose": {
+        "WorldMatrix": [
+          0.4867021,
+          0,
+          -0.873568,
+          0,
+          0.016349725,
+          0.9998248,
+          0.009109132,
+          0,
+          0.873415,
+          -0.018716032,
+          0.48661688,
+          0,
+          -5,
+          1.5,
+          16,
+          1
+        ],
+        "Lens": {
+          "FovYRadians": 1.0472,
+          "NearZ": 0.1,
+          "FarZ": 200
+        }
+      },
+      "view": {
+        "Name": "Storefront Terrace",
+        "Eye": {
+          "X": -5,
+          "Y": 1.5,
+          "Z": 16
+        },
+        "Forward": {
+          "X": -0.873415,
+          "Y": 0.018716032,
+          "Z": -0.48661688
+        },
+        "Lens": {
+          "FovYRadians": 1.0472,
+          "NearZ": 0.1,
+          "FarZ": 200
+        },
+        "Extent": {
+          "Width": 960,
+          "Height": 540,
+          "IsValid": true
+        },
+        "Size": {
+          "Item1": 960,
+          "Item2": 540
+        },
+        "IsValid": true
+      },
+      "viewport": {
+        "x": 190.66666666666666,
+        "y": 245.99999999999997,
+        "width": 816,
+        "height": 459
+      },
+      "focus": {
+        "name": "Position, X Y Z",
+        "value": "0 0 0",
+        "isFocused": true,
+        "x": 878,
+        "y": 352.6666666666667
+      },
+      "selectedHierarchy": true,
+      "tab": 0,
+      "generation": 0,
+      "image": "compact-after-144.png",
+      "physicalWindowPixels": [
+        1592,
+        1096
+      ]
+    }
+  },
+  "applyFailureCaptures": {
+    "96": {
+      "image": "apply-failed-96.png",
+      "physicalWindowPixels": [
+        1062,
+        732
+      ]
+    },
+    "144": {
+      "image": "apply-failed-144.png",
+      "physicalWindowPixels": [
+        1592,
+        1096
+      ]
+    }
+  },
+  "liveScaling": {
+    "beforeDpi": 96,
+    "afterDpi": 144,
+    "focus": "Position, X Y Z",
+    "text": "0.25 0 0",
+    "guid": "3fe35ed7-7733-8bdf-8475-c9c83397143f"
+  },
+  "windowsUiChecks": {
+    "96": {
+      "passed": 42,
+      "exitCode": 0,
+      "checks": [
+        {
+          "Name": "real Windows DPI agrees with logical scaling",
+          "Ok": true,
+          "Detail": "96"
+        },
+        {
+          "Name": "initial transport state agrees with the Runtime",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "paused guard exposes Play and Step",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "running guard disables Play and Step",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact reflow retains the same selected node, field and uncommitted vector",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "transport stays horizontally centered",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact direct control stays arranged",
+          "Ok": true,
+          "Detail": "Avalonia.Controls.Button"
+        },
+        {
+          "Name": "compact direct control stays arranged",
+          "Ok": true,
+          "Detail": "Avalonia.Controls.Button"
+        },
+        {
+          "Name": "compact direct control stays arranged",
+          "Ok": true,
+          "Detail": "Avalonia.Controls.Button"
+        },
+        {
+          "Name": "compact direct control stays arranged",
+          "Ok": true,
+          "Detail": "Avalonia.Controls.Button"
+        },
+        {
+          "Name": "compact direct control stays arranged",
+          "Ok": true,
+          "Detail": "Avalonia.Controls.Button"
+        },
+        {
+          "Name": "compact direct control stays arranged",
+          "Ok": true,
+          "Detail": "Avalonia.Controls.Button"
+        },
+        {
+          "Name": "compact direct control stays arranged",
+          "Ok": true,
+          "Detail": "Transform mode"
+        },
+        {
+          "Name": "compact direct control stays arranged",
+          "Ok": true,
+          "Detail": "Coordinate space"
+        },
+        {
+          "Name": "compact direct control stays arranged",
+          "Ok": true,
+          "Detail": "Avalonia.Controls.CheckBox"
+        },
+        {
+          "Name": "compact direct control stays arranged",
+          "Ok": true,
+          "Detail": "Focus selection"
+        },
+        {
+          "Name": "compact direct control stays arranged",
+          "Ok": true,
+          "Detail": "Reset to scene camera"
+        },
+        {
+          "Name": "overflow owns the existing guarded command",
+          "Ok": true,
+          "Detail": "_viewDirection"
+        },
+        {
+          "Name": "overflow owns the existing guarded command",
+          "Ok": true,
+          "Detail": "_navigationSpeed"
+        },
+        {
+          "Name": "overflow owns the existing guarded command",
+          "Ok": true,
+          "Detail": "_viewportGuides"
+        },
+        {
+          "Name": "overflow owns the existing guarded command",
+          "Ok": true,
+          "Detail": "_bistroViews"
+        },
+        {
+          "Name": "overflow owns the existing guarded command",
+          "Ok": true,
+          "Detail": "_viewBookmarks"
+        },
+        {
+          "Name": "overflow owns the existing guarded command",
+          "Ok": true,
+          "Detail": "_alignSurfaces"
+        },
+        {
+          "Name": "overflow owns the existing guarded command",
+          "Ok": true,
+          "Detail": "_locateSurfaceMaterial"
+        },
+        {
+          "Name": "overflow owns the existing guarded command",
+          "Ok": true,
+          "Detail": "_locateGlass"
+        },
+        {
+          "Name": "overflow did not submit the Inspector vector",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "filtering retains the selected identity but hides its row",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "standard view and surface commands return",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "a distinct geometry hit exists for standard layout",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "real viewport click remains aligned in standard layout",
+          "Ok": true,
+          "Detail": "96 DPI, 712, 588, 627b2d92-1854-4e38-9e92-537136c50c88"
+        },
+        {
+          "Name": "native Move handle aligns in standard layout",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "a distinct geometry hit exists for compact layout",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "real viewport click remains aligned in compact layout",
+          "Ok": true,
+          "Detail": "96 DPI, 548, 508, 627b2d92-1854-4e38-9e92-537136c50c88"
+        },
+        {
+          "Name": "native Move handle aligns in compact layout",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "native asset placement preview aligns after reflow",
+          "Ok": true,
+          "Detail": "96 DPI, 548, 508, 627b2d92-1854-4e38-9e92-537136c50c88"
+        },
+        {
+          "Name": "cancelling native drag preserves the document revision",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "the failure fixture uses the explicitly named disposable catalog",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "the chosen artifact is within the disposable build",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "failed reload is shown with its reason and the existing retry in one status group",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "accepted edit stayed undoable while the previous projection remained active",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "repairing the document does not retry the failed projection",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "successful explicit retry clears the failure treatment",
+          "Ok": true,
+          "Detail": ""
+        }
+      ]
+    },
+    "144": {
+      "passed": 42,
+      "exitCode": 0,
+      "checks": [
+        {
+          "Name": "real Windows DPI agrees with logical scaling",
+          "Ok": true,
+          "Detail": "144"
+        },
+        {
+          "Name": "initial transport state agrees with the Runtime",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "paused guard exposes Play and Step",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "running guard disables Play and Step",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact reflow retains the same selected node, field and uncommitted vector",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "transport stays horizontally centered",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "compact direct control stays arranged",
+          "Ok": true,
+          "Detail": "Avalonia.Controls.Button"
+        },
+        {
+          "Name": "compact direct control stays arranged",
+          "Ok": true,
+          "Detail": "Avalonia.Controls.Button"
+        },
+        {
+          "Name": "compact direct control stays arranged",
+          "Ok": true,
+          "Detail": "Avalonia.Controls.Button"
+        },
+        {
+          "Name": "compact direct control stays arranged",
+          "Ok": true,
+          "Detail": "Avalonia.Controls.Button"
+        },
+        {
+          "Name": "compact direct control stays arranged",
+          "Ok": true,
+          "Detail": "Avalonia.Controls.Button"
+        },
+        {
+          "Name": "compact direct control stays arranged",
+          "Ok": true,
+          "Detail": "Avalonia.Controls.Button"
+        },
+        {
+          "Name": "compact direct control stays arranged",
+          "Ok": true,
+          "Detail": "Transform mode"
+        },
+        {
+          "Name": "compact direct control stays arranged",
+          "Ok": true,
+          "Detail": "Coordinate space"
+        },
+        {
+          "Name": "compact direct control stays arranged",
+          "Ok": true,
+          "Detail": "Avalonia.Controls.CheckBox"
+        },
+        {
+          "Name": "compact direct control stays arranged",
+          "Ok": true,
+          "Detail": "Focus selection"
+        },
+        {
+          "Name": "compact direct control stays arranged",
+          "Ok": true,
+          "Detail": "Reset to scene camera"
+        },
+        {
+          "Name": "overflow owns the existing guarded command",
+          "Ok": true,
+          "Detail": "_viewDirection"
+        },
+        {
+          "Name": "overflow owns the existing guarded command",
+          "Ok": true,
+          "Detail": "_navigationSpeed"
+        },
+        {
+          "Name": "overflow owns the existing guarded command",
+          "Ok": true,
+          "Detail": "_viewportGuides"
+        },
+        {
+          "Name": "overflow owns the existing guarded command",
+          "Ok": true,
+          "Detail": "_bistroViews"
+        },
+        {
+          "Name": "overflow owns the existing guarded command",
+          "Ok": true,
+          "Detail": "_viewBookmarks"
+        },
+        {
+          "Name": "overflow owns the existing guarded command",
+          "Ok": true,
+          "Detail": "_alignSurfaces"
+        },
+        {
+          "Name": "overflow owns the existing guarded command",
+          "Ok": true,
+          "Detail": "_locateSurfaceMaterial"
+        },
+        {
+          "Name": "overflow owns the existing guarded command",
+          "Ok": true,
+          "Detail": "_locateGlass"
+        },
+        {
+          "Name": "overflow did not submit the Inspector vector",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "filtering retains the selected identity but hides its row",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "standard view and surface commands return",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "a distinct geometry hit exists for standard layout",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "real viewport click remains aligned in standard layout",
+          "Ok": true,
+          "Detail": "144 DPI, 1178, 992, 627b2d92-1854-4e38-9e92-537136c50c88"
+        },
+        {
+          "Name": "native Move handle aligns in standard layout",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "a distinct geometry hit exists for compact layout",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "real viewport click remains aligned in compact layout",
+          "Ok": true,
+          "Detail": "144 DPI, 933, 872, 627b2d92-1854-4e38-9e92-537136c50c88"
+        },
+        {
+          "Name": "native Move handle aligns in compact layout",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "native asset placement preview aligns after reflow",
+          "Ok": true,
+          "Detail": "144 DPI, 933, 872, 627b2d92-1854-4e38-9e92-537136c50c88"
+        },
+        {
+          "Name": "cancelling native drag preserves the document revision",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "the failure fixture uses the explicitly named disposable catalog",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "the chosen artifact is within the disposable build",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "failed reload is shown with its reason and the existing retry in one status group",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "accepted edit stayed undoable while the previous projection remained active",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "repairing the document does not retry the failed projection",
+          "Ok": true,
+          "Detail": ""
+        },
+        {
+          "Name": "successful explicit retry clears the failure treatment",
+          "Ok": true,
+          "Detail": ""
+        }
+      ]
+    }
+  },
+  "modelChecks": {
+    "passed": 953,
+    "failed": 0
+  },
+  "performanceGateApplicability": {
+    "applies": false,
+    "matched": []
+  }
+}
