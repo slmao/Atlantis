@@ -1,0 +1,97 @@
+{
+  "sourceCommit": "6d5c3df020488710a5bfff8989c7061b0e4f4133",
+  "dpi": 96,
+  "state": "Running, Inspector, selected awning fabric, Position focus",
+  "windows": {
+    "standard": {
+      "clientSizeDips": [
+        1400,
+        860
+      ],
+      "nativeScreenshotSizePixels": [
+        1402,
+        892
+      ],
+      "viewportCropPixels": {
+        "x": 243,
+        "y": 315,
+        "width": 768,
+        "height": 432
+      },
+      "selectionGuid": "3fe35ed7-7733-8bdf-8475-c9c83397143f",
+      "focusedField": "Position, X Y Z",
+      "focusedText": "0 0 0",
+      "camera": {
+        "WorldMatrix": [
+          0.4867021,
+          0,
+          -0.873568,
+          0,
+          0.016349725,
+          0.9998248,
+          0.009109132,
+          0,
+          0.873415,
+          -0.018716032,
+          0.48661688,
+          0,
+          -5,
+          1.5,
+          16,
+          1
+        ],
+        "Lens": {
+          "FovYRadians": 1.0472,
+          "NearZ": 0.1,
+          "FarZ": 200
+        }
+      },
+      "projectionGeneration": 0
+    },
+    "compact": {
+      "clientSizeDips": [
+        1060,
+        700
+      ],
+      "nativeScreenshotSizePixels": [
+        1062,
+        732
+      ],
+      "viewportCropPixels": {
+        "x": 191,
+        "y": 315,
+        "width": 544,
+        "height": 306
+      },
+      "selectionGuid": "3fe35ed7-7733-8bdf-8475-c9c83397143f",
+      "focusedField": "Position, X Y Z",
+      "focusedText": "0 0 0",
+      "camera": {
+        "WorldMatrix": [
+          0.4867021,
+          0,
+          -0.873568,
+          0,
+          0.016349725,
+          0.9998248,
+          0.009109132,
+          0,
+          0.873415,
+          -0.018716032,
+          0.48661688,
+          0,
+          -5,
+          1.5,
+          16,
+          1
+        ],
+        "Lens": {
+          "FovYRadians": 1.0472,
+          "NearZ": 0.1,
+          "FarZ": 200
+        }
+      },
+      "projectionGeneration": 0
+    }
+  }
+}
