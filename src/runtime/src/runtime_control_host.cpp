@@ -146,13 +146,20 @@ connection::RuntimeStatus RuntimeControlHost::status() {
                                    static_cast<bool>(target_.captureRenderLook),
                                    static_cast<bool>(target_.captureMaterialDiagnostic),
                                    static_cast<bool>(target_.captureDirectionalShadowDiagnostic),
-                                   target_.sceneEnvironment ? std::optional{target_.sceneEnvironment()} : std::nullopt};
+                                   target_.sceneEnvironment ? std::optional{target_.sceneEnvironment()} : std::nullopt,
+                                   static_cast<bool>(target_.captureNormalRoughnessDiagnostic)};
 }
 
 connection::DirectionalShadowDiagnosticResult RuntimeControlHost::captureDirectionalShadowDiagnostic(
     const connection::DirectionalShadowDiagnosticRequest& request) {
   return target_.captureDirectionalShadowDiagnostic ? target_.captureDirectionalShadowDiagnostic(request)
                                                      : RuntimeControl::captureDirectionalShadowDiagnostic(request);
+}
+
+connection::NormalRoughnessDiagnosticResult RuntimeControlHost::captureNormalRoughnessDiagnostic(
+    const connection::NormalRoughnessDiagnosticRequest& request) {
+  return target_.captureNormalRoughnessDiagnostic ? target_.captureNormalRoughnessDiagnostic(request)
+                                                 : RuntimeControl::captureNormalRoughnessDiagnostic(request);
 }
 
 connection::MaterialDiagnosticResult RuntimeControlHost::captureMaterialDiagnostic(

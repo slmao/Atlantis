@@ -3023,36 +3023,60 @@ public sealed partial class EditorWorker : IDisposable
     }
 
     internal void CaptureMaterialDiagnostic(LocatedMaterialBinding binding, ViewportObservation view, string normalPath,
-        string colorPath, Action<MaterialDiagnosticPair?, string> completed) => Enqueue(session =>
+        string colorPath, Action<MaterialDiagnosticPair?, string> completed) =>
+        CaptureLocatedDiagnostic(binding, view, status => status.SupportsMaterialDiagnosticCapture,
+            "Update the Runtime to compare material base color.",
+            (session, camera, target) =>
+            {
+                var request = new MaterialDiagnosticRequest(binding.Document, binding.Apply, binding.Request.SceneGeneration,
+                    camera, view.Extent, target, normalPath, colorPath, binding.Request.Viewport);
+                var captured = session.Control.CaptureMaterialDiagnostic(request);
+                return (captured.Pair is { } pair &&
+                    view.Matches(pair.Normal.Data.View, pair.Normal.Data.Projection) &&
+                    view.Matches(pair.BaseColor.Data.View, pair.BaseColor.Data.Projection) ? pair : null, captured.Error);
+            }, completed);
+
+    internal void CaptureNormalRoughnessDiagnostic(LocatedMaterialBinding binding, ViewportObservation view,
+        string shadedPath, string normalPath, string roughnessPath, Action<NormalRoughnessDiagnosticTriplet?, string> completed) =>
+        CaptureLocatedDiagnostic(binding, view, status => status.SupportsNormalRoughnessDiagnosticCapture,
+            "Update the Runtime to compare shading normal and roughness.",
+            (session, camera, target) =>
+            {
+                var request = new NormalRoughnessDiagnosticRequest(binding.Document, binding.Apply, binding.Request.SceneGeneration,
+                    camera, view.Extent, target, shadedPath, normalPath, roughnessPath, binding.Request.Viewport);
+                var captured = session.Control.CaptureNormalRoughnessDiagnostic(request);
+                return (captured.Triplet is { } set &&
+                    view.Matches(set.Shaded.Data.View, set.Shaded.Data.Projection) &&
+                    view.Matches(set.ShadingNormal.Data.View, set.ShadingNormal.Data.Projection) &&
+                    view.Matches(set.Roughness.Data.View, set.Roughness.Data.Projection) ? set : null, captured.Error);
+            }, completed);
+
+    private void CaptureLocatedDiagnostic<T>(LocatedMaterialBinding binding, ViewportObservation view,
+        Func<RuntimeStatus, bool> supported, string upgrade,
+        Func<RemoteSession, ViewportCamera, MaterialDiagnosticTarget, (T? Result, RenderLookCaptureError? Error)> capture,
+        Action<T?, string> completed) where T : class => Enqueue(session =>
     {
-        MaterialDiagnosticPair? pair = null;
+        T? result = null;
         string message = "The binding or projection changed. Return to the bookmark and pick again.";
         try
         {
             var status = session.Control.Status();
-            if (!status.SupportsMaterialDiagnosticCapture)
-                message = "Update the Runtime to compare material base color.";
+            if (!supported(status)) message = upgrade;
             else if (!status.Paused && RecheckMaterialBinding(session, binding))
             {
                 var pose = view.Pose();
-                var request = new MaterialDiagnosticRequest(binding.Document, binding.Apply,
-                    binding.Request.SceneGeneration, new(pose.WorldMatrix, pose.Lens.FovYRadians, pose.Lens.NearZ, pose.Lens.FarZ),
-                    view.Extent, new(binding.Hit.Entity, binding.Hit.Mesh, binding.Hit.Material),
-                    normalPath, colorPath, binding.Request.Viewport);
-                var capture = session.Control.CaptureMaterialDiagnostic(request);
-                if (capture.Pair is { } result && RecheckMaterialBinding(session, binding) &&
-                    view.Matches(result.Normal.Data.View, result.Normal.Data.Projection) &&
-                    view.Matches(result.BaseColor.Data.View, result.BaseColor.Data.Projection))
-                    pair = result;
-                else if (capture.Error is { } error)
-                    message = "Material diagnostic refused. " + error;
+                var camera = new ViewportCamera(pose.WorldMatrix, pose.Lens.FovYRadians, pose.Lens.NearZ, pose.Lens.FarZ);
+                var target = new MaterialDiagnosticTarget(binding.Hit.Entity, binding.Hit.Mesh, binding.Hit.Material);
+                var captured = capture(session, camera, target);
+                if (captured.Result is { } value && RecheckMaterialBinding(session, binding)) result = value;
+                else if (captured.Error is { } error) message = "Material diagnostic refused. " + error;
             }
         }
         catch (Exception error) when (error is GameplayException or IOException) { message = error.Message; }
         _post(() =>
         {
             bool current = MaterialBindingCurrent(binding) && NavigationGeneration == binding.Request.SceneGeneration;
-            completed(current ? pair : null, message);
+            completed(current ? result : null, message);
         });
     });
 

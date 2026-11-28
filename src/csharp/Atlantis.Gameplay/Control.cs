@@ -14,6 +14,7 @@ public sealed record RuntimeStatus(bool Paused, ulong Frame, AssetGuid Scene, ul
     public bool SupportsRenderLookCaptureExtent { get; init; }
     public bool SupportsDirectionalShadowDiagnosticCapture { get; init; }
     public bool SupportsMaterialDiagnosticCapture { get; init; }
+    public bool SupportsNormalRoughnessDiagnosticCapture { get; init; }
     public EffectiveSceneEnvironment? SceneEnvironment { get; init; }
 }
 
@@ -118,6 +119,16 @@ public sealed record MaterialDiagnosticPair(Authoring.DocumentToken Document, Au
     MaterialDiagnosticTarget Target, AssetGuid Texture, Vector3 Factor, FrameReport Normal, FrameReport BaseColor);
 
 public sealed record MaterialDiagnosticResult(MaterialDiagnosticPair? Pair, RenderLookCaptureError? Error);
+
+public sealed record NormalRoughnessDiagnosticRequest(Authoring.DocumentToken Document, Authoring.ApplyId Apply,
+    ulong Generation, ViewportCamera Camera, RenderLookExtent Extent, MaterialDiagnosticTarget Target,
+    string ShadedPath, string ShadingNormalPath, string RoughnessPath, ViewportStamp? Viewport = null);
+
+public sealed record NormalRoughnessDiagnosticTriplet(Authoring.DocumentToken Document, Authoring.ApplyId Apply,
+    ulong Generation, MaterialDiagnosticTarget Target, AssetGuid? NormalMap, AssetGuid? PackedMap,
+    float RoughnessFactor, FrameReport Shaded, FrameReport ShadingNormal, FrameReport Roughness);
+
+public sealed record NormalRoughnessDiagnosticResult(NormalRoughnessDiagnosticTriplet? Triplet, RenderLookCaptureError? Error);
 
 public sealed record DirectionalShadowDiagnosticRequest(Authoring.DocumentToken Document, Authoring.ApplyId Apply,
     ulong Generation, ViewportCamera Camera, RenderLookExtent Extent, string NormalPath,

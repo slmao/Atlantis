@@ -1,12 +1,12 @@
 # Spec 0151 — Normal and Roughness Diagnostics V1
 
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Codex
 - **Created:** 2026-11-28
 - **Design baseline:** `225317bf` on `main`, maintainer merge of [PR #464](https://github.com/slmao/Atlantis/pull/464)
 - **Related Plan:** [Plan 0151](../plans/0151-normal-roughness-diagnostics.md)
-- **Related ADR:** [ADR-0197](../adr/0197-isolated-normal-roughness-diagnostic-capture.md) (Proposed)
-- **Approval:** Pending joint Spec/Plan review
+- **Related ADR:** [ADR-0197](../adr/0197-isolated-normal-roughness-diagnostic-capture.md) (Accepted)
+- **Approval:** [Maintainer joint approval of ec84738e](https://github.com/slmao/Atlantis/pull/465#issuecomment-7238608015).
 
 ## Summary and motivation
 

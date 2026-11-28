@@ -42,6 +42,7 @@ struct RuntimeStatus {
   bool supportsMaterialDiagnosticCapture = false;
   bool supportsDirectionalShadowDiagnosticCapture = false;
   std::optional<EffectiveSceneEnvironment> sceneEnvironment{};  // presence advertises support
+  bool supportsNormalRoughnessDiagnosticCapture = false;
   friend bool operator==(const RuntimeStatus&, const RuntimeStatus&) = default;
 };
 
@@ -315,6 +316,35 @@ struct MaterialDiagnosticPair {
 
 using MaterialDiagnosticResult = Result<MaterialDiagnosticPair, RenderLookCaptureError>;
 
+struct NormalRoughnessDiagnosticRequest {
+  authoring::DocumentToken document;
+  authoring::ApplyId apply;
+  std::uint64_t generation;
+  ViewportCamera camera;
+  RenderLookExtent extent;
+  MaterialDiagnosticTarget target;
+  // Fresh absolute PNG paths in shaded, shading-normal, roughness order.
+  std::array<std::string, 3> paths;
+  std::optional<ViewportStamp> viewport;
+};
+
+inline constexpr std::array<std::string_view, 3> kNormalRoughnessRoles{
+    "shaded", "shadingNormal", "roughness"};
+
+struct NormalRoughnessDiagnosticTriplet {
+  authoring::DocumentToken document;
+  authoring::ApplyId apply;
+  std::uint64_t generation;
+  MaterialDiagnosticTarget target;
+  std::optional<asset_system::AssetGuid> normalMap;
+  std::optional<asset_system::AssetGuid> packedMap;
+  float roughnessFactor;
+  std::array<FrameData, 3> frames;
+  std::array<CapturedImage, 3> images;
+};
+
+using NormalRoughnessDiagnosticResult = Result<NormalRoughnessDiagnosticTriplet, RenderLookCaptureError>;
+
 struct DirectionalShadowDiagnosticRequest {
   authoring::DocumentToken document;
   authoring::ApplyId apply;
@@ -514,6 +544,11 @@ class RuntimeControl {
   // precedence; a camera the frame cannot use is ignored (ADR-0123 D1). Not
   // World state: no event reports it.
   virtual void setViewportCamera(std::optional<ViewportCamera> camera) = 0;
+  // On-demand capture on the Runtime control thread. No live state is changed.
+  [[nodiscard]] virtual NormalRoughnessDiagnosticResult captureNormalRoughnessDiagnostic(
+      const NormalRoughnessDiagnosticRequest&) {
+    return NormalRoughnessDiagnosticResult::Err(RenderLookCaptureError::Unsupported);
+  }
   [[nodiscard]] virtual MaterialDiagnosticResult captureMaterialDiagnostic(const MaterialDiagnosticRequest&) {
     return MaterialDiagnosticResult::Err(RenderLookCaptureError::Unsupported);
   }

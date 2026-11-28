@@ -550,10 +550,17 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
 bool Renderer::drawBaseColorDiagnostic(rhi::CommandList& commands, rhi::RenderTarget& target,
                                       rhi::Texture& depth, rhi::Buffer& uniforms,
                                       rhi::Pipeline& pipeline, const DrawItem& item) {
+  return drawMaterialDiagnostic(commands, target, depth, uniforms, pipeline, item, item.material->sampledTexture());
+}
+
+bool Renderer::drawMaterialDiagnostic(rhi::CommandList& commands, rhi::RenderTarget& target,
+                                      rhi::Texture& depth, rhi::Buffer& uniforms,
+                                      rhi::Pipeline& pipeline, const DrawItem& item,
+                                      const rhi::SampledTexture* texture) {
   render_graph::RenderGraphBuilder graph;
   const auto color = graph.declareResource("diagnostic-color");
   const auto depthResource = graph.declareResource("diagnostic-depth");
-  const auto pass = graph.declarePass("base-color-diagnostic");
+  const auto pass = graph.declarePass("material-diagnostic");
   graph.writes(pass, color, rhi::ResourceState::ColorAttachmentOutput);
   graph.writes(pass, depthResource, rhi::ResourceState::DepthAttachmentReadWrite);
   graph.setExecute(pass, [&](rhi::CommandList& cmd) {
@@ -561,7 +568,7 @@ bool Renderer::drawBaseColorDiagnostic(rhi::CommandList& commands, rhi::RenderTa
     cmd.bindVertexBuffer(item.mesh->vertexBuffer());
     cmd.bindIndexBuffer(item.mesh->indexBuffer());
     cmd.bindUniformBuffer(uniforms);
-    cmd.bindTexture(1, *item.material->sampledTexture(), *item.material->sampler());
+    if (texture) cmd.bindTexture(1, *texture, *item.material->sampler());
     cmd.pushConstant(item.objectToWorld.data(), item.objectToWorld.size() * sizeof(float));
     cmd.drawIndexed(item.mesh->indexCount());
   });

@@ -460,6 +460,14 @@ namespace ac = atlantis::connection::authoring;
     if (result.isOk()) return Outcome::Ok(codec::ok(codec::encode(result.value())));
     return Outcome::Ok(codec::err(Value::string(std::string(atlantis::connection::toString(result.error())))));
   }
+  if (method == "control.captureNormalRoughnessDiagnostic") {
+    const auto request = codec::decodeNormalRoughnessDiagnosticRequest(p);
+    using E = atlantis::connection::RenderLookCaptureError;
+    const auto result = request ? control.captureNormalRoughnessDiagnostic(*request)
+                                : atlantis::connection::NormalRoughnessDiagnosticResult::Err(E::InvalidRequest);
+    if (result.isOk()) return Outcome::Ok(codec::ok(codec::encode(result.value())));
+    return Outcome::Ok(codec::err(Value::string(std::string(atlantis::connection::toString(result.error())))));
+  }
   if (method == "control.captureRenderLook") {
     using E = atlantis::connection::RenderLookCaptureError;
     const auto request = codec::decodeRenderLookCaptureRequest(p);

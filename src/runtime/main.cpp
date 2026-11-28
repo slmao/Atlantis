@@ -547,32 +547,50 @@ int main(int argc, char** argv) {
       if (!activeCamera) return R::Err(E::Unavailable);
       return app.captureDirectionalShadowDiagnostic(request, *activeCamera, config);
     };
-#if defined(ATLANTIS_RUNTIME_BASE_COLOR_SHADER_DIR)
-    target.captureMaterialDiagnostic = [&app, &authoring, &assets, &config](
-        const atlantis::connection::MaterialDiagnosticRequest& request) {
+#if defined(ATLANTIS_RUNTIME_BASE_COLOR_SHADER_DIR) || defined(ATLANTIS_RUNTIME_NORMAL_ROUGHNESS_SHADER_DIR)
+    const auto reviewDiagnostic = [&authoring](const auto& request)
+        -> std::optional<atlantis::connection::RenderLookCaptureError> {
       namespace ac = atlantis::connection::authoring;
       using E = atlantis::connection::RenderLookCaptureError;
-      using R = atlantis::connection::MaterialDiagnosticResult;
-      if (!request.extent.valid()) return R::Err(E::InvalidRequest);
+      if (!request.extent.valid()) return E::InvalidRequest;
       auto* session = authoring.session();
-      const auto catalog = assets.catalog();
-      if (!session || !catalog || !session->document()) return R::Err(E::Unavailable);
+      if (!session || !session->document()) return E::Unavailable;
       const auto client = session->connect();
       const auto document = client->documentState();
       const auto apply = client->applyStatus(std::nullopt);
       if (document.isErr() || !document.value() || document.value()->provenance != ac::Provenance::HandAuthored)
-        return R::Err(E::Unavailable);
+        return E::Unavailable;
       if (document.value()->token != request.document || apply.isErr() || !apply.value().projection ||
           (apply.value().request && apply.value().request->state != ac::ApplyState::Applied) ||
           apply.value().projection->generation != request.generation ||
           apply.value().projection->receipt.id != request.apply ||
           apply.value().projection->receipt.documentRevision != request.document.documentRevision)
-        return R::Err(E::StaleProjection);
+        return E::StaleProjection;
       const auto& nodes = session->document()->nodes;
       const auto found = std::ranges::find(nodes, request.target.entity, &atlantis::asset_system::scene::AuthoringNode::guid);
       if (found == nodes.end() || !found->renderable || found->renderable->meshAsset != request.target.mesh ||
-          found->renderable->materialAsset != request.target.material) return R::Err(E::TargetChanged);
+          found->renderable->materialAsset != request.target.material) return E::TargetChanged;
+      return {};
+    };
+#endif
+#if defined(ATLANTIS_RUNTIME_BASE_COLOR_SHADER_DIR)
+    target.captureMaterialDiagnostic = [&app, &assets, &config, reviewDiagnostic](
+        const atlantis::connection::MaterialDiagnosticRequest& request) {
+      using R = atlantis::connection::MaterialDiagnosticResult;
+      if (const auto error = reviewDiagnostic(request)) return R::Err(*error);
+      const auto catalog = assets.catalog();
+      if (!catalog) return R::Err(atlantis::connection::RenderLookCaptureError::Unavailable);
       return app.captureMaterialDiagnostic(request, *catalog, config, ATLANTIS_RUNTIME_BASE_COLOR_SHADER_DIR);
+    };
+#endif
+#if defined(ATLANTIS_RUNTIME_NORMAL_ROUGHNESS_SHADER_DIR)
+    target.captureNormalRoughnessDiagnostic = [&app, &assets, &config, reviewDiagnostic](
+        const atlantis::connection::NormalRoughnessDiagnosticRequest& request) {
+      using R = atlantis::connection::NormalRoughnessDiagnosticResult;
+      if (const auto error = reviewDiagnostic(request)) return R::Err(*error);
+      const auto catalog = assets.catalog();
+      if (!catalog) return R::Err(atlantis::connection::RenderLookCaptureError::Unavailable);
+      return app.captureNormalRoughnessDiagnostic(request, *catalog, config, ATLANTIS_RUNTIME_NORMAL_ROUGHNESS_SHADER_DIR);
     };
 #endif
     control = std::make_unique<atlantis::runtime::RuntimeControlHost>(
