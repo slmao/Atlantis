@@ -24,6 +24,7 @@
 #pragma clang diagnostic pop
 #endif
 
+#include <atlantis/log.h>
 #include <atlantis/profile.h>
 #include <atlantis/render_graph/execution.h>
 #include <atlantis/render_graph/render_graph_builder.h>
