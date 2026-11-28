@@ -46,9 +46,42 @@ public static class CodecSuite
         ApplyOutcomeEdges(t, wires);
         RecoveryEdges(t);
         NormalRoughnessEdges(t);
+        GlassEdges(t);
         AssetCodecSuite.Run(t);
         OverlayEdges(t, wires);
         Refusals(t);
+    }
+
+    private static void GlassEdges(TestContext t)
+    {
+        var entity = EntityGuid.Parse("52052052-0001-4052-8052-000000000001");
+        var asset = AssetGuid.Parse("52052052-0002-4052-8052-000000000002");
+        var observation = new GlassObservation(new A.DocumentToken(entity, 7), new A.ApplyId(entity.Value), 4,
+            new ViewportCamera([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,5,1], 1, 0.1f, 100), new(960, 540), 481, 270, new(4, 3));
+        var request = new GlassDiagnosticRequest(observation, new(entity, asset, asset), "D:/normal.png", "D:/alpha.png");
+        var wire = Codec.Encode(request);
+        t.Check(Codec.DecodeGlassDiagnosticRequest(wire)?.Observation.Matches(observation) == true, "glass observation round-trips");
+        t.Check(Codec.DecodeGlassObservation(Codec.Encode(observation with { X = 960 })) is null, "outside pixel rejected");
+        t.Check(Codec.DecodeGlassObservation(Codec.Encode(observation with { Viewport = new(5, 3) })) is null, "stale viewport rejected");
+        t.Check(Codec.DecodeMaterialDiagnosticRequest(wire) is null, "old pair rejects glass request shape");
+        var status = new RuntimeStatus(false, 0, asset, 4) { SupportsGlassDiagnosticCapture = true };
+        t.Check(Codec.DecodeStatus(Codec.Encode(status))?.SupportsGlassDiagnosticCapture == true, "glass capability round-trips");
+        t.Check(Codec.DecodeStatus(Codec.Encode(status).Set("supportsGlassDiagnosticCapture", JsonValue.Number(1UL)))
+            ?.SupportsGlassDiagnosticCapture == false, "non-boolean capability does not enable glass");
+        LiveAssetSuite.WithPeer(t, asset, _ => JsonValue.NewObject()
+            .Set("result", Codec.Encode(status with { SupportsGlassDiagnosticCapture = false })),
+            client => t.Check(client.Control.CaptureGlassDiagnostic(request).Error == RenderLookCaptureError.Unsupported,
+                "glass refuses old Runtime before send"), exact: ("control.status", JsonValue.NewObject()));
+        LiveAssetSuite.WithPeer(t, asset, method => method == "control.status"
+            ? JsonValue.NewObject().Set("result", Codec.Encode(status)) : null, client =>
+            {
+                var failure = t.Throws<RemoteException>(() => client.Control.CaptureGlassDiagnostic(request),
+                    "sent glass capture with lost receipt");
+                t.Check(failure?.Error == RemoteError.Disconnected &&
+                    failure.Message.Contains("outcome unknown", StringComparison.Ordinal) &&
+                    failure.Message.Contains(request.BlendAlphaPath, StringComparison.Ordinal),
+                    "lost glass receipt retains disconnect error and exact output paths");
+            }, exact: ("control.captureGlassDiagnostic", wire));
     }
 
     private static void NormalRoughnessEdges(TestContext t)
@@ -228,6 +261,10 @@ public static class CodecSuite
                 return Codec.DecodeTransactionTicket(wire) is TransactionTicket tt ? W(Codec.Encode(tt)) : null;
             case "Filter": return Codec.DecodeFilter(wire) is EventFilter filter ? W(Codec.Encode(filter)) : null;
             case "RuntimeStatus": return Codec.DecodeStatus(wire) is RuntimeStatus s ? W(Codec.Encode(s)) : null;
+            case "GlassObservation": return Codec.DecodeGlassObservation(wire) is { } observation
+                ? Json.Write(Codec.Encode(observation)) : null;
+            case "GlassDiagnosticRequest": return Codec.DecodeGlassDiagnosticRequest(wire) is { } glass
+                ? Json.Write(Codec.Encode(glass)) : null;
             case "NormalRoughnessDiagnosticRequest": return Codec.DecodeNormalRoughnessDiagnosticRequest(wire) is { } request
                 ? W(Codec.Encode(request)) : null;
             case "StepRequest": return Codec.DecodeStepRequest(wire) is StepRequest r ? W(Codec.Encode(r)) : null;

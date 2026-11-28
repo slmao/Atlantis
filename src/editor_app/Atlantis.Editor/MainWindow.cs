@@ -551,16 +551,18 @@ public sealed partial class MainWindow : Window
         };
         InitializeBistroViews();
         InitializeBookmarks();
+        InitializeGlassDiagnostic();
         InitializeRenderLooks();
         InitializeSceneEnvironment();
         _locateSurfaceMaterial.Click += (_, _) =>
         {
             if (BistroLocatorProtected())
             { ShowNavigationMessage("Finish the current draft or gesture before locating a material."); return; }
+            _glassPickArmed = false;
             _materialPickArmed = !_materialPickArmed;
             ShowNavigationMessage(_materialPickArmed ? "Click an opaque surface to locate its material." : "Material location canceled.");
         };
-        foreach (Control control in new Control[] { _resetCamera, _focusSelection, _viewDirection, _navigationSpeed, _viewportGuides, _bistroViews, _viewBookmarks, _locateSurfaceMaterial })
+        foreach (Control control in new Control[] { _resetCamera, _focusSelection, _viewDirection, _navigationSpeed, _viewportGuides, _bistroViews, _viewBookmarks, _locateSurfaceMaterial, _locateGlass })
             control.AddHandler(PointerPressedEvent, (_, _) =>
             {
                 _navigationToolbarPointer = true;
@@ -772,7 +774,7 @@ public sealed partial class MainWindow : Window
         AutomationProperties.SetName(_entities, "Scene hierarchy");
 
         var viewCommands = EditorVisuals.Actions(_gizmoMode, _gizmoSpace, _gizmoSnap, _focusSelection,
-            _viewDirection, _navigationSpeed, _resetCamera, _viewportGuides, _bistroViews, _viewBookmarks, _alignSurfaces, _locateSurfaceMaterial);
+            _viewDirection, _navigationSpeed, _resetCamera, _viewportGuides, _bistroViews, _viewBookmarks, _alignSurfaces, _locateSurfaceMaterial, _locateGlass);
         viewCommands.HorizontalAlignment = HorizontalAlignment.Right;
         var viewHeader = EditorVisuals.Bar(EditorVisuals.Columns("Auto,*", EditorVisuals.Heading("Viewport"), viewCommands));
         var view = new DockPanel { Background = EditorVisuals.Inset };
@@ -1682,6 +1684,7 @@ public sealed partial class MainWindow : Window
         _locateSurfaceMaterial.IsEnabled = camera && _options.AttachSession is null && _reparentDocumentOpen &&
             !_referenceSessionFailed && _navigationReady && !_navigationPending;
         if (!_locateSurfaceMaterial.IsEnabled) _materialPickArmed = false;
+        UpdateGlassDiagnosticAction(camera);
         UpdateAlignmentControls();
         string? tip = camera && !_navigationSupported ? "Focus and direction views require an updated Runtime." : null;
         ToolTip.SetTip(_focusSelection, tip ?? (_selection.Nodes.Count > ViewportNavigation.MaxTargets
@@ -1712,7 +1715,8 @@ public sealed partial class MainWindow : Window
         var focused = FocusManager?.GetFocusedElement();
         return IsNavigationTarget(_resetCamera) || IsNavigationTarget(_focusSelection) ||
             IsNavigationTarget(_viewDirection) || IsNavigationTarget(_navigationSpeed) || IsNavigationTarget(_viewportGuides) ||
-            IsNavigationTarget(_bistroViews) || IsNavigationTarget(_viewBookmarks) || IsNavigationTarget(_locateSurfaceMaterial);
+            IsNavigationTarget(_bistroViews) || IsNavigationTarget(_viewBookmarks) || IsNavigationTarget(_locateSurfaceMaterial) ||
+            IsNavigationTarget(_locateGlass);
 
         bool IsNavigationTarget(Control control) =>
             control.IsPointerOver || control.IsKeyboardFocusWithin || ReferenceEquals(focused, control) ||
@@ -1886,7 +1890,7 @@ public sealed partial class MainWindow : Window
     {
         if (_leaveInProgress || _recoveryDecision) return;
         if (_recorder is not null && MeasureDrag(e)) return;
-        if (_alignmentId is null && ViewportVisibilityReady &&
+        if (!_glassPickArmed && _alignmentId is null && ViewportVisibilityReady &&
             (_viewportMembership is null || _selection.Nodes.All(_viewportMembership.Pickable)))
         {
             if (GroupGizmoPointer(e)) return;
@@ -1968,6 +1972,12 @@ public sealed partial class MainWindow : Window
         if (_alignmentId is not null)
         {
             PickAlignmentFace(window,matrices,x,y);
+            return;
+        }
+        if (_glassPickArmed)
+        {
+            _glassPickArmed = false;
+            LocateGlassAt(window, x, y);
             return;
         }
         if (_materialPickArmed)

@@ -1118,6 +1118,7 @@ Value encode(const connection::RuntimeStatus& status) {
   }
   if (status.supportsNormalRoughnessDiagnosticCapture)
     out.set("supportsNormalRoughnessDiagnosticCapture", Value::boolean(true));
+  if (status.supportsGlassDiagnosticCapture) out.set("supportsGlassDiagnosticCapture", Value::boolean(true));
   return out;
 }
 
@@ -1150,12 +1151,14 @@ std::optional<connection::RuntimeStatus> decodeStatus(const Value& value) {
     environment = connection::EffectiveSceneEnvironment{enabled->asBool(), choice->asset};
   }
   const auto* normalRoughness = value.find("supportsNormalRoughnessDiagnosticCapture");
+  const auto* glass = value.find("supportsGlassDiagnosticCapture");
   return connection::RuntimeStatus{paused->asBool(), *f, *s, generation,
                                    renderLook && renderLook->isBool() && renderLook->asBool(),
                                    extent && extent->isBool() && extent->asBool(),
                                    diagnostic && diagnostic->isBool() && diagnostic->asBool(),
                                    shadow && shadow->isBool() && shadow->asBool(), environment,
-                                   normalRoughness && normalRoughness->isBool() && normalRoughness->asBool()};
+                                   normalRoughness && normalRoughness->isBool() && normalRoughness->asBool(),
+                                   glass && glass->isBool() && glass->asBool()};
 }
 
 namespace {
@@ -1301,6 +1304,170 @@ std::optional<connection::MaterialDiagnosticPair> decodeMaterialDiagnosticPair(
     result.images[i] = std::move(*report->image);
   }
   if (result.frames[0].view != result.frames[1].view || result.frames[0].projection != result.frames[1].projection) return {};
+  return result;
+}
+
+Value encode(const connection::GlassObservation& observation) {
+  Value out = Value::object(), extent = Value::object(), pixel = Value::array();
+  out.set("document", encode(observation.document));
+  out.set("applyId", Value::string(authoring::toString(observation.apply)));
+  out.set("generation", Value::number(observation.generation));
+  out.set("camera", encode(observation.camera));
+  extent.set("width", Value::number(static_cast<std::uint64_t>(observation.extent.width)));
+  extent.set("height", Value::number(static_cast<std::uint64_t>(observation.extent.height)));
+  out.set("extent", std::move(extent));
+  for (auto coordinate : observation.pixel) pixel.push(Value::number(static_cast<std::uint64_t>(coordinate)));
+  out.set("pixel", std::move(pixel));
+  if (observation.viewport) out.set("viewport", encode(*observation.viewport));
+  return out;
+}
+
+std::optional<connection::GlassObservation> decodeGlassObservation(const Value& value) {
+  const auto* viewport = value.find("viewport");
+  if (!value.isObject() || value.asObject().size() != (viewport ? 7u : 6u)) return {};
+  const auto* document = value.find("document");
+  const auto* apply = value.find("applyId");
+  const auto* generation = value.find("generation");
+  const auto* camera = value.find("camera");
+  const auto* extent = value.find("extent");
+  const auto* pixel = value.find("pixel");
+  if (!document || !document->isObject() || document->asObject().size() != 2 ||
+      !apply || !apply->isString() || !generation || !camera || !camera->isObject() || camera->asObject().size() != 4 ||
+      !extent || !extent->isObject() || extent->asObject().size() != 2 ||
+      !pixel || !pixel->isArray() || pixel->asArray().size() != 2) return {};
+  const auto d = decodeDocumentToken(*document);
+  const auto a = authoring::parseApplyId(apply->asString());
+  const auto g = decodeUInt64(*generation);
+  const auto c = decodeViewportCamera(*camera);
+  const auto* width = extent->find("width");
+  const auto* height = extent->find("height");
+  const auto w = width ? decodeUInt64(*width) : std::nullopt;
+  const auto h = height ? decodeUInt64(*height) : std::nullopt;
+  const auto x = decodeUInt64(pixel->asArray()[0]), y = decodeUInt64(pixel->asArray()[1]);
+  const auto stamp = viewport ? decodeViewportStamp(*viewport) : std::nullopt;
+  if (!d || a.isErr() || !g || !c || !w || !h || *w > 1920 || *h > 1920 ||
+      !x || !y || *x >= *w || *y >= *h || (viewport && !stamp)) return {};
+  connection::GlassObservation observation{*d, a.value(), *g, *c,
+      {static_cast<std::uint32_t>(*w), static_cast<std::uint32_t>(*h)},
+      {static_cast<std::uint32_t>(*x), static_cast<std::uint32_t>(*y)}, stamp};
+  return observation.valid() ? std::optional(observation) : std::nullopt;
+}
+
+namespace {
+bool isStringMember(const Value& value, std::string_view key, std::string_view expected) {
+  const auto* field = value.find(key);
+  return field && field->isString() && field->asString() == expected;
+}
+
+Value encodeGlassTarget(const connection::MaterialDiagnosticTarget& target) {
+  auto value = encodeDiagnosticTarget(target);
+  value.set("slot", Value::string(std::string(connection::kMaterialBindingSlot)));
+  return value;
+}
+
+std::optional<connection::MaterialDiagnosticTarget> decodeGlassTarget(const Value& value) {
+  if (!value.isObject() || value.asObject().size() != 4 ||
+      !isStringMember(value, "slot", connection::kMaterialBindingSlot)) return {};
+  const auto* entity = value.find("entity");
+  const auto* mesh = value.find("mesh");
+  const auto* material = value.find("material");
+  const auto e = entity ? decodeEntity(*entity) : std::nullopt;
+  const auto m = mesh ? decodeAsset(*mesh) : std::nullopt;
+  const auto t = material ? decodeAsset(*material) : std::nullopt;
+  if (!e || *e == EntityGuid{} || !m || *m == AssetGuid{} || !t || *t == AssetGuid{}) return {};
+  return connection::MaterialDiagnosticTarget{*e, *m, *t};
+}
+}  // namespace
+
+Value encode(const connection::GlassBindingPick& pick) {
+  auto out = Value::object();
+  out.set("observation", encode(pick.observation));
+  out.set("target", encodeGlassTarget(pick.target));
+  out.set("distance", Value::number(pick.distance));
+  return out;
+}
+
+std::optional<connection::GlassBindingPick> decodeGlassBindingPick(
+    const Value& value, const connection::GlassObservation& observation) {
+  if (!value.isObject() || value.asObject().size() != 3) return {};
+  const auto* stamp = value.find("observation");
+  const auto* binding = value.find("target");
+  const auto* distance = value.find("distance");
+  const auto target = binding ? decodeGlassTarget(*binding) : std::nullopt;
+  const auto hit = distance ? decodeFloat(*distance) : std::nullopt;
+  if (!stamp || decodeGlassObservation(*stamp) != observation || !target || !hit ||
+      !std::isfinite(*hit) || *hit < observation.camera.nearZ) return {};
+  return connection::GlassBindingPick{observation, *target, *hit};
+}
+
+Value encode(const connection::GlassDiagnosticRequest& request) {
+  auto out = Value::object(), outputs = Value::array();
+  out.set("observation", encode(request.observation));
+  out.set("target", encodeGlassTarget(request.target));
+  for (const auto& path : request.paths) outputs.push(Value::string(path));
+  out.set("outputs", std::move(outputs));
+  return out;
+}
+
+std::optional<connection::GlassDiagnosticRequest> decodeGlassDiagnosticRequest(const Value& value) {
+  if (!value.isObject() || value.asObject().size() != 3) return {};
+  const auto* basis = value.find("observation");
+  const auto* binding = value.find("target");
+  const auto* outputs = value.find("outputs");
+  const auto observation = basis ? decodeGlassObservation(*basis) : std::nullopt;
+  const auto target = binding ? decodeGlassTarget(*binding) : std::nullopt;
+  if (!observation || !target || !outputs || !outputs->isArray() || outputs->asArray().size() != 2 ||
+      !outputs->asArray()[0].isString() || !outputs->asArray()[1].isString()) return {};
+  return connection::GlassDiagnosticRequest{*observation, *target,
+      {outputs->asArray()[0].asString(), outputs->asArray()[1].asString()}};
+}
+
+Value encode(const connection::GlassDiagnosticPair& pair) {
+  auto out = Value::object(), captures = Value::array();
+  out.set("observation", encode(pair.observation));
+  out.set("target", encodeGlassTarget(pair.target));
+  out.set("baseColorTexture", encodeAsset(pair.baseColorTexture));
+  out.set("alphaMode", Value::string("Blend"));
+  out.set("factorAlpha", Value::number(pair.factorAlpha));
+  for (std::size_t i = 0; i < pair.frames.size(); ++i) {
+    auto entry = Value::object();
+    entry.set("role", Value::string(i == 0 ? "normal" : "blendAlpha"));
+    entry.set("capture", encode(connection::FrameReport{0, false, pair.frames[i], pair.images[i]}));
+    captures.push(std::move(entry));
+  }
+  out.set("captures", std::move(captures));
+  return out;
+}
+
+std::optional<connection::GlassDiagnosticPair> decodeGlassDiagnosticPair(
+    const Value& value, const connection::GlassDiagnosticRequest& request) {
+  if (!value.isObject() || value.asObject().size() != 6 || !isStringMember(value, "alphaMode", "Blend")) return {};
+  const auto* observation = value.find("observation");
+  const auto* binding = value.find("target");
+  const auto* texture = value.find("baseColorTexture");
+  const auto* factor = value.find("factorAlpha");
+  const auto* captures = value.find("captures");
+  const auto t = texture ? decodeAsset(*texture) : std::nullopt;
+  const auto f = factor ? decodeFloat(*factor) : std::nullopt;
+  if (!observation || decodeGlassObservation(*observation) != request.observation ||
+      !binding || decodeGlassTarget(*binding) != request.target || !t || *t == AssetGuid{} ||
+      !f || !std::isfinite(*f) || *f < 0 || *f > 1 ||
+      !captures || !captures->isArray() || captures->asArray().size() != 2) return {};
+  connection::GlassDiagnosticPair result{request.observation, request.target, *t, *f, {}, {}};
+  for (std::size_t i = 0; i < result.frames.size(); ++i) {
+    const auto& entry = captures->asArray()[i];
+    const auto* capture = entry.find("capture");
+    if (!entry.isObject() || entry.asObject().size() != 2 ||
+        !isStringMember(entry, "role", i == 0 ? "normal" : "blendAlpha") || !capture) return {};
+    auto report = decodeFrameReport(*capture);
+    if (!report || report->frame != 0 || report->applied || !report->image ||
+        report->image->path != request.paths[i] || report->image->width != request.observation.extent.width ||
+        report->image->height != request.observation.extent.height) return {};
+    result.frames[i] = std::move(report->data);
+    result.images[i] = std::move(*report->image);
+  }
+  if (result.frames[0].view != result.frames[1].view || result.frames[0].projection != result.frames[1].projection)
+    return {};
   return result;
 }
 

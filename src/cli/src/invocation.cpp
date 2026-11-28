@@ -34,6 +34,8 @@ constexpr std::string_view kUsage =
     "  runtime capture-look <manifest>     capture two complete looks without Apply\n"
     "  runtime capture-directional-shadow-diagnostic <manifest>     compare directional shadows\n"
     "  runtime capture-material-diagnostic <manifest>     capture normal shading and base color\n"
+    "  runtime pick-glass-material-binding <manifest>       locate front glass at a saved view pixel\n"
+    "  runtime capture-glass-diagnostic <manifest>          capture shading and Blend Alpha\n"
     "  runtime capture-normal-roughness-diagnostic <manifest>   capture shading, normal and roughness\n"
     "  runtime material-binding GEN MIN MAX --origin X Y Z --direction X Y Z [--viewport REV]\n"
     "  runtime raycast --origin <x> <y> <z> --direction <x> <y> <z>\n"

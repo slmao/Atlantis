@@ -3022,6 +3022,86 @@ public sealed partial class EditorWorker : IDisposable
             binding.Target.IsCurrent(_tree, checkStamp: true);
     }
 
+    internal void CaptureGlassAtBookmark(ViewportObservation view, uint x, uint y, long camera,
+        DocumentToken expectedDocument, ulong generation, string normalPath, string alphaPath,
+        Action<GlassDiagnosticPair?, string?, string> completed)
+    {
+        const string expired = "The glass location expired. Return to the bookmark and pick again.";
+        long lifetime = MeshDocumentLifetime;
+        ulong extent;
+        lock (_lock) extent = _viewportExtentRevision;
+        Enqueue(session =>
+        {
+            long checkedObservation = -1;
+            string? name = null;
+            GlassDiagnosticPair? pair = null;
+            string message = expired;
+            bool Current()
+            {
+                lock (_lock) return MaterialViewCurrentLocked(lifetime, camera, extent) && _pendingCamera is null &&
+                    _viewportExtent == ((int)view.Extent.Width, (int)view.Extent.Height) &&
+                    NavigationGeneration == generation;
+            }
+            void Verify()
+            {
+                if (!Current() || _document is not RemoteAuthoringDocument document ||
+                    ReadAlignmentStamp(session) is not { } stamp || stamp.Document != expectedDocument ||
+                    stamp.Generation != generation) return;
+                if (!session.Control.Status().SupportsGlassDiagnosticCapture)
+                { message = "Update the Runtime to use Locate Glass."; return; }
+                var visibility = session.Control.ViewportVisibility().Value;
+                if (visibility is not { Presented: true, Owner: ViewportOwner.None } ||
+                    visibility.Stamp.SceneGeneration != generation)
+                { message = "Restore viewport visibility and wait for the view to settle."; return; }
+                var pose = view.Pose();
+                var basis = new GlassObservation(stamp.Document, stamp.Apply, generation,
+                    new ViewportCamera(pose.WorldMatrix, pose.Lens.FovYRadians, pose.Lens.NearZ, pose.Lens.FarZ),
+                    view.Extent, x, y, visibility.Stamp);
+                if (!Current()) return;
+                var pick = session.Control.PickGlassMaterialBinding(basis);
+                if (pick.Value is not { } hit)
+                { message = $"Glass location refused ({pick.Error}). Adjust the viewpoint or pick another part of the pane."; return; }
+                var field = SceneSchema.AddressOf(document.Schema, hit.Target.Entity, "Renderable", "materialAsset");
+                var mesh = SceneSchema.AddressOf(document.Schema, hit.Target.Entity, "Renderable", "meshAsset");
+                if (field is not SceneAddress fieldAddress || mesh is not SceneAddress meshAddress ||
+                    _tree.IncarnationOf(hit.Target.Entity) is not { } node ||
+                    _tree.ComponentIncarnationOf(fieldAddress) is not { } component) return;
+                var target = new BatchPropertyTarget(fieldAddress, PropertyValue.FromAsset(hit.Target.Material),
+                    node, component, _tree.PropertyStamp(fieldAddress));
+                bool Recheck() => ReadAlignmentStamp(session) == stamp && Current() &&
+                    target.IsCurrent(_tree, checkStamp: true) &&
+                    document.GetProperties([meshAddress, fieldAddress]) is [PropertyValue currentMesh, PropertyValue currentMaterial] &&
+                    currentMesh == PropertyValue.FromAsset(hit.Target.Mesh) &&
+                    currentMaterial == PropertyValue.FromAsset(hit.Target.Material) &&
+                    session.Control.ViewportVisibility().Value is { Presented: true, Owner: ViewportOwner.None } currentVisibility &&
+                    currentVisibility.Stamp == visibility.Stamp;
+                if (!Recheck()) return;
+                name = _tree.Label(hit.Target.Entity, document.Schema);
+                var captured = session.Control.CaptureGlassDiagnostic(new(basis, hit.Target, normalPath, alphaPath));
+                if (captured.Pair is not { } result)
+                { message = $"Glass capture refused ({captured.Error}). Return to the bookmark and pick again."; return; }
+                if (!view.Matches(result.Normal.Data.View, result.Normal.Data.Projection) ||
+                    !view.Matches(result.BlendAlpha.Data.View, result.BlendAlpha.Data.Projection) || !Recheck()) return;
+
+                ObserveBistroLocatorDocument(stamp.Document);
+                checkedObservation = _bistroLocatorObservation;
+                pair = result;
+                message = "Glass diagnostic captured.";
+            }
+
+            try { Verify(); }
+            catch (Exception error) when (error is GameplayException or IOException) { message = error.Message; }
+            _post(() =>
+            {
+                bool current;
+                lock (_lock)
+                    current = Current() && checkedObservation == _bistroLocatorObservation &&
+                        _hostedVisibility is { Owner: ViewportOwner.None } hosted && hosted.Stamp == pair?.Observation.Viewport;
+                completed(current ? pair : null, name, !current && pair is not null ? expired : message);
+            });
+        });
+    }
+
     internal void CaptureMaterialDiagnostic(LocatedMaterialBinding binding, ViewportObservation view, string normalPath,
         string colorPath, Action<MaterialDiagnosticPair?, string> completed) =>
         CaptureLocatedDiagnostic(binding, view, status => status.SupportsMaterialDiagnosticCapture,

@@ -192,10 +192,11 @@ bool saveLookPair(const std::array<std::string, 2>& paths,
   return written;
 }
 
-bool saveDiagnosticTriplet(const std::array<std::string, 3>& paths,
-                           const std::array<std::vector<std::uint8_t>, 3>& pngs) {
+template <std::size_t Count>
+bool saveDiagnosticOutputs(const std::array<std::string, Count>& paths,
+                           const std::array<std::vector<std::uint8_t>, Count>& pngs) {
 #if defined(_WIN32)
-  std::array<HANDLE, 3> files{};
+  std::array<HANDLE, Count> files{};
   auto finish = [&](bool success) {
     for (HANDLE file : files) {
       if (file == nullptr) continue;
@@ -228,7 +229,7 @@ bool saveDiagnosticTriplet(const std::array<std::string, 3>& paths,
 #else
   (void)paths;
   (void)pngs;
-  return false;  // The shared triplet is exposed only by the Windows executable.
+  return false;  // Diagnostic shader captures are exposed only by the Windows executable.
 #endif
 }
 
@@ -453,7 +454,8 @@ std::optional<std::vector<std::uint32_t>> readDiagnosticSpirv(const std::filesys
 std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureMaterialData(
     rhi::Extent2D extent, const CameraMatrices& camera, const DrawItem& item,
     std::unique_ptr<rhi::Pipeline> pipeline, const rhi::SampledTexture* texture,
-    const std::array<float, 4>& parameters, rhi::Format format, std::vector<std::uint8_t>& png) {
+    const std::array<float, 4>& parameters, rhi::Format format, std::vector<std::uint8_t>& png,
+    std::optional<std::array<std::uint32_t, 2>> coveredPixel) {
   using E = connection::RenderLookCaptureError;
   const auto bytes = static_cast<std::size_t>(extent.width) * extent.height * 4;
   auto scratch = std::make_shared<detail::RenderLookResources>();
@@ -493,6 +495,12 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureMat
     return E::CaptureFailed;
   }
   const auto* dataOut = static_cast<const std::uint8_t*>(scratch->readback->mappedData());
+  if (coveredPixel) {
+    const auto [x, y] = *coveredPixel;
+    if (x >= extent.width || y >= extent.height) return E::InvalidRequest;
+    const auto index = (static_cast<std::size_t>(y) * extent.width + x) * 4 + 3;
+    if (dataOut[index] != 255) return E::TargetChanged;
+  }
   auto encoded = detail::encodeCapturePng(extent.width, extent.height, {dataOut, bytes}, bytes * 2);
   if (!encoded) return E::CaptureFailed;
   png = std::move(*encoded);
@@ -549,7 +557,8 @@ struct MaterialDiagnosticBasis {
 
 Result<detail::MaterialDiagnosticBasis, connection::RenderLookCaptureError> RuntimeApplication::resolveMaterialDiagnostic(
     const connection::MaterialDiagnosticTarget& requestedTarget, const std::optional<connection::ViewportStamp>& viewport,
-    const connection::ViewportCamera& observation, rhi::Extent2D extent, const asset_system::AssetCatalog& catalog) const {
+    const connection::ViewportCamera& observation, rhi::Extent2D extent, const asset_system::AssetCatalog& catalog,
+    asset_system::MaterialAlphaMode mode) const {
   using E = connection::RenderLookCaptureError;
   using R = Result<detail::MaterialDiagnosticBasis, E>;
   if (!scene_) return R::Err(E::Unavailable);
@@ -567,7 +576,7 @@ Result<detail::MaterialDiagnosticBasis, connection::RenderLookCaptureError> Runt
     return R::Err(E::TargetChanged);
   const auto recipe = materialDataMap_.find(*binding.materialAsset);
   if (recipe == materialDataMap_.end() || recipe->second.kind != asset_system::MaterialKind::PbrDirectLit ||
-      recipe->second.alphaMode != asset_system::MaterialAlphaMode::Opaque) return R::Err(E::Unavailable);
+      recipe->second.alphaMode != mode) return R::Err(E::Unavailable);
   const auto target = assembleCaptureDrawItems(renderable);
   if (target.size() != 1 ||
       !target.front().material->sampledTexture() || !target.front().material->sampler()) return R::Err(E::Unavailable);
@@ -587,6 +596,91 @@ Result<detail::MaterialDiagnosticBasis, connection::RenderLookCaptureError> Runt
   }
   return R::Ok({target.front(), &recipe->second, camera.value(),
       detail::CaptureVariant{view, lighting.value(), assembleCaptureDrawItems(sceneRenderables), {}}});
+}
+
+connection::GlassBindingPickResult RuntimeApplication::pickGlassMaterialBinding(
+    const connection::GlassObservation& observation, const asset_system::AssetCatalog& catalog) const {
+  using R = connection::GlassBindingPickResult;
+  using E = connection::MaterialBindingPickError;
+  if (!observation.valid()) return R::Err(E::InvalidRequest);
+  const auto& pose = observation.camera;
+  const auto& extent = observation.extent;
+  const auto matrices = extractCameraMatrices(pose.worldMatrix, pose.fovYRadians, pose.nearZ, pose.farZ,
+      static_cast<float>(extent.width) / static_cast<float>(extent.height));
+  if (matrices.isErr()) return R::Err(E::InvalidRequest);
+  const auto& [view, projection] = matrices.value();
+  const float x = (2.0f * (static_cast<float>(observation.pixel[0]) + 0.5f) /
+      static_cast<float>(extent.width) - 1.0f) / projection[0];
+  const float y = (2.0f * (static_cast<float>(observation.pixel[1]) + 0.5f) /
+      static_cast<float>(extent.height) - 1.0f) / projection[5];
+  // Transform the view-space direction (x, y, -1) by the inverse view
+  // rotation. Its length converts eye-space clip depth to ray distance.
+  std::array<float, 3> direction{};
+  for (std::size_t i = 0; i < direction.size(); ++i)
+    direction[i] = x * view[4 * i] + y * view[4 * i + 1] - view[4 * i + 2];
+  const float scale = std::hypot(direction[0], direction[1], direction[2]);
+  if (!std::isfinite(scale) || scale <= 0.0f) return R::Err(E::InvalidRequest);
+  for (auto& component : direction) component /= scale;
+  const connection::MaterialBindingPickRequest request{
+      {{pose.worldMatrix[12], pose.worldMatrix[13], pose.worldMatrix[14]}, direction},
+      pose.nearZ * scale, pose.farZ * scale, observation.generation, observation.viewport};
+  const auto hit = pickMaterialBindingWithAlphaMode(request, &catalog, asset_system::MaterialAlphaMode::Blend);
+  if (hit.isErr()) return R::Err(hit.error());
+  return R::Ok({observation, {hit.value().entity, hit.value().mesh, hit.value().material}, hit.value().distance});
+}
+
+connection::GlassDiagnosticResult RuntimeApplication::captureGlassDiagnostic(
+    const connection::GlassDiagnosticRequest& request, const asset_system::AssetCatalog& catalog,
+    const BootstrapConfig& config, const std::filesystem::path& shaderDirectory) {
+  using E = connection::RenderLookCaptureError;
+  using R = connection::GlassDiagnosticResult;
+  const auto& observation = request.observation;
+  if (!observation.valid()) return R::Err(E::InvalidRequest);
+  if (const auto error = checkCaptureAdmission(observation.extent, observation.generation, request.paths))
+    return R::Err(*error);
+  const auto pick = pickGlassMaterialBinding(observation, catalog);
+  if (pick.isErr() || pick.value().target != request.target) return R::Err(E::TargetChanged);
+  const rhi::Extent2D extent{observation.extent.width, observation.extent.height};
+  auto resolved = resolveMaterialDiagnostic(request.target, observation.viewport, observation.camera, extent,
+                                             catalog, asset_system::MaterialAlphaMode::Blend);
+  if (resolved.isErr()) return R::Err(resolved.error());
+  auto& basis = resolved.value();
+  const auto* texture = catalog.find(basis.recipe->textureAsset);
+  if (!texture || texture->type != asset_system::CatalogAssetType::Texture) return R::Err(E::Unavailable);
+  const auto vertex = readDiagnosticSpirv(shaderDirectory / "glass_opacity_diagnostic.vert.spv");
+  const auto fragment = readDiagnosticSpirv(shaderDirectory / "glass_opacity_diagnostic.frag.spv");
+  if (!vertex || !fragment) return R::Err(E::Unavailable);
+  constexpr auto format = rhi::Format::Rgba8Unorm;
+  auto pipeline = device_->createPipeline({
+      .vertexShader = {vertex->data(), vertex->size()}, .fragmentShader = {fragment->data(), fragment->size()},
+      .vertexInputLayout = {asset_system::kMeshArtifactVertexStrideBytes,
+          {{0, asset_system::kMeshArtifactPositionOffsetBytes, rhi::VertexAttributeFormat::Float3},
+           {1, asset_system::kMeshArtifactUv0OffsetBytes, rhi::VertexAttributeFormat::Float2}}},
+      .colorFormat = format, .depthFormat = rhi::DepthFormat::D32Sfloat,
+      .pushConstantSizeBytes = sizeof(Mat4), .sampledTextureBindingCount = 1, .isolatedBindingsOnly = true});
+  if (pipeline.isErr()) return R::Err(E::CaptureFailed);
+  const std::array bindings{pipeline.value().get()};
+  const auto check = device_->checkIsolatedBindings(bindings);
+  if (check.isErr())
+    return R::Err(check.error() == rhi::CommandListCreateError::IsolatedBindingBudgetExceeded
+        ? E::BudgetExceeded : E::CaptureFailed);
+  std::array<std::vector<std::uint8_t>, 2> pngs;
+  const auto& material = *basis.target.material;
+  const auto& factor = material.baseColorFactor();
+  if (const auto error = captureMaterialData(extent, basis.camera, basis.target, std::move(pipeline.value()),
+          material.sampledTexture(), factor, format, pngs[1], observation.pixel)) return R::Err(*error);
+  if (const auto error = captureNormalFrames(extent, basis.camera, std::span(&basis.normal, 1),
+          std::span(pngs).first(1), config)) return R::Err(*error);
+  if (!saveDiagnosticOutputs(request.paths, pngs)) return R::Err(E::CaptureFailed);
+  connection::FrameData alpha{};
+  alpha.view = basis.camera.view;
+  alpha.projection = basis.camera.projection;
+  alpha.drawItemCount = 1;
+  return R::Ok({observation, request.target, texture->guid, factor[3],
+      {detail::toFrameData(basis.normal.lighting, basis.camera, basis.normal.items.size(),
+                          basis.normal.camera.camera.exposureCompensationEv), alpha},
+      {connection::CapturedImage{request.paths[0], extent.width, extent.height},
+       connection::CapturedImage{request.paths[1], extent.width, extent.height}}});
 }
 
 connection::MaterialDiagnosticResult RuntimeApplication::captureMaterialDiagnostic(
@@ -698,7 +792,7 @@ connection::NormalRoughnessDiagnosticResult RuntimeApplication::captureNormalRou
     if (const auto error = captureMaterialData(extent, basis.camera, basis.target, std::move(pipelines[i]),
             textures[i], {factor, 0, 0, 0}, format, pngs[i + 1])) return R::Err(*error);
   }
-  if (!saveDiagnosticTriplet(request.paths, pngs)) return R::Err(E::CaptureFailed);
+  if (!saveDiagnosticOutputs(request.paths, pngs)) return R::Err(E::CaptureFailed);
   connection::FrameData diagnostic{};
   diagnostic.view = basis.camera.view;
   diagnostic.projection = basis.camera.projection;

@@ -1,6 +1,7 @@
 # ADR 0198 — Shared Glass Opacity Diagnostic
 
-- **Status:** Proposed
+- **Status:** Accepted
+- **Acceptance:** [Maintainer joint approval of 9b80a229](https://github.com/slmao/Atlantis/pull/467#issuecomment-7239230496) on 2026-11-28.
 - **Date:** 2026-11-28
 - **Deciders:** Atlantis maintainer
 - **Related Spec:** [Spec 0152](../specs/0152-glass-material-diagnostics.md)

@@ -267,9 +267,10 @@ internal static partial class Program
     {
         Check(ToolRegistry.Mappings.Select(m => m.Tool.Name).Order()
             .SequenceEqual(Cases.Select(c => c.Tool).Append("control.capture_render_look").Append("control.capture_material_diagnostic")
-                .Append("control.capture_directional_shadow_diagnostic").Append("control.capture_normal_roughness_diagnostic").Order()),
+                .Append("control.capture_directional_shadow_diagnostic").Append("control.capture_normal_roughness_diagnostic")
+                .Append("control.pick_glass_material_binding").Append("control.capture_glass_diagnostic").Order()),
             "exactly the approved exact-tier names, without subscription management");
-        Check(ToolRegistry.Mappings.Select(m => m.Method).Distinct().Count() == Cases.Length + 4, "one distinct wire method per tool");
+        Check(ToolRegistry.Mappings.Select(m => m.Method).Distinct().Count() == Cases.Length + 6, "one distinct wire method per tool");
         foreach (var c in Cases)
         {
             FakeSession session = new() { Response = FixtureEnvelope(c.Method, c.Result) };

@@ -547,8 +547,9 @@ int main(int argc, char** argv) {
       if (!activeCamera) return R::Err(E::Unavailable);
       return app.captureDirectionalShadowDiagnostic(request, *activeCamera, config);
     };
-#if defined(ATLANTIS_RUNTIME_BASE_COLOR_SHADER_DIR) || defined(ATLANTIS_RUNTIME_NORMAL_ROUGHNESS_SHADER_DIR)
-    const auto reviewDiagnostic = [&authoring](const auto& request)
+#if defined(ATLANTIS_RUNTIME_BASE_COLOR_SHADER_DIR) || defined(ATLANTIS_RUNTIME_NORMAL_ROUGHNESS_SHADER_DIR) || \
+    defined(ATLANTIS_RUNTIME_GLASS_OPACITY_SHADER_DIR)
+    const auto reviewDiagnosticProjection = [&authoring](const auto& request)
         -> std::optional<atlantis::connection::RenderLookCaptureError> {
       namespace ac = atlantis::connection::authoring;
       using E = atlantis::connection::RenderLookCaptureError;
@@ -566,7 +567,13 @@ int main(int argc, char** argv) {
           apply.value().projection->receipt.id != request.apply ||
           apply.value().projection->receipt.documentRevision != request.document.documentRevision)
         return E::StaleProjection;
-      const auto& nodes = session->document()->nodes;
+      return {};
+    };
+    const auto reviewDiagnostic = [&authoring, reviewDiagnosticProjection](const auto& request)
+        -> std::optional<atlantis::connection::RenderLookCaptureError> {
+      using E = atlantis::connection::RenderLookCaptureError;
+      if (const auto error = reviewDiagnosticProjection(request)) return error;
+      const auto& nodes = authoring.session()->document()->nodes;
       const auto found = std::ranges::find(nodes, request.target.entity, &atlantis::asset_system::scene::AuthoringNode::guid);
       if (found == nodes.end() || !found->renderable || found->renderable->meshAsset != request.target.mesh ||
           found->renderable->materialAsset != request.target.material) return E::TargetChanged;
@@ -591,6 +598,42 @@ int main(int argc, char** argv) {
       const auto catalog = assets.catalog();
       if (!catalog) return R::Err(atlantis::connection::RenderLookCaptureError::Unavailable);
       return app.captureNormalRoughnessDiagnostic(request, *catalog, config, ATLANTIS_RUNTIME_NORMAL_ROUGHNESS_SHADER_DIR);
+    };
+#endif
+#if defined(ATLANTIS_RUNTIME_GLASS_OPACITY_SHADER_DIR)
+    target.pickGlassMaterialBinding = [&app, &assets, &authoring, reviewDiagnosticProjection](
+        const atlantis::connection::GlassObservation& observation) {
+      namespace c = atlantis::connection;
+      using R = c::GlassBindingPickResult;
+      using E = c::MaterialBindingPickError;
+      if (!observation.valid()) return R::Err(E::InvalidRequest);
+      if (const auto error = reviewDiagnosticProjection(observation))
+        return R::Err(*error == c::RenderLookCaptureError::StaleProjection ? E::StaleGeneration : E::Unavailable);
+      const auto catalog = assets.catalog();
+      if (!catalog) return R::Err(E::Unavailable);
+      auto pick = app.pickGlassMaterialBinding(observation, *catalog);
+      if (pick.isErr()) return pick;
+      const auto& binding = pick.value().target;
+      const auto& nodes = authoring.session()->document()->nodes;
+      const auto found = std::ranges::find(nodes, binding.entity, &atlantis::asset_system::scene::AuthoringNode::guid);
+      if (found == nodes.end() || !found->renderable || found->renderable->meshAsset != binding.mesh ||
+          found->renderable->materialAsset != binding.material) return R::Err(E::UnsupportedBinding);
+      return pick;
+    };
+    target.captureGlassDiagnostic = [&app, &assets, &config, &authoring, reviewDiagnosticProjection](
+        const atlantis::connection::GlassDiagnosticRequest& request) {
+      namespace c = atlantis::connection;
+      using R = c::GlassDiagnosticResult;
+      using E = c::RenderLookCaptureError;
+      if (const auto error = reviewDiagnosticProjection(request.observation)) return R::Err(*error);
+      const auto& nodes = authoring.session()->document()->nodes;
+      const auto& binding = request.target;
+      const auto found = std::ranges::find(nodes, binding.entity, &atlantis::asset_system::scene::AuthoringNode::guid);
+      if (found == nodes.end() || !found->renderable || found->renderable->meshAsset != binding.mesh ||
+          found->renderable->materialAsset != binding.material) return R::Err(E::TargetChanged);
+      const auto catalog = assets.catalog();
+      if (!catalog) return R::Err(E::Unavailable);
+      return app.captureGlassDiagnostic(request, *catalog, config, ATLANTIS_RUNTIME_GLASS_OPACITY_SHADER_DIR);
     };
 #endif
     control = std::make_unique<atlantis::runtime::RuntimeControlHost>(

@@ -2674,6 +2674,12 @@ std::optional<PickHit> RuntimeApplication::pickRenderable(const PickRay& ray) co
 
 connection::MaterialBindingPickResult RuntimeApplication::pickMaterialBinding(
     const connection::MaterialBindingPickRequest& request, const asset_system::AssetCatalog* catalog) const {
+  return pickMaterialBindingWithAlphaMode(request, catalog, asset_system::MaterialAlphaMode::Opaque);
+}
+
+connection::MaterialBindingPickResult RuntimeApplication::pickMaterialBindingWithAlphaMode(
+    const connection::MaterialBindingPickRequest& request, const asset_system::AssetCatalog* catalog,
+    asset_system::MaterialAlphaMode mode) const {
   using R = connection::MaterialBindingPickResult;
   using E = connection::MaterialBindingPickError;
   if (!connection::validMaterialBindingPick(request)) return R::Err(E::InvalidRequest);
@@ -2699,7 +2705,7 @@ connection::MaterialBindingPickResult RuntimeApplication::pickMaterialBinding(
       mesh->guid != geom->second.assetGuid || !material || material->type != asset_system::CatalogAssetType::Material ||
       data == materialDataMap_.end() || !materialResourceMap_.contains(*materialId) ||
       data->second.kind != asset_system::MaterialKind::PbrDirectLit ||
-      data->second.alphaMode != asset_system::MaterialAlphaMode::Opaque)
+      data->second.alphaMode != mode)
     return R::Err(E::UnsupportedBinding);
   return R::Ok({sceneGeneration_, request.viewport, hit.value().entity, mesh->guid, material->guid, hit.value().distance});
 }

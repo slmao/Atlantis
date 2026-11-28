@@ -21,6 +21,8 @@ internal static partial class Program
         "set_parent", "set_active_camera", "world.drain_events", "authoring.drain_events",
         "control.capture_render_look", "control.capture_material_diagnostic", "control.capture_directional_shadow_diagnostic",
         "control.capture_normal_roughness_diagnostic",
+        "control.pick_glass_material_binding",
+        "control.capture_glass_diagnostic",
     });
 
     private static (string Tool, string Args, string Commands)[] CompositionCases =>
@@ -43,8 +45,8 @@ internal static partial class Program
 
     private static void CompositionChecks(string repo)
     {
-        Check(ToolRegistry.AllMappings.Length == 101 && ToolRegistry.AllMappings.Select(m => m.Tool.Name).Distinct().Count() == 101,
-            "100 unique approved tools including directional shadow capture");
+        Check(ToolRegistry.AllMappings.Length == 103 && ToolRegistry.AllMappings.Select(m => m.Tool.Name).Distinct().Count() == 103,
+            "103 unique approved tools including both glass diagnostic operations");
         FakeSession oldCapture = new() { Response =
             $$$"""{"result":{"paused":false,"frame":5,"scene":"{{{Entity}}}","sceneGeneration":1}}""" };
         JsonValue values = JsonValue.NewArray();
@@ -95,6 +97,16 @@ internal static partial class Program
         Check(new ToolRegistry(legacyTriplet).Invoke(
                 Request("control.capture_normal_roughness_diagnostic", Json.Write(diagnosticArguments))).IsError == true &&
             legacyTriplet.Calls.Single().Method == "control.status", "triplet refuses an older host before sending");
+        var glass = JsonValue.NewObject()
+            .Set("document", diagnosticArguments.Find("document")!).Set("applyId", JsonValue.String(Entity))
+            .Set("generation", JsonValue.Number(1UL)).Set("camera", Json.Parse(Camera))
+            .Set("extent", diagnosticArguments.Find("extent")!).Set("pixel", Json.Parse("[200,300]"));
+        var glassLegacy = new FakeSession { Response = diagnosticLegacy.Response };
+        Check(new ToolRegistry(glassLegacy).Invoke(Request("control.pick_glass_material_binding",
+                Json.Write(glass))).IsError == true && glassLegacy.Calls.Single().Method == "control.status",
+            "glass locate refuses an older host without sending a pick");
+        glass.Set("pixel", Json.Parse("[800,300]"));
+        Check(Codec.DecodeGlassObservation(glass) is null, "outside glass pixel is refused");
         var shadow = JsonValue.NewObject()
             .Set("document", Json.Parse($$$"""{"documentId":"{{{Entity}}}","documentRevision":7}"""))
             .Set("applyId", JsonValue.String(Entity)).Set("generation", JsonValue.Number(1UL))

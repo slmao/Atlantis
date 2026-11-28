@@ -219,6 +219,10 @@ internal sealed partial class ToolRegistry(IAtlantisSession session)
         Declare("control.capture_material_diagnostic", "control.captureMaterialDiagnostic",
             "Capture normal shading and isolated base color for one verified material binding.", ControlModel,
             ToolSchemas.MaterialDiagnosticCapture()),
+        Declare("control.pick_glass_material_binding", "control.pickGlassMaterialBinding",
+            "Locate the unique front Blend binding at a settled bookmark pixel.", ControlModel, ToolSchemas.GlassDiagnostic(false)),
+        Declare("control.capture_glass_diagnostic", "control.captureGlassDiagnostic",
+            "Capture normal shading and isolated Blend Alpha for a verified foreground slot.", ControlModel, ToolSchemas.GlassDiagnostic(true)),
         Declare("control.capture_normal_roughness_diagnostic", "control.captureNormalRoughnessDiagnostic",
             "Capture normal shading, world-space shading normal and effective roughness for one verified slot.", ControlModel,
             ToolSchemas.MaterialDiagnosticCapture(3)),
@@ -314,6 +318,8 @@ internal sealed partial class ToolRegistry(IAtlantisSession session)
             if (mapping.Method == "control.pickMaterialBinding") return PickMaterialBinding(wireParameters);
             if (mapping.Method == "control.captureDirectionalShadowDiagnostic") return CaptureDirectionalShadowDiagnostic(wireParameters);
             if (mapping.Method == "control.captureMaterialDiagnostic") return CaptureMaterialDiagnostic(wireParameters);
+            if (mapping.Method == "control.pickGlassMaterialBinding") return GlassDiagnostic(wireParameters, false);
+            if (mapping.Method == "control.captureGlassDiagnostic") return GlassDiagnostic(wireParameters, true);
             if (mapping.Method == "control.captureNormalRoughnessDiagnostic") return CaptureNormalRoughnessDiagnostic(wireParameters);
             if (mapping.Method == "control.captureRenderLook") return CaptureRenderLook(wireParameters);
             if (mapping.Method == "control.pickAlignmentFaces") return PickAlignmentFaces(wireParameters);
@@ -637,6 +643,49 @@ internal sealed partial class ToolRegistry(IAtlantisSession session)
             return Error("ProtocolError: malformed material binding reply");
         return response.Find("result") is { } result ? Forward(result, decoded.Error is not null)
             : Error(decoded.Error?.ToString() ?? "ProtocolError: missing material binding reply");
+    }
+
+    private CallToolResult GlassDiagnostic(JsonValue parameters, bool capture)
+    {
+        var request = capture ? Codec.DecodeGlassDiagnosticRequest(parameters) : null;
+        var observation = capture ? request?.Observation : Codec.DecodeGlassObservation(parameters);
+        if (observation is null) return Error("InvalidArguments: expected a verified glass observation.");
+        var status = session.Request("control.status", JsonValue.NewObject());
+        if (status.Find("error") is { } failure) return Forward(failure, true);
+        if (status.Find("result") is not { } value || Codec.DecodeStatus(value) is not { } runtime)
+            return Error("ProtocolError: malformed control status.");
+        if (!runtime.SupportsGlassDiagnosticCapture)
+            return Forward(JsonValue.NewObject().Set("err", JsonValue.String("Unsupported")), true);
+
+        string guidance = request is null ? "" : "Glass capture outcome unknown. Confirm the request finished before " +
+            $"retrying and check both output paths: {request.NormalPath}, {request.BlendAlphaPath}.";
+        bool mayHaveSent = false;
+        JsonValue response;
+        try
+        {
+            response = request is null
+                ? session.Request("control.pickGlassMaterialBinding", Codec.Encode(observation))
+                : session.Request("control.captureGlassDiagnostic", Codec.Encode(request), out mayHaveSent);
+        }
+        catch (RemoteException transport)
+        {
+            return Error(request is not null && mayHaveSent ? transport.Message + " " + guidance : transport.Message);
+        }
+        if (response.Find("error") is { } error)
+            return request is null ? Forward(error, true) :
+                Forward(JsonValue.NewObject().Set("error", error).Set("guidance", JsonValue.String(guidance)), true);
+        if (response.Find("result") is { IsObject: true } result && result.Members.Count == 1)
+        {
+            if (result.Find("err") is { } refused &&
+                (request is null ? Codec.DecodeGlassBindingError(refused) is not null :
+                    Codec.DecodeRenderLookCaptureError(refused) is not null))
+                return Forward(result, true);
+            if (result.Find("ok") is { } ok &&
+                (request is null ? Codec.DecodeGlassBindingPick(ok, observation) is not null :
+                    Codec.DecodeGlassDiagnosticPair(ok, request) is not null))
+                return Forward(result, false);
+        }
+        return Error("ProtocolError: malformed glass diagnostic reply. " + guidance);
     }
 
     private CallToolResult CaptureMaterialDiagnostic(JsonValue parameters)

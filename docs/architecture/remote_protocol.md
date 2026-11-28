@@ -1175,6 +1175,41 @@ contains `document <id> <revision>`, `projection <apply-id> <generation>`,
 The `runtime capture-normal-roughness-diagnostic <manifest>` command uses
 the same rows with three ordered outputs.
 
+### Glass material diagnostic
+
+`control.status` optionally advertises true `supportsGlassDiagnosticCapture`.
+Omitted or malformed capability leaves the two new methods unsupported. The
+closed `control.pickGlassMaterialBinding` request is an observation with
+`document`, `applyId`, `generation`, `camera`, `extent`, `pixel` and optional
+`viewport`. The two integer pixel coordinates are zero-based, top-left first,
+and strictly inside the extent. Runtime derives the ray from the pixel centre
+and its capture matrices. It checks every foreground candidate before admitting
+a unique realized Blend binding. The reply contains echoed `observation`,
+`target` and `distance`. The target contains `entity`, `mesh`, `material` and
+the exact slot `Renderable.materialAsset`. Pick refusals use the existing
+material binding refusal names.
+
+The closed `control.captureGlassDiagnostic` request carries `observation`,
+`target` and two fresh absolute PNG paths in `outputs`. Runtime verifies the
+settled authoring projection and redoes the foreground test. An uncovered
+reviewed pixel refuses the pair. Success echoes `observation` and `target`,
+returns `baseColorTexture` (resolved GUID), `alphaMode` (`Blend`),
+`factorAlpha` (finite 0–1) and two ordered `captures` entries. Their roles are
+`normal` and `blendAlpha`. Each entry carries a `capture` frame report with the
+requested path, physical extent and shared matrices. The isolated image
+contains linear UNORM source Alpha in RGB, with PNG A=255 for geometry
+coverage and A=0 outside. Refusals use the existing capture errors.
+After loss of a sent receipt, clients report unknown outcome and provide
+both paths and check-before-retry guidance.
+
+The CLI commands `runtime pick-glass-material-binding <manifest>` and
+`runtime capture-glass-diagnostic <manifest>` use ordered `document`,
+`projection`, `camera`, `extent` and `pixel <x> <y>` rows, followed by an
+optional `viewport` row. Capture then requires the `target` row and two
+ordered `output` rows. MCP exposes the exact
+`control.pick_glass_material_binding` and `control.capture_glass_diagnostic`
+tools. Other capture and pick methods retain their existing wire shapes.
+
 ### Directional shadow diagnostic capture
 
 `control.status` advertises the optional true

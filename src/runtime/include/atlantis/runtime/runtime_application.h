@@ -194,6 +194,11 @@ class RuntimeApplication {
   [[nodiscard]] connection::NormalRoughnessDiagnosticResult captureNormalRoughnessDiagnostic(
       const connection::NormalRoughnessDiagnosticRequest& request, const asset_system::AssetCatalog& catalog,
       const BootstrapConfig& config, const std::filesystem::path& shaderDirectory);
+  [[nodiscard]] connection::GlassBindingPickResult pickGlassMaterialBinding(
+      const connection::GlassObservation& observation, const asset_system::AssetCatalog& catalog) const;
+  [[nodiscard]] connection::GlassDiagnosticResult captureGlassDiagnostic(
+      const connection::GlassDiagnosticRequest& request, const asset_system::AssetCatalog& catalog,
+      const BootstrapConfig& config, const std::filesystem::path& shaderDirectory);
   [[nodiscard]] connection::MaterialDiagnosticResult captureMaterialDiagnostic(
       const connection::MaterialDiagnosticRequest& request, const asset_system::AssetCatalog& catalog,
       const BootstrapConfig& config, const std::filesystem::path& shaderDirectory);
@@ -365,13 +370,18 @@ class RuntimeApplication {
   [[nodiscard]] std::optional<connection::RenderLookCaptureError> captureNormalFrames(
       rhi::Extent2D extent, const CameraMatrices& camera, std::span<detail::CaptureVariant> variants,
       std::span<std::vector<std::uint8_t>> pngs, const BootstrapConfig& config);
+  [[nodiscard]] connection::MaterialBindingPickResult pickMaterialBindingWithAlphaMode(
+      const connection::MaterialBindingPickRequest& request, const asset_system::AssetCatalog* catalog,
+      asset_system::MaterialAlphaMode mode) const;
   [[nodiscard]] Result<detail::MaterialDiagnosticBasis, connection::RenderLookCaptureError> resolveMaterialDiagnostic(
       const connection::MaterialDiagnosticTarget& target, const std::optional<connection::ViewportStamp>& viewport,
-      const connection::ViewportCamera& camera, rhi::Extent2D extent, const asset_system::AssetCatalog& catalog) const;
+      const connection::ViewportCamera& camera, rhi::Extent2D extent, const asset_system::AssetCatalog& catalog,
+      asset_system::MaterialAlphaMode mode = asset_system::MaterialAlphaMode::Opaque) const;
   [[nodiscard]] std::optional<connection::RenderLookCaptureError> captureMaterialData(
       rhi::Extent2D extent, const CameraMatrices& camera, const renderer::DrawItem& item,
       std::unique_ptr<rhi::Pipeline> pipeline, const rhi::SampledTexture* texture,
-      const std::array<float, 4>& parameters, rhi::Format format, std::vector<std::uint8_t>& png);
+      const std::array<float, 4>& parameters, rhi::Format format, std::vector<std::uint8_t>& png,
+      std::optional<std::array<std::uint32_t, 2>> coveredPixel = {});
 
   // Plan 0055 P8: the DrawItems runFrame() draws, rebuilt between frames
   // (frame_capture.cpp).

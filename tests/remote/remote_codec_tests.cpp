@@ -208,6 +208,45 @@ TEST_CASE("normal and roughness triplet is exact and additive", "[remote][codec]
   CHECK_FALSE(codec::decodeStatus(statusWire)->supportsNormalRoughnessDiagnosticCapture);
 }
 
+TEST_CASE("glass diagnostics correlate the bookmark pixel and exact output roles", "[remote][codec]") {
+  namespace c = atlantis::connection;
+  using c::json::Value;
+  const c::ViewportCamera camera{{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,5,1}, 1, 0.1f, 100};
+  const c::GlassDiagnosticRequest request{{{entity(1), 7}, {entity(2).bytes}, 4, camera, {960, 540},
+                                          {481, 270}, c::ViewportStamp{4, 3}},
+      {entity(3), asset(4), asset(5)}, {"D:/normal.png", "D:/alpha.png"}};
+  auto wire = overTheWire(codec::encode(request));
+  const auto parsed = codec::decodeGlassDiagnosticRequest(wire);
+  REQUIRE(parsed);
+  CHECK(parsed->observation == request.observation);
+  CHECK(parsed->target == request.target);
+  CHECK_FALSE(codec::decodeMaterialDiagnosticRequest(wire));
+  auto moved = request.observation;
+  ++moved.pixel[0];
+  CHECK_FALSE(codec::decodeGlassBindingPick(codec::encode(c::GlassBindingPick{moved, request.target, 2}),
+                                           request.observation));
+  moved.pixel[0] = moved.extent.width;
+  CHECK_FALSE(codec::decodeGlassObservation(codec::encode(moved)));
+  c::GlassDiagnosticPair pair{request.observation, request.target, asset(6), 0.5f, {},
+      {c::CapturedImage{request.paths[0], 960, 540}, c::CapturedImage{request.paths[1], 960, 540}}};
+  auto response = overTheWire(codec::encode(pair));
+  REQUIRE(codec::decodeGlassDiagnosticPair(response, request));
+  response.set("alphaMode", Value::string("Mask"));
+  CHECK_FALSE(codec::decodeGlassDiagnosticPair(response, request));
+  std::swap(pair.images[0], pair.images[1]);
+  CHECK_FALSE(codec::decodeGlassDiagnosticPair(codec::encode(pair), request));
+  std::swap(pair.images[0], pair.images[1]);
+  pair.frames[1].projection[0] = 1;
+  CHECK_FALSE(codec::decodeGlassDiagnosticPair(codec::encode(pair), request));
+  c::RuntimeStatus status{};
+  CHECK_FALSE(codec::decodeStatus(codec::encode(status))->supportsGlassDiagnosticCapture);
+  status.supportsGlassDiagnosticCapture = true;
+  CHECK(codec::decodeStatus(overTheWire(codec::encode(status))) == status);
+  auto capability = codec::encode(status);
+  capability.set("supportsGlassDiagnosticCapture", Value::string("true"));
+  CHECK_FALSE(codec::decodeStatus(capability)->supportsGlassDiagnosticCapture);
+}
+
 TEST_CASE("directional shadow pair requires one correlated rendering basis", "[remote][codec][directional-shadow]") {
   namespace c = atlantis::connection;
   const c::ViewportCamera camera{{1,0,0,0,0,1,0,0,0,0,1,0,0,0,2,1}, 1.0f, 0.1f, 200.0f};
