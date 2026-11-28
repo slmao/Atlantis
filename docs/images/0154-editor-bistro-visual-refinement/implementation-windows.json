@@ -794,5 +794,71 @@
   "performanceGateApplicability": {
     "applies": false,
     "matched": []
+  },
+  "validationContext": {
+    "gpu": "AMD Radeon RX 7900 XT",
+    "driver": "32.0.32029.2010",
+    "vulkanSdk": "1.4.357.0",
+    "validationLayer": "VK_LAYER_KHRONOS_validation",
+    "supplementaryTasksRegression": {
+      "baseline": "4ff887251820cb7291f3be031274d6a6f593dcde",
+      "baselinePassed": 12,
+      "candidatePassed": 12,
+      "runNotes": "The initial launch refused a mismatched catalog path spelling. The legacy supplemental runner stalled with synchronous observer calls while hosting the child window. Replaying the same checks after waiting for the authoring hierarchy and moving observer reads off the UI dispatcher passed. The replay used a temporary fixture and contains no product changes.",
+      "checks": [
+        {
+          "name": "Native Windows Editor at 100% with hosted Runtime",
+          "passed": true
+        },
+        {
+          "name": "Panel is initially closed with no local rows",
+          "passed": true
+        },
+        {
+          "name": "Failed Apply retains committed revision, prior projection and Undo history",
+          "passed": true
+        },
+        {
+          "name": "Receipt updates preserve panel selection and focus",
+          "passed": true
+        },
+        {
+          "name": "Locate focuses the current Apply surface",
+          "passed": true
+        },
+        {
+          "name": "Copy contains the document, exact receipt and typed error without transport data",
+          "passed": true
+        },
+        {
+          "name": "Undo does not auto-retry after the reload failure",
+          "passed": true
+        },
+        {
+          "name": "Explicit Apply settles a new row and preserves the failed record",
+          "passed": true
+        },
+        {
+          "name": "The old row is locatable before reopening the document",
+          "passed": true
+        },
+        {
+          "name": "Stale row remains copyable and neither identifies a replacement document nor sends a write",
+          "passed": true
+        },
+        {
+          "name": "Runtime log has no Vulkan validation warnings or errors",
+          "passed": true
+        },
+        {
+          "name": "Editor shutdown observes normal Runtime exit",
+          "passed": true
+        }
+      ]
+    },
+    "additionalNative100": [
+      "Reference details copied the authoritative Material GUID and complete catalog source path.",
+      "The authorized Saved Scenes tab remained available."
+    ]
   }
 }
