@@ -268,6 +268,7 @@ public sealed partial class MainWindow
         MetallicEnvironmentDiagnosticTriplet set, Bitmap[] images)
     {
         var identity = EditorVisuals.Secondary($"{binding.Name} · {MaterialBindingPick.Slot} · {set.Target.Material}");
+        var bindingIds = EditorVisuals.Secondary($"Node {set.Target.Entity} · Mesh {set.Target.Mesh}");
         var inputs = EditorVisuals.Secondary(FormattableString.Invariant(
             $"Metallic factor {set.MetallicFactor:G4} · {(set.PackedMap is { } map ? "Linear B × factor · " + map : "Factor only")}"));
         var state = set.UsesEnvironmentSpecular
@@ -278,9 +279,9 @@ public sealed partial class MainWindow
         var treatment = EditorVisuals.Secondary(
             "The shaded pair keeps direct highlights, diffuse lighting and camera effects. Bloom may spread a change beyond the surface. " +
             "Metallic is linear grayscale. The checkerboard marks pixels outside the isolated surface.");
-        foreach (var block in new[] { identity, inputs, conditions, treatment }) block.TextWrapping = TextWrapping.Wrap;
+        foreach (var block in new[] { identity, bindingIds, inputs, conditions, treatment }) block.TextWrapping = TextWrapping.Wrap;
         return BuildDiagnosticComparison("Metallic and Environment Specular Diagnostic",
-            EditorVisuals.Stack(6, identity, inputs, conditions, treatment),
+            EditorVisuals.Stack(6, identity, bindingIds, inputs, conditions, treatment),
             ["Normal shading", "Without target environment specular", "Metallic · linear 0–1"], images,
             CheckerBackground(), diagnosticIndex: 2);
     }

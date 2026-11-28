@@ -2075,7 +2075,7 @@ public sealed partial class MainWindow : Window
             _editLine.Text = "Finish the current draft or gesture before comparing material inputs.";
         }, RoutingStrategies.Tunnel);
         normalRoughness.Click += (_, _) => CompareMaterialDiagnostic(binding, normalRoughness, MaterialDiagnosticMode.NormalRoughness);
-        var metallic = new Button { Content = "Compare Metallic & Environment Specular" };
+        var metallic = new Button { Content = "Compare Metallic & Environment Reflection" };
         metallic.AddHandler(PointerPressedEvent, (_, e) =>
         {
             if (!BistroLocatorProtected()) return;
