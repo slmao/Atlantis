@@ -59,6 +59,8 @@ public sealed record HierarchyFilter
         var visible = IncludeAncestors(matches, node => parents.GetValueOrDefault(node));
         return new(rows.Where(row => visible.Contains(row.Node)).ToArray(), visible, matches)
         {
+            DuplicateNames = Name.Length == 0 ? new() : direct.GroupBy(row => row.Name, StringComparer.OrdinalIgnoreCase)
+                .Where(group => group.Skip(1).Any()).SelectMany(group => group.Select(row => row.Node)).ToHashSet(),
             MatchingLights = Light is null ? Array.Empty<HierarchyRow>() : direct,
             LightKindsComplete = Light is null || !candidates.Any(row => row.LightKindUnknown)
         };
@@ -104,6 +106,8 @@ public sealed class HierarchyProjection
     public IReadOnlyList<HierarchyRow> Rows { get; }
     public IReadOnlyList<HierarchyRow> MatchingLights { get; init; } = Array.Empty<HierarchyRow>();
     public bool LightKindsComplete { get; init; } = true;
+    internal HashSet<EntityGuid> DuplicateNames { get; init; } = new();
+    public bool HasDuplicateName(EntityGuid node) => DuplicateNames.Contains(node);
     public int MatchCount => _matches.Count;
     public bool Matches(EntityGuid node) => _matches.Contains(node);
     public bool Visible(EntityGuid node) => _visible.Contains(node);
@@ -142,4 +146,40 @@ public sealed class HierarchyScrollAnchor
             if (current.TryGetValue(_rows[i].Incarnation, out HierarchyRow? row)) return row;
         return rows.FirstOrDefault();
     }
+}
+
+/// <summary>Identity and display context of a row and every ancestor, captured from one Hierarchy snapshot.</summary>
+public sealed class HierarchyLocation
+{
+    private readonly IReadOnlyList<HierarchyRow> _chain;
+
+    private HierarchyLocation(IReadOnlyList<HierarchyRow> chain) => _chain = chain;
+
+    public HierarchyRow Target => _chain[0];
+    public string NearestParent => _chain.Count == 1 ? "Scene root" : DisplayName(_chain[1]);
+    public string ParentPath => _chain.Count == 1 ? NearestParent :
+        string.Join(" / ", _chain.Skip(1).Reverse().Select(DisplayName));
+
+    private static string DisplayName(HierarchyRow row) =>
+        string.IsNullOrEmpty(row.Name) ? "Unnamed node" : row.Name;
+
+    public static HierarchyLocation? Capture(HierarchyRow row, IReadOnlyDictionary<EntityGuid, HierarchyRow> rows)
+    {
+        var chain = new List<HierarchyRow> { row };
+        while (row.Parent is EntityGuid parent)
+        {
+            if (!rows.TryGetValue(parent, out var ancestor) || ancestor.Depth != row.Depth - 1) return null;
+            chain.Add(ancestor);
+            row = ancestor;
+        }
+        return row.Depth == 0 ? new(chain) : null;
+    }
+
+    public bool Matches(DocumentTree tree) => _chain.All(row =>
+        ReferenceEquals(tree.IncarnationOf(row.Node), row.Incarnation) &&
+        tree.ParentOf(row.Node) == row.Parent && tree.NameOf(row.Node) == row.Name);
+
+    public bool Matches(IReadOnlyDictionary<EntityGuid, HierarchyRow> rows) => _chain.All(expected =>
+        rows.TryGetValue(expected.Node, out var row) && ReferenceEquals(row.Incarnation, expected.Incarnation) &&
+        row.Parent == expected.Parent && row.Name == expected.Name);
 }

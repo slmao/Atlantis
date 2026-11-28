@@ -126,12 +126,42 @@ public static partial class Program
         Check(!filter.Project(Rows()).Rows.Any(), "Hierarchy projection drops a path when its last match is removed");
         Change(new Atlantis.Gameplay.Authoring.ComponentAdded(sibling, FakeDocument.Light));
         Check(filter.Project(Rows()).Matches(sibling), "Hierarchy projection follows component creation");
+        Change(new NodeNameChanged(child, "subset_0"));
+        Change(new NodeNameChanged(sibling, "SUBSET_0"));
+        var sameNames = new HierarchyFilter("subset_0", null).Project(Rows());
+        Check(sameNames.HasDuplicateName(child) && sameNames.HasDuplicateName(sibling) &&
+            !sameNames.HasDuplicateName(parent) && sameNames.MatchCount == 2,
+            "only direct name matches receive the duplicate context");
+        var index = Rows().ToDictionary(row => row.Node);
+        var location = HierarchyLocation.Capture(index[child], index)!;
+        var samePath = HierarchyLocation.Capture(index[sibling], index)!;
+        Check(location.ParentPath == samePath.ParentPath && location.Target.Node != samePath.Target.Node &&
+            location.Matches(tree) && samePath.Matches(index),
+            "identical paths retain distinct GUID and row identity");
+        Check(HierarchyLocation.Capture(index[other], index)?.ParentPath == "Scene root" &&
+            HierarchyLocation.Capture(index[grandchild], index)?.ParentPath == "Lights group / SUBSET_0",
+            "root and nested paths use the accepted parent chain");
+        Change(new NodeNameChanged(parent, ""));
+        Check(!location.Matches(tree) &&
+            HierarchyLocation.Capture(Rows().Single(row => row.Node == child), Rows().ToDictionary(row => row.Node))
+                ?.ParentPath == "Unnamed node",
+            "ancestor rename invalidates a captured path and the current row labels unnamed parents");
+        Change(new NodeNameChanged(parent, "Lights group"));
+        Change(new ParentChanged(child, null));
+        Check(!location.Matches(tree), "reparent cannot retarget a captured result");
+        Change(new ParentChanged(child, parent));
         var oldVisibilityRow = Rows().Single(row => row.Node == grandchild);
         Change(new NodeDestroyed(grandchild));
         Change(new NodeCreated(grandchild, (ulong)tree.Count));
         Check(ViewportMembership.Plan(tree, null, VisibilityAction.HideNode, [oldVisibilityRow]).Refusal is not null,
             "viewport action refuses a stale row even if its GUID was reused");
         Check(anchor.Restore(Rows())?.Node == child, "Hierarchy scroll anchors do not follow replacements with the same GUID");
+        Change(new NodeDestroyed(child));
+        Change(new NodeCreated(child, (ulong)tree.Count));
+        Change(new NodeNameChanged(child, "subset_0"));
+        Change(new ParentChanged(child, parent));
+        Check(!location.Matches(tree) && !location.Matches(Rows().ToDictionary(row => row.Node)),
+            "same GUID and identical restored path still refuse a replaced node");
         Change(new DocumentReopened(default));
         Check(anchor.Restore(Rows())?.Node == Rows()[0].Node, "Hierarchy scroll falls back to the top after a new document");
         Check(!allLights.Project(SceneMarkers.Rows(tree, doc.Schema, kinds)).SameMatchingLights(both.MatchingLights),

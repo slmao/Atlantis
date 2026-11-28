@@ -1083,7 +1083,7 @@ public sealed partial class MainWindow : Window
             path.Add(current.Name);
         path.Reverse();
         ToolTip.SetTip(body, string.Join(" / ", path) + "\n" + text);
-        return body;
+        return BuildSearchResult(row, body);
     }
 
     private void SetupWorkspaceLayout(Grid grid, IReadOnlyList<TabItem> tabs)
@@ -1852,7 +1852,9 @@ public sealed partial class MainWindow : Window
         _navigationPending = true;
         ++_pickRequest;
         ShowNavigationMessage("Updating viewport camera…");
-        _viewportCameraIntent = worker.Navigate(focus, _hierarchyRows, _selection.Generation, direction);
+        _viewportCameraIntent = worker.Navigate(focus, _hierarchyRows, _selection.Generation, direction,
+            revealed: focus is { Count: 1 } && _revealedHierarchy is { } reveal &&
+                reveal.Selection == _selection.Generation && reveal.Location.Target.Node == focus[0] ? reveal.Location : null);
     }
 
     private void ShowNavigationMessage(string? message)
@@ -1905,6 +1907,9 @@ public sealed partial class MainWindow : Window
         if (_menuFocus is not null || _navigationToolbarPointer || _workspaceMenus.Any(menu => menu.Popup.IsOpen ||
             IsNavigationTarget(menu.Trigger))) return true;
         if (focused is Button copy && copy.Classes.Contains("workspace-copy")) return true;
+        if (_hierarchyResultPopup?.IsOpen == true || HierarchyResultButton(focused) is not null ||
+            _entities.GetVisualDescendants().OfType<Button>().Any(button => button.IsPointerOver && IsHierarchyResultButton(button)))
+            return true;
         return IsNavigationTarget(_resetCamera) || IsNavigationTarget(_focusSelection) ||
             IsNavigationTarget(_viewDirection) || IsNavigationTarget(_navigationSpeed) || IsNavigationTarget(_viewportGuides) ||
             IsNavigationTarget(_bistroViews) || IsNavigationTarget(_viewBookmarks) || IsNavigationTarget(_locateSurfaceMaterial) ||
@@ -2425,7 +2430,7 @@ public sealed partial class MainWindow : Window
     private void OnHierarchyKeyDown(object? sender, KeyEventArgs e)
     {
         if ((e.KeyModifiers & KeyModifiers.Control) != 0 && e.Key == Key.Space &&
-            HierarchyItem(e.Source)?.DataContext is HierarchyRow row)
+            HierarchyResultButton(e.Source) is null && HierarchyItem(e.Source)?.DataContext is HierarchyRow row)
         {
             ToggleHierarchyRow(row);
             e.Handled = true;
@@ -2711,6 +2716,7 @@ public sealed partial class MainWindow : Window
         _hierarchyPress = null;
         if (!e.GetCurrentPoint(_entities).Properties.IsLeftButtonPressed ||
             HierarchyItem(e.Source) is not { DataContext: HierarchyRow row } item) return;
+        if (HierarchyResultButton(e.Source) is not null) return;
         if ((e.KeyModifiers & KeyModifiers.Control) != 0) ToggleHierarchyRow(row);
         else
         {
@@ -5717,16 +5723,18 @@ public sealed partial class MainWindow : Window
         var title = EditorVisuals.Heading(string.IsNullOrEmpty(snapshot.Name) ? "Unnamed node" : snapshot.Name, 18);
         title.TextTrimming = TextTrimming.CharacterEllipsis;
         ToolTip.SetTip(title, title.Text);
-        var row = _hierarchyPathRows.GetValueOrDefault(subject);
-        var parent = row?.Parent is EntityGuid parentId ? _hierarchyPathRows.GetValueOrDefault(parentId) : null;
-        var context = EditorVisuals.Ellipsis(parent is { Name.Length: > 0 } ? parent.Name : "Scene node");
+        var context = _inspectorParentSummary = EditorVisuals.Ellipsis("");
         context.Foreground = EditorVisuals.Muted;
         context.FontSize = 12;
         var badge = new Border { Background = EditorVisuals.Selected, CornerRadius = new CornerRadius(5),
             Padding = new Thickness(7), Margin = new Thickness(0, 0, 8, 0),
             VerticalAlignment = VerticalAlignment.Center, Child = EditorVisuals.WorkspaceIcon(EditorVisuals.Cube) };
         _inspectorPanel.Children.Add(EditorVisuals.Columns("Auto,*", badge, EditorVisuals.Stack(1, title, context)));
-        _inspectorPanel.Children.Add(EditorVisuals.Disclosure("Node details", EditorVisuals.Details(subject.ToString())));
+        _inspectorParentPath = EditorVisuals.Details("");
+        AutomationProperties.SetName(_inspectorParentPath, "Parent path");
+        RefreshInspectorParentPath();
+        _inspectorPanel.Children.Add(EditorVisuals.Disclosure("Node details",
+            EditorVisuals.Stack(3, _inspectorParentPath, EditorVisuals.Details(subject.ToString()))));
         if (_locatedMaterial is { } located && located.Hit.Entity == subject &&
             _worker?.MaterialBindingCurrent(located) == true)
             _inspectorPanel.Children.Add(BuildLocatedMaterial(located));
@@ -6264,6 +6272,8 @@ public sealed partial class MainWindow : Window
             };
             _hierarchyFilterStatus.Text = matches + " · " + _hierarchyFilterStatus.Text;
         }
+        if (_hierarchyRevealFeedback is { } feedback)
+            _hierarchyFilterStatus.Text += "\n" + feedback;
         _clearHierarchyFilter.IsEnabled = _hierarchyFilter.Active || !string.IsNullOrEmpty(_hierarchySearch.Text);
         _locateHierarchySelection.IsEnabled = !_referenceSessionFailed &&
             _hierarchyRows.Any(row => _selection.Nodes.Contains(row.Node));
@@ -6337,6 +6347,7 @@ public sealed partial class MainWindow : Window
         _hierarchyProjection = _hierarchyFilter.Project(_hierarchyRows);
         _hierarchyBranches = _hierarchyProjection.Rows.Select(row => row.Parent).OfType<EntityGuid>().ToHashSet();
         _hierarchyPathRows = _hierarchyRows.ToDictionary(row => row.Node);
+        RefreshInspectorParentPath();
         _syncingSelection = true;
         try
         {
@@ -6352,10 +6363,12 @@ public sealed partial class MainWindow : Window
 
     private void ScheduleHierarchyScroll(HierarchyRow target, long intent, bool focus)
     {
+        ulong selection = _selection.Generation;
         // Layout can realize a different set of rows after changing ItemsSource.
         Dispatcher.UIThread.Post(() =>
         {
-            if (intent != _hierarchyScrollIntent || !_hierarchyProjection.Rows.Any(row => ReferenceEquals(row, target))) return;
+            if (intent != _hierarchyScrollIntent || (focus && selection != _selection.Generation) ||
+                !_hierarchyProjection.Rows.Any(row => ReferenceEquals(row, target))) return;
             if (focus && TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is Control current &&
                 !ReferenceEquals(current, _locateHierarchySelection) && !ReferenceEquals(current, _entities) &&
                 HierarchyItem(current) is null) return;
@@ -6387,6 +6400,7 @@ public sealed partial class MainWindow : Window
             _hierarchyBeforeFilter = null;
         }
         _hierarchyFilter = filter;
+        _hierarchyRevealFeedback = null;
         _worker?.SetHierarchyFilter(filter);
         if (_alignmentId is not null && HasHiddenSelection())
             CancelAlignment("The selected object is hidden. Clear the filter before aligning.");
@@ -6423,6 +6437,10 @@ public sealed partial class MainWindow : Window
 
     private void ResetHierarchyView()
     {
+        ++_hierarchyRevealRequest;
+        _hierarchyRevealFeedback = null;
+        _hierarchyResultPopup?.Hide();
+        _revealedHierarchy = null;
         _hierarchyBeforeFilter = null;
         _hierarchyViewGeneration = null;
         _hierarchyViewLightRevision = 0;
