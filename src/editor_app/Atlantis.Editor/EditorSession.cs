@@ -557,6 +557,8 @@ public sealed partial class EditorWorker : IDisposable
     private DocumentToken? _bistroLocatorDocument;
     private long _bistroLocatorObservation;
     private long _hierarchyObservation;
+    private ulong? _hierarchyStartupRevision;
+    private long _hierarchyStartupLifetime;
     private IReadOnlyDictionary<EntityGuid, HierarchyLightKind?>? _hierarchyLightKinds;
     private ulong _hierarchyLightRevision;
     public long MeshDocumentLifetime => Interlocked.Read(ref _meshDocumentLifetime);
@@ -783,6 +785,58 @@ public sealed partial class EditorWorker : IDisposable
                 Result(true, "", _hierarchyObservation);
             }
         });
+    }
+
+    internal void VerifyHierarchyLocation(HierarchyLocation target, HierarchyFilter filter, ulong selection,
+        Action<bool> completed)
+    {
+        long lifetime = MeshDocumentLifetime;
+        Enqueue(session =>
+        {
+            bool Current() => !_stopping && lifetime == MeshDocumentLifetime &&
+                _hierarchyFilter.EquivalentTo(filter) && selection == _requestedSelectionGeneration &&
+                !_dragActive && !_gizmoActive && _queuedGizmoBegins == 0 && _requestedGroup is null &&
+                !_groupSettling && _reparentSource is null && _alignment is null;
+            void Result(long? observation) => _post(() =>
+            {
+                bool current;
+                lock (_lock) current = observation is long value && value == _hierarchyObservation && Current();
+                completed(current);
+            });
+
+            if (_document is not RemoteAuthoringDocument document ||
+                session.Authoring.DocumentState().Value is not { } before ||
+                document.ObserveEvents() is not { } events)
+            {
+                Result(null);
+                return;
+            }
+            PollDocument(session, events, pollApply: false, refreshOverlay: false);
+            if (session.Authoring.DocumentState().Value?.Token != before.Token ||
+                !_tree.OrderSynchronized || !target.Matches(_tree))
+            {
+                Result(null);
+                return;
+            }
+            lock (_lock) Result(Current() ? _hierarchyObservation : null);
+        });
+    }
+
+    private bool HierarchyProjectionCurrent(RemoteSession session, HierarchyLocation target,
+        ulong generation, long lifetime)
+    {
+        if (_document is not RemoteAuthoringDocument document ||
+            session.Authoring.DocumentState().Value is not { } before ||
+            document.ObserveEvents() is not { } events) return false;
+        PollDocument(session, events, pollApply: false, refreshOverlay: false);
+        var apply = document.ApplyStatus();
+        if (!target.Matches(_tree) || !apply.IsOk || !ProjectionAvailable(apply.Value) ||
+            session.Authoring.DocumentState().Value?.Token != before.Token ||
+            apply.Value?.CurrentDocumentRevision != before.Token.DocumentRevision) return false;
+        if (apply.Value.Projection is { } projected)
+            return projected.Generation == generation && projected.Receipt.DocumentRevision == before.Token.DocumentRevision;
+        return generation == 0 && !before.Dirty && _hierarchyStartupLifetime == lifetime &&
+            _hierarchyStartupRevision == before.Token.DocumentRevision && apply.Value.Request is null;
     }
 
     private bool SameLightKinds(IReadOnlyDictionary<EntityGuid, HierarchyLightKind?>? kinds) =>
@@ -1408,7 +1462,7 @@ public sealed partial class EditorWorker : IDisposable
     }
 
     public long Navigate(IReadOnlyList<EntityGuid>? focus, IReadOnlyList<HierarchyRow> rows,
-                         ulong selection, ViewDirection? direction, ViewportObservation? reference = null)
+                         ulong selection, ViewDirection? direction, ViewportObservation? reference = null, HierarchyLocation? revealed = null)
     {
         var identities = new Dictionary<EntityGuid, object>();
         if (focus is not null)
@@ -1424,7 +1478,7 @@ public sealed partial class EditorWorker : IDisposable
             _pendingCamera = null;
             _pendingCameraMotion.Clear();
             EntityGuid[]? targets = focus?.ToArray();
-            Enqueue(session => Navigate(session, intent, lifetime, selection, targets, identities, direction, reference));
+            Enqueue(session => Navigate(session, intent, lifetime, selection, targets, identities, direction, reference, revealed));
             return intent;
         }
     }
@@ -1466,7 +1520,8 @@ public sealed partial class EditorWorker : IDisposable
     }
 
     private void Navigate(RemoteSession session, long intent, long lifetime, ulong selection, EntityGuid[]? targets,
-                          Dictionary<EntityGuid, object> identities, ViewDirection? direction, ViewportObservation? reference)
+                          Dictionary<EntityGuid, object> identities, ViewDirection? direction, ViewportObservation? reference,
+                          HierarchyLocation? revealed)
     {
         const string set = "control.setViewportCamera";
         bool focus = targets is not null;
@@ -1542,7 +1597,17 @@ public sealed partial class EditorWorker : IDisposable
                     source.SeedNavigation(_navigationSceneCamera);
                 }
             }
-            if (focus) PollDocument(session, pollApply: false);
+            if (revealed is not null)
+            {
+                if (targets is not { Length: 1 } || targets[0] != revealed.Target.Node ||
+                    sample?.Bounds is not { Count: 1 } || sample.Bounds[0].Entity != targets[0] ||
+                    !HierarchyProjectionCurrent(session, revealed, generation, lifetime))
+                {
+                    PublishNavigation(intent, "Could not verify the revealed node in the current Runtime projection. Refresh the selection or apply changes before framing.");
+                    return;
+                }
+            }
+            else if (focus) PollDocument(session, pollApply: false);
             lock (_lock)
             {
                 extent = _viewportExtent;
@@ -5838,10 +5903,12 @@ public sealed partial class EditorWorker : IDisposable
             // A read-only probe precedes automatic open and editable UI. An old
             // Runtime fails through the existing protocol rules without a document write.
             var persistence = ObservePersistence(session);
+            bool openedSourceHere = false;
             if (persistence.Availability == DocumentAvailability.Known && persistence.Diagnostic is null && persistence.State is null)
             {
                 if (!tryFirstOpen) return;
                 var initial = MutatePersistence(session, null, saving: false);
+                openedSourceHere = initial.State is not null;
                 if (initial.State is null)
                 {
                     if (initial.Refusal == DocumentError.StaleDocument) persistence = ObservePersistence(session);
@@ -5876,6 +5943,8 @@ public sealed partial class EditorWorker : IDisposable
             _document = document;
             _apply = new ApplyController(document);
             _apply.Initialize(readiness.Value!);
+            _hierarchyStartupRevision = openedSourceHere ? readiness.Value!.CurrentDocumentRevision : null;
+            _hierarchyStartupLifetime = MeshDocumentLifetime;
             _inspector = new InspectorModel(document);
             _historyTarget = new AuthoringEditTarget(document, _tree, _apply);
             _history = new EditHistory(_historyTarget);

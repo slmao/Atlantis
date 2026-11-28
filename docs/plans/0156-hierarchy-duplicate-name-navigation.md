@@ -1,9 +1,9 @@
 # Plan 0156 — Hierarchy Duplicate Name Navigation
 
 - **Spec:** [Spec 0156](../specs/0156-hierarchy-duplicate-name-navigation.md)
-- **Status:** In Review
+- **Status:** Approved
 - **Author:** Codex
-- **Joint Human Review:** Pending. Implementation starts after explicit joint approval and maintainer merge.
+- **Joint Human Review:** [Spec and Plan 0156 and J1–J4 approved at `178f6eb3`](https://github.com/slmao/Atlantis/pull/475#issuecomment-7244127417), authorizing S2–S4. The maintainer merged the design as `c5c0bad5`.
 
 ## Objective
 

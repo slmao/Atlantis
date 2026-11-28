@@ -1,9 +1,9 @@
 # Spec 0156 — Hierarchy Duplicate Name Navigation
 
-- **Status:** In Review
+- **Status:** Approved
 - **Author:** Codex
 - **Created:** 2026-11-29
-- **Approval:** Pending joint review
+- **Approval:** [Maintainer joint approval at `178f6eb3`](https://github.com/slmao/Atlantis/pull/475#issuecomment-7244127417), 2026-11-29 (Asia/Singapore).
 - **Related Plan:** [Plan 0156](../plans/0156-hierarchy-duplicate-name-navigation.md)
 - **Related ADR:** None. See Architectural Impact.
 - **Baseline:** `fa2a0966`, the maintainer merge of [PR #474](https://github.com/slmao/Atlantis/pull/474).
