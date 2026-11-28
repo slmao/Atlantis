@@ -262,9 +262,9 @@ public static class CodecSuite
             case "Filter": return Codec.DecodeFilter(wire) is EventFilter filter ? W(Codec.Encode(filter)) : null;
             case "RuntimeStatus": return Codec.DecodeStatus(wire) is RuntimeStatus s ? W(Codec.Encode(s)) : null;
             case "GlassObservation": return Codec.DecodeGlassObservation(wire) is { } observation
-                ? Codec.Encode(observation) : null;
+                ? Json.Write(Codec.Encode(observation)) : null;
             case "GlassDiagnosticRequest": return Codec.DecodeGlassDiagnosticRequest(wire) is { } glass
-                ? Codec.Encode(glass) : null;
+                ? Json.Write(Codec.Encode(glass)) : null;
             case "NormalRoughnessDiagnosticRequest": return Codec.DecodeNormalRoughnessDiagnosticRequest(wire) is { } request
                 ? W(Codec.Encode(request)) : null;
             case "StepRequest": return Codec.DecodeStepRequest(wire) is StepRequest r ? W(Codec.Encode(r)) : null;
