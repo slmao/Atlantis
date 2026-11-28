@@ -46,6 +46,16 @@
 #include <unordered_set>
 #include <vector>
 
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+
 namespace atlantis::runtime {
 
 namespace connection = atlantis::connection;
@@ -183,31 +193,42 @@ bool saveLookPair(const std::array<std::string, 2>& paths,
 
 bool saveDiagnosticTriplet(const std::array<std::string, 3>& paths,
                            const std::array<std::vector<std::uint8_t>, 3>& pngs) {
-  std::array<std::FILE*, 3> files{};
-  bool success = true;
-  for (std::size_t i = 0; i < paths.size(); ++i) {
-    files[i] = openFresh(paths[i]);
-    if (!files[i]) {
-      success = false;
-      break;
-    }
-  }
-  if (success) {
-    for (std::size_t i = 0; i < paths.size(); ++i) {
-      if (std::fwrite(pngs[i].data(), 1, pngs[i].size(), files[i]) != pngs[i].size()) {
-        success = false;
-        break;
+#if defined(_WIN32)
+  std::array<HANDLE, 3> files{};
+  auto finish = [&](bool success) {
+    for (HANDLE file : files) {
+      if (file == nullptr) continue;
+      if (!success) {
+        // Retire the opened file itself. Until this handle closes, other
+        // writers cannot replace it or change the name that was opened.
+        FILE_DISPOSITION_INFO dispose{TRUE};
+        if (!SetFileInformationByHandle(file, FileDispositionInfo, &dispose, sizeof(dispose))) {
+          ATLANTIS_LOG_WARN("could not retire a partial material diagnostic output");
+        }
       }
+      if (!CloseHandle(file)) success = false;
     }
+    return success;
+  };
+  for (std::size_t i = 0; i < paths.size(); ++i) {
+    const auto path = std::filesystem::path(paths[i]);
+    const HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE | DELETE, 0, nullptr, CREATE_NEW,
+                                    FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return finish(false);
+    files[i] = file;
   }
-  // Only destinations successfully created by this request are retired.
-  for (auto* file : files) if (file && std::fclose(file) != 0) success = false;
-  if (!success) {
-    std::error_code ignored;
-    for (std::size_t i = 0; i < files.size(); ++i)
-      if (files[i]) std::filesystem::remove(paths[i], ignored);
+  for (std::size_t i = 0; i < files.size(); ++i) {
+    // The encoded size cap is well below DWORD_MAX.
+    DWORD written = 0;
+    if (!WriteFile(files[i], pngs[i].data(), static_cast<DWORD>(pngs[i].size()), &written, nullptr) ||
+        written != pngs[i].size() || !FlushFileBuffers(files[i])) return finish(false);
   }
-  return success;
+  return finish(true);
+#else
+  (void)paths;
+  (void)pngs;
+  return false;  // The shared triplet is exposed only by the Windows executable.
+#endif
 }
 
 void writeLookUniforms(detail::RenderLookResources& scratch, const CameraMatrices& camera,

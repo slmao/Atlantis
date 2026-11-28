@@ -547,6 +547,12 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
   return FrameEndStates{.color = endStates[2], .depth = endStates[1]};
 }
 
+bool Renderer::drawBaseColorDiagnostic(rhi::CommandList& commands, rhi::RenderTarget& target,
+                                      rhi::Texture& depth, rhi::Buffer& uniforms,
+                                      rhi::Pipeline& pipeline, const DrawItem& item) {
+  return drawMaterialDiagnostic(commands, target, depth, uniforms, pipeline, item, item.material->sampledTexture());
+}
+
 bool Renderer::drawMaterialDiagnostic(rhi::CommandList& commands, rhi::RenderTarget& target,
                                       rhi::Texture& depth, rhi::Buffer& uniforms,
                                       rhi::Pipeline& pipeline, const DrawItem& item,

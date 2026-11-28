@@ -168,6 +168,8 @@ class Renderer {
 
   // Records a capture-only color and depth pass, leaving color ready for readback.
   // The caller owns and settles the command list and its bindings (ADR-0194).
+  [[nodiscard]] bool drawBaseColorDiagnostic(rhi::CommandList& commandList, rhi::RenderTarget& target,
+      rhi::Texture& depth, rhi::Buffer& uniforms, rhi::Pipeline& pipeline, const DrawItem& item);
   [[nodiscard]] bool drawMaterialDiagnostic(rhi::CommandList& commandList, rhi::RenderTarget& target,
       rhi::Texture& depth, rhi::Buffer& uniforms, rhi::Pipeline& pipeline, const DrawItem& item,
       const rhi::SampledTexture* texture);

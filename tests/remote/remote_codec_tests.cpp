@@ -192,7 +192,7 @@ TEST_CASE("normal and roughness triplet is exact and additive", "[remote][codec]
   REQUIRE(parsed);
   CHECK(parsed->normalMap == asset(6));
   CHECK_FALSE(parsed->packedMap);
-  reply.set("roughnessFactor", atlantis::connection::json::Value::number(2.0));
+  reply.set("roughnessFactor", atlantis::connection::json::Value::number(2.0f));
   CHECK_FALSE(codec::decodeNormalRoughnessDiagnosticTriplet(reply, request));
   set.frames[2].projection[0] = 1;
   CHECK_FALSE(codec::decodeNormalRoughnessDiagnosticTriplet(codec::encode(set), request));
