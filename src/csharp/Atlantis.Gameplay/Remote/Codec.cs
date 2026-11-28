@@ -594,9 +594,14 @@ public static partial class Codec
         foreach (string path in paths) outputs.Push(JsonValue.String(path));
         var value = JsonValue.NewObject().Set("document", Encode(document))
             .Set("applyId", JsonValue.String(apply.ToString())).Set("generation", JsonValue.Number(generation))
-            .Set("camera", Encode(camera)).Set("target", Encode(target))
-            .Set("extent", JsonValue.NewObject().Set("width", JsonValue.Number((ulong)extent.Width))
-                .Set("height", JsonValue.Number((ulong)extent.Height))).Set("outputs", outputs);
+            .Set("camera", Encode(camera));
+        // Keep the established pair encoder's member order. The new triplet
+        // uses the canonical order emitted by the C++ codec.
+        if (paths.Length == 2) value.Set("target", Encode(target));
+        value.Set("extent", JsonValue.NewObject().Set("width", JsonValue.Number((ulong)extent.Width))
+            .Set("height", JsonValue.Number((ulong)extent.Height)));
+        if (paths.Length == 3) value.Set("target", Encode(target));
+        value.Set("outputs", outputs);
         if (viewport is { } stamp) value.Set("viewport", Encode(stamp));
         return value;
     }

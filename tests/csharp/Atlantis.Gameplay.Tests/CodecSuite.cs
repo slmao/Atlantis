@@ -228,6 +228,8 @@ public static class CodecSuite
                 return Codec.DecodeTransactionTicket(wire) is TransactionTicket tt ? W(Codec.Encode(tt)) : null;
             case "Filter": return Codec.DecodeFilter(wire) is EventFilter filter ? W(Codec.Encode(filter)) : null;
             case "RuntimeStatus": return Codec.DecodeStatus(wire) is RuntimeStatus s ? W(Codec.Encode(s)) : null;
+            case "NormalRoughnessDiagnosticRequest": return Codec.DecodeNormalRoughnessDiagnosticRequest(wire) is { } request
+                ? W(Codec.Encode(request)) : null;
             case "StepRequest": return Codec.DecodeStepRequest(wire) is StepRequest r ? W(Codec.Encode(r)) : null;
             case "FrameReport": return Codec.DecodeFrameReport(wire) is FrameReport fr ? W(Codec.Encode(fr)) : null;
             case "DiagnosticBatch":

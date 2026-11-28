@@ -427,6 +427,15 @@ void authoringVectors(std::vector<Vector>& out) {
   out.push_back({"status", "RuntimeStatus", codec::encode(connection::RuntimeStatus{true, 42, kAsset, 3})});
   out.push_back({"status.bookmark_extent", "RuntimeStatus",
                  codec::encode(connection::RuntimeStatus{false, 43, kAsset, 4, true, true})});
+  auto diagnosticStatus = connection::RuntimeStatus{false, 44, kAsset, 4};
+  diagnosticStatus.supportsNormalRoughnessDiagnosticCapture = true;
+  out.push_back({"status.normal_roughness", "RuntimeStatus", codec::encode(diagnosticStatus)});
+  const connection::ViewportCamera observation{
+      {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,5,1}, 1.0f, 0.1f, 100.0f};
+  const connection::NormalRoughnessDiagnosticRequest triplet{
+      {kEntity, 7}, {kEntity.bytes}, 4, observation, {960, 540}, {kEntity, kAsset, kAsset},
+      {"D:/shaded.png", "D:/normal.png", "D:/roughness.png"}, {}};
+  out.push_back({"capture.normal_roughness", "NormalRoughnessDiagnosticRequest", codec::encode(triplet)});
   out.push_back({"step.plain", "StepRequest", codec::encode(connection::StepRequest{1, std::nullopt})});
   out.push_back({"step.image", "StepRequest",
                  codec::encode(connection::StepRequest{3, std::string("C:\\captures\\beacon \"k\" \xc3\xa9.png")})});
