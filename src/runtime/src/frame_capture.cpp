@@ -181,6 +181,35 @@ bool saveLookPair(const std::array<std::string, 2>& paths,
   return written;
 }
 
+bool saveDiagnosticTriplet(const std::array<std::string, 3>& paths,
+                           const std::array<std::vector<std::uint8_t>, 3>& pngs) {
+  std::array<std::FILE*, 3> files{};
+  bool success = true;
+  for (std::size_t i = 0; i < paths.size(); ++i) {
+    files[i] = openFresh(paths[i]);
+    if (!files[i]) {
+      success = false;
+      break;
+    }
+  }
+  if (success) {
+    for (std::size_t i = 0; i < paths.size(); ++i) {
+      if (std::fwrite(pngs[i].data(), 1, pngs[i].size(), files[i]) != pngs[i].size()) {
+        success = false;
+        break;
+      }
+    }
+  }
+  // Only destinations successfully created by this request are retired.
+  for (auto* file : files) if (file && std::fclose(file) != 0) success = false;
+  if (!success) {
+    std::error_code ignored;
+    for (std::size_t i = 0; i < files.size(); ++i)
+      if (files[i]) std::filesystem::remove(paths[i], ignored);
+  }
+  return success;
+}
+
 void writeLookUniforms(detail::RenderLookResources& scratch, const CameraMatrices& camera,
                        const FrameLightingData& lights, const ActiveCameraInput& input,
                        const std::array<float, 36>* irradiance) {
@@ -207,20 +236,23 @@ void writeLookUniforms(detail::RenderLookResources& scratch, const CameraMatrice
 }  // namespace
 
 std::optional<connection::RenderLookCaptureError> RuntimeApplication::checkCaptureAdmission(
-    connection::RenderLookExtent size, std::uint64_t generation, const std::array<std::string, 2>& paths) const {
+    connection::RenderLookExtent size, std::uint64_t generation, std::span<const std::string> paths) const {
   using E = connection::RenderLookCaptureError;
   if (!size.valid()) return E::InvalidRequest;
   if (lifecycle_.state() != RuntimeLifecycleState::Running || !device_ || !lastSeenFormat_ || environmentData_)
     return E::Unavailable;
   if (incompleteRenderLook_) return E::Busy;
   if (generation != sceneGeneration()) return E::StaleProjection;
-  if (paths[0].empty() || paths[1].empty() || paths[0] == paths[1] ||
-      std::ranges::any_of(paths, [](const std::string& path) {
+  if (std::ranges::any_of(paths, [](const std::string& path) {
         return path.size() > 2048 || path.find('\0') != std::string::npos || !std::filesystem::path(path).is_absolute();
       })) return E::InvalidRequest;
+  std::vector<std::filesystem::path> checked;
   for (const auto& path : paths) {
     std::error_code ec;
     if (std::filesystem::exists(path, ec) || ec) return E::InvalidRequest;
+    const auto canonical = std::filesystem::weakly_canonical(path, ec);
+    if (ec || std::ranges::find(checked, canonical) != checked.end()) return E::InvalidRequest;
+    checked.push_back(canonical);
   }
   return {};
 }
@@ -396,20 +428,20 @@ std::optional<std::vector<std::uint32_t>> readDiagnosticSpirv(const std::filesys
 
 }  // namespace
 
-std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureBaseColor(
+std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureMaterialData(
     rhi::Extent2D extent, const CameraMatrices& camera, const DrawItem& item,
-    std::unique_ptr<rhi::Pipeline> pipeline, std::vector<std::uint8_t>& png) {
+    std::unique_ptr<rhi::Pipeline> pipeline, const rhi::SampledTexture* texture,
+    const std::array<float, 4>& parameters, rhi::Format format, std::vector<std::uint8_t>& png) {
   using E = connection::RenderLookCaptureError;
   const auto bytes = static_cast<std::size_t>(extent.width) * extent.height * 4;
   auto scratch = std::make_shared<detail::RenderLookResources>();
   scratch->diagnosticPipeline = std::move(pipeline);
   const std::array uniforms{camera.view, camera.projection};
-  const auto& factor = item.material->baseColorFactor();
   auto buffer = device_->createBuffer({.purpose = rhi::BufferPurpose::Uniform,
-      .sizeBytes = sizeof(uniforms) + sizeof(factor)});
+      .sizeBytes = sizeof(uniforms) + sizeof(parameters)});
   auto depth = device_->createTexture({.extent = extent, .format = rhi::DepthFormat::D32Sfloat});
   auto readback = device_->createBuffer({.purpose = rhi::BufferPurpose::Readback, .sizeBytes = bytes});
-  auto output = device_->createOffscreenTarget({.extent = extent, .format = rhi::Format::Rgba8Srgb});
+  auto output = device_->createOffscreenTarget({.extent = extent, .format = format});
   if (buffer.isErr() || depth.isErr() || readback.isErr() || output.isErr()) return E::CaptureFailed;
   scratch->camera = std::move(buffer.value());
   scratch->depth = std::move(depth.value());
@@ -420,12 +452,12 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureBas
   scratch->target = std::move(target.value());
   auto* data = static_cast<std::byte*>(scratch->camera->mappedData());
   std::memcpy(data, uniforms.data(), sizeof(uniforms));
-  std::memcpy(data + sizeof(uniforms), factor.data(), sizeof(factor));
+  std::memcpy(data + sizeof(uniforms), parameters.data(), sizeof(parameters));
   const std::array pipelines{scratch->diagnosticPipeline.get()};
   auto commands = device_->createIsolatedCommandList(pipelines);
   if (commands.isErr()) return E::CaptureFailed;
-  if (!renderer_.drawBaseColorDiagnostic(*commands.value(), *scratch->target, *scratch->depth,
-                                        *scratch->camera, *scratch->diagnosticPipeline, item) ||
+  if (!renderer_.drawMaterialDiagnostic(*commands.value(), *scratch->target, *scratch->depth,
+                                        *scratch->camera, *scratch->diagnosticPipeline, item, texture) ||
       !recordLookReadback(*commands.value(), *scratch->target, *scratch->readback))
     return E::CaptureFailed;
   const auto submitted = device_->submit(std::move(commands.value()), *scratch->target);
@@ -484,48 +516,69 @@ connection::DirectionalShadowDiagnosticResult RuntimeApplication::captureDirecti
        connection::CapturedImage{request.paths[1], extent.width, extent.height}}});
 }
 
-connection::MaterialDiagnosticResult RuntimeApplication::captureMaterialDiagnostic(
-    const connection::MaterialDiagnosticRequest& request, const asset_system::AssetCatalog& catalog,
-    const BootstrapConfig& config, const std::filesystem::path& shaderDirectory) {
+namespace detail {
+struct MaterialDiagnosticBasis {
+  DrawItem target;
+  const asset_system::MaterialAssetData* recipe;
+  CameraMatrices camera;
+  CaptureVariant normal;
+};
+}  // namespace detail
+
+Result<detail::MaterialDiagnosticBasis, connection::RenderLookCaptureError> RuntimeApplication::resolveMaterialDiagnostic(
+    const connection::MaterialDiagnosticTarget& requestedTarget, const std::optional<connection::ViewportStamp>& viewport,
+    const connection::ViewportCamera& observation, rhi::Extent2D extent, const asset_system::AssetCatalog& catalog) const {
   using E = connection::RenderLookCaptureError;
-  using R = connection::MaterialDiagnosticResult;
-  if (const auto error = checkCaptureAdmission(request.extent, request.generation, request.paths)) return R::Err(*error);
+  using R = Result<detail::MaterialDiagnosticBasis, E>;
   if (!scene_) return R::Err(E::Unavailable);
-  if (request.viewport && (!viewportVisibilityEnabled_ || *request.viewport != visibilityStamp() ||
-                           presentedVisibility_ != *request.viewport || visibility_)) return R::Err(E::StaleProjection);
-  const auto id = scene_->entities.find(request.target.entity);
+  if (viewport && (!viewportVisibilityEnabled_ || *viewport != visibilityStamp() ||
+                           presentedVisibility_ != *viewport || visibility_)) return R::Err(E::StaleProjection);
+  const auto id = scene_->entities.find(requestedTarget.entity);
   if (!id) return R::Err(E::TargetChanged);
   const auto renderable = collectVisibleRenderables(*scene_, [&](auto entity) { return entity == *id; });
   if (renderable.size() != 1 || !renderable.front().renderable.materialAsset) return R::Err(E::TargetChanged);
   const auto& binding = renderable.front().renderable;
   const auto* mesh = catalog.find(binding.meshAsset);
   const auto* material = catalog.find(*binding.materialAsset);
-  if (!mesh || mesh->type != asset_system::CatalogAssetType::Mesh || mesh->guid != request.target.mesh ||
-      !material || material->type != asset_system::CatalogAssetType::Material || material->guid != request.target.material)
+  if (!mesh || mesh->type != asset_system::CatalogAssetType::Mesh || mesh->guid != requestedTarget.mesh ||
+      !material || material->type != asset_system::CatalogAssetType::Material || material->guid != requestedTarget.material)
     return R::Err(E::TargetChanged);
   const auto recipe = materialDataMap_.find(*binding.materialAsset);
   if (recipe == materialDataMap_.end() || recipe->second.kind != asset_system::MaterialKind::PbrDirectLit ||
       recipe->second.alphaMode != asset_system::MaterialAlphaMode::Opaque) return R::Err(E::Unavailable);
-  const auto* texture = catalog.find(recipe->second.textureAsset);
   const auto target = assembleCaptureDrawItems(renderable);
-  if (!texture || texture->type != asset_system::CatalogAssetType::Texture || target.size() != 1 ||
+  if (target.size() != 1 ||
       !target.front().material->sampledTexture() || !target.front().material->sampler()) return R::Err(E::Unavailable);
   const auto active = collectActiveCamera(*scene_);
   const auto lighting = extractFrameLightingData(collectLights(*scene_));
   if (!active || lighting.isErr()) return R::Err(E::Unavailable);
-  const rhi::Extent2D extent{request.extent.width, request.extent.height};
-  const auto camera = extractCameraMatrices(request.camera.worldMatrix, request.camera.fovYRadians,
-      request.camera.nearZ, request.camera.farZ, static_cast<float>(extent.width) / static_cast<float>(extent.height));
+  const auto camera = extractCameraMatrices(observation.worldMatrix, observation.fovYRadians,
+      observation.nearZ, observation.farZ, static_cast<float>(extent.width) / static_cast<float>(extent.height));
   if (camera.isErr()) return R::Err(E::InvalidRequest);
   auto view = *active;
-  view.worldMatrix = request.camera.worldMatrix;
+  view.worldMatrix = observation.worldMatrix;
   const auto sceneRenderables = collectRenderables(*scene_);
   for (const auto& object : sceneRenderables) {
     if (!meshResourceMap_.contains(object.renderable.meshAsset) ||
         (object.renderable.materialAsset && !materialResourceMap_.contains(*object.renderable.materialAsset)))
       return R::Err(E::Unavailable);
   }
-  std::array variants{detail::CaptureVariant{view, lighting.value(), assembleCaptureDrawItems(sceneRenderables), {}}};
+  return R::Ok({target.front(), &recipe->second, camera.value(),
+      detail::CaptureVariant{view, lighting.value(), assembleCaptureDrawItems(sceneRenderables), {}}});
+}
+
+connection::MaterialDiagnosticResult RuntimeApplication::captureMaterialDiagnostic(
+    const connection::MaterialDiagnosticRequest& request, const asset_system::AssetCatalog& catalog,
+    const BootstrapConfig& config, const std::filesystem::path& shaderDirectory) {
+  using E = connection::RenderLookCaptureError;
+  using R = connection::MaterialDiagnosticResult;
+  if (const auto error = checkCaptureAdmission(request.extent, request.generation, request.paths)) return R::Err(*error);
+  const rhi::Extent2D extent{request.extent.width, request.extent.height};
+  auto resolved = resolveMaterialDiagnostic(request.target, request.viewport, request.camera, extent, catalog);
+  if (resolved.isErr()) return R::Err(resolved.error());
+  auto& basis = resolved.value();
+  const auto* texture = catalog.find(basis.recipe->textureAsset);
+  if (!texture || texture->type != asset_system::CatalogAssetType::Texture) return R::Err(E::Unavailable);
   const auto vertex = readDiagnosticSpirv(shaderDirectory / "base_color_diagnostic.vert.spv");
   const auto fragment = readDiagnosticSpirv(shaderDirectory / "base_color_diagnostic.frag.spv");
   if (!vertex || !fragment) return R::Err(E::Unavailable);
@@ -544,22 +597,97 @@ connection::MaterialDiagnosticResult RuntimeApplication::captureMaterialDiagnost
     return R::Err(check.error() == rhi::CommandListCreateError::IsolatedBindingBudgetExceeded
         ? E::BudgetExceeded : E::CaptureFailed);
   std::array<std::vector<std::uint8_t>, 2> pngs;
-  if (const auto error = captureNormalFrames(extent, camera.value(), variants, std::span(pngs).first(1), config))
+  if (const auto error = captureNormalFrames(extent, basis.camera, std::span(&basis.normal, 1), std::span(pngs).first(1), config))
     return R::Err(*error);
-  if (const auto error = captureBaseColor(extent, camera.value(), target.front(),
-                                         std::move(pipeline.value()), pngs[1])) return R::Err(*error);
+  const auto& material = *basis.target.material;
+  if (const auto error = captureMaterialData(extent, basis.camera, basis.target, std::move(pipeline.value()),
+          material.sampledTexture(), material.baseColorFactor(), rhi::Format::Rgba8Srgb, pngs[1]))
+    return R::Err(*error);
   if (!saveLookPair(request.paths, pngs)) return R::Err(E::CaptureFailed);
-  const auto& factor = target.front().material->baseColorFactor();
+  const auto& factor = material.baseColorFactor();
   connection::FrameData baseColor{};
-  baseColor.view = camera.value().view;
-  baseColor.projection = camera.value().projection;
+  baseColor.view = basis.camera.view;
+  baseColor.projection = basis.camera.projection;
   baseColor.drawItemCount = 1;
   return R::Ok({request.document, request.apply, request.generation, request.target, texture->guid,
       {factor[0], factor[1], factor[2]},
-      {detail::toFrameData(lighting.value(), camera.value(), variants.front().items.size(),
-                          active->camera.exposureCompensationEv), std::move(baseColor)},
+      {detail::toFrameData(basis.normal.lighting, basis.camera, basis.normal.items.size(),
+                          basis.normal.camera.camera.exposureCompensationEv), std::move(baseColor)},
       {connection::CapturedImage{request.paths[0], extent.width, extent.height},
        connection::CapturedImage{request.paths[1], extent.width, extent.height}}});
+}
+
+connection::NormalRoughnessDiagnosticResult RuntimeApplication::captureNormalRoughnessDiagnostic(
+    const connection::NormalRoughnessDiagnosticRequest& request, const asset_system::AssetCatalog& catalog,
+    const BootstrapConfig& config, const std::filesystem::path& shaderDirectory) {
+  using E = connection::RenderLookCaptureError;
+  using R = connection::NormalRoughnessDiagnosticResult;
+  if (const auto error = checkCaptureAdmission(request.extent, request.generation, request.paths)) return R::Err(*error);
+  const rhi::Extent2D extent{request.extent.width, request.extent.height};
+  auto resolved = resolveMaterialDiagnostic(request.target, request.viewport, request.camera, extent, catalog);
+  if (resolved.isErr()) return R::Err(resolved.error());
+  auto& basis = resolved.value();
+  const auto& material = *basis.target.material;
+  const std::array textures{material.normalMapTexture(), material.metallicRoughnessMap()};
+  const std::array ids{basis.recipe->normalMapTexture, basis.recipe->metallicRoughnessMap};
+  std::array<std::optional<asset_system::AssetGuid>, 2> mapGuids;
+  std::array<std::unique_ptr<rhi::Pipeline>, 2> pipelines;
+  constexpr auto format = rhi::Format::Rgba8Unorm;
+  for (std::size_t i = 0; i < pipelines.size(); ++i) {
+    const bool bound = ids[i] != 0;
+    if (bound != (textures[i] != nullptr)) return R::Err(E::Unavailable);
+    if (bound) {
+      const auto* record = catalog.find(ids[i]);
+      if (!record || record->type != asset_system::CatalogAssetType::Texture) return R::Err(E::Unavailable);
+      mapGuids[i] = record->guid;
+    }
+    std::string name = i == 0 ? "normal_roughness_shading_normal" : "normal_roughness_roughness";
+    if (bound) name += "_map";
+    const auto vertex = readDiagnosticSpirv(shaderDirectory / (name + ".vert.spv"));
+    const auto fragment = readDiagnosticSpirv(shaderDirectory / (name + ".frag.spv"));
+    if (!vertex || !fragment) return R::Err(E::Unavailable);
+    using Attr = rhi::VertexAttributeFormat;
+    using namespace asset_system;
+    rhi::VertexInputLayout layout{kMeshArtifactVertexStrideBytes,
+        {{0, kMeshArtifactPositionOffsetBytes, Attr::Float3}}};
+    if (bound) layout.attributes.push_back({1, kMeshArtifactUv0OffsetBytes, Attr::Float2});
+    if (i == 0) {
+      layout.attributes.push_back({2, kMeshArtifactNormalOffsetBytes, Attr::Float3});
+      if (bound) layout.attributes.push_back({3, kMeshArtifactTangentOffsetBytes, Attr::Float4});
+    }
+    auto pipeline = device_->createPipeline({
+        .vertexShader = {vertex->data(), vertex->size()}, .fragmentShader = {fragment->data(), fragment->size()},
+        .vertexInputLayout = std::move(layout), .colorFormat = format, .depthFormat = rhi::DepthFormat::D32Sfloat,
+        .pushConstantSizeBytes = sizeof(Mat4), .sampledTextureBindingCount = bound ? 1u : 0u,
+        .isolatedBindingsOnly = true});
+    if (pipeline.isErr()) return R::Err(E::CaptureFailed);
+    const std::array bindings{pipeline.value().get()};
+    const auto check = device_->checkIsolatedBindings(bindings);
+    if (check.isErr())
+      return R::Err(check.error() == rhi::CommandListCreateError::IsolatedBindingBudgetExceeded
+          ? E::BudgetExceeded : E::CaptureFailed);
+    pipelines[i] = std::move(pipeline.value());
+  }
+  const float factor = material.roughnessFactor();
+  std::array<std::vector<std::uint8_t>, 3> pngs;
+  if (const auto error = captureNormalFrames(extent, basis.camera, std::span(&basis.normal, 1),
+          std::span(pngs).first(1), config)) return R::Err(*error);
+  for (std::size_t i = 0; i < pipelines.size(); ++i) {
+    if (const auto error = captureMaterialData(extent, basis.camera, basis.target, std::move(pipelines[i]),
+            textures[i], {factor, 0, 0, 0}, format, pngs[i + 1])) return R::Err(*error);
+  }
+  if (!saveDiagnosticTriplet(request.paths, pngs)) return R::Err(E::CaptureFailed);
+  connection::FrameData diagnostic{};
+  diagnostic.view = basis.camera.view;
+  diagnostic.projection = basis.camera.projection;
+  diagnostic.drawItemCount = 1;
+  connection::NormalRoughnessDiagnosticTriplet result{
+      request.document, request.apply, request.generation, request.target, mapGuids[0], mapGuids[1], factor,
+      {detail::toFrameData(basis.normal.lighting, basis.camera, basis.normal.items.size(),
+           basis.normal.camera.camera.exposureCompensationEv), diagnostic, diagnostic}, {}};
+  for (std::size_t i = 0; i < result.images.size(); ++i)
+    result.images[i] = {request.paths[i], extent.width, extent.height};
+  return R::Ok(std::move(result));
 }
 
 // Plan 0055 P8: the DrawItems runFrame() hands drawFrame() -- the same

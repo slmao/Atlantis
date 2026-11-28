@@ -2057,6 +2057,14 @@ public sealed partial class MainWindow : Window
             _editLine.Text = "Finish the current draft or gesture before comparing base color.";
         }, RoutingStrategies.Tunnel);
         diagnose.Click += (_, _) => CompareMaterialDiagnostic(binding, diagnose);
+        var normalRoughness = new Button { Content = "Compare Normal & Roughness" };
+        normalRoughness.AddHandler(PointerPressedEvent, (_, e) =>
+        {
+            if (!BistroLocatorProtected()) return;
+            e.Handled = true;
+            _editLine.Text = "Finish the current draft or gesture before comparing material inputs.";
+        }, RoutingStrategies.Tunnel);
+        normalRoughness.Click += (_, _) => CompareMaterialDiagnostic(binding, normalRoughness, normalRoughness: true);
         copyNote.Click += async (_, _) =>
         {
             if (_publishedMaterialCopy is not { } review || review.Scene != binding.Scene ||
@@ -2088,7 +2096,7 @@ public sealed partial class MainWindow : Window
                 Content = EditorVisuals.Details(string.Join("\n", binding.KnownUses))
             }),
             EditorVisuals.Secondary("A shared edit affects every use after activation, including uses outside this document."),
-            diagnose, EditorVisuals.Actions(edit, duplicate), copyNote, note, replace));
+            diagnose, normalRoughness, EditorVisuals.Actions(edit, duplicate), copyNote, note, replace));
     }
 
     private void OpenLocatedMaterial(MaterialMode mode, LocatedMaterialBinding binding, Button origin)

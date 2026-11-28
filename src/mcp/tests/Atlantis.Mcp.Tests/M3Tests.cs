@@ -20,6 +20,7 @@ internal static partial class Program
         "create_node", "destroy_node", "set_properties", "add_component", "remove_component",
         "set_parent", "set_active_camera", "world.drain_events", "authoring.drain_events",
         "control.capture_render_look", "control.capture_material_diagnostic", "control.capture_directional_shadow_diagnostic",
+        "control.capture_normal_roughness_diagnostic",
     });
 
     private static (string Tool, string Args, string Commands)[] CompositionCases =>
@@ -42,7 +43,7 @@ internal static partial class Program
 
     private static void CompositionChecks(string repo)
     {
-        Check(ToolRegistry.AllMappings.Length == 100 && ToolRegistry.AllMappings.Select(m => m.Tool.Name).Distinct().Count() == 100,
+        Check(ToolRegistry.AllMappings.Length == 101 && ToolRegistry.AllMappings.Select(m => m.Tool.Name).Distinct().Count() == 101,
             "100 unique approved tools including directional shadow capture");
         FakeSession oldCapture = new() { Response =
             $$$"""{"result":{"paused":false,"frame":5,"scene":"{{{Entity}}}","sceneGeneration":1}}""" };
@@ -86,6 +87,14 @@ internal static partial class Program
             "diagnostic request decodes its exact drawable");
         diagnosticArguments.Set("extent", Json.Parse("""{"width":800,"height":600,"padding":1}"""));
         Check(Codec.DecodeMaterialDiagnosticRequest(diagnosticArguments) is null, "diagnostic uses an exact extent object");
+        diagnosticArguments.Set("extent", Json.Parse("""{"width":800,"height":600}"""));
+        Check(Codec.DecodeNormalRoughnessDiagnosticRequest(diagnosticArguments) is null,
+            "the normal and roughness capture requires three paths");
+        diagnosticArguments.Set("outputs", Json.Parse("""["D:/shaded.png","D:/normal.png","D:/roughness.png"]"""));
+        var legacyTriplet = new FakeSession { Response = diagnosticLegacy.Response };
+        Check(new ToolRegistry(legacyTriplet).Invoke(
+                Request("control.capture_normal_roughness_diagnostic", Json.Write(diagnosticArguments))).IsError == true &&
+            legacyTriplet.Calls.Single().Method == "control.status", "triplet refuses an older host before sending");
         var shadow = JsonValue.NewObject()
             .Set("document", Json.Parse($$$"""{"documentId":"{{{Entity}}}","documentRevision":7}"""))
             .Set("applyId", JsonValue.String(Entity)).Set("generation", JsonValue.Number(1UL))

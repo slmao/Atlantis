@@ -1699,11 +1699,14 @@ Reply CommandLayer::run(std::span<const std::string_view> t, std::string_view li
     return done(command, "Captured normal shading and shading without directional shadows.\n", std::move(result));
   }
 
-  if (t.size() >= 2 && t[0] == "runtime" && t[1] == "capture-material-diagnostic") {
-    const std::string command = "runtime capture-material-diagnostic";
-    const auto malformed = [&] { return failed(command, usageError("runtime capture-material-diagnostic <manifest>")); };
+  if (t.size() >= 2 && t[0] == "runtime" &&
+      (t[1] == "capture-material-diagnostic" || t[1] == "capture-normal-roughness-diagnostic")) {
+    const bool triplet = t[1] == "capture-normal-roughness-diagnostic";
+    const std::string command = "runtime " + std::string(t[1]);
+    const auto malformed = [&] { return failed(command, usageError(command + " <manifest>")); };
     if (t.size() != 3) return malformed();
-    if (!control_ || !control_->status().supportsMaterialDiagnosticCapture)
+    const auto status = control_ ? control_->status() : connection::RuntimeStatus{};
+    if (!(triplet ? status.supportsNormalRoughnessDiagnosticCapture : status.supportsMaterialDiagnosticCapture))
       return failed(command, plainError("Unsupported", ErrorCategory::Refused, "update Runtime for material diagnostics"));
     std::ifstream file(std::string(t[2]), std::ios::binary | std::ios::ate);
     const auto size = file.tellg();
@@ -1720,7 +1723,7 @@ Reply CommandLayer::run(std::span<const std::string_view> t, std::string_view li
       const auto result = std::from_chars(token.data(), end, output);
       return result.ec == std::errc{} && result.ptr == end;
     };
-    connection::MaterialDiagnosticRequest request{};
+    connection::NormalRoughnessDiagnosticRequest request{};
     if (!read()) return malformed();
     auto fields = tokenize(row);
     if (fields.size() != 3 || fields[0] != "document" || !integer(fields[2], request.document.documentRevision))
@@ -1761,12 +1764,48 @@ Reply CommandLayer::run(std::span<const std::string_view> t, std::string_view li
           !integer(fields[2], stamp.revision) || stamp.sceneGeneration != request.generation || !read()) return malformed();
       request.viewport = stamp;
     }
-    for (std::size_t i = 0; i < request.paths.size(); ++i) {
+    for (std::size_t i = 0; i < (triplet ? 3u : 2u); ++i) {
       if ((i != 0 && !read()) || !row.starts_with("output ") || row.size() <= 7) return malformed();
       request.paths[i] = row.substr(7);
     }
     if (read()) return malformed();
-    const auto captured = control_->captureMaterialDiagnostic(request);
+    const auto identity = [](const auto& captured) {
+      Value result = Value::object(), target = Value::object(), document = Value::object();
+      document.set("documentId", Value::string(text::formatEntity(captured.document.documentId)));
+      document.set("documentRevision", Value::number(captured.document.documentRevision));
+      result.set("document", std::move(document));
+      result.set("applyId", Value::string(ac::toString(captured.apply)));
+      result.set("generation", Value::number(captured.generation));
+      target.set("entity", Value::string(text::formatEntity(captured.target.entity)));
+      target.set("mesh", Value::string(asset_system::toString(captured.target.mesh)));
+      target.set("material", Value::string(asset_system::toString(captured.target.material)));
+      result.set("target", std::move(target));
+      return result;
+    };
+    if (triplet) {
+      const auto captured = control_->captureNormalRoughnessDiagnostic(request);
+      if (captured.isErr()) {
+        const std::string code(connection::toString(captured.error()));
+        auto reply = failed(command, plainError(code, ErrorCategory::Refused, "normal and roughness diagnostic refused: " + code));
+        if (captured.error() == connection::RenderLookCaptureError::CaptureFailed) {
+          Value paths = Value::array();
+          for (const auto& path : request.paths) paths.push(Value::string(path));
+          reply.result = Value::object();
+          reply.result.set("outputs", std::move(paths));
+        }
+        return reply;
+      }
+      const auto& set = captured.value();
+      auto result = identity(set);
+      result.set("normalMap", set.normalMap ? Value::string(asset_system::toString(*set.normalMap)) : Value());
+      result.set("packedMap", set.packedMap ? Value::string(asset_system::toString(*set.packedMap)) : Value());
+      result.set("roughnessFactor", Value::number(set.roughnessFactor));
+      for (std::size_t i = 0; i < set.images.size(); ++i)
+        result.set(std::string(connection::kNormalRoughnessRoles[i]), stepJson({0, false, set.frames[i], set.images[i]}, true));
+      return done(command, "Captured normal shading, shading normal and roughness.\n", std::move(result));
+    }
+    const auto captured = control_->captureMaterialDiagnostic({request.document, request.apply, request.generation,
+        request.camera, request.extent, request.target, {request.paths[0], request.paths[1]}, request.viewport});
     if (captured.isErr()) {
       const std::string code(connection::toString(captured.error()));
       auto reply = failed(command, plainError(code, ErrorCategory::Refused, "material diagnostic refused: " + code));
@@ -1778,16 +1817,8 @@ Reply CommandLayer::run(std::span<const std::string_view> t, std::string_view li
       return reply;
     }
     const auto& pair = captured.value();
-    Value result = Value::object(), factor = Value::array(), target = Value::object(), doc = Value::object();
-    doc.set("documentId", Value::string(text::formatEntity(pair.document.documentId)));
-    doc.set("documentRevision", Value::number(pair.document.documentRevision));
-    result.set("document", std::move(doc));
-    result.set("applyId", Value::string(ac::toString(pair.apply)));
-    result.set("generation", Value::number(pair.generation));
-    target.set("entity", Value::string(text::formatEntity(pair.target.entity)));
-    target.set("mesh", Value::string(asset_system::toString(pair.target.mesh)));
-    target.set("material", Value::string(asset_system::toString(pair.target.material)));
-    result.set("target", std::move(target));
+    auto result = identity(pair);
+    Value factor = Value::array();
     result.set("texture", Value::string(asset_system::toString(pair.texture)));
     for (const float component : pair.factor) factor.push(Value::number(component));
     result.set("factor", std::move(factor));

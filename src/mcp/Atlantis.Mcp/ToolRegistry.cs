@@ -219,6 +219,9 @@ internal sealed partial class ToolRegistry(IAtlantisSession session)
         Declare("control.capture_material_diagnostic", "control.captureMaterialDiagnostic",
             "Capture normal shading and isolated base color for one verified material binding.", ControlModel,
             ToolSchemas.MaterialDiagnosticCapture()),
+        Declare("control.capture_normal_roughness_diagnostic", "control.captureNormalRoughnessDiagnostic",
+            "Capture normal shading, world-space shading normal and effective roughness for one verified slot.", ControlModel,
+            ToolSchemas.MaterialDiagnosticCapture(3)),
         Declare("control.capture_render_look", "control.captureRenderLook",
             "Capture two complete render looks at one fixed camera in the settled projection.", ControlModel,
             ToolSchemas.RenderLookCapture()),
@@ -311,6 +314,7 @@ internal sealed partial class ToolRegistry(IAtlantisSession session)
             if (mapping.Method == "control.pickMaterialBinding") return PickMaterialBinding(wireParameters);
             if (mapping.Method == "control.captureDirectionalShadowDiagnostic") return CaptureDirectionalShadowDiagnostic(wireParameters);
             if (mapping.Method == "control.captureMaterialDiagnostic") return CaptureMaterialDiagnostic(wireParameters);
+            if (mapping.Method == "control.captureNormalRoughnessDiagnostic") return CaptureNormalRoughnessDiagnostic(wireParameters);
             if (mapping.Method == "control.captureRenderLook") return CaptureRenderLook(wireParameters);
             if (mapping.Method == "control.pickAlignmentFaces") return PickAlignmentFaces(wireParameters);
             if (mapping.Method == "control.viewportNavigation") return ViewportNavigation(wireParameters);
@@ -656,6 +660,29 @@ internal sealed partial class ToolRegistry(IAtlantisSession session)
         if (result.Find("ok") is { } pair && Codec.DecodeMaterialDiagnosticPair(pair, request) is not null)
             return Forward(result, false);
         return Error("ProtocolError: capture outcome unknown. Verify both output paths before retrying.");
+    }
+
+    private CallToolResult CaptureNormalRoughnessDiagnostic(JsonValue parameters)
+    {
+        if (Codec.DecodeNormalRoughnessDiagnosticRequest(parameters) is not { } request)
+            return Error("InvalidArguments: expected a verified binding and bounded capture.");
+        var status = session.Request("control.status", JsonValue.NewObject());
+        if (status.Find("error") is { } failure) return Forward(failure, true);
+        if (status.Find("result") is not { } value || Codec.DecodeStatus(value) is not { } runtime)
+            return Error("ProtocolError: malformed control status.");
+        if (!runtime.SupportsNormalRoughnessDiagnosticCapture)
+            return Forward(JsonValue.NewObject().Set("err", JsonValue.String("Unsupported")), true);
+        var response = session.Request("control.captureNormalRoughnessDiagnostic", Codec.Encode(request));
+        if (response.Find("error") is { } error)
+            return Forward(JsonValue.NewObject().Set("error", error)
+                .Set("guidance", JsonValue.String("Capture outcome unknown. Verify all three output paths before retrying.")), true);
+        if (response.Find("result") is not { IsObject: true } result || result.Members.Count != 1)
+            return Error("ProtocolError: capture outcome unknown. Verify all three output paths before retrying.");
+        if (result.Find("err") is { } refusal && Codec.DecodeRenderLookCaptureError(refusal) is not null)
+            return Forward(result, true);
+        if (result.Find("ok") is { } pair && Codec.DecodeNormalRoughnessDiagnosticTriplet(pair, request) is not null)
+            return Forward(result, false);
+        return Error("ProtocolError: capture outcome unknown. Verify all three output paths before retrying.");
     }
 
     private CallToolResult CaptureDirectionalShadowDiagnostic(JsonValue parameters)

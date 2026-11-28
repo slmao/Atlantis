@@ -45,9 +45,49 @@ public static class CodecSuite
         NodeNameEdges(t);
         ApplyOutcomeEdges(t, wires);
         RecoveryEdges(t);
+        NormalRoughnessEdges(t);
         AssetCodecSuite.Run(t);
         OverlayEdges(t, wires);
         Refusals(t);
+    }
+
+    private static void NormalRoughnessEdges(TestContext t)
+    {
+        var entity = EntityGuid.Parse("52052052-0001-4052-8052-000000000001");
+        var asset = AssetGuid.Parse("52052052-0002-4052-8052-000000000002");
+        var request = new NormalRoughnessDiagnosticRequest(new A.DocumentToken(entity, 7), new A.ApplyId(entity.Value), 4,
+            new ViewportCamera([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,5,1], 1, 0.1f, 100), new(960, 540),
+            new(entity, asset, asset), "D:/shaded.png", "D:/normal.png", "D:/roughness.png");
+        var wire = Codec.Encode(request);
+        t.Check(Codec.DecodeNormalRoughnessDiagnosticRequest(wire)?.RoughnessPath == request.RoughnessPath,
+            "triplet has an exact three-output request");
+        t.Check(Codec.DecodeMaterialDiagnosticRequest(wire) is null,
+            "the existing material pair rejects the triplet wire shape");
+
+        var status = new RuntimeStatus(false, 0, asset, request.Generation)
+        {
+            SupportsNormalRoughnessDiagnosticCapture = true,
+        };
+        t.Check(Codec.DecodeStatus(Codec.Encode(status))?.SupportsNormalRoughnessDiagnosticCapture == true,
+            "triplet capability round-trips");
+        var bad = Codec.Encode(status).Set("supportsNormalRoughnessDiagnosticCapture", JsonValue.String("true"));
+        t.Check(Codec.DecodeStatus(bad)?.SupportsNormalRoughnessDiagnosticCapture == false,
+            "non-boolean capability remains unsupported");
+
+        LiveAssetSuite.WithPeer(t, asset, _ => JsonValue.NewObject()
+            .Set("result", Codec.Encode(status with { SupportsNormalRoughnessDiagnosticCapture = false })),
+            client => t.Check(client.Control.CaptureNormalRoughnessDiagnostic(request).Error == RenderLookCaptureError.Unsupported,
+                "older Runtime refuses before capture"), exact: ("control.status", JsonValue.NewObject()));
+        LiveAssetSuite.WithPeer(t, asset, method => method == "control.status"
+            ? JsonValue.NewObject().Set("result", Codec.Encode(status)) : null, client =>
+            {
+                var failure = t.Throws<RemoteException>(() => client.Control.CaptureNormalRoughnessDiagnostic(request),
+                    "sent diagnostic capture with a lost response");
+                t.Check(failure?.Error == RemoteError.Disconnected &&
+                    failure.Message.Contains("outcome unknown", StringComparison.Ordinal) &&
+                    failure.Message.Contains("all three output paths", StringComparison.Ordinal),
+                    "lost triplet preserves connection error and gives output-check guidance");
+            }, exact: ("control.captureNormalRoughnessDiagnostic", wire));
     }
 
     private static void RecoveryEdges(TestContext t)

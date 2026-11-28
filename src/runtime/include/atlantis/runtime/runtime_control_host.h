@@ -92,6 +92,8 @@ class RuntimeControlHost final : public atlantis::connection::RuntimeControl {
         atlantis::connection::ViewportPickKind, std::span<const atlantis::connection::Ray>)> pickViewport{};
     std::function<atlantis::connection::RenderLookCaptureResult(
         const atlantis::connection::RenderLookCaptureRequest&)> captureRenderLook{};
+    std::function<atlantis::connection::NormalRoughnessDiagnosticResult(
+        const atlantis::connection::NormalRoughnessDiagnosticRequest&)> captureNormalRoughnessDiagnostic{};
     std::function<atlantis::connection::MaterialDiagnosticResult(
         const atlantis::connection::MaterialDiagnosticRequest&)> captureMaterialDiagnostic{};
     std::function<atlantis::connection::DirectionalShadowDiagnosticResult(
@@ -125,6 +127,8 @@ class RuntimeControlHost final : public atlantis::connection::RuntimeControl {
                 done) override;
   atlantis::connection::DiagnosticBatch diagnostics(std::uint64_t afterSequence, std::size_t max) override;
   void setViewportCamera(std::optional<atlantis::connection::ViewportCamera> camera) override;
+  [[nodiscard]] atlantis::connection::NormalRoughnessDiagnosticResult captureNormalRoughnessDiagnostic(
+      const atlantis::connection::NormalRoughnessDiagnosticRequest& request) override;
   [[nodiscard]] atlantis::connection::MaterialDiagnosticResult captureMaterialDiagnostic(
       const atlantis::connection::MaterialDiagnosticRequest& request) override;
   [[nodiscard]] atlantis::connection::DirectionalShadowDiagnosticResult captureDirectionalShadowDiagnostic(

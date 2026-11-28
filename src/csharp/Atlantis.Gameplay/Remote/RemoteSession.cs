@@ -450,6 +450,25 @@ public sealed class RemoteControl
         }
     }
 
+    public NormalRoughnessDiagnosticResult CaptureNormalRoughnessDiagnostic(NormalRoughnessDiagnosticRequest request)
+    {
+        const string method = "control.captureNormalRoughnessDiagnostic";
+        if (!request.Extent.IsValid) return new(null, RenderLookCaptureError.InvalidRequest);
+        if (!Status().SupportsNormalRoughnessDiagnosticCapture) return new(null, RenderLookCaptureError.Unsupported);
+        try
+        {
+            var outcome = _session.InBand<NormalRoughnessDiagnosticTriplet, RenderLookCaptureError>(
+                _session.Call(method, Codec.Encode(request)), method,
+                value => Codec.DecodeNormalRoughnessDiagnosticTriplet(value, request), Codec.DecodeRenderLookCaptureError);
+            return outcome.IsOk ? new(outcome.Value, null) : new(null, outcome.Error);
+        }
+        catch (RemoteException error)
+        {
+            throw new RemoteException(error.Error,
+                "Capture outcome unknown. Verify all three output paths and the current projection before retrying. " + error.Message);
+        }
+    }
+
     public DirectionalShadowDiagnosticResult CaptureDirectionalShadowDiagnostic(DirectionalShadowDiagnosticRequest request)
     {
         const string method = "control.captureDirectionalShadowDiagnostic";

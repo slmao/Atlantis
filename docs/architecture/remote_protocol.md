@@ -1154,11 +1154,26 @@ work (`frame: 0`, `applied: false`). The base-color PNG preserves coverage in
 alpha. A refusal uses the existing render capture error names.
 See [ADR-0194](../adr/0194-isolated-base-color-diagnostic-capture.md).
 
+Spec 0151 [ADR-0197](../adr/0197-isolated-normal-roughness-diagnostic-capture.md)
+adds the optional true `supportsNormalRoughnessDiagnosticCapture` status member
+and `control.captureNormalRoughnessDiagnostic`. It uses the same closed
+request as material diagnostic capture with exactly three fresh absolute
+paths in `outputs`: shaded, shading-normal and roughness. In-band success
+echoes `document`, `applyId`, `generation` and `target`, and carries
+`normalMap` and `packedMap` (GUID or null), `roughnessFactor` (finite
+0–1) and exactly three `captures`. Each has a `role` (`shaded`,
+`shadingNormal`, `roughness` in order) and a `capture` frame report with
+its exact path/extent. All three matrices agree. The shaded report carries
+normal lighting data. Diagnostic reports indicate one draw and omit camera
+appearance. Existing material diagnostic shapes and capability remain valid.
+
 The bounded CLI manifest for `runtime capture-material-diagnostic <manifest>`
 contains `document <id> <revision>`, `projection <apply-id> <generation>`,
 `camera` in render-look form, `extent <width> <height>`, and
 `target <entity> <mesh> <material>` rows. An optional
 `viewport <generation> <revision>` precedes the two ordered `output` rows.
+The `runtime capture-normal-roughness-diagnostic <manifest>` command uses
+the same rows with three ordered outputs.
 
 ### Directional shadow diagnostic capture
 

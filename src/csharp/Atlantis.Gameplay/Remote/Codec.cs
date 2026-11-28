@@ -533,6 +533,7 @@ public static partial class Codec
         if (status.SceneEnvironment is { } environment)
             value.Set("sceneEnvironment", JsonValue.NewObject().Set("enabled", JsonValue.Bool(environment.Enabled))
                 .Set("asset", EncodeEnvironmentChoice(new A.SceneEnvironmentChoice(environment.Asset))));
+        if (status.SupportsNormalRoughnessDiagnosticCapture) value.Set("supportsNormalRoughnessDiagnosticCapture", JsonValue.Bool(true));
         return value;
     }
 
@@ -564,6 +565,7 @@ public static partial class Codec
             SupportsRenderLookCaptureExtent = value.Find("supportsRenderLookCaptureExtent") is { IsBool: true, AsBool: true },
             SupportsDirectionalShadowDiagnosticCapture = value.Find("supportsDirectionalShadowDiagnosticCapture") is { IsBool: true, AsBool: true },
             SupportsMaterialDiagnosticCapture = value.Find("supportsMaterialDiagnosticCapture") is { IsBool: true, AsBool: true },
+            SupportsNormalRoughnessDiagnosticCapture = value.Find("supportsNormalRoughnessDiagnosticCapture") is { IsBool: true, AsBool: true },
             SceneEnvironment = environment
         };
     }
@@ -577,19 +579,41 @@ public static partial class Codec
         value.Find("material") is { } a && DecodeAsset(a) is AssetGuid { IsNil: false } material
             ? new MaterialDiagnosticTarget(entity, mesh, material) : null;
 
-    public static JsonValue Encode(MaterialDiagnosticRequest request)
+    public static JsonValue Encode(MaterialDiagnosticRequest request) =>
+        EncodeMaterialDiagnostic(request.Document, request.Apply, request.Generation, request.Camera, request.Extent,
+            request.Target, request.Viewport, [request.NormalPath, request.BaseColorPath]);
+
+    public static JsonValue Encode(NormalRoughnessDiagnosticRequest request) =>
+        EncodeMaterialDiagnostic(request.Document, request.Apply, request.Generation, request.Camera, request.Extent,
+            request.Target, request.Viewport, [request.ShadedPath, request.ShadingNormalPath, request.RoughnessPath]);
+
+    private static JsonValue EncodeMaterialDiagnostic(A.DocumentToken document, A.ApplyId apply, ulong generation,
+        ViewportCamera camera, RenderLookExtent extent, MaterialDiagnosticTarget target, ViewportStamp? viewport, string[] paths)
     {
-        var value = JsonValue.NewObject().Set("document", Encode(request.Document))
-            .Set("applyId", JsonValue.String(request.Apply.ToString())).Set("generation", JsonValue.Number(request.Generation))
-            .Set("camera", Encode(request.Camera)).Set("target", Encode(request.Target))
-            .Set("extent", JsonValue.NewObject().Set("width", JsonValue.Number((ulong)request.Extent.Width))
-                .Set("height", JsonValue.Number((ulong)request.Extent.Height)))
-            .Set("outputs", JsonValue.NewArray().Push(JsonValue.String(request.NormalPath)).Push(JsonValue.String(request.BaseColorPath)));
-        if (request.Viewport is { } viewport) value.Set("viewport", Encode(viewport));
+        var outputs = JsonValue.NewArray();
+        foreach (string path in paths) outputs.Push(JsonValue.String(path));
+        var value = JsonValue.NewObject().Set("document", Encode(document))
+            .Set("applyId", JsonValue.String(apply.ToString())).Set("generation", JsonValue.Number(generation))
+            .Set("camera", Encode(camera)).Set("target", Encode(target))
+            .Set("extent", JsonValue.NewObject().Set("width", JsonValue.Number((ulong)extent.Width))
+                .Set("height", JsonValue.Number((ulong)extent.Height))).Set("outputs", outputs);
+        if (viewport is { } stamp) value.Set("viewport", Encode(stamp));
         return value;
     }
 
-    public static MaterialDiagnosticRequest? DecodeMaterialDiagnosticRequest(JsonValue value)
+    public static MaterialDiagnosticRequest? DecodeMaterialDiagnosticRequest(JsonValue value) =>
+        DecodeMaterialDiagnostic(value, 2) is { } parsed
+            ? new(parsed.Document, parsed.Apply, parsed.Generation, parsed.Camera, parsed.Size, parsed.Target,
+                parsed.Paths[0], parsed.Paths[1], parsed.Stamp) : null;
+
+    public static NormalRoughnessDiagnosticRequest? DecodeNormalRoughnessDiagnosticRequest(JsonValue value) =>
+        DecodeMaterialDiagnostic(value, 3) is { } parsed
+            ? new(parsed.Document, parsed.Apply, parsed.Generation, parsed.Camera, parsed.Size, parsed.Target,
+                parsed.Paths[0], parsed.Paths[1], parsed.Paths[2], parsed.Stamp) : null;
+
+    private static (A.DocumentToken Document, A.ApplyId Apply, ulong Generation, ViewportCamera Camera,
+        RenderLookExtent Size, MaterialDiagnosticTarget Target, string[] Paths, ViewportStamp? Stamp)?
+        DecodeMaterialDiagnostic(JsonValue value, int pathCount)
     {
         var viewport = value.Find("viewport");
         if (!Exact(value, viewport is null ? 7 : 8) ||
@@ -601,12 +625,12 @@ public static partial class Codec
             value.Find("extent") is not { } extent || !Exact(extent, 2) ||
             extent.Find("width") is not { } w || DecodeUInt64(w) is not ulong width || width > 1920 ||
             extent.Find("height") is not { } h || DecodeUInt64(h) is not ulong height || height > 1920 ||
-            value.Find("outputs") is not { IsArray: true } outputs || outputs.Items.Count != 2 ||
+            value.Find("outputs") is not { IsArray: true } outputs || outputs.Items.Count != pathCount ||
             outputs.Items.Any(path => !path.IsString)) return null;
         var size = new RenderLookExtent((uint)width, (uint)height);
         var stamp = viewport is null ? null : DecodeViewportStamp(viewport);
         if (!size.IsValid || (viewport is not null && stamp?.SceneGeneration != generation)) return null;
-        return new(document, apply, generation, camera, size, target, outputs.Items[0].AsString, outputs.Items[1].AsString, stamp);
+        return (document, apply, generation, camera, size, target, outputs.Items.Select(path => path.AsString).ToArray(), stamp);
     }
 
     public static MaterialDiagnosticPair? DecodeMaterialDiagnosticPair(JsonValue value, MaterialDiagnosticRequest request)
@@ -620,16 +644,45 @@ public static partial class Codec
             factor.X is < 0 or > 1 || factor.Y is < 0 or > 1 || factor.Z is < 0 or > 1 ||
             value.Find("captures") is not { IsArray: true } captures || captures.Items.Count != 2)
             return null;
-        var normal = Read(captures.Items[0], "normal", request.NormalPath);
-        var color = Read(captures.Items[1], "baseColor", request.BaseColorPath);
+        var normal = ReadMaterialDiagnosticFrame(captures.Items[0], "normal", request.NormalPath, request.Extent);
+        var color = ReadMaterialDiagnosticFrame(captures.Items[1], "baseColor", request.BaseColorPath, request.Extent);
         if (normal is null || color is null || !normal.Data.View.SequenceEqual(color.Data.View) ||
             !normal.Data.Projection.SequenceEqual(color.Data.Projection)) return null;
         return new(request.Document, request.Apply, request.Generation, request.Target, texture, factor, normal, color);
 
-        FrameReport? Read(JsonValue entry, string role, string path) =>
-            Exact(entry, 2) && entry.Find("role") is { IsString: true } r && r.AsString == role &&
-            entry.Find("capture") is { } c && DecodeFrameReport(c) is { Frame: 0, Applied: false, Image: { } image } frame &&
-            image.Path == path && image.Width == request.Extent.Width && image.Height == request.Extent.Height ? frame : null;
+    }
+
+    private static FrameReport? ReadMaterialDiagnosticFrame(JsonValue entry, string role, string path, RenderLookExtent extent) =>
+        Exact(entry, 2) && entry.Find("role") is { IsString: true } r && r.AsString == role &&
+        entry.Find("capture") is { } c && DecodeFrameReport(c) is { Frame: 0, Applied: false, Image: { } image } frame &&
+        image.Path == path && image.Width == extent.Width && image.Height == extent.Height ? frame : null;
+
+    public static NormalRoughnessDiagnosticTriplet? DecodeNormalRoughnessDiagnosticTriplet(
+        JsonValue value, NormalRoughnessDiagnosticRequest request)
+    {
+        if (!Exact(value, 8) || value.Find("document") is not { } doc || DecodeDocumentToken(doc) != request.Document ||
+            value.Find("applyId") is not { IsString: true } a || a.AsString != request.Apply.ToString() ||
+            value.Find("generation") is not { } g || DecodeUInt64(g) != request.Generation ||
+            value.Find("target") is not { } t || DecodeMaterialDiagnosticTarget(t) != request.Target ||
+            value.Find("normalMap") is not { } n || value.Find("packedMap") is not { } p ||
+            value.Find("roughnessFactor") is not { } scalar || DecodeFloat(scalar) is not float factor ||
+            !float.IsFinite(factor) || factor is < 0 or > 1 ||
+            value.Find("captures") is not { IsArray: true } captures || captures.Items.Count != 3)
+            return null;
+        var normalMap = n.IsNull ? null : DecodeAsset(n);
+        var packedMap = p.IsNull ? null : DecodeAsset(p);
+        if ((!n.IsNull && normalMap is not { IsNil: false }) || (!p.IsNull && packedMap is not { IsNil: false }))
+            return null;
+        var shaded = ReadMaterialDiagnosticFrame(captures.Items[0], "shaded", request.ShadedPath, request.Extent);
+        var normal = ReadMaterialDiagnosticFrame(captures.Items[1], "shadingNormal", request.ShadingNormalPath, request.Extent);
+        var roughness = ReadMaterialDiagnosticFrame(captures.Items[2], "roughness", request.RoughnessPath, request.Extent);
+        if (shaded is null || normal is null || roughness is null ||
+            !shaded.Data.View.SequenceEqual(normal.Data.View) || !shaded.Data.View.SequenceEqual(roughness.Data.View) ||
+            !shaded.Data.Projection.SequenceEqual(normal.Data.Projection) ||
+            !shaded.Data.Projection.SequenceEqual(roughness.Data.Projection))
+            return null;
+        return new(request.Document, request.Apply, request.Generation, request.Target, normalMap, packedMap, factor,
+            shaded, normal, roughness);
     }
 
     public static JsonValue Encode(DirectionalShadowDiagnosticRequest request)

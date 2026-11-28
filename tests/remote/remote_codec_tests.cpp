@@ -167,6 +167,47 @@ TEST_CASE("remote codec: material diagnostic pair guards target and output prove
   CHECK_FALSE(codec::decodeMaterialDiagnosticPair(codec::encode(mismatch), request));
 }
 
+TEST_CASE("normal and roughness triplet is exact and additive", "[remote][codec]") {
+  namespace c = atlantis::connection;
+  c::ViewportCamera camera{};
+  camera.worldMatrix = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,5,1};
+  camera.fovYRadians = 1;
+  camera.nearZ = 0.1f;
+  camera.farZ = 100;
+  const c::NormalRoughnessDiagnosticRequest request{{entity(1), 7}, {entity(2).bytes}, 4, camera,
+      {960, 540}, {entity(3), asset(4), asset(5)}, {"shaded.png", "normal.png", "roughness.png"}, {}};
+  const auto wire = overTheWire(codec::encode(request));
+  const auto decoded = codec::decodeNormalRoughnessDiagnosticRequest(wire);
+  REQUIRE(decoded);
+  CHECK(decoded->paths == request.paths);
+  CHECK_FALSE(codec::decodeMaterialDiagnosticRequest(wire));
+  auto malformed = wire;
+  malformed.set("extra", atlantis::connection::json::Value());
+  CHECK_FALSE(codec::decodeNormalRoughnessDiagnosticRequest(malformed));
+  c::NormalRoughnessDiagnosticTriplet set{
+      request.document, request.apply, request.generation, request.target, asset(6), {}, 0.5f, {}, {}};
+  for (std::size_t i = 0; i < set.images.size(); ++i) set.images[i] = {request.paths[i], 960, 540};
+  auto reply = overTheWire(codec::encode(set));
+  const auto parsed = codec::decodeNormalRoughnessDiagnosticTriplet(reply, request);
+  REQUIRE(parsed);
+  CHECK(parsed->normalMap == asset(6));
+  CHECK_FALSE(parsed->packedMap);
+  reply.set("roughnessFactor", atlantis::connection::json::Value::number(2.0));
+  CHECK_FALSE(codec::decodeNormalRoughnessDiagnosticTriplet(reply, request));
+  set.frames[2].projection[0] = 1;
+  CHECK_FALSE(codec::decodeNormalRoughnessDiagnosticTriplet(codec::encode(set), request));
+  set.frames[2].projection[0] = 0;
+  set.images[2].path = request.paths[1];
+  CHECK_FALSE(codec::decodeNormalRoughnessDiagnosticTriplet(codec::encode(set), request));
+  c::RuntimeStatus status{};
+  status.supportsNormalRoughnessDiagnosticCapture = true;
+  CHECK(codec::decodeStatus(overTheWire(codec::encode(status))) == status);
+  auto statusWire = codec::encode(status);
+  statusWire.set("supportsNormalRoughnessDiagnosticCapture", atlantis::connection::json::Value::string("true"));
+  REQUIRE(codec::decodeStatus(statusWire));
+  CHECK_FALSE(codec::decodeStatus(statusWire)->supportsNormalRoughnessDiagnosticCapture);
+}
+
 TEST_CASE("directional shadow pair requires one correlated rendering basis", "[remote][codec][directional-shadow]") {
   namespace c = atlantis::connection;
   const c::ViewportCamera camera{{1,0,0,0,0,1,0,0,0,0,1,0,0,0,2,1}, 1.0f, 0.1f, 200.0f};

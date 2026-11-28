@@ -168,8 +168,9 @@ class Renderer {
 
   // Records a capture-only color and depth pass, leaving color ready for readback.
   // The caller owns and settles the command list and its bindings (ADR-0194).
-  [[nodiscard]] bool drawBaseColorDiagnostic(rhi::CommandList& commandList, rhi::RenderTarget& target,
-      rhi::Texture& depth, rhi::Buffer& uniforms, rhi::Pipeline& pipeline, const DrawItem& item);
+  [[nodiscard]] bool drawMaterialDiagnostic(rhi::CommandList& commandList, rhi::RenderTarget& target,
+      rhi::Texture& depth, rhi::Buffer& uniforms, rhi::Pipeline& pipeline, const DrawItem& item,
+      const rhi::SampledTexture* texture);
 
   // Plan 0056 P5 (ADR-0108 D3; defined in ui_overlay.cpp): records one
   // RenderGraph pass, "ui_overlay", that clears `target` and draws `list`'s

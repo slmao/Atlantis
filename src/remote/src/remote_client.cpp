@@ -397,6 +397,23 @@ class RemoteControl final : public atlantis::connection::RuntimeControl {
     state_->fail(RemoteError::ProtocolError);
     return R::Err(E::CaptureFailed);
   }
+  atlantis::connection::NormalRoughnessDiagnosticResult captureNormalRoughnessDiagnostic(
+      const atlantis::connection::NormalRoughnessDiagnosticRequest& request) override {
+    using R = atlantis::connection::NormalRoughnessDiagnosticResult;
+    using E = atlantis::connection::RenderLookCaptureError;
+    if (!request.extent.valid()) return R::Err(E::InvalidRequest);
+    if (!status().supportsNormalRoughnessDiagnosticCapture) return R::Err(E::Unsupported);
+    const auto wire = state_->call("control.captureNormalRoughnessDiagnostic", codec::encode(request));
+    if (!wire) return R::Err(E::CaptureFailed);
+    if (wire->isObject() && wire->asObject().size() == 1) {
+      if (const auto* ok = wire->find("ok"))
+        if (auto pair = codec::decodeNormalRoughnessDiagnosticTriplet(*ok, request)) return R::Ok(std::move(*pair));
+      if (const auto* err = wire->find("err"))
+        if (const auto failure = codec::decodeRenderLookCaptureError(*err)) return R::Err(*failure);
+    }
+    state_->fail(RemoteError::ProtocolError);
+    return R::Err(E::CaptureFailed);
+  }
   atlantis::connection::RenderLookCaptureResult captureRenderLook(
       const atlantis::connection::RenderLookCaptureRequest& request) override {
     using R = atlantis::connection::RenderLookCaptureResult;

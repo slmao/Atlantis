@@ -278,6 +278,7 @@ add_subdirectory(shaders/selection_mask)
 add_subdirectory(shaders/selection_outline)
 if(WIN32)
   add_subdirectory(shaders/base_color_diagnostic)
+  add_subdirectory(shaders/normal_roughness_diagnostic)
 endif()
 endif()
 # Plan 0013 Section D1: must come after add_subdirectory(assets),

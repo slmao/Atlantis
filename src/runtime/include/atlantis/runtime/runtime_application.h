@@ -58,6 +58,7 @@ class StaticMeshAssetData;
 namespace atlantis::runtime {
 
 namespace detail {
+struct MaterialDiagnosticBasis;
 struct MeshPreviewResources;
 struct RenderLookResources;
 struct CaptureVariant;
@@ -190,6 +191,9 @@ class RuntimeApplication {
   [[nodiscard]] connection::DirectionalShadowDiagnosticResult captureDirectionalShadowDiagnostic(
       const connection::DirectionalShadowDiagnosticRequest& request, asset_system::EntityGuid activeCamera,
       const BootstrapConfig& config);
+  [[nodiscard]] connection::NormalRoughnessDiagnosticResult captureNormalRoughnessDiagnostic(
+      const connection::NormalRoughnessDiagnosticRequest& request, const asset_system::AssetCatalog& catalog,
+      const BootstrapConfig& config, const std::filesystem::path& shaderDirectory);
   [[nodiscard]] connection::MaterialDiagnosticResult captureMaterialDiagnostic(
       const connection::MaterialDiagnosticRequest& request, const asset_system::AssetCatalog& catalog,
       const BootstrapConfig& config, const std::filesystem::path& shaderDirectory);
@@ -357,13 +361,17 @@ class RuntimeApplication {
   void releaseViewportOverlayResources();
 
   [[nodiscard]] std::optional<connection::RenderLookCaptureError> checkCaptureAdmission(
-      connection::RenderLookExtent size, std::uint64_t generation, const std::array<std::string, 2>& paths) const;
+      connection::RenderLookExtent size, std::uint64_t generation, std::span<const std::string> paths) const;
   [[nodiscard]] std::optional<connection::RenderLookCaptureError> captureNormalFrames(
       rhi::Extent2D extent, const CameraMatrices& camera, std::span<detail::CaptureVariant> variants,
       std::span<std::vector<std::uint8_t>> pngs, const BootstrapConfig& config);
-  [[nodiscard]] std::optional<connection::RenderLookCaptureError> captureBaseColor(
+  [[nodiscard]] Result<detail::MaterialDiagnosticBasis, connection::RenderLookCaptureError> resolveMaterialDiagnostic(
+      const connection::MaterialDiagnosticTarget& target, const std::optional<connection::ViewportStamp>& viewport,
+      const connection::ViewportCamera& camera, rhi::Extent2D extent, const asset_system::AssetCatalog& catalog) const;
+  [[nodiscard]] std::optional<connection::RenderLookCaptureError> captureMaterialData(
       rhi::Extent2D extent, const CameraMatrices& camera, const renderer::DrawItem& item,
-      std::unique_ptr<rhi::Pipeline> pipeline, std::vector<std::uint8_t>& png);
+      std::unique_ptr<rhi::Pipeline> pipeline, const rhi::SampledTexture* texture,
+      const std::array<float, 4>& parameters, rhi::Format format, std::vector<std::uint8_t>& png);
 
   // Plan 0055 P8: the DrawItems runFrame() draws, rebuilt between frames
   // (frame_capture.cpp).

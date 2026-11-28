@@ -1,9 +1,9 @@
 # ADR 0197 — Isolated Normal and Roughness Diagnostic Capture
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-11-28
 - **Deciders:** Atlantis maintainer
-- **Acceptance:** Pending
+- **Acceptance:** [Maintainer joint approval of ec84738e](https://github.com/slmao/Atlantis/pull/465#issuecomment-7238608015) on 2026-11-28.
 - **Related Spec:** [Spec 0151](../specs/0151-normal-roughness-diagnostics.md)
 - **Related decisions:** [ADR-0194](0194-isolated-base-color-diagnostic-capture.md), [ADR-0192](0192-render-look-capture-descriptor-ownership.md), [ADR-0193](0193-bounded-render-look-capture-extent.md), [ADR-0134](0134-lit-normal-transform-by-cofactor.md)
 

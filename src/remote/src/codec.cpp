@@ -1116,6 +1116,8 @@ Value encode(const connection::RuntimeStatus& status) {
     environment.set("asset", encodeEnvironmentChoice({status.sceneEnvironment->asset}));
     out.set("sceneEnvironment", std::move(environment));
   }
+  if (status.supportsNormalRoughnessDiagnosticCapture)
+    out.set("supportsNormalRoughnessDiagnosticCapture", Value::boolean(true));
   return out;
 }
 
@@ -1147,11 +1149,13 @@ std::optional<connection::RuntimeStatus> decodeStatus(const Value& value) {
         !choice || (!enabled->asBool() && choice->asset)) return std::nullopt;
     environment = connection::EffectiveSceneEnvironment{enabled->asBool(), choice->asset};
   }
+  const auto* normalRoughness = value.find("supportsNormalRoughnessDiagnosticCapture");
   return connection::RuntimeStatus{paused->asBool(), *f, *s, generation,
                                    renderLook && renderLook->isBool() && renderLook->asBool(),
                                    extent && extent->isBool() && extent->asBool(),
                                    diagnostic && diagnostic->isBool() && diagnostic->asBool(),
-                                   shadow && shadow->isBool() && shadow->asBool(), environment};
+                                   shadow && shadow->isBool() && shadow->asBool(), environment,
+                                   normalRoughness && normalRoughness->isBool() && normalRoughness->asBool()};
 }
 
 namespace {
@@ -1164,9 +1168,8 @@ Value encodeDiagnosticTarget(const connection::MaterialDiagnosticTarget& target)
   return result;
 }
 
-}  // namespace
-
-Value encode(const connection::MaterialDiagnosticRequest& request) {
+template<class Request>
+Value encodeMaterialDiagnosticRequest(const Request& request) {
   Value out = Value::object(), extent = Value::object(), outputs = Value::array();
   out.set("document", encode(request.document));
   out.set("applyId", Value::string(authoring::toString(request.apply)));
@@ -1182,7 +1185,10 @@ Value encode(const connection::MaterialDiagnosticRequest& request) {
   return out;
 }
 
-std::optional<connection::MaterialDiagnosticRequest> decodeMaterialDiagnosticRequest(const Value& value) {
+template<class Request>
+std::optional<Request> decodeMaterialDiagnosticRequestOf(const Value& value) {
+  using Paths = decltype(Request::paths);
+  constexpr auto count = std::tuple_size_v<Paths>;
   const auto* viewport = value.find("viewport");
   if (!value.isObject() || value.asObject().size() != (viewport ? 8u : 7u)) return {};
   const auto* document = value.find("document");
@@ -1195,7 +1201,7 @@ std::optional<connection::MaterialDiagnosticRequest> decodeMaterialDiagnosticReq
   if (!document || !apply || !apply->isString() || !generation || !camera || !extent ||
       !extent->isObject() || extent->asObject().size() != 2 || !target ||
       !target->isObject() || target->asObject().size() != 3 || !outputs ||
-      !outputs->isArray() || outputs->asArray().size() != 2) return {};
+      !outputs->isArray() || outputs->asArray().size() != count) return {};
   const auto d = decodeDocumentToken(*document);
   const auto a = authoring::parseApplyId(apply->asString());
   const auto g = decodeUInt64(*generation);
@@ -1215,10 +1221,29 @@ std::optional<connection::MaterialDiagnosticRequest> decodeMaterialDiagnosticReq
       !e || *e == EntityGuid{} || !m || *m == AssetGuid{} || !materialId || *materialId == AssetGuid{} ||
       (viewport && (!stamp || stamp->sceneGeneration != *g))) return {};
   connection::RenderLookExtent size{static_cast<std::uint32_t>(*width), static_cast<std::uint32_t>(*height)};
-  const auto& paths = outputs->asArray();
-  if (!size.valid() || !paths[0].isString() || !paths[1].isString()) return {};
-  return connection::MaterialDiagnosticRequest{*d, a.value(), *g, *c, size, {*e, *m, *materialId},
-      {paths[0].asString(), paths[1].asString()}, stamp};
+  if (!size.valid()) return {};
+  Paths paths;
+  for (std::size_t i = 0; i < paths.size(); ++i) {
+    const auto& entry = outputs->asArray()[i];
+    if (!entry.isString()) return {};
+    paths[i] = entry.asString();
+  }
+  return Request{*d, a.value(), *g, *c, size, {*e, *m, *materialId}, std::move(paths), stamp};
+}
+
+}  // namespace
+
+Value encode(const connection::MaterialDiagnosticRequest& request) {
+  return encodeMaterialDiagnosticRequest(request);
+}
+Value encode(const connection::NormalRoughnessDiagnosticRequest& request) {
+  return encodeMaterialDiagnosticRequest(request);
+}
+std::optional<connection::MaterialDiagnosticRequest> decodeMaterialDiagnosticRequest(const Value& value) {
+  return decodeMaterialDiagnosticRequestOf<connection::MaterialDiagnosticRequest>(value);
+}
+std::optional<connection::NormalRoughnessDiagnosticRequest> decodeNormalRoughnessDiagnosticRequest(const Value& value) {
+  return decodeMaterialDiagnosticRequestOf<connection::NormalRoughnessDiagnosticRequest>(value);
 }
 
 Value encode(const connection::MaterialDiagnosticPair& pair) {
@@ -1276,6 +1301,68 @@ std::optional<connection::MaterialDiagnosticPair> decodeMaterialDiagnosticPair(
     result.images[i] = std::move(*report->image);
   }
   if (result.frames[0].view != result.frames[1].view || result.frames[0].projection != result.frames[1].projection) return {};
+  return result;
+}
+
+Value encode(const connection::NormalRoughnessDiagnosticTriplet& result) {
+  Value out = Value::object(), captures = Value::array();
+  out.set("document", encode(result.document));
+  out.set("applyId", Value::string(authoring::toString(result.apply)));
+  out.set("generation", Value::number(result.generation));
+  out.set("target", encodeDiagnosticTarget(result.target));
+  out.set("normalMap", result.normalMap ? encodeAsset(*result.normalMap) : Value());
+  out.set("packedMap", result.packedMap ? encodeAsset(*result.packedMap) : Value());
+  out.set("roughnessFactor", Value::number(result.roughnessFactor));
+  for (std::size_t i = 0; i < result.frames.size(); ++i) {
+    Value entry = Value::object();
+    entry.set("role", Value::string(std::string(connection::kNormalRoughnessRoles[i])));
+    entry.set("capture", encode(connection::FrameReport{0, false, result.frames[i], result.images[i]}));
+    captures.push(std::move(entry));
+  }
+  out.set("captures", std::move(captures));
+  return out;
+}
+
+std::optional<connection::NormalRoughnessDiagnosticTriplet> decodeNormalRoughnessDiagnosticTriplet(
+    const Value& value, const connection::NormalRoughnessDiagnosticRequest& request) {
+  if (!value.isObject() || value.asObject().size() != 8) return {};
+  const auto* document = value.find("document");
+  const auto* apply = value.find("applyId");
+  const auto* generation = value.find("generation");
+  const auto* target = value.find("target");
+  const auto* normalMap = value.find("normalMap");
+  const auto* packedMap = value.find("packedMap");
+  const auto* factor = value.find("roughnessFactor");
+  const auto* captures = value.find("captures");
+  if (!document || decodeDocumentToken(*document) != request.document ||
+      !apply || !apply->isString() || apply->asString() != authoring::toString(request.apply) ||
+      !generation || decodeUInt64(*generation) != request.generation ||
+      !target || *target != encodeDiagnosticTarget(request.target) ||
+      !normalMap || !packedMap || !factor ||
+      !captures || !captures->isArray() || captures->asArray().size() != 3) return {};
+  const auto n = normalMap->isNull() ? std::nullopt : decodeAsset(*normalMap);
+  const auto p = packedMap->isNull() ? std::nullopt : decodeAsset(*packedMap);
+  const auto r = decodeFloat(*factor);
+  if ((!normalMap->isNull() && (!n || *n == AssetGuid{})) ||
+      (!packedMap->isNull() && (!p || *p == AssetGuid{})) ||
+      !r || !std::isfinite(*r) || *r < 0 || *r > 1) return {};
+  connection::NormalRoughnessDiagnosticTriplet result{
+      request.document, request.apply, request.generation, request.target, n, p, *r, {}, {}};
+  for (std::size_t i = 0; i < result.frames.size(); ++i) {
+    const auto& entry = captures->asArray()[i];
+    const auto* role = entry.find("role");
+    const auto* capture = entry.find("capture");
+    if (!entry.isObject() || entry.asObject().size() != 2 || !role || !role->isString() ||
+        role->asString() != connection::kNormalRoughnessRoles[i] || !capture) return {};
+    auto report = decodeFrameReport(*capture);
+    if (!report || report->frame != 0 || report->applied || !report->image ||
+        report->image->path != request.paths[i] || report->image->width != request.extent.width ||
+        report->image->height != request.extent.height ||
+        (i != 0 && (report->data.view != result.frames[0].view ||
+                    report->data.projection != result.frames[0].projection))) return {};
+    result.frames[i] = std::move(report->data);
+    result.images[i] = std::move(*report->image);
+  }
   return result;
 }
 
