@@ -13,11 +13,140 @@ namespace Atlantis.Editor;
 
 public sealed partial class MainWindow
 {
+    private readonly Button _locateGlass = new() { Content = "Locate Glass", IsEnabled = false };
+    private bool _glassPickArmed;
     private Window? _materialDiagnosticWindow;
     private long _materialDiagnosticIntent;
 
+    private void InitializeGlassDiagnostic()
+    {
+        ToolTip.SetTip(_locateGlass, "Return to a settled, saved bookmark to locate the front glass material.");
+        _locateGlass.Click += (_, _) =>
+        {
+            if (BistroLocatorProtected())
+            {
+                ShowNavigationMessage("Finish the current draft or gesture before locating glass.");
+                return;
+            }
+            _materialPickArmed = false;
+            _glassPickArmed = !_glassPickArmed;
+            ShowNavigationMessage(_glassPickArmed
+                ? "Click the glass pane in the saved view."
+                : "Glass location canceled.");
+        };
+    }
+
+    private void UpdateGlassDiagnosticAction(bool navigation)
+    {
+        _locateGlass.IsEnabled = navigation && BookmarkAllowed && _activeBookmark is not null &&
+            _bistroReady && BookmarkProjectionCurrent && BistroVisibilityAllowed && !_navigationPending &&
+            !_bistroCapturing && !_bistroApplyBlocked && !_play.IsEnabled;
+        if (!_locateGlass.IsEnabled) _glassPickArmed = false;
+    }
+
+    private void LocateGlassAt(ViewportWindow window, int x, int y)
+    {
+        if (!_locateGlass.IsEnabled || BistroLocatorProtected() || _worker is not { } worker ||
+            _documentState.State is not { } document || _activeBookmark is not { } bookmark ||
+            _bookmarkProjection is not ulong generation || !BistroFixedDrawable(window, bookmark.View) ||
+            x < 0 || x >= window.Width || y < 0 || y >= window.Height || !BookmarkStillSaved(document, bookmark))
+        {
+            ShowNavigationMessage("Return to a settled bookmark and click inside the viewport image to locate glass.");
+            return;
+        }
+
+        CloseMaterialDiagnostic();
+        long ticket = _materialDiagnosticIntent;
+        long revision = _bistroRevision;
+        long camera = _viewportCameraIntent;
+        ulong pickRequest = ++_pickRequest;
+        bool SameView() => !_shuttingDown && ReferenceEquals(worker, _worker) && _activeBookmark == bookmark &&
+            _bistroRevision == revision && _viewportCameraIntent == camera;
+        bool Current() => SameView() && ticket == _materialDiagnosticIntent && pickRequest == _pickRequest &&
+            _documentState.State?.Token == document.Token && _bistroReady && _bookmarkProjection == generation &&
+            BookmarkProjectionCurrent && BistroVisibilityAllowed && !BistroLocatorProtected() &&
+            ReferenceEquals(_viewport.Window, window) && BistroFixedDrawable(window, bookmark.View);
+
+        string stem = Path.Combine(_workDirectory, "glass-diagnostic-" + Guid.NewGuid().ToString("N"));
+        string normalPath = stem + "-normal.png", alphaPath = stem + "-alpha.png";
+        _bistroCapturing = true;
+        ShowNavigationMessage("Checking the front glass binding…");
+        UpdateViewportNavigationActions();
+        worker.CaptureGlassAtBookmark(bookmark.View, (uint)x, (uint)y, camera, document.Token, generation, normalPath, alphaPath,
+            (pair, name, message) =>
+        {
+            Bitmap? normal = null, alpha = null;
+            try
+            {
+                if (!SameView() || ticket != _materialDiagnosticIntent) return;
+                if (!Current() || !BookmarkStillSaved(document, bookmark))
+                {
+                    ShowNavigationMessage("The glass observation expired. Return to the bookmark and pick again.");
+                    return;
+                }
+                if (pair is null) { ShowNavigationMessage(message); return; }
+                normal = BookmarkComparisonWindow.ReadImage(normalPath, bookmark.View.Extent, reference: false);
+                alpha = BookmarkComparisonWindow.ReadImage(alphaPath, bookmark.View.Extent, reference: false);
+                if (!Current() || !BookmarkStillSaved(document, bookmark)) return;
+                var dialog = BuildGlassDiagnostic(name, pair, normal, alpha);
+                _materialDiagnosticWindow = dialog;
+                dialog.Closed += (_, _) =>
+                {
+                    if (ReferenceEquals(_materialDiagnosticWindow, dialog)) _materialDiagnosticWindow = null;
+                };
+                dialog.Show(this);
+                normal = alpha = null;
+                ShowNavigationMessage(message);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
+            { ShowNavigationMessage("Glass comparison unavailable. " + error.Message); }
+            finally
+            {
+                normal?.Dispose();
+                alpha?.Dispose();
+                if (!message.Contains("outcome unknown", StringComparison.OrdinalIgnoreCase))
+                {
+                    DeleteBistroOutput(normalPath);
+                    DeleteBistroOutput(alphaPath);
+                }
+                if (SameView()) { _bistroCapturing = false; UpdateViewportNavigationActions(); }
+            }
+        });
+    }
+
+    private static Window BuildGlassDiagnostic(string? nodeName, GlassDiagnosticPair pair, Bitmap normal, Bitmap alpha)
+    {
+        var identity = EditorVisuals.Secondary($"{nodeName ?? "Node"} · {MaterialBindingPick.Slot} · {pair.Target.Entity}");
+        var assets = EditorVisuals.Secondary($"Mesh {pair.Target.Mesh} · Material {pair.Target.Material} · " +
+            $"Base-color texture {pair.BaseColorTexture}");
+        var basis = pair.Observation;
+        var conditions = EditorVisuals.Secondary(FormattableString.Invariant(
+            $"Blend · Factor Alpha {pair.FactorAlpha:G6} · Revision {basis.Document.DocumentRevision} · Projection {basis.Generation} · Pixel ({basis.X}, {basis.Y}) · {basis.Extent.Width} × {basis.Extent.Height}"));
+        var legend = EditorVisuals.Secondary("Blend Alpha is the source weight. Black is 0, white is 1, and the checker " +
+            "shows pixels outside the target. Reflections and overlapping layers are only visible in normal shading.");
+        foreach (var block in new[] { identity, assets, conditions, legend }) block.TextWrapping = TextWrapping.Wrap;
+        return BuildDiagnosticComparison("Glass Material Diagnostic", EditorVisuals.Stack(6, identity, assets, conditions, legend),
+            ["Normal shading", "Blend Alpha · linear 0–1"], [normal, alpha], CheckerBackground());
+    }
+
+    private static IBrush CheckerBackground() => new DrawingBrush
+    {
+        TileMode = TileMode.Tile,
+        DestinationRect = new RelativeRect(new Rect(0, 0, 16, 16), RelativeUnit.Absolute),
+        Drawing = new DrawingGroup
+        {
+            Children =
+            {
+                new GeometryDrawing { Brush = Brushes.Gray, Geometry = new RectangleGeometry(new Rect(0, 0, 16, 16)) },
+                new GeometryDrawing { Brush = Brushes.DimGray, Geometry = new RectangleGeometry(new Rect(0, 0, 8, 8)) },
+                new GeometryDrawing { Brush = Brushes.DimGray, Geometry = new RectangleGeometry(new Rect(8, 8, 8, 8)) }
+            }
+        }
+    };
+
     private void CloseMaterialDiagnostic()
     {
+        _glassPickArmed = false;
         ++_materialDiagnosticIntent;
         _materialDiagnosticWindow?.Close();
     }
@@ -130,11 +259,12 @@ public sealed partial class MainWindow
         Bitmap normal, Bitmap control) =>
         BuildDiagnosticComparison(title, summary, ["Normal shading", controlLabel], [normal, control]);
 
-    private static Window BuildDiagnosticComparison(string title, StackPanel summary, string[] labels, Bitmap[] images)
+    private static Window BuildDiagnosticComparison(string title, StackPanel summary, string[] labels, Bitmap[] images,
+        IBrush? diagnosticBackground = null)
     {
         var views = images.Select(bitmap => new Image { Source = bitmap, Stretch = Stretch.Uniform, Height = 350 }).ToArray();
         var cells = views.Select((view, i) => EditorVisuals.Stack(6, EditorVisuals.Heading(labels[i]),
-            new Border { Background = Brushes.DimGray, Child = view })).ToArray();
+            new Border { Background = i == 1 ? diagnosticBackground ?? Brushes.DimGray : Brushes.DimGray, Child = view })).ToArray();
         var columns = EditorVisuals.Columns(string.Join(",", labels.Select(_ => "*")), cells);
         columns.ColumnSpacing = 12;
         summary.Children.Add(columns);

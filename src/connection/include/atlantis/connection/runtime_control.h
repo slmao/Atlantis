@@ -43,6 +43,7 @@ struct RuntimeStatus {
   bool supportsDirectionalShadowDiagnosticCapture = false;
   std::optional<EffectiveSceneEnvironment> sceneEnvironment{};  // presence advertises support
   bool supportsNormalRoughnessDiagnosticCapture = false;
+  bool supportsGlassDiagnosticCapture = false;
   friend bool operator==(const RuntimeStatus&, const RuntimeStatus&) = default;
 };
 
@@ -119,7 +120,7 @@ struct ViewportCamera {
 };
 
 enum class RenderLookCaptureError { Unsupported, Busy, InvalidRequest, StaleProjection, TargetChanged,
-                                    Unavailable, BudgetExceeded, CaptureFailed };
+                                    Unavailable, BudgetExceeded, CaptureFailed, OutcomeUnknown };
 [[nodiscard]] constexpr std::string_view toString(RenderLookCaptureError value) noexcept {
   switch (value) {
     case RenderLookCaptureError::Unsupported: return "Unsupported";
@@ -130,6 +131,7 @@ enum class RenderLookCaptureError { Unsupported, Busy, InvalidRequest, StaleProj
     case RenderLookCaptureError::Unavailable: return "Unavailable";
     case RenderLookCaptureError::BudgetExceeded: return "BudgetExceeded";
     case RenderLookCaptureError::CaptureFailed: return "CaptureFailed";
+    case RenderLookCaptureError::OutcomeUnknown: return "OutcomeUnknown";  // Client only.
   }
   return "CaptureFailed";
 }
@@ -409,6 +411,49 @@ struct MaterialBindingPick {
 };
 using MaterialBindingPickResult = atlantis::Result<MaterialBindingPick, MaterialBindingPickError>;
 
+struct GlassObservation {
+  authoring::DocumentToken document;
+  authoring::ApplyId apply;
+  std::uint64_t generation = 0;
+  ViewportCamera camera;
+  RenderLookExtent extent;
+  std::array<std::uint32_t, 2> pixel{};
+  std::optional<ViewportStamp> viewport;
+
+  [[nodiscard]] bool valid() const noexcept {
+    return extent.valid() && pixel[0] < extent.width && pixel[1] < extent.height &&
+        std::ranges::all_of(camera.worldMatrix, [](float v) { return std::isfinite(v); }) &&
+        std::isfinite(camera.fovYRadians) && camera.fovYRadians > 0.0f && camera.fovYRadians < 3.14159265f &&
+        std::isfinite(camera.nearZ) && std::isfinite(camera.farZ) &&
+        camera.nearZ > 0.0f && camera.farZ > camera.nearZ &&
+        (!viewport || viewport->sceneGeneration == generation);
+  }
+
+  friend bool operator==(const GlassObservation&, const GlassObservation&) = default;
+};
+
+struct GlassBindingPick {
+  GlassObservation observation;
+  MaterialDiagnosticTarget target;
+  float distance;
+};
+using GlassBindingPickResult = Result<GlassBindingPick, MaterialBindingPickError>;
+
+struct GlassDiagnosticRequest {
+  GlassObservation observation;
+  MaterialDiagnosticTarget target;
+  std::array<std::string, 2> paths;
+};
+struct GlassDiagnosticPair {
+  GlassObservation observation;
+  MaterialDiagnosticTarget target;
+  asset_system::AssetGuid baseColorTexture;
+  float factorAlpha;
+  std::array<FrameData, 2> frames;
+  std::array<CapturedImage, 2> images;
+};
+using GlassDiagnosticResult = Result<GlassDiagnosticPair, RenderLookCaptureError>;
+
 struct ViewportPolicy {
   ViewportMembers hidden;
   ViewportMembers locked;
@@ -564,6 +609,12 @@ class RuntimeControl {
   // D2), none on a miss; NoGeometry when the Runtime keeps no pick geometry.
   [[nodiscard]] virtual atlantis::Result<std::optional<RayHit>, ControlError> raycast(const Ray& ray) = 0;
   // ADR-0184: one or two first-hit cap observations from a single live scene.
+  [[nodiscard]] virtual GlassBindingPickResult pickGlassMaterialBinding(const GlassObservation&) {
+    return GlassBindingPickResult::Err(MaterialBindingPickError::Unsupported);
+  }
+  [[nodiscard]] virtual GlassDiagnosticResult captureGlassDiagnostic(const GlassDiagnosticRequest&) {
+    return GlassDiagnosticResult::Err(RenderLookCaptureError::Unsupported);
+  }
   [[nodiscard]] virtual MaterialBindingPickResult pickMaterialBinding(const MaterialBindingPickRequest&) {
     return MaterialBindingPickResult::Err(MaterialBindingPickError::Unsupported);
   }

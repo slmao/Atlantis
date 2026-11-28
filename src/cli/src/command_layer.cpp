@@ -1700,6 +1700,135 @@ Reply CommandLayer::run(std::span<const std::string_view> t, std::string_view li
   }
 
   if (t.size() >= 2 && t[0] == "runtime" &&
+      (t[1] == "pick-glass-material-binding" || t[1] == "capture-glass-diagnostic")) {
+    const bool capture = t[1] == "capture-glass-diagnostic";
+    const std::string command = "runtime " + std::string(t[1]);
+    const auto malformed = [&] { return failed(command, usageError(command + " <manifest>")); };
+    if (t.size() != 3) return malformed();
+    if (!control_ || !control_->status().supportsGlassDiagnosticCapture)
+      return failed(command, plainError("Unsupported", ErrorCategory::Refused, "update Runtime for glass diagnostics"));
+
+    std::ifstream file(std::string(t[2]), std::ios::binary | std::ios::ate);
+    const auto size = file.tellg();
+    if (!file || size <= 0 || size > 8192) return malformed();
+    file.seekg(0);
+    std::string row;
+    const auto read = [&] {
+      if (!std::getline(file, row)) return false;
+      if (!row.empty() && row.back() == '\r') row.pop_back();
+      return true;
+    };
+    const auto integer = [](std::string_view token, auto& output) {
+      const auto end = token.data() + token.size();
+      const auto parsed = std::from_chars(token.data(), end, output);
+      return parsed.ec == std::errc{} && parsed.ptr == end;
+    };
+    connection::GlassDiagnosticRequest request{};
+    auto& basis = request.observation;
+    if (!read()) return malformed();
+    auto field = tokenize(row);
+    if (field.size() != 3 || field[0] != "document" || !integer(field[2], basis.document.documentRevision))
+      return malformed();
+    const auto document = text::parseEntity(field[1]);
+    if (document.isErr()) return malformed();
+    basis.document.documentId = document.value();
+
+    if (!read()) return malformed();
+    field = tokenize(row);
+    if (field.size() != 3 || field[0] != "projection" || !integer(field[2], basis.generation)) return malformed();
+    const auto apply = ac::parseApplyId(field[1]);
+    if (apply.isErr()) return malformed();
+    basis.apply = apply.value();
+
+    if (!read()) return malformed();
+    field = tokenize(row);
+    if (field.size() != 20 || field[0] != "camera") return malformed();
+    const auto matrix = parseFloats<16>(field, 1);
+    const auto lens = parseFloats<3>(field, 17);
+    if (!matrix || !lens) return malformed();
+    basis.camera = {*matrix, (*lens)[0], (*lens)[1], (*lens)[2]};
+
+    if (!read()) return malformed();
+    field = tokenize(row);
+    if (field.size() != 3 || field[0] != "extent" || !integer(field[1], basis.extent.width) ||
+        !integer(field[2], basis.extent.height)) return malformed();
+    if (!read()) return malformed();
+    field = tokenize(row);
+    if (field.size() != 3 || field[0] != "pixel" || !integer(field[1], basis.pixel[0]) ||
+        !integer(field[2], basis.pixel[1])) return malformed();
+
+    bool extra = read();
+    field = extra ? tokenize(row) : decltype(field){};
+    if (!field.empty() && field[0] == "viewport") {
+      connection::ViewportStamp stamp{};
+      if (field.size() != 3 || !integer(field[1], stamp.sceneGeneration) || !integer(field[2], stamp.revision))
+        return malformed();
+      basis.viewport = stamp;
+      extra = read();
+    }
+    if (!basis.valid()) return malformed();
+    const auto resultFor = [&](const connection::MaterialDiagnosticTarget& binding) {
+      Value result = Value::object(), target = Value::object(), doc = Value::object(), pixel = Value::array();
+      doc.set("documentId", Value::string(text::formatEntity(basis.document.documentId)));
+      doc.set("documentRevision", Value::number(basis.document.documentRevision));
+      result.set("document", std::move(doc));
+      result.set("applyId", Value::string(ac::toString(basis.apply)));
+      result.set("generation", Value::number(basis.generation));
+      for (const auto coordinate : basis.pixel) pixel.push(Value::number(static_cast<std::uint64_t>(coordinate)));
+      result.set("pixel", std::move(pixel));
+      target.set("entity", Value::string(text::formatEntity(binding.entity)));
+      target.set("mesh", Value::string(asset_system::toString(binding.mesh)));
+      target.set("material", Value::string(asset_system::toString(binding.material)));
+      target.set("slot", Value::string(std::string(connection::kMaterialBindingSlot)));
+      result.set("target", std::move(target));
+      return result;
+    };
+    if (!capture) {
+      if (extra) return malformed();
+      const auto pick = control_->pickGlassMaterialBinding(basis);
+      if (pick.isErr()) {
+        const std::string code(connection::toString(pick.error()));
+        return failed(command, plainError(code, ErrorCategory::Refused, "glass binding refused: " + code));
+      }
+      auto result = resultFor(pick.value().target);
+      result.set("distance", Value::number(pick.value().distance));
+      return done(command, "Located front glass binding.\n", std::move(result));
+    }
+    if (!extra) return malformed();
+    field = tokenize(row);
+    if (field.size() != 4 || field[0] != "target") return malformed();
+    const auto entity = text::parseEntity(field[1]);
+    const auto mesh = asset_system::parseAssetGuid(field[2]);
+    const auto material = asset_system::parseAssetGuid(field[3]);
+    if (entity.isErr() || mesh.isErr() || material.isErr()) return malformed();
+    request.target = {entity.value(), mesh.value(), material.value()};
+    for (auto& path : request.paths) {
+      if (!read() || !row.starts_with("output ") || row.size() <= 7) return malformed();
+      path = row.substr(7);
+    }
+    if (read()) return malformed();
+
+    const auto captured = control_->captureGlassDiagnostic(request);
+    if (captured.isErr()) {
+      const std::string code(connection::toString(captured.error()));
+      if (captured.error() == connection::RenderLookCaptureError::OutcomeUnknown) {
+        return failed(command, plainError(code, ErrorCategory::Connection,
+            "glass capture outcome unknown. Check both paths and confirm the request finished before retry: " +
+            request.paths[0] + ", " + request.paths[1]));
+      }
+      return failed(command, plainError(code, ErrorCategory::Refused, "glass diagnostic refused: " + code));
+    }
+    const auto& pair = captured.value();
+    auto result = resultFor(pair.target);
+    result.set("baseColorTexture", Value::string(asset_system::toString(pair.baseColorTexture)));
+    result.set("alphaMode", Value::string("Blend"));
+    result.set("factorAlpha", Value::number(pair.factorAlpha));
+    result.set("normal", stepJson({0, false, pair.frames[0], pair.images[0]}, true));
+    result.set("blendAlpha", stepJson({0, false, pair.frames[1], pair.images[1]}, true));
+    return done(command, "Captured normal shading and Blend Alpha.\n", std::move(result));
+  }
+
+  if (t.size() >= 2 && t[0] == "runtime" &&
       (t[1] == "capture-material-diagnostic" || t[1] == "capture-normal-roughness-diagnostic")) {
     const bool triplet = t[1] == "capture-normal-roughness-diagnostic";
     const std::string command = "runtime " + std::string(t[1]);

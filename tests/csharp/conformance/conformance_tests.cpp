@@ -436,6 +436,13 @@ void authoringVectors(std::vector<Vector>& out) {
       {kEntity, 7}, {kEntity.bytes}, 4, observation, {960, 540}, {kEntity, kAsset, kAsset},
       {"D:/shaded.png", "D:/normal.png", "D:/roughness.png"}, {}};
   out.push_back({"capture.normal_roughness", "NormalRoughnessDiagnosticRequest", codec::encode(triplet)});
+  diagnosticStatus.supportsGlassDiagnosticCapture = true;
+  out.push_back({"status.glass", "RuntimeStatus", codec::encode(diagnosticStatus)});
+  const connection::GlassObservation glass{{kEntity, 7}, {kEntity.bytes}, 4, observation,
+      {960, 540}, {481, 270}, connection::ViewportStamp{4, 3}};
+  out.push_back({"pick.glass", "GlassObservation", codec::encode(glass)});
+  out.push_back({"capture.glass", "GlassDiagnosticRequest", codec::encode(connection::GlassDiagnosticRequest{
+      glass, {kEntity, kAsset, kAsset}, {"D:/normal.png", "D:/alpha.png"}})});
   out.push_back({"step.plain", "StepRequest", codec::encode(connection::StepRequest{1, std::nullopt})});
   out.push_back({"step.image", "StepRequest",
                  codec::encode(connection::StepRequest{3, std::string("C:\\captures\\beacon \"k\" \xc3\xa9.png")})});

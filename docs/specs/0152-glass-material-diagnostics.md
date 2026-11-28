@@ -1,11 +1,12 @@
 # Spec 0152 — Glass Material Diagnostics V1
 
-- **Status:** Draft
+- **Status:** Approved
+- **Approval:** [Maintainer joint approval of 9b80a229](https://github.com/slmao/Atlantis/pull/467#issuecomment-7239230496) on 2026-11-28. The maintainer merged the design as `c366ac5a`.
 - **Author:** Codex
 - **Created:** 2026-11-28
 - **Design baseline:** `296f51ac` on `main`, maintainer merge of [PR #466](https://github.com/slmao/Atlantis/pull/466)
 - **Related Plan:** [Plan 0152](../plans/0152-glass-material-diagnostics.md)
-- **Related ADR:** [ADR-0198](../adr/0198-shared-glass-opacity-diagnostic.md) (Proposed)
+- **Related ADR:** [ADR-0198](../adr/0198-shared-glass-opacity-diagnostic.md) (Accepted)
 
 ## Summary
 

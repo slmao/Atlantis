@@ -94,6 +94,8 @@ class RuntimeControlHost final : public atlantis::connection::RuntimeControl {
         const atlantis::connection::RenderLookCaptureRequest&)> captureRenderLook{};
     std::function<atlantis::connection::NormalRoughnessDiagnosticResult(
         const atlantis::connection::NormalRoughnessDiagnosticRequest&)> captureNormalRoughnessDiagnostic{};
+    std::function<connection::GlassBindingPickResult(const connection::GlassObservation&)> pickGlassMaterialBinding{};
+    std::function<connection::GlassDiagnosticResult(const connection::GlassDiagnosticRequest&)> captureGlassDiagnostic{};
     std::function<atlantis::connection::MaterialDiagnosticResult(
         const atlantis::connection::MaterialDiagnosticRequest&)> captureMaterialDiagnostic{};
     std::function<atlantis::connection::DirectionalShadowDiagnosticResult(
@@ -140,6 +142,10 @@ class RuntimeControlHost final : public atlantis::connection::RuntimeControl {
       atlantis::connection::ViewportStamp stamp, std::optional<atlantis::connection::ViewportPolicy> policy) override;
   [[nodiscard]] atlantis::connection::ViewportPickResult pickViewport(atlantis::connection::ViewportStamp stamp,
       atlantis::connection::ViewportPickKind kind, std::span<const atlantis::connection::Ray> rays) override;
+  [[nodiscard]] connection::GlassBindingPickResult pickGlassMaterialBinding(
+      const connection::GlassObservation&) override;
+  [[nodiscard]] connection::GlassDiagnosticResult captureGlassDiagnostic(
+      const connection::GlassDiagnosticRequest&) override;
   [[nodiscard]] atlantis::connection::MaterialBindingPickResult pickMaterialBinding(
       const atlantis::connection::MaterialBindingPickRequest& request) override;
   [[nodiscard]] atlantis::connection::AlignmentFacesResult pickAlignmentFaces(

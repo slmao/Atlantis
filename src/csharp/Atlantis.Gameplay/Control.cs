@@ -1,7 +1,9 @@
 // Spec 0058 R1, Plan 0058 P6: RuntimeControl's value types (Spec 0055) --
 // status, step requests and their frame reports, diagnostics. Plain values.
+using System;
 using System.Collections.Generic;
 using System.Numerics;
+using System.Linq;
 
 namespace Atlantis.Gameplay;
 
@@ -15,6 +17,7 @@ public sealed record RuntimeStatus(bool Paused, ulong Frame, AssetGuid Scene, ul
     public bool SupportsDirectionalShadowDiagnosticCapture { get; init; }
     public bool SupportsMaterialDiagnosticCapture { get; init; }
     public bool SupportsNormalRoughnessDiagnosticCapture { get; init; }
+    public bool SupportsGlassDiagnosticCapture { get; init; }
     public EffectiveSceneEnvironment? SceneEnvironment { get; init; }
 }
 
@@ -82,7 +85,7 @@ public sealed record ViewportCamera(IReadOnlyList<float> WorldMatrix, float FovY
 
 public enum RenderLookCaptureError
 {
-    Unsupported, Busy, InvalidRequest, StaleProjection, TargetChanged, Unavailable, BudgetExceeded, CaptureFailed
+    Unsupported, Busy, InvalidRequest, StaleProjection, TargetChanged, Unavailable, BudgetExceeded, CaptureFailed, OutcomeUnknown
 }
 
 public readonly record struct RenderLookExtent(uint Width, uint Height)
@@ -119,6 +122,31 @@ public sealed record MaterialDiagnosticPair(Authoring.DocumentToken Document, Au
     MaterialDiagnosticTarget Target, AssetGuid Texture, Vector3 Factor, FrameReport Normal, FrameReport BaseColor);
 
 public sealed record MaterialDiagnosticResult(MaterialDiagnosticPair? Pair, RenderLookCaptureError? Error);
+
+public sealed record GlassObservation(Authoring.DocumentToken Document, Authoring.ApplyId Apply,
+    ulong Generation, ViewportCamera Camera, RenderLookExtent Extent, uint X, uint Y, ViewportStamp? Viewport = null)
+{
+    public bool IsValid => Extent.IsValid && X < Extent.Width && Y < Extent.Height &&
+        Camera.WorldMatrix.Count == 16 && Camera.WorldMatrix.All(float.IsFinite) &&
+        Camera.FovYRadians > 0 && Camera.FovYRadians < MathF.PI && float.IsFinite(Camera.FarZ) &&
+        Camera.NearZ > 0 && Camera.FarZ > Camera.NearZ &&
+        (Viewport is null || Viewport.Value.SceneGeneration == Generation);
+
+    public bool Matches(GlassObservation other) =>
+        Document == other.Document && Apply == other.Apply && Generation == other.Generation &&
+        Extent == other.Extent && X == other.X && Y == other.Y && Viewport == other.Viewport &&
+        Camera.FovYRadians == other.Camera.FovYRadians && Camera.NearZ == other.Camera.NearZ &&
+        Camera.FarZ == other.Camera.FarZ && Camera.WorldMatrix.SequenceEqual(other.Camera.WorldMatrix);
+}
+
+public sealed record GlassBindingPick(GlassObservation Observation, MaterialDiagnosticTarget Target, float Distance);
+public sealed record GlassBindingPickResult(GlassBindingPick? Value, MaterialBindingPickError? Error);
+
+public sealed record GlassDiagnosticRequest(GlassObservation Observation, MaterialDiagnosticTarget Target,
+    string NormalPath, string BlendAlphaPath);
+public sealed record GlassDiagnosticPair(GlassObservation Observation, MaterialDiagnosticTarget Target,
+    AssetGuid BaseColorTexture, float FactorAlpha, FrameReport Normal, FrameReport BlendAlpha);
+public sealed record GlassDiagnosticResult(GlassDiagnosticPair? Pair, RenderLookCaptureError? Error);
 
 public sealed record NormalRoughnessDiagnosticRequest(Authoring.DocumentToken Document, Authoring.ApplyId Apply,
     ulong Generation, ViewportCamera Camera, RenderLookExtent Extent, MaterialDiagnosticTarget Target,

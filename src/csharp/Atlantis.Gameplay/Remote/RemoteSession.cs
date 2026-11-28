@@ -450,6 +450,37 @@ public sealed class RemoteControl
         }
     }
 
+    public GlassBindingPickResult PickGlassMaterialBinding(GlassObservation observation)
+    {
+        const string method = "control.pickGlassMaterialBinding";
+        if (!observation.IsValid) return new(null, MaterialBindingPickError.InvalidRequest);
+        if (!Status().SupportsGlassDiagnosticCapture) return new(null, MaterialBindingPickError.Unsupported);
+        var outcome = _session.InBand<GlassBindingPick, MaterialBindingPickError>(
+            _session.Call(method, Codec.Encode(observation)), method,
+            value => Codec.DecodeGlassBindingPick(value, observation), Codec.DecodeGlassBindingError);
+        return outcome.IsOk ? new(outcome.Value, null) : new(null, outcome.Error);
+    }
+
+    public GlassDiagnosticResult CaptureGlassDiagnostic(GlassDiagnosticRequest request)
+    {
+        const string method = "control.captureGlassDiagnostic";
+        if (!request.Observation.IsValid) return new(null, RenderLookCaptureError.InvalidRequest);
+        if (!Status().SupportsGlassDiagnosticCapture) return new(null, RenderLookCaptureError.Unsupported);
+        var id = _session.Send(method, Codec.Encode(request));
+        try
+        {
+            var outcome = _session.InBand<GlassDiagnosticPair, RenderLookCaptureError>(
+                _session.AwaitResult(id), method,
+                value => Codec.DecodeGlassDiagnosticPair(value, request), Codec.DecodeRenderLookCaptureError);
+            return outcome.IsOk ? new(outcome.Value, null) : new(null, outcome.Error);
+        }
+        catch (RemoteException error)
+        {
+            throw new RemoteException(error.Error, "Glass capture outcome unknown. Check both paths and confirm " +
+                $"the request finished before retrying: {request.NormalPath}, {request.BlendAlphaPath}. " + error.Message);
+        }
+    }
+
     public NormalRoughnessDiagnosticResult CaptureNormalRoughnessDiagnostic(NormalRoughnessDiagnosticRequest request)
     {
         const string method = "control.captureNormalRoughnessDiagnostic";

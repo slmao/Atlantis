@@ -73,6 +73,19 @@ internal static class ToolSchemas
     };
     internal static readonly JsonNode Camera = Object(("worldMatrix", Vector(Float, 16)),
         ("fovYRadians", Float), ("nearZ", Float), ("farZ", Float));
+    internal static JsonElement GlassDiagnostic(bool capture)
+    {
+        var observation = Object(("document", Object(("documentId", String), ("documentRevision", Integer))),
+            ("applyId", String), ("generation", Integer), ("camera", Camera),
+            ("extent", Object(("width", Integer), ("height", Integer))), ("pixel", Vector(Integer, 2)),
+            ("viewport", Object(("sceneGeneration", Integer), ("revision", Integer))));
+        observation["required"] = new JsonArray("document", "applyId", "generation", "camera", "extent", "pixel");
+        return capture ? Parameters(("observation", observation),
+            ("target", Object(("entity", String), ("mesh", String), ("material", String),
+                ("slot", Enum("Renderable.materialAsset")))), ("outputs", Vector(String, 2)))
+            : JsonSerializer.SerializeToElement(observation);
+    }
+
     internal static JsonElement MaterialDiagnosticCapture(int outputCount = 2)
     {
         var fields = Object(("document", Object(("documentId", String), ("documentRevision", Integer))),

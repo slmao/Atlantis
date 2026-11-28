@@ -460,6 +460,22 @@ namespace ac = atlantis::connection::authoring;
     if (result.isOk()) return Outcome::Ok(codec::ok(codec::encode(result.value())));
     return Outcome::Ok(codec::err(Value::string(std::string(atlantis::connection::toString(result.error())))));
   }
+  if (method == "control.pickGlassMaterialBinding") {
+    namespace c = atlantis::connection;
+    const auto observation = codec::decodeGlassObservation(p);
+    const auto result = observation ? control.pickGlassMaterialBinding(*observation)
+                                    : c::GlassBindingPickResult::Err(c::MaterialBindingPickError::InvalidRequest);
+    return Outcome::Ok(result.isOk() ? codec::ok(codec::encode(result.value())) :
+        codec::err(Value::string(std::string(c::toString(result.error())))));
+  }
+  if (method == "control.captureGlassDiagnostic") {
+    namespace c = atlantis::connection;
+    const auto request = codec::decodeGlassDiagnosticRequest(p);
+    const auto result = request ? control.captureGlassDiagnostic(*request)
+                                : c::GlassDiagnosticResult::Err(c::RenderLookCaptureError::InvalidRequest);
+    return Outcome::Ok(result.isOk() ? codec::ok(codec::encode(result.value())) :
+        codec::err(Value::string(std::string(c::toString(result.error())))));
+  }
   if (method == "control.captureNormalRoughnessDiagnostic") {
     const auto request = codec::decodeNormalRoughnessDiagnosticRequest(p);
     using E = atlantis::connection::RenderLookCaptureError;

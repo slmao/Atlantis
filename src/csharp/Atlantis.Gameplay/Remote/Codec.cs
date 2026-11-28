@@ -534,6 +534,7 @@ public static partial class Codec
             value.Set("sceneEnvironment", JsonValue.NewObject().Set("enabled", JsonValue.Bool(environment.Enabled))
                 .Set("asset", EncodeEnvironmentChoice(new A.SceneEnvironmentChoice(environment.Asset))));
         if (status.SupportsNormalRoughnessDiagnosticCapture) value.Set("supportsNormalRoughnessDiagnosticCapture", JsonValue.Bool(true));
+        if (status.SupportsGlassDiagnosticCapture) value.Set("supportsGlassDiagnosticCapture", JsonValue.Bool(true));
         return value;
     }
 
@@ -566,6 +567,7 @@ public static partial class Codec
             SupportsDirectionalShadowDiagnosticCapture = value.Find("supportsDirectionalShadowDiagnosticCapture") is { IsBool: true, AsBool: true },
             SupportsMaterialDiagnosticCapture = value.Find("supportsMaterialDiagnosticCapture") is { IsBool: true, AsBool: true },
             SupportsNormalRoughnessDiagnosticCapture = value.Find("supportsNormalRoughnessDiagnosticCapture") is { IsBool: true, AsBool: true },
+            SupportsGlassDiagnosticCapture = value.Find("supportsGlassDiagnosticCapture") is { IsBool: true, AsBool: true },
             SceneEnvironment = environment
         };
     }
@@ -582,6 +584,83 @@ public static partial class Codec
     public static JsonValue Encode(MaterialDiagnosticRequest request) =>
         EncodeMaterialDiagnostic(request.Document, request.Apply, request.Generation, request.Camera, request.Extent,
             request.Target, request.Viewport, [request.NormalPath, request.BaseColorPath]);
+
+    public static JsonValue Encode(GlassObservation observation)
+    {
+        var value = JsonValue.NewObject().Set("document", Encode(observation.Document))
+            .Set("applyId", JsonValue.String(observation.Apply.ToString())).Set("generation", JsonValue.Number(observation.Generation))
+            .Set("camera", Encode(observation.Camera))
+            .Set("extent", JsonValue.NewObject().Set("width", JsonValue.Number((ulong)observation.Extent.Width))
+                .Set("height", JsonValue.Number((ulong)observation.Extent.Height)))
+            .Set("pixel", JsonValue.NewArray().Push(JsonValue.Number((ulong)observation.X)).Push(JsonValue.Number((ulong)observation.Y)));
+        if (observation.Viewport is { } stamp) value.Set("viewport", Encode(stamp));
+        return value;
+    }
+
+    public static GlassObservation? DecodeGlassObservation(JsonValue value)
+    {
+        var viewport = value.Find("viewport");
+        if (!Exact(value, viewport is null ? 6 : 7) ||
+            value.Find("document") is not { } d || !Exact(d, 2) || DecodeDocumentToken(d) is not A.DocumentToken document ||
+            value.Find("applyId") is not { IsString: true } a || !A.ApplyId.TryParse(a.AsString, out var apply) ||
+            value.Find("generation") is not { } g || DecodeUInt64(g) is not ulong generation ||
+            value.Find("camera") is not { } c || !Exact(c, 4) || DecodeViewportCamera(c) is not { } camera ||
+            value.Find("extent") is not { } extent || !Exact(extent, 2) ||
+            extent.Find("width") is not { } w || DecodeUInt64(w) is not ulong width || width > 1920 ||
+            extent.Find("height") is not { } h || DecodeUInt64(h) is not ulong height || height > 1920 ||
+            value.Find("pixel") is not { IsArray: true } p || p.Items.Count != 2 ||
+            DecodeUInt64(p.Items[0]) is not ulong x || DecodeUInt64(p.Items[1]) is not ulong y || x >= width || y >= height)
+            return null;
+        var stamp = viewport is null ? null : DecodeViewportStamp(viewport);
+        var observation = new GlassObservation(document, apply, generation, camera,
+            new((uint)width, (uint)height), (uint)x, (uint)y, stamp);
+        return (viewport is null || stamp is not null) && observation.IsValid ? observation : null;
+    }
+
+    private const string GlassSlot = "Renderable.materialAsset";
+
+    private static MaterialDiagnosticTarget? DecodeGlassTarget(JsonValue value) =>
+        Exact(value, 4) && value.Find("slot") is { IsString: true, AsString: GlassSlot } &&
+        value.Find("entity") is { } e && DecodeEntity(e) is EntityGuid { IsNil: false } entity &&
+        value.Find("mesh") is { } m && DecodeAsset(m) is AssetGuid { IsNil: false } mesh &&
+        value.Find("material") is { } t && DecodeAsset(t) is AssetGuid { IsNil: false } material
+            ? new MaterialDiagnosticTarget(entity, mesh, material) : null;
+
+    public static GlassBindingPick? DecodeGlassBindingPick(JsonValue value, GlassObservation observation) =>
+        Exact(value, 3) && value.Find("observation") is { } basis &&
+        DecodeGlassObservation(basis) is { } echoed && echoed.Matches(observation) &&
+        value.Find("target") is { } binding && DecodeGlassTarget(binding) is { } target &&
+        value.Find("distance") is { } distance && DecodeFloat(distance) is float hit &&
+        float.IsFinite(hit) && hit >= observation.Camera.NearZ ? new(observation, target, hit) : null;
+
+    public static JsonValue Encode(GlassDiagnosticRequest request) => JsonValue.NewObject()
+        .Set("observation", Encode(request.Observation))
+        .Set("target", Encode(request.Target).Set("slot", JsonValue.String(GlassSlot)))
+        .Set("outputs", JsonValue.NewArray().Push(JsonValue.String(request.NormalPath)).Push(JsonValue.String(request.BlendAlphaPath)));
+
+    public static GlassDiagnosticRequest? DecodeGlassDiagnosticRequest(JsonValue value) =>
+        Exact(value, 3) && value.Find("observation") is { } basis && DecodeGlassObservation(basis) is { } observation &&
+        value.Find("target") is { } binding && DecodeGlassTarget(binding) is { } target &&
+        value.Find("outputs") is { IsArray: true } outputs && outputs.Items.Count == 2 &&
+        outputs.Items[0].IsString && outputs.Items[1].IsString
+            ? new(observation, target, outputs.Items[0].AsString, outputs.Items[1].AsString) : null;
+
+    public static GlassDiagnosticPair? DecodeGlassDiagnosticPair(JsonValue value, GlassDiagnosticRequest request)
+    {
+        if (!Exact(value, 6) || value.Find("alphaMode") is not { IsString: true, AsString: "Blend" } ||
+            value.Find("observation") is not { } basis || DecodeGlassObservation(basis) is not { } observation ||
+            !observation.Matches(request.Observation) ||
+            value.Find("target") is not { } binding || DecodeGlassTarget(binding) != request.Target ||
+            value.Find("baseColorTexture") is not { } t || DecodeAsset(t) is not AssetGuid { IsNil: false } texture ||
+            value.Find("factorAlpha") is not { } f || DecodeFloat(f) is not float factor ||
+            !float.IsFinite(factor) || factor is < 0 or > 1 ||
+            value.Find("captures") is not { IsArray: true } captures || captures.Items.Count != 2) return null;
+        var normal = ReadMaterialDiagnosticFrame(captures.Items[0], "normal", request.NormalPath, observation.Extent);
+        var alpha = ReadMaterialDiagnosticFrame(captures.Items[1], "blendAlpha", request.BlendAlphaPath, observation.Extent);
+        if (normal is null || alpha is null || !normal.Data.View.SequenceEqual(alpha.Data.View) ||
+            !normal.Data.Projection.SequenceEqual(alpha.Data.Projection)) return null;
+        return new(request.Observation, request.Target, texture, factor, normal, alpha);
+    }
 
     public static JsonValue Encode(NormalRoughnessDiagnosticRequest request) =>
         EncodeMaterialDiagnostic(request.Document, request.Apply, request.Generation, request.Camera, request.Extent,
@@ -823,7 +902,13 @@ public static partial class Codec
         }
     }
 
-    public static RenderLookCaptureError? DecodeRenderLookCaptureError(JsonValue value) => DecodeName<RenderLookCaptureError>(value);
+    public static MaterialBindingPickError? DecodeGlassBindingError(JsonValue value) =>
+        DecodeName<MaterialBindingPickError>(value) is { } error &&
+        error != MaterialBindingPickError.RpcFailure
+            ? error : null;
+
+    public static RenderLookCaptureError? DecodeRenderLookCaptureError(JsonValue value) =>
+        DecodeName<RenderLookCaptureError>(value) is { } error && error != RenderLookCaptureError.OutcomeUnknown ? error : null;
 
     public static JsonValue Encode(StepRequest request) =>
         JsonValue.NewObject().Set("frames", JsonValue.Number((ulong)request.Frames))

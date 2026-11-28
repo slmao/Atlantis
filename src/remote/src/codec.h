@@ -146,6 +146,16 @@ class OwnedSchema {
 [[nodiscard]] Value encode(const connection::DirectionalShadowDiagnosticPair& pair);
 [[nodiscard]] std::optional<connection::DirectionalShadowDiagnosticPair> decodeDirectionalShadowDiagnosticPair(
     const Value& value, const connection::DirectionalShadowDiagnosticRequest& request);
+[[nodiscard]] Value encode(const connection::GlassObservation& observation);
+[[nodiscard]] std::optional<connection::GlassObservation> decodeGlassObservation(const Value& value);
+[[nodiscard]] Value encode(const connection::GlassBindingPick& pick);
+[[nodiscard]] std::optional<connection::GlassBindingPick> decodeGlassBindingPick(
+    const Value& value, const connection::GlassObservation& observation);
+[[nodiscard]] Value encode(const connection::GlassDiagnosticRequest& request);
+[[nodiscard]] std::optional<connection::GlassDiagnosticRequest> decodeGlassDiagnosticRequest(const Value& value);
+[[nodiscard]] Value encode(const connection::GlassDiagnosticPair& pair);
+[[nodiscard]] std::optional<connection::GlassDiagnosticPair> decodeGlassDiagnosticPair(
+    const Value& value, const connection::GlassDiagnosticRequest& request);
 [[nodiscard]] Value encode(const connection::NormalRoughnessDiagnosticRequest& request);
 [[nodiscard]] std::optional<connection::NormalRoughnessDiagnosticRequest> decodeNormalRoughnessDiagnosticRequest(const Value& value);
 [[nodiscard]] Value encode(const connection::NormalRoughnessDiagnosticTriplet& result);

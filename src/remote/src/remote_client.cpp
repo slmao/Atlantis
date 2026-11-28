@@ -397,6 +397,49 @@ class RemoteControl final : public atlantis::connection::RuntimeControl {
     state_->fail(RemoteError::ProtocolError);
     return R::Err(E::CaptureFailed);
   }
+  atlantis::connection::GlassBindingPickResult pickGlassMaterialBinding(
+      const atlantis::connection::GlassObservation& observation) override {
+    using R = atlantis::connection::GlassBindingPickResult;
+    using E = atlantis::connection::MaterialBindingPickError;
+    if (!observation.valid()) return R::Err(E::InvalidRequest);
+    if (!status().supportsGlassDiagnosticCapture)
+      return R::Err(state_->failure ? E::TransportFailure : E::Unsupported);
+    const auto id = state_->send("control.pickGlassMaterialBinding", codec::encode(observation));
+    const auto envelope = state_->awaitResponse(id);
+    if (!envelope) return R::Err(state_->failure == RemoteError::ProtocolError ? E::ProtocolFailure : E::TransportFailure);
+    const auto* result = envelope->find("result");
+    if (result && !envelope->find("error") && result->isObject() && result->asObject().size() == 1) {
+      if (const auto* ok = result->find("ok"))
+        if (auto pick = codec::decodeGlassBindingPick(*ok, observation)) return R::Ok(std::move(*pick));
+      if (const auto* err = result->find("err"))
+        if (auto failure = codec::decodeMaterialBindingPickError(*err)) return R::Err(*failure);
+    }
+    if (!result && envelope->find("error")) return R::Err(E::RpcFailure);
+    state_->fail(RemoteError::ProtocolError);
+    return R::Err(E::ProtocolFailure);
+  }
+
+  atlantis::connection::GlassDiagnosticResult captureGlassDiagnostic(
+      const atlantis::connection::GlassDiagnosticRequest& request) override {
+    using R = atlantis::connection::GlassDiagnosticResult;
+    using E = atlantis::connection::RenderLookCaptureError;
+    if (!request.observation.valid()) return R::Err(E::InvalidRequest);
+    if (!status().supportsGlassDiagnosticCapture)
+      return R::Err(state_->failure ? E::Unavailable : E::Unsupported);
+    const auto id = state_->send("control.captureGlassDiagnostic", codec::encode(request));
+    if (id == 0) return R::Err(E::Unavailable);
+    const auto envelope = state_->awaitResponse(id);
+    const auto* result = envelope ? envelope->find("result") : nullptr;
+    if (result && !envelope->find("error") && result->isObject() && result->asObject().size() == 1) {
+      if (const auto* ok = result->find("ok"))
+        if (auto pair = codec::decodeGlassDiagnosticPair(*ok, request)) return R::Ok(std::move(*pair));
+      if (const auto* err = result->find("err"))
+        if (const auto failure = codec::decodeRenderLookCaptureError(*err)) return R::Err(*failure);
+      state_->fail(RemoteError::ProtocolError);
+    }
+    return R::Err(E::OutcomeUnknown);
+  }
+
   atlantis::connection::NormalRoughnessDiagnosticResult captureNormalRoughnessDiagnostic(
       const atlantis::connection::NormalRoughnessDiagnosticRequest& request) override {
     using R = atlantis::connection::NormalRoughnessDiagnosticResult;
