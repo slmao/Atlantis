@@ -49,9 +49,41 @@ public static class CodecSuite
         NormalRoughnessEdges(t);
         MetallicEnvironmentEdges(t);
         GlassEdges(t);
+        ViewportRectangleEdges(t);
         AssetCodecSuite.Run(t);
         OverlayEdges(t, wires);
         Refusals(t);
+    }
+
+    private static void ViewportRectangleEdges(TestContext t)
+    {
+        var asset = AssetGuid.Parse("52052052-0002-4052-8052-000000000002");
+        var camera = new ViewportCamera([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,5,1], 1, 0.125f, 100);
+        var request = new ViewportRectangleRequest(new(4, 3), camera, 160, 90, new(12, 13, 41, 42));
+        JsonValue Basis() => Codec.Encode(request);
+        t.Check(Codec.DecodeViewportRectangleRequest(Basis())?.SameBasis(request) == true, "rectangle request round-trips");
+        t.Check(Codec.DecodeViewportRectangleRequest(Basis().Set("unknown", JsonValue.Bool(false))) is null,
+            "rectangle request refuses unknown members");
+        var invalid = request with { Width = request.Rectangle.Right };
+        t.Check(Codec.DecodeViewportRectangleRequest(Codec.Encode(invalid)) is null, "outside right edge is refused");
+        var empty = Basis().Set("nodes", JsonValue.NewArray());
+        t.Check(Codec.DecodeViewportRectanglePick(empty, request)?.Nodes.Count == 0, "valid empty rectangle reply");
+        var older = request with { Stamp = new(4, 2) };
+        t.Check(Codec.DecodeViewportRectanglePick(empty, older) is null, "rectangle reply proves the requested revision");
+        var node = Codec.Encode(EntityGuid.Parse("52052052-0001-4052-8052-000000000001"));
+        var repeat = JsonValue.NewArray().Push(node).Push(node);
+        t.Check(Codec.DecodeViewportRectanglePick(Basis().Set("nodes", repeat), request) is null, "rectangle reply refuses duplicate GUIDs");
+        var legacy = new RuntimeStatus(false, 0, asset, 4);
+        t.Check(Codec.DecodeStatus(Codec.Encode(legacy))?.SupportsViewportRectanglePick == false,
+            "old Runtime status decodes without rectangle support");
+        t.Check(Codec.DecodeStatus(Codec.Encode(legacy with { SupportsViewportRectanglePick = true }))
+            ?.SupportsViewportRectanglePick == true, "new Runtime advertises the optional capability");
+        LiveAssetSuite.WithPeer(t, asset, _ => JsonValue.NewObject().Set("error", JsonValue.NewObject()
+            .Set("code", JsonValue.String("BadRequest"))
+            .Set("message", JsonValue.String("unknown method control.pickViewportRectangle"))),
+            client => t.Check(client.Control.PickViewportRectangle(request).Error?.Code == ViewportVisibilityError.Unsupported &&
+                client.Failure is null, "old Runtime refusal preserves the SDK connection"),
+            exact: ("control.pickViewportRectangle", Basis()));
     }
 
     private static void GlassEdges(TestContext t)

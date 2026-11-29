@@ -103,6 +103,15 @@ class FakeControl final : public connection::RuntimeControl {
     if (!presented) return connection::ViewportPickResult::Err({E::NotPresented});
     return connection::ViewportPickResult::Ok({stamp, std::optional<connection::RayHit>{}});
   }
+  connection::ViewportRectangleResult pickViewportRectangle(
+      const connection::ViewportRectangleRequest& request) override {
+    using R = connection::ViewportRectangleResult;
+    using E = connection::ViewportVisibilityError;
+    if (request.stamp.sceneGeneration != policyStamp.sceneGeneration) return R::Err({E::StaleGeneration});
+    if (request.stamp.revision != policyStamp.revision) return R::Err({E::StaleRevision});
+    if (!presented) return R::Err({E::NotPresented});
+    return R::Ok({request, {}});
+  }
   std::optional<connection::ViewportCamera> viewportCamera;
   std::optional<connection::ViewportNavigation> navigation;
   int viewportCameraCalls = 0;
@@ -402,6 +411,10 @@ TEST_CASE("hosted viewport uses exclusive stamped policy across two clients", "[
   using O = connection::ViewportOwner;
   REQUIRE(editor->control().viewportVisibility().error().code == E::Unsupported);
   CHECK_FALSE(editor->failure().has_value());
+  const std::array<float, 16> matrix{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  connection::ViewportRectangleRequest box{control.policyStamp, {matrix, 1, 0.125f, 16}, 160, 90, {10, 12, 50, 40}};
+  CHECK(editor->control().pickViewportRectangle(box).error().code == E::Unsupported);
+  CHECK_FALSE(editor->failure().has_value());
   control.hostedVisibility = true;
   const auto entity = atlantis::asset_system::parseEntityGuid("01360136-0136-4136-8136-013600000001").value();
   const connection::ViewportPolicy policy{{entity}, {entity}, {}};
@@ -419,7 +432,19 @@ TEST_CASE("hosted viewport uses exclusive stamped policy across two clients", "[
   const std::array rays{connection::Ray{}};
   CHECK(observer->control().pickViewport(peer.value().stamp, connection::ViewportPickKind::Selection, rays).error().code == E::NotOwner);
   CHECK(editor->control().pickViewport(active.value().stamp, connection::ViewportPickKind::Selection, rays).error().code == E::NotPresented);
+  box.stamp = active.value().stamp;
+  CHECK(observer->control().pickViewportRectangle(box).error().code == E::NotOwner);
+  CHECK(editor->control().pickViewportRectangle(box).error().code == E::NotPresented);
   control.presented = true;
+  const auto empty = editor->control().pickViewportRectangle(box);
+  REQUIRE(empty.isOk());
+  CHECK(empty.value().basis == box);
+  CHECK(empty.value().nodes.empty());
+  auto staleBox = box;
+  --staleBox.stamp.revision;
+  CHECK(editor->control().pickViewportRectangle(staleBox).error().code == E::StaleRevision);
+  --staleBox.stamp.sceneGeneration;
+  CHECK(editor->control().pickViewportRectangle(staleBox).error().code == E::StaleGeneration);
   CHECK(editor->control().pickViewport(active.value().stamp, connection::ViewportPickKind::Selection, rays).isOk());
   CHECK(editor->control().setViewportVisibility(initial.value().stamp, std::nullopt).error().code == E::StaleRevision);
   CHECK(control.policy == policy);
