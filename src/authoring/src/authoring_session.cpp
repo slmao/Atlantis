@@ -1097,6 +1097,11 @@ class InProcessAuthoringConnection final : public connection::AuthoringConnectio
     if (!state_.sceneEnvironmentLookup) return R::Err({ac::DocumentError::Unsupported});
     return R::Ok(state_.documentState(true));
   }
+  Result<std::optional<ac::DocumentState>, ac::DocumentFailure> documentStateWithSourceFingerprint() const override {
+    auto view = state_.documentState();
+    if (view && view->provenance == ac::Provenance::HandAuthored) view->sourceFingerprint = state_.recoveryBase;
+    return Result<std::optional<ac::DocumentState>, ac::DocumentFailure>::Ok(std::move(view));
+  }
   Result<ac::DocumentState, ac::DocumentFailure> saveIfCurrent(const ac::DocumentToken& expected) override {
     using R = Result<ac::DocumentState, ac::DocumentFailure>;
     using E = ac::DocumentError;

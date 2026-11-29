@@ -83,22 +83,26 @@ public sealed class AuthoringSession
     public A.SaveError? Save() => Unit("authoring.save", Codec.DecodeSaveError);
 
     /// <summary>Reads persistence independently of the Runtime's Apply projection.</summary>
-    public Outcome<A.DocumentState?, A.DocumentError> DocumentState() => ReadDocumentState(false);
+    public Outcome<A.DocumentState?, A.DocumentError> DocumentState() => ReadDocumentState(null);
 
     /// <summary>Opts in to the environment field on a supporting Runtime.</summary>
-    public Outcome<A.DocumentState?, A.DocumentError> DocumentStateWithEnvironment() => ReadDocumentState(true);
+    public Outcome<A.DocumentState?, A.DocumentError> DocumentStateWithEnvironment() => ReadDocumentState("withEnvironment");
 
-    private Outcome<A.DocumentState?, A.DocumentError> ReadDocumentState(bool withEnvironment)
+    /// <summary>Reads the retained SHA-256 of the last successful Open or Save when available.</summary>
+    public Outcome<A.DocumentState?, A.DocumentError> DocumentStateWithSourceFingerprint() => ReadDocumentState("withSourceFingerprint");
+
+    private Outcome<A.DocumentState?, A.DocumentError> ReadDocumentState(string? option)
     {
         const string method = "authoring.documentState";
         var parameters = JsonValue.NewObject();
-        if (withEnvironment) parameters.Set("withEnvironment", JsonValue.Bool(true));
+        bool withFingerprint = option == "withSourceFingerprint";
+        if (option is not null) parameters.Set(option, JsonValue.Bool(true));
         var reply = _session.AwaitResponse(_session.Send(method, parameters));
-        if (Codec.DocumentRpcRefusal(reply, method) is { } refusal)
+        if (Codec.DocumentRpcRefusal(reply, method, withFingerprint) is { } refusal)
             return Outcome<A.DocumentState?, A.DocumentError>.Err(refusal);
         if (Codec.DocumentResult(reply)?.Find("ok") is not { } ok) throw _session.Malformed(method);
         if (ok.IsNull) return Outcome<A.DocumentState?, A.DocumentError>.Ok(null);
-        if (Codec.DecodeDocumentState(ok) is not { } state || state.Environment.HasValue != withEnvironment)
+        if (Codec.DecodeDocumentState(ok, withFingerprint) is not { } state || state.Environment.HasValue != (option == "withEnvironment"))
             throw _session.Malformed(method);
         return Outcome<A.DocumentState?, A.DocumentError>.Ok(state);
     }

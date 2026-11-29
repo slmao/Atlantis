@@ -154,7 +154,8 @@ internal static class ToolSchemas
 
     internal static JsonElement DocumentStateParameters()
     {
-        JsonObject shape = Object(("withEnvironment", new JsonObject { ["const"] = true }));
+        JsonObject shape = Object(("withEnvironment", new JsonObject { ["const"] = true }),
+            ("withSourceFingerprint", new JsonObject { ["const"] = true }));
         shape["required"] = new JsonArray();
         return JsonSerializer.SerializeToElement(shape);
     }

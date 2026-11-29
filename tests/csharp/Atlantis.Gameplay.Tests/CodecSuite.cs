@@ -50,9 +50,34 @@ public static class CodecSuite
         MetallicEnvironmentEdges(t);
         GlassEdges(t);
         ViewportRectangleEdges(t);
+        SourceWitnessEdges(t);
         AssetCodecSuite.Run(t);
         OverlayEdges(t, wires);
         Refusals(t);
+    }
+
+    private static void SourceWitnessEdges(TestContext t)
+    {
+        const string id = "7d57fb5c-67bd-4a2c-83ed-77aa122cfe02";
+        string prefix = $$$"""{"documentId":"{{{id}}}","documentRevision":2,"lastPersistedRevision":1,"dirty":true,"scene":"{{{id}}}","source":"scene.scene.txt","provenance":"HandAuthored" """.TrimEnd();
+        string digest = new('a', 64);
+        var legacy = Json.Parse(prefix + "}");
+        var proof = Json.Parse(prefix + ",\"sourceFingerprint\":\"" + digest + "\"}");
+        t.Check(Codec.DecodeDocumentState(legacy) is { SourceFingerprint: null }, "legacy document state stays unchanged");
+        t.Check(Codec.DecodeDocumentState(proof, true) is { Dirty: true } state && state.SourceFingerprint == digest,
+            "opt-in accepts a retained witness on a dirty document");
+        t.Check(Codec.DecodeDocumentState(proof) is null && Codec.DecodeDocumentState(legacy, true) is null,
+            "fingerprint shape depends on the opt-in");
+        t.Check(Codec.DecodeDocumentState(Json.Parse(prefix + ",\"sourceFingerprint\":null}"), true) is not null,
+            "null witness remains available as an explicit result");
+        t.Check(Codec.DecodeDocumentState(Json.Parse(prefix + ",\"sourceFingerprint\":\"" + digest.ToUpperInvariant() + "\"}"), true) is null,
+            "noncanonical digest refused");
+        var refusal = Json.Parse("""{"error":{"code":"BadRequest","message":"malformed or missing expected empty parameters or withEnvironment"}}""");
+        t.Equal(A.DocumentError.Unsupported, Codec.DocumentRpcRefusal(refusal, "authoring.documentState", true),
+            "the old host's parameter refusal is a capability boundary");
+        var olderRefusal = Json.Parse("""{"error":{"code":"BadRequest","message":"malformed or missing expected empty parameters"}}""");
+        t.Equal(A.DocumentError.Unsupported, Codec.DocumentRpcRefusal(olderRefusal, "authoring.documentState", true),
+            "a host from before the environment opt-in also reports Unsupported");
     }
 
     private static void ViewportRectangleEdges(TestContext t)

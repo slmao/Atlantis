@@ -3270,9 +3270,10 @@ Reply CommandLayer::runScene(std::span<const std::string_view> t, std::string_vi
   if (documentCall) {
     const bool saving = verb == "save-if-current";
     const bool reading = verb == "document-state";
+    const bool fingerprint = reading && t.size() == 3 && t[2] == "--with-source-fingerprint";
     std::optional<ac::DocumentToken> expected;
     if (reading) {
-      if (t.size() != 2) return failed(command, usageError("scene document-state"));
+      if (t.size() != 2 && !fingerprint) return failed(command, usageError("scene document-state [--with-source-fingerprint]"));
     } else if (t.size() == 4) {
       const auto id = text::parseEntity(t[2]);
       std::uint64_t revision = 0;
@@ -3314,12 +3315,16 @@ Reply CommandLayer::runScene(std::span<const std::string_view> t, std::string_vi
       result.set("source", Value::string(state.source));
       result.set("provenance", Value::string(state.provenance == ac::Provenance::Imported ? "Imported" : "HandAuthored"));
       result.set("dirty", Value::boolean(state.dirty));
+      if (fingerprint)
+        result.set("sourceFingerprint", state.sourceFingerprint ? Value::string(*state.sourceFingerprint) : Value{});
       return done(command, state.source + (state.dirty ? " (unsaved), " : " (saved), ") +
           atlantis::asset_system::toString(state.token.documentId) + " revision " +
-          std::to_string(state.token.documentRevision) + "\n", std::move(result));
+          std::to_string(state.token.documentRevision) + "\n" +
+          (fingerprint ? "Source fingerprint: " + state.sourceFingerprint.value_or("unavailable") + "\n" :
+                         std::string{}), std::move(result));
     };
     if (reading) {
-      const auto view = a->documentState();
+      const auto view = fingerprint ? a->documentStateWithSourceFingerprint() : a->documentState();
       if (view.isErr()) return refusal(view.error());
       return view.value() ? success(*view.value()) : done(command, "No open document\n", Value());
     }

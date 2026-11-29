@@ -218,7 +218,7 @@ hosts (ADR-0129). `<N>` is a node's entity GUID, `<SA>` a scene address
 |---|---|---|
 | `authoring.open` | — | `{"ok":null}` or `{"err":"<OpenError>"}` |
 | `authoring.document` | — | `<Document>` or `null` before a successful open |
-| `authoring.documentState` | `{}` | `{"ok":<DocumentState>}` or `{"ok":null}` before open |
+| `authoring.documentState` | `{}`, `{"withEnvironment":true}` or `{"withSourceFingerprint":true}` | `{"ok":<DocumentState>}` with the selected optional field, or `{"ok":null}` before open |
 | `authoring.saveIfCurrent` | `{"expected":{"documentId":<GUID>,"documentRevision":<u64>}}` | `{"ok":<DocumentState>}` or `{"err":"<DocumentError>"}` |
 | `authoring.reopenIfCurrent` | Same token, or `{"expected":null}` for first open only | `{"ok":<DocumentState>}` or `{"err":"<DocumentError>"}` |
 | `authoring.recoveryStatus` | `{}` for status, or `{"copyId":<GUID>}` for preview | `{"ok":<RecoveryStatus>}` or `{"err":"<RecoveryError>"}` |
@@ -1375,3 +1375,17 @@ results. The scan is limited to 32,768 baked node entries. See
 
 The CLI exposes the same operation as
 `runtime visibility rectangle GEN REV WIDTH HEIGHT LEFT TOP RIGHT BOTTOM --camera <16 matrix values> FOV NEAR FAR`.
+
+
+### Saved authoring source fingerprint (Spec 0159)
+
+`authoring.documentState` accepts the exact optional request
+`{"withSourceFingerprint":true}`. A non-null success adds
+`sourceFingerprint` to the ordinary document DTO. This is the lowercase
+SHA-256 of the exact bytes accepted by the last successful Open or written
+by the last successful Save. A null fingerprint indicates unavailable proof,
+including imported documents or input above the 16 MiB recovery bound.
+A dirty document still reports its last saved basis. The original request,
+`withEnvironment` and write receipts keep their existing shapes. The two
+options are mutually exclusive. The CLI exposes the read as
+`scene document-state --with-source-fingerprint`. See [ADR-0201](../adr/0201-named-selection-source-identity.md).

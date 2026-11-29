@@ -811,6 +811,150 @@ public sealed partial class EditorWorker : IDisposable
             return !_stopping && lifetime == MeshDocumentLifetime && observation == _hierarchyObservation;
     }
 
+    internal sealed record NamedSelectionIntent(long Lifetime, ulong Selection, long Observation,
+        HierarchyFilter Filter, ulong Visibility, ulong Projection);
+    internal sealed record NamedSelectionResolution(string? Scope, string? Fingerprint,
+        IReadOnlyList<(EntityGuid Node, object Identity)>? Rows, string? Error = null);
+    private readonly Dictionary<(string Scope, Guid Id), NamedSelectionBinding> _namedBindings = [];
+    private readonly Dictionary<(string Scope, Guid Id), EntityGuid> _namedInvalidated = [];
+    private DocumentToken? _namedOpening;
+    private DocumentToken? _namedPendingReopen;
+
+    internal NamedSelectionIntent CaptureNamedSelectionIntent(ulong selection)
+    {
+        lock (_lock) return new(MeshDocumentLifetime, selection, _hierarchyObservation, _hierarchyFilter,
+            _visibilityIntent, NavigationGeneration);
+    }
+
+    internal bool NamedSelectionCurrent(NamedSelectionIntent intent)
+    {
+        lock (_lock) return HierarchyNavigationCurrent(intent.Lifetime, intent.Selection) &&
+            intent.Observation == _hierarchyObservation && ReferenceEquals(intent.Filter, _hierarchyFilter) &&
+            intent.Visibility == _visibilityIntent && intent.Projection == NavigationGeneration;
+    }
+
+    internal Task<NamedSelectionResolution> ReadNamedSelectionScope(NamedSelectionIntent intent) => DocumentWork(session =>
+    {
+        try
+        {
+            if (!NamedSelectionCurrent(intent) || !ObserveHierarchyForNavigation(session) || !NamedSelectionCurrent(intent))
+                return NamedSelectionError("The scene changed. Refresh Named Selections.");
+            return session.Authoring.DocumentState().Value is { Provenance: Provenance.HandAuthored } state
+                ? new NamedSelectionResolution(RenderLookStore.ScopeFor(state), null, null)
+                : NamedSelectionError("Named Selections require an open hand-authored scene.");
+        }
+        catch (Exception e) when (SavedSceneWorkspace.IsLocalFailure(e) || e is GameplayException)
+        {
+            return NamedSelectionError(e.Message);
+        }
+    }, NamedSelectionError("The scene connection is unavailable."));
+
+    internal Task<NamedSelectionResolution> ResolveNamedSelection(NamedSelectionIntent intent, string scope, Guid id,
+        NamedSelection? entry, IReadOnlyList<HierarchyRow> selected) => DocumentWork(session =>
+    {
+        const string stale = "The scene or selection changed. Refresh Named Selections and try again.";
+        try
+        {
+            var current = session.Authoring.DocumentStateWithSourceFingerprint();
+            if (!current.IsOk)
+                return NamedSelectionError($"Cannot verify the saved source ({current.Error}). Use a supported Runtime.");
+            if (current.Value is not { Provenance: Provenance.HandAuthored } state)
+                return NamedSelectionError("Named Selections require an open hand-authored scene.");
+
+            var nodes = entry?.Nodes ?? selected.Select(row => row.Node).ToArray();
+            if (nodes.Count is < NamedSelection.MinMembers or > NamedSelection.MaxMembers || nodes.Distinct().Count() != nodes.Count)
+                return NamedSelectionError("Select 2 to 64 distinct nodes.");
+            if (!NamedSelectionCurrent(intent)) return NamedSelectionError(stale);
+            if (ReadHierarchyProjection(session, intent.Projection, intent.Lifetime) != state.Token)
+                return NamedSelectionError("The current document is not the settled Runtime projection. Check Apply and try again.");
+            if (!NamedSelectionCurrent(intent) || !_tree.OrderSynchronized) return NamedSelectionError(stale);
+
+            var key = (scope, id);
+            NamedSelectionBinding? existing;
+            lock (_lock)
+            {
+                existing = _namedBindings.GetValueOrDefault(key);
+                if (_namedInvalidated.TryGetValue(key, out var replaced))
+                    return NamedSelectionError("A saved member was removed or replaced: " + DescribeNamedMember(replaced));
+            }
+            if (entry is not null && existing?.Lifetime == intent.Lifetime &&
+                (existing.Fingerprint != entry.Fingerprint || existing.Rows.Count != nodes.Count))
+                return NamedSelectionError("The saved set membership or source changed. Review the library.");
+            var missing = nodes.Where(node => _tree.IncarnationOf(node) is null ||
+                (existing?.Lifetime == intent.Lifetime && !existing.Matches(_tree, node))).ToArray();
+            if (missing.Length != 0)
+            {
+                if (existing is not null)
+                    lock (_lock) _namedInvalidated.TryAdd(key, missing[0]);
+                return NamedSelectionError("Members are missing or replaced: " + string.Join(", ", missing.Select(DescribeNamedMember)));
+            }
+            if (entry is null && selected.Any(row => !ReferenceEquals(row.Incarnation, _tree.IncarnationOf(row.Node))))
+                return NamedSelectionError(stale);
+
+            var members = nodes.ToHashSet();
+            var rows = _tree.Order.Where(members.Contains).Select(node => (Node: node, Identity: _tree.IncarnationOf(node)!)).ToArray();
+            if (rows.Length != nodes.Count) return NamedSelectionError(stale);
+            if (!intent.Filter.IncludesSelection(_tree, nodes, _hierarchyLightKinds))
+            {
+                var filtered = intent.Filter.Project(SceneMarkers.Rows(_tree, _document!.Schema, _hierarchyLightKinds));
+                return NamedSelectionError("Reveal filtered members: " +
+                    string.Join(", ", nodes.Where(node => !filtered.Visible(node)).Select(DescribeNamedMember)));
+            }
+            if (!ConfirmHostedPicking(session, intent.Visibility))
+                return NamedSelectionError("The viewport policy changed or is unavailable. Review it and try again.");
+            var hidden = nodes.Where(node => _hostedMembership?.Visible(node) == false).ToArray();
+            if (hidden.Length > 0)
+                return NamedSelectionError("Reveal hidden members: " + string.Join(", ", hidden.Select(DescribeNamedMember)));
+
+            bool durable = entry is null || existing?.Lifetime != intent.Lifetime;
+            if (durable && (state.Dirty || (entry is not null && _namedOpening != state.Token)))
+                return NamedSelectionError(entry is null ? "Save the scene explicitly before saving a named selection." :
+                    "This opening cannot verify the saved group. Reopen the unchanged source or save a new set.");
+            if (RenderLookStore.ScopeFor(state, durable, out var localDigest) != scope)
+                return NamedSelectionError("The scene source changed. Refresh Named Selections.");
+            if (durable && (localDigest is null || localDigest != state.SourceFingerprint ||
+                    (entry is not null && entry.Fingerprint != localDigest)))
+                return NamedSelectionError("The saved source does not match. Review the group and save a new set explicitly.");
+            if (ReadHierarchyProjection(session, intent.Projection, intent.Lifetime) != state.Token ||
+                !ConfirmHostedPicking(session, intent.Visibility) ||
+                !NamedSelectionCurrent(intent) || rows.Any(row => !ReferenceEquals(row.Identity, _tree.IncarnationOf(row.Node))))
+                return NamedSelectionError(stale);
+
+            if (durable && (RenderLookStore.ScopeFor(state, sample: true, out var finalDigest) != scope || finalDigest != localDigest))
+                return NamedSelectionError("The saved source changed while checking it. Try again.");
+            return new NamedSelectionResolution(scope, localDigest, rows);
+        }
+        catch (Exception e) when (SavedSceneWorkspace.IsLocalFailure(e) || e is GameplayException)
+        {
+            return NamedSelectionError(e.Message);
+        }
+    }, NamedSelectionError("The scene connection is unavailable."));
+
+    internal bool BindNamedSelection(NamedSelectionIntent intent, string scope, Guid id, string fingerprint,
+        IReadOnlyList<(EntityGuid Node, object Identity)> rows)
+    {
+        lock (_lock)
+        {
+            if (!NamedSelectionCurrent(intent) || _namedInvalidated.ContainsKey((scope, id))) return false;
+            _namedBindings[(scope, id)] = new(intent.Lifetime, fingerprint, rows.ToDictionary(row => row.Node, row => row.Identity));
+            return true;
+        }
+    }
+
+    internal void ForgetNamedSelection(string scope, Guid id)
+    {
+        lock (_lock)
+        {
+            _namedBindings.Remove((scope, id));
+            _namedInvalidated.Remove((scope, id));
+        }
+    }
+
+    private string DescribeNamedMember(EntityGuid node) =>
+        _tree.NameOf(node) is { Length: > 0 } name ? $"{name} ({node})" : node.ToString();
+
+    private static NamedSelectionResolution NamedSelectionError(string error) => new(null, null, null, error);
+
     internal void VerifyHierarchyLocation(HierarchyLocation target, HierarchyFilter filter, ulong selection,
         Action<bool> completed)
     {
@@ -5599,6 +5743,11 @@ public sealed partial class EditorWorker : IDisposable
             if (state.Scene != _info.Scene || expected is not null &&
                 (state.Source != expected.Source || state.Provenance != expected.Provenance))
                 return new(Diagnostic: "ProtocolError: document outcome unknown. Check the source on the original Runtime.", Unknown: true);
+            if (!saving)
+            {
+                _namedOpening = null;
+                _namedPendingReopen = state.Token;
+            }
             var observed = new DocumentObservation(DocumentAvailability.Known, state);
             ObserveBistroLocatorDocument(state.Token);
             _persistence = observed;
@@ -6073,6 +6222,9 @@ public sealed partial class EditorWorker : IDisposable
             _apply.Initialize(readiness.Value!);
             _hierarchyStartupRevision = openedSourceHere ? readiness.Value!.CurrentDocumentRevision : null;
             _hierarchyStartupLifetime = MeshDocumentLifetime;
+            if (openedSourceHere && _namedPendingReopen is { } opening &&
+                session.Authoring.DocumentState().Value is { Dirty: false } openingState && openingState.Token == opening)
+                _namedOpening = opening;
             _inspector = new InspectorModel(document);
             _historyTarget = new AuthoringEditTarget(document, _tree, _apply);
             _history = new EditHistory(_historyTarget);
@@ -6141,7 +6293,14 @@ public sealed partial class EditorWorker : IDisposable
                 historyChanged |= _history?.InvalidatePositional() == true;
             _transforms.Apply(e);
             _apply.Apply(e);
-            if (e is NodeDestroyed gone) destroyed.Add(gone.Node);
+            if (e is NodeDestroyed gone)
+            {
+                destroyed.Add(gone.Node);
+                lock (_lock)
+                    foreach (var (key, binding) in _namedBindings)
+                        if (binding.Lifetime == MeshDocumentLifetime && binding.Rows.ContainsKey(gone.Node))
+                            _namedInvalidated.TryAdd(key, gone.Node);
+            }
             if (e is PropertyChanged or ParentChanged or DocumentReopened) _transformsChanged = true;
         }
         AlignmentOperation? expiredAlignment;
@@ -6158,6 +6317,10 @@ public sealed partial class EditorWorker : IDisposable
         }
         if (events.Any(e => e is DocumentReopened))
         {
+            _namedOpening = _namedPendingReopen is { } token &&
+                events.Count(e => e is DocumentReopened) == 1 &&
+                session.Authoring.DocumentState().Value is { Dirty: false } opened && opened.Token == token ? token : null;
+            _namedPendingReopen = null;
             long lifetime = Interlocked.Increment(ref _meshDocumentLifetime);
             lock (_lock) _hierarchyFilter = HierarchyFilter.Empty;
             if (_selectedNodes.Count > 1)

@@ -1,9 +1,9 @@
 # Plan 0159 — Named Selection Sets V1
 
 - **Spec:** [Spec 0159](../specs/0159-named-selection-sets.md)
-- **Status:** In Review
+- **Status:** Approved
 - **Author:** Codex
-- **Joint Human Review:** Pending approval of this Plan, Spec 0159 and ADR-0201.
+- **Joint Human Review:** J1–J4, Spec 0159, this Plan and ADR-0201 approved for `9d22f3c0` in [PR #481](https://github.com/slmao/Atlantis/pull/481#issuecomment-7259528866). Maintainer merge `6c4a5701` satisfied the implementation prerequisite.
 
 ## Objective
 
@@ -84,6 +84,13 @@ identity fence to reopen one saved Bistro terrace group safely.
   repository's performance applicability command. Reuse earlier evidence
   only with matching relevant inputs. Keep actual counts, build revisions
   and reasoned N/A results in the implementation PR.
+
+## Implementation evidence
+
+[Windows 100% native captures and readbacks](../images/0159-named-selection-sets/README.md)
+record both window profiles, the whole-set and refusal paths, and the live
+compatibility check. The implementation PR records the applicable build
+and release gates.
 
 ## Rollback and completion
 

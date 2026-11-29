@@ -340,6 +340,7 @@ public sealed record DocumentState(DocumentToken Token, AssetGuid Scene, string 
     ulong LastPersistedRevision, bool Dirty)
 {
     public SceneEnvironmentChoice? Environment { get; init; }
+    public string? SourceFingerprint { get; init; }
 }
 public enum DocumentError
 {

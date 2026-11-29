@@ -1584,20 +1584,24 @@ class RemoteAuthoring final : public atlantis::connection::AuthoringConnection {
                                       ResultT::Err(ac::SaveError::NoDocument));
   }
   Result<std::optional<ac::DocumentState>, ac::DocumentFailure> documentState() const override {
-    return readDocumentState(false);
+    return readDocumentState({});
   }
   Result<std::optional<ac::DocumentState>, ac::DocumentFailure> documentStateWithEnvironment() const override {
-    return readDocumentState(true);
+    return readDocumentState("withEnvironment");
   }
-  Result<std::optional<ac::DocumentState>, ac::DocumentFailure> readDocumentState(bool withEnvironment) const {
+  Result<std::optional<ac::DocumentState>, ac::DocumentFailure> documentStateWithSourceFingerprint() const override {
+    return readDocumentState("withSourceFingerprint");
+  }
+  Result<std::optional<ac::DocumentState>, ac::DocumentFailure> readDocumentState(std::string_view option) const {
     using R = Result<std::optional<ac::DocumentState>, ac::DocumentFailure>;
     auto params = Value::object();
-    if (withEnvironment) params.set("withEnvironment", Value::boolean(true));
+    if (!option.empty()) params.set(std::string(option), Value::boolean(true));
     const auto response = documentCall("authoring.documentState", std::move(params), false);
     if (response.isErr()) return R::Err(response.error());
     const auto* ok = response.value().find("ok");
     if (ok && ok->isNull()) return R::Ok(std::nullopt);
-    if (ok) if (auto view = codec::decodeDocumentState(*ok); view && withEnvironment == view->environment.has_value())
+    if (ok) if (auto view = codec::decodeDocumentState(*ok, option == "withSourceFingerprint");
+                view && (option == "withEnvironment") == view->environment.has_value())
       return R::Ok(std::move(view));
     return failed(R::Err({ac::DocumentError::ProtocolFailure}));
   }
@@ -1761,6 +1765,7 @@ class RemoteAuthoring final : public atlantis::connection::AuthoringConnection {
   Result<Value, ac::DocumentFailure> documentCall(std::string_view method, Value params, bool mutation) const {
     using R = Result<Value, ac::DocumentFailure>;
     using E = ac::DocumentError;
+    const bool fingerprint = method == "authoring.documentState" && params.find("withSourceFingerprint");
     const auto id = state_->send(method, std::move(params));
     const auto reply = state_->awaitResponse(id);
     if (!reply) return R::Err({state_->failure == RemoteError::ProtocolError ? E::ProtocolFailure : E::TransportFailure,
@@ -1775,7 +1780,11 @@ class RemoteAuthoring final : public atlantis::connection::AuthoringConnection {
       if (code && code->isString()) {
         if (code->asString() == "NoAuthoring") return R::Err({E::NoAuthoring});
         if (code->asString() == "BadRequest" && message && message->isString()) {
-          if (message->asString() == "unknown method " + std::string(method)) return R::Err({E::Unsupported});
+          if (message->asString() == "unknown method " + std::string(method) ||
+              (fingerprint &&
+               (message->asString() == "malformed or missing expected empty parameters" ||
+                message->asString() == "malformed or missing expected empty parameters or withEnvironment")))
+            return R::Err({E::Unsupported});
           return R::Err({E::InvalidRequest});
         }
       }

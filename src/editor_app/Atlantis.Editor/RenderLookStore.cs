@@ -32,8 +32,11 @@ internal sealed class RenderLookStore
         _path = Path.Combine(_directory, _scope + ".json");
     }
 
-    internal static string ScopeFor(DocumentState session)
+    internal static string ScopeFor(DocumentState session) => ScopeFor(session, sample: false, out _);
+
+    internal static string ScopeFor(DocumentState session, bool sample, out string? fingerprint)
     {
+        fingerprint = null;
         if (session.Provenance != Provenance.HandAuthored || !Path.IsPathFullyQualified(session.Source))
             throw new IOException("A verified manual scene source is required.");
         var source = Path.GetFullPath(session.Source);
@@ -43,6 +46,13 @@ internal sealed class RenderLookStore
         uint length = GetFinalPathNameByHandle(handle, normalized, (uint)normalized.Capacity, 0);
         if (length == 0 || length >= normalized.Capacity)
             throw new IOException("The physical scene source could not be verified.");
+        if (sample)
+        {
+            using var stream = new FileStream(handle, FileAccess.Read);
+            if (stream.Length is <= 0 or > 16 * 1024 * 1024)
+                throw new IOException("The scene source exceeds the fingerprint bounds.");
+            fingerprint = Convert.ToHexStringLower(SHA256.HashData(stream));
+        }
         return Convert.ToHexString(SHA256.HashData(
             Encoding.UTF8.GetBytes(session.Scene + "\n" + normalized.ToString().ToUpperInvariant())));
     }

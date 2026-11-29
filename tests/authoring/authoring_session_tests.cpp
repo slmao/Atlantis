@@ -1268,6 +1268,33 @@ class RecoveryFixture final : public atlantis::authoring::RecoveryStore {
 };
 }
 
+TEST_CASE("authoring: source fingerprint follows successful persistence", "[authoring][persistence][fingerprint]") {
+  Fixture fixture(baseScene(), false);
+  RecoveryFixture recovery(fixture.source);
+  fixture.session.setRecoveryStore(recovery);
+  auto& a = *fixture.connection;
+  REQUIRE_FALSE(a.documentStateWithSourceFingerprint().value());
+  REQUIRE(a.open().isOk());
+  const auto opened = a.documentStateWithSourceFingerprint().value().value();
+  CHECK(opened.sourceFingerprint == readText(fixture.source));
+  CHECK_FALSE(a.documentState().value()->sourceFingerprint);
+  CHECK_FALSE(a.recoveryStatus().value().copy);
+  CHECK_FALSE(refusalOf(a, {ac::SetNodeName{entity(2), "changed"}}));
+  const auto dirty = a.documentStateWithSourceFingerprint().value().value();
+  CHECK(dirty.dirty);
+  CHECK(dirty.sourceFingerprint == opened.sourceFingerprint);
+  CHECK(a.saveIfCurrent(opened.token).error().error == ac::DocumentError::StaleDocument);
+  CHECK(a.documentStateWithSourceFingerprint().value() == dirty);
+  REQUIRE(a.saveIfCurrent(dirty.token).isOk());
+  const auto saved = a.documentStateWithSourceFingerprint().value().value();
+  CHECK(saved.sourceFingerprint != opened.sourceFingerprint);
+  CHECK(saved.sourceFingerprint == readText(fixture.source));
+  REQUIRE(a.reopenIfCurrent(saved.token).isOk());
+  const auto reopened = a.documentStateWithSourceFingerprint().value().value();
+  CHECK(reopened.token.documentId != saved.token.documentId);
+  CHECK(reopened.sourceFingerprint == saved.sourceFingerprint);
+}
+
 TEST_CASE("authoring: recovery keeps the formal anchor and reload settlement separate", "[authoring][recovery]") {
   Fixture fixture(baseScene(), false);
   RecoveryFixture copy(fixture.source);

@@ -524,6 +524,30 @@ TEST_CASE("codec: viewport cameras, rays and ray hits round-trip; NoGeometry is 
   CHECK_FALSE(codec::decodeRayHit(json::Value::object()).has_value());
 }
 
+TEST_CASE("remote codec: only opted-in document states carry the source fingerprint", "[remote][codec][authoring]") {
+  namespace a = atlantis::connection::authoring;
+  a::DocumentState state{{entity(7), 3}, asset(2), "scene.scene.txt", a::Provenance::HandAuthored, 2, true};
+  const auto absent = overTheWire(codec::encode(state, true));
+  REQUIRE(absent.find("sourceFingerprint"));
+  CHECK(absent.find("sourceFingerprint")->isNull());
+  CHECK(codec::decodeDocumentState(absent, true) == state);
+  state.sourceFingerprint = std::string(64, 'a');
+  const auto witness = overTheWire(codec::encode(state, true));
+  CHECK(codec::decodeDocumentState(witness, true) == state);
+  CHECK_FALSE(codec::decodeDocumentState(witness));
+  CHECK_FALSE(codec::encode(state).find("sourceFingerprint"));
+  CHECK_FALSE(codec::decodeDocumentState(codec::encode(state), true));
+  auto invalid = witness;
+  invalid.set("sourceFingerprint", json::Value::string(std::string(64, 'A')));
+  CHECK_FALSE(codec::decodeDocumentState(invalid, true));
+  invalid = witness;
+  invalid.set("environment", json::Value());
+  CHECK_FALSE(codec::decodeDocumentState(invalid, true));
+  invalid = witness;
+  invalid.set("provenance", json::Value::string("Imported"));
+  CHECK_FALSE(codec::decodeDocumentState(invalid, true));
+}
+
 TEST_CASE("remote codec: scene environment extensions preserve the old document shape", "[remote][codec][environment]") {
   namespace c = atlantis::connection;
   namespace a = c::authoring;

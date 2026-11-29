@@ -300,6 +300,21 @@ internal static partial class Program
                 ? description.Contains("document") : description.Contains("disposable")), c.Tool + " editing model stated");
         }
         CheckCall("authoring.document", "{}", "null");
+        const string fingerprintOption = """{"withSourceFingerprint":true}""";
+        CheckCall("authoring.document_state", fingerprintOption, """{"ok":null}""");
+        const string witness = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        CheckCall("authoring.document_state", fingerprintOption,
+            $$$"""{"ok":{"documentId":"{{{Entity}}}","documentRevision":3,"lastPersistedRevision":3,"dirty":false,"source":"scene.txt","scene":"{{{Entity}}}","provenance":"HandAuthored","sourceFingerprint":"{{{witness}}}"}}""");
+        var legacyFingerprint = new FakeSession
+        {
+            Response = """{"error":{"code":"BadRequest","message":"malformed or missing expected empty parameters or withEnvironment"}}""",
+        };
+        var unsupportedFingerprint = new ToolRegistry(legacyFingerprint).Invoke(Request("authoring.document_state", fingerprintOption));
+        Check(unsupportedFingerprint.IsError == true && unsupportedFingerprint.Content.OfType<TextContentBlock>().Any(text => text.Text.Contains("Unsupported", StringComparison.Ordinal)),
+            "legacy fingerprint read is refused");
+        var invalidFingerprint = new ToolRegistry(new FakeSession()).Invoke(
+            Request("authoring.document_state", """{"withEnvironment":true,"withSourceFingerprint":true}"""));
+        Check(invalidFingerprint.IsError == true, "document state refuses mixed opt-ins");
         CheckCall("control.raycast", Cases.Single(c => c.Tool == "control.raycast").Args, """{"ok":null}""");
         CheckCall("control.set_viewport_camera", """{"camera":null}""", "null");
         CheckCall("control.set_viewport_overlay", """{"overlay":null}""", """{"ok":null}""");
