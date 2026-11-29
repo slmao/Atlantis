@@ -220,12 +220,13 @@ public static partial class Program
         }
         async Task Arm()
         {
-            if (!box.IsEffectivelyVisible)
+            if (TopLevel.GetTopLevel(box) is null)
             {
-                var more = window.GetVisualDescendants().OfType<Button>().First(b => Equals(b.Content, "More"));
+                var more = window.GetVisualDescendants().OfType<Button>()
+                    .First(b => AutomationProperties.GetName(b) == "More");
                 await ButtonClick(more);
             }
-            await NameUiWait(() => box.IsEffectivelyVisible, "Box Select command is reachable");
+            await NameUiWait(() => TopLevel.GetTopLevel(box) is not null && box.IsEffectivelyVisible, "Box Select command is reachable");
             await ButtonClick(box);
             await NameUiWait(() => Field<bool>("_marqueeArmed"), "Box Select is armed");
         }

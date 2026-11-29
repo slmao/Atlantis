@@ -47,6 +47,10 @@ Make a Windows rectangle gesture replace the current selection with the agreed s
 - **S2 passed.** Windows 100% native drag, visible input-transparent preview,
   ordinary release, Escape cancellation and resumed point pick, Gizmo
   and orbit. [Original evidence](../images/0158-viewport-marquee-selection/).
+- Windows 100% standard and compact saved Bistro traces show one table and two
+  chairs selected, hidden and locked centers excluded, Esc preservation, and an
+  exact restore of all three local positions by one Undo after one native group
+  drag. [Both sets of native PNGs and readbacks](../images/0158-viewport-marquee-selection/).
 - The shared CLI command's dispatch lives in `src/cli/src/command_layer.cpp`.
   The draft awaits the narrow file-list approval for that source. The
   original joint approval remains recorded above.
