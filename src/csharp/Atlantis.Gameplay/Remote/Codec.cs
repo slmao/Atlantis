@@ -535,6 +535,7 @@ public static partial class Codec
                 .Set("asset", EncodeEnvironmentChoice(new A.SceneEnvironmentChoice(environment.Asset))));
         if (status.SupportsNormalRoughnessDiagnosticCapture) value.Set("supportsNormalRoughnessDiagnosticCapture", JsonValue.Bool(true));
         if (status.SupportsGlassDiagnosticCapture) value.Set("supportsGlassDiagnosticCapture", JsonValue.Bool(true));
+        if (status.SupportsViewportRectanglePick) value.Set("supportsViewportRectanglePick", JsonValue.Bool(true));
         if (status.SupportsMetallicEnvironmentDiagnosticCapture) value.Set("supportsMetallicEnvironmentDiagnosticCapture", JsonValue.Bool(true));
         return value;
     }
@@ -569,6 +570,7 @@ public static partial class Codec
             SupportsMaterialDiagnosticCapture = value.Find("supportsMaterialDiagnosticCapture") is { IsBool: true, AsBool: true },
             SupportsNormalRoughnessDiagnosticCapture = value.Find("supportsNormalRoughnessDiagnosticCapture") is { IsBool: true, AsBool: true },
             SupportsGlassDiagnosticCapture = value.Find("supportsGlassDiagnosticCapture") is { IsBool: true, AsBool: true },
+            SupportsViewportRectanglePick = value.Find("supportsViewportRectanglePick") is { IsBool: true, AsBool: true },
             SupportsMetallicEnvironmentDiagnosticCapture = value.Find("supportsMetallicEnvironmentDiagnosticCapture") is { IsBool: true, AsBool: true },
             SceneEnvironment = environment
         };

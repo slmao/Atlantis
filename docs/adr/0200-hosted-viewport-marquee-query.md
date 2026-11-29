@@ -1,9 +1,9 @@
 # ADR 0200 — Hosted Viewport Marquee Query
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-11-29
 - **Deciders:** Atlantis maintainer
-- **Acceptance:** Pending joint review
+- **Acceptance:** [recorded joint approval of 83add59e](https://github.com/slmao/Atlantis/pull/479#issuecomment-7258049513)
 - **Related Spec:** [Spec 0158](../specs/0158-viewport-marquee-selection.md)
 - **Related decisions:** [ADR-0126](0126-viewport-embedding-and-input-routing.md), [ADR-0128](0128-remote-viewport-camera-and-raycast.md), [ADR-0165](0165-shared-viewport-navigation-query.md), [ADR-0185](0185-hosted-viewport-presentation-policy.md)
 

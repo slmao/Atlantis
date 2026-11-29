@@ -45,6 +45,7 @@ struct RuntimeStatus {
   bool supportsNormalRoughnessDiagnosticCapture = false;
   bool supportsGlassDiagnosticCapture = false;
   bool supportsMetallicEnvironmentDiagnosticCapture = false;
+  bool supportsViewportRectanglePick = false;
   friend bool operator==(const RuntimeStatus&, const RuntimeStatus&) = default;
 };
 
@@ -503,12 +504,13 @@ struct ViewportVisibility {
 enum class ViewportVisibilityError {
   Unsupported, InvalidRequest, Unavailable, TooLarge, NotOwner, StaleGeneration, StaleRevision,
   UnknownMember, NotPresented, NoGeometry, FaceRefused, TransportFailure, RpcFailure, ProtocolFailure,
+  StaleView, TooManyMatches, ScanBudgetExceeded,
 };
 [[nodiscard]] constexpr std::string_view toString(ViewportVisibilityError error) noexcept {
-  constexpr std::array<std::string_view, 14> names{
+  constexpr std::array<std::string_view, 17> names{
       "Unsupported", "InvalidRequest", "Unavailable", "TooLarge", "NotOwner", "StaleGeneration",
       "StaleRevision", "UnknownMember", "NotPresented", "NoGeometry", "FaceRefused",
-      "TransportFailure", "RpcFailure", "ProtocolFailure"};
+      "TransportFailure", "RpcFailure", "ProtocolFailure", "StaleView", "TooManyMatches", "ScanBudgetExceeded"};
   return names[static_cast<std::size_t>(error)];
 }
 
@@ -524,6 +526,35 @@ struct ViewportPick {
   std::variant<std::optional<RayHit>, AlignmentFaces> value;
 };
 using ViewportPickResult = atlantis::Result<ViewportPick, ViewportVisibilityFailure>;
+inline constexpr std::size_t kViewportRectangleScanLimit = 32768;
+inline constexpr std::size_t kViewportRectangleMatchLimit = 64;
+
+struct ViewportPixelRectangle {
+  std::uint32_t left = 0, top = 0, right = 0, bottom = 0;
+  friend bool operator==(const ViewportPixelRectangle&, const ViewportPixelRectangle&) = default;
+};
+
+struct ViewportRectangleRequest {
+  ViewportStamp stamp;
+  ViewportCamera camera;
+  std::uint32_t width = 0, height = 0;
+  ViewportPixelRectangle rectangle;
+
+  [[nodiscard]] bool valid() const noexcept {
+    return rectangle.left < rectangle.right && rectangle.top < rectangle.bottom &&
+           rectangle.right < width && rectangle.bottom < height &&
+           std::ranges::all_of(camera.worldMatrix, [](float x) { return std::isfinite(x); }) &&
+           std::isfinite(camera.farZ) && camera.nearZ > 0 && camera.farZ > camera.nearZ &&
+           camera.fovYRadians > 0 && camera.fovYRadians < 3.1415926f;
+  }
+  friend bool operator==(const ViewportRectangleRequest&, const ViewportRectangleRequest&) = default;
+};
+
+struct ViewportRectanglePick {
+  ViewportRectangleRequest basis;
+  std::vector<asset_system::EntityGuid> nodes;
+};
+using ViewportRectangleResult = atlantis::Result<ViewportRectanglePick, ViewportVisibilityFailure>;
 
 [[nodiscard]] inline std::optional<ViewportVisibilityError> validateViewportPolicy(const ViewportPolicy& policy) {
   const std::size_t total = policy.hidden.size() + policy.locked.size() +
@@ -599,6 +630,10 @@ class RuntimeControl {
   }
   [[nodiscard]] virtual ViewportPickResult pickViewport(ViewportStamp, ViewportPickKind, std::span<const Ray>) {
     return ViewportPickResult::Err({ViewportVisibilityError::Unsupported});
+  }
+
+  [[nodiscard]] virtual ViewportRectangleResult pickViewportRectangle(const ViewportRectangleRequest&) {
+    return ViewportRectangleResult::Err({ViewportVisibilityError::Unsupported});
   }
 
   [[nodiscard]] virtual RuntimeStatus status() = 0;

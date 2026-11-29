@@ -135,6 +135,38 @@ std::optional<AssetId> renderableMaterial(const access::RuntimeWorldAccess& boun
   return AssetId{*id};
 }
 
+bool rectangleContainsMeshCenter(const PickMeshGeometry& geometry, const std::array<float, 16>& world,
+                                 const std::array<float, 16>& view, const std::array<float, 16>& projection,
+                                 const connection::ViewportRectangleRequest& request) {
+  if (geometry.positions.empty() || geometry.indices.empty() ||
+      world[3] != 0 || world[7] != 0 || world[11] != 0 || world[15] != 1) return false;
+  std::array<double, 4> center{0, 0, 0, 1};
+  for (std::size_t axis = 0; axis < 3; ++axis) {
+    const double low = geometry.localMin[axis], high = geometry.localMax[axis];
+    if (!std::isfinite(low) || !std::isfinite(high) || low > high) return false;
+    center[axis] = (low + high) / 2;
+  }
+
+  const auto multiply = [](const auto& matrix, const std::array<double, 4>& vector) {
+    std::array<double, 4> result{};
+    for (std::size_t row = 0; row < 4; ++row)
+      for (std::size_t column = 0; column < 4; ++column)
+        result[row] += matrix[column * 4 + row] * vector[column];
+    return result;
+  };
+  const auto clip = multiply(projection, multiply(view, multiply(world, center)));
+  const double w = clip[3];
+  if (!std::ranges::all_of(clip, [](double value) { return std::isfinite(value); }) || w <= 0 ||
+      clip[0] < -w || clip[0] > w || clip[1] < -w || clip[1] > w || clip[2] < 0 || clip[2] > w)
+    return false;
+
+  // Vulkan's projection already flips Y to the top-left framebuffer convention.
+  const double x = (clip[0] / w + 1) * request.width / 2;
+  const double y = (clip[1] / w + 1) * request.height / 2;
+  const auto& rectangle = request.rectangle;
+  return x >= rectangle.left && x <= rectangle.right && y >= rectangle.top && y <= rectangle.bottom;
+}
+
 std::vector<PickInstance> collectPickInstances(const access::RuntimeWorldAccess& boundary,
                                                const atlantis::world::BakedScene& scene) {
   const schema::TypeId worldMatrixType = schema::typeId(kWorldMatrix);

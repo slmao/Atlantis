@@ -570,6 +570,14 @@ class RemoteControl final : public atlantis::connection::RuntimeControl {
         kind == ViewportPickKind::Alignment ? rays.size() : 0);
   }
 
+  atlantis::connection::ViewportRectangleResult pickViewportRectangle(
+      const atlantis::connection::ViewportRectangleRequest& request) override {
+    using namespace atlantis::connection;
+    if (!request.valid()) return ViewportRectangleResult::Err({ViewportVisibilityError::InvalidRequest});
+    return requestViewport<ViewportRectangleResult>("control.pickViewportRectangle", codec::encode(request),
+        [&](const auto& value) { return codec::decodeViewportRectanglePick(value, request); });
+  }
+
   atlantis::connection::MaterialBindingPickResult pickMaterialBinding(
       const atlantis::connection::MaterialBindingPickRequest& request) override {
     using R = atlantis::connection::MaterialBindingPickResult;

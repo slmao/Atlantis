@@ -43,7 +43,7 @@ public static partial class Program
         bool hierarchyFilterRace = false, postProcessingRace = false, postProcessingLegacy = false;
         bool staticGroupReceipt = false, batchRenameReceipts = false;
         string? bistroReferenceReport = null, sceneStatisticsReport = null, batchRenameReport = null;
-        string? hierarchyNavigationReport = null, selectionHistoryReport = null;
+        string? hierarchyNavigationReport = null, selectionHistoryReport = null, viewportMarqueeReport = null;
         string? meshThumbnailReport = null, bookmarkProjectionReport = null, visualRefinementReport = null, menuReport = null;
         string? assetDropReceipt = null, tasksReport = null, recoveryReport = null, layoutReport = null, placementReport = null,
             staticGroupReport = null, bistroTuningReport = null, bistroLocatorReport = null, materialBindingReport = null;
@@ -61,6 +61,7 @@ public static partial class Program
             else if (args[i] == "--post-processing-legacy") postProcessingLegacy = true;
             else if (args[i] == "--scene-recovery-ui" && i + 1 < args.Length) recoveryReport = args[++i];
             else if (args[i] == "--tasks-ui" && i + 1 < args.Length) tasksReport = args[++i];
+            else if (args[i] == "--viewport-marquee-ui" && i + 1 < args.Length) viewportMarqueeReport = args[++i];
             else if (args[i] == "--selection-history-ui" && i + 1 < args.Length) selectionHistoryReport = args[++i];
             else if (args[i] == "--hierarchy-navigation-ui" && i + 1 < args.Length) hierarchyNavigationReport = args[++i];
             else if (args[i] == "--menu-ui" && i + 1 < args.Length) menuReport = args[++i];
@@ -86,6 +87,8 @@ public static partial class Program
             return runtime is null ? Usage() : RunNameUiSmoke(runtime, recoveryReport, "--scene-recovery-ui");
         if (tasksReport is not null)
             return runtime is null ? Usage() : RunNameUiSmoke(runtime, tasksReport, "--tasks-ui");
+        if (viewportMarqueeReport is not null)
+            return runtime is null ? Usage() : RunViewportMarqueeUi(runtime, viewportMarqueeReport);
         if (selectionHistoryReport is not null)
             return runtime is null ? Usage() : RunSelectionHistoryUi(runtime, selectionHistoryReport);
         if (hierarchyNavigationReport is not null)

@@ -397,3 +397,43 @@ TEST_CASE("material binding pick keeps one slot and refuses cross-entity ties or
   CHECK(pick(std::array{a, b}, ray).error() == E::NoGeometry);
   CHECK(pick(std::vector<PickInstance>(c::kMaterialBindingInstances + 1, a), ray).error() == E::TooLarge);
 }
+
+TEST_CASE("rectangle matches retained centers before perspective division", "[runtime][editor][marquee]") {
+  namespace c = atlantis::connection;
+  using atlantis::runtime::detail::rectangleContainsMeshCenter;
+  auto geometry = cubeGeometry().at(kCubeMesh);
+  const std::array<float, 16> identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  c::ViewportRectangleRequest request{{0, 0}, {identity, 1, 0.125f, 16}, 200, 100, {100, 25, 150, 50}};
+  REQUIRE(request.valid());
+  auto world = identity;
+  auto inside = [&] { return rectangleContainsMeshCenter(geometry, world, identity, identity, request); };
+
+  CHECK(inside());  // Part of the cube is outside. Its center lands on inclusive edges.
+  world[14] = 0.5f;
+  CHECK(inside());  // A second center under the same screen pixel also matches when behind it.
+  world[14] = 0;
+  world[12] = -0.001f;
+  CHECK_FALSE(inside());  // A visible edge alone is insufficient.
+  world[12] = 0.5f;
+  world[14] = 1.0f;
+  CHECK(inside());
+  world[14] = 1.001f;
+  CHECK_FALSE(inside());
+  world[14] = -0.001f;
+  CHECK_FALSE(inside());
+
+  world = identity;
+  auto perspective = identity;
+  perspective[11] = -1;
+  perspective[15] = 0;
+  world[14] = 1;
+  CHECK_FALSE(rectangleContainsMeshCenter(geometry, world, identity, perspective, request));
+  geometry.indices.clear();
+  CHECK_FALSE(inside());
+  geometry = cubeGeometry().at(kCubeMesh);
+  geometry.localMin[0] = std::nanf("");
+  CHECK_FALSE(inside());
+  auto invalid = request;
+  invalid.rectangle.right = invalid.width;
+  CHECK_FALSE(invalid.valid());
+}

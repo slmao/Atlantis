@@ -10,7 +10,7 @@ public enum ViewportPickKind { Selection, Alignment }
 public enum ViewportVisibilityError
 {
     Unsupported, InvalidRequest, Unavailable, TooLarge, NotOwner, StaleGeneration, StaleRevision,
-    UnknownMember, NotPresented, NoGeometry, FaceRefused, RpcFailure
+    UnknownMember, NotPresented, NoGeometry, FaceRefused, RpcFailure, StaleView, TooManyMatches, ScanBudgetExceeded
 }
 
 public sealed record ViewportPolicy(IReadOnlyList<EntityGuid> Hidden, IReadOnlyList<EntityGuid> Locked,
@@ -54,6 +54,27 @@ public sealed record ViewportVisibility(ViewportStamp Stamp, bool Presented, Vie
 }
 
 public sealed record ViewportPick(ViewportStamp Stamp, RayHit? Hit, AlignmentFaces? Alignment);
+public readonly record struct ViewportPixelRectangle(uint Left, uint Top, uint Right, uint Bottom);
+
+public sealed record ViewportRectangleRequest(ViewportStamp Stamp, ViewportCamera Camera,
+    uint Width, uint Height, ViewportPixelRectangle Rectangle)
+{
+    public const int MaxMatches = 64;
+
+    public bool Valid() => Rectangle.Left < Rectangle.Right && Rectangle.Top < Rectangle.Bottom &&
+        Rectangle.Right < Width && Rectangle.Bottom < Height &&
+        Camera.WorldMatrix.Count == 16 && Camera.WorldMatrix.All(float.IsFinite) &&
+        float.IsFinite(Camera.FarZ) && Camera.NearZ > 0 && Camera.FarZ > Camera.NearZ &&
+        Camera.FovYRadians > 0 && Camera.FovYRadians < 3.1415926f;
+
+    public bool SameBasis(ViewportRectangleRequest other) => Stamp == other.Stamp &&
+        Width == other.Width && Height == other.Height && Rectangle == other.Rectangle &&
+        Camera.FovYRadians == other.Camera.FovYRadians && Camera.NearZ == other.Camera.NearZ &&
+        Camera.FarZ == other.Camera.FarZ && Camera.WorldMatrix.SequenceEqual(other.Camera.WorldMatrix);
+}
+
+public sealed record ViewportRectanglePick(ViewportRectangleRequest Basis, IReadOnlyList<EntityGuid> Nodes);
+
 public sealed record ViewportVisibilityFailure(ViewportVisibilityError Code, AlignmentFaceFailure? Face = null,
     string? Detail = null);
 public sealed record ViewportReply<T>(T? Value, ViewportVisibilityFailure? Error) where T : class;

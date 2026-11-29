@@ -312,6 +312,9 @@ internal sealed record LocatedMaterialBinding(MaterialBindingPickRequest Request
     AssetGuid Scene, DocumentToken Document, ApplyId Apply, long Lifetime, long Camera, ulong Extent, long Observation,
     BatchPropertyTarget Target, string Name, IReadOnlyList<string> KnownUses, bool Complete);
 
+internal sealed record MarqueeIntent(ViewportRectangleRequest View, long Lifetime, ulong Selection,
+    long Observation, long Camera, ulong Extent, ulong Visibility);
+
 public sealed partial class EditorWorker : IDisposable
 {
     private DocumentObservation _persistence = new(DocumentAvailability.Starting);
@@ -864,21 +867,105 @@ public sealed partial class EditorWorker : IDisposable
     }
 
     private bool HierarchyProjectionCurrent(RemoteSession session, HierarchyLocation target,
-        ulong generation, long lifetime)
+        ulong generation, long lifetime) =>
+        ReadHierarchyProjection(session, generation, lifetime) is not null && target.Matches(_tree);
+
+    private DocumentToken? ReadHierarchyProjection(RemoteSession session, ulong generation, long lifetime)
     {
         if (_document is not RemoteAuthoringDocument document ||
             session.Authoring.DocumentState().Value is not { } before ||
-            document.ObserveEvents() is not { } events) return false;
+            document.ObserveEvents() is not { } events) return null;
         PollDocument(session, events, pollApply: false, refreshOverlay: false);
         var apply = document.ApplyStatus();
-        if (!target.Matches(_tree) || !apply.IsOk || !ProjectionAvailable(apply.Value) ||
+        if (!apply.IsOk || !ProjectionAvailable(apply.Value) ||
             session.Authoring.DocumentState().Value?.Token != before.Token ||
-            apply.Value?.CurrentDocumentRevision != before.Token.DocumentRevision) return false;
+            apply.Value?.CurrentDocumentRevision != before.Token.DocumentRevision) return null;
         if (apply.Value.Projection is { } projected)
-            return projected.Generation == generation && projected.Receipt.DocumentRevision == before.Token.DocumentRevision;
+            return projected.Generation == generation && projected.Receipt.DocumentRevision == before.Token.DocumentRevision
+                ? before.Token : null;
         return generation == 0 && !before.Dirty && _hierarchyStartupLifetime == lifetime &&
-            _hierarchyStartupRevision == before.Token.DocumentRevision && apply.Value.Request is null;
+            _hierarchyStartupRevision == before.Token.DocumentRevision && apply.Value.Request is null ? before.Token : null;
     }
+
+    private volatile bool _supportsMarquee;
+    internal bool SupportsMarquee => _supportsMarquee;
+
+    internal MarqueeIntent? CaptureMarqueeIntent(ViewportRectangleRequest view, long camera, ulong selection)
+    {
+        lock (_lock)
+        {
+            var intent = new MarqueeIntent(view, MeshDocumentLifetime, selection, _hierarchyObservation, camera,
+                _viewportExtentRevision, _visibilityIntent);
+            return MarqueeCurrentLocked(intent) ? intent : null;
+        }
+    }
+
+    internal bool MarqueeCurrent(MarqueeIntent intent)
+    {
+        lock (_lock) return MarqueeCurrentLocked(intent);
+    }
+
+    private bool MarqueeCurrentLocked(MarqueeIntent intent) =>
+        _supportsMarquee && HierarchyNavigationCurrent(intent.Lifetime, intent.Selection) &&
+        intent.Observation == _hierarchyObservation && intent.Camera == _cameraIntent &&
+        !_navigationUncertain && _pendingCamera is null && _pendingCameraMotion.Count == 0 &&
+        intent.Extent == _viewportExtentRevision &&
+        _viewportExtent == ((int)intent.View.Width, (int)intent.View.Height) &&
+        intent.Visibility == _visibilityIntent && !_visibilityUnknown &&
+        _hostedVisibility is { Presented: true, Owner: not ViewportOwner.Other } state &&
+        state.Stamp == intent.View.Stamp && NavigationGeneration == state.Stamp.SceneGeneration;
+
+    internal void PickMarquee(MarqueeIntent intent, CancellationToken canceled,
+        Action<IReadOnlyList<(EntityGuid Node, object Identity)>?, string?> completed) => Enqueue(session =>
+    {
+        const string expired = "The scene or viewport changed. Arm Box Select again.";
+        bool Current() => !canceled.IsCancellationRequested && MarqueeCurrent(intent);
+        IReadOnlyList<(EntityGuid Node, object Identity)>? nodes = null;
+        string? message = expired;
+        try
+        {
+            if (!Current()) return;
+            var request = intent.View;
+            ulong generation = request.Stamp.SceneGeneration;
+            var proof = ReadHierarchyProjection(session, generation, intent.Lifetime);
+            if (proof is null)
+            {
+                message = "Apply the current scene before using Box Select.";
+                return;
+            }
+            if (!Current() || !_tree.OrderSynchronized) return;
+            var reply = session.Control.PickViewportRectangle(request);
+            if (reply.Value is not { } result)
+            {
+                message = reply.Error?.Code == ViewportVisibilityError.TooManyMatches
+                    ? "More than 64 mesh centers matched. Draw a smaller box."
+                    : $"Box selection refused ({reply.Error?.Code}). Arm Box Select again.";
+                return;
+            }
+            var found = result.Nodes.ToHashSet();
+            var ordered = _tree.Order.Where(found.Contains)
+                .Select(node => (Node: node, Identity: _tree.IncarnationOf(node))).ToArray();
+            if (ordered.Length != found.Count || ordered.Any(row => row.Identity is null) ||
+                ReadHierarchyProjection(session, generation, intent.Lifetime) != proof ||
+                !ConfirmHostedPicking(session, intent.Visibility) || !Current() ||
+                ordered.Any(row => !ReferenceEquals(row.Identity, _tree.IncarnationOf(row.Node)))) return;
+            nodes = ordered.Select(row => (row.Node, row.Identity!)).ToArray();
+            message = null;
+        }
+        catch (RemoteException error)
+        {
+            message = $"Box selection could not be verified ({error.Error}). Arm Box Select again.";
+        }
+        finally
+        {
+            _post(() =>
+            {
+                if (canceled.IsCancellationRequested) return;
+                if (!MarqueeCurrent(intent)) completed(null, expired);
+                else completed(nodes, message);
+            });
+        }
+    });
 
     private bool SameLightKinds(IReadOnlyDictionary<EntityGuid, HierarchyLightKind?>? kinds) =>
         kinds is null ? _hierarchyLightKinds is null : _hierarchyLightKinds is { } previous &&
@@ -6545,6 +6632,7 @@ public sealed partial class EditorWorker : IDisposable
             _world = world;
             SceneSnapshot snapshot = SceneReader.Read(world);
             _navigationSceneCamera = snapshot.ScenePose;
+            _supportsMarquee = session.Control.Status().SupportsViewportRectanglePick;
             _log.Write("connected: port " + _info.Port + ", " + snapshot.Entities.Count + " entities");
             _post(() => Connected?.Invoke(snapshot));
             ReadSceneNavigation(session, 0);

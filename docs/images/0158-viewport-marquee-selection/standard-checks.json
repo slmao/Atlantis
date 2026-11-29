@@ -1,0 +1,55 @@
+{
+  "exit": 0,
+  "checks": [
+    {
+      "Name": "Windows profile at 100%",
+      "Ok": true,
+      "Detail": "1400, 860"
+    },
+    {
+      "Name": "fixture apply accepted for visibility authoring",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "the disposable Terrace is a hand-authored document",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "independently projected table, two chairs and two exclusions",
+      "Ok": true,
+      "Detail": "64f94ec6-4ce3-8c07-bcef-49577cc7a2ca,64f94ec3-c9e3-8c07-bcef-49577cc60f32,64f94eca-d2e3-8c07-bcef-49577cca2c7a"
+    },
+    {
+      "Name": "the second client cannot query the current Editor policy",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "cancellation preserves the preselection and history",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "hidden and locked centers are both excluded",
+      "Ok": true,
+      "Detail": "Selected 3 mesh nodes."
+    },
+    {
+      "Name": "Hierarchy and Inspector use the same document order",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "one move changes each selected node and leaves excluded nodes unchanged",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "one Undo restores all original positions exactly",
+      "Ok": true,
+      "Detail": ""
+    }
+  ]
+}

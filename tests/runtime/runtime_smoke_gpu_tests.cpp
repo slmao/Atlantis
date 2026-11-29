@@ -20,6 +20,7 @@
 #include <atlantis/schema.h>
 #include <atlantis/world/access/runtime_world_access.h>
 #include <atlantis/world/light.h>
+#include <atlantis/world/renderable.h>
 #include <atlantis/world/ecs/world_components.h>
 #include <atlantis/world/scene_instantiation.h>
 #include <atlantis/world/transform.h>
@@ -144,6 +145,46 @@ static_assert(kCameraWorldPositionByteOffset + sizeof(CameraWorldPositionData) =
 struct RuntimeSmokeTestAccess {
   static std::size_t renderableEntityCount(RuntimeApplication& app) {
     return collectRenderables(*app.scene_).size();
+  }
+
+  static void enableMarqueePolicyFixture(RuntimeApplication& app) { app.viewportVisibilityEnabled_ = true; }
+
+  static connection::ViewportRectangleRequest fullMarquee(const RuntimeApplication& app) {
+    const auto camera = collectActiveCamera(*app.scene_);
+    REQUIRE(camera);
+    REQUIRE(app.lastSeenExtent_);
+    const auto extent = *app.lastSeenExtent_;
+    return {app.visibilityStamp(), {camera->worldMatrix, camera->camera.fovYRadians,
+             camera->camera.nearZ, camera->camera.farZ}, extent.width, extent.height,
+            {0, 0, extent.width - 1, extent.height - 1}};
+  }
+
+  static void replaceMarqueeFixtureHandle(RuntimeApplication& app, const asset_system::EntityGuid& guid) {
+    auto& world = app.scene_->world;
+    const auto before = app.scene_->entities.find(guid);
+    REQUIRE(before);
+    const auto mesh = world.get<atlantis::world::Renderable>(*before);
+    const auto matrix = world.get<atlantis::world::WorldMatrix>(*before);
+    REQUIRE(mesh.isOk());
+    REQUIRE(matrix.isOk());
+    REQUIRE(world.destroyEntity(*before).isOk());
+    const auto after = world.createEntity();
+    REQUIRE(after != *before);
+    REQUIRE(world.add(after, mesh.value()).isOk());
+    REQUIRE(world.add(after, matrix.value()).isOk());
+  }
+
+  static void giveMarqueeFixtureNodes(RuntimeApplication& app, std::size_t count) {
+    std::vector<asset_system::EntityGuid> guids(count);
+    for (std::size_t i = 0; i < count; ++i) {
+      auto& bytes = guids[i].bytes;
+      bytes[0] = std::byte{0x15};
+      bytes[14] = static_cast<std::byte>((i >> 8) & 0xff);
+      bytes[15] = static_cast<std::byte>(i & 0xff);
+    }
+    auto created = world::ecs::createEntities(app.scene_->world, guids);
+    REQUIRE(created.isOk());
+    app.scene_->entities = std::move(created.value());
   }
 
   // Plan 0028 Milestone 2: one GPU Mesh/Material resource per distinct
@@ -1570,6 +1611,52 @@ TEST_CASE("Runtime under retainPickGeometry picks a Renderable and answers its b
   CHECK(app.renderableLocalBounds(target).has_value());
   // Straight up from high above the scene: nothing.
   CHECK_FALSE(app.pickRenderable(atlantis::runtime::PickRay{{0.0f, 1.0e4f, 0.0f}, {0.0f, 1.0f, 0.0f}}).has_value());
+  REQUIRE(app.shutdown() == RuntimeExitReason::Success);
+}
+
+TEST_CASE("hosted marquee applies isolation and refuses an oversized bake",
+          "[runtime][gpu][editor][marquee]") {
+  namespace c = atlantis::connection;
+  BootstrapConfig config = buildSmokeConfig();
+  config.retainPickGeometry = true;
+  auto result = createRuntimeApplication(config);
+  REQUIRE(result.isOk());
+  RuntimeApplication app = std::move(result.value());
+  RuntimeSmokeTestAccess::enableMarqueePolicyFixture(app);
+  app.runFrame();
+  auto box = RuntimeSmokeTestAccess::fullMarquee(app);
+  REQUIRE(box.valid());
+  const auto initial = app.pickViewportRectangle(box);
+  REQUIRE(initial.isOk());
+  REQUIRE_FALSE(initial.value().nodes.empty());
+  const auto kept = initial.value().nodes.front();
+  const auto filtered = app.setViewportVisibility(box.stamp, c::ViewportPolicy{{}, {}, std::vector{kept}});
+  REQUIRE(filtered.isOk());
+  box.stamp = filtered.value().stamp;
+  const auto early = app.pickViewportRectangle(box);
+  REQUIRE(early.isErr());
+  CHECK(early.error().code == c::ViewportVisibilityError::NotPresented);
+  app.runFrame();
+  const auto isolated = app.pickViewportRectangle(box);
+  REQUIRE(isolated.isOk());
+  CHECK(isolated.value().nodes == std::vector{kept});
+  const auto restored = app.setViewportVisibility(box.stamp, std::nullopt);
+  REQUIRE(restored.isOk());
+  box.stamp = restored.value().stamp;
+  app.runFrame();
+  RuntimeSmokeTestAccess::replaceMarqueeFixtureHandle(app, kept);
+  const auto changed = app.pickViewportRectangle(box);
+  REQUIRE(changed.isOk());
+  CHECK(std::ranges::find(changed.value().nodes, kept) == changed.value().nodes.end());
+  CHECK(changed.value().nodes.size() + 1 == initial.value().nodes.size());
+  RuntimeSmokeTestAccess::giveMarqueeFixtureNodes(app, c::kViewportRectangleScanLimit);
+  const auto exact = app.pickViewportRectangle(box);
+  REQUIRE(exact.isOk());
+  CHECK(exact.value().nodes.empty());
+  RuntimeSmokeTestAccess::giveMarqueeFixtureNodes(app, c::kViewportRectangleScanLimit + 1);
+  const auto over = app.pickViewportRectangle(box);
+  REQUIRE(over.isErr());
+  CHECK(over.error().code == c::ViewportVisibilityError::ScanBudgetExceeded);
   REQUIRE(app.shutdown() == RuntimeExitReason::Success);
 }
 

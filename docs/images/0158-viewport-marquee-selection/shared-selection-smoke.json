@@ -1,0 +1,135 @@
+{
+  "exit": 0,
+  "checks": [
+    {
+      "Name": "Windows 100% with an embedded Runtime",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "the real viewport accepts the fixed observation",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "preview over the native child preserves the original input target",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "native release settles the query and keeps the camera",
+      "Ok": true,
+      "Detail": "Selected 61 mesh nodes."
+    },
+    {
+      "Name": "preview over the native child preserves the original input target",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "Escape and the trailing release preserve selection, camera and edit history",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "short drag retains the selection and history",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "preview over the native child preserves the original input target",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "out-of-bounds drop keeps the selection and history",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "preview over the native child preserves the original input target",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "competing wheel leaves selection and camera intact",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "preview over the native child preserves the original input target",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "competing right press leaves selection and camera intact",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "preview over the native child preserves the original input target",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "native pre-release capture loss keeps selection and history",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "preview over the native child preserves the original input target",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "native drawable reflow keeps selection and history",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "the fixed view can be restored after reflow",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "ordinary native click restored the same target and Gizmo",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "native unarmed orbit keeps the selected target",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "live host refuses the full result on the 65th match",
+      "Ok": true,
+      "Detail": "TooManyMatches"
+    },
+    {
+      "Name": "live host rejects a changed camera, drawable or policy revision",
+      "Ok": true,
+      "Detail": "(True, TooManyMatches, StaleView, StaleView, StaleRevision)"
+    },
+    {
+      "Name": "Worker accepts a current rectangle reply",
+      "Ok": true,
+      "Detail": "document revision 1 "
+    },
+    {
+      "Name": "late Worker result keeps the newer selection intent",
+      "Ok": true,
+      "Detail": "The scene or viewport changed. Arm Box Select again."
+    },
+    {
+      "Name": "replacement test begins on a live Worker observation",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "the old Worker result rejects a replacement with the same GUID",
+      "Ok": true,
+      "Detail": "The scene or viewport changed. Arm Box Select again."
+    }
+  ]
+}

@@ -122,6 +122,10 @@ class FakeRuntime final : public connection::RuntimeControl {
       const connection::MaterialDiagnosticRequest& request) override {
     return materialDiagnostic ? materialDiagnostic(request) : RuntimeControl::captureMaterialDiagnostic(request);
   }
+  std::function<connection::ViewportRectangleResult(const connection::ViewportRectangleRequest&)> rectanglePick;
+  connection::ViewportRectangleResult pickViewportRectangle(const connection::ViewportRectangleRequest& request) override {
+    return rectanglePick ? rectanglePick(request) : RuntimeControl::pickViewportRectangle(request);
+  }
   void pause() override { paused_ = true; }
   void resume() override { paused_ = false; }
   void step(connection::StepRequest request,

@@ -625,10 +625,12 @@ public sealed partial class MainWindow : Window
         _play.Click += (_, _) => _worker?.Play();
         _pause.Click += (_, _) => _worker?.Pause();
         _step.Click += (_, _) => _worker?.StepFrame();
+        Deactivated += (_, _) => CancelMarquee();
         Deactivated += (_, _) => CancelGroupGesture();
         Deactivated += (_, _) => CancelAlignment();
         Deactivated += (_, _) => RetireMenuNavigation();
         Deactivated += (_, _) => RetireViewportOleTarget(expireRelease: true);
+        ScalingChanged += (_, _) => CancelMarquee();
         ScalingChanged += (_, _) => RetireViewportOleTarget(expireRelease: true);
         PositionChanged += (_, _) => RetireViewportOleTarget(expireRelease: true);
         _viewportPlacementTimer.Tick += (_, _) => PreviewViewportPlacement();
@@ -638,7 +640,7 @@ public sealed partial class MainWindow : Window
             if (_activeWorkspaceMenu is null && _menuFocus is not null && !_menuSwitching &&
                 !_workspaceMenus.Any(menu => ReferenceEquals(menu.Trigger, next)))
                 _menuFocus = null;
-            if (!ReferenceEquals(next, _reopen) && !ReferenceEquals(next, _resetWorkspaceLayout) &&
+            if (!ReferenceEquals(next, _boxSelect) && !ReferenceEquals(next, _reopen) && !ReferenceEquals(next, _resetWorkspaceLayout) &&
                 !ReferenceEquals(next, _selectionBack) && !ReferenceEquals(next, _selectionForward))
                 SettleInspectorBlur();
         }, RoutingStrategies.Bubble);
@@ -651,7 +653,7 @@ public sealed partial class MainWindow : Window
                 _ = AskToLeave(reopen: true);
                 return;
             }
-            if (e.Key == Key.Escape && (CancelAlignment() || CancelGroupGesture())) e.Handled = true;
+            if (e.Key == Key.Escape && (CancelMarquee() || CancelAlignment() || CancelGroupGesture())) e.Handled = true;
         }, RoutingStrategies.Tunnel);
         AddHandler(KeyUpEvent, (_, e) => EnterMainMenuFromAlt(e), RoutingStrategies.Tunnel);
         KeyDown += (_, e) =>
@@ -972,6 +974,7 @@ public sealed partial class MainWindow : Window
         moreActions.MinWidth = 184;
         var surfaceTools = new Control[] { _alignSurfaces, _locateSurfaceMaterial, _locateGlass };
         _viewportGuides.Content = "Viewport guides";
+        BindMarquee();
         var tools = new WrapPanel { Children = { _gizmoMode, _gizmoSpace, _gizmoSnap, _focusSelection } };
         var views = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Children = { _resetCamera } };
         var bar = EditorVisuals.Bar(EditorVisuals.Columns("*,Auto", tools, views));
@@ -986,6 +989,7 @@ public sealed partial class MainWindow : Window
             CloseWorkspaceMenus();
             layout = next;
             tools.Children.Remove(heading);
+            tools.Children.Remove(_boxSelect);
             views.Children.Remove(viewMenu);
             views.Children.Remove(surfaceMenu);
             views.Children.Remove(moreMenu);
@@ -1001,6 +1005,7 @@ public sealed partial class MainWindow : Window
             if (next != 2) tools.Children.Insert(0, heading);
             if (next == 0)
             {
+                tools.Children.Add(_boxSelect);
                 foreach (Control control in viewTools) viewActions.Children.Add(control);
                 foreach (Control control in surfaceTools) surfaceActions.Children.Add(control);
                 views.Children.Add(viewMenu);
@@ -1011,6 +1016,7 @@ public sealed partial class MainWindow : Window
                 foreach (Control control in viewTools) moreActions.Children.Add(control);
                 moreActions.Children.Add(new Separator());
                 foreach (Control control in surfaceTools) moreActions.Children.Add(control);
+                moreActions.Children.Add(_boxSelect);
                 views.Children.Add(moreMenu);
             }
             foreach (Control control in tools.Children.Concat(views.Children))
@@ -1055,6 +1061,8 @@ public sealed partial class MainWindow : Window
 
     private void PresentApply(ApplyStatus status, string text)
     {
+        _marqueeApplyUnsettled = status is not (ApplyStatus.Idle or ApplyStatus.Applied);
+        if (_marqueeApplyUnsettled) CancelMarquee();
         bool failed = status == ApplyStatus.Failed;
         _applyWarning.IsVisible = failed;
         _applyBand.Background = failed ? EditorVisuals.ApplyFailure : null;
@@ -1238,6 +1246,7 @@ public sealed partial class MainWindow : Window
         _log.Write("viewport host window 0x" + window.Handle.ToString("x") + " " + window.Width + "x" + window.Height);
         window.Resized += (w, h) =>
         {
+            CancelMarquee();
             RetireViewportOleTarget(expireRelease: true);
             _worker?.SetViewportExtent(w, h);
             OnBistroDrawableChanged();
@@ -1250,12 +1259,13 @@ public sealed partial class MainWindow : Window
         window.Pointer += OnPointer;
         window.CaptureLost += () =>
         {
+            if (_marqueeAnchor is not null) CancelMarquee("Box selection canceled.");
             if (_groupGrab is not null) CancelGroupGesture();
         };
         window.Wheel += OnWheel;
         window.Key += (key, down, _) =>
         {
-            if (key == 0x1b && down && (CancelAlignment() || CancelGroupGesture())) return;
+            if (key == 0x1b && down && (CancelMarquee() || CancelAlignment() || CancelGroupGesture())) return;
             _inputLine = "forwarded key 0x" + key.ToString("x2", CultureInfo.InvariantCulture) + (down ? " down" : " up");
             UpdateStatus();
         };
@@ -1912,7 +1922,7 @@ public sealed partial class MainWindow : Window
         if (_hierarchyResultPopup?.IsOpen == true || HierarchyResultButton(focused) is not null ||
             _entities.GetVisualDescendants().OfType<Button>().Any(button => button.IsPointerOver && IsHierarchyResultButton(button)))
             return true;
-        return IsNavigationTarget(_selectionBack) || IsNavigationTarget(_selectionForward) ||
+        return IsNavigationTarget(_boxSelect) || IsNavigationTarget(_selectionBack) || IsNavigationTarget(_selectionForward) ||
             IsNavigationTarget(_resetCamera) || IsNavigationTarget(_focusSelection) ||
             IsNavigationTarget(_viewDirection) || IsNavigationTarget(_navigationSpeed) || IsNavigationTarget(_viewportGuides) ||
             IsNavigationTarget(_bistroViews) || IsNavigationTarget(_viewBookmarks) || IsNavigationTarget(_locateSurfaceMaterial) ||
@@ -2088,6 +2098,7 @@ public sealed partial class MainWindow : Window
 
     private void OnPointer(ViewportPointerEvent e)
     {
+        if (MarqueePointer(e)) return;
         if (_leaveInProgress || _recoveryDecision) return;
         if (_recorder is not null && MeasureDrag(e)) return;
         if (!_glassPickArmed && _alignmentId is null && ViewportVisibilityReady &&
@@ -2152,6 +2163,8 @@ public sealed partial class MainWindow : Window
 
     private void OnWheel(int delta, long arrivalTicks)
     {
+        if (_marqueeArmed && CancelMarquee("Box selection canceled.")) return;
+        CancelMarquee();
         if (_leaveInProgress || _recoveryDecision) return;
         if (_groupGrab is not null || _gizmoGrab is not null || !(_navigationReady || _navigationPending)) return;
         MoveViewport(ViewportMotion.Dolly(delta / 120.0f * NavigationSpeed), arrivalTicks);
@@ -2408,6 +2421,7 @@ public sealed partial class MainWindow : Window
                 _inspectorPanel.Children.Add(EditorVisuals.Secondary($"Reading {_selection.Nodes.Count} selected nodes…"));
             }
         }
+        CancelMarquee();
         _worker?.ShowSelection(_selection.Nodes, _selection.Generation);
         UpdateHierarchyActions();
     }
@@ -4030,6 +4044,7 @@ public sealed partial class MainWindow : Window
 
     private void EndPreviewSession()
     {
+        CancelMarquee();
         _previewSession = null;
         ResetThumbnails();
         _previewMaterial.SelectedItem = null;
@@ -6666,7 +6681,7 @@ public sealed partial class MainWindow : Window
         {
             if (_leaveArmed || _leaveInProgress || _recoveryDecision || _shuttingDown || !IsActive ||
                 (_reopen.IsFocused || _reviewRecovery.IsFocused || _resetWorkspaceLayout.IsFocused ||
-                    _selectionBack.IsFocused || _selectionForward.IsFocused) && _sceneInput?.Box == box) return;
+                    _selectionBack.IsFocused || _selectionForward.IsFocused || _boxSelect.IsFocused) && _sceneInput?.Box == box) return;
             if (TopLevel.GetTopLevel(box) != this) return;
             if (ReferenceEquals(_sceneInput?.Box, box)) _sceneInput = null;
             settle();

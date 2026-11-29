@@ -1,0 +1,4 @@
+Box ViewportMarquee { Left = 202, Top = 178, Right = 224, Bottom = 201, HasArea = True }
+Hidden 64f9534e-59e3-8c07-bcef-49577ea2b3dc
+Locked 64f9534e-57e3-8c07-bcef-49577ea2b166
+Expected 64f94ec6-4ce3-8c07-bcef-49577cc7a2ca,64f94ec3-c9e3-8c07-bcef-49577cc60f32,64f94eca-d2e3-8c07-bcef-49577cca2c7a

@@ -1,0 +1,45 @@
+{
+  "exit": 0,
+  "checks": [
+    {
+      "Name": "Windows 100% with an embedded Runtime",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "the real viewport accepts the fixed observation",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "preview over the native child preserves the original input target",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "native normal release keeps selection and projection in the input-only checkpoint",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "preview over the native child preserves the original input target",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "Escape and the trailing release preserve selection, camera and edit history",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "ordinary native click restored the same target and Gizmo",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "native unarmed orbit keeps the selected target",
+      "Ok": true,
+      "Detail": ""
+    }
+  ]
+}

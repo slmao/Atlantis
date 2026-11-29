@@ -613,6 +613,13 @@ public sealed class RemoteControl
             value => Codec.DecodeViewportPick(value, expected, kind, rays), kind == ViewportPickKind.Alignment ? rays : null);
     }
 
+    public ViewportReply<ViewportRectanglePick> PickViewportRectangle(ViewportRectangleRequest request)
+    {
+        if (!request.Valid()) return new(null, new(ViewportVisibilityError.InvalidRequest));
+        return ViewportCall("control.pickViewportRectangle", Codec.Encode(request),
+            value => Codec.DecodeViewportRectanglePick(value, request));
+    }
+
     private ViewportReply<T> ViewportCall<T>(string method, JsonValue parameters, Func<JsonValue,T?> decode,
         IReadOnlyList<Ray>? alignmentRays = null) where T : class
     {

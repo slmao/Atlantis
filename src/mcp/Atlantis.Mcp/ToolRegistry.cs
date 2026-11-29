@@ -210,6 +210,14 @@ internal sealed partial class ToolRegistry(IAtlantisSession session)
             "Pick against a presented viewport revision with one selection ray or one or two alignment rays.", ControlModel,
             ToolSchemas.Parameters(("sceneGeneration", ToolSchemas.Integer), ("revision", ToolSchemas.Integer),
                 ("kind", ToolSchemas.ViewportPickKind), ("rays", ToolSchemas.AlignmentRays))),
+        Declare("control.pick_viewport_rectangle", "control.pickViewportRectangle",
+            "Read projected mesh centers in one presented viewport rectangle, including occluded meshes.", ControlModel,
+            ToolSchemas.Parameters(
+                ("viewport", ToolSchemas.ParametersNode(("sceneGeneration", ToolSchemas.Integer), ("revision", ToolSchemas.Integer))),
+                ("camera", ToolSchemas.Camera),
+                ("extent", ToolSchemas.ParametersNode(("width", ToolSchemas.Integer), ("height", ToolSchemas.Integer))),
+                ("rectangle", ToolSchemas.ParametersNode(("left", ToolSchemas.Integer), ("top", ToolSchemas.Integer),
+                    ("right", ToolSchemas.Integer), ("bottom", ToolSchemas.Integer))))),
         Declare("control.pick_material_binding", "control.pickMaterialBinding",
             "Read the single explicit material binding at the nearest unambiguous opaque surface.", ControlModel,
             ToolSchemas.MaterialBindingParameters()),
@@ -316,7 +324,7 @@ internal sealed partial class ToolRegistry(IAtlantisSession session)
                 return DocumentOperation(mapping.Method, wireParameters);
             if (mapping.Method is "authoring.recoveryStatus" or "authoring.restoreRecovery" or "authoring.discardRecovery")
                 return RecoveryOperation(mapping.Method, wireParameters);
-            if (mapping.Method is "control.viewportVisibility" or "control.setViewportVisibility" or "control.pickViewport")
+            if (mapping.Method is "control.viewportVisibility" or "control.setViewportVisibility" or "control.pickViewport" or "control.pickViewportRectangle")
                 return ViewportPolicyCall(mapping.Method, wireParameters);
             if (mapping.Method == "control.pickMaterialBinding") return PickMaterialBinding(wireParameters);
             if (mapping.Method == "control.captureDirectionalShadowDiagnostic") return CaptureDirectionalShadowDiagnostic(wireParameters);
@@ -614,6 +622,12 @@ internal sealed partial class ToolRegistry(IAtlantisSession session)
         }
 
         if (method == "control.viewportVisibility") return Exchange(Codec.DecodeViewportVisibility);
+        if (method == "control.pickViewportRectangle")
+        {
+            if (Codec.DecodeViewportRectangleRequest(parameters) is not { } request)
+                return Error("InvalidArguments: expected a valid viewport stamp, camera, extent and rectangle");
+            return Exchange(result => Codec.DecodeViewportRectanglePick(result, request));
+        }
         if (Codec.DecodeViewportStamp(parameters) is not ViewportStamp stamp)
             return Error("InvalidArguments: expected scene generation and policy revision");
         if (method == "control.setViewportVisibility")
