@@ -1,0 +1,542 @@
+{
+  "base": "225b49cbecbc0a85e603427869f8eb526114a7c2",
+  "approval": "https://github.com/slmao/Atlantis/pull/477#issuecomment-7257198749",
+  "managedRelease": {
+    "editorSha256": "dc5d789457d2ae6b0bffdff73acd57490e51137b48a56b24c0bc82373eabbbbe",
+    "modelSha256": "877cdb3b4f6194dd20df86585eaeafad647f0be9fdf493c5086d6daaa64827cc"
+  },
+  "runtimeSource": "ba644218b6a36682abd421eed10788fe7ead6562",
+  "runtimeReleaseSha256": "3f977ef84e8cbd68b7491549420755a243149323566f0567b0e993e4ac1374d0",
+  "initialObservation": {
+    "name": "Bistro Terrace",
+    "fovYRadians": 1.3962634,
+    "near": 0.1,
+    "far": 200
+  },
+  "windows": [
+    {
+      "file": "standard-back.png",
+      "guid": "3fe35ed5-6a33-8bdf-8475-c9c8339611d9",
+      "dpi": 96,
+      "clientDip": [
+        1400,
+        860
+      ],
+      "nativePixels": [
+        1402,
+        892
+      ],
+      "nativePickOf02": [
+        330,
+        95
+      ],
+      "sha256": "401ee2277c0e44a3a30fa23592a3ba09fb350a6c53d69ab78a9138be656efff8"
+    },
+    {
+      "file": "standard-forward.png",
+      "guid": "3fe35ed7-7733-8bdf-8475-c9c83397143f",
+      "dpi": 96,
+      "clientDip": [
+        1400,
+        860
+      ],
+      "nativePixels": [
+        1402,
+        892
+      ],
+      "nativePickOf02": [
+        330,
+        95
+      ],
+      "sha256": "5d8c6c7c683b75080bba6f9e1685b0a679b58a834e8a928b250fb5df2ea6e2e8"
+    },
+    {
+      "file": "compact-back.png",
+      "guid": "3fe35ed5-6a33-8bdf-8475-c9c8339611d9",
+      "dpi": 96,
+      "clientDip": [
+        1060,
+        700
+      ],
+      "nativePixels": [
+        1062,
+        732
+      ],
+      "nativePickOf02": [
+        233,
+        67
+      ],
+      "sha256": "6555bd6c269fc84d55f91edbb1a6db6ded67bda7cc7c029ef57912606f7bf4b1"
+    },
+    {
+      "file": "compact-forward.png",
+      "guid": "3fe35ed7-7733-8bdf-8475-c9c83397143f",
+      "dpi": 96,
+      "clientDip": [
+        1060,
+        700
+      ],
+      "nativePixels": [
+        1062,
+        732
+      ],
+      "nativePickOf02": [
+        233,
+        67
+      ],
+      "sha256": "4e84dcd432b1ba60078ca50d4311cb093c9c0c5fd3fcc53e56bf4fc7a09b2930"
+    }
+  ],
+  "editorModel": "camera convention: 967 checks passed, 0 failed",
+  "nativeVerification": {
+    "exit": 0,
+    "checks": [
+      {
+        "Name": "the native Editor runs at Windows 100%",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "standard starts from the wide Terrace observation",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "the first explicit history visit has no Back or Forward destination",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "an independent raycast identifies awning 02 at a physical pixel",
+        "Ok": true,
+        "Detail": "330, 95"
+      },
+      {
+        "Name": "native viewport pick settles the independently queried GUID",
+        "Ok": true,
+        "Detail": "3fe35ed7-7733-8bdf-8475-c9c83397143f"
+      },
+      {
+        "Name": "the selected row and highlighted target match the Inspector path and GUID for standard back",
+        "Ok": true,
+        "Detail": "paris_bistroawning_5 / Paris_BistroAwning_05_Fabric_mesh / 3fe35ed5-6a33-8bdf-8475-c9c8339611d9"
+      },
+      {
+        "Name": "the round trip keeps camera pose, lens, projection, filter and drawable",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "scene camera, authoring revision, edit history and Apply receipt are unchanged",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "the selected row and highlighted target match the Inspector path and GUID for standard forward",
+        "Ok": true,
+        "Detail": "paris_bistroawning_2 / Paris_BistroAwning_02_Fabric_mesh / 3fe35ed7-7733-8bdf-8475-c9c83397143f"
+      },
+      {
+        "Name": "the round trip keeps camera pose, lens, projection, filter and drawable",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "scene camera, authoring revision, edit history and Apply receipt are unchanged",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "reset between profiles via the shared confirmed reopen",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "compact starts from the wide Terrace observation",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "the first explicit history visit has no Back or Forward destination",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "an independent raycast identifies awning 02 at a physical pixel",
+        "Ok": true,
+        "Detail": "233, 67"
+      },
+      {
+        "Name": "native viewport pick settles the independently queried GUID",
+        "Ok": true,
+        "Detail": "3fe35ed7-7733-8bdf-8475-c9c83397143f"
+      },
+      {
+        "Name": "keyboard reaches back",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "the selected row and highlighted target match the Inspector path and GUID for compact back",
+        "Ok": true,
+        "Detail": "paris_bistroawning_5 / Paris_BistroAwning_05_Fabric_mesh / 3fe35ed5-6a33-8bdf-8475-c9c8339611d9"
+      },
+      {
+        "Name": "the round trip keeps camera pose, lens, projection, filter and drawable",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "scene camera, authoring revision, edit history and Apply receipt are unchanged",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "keyboard reaches forward",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "the selected row and highlighted target match the Inspector path and GUID for compact forward",
+        "Ok": true,
+        "Detail": "paris_bistroawning_2 / Paris_BistroAwning_02_Fabric_mesh / 3fe35ed7-7733-8bdf-8475-c9c83397143f"
+      },
+      {
+        "Name": "the round trip keeps camera pose, lens, projection, filter and drawable",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "scene camera, authoring revision, edit history and Apply receipt are unchanged",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "history admission retired an older viewport pick reply",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "a newer selection keeps the original cursor and destination",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "draft, cursor, selection and document survive pointer refusal",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "a repeat Inspector snapshot leaves the protected field attached and editable",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "Position can regain focus for keyboard draft protection",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "keyboard focus reaches Back without settling the input",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "keyboard navigation also preserves draft, cursor and selection",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "a draft begun during validation blocks the accepted target",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "the selected row and highlighted target match the Inspector path and GUID for a hidden Back destination",
+        "Ok": true,
+        "Detail": "paris_bistroawning_5 / Paris_BistroAwning_05_Fabric_mesh / 3fe35ed5-6a33-8bdf-8475-c9c8339611d9"
+      },
+      {
+        "Name": "history clears the filter only to reveal the hidden destination",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "a different explicit choice after Back drops Forward",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "a late observation preserves current selection and cursor for retry",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "a live node follows its new parent path in the Inspector",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "the selected row and highlighted target match the Inspector path and GUID for Forward after live path change",
+        "Ok": true,
+        "Detail": "paris_bistroawning_2 / Paris_BistroAwning_02_Fabric_mesh / 3fe35ed7-7733-8bdf-8475-c9c83397143f"
+      },
+      {
+        "Name": "the selected row and highlighted target match the Inspector path and GUID for Back across the removed entry",
+        "Ok": true,
+        "Detail": "paris_bistroawning_5 / Paris_BistroAwning_05_Fabric_mesh / 3fe35ed5-6a33-8bdf-8475-c9c8339611d9"
+      },
+      {
+        "Name": "Back skips the deleted node and preserves Forward",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "the selected row and highlighted target match the Inspector path and GUID for Forward across the removed entry",
+        "Ok": true,
+        "Detail": "paris_bistroawning_2 / Paris_BistroAwning_02_Fabric_mesh / 3fe35ed7-7733-8bdf-8475-c9c83397143f"
+      },
+      {
+        "Name": "Forward skips the same deleted node",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "the selected row and highlighted target match the Inspector path and GUID for Back across reused GUID",
+        "Ok": true,
+        "Detail": "paris_bistroawning_5 / Paris_BistroAwning_05_Fabric_mesh / 3fe35ed5-6a33-8bdf-8475-c9c8339611d9"
+      },
+      {
+        "Name": "a replacement using the retired GUID never inherits the entry",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "the shared client confirms reopening the same source",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "recovery keeps both acceptance nodes in the original scene",
+        "Ok": true,
+        "Detail": ""
+      }
+    ]
+  },
+  "affected0156": {
+    "exit": 0,
+    "checks": [
+      {
+        "Name": "the actual Editor runs at Windows 100%",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "standard starts from the Street Corner pose",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "standard shows distinct parent context for 02",
+        "Ok": true,
+        "Detail": "RootNode / Level / Awnings_Building_01 / paris_bistroawning_2 / Paris_BistroAwning_02_Fabric_mesh · 3fe35ed7-7733-8bdf-8475-c9c83397143f"
+      },
+      {
+        "Name": "opening result details leaves the current selection alone",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "result details expose the exact path and GUID",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "reveal uses the expected ordinary tree row and complete Inspector parent path",
+        "Ok": true,
+        "Detail": "3fe35ed7-7733-8bdf-8475-c9c83397143f"
+      },
+      {
+        "Name": "reveal did not move the fixed viewport camera",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "the same GUID remains selected and outlined after the focus",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "scene camera, authoring revision, history and apply receipt are unchanged",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "standard starts from the Street Corner pose",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "standard shows distinct parent context for 05",
+        "Ok": true,
+        "Detail": "RootNode / Level / Awnings_Building_01 / paris_bistroawning_5 / Paris_BistroAwning_05_Fabric_mesh · 3fe35ed5-6a33-8bdf-8475-c9c8339611d9"
+      },
+      {
+        "Name": "opening result details leaves the current selection alone",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "result details expose the exact path and GUID",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "reveal uses the expected ordinary tree row and complete Inspector parent path",
+        "Ok": true,
+        "Detail": "3fe35ed5-6a33-8bdf-8475-c9c8339611d9"
+      },
+      {
+        "Name": "reveal did not move the fixed viewport camera",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "the same GUID remains selected and outlined after the focus",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "scene camera, authoring revision, history and apply receipt are unchanged",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "compact starts from the Street Corner pose",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "compact shows distinct parent context for 02",
+        "Ok": true,
+        "Detail": "RootNode / Level / Awnings_Building_01 / paris_bistroawning_2 / Paris_BistroAwning_02_Fabric_mesh · 3fe35ed7-7733-8bdf-8475-c9c83397143f"
+      },
+      {
+        "Name": "opening result details leaves the current selection alone",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "result details expose the exact path and GUID",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "reveal uses the expected ordinary tree row and complete Inspector parent path",
+        "Ok": true,
+        "Detail": "3fe35ed7-7733-8bdf-8475-c9c83397143f"
+      },
+      {
+        "Name": "reveal did not move the fixed viewport camera",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "the same GUID remains selected and outlined after the focus",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "scene camera, authoring revision, history and apply receipt are unchanged",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "compact starts from the Street Corner pose",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "compact shows distinct parent context for 05",
+        "Ok": true,
+        "Detail": "RootNode / Level / Awnings_Building_01 / paris_bistroawning_5 / Paris_BistroAwning_05_Fabric_mesh · 3fe35ed5-6a33-8bdf-8475-c9c8339611d9"
+      },
+      {
+        "Name": "opening result details leaves the current selection alone",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "result details expose the exact path and GUID",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "reveal uses the expected ordinary tree row and complete Inspector parent path",
+        "Ok": true,
+        "Detail": "3fe35ed5-6a33-8bdf-8475-c9c8339611d9"
+      },
+      {
+        "Name": "reveal did not move the fixed viewport camera",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "the same GUID remains selected and outlined after the focus",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "scene camera, authoring revision, history and apply receipt are unchanged",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "the external ancestor rename was accepted",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "stale result preserved selection, search and camera",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "unverified framing kept the current selection and confirmed editor camera",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "the temporary fixture name is restored",
+        "Ok": true,
+        "Detail": ""
+      },
+      {
+        "Name": "a pending Position draft blocks reveal without writing or changing the selection",
+        "Ok": true,
+        "Detail": ""
+      }
+    ]
+  },
+  "vulkan": {
+    "gpu": "AMD Radeon RX 7900 XT",
+    "runs": [
+      {
+        "run": "try8",
+        "layers": [
+          "err [Vulkan Loader] INFO | LAYER:   Insert instance layer \"VK_LAYER_KHRONOS_validation\"",
+          "err [Vulkan Loader] INFO | LAYER:   Inserted device layer \"VK_LAYER_KHRONOS_validation\""
+        ],
+        "validationErrorsOrWarnings": 0
+      },
+      {
+        "run": "0156-final",
+        "layers": [
+          "err [Vulkan Loader] INFO | LAYER:   Insert instance layer \"VK_LAYER_KHRONOS_validation\"",
+          "err [Vulkan Loader] INFO | LAYER:   Inserted device layer \"VK_LAYER_KHRONOS_validation\""
+        ],
+        "validationErrorsOrWarnings": 0
+      }
+    ]
+  }
+}

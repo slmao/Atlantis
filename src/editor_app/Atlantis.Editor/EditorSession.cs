@@ -787,38 +787,79 @@ public sealed partial class EditorWorker : IDisposable
         });
     }
 
+    private bool HierarchyNavigationCurrent(long lifetime, ulong selection) =>
+        !_stopping && lifetime == MeshDocumentLifetime && selection == _requestedSelectionGeneration &&
+        !_dragActive && !_gizmoActive && _queuedGizmoBegins == 0 && _requestedGroup is null &&
+        !_groupSettling && _reparentSource is null && _alignment is null;
+
+    private bool ObserveHierarchyForNavigation(RemoteSession session)
+    {
+        if (_document is not RemoteAuthoringDocument document ||
+            session.Authoring.DocumentState().Value is not { } before ||
+            document.ObserveEvents() is not { } events) return false;
+
+        PollDocument(session, events, pollApply: false, refreshOverlay: false);
+        return session.Authoring.DocumentState().Value?.Token == before.Token && _tree.OrderSynchronized;
+    }
+
+    internal bool IsHierarchyObservationCurrent(long lifetime, long observation)
+    {
+        lock (_lock)
+            return !_stopping && lifetime == MeshDocumentLifetime && observation == _hierarchyObservation;
+    }
+
     internal void VerifyHierarchyLocation(HierarchyLocation target, HierarchyFilter filter, ulong selection,
         Action<bool> completed)
     {
         long lifetime = MeshDocumentLifetime;
         Enqueue(session =>
         {
-            bool Current() => !_stopping && lifetime == MeshDocumentLifetime &&
-                _hierarchyFilter.EquivalentTo(filter) && selection == _requestedSelectionGeneration &&
-                !_dragActive && !_gizmoActive && _queuedGizmoBegins == 0 && _requestedGroup is null &&
-                !_groupSettling && _reparentSource is null && _alignment is null;
-            void Result(long? observation) => _post(() =>
+            long? observation = null;
+            if (ObserveHierarchyForNavigation(session) && target.Matches(_tree))
+            {
+                lock (_lock)
+                    if (HierarchyNavigationCurrent(lifetime, selection) && _hierarchyFilter.EquivalentTo(filter))
+                        observation = _hierarchyObservation;
+            }
+            _post(() =>
             {
                 bool current;
-                lock (_lock) current = observation is long value && value == _hierarchyObservation && Current();
+                lock (_lock) current = observation == _hierarchyObservation && HierarchyNavigationCurrent(lifetime, selection) &&
+                    _hierarchyFilter.EquivalentTo(filter);
                 completed(current);
             });
+        });
+    }
 
-            if (_document is not RemoteAuthoringDocument document ||
-                session.Authoring.DocumentState().Value is not { } before ||
-                document.ObserveEvents() is not { } events)
+    internal void ResolveSelectionHistory(IReadOnlyList<SelectionHistoryCandidate> candidates, long lifetime,
+        ulong selection, Action<SelectionHistoryCandidate?, int, long?> completed)
+    {
+        Enqueue(session =>
+        {
+            SelectionHistoryCandidate? target = null;
+            long? observation = null;
+            int skipped = 0;
+            if (ObserveHierarchyForNavigation(session))
             {
-                Result(null);
-                return;
+                foreach (var candidate in candidates)
+                {
+                    if (candidate.Visit.Matches(lifetime, candidate.Visit.Node, _tree.IncarnationOf(candidate.Visit.Node)))
+                    {
+                        target = candidate;
+                        break;
+                    }
+                    ++skipped;
+                }
+                lock (_lock)
+                    if (HierarchyNavigationCurrent(lifetime, selection)) observation = _hierarchyObservation;
             }
-            PollDocument(session, events, pollApply: false, refreshOverlay: false);
-            if (session.Authoring.DocumentState().Value?.Token != before.Token ||
-                !_tree.OrderSynchronized || !target.Matches(_tree))
+
+            _post(() =>
             {
-                Result(null);
-                return;
-            }
-            lock (_lock) Result(Current() ? _hierarchyObservation : null);
+                bool current;
+                lock (_lock) current = observation == _hierarchyObservation && HierarchyNavigationCurrent(lifetime, selection);
+                completed(target, skipped, current ? observation : null);
+            });
         });
     }
 

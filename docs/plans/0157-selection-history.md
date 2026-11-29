@@ -1,9 +1,9 @@
 # Plan 0157 — Selection History Back and Forward
 
 - **Spec:** [Spec 0157](../specs/0157-selection-history.md)
-- **Status:** In Review
+- **Status:** Approved
 - **Author:** Codex
-- **Joint Human Review:** Pending. Implementation starts after explicit joint approval and maintainer merge.
+- **Joint Human Review:** [Spec and Plan 0157 and J1–J4 approved at `f3ed170e`](https://github.com/slmao/Atlantis/pull/477#issuecomment-7257198749), authorizing S2–S4. The maintainer merged the design as `225b49cb`.
 
 ## Objective
 
