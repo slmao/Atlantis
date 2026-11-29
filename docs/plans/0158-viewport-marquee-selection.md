@@ -20,7 +20,7 @@ Make a Windows rectangle gesture replace the current selection with the agreed s
 
 | Area | Scope |
 | --- | --- |
-| `src/connection/include/atlantis/connection/runtime_control.h` and adjacent Connection value/codec sources, `src/remote/{include,src}`, `src/cli/src/invocation.cpp`, `src/csharp/Atlantis.Gameplay`, `src/mcp/Atlantis.Mcp` and their existing contract tests | New typed read, admission and status capability. Expose the same shape in CLI and MCP. Record actual wire behavior in `docs/architecture/remote_protocol.md`. |
+| `src/connection/include/atlantis/connection/runtime_control.h` and adjacent Connection value/codec sources, `src/remote/{include,src}`, `src/cli/src/invocation.cpp`, `src/cli/src/command_layer.cpp`, `src/csharp/Atlantis.Gameplay`, `src/mcp/Atlantis.Mcp` and their existing contract tests | New typed read, admission and status capability. Expose the same shape in CLI and MCP. Record actual wire behavior in `docs/architecture/remote_protocol.md`. |
 | `src/runtime/{src,include/atlantis/runtime}` control host, application and scene-picking files, `tests/runtime` | Read current camera, physical extent and policy at the shared control boundary. Calculate bounded CPU center matches for live baked instances and test the scope, capacity and clipping. |
 | `src/editor_app/Atlantis.Editor/{MainWindow.cs,MainWindow.Menus.cs,MainWindow.Marquee.cs,EditorVisuals.cs,ViewportWindow.cs,ViewportMarqueePreview.cs,EditorSession.cs}`, `src/editor_app/Atlantis.Editor.Model/ViewportMarquee.cs` | Private viewport command, preview and gesture settlement. Reuse existing Worker ownership, visibility, selection and scroll/overlay paths. |
 | `src/editor_app/tests/Atlantis.Editor.Tests` | Register focused model and native checks, including GUI and shared Worker races. Use disposable scene/asset inputs, with no tracked Bistro input edits. |
@@ -61,8 +61,8 @@ Make a Windows rectangle gesture replace the current selection with the agreed s
 - The remaining planned checks include the shared CLI, the formal performance
   verdict, an oversized-scene scan budget fixture and additional Worker
   expiry cases such as late replies after a same-GUID replacement.
-- The shared CLI command's dispatch lives in `src/cli/src/command_layer.cpp`.
-  The draft awaits the narrow file-list approval for that source. The
+- The maintainer [approved adding `src/cli/src/command_layer.cpp`](https://github.com/slmao/Atlantis/pull/480#issuecomment-7258691127)
+  for dispatch and return of the approved shared rectangle read. The
   original joint approval remains recorded above.
 
 ## Rollback and completion

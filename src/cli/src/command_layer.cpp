@@ -2169,7 +2169,8 @@ Reply CommandLayer::run(std::span<const std::string_view> t, std::string_view li
     const std::string command = "runtime visibility";
     const auto usage = [&] { return failed(command, usageError(
         "runtime visibility status | clear GEN REV | set GEN REV [--hide GUID] [--lock GUID] [--keep GUID] | "
-        "pick GEN REV selection|alignment --origin X Y Z --direction X Y Z [<second ray>]")); };
+        "pick GEN REV selection|alignment --origin X Y Z --direction X Y Z [<second ray>] | "
+        "rectangle GEN REV WIDTH HEIGHT LEFT TOP RIGHT BOTTOM --camera <16 matrix values> FOV NEAR FAR")); };
     if (t.size() < 3) return usage();
     if (!control_) return failed(command, plainError("NoRuntimeControl", ErrorCategory::Runtime,
                                                       "this connection carries no Runtime control"));
@@ -2227,6 +2228,47 @@ Reply CommandLayer::run(std::span<const std::string_view> t, std::string_view li
       }
       const auto state = control_->setViewportVisibility(stamp, std::move(policy));
       return state.isOk() ? reply(viewportVisibilityJson(state.value())) : refusal(state.error());
+    }
+    if (t[2] == "rectangle") {
+      if (t.size() != 31 || t[11] != "--camera") return usage();
+      std::array<std::uint32_t, 6> pixels{};
+      for (std::size_t j = 0; j < pixels.size(); ++j) {
+        const auto n = parse(t[5 + j]);
+        if (!n || *n > UINT32_MAX) return usage();
+        pixels[j] = static_cast<std::uint32_t>(*n);
+      }
+      const auto matrix = parseFloats<16>(t, 12);
+      const auto lens = parseFloats<3>(t, 28);
+      if (!matrix || !lens) return usage();
+      const auto [width, height, left, top, right, bottom] = pixels;
+      const connection::ViewportRectangleRequest request{stamp, {*matrix, (*lens)[0], (*lens)[1], (*lens)[2]},
+                                                          width, height, {left, top, right, bottom}};
+      if (!request.valid()) return usage();
+      const auto result = control_->pickViewportRectangle(request);
+      if (result.isErr()) return refusal(result.error());
+      const auto& basis = result.value().basis;
+      auto data = Value::object();
+      data.set("viewport", viewportStampJson(basis.stamp));
+      auto camera = Value::object();
+      camera.set("worldMatrix", floatsJson(basis.camera.worldMatrix));
+      camera.set("fovYRadians", Value::number(basis.camera.fovYRadians));
+      camera.set("nearZ", Value::number(basis.camera.nearZ));
+      camera.set("farZ", Value::number(basis.camera.farZ));
+      data.set("camera", std::move(camera));
+      auto extent = Value::object();
+      extent.set("width", Value::number(static_cast<std::uint64_t>(basis.width)));
+      extent.set("height", Value::number(static_cast<std::uint64_t>(basis.height)));
+      data.set("extent", std::move(extent));
+      auto rectangle = Value::object();
+      rectangle.set("left", Value::number(static_cast<std::uint64_t>(basis.rectangle.left)));
+      rectangle.set("top", Value::number(static_cast<std::uint64_t>(basis.rectangle.top)));
+      rectangle.set("right", Value::number(static_cast<std::uint64_t>(basis.rectangle.right)));
+      rectangle.set("bottom", Value::number(static_cast<std::uint64_t>(basis.rectangle.bottom)));
+      data.set("rectangle", std::move(rectangle));
+      auto nodes = Value::array();
+      for (const auto& node : result.value().nodes) nodes.push(Value::string(text::formatEntity(node)));
+      data.set("nodes", std::move(nodes));
+      return reply(std::move(data));
     }
     if (t[2] != "pick" || (t.size() != 14 && t.size() != 22) ||
         (t[5] != "selection" && t[5] != "alignment") || (t[5] == "selection" && t.size() != 14))

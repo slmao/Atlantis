@@ -42,6 +42,7 @@ constexpr std::string_view kUsage =
     "  runtime raycast --origin <x> <y> <z> --direction <x> <y> <z>\n"
     "  runtime visibility status | set GEN REV [--hide GUID] [--lock GUID] [--keep GUID] | clear GEN REV\n"
     "  runtime visibility pick GEN REV selection|alignment --origin X Y Z --direction X Y Z [<second ray>]\n"
+    "  runtime visibility rectangle GEN REV WIDTH HEIGHT LEFT TOP RIGHT BOTTOM --camera <16 matrix values> FOV NEAR FAR\n"
     "  runtime alignment faces --origin <x> <y> <z> --direction <x> <y> <z> [<second ray>]\n"
     "  runtime camera navigation [GUID ...]\n"
     "  runtime overlay set <file|-> | runtime overlay select <guid>... | runtime overlay clear\n"

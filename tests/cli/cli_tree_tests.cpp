@@ -650,3 +650,32 @@ TEST_CASE("atlantis: runtime overlay set, select and clear, and runtime step --w
         "\n");
   std::filesystem::remove(file);
 }
+
+TEST_CASE("CLI rectangle forwards one strict basis and preserves typed refusals", "[cli][tree][marquee]") {
+  namespace c = atlantis::connection;
+  Cli cli(true);
+  constexpr std::string_view command =
+      "runtime visibility rectangle 4 8 160 90 10 12 50 40 --camera 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 1 0.125 16";
+  CHECK(cli.run(command) != 0);
+  CHECK(cli.out.str().find(R"json("code":"Unsupported")json") != std::string::npos);
+  int reads = 0;
+  cli.runtime.rectanglePick = [&](const c::ViewportRectangleRequest& request) {
+    ++reads;
+    CHECK(request.stamp == c::ViewportStamp{4, 8});
+    CHECK(request.width == 160);
+    CHECK(request.height == 90);
+    CHECK(request.rectangle == c::ViewportPixelRectangle{10, 12, 50, 40});
+    CHECK(request.camera.nearZ == 0.125f);
+    return c::ViewportRectangleResult::Ok({request, {}});
+  };
+  CHECK(cli.run(command) == 0);
+  CHECK(cli.out.str().find(R"json("nodes":[])json") != std::string::npos);
+  CHECK(cli.out.str().find(R"json("viewport":{"sceneGeneration":4,"revision":8})json") != std::string::npos);
+  CHECK(cli.run(std::string(command) + " extra") != 0);
+  CHECK(reads == 1);
+  cli.runtime.rectanglePick = [](const c::ViewportRectangleRequest&) {
+    return c::ViewportRectangleResult::Err({c::ViewportVisibilityError::StaleView});
+  };
+  CHECK(cli.run(command) != 0);
+  CHECK(cli.out.str().find(R"json("code":"StaleView")json") != std::string::npos);
+}

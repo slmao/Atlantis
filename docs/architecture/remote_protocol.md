@@ -1372,3 +1372,6 @@ not affect membership. In addition to existing hosted viewport refusals,
 `StaleView`, `TooManyMatches` and `ScanBudgetExceeded` return no partial
 results. The scan is limited to 32,768 baked node entries. See
 [ADR-0200](../adr/0200-hosted-viewport-marquee-query.md).
+
+The CLI exposes the same operation as
+`runtime visibility rectangle GEN REV WIDTH HEIGHT LEFT TOP RIGHT BOTTOM --camera <16 matrix values> FOV NEAR FAR`.
