@@ -53,3 +53,40 @@ only Redo available.
 The pre-checkout imported Bistro smoke exercised selection without group editing.
 That provenance intentionally disables the existing group Gizmo. The accepted
 movement results above come from the disposable hand-authored scene.
+
+## Build and verification
+
+The Windows release configuration used Visual Studio 18 x64, profiling with
+Tracy off and the pinned Bistro input. Vulkan validation used the explicit
+Khronos layer on the AMD Radeon RX 7900 XT. The native capture logs and Vulkan
+test logs had zero validation diagnostics. The formal performance run has its
+own final-candidate protocol and is pending.
+
+| Check | Result |
+| --- | --- |
+| Windows Release Runtime, Editor and shared clients | Build passed |
+| CTest Runtime CPU | 446 passed |
+| CTest Runtime GPU under Vulkan validation | 83 passed |
+| CTest image suite | 154 passed, provenance diagnostic skipped |
+| Native Remote | 90 cases and 2,301 assertions passed |
+| C# SDK codec and legacy refusal | 1,000 checks passed |
+| MCP | 2,799 checks passed |
+| Editor tests | 967 checks passed |
+| Android arm64 Debug build and packaging | `assembleDebug` passed |
+
+The final hosted smoke additionally confirmed a whole-request refusal on the
+65th match and separate refusals for stale camera, drawable extent and policy
+revision. It also covers short drag, out-of-bounds release, competing wheel and
+right press, native pre-release capture loss and drawable reflow. A queued
+Worker reply expired after a newer selection intent, while the unchanged
+control reply was accepted. See [shared-selection-smoke.json](shared-selection-smoke.json).
+
+The Android build used the installed CMake 3.31.6 and NDK r29. Packaging used
+the 107 cooked Windows inputs required by the existing Gradle task. The APK
+SHA-256 was
+`3feb0fb898c305ef3b983527ef02c97707c136f4345c7ff8ce04c2cdc3d44c74`.
+An initial packaging attempt lacked the build directory override. A concurrent
+attempt tried to hash a locked Windows test executable. A byte-for-byte copy
+of the cooked inputs avoided that unrelated file. Gradle's SDK default CMake
+3.22.1 then refused the project minimum. The passing build selected the
+installed 3.31.6 with local settings only.

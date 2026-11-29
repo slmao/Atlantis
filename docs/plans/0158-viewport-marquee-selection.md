@@ -51,6 +51,16 @@ Make a Windows rectangle gesture replace the current selection with the agreed s
   chairs selected, hidden and locked centers excluded, Esc preservation, and an
   exact restore of all three local positions by one Undo after one native group
   drag. [Both sets of native PNGs and readbacks](../images/0158-viewport-marquee-selection/).
+- Runtime CPU and Vulkan, image, native Remote, SDK, MCP, Editor and Android
+  build/package checks passed. The image suite skipped its provenance
+  diagnostic. The live hosted query refused the 65th match and stale camera,
+  extent and policy observations. The native gesture suite covered Escape,
+  short and out-of-bounds releases, wheel and right-button conflicts, actual
+  capture loss and reflow. A queued Worker result expired after a newer
+  selection intent.
+- The remaining planned checks include the shared CLI, the formal performance
+  verdict, an oversized-scene scan budget fixture and additional Worker
+  expiry cases such as late replies after a same-GUID replacement.
 - The shared CLI command's dispatch lives in `src/cli/src/command_layer.cpp`.
   The draft awaits the narrow file-list approval for that source. The
   original joint approval remains recorded above.

@@ -1,10 +1,13 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Numerics;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Atlantis.Editor.Model;
 using Atlantis.Gameplay;
@@ -22,6 +25,12 @@ namespace Atlantis.Editor.Tests;
 
 public static partial class Program
 {
+    [DllImport("user32.dll", EntryPoint = "SetCapture")]
+    private static extern nint CaptureForMarqueeTest(nint hwnd);
+
+    [DllImport("user32.dll", EntryPoint = "ReleaseCapture")]
+    private static extern bool ReleaseMarqueeTestCapture();
+
     private static int RunViewportMarqueeUi(string runtime, string evidence)
     {
         Directory.CreateDirectory(evidence);
@@ -395,9 +404,9 @@ public static partial class Program
         await BeginBox();
         if (Environment.GetEnvironmentVariable("ATLANTIS_0158_CAPTURE") == "1")
         {
-            string request = Path.Combine(evidence, "s2-preview");
-            File.WriteAllText(request + ".ready", Environment.ProcessId.ToString());
-            await NameUiWait(() => File.Exists(request + ".done"), "original checkpoint capture", 100);
+            string capture = Path.Combine(evidence, "s2-preview");
+            File.WriteAllText(capture + ".ready", Environment.ProcessId.ToString());
+            await NameUiWait(() => File.Exists(capture + ".done"), "original checkpoint capture", 100);
         }
         mouse_event(4, 0, 0, 0, 0);
         ++expectedRelease;
@@ -420,6 +429,81 @@ public static partial class Program
             ((CameraMatrices)Call("ViewportProjection", child)!).View.SequenceEqual(baseline) &&
             !Field<Button>("_undo").IsEnabled);
 
+        await ButtonPress(button);
+        await Move(left + 185, top + 205);
+        mouse_event(2, 0, 0, 0, 0);
+        await Task.Delay(80);
+        await Move(left + 187, top + 206);
+        mouse_event(4, 0, 0, 0, 0);
+        ++expectedRelease;
+        await NameUiWait(() => actualRelease == expectedRelease && release.Text == "Box selection canceled.",
+            "short drag tail is forwarded");
+        Verify("short drag retains the selection and history", selection.Node == awning &&
+            preview.GetValue(window) is null && !Field<Button>("_undo").IsEnabled);
+
+        await BeginBox();
+        await Move(left + child.Width + 8, top + 325);
+        mouse_event(4, 0, 0, 0, 0);
+        ++expectedRelease;
+        await NameUiWait(() => actualRelease == expectedRelease && release.Text == "Box selection canceled.",
+            "out-of-bounds release is forwarded under native capture");
+        Verify("out-of-bounds drop keeps the selection and history", selection.Node == awning &&
+            preview.GetValue(window) is null && !Field<Button>("_undo").IsEnabled);
+
+        await BeginBox();
+        mouse_event(0x800, 0, 0, 120, 0);
+        await NameUiWait(() => preview.GetValue(window) is null, "competing wheel dismisses the rectangle");
+        mouse_event(4, 0, 0, 0, 0);
+        ++expectedRelease;
+        await NameUiWait(() => actualRelease == expectedRelease, "canceled wheel gesture tail is forwarded");
+        Verify("competing wheel leaves selection and camera intact", selection.Node == awning &&
+            ((CameraMatrices)Call("ViewportProjection", child)!).View.SequenceEqual(baseline) &&
+            !Field<Button>("_undo").IsEnabled);
+
+        await BeginBox();
+        mouse_event(8, 0, 0, 0, 0);
+        await NameUiWait(() => preview.GetValue(window) is null, "competing right press dismisses the rectangle");
+        mouse_event(16, 0, 0, 0, 0);
+        mouse_event(4, 0, 0, 0, 0);
+        ++expectedRelease;
+        await NameUiWait(() => actualRelease == expectedRelease, "canceled right-button gesture tail is forwarded");
+        Verify("competing right press leaves selection and camera intact", selection.Node == awning &&
+            ((CameraMatrices)Call("ViewportProjection", child)!).View.SequenceEqual(baseline) &&
+            !Field<Button>("_undo").IsEnabled);
+
+        await BeginBox();
+        try
+        {
+            CaptureForMarqueeTest(hwnd);
+            await NameUiWait(() => preview.GetValue(window) is null, "capture transfers away before left release", 5);
+        }
+        finally
+        {
+            ReleaseMarqueeTestCapture();
+            mouse_event(4, 0, 0, 0, 0);
+            ++expectedRelease;
+        }
+        await NameUiWait(() => actualRelease == expectedRelease, "left release after native capture loss");
+        Verify("native pre-release capture loss keeps selection and history", selection.Node == awning &&
+            !Field<Button>("_undo").IsEnabled);
+
+        await BeginBox();
+        host.SetPhysicalSize((736, 414), window.RenderScaling);
+        try
+        {
+            await NameUiWait(() => preview.GetValue(window) is null, "drawable reflow dismisses the rectangle");
+        }
+        finally
+        {
+            mouse_event(4, 0, 0, 0, 0);
+        }
+        Verify("native drawable reflow keeps selection and history", selection.Node == awning &&
+            !Field<Button>("_undo").IsEnabled);
+        Verify("the fixed view can be restored after reflow", Call("StartFixedView", view, null, null) is true);
+        await NameUiWait(() => child.RuntimeChildHasExtent(768, 432) && Call("ViewportProjection", child) is CameraMatrices,
+            "restore checkpoint drawable and projection");
+        (left, top, _, _) = child.ScreenRect();
+
         Call("SetSelection", null, false);
         await NameUiWait(() => selection.Node is null && Field<GizmoSnapshot>("_gizmoShown")?.Node is null,
             "selectable surface no longer has an active Gizmo");
@@ -430,6 +514,9 @@ public static partial class Program
         await NameUiWait(() => selection.Node == awning && Field<GizmoSnapshot>("_gizmoShown")?.Node == awning,
             "ordinary native picking and the Gizmo resume");
         Verify("ordinary native click restored the same target and Gizmo", selection.Node == awning);
+        var primary = Field<EditorWorker>("_worker");
+        bool orbitAcknowledged = false;
+        primary.CameraAcked += _ => orbitAcknowledged = true;
         await Move(left + 100, top + 250);
         mouse_event(8, 0, 0, 0, 0);
         await Task.Delay(65);
@@ -438,6 +525,105 @@ public static partial class Program
         await NameUiWait(() => Call("ViewportProjection", child) is CameraMatrices orbit && !orbit.View.SequenceEqual(baseline),
             "ordinary orbit still changes the viewport after cancellation");
         Verify("native unarmed orbit keeps the selected target", selection.Node == awning);
+
+        await NameUiWait(() => orbitAcknowledged && child.RuntimeChildHasExtent(child.Width, child.Height),
+            "host acknowledges the orbit and presents the current drawable");
+        var stamp = Field<ViewportVisibility>("_viewportVisibility").Stamp;
+        var pose = Field<EditorCamera>("_camera").Pose();
+        var session = SessionFile.Read(runtime.SessionPath);
+        var request = new ViewportRectangleRequest(stamp, SceneReader.ToViewportCamera(pose),
+            (uint)child.Width, (uint)child.Height, new(0, 0, (uint)child.Width - 1, (uint)child.Height - 1));
+        var hostChecks = await Task.Run(() =>
+        {
+            using var peer = RemoteSession.Connect(session);
+            var moved = pose.WorldMatrix.ToArray();
+            moved[12] += 1;
+            return (
+                Capability: peer.Control.Status().SupportsViewportRectanglePick,
+                Limit: peer.Control.PickViewportRectangle(request).Error?.Code,
+                StaleCamera: peer.Control.PickViewportRectangle(request with
+                {
+                    Camera = request.Camera with { WorldMatrix = moved }
+                }).Error?.Code,
+                StaleExtent: peer.Control.PickViewportRectangle(request with { Width = request.Width + 1 }).Error?.Code,
+                StaleStamp: peer.Control.PickViewportRectangle(request with
+                {
+                    Stamp = stamp with { Revision = stamp.Revision + 1 }
+                }).Error?.Code);
+        });
+        Verify("live host refuses the full result on the 65th match", hostChecks.Capability &&
+            hostChecks.Limit == ViewportVisibilityError.TooManyMatches, hostChecks.Limit?.ToString() ?? "");
+        Verify("live host rejects a changed camera, drawable or policy revision",
+            hostChecks.StaleCamera == ViewportVisibilityError.StaleView &&
+            hostChecks.StaleExtent == ViewportVisibilityError.StaleView &&
+            hostChecks.StaleStamp == ViewportVisibilityError.StaleRevision,
+            hostChecks.ToString());
+
+        var projection = await Task.Run(() =>
+        {
+            using var peer = RemoteSession.Connect(session);
+            var apply = peer.Authoring.ApplyTracked();
+            if (!apply.IsOk) throw new InvalidOperationException("Fixture Apply refused.");
+            return apply.Value.DocumentRevision;
+        });
+        await NameUiWait(() => Field<ViewportVisibility>("_viewportVisibility") is { Presented: true } sampled &&
+            sampled.Stamp.SceneGeneration > stamp.SceneGeneration && primary.NavigationGeneration == sampled.Stamp.SceneGeneration,
+            "new Apply generation presented");
+        var settledCamera = Field<EditorCamera>("_camera").Pose();
+        var small = request with
+        {
+            Stamp = Field<ViewportVisibility>("_viewportVisibility").Stamp,
+            Camera = SceneReader.ToViewportCamera(settledCamera),
+            Width = (uint)child.Width,
+            Height = (uint)child.Height,
+            Rectangle = new(10, 10, 14, 14),
+        };
+        using var log = new EditorLog(Path.Combine(evidence, "reply-race-worker.log"));
+        var dispatch = new ConcurrentQueue<Action>();
+        using var probe = new EditorWorker(session, dispatch.Enqueue, log);
+        bool opened = false;
+        probe.DocumentOpened += _ => opened = true;
+        probe.SetViewportExtent(child.Width, child.Height);
+        probe.Start();
+        probe.ProbeHostedVisibility();
+        MarqueeIntent? intent = null;
+        void DrainUi()
+        {
+            while (dispatch.TryDequeue(out var work)) work();
+        }
+        await NameUiWait(() =>
+        {
+            DrainUi();
+            return opened && (intent = probe.CaptureMarqueeIntent(small, 0, 0)) is not null;
+        }, "second Worker opens the confirmed projection");
+        bool complete = false, received = false;
+        string? refusal = null;
+        void CheckReply(IReadOnlyList<(EntityGuid Node, object Identity)>? nodes, string? message)
+        {
+            received = nodes is not null;
+            refusal = message;
+            complete = true;
+        }
+        probe.PickMarquee(intent!, CancellationToken.None, CheckReply);
+        await NameUiWait(() =>
+        {
+            DrainUi();
+            return complete;
+        }, "ordinary Worker return matches its confirmed projection");
+        Verify("Worker accepts a current rectangle reply", received, $"document revision {projection} " + refusal);
+        complete = false;
+        probe.PickMarquee(intent!, CancellationToken.None, CheckReply);
+        await NameUiWait(() => !dispatch.IsEmpty, "a Worker reply is queued without consuming it");
+        probe.ShowSelection([awning], 1);
+        await NameUiWait(() =>
+        {
+            DrainUi();
+            return complete;
+        }, "queued reply consumed after a newer selection intent");
+        Verify("late Worker result keeps the newer selection intent", !received &&
+            refusal?.Contains("changed", StringComparison.Ordinal) == true, refusal ?? "");
+
+
 
     }
 }
