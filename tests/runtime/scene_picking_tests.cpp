@@ -409,6 +409,9 @@ TEST_CASE("rectangle matches retained centers before perspective division", "[ru
   auto inside = [&] { return rectangleContainsMeshCenter(geometry, world, identity, identity, request); };
 
   CHECK(inside());  // Part of the cube is outside. Its center lands on inclusive edges.
+  world[14] = 0.5f;
+  CHECK(inside());  // A second center under the same screen pixel also matches when behind it.
+  world[14] = 0;
   world[12] = -0.001f;
   CHECK_FALSE(inside());  // A visible edge alone is insufficient.
   world[12] = 0.5f;

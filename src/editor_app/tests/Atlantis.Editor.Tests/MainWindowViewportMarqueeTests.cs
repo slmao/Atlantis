@@ -623,6 +623,34 @@ public static partial class Program
         Verify("late Worker result keeps the newer selection intent", !received &&
             refusal?.Contains("changed", StringComparison.Ordinal) == true, refusal ?? "");
 
+        DrainUi();
+        var replacementIntent = probe.CaptureMarqueeIntent(small, 0, 1)!;
+        Verify("replacement test begins on a live Worker observation", replacementIntent is not null);
+        complete = false;
+        probe.PickMarquee(replacementIntent!, CancellationToken.None, CheckReply);
+        await NameUiWait(() => !dispatch.IsEmpty, "replacement test holds an already queued Worker reply");
+        await Task.Run(() =>
+        {
+            using var peer = RemoteSession.Connect(session);
+            var before = peer.Authoring.DocumentState().Value!.Token;
+            peer.Authoring.SubmitTransaction([new DestroyNode(awning), new CreateNode(awning, 0, []),
+                new SetNodeName(awning, "Replaced marquee fixture")]);
+            var after = peer.Authoring.DocumentState().Value!.Token;
+            if (after.DocumentRevision != before.DocumentRevision + 1 ||
+                !peer.Authoring.ListNodes().Value.Any(row => row.Node == awning && row.Name == "Replaced marquee fixture"))
+                throw new InvalidOperationException("Same-GUID replacement did not settle.");
+        });
+        await NameUiWait(() => !probe.IsHierarchyObservationCurrent(replacementIntent!.Lifetime, replacementIntent.Observation),
+            "Worker sees the replacement while the old UI reply is held");
+        await NameUiWait(() =>
+        {
+            DrainUi();
+            return complete;
+        }, "old response settles after same-GUID replacement");
+        Verify("the old Worker result rejects a replacement with the same GUID", !received &&
+            refusal?.Contains("changed", StringComparison.Ordinal) == true, refusal ?? "");
+
+
 
 
     }

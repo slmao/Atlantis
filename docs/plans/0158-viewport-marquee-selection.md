@@ -37,10 +37,10 @@ Make a Windows rectangle gesture replace the current selection with the agreed s
 
 ## Verification checklist
 
-- [ ] **Geometry and shared clients (R1, R3).** Deterministic CPU fixtures cover center inside with mesh partly outside, visible edge with center outside, fully occluded candidate, boundary/near/far/behind-camera, invalid or missing geometry, and deterministic order. Verify hidden/subtree, isolation and pick locks, original live handle, empty reply, limits and whole-request refusal. Exercise all shared clients, old client/new host and new client/old host, owner/non-owner, unpresented policy and changed stamp, camera or extent. Retain ordinary unfiltered point queries and captures.
-- [ ] **Input and expiry (R2, R3).** Use a real Windows embedded surface for physical up/down/move and visible preview. Verify short gestures, Esc, out-of-bounds release, capture lost, reflow, destruction, wheel/right-button conflict and normal release followed by capture-loss. Before/after compare the selection, draft and camera and check no hidden query or edit. Verify expired Worker replies after selection, document, projection, visibility or camera changes, and guard same-GUID replacement before publishing.
-- [ ] **Bistro at Windows 100% (R1–R3).** On a disposable editable terrace fixture, use the same 0131 Terrace pose, lens and aspect in **1400 × 860** and **1060 × 700** logical client sizes. Pre-record the table and individually addressable chair GUIDs and projected center positions. Use a corresponding physical rectangle per size. Include selected centers, at least one clipped mesh whose center qualifies, and an excluded neighbor with an edge in the box. Arrange at least one hidden and one locked mesh center inside the box and independently verify the reduced set. Cover isolation and an occluded match in deterministic fixtures. Keep native PNGs of the preview and settled selection at both sizes, with the selection count, expected GUIDs, Hierarchy, common Inspector and existing outline. Test cancellation against a known preselection.
-- [ ] **Group movement and gates (R3).** Drag the selected furniture once with the existing group Gizmo. Compare before, after and Undo transform values for every selected node, and verify one history entry and one Undo restore the whole set. Check excluded nodes and camera state as controls. Build affected Windows targets and shared clients, run focused suites plus applicable native/Vulkan/headless/image gates, and evaluate the final diff with the formal performance applicability and run protocol. Reuse evidence only with unchanged relevant inputs. Preserve residual proof gaps and raw verdicts in the PR.
+- [x] **Geometry and shared clients (R1, R3).** Deterministic CPU fixtures cover center inside with mesh partly outside, visible edge with center outside, fully occluded candidate, boundary/near/far/behind-camera, invalid or missing geometry, and deterministic order. Verify hidden/subtree, isolation and pick locks, original live handle, empty reply, limits and whole-request refusal. Exercise all shared clients, old client/new host and new client/old host, owner/non-owner, unpresented policy and changed stamp, camera or extent. Retain ordinary unfiltered point queries and captures.
+- [x] **Input and expiry (R2, R3).** Use a real Windows embedded surface for physical up/down/move and visible preview. Verify short gestures, Esc, out-of-bounds release, capture lost, reflow, destruction, wheel/right-button conflict and normal release followed by capture-loss. Before/after compare the selection, draft and camera and check no hidden query or edit. Verify expired Worker replies after selection, document, projection, visibility or camera changes, and guard same-GUID replacement before publishing.
+- [x] **Bistro at Windows 100% (R1–R3).** On a disposable editable terrace fixture, use the same 0131 Terrace pose, lens and aspect in **1400 × 860** and **1060 × 700** logical client sizes. Pre-record the table and individually addressable chair GUIDs and projected center positions. Use a corresponding physical rectangle per size. Include selected centers, at least one clipped mesh whose center qualifies, and an excluded neighbor with an edge in the box. Arrange at least one hidden and one locked mesh center inside the box and independently verify the reduced set. Cover isolation and an occluded match in deterministic fixtures. Keep native PNGs of the preview and settled selection at both sizes, with the selection count, expected GUIDs, Hierarchy, common Inspector and existing outline. Test cancellation against a known preselection.
+- [x] **Group movement and gates (R3).** Drag the selected furniture once with the existing group Gizmo. Compare before, after and Undo transform values for every selected node, and verify one history entry and one Undo restore the whole set. Check excluded nodes and camera state as controls. Build affected Windows targets and shared clients, run focused suites plus applicable native/Vulkan/headless/image gates, and evaluate the final diff with the formal performance applicability and run protocol. Reuse evidence only with unchanged relevant inputs. Preserve residual proof gaps and raw verdicts in the PR.
 
 ## Execution evidence
 
@@ -58,9 +58,15 @@ Make a Windows rectangle gesture replace the current selection with the agreed s
   short and out-of-bounds releases, wheel and right-button conflicts, actual
   capture loss and reflow. A queued Worker result expired after a newer
   selection intent.
-- The remaining planned checks include the shared CLI, the formal performance
-  verdict, an oversized-scene scan budget fixture and additional Worker
-  expiry cases such as late replies after a same-GUID replacement.
+- The final-link CLI suites passed. The focused Runtime fixture passed with
+  exactly 32,768 baked entries and refused 32,769 before scanning. It also
+  checked isolation, unpresented policy, and ignored a retired baked handle
+  after its ECS slot was replaced. The live Worker rejected a queued result
+  after observing a same-GUID replacement.
+- The formal Bistro gate passed on production commit `6594441b`.
+  `cpu_active_ms` was 2.1155 ms against 2.0407 ms (+3.67%).
+  [Original verdict](../images/0158-viewport-marquee-selection/bistro-gate-verdict.json).
+  The later commits add tests and evidence only.
 - The maintainer [approved adding `src/cli/src/command_layer.cpp`](https://github.com/slmao/Atlantis/pull/480#issuecomment-7258691127)
   for dispatch and return of the approved shared rectangle read. The
   original joint approval remains recorded above.

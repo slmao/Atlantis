@@ -120,6 +120,16 @@
       "Name": "late Worker result keeps the newer selection intent",
       "Ok": true,
       "Detail": "The scene or viewport changed. Arm Box Select again."
+    },
+    {
+      "Name": "replacement test begins on a live Worker observation",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "the old Worker result rejects a replacement with the same GUID",
+      "Ok": true,
+      "Detail": "The scene or viewport changed. Arm Box Select again."
     }
   ]
 }
