@@ -227,13 +227,16 @@ namespace ac = atlantis::connection::authoring;
   }
   if (method == "authoring.documentState") {
     if (!p.isObject()) return bad("expected document state parameters");
-    const auto* withEnvironment = p.find("withEnvironment");
-    if ((withEnvironment && (!withEnvironment->isBool() || !withEnvironment->asBool() || p.asObject().size() != 1)) ||
-        (!withEnvironment && !p.asObject().empty())) return bad("expected empty parameters or withEnvironment");
-    const auto state = withEnvironment ? authoring.documentStateWithEnvironment() : authoring.documentState();
+    const auto* environment = p.find("withEnvironment");
+    const auto* fingerprint = p.find("withSourceFingerprint");
+    const auto* option = environment ? environment : fingerprint;
+    if (p.asObject().size() != (option ? 1u : 0u) || (option && (!option->isBool() || !option->asBool())))
+      return bad("expected empty parameters, withEnvironment or withSourceFingerprint");
+    const auto state = environment ? authoring.documentStateWithEnvironment() :
+        fingerprint ? authoring.documentStateWithSourceFingerprint() : authoring.documentState();
     if (state.isErr()) return Outcome::Err("unknown method " + std::string(method));
     Value reply = Value::object();
-    reply.set("ok", state.value() ? codec::encode(*state.value()) : Value());
+    reply.set("ok", state.value() ? codec::encode(*state.value(), fingerprint != nullptr) : Value());
     return Outcome::Ok(std::move(reply));
   }
   if (method == "authoring.saveIfCurrent" || method == "authoring.reopenIfCurrent") {

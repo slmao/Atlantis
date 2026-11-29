@@ -1,9 +1,9 @@
 # ADR 0201 — Named Selection Source Identity
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-11-30
 - **Deciders:** Atlantis maintainer
-- **Acceptance:** Pending joint review
+- **Acceptance:** [Joint decision on `9d22f3c0`](https://github.com/slmao/Atlantis/pull/481#issuecomment-7259528866), merged as `6c4a5701`
 - **Related Spec:** [Spec 0159](../specs/0159-named-selection-sets.md)
 - **Related decisions:** [ADR-0097](0097-guid-keyed-asset-and-entity-identity.md), [ADR-0106](0106-attachable-runtime-transport-and-control.md), [ADR-0129](0129-authoring-document-ownership.md), [ADR-0171](0171-authoring-recovery-copy.md)
 

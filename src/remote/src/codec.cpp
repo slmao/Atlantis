@@ -3298,7 +3298,7 @@ std::optional<authoring::DocumentToken> decodeDocumentToken(const Value& value) 
   return authoring::DocumentToken{*guid, *revision};
 }
 
-Value encode(const authoring::DocumentState& state) {
+Value encode(const authoring::DocumentState& state, bool withSourceFingerprint) {
   Value out = encode(state.token);
   out.set("scene", encodeAsset(state.scene));
   out.set("source", Value::string(state.source));
@@ -3306,12 +3306,15 @@ Value encode(const authoring::DocumentState& state) {
   out.set("lastPersistedRevision", Value::number(state.lastPersistedRevision));
   out.set("dirty", Value::boolean(state.dirty));
   if (state.environment) out.set("environment", encodeEnvironmentChoice(*state.environment));
+  if (withSourceFingerprint) out.set("sourceFingerprint", state.sourceFingerprint ? Value::string(*state.sourceFingerprint) : Value{});
   return out;
 }
 
-std::optional<authoring::DocumentState> decodeDocumentState(const Value& value) {
+std::optional<authoring::DocumentState> decodeDocumentState(const Value& value, bool withSourceFingerprint) {
   const auto* environment = value.find("environment");
-  if (!value.isObject() || value.asObject().size() != (environment ? 8u : 7u)) return std::nullopt;
+  const auto* fingerprint = value.find("sourceFingerprint");
+  if (!value.isObject() || value.asObject().size() != (environment || withSourceFingerprint ? 8u : 7u) ||
+      (fingerprint != nullptr) != withSourceFingerprint || (environment && withSourceFingerprint)) return std::nullopt;
   const auto choice = environment ? decodeEnvironmentChoice(*environment) : std::nullopt;
   if (environment && !choice) return std::nullopt;
   const auto token = decodeDocumentToken(value);
@@ -3329,9 +3332,17 @@ std::optional<authoring::DocumentState> decodeDocumentState(const Value& value) 
     return std::nullopt;
   const auto type = provenance->asString();
   if (type != "Imported" && type != "HandAuthored") return std::nullopt;
+  std::optional<std::string> digest;
+  if (fingerprint && !fingerprint->isNull()) {
+    if (!fingerprint->isString() || type != "HandAuthored" || fingerprint->asString().size() != 64 ||
+        !std::ranges::all_of(fingerprint->asString(), [](char c) {
+          return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+        })) return std::nullopt;
+    digest = fingerprint->asString();
+  }
   return authoring::DocumentState{*token, *guid, source->asString(),
       type == "Imported" ? authoring::Provenance::Imported : authoring::Provenance::HandAuthored, *revision,
-      dirty->asBool(), choice};
+      dirty->asBool(), choice, std::move(digest)};
 }
 
 std::optional<authoring::DocumentError> decodeDocumentError(const Value& value, bool saving) {

@@ -1086,6 +1086,8 @@ internal sealed partial class ToolRegistry(IAtlantisSession session)
     {
         bool reading = method == "authoring.documentState", saving = method == "authoring.saveIfCurrent";
         bool withEnvironment = reading && parameters.Find("withEnvironment") is { IsBool: true, AsBool: true };
+        bool withFingerprint = reading && parameters.Find("withSourceFingerprint") is { IsBool: true, AsBool: true };
+        if (withEnvironment && withFingerprint) return Error("InvalidArguments: choose one document-state option");
         if (withEnvironment && !SupportsSceneEnvironment()) return Error("Unsupported: scene environment");
         var expected = parameters.Find("expected");
         var token = expected is null ? null : Codec.DecodeDocumentToken(expected);
@@ -1102,11 +1104,11 @@ internal sealed partial class ToolRegistry(IAtlantisSession session)
             return Error(reading ? error.Message :
                 error.Message + (mayHaveSent ? unknown : $" {method} was not sent."));
         }
-        if (Codec.DocumentRpcRefusal(reply, method) is { } refusal) return Error(refusal.ToString());
+        if (Codec.DocumentRpcRefusal(reply, method, withFingerprint) is { } refusal) return Error(refusal.ToString());
         if (Codec.DocumentResult(reply) is { } result)
         {
             if (result.Find("ok") is { } ok &&
-                (reading && ok.IsNull || Codec.DecodeDocumentState(ok) is { } state &&
+                (reading && ok.IsNull || Codec.DecodeDocumentState(ok, withFingerprint) is { } state &&
                     (reading ? state.Environment.HasValue == withEnvironment : Codec.ValidDocumentReceipt(state, token, saving))))
                 return Forward(result, false);
             if (!reading && result.Find("err") is { } err && Codec.DecodeDocumentError(err, saving) is not null)

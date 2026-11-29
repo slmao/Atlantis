@@ -1,12 +1,12 @@
 # Spec 0159 — Named Selection Sets V1
 
-- **Status:** In Review
+- **Status:** Approved
 - **Author:** Codex
 - **Created:** 2026-11-30
 - **Design baseline:** `870986ad` on `main`, maintainer merge of [PR #480](https://github.com/slmao/Atlantis/pull/480).
 - **Related Plan:** [Plan 0159](../plans/0159-named-selection-sets.md)
-- **Related ADR:** [ADR-0201](../adr/0201-named-selection-source-identity.md) (Proposed)
-- **Approval:** Pending joint review.
+- **Related ADR:** [ADR-0201](../adr/0201-named-selection-source-identity.md) (Accepted)
+- **Approval:** J1–J4 and implementation through S4 approved for `9d22f3c0` in [PR #481](https://github.com/slmao/Atlantis/pull/481#issuecomment-7259528866), merged by the maintainer as `6c4a5701`.
 
 ## Summary and motivation
 

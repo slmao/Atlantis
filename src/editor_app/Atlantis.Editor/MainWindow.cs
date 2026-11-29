@@ -736,9 +736,10 @@ public sealed partial class MainWindow : Window
             _duplicate, _destroy, _toRoot, _pickUp, _moveHere, _moveUp, _moveDown));
         structuralButtons.MaxHeight = 130;
         _batchRename.Click += (_, _) => OpenBatchRename();
-        var structural = EditorVisuals.Stack(4, structuralButtons, _batchRename, BuildVisibilityHierarchyActions(),
+        var structural = EditorVisuals.Stack(4, BuildNamedSelectionAction(), structuralButtons, _batchRename,
+            BuildVisibilityHierarchyActions(),
             EditorVisuals.Actions(_prefabName, _savePrefab), _duplicateState);
-        var actions = new ToggleButton { Content = "Actions" };
+        var actions = _hierarchyActions;
         structural.IsVisible = false;
         actions.IsCheckedChanged += (_, _) => structural.IsVisible = actions.IsChecked == true;
         var hierarchy = new DockPanel { Background = EditorVisuals.Pane };
@@ -6681,7 +6682,8 @@ public sealed partial class MainWindow : Window
         {
             if (_leaveArmed || _leaveInProgress || _recoveryDecision || _shuttingDown || !IsActive ||
                 (_reopen.IsFocused || _reviewRecovery.IsFocused || _resetWorkspaceLayout.IsFocused ||
-                    _selectionBack.IsFocused || _selectionForward.IsFocused || _boxSelect.IsFocused) && _sceneInput?.Box == box) return;
+                    _selectionBack.IsFocused || _selectionForward.IsFocused || _boxSelect.IsFocused ||
+                    _namedSelectionsAction.IsFocused) && _sceneInput?.Box == box) return;
             if (TopLevel.GetTopLevel(box) != this) return;
             if (ReferenceEquals(_sceneInput?.Box, box)) _sceneInput = null;
             settle();

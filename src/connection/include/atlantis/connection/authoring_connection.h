@@ -399,6 +399,7 @@ struct DocumentState {
   std::uint64_t lastPersistedRevision = 0;
   bool dirty = false;
   std::optional<SceneEnvironmentChoice> environment{};  // present only in opted-in readback
+  std::optional<std::string> sourceFingerprint{};  // last successful Open or Save, opted-in read only
   friend bool operator==(const DocumentState&, const DocumentState&) = default;
 };
 enum class DocumentError : std::uint8_t {
@@ -642,6 +643,10 @@ class AuthoringConnection {
   }
   [[nodiscard]] virtual Result<std::optional<authoring::DocumentState>, authoring::DocumentFailure>
   documentStateWithEnvironment() const {
+    return decltype(documentState())::Err({authoring::DocumentError::Unsupported});
+  }
+  [[nodiscard]] virtual Result<std::optional<authoring::DocumentState>, authoring::DocumentFailure>
+  documentStateWithSourceFingerprint() const {
     return decltype(documentState())::Err({authoring::DocumentError::Unsupported});
   }
   virtual Result<authoring::DocumentState, authoring::DocumentFailure>

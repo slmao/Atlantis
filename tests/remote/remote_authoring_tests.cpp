@@ -240,7 +240,8 @@ TEST_CASE("remote authoring: guarded persistence on two clients", "[remote][auth
   auto& b = second->authoring();
   REQUIRE_FALSE(a.documentState().value());
   const auto state = a.reopenIfCurrent(std::nullopt).value();
-  roundTrips(state, &codec::decodeDocumentState);
+  roundTrips(state, [](const auto& v) { return codec::decodeDocumentState(v); });
+  CHECK(b.documentStateWithSourceFingerprint().value() == state);
   REQUIRE(b.documentState().value() == state);
   CHECK(b.reopenIfCurrent(std::nullopt).error().error == ac::DocumentError::StaleDocument);
   (void)b.submit(ac::SetProperty{{node(3), kLight, kIntensity}, 7.0f});

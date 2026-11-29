@@ -249,6 +249,18 @@ TEST_CASE("cli scene: inspect shared target types without opening the document",
   CHECK(text.cli.out.str().find("target=material") != std::string::npos);
 }
 
+TEST_CASE("cli scene: source fingerprint is opt-in", "[cli][scene][persistence]") {
+  SceneCli scene(/*json=*/true);
+  REQUIRE(scene.run("scene document-state --with-source-fingerprint") == 0);
+  CHECK(member(scene.envelope(), "result") == "null");
+  REQUIRE(scene.run("scene reopen-if-current --if-absent") == 0);
+  REQUIRE(scene.run("scene document-state") == 0);
+  CHECK_FALSE(scene.envelope().find("result")->find("sourceFingerprint"));
+  REQUIRE(scene.run("scene document-state --with-source-fingerprint") == 0);
+  CHECK(member(*scene.envelope().find("result"), "sourceFingerprint") == "null");
+  CHECK(scene.run("scene document-state --with-source-fingerprint extra") != 0);
+}
+
 TEST_CASE("cli scene: guarded persistence leaves rejected revisions untouched", "[cli][scene][persistence]") {
   SceneCli scene;
   REQUIRE(scene.run("scene document-state") == 0);

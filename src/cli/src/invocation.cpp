@@ -91,7 +91,7 @@ constexpr std::string_view kUsage =
     "  scene prefab-sync <root> <document> <revision> <source-sha256> [prefab-to-instantiate]\n"
     "  scene prefab-replay <root> <document> <revision> <before-json> <after-json>\n"
     "  scene create-prefab <name> <node-guid> <document-guid> <revision>\n"
-    "  scene document-state | scene save-if-current <document-id> <revision>\n"
+    "  scene document-state [--with-source-fingerprint] | scene save-if-current <document-id> <revision>\n"
     "  scene reopen-if-current <document-id> <revision> | scene reopen-if-current --if-absent\n"
     "  scene environment [<inherit|asset-guid> <document-id> <revision>]\n"
     "  scene recovery-status [copy-id]\n"

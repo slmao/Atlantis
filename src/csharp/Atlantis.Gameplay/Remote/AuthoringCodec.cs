@@ -538,11 +538,13 @@ public static partial class Codec
             ? new A.SceneEnvironmentChoice(asset) : null;
     }
 
-    public static A.DocumentState? DecodeDocumentState(JsonValue value)
+    public static A.DocumentState? DecodeDocumentState(JsonValue value, bool withSourceFingerprint = false)
     {
         JsonValue? field = value.Find("environment");
+        var fingerprint = value.Find("sourceFingerprint");
         A.SceneEnvironmentChoice? environment = field is null ? null : DecodeEnvironmentChoice(field);
-        if ((field is not null && environment is null) || !Exact(value, field is null ? 7 : 8) ||
+        if ((fingerprint is not null) != withSourceFingerprint || (withSourceFingerprint && field is not null) ||
+            (field is not null && environment is null) || !Exact(value, field is not null || withSourceFingerprint ? 8 : 7) ||
             DecodeDocumentToken(value) is not { } token ||
             value.Find("scene") is not { IsString: true } scene || DecodeAsset(scene) is not AssetGuid guid ||
             guid.IsNil || guid.ToString() != scene.AsString ||
@@ -551,12 +553,28 @@ public static partial class Codec
             value.Find("lastPersistedRevision") is not { } last || DecodeUInt64(last) is not ulong persisted ||
             value.Find("dirty") is not { IsBool: true } dirty || persisted == 0 || persisted > token.DocumentRevision ||
             (persisted == token.DocumentRevision && dirty.AsBool)) return null;
+        string? digest = null;
+        if (fingerprint is { IsNull: false })
+        {
+            if (!fingerprint.IsString || provenance.AsString != "HandAuthored" || !ValidSourceFingerprint(fingerprint.AsString))
+                return null;
+            digest = fingerprint.AsString;
+        }
         return provenance.AsString switch
         {
-            "HandAuthored" => new(token, guid, source.AsString, A.Provenance.HandAuthored, persisted, dirty.AsBool) { Environment = environment },
+            "HandAuthored" => new(token, guid, source.AsString, A.Provenance.HandAuthored, persisted, dirty.AsBool)
+                { Environment = environment, SourceFingerprint = digest },
             "Imported" => new(token, guid, source.AsString, A.Provenance.Imported, persisted, dirty.AsBool) { Environment = environment },
             _ => null
         };
+    }
+
+    public static bool ValidSourceFingerprint(string value)
+    {
+        if (value.Length != 64) return false;
+        foreach (char c in value)
+            if (c is not (>= '0' and <= '9' or >= 'a' and <= 'f')) return false;
+        return true;
     }
 
     public static bool ValidDocumentReceipt(A.DocumentState state, A.DocumentToken? token, bool saving)
@@ -577,13 +595,17 @@ public static partial class Codec
             _ => null
         };
 
-    public static A.DocumentError? DocumentRpcRefusal(JsonValue reply, string method)
+    public static A.DocumentError? DocumentRpcRefusal(JsonValue reply, string method, bool withSourceFingerprint = false)
     {
         if (reply.Find("result") is not null || reply.Find("error") is not { } error) return null;
         if (error.Find("code") is { IsString: true, AsString: "NoAuthoring" }) return A.DocumentError.NoAuthoring;
         if (error.Find("code") is not { IsString: true, AsString: "BadRequest" } ||
             error.Find("message") is not { IsString: true } message) return null;
-        return message.AsString == "unknown method " + method ? A.DocumentError.Unsupported : A.DocumentError.InvalidRequest;
+        return message.AsString == "unknown method " + method ||
+            (withSourceFingerprint && method == "authoring.documentState" &&
+                message.AsString is "malformed or missing expected empty parameters" or
+                    "malformed or missing expected empty parameters or withEnvironment")
+            ? A.DocumentError.Unsupported : A.DocumentError.InvalidRequest;
     }
 
     public static JsonValue? DocumentResult(JsonValue reply) =>

@@ -1,0 +1,130 @@
+{
+  "exit": 0,
+  "checks": [
+    {
+      "Name": "Windows profile at 100%",
+      "Ok": true,
+      "Detail": "1060, 700"
+    },
+    {
+      "Name": "fixture apply accepted for visibility authoring",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "an independent raycast identifies the awning\u0027s physical pixel",
+      "Ok": true,
+      "Detail": "102, 63"
+    },
+    {
+      "Name": "native group matches Hierarchy and common Inspector",
+      "Ok": true,
+      "Detail": "64f94ec6-4ce3-8c07-bcef-49577cc7a2ca,64f94ec3-c9e3-8c07-bcef-49577cc60f32,64f94eca-d2e3-8c07-bcef-49577cca2c7a"
+    },
+    {
+      "Name": "clean source witness is available",
+      "Ok": true,
+      "Detail": "5c197e53ba31cef9e0492b259de72de00d67ccab4bc8a4ccb8515ddde4721738"
+    },
+    {
+      "Name": "the restore consumption guard retires stale document, row observation, visibility and projection",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "awning is the sole selected Hierarchy row",
+      "Ok": true,
+      "Detail": "3fe35ed7-7733-8bdf-8475-c9c83397143f"
+    },
+    {
+      "Name": "newer native pick retires the prior selection intent",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "named set listed",
+      "Ok": true,
+      "Detail": "Terrace table and chairs - compact 013941"
+    },
+    {
+      "Name": "restore keeps document and projection",
+      "Ok": true,
+      "Detail": "revision 1 projection 1"
+    },
+    {
+      "Name": "awning is the sole selected Hierarchy row",
+      "Ok": true,
+      "Detail": "3fe35ed7-7733-8bdf-8475-c9c83397143f"
+    },
+    {
+      "Name": "named set listed",
+      "Ok": true,
+      "Detail": "Terrace table and chairs - compact 013941"
+    },
+    {
+      "Name": "filtered restore preserves selection and search",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "protected draft retains focus, text and selection",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "fixture Apply accepted",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "awning is the sole selected Hierarchy row",
+      "Ok": true,
+      "Detail": "3fe35ed7-7733-8bdf-8475-c9c83397143f"
+    },
+    {
+      "Name": "named set listed",
+      "Ok": true,
+      "Detail": "Terrace table and chairs - compact 013941"
+    },
+    {
+      "Name": "reopen restores the persisted set",
+      "Ok": true,
+      "Detail": "64f94ec6-4ce3-8c07-bcef-49577cc7a2ca,64f94ec3-c9e3-8c07-bcef-49577cc60f32,64f94eca-d2e3-8c07-bcef-49577cca2c7a"
+    },
+    {
+      "Name": "awning is the sole selected Hierarchy row",
+      "Ok": true,
+      "Detail": "3fe35ed7-7733-8bdf-8475-c9c83397143f"
+    },
+    {
+      "Name": "named set listed",
+      "Ok": true,
+      "Detail": "Terrace table and chairs - compact 013941"
+    },
+    {
+      "Name": "unapplied authoring change requires explicit Apply and preserves selection",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "fixture Apply accepted",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "named set listed",
+      "Ok": true,
+      "Detail": "Terrace table and chairs - compact 013941"
+    },
+    {
+      "Name": "a missing member preserves the awning and all edit state",
+      "Ok": true,
+      "Detail": "64f94ec6-4ce3-8c07-bcef-49577cc7a2ca"
+    },
+    {
+      "Name": "delete requires a separate confirmation",
+      "Ok": true,
+      "Detail": ""
+    }
+  ]
+}
