@@ -1119,6 +1119,7 @@ Value encode(const connection::RuntimeStatus& status) {
   if (status.supportsNormalRoughnessDiagnosticCapture)
     out.set("supportsNormalRoughnessDiagnosticCapture", Value::boolean(true));
   if (status.supportsGlassDiagnosticCapture) out.set("supportsGlassDiagnosticCapture", Value::boolean(true));
+  if (status.supportsViewportRectanglePick) out.set("supportsViewportRectanglePick", Value::boolean(true));
   if (status.supportsMetallicEnvironmentDiagnosticCapture)
     out.set("supportsMetallicEnvironmentDiagnosticCapture", Value::boolean(true));
   return out;
@@ -1155,6 +1156,7 @@ std::optional<connection::RuntimeStatus> decodeStatus(const Value& value) {
   const auto* normalRoughness = value.find("supportsNormalRoughnessDiagnosticCapture");
   const auto* glass = value.find("supportsGlassDiagnosticCapture");
   const auto* metallicEnvironment = value.find("supportsMetallicEnvironmentDiagnosticCapture");
+  const auto* rectangle = value.find("supportsViewportRectanglePick");
   return connection::RuntimeStatus{paused->asBool(), *f, *s, generation,
                                    renderLook && renderLook->isBool() && renderLook->asBool(),
                                    extent && extent->isBool() && extent->asBool(),
@@ -1162,7 +1164,8 @@ std::optional<connection::RuntimeStatus> decodeStatus(const Value& value) {
                                    shadow && shadow->isBool() && shadow->asBool(), environment,
                                    normalRoughness && normalRoughness->isBool() && normalRoughness->asBool(),
                                    glass && glass->isBool() && glass->asBool(),
-                                   metallicEnvironment && metallicEnvironment->isBool() && metallicEnvironment->asBool()};
+                                   metallicEnvironment && metallicEnvironment->isBool() && metallicEnvironment->asBool(),
+                                   rectangle && rectangle->isBool() && rectangle->asBool()};
 }
 
 namespace {
@@ -2300,6 +2303,81 @@ std::optional<connection::ViewportStamp> decodeViewportStamp(const Value& value)
   return connection::ViewportStamp{*g, *r};
 }
 
+Value encode(const connection::ViewportRectangleRequest& value) {
+  auto out = Value::object();
+  out.set("viewport", encode(value.stamp));
+  out.set("camera", encode(value.camera));
+  auto extent = Value::object();
+  extent.set("width", Value::number(static_cast<std::uint64_t>(value.width)));
+  extent.set("height", Value::number(static_cast<std::uint64_t>(value.height)));
+  out.set("extent", std::move(extent));
+  auto rectangle = Value::object();
+  const auto& box = value.rectangle;
+  rectangle.set("left", Value::number(static_cast<std::uint64_t>(box.left)));
+  rectangle.set("top", Value::number(static_cast<std::uint64_t>(box.top)));
+  rectangle.set("right", Value::number(static_cast<std::uint64_t>(box.right)));
+  rectangle.set("bottom", Value::number(static_cast<std::uint64_t>(box.bottom)));
+  out.set("rectangle", std::move(rectangle));
+  return out;
+}
+
+namespace {
+std::optional<connection::ViewportRectangleRequest> decodeRectangleBasis(const Value& value, std::size_t count) {
+  if (!value.isObject() || value.asObject().size() != count) return {};
+  const auto* stamp = member(value, "viewport");
+  const auto* camera = member(value, "camera");
+  const auto* extent = member(value, "extent");
+  const auto* rectangle = member(value, "rectangle");
+  const auto exact = [](const Value* item, std::size_t size) {
+    return item && item->isObject() && item->asObject().size() == size;
+  };
+  if (!exact(stamp, 2) || !exact(camera, 4) || !exact(extent, 2) || !exact(rectangle, 4)) return {};
+  const auto decodedStamp = decodeViewportStamp(*stamp);
+  const auto decodedCamera = decodeViewportCamera(*camera);
+  const auto pixel = [](const Value& item, std::string_view key) -> std::optional<std::uint32_t> {
+    const auto* field = member(item, key);
+    const auto n = field ? decodeUInt64(*field) : std::nullopt;
+    if (!n || *n > UINT32_MAX) return {};
+    return static_cast<std::uint32_t>(*n);
+  };
+  const auto width = pixel(*extent, "width"), height = pixel(*extent, "height");
+  const auto left = pixel(*rectangle, "left"), top = pixel(*rectangle, "top");
+  const auto right = pixel(*rectangle, "right"), bottom = pixel(*rectangle, "bottom");
+  if (!decodedStamp || !decodedCamera || !width || !height || !left || !top || !right || !bottom) return {};
+  connection::ViewportRectangleRequest basis{*decodedStamp, *decodedCamera, *width, *height,
+                                              {*left, *top, *right, *bottom}};
+  return basis.valid() ? std::optional{basis} : std::nullopt;
+}
+}  // namespace
+
+std::optional<connection::ViewportRectangleRequest> decodeViewportRectangleRequest(const Value& value) {
+  return decodeRectangleBasis(value, 4);
+}
+
+Value encode(const connection::ViewportRectanglePick& value) {
+  auto out = encode(value.basis);
+  auto nodes = Value::array();
+  for (const auto& node : value.nodes) nodes.push(encodeEntity(node));
+  out.set("nodes", std::move(nodes));
+  return out;
+}
+
+std::optional<connection::ViewportRectanglePick> decodeViewportRectanglePick(
+    const Value& value, const connection::ViewportRectangleRequest& expected) {
+  const auto basis = decodeRectangleBasis(value, 5);
+  const auto* nodes = value.find("nodes");
+  if (!basis || *basis != expected || !nodes || !nodes->isArray() ||
+      nodes->asArray().size() > connection::kViewportRectangleMatchLimit) return {};
+  connection::ViewportRectanglePick result{*basis, {}};
+  for (const auto& item : nodes->asArray()) {
+    const auto node = decodeEntity(item);
+    if (!node || *node == EntityGuid{} || item.asString() != encodeEntity(*node).asString() ||
+        (!result.nodes.empty() && !(result.nodes.back() < *node))) return {};
+    result.nodes.push_back(*node);
+  }
+  return result;
+}
+
 Value encode(const connection::MaterialBindingPickRequest& value) {
   auto out = Value::object();
   out.set("ray", encode(value.ray));
@@ -2474,7 +2552,8 @@ std::optional<connection::ViewportVisibilityFailure> decodeViewportVisibilityFai
   const auto* code = value.find("code");
   if (!value.isObject() || !code || !code->isString()) return {};
   for (const auto reason : {E::Unsupported, E::InvalidRequest, E::Unavailable, E::TooLarge, E::NotOwner,
-       E::StaleGeneration, E::StaleRevision, E::UnknownMember, E::NotPresented, E::NoGeometry, E::FaceRefused}) {
+       E::StaleGeneration, E::StaleRevision, E::UnknownMember, E::NotPresented, E::NoGeometry, E::FaceRefused,
+       E::StaleView, E::TooManyMatches, E::ScanBudgetExceeded}) {
     if (code->asString() != connection::toString(reason)) continue;
     if (reason != E::FaceRefused) {
       if (value.asObject().size() == 1) return connection::ViewportVisibilityFailure{reason};

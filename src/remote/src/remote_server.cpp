@@ -718,7 +718,7 @@ struct RemoteServer::State {
     if (name.starts_with("control.")) {
       if (control == nullptr) return errorResponse(requestId, "NoControl", "this server carries no RuntimeControl");
       if (name == "control.viewportVisibility" || name == "control.setViewportVisibility" ||
-          name == "control.pickViewport") {
+          name == "control.pickViewport" || name == "control.pickViewportRectangle") {
         namespace c = atlantis::connection;
         using E = c::ViewportVisibilityError;
         const auto reply = [&](const auto& result) {
@@ -732,6 +732,14 @@ struct RemoteServer::State {
         if (name == "control.viewportVisibility") {
           if (!p.asObject().empty()) return refuse(E::InvalidRequest);
           return reply(viewportVisibility(clientKey));
+        }
+        if (name == "control.pickViewportRectangle") {
+          const auto boxRequest = codec::decodeViewportRectangleRequest(p);
+          if (!boxRequest) return refuse(E::InvalidRequest);
+          const auto current = viewportVisibility(clientKey);
+          if (current.isErr()) return reply(current);
+          if (current.value().owner == c::ViewportOwner::Other) return refuse(E::NotOwner);
+          return reply(control->pickViewportRectangle(*boxRequest));
         }
         const auto stamp = codec::decodeViewportStamp(p);
         if (!stamp) return refuse(E::InvalidRequest);

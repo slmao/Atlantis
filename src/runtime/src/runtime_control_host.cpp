@@ -75,6 +75,11 @@ RuntimeControlHost::Target RuntimeControlHost::forApplication(RuntimeApplication
                                        std::span<const connection::Ray> rays) {
     return application.pickViewport(stamp, kind, rays);
   };
+  if (application.supportsViewportRectanglePick()) {
+    target.pickViewportRectangle = [&application](const connection::ViewportRectangleRequest& request) {
+      return application.pickViewportRectangle(request);
+    };
+  }
   target.sceneGeneration = [&application] { return application.sceneGeneration(); };
   target.sceneEnvironment = [&application] { return application.sceneEnvironment(); };
   return target;
@@ -150,7 +155,8 @@ connection::RuntimeStatus RuntimeControlHost::status() {
                                    static_cast<bool>(target_.captureNormalRoughnessDiagnostic),
                                    static_cast<bool>(target_.pickGlassMaterialBinding) &&
                                        static_cast<bool>(target_.captureGlassDiagnostic),
-                                   static_cast<bool>(target_.captureMetallicEnvironmentDiagnostic)};
+                                   static_cast<bool>(target_.captureMetallicEnvironmentDiagnostic),
+                                   static_cast<bool>(target_.pickViewportRectangle)};
 }
 
 connection::DirectionalShadowDiagnosticResult RuntimeControlHost::captureDirectionalShadowDiagnostic(
@@ -226,6 +232,12 @@ connection::ViewportVisibilityResult RuntimeControlHost::setViewportVisibility(
     connection::ViewportStamp stamp, std::optional<connection::ViewportPolicy> policy) {
   return target_.setViewportVisibility ? target_.setViewportVisibility(stamp, std::move(policy))
                                        : RuntimeControl::setViewportVisibility(stamp, std::move(policy));
+}
+
+connection::ViewportRectangleResult RuntimeControlHost::pickViewportRectangle(
+    const connection::ViewportRectangleRequest& request) {
+  return target_.pickViewportRectangle ? target_.pickViewportRectangle(request)
+                                       : RuntimeControl::pickViewportRectangle(request);
 }
 
 connection::ViewportPickResult RuntimeControlHost::pickViewport(connection::ViewportStamp stamp,

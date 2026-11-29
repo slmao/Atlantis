@@ -26,7 +26,10 @@ public enum ViewportPointer
 }
 
 /// <summary>A forwarded pointer message, in the host window's client pixels, with its arrival time.</summary>
-public readonly record struct ViewportPointerEvent(ViewportPointer Kind, int X, int Y, bool Alt, bool Shift, long ArrivalTicks);
+public readonly record struct ViewportPointerEvent(ViewportPointer Kind, int X, int Y, bool Alt, bool Shift, long ArrivalTicks)
+{
+    public bool Control { get; init; }
+}
 
 public sealed class ViewportWindow : IDisposable
 {
@@ -138,7 +141,10 @@ public sealed class ViewportWindow : IDisposable
             case WM_ERASEBKGND:
                 return new IntPtr(1);
             case WM_MOUSEMOVE: window.Pointer?.Invoke(new(ViewportPointer.Move, x, y, alt, shift, now)); return IntPtr.Zero;
-            case WM_LBUTTONDOWN: window.Pointer?.Invoke(new(ViewportPointer.LeftDown, x, y, alt, shift, now)); return IntPtr.Zero;
+            case WM_LBUTTONDOWN:
+                window.Pointer?.Invoke(new(ViewportPointer.LeftDown, x, y, alt, shift, now)
+                    { Control = (wParam.ToInt64() & 0x0008) != 0 }); // MK_CONTROL belongs to the forwarded press
+                return IntPtr.Zero;
             case WM_LBUTTONUP: window.Pointer?.Invoke(new(ViewportPointer.LeftUp, x, y, alt, shift, now)); return IntPtr.Zero;
             case WM_RBUTTONDOWN: window.Pointer?.Invoke(new(ViewportPointer.RightDown, x, y, alt, shift, now)); return IntPtr.Zero;
             case WM_RBUTTONUP: window.Pointer?.Invoke(new(ViewportPointer.RightUp, x, y, alt, shift, now)); return IntPtr.Zero;

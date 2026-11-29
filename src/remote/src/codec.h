@@ -191,6 +191,11 @@ class OwnedSchema {
 [[nodiscard]] Value encode(const connection::ViewportPick& value);
 [[nodiscard]] Value encode(const connection::ViewportVisibilityFailure& value);
 [[nodiscard]] Value encode(const connection::ViewportStamp& value);
+[[nodiscard]] Value encode(const connection::ViewportRectangleRequest& value);
+[[nodiscard]] Value encode(const connection::ViewportRectanglePick& value);
+[[nodiscard]] std::optional<connection::ViewportRectangleRequest> decodeViewportRectangleRequest(const Value& value);
+[[nodiscard]] std::optional<connection::ViewportRectanglePick> decodeViewportRectanglePick(
+    const Value& value, const connection::ViewportRectangleRequest& expected);
 [[nodiscard]] Value encode(const connection::MaterialBindingPickRequest& value);
 [[nodiscard]] Value encode(const connection::MaterialBindingPick& value);
 [[nodiscard]] std::optional<connection::MaterialBindingPickRequest> decodeMaterialBindingRequest(const Value& value);

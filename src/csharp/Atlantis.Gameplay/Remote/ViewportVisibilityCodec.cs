@@ -12,6 +12,54 @@ public static partial class Codec
         value.Find("sceneGeneration") is { } generation && generation.TryGetUInt64(out ulong g) &&
         value.Find("revision") is { } revision && revision.TryGetUInt64(out ulong r) ? new(g, r) : null;
 
+    public static JsonValue Encode(ViewportRectangleRequest request) => JsonValue.NewObject()
+        .Set("viewport", Encode(request.Stamp)).Set("camera", Encode(request.Camera))
+        .Set("extent", JsonValue.NewObject().Set("width", JsonValue.Number((ulong)request.Width))
+            .Set("height", JsonValue.Number((ulong)request.Height)))
+        .Set("rectangle", JsonValue.NewObject()
+            .Set("left", JsonValue.Number((ulong)request.Rectangle.Left))
+            .Set("top", JsonValue.Number((ulong)request.Rectangle.Top))
+            .Set("right", JsonValue.Number((ulong)request.Rectangle.Right))
+            .Set("bottom", JsonValue.Number((ulong)request.Rectangle.Bottom)));
+
+    public static ViewportRectangleRequest? DecodeViewportRectangleRequest(JsonValue value) =>
+        DecodeRectangleBasis(value, 4);
+
+    private static ViewportRectangleRequest? DecodeRectangleBasis(JsonValue value, int count)
+    {
+        static uint? Pixel(JsonValue obj, string key) =>
+            obj.Find(key) is { IsNumber: true } field && field.TryGetUInt64(out ulong n) && n <= uint.MaxValue
+                ? (uint)n : null;
+        if (!Exact(value, count) || MaterialBindingStamp(value.Find("viewport")) is not ViewportStamp stamp ||
+            value.Find("camera") is not { } lens || !Exact(lens, 4) || DecodeViewportCamera(lens) is not { } camera ||
+            value.Find("extent") is not { } extent || !Exact(extent, 2) ||
+            Pixel(extent, "width") is not uint width || Pixel(extent, "height") is not uint height ||
+            value.Find("rectangle") is not { } rectangle || !Exact(rectangle, 4) ||
+            Pixel(rectangle, "left") is not uint left || Pixel(rectangle, "top") is not uint top ||
+            Pixel(rectangle, "right") is not uint right || Pixel(rectangle, "bottom") is not uint bottom)
+            return null;
+        var basis = new ViewportRectangleRequest(stamp, camera, width, height, new(left, top, right, bottom));
+        return basis.Valid() ? basis : null;
+    }
+
+    public static ViewportRectanglePick? DecodeViewportRectanglePick(JsonValue value, ViewportRectangleRequest expected)
+    {
+        if (DecodeRectangleBasis(value, 5) is not { } basis || !basis.SameBasis(expected) ||
+            value.Find("nodes") is not { IsArray: true } nodes || nodes.Items.Count > ViewportRectangleRequest.MaxMatches)
+            return null;
+        var result = new EntityGuid[nodes.Items.Count];
+        string? previous = null;
+        for (int i = 0; i < result.Length; i++)
+        {
+            var item = nodes.Items[i];
+            if (!item.IsString || DecodeEntity(item) is not EntityGuid node || node.IsNil ||
+                item.AsString != node.ToString() || string.CompareOrdinal(previous, item.AsString) >= 0) return null;
+            result[i] = node;
+            previous = item.AsString;
+        }
+        return new(basis, Array.AsReadOnly(result));
+    }
+
     public static bool IsMaterialBindingRequest(MaterialBindingPickRequest request) =>
         IsAlignmentRay(request.Ray) && float.IsFinite(request.MinDistance) && float.IsFinite(request.MaxDistance) &&
         request.MinDistance >= 0 && request.MaxDistance > request.MinDistance &&

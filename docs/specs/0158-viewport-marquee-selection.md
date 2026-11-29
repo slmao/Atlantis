@@ -1,11 +1,11 @@
 # Spec 0158 — Viewport Marquee Selection V1
 
-- **Status:** In Review
+- **Status:** Approved
 - **Author:** Codex
 - **Created:** 2026-11-29
-- **Approval:** Pending joint review
+- **Approval:** J1–J4 approved in [recorded joint approval of 83add59e](https://github.com/slmao/Atlantis/pull/479#issuecomment-7258049513).
 - **Related Plan:** [Plan 0158](../plans/0158-viewport-marquee-selection.md)
-- **Related ADR:** [ADR-0200](../adr/0200-hosted-viewport-marquee-query.md) (Proposed)
+- **Related ADR:** [ADR-0200](../adr/0200-hosted-viewport-marquee-query.md) (Accepted)
 - **Baseline:** `dff665fa`, the maintainer merge of [PR #478](https://github.com/slmao/Atlantis/pull/478).
 
 ## Summary and motivation

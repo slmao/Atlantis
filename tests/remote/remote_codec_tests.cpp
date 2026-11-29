@@ -555,3 +555,31 @@ TEST_CASE("remote codec: scene environment extensions preserve the old document 
   status.sceneEnvironment = c::EffectiveSceneEnvironment{true, asset(4)};
   CHECK(codec::decodeStatus(overTheWire(codec::encode(status))) == status);
 }
+
+TEST_CASE("viewport rectangle replies prove their exact basis and node order", "[remote][codec][marquee]") {
+  namespace c = atlantis::connection;
+  const std::array<float, 16> identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  const c::ViewportRectangleRequest request{{4, 8}, {identity, 1, 0.125f, 16}, 160, 90, {10, 12, 50, 40}};
+  const auto input = overTheWire(codec::encode(request));
+  CHECK(codec::decodeViewportRectangleRequest(input) == request);
+  auto extra = input;
+  extra.set("unexpected", json::Value::boolean(true));
+  CHECK_FALSE(codec::decodeViewportRectangleRequest(extra));
+
+  c::ViewportRectanglePick result{request, {entity(1), entity(2)}};
+  REQUIRE(codec::decodeViewportRectanglePick(overTheWire(codec::encode(result)), request));
+  result.basis.stamp.revision++;
+  CHECK_FALSE(codec::decodeViewportRectanglePick(overTheWire(codec::encode(result)), request));
+  result.basis = request;
+  for (auto nodes : {std::vector{entity(2), entity(1)}, std::vector{entity(1), entity(1)},
+                     std::vector{EntityGuid{}}}) {
+    result.nodes = std::move(nodes);
+    CHECK_FALSE(codec::decodeViewportRectanglePick(overTheWire(codec::encode(result)), request));
+  }
+  result.nodes.clear();
+  REQUIRE(codec::decodeViewportRectanglePick(overTheWire(codec::encode(result)), request));
+  CHECK(codec::decodeStatus(codec::encode(c::RuntimeStatus{}))->supportsViewportRectanglePick == false);
+  c::RuntimeStatus supported{};
+  supported.supportsViewportRectanglePick = true;
+  CHECK(codec::decodeStatus(codec::encode(supported))->supportsViewportRectanglePick);
+}

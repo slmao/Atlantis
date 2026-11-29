@@ -1,9 +1,9 @@
 # Plan 0158 — Viewport Marquee Selection V1
 
 - **Spec:** [Spec 0158](../specs/0158-viewport-marquee-selection.md)
-- **Status:** In Review
+- **Status:** Approved
 - **Author:** Codex
-- **Joint Human Review:** Pending. Implementation starts after joint approval, ADR acceptance and maintainer merge.
+- **Joint Human Review:** [recorded joint approval of 83add59e](https://github.com/slmao/Atlantis/pull/479#issuecomment-7258049513) accepts J1–J4 and ADR-0200. Maintainer merge `cca710f8` authorizes S2–S4.
 
 ## Objective
 
@@ -41,6 +41,15 @@ Make a Windows rectangle gesture replace the current selection with the agreed s
 - [ ] **Input and expiry (R2, R3).** Use a real Windows embedded surface for physical up/down/move and visible preview. Verify short gestures, Esc, out-of-bounds release, capture lost, reflow, destruction, wheel/right-button conflict and normal release followed by capture-loss. Before/after compare the selection, draft and camera and check no hidden query or edit. Verify expired Worker replies after selection, document, projection, visibility or camera changes, and guard same-GUID replacement before publishing.
 - [ ] **Bistro at Windows 100% (R1–R3).** On a disposable editable terrace fixture, use the same 0131 Terrace pose, lens and aspect in **1400 × 860** and **1060 × 700** logical client sizes. Pre-record the table and individually addressable chair GUIDs and projected center positions. Use a corresponding physical rectangle per size. Include selected centers, at least one clipped mesh whose center qualifies, and an excluded neighbor with an edge in the box. Arrange at least one hidden and one locked mesh center inside the box and independently verify the reduced set. Cover isolation and an occluded match in deterministic fixtures. Keep native PNGs of the preview and settled selection at both sizes, with the selection count, expected GUIDs, Hierarchy, common Inspector and existing outline. Test cancellation against a known preselection.
 - [ ] **Group movement and gates (R3).** Drag the selected furniture once with the existing group Gizmo. Compare before, after and Undo transform values for every selected node, and verify one history entry and one Undo restore the whole set. Check excluded nodes and camera state as controls. Build affected Windows targets and shared clients, run focused suites plus applicable native/Vulkan/headless/image gates, and evaluate the final diff with the formal performance applicability and run protocol. Reuse evidence only with unchanged relevant inputs. Preserve residual proof gaps and raw verdicts in the PR.
+
+## Execution evidence
+
+- **S2 passed.** Windows 100% native drag, visible input-transparent preview,
+  ordinary release, Escape cancellation and resumed point pick, Gizmo
+  and orbit. [Original evidence](../images/0158-viewport-marquee-selection/).
+- The shared CLI command's dispatch lives in `src/cli/src/command_layer.cpp`.
+  The draft awaits the narrow file-list approval for that source. The
+  original joint approval remains recorded above.
 
 ## Rollback and completion
 

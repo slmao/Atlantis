@@ -2656,16 +2656,19 @@ std::vector<detail::PickInstance> RuntimeApplication::pickInstances(bool alignme
     }
   }
   std::erase_if(instances, [this](const detail::PickInstance& instance) {
-    const std::optional<atlantis::asset_system::AssetId> material =
-        detail::renderableMaterial(*worldAccess_, instance.entity);
-    if (!material.has_value()) return false;
-    const auto materialData = materialDataMap_.find(*material);
-    if (materialData == materialDataMap_.end()) return false;
-    const bool litGated = materialData->second.kind == atlantis::asset_system::MaterialKind::LitTextured ||
-                                materialData->second.kind == atlantis::asset_system::MaterialKind::PbrDirectLit;
-    return litGated && checkInvertibleNormalTransform(instance.worldMatrix).isErr();
+    return !pickTransformUsable(detail::renderableMaterial(*worldAccess_, instance.entity), instance.worldMatrix);
   });
   return instances;
+}
+
+bool RuntimeApplication::pickTransformUsable(std::optional<asset_system::AssetId> material,
+    const std::array<float, 16>& matrix) const {
+  if (!material) return true;
+  const auto data = materialDataMap_.find(*material);
+  if (data == materialDataMap_.end()) return true;
+  const auto kind = data->second.kind;
+  return (kind != asset_system::MaterialKind::LitTextured &&
+          kind != asset_system::MaterialKind::PbrDirectLit) || checkInvertibleNormalTransform(matrix).isOk();
 }
 
 std::optional<PickHit> RuntimeApplication::pickRenderable(const PickRay& ray) const {
@@ -2824,6 +2827,47 @@ connection::ViewportPickResult RuntimeApplication::pickViewport(connection::View
     evidence.faces.push_back(std::move(face.value()));
   }
   return R::Ok({stamp, std::move(evidence)});
+}
+
+connection::ViewportRectangleResult RuntimeApplication::pickViewportRectangle(
+    const connection::ViewportRectangleRequest& request) {
+  using R = connection::ViewportRectangleResult;
+  using E = connection::ViewportVisibilityError;
+  if (!request.valid() ||
+      extractCameraMatrices(request.camera.worldMatrix, request.camera.fovYRadians, request.camera.nearZ,
+                            request.camera.farZ, 1.0f).isErr()) return R::Err({E::InvalidRequest});
+  if (const auto error = checkVisibilityStamp(request.stamp)) return R::Err({*error});
+  if (presentedVisibility_ != request.stamp) return R::Err({E::NotPresented});
+  if (!pickGeometryRetained_) return R::Err({E::NoGeometry});
+  const auto active = collectActiveCamera(*scene_);
+  if (!active || !lastSeenExtent_ || lastSeenExtent_->width != request.width ||
+      lastSeenExtent_->height != request.height) return R::Err({E::StaleView});
+  const auto effective = (overlay_ || controlCamera_) ? viewportFrameCamera(*active) : *active;
+  const auto& lens = effective.camera;
+  if (connection::ViewportCamera{effective.worldMatrix, lens.fovYRadians, lens.nearZ, lens.farZ} != request.camera)
+    return R::Err({E::StaleView});
+  const auto matrices = extractCameraMatrices(effective.worldMatrix, lens.fovYRadians, lens.nearZ, lens.farZ,
+      static_cast<float>(request.width) / static_cast<float>(request.height));
+  if (matrices.isErr()) return R::Err({E::StaleView});
+  const auto entries = scene_->entities.entries();
+  if (entries.size() > connection::kViewportRectangleScanLimit) return R::Err({E::ScanBudgetExceeded});
+  connection::ViewportRectanglePick result{request, {}};
+  const auto& [view, projection] = matrices.value();
+  for (const auto& [guid, entity] : entries) {
+    if (!scene_->world.isValid(entity) || !viewportPickable(guid)) continue;
+    const auto renderable = scene_->world.get<world::Renderable>(entity);
+    if (renderable.isErr()) continue;
+    const auto geometry = pickGeometry_.find(renderable.value().meshAsset);
+    if (geometry == pickGeometry_.end()) continue;
+    const auto matrix = scene_->world.get<world::WorldMatrix>(entity);
+    if (matrix.isErr()) continue;
+    const auto worldMatrix = world::toColumnMajor(matrix.value());
+    if (!pickTransformUsable(renderable.value().materialAsset, worldMatrix) ||
+        !detail::rectangleContainsMeshCenter(geometry->second, worldMatrix, view, projection, request)) continue;
+    if (result.nodes.size() == connection::kViewportRectangleMatchLimit) return R::Err({E::TooManyMatches});
+    result.nodes.push_back(guid);
+  }
+  return R::Ok(std::move(result));
 }
 
 std::optional<LocalBounds> RuntimeApplication::renderableLocalBounds(

@@ -244,6 +244,11 @@ class RuntimeApplication {
   // (BootstrapConfig::retainPickGeometry) -- false means pickRenderable() can
   // answer nothing.
   [[nodiscard]] bool retainsPickGeometry() const noexcept { return pickGeometryRetained_; }
+  [[nodiscard]] bool supportsViewportRectanglePick() const noexcept {
+    return viewportVisibilityEnabled_ && pickGeometryRetained_;
+  }
+  [[nodiscard]] connection::ViewportRectangleResult pickViewportRectangle(
+      const connection::ViewportRectangleRequest& request);
 
   // Spec 0064 / ADR-0128 D1: the RuntimeControl's camera -- drawn from the
   // next frame on when no attached overlay supplies one, with ADR-0123 D1's
@@ -708,6 +713,8 @@ class RuntimeApplication {
   std::optional<ResolvedVisibility> visibility_;
   [[nodiscard]] connection::ViewportStamp visibilityStamp() const noexcept;
   [[nodiscard]] std::optional<connection::ViewportVisibilityError> checkVisibilityStamp(connection::ViewportStamp stamp) const;
+  [[nodiscard]] bool pickTransformUsable(std::optional<asset_system::AssetId> material,
+                                        const std::array<float, 16>& world) const;
   [[nodiscard]] bool filteredViewportDraw() const noexcept;
   [[nodiscard]] bool viewportVisible(atlantis::world::ecs::EntityId entity) const;
   [[nodiscard]] bool viewportPickable(const asset_system::EntityGuid& guid) const;

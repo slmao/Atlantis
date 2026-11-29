@@ -146,6 +146,7 @@ error     {"id":<id>,"error":{"code":"<name>","message":"<text>"}}
 | `control.viewportVisibility` | no parameters | Current hosted presentation stamp, `presented`, `owner` and `policy` |
 | `control.setViewportVisibility` | `sceneGeneration`, `revision`, `policy` | Accepted policy snapshot or a typed refusal |
 | `control.pickViewport` | `sceneGeneration`, `revision`, `kind`, `rays` | Same stamp and `hit` or `alignment`, or a typed refusal |
+| `control.pickViewportRectangle` | `viewport`, `camera`, `extent`, `rectangle` | Echoes those four members plus canonical ordered `nodes`, or a typed refusal |
 | `control.pickAlignmentFaces` | `rays: [<Ray>, …]` (one or two unit rays) | `{"ok":{"sceneGeneration":<n>,"faces":[…]}}\|{"err":{"code":<name>,"rayIndex"?:<zero-based index>}}` |
 | `control.raycast` | `ray: <Ray>` | `{"ok":<RayHit>\|null}` or `{"err":"<ControlError>"}` |
 | `control.setViewportOverlay` | `overlay: <ViewportOverlay>\|null` | `{"ok":null}` or `{"err":"InvalidRequest"}` |
@@ -1349,3 +1350,25 @@ A failed tracked Apply can additionally include `environmentDetail:
 {"requested":<AssetGuid>|null,"reason":"Unavailable"|"PreparationFailed"|
 "BuildOpenRequired"}`. Its legacy error category and the previous projection
 are preserved. Check the document and exact Apply receipt after a transport loss.
+
+
+### Hosted viewport rectangle selection (Spec 0158)
+
+A host with a hosted drawable and retained pick geometry advertises
+`supportsViewportRectanglePick: true` in `control.status`. The flag may
+be absent. The exact request contains `viewport: {sceneGeneration, revision}`,
+`camera: {worldMatrix, fovYRadians, nearZ, farZ}`, `extent: {width, height}`
+and `rectangle: {left, top, right, bottom}`. Width, height and edges are
+unsigned 32-bit integers. The bounds are inclusive, ordered, nonzero in
+both axes and inside the physical drawable. The owner check and presented
+visibility stamp also apply to this read. The host verifies the camera and
+extent sampled for the view.
+
+The success value echoes the request and adds `nodes`, a list of up to 64
+distinct non-nil node GUIDs in canonical order. A successful empty list is
+valid. The match is the projected mesh bounds center within the rectangle.
+Hidden, isolated-out and pick-locked nodes are excluded. Occlusion does
+not affect membership. In addition to existing hosted viewport refusals,
+`StaleView`, `TooManyMatches` and `ScanBudgetExceeded` return no partial
+results. The scan is limited to 32,768 baked node entries. See
+[ADR-0200](../adr/0200-hosted-viewport-marquee-query.md).

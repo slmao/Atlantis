@@ -49,6 +49,10 @@ struct PickInstance {
 [[nodiscard]] std::vector<PickInstance> collectPickInstances(const atlantis::world::access::RuntimeWorldAccess& access,
                                                              const atlantis::world::BakedScene& scene);
 
+[[nodiscard]] bool rectangleContainsMeshCenter(
+    const PickMeshGeometry& geometry, const std::array<float, 16>& world, const std::array<float, 16>& view,
+    const std::array<float, 16>& projection, const connection::ViewportRectangleRequest& request);
+
 // The nearest hit of `ray` (unit direction) on any instance's triangles, both
 // faces, in world space; per instance its world-space bounds are tested
 // first. A tie goes to the instance earlier in `instances`. Instances whose

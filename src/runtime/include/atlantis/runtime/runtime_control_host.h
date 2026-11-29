@@ -88,6 +88,7 @@ class RuntimeControlHost final : public atlantis::connection::RuntimeControl {
     std::function<atlantis::connection::ViewportVisibilityResult()> viewportVisibility{};
     std::function<atlantis::connection::ViewportVisibilityResult(atlantis::connection::ViewportStamp,
         std::optional<atlantis::connection::ViewportPolicy>)> setViewportVisibility{};
+    std::function<connection::ViewportRectangleResult(const connection::ViewportRectangleRequest&)> pickViewportRectangle{};
     std::function<atlantis::connection::ViewportPickResult(atlantis::connection::ViewportStamp,
         atlantis::connection::ViewportPickKind, std::span<const atlantis::connection::Ray>)> pickViewport{};
     std::function<atlantis::connection::RenderLookCaptureResult(
@@ -144,6 +145,8 @@ class RuntimeControlHost final : public atlantis::connection::RuntimeControl {
   [[nodiscard]] atlantis::connection::ViewportVisibilityResult viewportVisibility() override;
   [[nodiscard]] atlantis::connection::ViewportVisibilityResult setViewportVisibility(
       atlantis::connection::ViewportStamp stamp, std::optional<atlantis::connection::ViewportPolicy> policy) override;
+  [[nodiscard]] connection::ViewportRectangleResult pickViewportRectangle(
+      const connection::ViewportRectangleRequest&) override;
   [[nodiscard]] atlantis::connection::ViewportPickResult pickViewport(atlantis::connection::ViewportStamp stamp,
       atlantis::connection::ViewportPickKind kind, std::span<const atlantis::connection::Ray> rays) override;
   [[nodiscard]] connection::GlassBindingPickResult pickGlassMaterialBinding(
