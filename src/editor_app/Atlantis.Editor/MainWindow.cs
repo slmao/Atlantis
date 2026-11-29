@@ -638,7 +638,8 @@ public sealed partial class MainWindow : Window
             if (_activeWorkspaceMenu is null && _menuFocus is not null && !_menuSwitching &&
                 !_workspaceMenus.Any(menu => ReferenceEquals(menu.Trigger, next)))
                 _menuFocus = null;
-            if (!ReferenceEquals(next, _reopen) && !ReferenceEquals(next, _resetWorkspaceLayout))
+            if (!ReferenceEquals(next, _reopen) && !ReferenceEquals(next, _resetWorkspaceLayout) &&
+                !ReferenceEquals(next, _selectionBack) && !ReferenceEquals(next, _selectionForward))
                 SettleInspectorBlur();
         }, RoutingStrategies.Bubble);
         AddHandler(KeyDownEvent, (_, e) =>
@@ -1465,6 +1466,7 @@ public sealed partial class MainWindow : Window
             UpdateViewportNavigationActions();
             EndPreviewSession();
             _referenceSessionFailed = true;
+            ResetSelectionHistory();
             PublishViewportVisibility(null, false, "Temporary viewport settings cleared on disconnect.");
             CancelAlignment("Alignment connection closed. Inspect the document before retrying a sent confirmation.");
             UpdateAlignmentControls();
@@ -1910,7 +1912,8 @@ public sealed partial class MainWindow : Window
         if (_hierarchyResultPopup?.IsOpen == true || HierarchyResultButton(focused) is not null ||
             _entities.GetVisualDescendants().OfType<Button>().Any(button => button.IsPointerOver && IsHierarchyResultButton(button)))
             return true;
-        return IsNavigationTarget(_resetCamera) || IsNavigationTarget(_focusSelection) ||
+        return IsNavigationTarget(_selectionBack) || IsNavigationTarget(_selectionForward) ||
+            IsNavigationTarget(_resetCamera) || IsNavigationTarget(_focusSelection) ||
             IsNavigationTarget(_viewDirection) || IsNavigationTarget(_navigationSpeed) || IsNavigationTarget(_viewportGuides) ||
             IsNavigationTarget(_bistroViews) || IsNavigationTarget(_viewBookmarks) || IsNavigationTarget(_locateSurfaceMaterial) ||
             IsNavigationTarget(_locateGlass);
@@ -2196,7 +2199,7 @@ public sealed partial class MainWindow : Window
             {
                 if (request != _pickRequest || !ReferenceEquals(worker, _worker) || camera != _viewportCameraIntent ||
                     !ViewportVisibilityReady || _viewportMembership?.Pickable(marker) == false) return;
-                SetSelection(marker, true);
+                ApplySelection(marker, true, explicitVisit: true);
                 _pickLine = "pick: marker " + marker.Value.ToString("N")[..8];
                 UpdateStatus();
             }
@@ -2343,7 +2346,7 @@ public sealed partial class MainWindow : Window
         else if (pick.Result.Hit is RayHit hit)
         {
             if (!ViewportVisibilityReady || _viewportMembership?.Pickable(hit.Entity) == false) return;
-            SetSelection(hit.Entity, true);
+            ApplySelection(hit.Entity, true, explicitVisit: pick.Request != 0);
             _pickLine = string.Format(CultureInfo.InvariantCulture, "pick: {0} at {1:F3} ({2:F1} ms)", hit.Entity, hit.Distance,
                                       pick.InputToAnswerMs);
         }
@@ -2355,10 +2358,13 @@ public sealed partial class MainWindow : Window
         UpdateStatus();
     }
 
-    private void SetSelection(EntityGuid? node, bool scroll)
+    private void SetSelection(EntityGuid? node, bool scroll) => ApplySelection(node, scroll, explicitVisit: false);
+
+    private void ApplySelection(EntityGuid? node, bool scroll, bool explicitVisit)
     {
         ++_pickRequest;
         _selection.Select(node);
+        if (explicitVisit) RecordExplicitSelection();
         PublishSelection(scroll);
     }
 
@@ -2411,7 +2417,11 @@ public sealed partial class MainWindow : Window
         if (_syncingSelection) return;
         var nodes = _entities.SelectedItems!.OfType<HierarchyRow>().Select(row => row.Node).ToArray();
         ++_pickRequest;
-        if (_selection.Set(nodes)) PublishSelection(scroll: false);
+        if (_selection.Set(nodes))
+        {
+            RecordExplicitSelection();
+            PublishSelection(scroll: false);
+        }
         else
         {
             SyncHierarchySelection(scroll: false);
@@ -2423,7 +2433,11 @@ public sealed partial class MainWindow : Window
     {
         if (!_hierarchyProjection.Rows.Any(item => ReferenceEquals(item, row))) return;
         ++_pickRequest;
-        if (_selection.Toggle(row.Node)) PublishSelection(scroll: false);
+        if (_selection.Toggle(row.Node))
+        {
+            RecordExplicitSelection();
+            PublishSelection(scroll: false);
+        }
         else _editLine.Text = $"Select up to {Atlantis.Gameplay.Authoring.RequireDocumentRevision.MaxWrites} nodes.";
     }
 
@@ -2534,6 +2548,7 @@ public sealed partial class MainWindow : Window
         UpdateWorkspaceReset();
         UpdateViewportNavigationActions();
         UpdateHierarchyFilterStatus();
+        UpdateSelectionHistoryControls();
         bool multiple = _selection.Nodes.Count > 1;
         _duplicate.Content = multiple ? "Duplicate subtrees" : "Duplicate subtree";
         string? reason = _worker is null || _referenceSessionFailed ? "Connect to an authoring session."
@@ -2720,7 +2735,7 @@ public sealed partial class MainWindow : Window
         if ((e.KeyModifiers & KeyModifiers.Control) != 0) ToggleHierarchyRow(row);
         else
         {
-            SetSelection(row.Node, scroll: false);
+            ApplySelection(row.Node, scroll: false, explicitVisit: true);
             if (CanCaptureReparent(drag: true)) _hierarchyPress = (row, e, e.GetPosition(_entities));
         }
         item.Focus();
@@ -5693,6 +5708,8 @@ public sealed partial class MainWindow : Window
             return;
         }
         var active = _menuFocus?.Origin ?? FocusManager?.GetFocusedElement();
+        if ((_selectionBack.IsKeyboardFocusWithin || _selectionForward.IsKeyboardFocusWithin) && _sceneInput?.Box is { } draft)
+            active = draft;
         if (_inspectorShown is not null && snapshot.Subject == _inspectorShown.Subject && active is TextBox focused &&
             !ReferenceEquals(focused, _invalidatedInput) && _inspectorPanel.GetVisualDescendants().Contains(focused))
         {
@@ -6236,7 +6253,7 @@ public sealed partial class MainWindow : Window
         _hiddenBatchStatus.TextWrapping = TextWrapping.Wrap;
         foreach (Control control in new Control[] { _gizmoMode, _gizmoSnap, _destroy, _pickUp, _moveHere, _toRoot, _moveUp, _moveDown })
             ToolTip.SetShowOnDisabled(control, true);
-        var filterBar = EditorVisuals.Stack(4, _hierarchySearch, _hierarchyComponent, _hierarchyLight,
+        var filterBar = EditorVisuals.Stack(4, BuildSelectionHistoryControls(), _hierarchySearch, _hierarchyComponent, _hierarchyLight,
             _selectMatchingLights, _hierarchyLightNote,
             WorkspaceRow(_locateHierarchySelection, _clearHierarchyFilter), _hierarchyFilterStatus);
         filterBar.Margin = new Thickness(8, 4);
@@ -6361,21 +6378,23 @@ public sealed partial class MainWindow : Window
         if (target is not null) ScheduleHierarchyScroll(target, intent, reveal is not null);
     }
 
-    private void ScheduleHierarchyScroll(HierarchyRow target, long intent, bool focus)
+    private void ScheduleHierarchyScroll(HierarchyRow target, long intent, bool focus,
+        Func<bool>? stillCurrent = null, Action<ListBoxItem>? onRealized = null)
     {
         ulong selection = _selection.Generation;
         // Layout can realize a different set of rows after changing ItemsSource.
         Dispatcher.UIThread.Post(() =>
         {
             if (intent != _hierarchyScrollIntent || (focus && selection != _selection.Generation) ||
-                !_hierarchyProjection.Rows.Any(row => ReferenceEquals(row, target))) return;
+                stillCurrent?.Invoke() == false || !_hierarchyProjection.Rows.Any(row => ReferenceEquals(row, target))) return;
             if (focus && TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is Control current &&
                 !ReferenceEquals(current, _locateHierarchySelection) && !ReferenceEquals(current, _entities) &&
                 HierarchyItem(current) is null) return;
             _entities.ScrollIntoView(target);
             _entities.UpdateLayout();
-            if (_entities.ContainerFromItem(target) is not ListBoxItem item) return;
+            if (_entities.ContainerFromItem(target) is not ListBoxItem item || stillCurrent?.Invoke() == false) return;
             if (focus) item.Focus();
+            else if (onRealized is not null) onRealized(item);
             else if (HierarchyScroll() is { } scroll && item.TranslatePoint(default, scroll) is Point point)
                 scroll.Offset = new Avalonia.Vector(scroll.Offset.X, scroll.Offset.Y + point.Y);
         }, DispatcherPriority.Loaded);
@@ -6437,6 +6456,7 @@ public sealed partial class MainWindow : Window
 
     private void ResetHierarchyView()
     {
+        ResetSelectionHistory();
         ++_hierarchyRevealRequest;
         _hierarchyRevealFeedback = null;
         _hierarchyResultPopup?.Hide();
@@ -6645,7 +6665,8 @@ public sealed partial class MainWindow : Window
         void SettleIfCurrent()
         {
             if (_leaveArmed || _leaveInProgress || _recoveryDecision || _shuttingDown || !IsActive ||
-                (_reopen.IsFocused || _reviewRecovery.IsFocused || _resetWorkspaceLayout.IsFocused) && _sceneInput?.Box == box) return;
+                (_reopen.IsFocused || _reviewRecovery.IsFocused || _resetWorkspaceLayout.IsFocused ||
+                    _selectionBack.IsFocused || _selectionForward.IsFocused) && _sceneInput?.Box == box) return;
             if (TopLevel.GetTopLevel(box) != this) return;
             if (ReferenceEquals(_sceneInput?.Box, box)) _sceneInput = null;
             settle();

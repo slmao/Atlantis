@@ -103,7 +103,7 @@ public sealed partial class MainWindow
             ShowHierarchyRevealFeedback(RevealUnavailable);
             return;
         }
-        if (BistroLocatorProtected() || _pickedUp is not null || _assetDropPending)
+        if (HierarchyNavigationProtected())
         {
             ShowHierarchyRevealFeedback("Finish the current draft or action before revealing a result.");
             return;
@@ -124,15 +124,14 @@ public sealed partial class MainWindow
         worker.VerifyHierarchyLocation(result, filter, selection, allowed =>
         {
             if (_shuttingDown || !ReferenceEquals(_worker, worker) || request != _hierarchyRevealRequest) return;
-            if (!allowed || !Current() || _referenceSessionFailed || BistroLocatorProtected() ||
-                _pickedUp is not null || _assetDropPending)
+            if (!allowed || !Current() || _referenceSessionFailed || HierarchyNavigationProtected())
             {
                 ShowHierarchyRevealFeedback(RevealUnavailable);
                 return;
             }
 
             var row = _hierarchyPathRows[result.Target.Node];
-            SetSelection(row.Node, scroll: false);
+            ApplySelection(row.Node, scroll: false, explicitVisit: true);
             _revealedHierarchy = (_selection.Generation, result);
             _entities.Focus();
             ClearHierarchyFilters(row);

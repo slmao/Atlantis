@@ -1,9 +1,9 @@
 # Spec 0157 — Selection History Back and Forward
 
-- **Status:** In Review
+- **Status:** Approved
 - **Author:** Codex
 - **Created:** 2026-11-29
-- **Approval:** Pending joint review
+- **Approval:** [Maintainer joint approval at `f3ed170e`](https://github.com/slmao/Atlantis/pull/477#issuecomment-7257198749), 2026-11-29 (Asia/Singapore).
 - **Related Plan:** [Plan 0157](../plans/0157-selection-history.md)
 - **Related ADR:** None. See Architectural Impact.
 - **Baseline:** `d3f3d674`, the maintainer merge of [PR #476](https://github.com/slmao/Atlantis/pull/476).
