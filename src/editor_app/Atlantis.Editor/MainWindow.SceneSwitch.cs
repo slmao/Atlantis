@@ -66,6 +66,11 @@ public sealed partial class MainWindow
 
     private bool ActiveWorkspaceScene(SavedSceneIdentity identity) => _activeSavedScene == identity;
 
+    private bool CanOpenSelectedHere() => _savedWorkspace is not null &&
+        _hereEligibility is { Build: { } build, Identity: { } identity } &&
+        SelectedSavedInput() == build.Input && _savedAttempts.CanBuild(build.Input) &&
+        (_savedAttempts.RecentTarget is null || _savedRecentVerified) && !ActiveWorkspaceScene(identity) && AllowOpenHere();
+
     private bool AllowOpenHere() => _runtime is { HasExited: false } && _worker?.LeaveEditingAvailable == true &&
         _viewport.Window is { } parent && parent.RuntimeChildIsHosted() &&
         _documentState.Availability == DocumentAvailability.Known && _documentState.Diagnostic is null &&
@@ -83,7 +88,13 @@ public sealed partial class MainWindow
         _savedOpenHere.AddHandler(PointerReleasedEvent, (_, _) => Dispatcher.UIThread.Post(() => _leaveArmed = false),
             RoutingStrategies.Tunnel);
         _savedOpenHere.Click += async (_, _) => await OpenHere();
-        ToolTip.SetTip(_savedOpenHere, "Ctrl+Shift+O");
+        AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.Key != Key.O || e.KeyModifiers != KeyModifiers.Control || !CanOpenSelectedHere()) return;
+            e.Handled = true;
+            _ = OpenHere();
+        }, RoutingStrategies.Tunnel, handledEventsToo: true);
+        ToolTip.SetTip(_savedOpenHere, "Ctrl+O");
     }
 
     private async Task OpenHere()
@@ -217,6 +228,7 @@ public sealed partial class MainWindow
         _activeBuildPin = candidate.Launch.Pin;
         _activeSavedScene = intent.Identity;
         Title = "Atlantis Editor · " + intent.Identity.Name;
+        ShowWorkspaceSceneName(intent.Identity.Name);
         _activeWorkspaceScene.Text = "Current scene: " + intent.Identity.Name;
         OnSession(_runtime, candidate.Session, Stopwatch.GetElapsedTime(intent.Started).TotalMilliseconds,
             _runtime.SessionPath, candidate.Worker);

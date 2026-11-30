@@ -79,6 +79,7 @@ public static partial class Program
         const string a = "workspace_a_0160", b = "workspace_b_0160";
         var sceneA = AssetGuid.Parse("16000000-1600-4600-8600-160000000001");
         var sceneB = AssetGuid.Parse("16000000-1600-4600-8600-160000000002");
+        bool reviewOnly = Environment.GetEnvironmentVariable("ATLANTIS_0160_REVIEW") == "1";
         var subject = new EntityGuid(Guid.Parse("05a37f62-c177-43db-a171-5a974592ae42"));
         string sourceA = Path.Combine(checkout, "assets", "scenes", "saved", "save_" + a, "scene.scene.txt");
         T Field<T>(string name) where T : class => NameUiField<T>(window, name)!;
@@ -190,6 +191,8 @@ public static partial class Program
                 receipt.Scene == expected && receipt.Pid == Runtime().Pid,
                 $"{elapsed:F0} ms, pid {receipt.Pid}, CMake +{after.Configure - before.Configure}/+{after.Compile - before.Compile}");
             Verify("Open Here launches no CMake commands " + label, after == before);
+            Verify("active scene label follows the verified Runtime " + label,
+                Field<TextBlock>("_workspaceSceneLabel").Text == (expected == sceneA ? a : b));
             launchRecords.Add(new { label, milliseconds = elapsed, promptMilliseconds, editor = top.ToInt64(),
                 runtime = receipt.Pid, scene = receipt.Scene.ToString(), sessionFile = Runtime().SessionPath,
                 configure = after.Configure - before.Configure, build = after.Compile - before.Compile });
@@ -222,10 +225,8 @@ public static partial class Program
         void Shortcut()
         {
             keybd_event(0x11, 0, 0, 0);
-            keybd_event(0x10, 0, 0, 0);
             keybd_event(0x4f, 0, 0, 0);
             keybd_event(0x4f, 0, 2, 0);
-            keybd_event(0x10, 0, 2, 0);
             keybd_event(0x11, 0, 2, 0);
         }
 
@@ -235,13 +236,16 @@ public static partial class Program
         File.WriteAllText(Path.Combine(evidence, "editor-log-path.txt"), shellLog);
         Verify("native 100% DPI", window.RenderScaling == 1 && GetDpiForWindow(top) == 96);
         var baseline = Counts();
-        await Build(a);
-        await Build(b);
+        if (!reviewOnly)
+        {
+            await Build(a);
+            await Build(b);
+            Verify("two setup Builds configured and compiled twice",
+                Counts() == (baseline.Configure + 2, baseline.Compile + 2), Counts().ToString());
+            await OpenClean(a, sceneA, "Open A");
+            await Capture("01-open-a");
+        }
         var prepared = Counts();
-        Verify("two setup Builds configured and compiled twice",
-            prepared == (baseline.Configure + 2, baseline.Compile + 2), prepared.ToString());
-        await OpenClean(a, sceneA, "Open A");
-        await Capture("01-open-a");
         string? originalName = await ReadName();
         int originalPid = Runtime().Pid;
         await EditName("Workspace A unsaved");
@@ -251,9 +255,11 @@ public static partial class Program
         tabs.SelectedIndex = 0;
         var position = Field<StackPanel>("_inspectorPanel").GetVisualDescendants().OfType<TextBox>().First(box =>
             Avalonia.Automation.AutomationProperties.GetName(box) == "Position, X Y Z");
+        window.Activate();
         position.Focus();
         position.Text = "2.75 1 1.3";
         position.CaretIndex = 4;
+        await NameUiWait(() => GetForegroundWindow() == top && position.IsFocused, "native Inspector owns keyboard focus");
         var dirty = await ReadState();
         Shortcut();
         await NameUiWait(() => Field<DocumentLeaveWindow>("_leaveDialog")?.IsVisible == true, "switch leave dialog");
@@ -274,6 +280,7 @@ public static partial class Program
         Click(DialogButton(Field<DocumentLeaveWindow>("_leaveDialog"), "Switch Without Saving"));
         await WaitForScene(sceneB, TimeSpan.FromTicks(switchStarted), "A to B", prepared, originalPid, prompt);
         await Capture("03-scene-b");
+        if (reviewOnly) return;
         await OpenClean(a, sceneA, "B to A");
         Verify("return reads the saved A value after confirmed discard", await ReadName() == originalName);
         await Capture("04-return-a");

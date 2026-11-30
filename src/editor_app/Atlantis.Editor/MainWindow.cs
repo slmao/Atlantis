@@ -649,12 +649,6 @@ public sealed partial class MainWindow : Window
         AddHandler(KeyDownEvent, (_, e) =>
         {
             if (HandleMainMenuKey(e)) return;
-            if (e.Key == Key.O && e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift) && _savedOpenHere.IsEnabled)
-            {
-                e.Handled = true;
-                _ = OpenHere();
-                return;
-            }
             if (e.Key == Key.R && e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift) && _reopen.IsEnabled)
             {
                 e.Handled = true;
@@ -4450,9 +4444,7 @@ public sealed partial class MainWindow : Window
         _savedRecentRemove.IsEnabled = idle && !_savedRecentRemoving && _savedRecent.SelectedItem is SavedRecentRow;
         _savedBuild.IsEnabled = targetReady && _savedAttempts.CanBuild(input);
         _savedOpen.IsEnabled = targetReady && _savedAttempts.CanOpen(input);
-        _savedOpenHere.IsEnabled = targetReady && _savedAttempts.CanBuild(input) &&
-            _hereEligibility is { Build: { } build, Identity: { } identity } &&
-            build.Input == input && !ActiveWorkspaceScene(identity) && AllowOpenHere();
+        _savedOpenHere.IsEnabled = CanOpenSelectedHere();
     }
 
     private sealed record SavedRecentRow(SavedSceneRecentEntry Entry, string? Issue)
