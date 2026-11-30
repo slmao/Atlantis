@@ -3,6 +3,9 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Sockets;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Threading;
@@ -45,7 +48,9 @@ public static partial class Program
         public override void OnFrameworkInitializationCompleted()
         {
             if (ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop) return;
-            var window = new MainWindow(new EditorOptions(runtime, "integrated_showcase_demo")
+            string scene = Environment.GetEnvironmentVariable("ATLANTIS_0160_BOOT_SAVED_SLOT") == "1"
+                ? "saved_scene" : "integrated_showcase_demo";
+            var window = new MainWindow(new EditorOptions(runtime, scene)
             {
                 SavedSceneCheckout = SavedSceneWorkspace.CheckoutPath(checkout),
                 SavedSceneCMake = SavedSceneWorkspace.CMakePath(cmake),
@@ -81,6 +86,7 @@ public static partial class Program
         var sceneB = AssetGuid.Parse("16000000-1600-4600-8600-160000000002");
         bool reviewOnly = Environment.GetEnvironmentVariable("ATLANTIS_0160_REVIEW") == "1";
         bool reusePreparedB = Environment.GetEnvironmentVariable("ATLANTIS_0160_REUSE_PREPARED_B") == "1";
+        bool saveOnly = Environment.GetEnvironmentVariable("ATLANTIS_0160_SAVE_ONLY") == "1";
         var subject = new EntityGuid(Guid.Parse("05a37f62-c177-43db-a171-5a974592ae42"));
         string sourceA = Path.Combine(checkout, "assets", "scenes", "saved", "save_" + a, "scene.scene.txt");
         T Field<T>(string name) where T : class => NameUiField<T>(window, name)!;
@@ -106,6 +112,8 @@ public static partial class Program
         static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         static Button DialogButton(Window dialog, string name) => dialog.GetVisualDescendants().OfType<Button>()
             .Single(button => Equals(button.Content, name));
+        static T DialogField<T>(DocumentLeaveWindow dialog, string name) where T : class =>
+            (T)typeof(DocumentLeaveWindow).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(dialog)!;
         RuntimeProcess Runtime() => Field<RuntimeProcess>("_runtime");
         Task<T> Peer<T>(Func<RemoteSession, T> action)
         {
@@ -210,6 +218,8 @@ public static partial class Program
             launchRecords.Add(new { label, milliseconds = elapsed, promptMilliseconds, editor = top.ToInt64(),
                 runtime = receipt.Pid, scene = receipt.Scene.ToString(), sessionFile = Runtime().SessionPath,
                 configure = after.Configure - before.Configure, build = after.Compile - before.Compile });
+            File.WriteAllText(Path.Combine(evidence, "timings.json"), JsonSerializer.Serialize(launchRecords,
+                new JsonSerializerOptions { WriteIndented = true }));
             await NameUiWait(() => RecoveryDecided() &&
                 Field<TextBlock>("_documentLine").Text?.Contains("matches source", StringComparison.Ordinal) == true,
                 "saved document indication");
@@ -228,6 +238,9 @@ public static partial class Program
 
         async Task EditName(string value)
         {
+            string? currentName = await ReadName();
+            await NameUiWait(() => Field<IReadOnlyList<HierarchyRow>>("_hierarchyRows")
+                .Any(row => row.Node == subject && (row.Name ?? "") == (currentName ?? "")), "name snapshot before editing");
             var row = Field<IReadOnlyList<HierarchyRow>>("_hierarchyRows").Single(item => item.Node == subject);
             tabs.SelectedIndex = 0;
             Field<ListBox>("_entities").SelectedItem = row;
@@ -253,6 +266,24 @@ public static partial class Program
             await CheckFinalReadAndCancellation();
             return;
         }
+        if (Environment.GetEnvironmentVariable("ATLANTIS_0160_SAVE_FAILURES") == "1")
+        {
+            await CheckGuardedSaveFailures();
+            return;
+        }
+        if (Environment.GetEnvironmentVariable("ATLANTIS_0160_ALREADY_ACTIVE") == "1")
+        {
+            var counts = Counts();
+            int pid = Runtime().Pid;
+            await ShowScene(a);
+            Verify("a saved source opened when the window started is already active",
+                (await ReadState())?.Scene == sceneA && !here.IsEnabled && status.Text == "This scene is already open here.",
+                status.Text ?? "");
+            Click(here);
+            Verify("opening the active scene cannot start another process or Build",
+                !model.Busy && Runtime().Pid == pid && Field<RuntimeProcess>("_stagedRuntime") is null && Counts() == counts);
+            return;
+        }
         var baseline = Counts();
         if (!reviewOnly)
         {
@@ -266,6 +297,11 @@ public static partial class Program
             await Capture("01-open-a");
         }
         var prepared = Counts();
+        if (saveOnly)
+        {
+            await CheckSaveAndReopen(prepared);
+            return;
+        }
         string? originalName = await ReadName();
         int originalPid = Runtime().Pid;
         await EditName("Workspace A unsaved");
@@ -322,34 +358,38 @@ public static partial class Program
         await EditName("Workspace A after failed B");
         Click(undo);
         await NameUiWait(async () => await ReadName() == originalName, "Undo still works in A after failed B");
+        await CheckSaveAndReopen(prepared);
 
-        const string savedName = "Workspace A saved after switching";
-        await EditName(savedName);
-        await ShowScene(b);
-        long saveStarted = Stopwatch.GetTimestamp();
-        Click(here);
-        await NameUiWait(() => Field<DocumentLeaveWindow>("_leaveDialog")?.IsVisible == true, "save decision");
-        prompt = Stopwatch.GetElapsedTime(saveStarted).TotalMilliseconds;
-        Click(DialogButton(Field<DocumentLeaveWindow>("_leaveDialog"), "Save and Switch"));
-        await WaitForScene(sceneB, TimeSpan.FromTicks(saveStarted), "Save A and switch to B", prepared, priorPid, prompt);
-        Verify("A source contains the saved value", File.ReadAllText(sourceA).Contains(savedName, StringComparison.Ordinal));
-        await ShowScene(a);
-        Verify("changed A needs explicit Build", !here.IsEnabled && build.IsEnabled &&
-            status.Text?.Contains("source or catalog fragment changed", StringComparison.Ordinal) == true, status.Text ?? "");
-        await Capture("06-build-required");
-        await Build(a);
-        var rebuilt = Counts();
-        Verify("explicit A rebuild ran one configure and one build",
-            rebuilt == (prepared.Configure + 1, prepared.Compile + 1), rebuilt.ToString());
-        await OpenClean(a, sceneA, "Reopen saved A");
-        Verify("reopened A reads the exact saved value", await ReadName() == savedName && (await ReadState())?.Dirty == false);
-        tabs.SelectedIndex = 0;
-        Field<ListBox>("_entities").SelectedItem = Field<IReadOnlyList<HierarchyRow>>("_hierarchyRows").Single(row => row.Node == subject);
-        await NameUiWait(() => Field<StackPanel>("_inspectorPanel").GetVisualDescendants().OfType<TextBox>()
-            .Any(box => box.Text == savedName), "Inspector shows the saved value");
-        await Capture("07-saved-a");
-        File.WriteAllText(Path.Combine(evidence, "timings.json"), JsonSerializer.Serialize(launchRecords,
-            new JsonSerializerOptions { WriteIndented = true }));
+        async Task CheckSaveAndReopen((int Configure, int Compile) beforeSave)
+        {
+            const string savedName = "Workspace A saved after switching";
+            int sourcePid = Runtime().Pid;
+            await EditName(savedName);
+            await ShowScene(b);
+            long saveStarted = Stopwatch.GetTimestamp();
+            Click(here);
+            await NameUiWait(() => Field<DocumentLeaveWindow>("_leaveDialog")?.IsVisible == true, "save decision");
+            double savePrompt = Stopwatch.GetElapsedTime(saveStarted).TotalMilliseconds;
+            Click(DialogButton(Field<DocumentLeaveWindow>("_leaveDialog"), "Save and Switch"));
+            await WaitForScene(sceneB, TimeSpan.FromTicks(saveStarted), "Save A and switch to B", beforeSave, sourcePid, savePrompt);
+            Verify("A source contains the saved value", File.ReadAllText(sourceA).Contains(savedName, StringComparison.Ordinal));
+            await ShowScene(a);
+            Verify("changed A needs explicit Build", !here.IsEnabled && build.IsEnabled &&
+                status.Text?.Contains("source or catalog fragment changed", StringComparison.Ordinal) == true, status.Text ?? "");
+            await Capture("06-build-required");
+            var rebuildTimer = Stopwatch.StartNew();
+            await Build(a);
+            var rebuilt = Counts();
+            Verify("explicit A rebuild ran one configure and one build",
+                rebuilt == (beforeSave.Configure + 1, beforeSave.Compile + 1), $"{rebuildTimer.Elapsed.TotalSeconds:F2} s; {rebuilt}");
+            await OpenClean(a, sceneA, "Reopen saved A");
+            Verify("reopened A reads the exact saved value", await ReadName() == savedName && (await ReadState())?.Dirty == false);
+            tabs.SelectedIndex = 0;
+            Field<ListBox>("_entities").SelectedItem = Field<IReadOnlyList<HierarchyRow>>("_hierarchyRows").Single(row => row.Node == subject);
+            await NameUiWait(() => Field<StackPanel>("_inspectorPanel").GetVisualDescendants().OfType<TextBox>()
+                .Any(box => box.Text == savedName), "Inspector shows the saved value");
+            await Capture("07-saved-a");
+        }
 
         async Task CheckFinalReadAndCancellation()
         {
@@ -373,6 +413,11 @@ public static partial class Program
                 status.Text?.Contains("original document changed during startup", StringComparison.Ordinal) == true &&
                 !Running(displaced) && recent.SequenceEqual(workspace.ReadRecent()), status.Text ?? "");
 
+            var pending = await Peer(peer =>
+            {
+                peer.Control.Pause();
+                return peer.Authoring.ApplyTracked().Value;
+            }) ?? throw new InvalidOperationException("The fixture could not start its pending Apply.");
             await ShowScene(a);
             Click(here);
             await NameUiWait(() => Field<DocumentLeaveWindow>("_leaveDialog")?.IsVisible == true, "second leave decision");
@@ -385,6 +430,10 @@ public static partial class Program
                 window.IsVisible && Runtime().Pid == originPid && await ReadName() == external &&
                 !Running(canceled) && status.Text == "Switch canceled." &&
                 recent.SequenceEqual(workspace.ReadRecent()));
+            var unchanged = await Peer(peer => peer.Authoring.ApplyStatus().Value?.Request);
+            Verify("aborted switch does not issue or supersede the original pending Apply",
+                unchanged?.Receipt == pending && unchanged.State == Atlantis.Gameplay.Authoring.ApplyState.Pending);
+            await Peer(peer => { peer.Control.Resume(); return true; });
             await EditName("Local edit after both refused switches");
             Click(undo);
             await NameUiWait(async () => await ReadName() == external, "Undo after two candidate retirements");
@@ -402,6 +451,166 @@ public static partial class Program
         {
             try { using var process = Process.GetProcessById(pid); return !process.HasExited; }
             catch (ArgumentException) { return false; }
+        }
+
+        async Task CheckGuardedSaveFailures()
+        {
+            var state = await ReadState() ?? throw new InvalidOperationException("No live source for Save tests.");
+            string source = Path.Combine(checkout, "assets", "scenes", "saved", "save_" + b, "scene.scene.txt");
+            if (state.Scene != sceneB || !StringComparer.OrdinalIgnoreCase.Equals(Path.GetFullPath(state.Source), Path.GetFullPath(source)))
+                throw new InvalidOperationException("Guarded Save tests require the disposable B source.");
+            byte[] original = File.ReadAllBytes(source);
+            using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(180));
+            using var relay = new TcpListener(IPAddress.Loopback, 0);
+            relay.Start();
+            var originalRuntime = Runtime();
+            int originalProcess = originalRuntime.Pid;
+            var info = SessionFile.Read(originalRuntime.SessionPath);
+            int saves = 0;
+            bool loseSave = false;
+            _ = RelayConnections();
+            try
+            {
+                typeof(MainWindow).GetMethod("OnSession", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(window, [originalRuntime, info with { Port = (ushort)((IPEndPoint)relay.LocalEndpoint).Port },
+                        0d, originalRuntime.SessionPath, null]);
+                await NameUiWait(() => Field<Button>("_reopen").IsEnabled &&
+                    Field<IReadOnlyList<HierarchyRow>>("_hierarchyRows").Count > 0, "relayed original is editable");
+                await EditName("Guarded Save settlement");
+                var before = Counts();
+                await ShowScene(a);
+                using (File.Open(source, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    Click(here);
+                    await NameUiWait(() => Field<DocumentLeaveWindow>("_leaveDialog")?.IsVisible == true, "switch Save refusal prompt");
+                    var leave = Field<DocumentLeaveWindow>("_leaveDialog");
+                    Click(DialogButton(leave, "Save and Switch"));
+                    await NameUiWait(() => DialogField<TextBlock>(leave, "_notice").Text?.Contains("WriteFailed",
+                        StringComparison.Ordinal) == true, "guarded write refusal");
+                    Verify("guarded Save refusal keeps B dirty without starting A", saves == 1 &&
+                        (await ReadState())?.Dirty == true && Runtime().Pid == originalProcess &&
+                        Field<RuntimeProcess>("_stagedRuntime") is null && File.ReadAllBytes(source).SequenceEqual(original));
+                    Click(DialogButton(leave, "Cancel"));
+                    await NameUiWait(() => !model.Busy, "cancel after refused Save");
+                }
+
+                await ShowScene(a);
+                Volatile.Write(ref loseSave, true);
+                Click(here);
+                await NameUiWait(() => Field<DocumentLeaveWindow>("_leaveDialog")?.IsVisible == true, "switch unknown Save prompt");
+                var unknown = Field<DocumentLeaveWindow>("_leaveDialog");
+                Click(DialogButton(unknown, "Save and Switch"));
+                await NameUiWait(() => DialogField<TextBlock>(unknown, "_notice").Text?.Contains("outcome unknown",
+                    StringComparison.OrdinalIgnoreCase) == true, "unknown guarded Save notice");
+                Verify("lost Save receipt keeps B active with one actual write and no A candidate", saves == 2 &&
+                    (await ReadState())?.Dirty == false && Runtime().Pid == originalProcess &&
+                    Field<RuntimeProcess>("_stagedRuntime") is null &&
+                    File.ReadAllText(source).Contains("Guarded Save settlement", StringComparison.Ordinal));
+                Click(DialogField<Button>(unknown, "_check"));
+                await NameUiWait(() => DialogField<TextBlock>(unknown, "_notice").Text?.Contains("reviewed content is saved",
+                    StringComparison.Ordinal) == true, "readback after unknown Save");
+                Verify("checking the Save outcome does not retry Save or switch", saves == 2 &&
+                    Field<RuntimeProcess>("_stagedRuntime") is null && Runtime().Pid == originalProcess && Counts() == before);
+                Click(DialogButton(unknown, "Cancel"));
+                await NameUiWait(() => !model.Busy, "cancel after verified Save outcome");
+            }
+            finally
+            {
+                stop.Cancel();
+                if (!File.ReadAllBytes(source).SequenceEqual(original)) File.WriteAllBytes(source, original);
+            }
+
+            async Task RelayConnections()
+            {
+                try
+                {
+                    while (!stop.IsCancellationRequested)
+                        _ = Relay(await relay.AcceptTcpClientAsync(stop.Token));
+                }
+                catch (OperationCanceledException) { }
+            }
+            async Task Relay(TcpClient front)
+            {
+                using (front)
+                using (var back = new TcpClient())
+                {
+                    try
+                    {
+                        await back.ConnectAsync(IPAddress.Loopback, info.Port, stop.Token);
+                        using var request = new StreamReader(front.GetStream());
+                        using var reply = new StreamReader(back.GetStream());
+                        using var toRuntime = new StreamWriter(back.GetStream()) { AutoFlush = true, NewLine = "\n" };
+                        using var toEditor = new StreamWriter(front.GetStream()) { AutoFlush = true, NewLine = "\n" };
+                        while (await request.ReadLineAsync(stop.Token) is string line)
+                        {
+                            await toRuntime.WriteLineAsync(line);
+                            string result = await reply.ReadLineAsync(stop.Token) ?? throw new EndOfStreamException();
+                            if (Json.Parse(line).Find("method")?.AsString == "authoring.saveIfCurrent")
+                            {
+                                Interlocked.Increment(ref saves);
+                                if (Volatile.Read(ref loseSave)) return;
+                            }
+                            await toEditor.WriteLineAsync(result);
+                        }
+                    }
+                    catch (Exception error) when (error is IOException or SocketException or OperationCanceledException) { }
+                }
+            }
+        }
+    }
+
+    private static int CheckSceneSwitchVerifier(string checkout, string cmake, string evidence)
+    {
+        checkout = SavedSceneWorkspace.CheckoutPath(checkout);
+        cmake = SavedSceneWorkspace.CMakePath(cmake);
+        Directory.CreateDirectory(evidence);
+        var workspace = new SavedSceneWorkspace(checkout, cmake, evidence, retainForWindow: true);
+        var a = new SavedSceneInput("workspace_a_0160", null);
+        var eligible = workspace.CheckHere(a, CancellationToken.None);
+        bool disposable = eligible.Identity?.Scene == Guid.Parse("16000000-1600-4600-8600-160000000001");
+        Check(disposable && eligible.Build is not null, "the default fixture receipt is verifiable after restart. " + eligible.Detail);
+        if (!disposable || eligible.Build is not { } build) return 1;
+        Check(workspace.CheckHere(new("workspace_b_0160", null), CancellationToken.None).Build is null,
+            "restart reads only the single durable proof");
+        var wrongCheckout = Directory.CreateDirectory(Path.Combine(evidence, "other-checkout")).FullName;
+        File.WriteAllText(Path.Combine(wrongCheckout, "CMakeLists.txt"), "# distinct checkout");
+        Check(new SavedSceneWorkspace(wrongCheckout, cmake, evidence).CheckHere(a, CancellationToken.None).Build is null,
+            "another checkout cannot use the durable proof");
+        var managed = Directory.CreateDirectory(Path.Combine(evidence, "different-managed-inputs")).FullName;
+        Check(workspace.CheckHere(a with { ManagedRoot = managed }, CancellationToken.None).Detail.Contains(
+            "managed input setting changed", StringComparison.Ordinal), "the wrong managed input selection refuses reuse");
+
+        Changed(Path.Combine(checkout, "assets", "scenes", "saved", "save_" + a.Name, "catalog-source.txt"),
+            "source or catalog fragment changed");
+        string input = Path.Combine(checkout, "assets", "test-0160-" + Guid.NewGuid().ToString("N") + ".txt");
+        using (File.Open(input, FileMode.CreateNew)) { }
+        try { Refused("Asset inputs changed"); }
+        finally { File.Delete(input); }
+        Changed(Path.Combine(build.Directory, "CMakeCache.txt"), "Build configuration or tool inputs changed");
+        Changed(build.Executable, "The Runtime executable changed");
+        Changed(Path.Combine(build.Directory, "asset_catalog.txt"), "Runtime assets or shader outputs changed");
+        Check(workspace.CheckHere(a, CancellationToken.None).Build == build, "restoring exact inputs makes the original proof usable");
+        return s_failed == 0 ? 0 : 1;
+
+        void Refused(string expected)
+        {
+            var result = workspace.CheckHere(a, CancellationToken.None);
+            Check(result.Build is null && result.Detail.Contains(expected, StringComparison.Ordinal), expected + " — " + result.Detail);
+        }
+
+        void Changed(string path, string expected)
+        {
+            long length = new FileInfo(path).Length;
+            try
+            {
+                File.AppendAllText(path, "\n# 0160 temporary freshness check\n");
+                Refused(expected);
+            }
+            finally
+            {
+                using var file = File.Open(path, FileMode.Open, FileAccess.Write, FileShare.Read);
+                file.SetLength(length);
+            }
         }
     }
 

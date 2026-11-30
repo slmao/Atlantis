@@ -42,6 +42,8 @@ public static partial class Program
             return RunSceneSwitchStage(stageRuntime, stageEvidence);
         if (args is ["--scene-switch-pin", var pinRoot]) return CheckSceneSwitchPin(pinRoot);
         if (args is ["--scene-switch-retention", var retentionRoot]) return CheckSceneSwitchRetention(retentionRoot);
+        if (args is ["--scene-switch-verifier", var verifyCheckout, var verifyCMake, var verifyEvidence])
+            return CheckSceneSwitchVerifier(verifyCheckout, verifyCMake, verifyEvidence);
         if (args is ["--scene-switch-pin-peer", var peerRoot, var candidate]) return CheckPinnedCleanupPeer(peerRoot, candidate);
         if (args is ["--scene-switch-ui", var uiRuntime, var uiCheckout, var uiCmake, var uiEvidence])
             return RunSceneSwitchUi(uiRuntime, uiCheckout, uiCmake, uiEvidence);

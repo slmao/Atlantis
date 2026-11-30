@@ -103,6 +103,16 @@ internal sealed partial class SavedSceneWorkspace
         _recent.Record(identity);
     }
 
+    internal bool IsSavedSource(SavedSceneIdentity identity, string path)
+    {
+        try
+        {
+            return Path.IsPathFullyQualified(path) && StringComparer.OrdinalIgnoreCase.Equals(
+                Path.GetFullPath(path), Path.Combine(_root, "save_" + identity.Name, SourceLeaf));
+        }
+        catch (ArgumentException) { return false; }
+    }
+
     private SavedSceneBuildReceipt? FindHereReceipt(SavedSceneInput input, SavedSceneReceiptStore.SlotState? slot,
         bool observeUnderLease = false)
     {
