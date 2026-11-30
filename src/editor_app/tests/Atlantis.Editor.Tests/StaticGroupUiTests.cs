@@ -386,16 +386,18 @@ public static partial class Program
             Field<ViewportHost>("_viewport").SetPhysicalSize((BistroReferenceView.Width, BistroReferenceView.Height), window.RenderScaling);
             await NameUiWait(() => viewport.Width == BistroReferenceView.Width && viewport.Height == BistroReferenceView.Height,
                 "physical reference viewport size");
-            peer.Control.SetViewportCamera(new ViewportCamera(pose.WorldMatrix, pose.Lens.FovYRadians, pose.Lens.NearZ, pose.Lens.FarZ));
+            await Task.Run(() => peer.Control.SetViewportCamera(
+                new ViewportCamera(pose.WorldMatrix, pose.Lens.FovYRadians, pose.Lens.NearZ, pose.Lens.FarZ)));
             try
             {
-                var report = peer.Control.Step(new StepRequest(2, Path.Combine(evidence, prefix + "-fixed.png"))).Report;
+                var report = await Task.Run(() => peer.Control.Step(
+                    new StepRequest(2, Path.Combine(evidence, prefix + "-fixed.png"))).Report);
                 Verify("960 by 540 capture from the fixed Bistro terrace pose", report?.Image is { Width: 960, Height: 540 } &&
                     view.Matches(report.Data.View, report.Data.Projection));
                 File.WriteAllText(Path.Combine(evidence, prefix + "-frame.json"), System.Text.Json.JsonSerializer.Serialize(report));
                 await Capture(prefix + "-window");
             }
-            finally { peer.Control.SetViewportCamera(null); }
+            finally { await Task.Run(() => peer.Control.SetViewportCamera(null)); }
 
             string Fingerprint(EntityGuid[] subject)
             {

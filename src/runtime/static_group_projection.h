@@ -274,6 +274,44 @@ inline Result<TexturedInputs, std::string> texturedInputs(const json::Value& sou
   for (const auto& material : materials->asArray()) {
     const auto id = stableId(material);
     if (!id) return R::Err("A textured material is missing its stable ID.");
+    const auto displayName = label(material);
+    const auto materialLabel = "Material " + *id + (displayName.empty() ? "" : " (" + displayName + ")");
+    const auto unsupported = [&](std::string_view field) {
+      return R::Err(materialLabel + " / " + std::string(field) + ": unsupported for opaque textured glTF.");
+    };
+    if (const auto* mode = material.find("alphaMode")) {
+      if (members(material, "alphaMode") != 1 || !mode->isString() || mode->asString() != "OPAQUE")
+        return unsupported("alphaMode");
+    }
+    if (const auto* sided = material.find("doubleSided")) {
+      if (members(material, "doubleSided") != 1 || !sided->isBool() || sided->asBool()) return unsupported("doubleSided");
+    }
+    if (const auto* cutoff = material.find("alphaCutoff")) {
+      float value = 0;
+      if (members(material, "alphaCutoff") != 1 || !cutoff->toFloat(value) || value != 0.5f) return unsupported("alphaCutoff");
+    }
+    if (const auto* extensions = material.find("extensions")) {
+      if (members(material, "extensions") != 1 || !extensions->isObject() || !extensions->asObject().empty())
+        return unsupported("extensions");
+    }
+    if (const auto* emissive = material.find("emissiveFactor")) {
+      if (members(material, "emissiveFactor") != 1 || !emissive->isArray() || emissive->asArray().size() != 3 ||
+          !std::ranges::all_of(emissive->asArray(), [](const auto& channel) {
+            float value = 0;
+            return channel.toFloat(value) && value == 0.0f;
+          })) return unsupported("emissiveFactor");
+    }
+    for (const auto* slot : {"emissiveTexture", "occlusionTexture"}) {
+      const auto* binding = material.find(slot);
+      if (!binding) continue;
+      const auto tex = number(*binding, "index");
+      if (!tex || *tex >= textures->asArray().size()) return unsupported(slot);
+      const auto sourceIndex = number(textures->asArray()[static_cast<std::size_t>(*tex)], "source");
+      if (!sourceIndex || *sourceIndex >= images->asArray().size()) return unsupported(slot);
+      const auto* uri = images->asArray()[static_cast<std::size_t>(*sourceIndex)].find("uri");
+      if (!uri || !uri->isString() || !textured::imagePath(uri->asString())) return unsupported(slot);
+      return R::Err(materialLabel + " / " + slot + " / " + uri->asString() + ": this slot is outside the textured import scope.");
+    }
     auto& mapUris = inputs.materials.emplace_back();
     const auto* pbr = material.find("pbrMetallicRoughness");
     for (std::size_t role = 0; role < textured::kSlots.size(); ++role) {
@@ -281,9 +319,7 @@ inline Result<TexturedInputs, std::string> texturedInputs(const json::Value& sou
       const auto slot = textured::kSlots[role];
       const auto* binding = parent ? parent->find(slot) : nullptr;
       if (!binding) continue;
-      const auto displayName = label(material);
-      const auto prefix = "Material " + *id + (displayName.empty() ? "" : " (" + displayName + ")") +
-          " / " + std::string(slot) + " / ";
+      const auto prefix = materialLabel + " / " + std::string(slot) + " / ";
       const auto textureIndex = number(*binding, "index");
       if (members(*parent, slot) != 1 || !textureIndex || *textureIndex >= textures->asArray().size())
         return R::Err(prefix + "invalid texture index.");
