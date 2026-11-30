@@ -10,6 +10,8 @@ namespace Atlantis.Editor;
 
 public sealed class ViewportHost : NativeControlHost
 {
+    private ViewportWindow? _container;
+    private ViewportWindow? _staged;
     public ViewportWindow? Window { get; private set; }
 
     /// <summary>Raised once the host window exists (its handle is the Runtime's parent).</summary>
@@ -29,18 +31,54 @@ public sealed class ViewportHost : NativeControlHost
     protected override IPlatformHandle CreateNativeControlCore(IPlatformHandle parent)
     {
         if (!OperatingSystem.IsWindows()) return base.CreateNativeControlCore(parent);
-        ViewportWindow window = ViewportWindow.Create(parent.Handle);
-        Window = window;
-        WindowCreated?.Invoke(window);
-        return new PlatformHandle(window.Handle, "HWND");
+        var container = _container = ViewportWindow.Create(parent.Handle);
+        Window = ViewportWindow.Create(container.Handle);
+        container.Resized += (width, height) =>
+        {
+            Window?.Resize(width, height);
+            _staged?.Resize(width, height);
+        };
+        WindowCreated?.Invoke(Window);
+        return new PlatformHandle(container.Handle, "HWND");
+    }
+
+    internal ViewportWindow Stage()
+    {
+        if (_container is not { } container || _staged is not null)
+            throw new InvalidOperationException("The viewport cannot stage another Runtime.");
+        return _staged = ViewportWindow.Create(container.Handle, visible: false);
+    }
+
+    internal bool IsStaged(ViewportWindow window) => ReferenceEquals(_staged, window) && window.Handle != IntPtr.Zero;
+
+    internal void CancelStage(ViewportWindow window)
+    {
+        if (!ReferenceEquals(_staged, window)) return;
+        _staged = null;
+        window.Dispose();
+    }
+
+    internal ViewportWindow Promote(ViewportWindow staged)
+    {
+        if (!IsStaged(staged) || Window is not { } prior || !staged.RuntimeChildIsHosted())
+            throw new InvalidOperationException("The staged window is no longer ready.");
+        prior.Show(false);
+        Window = staged;
+        _staged = null;
+        staged.Show(true);
+        return prior;
     }
 
     protected override void DestroyNativeControlCore(IPlatformHandle control)
     {
-        if (Window is not null && control.Handle == Window.Handle)
+        if (_container is { } container && control.Handle == container.Handle)
         {
-            Window.Dispose();
+            _staged?.Dispose();
+            _staged = null;
+            Window?.Dispose();
             Window = null;
+            container.Dispose();
+            _container = null;
             WindowDestroyed?.Invoke();
             return;
         }

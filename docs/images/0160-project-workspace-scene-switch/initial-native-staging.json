@@ -1,0 +1,60 @@
+{
+  "exit": 0,
+  "checks": [
+    {
+      "Name": "native 100% scaling",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "original Runtime identity and nonzero child extent",
+      "Ok": true,
+      "Detail": "pid 15224 parent 263238"
+    },
+    {
+      "Name": "staged Runtime owns its distinct HWND and selected scene",
+      "Ok": true,
+      "Detail": "pid 1192 parent 919096"
+    },
+    {
+      "Name": "staged source and initialized editable model",
+      "Ok": true,
+      "Detail": "DocumentToken { DocumentId = cdf654f7-c49f-4d23-97b5-743fbc8f971f, DocumentRevision = 1 } 5c197e53ba31cef9e0492b259de72de00d67ccab4bc8a4ccb8515ddde4721738"
+    },
+    {
+      "Name": "original still active while candidate is ready",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "promotion retains the exact candidate parent and child",
+      "Ok": true,
+      "Detail": "10870 ms"
+    },
+    {
+      "Name": "staged authoring occurrence survives promotion",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "original process retired",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "cancel targets only a live owned candidate",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "canceled Runtime and native parent gone",
+      "Ok": true,
+      "Detail": "pid 6252"
+    },
+    {
+      "Name": "real input forwarded after promotion and cancellation",
+      "Ok": true,
+      "Detail": ""
+    }
+  ]
+}

@@ -53,6 +53,15 @@ public sealed class SavedSceneAttempts
         if (!started) _children.Remove(name);
     }
 
+    public bool BeginSwitch(SavedSceneInput input)
+    {
+        if (!CanBuild(input)) return false;
+        Starting = true;
+        return true;
+    }
+
+    public void FinishSwitch() => Starting = false;
+
     public void ChildExited(string name) => _children.Remove(name);
     public void Invalidate() { ++_check; Result = null; }
     public long BeginCheck() { Invalidate(); return _check; }

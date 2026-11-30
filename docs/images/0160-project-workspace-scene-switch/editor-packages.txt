@@ -1,0 +1,1 @@
+-- Atlantis Editor App package policy (ADR-0127): 3 project(s), 3 pinned package(s), lock files committed, nuget.org only

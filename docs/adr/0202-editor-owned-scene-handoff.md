@@ -1,9 +1,9 @@
 # ADR 0202 — Editor-Owned Same-Window Scene Handoff
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-11-30
 - **Deciders:** Atlantis maintainer
-- **Acceptance:** Pending joint review.
+- **Acceptance:** Maintainer approval at `239dbdd7` in [PR #483](https://github.com/slmao/Atlantis/pull/483#issuecomment-7279332017), merged as `9850f60c`.
 - **Related Spec:** [Spec 0160](../specs/0160-project-workspace-scene-switch.md)
 - **Related decisions:** [ADR-0126](0126-viewport-embedding-and-input-routing.md), [ADR-0150](0150-local-saved-scene-build-launch.md), [ADR-0166](0166-guarded-authoring-save-and-reopen.md), [ADR-0172](0172-saved-scene-build-receipts.md), [ADR-0175](0175-saved-scene-cleanup-admission-and-recovery.md), [ADR-0201](0201-named-selection-source-identity.md).
 

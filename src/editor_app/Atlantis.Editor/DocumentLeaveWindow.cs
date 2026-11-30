@@ -24,16 +24,16 @@ internal sealed class DocumentLeaveWindow : Window
     private LeaveChoice _discardChoice;
     private bool _finish;
 
-    public DocumentLeaveWindow(bool reopen)
+    public DocumentLeaveWindow(bool reopen, string? destination = null)
     {
-        Title = reopen ? "Reopen from Source" : "Close Editor";
+        Title = destination is not null ? "Switch to " + destination : reopen ? "Reopen from Source" : "Close Editor";
         Background = EditorVisuals.Canvas;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Width = 510;
         MinWidth = 340;
         MaxHeight = 520;
         SizeToContent = SizeToContent.Height;
-        _save.Content = reopen ? "Save and Reopen" : "Save and Close";
+        _save.Content = destination is not null ? "Save and Switch" : reopen ? "Save and Reopen" : "Save and Close";
         var body = EditorVisuals.Stack(10, EditorVisuals.Heading(Title, 16), _summary, _draft, _dropDraft,
             _notice, EditorVisuals.Actions(_save, _discard, _check, _cancel));
         body.Margin = new Thickness(16);
@@ -58,7 +58,7 @@ internal sealed class DocumentLeaveWindow : Window
     }
 
     public Task<LeaveChoice> Ask(string summary, string? notice, string? draft, bool canSave, bool canDiscard,
-        bool canCheck, bool reopen, bool closeAnyway)
+        bool canCheck, bool reopen, bool closeAnyway, bool switching = false)
     {
         _choice = new(TaskCreationOptions.RunContinuationsAsynchronously);
         _summary.Text = summary;
@@ -66,13 +66,25 @@ internal sealed class DocumentLeaveWindow : Window
         _notice.IsVisible = !string.IsNullOrEmpty(notice);
         _dropDraft.IsEnabled = true;
         _discardChoice = closeAnyway ? LeaveChoice.CloseAnyway : LeaveChoice.Discard;
-        _discard.Content = closeAnyway ? "Close Anyway" : reopen ? "Reopen Without Saving" : "Close Without Saving";
+        _discard.Content = switching ? "Switch Without Saving" :
+            closeAnyway ? "Close Anyway" : reopen ? "Reopen Without Saving" : "Close Without Saving";
         _discard.IsEnabled = _discard.IsVisible = canDiscard || closeAnyway;
         _check.IsEnabled = _check.IsVisible = canCheck;
         _save.IsVisible = canSave;
         _saveAvailable = canSave;
         ShowDraft(draft);
         _cancel.IsEnabled = true;
+        _cancel.Focus();
+        return _choice.Task;
+    }
+
+    internal Task<LeaveChoice> Opening(string destination)
+    {
+        _choice = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        _summary.Text = "Opening " + destination + " in this window.";
+        _notice.Text = "Checking the candidate. The original scene is still open.";
+        _notice.IsVisible = _cancel.IsVisible = _cancel.IsEnabled = true;
+        _save.IsVisible = _discard.IsVisible = _check.IsVisible = _draft.IsVisible = _dropDraft.IsVisible = false;
         _cancel.Focus();
         return _choice.Task;
     }
@@ -105,6 +117,8 @@ internal sealed class DocumentLeaveWindow : Window
     public void Finish()
     {
         _finish = true;
+        _choice?.TrySetResult(LeaveChoice.Cancel);
+        _choice = null;
         Close();
     }
 }

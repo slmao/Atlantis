@@ -15,7 +15,7 @@ namespace Atlantis.Editor;
 internal sealed record SavedSceneEvidence(string Scene, string Assets, string Configuration);
 internal sealed record SavedSceneBuildReceipt(int Version, string Checkout, SavedSceneBuild Build,
     SavedSceneEvidence Inputs, string ConfiguredInputs, string Outputs);
-internal sealed record SavedSceneEligibility(SavedSceneBuild? Build, string Detail);
+internal sealed record SavedSceneEligibility(SavedSceneBuild? Build, string Detail, SavedSceneIdentity? Identity = null);
 
 // Private to the local developer launcher. The receipt supplies evidence, never launch authority.
 internal sealed class SavedSceneReceiptStore(string root, string attempts, string checkout)
@@ -23,7 +23,7 @@ internal sealed class SavedSceneReceiptStore(string root, string attempts, strin
     internal const int Version = 1;
     internal const int CleanupVersion = 2;
     private const int MaxReceiptBytes = 16 * 1024;
-    private sealed record SlotState(string Attempt, SavedSceneBuildReceipt? Receipt);
+    internal sealed record SlotState(string Attempt, SavedSceneBuildReceipt? Receipt);
     internal static string Scope(string checkout) => Convert.ToHexString(
         SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(checkout).ToUpperInvariant())));
 
@@ -88,6 +88,7 @@ internal sealed class SavedSceneReceiptStore(string root, string attempts, strin
     }
 
     internal SavedSceneBuildReceipt? Read() => ReadSlot()?.Receipt;
+    internal SlotState? Snapshot() => ReadSlot();
     internal string? CurrentAttempt() => ReadSlot()?.Attempt;
     internal bool IsCurrentAttempt(string attempt) => ReadSlot()?.Attempt == attempt;
 
@@ -298,6 +299,15 @@ internal sealed class SavedSceneBuildEvidence(string checkout, string cmake)
     private static bool IsUnder(string root, string path) => Path.GetFullPath(path).StartsWith(
         Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
+    internal static string CompilerProbeVersion(string reported, string numeric)
+    {
+        if (reported == numeric || reported.StartsWith(numeric + "-", StringComparison.Ordinal) &&
+            reported.Length > numeric.Length + 1 &&
+            reported[(numeric.Length + 1)..].All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '.' or '+'))
+            return reported;
+        throw new IOException("The CMake File API version does not identify a supported compiler probe directory.");
+    }
+
     internal string Configured(string attempt, SavedSceneInput input, CancellationToken cancellation = default)
     {
         cancellation.ThrowIfCancellationRequested();
@@ -333,8 +343,17 @@ internal sealed class SavedSceneBuildEvidence(string checkout, string cmake)
         inventory.File(cachePath);
         string deps = Path.Combine(attempt, "_deps");
         foreach (string name in new[] { "stb", "imgui", "cgltf", "catch2" }) inventory.Tree(Path.Combine(deps, name + "-src"));
-        string cmakeFiles = Path.Combine(attempt, "CMakeFiles", Value("CMAKE_CACHE_MAJOR_VERSION") + "." +
-            Value("CMAKE_CACHE_MINOR_VERSION") + "." + Value("CMAKE_CACHE_PATCH_VERSION"));
+        string reply = Path.Combine(attempt, ".cmake", "api", "v1", "reply");
+        using var index = SavedSceneWorkspace.ReadJson(reply, SavedSceneWorkspace.FileApiIndex(reply));
+        var configuredCMake = index.RootElement.GetProperty("cmake");
+        if (!SamePath(SavedSceneWorkspace.FileApiPath(configuredCMake.GetProperty("paths"), "cmake", "CMake executable"), cmake))
+            throw new IOException("The CMake File API identifies another executable.");
+        string numericVersion = Value("CMAKE_CACHE_MAJOR_VERSION") + "." +
+            Value("CMAKE_CACHE_MINOR_VERSION") + "." + Value("CMAKE_CACHE_PATCH_VERSION");
+        if (numericVersion.Any(c => !char.IsAsciiDigit(c) && c != '.'))
+            throw new IOException("Invalid numeric CMake cache version.");
+        var reportedVersion = SavedSceneWorkspace.FileApiPath(configuredCMake.GetProperty("version"), "string", "version");
+        string cmakeFiles = Path.Combine(attempt, "CMakeFiles", CompilerProbeVersion(reportedVersion, numericVersion));
         foreach (string file in new[] { "CMakeSystem.cmake", "CMakeCCompiler.cmake", "CMakeCXXCompiler.cmake", "VCTargetsPath.txt" })
             inventory.File(Path.Combine(cmakeFiles, file));
         foreach (var ancestor in Ancestors(attempt))
@@ -344,8 +363,6 @@ internal sealed class SavedSceneBuildEvidence(string checkout, string cmake)
         string producers = Path.Combine(attempt, "assets", "producers-Debug.txt");
         inventory.File(producers);
 
-        string reply = Path.Combine(attempt, ".cmake", "api", "v1", "reply");
-        using var index = SavedSceneWorkspace.ReadJson(reply, SavedSceneWorkspace.FileApiIndex(reply));
         string inputsPath = SavedSceneWorkspace.FileApiPath(index.RootElement.GetProperty("reply").GetProperty("cmakeFiles-v1"),
             "jsonFile", "configure inputs path");
         using var inputs = SavedSceneWorkspace.ReadJson(reply, inputsPath);

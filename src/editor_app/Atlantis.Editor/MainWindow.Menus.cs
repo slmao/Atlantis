@@ -22,6 +22,7 @@ public sealed partial class MainWindow
     private bool _menuAltPressed;
     private bool _menuSwitching;
     private Flyout? _activeWorkspaceMenu;
+    private readonly TextBlock _workspaceSceneLabel = EditorVisuals.Ellipsis("");
 
     private Control BuildMainMenuBar(Expander sceneFiles, ToggleButton tasks, ToggleButton diagnostics)
     {
@@ -60,6 +61,7 @@ public sealed partial class MainWindow
         AddMenuAction(file, "New scene", () => Connected() && _options.AllowSceneSaveAs && _newSceneSessionReady && _newScenePendingName is null,
             () => SceneForm(_newSceneName));
         AddTab(file, "Saved Scenes", WorkspaceTab.SavedScenes);
+        AddMenuAction(file, "Open Here", CanOpenSelectedHere, () => _ = OpenHere(), preserveFocus: true);
         file.Children.Add(new Separator());
         AddMenuAction(file, "Save", () => _save.IsEffectivelyEnabled,
             () => { _save.Focus(); SaveWorkspaceDocument(); }, source: _save);
@@ -140,14 +142,20 @@ public sealed partial class MainWindow
         brand.Margin = new Thickness(6, 0, 14, 0);
         brand.VerticalAlignment = VerticalAlignment.Center;
         var row = WorkspaceRow([brand, .. _mainMenuTriggers]);
-        var sceneName = EditorVisuals.Ellipsis(_options.Scene == "bistro" ? "Bistro" : _options.Scene);
+        var sceneName = _workspaceSceneLabel;
+        ShowWorkspaceSceneName(_options.Scene == "bistro" ? "Bistro" : _options.Scene);
         sceneName.HorizontalAlignment = HorizontalAlignment.Right;
         sceneName.Margin = new Thickness(6, 0);
-        ToolTip.SetTip(sceneName, sceneName.Text);
         var bar = EditorVisuals.Bar(EditorVisuals.Columns("Auto,*", row, sceneName));
         bar.Height = 36;
         bar.Background = EditorVisuals.Pane;
         return bar;
+    }
+
+    private void ShowWorkspaceSceneName(string scene)
+    {
+        _workspaceSceneLabel.Text = scene;
+        ToolTip.SetTip(_workspaceSceneLabel, scene);
     }
 
     private void CommitWorkspaceTab(TabItem tab)

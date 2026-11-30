@@ -1,0 +1,80 @@
+{
+  "exit": 0,
+  "checks": [
+    {
+      "Name": "native 100% scaling",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "original Runtime identity and nonzero child extent",
+      "Ok": true,
+      "Detail": "pid 20064 parent 46860252"
+    },
+    {
+      "Name": "staged Runtime owns its distinct HWND and selected scene",
+      "Ok": true,
+      "Detail": "pid 16504 parent 1771800"
+    },
+    {
+      "Name": "staged source and initialized editable model",
+      "Ok": true,
+      "Detail": "DocumentToken { DocumentId = 2b83e203-3b5e-4547-a189-08ce06fe46ca, DocumentRevision = 1 } 5c197e53ba31cef9e0492b259de72de00d67ccab4bc8a4ccb8515ddde4721738"
+    },
+    {
+      "Name": "expected parent and process are necessary to bind",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "wrong scene, source bytes or document occurrence cannot settle as ready",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "original still active while candidate is ready",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "promotion retains the exact candidate parent and child",
+      "Ok": true,
+      "Detail": "8074 ms"
+    },
+    {
+      "Name": "promoted view picks the expected entity",
+      "Ok": true,
+      "Detail": "965000ee-ccae-8dd4-ba6f-3eab484a381e"
+    },
+    {
+      "Name": "staged authoring occurrence survives promotion",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "original process retired",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "cancel targets only a live owned candidate",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "canceled Runtime and native parent gone",
+      "Ok": true,
+      "Detail": "pid 19792"
+    },
+    {
+      "Name": "real input forwarded after promotion and cancellation",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "cancellation preserves picking in the active viewport",
+      "Ok": true,
+      "Detail": ""
+    }
+  ]
+}

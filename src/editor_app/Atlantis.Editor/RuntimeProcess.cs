@@ -103,11 +103,12 @@ public sealed class RuntimeProcess : IDisposable
     /// Waits for the session file (with its window field when embedded); throws if the Runtime exits first or the
     /// time runs out.
     /// </summary>
-    public SessionInfo WaitForSession(TimeSpan timeout)
+    public SessionInfo WaitForSession(TimeSpan timeout, System.Threading.CancellationToken canceled = default)
     {
         long deadline = Environment.TickCount64 + (long)timeout.TotalMilliseconds;
         while (Environment.TickCount64 < deadline)
         {
+            canceled.ThrowIfCancellationRequested();
             if (_process.HasExited)
             {
                 throw new InvalidOperationException("atlantis_runtime exited with " + _process.ExitCode + " before listening; see " +

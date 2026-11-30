@@ -1,0 +1,25 @@
+{
+  "exit": 0,
+  "checks": [
+    {
+      "Name": "native 100% DPI",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "guarded Save refusal keeps the original dirty without starting A",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "lost Save receipt keeps the original active with one actual write and no A candidate",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "checking the Save outcome does not retry Save or switch",
+      "Ok": true,
+      "Detail": ""
+    }
+  ]
+}

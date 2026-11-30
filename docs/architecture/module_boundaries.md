@@ -1359,6 +1359,16 @@ surface for the wire, the CLI and both SDKs in the same Spec (ADR-0125 D2).
 
 ---
 
+The authorized Windows Saved Scenes workspace also opens a saved unit inside the
+same Editor through [Spec 0160](../specs/0160-project-workspace-scene-switch.md).
+The window owns process staging and publication. Each Runtime still owns its
+child window and authoring document. The Editor checks complete existing build
+evidence and the candidate's editable source before replacing its active
+Worker and native parent. At most two verified build proofs are retained in
+one window. The durable receipt remains single-slot. See
+[ADR-0202](../adr/0202-editor-owned-scene-handoff.md).
+
+
 ## Atlantis MCP
 
 **Status: Approved** ([Spec 0070](../specs/0070-agent-tool-layer.md),

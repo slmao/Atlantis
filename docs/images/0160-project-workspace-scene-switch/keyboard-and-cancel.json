@@ -1,0 +1,35 @@
+{
+  "exit": 0,
+  "checks": [
+    {
+      "Name": "native 100% DPI",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "B is ready before starting a draft on A",
+      "Ok": true,
+      "Detail": "Ready to open here."
+    },
+    {
+      "Name": "Cancel preserves A process, dirty content, draft, caret and Undo",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "same Editor and fresh expected Runtime A to B",
+      "Ok": true,
+      "Detail": "11621 ms, pid 9600, CMake \u002B0/\u002B0"
+    },
+    {
+      "Name": "Open Here launches no CMake commands A to B",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "active scene label follows the verified Runtime A to B",
+      "Ok": true,
+      "Detail": ""
+    }
+  ]
+}
