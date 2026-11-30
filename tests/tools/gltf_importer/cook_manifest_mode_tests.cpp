@@ -334,3 +334,121 @@ TEST_CASE("Two hand-authored scenes referencing one import's mesh and material r
   REQUIRE(closure.isOk());
   CHECK(closure.value().size() == 5);
 }
+
+TEST_CASE("Textured managed glTF cooks typed texture edges including linear G/B without remapping",
+          "[asset_cooker][cook_manifest][textured_gltf]") {
+  namespace tg = as::textured_gltf;
+  ImportedFixture fixture;
+  const auto root = gltf_test::freshDirectory("managed_textured");
+  fixture.dir = root / "managed_store";
+  fixture.importDir = root / "import";
+  fixture.cookedDir = root / "cooked";
+  fs::create_directories(fixture.dir / "textures");
+  constexpr unsigned char png[]{
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+      0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x08,
+      0x08, 0x06, 0x00, 0x00, 0x00, 0xc4, 0x0f, 0xbe, 0x8b, 0x00, 0x00, 0x00,
+      0x11, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x60, 0x70, 0xd9, 0xf5,
+      0x1f, 0x2f, 0x1e, 0x19, 0x0a, 0x00, 0x33, 0x77, 0x7f, 0x41, 0x19, 0x5e,
+      0x34, 0x28, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42,
+      0x60, 0x82};
+  for (const auto* file : {"base.png", "norm.png", "packed.png"}) {
+    std::ofstream output(fixture.dir / "textures" / file, std::ios::binary);
+    output.write(reinterpret_cast<const char*>(png), sizeof png);
+  }
+
+  auto spec = gltf_test::unitQuad();
+  spec.materialsJson = R"([{"extras":{"atlantisId":"paint"},"pbrMetallicRoughness":{
+      "metallicFactor":0.37,"roughnessFactor":0.66,"baseColorTexture":{"index":0},
+      "metallicRoughnessTexture":{"index":2}},"normalTexture":{"index":1}}])";
+  spec.texturesJson = R"([{"source":0},{"source":1},{"source":2}])";
+  spec.imagesJson = R"([{"uri":"textures/base.png"},{"uri":"textures/norm.png"},{"uri":"textures/packed.png"}])";
+  spec.nodesJson = R"([{"mesh":0,"children":[1]},{"mesh":0,"translation":[0,1,0]}])";
+  spec.tangents = {1,0,0,1, 1,0,0,1, 1,0,0,1, 1,0,0,1};
+  auto source = gltf_test::buildGltf(spec);
+  const auto replace = [&source](std::string_view before, std::string_view after) {
+    const auto position = source.find(before);
+    REQUIRE(position != std::string::npos);
+    source.replace(position, before.size(), after);
+  };
+  replace(R"("asset":{"version":"2.0"})", R"("asset":{"version":"2.0","extras":{"atlantisReimportIdentity":1}})");
+  replace(R"("meshes":[{"primitives":[{"attributes":)",
+          R"("meshes":[{"extras":{"atlantisId":"quad"},"primitives":[{"extras":{"atlantisId":"face"},"attributes":)");
+  const auto input = fixture.dir / "source.gltf";
+  const auto seal = fixture.dir / "catalog-source.txt";
+  std::ofstream(input, std::ios::binary) << source;
+  const auto id = testImportRoot();
+  const auto cook = [&](const fs::path& output) {
+    return atlantis::gltf_importer::importGltf(input, fixture.dir, output, "managed_store", id, {}, true, true, true);
+  };
+  const auto ready = cook(fixture.importDir);
+  INFO((ready.isErr() ? atlantis::gltf_importer::gltfImportErrorMessage(ready.error()) : ""));
+  REQUIRE(ready.isOk());
+  const auto frozen = tg::Seal{id, "managed_store/source.gltf", {
+      {"source.gltf", static_cast<std::uint32_t>(source.size()), std::string(64, '0')},
+      {"textures/base.png", sizeof png, std::string(64, '1')},
+      {"textures/norm.png", sizeof png, std::string(64, '2')},
+      {"textures/packed.png", sizeof png, std::string(64, '3')}}};
+  std::ofstream(seal, std::ios::binary) << tg::serializeSeal(frozen);
+  const auto ordinary = cookManifestArguments(fixture);
+  CHECK(runCooker(ordinary) != 0);
+  auto managed = ordinary;
+  managed.push_back("--managed-gltf-seal=" + seal.generic_string());
+  REQUIRE(runCooker(managed) == 0);
+
+  const auto records = as::parseAssetCatalogRecords(readText(fixture.importDir / "import.catalog.txt"));
+  REQUIRE(records.isOk());
+  CHECK(records.value().size() == 6);
+  const auto asset = [&](std::string_view key) -> const as::AssetCatalogRecord& {
+    const auto found = std::ranges::find_if(records.value(), [key](const auto& record) { return record.source.subKey == key; });
+    REQUIRE(found != records.value().end());
+    CHECK(found->guid == as::deriveAssetGuid(id, key));
+    return *found;
+  };
+  const auto& base = asset("texture-role/base-color/textures/base.png");
+  const auto& normal = asset("texture-role/normal/textures/norm.png");
+  const auto& packed = asset("texture-role/metallic-roughness/textures/packed.png");
+  const auto typed = as::decodeTextureArtifact(readBytes(packed.artifact));
+  REQUIRE(typed.isOk());
+  CHECK(typed.value().colorSpace == as::TextureColorSpace::Unorm);
+  CHECK(typed.value().pixelBytes[1] == 68);
+  CHECK(typed.value().pixelBytes[2] == 186);
+  CHECK(as::isMetallicRoughnessSource(packed.source));
+  CHECK_FALSE(as::isMetallicRoughnessSource(normal.source));
+
+  const auto& record = asset("material-key/paint");
+  const auto material = as::decodeMaterialArtifact(readBytes(record.artifact));
+  REQUIRE(material.isOk());
+  CHECK(material.value().textureAsset == base.assetId);
+  CHECK(material.value().normalMapTexture == normal.assetId);
+  CHECK(material.value().metallicRoughnessMap == packed.assetId);
+  CHECK(material.value().metallicFactor == 0.37f);
+  CHECK(material.value().roughnessFactor == 0.66f);
+  CHECK(record.dependencies.size() == 3);
+
+  SECTION("cannot substitute another role in a generated recipe") {
+    const auto path = fixture.importDir / "managed_store/materials/key_paint.material.txt";
+    auto recipe = readText(path);
+    const auto expected = as::toString(packed.guid);
+    const auto position = recipe.find(expected);
+    REQUIRE(position != std::string::npos);
+    recipe.replace(position, expected.size(), as::toString(normal.guid));
+    std::ofstream(path, std::ios::binary) << recipe;
+    CHECK(runCooker(managed) != 0);
+  }
+  SECTION("a missing PNG fails before producing any importer output") {
+    REQUIRE(fs::remove(fixture.dir / "textures/norm.png"));
+    const auto missing = cook(root / "missing");
+    REQUIRE(missing.isErr());
+    CHECK(missing.error() == atlantis::gltf_importer::GltfImportError::MissingTextureFile);
+    CHECK_FALSE(fs::exists(root / "missing"));
+  }
+  SECTION("a canonical path may not be shared by different roles") {
+    replace(R"("textures/norm.png")", R"("textures/packed.png")");
+    std::ofstream(input, std::ios::binary) << source;
+    const auto ambiguous = cook(root / "ambiguous");
+    REQUIRE(ambiguous.isErr());
+    CHECK(ambiguous.error() == atlantis::gltf_importer::GltfImportError::UnsupportedTextureFeature);
+    CHECK_FALSE(fs::exists(root / "ambiguous"));
+  }
+}

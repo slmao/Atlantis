@@ -2,6 +2,7 @@
 
 #include "material_conversion.h"
 
+#include <atlantis/asset_system/asset_catalog.h>
 #include <atlantis/asset_system/logical_path.h>
 #include <atlantis/asset_system/material_source.h>
 
@@ -17,6 +18,7 @@
 #include <fstream>
 #include <map>
 #include <optional>
+#include <set>
 #include <string_view>
 #include <system_error>
 
@@ -192,6 +194,83 @@ auto textureAssetGuid(const fs::path& contentRoot, const std::string& logicalPat
   return CheckResult::Ok(std::monostate{});
 }
 
+namespace textured = atlantis::asset_system::textured_gltf;
+
+auto typedTextureViews(const cgltf_material& material) {
+  const auto& pbr = material.pbr_metallic_roughness;
+  return std::array{&pbr.base_color_texture, &material.normal_texture, &pbr.metallic_roughness_texture};
+}
+
+bool supportedManagedSampler(const cgltf_sampler* sampler) {
+  if (!sampler) return true;
+  const auto minFilter = sampler->min_filter;
+  const auto magFilter = sampler->mag_filter;
+  return sampler->extensions_count == 0 && sampler->wrap_s == cgltf_wrap_mode_repeat &&
+         sampler->wrap_t == cgltf_wrap_mode_repeat &&
+         (minFilter == cgltf_filter_type_undefined || minFilter == cgltf_filter_type_linear ||
+          minFilter == cgltf_filter_type_linear_mipmap_linear) &&
+         (magFilter == cgltf_filter_type_undefined || magFilter == cgltf_filter_type_linear);
+}
+
+CheckResult checkTexturedMaterials(const cgltf_data& data, const fs::path& contentRoot) {
+  if (data.images_count == 0 || data.images_count > 63 * textured::kRoles.size() || data.textures_count == 0)
+    return CheckResult::Err(GltfImportError::UnsupportedTextureFeature);
+  std::map<std::string, std::size_t> rolesByUri;
+  std::set<const cgltf_image*> images;
+  std::set<const cgltf_texture*> textures;
+  std::uint64_t totalBytes = 0, totalPixels = 0;
+  for (std::size_t i = 0; i < data.materials_count; ++i) {
+    const auto& m = data.materials[i];
+    if (m.alpha_cutoff != 0.5f || (m.normal_texture.texture && m.normal_texture.scale != 1.0f) ||
+        m.occlusion_texture.texture || m.emissive_texture.texture)
+      return CheckResult::Err(GltfImportError::UnsupportedTextureFeature);
+    const auto views = typedTextureViews(m);
+    for (std::size_t role = 0; role < views.size(); ++role) {
+      const auto& view = *views[role];
+      if (!view.texture) continue;
+      const auto& t = *view.texture;
+      if (view.texcoord != 0 || view.has_transform || t.extensions_count || t.has_basisu || t.has_webp ||
+          !supportedManagedSampler(t.sampler)) return CheckResult::Err(GltfImportError::UnsupportedTextureFeature);
+      const auto* image = t.image;
+      if (!image || !image->uri || image->buffer_view || image->extensions_count ||
+          (image->mime_type && std::string_view(image->mime_type) != "image/png") || !textured::imagePath(image->uri))
+        return CheckResult::Err(GltfImportError::TextureWithoutSource);
+      textures.insert(&t);
+      images.insert(image);
+      const auto [entry, inserted] = rolesByUri.emplace(image->uri, role);
+      if (!inserted) {
+        if (entry->second != role) return CheckResult::Err(GltfImportError::UnsupportedTextureFeature);
+        continue;
+      }
+      if (rolesByUri.size() > textured::kMaxImages) return CheckResult::Err(GltfImportError::UnsupportedTextureFeature);
+      std::error_code ec;
+      fs::path path = contentRoot;
+      for (const auto& component : fs::path(image->uri)) {
+        path /= component;
+        if (fs::is_symlink(fs::symlink_status(path, ec)) || ec)
+          return CheckResult::Err(GltfImportError::MissingTextureFile);
+      }
+      if (!fs::is_regular_file(path, ec) || ec) return CheckResult::Err(GltfImportError::MissingTextureFile);
+      const auto bytes = fs::file_size(path, ec);
+      if (ec || bytes == 0 || bytes > textured::kPngBytes || bytes > textured::kAllPngBytes - totalBytes)
+        return CheckResult::Err(GltfImportError::UnsupportedTextureFeature);
+      std::vector<unsigned char> png(static_cast<std::size_t>(bytes));
+      std::ifstream input(path, std::ios::binary);
+      if (!input.read(reinterpret_cast<char*>(png.data()), static_cast<std::streamsize>(bytes)) ||
+          input.peek() != std::char_traits<char>::eof())
+        return CheckResult::Err(GltfImportError::MissingTextureFile);
+      const auto info = textured::managedPng(png);
+      if (!info) return CheckResult::Err(GltfImportError::UnsupportedTextureFeature);
+      totalBytes += bytes;
+      totalPixels += static_cast<std::uint64_t>(info->width) * info->height;
+      if (totalPixels > textured::kTotalPixels) return CheckResult::Err(GltfImportError::UnsupportedTextureFeature);
+    }
+  }
+  if (textures.size() != data.textures_count || images.size() != data.images_count)
+    return CheckResult::Err(GltfImportError::UnsupportedTextureFeature);
+  return CheckResult::Ok(std::monostate{});
+}
+
 [[nodiscard]] bool isUnitFactor(float value) { return std::isfinite(value) && value >= 0.0f && value <= 1.0f; }
 
 // Maps a glTF sampler onto v6's single per-material filter/address pair.
@@ -277,7 +356,8 @@ std::vector<unsigned char> whiteFallbackDds() {
   return bytes;
 }
 
-atlantis::Result<std::monostate, GltfImportError> checkMaterials(const cgltf_data& data, const fs::path& contentRoot) {
+atlantis::Result<std::monostate, GltfImportError> checkMaterials(const cgltf_data& data, const fs::path& contentRoot,
+                                                                 bool texturedGroup) {
   std::map<std::string, TextureUsage> usageByUri;
   for (cgltf_size i = 0; i < data.materials_count; ++i) {
     const cgltf_material& m = data.materials[i];
@@ -300,6 +380,7 @@ atlantis::Result<std::monostate, GltfImportError> checkMaterials(const cgltf_dat
       return CheckResult::Err(GltfImportError::InvalidMaterialFactor);
     }
 
+    if (texturedGroup) continue;
     const MaterialTextures used = usedTextures(m);
     for (const auto& [view, usage] : {std::pair{used.baseColor, TextureUsage::Color}, std::pair{used.normal, TextureUsage::Data},
                                       std::pair{used.emissive, TextureUsage::Color}}) {
@@ -315,6 +396,7 @@ atlantis::Result<std::monostate, GltfImportError> checkMaterials(const cgltf_dat
       }
     }
   }
+  if (texturedGroup) return checkTexturedMaterials(data, contentRoot);
   return CheckResult::Ok(std::monostate{});
 }
 
@@ -326,6 +408,14 @@ CheckResult collectMaterialAssetGuids(const cgltf_data& data, const fs::path& co
     guids.push_back(atlantis::asset_system::deriveAssetGuid(root, materialSubKey(i, keys)));
     const auto used = usedTextures(data.materials[i]);
     if (!used.baseColor) guids.push_back(atlantis::asset_system::deriveAssetGuid(root, "fallback/white"));
+    if (keys && keys->textured) {
+      const auto views = typedTextureViews(data.materials[i]);
+      for (std::size_t role = 0; role < views.size(); ++role) {
+        if (const auto* texture = views[role]->texture)
+          guids.push_back(atlantis::asset_system::deriveAssetGuid(root, textured::textureKey(role, texture->image->uri)));
+      }
+      continue;
+    }
     for (const auto* view : {used.baseColor, used.normal, used.emissive}) {
       if (!view) continue;
       const auto resolved = resolveTexture(data, *view->texture);
@@ -353,7 +443,8 @@ atlantis::Result<std::monostate, GltfImportError> writeMaterials(const cgltf_dat
     std::string assetRoot;  // manifest --asset-root placeholder
     bool isDds = false;
     TextureUsage usage = TextureUsage::Color;
-    atlantis::asset_system::AssetGuid guid;  // Plan 0047 P5: texture/<uri> or fallback/white
+    atlantis::asset_system::AssetGuid guid;
+    std::string typedKey{};
   };
   std::vector<TextureEntry> textures;
   std::map<std::string, std::size_t> textureIndex;
@@ -370,6 +461,16 @@ atlantis::Result<std::monostate, GltfImportError> writeMaterials(const cgltf_dat
   // changes no GUID (Spec 0047 R14).
   const auto textureGuid = [&](const std::string& logicalPath) {
     return textureAssetGuid(contentRoot, logicalPath, importRoot);
+  };
+  const bool texturedGroup = keys && keys->textured;
+  const auto addTypedTexture = [&](const cgltf_texture_view& view, std::size_t role) {
+    const std::string uri = view.texture->image->uri;
+    const auto logical = textureLogicalPath(contentRoot, uri);
+    const auto key = textured::textureKey(role, uri);
+    const auto guid = atlantis::asset_system::deriveAssetGuid(importRoot, key);
+    addTexture({logical, "{content_parent}/" + logical, "{content_parent}", false,
+                role == 0 ? TextureUsage::Color : TextureUsage::Data, guid, key});
+    return guid;
   };
   std::size_t samplerDefaulted = 0;
 
@@ -416,7 +517,7 @@ atlantis::Result<std::monostate, GltfImportError> writeMaterials(const cgltf_dat
       source.metallicFactor = mr.metallic_factor;
       source.roughnessFactor = mr.roughness_factor;
       summary.materialsMetallicRoughness += 1;
-      if (mr.metallic_roughness_texture.texture != nullptr) dropped.push_back("metallicRoughnessTexture");
+      if (!texturedGroup && mr.metallic_roughness_texture.texture != nullptr) dropped.push_back("metallicRoughnessTexture");
     }
 
     // Spec 0046 ruling Q3 (Plan 0046 P6): transmission renders as blend at
@@ -442,7 +543,9 @@ atlantis::Result<std::monostate, GltfImportError> writeMaterials(const cgltf_dat
 
     // Base colour texture, or the white fallback (Ruling 7).
     const cgltf_sampler* sampler = nullptr;
-    if (used.baseColor != nullptr) {
+    if (texturedGroup && used.baseColor) {
+      source.textureAsset = addTypedTexture(*used.baseColor, 0);
+    } else if (used.baseColor != nullptr) {
       const ResolvedTexture resolved = *resolveTexture(data, *used.baseColor->texture);
       const std::string logical = textureLogicalPath(contentRoot, resolved.uri);
       const auto guid = textureGuid(logical);
@@ -458,7 +561,9 @@ atlantis::Result<std::monostate, GltfImportError> writeMaterials(const cgltf_dat
       addTexture({whiteLogical, "{import_dir}/" + whiteLogical, "{import_dir}", true, TextureUsage::Color,
                   whiteGuid.value()});
     }
-    if (used.normal != nullptr) {
+    if (texturedGroup && used.normal) {
+      source.normalMapAsset = addTypedTexture(*used.normal, 1);
+    } else if (used.normal != nullptr) {
       const ResolvedTexture resolved = *resolveTexture(data, *used.normal->texture);
       const std::string logical = textureLogicalPath(contentRoot, resolved.uri);
       const auto guid = textureGuid(logical);
@@ -469,6 +574,8 @@ atlantis::Result<std::monostate, GltfImportError> writeMaterials(const cgltf_dat
                   guid.value()});
       if (m.normal_texture.scale != 1.0f) dropped.push_back("normalTexture.scale=" + formatFloat(m.normal_texture.scale));
     }
+    if (texturedGroup && m.pbr_metallic_roughness.metallic_roughness_texture.texture)
+      source.metallicRoughnessMapAsset = addTypedTexture(m.pbr_metallic_roughness.metallic_roughness_texture, 2);
     if (sampler == nullptr) samplerDefaulted += 1;
     applySampler(sampler, source);
 
@@ -589,8 +696,9 @@ atlantis::Result<std::monostate, GltfImportError> writeMaterials(const cgltf_dat
 
   for (std::size_t i = 0; i < textures.size(); ++i) {
     const TextureEntry& t = textures[i];
+    const auto stamp = t.typedKey.empty() ? stampStem(i, t.logicalPath) : "t-" + atlantis::asset_system::toString(t.guid);
     std::string line = "--kind=texture --source=" + t.source + " --asset-root=" + t.assetRoot +
-                       " --output-dir={cooked_dir} --stamp={cooked_dir}/" + stampStem(i, t.logicalPath) + ".stamp";
+                       " --output-dir={cooked_dir} --stamp={cooked_dir}/" + stamp + ".stamp";
     if (!t.isDds) {
       line += t.usage == TextureUsage::Color ? " --color-space=srgb" : " --color-space=unorm";
     } else if (t.usage == TextureUsage::Color) {
@@ -599,8 +707,10 @@ atlantis::Result<std::monostate, GltfImportError> writeMaterials(const cgltf_dat
     line += " --guid=" + atlantis::asset_system::toString(t.guid);  // Plan 0047 P7
     // Plan 0047 P12: the sub-key the GUID was derived from (texture/<uri>
     // was already checked when the GUID was derived).
-    line += " --catalog-id=" + importRootId + "#" +
-            (t.logicalPath == whiteLogical ? std::string("fallback/white") : *textureSubKey(contentRoot, t.logicalPath));
+    const auto key = t.typedKey.empty()
+        ? (t.logicalPath == whiteLogical ? std::string("fallback/white") : *textureSubKey(contentRoot, t.logicalPath))
+        : t.typedKey;
+    line += " --catalog-id=" + importRootId + "#" + key;
     manifestLines.push_back(line);
   }
   summary.texturesReferenced += static_cast<std::uint32_t>(textures.size());

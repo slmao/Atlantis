@@ -1,9 +1,9 @@
 # ADR 0203 — Freeze Textured glTF as One Managed Producer
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-11-30
 - **Deciders:** Atlantis maintainers
-- **Acceptance:** Pending joint human review
+- **Acceptance:** Maintainer accepted `56577d88` on 2026-11-30 in [PR #485](https://github.com/slmao/Atlantis/pull/485#issuecomment-7283829573).
 - **Related Spec:** [Spec 0161](../specs/0161-textured-static-gltf-import.md)
 - **Related decisions:** [ADR-0179](0179-static-gltf-group-projection-and-instantiation.md), [ADR-0187](0187-static-gltf-reimport-identity.md), [ADR-0157](0157-metallic-roughness-texture.md)
 

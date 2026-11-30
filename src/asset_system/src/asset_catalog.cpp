@@ -22,24 +22,199 @@
 namespace atlantis::asset_system {
 
 namespace {
-bool isManagedTextureRole(CatalogRoot root, std::string_view path, std::string_view subKey,
-                          std::string_view suffix) noexcept {
-  constexpr std::string_view prefix = "texture_";
-  if (root != CatalogRoot::Content || !subKey.empty() || !path.starts_with(prefix) ||
-      !path.ends_with(suffix) || path.size() <= prefix.size() + suffix.size()) return false;
+bool ordinaryBundleUri(std::string_view path, std::size_t maxSegments) noexcept {
+  if (path.empty() || path.size() > 160) return false;
+  for (std::size_t i = 0; i < maxSegments; ++i) {
+    const auto slash = path.find('/');
+    const auto part = path.substr(0, slash);
+    if (part.empty() || part.front() == '.' || part.back() == '.' ||
+        !std::ranges::all_of(part, [](char c) {
+          return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.';
+        })) return false;
+    const auto stem = part.substr(0, part.find('.'));
+    if (stem == "con" || stem == "prn" || stem == "aux" || stem == "nul" ||
+        (stem.size() == 4 && (stem.starts_with("com") || stem.starts_with("lpt")) &&
+         stem.back() >= '0' && stem.back() <= '9')) return false;
+    if (slash == std::string_view::npos) return true;
+    path.remove_prefix(slash + 1);
+  }
+  return false;
+}
 
-  const auto name = path.substr(prefix.size(), path.size() - prefix.size() - suffix.size());
+bool ordinaryManagedName(std::string_view name) noexcept {
   const auto letter = [](char c) { return c >= 'a' && c <= 'z'; };
   const auto digit = [](char c) { return c >= '0' && c <= '9'; };
-  if (name.size() > 48 || !letter(name.front()) ||
+  if (name.empty() || name.size() > 48 || !letter(name.front()) ||
       !std::ranges::all_of(name, [&](char c) { return letter(c) || digit(c) || c == '_'; })) return false;
   if (name == "con" || name == "prn" || name == "aux" || name == "nul") return false;
   return !(name.size() == 4 && (name.starts_with("com") || name.starts_with("lpt")) && digit(name.back()));
 }
+bool isManagedTextureRole(CatalogRoot root, std::string_view path, std::string_view subKey,
+                          std::string_view suffix) noexcept {
+  constexpr std::string_view prefix = "texture_";
+  return root == CatalogRoot::Content && subKey.empty() && path.starts_with(prefix) &&
+         path.ends_with(suffix) && path.size() > prefix.size() + suffix.size() &&
+         ordinaryManagedName(path.substr(prefix.size(), path.size() - prefix.size() - suffix.size()));
+}
 }  // namespace
 
+namespace textured_gltf {
+bool bufferPath(std::string_view path) noexcept {
+  return path.ends_with(".bin") && ordinaryBundleUri(path, 1);
+}
+bool imagePath(std::string_view path) noexcept {
+  return path.starts_with("textures/") && path.ends_with(".png") && ordinaryBundleUri(path, 4);
+}
+bool producerPath(std::string_view path) noexcept {
+  constexpr std::string_view prefix = "managed_", leaf = "/source.gltf";
+  if (!path.starts_with(prefix) || !path.ends_with(leaf) || path.size() <= prefix.size() + leaf.size()) return false;
+  const auto name = path.substr(prefix.size(), path.size() - prefix.size() - leaf.size());
+  return ordinaryManagedName(name);
+}
+
+std::string textureKey(std::size_t role, std::string_view uri) {
+  return "texture-role/" + std::string(kRoles.at(role)) + "/" + std::string(uri);
+}
+std::optional<TextureKey> textureKey(std::string_view subKey) noexcept {
+  constexpr std::string_view prefix = "texture-role/";
+  if (!subKey.starts_with(prefix)) return {};
+  subKey.remove_prefix(prefix.size());
+  const auto slash = subKey.find('/');
+  if (slash == std::string_view::npos || !imagePath(subKey.substr(slash + 1))) return {};
+  for (std::size_t i = 0; i < kRoles.size(); ++i)
+    if (subKey.substr(0, slash) == kRoles[i]) return TextureKey{i, subKey.substr(slash + 1)};
+  return {};
+}
+
+std::string serializeSeal(const Seal& seal) {
+  std::string text = std::string(kEnvelope) + "file_count: " + std::to_string(seal.files.size()) + "\n";
+  for (const auto& file : seal.files)
+    text += "file: " + file.path + " " + std::to_string(file.bytes) + " " + file.sha256 + "\n";
+  return text + "asset: guid=" + toString(seal.root) + " type=gltf_import root=content path=" + seal.sourcePath + "\n";
+}
+std::optional<Seal> parseSeal(std::string_view text) {
+  if (!text.starts_with(kEnvelope) || text.size() > 8192) return {};
+  auto rest = text.substr(kEnvelope.size());
+  const auto line = [&rest]() {
+    const auto end = rest.find('\n');
+    if (end == std::string_view::npos) return std::string_view{};
+    const auto result = rest.substr(0, end);
+    rest.remove_prefix(end + 1);
+    return result;
+  };
+  const auto natural = [](std::string_view value, std::uint32_t& number) {
+    if (value.empty()) return false;
+    const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), number);
+    return error == std::errc{} && end == value.data() + value.size();
+  };
+  constexpr std::string_view countPrefix = "file_count: ";
+  const auto countLine = line();
+  std::uint32_t count = 0;
+  if (!countLine.starts_with(countPrefix) || !natural(countLine.substr(countPrefix.size()), count) ||
+      count < 2 || count > kMaxImages + 2) return {};
+  Seal seal;
+  std::size_t images = 0, buffers = 0;
+  std::uint32_t total = 0, png = 0;
+  bool source = false;
+  constexpr std::string_view filePrefix = "file: ";
+  for (std::uint32_t i = 0; i < count; ++i) {
+    auto fields = line();
+    if (!fields.starts_with(filePrefix)) return {};
+    fields.remove_prefix(filePrefix.size());
+    const auto split = fields.find(' ');
+    if (split == std::string_view::npos) return {};
+    const auto path = fields.substr(0, split);
+    fields.remove_prefix(split + 1);
+    const auto sep = fields.find(' ');
+    std::uint32_t bytes = 0;
+    if (sep == std::string_view::npos || !natural(fields.substr(0, sep), bytes) || !bytes ||
+        bytes > kTotalBytes - total || (!seal.files.empty() && seal.files.back().path >= path)) return {};
+    const auto hash = fields.substr(sep + 1);
+    if (hash.size() != 64 || !std::ranges::all_of(hash, [](char c) {
+          return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+        })) return {};
+    total += bytes;
+    if (imagePath(path)) {
+      if (++images > kMaxImages || bytes > kPngBytes || bytes > kAllPngBytes - png) return {};
+      png += bytes;
+    } else if (bufferPath(path)) {
+      if (++buffers > 1 || bytes > kBufferBytes) return {};
+    } else if (path == "source.gltf" && bytes <= kJsonBytes) {
+      source = true;
+    } else return {};
+    seal.files.push_back({std::string(path), bytes, std::string(hash)});
+  }
+  constexpr std::string_view entryPrefix = "asset: guid=";
+  constexpr std::string_view middle = " type=gltf_import root=content path=";
+  const auto entry = line();
+  if (!source || !images || !rest.empty() || !entry.starts_with(entryPrefix) ||
+      entry.size() < entryPrefix.size() + 36 + middle.size() ||
+      entry.substr(entryPrefix.size() + 36, middle.size()) != middle) return {};
+  const auto guid = parseAssetGuid(entry.substr(entryPrefix.size(), 36));
+  const auto path = entry.substr(entryPrefix.size() + 36 + middle.size());
+  if (guid.isErr() || guid.value() == AssetGuid{} || !producerPath(path)) return {};
+  seal.root = guid.value();
+  seal.sourcePath = path;
+  return serializeSeal(seal) == text ? std::optional{std::move(seal)} : std::nullopt;
+}
+// The managed producer admits a narrower PNG subset than legacy cooker calls.
+std::optional<PngInfo> managedPng(std::span<const unsigned char> bytes) {
+  PngInfo info{};
+  constexpr std::array<unsigned char, 8> signature{137, 80, 78, 71, 13, 10, 26, 10};
+  if (bytes.size() < 33 || !std::equal(signature.begin(), signature.end(), bytes.begin())) return {};
+  const auto be32 = [&](std::size_t p) {
+    return (std::uint32_t{bytes[p]} << 24) | (std::uint32_t{bytes[p + 1]} << 16) |
+           (std::uint32_t{bytes[p + 2]} << 8) | std::uint32_t{bytes[p + 3]};
+  };
+  constexpr auto crcTable = [] {
+    std::array<std::uint32_t, 256> table{};
+    for (std::uint32_t i = 0; i < table.size(); ++i) {
+      auto crc = i;
+      for (int bit = 0; bit < 8; ++bit) crc = (crc >> 1) ^ ((crc & 1) ? 0xedb88320u : 0u);
+      table[i] = crc;
+    }
+    return table;
+  }();
+  bool sawData = false, endedData = false;
+  for (std::size_t p = 8; bytes.size() - p >= 12;) {
+    const auto length = be32(p);
+    if (length > bytes.size() - p - 12) return {};
+    const std::string_view kind(reinterpret_cast<const char*>(bytes.data() + p + 4), 4);
+    std::uint32_t crc = 0xffffffffu;
+    for (auto i = p + 4; i < p + 8 + length; ++i)
+      crc = (crc >> 8) ^ crcTable[(crc ^ bytes[i]) & 255];
+    if ((crc ^ 0xffffffffu) != be32(p + 8 + length)) return {};
+    if (p == 8) {
+      if (kind != "IHDR" || length != 13) return {};
+      const auto w = be32(p + 8), h = be32(p + 12);
+      if (w == 0 || h == 0 || w > 2048 || h > 2048 || bytes[p + 16] != 8 ||
+          (bytes[p + 17] != 2 && bytes[p + 17] != 6) ||
+          bytes[p + 18] != 0 || bytes[p + 19] != 0 || bytes[p + 20] > 1) return {};
+      info.width = static_cast<int>(w);
+      info.height = static_cast<int>(h);
+      info.channels = bytes[p + 17] == 2 ? 3 : 4;
+    } else if (kind == "IHDR" || kind == "acTL" || kind == "fcTL" ||
+               kind == "fdAT" || kind == "CgBI" || kind == "tRNS") {
+      return {};
+    }
+    if (kind == "IDAT") {
+      if (endedData) return {};
+      sawData = true;
+    } else if (sawData) {
+      endedData = true;
+    }
+    p += 12 + length;
+    if (kind == "IEND") return length == 0 && sawData && p == bytes.size() ? std::optional{info} : std::nullopt;
+  }
+  return {};
+}
+
+}  // namespace textured_gltf
+
 bool isMetallicRoughnessSource(CatalogRoot root, std::string_view path, std::string_view subKey) noexcept {
-  return isManagedTextureRole(root, path, subKey, "/metallic-roughness.png");
+  if (isManagedTextureRole(root, path, subKey, "/metallic-roughness.png")) return true;
+  const auto derived = textured_gltf::textureKey(subKey);
+  return root == CatalogRoot::Content && derived && derived->role == 2 && textured_gltf::producerPath(path);
 }
 
 bool isOcclusionSource(CatalogRoot root, std::string_view path, std::string_view subKey) noexcept {

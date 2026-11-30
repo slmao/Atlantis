@@ -78,6 +78,7 @@ class AssetRebuildHost {
       std::optional<connection::assets::TextureImportId> id, TextureKind kind = TextureKind::Color) const;
   [[nodiscard]] bool ownsMaterial(const asset_system::AssetGuid& guid) const;
   [[nodiscard]] std::optional<connection::assets::GenerationId> activeGeneration() const;
+  [[nodiscard]] std::optional<connection::assets::StaticGroup> frozenStaticGroup(const asset_system::AssetGuid& scene) const;
   [[nodiscard]] connection::assets::MaterialSaveResult saveMaterial(
       const connection::assets::MaterialSave& request, std::shared_ptr<const asset_system::AssetCatalog> catalog,
       connection::assets::MaterialRecipeVersion version = connection::assets::MaterialRecipeVersion::Basic);

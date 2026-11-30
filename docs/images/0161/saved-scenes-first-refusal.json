@@ -1,0 +1,5 @@
+{
+  "error": "System.InvalidOperationException: Stale: Build configuration changed during the build. Build again.\r\n   at Launcher.\u003C\u003Ec__DisplayClass2_1.\u003COnFrameworkInitializationCompleted\u003Eb__5() in D:\\a161-e\\launcher\\Launcher0130.cs:line 61\r\n   at Launcher.Wait(Func\u00601 test, Int32 seconds, String label)\r\n   at Launcher.\u003C\u003Ec__DisplayClass2_0.\u003C\u003COnFrameworkInitializationCompleted\u003Eb__2\u003Ed.MoveNext() in D:\\a161-e\\launcher\\Launcher0130.cs:line 56",
+  "source": "Saved Scenes Build/Open on disposable storefront checkout",
+  "exit": 1
+}

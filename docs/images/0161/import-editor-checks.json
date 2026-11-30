@@ -1,0 +1,51 @@
+{
+  "kind": "static-group-windows",
+  "boundary": "Native Windows 96-DPI Editor and hosted Runtime, Assets controls, the product Move Gizmo worker, shared readback and native captures.",
+  "runtime": "D:\\a161seed\\src\\runtime\\Release\\atlantis_runtime.exe",
+  "workDirectory": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\atlantis_editor\\20261201-005154-c3a473",
+  "passed": 8,
+  "failed": 0,
+  "exitCode": 0,
+  "checks": [
+    {
+      "Name": "Windows 100% and embedded Runtime",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "seed catalog has no requested textured storefront",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "missing PNG identifies the material, slot and path with zero registration",
+      "Ok": true,
+      "Detail": "Import storefront_feedback (87e7c4dd-ad78-4480-a35e-79b31a7d7534) \u00B7 Failed \u00B7 Source/InvalidSource: Material masonry (Masonry) / normalTexture / textures/normal.png: missing, unsafe or oversized PNG. \u00B7 registration NotCommitted"
+    },
+    {
+      "Name": "Native capture textured-missing-window",
+      "Ok": true,
+      "Detail": "Native Windows pixels (1252, 812) DPI 96 bounds (654, 290, 1906, 1102)\r\n"
+    },
+    {
+      "Name": "corrected bundle succeeds and requires explicit activation",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "Native capture textured-published-window",
+      "Ok": true,
+      "Detail": "Native Windows pixels (1252, 812) DPI 96 bounds (654, 290, 1906, 1102)\r\n"
+    },
+    {
+      "Name": "Runtime log has no Vulkan validation warnings or errors",
+      "Ok": true,
+      "Detail": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\atlantis_editor\\20261201-005154-c3a473\\runtime.log"
+    },
+    {
+      "Name": "Editor shutdown observes normal Runtime exit",
+      "Ok": true,
+      "Detail": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\atlantis_editor\\20261201-005154-c3a473\\editor.log"
+    }
+  ]
+}

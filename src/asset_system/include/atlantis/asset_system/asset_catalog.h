@@ -5,6 +5,7 @@
 #include <atlantis/asset_system/asset_id.h>
 #include <atlantis/result.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -34,6 +35,49 @@ struct CatalogSourceId {
 // spaces.
 [[nodiscard]] std::optional<CatalogSourceId> parseCatalogSourceId(std::string_view text);
 [[nodiscard]] std::string toString(const CatalogSourceId& id);
+
+namespace textured_gltf {
+
+inline constexpr std::string_view kEnvelope = "atlantis_managed_gltf_registration_version: 2\n"
+                                               "identity: stable_textured_keys_v1\n";
+inline constexpr std::uint32_t kJsonBytes = 16u * 1024 * 1024;
+inline constexpr std::uint32_t kBufferBytes = 32u * 1024 * 1024;
+inline constexpr std::uint32_t kPngBytes = 24u * 1024 * 1024;
+inline constexpr std::uint32_t kAllPngBytes = 64u * 1024 * 1024;
+inline constexpr std::uint32_t kTotalBytes = 96u * 1024 * 1024;
+inline constexpr std::uint32_t kTotalPixels = 16u * 1024 * 1024;
+inline constexpr std::size_t kMaxImages = 16;
+inline constexpr std::array<std::string_view, 3> kRoles{"base-color", "normal", "metallic-roughness"};
+inline constexpr std::array<std::string_view, 3> kSlots{"baseColorTexture", "normalTexture", "metallicRoughnessTexture"};
+
+struct FileSeal {
+  std::string path;
+  std::uint32_t bytes;
+  std::string sha256;
+  friend bool operator==(const FileSeal&, const FileSeal&) = default;
+};
+
+struct Seal {
+  AssetGuid root;
+  std::string sourcePath;
+  std::vector<FileSeal> files;
+};
+
+// Pure validation shared by the build and the Windows host. File access
+// and digest verification belong to the respective callers.
+[[nodiscard]] bool bufferPath(std::string_view path) noexcept;
+[[nodiscard]] bool imagePath(std::string_view path) noexcept;
+[[nodiscard]] std::string textureKey(std::size_t role, std::string_view uri);
+struct TextureKey { std::size_t role; std::string_view uri; };
+[[nodiscard]] std::optional<TextureKey> textureKey(std::string_view subKey) noexcept;
+[[nodiscard]] bool producerPath(std::string_view path) noexcept;
+[[nodiscard]] std::string serializeSeal(const Seal& seal);
+[[nodiscard]] std::optional<Seal> parseSeal(std::string_view text);
+
+struct PngInfo { int width, height, channels; };
+[[nodiscard]] std::optional<PngInfo> managedPng(std::span<const unsigned char> bytes);
+
+}  // namespace textured_gltf
 
 // This registered source key carries the packed-map role independently of pixel format.
 [[nodiscard]] bool isMetallicRoughnessSource(CatalogRoot root, std::string_view path,

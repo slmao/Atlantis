@@ -25,7 +25,7 @@ namespace atlantis::gltf_importer::detail {
 // any output exists: extension scope, texture features, sampler wraps,
 // texture sources and their files on disk.
 [[nodiscard]] atlantis::Result<std::monostate, GltfImportError> checkMaterials(
-    const cgltf_data& data, const std::filesystem::path& contentRoot);
+    const cgltf_data& data, const std::filesystem::path& contentRoot, bool textured = false);
 
 // Writes <stagingDir>/<name>/materials/<i>.material.txt for every glTF
 // material, the white fallback texture when needed, appends

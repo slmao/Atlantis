@@ -1,0 +1,1 @@
+{"applies":true,"matched":["cmake/AtlantisManagedImports.cmake","src/runtime/asset_host.cpp","src/runtime/asset_rebuild_host.cpp","src/runtime/asset_rebuild_host.h","src/runtime/static_group_projection.h"]}

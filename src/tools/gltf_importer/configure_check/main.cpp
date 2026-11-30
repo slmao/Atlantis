@@ -42,11 +42,12 @@ int wmain(int argc, wchar_t** argv) {
     if (owner.isErr()) return 1;
     auto pathText = std::string_view(line).substr(tab + 1);
     const auto mode = pathText.find('\t');
-    const bool keyed = mode != std::string_view::npos && pathText.substr(mode + 1) == "keyed";
+    const bool textured = mode != std::string_view::npos && pathText.substr(mode + 1) == "textured";
+    const bool keyed = textured || (mode != std::string_view::npos && pathText.substr(mode + 1) == "keyed");
     if (mode != std::string_view::npos && !keyed) return 1;
     pathText = pathText.substr(0, mode);
     const auto path = fs::path(std::u8string(pathText.begin(), pathText.end()));
-    const auto generated = importer::importAssetGuids(path, owner.value(), keyed);
+    const auto generated = importer::importAssetGuids(path, owner.value(), keyed, textured);
     if (generated.isErr()) {
       std::cerr << "Cannot read generated asset identities for " << path << ": "
                 << importer::gltfImportErrorMessage(generated.error()) << '\n';

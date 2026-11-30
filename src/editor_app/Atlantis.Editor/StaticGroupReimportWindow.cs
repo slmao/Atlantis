@@ -15,7 +15,7 @@ internal sealed class StaticGroupReimportWindow : Window
     private readonly StaticGroupIntent _intent;
     private readonly Action<StaticGroupReviewMode, AssetGuid, Action<Outcome<StaticGroupReview, RebuildError>?, string?>> _read;
     private readonly DispatcherTimer _poll = new() { Interval = TimeSpan.FromMilliseconds(300) };
-    private readonly TextBlock _status = EditorVisuals.Secondary("Reading original and updated glTF…");
+    private readonly TextBlock _status = EditorVisuals.Secondary("Checking the registered and updated glTF inputs…");
     private readonly ListBox _rows = new();
     private readonly Button _confirm = new() { Content = "Confirm reimport", IsEnabled = false };
     private StaticGroupReview? _review;

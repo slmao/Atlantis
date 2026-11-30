@@ -188,6 +188,51 @@ public static partial class Program
 
         var roster = Field<AssetBrowser>("_assetBrowser");
         string storefront = "content:managed_storefront/source.gltf#scene";
+        if (phase == "textured-publish")
+        {
+            string name = Environment.GetEnvironmentVariable("ATLANTIS_0130_IMPORT_NAME") ?? "storefront";
+            string sceneSource = $"content:managed_{name}/source.gltf#scene";
+            var initial = peer.Assets.ListAssets().Value!;
+            Verify("seed catalog has no requested textured storefront", initial.All(a => a.Source != sceneSource));
+            var inbox = Path.Combine(Setting("PROJECT"), "inbox", name, "textures");
+            var png = Path.Combine(inbox, "normal.png");
+            var bytes = File.ReadAllBytes(png);
+            var button = Field<Button>("_importRegister");
+            Field<TextBox>("_importName").Text = name;
+            async Task<ImportJob> Register(AssetGuid? previous)
+            {
+                await NameUiWait(() => button.IsEnabled, "textured Register action enabled");
+                Click(button);
+                ImportJob? job = null;
+                await NameUiWait(() => (job = peer.Assets.ImportStatus().Value?.Job) is { State: not RebuildState.Running } &&
+                    job.Id.Value != previous && job.Name == name && button.IsEnabled, "textured import settles", 150);
+                return job!;
+            }
+
+            ImportJob missing;
+            File.Delete(png);
+            try
+            {
+                missing = await Register(null);
+                var diagnostic = Field<TextBlock>("_importState").Text ?? "";
+                Verify("missing PNG identifies the material, slot and path with zero registration",
+                    missing.Failure?.Registration == RegistrationState.NotCommitted &&
+                    missing.RootGuid is null && missing.Generation is null &&
+                    new[] { "masonry", "normalTexture", "textures/normal.png" }
+                        .All(word => diagnostic.Contains(word, StringComparison.Ordinal)), diagnostic);
+                await Capture("textured-missing-window");
+            }
+            finally { File.WriteAllBytes(png, bytes); }
+            var published = await Register(missing.Id.Value);
+            Verify("corrected bundle succeeds and requires explicit activation",
+                published is { State: RebuildState.Succeeded, Generation: not null, RootGuid: not null } &&
+                peer.Assets.ListAssets().Value!.SequenceEqual(initial));
+            File.WriteAllText(Path.Combine(evidence, "generation.txt"), published.Generation!.Value.ToString());
+            File.WriteAllText(Path.Combine(evidence, "registered-root.txt"), published.RootGuid!.Value.ToString());
+            await Capture("textured-published-window");
+            return;
+        }
+
         if (phase == "publish")
         {
             var initial = peer.Assets.ListAssets().Value!;
@@ -280,6 +325,20 @@ public static partial class Program
                 await NameUiWait(() => edit.ListNodes().Count == before.Count + group.Nodes.Count + 1 &&
                     edit.ApplyStatus().Value?.Request?.State == ApplyState.Applied, "group committed and applied");
                 placed = edit.ListNodes().Where(n => !before.Contains(n.Node)).Select(n => n.Node).ToArray();
+                if (Environment.GetEnvironmentVariable("ATLANTIS_0130_SAVED_NAME") is not null)
+                {
+                    var recorded = Fingerprint(placed);
+                    var undo = Field<Button>("_undo");
+                    var redo = Field<Button>("_redo");
+                    await NameUiWait(() => undo.IsEnabled, "group insertion reaches Undo history");
+                    Click(undo);
+                    await NameUiWait(() => edit.ListNodes().Select(n => n.Node).ToHashSet().SetEquals(before) &&
+                        edit.ApplyStatus().Value?.Request?.State == ApplyState.Applied && redo.IsEnabled, "group Undo settles");
+                    Click(redo);
+                    await NameUiWait(() => placed.All(id => edit.ListNodes().Any(n => n.Node == id)) &&
+                        edit.ApplyStatus().Value?.Request?.State == ApplyState.Applied, "group Redo settles");
+                    Verify("one Undo/Redo restores all original group GUIDs and bindings", recorded == Fingerprint(placed));
+                }
                 var awningMesh = group.Nodes.Last(n => n.Renderable is not null).Renderable!.Mesh;
                 var awning = placed.Single(id => Binding(id, "meshAsset") == awningMesh);
                 var originalMaterial = Binding(awning, "materialAsset");
@@ -301,7 +360,8 @@ public static partial class Program
                 var reviewed = await worker.ReviewDocument();
                 var saved = await worker.SaveOrReopen(reviewed.State!, saving: true);
                 Verify("original hand-authored source is saved", saved.State is { Dirty: false });
-                var copy = peer.Authoring.SaveAs("storefront_0139");
+                var copy = peer.Authoring.SaveAs(Environment.GetEnvironmentVariable("ATLANTIS_0130_SAVED_NAME") ??
+                    "storefront_0139");
                 Verify("existing Save As produces the independent 0090 source", copy.IsOk, copy.IsOk ? copy.Value.Source : copy.Error.ToString());
                 File.WriteAllText(Path.Combine(evidence, "reimport-placed-source.txt"), copy.Value.Source);
                 File.WriteAllText(Path.Combine(evidence, "reimport-placed-ids.txt"), string.Join("\n", placed.Select(id => id.ToString())));
@@ -328,16 +388,18 @@ public static partial class Program
             Field<ViewportHost>("_viewport").SetPhysicalSize((BistroReferenceView.Width, BistroReferenceView.Height), window.RenderScaling);
             await NameUiWait(() => viewport.Width == BistroReferenceView.Width && viewport.Height == BistroReferenceView.Height,
                 "physical reference viewport size");
-            peer.Control.SetViewportCamera(new ViewportCamera(pose.WorldMatrix, pose.Lens.FovYRadians, pose.Lens.NearZ, pose.Lens.FarZ));
+            await Task.Run(() => peer.Control.SetViewportCamera(
+                new ViewportCamera(pose.WorldMatrix, pose.Lens.FovYRadians, pose.Lens.NearZ, pose.Lens.FarZ)));
             try
             {
-                var report = peer.Control.Step(new StepRequest(2, Path.Combine(evidence, prefix + "-fixed.png"))).Report;
+                var report = await Task.Run(() => peer.Control.Step(
+                    new StepRequest(2, Path.Combine(evidence, prefix + "-fixed.png"))).Report);
                 Verify("960 by 540 capture from the fixed Bistro terrace pose", report?.Image is { Width: 960, Height: 540 } &&
                     view.Matches(report.Data.View, report.Data.Projection));
                 File.WriteAllText(Path.Combine(evidence, prefix + "-frame.json"), System.Text.Json.JsonSerializer.Serialize(report));
                 await Capture(prefix + "-window");
             }
-            finally { peer.Control.SetViewportCamera(null); }
+            finally { await Task.Run(() => peer.Control.SetViewportCamera(null)); }
 
             string Fingerprint(EntityGuid[] subject)
             {

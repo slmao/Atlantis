@@ -996,6 +996,15 @@ paths. Both previews share the service interval permit and terminal drain.
 The Editor shares one intent guard between Assets and the material reference
 chooser. See [ADR-0152](../adr/0152-shared-mesh-material-preview.md).
 
+Spec 0161 extends managed glTF registration to one stable-keyed static
+PBR bundle. The Windows Runtime host freezes and publishes the complete
+input and output closure. The offline glTF importer converts the meshes
+and recipes, and cook-manifest mode checks preceding typed texture
+outputs before cooking material bindings. The asset catalog recognizes
+the derived packed-map role without depending on the importer. Group
+query, reimport and placement retain their shared client interfaces.
+See [ADR-0203](../adr/0203-managed-textured-gltf-producers.md).
+
 ---
 
 ## Atlantis Authoring

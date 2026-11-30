@@ -1,0 +1,568 @@
+{
+  "missing": {
+    "id": "d8292bfb-9159-4eb9-85c7-2e05a7db078f",
+    "name": "storefront",
+    "mode": "Register",
+    "state": "Failed",
+    "failure": {
+      "stage": "Source",
+      "code": "InvalidSource",
+      "diagnostic": "Material masonry (Masonry) / normalTexture / textures/normal.png: missing, unsafe or oversized PNG.",
+      "registration": "NotCommitted"
+    }
+  },
+  "register": {
+    "id": "0acd9e75-fd6d-4ed1-839d-6722c0c93921",
+    "name": "storefront",
+    "mode": "Register",
+    "rootGuid": "aff09592-71d9-43ec-9fd0-cdddab0d80e2",
+    "state": "Succeeded",
+    "generation": "8848252c-769d-4e65-90dc-778d26518231"
+  },
+  "before": {
+    "scene": "ac6c0081-6c3b-808f-a442-61ee4be533e1",
+    "name": "storefront",
+    "nodes": [
+      {
+        "parent": null,
+        "position": [
+          -0.18,
+          0.11,
+          0
+        ],
+        "eulerRadians": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ],
+        "renderable": null
+      },
+      {
+        "parent": 0,
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "eulerRadians": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ],
+        "renderable": {
+          "mesh": "69ed5811-9406-817e-8e7a-3770a8f1ec0d",
+          "material": "64b37407-ed64-8038-864a-6df588967c04"
+        }
+      },
+      {
+        "parent": 0,
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "eulerRadians": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ],
+        "renderable": {
+          "mesh": "749df3aa-e29a-8169-aff8-3b3d6ae0099e",
+          "material": "0c13a997-6a44-8b0c-9fde-794d47c1ae8f"
+        }
+      },
+      {
+        "parent": 0,
+        "position": [
+          0.06,
+          0.76,
+          0.05
+        ],
+        "eulerRadians": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ],
+        "renderable": null
+      },
+      {
+        "parent": 3,
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "eulerRadians": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.97,
+          0.98,
+          1
+        ],
+        "renderable": {
+          "mesh": "e1e56784-33be-8c8a-ac44-17d9a04661dd",
+          "material": "0c13a997-6a44-8b0c-9fde-794d47c1ae8f"
+        }
+      },
+      {
+        "parent": null,
+        "position": [
+          -0.18,
+          2.4,
+          0.36
+        ],
+        "eulerRadians": [
+          0.24057975,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ],
+        "renderable": {
+          "mesh": "94e0e087-809c-86c4-904a-5059472eda8f",
+          "material": "63f9374a-ae6a-8888-b68b-3804d8e357d5"
+        }
+      }
+    ]
+  },
+  "ready": {
+    "id": "4dc951c4-b7d8-4018-9876-0ef578e631a3",
+    "scene": "ac6c0081-6c3b-808f-a442-61ee4be533e1",
+    "generation": "8848252c-769d-4e65-90dc-778d26518231",
+    "name": "storefront",
+    "state": "Ready",
+    "diagnostic": "",
+    "rows": [
+      {
+        "key": "material-key/canvas",
+        "guid": "63f9374a-ae6a-8888-b68b-3804d8e357d5",
+        "change": "Matched",
+        "before": {
+          "label": "Canvas",
+          "index": 2,
+          "slot": null,
+          "material": null
+        },
+        "after": {
+          "label": "Canvas",
+          "index": 0,
+          "slot": null,
+          "material": null
+        },
+        "diagnostic": ""
+      },
+      {
+        "key": "material-key/masonry",
+        "guid": "64b37407-ed64-8038-864a-6df588967c04",
+        "change": "Matched",
+        "before": {
+          "label": "Masonry",
+          "index": 0,
+          "slot": null,
+          "material": null
+        },
+        "after": {
+          "label": "Masonry",
+          "index": 2,
+          "slot": null,
+          "material": null
+        },
+        "diagnostic": ""
+      },
+      {
+        "key": "material-key/paint",
+        "guid": "0c13a997-6a44-8b0c-9fde-794d47c1ae8f",
+        "change": "Matched",
+        "before": {
+          "label": "Paint",
+          "index": 1,
+          "slot": null,
+          "material": null
+        },
+        "after": {
+          "label": "Paint",
+          "index": 1,
+          "slot": null,
+          "material": null
+        },
+        "diagnostic": ""
+      },
+      {
+        "key": "mesh-key/awning/surface",
+        "guid": "94e0e087-809c-86c4-904a-5059472eda8f",
+        "change": "Matched",
+        "before": {
+          "label": "Awning",
+          "index": 2,
+          "slot": 0,
+          "material": "63f9374a-ae6a-8888-b68b-3804d8e357d5"
+        },
+        "after": {
+          "label": "Awning",
+          "index": 0,
+          "slot": 0,
+          "material": "63f9374a-ae6a-8888-b68b-3804d8e357d5"
+        },
+        "diagnostic": ""
+      },
+      {
+        "key": "mesh-key/sign/surface",
+        "guid": "802e0575-1070-8522-b9f8-a86682b83d28",
+        "change": "Added",
+        "before": null,
+        "after": {
+          "label": "Sign",
+          "index": 3,
+          "slot": 0,
+          "material": "63f9374a-ae6a-8888-b68b-3804d8e357d5"
+        },
+        "diagnostic": ""
+      },
+      {
+        "key": "mesh-key/wall/surface",
+        "guid": "69ed5811-9406-817e-8e7a-3770a8f1ec0d",
+        "change": "Matched",
+        "before": {
+          "label": "Wall",
+          "index": 0,
+          "slot": 0,
+          "material": "64b37407-ed64-8038-864a-6df588967c04"
+        },
+        "after": {
+          "label": "Wall",
+          "index": 2,
+          "slot": 1,
+          "material": "64b37407-ed64-8038-864a-6df588967c04"
+        },
+        "diagnostic": ""
+      },
+      {
+        "key": "mesh-key/wall/trim",
+        "guid": "749df3aa-e29a-8169-aff8-3b3d6ae0099e",
+        "change": "Matched",
+        "before": {
+          "label": "Wall",
+          "index": 0,
+          "slot": 1,
+          "material": "0c13a997-6a44-8b0c-9fde-794d47c1ae8f"
+        },
+        "after": {
+          "label": "Wall",
+          "index": 2,
+          "slot": 0,
+          "material": "0c13a997-6a44-8b0c-9fde-794d47c1ae8f"
+        },
+        "diagnostic": ""
+      },
+      {
+        "key": "mesh-key/window/surface",
+        "guid": "e1e56784-33be-8c8a-ac44-17d9a04661dd",
+        "change": "Matched",
+        "before": {
+          "label": "Window",
+          "index": 1,
+          "slot": 0,
+          "material": "0c13a997-6a44-8b0c-9fde-794d47c1ae8f"
+        },
+        "after": {
+          "label": "Window",
+          "index": 1,
+          "slot": 0,
+          "material": "0c13a997-6a44-8b0c-9fde-794d47c1ae8f"
+        },
+        "diagnostic": ""
+      }
+    ]
+  },
+  "cancelled": {
+    "id": "4dc951c4-b7d8-4018-9876-0ef578e631a3",
+    "scene": "ac6c0081-6c3b-808f-a442-61ee4be533e1",
+    "generation": "8848252c-769d-4e65-90dc-778d26518231",
+    "name": "storefront",
+    "state": "Expired",
+    "diagnostic": "Review cancelled.",
+    "rows": []
+  },
+  "stale": {
+    "atlantis": "cli/1",
+    "command": "assets static-group-reimport-confirm",
+    "ok": false,
+    "result": "19c1bbec-a1e3-4317-82a5-305b21a9b0be",
+    "error": {
+      "code": "UnknownJob",
+      "category": "refused",
+      "message": "UnknownJob",
+      "subject": {}
+    },
+    "diagnostics": []
+  },
+  "rebuilt": {
+    "id": "98628054-a44f-46cf-a6ef-4cc40d2501ed",
+    "asset": "ac6c0081-6c3b-808f-a442-61ee4be533e1",
+    "state": "Succeeded",
+    "generation": "0776b4de-7486-4658-94d6-e2cc268f5bc2"
+  },
+  "after": {
+    "scene": "ac6c0081-6c3b-808f-a442-61ee4be533e1",
+    "name": "storefront",
+    "nodes": [
+      {
+        "parent": null,
+        "position": [
+          -0.18,
+          0.11,
+          0
+        ],
+        "eulerRadians": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ],
+        "renderable": null
+      },
+      {
+        "parent": 0,
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "eulerRadians": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ],
+        "renderable": {
+          "mesh": "749df3aa-e29a-8169-aff8-3b3d6ae0099e",
+          "material": "0c13a997-6a44-8b0c-9fde-794d47c1ae8f"
+        }
+      },
+      {
+        "parent": 0,
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "eulerRadians": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ],
+        "renderable": {
+          "mesh": "69ed5811-9406-817e-8e7a-3770a8f1ec0d",
+          "material": "64b37407-ed64-8038-864a-6df588967c04"
+        }
+      },
+      {
+        "parent": 0,
+        "position": [
+          0.06,
+          0.76,
+          0.05
+        ],
+        "eulerRadians": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ],
+        "renderable": null
+      },
+      {
+        "parent": 3,
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "eulerRadians": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.97,
+          0.98,
+          1
+        ],
+        "renderable": {
+          "mesh": "e1e56784-33be-8c8a-ac44-17d9a04661dd",
+          "material": "0c13a997-6a44-8b0c-9fde-794d47c1ae8f"
+        }
+      },
+      {
+        "parent": null,
+        "position": [
+          -0.18,
+          2.4,
+          0.36
+        ],
+        "eulerRadians": [
+          0.24057975,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ],
+        "renderable": {
+          "mesh": "94e0e087-809c-86c4-904a-5059472eda8f",
+          "material": "63f9374a-ae6a-8888-b68b-3804d8e357d5"
+        }
+      },
+      {
+        "parent": null,
+        "position": [
+          0,
+          2.95,
+          0.1
+        ],
+        "eulerRadians": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ],
+        "renderable": {
+          "mesh": "802e0575-1070-8522-b9f8-a86682b83d28",
+          "material": "63f9374a-ae6a-8888-b68b-3804d8e357d5"
+        }
+      }
+    ]
+  },
+  "originalAssets": {
+    "material-key/paint": {
+      "guid": "0c13a997-6a44-8b0c-9fde-794d47c1ae8f",
+      "type": "material",
+      "source": "content:managed_storefront/source.gltf#material-key/paint"
+    },
+    "texture-role/normal/textures/normal.png": {
+      "guid": "1fbf416c-8a12-8393-a601-355eaf0a3c15",
+      "type": "texture",
+      "source": "content:managed_storefront/source.gltf#texture-role/normal/textures/normal.png"
+    },
+    "texture-role/base-color/textures/canvas.png": {
+      "guid": "5aac187b-16ca-84d3-9833-5a12d73a76b2",
+      "type": "texture",
+      "source": "content:managed_storefront/source.gltf#texture-role/base-color/textures/canvas.png"
+    },
+    "material-key/canvas": {
+      "guid": "63f9374a-ae6a-8888-b68b-3804d8e357d5",
+      "type": "material",
+      "source": "content:managed_storefront/source.gltf#material-key/canvas"
+    },
+    "material-key/masonry": {
+      "guid": "64b37407-ed64-8038-864a-6df588967c04",
+      "type": "material",
+      "source": "content:managed_storefront/source.gltf#material-key/masonry"
+    },
+    "mesh-key/wall/surface": {
+      "guid": "69ed5811-9406-817e-8e7a-3770a8f1ec0d",
+      "type": "mesh",
+      "source": "content:managed_storefront/source.gltf#mesh-key/wall/surface"
+    },
+    "texture-role/base-color/textures/brick.png": {
+      "guid": "71b83ce3-c51f-8b10-920c-6dc7cd4ca25d",
+      "type": "texture",
+      "source": "content:managed_storefront/source.gltf#texture-role/base-color/textures/brick.png"
+    },
+    "mesh-key/wall/trim": {
+      "guid": "749df3aa-e29a-8169-aff8-3b3d6ae0099e",
+      "type": "mesh",
+      "source": "content:managed_storefront/source.gltf#mesh-key/wall/trim"
+    },
+    "mesh-key/awning/surface": {
+      "guid": "94e0e087-809c-86c4-904a-5059472eda8f",
+      "type": "mesh",
+      "source": "content:managed_storefront/source.gltf#mesh-key/awning/surface"
+    },
+    "scene": {
+      "guid": "ac6c0081-6c3b-808f-a442-61ee4be533e1",
+      "type": "scene",
+      "source": "content:managed_storefront/source.gltf#scene"
+    },
+    "texture-role/base-color/textures/paint.png": {
+      "guid": "be0652ad-3020-826f-bd8b-7ac7463311c0",
+      "type": "texture",
+      "source": "content:managed_storefront/source.gltf#texture-role/base-color/textures/paint.png"
+    },
+    "mesh-key/window/surface": {
+      "guid": "e1e56784-33be-8c8a-ac44-17d9a04661dd",
+      "type": "mesh",
+      "source": "content:managed_storefront/source.gltf#mesh-key/window/surface"
+    },
+    "texture-role/metallic-roughness/textures/packed.png": {
+      "guid": "f773b19e-5161-898a-83a1-e7b908e38c97",
+      "type": "texture",
+      "source": "content:managed_storefront/source.gltf#texture-role/metallic-roughness/textures/packed.png"
+    }
+  },
+  "finalIds": {
+    "material-key/paint": "0c13a997-6a44-8b0c-9fde-794d47c1ae8f",
+    "texture-role/normal/textures/normal.png": "1fbf416c-8a12-8393-a601-355eaf0a3c15",
+    "texture-role/base-color/textures/canvas.png": "5aac187b-16ca-84d3-9833-5a12d73a76b2",
+    "material-key/canvas": "63f9374a-ae6a-8888-b68b-3804d8e357d5",
+    "material-key/masonry": "64b37407-ed64-8038-864a-6df588967c04",
+    "mesh-key/wall/surface": "69ed5811-9406-817e-8e7a-3770a8f1ec0d",
+    "texture-role/base-color/textures/brick.png": "71b83ce3-c51f-8b10-920c-6dc7cd4ca25d",
+    "mesh-key/wall/trim": "749df3aa-e29a-8169-aff8-3b3d6ae0099e",
+    "mesh-key/sign/surface": "802e0575-1070-8522-b9f8-a86682b83d28",
+    "mesh-key/awning/surface": "94e0e087-809c-86c4-904a-5059472eda8f",
+    "scene": "ac6c0081-6c3b-808f-a442-61ee4be533e1",
+    "texture-role/base-color/textures/paint.png": "be0652ad-3020-826f-bd8b-7ac7463311c0",
+    "mesh-key/window/surface": "e1e56784-33be-8c8a-ac44-17d9a04661dd",
+    "texture-role/metallic-roughness/textures/packed.png": "f773b19e-5161-898a-83a1-e7b908e38c97"
+  }
+}
