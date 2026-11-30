@@ -242,12 +242,16 @@ endfunction()
 # _IMPORT_GUID (the import root's catalog GUID). Plan 0047 P12: the cook-manifest mode also writes
 # <import dir>/import.catalog.txt, the import's one catalog fragment.
 function(atlantis_add_imported_scene)
-  set(oneValueArgs NAME GLTF CONTENT_ROOT OVERLAY)
-  cmake_parse_arguments(ARG "MANAGED;KEYED" "${oneValueArgs}" "" ${ARGN})
+  set(oneValueArgs NAME GLTF CONTENT_ROOT OVERLAY SEAL)
+  cmake_parse_arguments(ARG "MANAGED;KEYED;TEXTURED" "${oneValueArgs}" "INPUTS" ${ARGN})
   if(ARG_MANAGED)
     set(import_options "--managed-static-mesh=on")
     if(ARG_KEYED)
       list(APPEND import_options "--managed-stable-keys=on")
+    endif()
+    if(ARG_TEXTURED)
+      list(APPEND import_options "--managed-textured=on")
+      set(manifest_options "--managed-gltf-seal=${ARG_SEAL}")
     endif()
   else()
     set(import_options "--overlay=${ARG_OVERLAY}")
@@ -284,8 +288,8 @@ function(atlantis_add_imported_scene)
       --output-dir=${import_dir} --name=${ARG_NAME} --catalog-source=${ATLANTIS_ASSET_CATALOG_SOURCE}
     COMMAND atlantis_asset_cooker
       --kind=cook-manifest --import-dir=${import_dir} --cooked-dir=${cooked_dir}
-      --content-parent=${content_parent} --stamp=${stamp}
-    DEPENDS "${ARG_GLTF}" "${ARG_OVERLAY}" "${import_entry_file}" atlantis_gltf_importer
+      --content-parent=${content_parent} --stamp=${stamp} ${manifest_options}
+    DEPENDS "${ARG_GLTF}" "${ARG_OVERLAY}" "${import_entry_file}" "${ARG_SEAL}" ${ARG_INPUTS} atlantis_gltf_importer
             atlantis_asset_cooker
     COMMENT "Importing and cooking imported scene: ${ARG_NAME}"
     VERBATIM
@@ -305,7 +309,9 @@ function(atlantis_add_imported_scene)
   # scene's GUID from it).
   atlantis_catalog_guid(import_guid ROOT content PATH ${content_root_name}/${gltf_name})
   if(WIN32 AND DEFINED ATLANTIS_SAVED_SCENE AND NOT ATLANTIS_SAVED_SCENE STREQUAL "")
-    if(ARG_KEYED)
+    if(ARG_TEXTURED)
+      set_property(GLOBAL APPEND PROPERTY ATLANTIS_SAVED_SCENE_IMPORTS "${import_guid}\t${ARG_GLTF}\ttextured")
+    elseif(ARG_KEYED)
       set_property(GLOBAL APPEND PROPERTY ATLANTIS_SAVED_SCENE_IMPORTS "${import_guid}\t${ARG_GLTF}\tkeyed")
     else()
       set_property(GLOBAL APPEND PROPERTY ATLANTIS_SAVED_SCENE_IMPORTS "${import_guid}\t${ARG_GLTF}")

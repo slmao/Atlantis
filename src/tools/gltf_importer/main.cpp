@@ -55,9 +55,12 @@ int main(int argc, char** argv) {
   std::string keyed;
   const bool stableKeys = parseArgumentValue(argc, argv, "managed-stable-keys", keyed);
   if (stableKeys && (!managedStaticMesh || keyed != "on")) return 2;
+  std::string textured;
+  const bool texturedGroup = parseArgumentValue(argc, argv, "managed-textured", textured);
+  if (texturedGroup && (!stableKeys || textured != "on")) return 2;
   const auto result = atlantis::gltf_importer::importGltf(fs::path(input), fs::path(contentRoot),
                                                                 fs::path(outputDir), name, importRoot.value(),
-                                                                overlayPath, managedStaticMesh, stableKeys);
+                                                                overlayPath, managedStaticMesh, stableKeys, texturedGroup);
   if (result.isErr()) {
     std::cerr << "atlantis_gltf_importer: " << atlantis::gltf_importer::gltfImportErrorMessage(result.error())
               << "\n";

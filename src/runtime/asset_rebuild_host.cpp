@@ -498,7 +498,7 @@ std::string digestHex(const std::array<unsigned char, 32>& digest) {
 }
 
 std::optional<std::string> gltfDigest(std::string_view source) {
-  if (source.empty() || source.size() > kGltfBytes) return {};
+  if (source.empty() || source.size() > as::textured_gltf::kBufferBytes) return {};
   BCRYPT_ALG_HANDLE provider = nullptr;
   if (BCryptOpenAlgorithmProvider(&provider, BCRYPT_SHA256_ALGORITHM, nullptr, 0) < 0) return {};
   std::array<unsigned char, 32> digest{};
@@ -653,10 +653,120 @@ std::string_view inventoryHeader(std::string_view data) {
   return data.substr(0, data.find('\n'));
 }
 
+namespace textured = as::textured_gltf;
+using TexturedInputs = static_groups::TexturedInputs;
+
+struct GltfBundle {
+  std::map<std::string, std::string> files;
+  std::vector<textured::FileSeal> seals;
+  TexturedInputs inputs;
+};
+
+Result<GltfBundle, std::string> readBundle(const fs::path& root, const fs::path& unit) {
+  using R = Result<GltfBundle, std::string>;
+  auto source = readNameFile(root, unit / "source.gltf", textured::kJsonBytes);
+  if (!source) return R::Err("Cannot read the ordinary bundle entry source.gltf.");
+  const auto parse = json::parse(*source);
+  if (parse.isErr()) return R::Err("The bundle source.gltf contains malformed JSON.");
+  auto inputs = static_groups::texturedInputs(parse.value());
+  if (inputs.isErr()) return R::Err(inputs.error());
+  GltfBundle bundle;
+  bundle.inputs = std::move(inputs.value());
+  std::uint64_t totalBytes = source->size(), pngBytes = 0, pixels = 0;
+  bundle.files.emplace("source.gltf", std::move(*source));
+  if (bundle.inputs.geometry) {
+    const auto& [uri, size] = *bundle.inputs.geometry;
+    auto bytes = readNameFile(root, unit / fromUtf8(uri), size);
+    if (!bytes || bytes->size() != size)
+      return R::Err("Geometry buffer " + uri + ": missing, unsafe or different from its declared byteLength.");
+    totalBytes += size;
+    bundle.files.emplace(uri, std::move(*bytes));
+  }
+  for (const auto& [uri, use] : bundle.inputs.maps) {
+    const auto cap = std::min({std::uint64_t{textured::kPngBytes}, textured::kAllPngBytes - pngBytes,
+                               textured::kTotalBytes - totalBytes});
+    if (cap == 0) return R::Err(use.diagnostic + ": PNG input budget exhausted.");
+    auto bytes = readNameFile(root, unit / fromUtf8(uri), static_cast<DWORD>(cap));
+    if (!bytes) return R::Err(use.diagnostic + ": missing, unsafe or oversized PNG.");
+    const auto png = textured::managedPng({reinterpret_cast<const unsigned char*>(bytes->data()), bytes->size()});
+    if (!png) return R::Err(use.diagnostic + ": expected a supported 8-bit RGB/RGBA PNG.");
+    pixels += static_cast<std::uint64_t>(png->width) * png->height;
+    if (pixels > textured::kTotalPixels) return R::Err(use.diagnostic + ": decoded PNG budget exceeded.");
+    totalBytes += bytes->size();
+    pngBytes += bytes->size();
+    bundle.files.emplace(uri, std::move(*bytes));
+  }
+  for (const auto& [uri, bytes] : bundle.files) {
+    const auto digest = gltfDigest(bytes);
+    if (!digest) return R::Err("Cannot seal the input " + uri + ".");
+    bundle.seals.push_back({uri, static_cast<std::uint32_t>(bytes.size()), *digest});
+  }
+  return R::Ok(std::move(bundle));
+}
+
+bool exactUnitMembers(const fs::path& root, const fs::path& unit, const std::vector<textured::FileSeal>& seals) {
+  std::set<fs::path> files{"catalog-source.txt"}, directories;
+  for (const auto& file : seals) {
+    const auto path = fromUtf8(file.path);
+    files.insert(path);
+    for (auto dir = path.parent_path(); !dir.empty(); dir = dir.parent_path()) directories.insert(dir);
+  }
+  std::error_code ec;
+  for (fs::recursive_directory_iterator at(root / unit, ec), end; !ec && at != end; at.increment(ec)) {
+    const auto relative = at->path().lexically_relative(root / unit);
+    if (directories.erase(relative)) {
+      if (!realDirectory(at->path())) return false;
+    } else if (!files.erase(relative) || !exactTexturePath(root, unit / relative)) {
+      return false;
+    }
+  }
+  return !ec && files.empty() && directories.empty();
+}
+
+std::string gltfBuildFailure(const fs::path& staging, const GltfBundle* bundle, std::string diagnostic) {
+  if (!bundle) return diagnostic;
+  constexpr std::string_view marker = "atlantis_asset_cooker: failed to decode PNG source: ";
+  const auto log = readNameFile(staging, "asset-rebuild.log", 2 * 1024 * 1024);
+  if (!log) return diagnostic;
+  std::string_view lines(*log);
+  for (;;) {
+    const auto position = lines.find(marker);
+    if (position == std::string_view::npos) break;
+    lines.remove_prefix(position + marker.size());
+    const auto path = lines.substr(0, lines.find_first_of("\r\n"));
+    for (const auto& [uri, texture] : bundle->inputs.maps)
+      if (path.ends_with("/" + uri) || path.ends_with("\\" + uri))
+        return texture.diagnostic + ": PNG decoding failed. Check the file and retry.";
+  }
+  return diagnostic;
+}
+
+bool noBundleEntry(const fs::path& root, const fs::path& folder) {
+  return absentFile(root / folder) ||
+      (realDirectory(root / folder) && absentFile(root / folder / "source.gltf"));
+}
+
+bool writeBundle(const fs::path& root, const fs::path& unit, const GltfBundle& bundle) {
+  std::error_code ec;
+  for (const auto& [uri, bytes] : bundle.files) {
+    const auto relative = unit / fromUtf8(uri);
+    if (!safeRelative(root, relative, true)) return false;
+    fs::create_directories((root / relative).parent_path(), ec);
+    if (ec || !writeText(root / relative, bytes)) return false;
+  }
+  return true;
+}
+
 struct KeyedUnit {
   as::AssetGuid root;
   std::string digest, envelope;
-  friend bool operator==(const KeyedUnit&, const KeyedUnit&) = default;
+  std::vector<textured::FileSeal> files{};
+  std::map<fs::path, std::string> outputs{};
+  std::string envelopeDigest{};
+  bool isTextured() const { return !files.empty(); }
+  friend bool operator==(const KeyedUnit& a, const KeyedUnit& b) {
+    return a.root == b.root && a.digest == b.digest && a.envelope == b.envelope && a.files == b.files;
+  }
 };
 using KeyedSources = std::map<std::string, KeyedUnit, std::less<>>;
 
@@ -667,9 +777,28 @@ std::string keyedEnvelope(std::string_view name, const as::AssetGuid& root, std:
       " type=gltf_import root=content path=managed_" + std::string(name) + "/source.gltf\n";
 }
 
+std::optional<KeyedUnit> texturedUnit(std::string_view name, const as::AssetGuid& root, const GltfBundle& bundle) {
+  const auto file = std::ranges::find(bundle.seals, "source.gltf", &textured::FileSeal::path);
+  if (file == bundle.seals.end()) return {};
+  const auto path = utf8(gltfUnit(name) / "source.gltf");
+  auto envelope = textured::serializeSeal({root, path, bundle.seals});
+  const auto digest = gltfDigest(envelope);
+  if (!digest) return {};
+  return KeyedUnit{root, file->sha256, std::move(envelope), bundle.seals, {}, *digest};
+}
+
 std::optional<KeyedUnit> readKeyedUnit(const fs::path& root, const fs::path& path, std::string_view name) {
-  const auto envelope = readNameFile(root, path / "catalog-source.txt", 1024);
-  if (!envelope || !envelope->starts_with(kKeyedEnvelope)) return {};
+  const auto envelope = readNameFile(root, path / "catalog-source.txt", 8192);
+  if (!envelope) return {};
+  if (envelope->starts_with(textured::kEnvelope)) {
+    const auto seal = textured::parseSeal(*envelope);
+    if (!seal || seal->sourcePath != utf8(gltfUnit(name) / "source.gltf") ||
+        !exactUnitMembers(root, path, seal->files)) return {};
+    const auto bundle = readBundle(root, path);
+    if (bundle.isErr() || bundle.value().seals != seal->files) return {};
+    return texturedUnit(name, seal->root, bundle.value());
+  }
+  if (!envelope->starts_with(kKeyedEnvelope)) return {};
   constexpr std::string_view entryStart = "\nasset: guid=";
   const auto offset = kKeyedEnvelope.size() + 64;
   if (envelope->size() < offset + entryStart.size() + 36 ||
@@ -695,9 +824,9 @@ std::optional<Registrations> readRegistrations(const fs::path& root, const std::
     if (!leaf.starts_with("managed_") || !ca::validImportName(std::string_view(leaf).substr(8)) ||
         !realDirectory(dir) || !safeRelative(dir, "source.gltf") || !safeRelative(dir, "catalog-source.txt"))
       return std::nullopt;
-    const auto text = readText(dir / "catalog-source.txt");
+    const auto text = readNameFile(root, fs::path("registered") / dir.filename() / "catalog-source.txt", 8192);
     if (!text) return std::nullopt;
-    if (text->starts_with(kKeyedEnvelope)) {
+    if (text->starts_with(kKeyedEnvelope) || text->starts_with(textured::kEnvelope)) {
       const auto name = leaf.substr(8);
       const auto unit = readKeyedUnit(root, fs::path("registered") / dir.filename(), name);
       if (!unit) return std::nullopt;
@@ -778,7 +907,8 @@ std::optional<KeyedSources> keyedSources(const fs::path& directory, const as::As
   KeyedSources inputs;
   std::set<std::string> names;
   for (const auto& record : catalog.records()) {
-    if (!record.source.subKey.starts_with("mesh-key/") && !record.source.subKey.starts_with("material-key/")) continue;
+    if (!record.source.subKey.starts_with("mesh-key/") && !record.source.subKey.starts_with("material-key/") &&
+        !textured::textureKey(record.source.subKey)) continue;
     const auto key = as::toString({record.source.root, record.source.path, {}});
     if (const auto name = managedName(key)) names.emplace(*name);
   }
@@ -786,17 +916,41 @@ std::optional<KeyedSources> keyedSources(const fs::path& directory, const as::As
     const auto producer = view.find(managedSourceKey(name));
     if (producer == view.end()) return {};
     const auto unitPath = fs::path(kGltfSources) / gltfUnit(name);
-    const auto unit = readKeyedUnit(directory, unitPath, name);
+    auto unit = readKeyedUnit(directory, unitPath, name);
     if (!unit || unit->root != producer->second.root) return {};
     const auto bytes = readNameFile(directory, unitPath / "source.gltf", kGltfBytes);
     if (!bytes) return {};
     const auto parsed = json::parse(*bytes);
     if (parsed.isErr()) return {};
-    const auto products = static_groups::sourceProducts(parsed.value(), unit->root);
+    std::optional<TexturedInputs> texturedSource;
+    if (unit->isTextured()) {
+      auto checked = static_groups::texturedInputs(parsed.value());
+      if (checked.isErr()) return {};
+      texturedSource = std::move(checked.value());
+    }
+    const auto products = static_groups::sourceProducts(parsed.value(), unit->root,
+        texturedSource ? &*texturedSource : nullptr);
     const auto* scene = catalog.find(as::deriveAssetGuid(unit->root, "scene"));
     if (products.isErr() || !scene || static_groups::managedName(*scene) != name ||
-        !static_groups::matchesProducts(directory, catalog, *scene, unit->root, products.value())) return {};
-    inputs.emplace(name, *unit);
+        !static_groups::matchesProducts(directory, catalog, *scene, unit->root, products.value(), unit->isTextured())) return {};
+    if (unit->isTextured()) {
+      const auto capture = [&](const fs::path& path) {
+        auto digest = fileDigest(directory, path, MAXDWORD);
+        return digest && unit->outputs.emplace(path, std::move(*digest)).second;
+      };
+      if (!capture(producer->second.generated)) return {};
+      for (const auto& record : catalog.records()) {
+        if (record.source.root != scene->source.root || record.source.path != scene->source.path) continue;
+        if (!capture(fromUtf8(record.artifact).lexically_relative(directory)) ||
+            !capture(fromUtf8(record.metadata).lexically_relative(directory))) return {};
+        if (record.type == as::CatalogAssetType::Material) {
+          const auto key = std::string_view(record.source.subKey);
+          if (!key.starts_with("material-key/") || !capture(producer->second.generated.parent_path() /
+              "materials" / fromUtf8("key_" + std::string(key.substr(13)) + ".material.txt"))) return {};
+        }
+      }
+    }
+    inputs.emplace(name, std::move(*unit));
   }
   return inputs;
 }
@@ -852,8 +1006,25 @@ json::Value keyedManifest(const KeyedSources& units) {
     entry.set("guid", json::Value::string(as::toString(unit.root)));
     entry.set("source", json::Value::string(utf8(path / "source.gltf")));
     entry.set("registration", json::Value::string(utf8(path / "catalog-source.txt")));
-    entry.set("sourceSha256", json::Value::string(unit.digest));
-    entry.set("envelope", json::Value::string(unit.envelope));
+    if (unit.isTextured()) {
+      entry.set("mode", json::Value::string("stable_textured_keys_v1"));
+      entry.set("envelopeSha256", json::Value::string(unit.envelopeDigest));
+      auto files = json::Value::array();
+      for (const auto& file : unit.files) {
+        auto item = json::Value::object();
+        item.set("path", json::Value::string(file.path));
+        item.set("bytes", json::Value::number(static_cast<std::uint64_t>(file.bytes)));
+        item.set("sha256", json::Value::string(file.sha256));
+        files.push(std::move(item));
+      }
+      entry.set("files", std::move(files));
+      auto outputs = json::Value::object();
+      for (const auto& [file, digest] : unit.outputs) outputs.set(utf8(file), json::Value::string(digest));
+      entry.set("outputs", std::move(outputs));
+    } else {
+      entry.set("sourceSha256", json::Value::string(unit.digest));
+      entry.set("envelope", json::Value::string(unit.envelope));
+    }
     value.set(managedSourceKey(name), std::move(entry));
   }
   return value;
@@ -876,7 +1047,8 @@ json::Value manifest(std::string_view owner, ca::GenerationId id, const Producer
     return entry.second.kind == TextureKind::Occlusion;
   });
   if (!managedInventory.empty()) {
-    const std::uint64_t version = !keyed.empty() ? 10u : !locations.empty() ? 9u : !names.empty() ? 8u : hasOcclusion ? 7u : hasPackedMaps ? 6u :
+    const bool textured = std::ranges::any_of(keyed, [](const auto& item) { return item.second.isTextured(); });
+    const std::uint64_t version = textured ? 11u : !keyed.empty() ? 10u : !locations.empty() ? 9u : !names.empty() ? 8u : hasOcclusion ? 7u : hasPackedMaps ? 6u :
         hasNormals ? 5u : !textures.empty() ? 4u : materials.empty() ? 2u : 3u;
     value.set("version", json::Value::number(version));
     value.set("catalogSource", json::Value::string(std::string(kManagedSource)));
@@ -1093,6 +1265,7 @@ struct AssetRebuildHost::State {
     Clock::time_point expires;
     std::shared_ptr<const std::string> candidate;
     bool admitted = false;
+    std::shared_ptr<const GltfBundle> bundle{};
   };
   struct Work {
     ca::RebuildJob job;
@@ -1219,13 +1392,15 @@ struct AssetRebuildHost::State {
     gltfReview->result.rows.clear();
     gltfReview->result.diagnostic = std::move(reason);
     gltfReview->candidate.reset();
+    gltfReview->bundle.reset();
   }
   template<class Interrupted>
   std::variant<Prepared, End> prepare(const as::AssetCatalog& catalog, const Producers& view, Interrupted interrupted,
                                       std::optional<Prepared>* ownedStaging = nullptr, const TextureNames* rename = nullptr,
                                       Files* cloned = nullptr, const TextureNames* removalNames = nullptr,
                                       const TextureLocations* movedLocations = nullptr,
-                                      const TextureLocations* removalLocations = nullptr) {
+                                      const TextureLocations* removalLocations = nullptr,
+                                      std::string_view replacedGltf = {}) {
     const auto root = rename || movedLocations ? active.parent_path() : staging;
     const auto& names = rename ? *rename : removalNames ? *removalNames : activeNames;
     const auto& locations = movedLocations ? *movedLocations : removalLocations ? *removalLocations : activeLocations;
@@ -1257,9 +1432,21 @@ struct AssetRebuildHost::State {
       auto gltfs = keyedSources(root, catalog, view);
       if (!gltfs) return fail(Stage::Validation, Code::InvalidOutput, "Invalid keyed glTF evidence.");
       keyed = std::move(*gltfs);
+      for (const auto& [name, previous] : activeKeyed) {
+        if (!previous.isTextured() || name == replacedGltf) continue;
+        const auto current = keyed.find(name);
+        if (current == keyed.end() || current->second != previous || current->second.outputs != previous.outputs)
+          return fail(Stage::Validation, Code::InvalidOutput, "Staging changed an unrelated sealed glTF producer.");
+      }
       for (const auto& [name, unit] : keyed) {
         const auto path = fs::path(kGltfSources) / gltfUnit(name);
-        files->push_back(path / "source.gltf");
+        if (unit.isTextured()) {
+          for (const auto& member : unit.files) files->push_back(path / fromUtf8(member.path));
+          for (const auto& [output, digest] : unit.outputs)
+            if (std::ranges::find(*files, output) == files->end()) files->push_back(output);
+        } else {
+          files->push_back(path / "source.gltf");
+        }
         files->push_back(path / "catalog-source.txt");
       }
     }
@@ -1283,7 +1470,8 @@ struct AssetRebuildHost::State {
     if (!textures.empty() || !keyed.empty()) {
       const auto copiedCatalog = readCatalog(temp);
       const auto copiedInput = copiedCatalog ? textureInputs(temp, view, *copiedCatalog) : std::nullopt;
-      if (!copiedInput || (copiedCatalog && keyedSources(temp, *copiedCatalog, view) != keyed) ||
+      const auto copiedGltfs = copiedCatalog ? keyedSources(temp, *copiedCatalog, view) : std::nullopt;
+      if (!copiedInput || !copiedGltfs || keyedManifest(*copiedGltfs) != keyedManifest(keyed) ||
           manifest(owner, id, view, inventoryRelative, materials, *copiedInput, names, locations, keyed) != data)
         return fail(Stage::Validation, Code::InvalidOutput, "Prepared generation source evidence differs from staging.", true);
     }
@@ -2168,6 +2356,29 @@ struct AssetRebuildHost::State {
     return generation.id;
   }
 
+  bool sameReviewedInput(const GltfReview& review) const {
+    const auto inbox = fs::path("inbox");
+    const auto legacy = inbox / fromUtf8(review.result.name + ".gltf");
+    const auto folder = inbox / fromUtf8(review.result.name);
+    if (review.bundle) {
+      if (!absentFile(project / legacy)) return false;
+      const auto current = readBundle(project, folder);
+      return current.isOk() && current.value().seals == review.bundle->seals;
+    }
+    return noBundleEntry(project, folder) && readNameFile(project, legacy, kGltfBytes) == *review.candidate;
+  }
+
+  std::optional<std::string> changedGltfMaps(const KeyedUnit& prior, const GltfBundle& next) const {
+    for (const auto& previous : prior.files) {
+      if (!textured::imagePath(previous.path)) continue;
+      const auto file = std::ranges::find(next.seals, previous.path, &textured::FileSeal::path);
+      if (file == next.seals.end()) return "Existing PNG " + previous.path + " is missing from the candidate bindings.";
+      if (*file != previous)
+        return next.inputs.maps.at(previous.path).diagnostic + ": an existing PNG changed. Restore its registered bytes.";
+    }
+    return {};
+  }
+
   void settleGltfReview(GltfReview review) {
     using S = ca::StaticGroupReviewState;
     auto& info = review.result;
@@ -2176,35 +2387,68 @@ struct AssetRebuildHost::State {
     const auto unitPath = fs::path(kGltfSources) / gltfUnit(info.name);
     const auto input = fs::path("inbox") / fromUtf8(info.name + ".gltf");
     const auto old = readNameFile(directory, unitPath / "source.gltf", kGltfBytes);
-    const auto next = readNameFile(project, input, kGltfBytes);
     info.state = S::Failed;
     if (!old || target == activeKeyed.end() || readKeyedUnit(directory, unitPath, info.name) != target->second ||
         !sameGltfRegistry(activeKeyed) || !metadataMatches() || registeredMaterials(project) != activeMaterials ||
         registeredTextures(project) != activeTextures) {
       info.diagnostic = "The registered source and active generation no longer agree. Activate or inspect the workspace.";
-    } else if (!next || next->empty()) {
-      info.diagnostic = "Cannot read the bounded ordinary file inbox/" + info.name + ".gltf.";
     } else {
-      const auto before = json::parse(*old), after = json::parse(*next);
-      if (before.isErr() || after.isErr()) {
-        info.diagnostic = "The glTF JSON cannot be read. Correct the inbox file and review again.";
-      } else {
-        const auto a = static_groups::sourceProducts(before.value(), target->second.root);
-        const auto b = static_groups::sourceProducts(after.value(), target->second.root);
-        if (a.isErr() || b.isErr()) {
+      const auto loadCandidate = [&]() -> std::optional<std::string> {
+        const auto folder = fs::path("inbox") / fromUtf8(info.name);
+        if (!target->second.isTextured()) {
+          if (noBundleEntry(project, folder))
+            if (auto source = readNameFile(project, input, kGltfBytes)) return source;
+          info.diagnostic = "Cannot read the unambiguous ordinary file inbox/" + info.name + ".gltf.";
+          return {};
+        }
+        if (!absentFile(project / input)) {
+          info.diagnostic = "The bundle conflicts with a same-name standalone inbox glTF.";
+          return {};
+        }
+        auto bundle = readBundle(project, folder);
+        if (bundle.isErr()) {
+          info.diagnostic = bundle.error();
+          return {};
+        }
+        if (auto changed = changedGltfMaps(target->second, bundle.value())) {
           info.state = S::Blocked;
-          info.diagnostic = a.isErr() ? a.error() : b.error();
+          info.diagnostic = std::move(*changed);
+          return {};
+        }
+        review.bundle = std::make_shared<const GltfBundle>(std::move(bundle.value()));
+        return review.bundle->files.at("source.gltf");
+      };
+      if (const auto next = loadCandidate()) {
+        const auto before = json::parse(*old), after = json::parse(*next);
+        if (before.isErr() || after.isErr()) {
+          info.diagnostic = "The glTF JSON cannot be read. Correct the inbox file and review again.";
         } else {
-          static_groups::compareProducts(info, a.value(), b.value(), target->second.root);
-          if (info.state == S::Ready) review.candidate = std::make_shared<const std::string>(*next);
-          if (!ca::encodeStaticGroupReview(info)) {
-            info.state = S::Failed;
-            info.rows.clear();
-            info.diagnostic = "The complete review exceeds the reply limit.";
-            review.candidate.reset();
+          const auto oldInputs = review.bundle ? static_groups::texturedInputs(before.value()) :
+              Result<TexturedInputs, std::string>::Ok({});
+          if (oldInputs.isErr()) {
+            info.diagnostic = oldInputs.error();
+          } else {
+            const auto a = static_groups::sourceProducts(before.value(), target->second.root,
+                review.bundle ? &oldInputs.value() : nullptr);
+            const auto b = static_groups::sourceProducts(after.value(), target->second.root,
+                review.bundle ? &review.bundle->inputs : nullptr);
+            if (a.isErr() || b.isErr()) {
+              info.state = S::Blocked;
+              info.diagnostic = a.isErr() ? a.error() : b.error();
+            } else {
+              static_groups::compareProducts(info, a.value(), b.value(), target->second.root);
+              if (info.state == S::Ready) review.candidate = std::make_shared<const std::string>(*next);
+            }
           }
         }
       }
+      if (!ca::encodeStaticGroupReview(info)) {
+        info.state = S::Failed;
+        info.rows.clear();
+        info.diagnostic = "The complete review exceeds the reply limit.";
+        review.candidate.reset();
+      }
+      if (!review.candidate) review.bundle.reset();
     }
     review.expires = Clock::now() + std::chrono::minutes(10);
     std::lock_guard lock(mutex);
@@ -2251,8 +2495,7 @@ struct AssetRebuildHost::State {
     const auto replacement = pending / "replace" / unit;
     const auto backup = pending / "previous";
     const auto registeredPath = fs::path("registered") / unit;
-    const auto input = fs::path("inbox") / fromUtf8(name + ".gltf");
-    const auto sameInput = [&] { return readNameFile(project, input, kGltfBytes) == *review.candidate; };
+    const auto sameInput = [&] { return sameReviewedInput(review); };
     const auto sameOtherInputs = [&] {
       return metadataMatches() && registeredMaterials(project) == activeMaterials && registeredTextures(project) == activeTextures;
     };
@@ -2275,8 +2518,12 @@ struct AssetRebuildHost::State {
         return fail(Stage::Validation, Code::InvalidOutput, "The active frozen source changed.");
       const auto before = json::parse(*oldSource), after = json::parse(*review.candidate);
       if (before.isErr() || after.isErr()) return fail(Stage::Validation, Code::InvalidOutput, "Cannot read the frozen glTF.");
-      const auto a = static_groups::sourceProducts(before.value(), prior.root);
-      const auto b = static_groups::sourceProducts(after.value(), prior.root);
+      const auto oldInputs = review.bundle ? static_groups::texturedInputs(before.value()) :
+          Result<TexturedInputs, std::string>::Ok({});
+      if (oldInputs.isErr() || (review.bundle && changedGltfMaps(prior, *review.bundle)))
+        return fail(Stage::Validation, Code::InvalidOutput, "The reviewed texture evidence no longer agrees.");
+      const auto a = static_groups::sourceProducts(before.value(), prior.root, review.bundle ? &oldInputs.value() : nullptr);
+      const auto b = static_groups::sourceProducts(after.value(), prior.root, review.bundle ? &review.bundle->inputs : nullptr);
       auto rechecked = review.result;
       rechecked.rows.clear();
       if (a.isErr() || b.isErr()) return fail(Stage::Validation, Code::InvalidOutput, "The reviewed keys are invalid.");
@@ -2294,11 +2541,15 @@ struct AssetRebuildHost::State {
       ownsPending = true;
       if (!safeBuildTree(staging, interrupted) || !safeRelative(staging, fs::path(kPendingSelection)) ||
           !fs::create_directories(project / replacement, ec) || ec ||
-          !writeText(project / replacement / "source.gltf", *review.candidate))
+          !(review.bundle ? writeBundle(project, replacement, *review.bundle) :
+              writeText(project / replacement / "source.gltf", *review.candidate)))
         return fail(Stage::Launch, Code::LaunchFailed, "Cannot freeze the reviewed glTF in private staging.");
       const auto digest = gltfDigest(*review.candidate);
       if (!digest) return fail(Stage::Launch, Code::LaunchFailed, "Cannot seal the replacement glTF.");
-      const KeyedUnit next{prior.root, *digest, keyedEnvelope(name, prior.root, *digest)};
+      const auto frozenUnit = review.bundle ? texturedUnit(name, prior.root, *review.bundle) :
+          std::optional{KeyedUnit{prior.root, *digest, keyedEnvelope(name, prior.root, *digest)}};
+      if (!frozenUnit) return fail(Stage::Launch, Code::LaunchFailed, "Cannot seal the replacement closure.");
+      const auto& next = *frozenUnit;
       auto expected = activeKeyed;
       expected.at(name) = next;
       if (!writeText(project / replacement / "catalog-source.txt", next.envelope) ||
@@ -2308,7 +2559,10 @@ struct AssetRebuildHost::State {
       fs::remove(staging / work.producer->stamp, ec);
       if (ec) return fail(Stage::Launch, Code::LaunchFailed, "Cannot invalidate the glTF producer stamp.");
       if (auto error = runBuild(config.cmake, staging, config.configuration, interrupted, true)) return *error;
-      if (auto error = runBuild(config.cmake, staging, config.configuration, interrupted)) return *error;
+      if (auto error = runBuild(config.cmake, staging, config.configuration, interrupted)) {
+        error->failure.diagnostic = gltfBuildFailure(staging, review.bundle.get(), std::move(error->failure.diagnostic));
+        return *error;
+      }
 
       std::string catalogBytes;
       const auto catalog = readCatalog(staging, &catalogBytes);
@@ -2321,7 +2575,7 @@ struct AssetRebuildHost::State {
           !sameGltfDelta(work, *catalog))
         return fail(Stage::Validation, Code::InvalidOutput, "The staged producer, output bytes or dependency closure differ from the reviewed replacement.");
       Files files;
-      auto result = prepare(*catalog, *view, interrupted, &prepared, nullptr, &files);
+      auto result = prepare(*catalog, *view, interrupted, &prepared, nullptr, &files, nullptr, nullptr, nullptr, name);
       if (const auto* error = std::get_if<End>(&result)) return *error;
       prepared = std::get<Prepared>(std::move(result));
       std::map<fs::path, std::string> frozen;
@@ -2341,8 +2595,10 @@ struct AssetRebuildHost::State {
           return false;
         const auto stored = readCatalog(path);
         const auto savedView = readManagedView(path, inventoryRelative, inventoryHeader(inventory));
-        return stored && savedView == view && matchesManagedCatalog(*stored, *savedView) &&
-            keyedSources(path, *stored, *savedView) == expected && std::ranges::all_of(frozen, [&](const auto& item) {
+        const auto units = stored && savedView ? keyedSources(path, *stored, *savedView) : std::nullopt;
+        const auto* proof = prepared->expectedManifest.find("gltfSources");
+        return stored && savedView == view && matchesManagedCatalog(*stored, *savedView) && units == expected &&
+            proof && keyedManifest(*units) == *proof && std::ranges::all_of(frozen, [&](const auto& item) {
               return !stopping && fileDigest(path, item.first, MAXDWORD, true) == item.second;
             });
       };
@@ -2670,6 +2926,9 @@ struct AssetRebuildHost::State {
     if (!diskRegistrations || *diskRegistrations != registered || diskKeyed != committedKeyed)
       return failed(IS::Source, IC::InvalidSource, "Registered inputs changed outside the worker.", true);
     auto intendedKeyed = diskKeyed;
+    const auto inboxFolder = fs::path("inbox") / fromUtf8(work.job.name);
+    const auto inboxStandalone = fs::path("inbox") / fromUtf8(work.job.name + ".gltf");
+    std::optional<GltfBundle> bundle;
     std::error_code ec;
     as::AssetGuid root;
     if (work.registeredRoot) {
@@ -2677,13 +2936,20 @@ struct AssetRebuildHost::State {
       if (!writeText(selection, {}))
         return failed(IS::Source, IC::InvalidSource, "Cannot clear pending selection.", true);
     } else {
-      const auto inbox = fs::path("inbox") / fromUtf8(work.job.name + ".gltf");
-      if (!safeRelative(project, inbox))
+      if (!noBundleEntry(project, inboxFolder)) {
+        if (!absentFile(project / inboxStandalone))
+          return failed(IS::Source, IC::InvalidSource, "Both the standalone glTF and bundle folder exist. Choose one input.");
+        auto admitted = readBundle(project, inboxFolder);
+        if (admitted.isErr()) return failed(IS::Source, IC::InvalidSource, admitted.error());
+        bundle = std::move(admitted.value());
+      } else if (!safeRelative(project, inboxStandalone)) {
         return failed(IS::Source, IC::InvalidSource, "Inbox source is missing or unsafe.");
+      }
       if (!safeRelative(project, pending / "source.gltf", true) ||
           !fs::create_directories(project / pending, ec) || ec)
         return failed(IS::Source, IC::InvalidSource, "Cannot create private pending input.", true);
-      if (!copyInbox(project / inbox, project / pending / "source.gltf", interrupted))
+      if (!(bundle ? writeBundle(project, pending, *bundle) :
+                     copyInbox(project / inboxStandalone, project / pending / "source.gltf", interrupted)))
         return failed(IS::Source, IC::InvalidSource, "Cannot copy a bounded inbox source.");
       try {
         root = as::mintAssetGuids(1).front();
@@ -2695,16 +2961,21 @@ struct AssetRebuildHost::State {
       const auto bytes = readNameFile(project, pending / "source.gltf", kGltfBytes);
       if (!bytes) return failed(IS::Source, IC::InvalidSource, "Cannot verify the frozen glTF source.");
       const auto parsed = json::parse(*bytes);
+      if (bundle && (parsed.isErr() || static_groups::keyedMode(parsed.value()) != true))
+        return failed(IS::Source, IC::InvalidSource, "Textured glTF requires the stable-key opt-in marker.");
       if (parsed.isOk() && parsed.value().find("asset")) {
         const auto mode = static_groups::keyedMode(parsed.value());
         if (!mode) return failed(IS::Source, IC::InvalidSource, "Invalid managed glTF opt-in marker.");
         if (*mode) {
-          const auto products = static_groups::sourceProducts(parsed.value(), root);
+          const auto products = static_groups::sourceProducts(parsed.value(), root, bundle ? &bundle->inputs : nullptr);
           if (products.isErr()) return failed(IS::Source, IC::InvalidSource, products.error());
           const auto digest = gltfDigest(*bytes);
           if (!digest) return failed(IS::Source, IC::InvalidSource, "Cannot seal the keyed glTF source.");
-          source = keyedEnvelope(work.job.name, root, *digest);
-          intendedKeyed.emplace(work.job.name, KeyedUnit{root, *digest, source});
+          const auto unit = bundle ? texturedUnit(work.job.name, root, *bundle) :
+              std::optional{KeyedUnit{root, *digest, keyedEnvelope(work.job.name, root, *digest)}};
+          if (!unit) return failed(IS::Source, IC::InvalidSource, "Cannot seal the texture bundle.");
+          source = unit->envelope;
+          intendedKeyed.emplace(work.job.name, *unit);
         }
       }
       if (!writeText(project / pending / "catalog-source.txt", source) || !writeText(selection, utf8(pending)))
@@ -2723,7 +2994,8 @@ struct AssetRebuildHost::State {
     if (pipelineError) {
       const auto code = pipelineError->failure.code == Code::TimedOut ? IC::TimedOut :
                         pipelineError->failure.code == Code::LaunchFailed ? IC::LaunchFailed : IC::BuildFailed;
-      return failed(IS::Pipeline, code, pipelineError->failure.diagnostic, pipelineError->repair, pipelineError->failure.exitCode);
+      auto diagnostic = gltfBuildFailure(staging, bundle ? &*bundle : nullptr, std::move(pipelineError->failure.diagnostic));
+      return failed(IS::Pipeline, code, std::move(diagnostic), pipelineError->repair, pipelineError->failure.exitCode);
     }
     std::string catalogBytes;
     const auto catalog = readCatalog(staging, &catalogBytes);
@@ -2806,11 +3078,14 @@ struct AssetRebuildHost::State {
     const auto& directory = generation.directory;
     std::string copiedCatalogBytes;
     const auto copiedCatalog = readCatalog(directory, &copiedCatalogBytes);
+    const auto copiedKeyed = copiedCatalog ? keyedSources(directory, *copiedCatalog, *view) : std::nullopt;
+    const auto* keyedProof = generation.expectedManifest.find("gltfSources");
     if (!copiedCatalog || copiedCatalogBytes != catalogBytes || !safeRelative(directory, inventoryRelative) ||
         readText(directory / inventoryRelative) != inventoryAfter ||
         !safeRelative(directory, fs::path(kManifest)) ||
         readJson(directory / kManifest) != generation.expectedManifest ||
-        keyedSources(directory, *copiedCatalog, *view) != intendedKeyed ||
+        copiedKeyed != intendedKeyed ||
+        (keyedProof && keyedManifest(*copiedKeyed) != *keyedProof) ||
         !std::ranges::all_of(frozen, [&](const auto& file) {
           return !interrupted() && fileDigest(directory, file.first, MAXDWORD) == file.second;
         }))
@@ -2825,6 +3100,13 @@ struct AssetRebuildHost::State {
     if (const auto keyed = intendedKeyed.find(work.job.name); keyed != intendedKeyed.end() &&
         readKeyedUnit(project, work.registeredRoot ? fs::path("registered") / name : pending, work.job.name) != keyed->second)
       return failed(IS::Validation, IC::InvalidOutput, "The pending glTF registration no longer matches the frozen output.");
+    if (bundle) {
+      const auto current = readBundle(project, inboxFolder);
+      if (!absentFile(project / inboxStandalone) || current.isErr() || current.value().seals != bundle->seals)
+        return failed(IS::Validation, IC::IdentityConflict, "The original inbox bundle changed before registration.");
+      if (interrupted())
+        return failed(IS::Registration, IC::TimedOut, "Import stopped before the commit point.", true);
+    }
     if (!work.registeredRoot) {
       if (!MoveFileExW((project / pending).c_str(), (project / "registered" / name).c_str(), 0)) {
         const auto disk = readRegistrations(project);
@@ -2843,8 +3125,24 @@ struct AssetRebuildHost::State {
     if (const auto keyed = intendedKeyed.find(work.job.name); keyed != intendedKeyed.end() &&
         readKeyedUnit(project, fs::path("registered") / name, work.job.name) != keyed->second)
       return failed(IS::Registration, IC::RegisterFailed, "The keyed registration needs workspace repair.", true);
-    if (!publish(generation))
-      return failed(IS::Publication, IC::PublishFailed, "Cannot publish the registered import generation.");
+    if (!publish(generation)) {
+      const auto destination = publication / as::toString(generation.id.value);
+      if (absentFile(destination))
+        return failed(IS::Publication, IC::PublishFailed, "Cannot publish the registered import generation. Use Resume.");
+      const auto stored = readCatalog(destination, &copiedCatalogBytes);
+      const auto savedView = readManagedView(destination, inventoryRelative, inventoryHeader(inventory));
+      const auto savedKeyed = stored && savedView ? keyedSources(destination, *stored, *savedView) : std::nullopt;
+      if (!absentFile(generation.directory) || !stored || copiedCatalogBytes != catalogBytes ||
+          !savedView || *savedView != *view || readText(destination / inventoryRelative) != inventoryAfter ||
+          !safeRelative(destination, fs::path(kManifest)) ||
+          readJson(destination / kManifest) != generation.expectedManifest || !savedKeyed ||
+          (keyedProof && keyedManifest(*savedKeyed) != *keyedProof) ||
+          !std::ranges::all_of(frozen, [&](const auto& file) {
+            return !interrupted() && fileDigest(destination, file.first, MAXDWORD) == file.second;
+          }))
+        return failed(IS::Publication, IC::PublishFailed,
+                      "Publication result unknown. Keep the previous generation and inspect the workspace before retrying.", true);
+    }
     return {generation.id, {}, false};
   }
 
@@ -2857,9 +3155,8 @@ struct AssetRebuildHost::State {
       if (work.job.mode == ca::ImportMode::Register && realDirectory(pending)) {
         const auto unit = pending / fromUtf8("managed_" + work.job.name);
         if (realDirectory(unit)) {
-          fs::remove(unit / "source.gltf", ec);
-          if (!ec) fs::remove(unit / "catalog-source.txt", ec);
-          if (!ec) fs::remove(unit, ec);
+          if (safeBuildTree(unit, [] { return false; })) fs::remove_all(unit, ec);
+          else ec = std::make_error_code(std::errc::permission_denied);
         }
         if (!ec) fs::remove(pending, ec);
       }
@@ -3452,9 +3749,10 @@ struct AssetRebuildHost::State {
         const auto producer = producers.find(key);
         const auto& subKey = record.source.subKey;
         const bool typed = (subKey == "scene" && record.type == as::CatalogAssetType::Scene) ||
-            (subKey.starts_with("mesh/") && record.type == as::CatalogAssetType::Mesh) ||
-            (subKey.starts_with("material/") && record.type == as::CatalogAssetType::Material) ||
-            ((subKey.starts_with("texture/") || subKey == "fallback/white") && record.type == as::CatalogAssetType::Texture);
+            ((subKey.starts_with("mesh/") || subKey.starts_with("mesh-key/")) && record.type == as::CatalogAssetType::Mesh) ||
+            ((subKey.starts_with("material/") || subKey.starts_with("material-key/")) && record.type == as::CatalogAssetType::Material) ||
+            ((subKey.starts_with("texture/") || textured::textureKey(subKey) || subKey == "fallback/white") &&
+             record.type == as::CatalogAssetType::Texture);
         if (live == registered.end() || activeRegistration == activeRegistered.end() || live->second != activeRegistration->second ||
             producer == producers.end() || producer->second.root != live->second || !typed ||
             record.guid != as::deriveAssetGuid(live->second, subKey)) continue;
@@ -3469,6 +3767,12 @@ struct AssetRebuildHost::State {
       if (ext == ".gltf") {
         row.kind = ca::ProjectSourceKind::Gltf;
         if (slash == std::string::npos) name = row.path.substr(0, row.path.size() - 5);
+        else if (row.path.substr(slash + 1) == "source.gltf") name = row.path.substr(0, slash);
+        if (ca::validImportName(name)) {
+          const auto inbox = fs::path("inbox");
+          if (slash == std::string::npos ? !noBundleEntry(project, inbox / fromUtf8(name)) :
+              !absentFile(project / inbox / fromUtf8(name + ".gltf"))) return true;
+        }
       } else if (ext == ".png") {
         row.kind = ca::ProjectSourceKind::Png;
         if (slash != std::string::npos && row.path.substr(slash + 1) == "source.png")
@@ -3491,13 +3795,19 @@ struct AssetRebuildHost::State {
       const auto unitPins = pa::pin(unit);
       const auto fragment = pa::checked(unit / "catalog-source.txt", false, true);
       if (unitPins.empty() || !fragment) return false;
-      const auto bytes = pa::read(*fragment, 1024);
+      const auto bytes = pa::read(*fragment, gltf ? 8192 : 1024);
       if (!bytes) return false;
       const auto guid = gltf ? liveGltf->second : livePng->second.guid;
       const as::CatalogSourceEntry expected{guid,
           gltf ? as::CatalogAssetType::GltfImport : as::CatalogAssetType::Texture,
           as::CatalogRoot::Content, (gltf ? managedSourceKey(name) : textureKey(name, TextureKind::Color)).substr(8)};
-      if (as::serializeAssetCatalogSource({expected}) != *bytes) return false;
+      const auto keyed = gltf ? committedKeyed.find(name) : committedKeyed.end();
+      if (keyed != committedKeyed.end()) {
+        if (keyed->second.root != guid || keyed->second.isTextured() != (slash != std::string::npos) ||
+            keyed->second.envelope != *bytes) return false;
+      } else if ((gltf && slash != std::string::npos) || as::serializeAssetCatalogSource({expected}) != *bytes) {
+        return false;
+      }
       const auto source = pa::checked(unit / (gltf ? "source.gltf" : "source.png"), false);
       if (!source) return false;
       const auto digest = digestSceneBytes(proof.key() + unitPins.back().key() + fragment->key() +
@@ -3954,10 +4264,8 @@ ca::RebuildStartResult AssetRebuildHost::commitStaticGroup(const as::AssetGuid& 
   if (Clock::now() >= review.expires) state_->expireGltfReview("Review expired. Start a new preview.");
   if (!review.candidate || review.admitted || review.result.state != ca::StaticGroupReviewState::Ready)
     return R::Err(E::UnknownJob);
-  const auto input = fs::path("inbox") / fromUtf8(review.result.name + ".gltf");
   const auto activeRoot = state_->active.parent_path();
-  const auto source = readNameFile(state_->project, input, kGltfBytes);
-  if (!source || *source != *review.candidate || !state_->sameGltfRegistry(state_->activeKeyed) ||
+  if (!state_->sameReviewedInput(review) || !state_->sameGltfRegistry(state_->activeKeyed) ||
       readManagedView(activeRoot, state_->inventoryRelative, inventoryHeader(state_->inventory)) != state_->producers ||
       Clock::now() >= review.expires) {
     state_->expireGltfReview("The source or generation changed. Start a fresh review.");

@@ -597,58 +597,7 @@ constexpr std::uint32_t kOcclusionMaterialSourceSchema = 12;
   return 0;
 }
 
-// The managed producer admits a narrower PNG subset than legacy cooker calls.
-[[nodiscard]] bool managedPng(const std::vector<unsigned char>& bytes, int& width, int& height, int& channels) {
-  constexpr std::array<unsigned char, 8> signature{137, 80, 78, 71, 13, 10, 26, 10};
-  if (bytes.size() < 33 || !std::equal(signature.begin(), signature.end(), bytes.begin())) return false;
-  const auto be32 = [&](std::size_t p) {
-    return (std::uint32_t{bytes[p]} << 24) | (std::uint32_t{bytes[p + 1]} << 16) |
-           (std::uint32_t{bytes[p + 2]} << 8) | std::uint32_t{bytes[p + 3]};
-  };
-  constexpr auto crcTable = [] {
-    std::array<std::uint32_t, 256> table{};
-    for (std::uint32_t i = 0; i < table.size(); ++i) {
-      auto crc = i;
-      for (int bit = 0; bit < 8; ++bit) crc = (crc >> 1) ^ ((crc & 1) ? 0xedb88320u : 0u);
-      table[i] = crc;
-    }
-    return table;
-  }();
-  bool sawData = false, endedData = false;
-  for (std::size_t p = 8; bytes.size() - p >= 12;) {
-    const auto length = be32(p);
-    if (length > bytes.size() - p - 12) return false;
-    const std::string_view kind(reinterpret_cast<const char*>(bytes.data() + p + 4), 4);
-    std::uint32_t crc = 0xffffffffu;
-    for (auto i = p + 4; i < p + 8 + length; ++i)
-      crc = (crc >> 8) ^ crcTable[(crc ^ bytes[i]) & 255];
-    if ((crc ^ 0xffffffffu) != be32(p + 8 + length)) return false;
-    if (p == 8) {
-      if (kind != "IHDR" || length != 13) return false;
-      const auto w = be32(p + 8), h = be32(p + 12);
-      if (w == 0 || h == 0 || w > 2048 || h > 2048 || bytes[p + 16] != 8 ||
-          (bytes[p + 17] != 2 && bytes[p + 17] != 6) ||
-          bytes[p + 18] != 0 || bytes[p + 19] != 0 || bytes[p + 20] > 1) return false;
-      width = static_cast<int>(w);
-      height = static_cast<int>(h);
-      channels = bytes[p + 17] == 2 ? 3 : 4;
-    } else if (kind == "IHDR" || kind == "acTL" || kind == "fcTL" ||
-               kind == "fdAT" || kind == "CgBI" || kind == "tRNS") {
-      return false;
-    }
-    if (kind == "IDAT") {
-      if (endedData) return false;
-      sawData = true;
-    } else if (sawData) {
-      endedData = true;
-    }
-    p += 12 + length;
-    if (kind == "IEND") return length == 0 && sawData && p == bytes.size();
-  }
-  return false;
-}
-
-[[nodiscard]] int runCookTextureMode(const CookCommandRequest& request) {
+[[nodiscard]] int runCookTextureMode(const CookCommandRequest& request, bool sealedTexture = false) {
   using atlantis::asset_system::cookTexture;
   using atlantis::asset_system::TextureColorSpace;
 
@@ -680,21 +629,22 @@ constexpr std::uint32_t kOcclusionMaterialSourceSchema = 12;
   int channelsInFile = 0;
   const bool managed = request.guid.empty() && request.catalogId.starts_with("content:texture_");
   unsigned char* decoded = nullptr;
-  if (managed) {
-    constexpr auto limit = 24 * 1024 * 1024;
+  if (managed || sealedTexture) {
+    constexpr auto limit = textured_gltf::kPngBytes;
     std::ifstream file(request.sourcePath, std::ios::binary | std::ios::ate);
     const auto size = file.tellg();
     if (size > 0 && size <= limit) {
       std::vector<unsigned char> input(static_cast<std::size_t>(size));
       file.seekg(0);
-      int expectedWidth = 0, expectedHeight = 0, expectedChannels = 0;
       if (file.read(reinterpret_cast<char*>(input.data()), static_cast<std::streamsize>(input.size())) &&
-          file.peek() == std::char_traits<char>::eof() &&
-          managedPng(input, expectedWidth, expectedHeight, expectedChannels)) {
-        decoded = stbi_load_from_memory(input.data(), static_cast<int>(input.size()), &width, &height, &channelsInFile, 4);
-        if (width != expectedWidth || height != expectedHeight || channelsInFile != expectedChannels) {
-          stbi_image_free(decoded);
-          decoded = nullptr;
+          file.peek() == std::char_traits<char>::eof()) {
+        const auto expected = textured_gltf::managedPng(input);
+        if (expected) {
+          decoded = stbi_load_from_memory(input.data(), static_cast<int>(input.size()), &width, &height, &channelsInFile, 4);
+          if (width != expected->width || height != expected->height || channelsInFile != expected->channels) {
+            stbi_image_free(decoded);
+            decoded = nullptr;
+          }
         }
       }
     }
@@ -822,7 +772,24 @@ constexpr std::uint32_t kOcclusionMaterialSourceSchema = 12;
   return 0;
 }
 
-[[nodiscard]] int runCookMaterialMode(const CookCommandRequest& request) {
+// Only verified preceding steps of this manifest can establish a texture role.
+using CookedGltfRoles = std::map<AssetGuid, std::size_t>;
+constexpr std::size_t kWhiteRole = textured_gltf::kRoles.size();
+
+bool validGltfMapRoles(const ParsedMaterialSource& material, const CookedGltfRoles& roles) {
+  const auto has = [&roles](const AssetGuid& guid, std::size_t role) {
+    const auto entry = roles.find(guid);
+    return entry != roles.end() && entry->second == role;
+  };
+  return material.kind == MaterialKind::PbrDirectLit && material.alphaMode == MaterialAlphaMode::Opaque &&
+         material.filter == MaterialSamplerFilter::Linear && material.addressMode == MaterialSamplerAddressMode::Repeat &&
+         !material.emissiveTextureAsset && !material.occlusionMapAsset &&
+         (has(material.textureAsset, 0) || has(material.textureAsset, kWhiteRole)) &&
+         (!material.normalMapAsset || has(*material.normalMapAsset, 1)) &&
+         (!material.metallicRoughnessMapAsset || has(*material.metallicRoughnessMapAsset, 2));
+}
+
+[[nodiscard]] int runCookMaterialMode(const CookCommandRequest& request, const CookedGltfRoles* roles = nullptr) {
   const std::string relativePath = computeRelativePathString(request.sourcePath, request.assetRoot);
   const std::string base = stripAuthoringExtension(relativePath, kMaterialAuthoringExtension);
 
@@ -832,7 +799,7 @@ constexpr std::uint32_t kOcclusionMaterialSourceSchema = 12;
   const auto guid = resolveCookGuid(request, atlantis::asset_system::CatalogAssetType::Material);
   if (!guid) return 1;
   const auto material = readMaterialSource(request.sourcePath);
-  if (!material || !validManagedMapRoles(request, *material)) {
+  if (!material || !(roles ? validGltfMapRoles(*material, *roles) : validManagedMapRoles(request, *material))) {
     std::cerr << "atlantis_asset_cooker: invalid material source or managed texture role\n";
     return 1;
   }
@@ -891,6 +858,25 @@ constexpr std::uint32_t kOcclusionMaterialSourceSchema = 12;
   const fs::path importDir(request.importDir);
   const fs::path cookedDir(request.cookedDir);
 
+  std::optional<textured_gltf::Seal> seal;
+  CookedGltfRoles roles;
+  std::set<std::string> cookedUris;
+  if (!request.managedGltfSealPath.empty()) {
+    std::ifstream file(request.managedGltfSealPath, std::ios::binary | std::ios::ate);
+    const auto size = file.tellg();
+    if (size <= 0 || size > 8192) return 1;
+    std::string text(static_cast<std::size_t>(size), '\0');
+    file.seekg(0);
+    if (!file.read(text.data(), size) || file.peek() != std::char_traits<char>::eof()) return 1;
+    seal = textured_gltf::parseSeal(text);
+    if (!seal || fs::path(request.managedGltfSealPath).lexically_normal() !=
+                     (fs::path(request.contentParent) / fs::path(seal->sourcePath).parent_path() /
+                      "catalog-source.txt").lexically_normal()) {
+      std::cerr << "atlantis_asset_cooker: invalid textured glTF seal\n";
+      return 1;
+    }
+  }
+
   std::ifstream manifestFile(importDir / "cook_manifest.txt");
   if (!manifestFile.is_open()) {
     std::cerr << "atlantis_asset_cooker: cannot open cook manifest: " << (importDir / "cook_manifest.txt").string()
@@ -918,14 +904,63 @@ constexpr std::uint32_t kOcclusionMaterialSourceSchema = 12;
                 << "scene/mesh cook: " << line << "\n";
       return 1;
     }
-    if (runCookCommand(lineRequest) != 0) {
+    const auto source = parseCatalogSourceId(lineRequest.catalogId);
+    const auto key = textured_gltf::textureKey(source->subKey);
+    std::size_t role = kWhiteRole;
+    if (key && (!seal || lineRequest.kind != AssetKind::Texture)) return 1;
+    if (seal) {
+      if (source->root != CatalogRoot::Content || source->path != seal->sourcePath ||
+          lineRequest.guid != toString(deriveAssetGuid(seal->root, source->subKey))) return 1;
+      if (lineRequest.kind == AssetKind::Texture) {
+        if (key) {
+          const auto member = std::ranges::find(seal->files, key->uri, &textured_gltf::FileSeal::path);
+          const auto path = fs::path(request.contentParent) / fs::path(seal->sourcePath).parent_path() / key->uri;
+          std::error_code ec;
+          if (member == seal->files.end() || path.lexically_normal() != fs::path(lineRequest.sourcePath).lexically_normal() ||
+              lineRequest.colorSpace != (key->role == 0 ? "srgb" : "unorm") ||
+              fs::file_size(path, ec) != member->bytes || ec || !cookedUris.insert(std::string(key->uri)).second) return 1;
+          role = key->role;
+        } else {
+          const auto expected = importDir / fs::path(seal->sourcePath).parent_path() / "_importer/white_4x4_bc7.dds";
+          if (source->subKey != "fallback/white" || lineRequest.colorSpace != "srgb" ||
+              expected.lexically_normal() != fs::path(lineRequest.sourcePath).lexically_normal()) return 1;
+        }
+      }
+    }
+    const int result = seal && lineRequest.kind == AssetKind::Material ? runCookMaterialMode(lineRequest, &roles)
+        : key ? runCookTextureMode(lineRequest, true) : runCookCommand(lineRequest);
+    if (result != 0) {
       std::cerr << "atlantis_asset_cooker: cook manifest line " << lineNumber << " failed: " << line << "\n";
       return 1;
     }
     ++cooked;
-    fragmentPaths.push_back(cookArtifactPath(lineRequest).string() + ".catalog.txt");
-
+    const fs::path artifact = cookArtifactPath(lineRequest);
+    const fs::path fragment = artifact.string() + ".catalog.txt";
+    fragmentPaths.push_back(fragment);
+    if (seal && lineRequest.kind == AssetKind::Texture) {
+      const auto text = readTextFile(fragment);
+      if (!text) return 1;
+      const auto records = parseAssetCatalogRecords(*text);
+      if (records.isErr() || records.value().size() != 1) return 1;
+      const auto& record = records.value().front();
+      if (record.type != CatalogAssetType::Texture || !record.dependencies.empty() ||
+          toString(record.guid) != lineRequest.guid || toString(record.source) != lineRequest.catalogId) return 1;
+      std::ifstream file(artifact, std::ios::binary | std::ios::ate);
+      const auto size = file.tellg();
+      if (size < static_cast<std::streamoff>(kTextureArtifactHeaderSizeBytes) ||
+          size > 2048 * 2048 * 4 + kTextureArtifactHeaderSizeBytes) return 1;
+      std::vector<std::byte> bytes(static_cast<std::size_t>(size));
+      file.seekg(0);
+      if (!file.read(reinterpret_cast<char*>(bytes.data()), size)) return 1;
+      const auto decoded = decodeTextureArtifact(bytes);
+      if (decoded.isErr() || decoded.value().mipCount != 1 ||
+          decoded.value().layout != (key ? TextureDataLayout::Rgba8 : TextureDataLayout::Bc7) ||
+          decoded.value().colorSpace != (role == 0 || role == kWhiteRole ? TextureColorSpace::Srgb : TextureColorSpace::Unorm) ||
+          !roles.emplace(record.guid, role).second) return 1;
+    }
   }
+  if (seal && cookedUris.size() != static_cast<std::size_t>(std::ranges::count_if(seal->files,
+      [](const auto& file) { return textured_gltf::imagePath(file.path); }))) return 1;
 
   // Meshes are written by the importer itself, never cooked: each carries
   // its own catalog fragment.
@@ -1235,6 +1270,9 @@ bool parseCookArguments(const std::vector<std::string>& args, CookCommandRequest
       request.guid = *guid;
     } else if (auto catalogId = valueAfterEquals(arg, "--catalog-id=")) {
       request.catalogId = *catalogId;
+    } else if (auto seal = valueAfterEquals(arg, "--managed-gltf-seal=")) {
+      if (seal->empty() || !request.managedGltfSealPath.empty()) return false;
+      request.managedGltfSealPath = *seal;
     } else if (auto catalogPath = valueAfterEquals(arg, "--catalog=")) {
       request.catalogPath = *catalogPath;
     } else if (auto fragmentList = valueAfterEquals(arg, "--fragment-list=")) {
@@ -1300,6 +1338,8 @@ bool parseCookArguments(const std::vector<std::string>& args, CookCommandRequest
     return false;
   }
   // Plan 0047 P12: likewise the imported record's source.
+  if (!request.managedGltfSealPath.empty() &&
+      (request.kind != AssetKind::CookManifest || source != CookArgumentSource::CommandLine)) return false;
   if (!request.catalogPath.empty() && request.kind != AssetKind::Lookup) {
     err << "atlantis_asset_cooker: --catalog= is accepted only with --kind=lookup\n";
     return false;

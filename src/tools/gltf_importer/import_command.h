@@ -136,7 +136,7 @@ struct GltfImportSummary {
     const std::filesystem::path& outputDir, const std::string& name,
     const atlantis::asset_system::AssetGuid& importRoot,
     const std::optional<std::filesystem::path>& overlayPath = std::nullopt,
-           bool managedStaticMesh = false, bool stableKeys = false);
+           bool managedStaticMesh = false, bool stableKeys = false, bool textured = false);
 
 // Plan 0047 P7: the import root's GUID, looked up in the catalog source as
 // content:<content-root name>/<glTF file name>, which must be a gltf_import
@@ -150,6 +150,7 @@ namespace detail {
 struct ManagedImportKeys {
   std::vector<std::vector<std::string>> meshes;
   std::vector<std::string> materials;
+  bool textured = false;
 };
 
 [[nodiscard]] inline std::string materialSubKey(std::size_t index, const ManagedImportKeys* keys) {
@@ -182,7 +183,7 @@ inline constexpr std::string_view kImporterToolVersion = "atlantis-gltf-importer
 
 // Derive the catalog identities without loading buffers or textures or writing an import unit.
 [[nodiscard]] atlantis::Result<std::vector<atlantis::asset_system::AssetGuid>, GltfImportError> importAssetGuids(
-    const std::filesystem::path& input, const atlantis::asset_system::AssetGuid& root, bool stableKeys = false);
+    const std::filesystem::path& input, const atlantis::asset_system::AssetGuid& root, bool stableKeys = false, bool textured = false);
 
 [[nodiscard]] const char* gltfImportErrorMessage(GltfImportError error) noexcept;
 

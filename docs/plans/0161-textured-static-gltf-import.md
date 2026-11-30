@@ -1,10 +1,10 @@
 # Plan 0161 — Import and Place a Textured Static glTF
 
 - **Spec:** [Spec 0161](../specs/0161-textured-static-gltf-import.md)
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Codex
-- **Joint Human Review:** Pending for Spec/Plan 0161 and J1–J4
-- **ADR:** [ADR-0203](../adr/0203-managed-textured-gltf-producers.md) (Proposed)
+- **Joint Human Review:** Maintainer approved Spec/Plan 0161 and J1–J4 at `56577d88` on 2026-11-30 in [PR #485](https://github.com/slmao/Atlantis/pull/485#issuecomment-7283829573). S2–S4 authorized after maintainer merge `9c9db7a5`.
+- **ADR:** [ADR-0203](../adr/0203-managed-textured-gltf-producers.md) (Accepted)
 - **Design baseline:** `4bc32672`
 
 ## Objective

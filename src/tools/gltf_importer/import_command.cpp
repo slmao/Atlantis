@@ -416,18 +416,31 @@ atlantis::Result<atlantis::asset_system::AssetGuid, GltfImportError> resolveImpo
 
 namespace {
 
-bool validManagedResources(const cgltf_data& data) {
+bool validManagedResources(const cgltf_data& data, const fs::path* texturedRoot = nullptr) {
   const auto& buffer = data.buffers[0];
   if (buffer.extensions_count || !buffer.uri) return false;
-  std::string_view encoded(buffer.uri);
-  constexpr std::string_view octets = "data:application/octet-stream;base64,";
-  constexpr std::string_view gltfBuffer = "data:application/gltf-buffer;base64,";
-  if (encoded.starts_with(octets)) encoded.remove_prefix(octets.size());
-  else if (encoded.starts_with(gltfBuffer)) encoded.remove_prefix(gltfBuffer.size());
-  else return false;
-  if (encoded.empty() || encoded.size() % 4 != 0) return false;
-  const std::size_t padding = encoded.ends_with("==") ? 2 : encoded.ends_with('=') ? 1 : 0;
-  if (buffer.size != encoded.size() / 4 * 3 - padding) return false;
+  namespace textured = atlantis::asset_system::textured_gltf;
+  if (texturedRoot && textured::bufferPath(buffer.uri)) {
+    const auto path = *texturedRoot / buffer.uri;
+    std::error_code ec;
+    if (buffer.size == 0 || buffer.size > textured::kBufferBytes ||
+        !fs::is_regular_file(fs::symlink_status(path, ec)) || ec || fs::file_size(path, ec) != buffer.size || ec)
+      return false;
+  } else {
+    std::string_view encoded(buffer.uri);
+    constexpr std::string_view octets = "data:application/octet-stream;base64,";
+    constexpr std::string_view gltfBuffer = "data:application/gltf-buffer;base64,";
+    if (encoded.starts_with(octets)) encoded.remove_prefix(octets.size());
+    else if (encoded.starts_with(gltfBuffer)) encoded.remove_prefix(gltfBuffer.size());
+    else return false;
+    if (encoded.empty() || encoded.size() % 4 != 0) return false;
+    const std::size_t padding = encoded.ends_with("==") ? 2 : encoded.ends_with('=') ? 1 : 0;
+    if (buffer.size != encoded.size() / 4 * 3 - padding) return false;
+    for (const char c : encoded.substr(0, encoded.size() - padding)) {
+      if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+            (c >= '0' && c <= '9') || c == '+' || c == '/')) return false;
+    }
+  }
   for (cgltf_size i = 0; i < data.buffer_views_count; ++i) {
     const auto& view = data.buffer_views[i];
     if (view.extensions_count || view.has_meshopt_compression ||
@@ -438,10 +451,6 @@ bool validManagedResources(const cgltf_data& data) {
     if (accessor.extensions_count || !accessor.buffer_view || accessor.is_sparse || !accessor.count ||
         accessor.count > buffer.size || accessor.stride > buffer.size || accessor.offset > accessor.buffer_view->size)
       return false;
-  }
-  for (const char c : encoded.substr(0, encoded.size() - padding)) {
-    if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
-          (c >= '0' && c <= '9') || c == '+' || c == '/')) return false;
   }
   return true;
 }
@@ -462,17 +471,17 @@ bool validManagedStaticMesh(const cgltf_data& data) {
          (!data.materials_count || !data.materials[0].extensions_count) && validManagedResources(data);
 }
 
-bool validManagedStaticGroup(const cgltf_data& data) {
+bool validManagedStaticGroup(const cgltf_data& data, const fs::path* texturedRoot = nullptr) {
   if (data.file_type != cgltf_file_type_gltf || !data.asset.version ||
       std::string_view(data.asset.version) != "2.0" || data.scenes_count != 1 ||
       !data.scenes[0].nodes_count || !data.nodes_count || data.nodes_count > 63 ||
       data.meshes_count > 63 || data.materials_count > 63 || data.buffers_count != 1 ||
-      data.images_count || data.textures_count || data.samplers_count || data.skins_count ||
+      (!texturedRoot && (data.images_count || data.textures_count || data.samplers_count)) || data.skins_count ||
       data.animations_count || data.cameras_count || data.lights_count || data.variants_count ||
       data.extensions_used_count || data.extensions_required_count || data.data_extensions_count ||
       data.asset.extensions_count || data.scenes[0].extensions_count) return false;
 
-  if (!validManagedResources(data)) return false;
+  if (!validManagedResources(data, texturedRoot)) return false;
 
   const auto& source = data.scenes[0];
   std::vector<const cgltf_node*> stack(source.nodes, source.nodes + source.nodes_count);
@@ -557,9 +566,9 @@ std::optional<std::string_view> extraMember(const cgltf_data& source, const cglt
   return value;
 }
 
-std::optional<detail::ManagedImportKeys> managedImportKeys(const cgltf_data& data) {
+std::optional<detail::ManagedImportKeys> managedImportKeys(const cgltf_data& data, const fs::path* texturedRoot) {
   if (extraMember(data, data.asset.extras, "atlantisReimportIdentity", JSMN_PRIMITIVE) != "1" ||
-      !validManagedStaticGroup(data)) return std::nullopt;
+      !validManagedStaticGroup(data, texturedRoot)) return std::nullopt;
   const auto id = [&data](const cgltf_extras& extras) -> std::optional<std::string> {
     const auto value = extraMember(data, extras, "atlantisId", JSMN_STRING);
     if (!value || value->empty() || value->size() > 32 || value->front() < 'a' || value->front() > 'z' ||
@@ -569,6 +578,7 @@ std::optional<detail::ManagedImportKeys> managedImportKeys(const cgltf_data& dat
     return std::string(*value);
   };
   detail::ManagedImportKeys keys;
+  keys.textured = texturedRoot != nullptr;
   std::set<std::string> meshes, materials;
   for (std::size_t i = 0; i < data.meshes_count; ++i) {
     const auto& mesh = data.meshes[i];
@@ -593,9 +603,16 @@ std::optional<detail::ManagedImportKeys> managedImportKeys(const cgltf_data& dat
 }  // namespace
 
 atlantis::Result<std::vector<atlantis::asset_system::AssetGuid>, GltfImportError> importAssetGuids(
-    const fs::path& input, const atlantis::asset_system::AssetGuid& root, bool stableKeys) {
+    const fs::path& input, const atlantis::asset_system::AssetGuid& root, bool stableKeys, bool textured) {
   namespace as = atlantis::asset_system;
   using ResultT = atlantis::Result<std::vector<as::AssetGuid>, GltfImportError>;
+  const auto contentRoot = input.parent_path();
+  if (textured) {
+    std::error_code ec;
+    if (!stableKeys || input.filename() != "source.gltf" ||
+        fs::file_size(input, ec) > as::textured_gltf::kJsonBytes || ec)
+      return ResultT::Err(GltfImportError::MalformedGltf);
+  }
   std::ifstream stream(input, std::ios::binary);
   if (!stream) return ResultT::Err(GltfImportError::InputUnreadable);
   const std::string text((std::istreambuf_iterator<char>(stream)), {});
@@ -605,7 +622,11 @@ atlantis::Result<std::vector<atlantis::asset_system::AssetGuid>, GltfImportError
   if (cgltf_parse(&options, text.data(), text.size(), &guard.data) != cgltf_result_success || !guard.data)
     return ResultT::Err(GltfImportError::MalformedGltf);
 
-  const auto keys = stableKeys ? managedImportKeys(*guard.data) : std::nullopt;
+  const auto keys = stableKeys ? managedImportKeys(*guard.data, textured ? &contentRoot : nullptr) : std::nullopt;
+  if (textured && keys) {
+    const auto materials = detail::checkMaterials(*guard.data, contentRoot, true);
+    if (materials.isErr()) return ResultT::Err(materials.error());
+  }
   if (stableKeys && !keys) return ResultT::Err(GltfImportError::InvalidAssetSubKey);
   const auto* keyed = keys ? &*keys : nullptr;
 
@@ -624,13 +645,14 @@ atlantis::Result<GltfImportSummary, GltfImportError> importGltf(const fs::path& 
                                                                  const fs::path& outputDir, const std::string& name,
                                                                  const atlantis::asset_system::AssetGuid& importRoot,
                                                                  const std::optional<fs::path>& overlayPath,
-                                                                 bool managedStaticMesh, bool stableKeys) {
+                                                                 bool managedStaticMesh, bool stableKeys, bool textured) {
   using ResultT = atlantis::Result<GltfImportSummary, GltfImportError>;
-  if (stableKeys && !managedStaticMesh) return ResultT::Err(GltfImportError::InvalidAssetSubKey);
+  if ((stableKeys && !managedStaticMesh) || (textured && !stableKeys)) return ResultT::Err(GltfImportError::InvalidAssetSubKey);
   if (managedStaticMesh) {
     std::error_code ec;
     const auto size = fs::file_size(inputPath, ec);
-    if (ec || size > 16 * 1024 * 1024 || overlayPath || inputPath.extension() != ".gltf")
+    if (ec || size > 16 * 1024 * 1024 || overlayPath || inputPath.extension() != ".gltf" ||
+        (textured && inputPath.filename() != "source.gltf"))
       return ResultT::Err(GltfImportError::MalformedGltf);
   }
 
@@ -660,9 +682,9 @@ atlantis::Result<GltfImportSummary, GltfImportError> importGltf(const fs::path& 
   if (parseResult != cgltf_result_success || guard.data == nullptr) {
     return ResultT::Err(GltfImportError::MalformedGltf);
   }
-  if (managedStaticMesh && !validManagedStaticMesh(*guard.data) && !validManagedStaticGroup(*guard.data))
+  if (managedStaticMesh && !textured && !validManagedStaticMesh(*guard.data) && !validManagedStaticGroup(*guard.data))
     return ResultT::Err(GltfImportError::MalformedGltf);
-  const auto keys = stableKeys ? managedImportKeys(*guard.data) : std::nullopt;
+  const auto keys = stableKeys ? managedImportKeys(*guard.data, textured ? &contentRoot : nullptr) : std::nullopt;
   if (stableKeys && !keys) return ResultT::Err(GltfImportError::InvalidAssetSubKey);
   const auto* keyed = keys ? &*keys : nullptr;
   // cgltf concatenates relative buffer URIs onto this path verbatim --
@@ -681,7 +703,7 @@ atlantis::Result<GltfImportSummary, GltfImportError> importGltf(const fs::path& 
     }
   }
   if (cgltf_validate(guard.data) != cgltf_result_success) return ResultT::Err(GltfImportError::MalformedGltf);
-  const auto materialCheck = detail::checkMaterials(*guard.data, contentRoot);
+  const auto materialCheck = detail::checkMaterials(*guard.data, contentRoot, textured);
   if (materialCheck.isErr()) return ResultT::Err(materialCheck.error());
   const auto sceneCheck = detail::checkScene(*guard.data, overlayPtr);
   if (sceneCheck.isErr()) return ResultT::Err(sceneCheck.error());
@@ -726,8 +748,11 @@ atlantis::Result<GltfImportSummary, GltfImportError> importGltf(const fs::path& 
       if (meshGuid.isErr()) return ResultT::Err(meshGuid.error());
       const atlantis::asset_system::AssetId assetId = atlantis::asset_system::assetKey(meshGuid.value());
 
-      if (accessors.tangent != nullptr) reportLines.push_back(base + ": upstream TANGENT discarded (D8)");
+      const bool suppliedTangents = textured && accessors.tangent != nullptr;
+      if (accessors.tangent != nullptr && !suppliedTangents) reportLines.push_back(base + ": upstream TANGENT discarded (D8)");
 
+      std::vector<atlantis::asset_system::VertexTangent> authoredTangents;
+      if (suppliedTangents) authoredTangents.reserve(vertexCount);
       std::vector<MeshSourceVertex> vertices;
       vertices.reserve(static_cast<std::size_t>(vertexCount));
       for (cgltf_size v = 0; v < vertexCount; ++v) {
@@ -773,6 +798,14 @@ atlantis::Result<GltfImportSummary, GltfImportError> importGltf(const fs::path& 
         if (!isNormalInTolerance(vertex.normalX, vertex.normalY, vertex.normalZ)) {
           return ResultT::Err(GltfImportError::NonUnitNormal);
         }
+        if (suppliedTangents) {
+          float t[4]{};
+          if (cgltf_accessor_read_float(accessors.tangent, v, t, 4) != 1 ||
+              !isNormalInTolerance(t[0], t[1], t[2]) || (t[3] != 1.0f && t[3] != -1.0f) ||
+              std::abs(t[0] * normal[0] + t[1] * normal[1] + t[2] * normal[2]) > 0.01f)
+            return ResultT::Err(GltfImportError::TangentGenerationFailed);
+          authoredTangents.push_back({t[0], t[1], t[2], t[3]});
+        }
         vertices.push_back(vertex);
       }
 
@@ -783,7 +816,7 @@ atlantis::Result<GltfImportSummary, GltfImportError> importGltf(const fs::path& 
         indices.push_back(static_cast<std::uint32_t>(cgltf_accessor_read_index(primitive.indices, i)));
       }
 
-      const std::size_t added = splitHandednessConflicts(vertices, indices);
+      const std::size_t added = suppliedTangents ? 0 : splitHandednessConflicts(vertices, indices);
       if (added > 0) {
         const double growth = static_cast<double>(added) / static_cast<double>(vertexCount);
         summary.splitVertices += added;
@@ -797,7 +830,10 @@ atlantis::Result<GltfImportSummary, GltfImportError> importGltf(const fs::path& 
       }
 
       atlantis::asset_system::TangentGenerationStats tangentStats;
-      const auto tangents = atlantis::asset_system::generateTangentsU32(vertices, indices, &tangentStats);
+      const auto tangents = suppliedTangents
+          ? atlantis::Result<std::vector<atlantis::asset_system::VertexTangent>, atlantis::asset_system::CookError>::Ok(
+                std::move(authoredTangents))
+          : atlantis::asset_system::generateTangentsU32(vertices, indices, &tangentStats);
       if (tangents.isErr()) return ResultT::Err(GltfImportError::TangentGenerationFailed);
       if (tangentStats.degenerateBasisFallbacks > 0) {
         summary.degenerateFallbackVertices += tangentStats.degenerateBasisFallbacks;

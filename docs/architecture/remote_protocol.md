@@ -1313,6 +1313,21 @@ trying again. Publication uses the existing explicit activation flow.
 Earlier hosts refuse the methods as unsupported.
 
 
+### Textured managed static glTF (0161)
+
+`assets.import`, import status, `assets.staticGroup` and the 0139
+review and confirmation use the existing wire shapes. Register resolves
+one layout for the supplied name. The textured entry is
+`inbox/<name>/source.gltf` with its verified geometry buffer and referenced
+PNG companions. Missing or unsupported bindings are reported in the
+existing diagnostic field. After explicitly activating the published
+generation, the catalog lists the group and its derived mesh, material
+and typed texture records. Resume reads the committed unit. Reimport
+review compares the original and candidate source closures and protects
+existing slot assignments, material factors and PNG bytes. Older clients
+can use these operations against a supporting host. Older hosts cannot
+register the folder layout or activate generation v11.
+
 ### Cooked content metrics (0140)
 
 This request uses the catalog snapshot established by the normal asset

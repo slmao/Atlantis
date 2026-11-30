@@ -3164,7 +3164,9 @@ public sealed partial class MainWindow : Window
         var material = EditorVisuals.Disclosure("Materials", EditorVisuals.Stack(5,
             EditorVisuals.Actions(_newMaterial, _copyMaterial, _editMaterial),
             EditorVisuals.Actions(_materialRefresh, _materialResume), _materialState), expanded: true);
-        _projectGltfImport = EditorVisuals.Disclosure("Import", EditorVisuals.Stack(4, _importName,
+        _projectGltfImport = EditorVisuals.Disclosure("Import", EditorVisuals.Stack(4,
+            EditorVisuals.Secondary("Use inbox/<name>.gltf for a standalone input, or inbox/<name>/source.gltf for a bundle with its buffer and textures/ PNGs."),
+            _importName,
             EditorVisuals.Actions(_importRegister, _importResume, _importRefresh)));
         _projectPngImport = EditorVisuals.Disclosure("Import Texture", EditorVisuals.Stack(4,
             EditorVisuals.Secondary("Place one PNG in inbox/<name>/source.png."),

@@ -78,6 +78,7 @@ struct CookCommandRequest {
   // content:<root path>#<sub-key> -- the source the cooked record names.
   // Rejected on the command line, where the source is assets:<logical path>.
   std::string catalogId;
+  std::string managedGltfSealPath;
 
   // Plan 0047 P13: --kind=assemble-catalog's declarations list (one
   // "type<TAB>root<TAB>path" line per declared asset).
