@@ -1,0 +1,60 @@
+{
+  "exit": 1,
+  "checks": [
+    {
+      "Name": "native 100% DPI",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "explicit Build available for workspace_a_0160",
+      "Ok": true,
+      "Detail": "No verified build for this scene in the current window. Build again."
+    },
+    {
+      "Name": "complete durable build receipt for workspace_a_0160",
+      "Ok": true,
+      "Detail": "Succeeded: Previous build verified\nScene: workspace_a_0160\nVisual Studio 18 2026 \u00B7 x64 \u00B7 Debug\nManaged root: (none)\nBuild directory: C:\\Users\\Administrator\\AppData\\Local\\AtlB\\a\\B9F7881D2E55C4F0\nLog: C:\\Users\\Administrator\\AppData\\Local\\AtlB\\a\\B9F7881D2E55C4F0\\build.log\nRuntime: C:\\Users\\Administrator\\AppData\\Local\\AtlB\\a\\B9F7881D2E55C4F0\\src\\runtime\\Debug\\atlantis_runtime.exe"
+    },
+    {
+      "Name": "explicit Build available for workspace_b_0160",
+      "Ok": true,
+      "Detail": "No verified build for this scene in the current window. Build again."
+    },
+    {
+      "Name": "complete durable build receipt for workspace_b_0160",
+      "Ok": true,
+      "Detail": "Succeeded: Previous build verified\nScene: workspace_b_0160\nVisual Studio 18 2026 \u00B7 x64 \u00B7 Debug\nManaged root: (none)\nBuild directory: C:\\Users\\Administrator\\AppData\\Local\\AtlB\\a\\084853461C2E43AE\nLog: C:\\Users\\Administrator\\AppData\\Local\\AtlB\\a\\084853461C2E43AE\\build.log\nRuntime: C:\\Users\\Administrator\\AppData\\Local\\AtlB\\a\\084853461C2E43AE\\src\\runtime\\Debug\\atlantis_runtime.exe"
+    },
+    {
+      "Name": "two setup Builds configured and compiled twice",
+      "Ok": true,
+      "Detail": "(5, 5)"
+    },
+    {
+      "Name": "valid retained build can open workspace_a_0160",
+      "Ok": true,
+      "Detail": "Ready to open here."
+    },
+    {
+      "Name": "same Editor and fresh expected Runtime Open A",
+      "Ok": true,
+      "Detail": "11597 ms, pid 6488, CMake \u002B0/\u002B0"
+    },
+    {
+      "Name": "Open Here launches no CMake commands Open A",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "active scene label follows the verified Runtime Open A",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "B is ready before starting a draft on A",
+      "Ok": false,
+      "Detail": "Ready to open here."
+    }
+  ]
+}

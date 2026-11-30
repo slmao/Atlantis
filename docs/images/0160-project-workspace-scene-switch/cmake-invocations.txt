@@ -1,0 +1,24 @@
+Build attempt 44DF5C0FDAA8DFDF
+# ["C:\\Program Files (x86)\\Microsoft Visual Studio\\18\\BuildTools\\Common7\\IDE\\CommonExtensions\\Microsoft\\CMake\\CMake\\bin\\cmake.exe","-S","D:\\a160i","-B","C:\\Users\\Administrator\\AppData\\Local\\AtlB\\a\\44DF5C0FDAA8DFDF","-G","Visual Studio 18 2026","-A","x64","-DATLANTIS_SAVED_SCENE=workspace_a_0160"]
+out -- Configuring done (232.6s)
+# exit 0
+# ["C:\\Program Files (x86)\\Microsoft Visual Studio\\18\\BuildTools\\Common7\\IDE\\CommonExtensions\\Microsoft\\CMake\\CMake\\bin\\cmake.exe","--build","C:\\Users\\Administrator\\AppData\\Local\\AtlB\\a\\44DF5C0FDAA8DFDF","--config","Debug","--target","atlantis_runtime"]
+# exit 0
+Build attempt 17559F59269ADF90
+# ["C:\\Program Files (x86)\\Microsoft Visual Studio\\18\\BuildTools\\Common7\\IDE\\CommonExtensions\\Microsoft\\CMake\\CMake\\bin\\cmake.exe","-S","D:\\a160i","-B","C:\\Users\\Administrator\\AppData\\Local\\AtlB\\a\\17559F59269ADF90","-G","Visual Studio 18 2026","-A","x64","-DATLANTIS_SAVED_SCENE=workspace_b_0160"]
+out -- Configuring done (105.6s)
+# exit 0
+# ["C:\\Program Files (x86)\\Microsoft Visual Studio\\18\\BuildTools\\Common7\\IDE\\CommonExtensions\\Microsoft\\CMake\\CMake\\bin\\cmake.exe","--build","C:\\Users\\Administrator\\AppData\\Local\\AtlB\\a\\17559F59269ADF90","--config","Debug","--target","atlantis_runtime"]
+# exit 0
+Build attempt 5DACA9442747DD4A
+# ["C:\\Program Files (x86)\\Microsoft Visual Studio\\18\\BuildTools\\Common7\\IDE\\CommonExtensions\\Microsoft\\CMake\\CMake\\bin\\cmake.exe","-S","D:\\a160i","-B","C:\\Users\\Administrator\\AppData\\Local\\AtlB\\a\\5DACA9442747DD4A","-G","Visual Studio 18 2026","-A","x64","-DATLANTIS_SAVED_SCENE=workspace_a_0160"]
+out -- Configuring done (106.6s)
+# exit 0
+# ["C:\\Program Files (x86)\\Microsoft Visual Studio\\18\\BuildTools\\Common7\\IDE\\CommonExtensions\\Microsoft\\CMake\\CMake\\bin\\cmake.exe","--build","C:\\Users\\Administrator\\AppData\\Local\\AtlB\\a\\5DACA9442747DD4A","--config","Debug","--target","atlantis_runtime"]
+# exit 0
+Build attempt 3FED41EB40093F03
+# ["C:\\Program Files (x86)\\Microsoft Visual Studio\\18\\BuildTools\\Common7\\IDE\\CommonExtensions\\Microsoft\\CMake\\CMake\\bin\\cmake.exe","-S","D:\\a160i","-B","C:\\Users\\Administrator\\AppData\\Local\\AtlB\\a\\3FED41EB40093F03","-G","Visual Studio 18 2026","-A","x64","-DATLANTIS_SAVED_SCENE=workspace_a_0160"]
+out -- Configuring done (184.7s)
+# exit 0
+# ["C:\\Program Files (x86)\\Microsoft Visual Studio\\18\\BuildTools\\Common7\\IDE\\CommonExtensions\\Microsoft\\CMake\\CMake\\bin\\cmake.exe","--build","C:\\Users\\Administrator\\AppData\\Local\\AtlB\\a\\3FED41EB40093F03","--config","Debug","--target","atlantis_runtime"]
+# exit 0

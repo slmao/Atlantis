@@ -1,0 +1,8 @@
+721449.2 open here: workspace_a_0160 16000000-1600-4600-8600-160000000001, pid 7404, 11821 ms to editable view
+722666.8 edit rename node: 1 command(s) committed in 18.1 ms
+754558.2 open here: workspace_b_0160 16000000-1600-4600-8600-160000000002, pid 2948, 11474 ms to editable view
+776109.4 open here: workspace_a_0160 16000000-1600-4600-8600-160000000001, pid 15512, 11250 ms to editable view
+797099.7 open here: Could not open workspace_b_0160. atlantis_runtime exited with -1 before listening; see C:\Users\Administrator\AppData\Local\Temp\atlantis_editor\20261130-221325-f30619\runtime.log
+798061.7 edit rename node: 1 command(s) committed in 18.2 ms
+798462.6 history undo: Submitted (undo rename node) in 34.6 ms
+798878.1 edit rename node refused: changed elsewhere

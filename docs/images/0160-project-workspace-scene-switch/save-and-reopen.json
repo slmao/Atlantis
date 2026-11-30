@@ -1,0 +1,130 @@
+{
+  "exit": 0,
+  "checks": [
+    {
+      "Name": "native 100% DPI",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "valid retained build can open workspace_b_0160",
+      "Ok": true,
+      "Detail": "Ready to open here."
+    },
+    {
+      "Name": "same Editor and fresh expected Runtime Seed B from verified default receipt",
+      "Ok": true,
+      "Detail": "11368 ms, pid 16032, CMake \u002B0/\u002B0"
+    },
+    {
+      "Name": "Open Here launches no CMake commands Seed B from verified default receipt",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "active scene label follows the verified Runtime Seed B from verified default receipt",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "explicit Build available for workspace_a_0160",
+      "Ok": true,
+      "Detail": "No verified build for this scene in the current window. Build again."
+    },
+    {
+      "Name": "complete durable build receipt for workspace_a_0160",
+      "Ok": true,
+      "Detail": "Succeeded: Previous build verified\nScene: workspace_a_0160\nVisual Studio 18 2026 \u00B7 x64 \u00B7 Debug\nManaged root: (none)\nBuild directory: C:\\Users\\Administrator\\AppData\\Local\\AtlB\\a\\5DACA9442747DD4A\nLog: C:\\Users\\Administrator\\AppData\\Local\\AtlB\\a\\5DACA9442747DD4A\\build.log\nRuntime: C:\\Users\\Administrator\\AppData\\Local\\AtlB\\a\\5DACA9442747DD4A\\src\\runtime\\Debug\\atlantis_runtime.exe"
+    },
+    {
+      "Name": "explicit setup Builds match actual configuration and build calls",
+      "Ok": true,
+      "Detail": "(9, 8)"
+    },
+    {
+      "Name": "valid retained build can open workspace_a_0160",
+      "Ok": true,
+      "Detail": "Ready to open here."
+    },
+    {
+      "Name": "same Editor and fresh expected Runtime Open A",
+      "Ok": true,
+      "Detail": "11933 ms, pid 18388, CMake \u002B0/\u002B0"
+    },
+    {
+      "Name": "Open Here launches no CMake commands Open A",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "active scene label follows the verified Runtime Open A",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "same Editor and fresh expected Runtime Save A and switch to B",
+      "Ok": true,
+      "Detail": "11417 ms, pid 17292, CMake \u002B0/\u002B0"
+    },
+    {
+      "Name": "Open Here launches no CMake commands Save A and switch to B",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "active scene label follows the verified Runtime Save A and switch to B",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "A source contains the saved value",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "changed A needs explicit Build",
+      "Ok": true,
+      "Detail": "The saved scene source or catalog fragment changed. Build again."
+    },
+    {
+      "Name": "explicit Build available for workspace_a_0160",
+      "Ok": true,
+      "Detail": "The saved scene source or catalog fragment changed. Build again."
+    },
+    {
+      "Name": "complete durable build receipt for workspace_a_0160",
+      "Ok": true,
+      "Detail": "Succeeded: Previous build verified\nScene: workspace_a_0160\nVisual Studio 18 2026 \u00B7 x64 \u00B7 Debug\nManaged root: (none)\nBuild directory: C:\\Users\\Administrator\\AppData\\Local\\AtlB\\a\\3FED41EB40093F03\nLog: C:\\Users\\Administrator\\AppData\\Local\\AtlB\\a\\3FED41EB40093F03\\build.log\nRuntime: C:\\Users\\Administrator\\AppData\\Local\\AtlB\\a\\3FED41EB40093F03\\src\\runtime\\Debug\\atlantis_runtime.exe"
+    },
+    {
+      "Name": "explicit A rebuild ran one configure and one build",
+      "Ok": true,
+      "Detail": "362.42 s; (10, 9)"
+    },
+    {
+      "Name": "valid retained build can open workspace_a_0160",
+      "Ok": true,
+      "Detail": "Ready to open here."
+    },
+    {
+      "Name": "same Editor and fresh expected Runtime Reopen saved A",
+      "Ok": true,
+      "Detail": "11534 ms, pid 15156, CMake \u002B0/\u002B0"
+    },
+    {
+      "Name": "Open Here launches no CMake commands Reopen saved A",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "active scene label follows the verified Runtime Reopen saved A",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "reopened A reads the exact saved value",
+      "Ok": true,
+      "Detail": ""
+    }
+  ]
+}

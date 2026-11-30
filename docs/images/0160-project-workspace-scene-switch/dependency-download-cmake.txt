@@ -1,0 +1,110 @@
+# ["C:\\Program Files (x86)\\Microsoft Visual Studio\\18\\BuildTools\\Common7\\IDE\\CommonExtensions\\Microsoft\\CMake\\CMake\\bin\\cmake.exe","-S","D:\\a160i","-B","C:\\Users\\Administrator\\AppData\\Local\\AtlB\\a\\BFCEE8136BEB4CED","-G","Visual Studio 18 2026","-A","x64","-DATLANTIS_SAVED_SCENE=workspace_a_0160"]
+out -- Selecting Windows SDK version 10.0.26100.0 to target Windows 10.0.19045.
+out -- The CXX compiler identification is MSVC 19.51.36260.0
+out -- The C compiler identification is MSVC 19.51.36260.0
+out -- Detecting CXX compiler ABI info
+out -- Detecting CXX compiler ABI info - done
+out -- Check for working CXX compiler: C:/Program Files (x86)/Microsoft Visual Studio/18/BuildTools/VC/Tools/MSVC/14.51.36231/bin/Hostx64/x64/cl.exe - skipped
+out -- Detecting CXX compile features
+out -- Detecting CXX compile features - done
+out -- Detecting C compiler ABI info
+out -- Detecting C compiler ABI info - done
+out -- Check for working C compiler: C:/Program Files (x86)/Microsoft Visual Studio/18/BuildTools/VC/Tools/MSVC/14.51.36231/bin/Hostx64/x64/cl.exe - skipped
+out -- Detecting C compile features
+out -- Detecting C compile features - done
+out -- Profiling: PROFILING=OFF TRACY=OFF GPU_MARKERS=ON
+out -- Found Vulkan: C:/VulkanSDK/1.4.357.0/Lib/vulkan-1.lib (found version "1.4.357") found components: glslc glslangValidator
+out -- Atlantis C# SDK: .NET SDK 10.0.113 (C:/Program Files/dotnet/dotnet.exe)
+out -- Bistro content not found at D:/a160i/content/bistro: no bistro scene (run tools/content/fetch_bistro.ps1)
+err 閫傜敤浜?.NET Framework MSBuild 鐗堟湰 18.11.1-1.26513.3+940033be3
+err
+err   1>Checking Build System
+err   1>Creating directories for 'catch2-populate'
+err   Performing download step (download, verify and extract) for 'catch2-populate'
+err   -- Downloading...
+err      dst='C:/Users/Administrator/AppData/Local/AtlB/a/BFCEE8136BEB4CED/_deps/catch2-subbuild/catch2-populate-prefix/src/v3.7.1.tar.gz'
+err      timeout='none'
+err      inactivity timeout='none'
+err   -- Using src='https://github.com/catchorg/Catch2/archive/refs/tags/v3.7.1.tar.gz'
+err   CMake Error at catch2-subbuild/catch2-populate-prefix/src/catch2-populate-stamp/download-catch2-populate.cmake:163 (message):
+err     Each download failed!
+err
+err CUSTOMBUILD : error : downloading 'https://github.com/catchorg/Catch2/archive/refs/tags/v3.7.1.tar.gz' failed [C:\Users\Administrator\AppData\Local\AtlB\a\BFCEE8136BEB4CED\_deps\catch2-subbuild\catch2-populate.vcxproj]
+err             status_code: 16
+err             status_string: "Error in the HTTP2 framing layer"
+err             log:
+err             --- LOG BEGIN ---
+err             timeout on name lookup is not supported
+err
+err     Host github.com:443 was resolved.
+err
+err     IPv6: (none)
+err
+err     IPv4: 140.82.112.4
+err
+err       Trying 140.82.112.4:443...
+err
+err     schannel: disabled automatic use of client certificate
+err
+err     ALPN: curl offers h2,http/1.1
+err
+err     ALPN: server accepted h2
+err
+err     Established connection to github.com (140.82.112.4 port 443) from
+err     198.18.9.233 port 6996
+err
+err     using HTTP/2
+err
+err     [HTTP/2] [1] OPENED stream for
+err     https://github.com/catchorg/Catch2/archive/refs/tags/v3.7.1.tar.gz
+err
+err     [HTTP/2] [1] [:method: GET]
+err
+err     [HTTP/2] [1] [:scheme: https]
+err
+err     [HTTP/2] [1] [:authority: github.com]
+err
+err     [HTTP/2] [1] [:path: /catchorg/Catch2/archive/refs/tags/v3.7.1.tar.gz]
+err
+err     [HTTP/2] [1] [user-agent: curl/8.18.0]
+err
+err     [HTTP/2] [1] [accept: */*]
+err
+err     GET /catchorg/Catch2/archive/refs/tags/v3.7.1.tar.gz HTTP/2
+err
+err     Host: github.com
+err
+err     User-Agent: curl/8.18.0
+err
+err     Accept: */*
+err
+err
+err
+err     Request completely sent off
+err
+err     schannel: server close notification received (close_notify)
+err
+err     closing connection #0
+err
+err
+err
+err             --- LOG END ---
+err
+err
+err
+err
+err C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\MSBuild\Microsoft\VC\v180\Microsoft.CppCommon.targets(254,5): error MSB8066: 鈥淐:\Users\Administrator\AppData\Local\AtlB\a\BFCEE8136BEB4CED\_deps\catch2-subbuild\CMakeFiles\0856d63d822fea1e7542986b04791ac4\catch2-populate-download.rule;C:\Users\Administrator\AppData\Local\AtlB\a\BFCEE8136BEB4CED\_deps\catch2-subbuild\CMakeFiles\0856d63d822fea1e7542986b04791ac4\catch2-populate-update.rule;C:\Users\Administrator\AppData\Local\AtlB\a\BFCEE8136BEB4CED\_deps\catch2-subbuild\CMakeFiles\0856d63d822fea1e7542986b04791ac4\catch2-populate-patch.rule;C:\Users\Administrator\AppData\Local\AtlB\a\BFCEE8136BEB4CED\_deps\catch2-subbuild\CMakeFiles\0856d63d822fea1e7542986b04791ac4\catch2-populate-configure.rule;C:\Users\Administrator\AppData\Local\AtlB\a\BFCEE8136BEB4CED\_deps\catch2-subbuild\CMakeFiles\0856d63d822fea1e7542986b04791ac4\catch2-populate-build.rule;C:\Users\Administrator\AppData\Local\AtlB\a\BFCEE8136BEB4CED\_deps\catch2-subbuild\CMakeFiles\0856d63d822fea1e7542986b04791ac4\catch2-populate-install.rule;C:\Users\Administrator\AppData\Local\AtlB\a\BFCEE8136BEB4CED\_deps\catch2-subbuild\CMakeFiles\0856d63d822fea1e7542986b04791ac4\catch2-populate-test.rule;C:\Users\Administrator\AppData\Local\AtlB\a\BFCEE8136BEB4CED\_deps\catch2-subbuild\CMakeFiles\3fac76909ba040d0c1cba64223eb716f\catch2-populate-complete.rule;C:\Users\Administrator\AppData\Local\AtlB\a\BFCEE8136BEB4CED\_deps\catch2-subbuild\CMakeFiles\efd3c9c43968cfc16245802bb05a7df9\catch2-populate.rule;C:\Users\Administrator\AppData\Local\AtlB\a\BFCEE8136BEB4CED\_deps\catch2-subbuild\CMakeLists.txt鈥濈殑鑷畾涔夌敓鎴愬凡閫€鍑猴紝浠ｇ爜涓?1銆?[C:\Users\Administrator\AppData\Local\AtlB\a\BFCEE8136BEB4CED\_deps\catch2-subbuild\catch2-populate.vcxproj]
+err
+err CMake Error at C:/Program Files (x86)/Microsoft Visual Studio/18/BuildTools/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/share/cmake-4.3/Modules/FetchContent.cmake:1931 (message):
+err   Build step for catch2 failed: 1
+err Call Stack (most recent call first):
+err   C:/Program Files (x86)/Microsoft Visual Studio/18/BuildTools/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/share/cmake-4.3/Modules/FetchContent.cmake:1622 (__FetchContent_populateSubbuild)
+err   C:/Program Files (x86)/Microsoft Visual Studio/18/BuildTools/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/share/cmake-4.3/Modules/FetchContent.cmake:2158:EVAL:2 (__FetchContent_doPopulation)
+err   C:/Program Files (x86)/Microsoft Visual Studio/18/BuildTools/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/share/cmake-4.3/Modules/FetchContent.cmake:2158 (cmake_language)
+err   C:/Program Files (x86)/Microsoft Visual Studio/18/BuildTools/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/share/cmake-4.3/Modules/FetchContent.cmake:2399 (__FetchContent_Populate)
+err   cmake/AtlantisDependencies.cmake:23 (FetchContent_MakeAvailable)
+err   CMakeLists.txt:323 (include)
+err
+err
+out -- Configuring incomplete, errors occurred!
+# exit 1

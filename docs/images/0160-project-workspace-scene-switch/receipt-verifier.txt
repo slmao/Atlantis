@@ -1,0 +1,10 @@
+  ok    the default fixture receipt is verifiable after restart. Ready to open here.
+  ok    restart reads only the single durable proof
+  ok    another checkout cannot use the durable proof
+  ok    the wrong managed input selection refuses reuse
+  ok    source or catalog fragment changed — The saved scene source or catalog fragment changed. Build again.
+  ok    Asset inputs changed — Asset inputs changed. Build again.
+  ok    Build configuration or tool inputs changed — Build configuration or tool inputs changed. Build again.
+  ok    The Runtime executable changed — The Runtime executable changed. Build again.
+  ok    Runtime assets or shader outputs changed — Runtime assets or shader outputs changed. Build again.
+  ok    restoring exact inputs makes the original proof usable

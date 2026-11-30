@@ -1,0 +1,60 @@
+{
+  "exit": 0,
+  "checks": [
+    {
+      "Name": "native 100% DPI",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "latest Editor can verify the durable A build after restart",
+      "Ok": true,
+      "Detail": "Ready to open here."
+    },
+    {
+      "Name": "external edit during startup refuses handoff and leaves original editable",
+      "Ok": true,
+      "Detail": "Could not open workspace_a_0160. The original document changed during startup. Review it and switch again.\nLog: C:\\Users\\Administrator\\AppData\\Local\\Temp\\atlantis_editor\\20261130-223207-4df096\\runtime.log"
+    },
+    {
+      "Name": "close during startup cancels and retires only the candidate",
+      "Ok": true,
+      "Detail": "Switch canceled.\nLog: C:\\Users\\Administrator\\AppData\\Local\\Temp\\atlantis_editor\\20261130-223219-fcc1c6\\runtime.log"
+    },
+    {
+      "Name": "aborted switch does not issue or supersede the original pending Apply",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "refused switches launch zero CMake commands",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "same Editor and fresh expected Runtime restart and reuse A",
+      "Ok": true,
+      "Detail": "11318 ms, pid 20092, CMake \u002B0/\u002B0"
+    },
+    {
+      "Name": "Open Here launches no CMake commands restart and reuse A",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "active scene label follows the verified Runtime restart and reuse A",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "the active saved source is identified without starting another process or Build",
+      "Ok": true,
+      "Detail": "This scene is already open here."
+    },
+    {
+      "Name": "the active saved source is a no-op",
+      "Ok": true,
+      "Detail": ""
+    }
+  ]
+}

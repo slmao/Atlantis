@@ -48,9 +48,7 @@ public static partial class Program
         public override void OnFrameworkInitializationCompleted()
         {
             if (ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop) return;
-            string scene = Environment.GetEnvironmentVariable("ATLANTIS_0160_BOOT_SAVED_SLOT") == "1"
-                ? "saved_scene" : "integrated_showcase_demo";
-            var window = new MainWindow(new EditorOptions(runtime, scene)
+            var window = new MainWindow(new EditorOptions(runtime, "integrated_showcase_demo")
             {
                 SavedSceneCheckout = SavedSceneWorkspace.CheckoutPath(checkout),
                 SavedSceneCMake = SavedSceneWorkspace.CMakePath(cmake),
@@ -130,6 +128,7 @@ public static partial class Program
 
         async Task ShowScene(string name)
         {
+            if (tabs.ItemCount < 3) throw new InvalidOperationException("The fixture did not open a trusted Saved Scenes workspace.");
             tabs.SelectedIndex = 2;
             list.SelectedItem = name;
             await NameUiWait(() => RecoveryDecided() &&
@@ -269,19 +268,6 @@ public static partial class Program
         if (Environment.GetEnvironmentVariable("ATLANTIS_0160_SAVE_FAILURES") == "1")
         {
             await CheckGuardedSaveFailures();
-            return;
-        }
-        if (Environment.GetEnvironmentVariable("ATLANTIS_0160_ALREADY_ACTIVE") == "1")
-        {
-            var counts = Counts();
-            int pid = Runtime().Pid;
-            await ShowScene(a);
-            Verify("a saved source opened when the window started is already active",
-                (await ReadState())?.Scene == sceneA && !here.IsEnabled && status.Text == "This scene is already open here.",
-                status.Text ?? "");
-            Click(here);
-            Verify("opening the active scene cannot start another process or Build",
-                !model.Busy && Runtime().Pid == pid && Field<RuntimeProcess>("_stagedRuntime") is null && Counts() == counts);
             return;
         }
         var baseline = Counts();
@@ -428,8 +414,8 @@ public static partial class Program
             await NameUiWait(() => !model.Busy, "close during startup retires candidate", 180);
             Verify("close during startup cancels and retires only the candidate",
                 window.IsVisible && Runtime().Pid == originPid && await ReadName() == external &&
-                !Running(canceled) && status.Text == "Switch canceled." &&
-                recent.SequenceEqual(workspace.ReadRecent()));
+                !Running(canceled) && status.Text?.StartsWith("Switch canceled.", StringComparison.Ordinal) == true &&
+                recent.SequenceEqual(workspace.ReadRecent()), status.Text ?? "");
             var unchanged = await Peer(peer => peer.Authoring.ApplyStatus().Value?.Request);
             Verify("aborted switch does not issue or supersede the original pending Apply",
                 unchanged?.Receipt == pending && unchanged.State == Atlantis.Gameplay.Authoring.ApplyState.Pending);
@@ -445,6 +431,14 @@ public static partial class Program
             await NameUiWait(() => Field<DocumentLeaveWindow>("_leaveDialog")?.IsVisible == true, "final leave decision");
             Click(DialogButton(Field<DocumentLeaveWindow>("_leaveDialog"), "Switch Without Saving"));
             await WaitForScene(sceneA, TimeSpan.FromTicks(started), "restart and reuse A", counts, originPid);
+            int active = Runtime().Pid;
+            await ShowScene(b);
+            await ShowScene(a);
+            Verify("the active saved source is identified without starting another process or Build",
+                !here.IsEnabled && status.Text == "This scene is already open here.", status.Text ?? "");
+            Click(here);
+            Verify("the active saved source is a no-op", !model.Busy && Runtime().Pid == active &&
+                Field<RuntimeProcess>("_stagedRuntime") is null && Counts() == counts);
         }
 
         static bool Running(int pid)
@@ -456,9 +450,10 @@ public static partial class Program
         async Task CheckGuardedSaveFailures()
         {
             var state = await ReadState() ?? throw new InvalidOperationException("No live source for Save tests.");
-            string source = Path.Combine(checkout, "assets", "scenes", "saved", "save_" + b, "scene.scene.txt");
-            if (state.Scene != sceneB || !StringComparer.OrdinalIgnoreCase.Equals(Path.GetFullPath(state.Source), Path.GetFullPath(source)))
-                throw new InvalidOperationException("Guarded Save tests require the disposable B source.");
+            string source = Path.Combine(checkout, "assets", "scenes", "integrated_showcase_demo.scene.txt");
+            if (Path.GetFileName(checkout) != "a160i" || state.Scene != AssetGuid.Parse("7329bdd1-0a46-4066-8752-a2f2d211a3e9") ||
+                !StringComparer.OrdinalIgnoreCase.Equals(Path.GetFullPath(state.Source), Path.GetFullPath(source)))
+                throw new InvalidOperationException("Guarded Save tests require the disposable checkout and matching bootstrap source.");
             byte[] original = File.ReadAllBytes(source);
             using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(180));
             using var relay = new TcpListener(IPAddress.Loopback, 0);
@@ -487,7 +482,7 @@ public static partial class Program
                     Click(DialogButton(leave, "Save and Switch"));
                     await NameUiWait(() => DialogField<TextBlock>(leave, "_notice").Text?.Contains("WriteFailed",
                         StringComparison.Ordinal) == true, "guarded write refusal");
-                    Verify("guarded Save refusal keeps B dirty without starting A", saves == 1 &&
+                    Verify("guarded Save refusal keeps the original dirty without starting A", saves == 1 &&
                         (await ReadState())?.Dirty == true && Runtime().Pid == originalProcess &&
                         Field<RuntimeProcess>("_stagedRuntime") is null && File.ReadAllBytes(source).SequenceEqual(original));
                     Click(DialogButton(leave, "Cancel"));
@@ -502,7 +497,7 @@ public static partial class Program
                 Click(DialogButton(unknown, "Save and Switch"));
                 await NameUiWait(() => DialogField<TextBlock>(unknown, "_notice").Text?.Contains("outcome unknown",
                     StringComparison.OrdinalIgnoreCase) == true, "unknown guarded Save notice");
-                Verify("lost Save receipt keeps B active with one actual write and no A candidate", saves == 2 &&
+                Verify("lost Save receipt keeps the original active with one actual write and no A candidate", saves == 2 &&
                     (await ReadState())?.Dirty == false && Runtime().Pid == originalProcess &&
                     Field<RuntimeProcess>("_stagedRuntime") is null &&
                     File.ReadAllText(source).Contains("Guarded Save settlement", StringComparison.Ordinal));

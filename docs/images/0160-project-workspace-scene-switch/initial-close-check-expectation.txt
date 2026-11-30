@@ -1,0 +1,6 @@
+System.InvalidOperationException: close during startup cancels and retires only the candidate
+   at Atlantis.Editor.Tests.Program.<>c__DisplayClass182_0.<CheckSceneSwitchUi>g__Verify|1(String label, Boolean condition, String detail) in D:\a160k\src\editor_app\tests\Atlantis.Editor.Tests\SceneSwitchTests.cs:line 108
+   at Atlantis.Editor.Tests.Program.<>c__DisplayClass182_0.<<CheckSceneSwitchUi>g__CheckFinalReadAndCancellation|28>d.MoveNext() in D:\a160k\src\editor_app\tests\Atlantis.Editor.Tests\SceneSwitchTests.cs:line 415
+--- End of stack trace from previous location ---
+   at Atlantis.Editor.Tests.Program.CheckSceneSwitchUi(MainWindow window, String checkout, String evidence, List`1 checks) in D:\a160k\src\editor_app\tests\Atlantis.Editor.Tests\SceneSwitchTests.cs:line 265
+   at Atlantis.Editor.Tests.Program.SceneSwitchUiApp.<>c__DisplayClass7_0.<<OnFrameworkInitializationCompleted>b__0>d.MoveNext() in D:\a160k\src\editor_app\tests\Atlantis.Editor.Tests\SceneSwitchTests.cs:line 65

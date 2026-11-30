@@ -1,0 +1,6 @@
+System.TimeoutException: name edit Workspace A saved after switching
+   at Atlantis.Editor.Tests.Program.NameUiWait(Func`1 ready, String purpose, Int32 seconds) in D:\a160k\src\editor_app\tests\Atlantis.Editor.Tests\InspectorTests.cs:line 2442
+   at Atlantis.Editor.Tests.Program.<>c__DisplayClass182_0.<<CheckSceneSwitchUi>g__EditName|15>d.MoveNext() in D:\a160k\src\editor_app\tests\Atlantis.Editor.Tests\SceneSwitchTests.cs:line 235
+--- End of stack trace from previous location ---
+   at Atlantis.Editor.Tests.Program.CheckSceneSwitchUi(MainWindow window, String checkout, String evidence, List`1 checks) in D:\a160k\src\editor_app\tests\Atlantis.Editor.Tests\SceneSwitchTests.cs:line 327
+   at Atlantis.Editor.Tests.Program.SceneSwitchUiApp.<>c__DisplayClass7_0.<<OnFrameworkInitializationCompleted>b__0>d.MoveNext() in D:\a160k\src\editor_app\tests\Atlantis.Editor.Tests\SceneSwitchTests.cs:line 62

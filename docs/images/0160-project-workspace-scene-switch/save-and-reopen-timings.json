@@ -1,0 +1,46 @@
+[
+  {
+    "label": "Seed B from verified default receipt",
+    "milliseconds": 11367.7791,
+    "promptMilliseconds": 0,
+    "editor": 36308652,
+    "runtime": 16032,
+    "scene": "16000000-1600-4600-8600-160000000002",
+    "sessionFile": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\atlantis_editor\\20261130-221529-2a4ec1\\runtime.session.json",
+    "configure": 0,
+    "build": 0
+  },
+  {
+    "label": "Open A",
+    "milliseconds": 11933.4337,
+    "promptMilliseconds": 0,
+    "editor": 36308652,
+    "runtime": 18388,
+    "scene": "16000000-1600-4600-8600-160000000001",
+    "sessionFile": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\atlantis_editor\\20261130-222024-58162f\\runtime.session.json",
+    "configure": 0,
+    "build": 0
+  },
+  {
+    "label": "Save A and switch to B",
+    "milliseconds": 11416.6699,
+    "promptMilliseconds": 62.4836,
+    "editor": 36308652,
+    "runtime": 17292,
+    "scene": "16000000-1600-4600-8600-160000000002",
+    "sessionFile": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\atlantis_editor\\20261130-222047-0bc980\\runtime.session.json",
+    "configure": 0,
+    "build": 0
+  },
+  {
+    "label": "Reopen saved A",
+    "milliseconds": 11533.6493,
+    "promptMilliseconds": 0,
+    "editor": 36308652,
+    "runtime": 15156,
+    "scene": "16000000-1600-4600-8600-160000000001",
+    "sessionFile": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\atlantis_editor\\20261130-222701-e44c68\\runtime.session.json",
+    "configure": 0,
+    "build": 0
+  }
+]

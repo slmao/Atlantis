@@ -1,0 +1,4 @@
+  ok    building B keeps active A pinned
+  ok    admitting C releases the oldest inactive proof and retains active A
+  ok    failed A Build admission retires the old A proof and preserves C
+  FAIL  a different window's Build invalidates the retained C proof and releases its pin

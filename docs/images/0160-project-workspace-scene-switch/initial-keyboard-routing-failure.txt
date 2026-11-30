@@ -1,0 +1,4 @@
+System.TimeoutException: switch leave dialog
+   at Atlantis.Editor.Tests.Program.NameUiWait(Func`1 ready, String purpose, Int32 seconds) in D:\a160i\src\editor_app\tests\Atlantis.Editor.Tests\InspectorTests.cs:line 2452
+   at Atlantis.Editor.Tests.Program.CheckSceneSwitchUi(MainWindow window, String checkout, String evidence, List`1 checks) in D:\a160i\src\editor_app\tests\Atlantis.Editor.Tests\SceneSwitchTests.cs:line 259
+   at Atlantis.Editor.Tests.Program.SceneSwitchUiApp.<>c__DisplayClass7_0.<<OnFrameworkInitializationCompleted>b__0>d.MoveNext() in D:\a160i\src\editor_app\tests\Atlantis.Editor.Tests\SceneSwitchTests.cs:line 62

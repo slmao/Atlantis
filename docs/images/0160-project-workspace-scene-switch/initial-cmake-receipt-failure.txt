@@ -1,0 +1,12 @@
+System.InvalidOperationException: complete durable build receipt for workspace_a_0160 Succeeded: Build succeeded for this session. Reuse after restart unavailable. Could not find a part of the path 'C:\Users\Administrator\AppData\Local\AtlB\a\C570064E2B41112D\CMakeFiles\4.3.1\CMakeSystem.cmake'.
+Scene: workspace_a_0160
+Visual Studio 18 2026 · x64 · Debug
+Managed root: (none)
+Build directory: C:\Users\Administrator\AppData\Local\AtlB\a\C570064E2B41112D
+Log: C:\Users\Administrator\AppData\Local\AtlB\a\C570064E2B41112D\build.log
+Runtime: C:\Users\Administrator\AppData\Local\AtlB\a\C570064E2B41112D\src\runtime\Debug\atlantis_runtime.exe
+   at Atlantis.Editor.Tests.Program.<>c__DisplayClass182_0.<CheckSceneSwitchUi>g__Verify|1(String label, Boolean condition, String detail) in D:\a160i\src\editor_app\tests\Atlantis.Editor.Tests\SceneSwitchTests.cs:line 102
+   at Atlantis.Editor.Tests.Program.<>c__DisplayClass182_0.<<CheckSceneSwitchUi>g__Build|9>d.MoveNext() in D:\a160i\src\editor_app\tests\Atlantis.Editor.Tests\SceneSwitchTests.cs:line 135
+--- End of stack trace from previous location ---
+   at Atlantis.Editor.Tests.Program.CheckSceneSwitchUi(MainWindow window, String checkout, String evidence, List`1 checks) in D:\a160i\src\editor_app\tests\Atlantis.Editor.Tests\SceneSwitchTests.cs:line 238
+   at Atlantis.Editor.Tests.Program.SceneSwitchUiApp.<>c__DisplayClass7_0.<<OnFrameworkInitializationCompleted>b__0>d.MoveNext() in D:\a160i\src\editor_app\tests\Atlantis.Editor.Tests\SceneSwitchTests.cs:line 62

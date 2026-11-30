@@ -64,10 +64,7 @@ public sealed partial class MainWindow
         internal void Retire() { _retired = true; _pending.Clear(); }
     }
 
-    private bool ActiveWorkspaceScene(SavedSceneIdentity identity) =>
-        _activeSavedScene == identity || _savedWorkspace is { } workspace &&
-        _documentState.State is { Provenance: Atlantis.Gameplay.Authoring.Provenance.HandAuthored } document &&
-        document.Scene == new AssetGuid(identity.Scene) && workspace.IsSavedSource(identity, document.Source);
+    private bool ActiveWorkspaceScene(SavedSceneIdentity identity) => _activeSavedScene == identity;
 
     private bool CanOpenSelectedHere() => _savedWorkspace is not null &&
         _hereEligibility is { Build: { } build, Identity: { } identity } &&

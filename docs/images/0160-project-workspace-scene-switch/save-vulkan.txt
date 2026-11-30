@@ -1,0 +1,4 @@
+Seed B from verified default receipt PID=16032 layer insertions=2 validation diagnostics=0
+Open A PID=18388 layer insertions=2 validation diagnostics=0
+Save A and switch to B PID=17292 layer insertions=2 validation diagnostics=0
+Reopen saved A PID=15156 layer insertions=2 validation diagnostics=0

@@ -1,0 +1,994 @@
+  ok    the vectors file has LF line endings
+  ok    matrices.bistro_like.1.778: view and projection
+  ok    matrices.bistro_like.1.000: view and projection
+  ok    matrices.bistro_like.0.750: view and projection
+  ok    matrices.tilted.1.778: view and projection
+  ok    matrices.tilted.1.000: view and projection
+  ok    matrices.tilted.0.750: view and projection
+  ok    matrices.straight_up.1.778: no matrices (degenerate)
+  ok    matrices.straight_up.1.000: no matrices (degenerate)
+  ok    matrices.straight_up.0.750: no matrices (degenerate)
+  ok    ray.bistro_like.0.00.0.00: origin and direction
+  ok    ray.bistro_like.-1.00.-1.00: origin and direction
+  ok    ray.bistro_like.0.75.0.50: origin and direction
+  ok    ray.bistro_like.-0.30.0.90: origin and direction
+  ok    ray.tilted.0.00.0.00: origin and direction
+  ok    ray.tilted.-1.00.-1.00: origin and direction
+  ok    ray.tilted.0.75.0.50: origin and direction
+  ok    ray.tilted.-0.30.0.90: origin and direction
+  ok    navigation.bistro_like after reset: pose and pivot
+  ok    navigation.bistro_like after orbit: pose and pivot
+  ok    navigation.bistro_like after orbit: pose and pivot
+  ok    navigation.bistro_like after dolly: pose and pivot
+  ok    navigation.bistro_like after orbit: pose and pivot
+  ok    navigation.bistro_like after dolly: pose and pivot
+  ok    navigation.bistro_like after dolly: pose and pivot
+  ok    navigation.tilted after reset: pose and pivot
+  ok    navigation.tilted after orbit: pose and pivot
+  ok    navigation.tilted after orbit: pose and pivot
+  ok    navigation.tilted after dolly: pose and pivot
+  ok    navigation.tilted after orbit: pose and pivot
+  ok    navigation.tilted after dolly: pose and pivot
+  ok    navigation.tilted after dolly: pose and pivot
+  ok    navigation.straight_up after reset: pose and pivot
+  ok    navigation.straight_up after orbit: pose and pivot
+  ok    navigation.straight_up after orbit: pose and pivot
+  ok    navigation.straight_up after dolly: pose and pivot
+  ok    navigation.straight_up after orbit: pose and pivot
+  ok    navigation.straight_up after dolly: pose and pivot
+  ok    navigation.straight_up after dolly: pose and pivot
+  ok    navigation_full.bistro_like after look: pose, pivot, distance, fly speed, yaw and pitch
+  ok    navigation_full.bistro_like after pan: pose, pivot, distance, fly speed, yaw and pitch
+  ok    navigation_full.bistro_like after dollyDrag: pose, pivot, distance, fly speed, yaw and pitch
+  ok    navigation_full.bistro_like after fly: pose, pivot, distance, fly speed, yaw and pitch
+  ok    navigation_full.bistro_like after flyFast: pose, pivot, distance, fly speed, yaw and pitch
+  ok    navigation_full.bistro_like after scaleFlySpeed: pose, pivot, distance, fly speed, yaw and pitch
+  ok    navigation_full.bistro_like after fly: pose, pivot, distance, fly speed, yaw and pitch
+  ok    navigation_full.bistro_like after frame: pose, pivot, distance, fly speed, yaw and pitch
+  ok    navigation_full.bistro_like after look: pose, pivot, distance, fly speed, yaw and pitch
+  ok    navigation_full.bistro_like after frame: pose, pivot, distance, fly speed, yaw and pitch
+  ok    navigation_full.bistro_like after scaleFlySpeed: pose, pivot, distance, fly speed, yaw and pitch
+  ok    navigation_full.bistro_like after orbit: pose, pivot, distance, fly speed, yaw and pitch
+  ok    navigation_full.tilted after look: pose, pivot, distance, fly speed, yaw and pitch
+  ok    navigation_full.tilted after pan: pose, pivot, distance, fly speed, yaw and pitch
+  ok    navigation_full.tilted after dollyDrag: pose, pivot, distance, fly speed, yaw and pitch
+  ok    navigation_full.tilted after fly: pose, pivot, distance, fly speed, yaw and pitch
+  ok    navigation_full.tilted after flyFast: pose, pivot, distance, fly speed, yaw and pitch
+  ok    navigation_full.tilted after scaleFlySpeed: pose, pivot, distance, fly speed, yaw and pitch
+  ok    navigation_full.tilted after fly: pose, pivot, distance, fly speed, yaw and pitch
+  ok    navigation_full.tilted after frame: pose, pivot, distance, fly speed, yaw and pitch
+  ok    navigation_full.tilted after look: pose, pivot, distance, fly speed, yaw and pitch
+  ok    navigation_full.tilted after frame: pose, pivot, distance, fly speed, yaw and pitch
+  ok    navigation_full.tilted after scaleFlySpeed: pose, pivot, distance, fly speed, yaw and pitch
+  ok    navigation_full.tilted after orbit: pose, pivot, distance, fly speed, yaw and pitch
+  ok    project.-18.0.1.0.18.0: NDC and view depth
+  ok    project.-10.0.4.0.9.5: NDC and view depth
+  ok    project.-30.0.1.7.30.0: NDC and view depth
+  ok    the vectors have their cases (9 matrices, 8 rays, 3 navigations)
+  ok    focus centers the mixed selection
+  ok    both corners fit the actual aspect
+  ok    focus centers the mixed selection
+  ok    both corners fit the actual aspect
+  ok    direction preserves pivot and canonical forward Front
+  ok    orbit after Front
+  ok    direction preserves pivot and canonical forward Back
+  ok    orbit after Back
+  ok    direction preserves pivot and canonical forward Left
+  ok    orbit after Left
+  ok    direction preserves pivot and canonical forward Right
+  ok    orbit after Right
+  ok    direction preserves pivot and canonical forward Top
+  ok    orbit after Top
+  ok    direction preserves pivot and canonical forward Bottom
+  ok    orbit after Bottom
+  ok    off-origin coincident selection
+  ok    collapsed viewport refused
+  ok    finite extreme clip failure
+  ok    finite eye whose eye-plus-forward collapses
+  ok    establish previous Right camera
+  ok    wheel and orbit after delayed clear use the fresh scene camera in input order
+  ok    motion projection stays unsettled while the next frame boundary is held
+  ok    only the settled replacement camera is published for picking
+  ok    material binding review round-trips exact identities
+  ok    material binding review rejects a different slot, identical destination or oversized handoff
+  ok    Street Corner reproduces the frozen camera and lens
+  ok    Street Corner rejects a navigation excursion
+  ok    Street Corner rejects a different aspect
+  ok    Storefront Terrace reproduces the frozen camera and lens
+  ok    Storefront Terrace rejects a navigation excursion
+  ok    Storefront Terrace rejects a different aspect
+  ok    legacy frame without exposure
+  ok    frame preserves measured zero EV
+  ok    frame rejects malformed exposure null
+  ok    frame rejects malformed exposure "nan"
+  ok    frame rejects malformed exposure "inf"
+  ok    frame rejects malformed exposure "0"
+  ok    frame rejects malformed exposure 1e40
+  ok    Bistro pair accepts a confirmed current projection
+  ok    Bistro pair requires projection evidence
+  ok    Bistro pair refuses a newer commit on the previous projection
+  ok    Bistro pair refuses the wrong Runtime generation
+  ok    Bistro pair refuses Failed
+  ok    Bistro pair refuses Pending
+  ok    Bistro pair refuses Superseded
+  ok    Bistro After accepts a later revision at the same active camera
+  ok    Bistro After refuses the same projection or another camera or document
+  ok    bookmark matches exact non-widescreen projection
+  ok    bookmark refuses excess pixels and a degenerate pose
+  ok    bookmark store preserves all typed view values
+  ok    bookmark store rejects a stale writer
+  ok    case collision requires confirmation
+  ok    native replace refusal is recoverable
+  ok    failed replacement preserves the winning bytes and cleans staging
+  ok    explicit replacement preserves bookmark identity
+  ok    invalid UTF-8 is a diagnosable bookmark read failure
+  ok    invalid UTF-8 refuses bookmark writes
+  ok    invalid UTF-8 refuses bookmark removal
+  ok    invalid UTF-8 preserves the original bytes without staging a new file
+  ok    incomplete surrogate is a diagnosable bookmark read failure
+  ok    incomplete surrogate refuses bookmark writes
+  ok    incomplete surrogate refuses bookmark removal
+  ok    incomplete surrogate preserves the original bytes without staging a new file
+  ok    bookmark identity separates another scene GUID
+  ok    bookmark identity separates another source even with the same scene GUID
+  ok    explicit remove affects only its bookmark
+  ok    unsupported store refuses overwrite
+  ok    failed store validation preserves original bytes
+  ok    statistics includes the selected root and its descendants regardless of Hierarchy display
+  ok    invalid roster cannot settle subtree scope
+  ok    statistics counts geometry per instance and texture payload once per GUID
+  ok    incomplete statistics retains the proven missing field without converting an unread binding into a diagnosis
+  ok    number mixed root and child selection in depth-first order rather than document slots
+  ok    an unchanged row retains its ordinal without adding a write
+  ok    validate the exact UTF-8 suffix budget and preserve printable prefix input
+  ok    hidden rows prevent a confirmable preview
+  ok    drag report: one drag, two writes
+  ok    drag report: gaps at the press and release are transitions
+  ok    drag report: gaps inside the drag
+  ok    drag report: gaps outside are idle
+  ok    drag report: the longest gap and the count over 100 ms
+  ok    drag report: Runtime frame time and latency in frames
+  ok    gizmo: the pick is selected, one group
+  ok    gizmo: anchored at the matrix's translation, 80 pixels per unit
+  ok    gizmo: three on-top 3-pixel axis segments in E1's axis colours
+  ok    gizmo: each axis's cone tip, 10 pixels long and 5 wide each side, 16 on-top triangles
+  ok    gizmo: under the C++ model's camera, each axis is drawn along E1's handle direction
+  ok    gizmo: head-on, the X and Y axes are 80 pixels long with their tips at 90
+  ok    picking_vectors.jsonl has LF line endings
+  ok    pixel.-18: pixel
+  ok    pixel.-10: pixel
+  ok    pixel.-30: pixel
+  ok    ray.12: origin and direction
+  ok    ray.652: origin and direction
+  ok    ray.1100: origin and direction
+  ok    marker.0: the picked marker
+  ok    marker.1: the picked marker
+  ok    marker.2: the picked marker
+  ok    marker.3: the picked marker
+  ok    marker.4: the picked marker
+  ok    marker.5: the picked marker
+  ok    marker.6: the picked marker
+  ok    marker.7: the picked marker
+  ok    marker.8: the picked marker
+  ok    marker.9: the picked marker
+  ok    marker.10: the picked marker
+  ok    marker.11: the picked marker
+  ok    picking vectors have their marker cases (12)
+  ok    gizmo_vectors.jsonl has LF line endings
+  ok    decompose.identity: translation, rotation, scale and recomposed
+  ok    decompose.rotated: translation, rotation, scale and recomposed
+  ok    decompose.reflected: translation, rotation, scale and recomposed
+  ok    decompose.sheared: no TRS form
+  ok    decompose.degenerate: no TRS form
+  ok    decompose.projective: no TRS form
+  ok    drag.rotated.translate.world.0: axis direction and drag matrices
+  ok    drag.rotated.translate.world.1: axis direction and drag matrices
+  ok    drag.rotated.translate.world.2: axis direction and drag matrices
+  ok    drag.rotated.translate.local.0: axis direction and drag matrices
+  ok    drag.rotated.translate.local.1: axis direction and drag matrices
+  ok    drag.rotated.translate.local.2: axis direction and drag matrices
+  ok    drag.rotated.rotate.world.0: axis direction and drag matrices
+  ok    drag.rotated.rotate.world.1: axis direction and drag matrices
+  ok    drag.rotated.rotate.world.2: axis direction and drag matrices
+  ok    drag.rotated.rotate.local.0: axis direction and drag matrices
+  ok    drag.rotated.rotate.local.1: axis direction and drag matrices
+  ok    drag.rotated.rotate.local.2: axis direction and drag matrices
+  ok    drag.rotated.scale.world.0: axis direction and drag matrices
+  ok    drag.rotated.scale.world.1: axis direction and drag matrices
+  ok    drag.rotated.scale.world.2: axis direction and drag matrices
+  ok    drag.rotated.scale.local.0: axis direction and drag matrices
+  ok    drag.rotated.scale.local.1: axis direction and drag matrices
+  ok    drag.rotated.scale.local.2: axis direction and drag matrices
+  ok    drag.reflected.translate.world.0: axis direction and drag matrices
+  ok    drag.reflected.translate.world.1: axis direction and drag matrices
+  ok    drag.reflected.translate.world.2: axis direction and drag matrices
+  ok    drag.reflected.translate.local.0: axis direction and drag matrices
+  ok    drag.reflected.translate.local.1: axis direction and drag matrices
+  ok    drag.reflected.translate.local.2: axis direction and drag matrices
+  ok    drag.reflected.rotate.world.0: axis direction and drag matrices
+  ok    drag.reflected.rotate.world.1: axis direction and drag matrices
+  ok    drag.reflected.rotate.world.2: axis direction and drag matrices
+  ok    drag.reflected.rotate.local.0: axis direction and drag matrices
+  ok    drag.reflected.rotate.local.1: axis direction and drag matrices
+  ok    drag.reflected.rotate.local.2: axis direction and drag matrices
+  ok    drag.reflected.scale.world.0: axis direction and drag matrices
+  ok    drag.reflected.scale.world.1: axis direction and drag matrices
+  ok    drag.reflected.scale.world.2: axis direction and drag matrices
+  ok    drag.reflected.scale.local.0: axis direction and drag matrices
+  ok    drag.reflected.scale.local.1: axis direction and drag matrices
+  ok    drag.reflected.scale.local.2: axis direction and drag matrices
+  ok    snap.translate: snapped amounts
+  ok    snap.rotate: snapped amounts
+  ok    snap.scale: snapped amounts
+  ok    handles.oblique.identity.translate: handles, grabs and drag amounts
+  ok    handles.oblique.identity.rotate: handles, grabs and drag amounts
+  ok    handles.oblique.identity.scale: handles, grabs and drag amounts
+  ok    handles.oblique.rotated.translate: handles, grabs and drag amounts
+  ok    handles.oblique.rotated.rotate: handles, grabs and drag amounts
+  ok    handles.oblique.rotated.scale: handles, grabs and drag amounts
+  ok    handles.head_on.identity.translate: handles, grabs and drag amounts
+  ok    handles.head_on.identity.rotate: handles, grabs and drag amounts
+  ok    handles.head_on.identity.scale: handles, grabs and drag amounts
+  ok    handles.head_on.rotated.translate: handles, grabs and drag amounts
+  ok    handles.head_on.rotated.rotate: handles, grabs and drag amounts
+  ok    handles.head_on.rotated.scale: handles, grabs and drag amounts
+  ok    gizmo vectors have their cases (216 drags, 108 grabs)
+  ok    world_matrix_vectors.jsonl has LF line endings
+  ok    world.chain: every node's world matrix
+  ok    world.non_uniform_parent: every node's world matrix
+  ok    world.siblings_and_reflection: every node's world matrix
+  ok    world matrix vectors have their scenes (3)
+  ok    history_transcripts.jsonl has LF line endings
+  ok    history undo_redo step 0 (edit): result, submissions and state
+  ok    history undo_redo step 1 (update): result, submissions and state
+  ok    history undo_redo step 2 (undo): result, submissions and state
+  ok    history undo_redo step 3 (update): result, submissions and state
+  ok    history undo_redo step 4 (redo): result, submissions and state
+  ok    history undo_redo step 5 (update): result, submissions and state
+  ok    history undo_redo step 6 (undo): result, submissions and state
+  ok    history undo_redo step 7 (update): result, submissions and state
+  ok    history undo_redo step 8 (undo): result, submissions and state
+  ok    history undo_redo step 9 (redo): result, submissions and state
+  ok    history undo_redo step 10 (update): result, submissions and state
+  ok    history waiting_and_new_edit_clears_redo step 0 (edit): result, submissions and state
+  ok    history waiting_and_new_edit_clears_redo step 1 (undo): result, submissions and state
+  ok    history waiting_and_new_edit_clears_redo step 2 (update): result, submissions and state
+  ok    history waiting_and_new_edit_clears_redo step 3 (edit): result, submissions and state
+  ok    history waiting_and_new_edit_clears_redo step 4 (update): result, submissions and state
+  ok    history waiting_and_new_edit_clears_redo step 5 (undo): result, submissions and state
+  ok    history waiting_and_new_edit_clears_redo step 6 (update): result, submissions and state
+  ok    history waiting_and_new_edit_clears_redo step 7 (undo): result, submissions and state
+  ok    history waiting_and_new_edit_clears_redo step 8 (update): result, submissions and state
+  ok    history waiting_and_new_edit_clears_redo step 9 (redo): result, submissions and state
+  ok    history waiting_and_new_edit_clears_redo step 10 (update): result, submissions and state
+  ok    history waiting_and_new_edit_clears_redo step 11 (edit): result, submissions and state
+  ok    history waiting_and_new_edit_clears_redo step 12 (update): result, submissions and state
+  ok    history waiting_and_new_edit_clears_redo step 13 (redo): result, submissions and state
+  ok    history changed_elsewhere step 0 (edit): result, submissions and state
+  ok    history changed_elsewhere step 1 (edit): result, submissions and state
+  ok    history changed_elsewhere step 2 (update): result, submissions and state
+  ok    history changed_elsewhere step 3 (external): result, submissions and state
+  ok    history changed_elsewhere step 4 (undo): result, submissions and state
+  ok    history changed_elsewhere step 5 (undo): result, submissions and state
+  ok    history changed_elsewhere step 6 (update): result, submissions and state
+  ok    history changed_elsewhere step 7 (external): result, submissions and state
+  ok    history changed_elsewhere step 8 (redo): result, submissions and state
+  ok    history invalidation_and_refusal step 0 (edit): result, submissions and state
+  ok    history invalidation_and_refusal step 1 (edit): result, submissions and state
+  ok    history invalidation_and_refusal step 2 (update): result, submissions and state
+  ok    history invalidation_and_refusal step 3 (invalidate): result, submissions and state
+  ok    history invalidation_and_refusal step 4 (update): result, submissions and state
+  ok    history invalidation_and_refusal step 5 (undo): result, submissions and state
+  ok    history invalidation_and_refusal step 6 (update): result, submissions and state
+  ok    history invalidation_and_refusal step 7 (refuse_next): result, submissions and state
+  ok    history invalidation_and_refusal step 8 (redo): result, submissions and state
+  ok    history invalidation_and_refusal step 9 (update): result, submissions and state
+  ok    history invalidation_and_refusal step 10 (invalidate): result, submissions and state
+  ok    history invalidation_and_refusal step 11 (update): result, submissions and state
+  ok    history invalidation_and_refusal step 12 (undo): result, submissions and state
+  ok    history empty_edit_and_clear step 0 (edit): result, submissions and state
+  ok    history empty_edit_and_clear step 1 (undo): result, submissions and state
+  ok    history empty_edit_and_clear step 2 (edit): result, submissions and state
+  ok    history empty_edit_and_clear step 3 (update): result, submissions and state
+  ok    history empty_edit_and_clear step 4 (clear): result, submissions and state
+  ok    history empty_edit_and_clear step 5 (undo): result, submissions and state
+  ok    history transcripts have their steps (53)
+  ok    adjacency filters by parent, including root
+  ok    order delta swaps only the two slots and keeps identity
+  ok    inconsistent delta suspends order
+  ok    an unsynchronized tree defers both order deltas pending a snapshot
+  ok    snapshot covers a queued lifecycle event once and retires both order deltas
+  ok    new relative delta applies once after the snapshot
+  ok    batch selection has no single target
+  ok    selection beyond the cap preserves the existing selection
+  ok    common fields intersect components and a mixed value is not input
+  ok    a value changed away and back invalidates the draft but preserves its component incarnation
+  ok    same GUID replacement conflicts with replay
+  ok    destroyed selected incarnation is removed
+  ok    hierarchy: roots, children and descendants in the document's order
+  ok    hierarchy: a GUID prefix and the component kinds, Transform first
+  ok    names: labels preserve exact Unicode/quotes/slashes and GUID selection/order
+  ok    names: an observed external rename refuses a stale draft
+  ok    names: identical text submits nothing and invalid text is refused
+  ok    names: duplicate display names remain separate GUID nodes
+  ok    names: empty restores the existing fallback label
+  ok    fake document: a CreateNode listing the Transform is refused, as the real session's
+  ok    hierarchy: create appends a node with a Transform under the parent, in one transaction
+  ok    hierarchy: destroying a subtree destroys every descendant and clears the active camera among them
+  ok    hierarchy: the subtree is gone in one transaction
+  ok    selection: a node destroyed (by any client) is deselected
+  ok    hierarchy: a bare DestroyNode orphaning a child is refused, nothing changes
+  ok    reparent (J4): under a parent scaled (1, 1, 0.25) and rotated, refused with its reason, the document unchanged
+  ok    reparent (J4): under a uniformly scaled, rotated parent the node's world matrix is kept
+  ok    reparent: back to the root keeps the world matrix
+  ok    reparent: a node under its own descendant is refused
+  ok    reparent: unreadable ancestor has no default fallback
+  ok    reparent: stale source, same or missing parent, singular and non-finite inputs refuse
+  ok    reparent: an Euler recompose outside the world tolerance refuses
+  ok    reparent: one batch preserves reflected source, descendant placement and identities
+  ok    reparent: one Undo submits the recorded parent and local values
+  ok    reparent: one Redo reuses the same identities
+  ok    reparent: redo restores the exact recorded local Transform
+  ok    reparent: an external local edit refuses Undo without a submission
+  ok    transform math: a matrix decomposes to a local Transform that composes back (reflection kept)
+  ok    viewport hide node preserves descendants
+  ok    viewport subtree membership deduplicates overlapping roots
+  ok    isolation preserves manual hides and visible pick locks
+  ok    exit isolation retains manual sets and restore clears them without selection
+  ok    empty selection cannot replace viewport isolation
+  ok    Hierarchy filter matches both criteria and keeps ancestry, row identity and document order
+  ok    Hierarchy filter omits unrelated descendants and does not search labels or GUID prefixes
+  ok    Hierarchy filter shows unnamed nodes for component-only and blank searches
+  ok    Hierarchy filter does not inherit a component from the parent
+  ok    Hierarchy component choices include known components and omit nested structs
+  ok    Light kind is read through the authoring enum schema and only for Light components
+  ok    Light kind composes with name and component; ancestors and hidden lights are excluded from selection
+  ok    Light filter returns no match for conflicting criteria
+  ok    Light matching is ordered and scoped to the current filter
+  ok    Unnamed lights match by their authoring kind
+  ok    Partial light read preserves known results but refuses selection
+  ok    Hierarchy Locate prefers the first hidden selection without mutating membership
+  ok    Hierarchy Locate uses document order and treats context as visible
+  ok    Hierarchy intent changes only with an effective criterion
+  ok    Hierarchy scroll anchor follows its live row across a reparent
+  ok    Hierarchy worker match sees an external rename
+  ok    Hierarchy projection drops a path when its last match is removed
+  ok    Hierarchy projection follows component creation
+  ok    only direct name matches receive the duplicate context
+  ok    identical paths retain distinct GUID and row identity
+  ok    root and nested paths use the accepted parent chain
+  ok    ancestor rename invalidates a captured path and the current row labels unnamed parents
+  ok    reparent cannot retarget a captured result
+  ok    viewport action refuses a stale row even if its GUID was reused
+  ok    Hierarchy scroll anchors do not follow replacements with the same GUID
+  ok    same GUID and identical restored path still refuse a replaced node
+  ok    Hierarchy scroll falls back to the top after a new document
+  ok    Light matching refuses stale occurrences even when node GUIDs and kinds still match
+  ok    selection history deduplicates current identity
+  ok    selection history retains repeat visits and avoids no-op destinations
+  ok    Back from no selection starts at the cursor
+  ok    Back leaves the old visit reachable through Forward
+  ok    a new explicit visit invalidates old forward and held cursor
+  ok    history distinguishes GUID reuse and another document lifetime
+  ok    confirmed reopens reset both directions
+  ok    selection history caps retained visits at 64
+  ok    preset composes one node and no active-camera write: Empty
+  ok    preset composes one node and no active-camera write: Camera
+  ok    preset composes one node and no active-camera write: DirectionalLight
+  ok    preset composes one node and no active-camera write: PointLight
+  ok    preset composes one node and no active-camera write: Cube
+  ok    preset composes one node and no active-camera write: Sphere
+  ok    preset composes one node and no active-camera write: Plane
+  ok    preset composes one node and no active-camera write: UnnamedRoot
+  ok    preset composes one node and no active-camera write: EmptyChild
+  ok    camera sets a valid lens and retains the nested defaults
+  ok    directional and point presets supply a usable angle or positive range
+  ok    shape binds its stock mesh and leaves material absent
+  ok    missing catalog/schema or parent fails closed
+  ok    stock Mesh eligibility checks both the catalog GUID and type
+  ok    repeated named presets preserve the label and use distinct root identities
+  ok    named and legacy menu eligibility follows document and selection
+  ok    preset Undo settles through its callback, not the pipelined legacy history path
+  ok    pre-send replay refusal keeps the retryable entry
+  ok    unverified replay never moves history or automatically applies
+  ok    camera guide uses the selected lens, actual aspect and twelve depth-tested edges
+  ok    scale and roll that preserve forward do not change the Runtime camera basis
+  ok    translated rotated subject moves the frustum with its authored camera
+  ok    camera rejects its vertical basis while a vertical directional light still forms an arrow
+  ok    unusable camera lens and overflow never produce partial geometry
+  ok    point guide matches the authored radius around the world position
+  ok    point guide rejects collapsed and invalid circles
+  ok    missing camera fields omit only that guide; ancestor scale moves the point center without scaling its radius
+  ok    the model can compose complete camera and point inputs in a synthetic dual-component fixture
+  ok    missing ancestor property omits guides without substituting an identity transform
+  ok    collapsed drawable suppresses guide input
+  ok    guide ancestor traversal stops at the 64 node budget
+  ok    guide composition preserves ordinary selection and uses at most 84 segments
+  ok    leave: a matching persisted revision establishes saved content
+  ok    leave: clean Undo does not prove a particular save
+  ok    leave: repeated numeric revision in another open is stale
+  ok    leave: disconnect is distinct from no document
+  ok    leave: an external edit to another field does not invalidate the draft
+  ok    leave: an external write and restore preserve the invalidated draft as a separate copy
+  ok    leave: retained stale text requires confirmation even when the source matches again
+  ok    leave: confirmed leave clears the copy without changing persistence
+  ok    duplicate: long-name fixture
+  ok    duplicate: an unreadable optional field is distinct from Absent
+  ok    duplicate: fresh IDs, original relative order, remapped parent, UTF-8 name and existing active camera
+  ok    duplicate: one batch preserves all intended state and appends the root after its siblings
+  ok    duplicate: the postcondition distinguishes signed-zero payloads
+  ok    duplicate: the whole copy has one undo
+  ok    duplicate: undo removes both copies, redo is available
+  ok    duplicate: redo preserves the same identities and payload
+  ok    duplicate: active-camera conflict is settled by the host
+  ok    duplicate: removing an externally activated camera is refused atomically
+  ok    duplicate: a settled undo makes redo available
+  ok    duplicate: redo branch exists before a new edit
+  ok    duplicate: an unrecordable new edit still invalidates redo
+  ok    duplicate: undo refuses an external child without submitting
+  ok    duplicate: 64 nodes including an unnamed scene root are eligible
+  ok    duplicate: 65 nodes are refused before field reads or submission
+  ok    batch duplicate deduplicates through an intermediate and preserves interleaved document order
+  ok    multi-selection with one effective root retains the guarded path
+  ok    forward replay accepted
+  ok    forward replay accepted
+  ok    both batches undo independently
+  ok    verified local recreation preserves dependent redo by GUID and slot
+  ok    legacy order invalidation leaves guarded entries for replay's own boundary check
+  ok    externally replaced copy refuses whole undo without sending
+  ok    batch limit applies to the union
+  ok    65 unique nodes refuse before reading leaves
+  ok    group adds one root with an ordinal name and the complete ordered group
+  ok    group append is revision-guarded and uses explicit ordered identities
+  ok    group preserves internal links after every node has been created
+  ok    the absent material override is preserved
+  ok    one Undo removes the complete append
+  ok    Redo reuses all GUIDs and values
+  ok    a retired Assets intent cannot be reused for a queued add
+  ok    prefab adds the two template nodes without an extra wrapper
+  ok    prefab keeps order and child labels and verifies the root origin on creation
+  ok    prefab Undo removes the block and Redo uses the same identities and source
+  ok    apply: one in flight, later requests wait
+  ok    apply: at Applied, the waiting requests coalesce into one more
+  ok    apply: settled, generation shown
+  ok    apply: under a pause the reload is pending
+  ok    apply: a refused apply is shown with its reason
+  ok    apply: the next request retries
+  ok    commit: a refused transaction sends no apply
+  ok    commit: an accepted transaction sends its apply with it
+  ok    commit: while an apply is in flight the next one waits
+  ok    commit: the waiting apply is issued at Applied
+  ok    commit: a refused apply is shown as Failed
+  ok    outcome: document/history settles before reload
+  ok    outcome: Runtime failure has no authoring event
+  ok    outcome: event-independent failure releases waiter and retains committed history
+  ok    outcome: suspended Undo submits document only
+  ok    outcome: suspended Redo submits document only
+  ok    outcome: ordinary repair cannot bypass suspension through CommitAndApply
+  ok    outcome: explicit retry snapshots latest once, duplicates disabled, pause retained
+  ok    outcome: matching current projection restores preview without clearing history
+  ok    outcome: synchronous refusal cannot borrow the previous apply identity or erase history
+  ok    outcome: failed apply drops automatic coalesced retry
+  ok    outcome: recovery success issues one local follow-up requiring another Step
+  ok    outcome: final current follow-up exits recovery
+  ok    outcome: historical Applied cannot end recovery after external projection/revision moved
+  ok    outcome: historical success remains immutable
+  ok    outcome: queued local recovery does not auto-apply after an external revision advance
+  ok    outcome: explicit retry is available after rejecting the stale follow-up
+  ok    outcome: queued local recovery does not auto-apply after an external projection change
+  ok    outcome: explicit retry is available after rejecting the stale follow-up
+  ok    sibling swap: retain the pending owned receipt
+  ok    sibling swap: old receipt settles without applying a coalesced revision
+  ok    sibling swap: subsequent document edits still require explicit Apply
+  ok    sibling swap: explicit Retry snapshots the current revision once
+  ok    sibling swap: explicit recovery resumes ordinary editing
+  ok    sibling swap: retain the pending owned receipt
+  ok    sibling swap: old receipt settles without applying a coalesced revision
+  ok    sibling swap: subsequent document edits still require explicit Apply
+  ok    sibling swap: explicit Retry snapshots the current revision once
+  ok    sibling swap: explicit recovery resumes ordinary editing
+  ok    sibling swap: retain the pending owned receipt
+  ok    sibling swap: old receipt settles without applying a coalesced revision
+  ok    sibling swap: subsequent document edits still require explicit Apply
+  ok    sibling swap: explicit Retry snapshots the current revision once
+  ok    sibling swap: explicit recovery resumes ordinary editing
+  ok    sibling swap: retain the pending owned receipt
+  ok    sibling swap: old receipt settles without applying a coalesced revision
+  ok    sibling swap: subsequent document edits still require explicit Apply
+  ok    sibling swap: explicit Retry snapshots the current revision once
+  ok    sibling swap: explicit recovery resumes ordinary editing
+  ok    outcome: another client's same-revision apply supersedes, never becomes this caller's receipt
+  ok    outcome: unknown is not failure/success or a permanently busy waiter
+  ok    outcome: global latest cannot silently recover ownership or resubmit unknown work
+  ok    outcome: Reopen does not cancel old snapshot or let its late success settle reopened document
+  ok    outcome: Applied before Reopen in one batch cannot issue a coalesced request for the reopened document
+  ok    outcome: RuntimeStopped requires a new Runtime, no in-place retry
+  ok    outcome: readiness observes shared failure without adopting identity or changing document
+  ok    outcome: uncommitted gesture starts on valid basis
+  ok    outcome: recovery abandons active gesture and late release without stale-World rollback
+  ok    tasks: a foreign typed receipt and an ID without admission cannot settle a same-name attempt
+  ok    tasks: an expired lookup preserves the accepted receipt and becomes unknown
+  ok    tasks: a matched publication settles its own row in place and remains proven after older running status
+  ok    tasks: clipboard projection distinguishes published and active generation and identifies the asset and job
+  ok    tasks: only active generation evidence confirms activation
+  ok    tasks: proven unsent, refusal and unknown are distinct
+  ok    tasks: disconnect retains proven results and disables navigation
+  ok    tasks: session replacement clears retained rows
+  ok    tasks: 32 settled rows and already outstanding work in stable start order
+  ok    tasks: an external latest Apply never creates a local row
+  ok    tasks: paused status is distinguishable and commit proof accompanies the exact local Apply
+  ok    tasks: Apply failure keeps commit proof and the independently matched reload error
+  ok    tasks: lost result never resends a coalesced Apply or relabels the prior failure
+  ok    tasks: outstanding rows from a replaced document are retired while retained for inspection
+  ok    tasks: losing an admission reply yields an unknown row without borrowing an identity or resending
+  ok    tasks: coalescing does not create a row before the second send
+  ok    tasks: the first Apply settles before the coalesced Apply creates a new row
+  ok    tasks: fatal Apply failure carries no promise of the previous Runtime projection
+  ok    mesh add plans one initialized Renderable
+  ok    mesh add requires the authoring schema field
+  ok    mesh add is one structural step restoring the same GUID
+  ok    mesh add does not capture externally changed state as its own
+  ok    mesh add redo refuses an external node with the same GUID
+  ok    settled mesh edits coalesce during pending apply
+  ok    settled mesh edit waits during apply suspension
+  ok    explicit Retry applies without creating another node
+  ok    inspector: every field of every component, Transform first, in descriptor order
+  ok    inspector: each field's editor kind and the value as it shows it (enums by name)
+  ok    inspector: an absent optional field shows empty
+  ok    inspector: a nested struct is expanded in place, its leaf labelled by its path
+  ok    inspector: a read-only field is not editable
+  ok    inspector: a commit is one SetProperty of the parsed value
+  ok    inspector: the document accepts it
+  ok    inspector: the refreshed field shows the committed value
+  ok    inspector: a value equal to the current one is not a commit
+  ok    inspector: text that is not a number is refused with its reason
+  ok    inspector: a vector with the wrong count is refused
+  ok    inspector: a vector commits (spaces or commas)
+  ok    inspector: an enum commits by name
+  ok    inspector: an enum shows its name, accepts its number, and lists its choices on a bad name
+  ok    inspector: a read-only field cannot be committed
+  ok    inspector: an unknown field is refused
+  ok    inspector: an optional field is set
+  ok    inspector: it shows present, and offers its clear
+  ok    inspector: empty text clears an optional field
+  ok    inspector: cleared, and a clear of a non-optional field is refused
+  ok    inspector: a value changed elsewhere shows after a refresh (the field reverts to the document)
+  ok    inspector: the addable components are the schema's top-level ones the node lacks
+  ok    inspector: add component is one command
+  ok    inspector: the new component's fields appear
+  ok    inspector: the Transform cannot be removed
+  ok    inspector: remove component is one command
+  ok    inspector: the removed component's fields are gone
+  ok    inspector: nothing selected shows nothing
+  ok    post processing groups contain exactly the eight camera leaves
+  ok    post processing snapshots pin the addressed node, component and field stamps
+  ok    post processing returning to a prior GUID requires a fresh view and draft
+  ok    legacy post processing remains read-only
+  ok    rebuilding the same GUID retires its old post-processing target
+  ok    browse: displayed managed name matches a trimmed query
+  ok    browse: Windows path separator matches logical source
+  ok    browse: imported sub-key remains searchable
+  ok    browse: compact canonical GUID matches
+  ok    browse: type intersects GUID search
+  ok    browse: replacing a queued detail cancels its old intent
+  ok    browse: descending name sort keeps ascending tie breakers and selected details
+  ok    browse: type headers have fixed order and exact counts
+  ok    browse: root groups include unknown sources without losing details
+  ok    browse: detail replies keep the result surface
+  ok    browse: hidden selection keeps identity while rejecting the old detail
+  ok    browse: reveal requests one fresh detail
+  ok    browse: A back to A never accepts the previous callback
+  ok    browse: reconnect cannot inherit selection, a row scroll anchor or detail
+  ok    browse: long catalog has deterministic full membership and name order
+  ok    browse: grouped long catalog retains every GUID once
+  ok    project: two exact output identities reveal the same source slot
+  ok    project: changed source, changed outputs and uncertain coverage never reveal
+  ok    catalog: directory boundaries ignore glTF subkeys and reveal clears only blocking filters
+  ok    references: linear textures can be queried while reimport still requires a canonical color source
+  ok    reimport: one scan, material rows only, deterministic source order
+  ok    reimport: grouping preserves the current scan and an incomplete result retains verified matches
+  ok    references: unresolved edges cannot be located
+  ok    references: one dependency GUID proves two independent slots on a read-only material
+  ok    references: five ordered slots, mismatched dependencies, generation and detail identity
+  ok    references: newer locate retires a pending reply
+  ok    references: a surviving Base Color edge cannot validate the former Emissive slot
+  ok    references: a failed locate requires refresh
+  ok    references: exact guid reveal clears only excluding filters and preserves grouping
+  ok    references: generic detail completion preserves the located slot
+  ok    references: row and landing cannot revive after selecting away and back
+  ok    reimport: hide/show cannot revive an obsolete dependent scan
+  ok    reimport: catalog reload cancels dependent feedback
+  ok    reimport: leaving the Assets pane suppresses pending dependent feedback
+  ok    reimport: disconnect suppresses late dependent feedback
+  ok    references: duplicate identities make the roster incomplete
+  ok    references: transport failure retains the texture and known rows as incomplete
+  ok    references: unavailable catalog does not produce a complete empty result
+  ok    prefab source: an unqueried catalog does not imply absence
+  ok    prefab source: a late empty response cannot settle a newer lookup
+  ok    prefab source: a complete catalog distinguishes present and missing independently of search
+  ok    prefab source: a query failure does not imply absence
+  ok    assets: canonical managed color entries use their distinct registration names
+  ok    assets: new color label preserves ordinary filenames and managed occlusion labels
+  ok    move: exact path finds the original asset and unmoved textures have a default path
+  ok    move: old location is absent and hiding cancels a queued move
+  ok    move: original producer source and inbox token still resolve
+  ok    rename search and original inbox token are independent
+  ok    rename: old source still searches and resolves to the same GUID
+  ok    rename: hiding the target retires the queued intent
+  ok    rename: view reload retires a queued intent even for the same GUID
+  ok    removal: another selection retires a queued confirm before send
+  ok    removal: an invisible texture cannot retain or create an intent
+  ok    removal: Reload view rejects late receipts for the unchanged GUID
+  ok    assets: superseded view ignored
+  ok    assets: complete list published
+  ok    assets: ordinal case-insensitive source search
+  ok    assets: no match differs from empty catalog
+  ok    assets: stale detail ignored
+  ok    assets: lookup failure visible
+  ok    assets: obsolete view detail ignored
+  ok    assets: reload preserves GUID selection
+  ok    assets: disconnected callbacks ignored
+  ok    assets: unavailable differs from empty
+  ok    assets: successful empty clears missing selection
+  ok    assets: pending-detail reload preserves the selected GUID
+  ok    assets: replacement detail settles after reload
+  ok    assets: late old reply for the same GUID cannot overwrite reload result
+  ok    material: matching admitted job blocks duplicate submission
+  ok    material: dropped status retains the job and an unrelated latest cannot settle it
+  ok    material: committed failure requires resume, not another save
+  ok    material: a definitive Resume refusal preserves the committed receipt and keeps Save blocked
+  ok    material: Resume admission is tracked separately
+  ok    material: failed Resume reports the new diagnostic without discarding the committed source state
+  ok    material: losing Resume admission remains unknown even with a prior committed receipt
+  ok    material: explicit draft preview starts
+  ok    material: A to B to A ignores stale draft image and preserves the newer intent
+  ok    material: closing the modal discards its reply and restores the shared pair preview
+  ok    material maps: explicit preview admits a full recipe
+  ok    material maps: Clear rejects a late reply without requesting another preview
+  ok    material maps: reopened modal can request the same recipe explicitly
+  ok    material maps: only the reopened modal can settle its preview
+  ok    preview: no visible mesh cannot request
+  ok    preview: browsing never starts work
+  ok    preview: one explicit intent per current selection
+  ok    preview: current request admitted after setup
+  ok    preview: B waits while A is in flight
+  ok    preview: late A cannot settle a newer A epoch
+  ok    preview: A to B to A drops the unsent B and admits only the latest A
+  ok    preview: hiding or deselecting discards late output and unsent work
+  ok    preview: accepts a new explicit request after navigation
+  ok    preview: reconnect during setup invalidates the old send and retains one active slot
+  ok    preview: setup failure from old session cannot change the current view
+  ok    preview: timeout on current request releases the slot for an explicit retry
+  ok    preview: retry enters the empty slot
+  ok    preview: same-GUID Reload invalidates the request without starting another
+  ok    pair preview: geometry still explicitly available
+  ok    pair preview: mode change replaces the latest intent
+  ok    pair preview: late geometry cannot replace requested pair
+  ok    pair preview: pair records both roles
+  ok    pair preview: chooser shares the active slot and exposes only the pair
+  ok    pair preview: stale Assets result cannot reach the modal
+  ok    pair preview: same pair after reopening is a new intent
+  ok    pair preview: material-only change cancels pending work without starting a preview
+  ok    thumbnail dwell from changed effective demand, independent of unchanged layout
+  ok    pending scroll/layout blocks send before its visibility is observed
+  ok    manual pair preempts an unsent automatic setup without taking a second slot
+  ok    pair is next without automatic pacing and retains exclusive admission
+  ok    automatic send can be admitted once
+  ok    sent automatic request holds slot and may settle before queued manual
+  ok    manual geometry follows sent thumbnail immediately
+  ok    automatic sends are at least 500 milliseconds apart
+  ok    ordering change retires pending setup and restarts visible dwell
+  ok    topmost current miss gets the next turn
+  ok    old same-GUID result discarded after catalog/Runtime change; spacing is retained
+  ok    settled view has no timer work
+  ok    opening the material dialog retires automatic intent while setup settles
+  ok    material dialog draft preview retains the shared slot and automatic work stays paused
+  ok    both budgets are enforced and displayed images are pinned
+  ok    eviction disposes the least recently used unpinned entry
+  ok    a stationary transient failure is retained after cooldown
+  ok    later visible entry permits transient retry
+  ok    stable failure remains cached after reentry
+  ok    epoch refusal supplies a fallback for uncached mesh rows
+  ok    epoch reset releases every retained bitmap exactly once
+  ok    picker: serializable authoring field eligible without World Editable flag or known name
+  ok    picker: read-only Inspector field excluded
+  ok    picker: non-asset schema shape excluded
+  ok    picker: non-asset schema shape excluded
+  ok    picker: non-asset schema shape excluded
+  ok    picker: failed read is not optional absence
+  ok    picker: optional absence is eligible
+  ok    picker: nonoptional absence not eligible
+  ok    picker: material preview captures the opening mesh from the same component
+  ok    picker: missing mesh affects only the material preview entry
+  ok    picker: same-value confirmation plans no edit
+  ok    picker: confirmation consumed once
+  ok    picker: changed candidate is one ordinary addressed SetProperty
+  ok    picker: ordinary commit and automatic apply used
+  ok    picker: observed change/removal/reopen stays invalid after equal values restored
+  ok    picker: observed change/removal/reopen stays invalid after equal values restored
+  ok    picker: observed change/removal/reopen stays invalid after equal values restored
+  ok    picker: observed change/removal/reopen stays invalid after equal values restored
+  ok    picker: away and back does not revive target
+  ok    picker: Applied generation is not document reopen
+  ok    picker: fresh query catches target changed before event observation
+  ok    picker: unreadable target at final query refuses
+  ok    picker: optional absent can be assigned
+  ok    picker: cancelled request submits nothing
+  ok    picker: ordinary transaction refusal does not apply or mutate
+  ok    picker: apply failure leaves accepted document edit and history intact
+  ok    picker: committed edit remains undoable after apply refusal
+  ok    picker: deselection clears candidate/details without discarding catalog
+  ok    picker: old pending detail cannot restore a deselected candidate
+  ok    picker: reload does not revive a cancelled candidate
+  ok    picker: cancelled reply remains obsolete after explicit reselection of the same GUID
+  ok    picker: explicit new selection can load its own details
+  ok    picker: deselection also clears already completed details
+  ok    picker: arbitrary field name uses its declared type
+  ok    picker: worker rejects wrong-type listed GUID
+  ok    picker: old confirmation cannot use new membership
+  ok    picker: late list cannot authorize pending confirmation
+  ok    picker: failed list cannot reuse previous typed membership
+  ok    picker: worker rejects an unlisted GUID
+  ok    picker: typed choice sets an absent optional field
+  ok    asset drag: payload is local and opaque
+  ok    asset drag: once-only drop
+  ok    asset drag: native completion preserves queue, one send
+  ok    asset drag: queued drop invalidation prevents send
+  ok    asset drag: undropped completion expires token
+  ok    asset drag: typed reference and generic fallback
+  ok    asset drag: older hosts may use the generic fallback with a compatibility warning
+  ok    asset drag: away/back selection and reopen expire display
+  ok    asset drag: observed change then restore expires displayed field
+  ok    asset drag: same component type is a new occurrence
+  ok    asset drag: same GUID is a new occurrence
+  ok    the Windows build job still witnesses a descendant after the initial tool exits (0, )
+  ok    the job can settle once its last descendant exits
+  ok    cleanup lists only the owned, settled, superseded tree and reports its file lengths:
+  ok    cleanup refuses a candidate which became current
+  ok    cleanup refuses a file acquired after confirmation and omits a sharing conflict
+  ok    deleting an idle tree preserves the current slot and outputs: Removed C:\Users\Administrator\AppData\Local\Temp\atlantis-cleanup-d4cb236bc89a42d2b809e39fb9a1b4b1\attempts\4945BB4F045BD9A2
+  ok    an independent Editor process referring to the attempt blocks deletion before any Runtime opens it
+  ok    a pending Editor using an absolute junction alias cannot lose its build folder
+  ok    an unresolvable pending Editor Runtime path refuses cleanup
+  ok    a settled build becomes eligible again after the aliased Editor exits
+  ok    a pending Editor with a verified unrelated Runtime keeps the old build eligible
+  ok    durable Open protection survives refresh and fences an older confirmation
+  ok    same-path replacement cannot inherit build ownership or be removed
+  ok    new directory membership after confirmation refuses before removal
+  ok    a different checkout cannot list or remove an owned attempt
+  ok    nested junction refuses removal and leaves the outside sentinel intact
+  ok    an unreadable current slot disables cleanup
+  ok    independent writer added new.txt
+  ok    membership change at OriginalVerified refused with zero dispositions and all bytes preserved: Nothing was removed: C:\Users\Administrator\AppData\Local\Temp\atlantis-cleanup-d4cb236bc89a42d2b809e39fb9a1b4b1\attempts\E0C3BD53FBBBF0A1. The confirmed directory or its contents changed. Refresh the list. The original path and permissions were restored.
+  ok    late membership refusal restored the same root object
+  ok    independent writer added new.txt
+  ok    membership change at Isolated refused with zero dispositions and all bytes preserved: Nothing was removed: C:\Users\Administrator\AppData\Local\Temp\atlantis-cleanup-d4cb236bc89a42d2b809e39fb9a1b4b1\attempts\D694AE861DCEAEE5. The confirmed directory or its contents changed. Refresh the list. The original path and permissions were restored.
+  ok    late membership refusal restored the same root object
+  ok    live exclusion denies independent create, alias mkdir, move-in, deletion and move-out after guarded recheck
+  ok    the original name remains reserved through the first disposition
+  ok    unchanged guarded control deletes only the approved tree: Removed C:\Users\Administrator\AppData\Local\Temp\atlantis-cleanup-d4cb236bc89a42d2b809e39fb9a1b4b1\attempts\3A406704BA52DE72
+  ok    independent writer added after-loss.txt
+  ok    a lost guard refuses before any disposition: Nothing was removed: C:\Users\Administrator\AppData\Local\Temp\atlantis-cleanup-d4cb236bc89a42d2b809e39fb9a1b4b1\attempts\013C868EED03C69D. The build directory guard was lost. The original path and permissions were restored.
+  ok    a recorded operation interrupted before rename can clear safely
+  ok    interruption at Recorded preserves the nested ACL and issues no deletion
+  ok    refresh preserves the isolated directory and exposes explicit recovery
+  ok    explicit recovery restores path and exact descriptor: Restored C:\Users\Administrator\AppData\Local\Temp\atlantis-cleanup-d4cb236bc89a42d2b809e39fb9a1b4b1\attempts\171CD77BA36DAFBA
+  ok    interruption at Isolated preserves the nested ACL and issues no deletion
+  ok    refresh preserves the isolated directory and exposes explicit recovery
+  ok    explicit recovery restores path and exact descriptor: Restored C:\Users\Administrator\AppData\Local\Temp\atlantis-cleanup-d4cb236bc89a42d2b809e39fb9a1b4b1\attempts\2CE6BF94F86A5312
+  ok    interruption at PermissionChanged preserves the nested ACL and issues no deletion
+  ok    refresh preserves the isolated directory and exposes explicit recovery
+  ok    explicit recovery restores path and exact descriptor: Restored C:\Users\Administrator\AppData\Local\Temp\atlantis-cleanup-d4cb236bc89a42d2b809e39fb9a1b4b1\attempts\A30ED22CBDAB225F
+  ok    interruption at Guarded preserves the nested ACL and issues no deletion
+  ok    reused original name preserves both identities without overwrite or deletion
+  ok    refresh preserves the isolated directory and exposes explicit recovery
+  ok    explicit recovery restores path and exact descriptor: Restored C:\Users\Administrator\AppData\Local\Temp\atlantis-cleanup-d4cb236bc89a42d2b809e39fb9a1b4b1\attempts\BBC9B86402DED4BD
+  ok    uncertain isolated identity stays retained without deletion or overwrite
+  ok    refresh preserves the isolated directory and exposes explicit recovery
+  ok    explicit recovery restores path and exact descriptor: Restored C:\Users\Administrator\AppData\Local\Temp\atlantis-cleanup-d4cb236bc89a42d2b809e39fb9a1b4b1\attempts\905E60DFCCB7C43A
+  ok    interrupting after an observed disposition leaves a verified remainder and refresh performs no delete
+  ok    explicit confirmation resumes interrupted deletion: Removed C:\Users\Administrator\AppData\Local\Temp\atlantis-cleanup-d4cb236bc89a42d2b809e39fb9a1b4b1\attempts\0FD01D64BCEB1038
+  ok    a partial Windows failure retains provenance and requires fresh confirmation: Removal stopped after a delete request: C:\Users\Administrator\AppData\Local\Temp\atlantis-cleanup-d4cb236bc89a42d2b809e39fb9a1b4b1\attempts\4375FBAD6F7C9EE2. Cannot remove build.log: 拒绝访问。 Pending isolation: C:\Users\Administrator\AppData\Local\Temp\atlantis-cleanup-d4cb236bc89a42d2b809e39fb9a1b4b1\attempts\cleanup-23643e9d5d5e49119939e581a02110f7.
+  ok    confirmed verified remainder can be deleted: Removed C:\Users\Administrator\AppData\Local\Temp\atlantis-cleanup-d4cb236bc89a42d2b809e39fb9a1b4b1\attempts\4375FBAD6F7C9EE2
+  ok    saved scenes admit only one active build and disallow Open
+  ok    saved scenes do not open while building
+  ok    saved scenes reserve the source before child process start
+  ok    saved scene child start failure preserves a retryable result
+  ok    live child guard applies to its source even after selecting another
+  ok    child exit releases its source and the result stays bound to its inputs
+  ok    admission clears an older eligible artifact
+  ok    failed build has no fallback artifact
+  ok    only the latest saved-scene eligibility check can enable Open
+  ok    Build invalidates an older selection check and its receipt
+  ok    recent selection checks cannot start Build or Open
+  ok    a refused recent selection preserves the previous target
+  ok    only the current recent selection sets the identity guard
+  ok    explicit ordinary selection cancels a late recent result and its old target guard
+  ok    missing saved directory differs from an empty or inaccessible list
+  ok    discovery sorts only ordinary complete canonical units
+  ok    discovery omits a reparse unit even when it resolves to two valid leaves
+  ok    File API resolves the exact Debug Runtime artifact
+  ok    File API refuses an invalid artifact reply {"type":"EXECUTABLE","artifacts":[{"path":"../atlantis_runtime.exe"}]}
+  ok    File API refuses an invalid artifact reply {"type":"EXECUTABLE","artifacts":[{"path":"Debug/atlantis_runtime.exe"},{"path":"Other/atlantis_runtime.exe"}]}
+  ok    File API refuses an invalid artifact reply {"type":"EXECUTABLE","artifacts":[{"path":"Missing/atlantis_runtime.exe"}]}
+  ok    File API refuses an invalid artifact reply {"type":"EXECUTABLE","artifacts":[{"path":null}]}
+  ok    File API refuses an invalid artifact reply {"type":"EXECUTABLE","artifacts":[{"path":""}]}
+  ok    File API refuses an invalid artifact reply {"type":"EXECUTABLE","artifacts":[{}]}
+  ok    File API refuses an invalid artifact reply {"type":"EXECUTABLE","artifacts":[{"path":"Debug/atlantis_runtime.exe"},{"path":42}]}
+  ok    both source leaves and executable verify
+  ok    a replaced executable is stale
+  ok    saving a source makes the old build stale
+  ok    child launch carries only its built Runtime path and saved scene alias
+  ok    a new launcher reads the complete durable build receipt
+  ok    same checkout cannot admit competing Build or Open while the lease is held
+  ok    failed invalidation leaves the complete previous receipt and refuses Build admission
+  ok    a new admission supersedes the previous build during a delete-sharing receipt read
+  ok    an already-open receipt reader finishes on the complete old bytes
+  ok    an unknown receipt version cannot become eligible
+  ok    reading an empty history does not create state
+  ok    recent navigation resolves the registered name and GUID together
+  ok    settled records use newest-first order, evict only the oldest, and stay checkout-scoped
+  ok    explicit open at a new location promotes the GUID and fences stale removal
+  ok    an absent recent location remains unselectable, even when the GUID exists elsewhere
+  ok    an incomplete unit reports the location as missing or moved
+  ok    an unreadable registration is distinct from a missing scene
+  ok    the old recent row refuses a same-name replacement
+  ok    recent Build rechecks identity before superseding the current build slot
+  ok    recent Open refuses a replaced target even when its build matches the replacement
+  ok    a failed child start never promotes the scene
+  ok    failed atomic history publication retains the settled list
+  ok    an unsupported history is preserved while the ordinary build remains usable
+  ok    truncated history is reported without repair or eviction
+  ok    a competing history writer cannot overwrite the settled list
+  ok    Remove from Recent changes history only, leaving source, executable and receipt intact
+  ok    ordinary Open refuses a source moved after build verification without starting a child or changing history
+  ok    Recent Open refuses a source moved after build verification without starting a child or changing history
+ERROR: Invalid pattern is specified in "path:pattern".
+  ok    restoring the source allows explicit Open and promotes the verified scene
+  ok    CMake configure failure keeps its real stderr and prevents build
+  ok    CMake build failure keeps diagnostics and cannot produce an eligible executable
+  ok    source changed during a real CMake build is stale
+  ok    fresh CMake build handles paths with spaces and resolves the real executable
+  ok    CMake attempts never reuse a build directory
+  ok    actual CMake attempts settle for cleanup after failure or supersession, leaving the current attempt protected
+  ok    layout preserves 0093's standard and compact defaults
+  ok    layout reproduces the preferred side widths at the original DIP width
+  ok    DPI 96 to 144: measured DIP extent reserves both splitters and every pane minimum
+  ok    DPI 144 to 96: proportional compression never changes preferences and re-expansion recovers both sides
+  ok    layout defers unmeasured or infeasible passes
+  ok    unavailable tab fallback preserves the saved intent
+  ok    absent preferences are defaults and reading does not create storage
+  ok    DPI transition and return do not write the stored width pair or tab
+  ok    independent writes merge the current file's other field
+  ok    the record contains only the approved layout fields
+  ok    another writer's lease prevents overwriting the complete layout
+  ok    failed atomic replacement retains the old record and removes its own temporary file
+  ok    invalid or unsupported settings are refused and preserved
+  ok    invalid or unsupported settings are refused and preserved
+  ok    invalid or unsupported settings are refused and preserved
+  ok    invalid or unsupported settings are refused and preserved
+  ok    invalid or unsupported settings are refused and preserved
+  ok    invalid or unsupported settings are refused and preserved
+  ok    invalid or unsupported settings are refused and preserved
+  ok    invalid or unsupported settings are refused and preserved
+  ok    invalid or unsupported settings are refused and preserved
+  ok    explicit reset can safely replace invalid bytes with both defaults
+  ok    a later explicit edit after another window's reset preserves default widths
+  ok    reparse-point storage cannot read or reset another directory's preferences
+  ok    named binding matches original live rows
+  ok    named binding refuses removed rows
+  ok    named binding refuses a new row with the same GUID
+  ok    named selection source identity hashes exact bytes and separates Save As and checkout paths
+  ok    named selection absent library
+  ok    named selection scope and canonical round trip
+  ok    named selection duplicate preserves exact bytes
+  ok    named selection stale writer preserves exact bytes
+  ok    named selection competing writer changes nothing
+  ok    named selection blocked replacement preserves old bytes
+  ok    named selection case-only rename retains ID
+  ok    named selection name validation uses strict UTF-8 bytes
+  ok    invalid named selection library remains intact
+  ok    invalid named selection library remains intact
+  ok    invalid named selection library remains intact
+  ok    invalid named selection library remains intact
+  ok    invalid named selection library remains intact
+  ok    malformed UTF-8 library remains intact
+  ok    confirmed selection deletion commits atomically
+  ok    alignment translates an offset cap under a scaled parent to four exact corners
+  ok    alignment computes the gap along the target normal after narrowing local position
+  ok    alignment refuses invalid gaps, nonopposed caps and noncongruent corners
+  ok    placement: root pivot is the actual world hit
+  ok    placement: miss, invalid distances and near/far clipping are refused
+  ok    placement: lens clip is based on view depth and the pixel extent excludes its outer edge
+  ok    placement: one screen-constant pivot cross and point
+  ok    placement: late answer and release at an earlier pixel are refused
+  ok    placement: leave retires the current hover
+  ok    placement: a valid release consumes the shared asset token once
+  ok    placement: native completion clears hover without canceling admitted release
+  ok    placement: a later view invalidation retires the release
+  ok    placement: invalidation before transport send cancels the shared queue
+  ok    placement: one structural transaction creates root, assigns captured mesh and writes exact hit translation
+  ok    placement: original mesh-add shape is preserved and invalid translations are refused
+  ok    gizmo drag: a plain node allows every mode
+  ok    gizmo drag: begins on the node, previewing its two descendants
+  ok    gizmo drag: a batch writes the node and both descendants, the node moved by the amount
+  ok    gizmo drag: each descendant keeps its placement relative to the node
+  ok    gizmo drag: the release is one SetProperty of localPosition
+  ok    gizmo drag: the document accepts it, the drag has ended
+  ok    gizmo drag: the committed world matrices equal the last preview, the descendants' included
+  ok    gizmo drag: under a rotated, uniformly scaled parent the node moves exactly along the world axis
+  ok    gizmo drag: a rotate writes only the Euler angles and reproduces the previewed matrix
+  ok    gizmo drag: a scale writes only the scale and reproduces the previewed matrix
+  ok    gizmo drag: a drag that ends where it began is refused and reverted
+  ok    gizmo drag: snapping rounds a translate to 0.5
+  ok    gizmo drag (J3): a subtree of 256 descendants previews the node and all of them
+  ok    gizmo drag (J3): a subtree of 257 descendants previews only the node
+  ok    gizmo drag (J4): under a squashed, rotated parent, rotate is unavailable with its reason and translate stays
+  ok    gizmo drag (J4): a rotate that would shear is refused at the release, nothing submitted, the preview reverted
+  ok    gizmo drag (J4): a translate under the same parent commits and moves it exactly
+  ok    gizmo drag: a sheared world matrix allows only the world-axis translate
+  ok    gizmo drag: that translate commits and moves the node exactly
+  ok    group gizmo: pivot excludes an inherited selection through an unselected intermediary
+  ok    group gizmo: world translate snaps and only writes the local position
+  ok    group gizmo: uniform scale changes offsets and scale under an invertible nonuniform parent
+  ok    group gizmo: rejection discards all candidate roots
+  ok    group gizmo: a full turn is an identity
+  ok    group gizmo: ancestry ABA invalidates the grab while inherited nodes do not enter replay context
+  ok    group gizmo: a tiny signed scale cannot hide a missing ninety-degree rotation
+  ok    group gizmo: a singular parent refuses a write, and identity still writes nothing
+  ok    group gizmo: orientation guides are separate from selection and authoring
+  ok    move history: exact destination for before
+  ok    move history: preserve interleaving and an unmoved anchor
+  ok    move history: inverse survives outside insertion
+  ok    move history: undo only restores its interval
+  ok    move history: redo keeps its original intent
+  ok    move history: same-GUID replacement within the interval conflicts
+  ok    local undo keeps preceding positional history
+  ok    conflicted replay drops only its order record
+  ok    external reorder invalidates settled and pending positional records
+  ok    pending positional record cannot return after external reorder
+  ok    name history: one rename is one entry
+  ok    name history: undo restores empty through the shared command
+  ok    name history: redo restores exact text
+  ok    name history: another client's rename refuses without a transaction
+  ok    name history: a deleted node refuses the step
+  ok    name history: a named subtree is destroyed
+  ok    name history: undo recreates exact names in the whole node state
+  ok    name history: an external subtree rename prevents destructive replay
+  ok    name history: create plus rename folds into one node-life state
+  ok    name history: create redo preserves its folded name
+  ok    name history: repeated renames in a single edit preserve its before/final pair
+  ok    history: an Inspector edit is recorded and applied
+  ok    history: undo of a property edit writes the Before value, one transaction and an apply
+  ok    history: redo writes the After value and is undoable again
+  ok    history: a create is recorded
+  ok    history: undo of a create removes the node
+  ok    history: redo of a create returns the node at its position under its parent
+  ok    history: a create with its values and parent in one transaction is one entry, undone and redone whole
+  ok    history: a subtree destroy with the active camera is recorded
+  ok    history: undo re-creates the subtree in order, its values and the active camera, in one transaction
+  ok    history: redo destroys the subtree again and clears the camera
+  ok    history: an added component is recorded
+  ok    history: undo of an add removes the component
+  ok    history: redo adds it again
+  ok    history: a removed component is recorded
+  ok    history: undo of a remove returns the component with its values, not its defaults
+  ok    history: a reparent is recorded
+  ok    history: undo of a reparent restores the parent and the exact local Transform
+  ok    history: redo re-parents keeping the world placement
+  ok    history: an outside change to a value refuses the undo and drops the entry
+  ok    history: the node destroyed elsewhere refuses the undo of a create
+  ok    history: another parent refuses the undo of a create (the conservative rule)
+  ok    history: a node with the record's GUID refuses the redo of a create
+  ok    history: a component re-added elsewhere refuses the undo of a remove
+  ok    history: another parent refuses the undo of a reparent
+  ok    history: a position now beyond the node count refuses the redo of a create
+  ok    history: applies do not clear the history
+  ok    history: an undo reaches across applies
+  ok    history: a new edit clears the redo stack
+  ok    history: DocumentReopened clears the history, the tree rebuilt
+  ok    history: a refused edit joins no history
+  ok    history: an edit the recorder cannot record is not undoable
+  ok    history (stub): the edit is undoable
+  ok    history (stub): a refused undo transaction drops the entry with its reason
+camera convention: 992 checks passed, 0 failed
