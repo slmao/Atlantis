@@ -114,18 +114,31 @@ internal sealed partial class SavedSceneWorkspace
         }
     }
 
+    private SavedSceneReceiptStore.SlotState? ReadHereSlot()
+    {
+        var slot = _store.Snapshot();
+        lock (_reuseLock)
+            if (_windowSlot == slot || _windowReceipts.Count == 0) return slot;
+        // A slot can change while this window's own Build holds the lease.
+        // Re-read under the lease before releasing retained directory pins.
+        using var held = _store.Lease();
+        slot = _store.Snapshot();
+        lock (_reuseLock) FollowSlot(slot);
+        return slot;
+    }
+
     internal SavedSceneEligibility CheckHere(SavedSceneInput input, CancellationToken cancellation)
     {
         try
         {
             input = Normalize(input);
-            var slot = _store.Snapshot();
+            var slot = ReadHereSlot();
             var receipt = FindHereReceipt(input, slot);
             if (receipt is null) return Unavailable("No verified build for this scene in the current window.");
             var checkedBuild = VerifyReceipt(input, receipt, cancellation);
             if (checkedBuild.Build is null) return checkedBuild;
             var identity = ReadSceneIdentity(input.Name, receipt.Build.Files.Catalog);
-            if (_store.Snapshot() != slot) return Unavailable("The recorded build changed while checking.");
+            if (ReadHereSlot() != slot) return Unavailable("The recorded build changed while checking.");
             return new(checkedBuild.Build, "Ready to open here.", identity);
         }
         catch (Exception error) when (IsLocalFailure(error))

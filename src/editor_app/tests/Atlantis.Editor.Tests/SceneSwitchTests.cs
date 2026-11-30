@@ -328,6 +328,82 @@ public static partial class Program
             new JsonSerializerOptions { WriteIndented = true }));
     }
 
+    private static int CheckSceneSwitchRetention(string root)
+    {
+        root = Path.GetFullPath(root);
+        string checkout = Path.Combine(root, "checkout"), slot = Path.Combine(root, "slot");
+        string attempts = Path.Combine(slot, "a");
+        Directory.CreateDirectory(checkout);
+        File.WriteAllText(Path.Combine(checkout, "CMakeLists.txt"), "# retention fixture");
+        var workspace = new SavedSceneWorkspace(checkout, "must-not-run", root, slot, retainForWindow: true);
+        var store = new SavedSceneReceiptStore(slot, attempts, checkout);
+        var cleanup = new SavedSceneBuildCleanup(checkout, slot, attempts);
+        try
+        {
+            var a = Complete("a");
+            workspace.RecordPromoted(a.Identity);
+            var b = Complete("b");
+            Check(!Listed(a.Receipt.Build.Directory), "building B keeps active A pinned");
+            var c = Complete("c");
+            Check(!Listed(a.Receipt.Build.Directory) && Listed(b.Receipt.Build.Directory),
+                "admitting C releases the oldest inactive proof and retains active A");
+            workspace.RecordPromoted(c.Identity);
+            Admit("a");
+            Check(Listed(a.Receipt.Build.Directory) && !Listed(c.Receipt.Build.Directory),
+                "failed A Build admission retires the old A proof and preserves C");
+
+            using (store.Lease()) store.Write(store.ReserveAttempt(), null);
+            var unavailable = workspace.CheckHere(new("c", null), CancellationToken.None);
+            Check(unavailable.Build is null && Listed(c.Receipt.Build.Directory),
+                "a different window's Build invalidates the retained C proof and releases its pin");
+        }
+        finally { workspace.CloseWindowReuse(); }
+        return s_failed == 0 ? 0 : 1;
+
+        (SavedSceneIdentity Identity, SavedSceneBuildReceipt Receipt) Complete(string name)
+        {
+            var id = new SavedSceneIdentity(name, Guid.NewGuid());
+            string unit = Directory.CreateDirectory(Path.Combine(checkout, "assets", "scenes", "saved", "save_" + name)).FullName;
+            File.WriteAllText(Path.Combine(unit, "scene.scene.txt"), "test source");
+            string catalog = Path.Combine(unit, "catalog-source.txt");
+            File.WriteAllText(catalog, $"atlantis_asset_catalog_source_version: 1\nentry_count: 1\nasset: guid={id.Scene:D} type=scene root=assets path=scenes/saved/save_{name}/scene.scene.txt\n");
+            string directory = Admit(name);
+            string executable = Path.Combine(directory, "atlantis_runtime.exe");
+            File.WriteAllText(executable, "test output");
+            var build = new SavedSceneBuild(new(name, null), directory, executable,
+                new("unused", SavedSceneWorkspace.Fingerprint(catalog)), "unused", Recorded: true);
+            var receipt = new SavedSceneBuildReceipt(SavedSceneReceiptStore.CleanupVersion, checkout, build,
+                new("unused", "unused", "unused"), "fixture configuration", "fixture outputs");
+            using (store.Lease())
+            {
+                store.Write(directory, receipt);
+                Notify("OnWindowBuildRecorded", receipt);
+                cleanup.Settle(directory, succeeded: true);
+            }
+            return (id, receipt);
+        }
+
+        string Admit(string name)
+        {
+            using var lease = store.Lease();
+            var before = store.Snapshot();
+            var attempt = store.ReserveAttempt();
+            store.Write(attempt, null);
+            Notify("OnWindowBuildAdmitted", before, name);
+            if (!cleanup.Reserve(attempt)) throw new IOException("Could not record fixture attempt ownership.");
+            File.WriteAllText(Path.Combine(attempt, "build.log"), "fixture");
+            cleanup.Settle(attempt, succeeded: false);
+            return attempt;
+        }
+
+        void Notify(string method, params object?[] args) =>
+            typeof(SavedSceneWorkspace).GetMethod(method, System.Reflection.BindingFlags.Instance |
+                System.Reflection.BindingFlags.NonPublic)!.Invoke(workspace, args);
+
+        bool Listed(string directory) =>
+            cleanup.List(store.CurrentAttempt).Candidates.Any(row => row.Path == directory);
+    }
+
     private static int CheckSceneSwitchPin(string root)
     {
         root = Path.GetFullPath(root);
@@ -458,6 +534,14 @@ public static partial class Program
             var proof = await worker.ReviewStagedScene(targetScene, source, digest).WaitAsync(TimeSpan.FromSeconds(90));
             Verify("staged source and initialized editable model", proof is not null,
                 proof is null ? "" : $"{proof.State.Token} {proof.State.SourceFingerprint}");
+            Verify("expected parent and process are necessary to bind",
+                !staged.BindOwnedRuntimeChild(ai.Window!.Value, a.Pid) &&
+                !staged.BindOwnedRuntimeChild(bi.Window!.Value, a.Pid) && staged.RuntimeChildIsHosted());
+            Verify("wrong scene, source bytes or document occurrence cannot settle as ready",
+                await worker.ReviewStagedScene(originalScene, source, digest) is null &&
+                await worker.ReviewStagedScene(targetScene, source, new string('0', 64)) is null &&
+                await worker.ReviewStagedScene(targetScene, source, digest,
+                    proof!.State.Token with { DocumentRevision = proof.State.Token.DocumentRevision + 1 }) is null);
             Verify("original still active while candidate is ready", ReferenceEquals(viewport.Window, first) &&
                 !a.HasExited && !b.HasExited && nextInput == 0);
             await Click(first);
