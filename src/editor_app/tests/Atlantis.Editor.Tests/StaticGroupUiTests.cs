@@ -190,20 +190,22 @@ public static partial class Program
         string storefront = "content:managed_storefront/source.gltf#scene";
         if (phase == "textured-publish")
         {
+            string name = Environment.GetEnvironmentVariable("ATLANTIS_0130_IMPORT_NAME") ?? "storefront";
+            string sceneSource = $"content:managed_{name}/source.gltf#scene";
             var initial = peer.Assets.ListAssets().Value!;
-            Verify("seed catalog has no textured storefront", initial.All(a => a.Source != storefront));
-            var inbox = Path.Combine(Setting("PROJECT"), "inbox", "storefront", "textures");
+            Verify("seed catalog has no requested textured storefront", initial.All(a => a.Source != sceneSource));
+            var inbox = Path.Combine(Setting("PROJECT"), "inbox", name, "textures");
             var png = Path.Combine(inbox, "normal.png");
             var bytes = File.ReadAllBytes(png);
             var button = Field<Button>("_importRegister");
-            Field<TextBox>("_importName").Text = "storefront";
+            Field<TextBox>("_importName").Text = name;
             async Task<ImportJob> Register(AssetGuid? previous)
             {
                 await NameUiWait(() => button.IsEnabled, "textured Register action enabled");
                 Click(button);
                 ImportJob? job = null;
                 await NameUiWait(() => (job = peer.Assets.ImportStatus().Value?.Job) is { State: not RebuildState.Running } &&
-                    job.Id.Value != previous && job.Name == "storefront" && button.IsEnabled, "textured import settles", 150);
+                    job.Id.Value != previous && job.Name == name && button.IsEnabled, "textured import settles", 150);
                 return job!;
             }
 

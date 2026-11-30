@@ -308,9 +308,9 @@ inline Result<TexturedInputs, std::string> texturedInputs(const json::Value& sou
       if (!tex || *tex >= textures->asArray().size()) return unsupported(slot);
       const auto sourceIndex = number(textures->asArray()[static_cast<std::size_t>(*tex)], "source");
       if (!sourceIndex || *sourceIndex >= images->asArray().size()) return unsupported(slot);
-      const auto* uri = images->asArray()[static_cast<std::size_t>(*sourceIndex)].find("uri");
-      if (!uri || !uri->isString() || !textured::imagePath(uri->asString())) return unsupported(slot);
-      return R::Err(materialLabel + " / " + slot + " / " + uri->asString() + ": this slot is outside the textured import scope.");
+      const auto* imageUri = images->asArray()[static_cast<std::size_t>(*sourceIndex)].find("uri");
+      if (!imageUri || !imageUri->isString() || !textured::imagePath(imageUri->asString())) return unsupported(slot);
+      return R::Err(materialLabel + " / " + slot + " / " + imageUri->asString() + ": this slot is outside the textured import scope.");
     }
     auto& mapUris = inputs.materials.emplace_back();
     const auto* pbr = material.find("pbrMetallicRoughness");
