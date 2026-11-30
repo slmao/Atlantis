@@ -257,6 +257,10 @@ public sealed partial class MainWindow
         CancelMarquee();
         CancelAlignment();
         LeaveBistroView();
+        _allowGizmoPreview = false;
+        _gizmoShown = null;
+        _gizmoGrab = null;
+        _markers = Array.Empty<Marker>();
         _batchView = null;
         _inspectorShown = null;
         _inspectorPanel.Children.Clear();

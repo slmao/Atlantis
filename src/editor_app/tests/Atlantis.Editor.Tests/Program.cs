@@ -44,6 +44,13 @@ public static partial class Program
         if (args is ["--scene-switch-pin-peer", var peerRoot, var candidate]) return CheckPinnedCleanupPeer(peerRoot, candidate);
         if (args is ["--scene-switch-ui", var uiRuntime, var uiCheckout, var uiCmake, var uiEvidence])
             return RunSceneSwitchUi(uiRuntime, uiCheckout, uiCmake, uiEvidence);
+        if (args is ["--scene-switch-receipt-probe", var probeCheckout, var probeCmake, var probeAttempt])
+        {
+            Console.WriteLine(new SavedSceneBuildEvidence(probeCheckout, probeCmake)
+                .Configured(probeAttempt, new("workspace_a_0160", null)));
+            Console.WriteLine(SavedSceneBuildEvidence.Outputs(probeAttempt, SavedSceneWorkspace.ResolveExecutable(probeAttempt)));
+            return 0;
+        }
         string? repo = null, runtime = null, cli = null, scene = "integrated_showcase_demo";
         bool integration = false, acceptance = false, sceneObjectUi = false, dropApplyReply = false, guideCaptures = false;
         bool hierarchyFilterRace = false, postProcessingRace = false, postProcessingLegacy = false;
