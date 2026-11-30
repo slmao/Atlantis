@@ -1,0 +1,29 @@
+{
+  "sizeBefore": [
+    960,
+    540
+  ],
+  "sizeAfter": [
+    960,
+    540
+  ],
+  "nativeDpi": 96,
+  "unchanged": {
+    "View": true,
+    "Projection": true,
+    "ExposureCompensationEv": true,
+    "DirectionalLights": true,
+    "PointLights": true
+  },
+  "pixelChanges": 2011,
+  "differenceRectangleExclusive": [
+    409,
+    122,
+    498,
+    187
+  ],
+  "sha256": {
+    "before.png": "c37f3b6e66c1048ef6946ebd0d82a20731f3307cfee926a4b4a0b051de19588b",
+    "after.png": "d85c8cde4285afa25cf3345ca26e392f07e6f33714481b2b8f7c12f4414d083f"
+  }
+}

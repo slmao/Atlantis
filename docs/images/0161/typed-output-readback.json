@@ -1,0 +1,115 @@
+{
+  "authoringRecipe": "atlantis_material_source_version: 11\nkind: pbr_direct_lit\ntexture: 71b83ce3-c51f-8b10-920c-6dc7cd4ca25d\nfilter: linear\naddress_mode: repeat\nbase_color_factor: 0.63 0.32 0.12 1\nmetallic_factor: 0.37\nroughness_factor: 0.66\nnormal_map: 1fbf416c-8a12-8393-a601-355eaf0a3c15\nmetallic_roughness_map_asset: f773b19e-5161-898a-83a1-e7b908e38c97\n",
+  "record": {
+    "guid": "64b37407-ed64-8038-864a-6df588967c04",
+    "asset_id": "32bdeff593922ab4",
+    "type": "material",
+    "source": "content:managed_storefront/source.gltf#material-key/masonry",
+    "artifact": "managed_storefront/cooked/managed_storefront/materials/key_masonry.amaterial",
+    "metadata": "managed_storefront/cooked/managed_storefront/materials/key_masonry.amaterial.meta.txt",
+    "artifact_schema": "10",
+    "source_schema": "11",
+    "tool": "atlantis-asset-cooker/1",
+    "deps": "3"
+  },
+  "textureReadback": {
+    "texture-role/normal/textures/normal.png": {
+      "guid": "1fbf416c-8a12-8393-a601-355eaf0a3c15",
+      "formatHeader": 0,
+      "metadataFormat": [
+        "format: unorm"
+      ],
+      "dimensions": [
+        8,
+        8
+      ],
+      "mipCount": 1,
+      "rgba": [
+        159,
+        194,
+        221,
+        255
+      ],
+      "sha256": "832dc38d69ffd786f1c5d8889b77f4e5c026c40118c5cc07c949186b473913a0"
+    },
+    "texture-role/base-color/textures/canvas.png": {
+      "guid": "5aac187b-16ca-84d3-9833-5a12d73a76b2",
+      "formatHeader": 1,
+      "metadataFormat": [
+        "format: srgb"
+      ],
+      "dimensions": [
+        8,
+        8
+      ],
+      "mipCount": 1,
+      "rgba": [
+        25,
+        170,
+        100,
+        255
+      ],
+      "sha256": "ff60a5c8ef9ac84afa0feb84b055edf02f4e41c849087dbafc514ebad8e1df35"
+    },
+    "texture-role/base-color/textures/brick.png": {
+      "guid": "71b83ce3-c51f-8b10-920c-6dc7cd4ca25d",
+      "formatHeader": 1,
+      "metadataFormat": [
+        "format: srgb"
+      ],
+      "dimensions": [
+        8,
+        8
+      ],
+      "mipCount": 1,
+      "rgba": [
+        110,
+        26,
+        15,
+        255
+      ],
+      "sha256": "b8ab16287974a8bea8f3816a4092f1eb738a1b63de158d32456affeb8484f9e3"
+    },
+    "texture-role/base-color/textures/paint.png": {
+      "guid": "be0652ad-3020-826f-bd8b-7ac7463311c0",
+      "formatHeader": 1,
+      "metadataFormat": [
+        "format: srgb"
+      ],
+      "dimensions": [
+        8,
+        8
+      ],
+      "mipCount": 1,
+      "rgba": [
+        39,
+        120,
+        182,
+        255
+      ],
+      "sha256": "a8d8608f46513917df5d708052a422643f22e48f989f1014a44c1805a536d97a"
+    },
+    "texture-role/metallic-roughness/textures/packed.png": {
+      "guid": "f773b19e-5161-898a-83a1-e7b908e38c97",
+      "formatHeader": 0,
+      "metadataFormat": [
+        "format: unorm"
+      ],
+      "dimensions": [
+        8,
+        8
+      ],
+      "mipCount": 1,
+      "rgba": [
+        0,
+        68,
+        186,
+        255
+      ],
+      "sha256": "0a35ab01e4ae4ecf060c3a211277e2a5513a766b1e36e2fe80e6ac31fcbd7e33"
+    }
+  },
+  "oldCount": 13,
+  "newCount": 14,
+  "allOldGuidsRetained": true
+}

@@ -1,0 +1,51 @@
+{
+  "kind": "static-group-windows",
+  "boundary": "Native Windows 96-DPI Editor and hosted Runtime, Assets controls, the product Move Gizmo worker, shared readback and native captures.",
+  "runtime": "D:\\a161seed\\src\\runtime\\Release\\atlantis_runtime.exe",
+  "workDirectory": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\atlantis_editor\\20261201-003325-5c1ef8",
+  "passed": 8,
+  "failed": 0,
+  "exitCode": 0,
+  "checks": [
+    {
+      "Name": "Windows 100% and embedded Runtime",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "source has the same node GUIDs, hierarchy, placement and material overrides",
+      "Ok": true,
+      "Detail": "D:/a161i/assets/scenes/integrated_showcase_demo.scene.txt"
+    },
+    {
+      "Name": "upgraded named generation exposes the new sign without writing to the placed group",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "applying the reopened document is explicit",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "960 by 540 capture from the fixed Bistro terrace pose",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "Native capture reimport-reopen-window",
+      "Ok": true,
+      "Detail": "Native Windows pixels (1652, 942) DPI 96 bounds (654, 290, 2306, 1232)\r\n"
+    },
+    {
+      "Name": "Runtime log has no Vulkan validation warnings or errors",
+      "Ok": true,
+      "Detail": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\atlantis_editor\\20261201-003325-5c1ef8\\runtime.log"
+    },
+    {
+      "Name": "Editor shutdown observes normal Runtime exit",
+      "Ok": true,
+      "Detail": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\atlantis_editor\\20261201-003325-5c1ef8\\editor.log"
+    }
+  ]
+}

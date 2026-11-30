@@ -1,0 +1,27 @@
+{
+  "publicationFailure": {
+    "id": "afa5dcfc-deec-4ab3-8f6a-a42451d91f53",
+    "name": "storefront_resume",
+    "mode": "Register",
+    "state": "Failed",
+    "failure": {
+      "stage": "Publication",
+      "code": "PublishFailed",
+      "diagnostic": "Cannot publish the registered import generation. Use Resume.",
+      "registration": "Committed",
+      "registeredRootGuid": "fb98d0e0-350d-4d4b-8353-0932a1cb2c4e"
+    }
+  },
+  "provenAbsent": "39bd17f1-776b-4c43-98e1-d0da9d55aad6",
+  "resume": {
+    "id": "844aac8a-8e61-48af-9682-8ca834218391",
+    "name": "storefront_resume",
+    "mode": "Resume",
+    "rootGuid": "fb98d0e0-350d-4d4b-8353-0932a1cb2c4e",
+    "state": "Succeeded",
+    "generation": "a292b43a-c41c-4366-9340-ace04965ad3c"
+  },
+  "invalidActivationRejected": "8cf294aa-28d6-4229-a957-ba910985fb4f",
+  "validActivation": "a292b43a-c41c-4366-9340-ace04965ad3c",
+  "registeredNormalPreserved": true
+}

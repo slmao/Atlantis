@@ -1,0 +1,66 @@
+{
+  "kind": "static-group-windows",
+  "boundary": "Native Windows 96-DPI Editor and hosted Runtime, Assets controls, the product Move Gizmo worker, shared readback and native captures.",
+  "runtime": "D:\\a161seed\\src\\runtime\\Release\\atlantis_runtime.exe",
+  "workDirectory": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\atlantis_editor\\20261201-003315-e9f80c",
+  "passed": 11,
+  "failed": 0,
+  "exitCode": 0,
+  "checks": [
+    {
+      "Name": "Windows 100% and embedded Runtime",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "named Runtime uses the designated disposable scene",
+      "Ok": true,
+      "Detail": "D:\\a161i\\assets\\scenes\\integrated_showcase_demo.scene.txt"
+    },
+    {
+      "Name": "one Undo/Redo restores all original group GUIDs and bindings",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "placement and awning override commit as requested",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "explicit Apply admits the placed projection",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "original hand-authored source is saved",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "existing Save As produces the independent 0090 source",
+      "Ok": true,
+      "Detail": "scenes/saved/save_storefront_0161b/scene.scene.txt"
+    },
+    {
+      "Name": "960 by 540 capture from the fixed Bistro terrace pose",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "Native capture reimport-place-window",
+      "Ok": true,
+      "Detail": "Native Windows pixels (1652, 942) DPI 96 bounds (654, 290, 2306, 1232)\r\n"
+    },
+    {
+      "Name": "Runtime log has no Vulkan validation warnings or errors",
+      "Ok": true,
+      "Detail": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\atlantis_editor\\20261201-003315-e9f80c\\runtime.log"
+    },
+    {
+      "Name": "Editor shutdown observes normal Runtime exit",
+      "Ok": true,
+      "Detail": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\atlantis_editor\\20261201-003315-e9f80c\\editor.log"
+    }
+  ]
+}

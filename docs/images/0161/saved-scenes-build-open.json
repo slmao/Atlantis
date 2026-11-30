@@ -1,0 +1,8 @@
+{
+  "previous": "Checking the previous build for storefront_0161b\u2026",
+  "build": "Succeeded: Previous build verified\nScene: storefront_0161b\nVisual Studio 18 2026 \u00B7 x64 \u00B7 Debug\nManaged root: D:\\a161-project\nBuild directory: C:\\Users\\Administrator\\AppData\\Local\\AtlB\\a\\2CD4362F86B608C8\nLog: C:\\Users\\Administrator\\AppData\\Local\\AtlB\\a\\2CD4362F86B608C8\\build.log\nRuntime: C:\\Users\\Administrator\\AppData\\Local\\AtlB\\a\\2CD4362F86B608C8\\src\\runtime\\Debug\\atlantis_runtime.exe",
+  "open": "Editor started for storefront_0161b. Check its window for Runtime and document readiness.",
+  "child": "20636",
+  "source": "Saved Scenes Build/Open on disposable storefront checkout",
+  "exit": 0
+}

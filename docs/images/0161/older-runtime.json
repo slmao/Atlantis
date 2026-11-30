@@ -1,0 +1,11 @@
+{
+  "v10": {
+    "sessionOpened": true,
+    "exit": null
+  },
+  "v11": {
+    "sessionOpened": false,
+    "exit": 1
+  },
+  "scope": "only the manifest version changed in the exact legacy profile"
+}
