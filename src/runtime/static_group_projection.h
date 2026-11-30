@@ -7,6 +7,7 @@
 #include <atlantis/asset_system/scene_metadata.h>
 #include <atlantis/asset_system/load_material.h>
 #include <atlantis/asset_system/load_texture.h>
+#include <atlantis/asset_system/material_source.h>
 #include <atlantis/connection/asset_connection.h>
 
 #ifdef _WIN32
@@ -419,8 +420,9 @@ inline void compareProducts(ac::StaticGroupReview& review, const SourceProducts&
 
 inline bool matchesProducts(const fs::path& directory, const as::AssetCatalog& catalog,
                             const as::AssetCatalogRecord& record, const Guid& root, const SourceProducts& products,
-                            bool texturedGroup = false) {
-  const auto group = project(directory, catalog, record.guid);
+                            const fs::path& generated = {}, std::optional<ac::StaticGroup>* verifiedGroup = nullptr) {
+  const bool texturedGroup = !generated.empty();
+  auto group = project(directory, catalog, record.guid);
   if (group.isErr()) return false;
   std::map<Guid, std::optional<Guid>> slots;
   const Guid white = as::deriveAssetGuid(root, "fallback/white");
@@ -448,6 +450,7 @@ inline bool matchesProducts(const fs::path& directory, const as::AssetCatalog& c
         entry->source.subKey != key || entry->type != type) return false;
     if (product.recipe) {
       std::array<as::AssetId, 3> ids{};
+      std::array<std::optional<Guid>, 3> maps{};
       std::set<Guid> dependencies;
       for (std::size_t role = 0; role < product.maps.size(); ++role) {
         if (role != 0 && product.maps[role].empty()) continue;
@@ -457,6 +460,7 @@ inline bool matchesProducts(const fs::path& directory, const as::AssetCatalog& c
         textures.insert(map);
         dependencies.insert(map);
         ids[role] = as::assetKey(map);
+        maps[role] = map;
       }
       if (!std::ranges::equal(entry->dependencies, dependencies)) return false;
       if (texturedGroup) {
@@ -466,6 +470,23 @@ inline bool matchesProducts(const fs::path& directory, const as::AssetCatalog& c
         if (material.isErr()) return false;
         const auto& m = material.value();
         const auto& values = *product.recipe;
+        as::ParsedMaterialSource expected;
+        expected.kind = as::MaterialKind::PbrDirectLit;
+        expected.textureAsset = *maps[0];
+        expected.normalMapAsset = maps[1];
+        expected.metallicRoughnessMapAsset = maps[2];
+        std::copy_n(values.begin(), 4, expected.baseColorFactor);
+        expected.metallicFactor = values[4];
+        expected.roughnessFactor = values[5];
+        const auto recipePath = directory / generated.parent_path() / "materials" /
+            pathFromUtf8("key_" + key.substr(std::string_view("material-key/").size()) + ".material.txt");
+        std::array<char, 4096> bytes{};
+        std::size_t remaining = bytes.size(), size = 0;
+        const auto recipeUtf8 = recipePath.generic_u8string();
+        const std::string recipeName(reinterpret_cast<const char*>(recipeUtf8.data()), recipeUtf8.size());
+        if (!readBounded(directory, recipeName, bytes.data(), remaining, size) ||
+            std::string_view(bytes.data(), size) != as::serializeMaterialSource(expected)) return false;
+
         if (m.kind != as::MaterialKind::PbrDirectLit || m.alphaMode != as::MaterialAlphaMode::Opaque ||
             m.alphaCutoff != 0.5f || m.filter != as::MaterialSamplerFilter::Linear ||
             m.addressMode != as::MaterialSamplerAddressMode::Repeat || m.textureAsset != ids[0] ||
@@ -488,6 +509,8 @@ inline bool matchesProducts(const fs::path& directory, const as::AssetCatalog& c
     if (found == slots.end() || found->second != node.renderable->material) return false;
     visited.insert(found->first);
   }
-  return visited.size() == slots.size();
+  if (visited.size() != slots.size()) return false;
+  if (verifiedGroup) verifiedGroup->emplace(std::move(group.value()));
+  return true;
 }
 }  // namespace atlantis::runtime::static_groups

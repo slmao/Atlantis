@@ -763,6 +763,7 @@ struct KeyedUnit {
   std::vector<textured::FileSeal> files{};
   std::map<fs::path, std::string> outputs{};
   std::string envelopeDigest{};
+  std::optional<ca::StaticGroup> group{};
   bool isTextured() const { return !files.empty(); }
   friend bool operator==(const KeyedUnit& a, const KeyedUnit& b) {
     return a.root == b.root && a.digest == b.digest && a.envelope == b.envelope && a.files == b.files;
@@ -932,7 +933,10 @@ std::optional<KeyedSources> keyedSources(const fs::path& directory, const as::As
         texturedSource ? &*texturedSource : nullptr);
     const auto* scene = catalog.find(as::deriveAssetGuid(unit->root, "scene"));
     if (products.isErr() || !scene || static_groups::managedName(*scene) != name ||
-        !static_groups::matchesProducts(directory, catalog, *scene, unit->root, products.value(), unit->isTextured())) return {};
+        (unit->isTextured() && producer->second.generated.empty()) ||
+        !static_groups::matchesProducts(directory, catalog, *scene, unit->root, products.value(),
+            unit->isTextured() ? producer->second.generated : fs::path{}, unit->isTextured() ? &unit->group : nullptr))
+      return {};
     if (unit->isTextured()) {
       const auto capture = [&](const fs::path& path) {
         auto digest = fileDigest(directory, path, MAXDWORD);
@@ -4559,6 +4563,13 @@ bool AssetRebuildHost::ownsMaterial(const as::AssetGuid& guid) const {
   return !state_->project.empty() && std::ranges::any_of(state_->activeMaterials, [&](const auto& row) {
     return row.second.guid == guid;
   });
+}
+std::optional<ca::StaticGroup> AssetRebuildHost::frozenStaticGroup(const as::AssetGuid& scene) const {
+  // Activation owns these immutable values. Publishing another generation
+  // cannot change the projection used by this Runtime and its clients.
+  for (const auto& [name, unit] : state_->activeKeyed)
+    if (unit.group && unit.group->scene == scene) return unit.group;
+  return {};
 }
 std::optional<ca::GenerationId> AssetRebuildHost::activeGeneration() const {
   return state_->config.generation;

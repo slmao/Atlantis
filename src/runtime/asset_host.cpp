@@ -257,6 +257,8 @@ struct AssetHost::State final : connection::AssetConnection {
   ac::StaticGroupResult staticGroup(const as::AssetGuid& guid) const override {
     initialize();
     if (!catalog_) return ac::StaticGroupResult::Err(ac::StaticGroupError::CatalogUnavailable);
+    if (rebuild_)
+      if (auto group = rebuild_->frozenStaticGroup(guid)) return ac::StaticGroupResult::Ok(std::move(*group));
     std::error_code ec;
     const auto path = std::filesystem::absolute(static_groups::pathFromUtf8(path_), ec);
     if (ec) return ac::StaticGroupResult::Err(ac::StaticGroupError::CatalogUnavailable);
