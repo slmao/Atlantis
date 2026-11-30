@@ -6656,6 +6656,7 @@ public sealed partial class MainWindow : Window
             _reviewRecovery.IsEnabled = true;
             if (content is not null) content.IsEnabled = true;
             if (Current() && origin is { IsEffectivelyEnabled: true } && TopLevel.GetTopLevel(origin) == this) origin.Focus();
+            if (Current() && _savedWorkspace is not null) UpdateSavedSceneButtons();
         }
     }
 

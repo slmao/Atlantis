@@ -80,6 +80,7 @@ public static partial class Program
         var sceneA = AssetGuid.Parse("16000000-1600-4600-8600-160000000001");
         var sceneB = AssetGuid.Parse("16000000-1600-4600-8600-160000000002");
         bool reviewOnly = Environment.GetEnvironmentVariable("ATLANTIS_0160_REVIEW") == "1";
+        bool reusePreparedB = Environment.GetEnvironmentVariable("ATLANTIS_0160_REUSE_PREPARED_B") == "1";
         var subject = new EntityGuid(Guid.Parse("05a37f62-c177-43db-a171-5a974592ae42"));
         string sourceA = Path.Combine(checkout, "assets", "scenes", "saved", "save_" + a, "scene.scene.txt");
         T Field<T>(string name) where T : class => NameUiField<T>(window, name)!;
@@ -123,8 +124,16 @@ public static partial class Program
         {
             tabs.SelectedIndex = 2;
             list.SelectedItem = name;
-            await NameUiWait(() => status.Text?.StartsWith("Checking", StringComparison.Ordinal) == false,
+            await NameUiWait(() => RecoveryDecided() &&
+                status.Text?.StartsWith("Checking", StringComparison.Ordinal) == false,
                 "receipt check for " + name, 240);
+        }
+
+        bool RecoveryDecided()
+        {
+            if (Field<SceneRecoveryWindow>("_recoveryWindow") is { IsVisible: true } recovery)
+                Click(DialogButton(recovery, "Decide Later"));
+            return Field<SceneRecoveryWindow>("_recoveryWindow") is null;
         }
         async Task Build(string name)
         {
@@ -140,6 +149,11 @@ public static partial class Program
         async Task Capture(string key)
         {
             if (Environment.GetEnvironmentVariable("ATLANTIS_0160_CAPTURE") != "1") return;
+            if (tabs.SelectedIndex == 2)
+            {
+                here.BringIntoView();
+                await Task.Yield();
+            }
             string path = Path.Combine(evidence, key);
             File.WriteAllText(path + ".ready", Environment.ProcessId.ToString());
             await NameUiWait(() => File.Exists(path + ".done"), "native screenshot " + key, 150);
@@ -196,10 +210,9 @@ public static partial class Program
             launchRecords.Add(new { label, milliseconds = elapsed, promptMilliseconds, editor = top.ToInt64(),
                 runtime = receipt.Pid, scene = receipt.Scene.ToString(), sessionFile = Runtime().SessionPath,
                 configure = after.Configure - before.Configure, build = after.Compile - before.Compile });
-            await NameUiWait(() => Field<SceneRecoveryWindow>("_recoveryWindow") is not null ||
+            await NameUiWait(() => RecoveryDecided() &&
                 Field<TextBlock>("_documentLine").Text?.Contains("matches source", StringComparison.Ordinal) == true,
                 "saved document indication");
-            if (Field<SceneRecoveryWindow>("_recoveryWindow") is { } recovery) Click(DialogButton(recovery, "Decide Later"));
         }
 
         async Task OpenClean(string name, AssetGuid scene, string label)
@@ -235,13 +248,20 @@ public static partial class Program
         shellLog = Path.Combine(Runtime().Launch.WorkDirectory, "editor.log");
         File.WriteAllText(Path.Combine(evidence, "editor-log-path.txt"), shellLog);
         Verify("native 100% DPI", window.RenderScaling == 1 && GetDpiForWindow(top) == 96);
+        if (Environment.GetEnvironmentVariable("ATLANTIS_0160_BOUNDARIES") == "1")
+        {
+            await CheckFinalReadAndCancellation();
+            return;
+        }
         var baseline = Counts();
         if (!reviewOnly)
         {
+            if (reusePreparedB) await OpenClean(b, sceneB, "Seed B from verified default receipt");
             await Build(a);
-            await Build(b);
-            Verify("two setup Builds configured and compiled twice",
-                Counts() == (baseline.Configure + 2, baseline.Compile + 2), Counts().ToString());
+            if (!reusePreparedB) await Build(b);
+            int expectedBuilds = reusePreparedB ? 1 : 2;
+            Verify("explicit setup Builds match actual configuration and build calls",
+                Counts() == (baseline.Configure + expectedBuilds, baseline.Compile + expectedBuilds), Counts().ToString());
             await OpenClean(a, sceneA, "Open A");
             await Capture("01-open-a");
         }
@@ -323,9 +343,66 @@ public static partial class Program
             rebuilt == (prepared.Configure + 1, prepared.Compile + 1), rebuilt.ToString());
         await OpenClean(a, sceneA, "Reopen saved A");
         Verify("reopened A reads the exact saved value", await ReadName() == savedName && (await ReadState())?.Dirty == false);
+        tabs.SelectedIndex = 0;
+        Field<ListBox>("_entities").SelectedItem = Field<IReadOnlyList<HierarchyRow>>("_hierarchyRows").Single(row => row.Node == subject);
+        await NameUiWait(() => Field<StackPanel>("_inspectorPanel").GetVisualDescendants().OfType<TextBox>()
+            .Any(box => box.Text == savedName), "Inspector shows the saved value");
         await Capture("07-saved-a");
         File.WriteAllText(Path.Combine(evidence, "timings.json"), JsonSerializer.Serialize(launchRecords,
             new JsonSerializerOptions { WriteIndented = true }));
+
+        async Task CheckFinalReadAndCancellation()
+        {
+            await ShowScene(a);
+            Verify("latest Editor can verify the durable A build after restart", here.IsEnabled, status.Text ?? "");
+            var counts = Counts();
+            int originPid = Runtime().Pid;
+            var recent = workspace.ReadRecent();
+            Click(here);
+            await NameUiWait(() => Field<RuntimeProcess>("_stagedRuntime") is not null, "first owned candidate", 180);
+            int displaced = Field<RuntimeProcess>("_stagedRuntime").Pid;
+            const string external = "External edit while candidate starts";
+            bool written = await Peer(peer =>
+            {
+                peer.Authoring.Submit(new Atlantis.Gameplay.Authoring.SetNodeName(subject, external));
+                return peer.Authoring.DrainFailures().Count == 0;
+            });
+            await NameUiWait(() => !model.Busy, "external-edit candidate cleanup", 180);
+            Verify("external edit during startup refuses handoff and leaves original editable",
+                written && Runtime().Pid == originPid && await ReadName() == external &&
+                status.Text?.Contains("original document changed during startup", StringComparison.Ordinal) == true &&
+                !Running(displaced) && recent.SequenceEqual(workspace.ReadRecent()), status.Text ?? "");
+
+            await ShowScene(a);
+            Click(here);
+            await NameUiWait(() => Field<DocumentLeaveWindow>("_leaveDialog")?.IsVisible == true, "second leave decision");
+            Click(DialogButton(Field<DocumentLeaveWindow>("_leaveDialog"), "Switch Without Saving"));
+            await NameUiWait(() => Field<RuntimeProcess>("_stagedRuntime") is not null, "second owned candidate", 180);
+            int canceled = Field<RuntimeProcess>("_stagedRuntime").Pid;
+            window.Close();
+            await NameUiWait(() => !model.Busy, "close during startup retires candidate", 180);
+            Verify("close during startup cancels and retires only the candidate",
+                window.IsVisible && Runtime().Pid == originPid && await ReadName() == external &&
+                !Running(canceled) && status.Text == "Switch canceled." &&
+                recent.SequenceEqual(workspace.ReadRecent()));
+            await EditName("Local edit after both refused switches");
+            Click(undo);
+            await NameUiWait(async () => await ReadName() == external, "Undo after two candidate retirements");
+            Verify("refused switches launch zero CMake commands", Counts() == counts);
+
+            await ShowScene(a);
+            long started = Stopwatch.GetTimestamp();
+            Click(here);
+            await NameUiWait(() => Field<DocumentLeaveWindow>("_leaveDialog")?.IsVisible == true, "final leave decision");
+            Click(DialogButton(Field<DocumentLeaveWindow>("_leaveDialog"), "Switch Without Saving"));
+            await WaitForScene(sceneA, TimeSpan.FromTicks(started), "restart and reuse A", counts, originPid);
+        }
+
+        static bool Running(int pid)
+        {
+            try { using var process = Process.GetProcessById(pid); return !process.HasExited; }
+            catch (ArgumentException) { return false; }
+        }
     }
 
     private static int CheckSceneSwitchRetention(string root)
@@ -542,6 +619,15 @@ public static partial class Program
                 await worker.ReviewStagedScene(targetScene, source, new string('0', 64)) is null &&
                 await worker.ReviewStagedScene(targetScene, source, digest,
                     proof!.State.Token with { DocumentRevision = proof.State.Token.DocumentRevision + 1 }) is null);
+            var (pickX, pickY, expectedHit, matrices) = await Task.Run(() => FindPick(bi, staged.Width, staged.Height));
+            PickResult? picked = null;
+            worker.Picked += result => picked = result;
+            staged.Pointer += e =>
+            {
+                if (e.Kind == ViewportPointer.LeftUp)
+                    worker.Raycast(CameraConvention.RayThroughNdc(matrices,
+                        (float)e.X / staged.Width * 2 - 1, (float)e.Y / staged.Height * 2 - 1), e.ArrivalTicks);
+            };
             Verify("original still active while candidate is ready", ReferenceEquals(viewport.Window, first) &&
                 !a.HasExited && !b.HasExited && nextInput == 0);
             await Click(first);
@@ -551,8 +637,10 @@ public static partial class Program
             Verify("promotion retains the exact candidate parent and child", ReferenceEquals(retired, first) &&
                 !first.InputEnabled && staged.InputEnabled && staged.RuntimeChildIsHosted(),
                 $"{Stopwatch.GetElapsedTime(start).TotalMilliseconds:F0} ms");
-            await Click(staged);
+            await Click(staged, pickX, pickY);
             await NameUiWait(() => nextInput == 1 && oldInput == 2, "physical click reaches promoted Runtime only");
+            await NameUiWait(() => picked is not null, "promoted viewport pick returned");
+            Verify("promoted view picks the expected entity", picked?.Result.Hit?.Entity == expectedHit, expectedHit.ToString());
             var again = await worker.ReviewStagedScene(targetScene, source, digest, proof!.State.Token);
             Verify("staged authoring occurrence survives promotion", again?.State.Token == proof.State.Token);
             await Task.Run(() => a.WaitForExit(TimeSpan.FromSeconds(1)));
@@ -569,10 +657,13 @@ public static partial class Program
             viewport.CancelStage(canceled);
             Verify("canceled Runtime and native parent gone", c.HasExited && canceled.Handle == IntPtr.Zero &&
                 ReferenceEquals(viewport.Window, staged) && !b.HasExited, $"pid {c.Pid}");
-            await Click(staged);
+            picked = null;
+            await Click(staged, pickX, pickY);
             await NameUiWait(() => nextInput == 2 && oldInput == 2 && canceledInput == 0,
                 "physical click remains usable after cancel");
             Verify("real input forwarded after promotion and cancellation", nextInput == 2 && canceledInput == 0);
+            await NameUiWait(() => picked is not null, "viewport pick after cancellation returned");
+            Verify("cancellation preserves picking in the active viewport", picked?.Result.Hit?.Entity == expectedHit);
         }
         finally
         {
@@ -601,10 +692,27 @@ public static partial class Program
             return worker;
         }
 
-        async Task Click(ViewportWindow window)
+        static (int X, int Y, EntityGuid Hit, CameraMatrices Matrices) FindPick(SessionInfo info, int width, int height)
+        {
+            using var client = RemoteSession.Connect(info);
+            var camera = SceneReader.Read(new GameplayWorld(client)).ScenePose;
+            if (camera is null || NavigationFraming.Projection(camera, width, height) is not { } matrices)
+                throw new InvalidOperationException("No usable camera in the staged view.");
+            foreach (int y in new[] { height / 2, height * 2 / 3, height * 3 / 4 })
+                foreach (int x in new[] { width / 2, width / 3, width * 2 / 3 })
+                {
+                    var ray = CameraConvention.RayThroughNdc(matrices, (float)x / width * 2 - 1,
+                        (float)y / height * 2 - 1);
+                    if (client.Control.Raycast(new(ray.Origin, ray.Direction)).Hit is { } hit)
+                        return (x, y, hit.Entity, matrices);
+                }
+            throw new InvalidOperationException("No pickable geometry at the sampled pixels.");
+        }
+
+        async Task Click(ViewportWindow window, int? px = null, int? py = null)
         {
             var (x, y, width, height) = window.ScreenRect();
-            SetCursorPos(x + width / 2, y + height / 2);
+            SetCursorPos(x + (px ?? width / 2), y + (py ?? height / 2));
             await Task.Delay(120);
             mouse_event(2, 0, 0, 0, 0);
             mouse_event(4, 0, 0, 0, 0);
