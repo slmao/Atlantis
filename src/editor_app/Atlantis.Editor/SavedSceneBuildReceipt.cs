@@ -15,7 +15,7 @@ namespace Atlantis.Editor;
 internal sealed record SavedSceneEvidence(string Scene, string Assets, string Configuration);
 internal sealed record SavedSceneBuildReceipt(int Version, string Checkout, SavedSceneBuild Build,
     SavedSceneEvidence Inputs, string ConfiguredInputs, string Outputs);
-internal sealed record SavedSceneEligibility(SavedSceneBuild? Build, string Detail);
+internal sealed record SavedSceneEligibility(SavedSceneBuild? Build, string Detail, SavedSceneIdentity? Identity = null);
 
 // Private to the local developer launcher. The receipt supplies evidence, never launch authority.
 internal sealed class SavedSceneReceiptStore(string root, string attempts, string checkout)
@@ -23,7 +23,7 @@ internal sealed class SavedSceneReceiptStore(string root, string attempts, strin
     internal const int Version = 1;
     internal const int CleanupVersion = 2;
     private const int MaxReceiptBytes = 16 * 1024;
-    private sealed record SlotState(string Attempt, SavedSceneBuildReceipt? Receipt);
+    internal sealed record SlotState(string Attempt, SavedSceneBuildReceipt? Receipt);
     internal static string Scope(string checkout) => Convert.ToHexString(
         SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(checkout).ToUpperInvariant())));
 
@@ -88,6 +88,7 @@ internal sealed class SavedSceneReceiptStore(string root, string attempts, strin
     }
 
     internal SavedSceneBuildReceipt? Read() => ReadSlot()?.Receipt;
+    internal SlotState? Snapshot() => ReadSlot();
     internal string? CurrentAttempt() => ReadSlot()?.Attempt;
     internal bool IsCurrentAttempt(string attempt) => ReadSlot()?.Attempt == attempt;
 

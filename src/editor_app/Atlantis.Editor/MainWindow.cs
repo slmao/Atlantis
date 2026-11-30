@@ -479,7 +479,8 @@ public sealed partial class MainWindow : Window
         if (options.SavedSceneCheckout is { } checkout && options.SavedSceneCMake is { } cmake &&
             options.SavedSceneAppHost is not null &&
             options.Scene != "saved_scene" && options.AttachSession is null && !options.MeasureDrag && !options.MeasureOverlay)
-            _savedWorkspace = new(checkout, cmake, _workDirectory);
+            _savedWorkspace = new(checkout, cmake, _workDirectory, retainForWindow: true);
+        _activeWorkspaceScene.Text = "Current scene: " + options.Scene;
         _log = new EditorLog(Path.Combine(_workDirectory, "editor.log"));
         _log.Write("editor: runtime " + options.RuntimePath + ", scene " + options.Scene);
         Title = "Atlantis Editor · " + options.Scene;
@@ -641,12 +642,19 @@ public sealed partial class MainWindow : Window
                 !_workspaceMenus.Any(menu => ReferenceEquals(menu.Trigger, next)))
                 _menuFocus = null;
             if (!ReferenceEquals(next, _boxSelect) && !ReferenceEquals(next, _reopen) && !ReferenceEquals(next, _resetWorkspaceLayout) &&
-                !ReferenceEquals(next, _selectionBack) && !ReferenceEquals(next, _selectionForward))
+                !ReferenceEquals(next, _selectionBack) && !ReferenceEquals(next, _selectionForward) &&
+                !ReferenceEquals(next, _savedOpenHere))
                 SettleInspectorBlur();
         }, RoutingStrategies.Bubble);
         AddHandler(KeyDownEvent, (_, e) =>
         {
             if (HandleMainMenuKey(e)) return;
+            if (e.Key == Key.O && e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift) && _savedOpenHere.IsEnabled)
+            {
+                e.Handled = true;
+                _ = OpenHere();
+                return;
+            }
             if (e.Key == Key.R && e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift) && _reopen.IsEnabled)
             {
                 e.Handled = true;
@@ -706,6 +714,11 @@ public sealed partial class MainWindow : Window
                 return;
             }
             e.Cancel = true;
+            if (_sceneSwitchCancellation is not null)
+            {
+                if (_stagedRuntime is not null) _sceneSwitchCancellation.Cancel();
+                return;
+            }
             if (_savedAttempts.Busy)
             {
                 _savedOpenResult.Text = "Wait for the saved scene operation to finish, then close again.";
@@ -1241,12 +1254,13 @@ public sealed partial class MainWindow : Window
         parent.Children.Add(child);
     }
 
-    private void OnViewportWindow(ViewportWindow window)
+    private void WireViewportWindow(ViewportWindow window)
     {
         _worker?.SetViewportExtent(window.Width, window.Height);
         _log.Write("viewport host window 0x" + window.Handle.ToString("x") + " " + window.Width + "x" + window.Height);
         window.Resized += (w, h) =>
         {
+            if (!ReferenceEquals(_viewport.Window, window) || _shuttingDown) return;
             CancelMarquee();
             RetireViewportOleTarget(expireRelease: true);
             _worker?.SetViewportExtent(w, h);
@@ -1257,19 +1271,32 @@ public sealed partial class MainWindow : Window
             CorrectViewportSize();
             UpdateStatus();
         };
-        window.Pointer += OnPointer;
+        window.Pointer += pointer =>
+        {
+            if (!_leaveInProgress && ReferenceEquals(_viewport.Window, window)) OnPointer(pointer);
+        };
         window.CaptureLost += () =>
         {
+            if (_leaveInProgress || !ReferenceEquals(_viewport.Window, window)) return;
             if (_marqueeAnchor is not null) CancelMarquee("Box selection canceled.");
             if (_groupGrab is not null) CancelGroupGesture();
         };
-        window.Wheel += OnWheel;
+        window.Wheel += (delta, ticks) =>
+        {
+            if (!_leaveInProgress && ReferenceEquals(_viewport.Window, window)) OnWheel(delta, ticks);
+        };
         window.Key += (key, down, _) =>
         {
+            if (_leaveInProgress || !ReferenceEquals(_viewport.Window, window)) return;
             if (key == 0x1b && down && (CancelMarquee() || CancelAlignment() || CancelGroupGesture())) return;
             _inputLine = "forwarded key 0x" + key.ToString("x2", CultureInfo.InvariantCulture) + (down ? " down" : " up");
             UpdateStatus();
         };
+    }
+
+    private void OnViewportWindow(ViewportWindow window)
+    {
+        WireViewportWindow(window);
         if (_runtime is not null || _worker is not null) return;  // a re-created host window: the Runtime went with the old one
         if (_options.AttachSession is string attach)
         {
@@ -1312,7 +1339,8 @@ public sealed partial class MainWindow : Window
         }, TaskScheduler.Default);
     }
 
-    private void OnSession(RuntimeProcess? runtime, SessionInfo session, double startMs, string? sessionPath)
+    private void OnSession(RuntimeProcess? runtime, SessionInfo session, double startMs, string? sessionPath,
+        EditorWorker? prepared = null)
     {
         if (_shuttingDown) return;
         _recoveryWindow?.Close();
@@ -1382,8 +1410,7 @@ public sealed partial class MainWindow : Window
         ViewportWindow? window = _viewport.Window;
         if (runtime is not null && window is not null && session.Window is ulong child)
         {
-            window.RuntimeChild = new IntPtr((long)child);
-            window.FitRuntimeChild();
+            _ = window.BindOwnedRuntimeChild(child, runtime.Pid);
         }
         bool hosted = window?.RuntimeChildIsHosted() ?? false;
         _runtimeLine = runtime is null
@@ -1394,12 +1421,14 @@ public sealed partial class MainWindow : Window
                             runtime.Pid, session.Port, session.Window ?? 0, hosted ? "hosted" : "NOT hosted",
                             startMs, _workDirectory);
         _log.Write(_runtimeLine);
-        var worker = new EditorWorker(session, action => Dispatcher.UIThread.Post(action), _log)
+        var posts = new SceneWorkerPosts(this);
+        var worker = prepared ?? new EditorWorker(session, posts.Post, _log)
         {
             MeasureLatency = _measureLatency.IsChecked == true,
             SessionPath = sessionPath,
             Recorder = _recorder,
         };
+        if (window is not null) worker.SetViewportExtent(window.Width, window.Height);
         worker.HostedVisibilityChanged += (state, unknown, notice) =>
         {
             if (!ReferenceEquals(_worker, worker) || _shuttingDown) return;
@@ -1725,7 +1754,11 @@ public sealed partial class MainWindow : Window
             _visibilityBusy = true;
             worker.ProbeHostedVisibility();
         }
-        worker.Start();
+        if (prepared is null)
+        {
+            posts.Publish(worker);
+            worker.Start();
+        }
         UpdateStatus();
     }
 
@@ -4217,10 +4250,11 @@ public sealed partial class MainWindow : Window
             EditorVisuals.Details(_options.SavedSceneCheckout ?? ""));
         _savedHint.Foreground = EditorVisuals.Muted;
         _savedBuildResult.MaxHeight = 170;
-        _savedOpen.Classes.Add("editor-primary");
+        _savedOpen.Content = "Open in New Window";
+        SetupOpenHere();
         var operations = EditorVisuals.Group(EditorVisuals.Heading("Build and open"),
-            EditorVisuals.Stack(6, _savedActiveTarget, EditorVisuals.Secondary("Committed managed import root (optional)"),
-                _savedManaged, _savedBuildSummary, _savedOpenResult, EditorVisuals.Actions(_savedBuild, _savedOpen),
+            EditorVisuals.Stack(6, _activeWorkspaceScene, _savedActiveTarget, EditorVisuals.Secondary("Committed managed import root (optional)"),
+                _savedManaged, _savedBuildSummary, _savedOpenResult, EditorVisuals.Actions(_savedBuild, _savedOpenHere, _savedOpen),
             EditorVisuals.Disclosure("Build details", _savedBuildResult), _savedCleanup));
         _savedRecent.ItemTemplate = new FuncDataTemplate<SavedRecentRow>((row, _) =>
         {
@@ -4416,6 +4450,9 @@ public sealed partial class MainWindow : Window
         _savedRecentRemove.IsEnabled = idle && !_savedRecentRemoving && _savedRecent.SelectedItem is SavedRecentRow;
         _savedBuild.IsEnabled = targetReady && _savedAttempts.CanBuild(input);
         _savedOpen.IsEnabled = targetReady && _savedAttempts.CanOpen(input);
+        _savedOpenHere.IsEnabled = targetReady && _savedAttempts.CanBuild(input) &&
+            _hereEligibility is { Build: { } build, Identity: { } identity } &&
+            build.Input == input && !ActiveWorkspaceScene(identity) && AllowOpenHere();
     }
 
     private sealed record SavedRecentRow(SavedSceneRecentEntry Entry, string? Issue)
@@ -4553,6 +4590,7 @@ public sealed partial class MainWindow : Window
         if (_savedWorkspace is not { } workspace || _savedAttempts.Busy || _shuttingDown) return;
         _savedCheck?.Cancel();
         long check = _savedAttempts.BeginCheck();
+        _hereEligibility = null;
         var recent = _savedAttempts.RecentTarget;
         _savedRecentVerified = false;
         UpdateSavedSceneButtons();
@@ -4569,14 +4607,17 @@ public sealed partial class MainWindow : Window
         using var cancel = new System.Threading.CancellationTokenSource();
         _savedCheck = cancel;
         SavedSceneEligibility eligibility;
+        SavedSceneEligibility? here = null;
         string? issue = null;
         try
         {
             eligibility = await Task.Run(() =>
             {
                 if (recent is not null && (issue = workspace.CheckRecent(recent)) is not null) return new SavedSceneEligibility(null, issue);
-                var checkedBuild = fresh is null ? workspace.CheckStored(input, cancel.Token) : workspace.CheckFresh(fresh);
-                if (recent is not null && checkedBuild.Build is { } build &&
+                here = workspace.CheckHere(input, cancel.Token);
+                var checkedBuild = here.Build is { } ready && workspace.IsCurrentRecorded(ready) ? here :
+                    fresh is null ? workspace.CheckStored(input, cancel.Token) : workspace.CheckFresh(fresh);
+                if (recent is not null && (checkedBuild.Build ?? here.Build) is { } build &&
                     (issue = workspace.CheckRecent(recent, build.Files.Catalog)) is not null) return new SavedSceneEligibility(null, issue);
                 return checkedBuild;
             });
@@ -4586,9 +4627,13 @@ public sealed partial class MainWindow : Window
         if (_shuttingDown || input != SelectedSavedInput() || !_savedAttempts.FinishCheck(check, eligibility.Build)) return;
 
         _savedRecentVerified = recent is not null && issue is null;
-        _savedOpenResult.Text = eligibility.Detail;
-        _savedOpenResult.Foreground = eligibility.Build is null ? EditorVisuals.Warning : EditorVisuals.Success;
-        if (eligibility.Build is { Recorded: true } recorded)
+        _hereEligibility = issue is null ? here : null;
+        _savedOpenResult.Text = _hereEligibility?.Identity is { } target && ActiveWorkspaceScene(target)
+            ? "This scene is already open here." : issue ?? here?.Detail ?? eligibility.Detail;
+        if (here?.Build is null && eligibility.Build is not null)
+            _savedOpenResult.Text += "\nIndependent Open is available.";
+        _savedOpenResult.Foreground = (here?.Build ?? eligibility.Build) is null ? EditorVisuals.Warning : EditorVisuals.Success;
+        if ((here?.Build ?? eligibility.Build) is { Recorded: true } recorded)
         {
             ShowSavedBuild(input, new("Succeeded", "Previous build verified", recorded.Directory,
                 Path.Combine(recorded.Directory, "build.log"), recorded));
@@ -4597,7 +4642,7 @@ public sealed partial class MainWindow : Window
         {
             _savedBuildSummary.Text = issue is null ? "Build required" : "Recent scene unavailable";
             _savedBuildSummary.Foreground = EditorVisuals.Muted;
-            _savedBuildResult.Text = eligibility.Detail;
+            _savedBuildResult.Text = here?.Detail ?? eligibility.Detail;
         }
         UpdateSavedSceneButtons();
     }
@@ -4666,6 +4711,7 @@ public sealed partial class MainWindow : Window
         _savedFresh = result.Result;
         ShowSavedBuild(input, result);
         UpdateSavedSceneButtons();
+        if (result.Result is not null) await CheckSavedSelection();
     }
 
     private async Task OpenSelectedSavedScene()
@@ -6640,6 +6686,7 @@ public sealed partial class MainWindow : Window
         _reopen.IsEnabled = !_leaveInProgress && state.Availability == DocumentAvailability.Known &&
             state.Diagnostic is null && _worker?.LeaveEditingAvailable == true;
         ToolTip.SetTip(_reopen, state.Availability == DocumentAvailability.Legacy ? state.Diagnostic : "Ctrl+Shift+R");
+        if (_savedWorkspace is not null) UpdateSavedSceneButtons();
     }
 
     private SceneInput CaptureInput(TextBox box, string key, TypeId? component, FieldId? field, string text) =>
@@ -6683,7 +6730,7 @@ public sealed partial class MainWindow : Window
             if (_leaveArmed || _leaveInProgress || _recoveryDecision || _shuttingDown || !IsActive ||
                 (_reopen.IsFocused || _reviewRecovery.IsFocused || _resetWorkspaceLayout.IsFocused ||
                     _selectionBack.IsFocused || _selectionForward.IsFocused || _boxSelect.IsFocused ||
-                    _namedSelectionsAction.IsFocused) && _sceneInput?.Box == box) return;
+                    _namedSelectionsAction.IsFocused || _savedOpenHere.IsFocused) && _sceneInput?.Box == box) return;
             if (TopLevel.GetTopLevel(box) != this) return;
             if (ReferenceEquals(_sceneInput?.Box, box)) _sceneInput = null;
             settle();
@@ -6739,9 +6786,9 @@ public sealed partial class MainWindow : Window
         return stale is null ? current : stale + "\n\n" + current;
     }
 
-    private async Task AskToLeave(bool reopen)
+    private async Task AskToLeave(bool reopen, SceneSwitchIntent? transfer = null)
     {
-        if (_leaveInProgress || _recoveryDecision || _shuttingDown || _savedAttempts.Busy) return;
+        if (_leaveInProgress || _recoveryDecision || _shuttingDown || (_savedAttempts.Busy && transfer is null)) return;
         _leaveArmed = false;
         _assetDrag?.Cancel();
         _leaveInProgress = true;
@@ -6764,7 +6811,7 @@ public sealed partial class MainWindow : Window
         ShowDocumentState(_documentState);
         DocumentLeaveWindow? dialog = null;
         Task? dialogExit = null;
-        bool closed = false, reopened = false, mustConfirm = false;
+        bool closed = false, reopened = false, switched = false, mustConfirm = false, savedForSwitch = false;
         bool unknown = false, checkedUnknown = false;
         Doc.DocumentState? attempted = null;
         bool attemptedSave = false;
@@ -6790,7 +6837,7 @@ public sealed partial class MainWindow : Window
                 {
                     if (dialog is null)
                     {
-                        dialog = new DocumentLeaveWindow(reopen);
+                        dialog = new DocumentLeaveWindow(reopen, transfer?.Identity.Name);
                         _leaveDialog = dialog;
                         dialogExit = dialog.ShowDialog(this);
                     }
@@ -6798,15 +6845,22 @@ public sealed partial class MainWindow : Window
                     bool live = worker?.LeaveEditingAvailable == true;
                     bool canWrite = live && (!unknown || checkedUnknown);
                     bool canContinue = !unavailable && (reopen ? reviewed.State is not null && canWrite : !unknown || checkedUnknown);
-                    bool anyway = !reopen && (unavailable || unknown && !live && !checkedUnknown);
-                    string consequence = reopen ? "Reopen replaces the current document and clears its undo history."
+                    if (transfer is not null) canContinue &= live && reviewed.Diagnostic is null;
+                    bool anyway = transfer is null && !reopen && (unavailable || unknown && !live && !checkedUnknown);
+                    string consequence = transfer is not null
+                        ? "The current scene stays open until " + transfer.Identity.Name + " is ready."
+                        : reopen ? "Reopen replaces the current document and clears its undo history."
                         : _options.AttachSession is null ? "Closing stops this Editor’s Runtime."
                         : "Closing leaves the attached Runtime and shared document running.";
                     string summary = (reviewed.State?.Source is string source ? source + "\n" : "") + reviewed.Title + "\n" + consequence;
                     choice = await dialog.Ask(summary, notice ?? reviewed.Diagnostic, LeaveDraftSummary(),
                         canWrite && reviewed.Writable && reviewed.State?.Dirty == true, canContinue,
-                        worker is not null, reopen, anyway);
-                    if (!Current() || choice == LeaveChoice.Cancel) break;
+                        worker is not null, reopen, anyway, switching: transfer is not null);
+                    if (!Current() || choice == LeaveChoice.Cancel)
+                    {
+                        if (transfer is not null) _savedOpenResult.Text = savedForSwitch ? "Saved the original scene. Switch canceled." : "Switch canceled.";
+                        break;
+                    }
                     if (choice == LeaveChoice.Check)
                     {
                         reviewed = await Read();
@@ -6826,7 +6880,7 @@ public sealed partial class MainWindow : Window
 
                 var latest = await Read();
                 if (!Current()) break;
-                if (!latest.Matches(reviewed))
+                if (transfer is not null ? latest != reviewed : !latest.Matches(reviewed))
                 {
                     reviewed = latest;
                     mustConfirm = true;
@@ -6854,11 +6908,12 @@ public sealed partial class MainWindow : Window
                         continue;
                     }
                     reviewed = new(DocumentAvailability.Known, save.State);
+                    savedForSwitch = transfer is not null;
                     if (!reopen)
                     {
                         latest = await Read();
                         if (!Current()) break;
-                        if (!latest.Matches(reviewed))
+                        if (transfer is not null ? latest != reviewed : !latest.Matches(reviewed))
                         {
                             reviewed = latest;
                             notice = "Saved the reviewed changes. The document changed before closing.";
@@ -6868,6 +6923,18 @@ public sealed partial class MainWindow : Window
                     }
                 }
 
+                if (transfer is not null)
+                {
+                    if (worker is null || reviewed.Availability != DocumentAvailability.Known || reviewed.Diagnostic is not null) break;
+                    if (dialog is null)
+                    {
+                        dialog = new DocumentLeaveWindow(reopen: false, transfer.Identity.Name);
+                        _leaveDialog = dialog;
+                        dialogExit = dialog.ShowDialog(this);
+                    }
+                    switched = await SwitchAfterLeave(transfer, worker, reviewed, dialog, savedForSwitch);
+                    break;
+                }
                 if (!reopen)
                 {
                     closed = true;
@@ -6895,13 +6962,13 @@ public sealed partial class MainWindow : Window
         {
             _leaveDialog = null;
             dialog?.Finish();
-            if (!closed && !reopened && dialogExit is not null) await dialogExit;
+            if (!closed && !reopened && !switched && dialogExit is not null) await dialogExit;
             if (content is not null) content.IsEnabled = true;
             var captured = _leaveInput;
             var batchDeferred = _leaveBatchDeferred;
             _leaveBatchDeferred = null;
             _leaveInput = null;
-            if (!closed && !reopened && !_leaveInputStale && captured is { } valid &&
+            if (!closed && !reopened && !switched && !_leaveInputStale && captured is { } valid &&
                 TopLevel.GetTopLevel(valid.Box) == this && valid.Box.IsEnabled)
             {
                 Activate();
@@ -6911,24 +6978,24 @@ public sealed partial class MainWindow : Window
                 valid.Box.SelectionStart = valid.Start;
                 valid.Box.SelectionEnd = valid.End;
             }
-            else if (!closed && !reopened && !_leaveInputStale && originalFocus is Control control &&
+            else if (!closed && !reopened && !switched && !_leaveInputStale && originalFocus is Control control &&
                 control.IsEnabled && TopLevel.GetTopLevel(control) == this)
                 control.Focus();
-            else if (!closed && !reopened) _save.Focus();
-            if (closed || reopened)
+            else if (!closed && !reopened && !switched) _save.Focus();
+            if (closed || reopened || switched)
             {
                 _draftProtection.ConfirmLeave();
                 ClearPostProcessingInput();
                 _sceneInput = null;
                 _batchDraft = null;
             }
-            if (!closed && !reopened && (_leaveInputStale || captured is null) && batchDeferred is not null)
+            if (!closed && !reopened && !switched && (_leaveInputStale || captured is null) && batchDeferred is not null)
                 OnBatchInspectorChanged(batchDeferred);
             _leaveInProgress = false;
             if (!closed)
             {
                 ShowDocumentState(_documentState);
-                if (reopened) Dispatcher.UIThread.Post(async () => await ReviewRecovery(automatic: true));
+                if (reopened || switched) Dispatcher.UIThread.Post(async () => await ReviewRecovery(automatic: true));
             }
         }
         if (!closed || !Current()) return;
@@ -6973,6 +7040,9 @@ public sealed partial class MainWindow : Window
             _runtime.Dispose();
             _runtime = null;
         }
+        _activeBuildPin?.Dispose();
+        _activeBuildPin = null;
+        _savedWorkspace?.CloseWindowReuse();
         if (_bistroUnknownPath is string capture) DeleteBistroOutput(capture);
         _log.Dispose();
     }

@@ -1,9 +1,9 @@
 # Plan 0160 — Project Workspace and Same-Window Scene Switching V1
 
 - **Spec:** [Spec 0160](../specs/0160-project-workspace-scene-switch.md)
-- **Status:** In Review
+- **Status:** Approved
 - **Author:** Codex
-- **Joint Human Review:** Pending Spec 0160, this Plan and ADR-0202 approval.
+- **Joint Human Review:** Maintainer approved Spec 0160, this Plan, J1–J4 and ADR-0202 at `239dbdd7` in [PR #483](https://github.com/slmao/Atlantis/pull/483#issuecomment-7279332017). Maintainer merge `9850f60c` authorized S2–S4.
 
 ## Objective
 

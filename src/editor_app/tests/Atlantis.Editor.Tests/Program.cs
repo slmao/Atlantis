@@ -38,6 +38,12 @@ public static partial class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args is ["--scene-switch-stage", var stageRuntime, var stageEvidence])
+            return RunSceneSwitchStage(stageRuntime, stageEvidence);
+        if (args is ["--scene-switch-pin", var pinRoot]) return CheckSceneSwitchPin(pinRoot);
+        if (args is ["--scene-switch-pin-peer", var peerRoot, var candidate]) return CheckPinnedCleanupPeer(peerRoot, candidate);
+        if (args is ["--scene-switch-ui", var uiRuntime, var uiCheckout, var uiCmake, var uiEvidence])
+            return RunSceneSwitchUi(uiRuntime, uiCheckout, uiCmake, uiEvidence);
         string? repo = null, runtime = null, cli = null, scene = "integrated_showcase_demo";
         bool integration = false, acceptance = false, sceneObjectUi = false, dropApplyReply = false, guideCaptures = false;
         bool hierarchyFilterRace = false, postProcessingRace = false, postProcessingLegacy = false;

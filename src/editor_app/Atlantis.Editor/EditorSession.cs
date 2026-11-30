@@ -5768,6 +5768,32 @@ public sealed partial class EditorWorker : IDisposable
         return completed.Task.IsCompletedSuccessfully ? completed.Task.Result : unavailable;
     }
 
+    internal sealed record StagedScene(DocumentState State, long Lifetime, long Observation);
+    internal sealed record SwitchOrigin(DocumentObservation State, long Lifetime, long Observation);
+
+    internal Task<SwitchOrigin?> ReviewSwitchOrigin() => DocumentWork<SwitchOrigin?>(session =>
+    {
+        PollDocument(session, pollApply: false);
+        var observed = ObservePersistence(session);
+        return new(observed, MeshDocumentLifetime, _hierarchyObservation);
+    }, null);
+
+    internal Task<StagedScene?> ReviewStagedScene(AssetGuid scene, string source, string sourceFingerprint,
+        DocumentToken? initial = null) => DocumentWork<StagedScene?>(session =>
+    {
+        if (session.Control.Status() is not { Frame: > 0, SceneGeneration: 0 } status || status.Scene != scene ||
+            !ObserveHierarchyForNavigation(session) || _document?.Info() is not { Provenance: Provenance.HandAuthored } info ||
+            !info.SupportsGuardedPropertyTransactions || (ulong)_tree.Count != info.NodeCount)
+            return null;
+        var state = session.Authoring.DocumentStateWithSourceFingerprint().Value;
+        if (state is not { Dirty: false, Provenance: Provenance.HandAuthored } ||
+            state.Scene != scene || state.Token != _namedOpening || (initial is not null && state.Token != initial) ||
+            !string.Equals(state.SourceFingerprint, sourceFingerprint, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(Path.GetFullPath(state.Source), source, StringComparison.OrdinalIgnoreCase))
+            return null;
+        return new(state, MeshDocumentLifetime, _hierarchyObservation);
+    }, null);
+
     public event Action<RecoveryObservation>? RecoveryChanged;
     private RecoveryObservation? _recovery;
     private bool _recoveryUnsupported;

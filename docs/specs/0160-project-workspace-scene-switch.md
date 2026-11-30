@@ -1,12 +1,12 @@
 # Spec 0160 — Project Workspace and Same-Window Scene Switching V1
 
-- **Status:** In Review
+- **Status:** Approved
 - **Author:** Codex
 - **Created:** 2026-11-30
 - **Design baseline:** `15a3224e` on `main`, maintainer merge of [PR #482](https://github.com/slmao/Atlantis/pull/482).
 - **Related Plan:** [Plan 0160](../plans/0160-project-workspace-scene-switch.md)
-- **Related ADR:** [ADR-0202](../adr/0202-editor-owned-scene-handoff.md) (Proposed)
-- **Approval:** Pending joint review.
+- **Related ADR:** [ADR-0202](../adr/0202-editor-owned-scene-handoff.md) (Accepted)
+- **Approval:** Jointly approved at `239dbdd7` in [PR #483](https://github.com/slmao/Atlantis/pull/483#issuecomment-7279332017). See Plan 0160.
 
 ## Summary
 

@@ -1,0 +1,522 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Atlantis.Gameplay;
+using Atlantis.Gameplay.Remote;
+using Atlantis.Editor.Model;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Interactivity;
+using Avalonia.Themes.Fluent;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+
+namespace Atlantis.Editor.Tests;
+
+public static partial class Program
+{
+    private static int RunSceneSwitchUi(string runtime, string checkout, string cmake, string evidence)
+    {
+        Directory.CreateDirectory(evidence);
+        var checks = new List<NameUiCheck>();
+        int exit = AppBuilder.Configure(() => new SceneSwitchUiApp(runtime, checkout, cmake, evidence, checks))
+            .UsePlatformDetect().StartWithClassicDesktopLifetime([]);
+        File.WriteAllText(Path.Combine(evidence, "acceptance.json"), JsonSerializer.Serialize(new { exit, checks },
+            new JsonSerializerOptions { WriteIndented = true }));
+        return exit;
+    }
+
+    private sealed class SceneSwitchUiApp(string runtime, string checkout, string cmake, string evidence,
+        List<NameUiCheck> checks) : Application
+    {
+        public override void Initialize()
+        {
+            Styles.Add(new FluentTheme());
+            EditorVisuals.Install(this);
+        }
+
+        public override void OnFrameworkInitializationCompleted()
+        {
+            if (ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop) return;
+            var window = new MainWindow(new EditorOptions(runtime, "integrated_showcase_demo")
+            {
+                SavedSceneCheckout = SavedSceneWorkspace.CheckoutPath(checkout),
+                SavedSceneCMake = SavedSceneWorkspace.CMakePath(cmake),
+                SavedSceneAppHost = Path.Combine(AppContext.BaseDirectory, "Atlantis.Editor.exe"),
+                WorkspaceSettings = new WorkspaceLayoutStore(evidence),
+            })
+            {
+                Width = 1400, Height = 860, WindowStartupLocation = WindowStartupLocation.CenterScreen,
+            };
+            desktop.MainWindow = window;
+            window.Opened += async (_, _) =>
+            {
+                int exit = 0;
+                try { await CheckSceneSwitchUi(window, checkout, evidence, checks); }
+                catch (Exception error)
+                {
+                    File.WriteAllText(Path.Combine(evidence, "failure.txt"), error.ToString());
+                    exit = 1;
+                }
+                typeof(MainWindow).GetField("_leaveCloseApproved",
+                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.SetValue(window, true);
+                window.Close();
+                desktop.Shutdown(exit);
+            };
+            base.OnFrameworkInitializationCompleted();
+        }
+    }
+
+    private static async Task CheckSceneSwitchUi(MainWindow window, string checkout, string evidence, List<NameUiCheck> checks)
+    {
+        const string a = "workspace_a_0160", b = "workspace_b_0160";
+        var sceneA = AssetGuid.Parse("16000000-1600-4600-8600-160000000001");
+        var sceneB = AssetGuid.Parse("16000000-1600-4600-8600-160000000002");
+        var subject = new EntityGuid(Guid.Parse("05a37f62-c177-43db-a171-5a974592ae42"));
+        string sourceA = Path.Combine(checkout, "assets", "scenes", "saved", "save_" + a, "scene.scene.txt");
+        T Field<T>(string name) where T : class => NameUiField<T>(window, name)!;
+        var workspace = Field<SavedSceneWorkspace>("_savedWorkspace");
+        var tabs = Field<TabControl>("_assetTabs");
+        var list = Field<ListBox>("_savedList");
+        var model = Field<SavedSceneAttempts>("_savedAttempts");
+        var build = Field<Button>("_savedBuild");
+        var here = Field<Button>("_savedOpenHere");
+        var undo = Field<Button>("_undo");
+        var status = Field<TextBlock>("_savedOpenResult");
+        var viewport = Field<ViewportHost>("_viewport");
+        var launchRecords = new List<object>();
+        var top = window.TryGetPlatformHandle()!.Handle;
+        string shellLog = Path.Combine(Field<RuntimeProcess>("_runtime")?.Launch.WorkDirectory ?? "", "editor.log");
+
+        void Verify(string label, bool condition, string detail = "")
+        {
+            checks.Add(new(label, condition, detail));
+            Console.WriteLine(label + " " + detail);
+            if (!condition) throw new InvalidOperationException(label + " " + detail);
+        }
+        static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        static Button DialogButton(Window dialog, string name) => dialog.GetVisualDescendants().OfType<Button>()
+            .Single(button => Equals(button.Content, name));
+        RuntimeProcess Runtime() => Field<RuntimeProcess>("_runtime");
+        Task<T> Peer<T>(Func<RemoteSession, T> action)
+        {
+            var path = Runtime().SessionPath;
+            return Task.Run(() =>
+            {
+                using var client = RemoteSession.Connect(SessionFile.Read(path));
+                return action(client);
+            });
+        }
+        Task<Atlantis.Gameplay.Authoring.DocumentState?> ReadState() => Peer(client => client.Authoring.DocumentState().Value);
+        Task<string?> ReadName() => Peer(client => client.Authoring.ListNodes().Value?
+            .Where(node => node.Node == subject).Select(node => node.Name).SingleOrDefault());
+
+        async Task ShowScene(string name)
+        {
+            tabs.SelectedIndex = 2;
+            list.SelectedItem = name;
+            await NameUiWait(() => status.Text?.StartsWith("Checking", StringComparison.Ordinal) == false,
+                "receipt check for " + name, 240);
+        }
+        async Task Build(string name)
+        {
+            await ShowScene(name);
+            Verify("explicit Build available for " + name, build.IsEnabled, status.Text ?? "");
+            Click(build);
+            await NameUiWait(() => !model.Busy && status.Text?.StartsWith("Checking", StringComparison.Ordinal) == false,
+                "CMake Build and receipt settled for " + name, 1500);
+            Verify("complete durable build receipt for " + name, model.Result is { Recorded: true },
+                Field<TextBox>("_savedBuildResult").Text ?? "");
+        }
+
+        async Task Capture(string key)
+        {
+            if (Environment.GetEnvironmentVariable("ATLANTIS_0160_CAPTURE") != "1") return;
+            string path = Path.Combine(evidence, key);
+            File.WriteAllText(path + ".ready", Environment.ProcessId.ToString());
+            await NameUiWait(() => File.Exists(path + ".done"), "native screenshot " + key, 150);
+        }
+
+        (int Configure, int Compile) Counts()
+        {
+            string attempts = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AtlB", "a");
+            int configure = 0, compile = 0;
+            if (!Directory.Exists(attempts)) return (0, 0);
+            foreach (string directory in Directory.EnumerateDirectories(attempts))
+            {
+                var path = Path.Combine(directory, "build.log");
+                if (!File.Exists(path)) continue;
+                using var read = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
+                bool matched = false;
+                int current = 0;
+                while (read.ReadLine() is { } line)
+                {
+                    if (line.StartsWith("# [", StringComparison.Ordinal))
+                    {
+                        var words = JsonSerializer.Deserialize<string[]>(line[2..])!;
+                        current = words[1] == "-S" &&
+                            StringComparer.OrdinalIgnoreCase.Equals(Path.GetFullPath(words[2]), Path.GetFullPath(checkout)) ? 1 :
+                            matched && words[1] == "--build" ? 2 : 0;
+                        if (current == 1) matched = true;
+                    }
+                    else if (line.StartsWith("# exit ", StringComparison.Ordinal))
+                    {
+                        if (current == 1) ++configure;
+                        if (current == 2) ++compile;
+                        current = 0;
+                    }
+                }
+            }
+            return (configure, compile);
+        }
+
+        async Task WaitForScene(AssetGuid expected, TimeSpan started, string label,
+            (int Configure, int Compile) before, int previousPid, double promptMilliseconds = 0)
+        {
+            await NameUiWait(async () => !model.Busy && Runtime().Pid != previousPid &&
+                viewport.Window?.RuntimeChildIsHosted() == true && Field<IReadOnlyList<HierarchyRow>>("_hierarchyRows").Count > 0 &&
+                (await ReadState())?.Scene == expected, "editable scene " + label, 240);
+            var after = Counts();
+            double elapsed = Stopwatch.GetElapsedTime(started.Ticks).TotalMilliseconds;
+            var receipt = SessionFile.Read(Runtime().SessionPath);
+            Verify("same Editor and fresh expected Runtime " + label, window.TryGetPlatformHandle()!.Handle == top &&
+                receipt.Scene == expected && receipt.Pid == Runtime().Pid,
+                $"{elapsed:F0} ms, pid {receipt.Pid}, CMake +{after.Configure - before.Configure}/+{after.Compile - before.Compile}");
+            Verify("Open Here launches no CMake commands " + label, after == before);
+            launchRecords.Add(new { label, milliseconds = elapsed, promptMilliseconds, editor = top.ToInt64(),
+                runtime = receipt.Pid, scene = receipt.Scene.ToString(), sessionFile = Runtime().SessionPath,
+                configure = after.Configure - before.Configure, build = after.Compile - before.Compile });
+            await NameUiWait(() => Field<SceneRecoveryWindow>("_recoveryWindow") is not null ||
+                Field<TextBlock>("_documentLine").Text?.Contains("matches source", StringComparison.Ordinal) == true,
+                "saved document indication");
+            if (Field<SceneRecoveryWindow>("_recoveryWindow") is { } recovery) Click(DialogButton(recovery, "Decide Later"));
+        }
+
+        async Task OpenClean(string name, AssetGuid scene, string label)
+        {
+            await ShowScene(name);
+            Verify("valid retained build can open " + name, here.IsEnabled, status.Text ?? "");
+            var before = Counts();
+            int previous = Runtime().Pid;
+            long started = Stopwatch.GetTimestamp();
+            Click(here);
+            await WaitForScene(scene, TimeSpan.FromTicks(started), label, before, previous);
+        }
+
+        async Task EditName(string value)
+        {
+            var row = Field<IReadOnlyList<HierarchyRow>>("_hierarchyRows").Single(item => item.Node == subject);
+            tabs.SelectedIndex = 0;
+            Field<ListBox>("_entities").SelectedItem = row;
+            Field<EditorWorker>("_worker").CommitName(subject, row.Name, value);
+            await NameUiWait(async () => undo.IsEnabled && await ReadName() == value, "name edit " + value);
+        }
+
+        void Shortcut()
+        {
+            keybd_event(0x11, 0, 0, 0);
+            keybd_event(0x10, 0, 0, 0);
+            keybd_event(0x4f, 0, 0, 0);
+            keybd_event(0x4f, 0, 2, 0);
+            keybd_event(0x10, 0, 2, 0);
+            keybd_event(0x11, 0, 2, 0);
+        }
+
+        await NameUiWait(() => viewport.Window?.RuntimeChildIsHosted() == true &&
+            Field<IReadOnlyList<HierarchyRow>>("_hierarchyRows").Count > 0, "bootstrap document", 120);
+        shellLog = Path.Combine(Runtime().Launch.WorkDirectory, "editor.log");
+        File.WriteAllText(Path.Combine(evidence, "editor-log-path.txt"), shellLog);
+        Verify("native 100% DPI", window.RenderScaling == 1 && GetDpiForWindow(top) == 96);
+        var baseline = Counts();
+        await Build(a);
+        await Build(b);
+        var prepared = Counts();
+        Verify("two setup Builds configured and compiled twice",
+            prepared == (baseline.Configure + 2, baseline.Compile + 2), prepared.ToString());
+        await OpenClean(a, sceneA, "Open A");
+        await Capture("01-open-a");
+        string? originalName = await ReadName();
+        int originalPid = Runtime().Pid;
+        await EditName("Workspace A unsaved");
+
+        await ShowScene(b);
+        Verify("B is ready before starting a draft on A", here.IsEnabled, status.Text ?? "");
+        tabs.SelectedIndex = 0;
+        var position = Field<StackPanel>("_inspectorPanel").GetVisualDescendants().OfType<TextBox>().First(box =>
+            Avalonia.Automation.AutomationProperties.GetName(box) == "Position, X Y Z");
+        position.Focus();
+        position.Text = "2.75 1 1.3";
+        position.CaretIndex = 4;
+        var dirty = await ReadState();
+        Shortcut();
+        await NameUiWait(() => Field<DocumentLeaveWindow>("_leaveDialog")?.IsVisible == true, "switch leave dialog");
+        Click(DialogButton(Field<DocumentLeaveWindow>("_leaveDialog"), "Cancel"));
+        await NameUiWait(() => !model.Busy && position.IsFocused, "Cancel restores Inspector focus");
+        Verify("Cancel preserves A process, dirty content, draft, caret and Undo", Runtime().Pid == originalPid &&
+            await ReadState() == dirty && await ReadName() == "Workspace A unsaved" && position.Text == "2.75 1 1.3" &&
+            position.CaretIndex == 4 && undo.IsEnabled);
+        await Capture("02-cancel-draft");
+        keybd_event(0x1b, 0, 0, 0);
+        keybd_event(0x1b, 0, 2, 0);
+
+        await ShowScene(b);
+        long switchStarted = Stopwatch.GetTimestamp();
+        Click(here);
+        await NameUiWait(() => Field<DocumentLeaveWindow>("_leaveDialog")?.IsVisible == true, "discard decision");
+        double prompt = Stopwatch.GetElapsedTime(switchStarted).TotalMilliseconds;
+        Click(DialogButton(Field<DocumentLeaveWindow>("_leaveDialog"), "Switch Without Saving"));
+        await WaitForScene(sceneB, TimeSpan.FromTicks(switchStarted), "A to B", prepared, originalPid, prompt);
+        await Capture("03-scene-b");
+        await OpenClean(a, sceneA, "B to A");
+        Verify("return reads the saved A value after confirmed discard", await ReadName() == originalName);
+        await Capture("04-return-a");
+
+        await ShowScene(b);
+        var beforeFailure = await ReadState();
+        var priorRecent = workspace.ReadRecent();
+        int priorPid = Runtime().Pid;
+        Click(here);
+        await NameUiWait(() => Field<RuntimeProcess>("_stagedRuntime") is not null, "owned B candidate for startup interruption", 240);
+        int failurePid = Field<RuntimeProcess>("_stagedRuntime").Pid;
+        Verify("failure fixture targets B and preserves A", failurePid != priorPid);
+        using (var interrupted = Process.GetProcessById(failurePid)) interrupted.Kill();
+        await NameUiWait(() => !model.Busy, "failed candidate cleanup", 180);
+        Verify("failed target leaves A and Recent intact", Runtime().Pid == priorPid && await ReadState() == beforeFailure &&
+            priorRecent.SequenceEqual(workspace.ReadRecent()) && Counts() == prepared &&
+            status.Text?.Contains("Could not open", StringComparison.Ordinal) == true, status.Text ?? "");
+        await Capture("05-open-failure");
+        await EditName("Workspace A after failed B");
+        Click(undo);
+        await NameUiWait(async () => await ReadName() == originalName, "Undo still works in A after failed B");
+
+        const string savedName = "Workspace A saved after switching";
+        await EditName(savedName);
+        await ShowScene(b);
+        long saveStarted = Stopwatch.GetTimestamp();
+        Click(here);
+        await NameUiWait(() => Field<DocumentLeaveWindow>("_leaveDialog")?.IsVisible == true, "save decision");
+        prompt = Stopwatch.GetElapsedTime(saveStarted).TotalMilliseconds;
+        Click(DialogButton(Field<DocumentLeaveWindow>("_leaveDialog"), "Save and Switch"));
+        await WaitForScene(sceneB, TimeSpan.FromTicks(saveStarted), "Save A and switch to B", prepared, priorPid, prompt);
+        Verify("A source contains the saved value", File.ReadAllText(sourceA).Contains(savedName, StringComparison.Ordinal));
+        await ShowScene(a);
+        Verify("changed A needs explicit Build", !here.IsEnabled && build.IsEnabled &&
+            status.Text?.Contains("source or catalog fragment changed", StringComparison.Ordinal) == true, status.Text ?? "");
+        await Capture("06-build-required");
+        await Build(a);
+        var rebuilt = Counts();
+        Verify("explicit A rebuild ran one configure and one build",
+            rebuilt == (prepared.Configure + 1, prepared.Compile + 1), rebuilt.ToString());
+        await OpenClean(a, sceneA, "Reopen saved A");
+        Verify("reopened A reads the exact saved value", await ReadName() == savedName && (await ReadState())?.Dirty == false);
+        await Capture("07-saved-a");
+        File.WriteAllText(Path.Combine(evidence, "timings.json"), JsonSerializer.Serialize(launchRecords,
+            new JsonSerializerOptions { WriteIndented = true }));
+    }
+
+    private static int CheckSceneSwitchPin(string root)
+    {
+        root = Path.GetFullPath(root);
+        string checkout = Path.Combine(root, "checkout"), slot = Path.Combine(root, "slot"), attempts = Path.Combine(root, "attempts");
+        Directory.CreateDirectory(checkout);
+        File.WriteAllText(Path.Combine(checkout, "CMakeLists.txt"), "# pin test checkout");
+        var store = new SavedSceneReceiptStore(slot, attempts, checkout);
+        var cleanup = new SavedSceneBuildCleanup(checkout, slot, attempts);
+        string attempt;
+        using (store.Lease())
+        {
+            attempt = store.ReserveAttempt();
+            if (!cleanup.Reserve(attempt)) return 1;
+            File.WriteAllText(Path.Combine(attempt, "build.log"), "verified attempt");
+            cleanup.Settle(attempt, succeeded: true);
+        }
+        string confirmation = Path.Combine(root, "confirmation.json");
+        var candidate = cleanup.List(store.CurrentAttempt).Candidates.Single(row => row.Path == attempt);
+        File.WriteAllText(confirmation, JsonSerializer.Serialize(candidate));
+        using (var pin = new SavedSceneCleanupWindows.PinnedDirectories())
+        {
+            using (store.Lease()) _ = pin.Add(attempt);
+            var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true };
+            foreach (string arg in new[] { "--scene-switch-pin-peer", root, confirmation }) start.ArgumentList.Add(arg);
+            using var child = Process.Start(start)!;
+            if (!child.WaitForExit(30_000) || child.ExitCode != 0) return 1;
+        }
+        bool eligible = cleanup.List(store.CurrentAttempt).Candidates.Any(row => row.Path == attempt);
+        Console.WriteLine($"A separately launched cleanup client refused the confirmed pinned attempt. Eligible after release: {eligible}.");
+        return eligible ? 0 : 1;
+    }
+
+    private static int CheckPinnedCleanupPeer(string root, string confirmation)
+    {
+        string checkout = Path.Combine(root, "checkout"), slot = Path.Combine(root, "slot"), attempts = Path.Combine(root, "attempts");
+        var store = new SavedSceneReceiptStore(slot, attempts, checkout);
+        var cleanup = new SavedSceneBuildCleanup(checkout, slot, attempts);
+        var candidate = JsonSerializer.Deserialize<SavedSceneBuildCleanup.Candidate>(File.ReadAllText(confirmation))!;
+        if (cleanup.List(store.CurrentAttempt).Candidates.Any(row => row.Path == candidate.Path)) return 1;
+        var removal = cleanup.Remove(candidate, store);
+        File.WriteAllText(Path.Combine(root, "peer-result.txt"), removal.Detail);
+        return !removal.Removed && File.ReadAllText(Path.Combine(candidate.Path, "build.log")) == "verified attempt" ? 0 : 1;
+    }
+
+    private static int RunSceneSwitchStage(string runtimePath, string evidence)
+    {
+        Directory.CreateDirectory(evidence);
+        var checks = new List<NameUiCheck>();
+        int exit = AppBuilder.Configure(() => new SceneSwitchStageApp(runtimePath, evidence, checks))
+            .UsePlatformDetect().StartWithClassicDesktopLifetime([]);
+        File.WriteAllText(Path.Combine(evidence, "stage.json"), JsonSerializer.Serialize(new { exit, checks },
+            new JsonSerializerOptions { WriteIndented = true }));
+        return exit;
+    }
+
+    private sealed class SceneSwitchStageApp(string executable, string evidence, List<NameUiCheck> checks) : Application
+    {
+        public override void Initialize() => Styles.Add(new FluentTheme());
+
+        public override void OnFrameworkInitializationCompleted()
+        {
+            if (ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop) return;
+            var viewport = new ViewportHost();
+            var shell = new Window
+            {
+                Title = "Atlantis Editor - Scene switch staging",
+                Width = 900, Height = 550, Content = viewport, WindowStartupLocation = WindowStartupLocation.CenterScreen,
+            };
+            desktop.MainWindow = shell;
+            shell.Opened += async (_, _) =>
+            {
+                int exit = 0;
+                try { await CheckStage(shell, viewport, executable, evidence, checks); }
+                catch (Exception error)
+                {
+                    File.WriteAllText(Path.Combine(evidence, "stage-error.txt"), error.ToString());
+                    exit = 1;
+                }
+                shell.Close();
+                desktop.Shutdown(exit);
+            };
+            base.OnFrameworkInitializationCompleted();
+        }
+    }
+
+    private static async Task CheckStage(Window shell, ViewportHost viewport, string executable, string evidence,
+        List<NameUiCheck> checks)
+    {
+        void Verify(string label, bool condition, string detail = "")
+        {
+            checks.Add(new(label, condition, detail));
+            Console.WriteLine(label + " " + detail);
+            if (!condition) throw new InvalidOperationException(label + " " + detail);
+        }
+
+        var originalScene = AssetGuid.Parse("7329bdd1-0a46-4066-8752-a2f2d211a3e9");
+        var targetScene = AssetGuid.Parse("01310131-0131-4131-8131-013101310131");
+        string source = Path.GetFullPath(Environment.GetEnvironmentVariable("ATLANTIS_0160_S2_SOURCE")
+            ?? throw new InvalidOperationException("Missing disposable saved source path."));
+        string digest = SavedSceneWorkspace.Fingerprint(source);
+        shell.Activate();
+        var parent = shell.TryGetPlatformHandle()!.Handle;
+        await NameUiWait(() => viewport.Window is { Width: > 50, Height: > 50 } &&
+            GetForegroundWindow() == parent, "stage test window active");
+        Verify("native 100% scaling", shell.RenderScaling == 1 && GetDpiForWindow(parent) == 96);
+        var first = viewport.Window!;
+        using var log = new EditorLog(Path.Combine(evidence, "editor-stage.log"));
+        var children = new List<RuntimeProcess>();
+        var workers = new List<EditorWorker>();
+        int oldInput = 0, nextInput = 0;
+        first.Pointer += e => { if (e.Kind == ViewportPointer.LeftDown) ++oldInput; };
+        try
+        {
+            var (a, ai) = await Launch("integrated_showcase_demo", first, "original");
+            Verify("original Runtime identity and nonzero child extent", ai.Scene == originalScene &&
+                first.RuntimeChildHasExtent(first.Width, first.Height), $"pid {a.Pid} parent {first.Handle}");
+            await Click(first);
+            await NameUiWait(() => oldInput == 1, "original forwarded physical click");
+
+            var staged = viewport.Stage();
+            staged.Pointer += e => { if (e.Kind == ViewportPointer.LeftDown) ++nextInput; };
+            long start = Stopwatch.GetTimestamp();
+            var (b, bi) = await Launch("saved_scene", staged, "candidate");
+            Verify("staged Runtime owns its distinct HWND and selected scene",
+                bi.Scene == targetScene && staged.Handle != first.Handle && !staged.InputEnabled &&
+                staged.RuntimeChildHasExtent(staged.Width, staged.Height), $"pid {b.Pid} parent {staged.Handle}");
+            var worker = StartWorker(bi);
+            var proof = await worker.ReviewStagedScene(targetScene, source, digest).WaitAsync(TimeSpan.FromSeconds(90));
+            Verify("staged source and initialized editable model", proof is not null,
+                proof is null ? "" : $"{proof.State.Token} {proof.State.SourceFingerprint}");
+            Verify("original still active while candidate is ready", ReferenceEquals(viewport.Window, first) &&
+                !a.HasExited && !b.HasExited && nextInput == 0);
+            await Click(first);
+            await NameUiWait(() => oldInput == 2 && nextInput == 0, "physical click still reaches original");
+
+            var retired = viewport.Promote(staged);
+            Verify("promotion retains the exact candidate parent and child", ReferenceEquals(retired, first) &&
+                !first.InputEnabled && staged.InputEnabled && staged.RuntimeChildIsHosted(),
+                $"{Stopwatch.GetElapsedTime(start).TotalMilliseconds:F0} ms");
+            await Click(staged);
+            await NameUiWait(() => nextInput == 1 && oldInput == 2, "physical click reaches promoted Runtime only");
+            var again = await worker.ReviewStagedScene(targetScene, source, digest, proof!.State.Token);
+            Verify("staged authoring occurrence survives promotion", again?.State.Token == proof.State.Token);
+            await Task.Run(() => a.WaitForExit(TimeSpan.FromSeconds(1)));
+            Verify("original process retired", a.HasExited);
+            retired.Dispose();
+
+            var canceled = viewport.Stage();
+            int canceledInput = 0;
+            canceled.Pointer += e => { if (e.Kind == ViewportPointer.LeftDown) ++canceledInput; };
+            var (c, ci) = await Launch("integrated_showcase_demo", canceled, "canceled");
+            Verify("cancel targets only a live owned candidate", ci.Scene == originalScene && !c.HasExited &&
+                !canceled.InputEnabled && ReferenceEquals(viewport.Window, staged));
+            await Task.Run(() => c.WaitForExit(TimeSpan.FromSeconds(1)));
+            viewport.CancelStage(canceled);
+            Verify("canceled Runtime and native parent gone", c.HasExited && canceled.Handle == IntPtr.Zero &&
+                ReferenceEquals(viewport.Window, staged) && !b.HasExited, $"pid {c.Pid}");
+            await Click(staged);
+            await NameUiWait(() => nextInput == 2 && oldInput == 2 && canceledInput == 0,
+                "physical click remains usable after cancel");
+            Verify("real input forwarded after promotion and cancellation", nextInput == 2 && canceledInput == 0);
+        }
+        finally
+        {
+            foreach (var worker in workers) worker.Stop();
+            foreach (var child in children) await Task.Run(child.Dispose);
+            foreach (var worker in workers) worker.Dispose();
+        }
+
+        async Task<(RuntimeProcess Runtime, SessionInfo Session)> Launch(string scene, ViewportWindow window, string label)
+        {
+            var runtime = RuntimeProcess.Start(new(executable, scene, (ulong)window.Handle.ToInt64(),
+                Path.Combine(evidence, label)));
+            children.Add(runtime);
+            var info = await Task.Run(() => runtime.WaitForSession(TimeSpan.FromSeconds(120)));
+            if (info.Pid != runtime.Pid || info.Window is not ulong hwnd || !window.BindOwnedRuntimeChild(hwnd, runtime.Pid))
+                throw new InvalidOperationException("The session file does not identify its owning Runtime child.");
+            await NameUiWait(() => window.RuntimeChildHasExtent(window.Width, window.Height), label + " extent");
+            return (runtime, info);
+        }
+
+        EditorWorker StartWorker(SessionInfo session)
+        {
+            var worker = new EditorWorker(session, action => Dispatcher.UIThread.Post(action), log);
+            workers.Add(worker);
+            worker.Start();
+            return worker;
+        }
+
+        async Task Click(ViewportWindow window)
+        {
+            var (x, y, width, height) = window.ScreenRect();
+            SetCursorPos(x + width / 2, y + height / 2);
+            await Task.Delay(120);
+            mouse_event(2, 0, 0, 0, 0);
+            mouse_event(4, 0, 0, 0, 0);
+        }
+    }
+}

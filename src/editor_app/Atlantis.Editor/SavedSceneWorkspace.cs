@@ -23,7 +23,8 @@ internal sealed record SavedSceneBuildReport(string Phase, string Detail, string
 internal sealed record SavedSceneOpenResult(Process? Child, string? Refusal, string? HistoryWarning = null);
 
 [SupportedOSPlatform("windows")]
-internal sealed class SavedSceneWorkspace(string checkout, string cmake, string workDirectory, string? receiptRoot = null)
+internal sealed partial class SavedSceneWorkspace(string checkout, string cmake, string workDirectory, string? receiptRoot = null,
+    bool retainForWindow = false)
 {
     internal const string Generator = "Visual Studio 18 2026";
     private const string SourceLeaf = "scene.scene.txt", CatalogLeaf = "catalog-source.txt";
@@ -233,6 +234,15 @@ internal sealed class SavedSceneWorkspace(string checkout, string cmake, string 
         var receipt = _store.Read();
         if (receipt is null || receipt.Build.Input.Name != input.Name)
             return Unavailable("No recorded build for the selected scene.");
+        var checkedBuild = VerifyReceipt(input, receipt, cancellation);
+        if (checkedBuild.Build is not null && _store.Read() != receipt)
+            return Unavailable("The build was superseded.");
+        return checkedBuild;
+    }
+
+    private SavedSceneEligibility VerifyReceipt(SavedSceneInput input, SavedSceneBuildReceipt receipt,
+        CancellationToken cancellation = default)
+    {
         var build = receipt.Build;
         if (!string.Equals(build.Input.ManagedRoot, input.ManagedRoot, StringComparison.OrdinalIgnoreCase))
             return Unavailable("The committed managed input setting changed.");
@@ -254,8 +264,6 @@ internal sealed class SavedSceneWorkspace(string checkout, string cmake, string 
             phase = "Runtime sidecar outputs";
             if (SavedSceneBuildEvidence.Outputs(build.Directory, build.Executable, cancellation) != receipt.Outputs)
                 return Unavailable("Runtime assets or shader outputs changed.");
-            phase = "current build receipt";
-            if (_store.Read() != receipt) return Unavailable("The build was superseded.");
             return new(build, "Ready to open the recorded build.");
         }
         catch (Exception e) when (IsLocalFailure(e)) { return Unavailable($"Cannot verify {phase}. {e.Message}"); }
@@ -336,8 +344,10 @@ internal sealed class SavedSceneWorkspace(string checkout, string cmake, string 
                 if (CheckRecent(recent, recentFiles.Catalog) is { } refusal)
                     return new("Stale", refusal, workDirectory, "");
             }
+            var beforeBuild = retainForWindow ? ObserveReuseSlot() : null;
             attempt = _store.ReserveAttempt();
             _store.Write(attempt, null);
+            if (retainForWindow) OnWindowBuildAdmitted(beforeBuild, input.Name);
             bool tracked = _cleanup.Reserve(attempt);
             using var job = tracked ? new SavedSceneCleanupWindows.BuildJob() : null;
             bool succeeded = false;
@@ -407,9 +417,11 @@ internal sealed class SavedSceneWorkspace(string checkout, string cmake, string 
                     {
                         var recorded = build with { Recorded = true };
                         int version = tracked ? SavedSceneReceiptStore.CleanupVersion : SavedSceneReceiptStore.Version;
-                        _store.Write(attempt, new(version, checkout, recorded,
-                            new(_evidence.Scene(files), assets, configuration), resolved, outputs));
+                        var receipt = new SavedSceneBuildReceipt(version, checkout, recorded,
+                            new(_evidence.Scene(files), assets, configuration), resolved, outputs);
+                        _store.Write(attempt, receipt);
                         build = recorded;
+                        if (retainForWindow) OnWindowBuildRecorded(receipt);
                     }
                     catch (Exception e) when (IsLocalFailure(e)) { reason = e.Message; }
                 }

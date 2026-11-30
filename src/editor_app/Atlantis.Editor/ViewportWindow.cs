@@ -55,15 +55,17 @@ public sealed class ViewportWindow : IDisposable
     public event Action<int, bool, long>? Key;      // virtual key, down, arrival ticks
     public event Action<char>? Character;
 
-    public static ViewportWindow Create(IntPtr parent)
+    internal bool InputEnabled { get; set; } = true;
+
+    public static ViewportWindow Create(IntPtr parent, bool visible = true)
     {
         Register();
         GetClientRect(parent, out RECT rect);
-        IntPtr hwnd = CreateWindowExW(0, ClassName, "", WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 0, 0,
+        IntPtr hwnd = CreateWindowExW(0, ClassName, "", WS_CHILD | (visible ? WS_VISIBLE : 0) | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 0, 0,
                                       Math.Max(1, rect.Right - rect.Left), Math.Max(1, rect.Bottom - rect.Top), parent,
                                       IntPtr.Zero, GetModuleHandleW(null), IntPtr.Zero);
         if (hwnd == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "CreateWindowEx (viewport host)");
-        var window = new ViewportWindow(hwnd);
+        var window = new ViewportWindow(hwnd) { InputEnabled = visible };
         s_windows[hwnd] = window;
         GetClientRect(hwnd, out RECT client);
         window.Width = client.Right - client.Left;
@@ -96,6 +98,32 @@ public sealed class ViewportWindow : IDisposable
         RuntimeChildIsHosted() && GetClientRect(RuntimeChild, out RECT client) &&
         client.Right - client.Left == width && client.Bottom - client.Top == height;
 
+    internal bool BindOwnedRuntimeChild(ulong child, int pid)
+    {
+        var handle = new IntPtr(unchecked((long)child));
+        if (handle == IntPtr.Zero || Handle == IntPtr.Zero ||
+            GetWindowThreadProcessId(handle, out uint owner) == 0 || owner != (uint)pid ||
+            GetParent(handle) != Handle || (GetWindowLongPtrW(handle, GWL_STYLE).ToInt64() & WS_CHILD) == 0)
+            return false;
+        RuntimeChild = handle;
+        FitRuntimeChild();
+        return true;
+    }
+
+    internal void Resize(int width, int height) =>
+        SetWindowPos(Handle, IntPtr.Zero, 0, 0, Math.Max(1, width), Math.Max(1, height), SWP_NOZORDER | SWP_NOACTIVATE);
+
+    internal void Show(bool visible)
+    {
+        InputEnabled = visible;
+        ShowWindow(Handle, visible ? 4 : 0); // SW_SHOWNOACTIVATE or SW_HIDE
+    }
+
+    internal void RequestRuntimeClose()
+    {
+        if (RuntimeChildIsHosted()) PostMessageW(RuntimeChild, 0x0010, IntPtr.Zero, IntPtr.Zero); // WM_CLOSE
+    }
+
     public void Dispose()
     {
         if (Handle == IntPtr.Zero) return;
@@ -125,6 +153,9 @@ public sealed class ViewportWindow : IDisposable
     private static IntPtr Procedure(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam)
     {
         if (!s_windows.TryGetValue(hwnd, out ViewportWindow? window)) return DefWindowProcW(hwnd, message, wParam, lParam);
+        if (!window.InputEnabled &&
+            (message is >= WM_MOUSEMOVE and <= 0x020E or >= WM_KEYDOWN and <= 0x0109 or WM_CAPTURECHANGED))
+            return IntPtr.Zero;
         long now = Stopwatch.GetTimestamp();
         int x = (short)(lParam.ToInt64() & 0xFFFF);
         int y = (short)((lParam.ToInt64() >> 16) & 0xFFFF);
@@ -258,6 +289,15 @@ public sealed class ViewportWindow : IDisposable
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetParent(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr hwnd, int command);
+
+    [DllImport("user32.dll")]
+    private static extern bool PostMessageW(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetWindowLongPtrW(IntPtr hwnd, int index);
