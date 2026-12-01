@@ -1,0 +1,207 @@
+<!doctype html>
+<!-- 维护索引：章节锚点用于文档导航，变更 UI 时核对受影响章节中的英文控件名与操作结果。
+     场景与恢复：0088/0089/0090/0112/0122/0123/0160；选择与变换：0106–0113、0135/0136、0156–0159。
+     资产与外观：0081–0087、0094–0101、0116–0120、0132–0134、0138–0153、0161；试玩：0162/0163。
+     media/ 文件是 2d550689 的原始截图副本，来源为 docs/images/ 下的
+     0155-editor-menu-and-toolbar/standard-96-closed.png、0158-viewport-marquee-selection/compact-preview.png、
+     0160-project-workspace-scene-switch/06-build-required.png、0162/s3-storefront-walk-after.jpg。
+     更新时保留相对路径、中文替代文本及对应功能的截图说明，按实际核对结果更新页脚基线。 -->
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="Atlantis Windows Editor V1 使用手册。从第一次打开场景到选择、导入、布光、试玩、保存与恢复。">
+  <title>Atlantis Editor V1 使用手册</title>
+  <link rel="stylesheet" href="manual.css">
+</head>
+<body id="top">
+<a class="skip" href="#manual">跳至正文</a>
+<header class="mast"><strong>Atlantis Editor</strong><span>Windows 使用手册 · V1</span></header>
+<div class="layout">
+  <aside>
+    <nav aria-label="手册目录">
+      <b>开始使用</b>
+      <a href="#launch">准备与启动</a>
+      <a href="#tour">认识工作区</a>
+      <a href="#first-scene">第一次编辑与保存</a>
+      <b>制作场景</b>
+      <a href="#documents">打开与切换场景</a>
+      <a href="#selection">查找与选择对象</a>
+      <a href="#edit">变换、层级与批量编辑</a>
+      <a href="#assets">导入、放置与更新资产</a>
+      <a href="#prefabs">复用 Prefab</a>
+      <a href="#look">材质、布光与画面对照</a>
+      <b>运行与恢复</b>
+      <a href="#play">进入与退出试玩</a>
+      <a href="#states">提交、应用、保存与构建</a>
+      <a href="#trouble">问题排查与恢复</a>
+    </nav>
+  </aside>
+  <main id="manual">
+    <h1>编辑器使用手册</h1>
+    <p class="lead">用 Atlantis 的 Windows Editor 搭建、调整和试玩 3D 场景。文中保留英文菜单和按钮名称，方便在窗口中找到它们。</p>
+    <div class="routes"><a href="#first-scene">做一次可撤销的场景编辑 →</a><a href="#assets">导入带贴图的模型 →</a><a href="#trouble">排查操作失败 →</a></div>
+
+    <section id="launch">
+      <h2>准备与启动</h2>
+      <p>使用同一份 Windows 开发构建中的 <code>Atlantis.Editor.exe</code> 和 <code>atlantis_runtime.exe</code>。前者打开工作区，后者提供嵌入式视口。已有团队配置好的启动入口时，打开它，等视口出现、Hierarchy 列出节点后即可开始。</p>
+      <details><summary>从源码启动：Windows PowerShell 示例</summary>
+        <p>在仓库根目录执行。示例使用 Windows x64、支持 Vulkan 的驱动、Vulkan SDK、CMake、Visual Studio 18 2026 的 C++ 工具和仓库 <code>global.json</code> 指定的 .NET 10 SDK。首次配置和还原依赖需要可用的依赖源。命令以独立的 <code>build-editor</code> 为构建目录。</p>
+        <pre><code>cmake -S . -B build-editor -G "Visual Studio 18 2026" -A x64 -DATLANTIS_BUILD_EDITOR_APP=ON
+cmake --build build-editor --config Debug --target atlantis_runtime atlantis_editor_app</code></pre>
+        <p>准备本地可信 checkout 下的普通目录 <code>assets/scenes/saved</code>，再启动带保存许可和 Saved Scenes 工作区的普通 Editor。以下命令使用内置示例，无需下载 Bistro。</p>
+        <pre><code>$checkout = (Resolve-Path .).Path
+$cmakeExe = (Get-Command cmake.exe).Source
+$runtimeExe = (Resolve-Path .\build-editor\src\runtime\Debug\atlantis_runtime.exe).Path
+$editorExe = (Resolve-Path .\build-editor\csharp\Debug\Atlantis.Editor\Atlantis.Editor.exe).Path
+New-Item -ItemType Directory -Force .\assets\scenes\saved | Out-Null
+&amp; $editorExe --runtime $runtimeExe --scene integrated_showcase_demo `
+    --allow-scene-save-as --saved-scene-checkout $checkout --saved-scene-cmake $cmakeExe</code></pre>
+        <p>其他生成器或配置的输出路径可能不同。Saved Scenes 需要用 <code>Atlantis.Editor.exe</code> 启动，并同时提供 checkout 和 CMake 的绝对路径。若只想查看场景，可仅传 <code>--runtime</code> 和 <code>--scene</code>。</p>
+      </details>
+    </section>
+
+    <section id="tour">
+      <h2>认识工作区</h2>
+      <figure><a href="media/workspace.png"><img src="media/workspace.png" alt="Windows 标准主窗，上方是菜单和工具栏，左侧为 Hierarchy，中间是选中雨篷的 Bistro 视口，右侧为 Inspector。"></a><figcaption>主窗布局示例，取自菜单栏上线时的 Bistro 实机画面。点图可查看原尺寸；后续版本的 Play 控件见<a href="#play">试玩</a>。</figcaption></figure>
+      <table><thead><tr><th scope="col">位置</th><th scope="col">在这里做什么</th></tr></thead><tbody>
+        <tr><td>顶部菜单与工具栏</td><td><strong>File</strong> 管理场景，<strong>Edit</strong> 提供撤销和重做，<strong>Scene</strong> 管理对象及 Runtime 控制，<strong>View</strong> 管理观察机位，<strong>Window</strong> 切换面板。顶部中央进入试玩。</td></tr>
+        <tr><td>左侧 Hierarchy</td><td>沿父子关系找节点、筛选组件、查看或恢复选区。这里的一行对应一个场景节点。</td></tr>
+        <tr><td>中央 Viewport</td><td>观察、拾取或放置对象，拖动 Gizmo 手柄进行变换。紧凑窗口可从 <strong>More</strong> 找到收起的视口命令。</td></tr>
+        <tr><td>右侧工作区</td><td><strong>Inspector</strong> 显示选区属性；<strong>Assets</strong> 浏览资产；<strong>Saved Scenes</strong> 构建并打开已保存的场景。</td></tr>
+        <tr><td>底部状态栏</td><td>查看连接、编辑和 Apply 状态。打开 <strong>Tasks &amp; Issues</strong> 查看本次操作的对象、结果和后续处理。</td></tr>
+      </tbody></table>
+    </section>
+
+    <section id="first-scene">
+      <h2>第一次编辑与保存</h2>
+      <p>这个练习创建一个独立的手工场景，添加点光源并验证修改能从磁盘读回。可以保留原示例场景。</p>
+      <ol>
+        <li><strong>创建文件。</strong>选择 <strong>File → New scene</strong>，给新场景一个未占用的名称，例如 <code>first_lighting</code>。创建成功后记下名称。新场景包含一个活动相机，当前窗口此时仍在原场景。</li>
+        <li><strong>进入新场景。</strong>在 <strong>File → Saved Scenes</strong> 刷新列表，选中新名称，点击 <strong>Build</strong>。构建成功后选择 <strong>Open Here</strong>。查看当前场景和 Hierarchy 中的相机，确认已切换成功。</li>
+        <li><strong>添加并修改。</strong>在 Hierarchy 的 <strong>Create</strong> 菜单中创建 <strong>Point Light</strong>。选中它，在 Inspector 修改强度，按 <kbd>Enter</kbd> 提交，观察文档和 Apply 状态。空场景缺少可受光的表面，可以直接通过强度字段核对改动。</li>
+        <li><strong>练习撤销。</strong>用 <strong>Edit → Undo</strong> 查看强度恢复，再用 <strong>Redo</strong> 恢复新值。若输入框中仍有草稿，先完成这次输入，再撤销场景操作。</li>
+        <li><strong>保存并核对。</strong>选择 <strong>File → Save</strong>，等保存成功。在 Saved Scenes 对最新源文件执行所需的 Build，再打开它。重新选中点光源，确认强度是保存的值。</li>
+      </ol>
+      <p class="note">要立刻看到几何变化，也可以打开已有手工场景：选择一个可见网格，用 <strong>View → Focus selection</strong> 聚焦，拖动 Move 手柄并松开，再用 Undo 对照。</p>
+    </section>
+
+    <section id="documents">
+      <h2>打开与切换场景</h2>
+      <p><strong>New scene</strong> 创建只有相机的新场景；<strong>Save As…</strong> 以新名称保存当前手工场景的副本。两者成功后都先落盘。内置导入场景（例如原版 Bistro）的正式源不支持通过普通 Save 或 Save As 写回；要长期保留编辑，请使用手工场景。</p>
+      <ol>
+        <li>在 <strong>Saved Scenes</strong> 选中场景。如果它引用托管导入资产，按界面要求指定匹配的已提交导入源目录。检查名称与路径。</li>
+        <li>有可复核的构建时直接打开；出现要求重新构建的原因时点 <strong>Build</strong> 并查看日志。保存改变了场景源码后，旧构建通常需要更新。</li>
+        <li><strong>Open Here</strong> 在原窗口切换；<strong>Open</strong> 打开独立 Editor。两者使用的场景和构建应以界面复核结果为准。</li>
+        <li>离开有改动的文档时，<strong>Save and Switch</strong> 保存已提交内容；输入框草稿按提示另行处理。<strong>Switch Without Saving</strong> 在切换成功后放弃当前未保存编辑。<strong>Cancel</strong> 可留在原场景继续工作。</li>
+      </ol>
+      <figure><a href="media/saved-scenes.png"><img loading="lazy" src="media/saved-scenes.png" alt="Saved Scenes 实机示例，源文件变化后提示重新构建。"></a><figcaption>当源文件变化时，在此检查需要重建的原因。目标启动失败时也应分别查看保存结果与打开结果。</figcaption></figure>
+    </section>
+
+    <section id="selection">
+      <h2>查找与选择对象</h2>
+      <p>单击 Hierarchy 的行或视口中的网格以替换选区。在 Hierarchy 用 <kbd>Ctrl</kbd>＋单击增减节点。名称筛选与组件类型筛选可组合；匹配项的祖先会保留，便于区分不同雨篷下同名的 <code>subset_0</code>。在 Inspector 的 <strong>Node details</strong> 查看完整父路径和 GUID。</p>
+      <ul>
+        <li><strong>找回刚才的对象。</strong>Hierarchy 的后退、前进可重访主动单选过的节点，观察机位保持原处。要移动机位，再选 <strong>View → Focus selection</strong>。若筛选隐藏了部分选中项，先用 <strong>Locate selection</strong> 揭示它们，再执行批量操作。</li>
+        <li><strong>框选一组网格。</strong>启用 <strong>Box Select</strong>，在视口内按住鼠标左键拖框，松开确认。命中依据是网格包围盒中心投影落入框内，包含受遮挡的对象。隐藏、拾取锁定及隔离范围外的对象除外。要排除仍需显示的地面，可先锁定其拾取。</li>
+        <li><strong>保存常用组合。</strong>在已保存且无未保存改动的手工场景中选中 2–64 个节点，进入 <strong>Hierarchy → Actions → Named Selections → Save Current Selection</strong> 命名。下次选择该记录并点 <strong>Restore</strong>。恢复受阻时查看缺失成员，避免对错误的一组对象编辑。</li>
+        <li><strong>只看一部分场景。</strong>隐藏或隔离用于整理视口，锁定可见对象可防止误拾取。用 <strong>Restore all</strong> 清除临时状态。成功 Apply 切换投影后需要重新设置临时可见性。</li>
+      </ul>
+      <figure><a href="media/box-select.png"><img loading="lazy" src="media/box-select.png" alt="紧凑窗口中，露台上的多个网格位于拖动中的矩形框内。"></a><figcaption>Box Select 为一次性工具；下一次需要拖框时重新启用。</figcaption></figure>
+    </section>
+
+    <section id="edit">
+      <h2>变换、层级与批量编辑</h2>
+      <p>拖动视口空白处环绕，滚轮拉近或拉远。方向视图可从 <strong>View → View direction</strong> 选择；<strong>Scene camera</strong> 回到活动相机的构图。浏览视角与场景相机的属性可分别调整。</p>
+      <ol>
+        <li>选中节点，在视口工具条选择移动、旋转或缩放，按需要选择世界或局部坐标及吸附。拖动对应手柄并松开，将一次拖动作为一次编辑提交。要精确输入数值，使用 Inspector 的 Transform；旋转字段标为 <code>rad</code>。</li>
+        <li>多选时 Inspector 显示可共同编辑的属性。先核对选区数量；不同初值可用一笔批量编辑统一设置，一次 Undo 恢复各自原值。多对象 Gizmo 可整组移动。</li>
+        <li>在 Hierarchy 用结构操作复制节点或子树、改父级或调整兄弟顺序。需要给多个节点编号时使用批量改名预览，核对树顺序和目标后再确认。</li>
+        <li>摆放模块时可使用表面对齐：选移动面和目标面，检查轮廓及间距预览后确认。首版适用于可唯一识别的匹配矩形端面，只平移对象；无法确认匹配时换一个端面。</li>
+      </ol>
+    </section>
+
+    <section id="assets">
+      <h2>导入、放置与更新资产</h2>
+      <p><strong>Assets</strong> 中的 Runtime 目录来自当前已激活的 catalog。用名称、逻辑路径或 GUID 搜索，筛选网格或材质，选中后查看详情、依赖或预览。启用 <code>--project-assets</code> 并配置对应可信根目录时，还可从只读 Project 源目录查找托管 <code>inbox/</code> 或 <code>assets/prefabs/</code> 中的源文件。</p>
+      <h3>把现有网格放进场景</h3>
+      <p>在手工场景中，从 Assets 选中静态网格，用 <strong>Add to Scene</strong> 添加，或拖到视口的可拾取表面。等落点预览出现后松开；拖到天空或取消时检查 Hierarchy，应没有新节点。使用 Inspector 的引用选择器可以更换网格或材质，确认后再检查 Apply 和保存状态。</p>
+      <h3>导入一套带贴图的店面</h3>
+      <p>首次搭建托管项目时，在 checkout 和构建目录以外准备可信的项目目录，包含 <code>inbox</code> 和 <code>registered</code>。初始构建和专用暂存构建使用相同的 <code>ATLANTIS_MANAGED_IMPORT_ROOT</code>、配置和基础内容；在本地资产构建配置中指定 <code>importProject</code>、<code>stagingBuild</code> 和独立的 <code>publicationRoot</code>。已配置的工作区可以从下面第一步开始。</p>
+      <ol>
+        <li>使用配置了托管资产构建配置文件（<code>--asset-build-profile</code>）的工作区。准备 <code>inbox/&lt;name&gt;/source.gltf</code>；几何缓冲嵌入 glTF 或使用同目录的相对 <code>.bin</code>，引用的 PNG 放在 <code>textures/</code> 下。</li>
+        <li>此入口面向带稳定 ID 的静态、不透明、单面 PBR 组（至少两个可渲染对象）。导出时设置 <code>asset.extras.atlantisReimportIdentity</code> 为整数 <code>1</code>，给每个可达网格、图元和显式材质设置字符串 <code>extras.atlantisId</code>。支持基础色 sRGB、切线空间 +Y 法线以及线性粗糙度／金属度贴图（G 为粗糙度，B 为金属度）。GLB、JPEG、透明材质和动画超出此入口的范围。</li>
+        <li>从 Project 的源文件进入 <strong>Open Import</strong>，或在 Assets 的 glTF 注册入口选择对应名称，执行 <strong>Register</strong>。缺图时按材质、槽位和相对路径修正。若已注册但发布未完成，按结果使用 <strong>Resume</strong>。</li>
+        <li>发布成功后记录返回的 generation，即该次产物版本。按工作区提示显式重启并激活它；启动参数方式需使用返回的 <code>--asset-generation</code> 和同一配置文件。回到 Assets 找到组，选择 <strong>Add Group to Scene</strong>，检查层级、网格和材质后保存。</li>
+        <li>源模型更新时，对已注册组发起重导入，先看改动预览。兼容的几何更新要求已有稳定键、图元绑定、材质配方和 PNG 字节保留；已有摆放和场景侧材质覆盖继续有效。新增零件可用于后续放置。新 generation 发布后仍需显式激活；<strong>Reload view</strong> 仅刷新当前快照视图。</li>
+      </ol>
+      <p>对已注册基础色纹理，可从 Assets 重导入 PNG、更名、移动逻辑路径或申请移除。移动后仍从原注册位置重导入。先用 <strong>View References</strong> 找到直接引用的具体材质槽位；查询覆盖不完整时，以移除操作自身的检查结果为准。</p>
+    </section>
+
+    <section id="prefabs">
+      <h2>复用 Prefab</h2>
+      <p>需要在多个位置反复使用一组桌椅时，可把这棵静态子树注册成 Prefab。仅要稍后再次选中已有桌椅时，使用<a href="#selection">命名选区</a>即可。</p>
+      <ol>
+        <li>在启用了 <code>--allow-prefab-registration</code> 的普通开发工作区中，选中一个静态子树的根，使用 Hierarchy 的 Prefab 创建操作并确认注册。原子树留在当前位置。</li>
+        <li>通过 Saved Scenes 显式 Build 并打开包含该定义的构建。在 Assets 选择 Prefab，执行实例化。每组有独立节点 GUID，实例根保留来源 Prefab GUID；可以分别移动，一次 Undo 撤销整组实例化。</li>
+        <li>要更新来源，在 Assets 的已有 Prefab 上使用 <strong>Update from Selected Subtree…</strong>。新定义经 Build/Open 加载后，再显式同步所选实例。先查看冲突提示，尤其是已在实例内改过的成员。</li>
+      </ol>
+    </section>
+
+    <section id="look">
+      <h2>材质、布光与画面对照</h2>
+      <p>要制作一个新材质，打开 <strong>Assets → Materials → New material</strong>，或从支持的 PBR 材质执行 <strong>Duplicate</strong>。指定基础色纹理，调整颜色、金属度与粗糙度；选择一个网格，用 <strong>Preview draft</strong> 查看效果。确认后 <strong>Save &amp; Publish</strong>，激活新版本，再在对象的 Renderable 材质槽中选用它。</p>
+      <table><thead><tr><th scope="col">目标</th><th scope="col">推荐操作</th></tr></thead><tbody>
+        <tr><td>改中实际使用的材质</td><td>从视口的 <strong>Locate Material</strong> 点选表面，核对对象与具体槽位，再查看材质预览和配方。修改共享材质前查看引用范围。对托管材质执行 <strong>Save &amp; Publish</strong> 后，激活返回的 generation 再看场景效果。</td></tr>
+        <tr><td>调整直射光</td><td>在 Hierarchy 筛选方向光或点光并选中目标，在 Inspector 调整强度、颜色及该灯型支持的朝向或范围。多选前检查隐藏数量，先只改一个参数。</td></tr>
+        <tr><td>改变环境光与反射</td><td>在手工场景的 <strong>Scene Environment</strong> 选择当前 catalog 可用的环境或继承启动默认值。Apply 后检查有效环境，再比较同一块粗糙表面与光滑表面。</td></tr>
+        <tr><td>调整曝光、雾和 Bloom</td><td>打开 Inspector 的 <strong>Post Processing</strong>，核对显示的活动相机名称与 GUID。提交并 Apply 后比较同一机位。切换相机后，按提示复制或丢弃旧草稿。</td></tr>
+        <tr><td>比较两个版本</td><td>在 <strong>View → View Bookmarks</strong> 保存观察机位，再调整灯光、环境或外观预设；返回书签抓图，核对构图与曝光。方向光阴影、法线／粗糙度、透明材质 Alpha 和金属环境反射诊断可帮助判断差异来源。</td></tr>
+      </tbody></table>
+    </section>
+
+    <section id="play">
+      <h2>进入与退出第一人称试玩</h2>
+      <ol>
+        <li>在普通 Editor 拥有的嵌入式透视视口中打开手工场景。确认当前文档修订已有成功的 Apply。如果刚打开、修改后尚未生效，或上次 Apply 失败，先处理 Apply 提示。</li>
+        <li>默认从活动相机出发。要指定起点，在 Hierarchy 单选一个相机，使用 <strong>Scene → Use selected Camera as Play Start</strong>。要恢复默认，选择 <strong>Use active camera as Play Start</strong>。</li>
+        <li>点击顶部 <strong>Play</strong>，等候 <strong>Ready</strong>。在游戏画面内单击以接管输入。<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> 在水平面移动，鼠标转动视角。眼高固定；这适合检查空间尺度和视角，穿过墙面属于 V1 漫游行为。</li>
+        <li><kbd>Esc</kbd> 释放鼠标，点击画面可再次接管。点击 <strong>Stop</strong> 返回编辑视图，核对原机位、选区、草稿和撤销历史。要看新的摆放，先退出，编辑并确认 Apply，再次 Play。</li>
+      </ol>
+      <figure><a href="media/playtest.jpg"><img loading="lazy" src="media/playtest.jpg" alt="Windows Editor 实机中，从试玩相机观察已导入的店面。"></a><figcaption>试玩中的机位与编辑机位独立。暂停、继续或单步处理 Runtime 帧，可在编辑模式的 Scene → Runtime 中操作。</figcaption></figure>
+    </section>
+
+    <section id="states">
+      <h2>提交、应用、保存与构建</h2>
+      <p>遇到“我改了数值，为什么画面或重开结果不同”时，先判断最新修改到了哪一步。</p>
+      <table><thead><tr><th scope="col">操作</th><th scope="col">结果在哪里</th><th scope="col">如何确认</th></tr></thead><tbody>
+        <tr><td>输入草稿</td><td>当前 Inspector 输入框。</td><td>检查正在编辑的字段。先提交，再期待历史或画面更新。</td></tr>
+        <tr><td>提交编辑</td><td>内存中的场景文档；确认提交后可产生撤销记录。</td><td>读取选中节点的值。Editor 通常随编辑请求 Apply，仍需看该请求的最终结果。</td></tr>
+        <tr><td>Apply</td><td>把已提交文档应用为 Runtime 的当前场景投影。</td><td>等候成功回执和视口更新。失败时旧投影仍可见，已提交文档与历史可继续使用。</td></tr>
+        <tr><td>Save</td><td>把已提交的手工场景写入正式源文件。</td><td>查看保存结果与未保存标记。重开需要保留的修改必须显式保存。</td></tr>
+        <tr><td>Build / Open Here</td><td>由场景源码和资产输入生成并复核本地运行产物，再在当前窗口打开。</td><td>查看 Saved Scenes 的构建日志和就绪状态。场景或依赖变化时按提示重建。</td></tr>
+        <tr><td>资产发布 / 激活</td><td>发布产生新资产版本；当前 Runtime 使用启动时选择的版本。</td><td>核对返回的 generation，再重启激活。资产发布与场景保存各有独立结果。</td></tr>
+      </tbody></table>
+    </section>
+
+    <section id="trouble">
+      <h2>问题排查与恢复</h2>
+      <h3>Apply 失败，视口还显示旧对象</h3>
+      <p>在底栏或 <strong>Window → Tasks &amp; Issues</strong> 查看原因。检查刚改的网格、材质或其他引用，修正字段或 Undo，再显式 <strong>Retry apply</strong>。文档已经提交时，无需重新创建对象。</p>
+      <h3>请求结果未知，担心重复创建或发布</h3>
+      <p>复制诊断，记下目标路径、对象 GUID 或任务标识。先检查目标和旧请求的最终状态，再决定是否重试。例如 New scene 丢失回执时，检查目标单元的 <code>scene.scene.txt</code> 和 <code>catalog-source.txt</code>，并确认上次请求已结束。</p>
+      <h3>切换失败，或打开时要求再次 Build</h3>
+      <p>查看 Saved Scenes 中的失效原因、构建配置和日志。源文件、资源输入或运行产物发生变化后，显式 Build。若新场景启动失败，原文档可继续编辑；已成功的 Save 仍然有效。</p>
+      <h3>退出异常，重开时发现恢复副本</h3>
+      <p>预览恢复副本，核对场景和修订。选择恢复会取回最近一次成功落盘的已提交编辑，随后显式 Apply 查看投影，确认内容后再 Save。正式源码已被外部修改时会显示冲突；核对外部保存结果后，可明确放弃恢复副本。</p>
+      <h3>导入成功但 Assets 仍显示旧内容</h3>
+      <p>先区分已注册、已发布和已激活。打开 Tasks &amp; Issues 核对 generation；若尚待激活，按提示重启到该版本。若 Saved Scenes 的独立构建缺少托管资产，检查构建使用的导入源根目录。</p>
+    </section>
+    <footer>
+      <p>适用版本：Windows Editor V1，核对至 <code>2d550689</code>（Spec 0163）。配图来自 Atlantis 仓库中的 Windows 实机记录；正文、目录和图片可离线阅读。</p>
+      <p><a href="#top">返回页首 ↑</a></p>
+    </footer>
+  </main>
+</div>
+</body>
+</html>
