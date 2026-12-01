@@ -111,3 +111,29 @@ name and did not restore the stale draft. [External write](s3-external-write.jso
 The subsequent `960f7c6a` product change explicitly initializes the already
 zero-initialized Busy response fields to satisfy Clang warnings-as-errors.
 It leaves the Windows input, pose, document and presentation paths unchanged.
+
+## Final candidate checks
+
+The Windows Release native build at `960f7c6a` passed Runtime CPU (448 cases),
+Runtime GPU (83 cases, including the embedded child and reload), Vulkan GPU
+(35 passed, one profiling-only case skipped in the non-profiling build), and
+headless and Bistro content image checks (160 passed, one local provenance
+sidecar case skipped). The first direct launches used the wrong working
+directory for relative shader and asset fixtures. The registered CTest
+launches passed. Frame execution and minimal renderer demos both built against
+the new presentation signature. Android arm64 Debug built and packaged after
+separating the Windows CMake generation from Gradle's input snapshot.
+
+The unaffected managed and transport inputs retained the verified Windows
+Release results: Editor 998, C# SDK codec 1010 and session 36, MCP 2826,
+Remote 92 cases and CLI 61 cases. The Runtime CPU suite includes both
+out-of-date transition cases, covering the skipped acquire and wrong/stale
+present witnesses before the first accepted matching frame.
+
+The Bistro performance gate used the clean `960f7c6a` Release Runtime at
+1920 × 1080 with profiling on, Tracy off and the original input pin. An
+[initial idle admission refusal](s4-performance-admission.txt) produced no
+sample. After the disposable test Editors exited, one conformant run executed
+60 seconds of preheat and five runs on logical processor 7. The
+[original formal verdict](s4-bistro-performance.json) is **pass**.
+CPU active time was 2.0459 ms vs 2.0407 ms (+0.25%) with the existing 5% limit.
