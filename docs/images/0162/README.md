@@ -122,6 +122,7 @@ timed storefront trials above.
 
 [Start](s3-storefront-walk-before.jpg) · [After movement and Esc](s3-storefront-walk-after.jpg)
 · [After Stop](s3-storefront-walk-stop.jpg) · [Editor log](s3-storefront-walk-editor.txt)
+· [Document and projection readback](s3-storefront-walk-state.json)
 
 After Stop, the ordinary client reported the playtest lease idle, the same
 active Camera, and the same Apply receipt and generation. The document stayed
