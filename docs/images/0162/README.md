@@ -32,10 +32,28 @@ and label fix. The final candidate additionally includes the running-Runtime
 enablement.
 [Corrected diagnostic screenshot](s2-capture-stable-after.jpg)
 
-## Remaining S2 evidence
+## Hardware rerun and lifetime checks
 
-Repeat the affected interactions with physical input on the corrected
-candidate, including focus loss while a movement key is held and Stop
-followed by fresh picking and Gizmo. The diagnostic probes are separate from
-the physical gate. The two textured-storefront plays and final gates follow
-S2.
+The maintainer repeated the physical sequence on `0a2a6c70`. The
+[physical excerpt](s2-0a2a6c70-physical.txt) records two capture generations
+with accepted poses in each, release, accepted Stop, a new pick and a
+committed X-axis Gizmo move followed by Apply. The first Play/Stop pair in
+this fixture was 95.5/90.4 ms and the next was 130.6/133.8 ms. These figures
+are from the sphere fixture and use the 0162 Editor acknowledgement boundary.
+[Native window after the physical run](s2-physical-after-stop.jpg)
+
+In a separate clean hosted window, stopping the disposable child Runtime
+while the view held input produced a disconnected session followed by input
+release. The original close probe showed Alt+F4 did not reach the parent
+while its child HWND held focus. The targeted fix sent that window command
+to the Editor's existing Closing guard. Repeating the close test showed
+input release before accepted Stop. The disposable Editor and its Runtime
+then exited. The physical input routes and Runtime present mapping were
+unchanged by the targeted Alt+F4 correction.
+
+- [Disconnect](s2-0a2a6c70-disconnect.txt)
+- [Close before the fix](s2-0a2a6c70-close-before.txt)
+- [Close after the fix](s2-close-after.txt)
+
+S2 passed. The storefront trial and final candidate gates are tracked
+separately.

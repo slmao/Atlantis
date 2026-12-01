@@ -228,6 +228,13 @@ public sealed class ViewportWindow : IDisposable
             case WM_MOUSEWHEEL:
                 window.Wheel?.Invoke((short)((wParam.ToInt64() >> 16) & 0xFFFF), now);
                 return IntPtr.Zero;
+            case WM_SYSKEYDOWN when wParam.ToInt64() == 0x73 &&
+                                      (lParam.ToInt64() & (1L << 29)) != 0 &&
+                                      window.HasPlaytestCapture:
+                // Native play focus would otherwise consume the window's close
+                // shortcut. Send the editor through its normal Closing guard.
+                PostMessageW(GetAncestor(hwnd, 2), 0x0010, IntPtr.Zero, IntPtr.Zero);
+                return IntPtr.Zero;
             case WM_KEYDOWN:
             case WM_SYSKEYDOWN:
                 window.Key?.Invoke((int)wParam.ToInt64(), true, now);
