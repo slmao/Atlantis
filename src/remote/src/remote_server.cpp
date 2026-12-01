@@ -622,6 +622,7 @@ struct RemoteServer::State {
   std::map<std::uint64_t, atlantis::connection::ViewportOverlay> overlays;
 
   void forget(std::uint64_t key) {
+    if (control) control->forgetPlaytestView(key);
     if (cameraOwner == key && control != nullptr) {
       control->setViewportCamera(std::nullopt);
       cameraOwner.reset();
@@ -720,6 +721,14 @@ struct RemoteServer::State {
     const std::string_view name = method->asString();
     if (name.starts_with("control.")) {
       if (control == nullptr) return errorResponse(requestId, "NoControl", "this server carries no RuntimeControl");
+      if (name == "control.playtestView") {
+        const auto play = codec::decodePlaytestRequest(p);
+        if (!play)
+          return response(requestId, codec::err(codec::encode(connection::PlaytestError::InvalidRequest)));
+        const auto result = control->playtestView(*play, clientKey);
+        return response(requestId, result.isOk() ? codec::ok(codec::encode(result.value())) :
+                                                  codec::err(codec::encode(result.error())));
+      }
       if (name == "control.viewportVisibility" || name == "control.setViewportVisibility" ||
           name == "control.pickViewport" || name == "control.pickViewportRectangle") {
         namespace c = atlantis::connection;

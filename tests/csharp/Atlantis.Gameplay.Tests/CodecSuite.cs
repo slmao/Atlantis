@@ -50,10 +50,24 @@ public static class CodecSuite
         MetallicEnvironmentEdges(t);
         GlassEdges(t);
         ViewportRectangleEdges(t);
+        PlaytestEdges(t);
         SourceWitnessEdges(t);
         AssetCodecSuite.Run(t);
         OverlayEdges(t, wires);
         Refusals(t);
+    }
+
+    private static void PlaytestEdges(TestContext t)
+    {
+        const string start = """{"worldMatrix":[1,0,0,0,0,1,0,0,0,0,1,0,0,2,5,1],"fovYRadians":1,"nearZ":0.1,"farZ":100}""";
+        var live = Json.Parse("""{"result":{"ok":{"phase":"Playing","intent":7,"generation":2,"sequence":0,"marker":1,"start":""" + start + "}}}");
+        t.Check(Codec.DecodePlaytestReply(live)?.Value is { Phase: PlaytestPhase.Playing, Intent: 7, Generation: 2, Marker: 1 },
+            "hosted play accepts only a typed presentation receipt");
+        live.Find("result")!.Find("ok")!.Set("marker", JsonValue.Null());
+        t.Check(Codec.DecodePlaytestReply(live) is null, "a playing reply without a presentation marker is malformed");
+        var compatibility = Json.Parse("""{"error":{"code":"BadRequest","message":"unknown method control.playtestView"}}""");
+        t.Check(Codec.DecodePlaytestReply(compatibility)?.Error == PlaytestError.Unsupported,
+            "old host refusal maps to Unsupported");
     }
 
     private static void SourceWitnessEdges(TestContext t)

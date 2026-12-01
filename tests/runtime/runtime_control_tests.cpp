@@ -1,4 +1,5 @@
 #include <atlantis/runtime/runtime_control_host.h>
+#include <atlantis/runtime/runtime_application.h>
 
 #include <atlantis/asset_system/asset_catalog.h>
 #include <atlantis/asset_system/decode_scene.h>
@@ -417,4 +418,41 @@ TEST_CASE("control: the Viewport overlay is kept and passed on; one not well for
   REQUIRE(handed.size() == 2);
   CHECK(handed[0] == std::optional<connection::ViewportOverlay>{overlay});
   CHECK_FALSE(handed[1].has_value());
+}
+
+
+TEST_CASE("Play waits for the first accepted matching frame after out-of-date", "[runtime][playtest]") {
+  using atlantis::rhi::PresentOutcome;
+  using atlantis::runtime::detail::PlaytestFrame;
+  atlantis::runtime::detail::PlaytestPresentation transition;
+  const PlaytestFrame game{3, 5, 7, true};
+  transition.await(game);
+  CHECK_FALSE(transition.record(game, PresentOutcome::OutOfDate));
+  CHECK(transition.pending() == game);  // A skipped acquire performs no record call.
+  CHECK_FALSE(transition.record({8, 5, 7, true}, PresentOutcome::Accepted));
+  CHECK_FALSE(transition.record({3, 4, 7, true}, PresentOutcome::Accepted));
+  CHECK_FALSE(transition.record({3, 5, 6, true}, PresentOutcome::Accepted));
+  CHECK_FALSE(transition.record({3, 5, 7, false}, PresentOutcome::Accepted));
+  CHECK(transition.record(game, PresentOutcome::Accepted) == 1);
+  CHECK_FALSE(transition.record(game, PresentOutcome::Accepted));
+}
+
+TEST_CASE("Stop waits for the first accepted matching ordinary frame after out-of-date", "[runtime][playtest]") {
+  using atlantis::rhi::PresentOutcome;
+  using atlantis::runtime::detail::PlaytestFrame;
+  atlantis::runtime::detail::PlaytestPresentation transition;
+  const PlaytestFrame game{3, 5, 7, true};
+  const PlaytestFrame ordinary{3, 5, 7, false};
+  transition.await(game);
+  CHECK(transition.record(game, PresentOutcome::Accepted) == 1);
+  transition.await(ordinary);
+  CHECK_FALSE(transition.record(ordinary, PresentOutcome::OutOfDate));
+  CHECK(transition.pending() == ordinary);
+  CHECK_FALSE(transition.record(game, PresentOutcome::Accepted));
+  CHECK_FALSE(transition.record({3, 5, 8, false}, PresentOutcome::Accepted));
+  CHECK(transition.record(ordinary, PresentOutcome::Accepted) == 2);
+  CHECK_FALSE(transition.record(ordinary, PresentOutcome::Accepted));
+  transition.await({3, 6, 7, false});
+  transition.invalidate();
+  CHECK_FALSE(transition.record({3, 6, 7, false}, PresentOutcome::Accepted));
 }

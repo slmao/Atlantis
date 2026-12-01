@@ -532,6 +532,32 @@ class RemoteControl final : public atlantis::connection::RuntimeControl {
     params.set("camera", camera.has_value() ? codec::encode(*camera) : Value());
     (void)state_->call("control.setViewportCamera", std::move(params));
   }
+  connection::PlaytestResult playtestView(const connection::PlaytestRequest& request,
+                                         std::uint64_t) override {
+    using R = connection::PlaytestResult;
+    using E = connection::PlaytestError;
+    constexpr std::string_view method = "control.playtestView";
+    const auto envelope = state_->awaitResponse(state_->send(method, codec::encode(request)));
+    if (!envelope) return R::Err(state_->failure == RemoteError::ProtocolError ? E::ProtocolFailure : E::TransportFailure);
+    const auto* result = envelope->find("result");
+    const auto* error = envelope->find("error");
+    if (error && !result && error->isObject() && error->asObject().size() == 2) {
+      const auto* code = error->find("code");
+      const auto* message = error->find("message");
+      if (code && code->isString() && message && message->isString())
+        return R::Err(code->asString() == "BadRequest" && message->asString() == "unknown method control.playtestView"
+                          ? E::Unsupported : E::RpcFailure);
+    }
+    if (result && !error && result->isObject() && result->asObject().size() == 1) {
+      if (const auto* ok = result->find("ok"))
+        if (const auto status = codec::decodePlaytestStatus(*ok)) return R::Ok(*status);
+      if (const auto* err = result->find("err"))
+        if (const auto failure = codec::decodePlaytestError(*err)) return R::Err(*failure);
+    }
+    state_->fail(RemoteError::ProtocolError);
+    return R::Err(E::ProtocolFailure);
+  }
+
   atlantis::connection::ViewportVisibilityResult viewportVisibility() override {
     return requestViewport<atlantis::connection::ViewportVisibilityResult>(
         "control.viewportVisibility", Value::object(), codec::decodeViewportVisibility);

@@ -124,9 +124,48 @@ public sealed class ViewportWindow : IDisposable
         if (RuntimeChildIsHosted()) PostMessageW(RuntimeChild, 0x0010, IntPtr.Zero, IntPtr.Zero); // WM_CLOSE
     }
 
+    internal bool HasPlaytestCapture => Handle != IntPtr.Zero && GetCapture() == Handle && GetFocus() == Handle;
+
+    internal bool TakePlaytestCapture()
+    {
+        if (!InputEnabled || !RuntimeChildIsHosted() || Width < 2 || Height < 2 ||
+            GetForegroundWindow() != GetAncestor(Handle, 2))
+            return false;
+        var input = new GUITHREADINFO { Size = (uint)Marshal.SizeOf<GUITHREADINFO>() };
+        if (!GetGUIThreadInfo(0, ref input) || input.Capture != IntPtr.Zero) return false;
+        SetFocus(Handle);
+        if (GetFocus() != Handle) return false;
+        SetCapture(Handle);
+        if (HasPlaytestCapture && RecenterPlaytestPointer()) return true;
+        ReleasePlaytestCapture();
+        return false;
+    }
+
+    internal bool TryReadPlaytestDelta(out int dx, out int dy)
+    {
+        dx = dy = 0;
+        if (!HasPlaytestCapture || !GetCursorPos(out POINT point) || !ScreenToClient(Handle, ref point))
+            return false;
+        dx = point.X - Width / 2;
+        dy = point.Y - Height / 2;
+        return true;
+    }
+
+    internal bool RecenterPlaytestPointer()
+    {
+        var point = new POINT { X = Width / 2, Y = Height / 2 };
+        return HasPlaytestCapture && ClientToScreen(Handle, ref point) && SetCursorPos(point.X, point.Y);
+    }
+
+    internal void ReleasePlaytestCapture()
+    {
+        if (Handle != IntPtr.Zero && GetCapture() == Handle) ReleaseCapture();
+    }
+
     public void Dispose()
     {
         if (Handle == IntPtr.Zero) return;
+        ReleasePlaytestCapture();
         s_windows.Remove(Handle);
         if (IsWindow(Handle)) DestroyWindow(Handle);
         Handle = IntPtr.Zero;
@@ -182,8 +221,19 @@ public sealed class ViewportWindow : IDisposable
             case WM_MBUTTONDOWN: window.Pointer?.Invoke(new(ViewportPointer.MiddleDown, x, y, alt, shift, now)); return IntPtr.Zero;
             case WM_MBUTTONUP: window.Pointer?.Invoke(new(ViewportPointer.MiddleUp, x, y, alt, shift, now)); return IntPtr.Zero;
             case WM_CAPTURECHANGED: window.CaptureLost?.Invoke(); return IntPtr.Zero;
+            case 0x0008: // WM_KILLFOCUS
+            case 0x001F: // WM_CANCELMODE
+                if (GetCapture() == hwnd) window.CaptureLost?.Invoke();
+                break;
             case WM_MOUSEWHEEL:
                 window.Wheel?.Invoke((short)((wParam.ToInt64() >> 16) & 0xFFFF), now);
+                return IntPtr.Zero;
+            case WM_SYSKEYDOWN when wParam.ToInt64() == 0x73 &&
+                                      (lParam.ToInt64() & (1L << 29)) != 0 &&
+                                      window.HasPlaytestCapture:
+                // Native play focus would otherwise consume the window's close
+                // shortcut. Send the editor through its normal Closing guard.
+                PostMessageW(GetAncestor(hwnd, 2), 0x0010, IntPtr.Zero, IntPtr.Zero);
                 return IntPtr.Zero;
             case WM_KEYDOWN:
             case WM_SYSKEYDOWN:
@@ -238,6 +288,14 @@ public sealed class ViewportWindow : IDisposable
         public int Top;
         public int Right;
         public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GUITHREADINFO
+    {
+        public uint Size, Flags;
+        public IntPtr Active, Focus, Capture, MenuOwner, MoveSize, Caret;
+        public RECT CaretBounds;
     }
 
     private const uint WS_CHILD = 0x40000000;
@@ -313,6 +371,39 @@ public sealed class ViewportWindow : IDisposable
 
     [DllImport("user32.dll")]
     private static extern short GetKeyState(int key);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetGUIThreadInfo(uint thread, ref GUITHREADINFO info);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetFocus();
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetFocus(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetCapture();
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetCapture(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool ReleaseCapture();
+
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out POINT point);
+
+    [DllImport("user32.dll")]
+    private static extern bool ScreenToClient(IntPtr hwnd, ref POINT point);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetCursorPos(int x, int y);
 
     [DllImport("user32.dll")]
     private static extern IntPtr LoadCursorW(IntPtr instance, IntPtr cursor);

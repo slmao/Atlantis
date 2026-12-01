@@ -1,0 +1,39 @@
+{
+  "document": {
+    "documentId": "f5ea402d-ef94-44f7-8549-f67d48a30eff",
+    "documentRevision": 2,
+    "scene": "5a9d37e0-96ac-4e33-bc59-980665001242",
+    "source": "assets/scenes/pbr_normal_map_demo.scene.txt",
+    "provenance": "HandAuthored",
+    "lastPersistedRevision": 1,
+    "dirty": true
+  },
+  "activeCamera": "74095598-04c8-4454-9f07-2a36be6af65a",
+  "apply": {
+    "currentDocumentRevision": 2,
+    "request": {
+      "receipt": {
+        "id": "658ecb72-6192-4d6b-bbf0-16a7418292ef",
+        "documentRevision": 2
+      },
+      "state": "Applied",
+      "generation": 1
+    },
+    "projection": {
+      "receipt": {
+        "id": "658ecb72-6192-4d6b-bbf0-16a7418292ef",
+        "documentRevision": 2
+      },
+      "generation": 1
+    }
+  },
+  "playtest": {
+    "phase": "Idle",
+    "intent": 0,
+    "generation": 0,
+    "sequence": 0,
+    "marker": null,
+    "start": null
+  },
+  "sourceSha256": "1a87b4fceae6fbcb1afad2de0cdde961733a82e44e1b33409067881135efa61f"
+}

@@ -1,0 +1,37 @@
+56116.7 apply: applied · generation 1 · apply c25f5fb4-73b0-498e-ae12-c5852d50b853 · revision 1 · document revision 1 · Runtime origin generation 1/revision 1 · playing: an apply replaces the scene, gameplay clients' changes included
+555561.3 pick d4727d10-a3f2-4a31-a7c1-1038edfcda2a input->answer 33.1 ms
+558847.5 pick miss input->answer 33.6 ms
+562201.0 playtest Play intent 1 generation 1 marker 1: 95.5 ms
+568891.5 playtest input captured
+569789.7 playtest first pose accepted intent 1 capture 1 sequence 1
+574599.1 playtest input released
+577646.5 playtest input captured
+579064.0 playtest first pose accepted intent 1 capture 3 sequence 69
+598030.0 playtest input released
+599598.7 playtest Stop intent 1 generation 1 marker 2: 90.4 ms
+600665.6 pick d4727d10-a3f2-4a31-a7c1-1038edfcda2a input->answer 33.7 ms
+603535.5 gizmo begin Translate World X on d4727d10-a3f2-4a31-a7c1-1038edfcda2a (0 descendants previewed)
+604618.8 gizmo move: committed in 33.0 ms after 11 preview batch(es)
+604852.3 apply: applied · generation 2 · apply 37c4430d-1b78-45e1-96a2-e4bb71793b30 · revision 2 · document revision 2 · Runtime origin generation 2/revision 2 · playing: an apply replaces the scene, gameplay clients' changes included
+605052.7 pick miss input->answer 150.4 ms
+612558.3 playtest Play intent 2 generation 2 marker 3: 130.6 ms
+614461.6 playtest input captured
+614676.6 playtest first pose accepted intent 2 capture 5 sequence 1
+619221.7 playtest input released
+621849.6 playtest input captured
+621949.3 playtest first pose accepted intent 2 capture 7 sequence 77
+633093.3 playtest input released
+634527.1 playtest input captured
+634993.3 playtest first pose accepted intent 2 capture 9 sequence 225
+635853.7 playtest input released
+636928.8 playtest Stop intent 2 generation 2 marker 4: 133.8 ms
+638162.7 playtest Play intent 3 generation 2 marker 5: 119.7 ms
+640516.8 playtest input captured
+640781.7 playtest first pose accepted intent 3 capture 11 sequence 1
+644277.2 playtest input released
+645469.0 playtest Stop intent 3 generation 2 marker 6: 57.1 ms
+646202.5 pick d4727d10-a3f2-4a31-a7c1-1038edfcda2a input->answer 33.3 ms
+647103.5 gizmo begin Translate World X on d4727d10-a3f2-4a31-a7c1-1038edfcda2a (0 descendants previewed)
+647870.6 gizmo move: committed in 33.3 ms after 8 preview batch(es)
+648104.5 apply: applied · generation 3 · apply 8f6cdc62-74c8-494d-b86f-6f57fbf065af · revision 3 · document revision 3 · Runtime origin generation 3/revision 3 · playing: an apply replaces the scene, gameplay clients' changes included
+648771.7 pick miss input->answer 50.2 ms

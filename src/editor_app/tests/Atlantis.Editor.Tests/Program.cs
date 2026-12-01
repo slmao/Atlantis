@@ -170,6 +170,7 @@ public static partial class Program
         {
             Run(Path.Combine(repo, "tests", "csharp", "conformance", "camera_vectors.jsonl"));
             ViewportNavigationChecks();
+            PlaytestNavigationChecks();
             BistroReferenceChecks();
             SceneStatisticsChecks();
             BatchRenameChecks();

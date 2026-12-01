@@ -1,0 +1,14 @@
+41287.5 apply: applied · generation 1 · apply 658ecb72-6192-4d6b-bbf0-16a7418292ef · revision 2 · document revision 2 · Runtime origin generation 1/revision 2 · playing: an apply replaces the scene, gameplay clients' changes included
+50995.8 playtest start Active camera · 74095598-04c8-4454-9f07-2a36be6af65a
+50995.9 playtest Play intent 1 generation 1 marker 1: 165.7 ms
+1168820.7 playtest input captured
+1168918.5 playtest first pose accepted intent 1 capture 1 sequence 1
+1170807.0 playtest input released
+1172037.8 playtest Stop intent 1 generation 1 marker 2: 124.7 ms
+1173222.1 pick 25e662a3-2d1a-4acb-bfdb-a58a37e00c4d input->answer 33.8 ms
+1187934.0 playtest start Active camera · 74095598-04c8-4454-9f07-2a36be6af65a
+1187934.0 playtest Play intent 2 generation 1 marker 3: 165.5 ms
+1188802.6 playtest input captured
+1189385.1 playtest first pose accepted intent 2 capture 3 sequence 1
+1194557.7 playtest input released
+1271369.7 playtest Stop intent 2 generation 1 marker 4: 148.4 ms

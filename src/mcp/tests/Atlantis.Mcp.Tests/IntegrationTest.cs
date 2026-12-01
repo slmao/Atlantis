@@ -134,8 +134,8 @@ internal sealed class IntegrationTest
         foreach (McpClient client in new[] { first, second })
         {
             var tools = await client.ListToolsAsync(cancellationToken: _token);
-            Require("real host discovers exactly 105 unique tools",
-                tools.Count == 105 && tools.Select(t => t.Name).Distinct().Count() == 105, $"discovered {tools.Count}");
+            Require("real host discovers exactly 106 unique tools",
+                tools.Count == 106 && tools.Select(t => t.Name).Distinct().Count() == 106, $"discovered {tools.Count}");
             Require("real host discovers alignment face query", tools.Any(t => t.Name == "control.pick_alignment_faces"));
         }
         var unavailableCreation = await first.CallToolAsync("authoring.create_scene",

@@ -501,6 +501,28 @@ int main(int argc, char** argv) {
   // given.
   if (cliResult.listenPort.has_value() || cliResult.editor) {
     auto target = atlantis::runtime::RuntimeControlHost::forApplication(app);
+    target.playtestView = [&app, &authoring](const atlantis::connection::PlaytestRequest& request,
+                                           std::uint64_t owner) {
+      namespace ac = atlantis::connection::authoring;
+      using E = atlantis::connection::PlaytestError;
+      using R = atlantis::connection::PlaytestResult;
+      if (const auto* begin = std::get_if<atlantis::connection::PlaytestBegin>(&request)) {
+        auto* session = authoring.session();
+        if (!session || !session->document()) return R::Err(E::Unavailable);
+        const auto client = session->connect();
+        const auto document = client->documentState();
+        const auto apply = client->applyStatus(std::nullopt);
+        if (document.isErr() || !document.value() || document.value()->provenance != ac::Provenance::HandAuthored)
+          return R::Err(E::Unavailable);
+        if (document.value()->token != begin->document || apply.isErr() || !apply.value().projection ||
+            (apply.value().request && apply.value().request->state != ac::ApplyState::Applied) ||
+            apply.value().projection->generation != begin->generation ||
+            apply.value().projection->receipt.id != begin->apply ||
+            apply.value().projection->receipt.documentRevision != begin->document.documentRevision)
+          return R::Err(E::StaleProjection);
+      }
+      return app.playtestView(request, owner);
+    };
     target.pickMaterialBinding = [&app, &assets](const atlantis::connection::MaterialBindingPickRequest& request) {
       const auto catalog = assets.catalog();
       return app.pickMaterialBinding(request, catalog.get());

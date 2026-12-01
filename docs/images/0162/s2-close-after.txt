@@ -1,0 +1,5 @@
+45201.1 playtest Play intent 1 generation 1 marker 1: 96.6 ms
+68690.7 playtest input captured
+84917.0 playtest input released
+85008.5 playtest Stop intent 1 generation 1 marker 2: 91.2 ms
+Post-close process check: Editor 13860 and child Runtime 17376 both exited.

@@ -1,9 +1,9 @@
 # Plan 0163: Confirm Play and Stop from the Presented View
 
 - **Spec:** [Spec 0163](../specs/0163-playtest-present-outcome.md)
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Codex
-- **Joint Human Review:** Pending
+- **Joint Human Review:** Maintainer approved Spec/Plan 0163 and J1–J4 at `8090cfcd` on 2026-12-01 in [PR #489](https://github.com/slmao/Atlantis/pull/489#issuecomment-7313285490). Continuation in #488 authorized after merge `11f55b3b`.
 - **ADR:** [ADR-0205](../adr/0205-presentation-acceptance-outcome.md)
 - **Continuation:** [Plan 0162](0162-editor-playtest.md) in [PR #488](https://github.com/slmao/Atlantis/pull/488)
 

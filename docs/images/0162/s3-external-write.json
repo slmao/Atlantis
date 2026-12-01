@@ -1,0 +1,1 @@
+{"atlantis":"cli/1","command":"scene set","ok":true,"result":{"ticket":55,"outcome":{"events":[{"kind":"PropertyChanged","guid":"baf55bf9-acf3-43d0-b29c-82c879a6432d","path":"Transform.localPosition","value":[3,0,0]}]}},"diagnostics":[]}

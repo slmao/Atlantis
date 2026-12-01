@@ -77,6 +77,28 @@ public sealed partial class MainWindow
         ToolTip.SetTip(edit.Children[1], "Ctrl+Y / Ctrl+Shift+Z");
 
         var scene = MenuBody();
+        AddMenuAction(scene, "Use selected Camera as Play Start",
+            () => Connected() && !PlaytestActive && SelectedPlaytestCamera() is not null,
+            ChoosePlaytestStart, preserveFocus: true);
+        AddMenuAction(scene, "Use active camera as Play Start",
+            () => Connected() && !PlaytestActive && _playtestStartCamera is not null,
+            UseActivePlaytestCamera, preserveFocus: true);
+        var runtime = new Button { Content = "Runtime  ›" };
+        StyleMenuItem(runtime);
+        var transport = new MenuFlyout { Placement = PlacementMode.RightEdgeAlignedTop };
+        runtime.Flyout = transport;
+        foreach (var (label, action) in new (string, Action)[]
+        {
+            ("Resume frames", () => _worker?.Play()),
+            ("Pause frames", () => _worker?.Pause()),
+            ("Step one frame", () => _worker?.StepFrame()),
+        })
+        {
+            var item = new MenuItem { Header = label };
+            item.Click += (_, _) => { if (Connected() && !PlaytestActive) action(); };
+            transport.Items.Add(item);
+        }
+        scene.Children.Add(runtime);
         AddMenuAction(scene, "Create node", () => _create.IsEffectivelyEnabled && SceneObjectMenuUnavailable() is null,
             () => _create.Flyout?.ShowAt(_create), source: _create);
         AddMenuAction(scene, "Scene files", () => sceneFiles.IsEffectivelyEnabled,

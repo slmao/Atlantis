@@ -63,6 +63,28 @@ struct MeshPreviewResources;
 struct RenderLookResources;
 struct CaptureVariant;
 struct PickInstance;
+
+// Frame-thread only. Match the identity selected for drawing, even when
+// the current request changed before the presentation result is consumed.
+struct PlaytestFrame {
+  std::uint64_t owner;
+  std::uint64_t intent;
+  std::uint64_t generation;
+  bool game;
+  friend bool operator==(const PlaytestFrame&, const PlaytestFrame&) = default;
+};
+
+class PlaytestPresentation {
+ public:
+  void await(PlaytestFrame frame) { pending_ = frame; }
+  void invalidate() { pending_.reset(); }
+  [[nodiscard]] std::optional<PlaytestFrame> pending() const noexcept { return pending_; }
+  [[nodiscard]] std::optional<std::uint64_t> record(PlaytestFrame drawn, rhi::PresentOutcome outcome) noexcept;
+
+ private:
+  std::optional<PlaytestFrame> pending_;
+  std::uint64_t marker_ = 0;
+};
 using PreviewCompletion = atlantis::Result<std::monostate, rhi::SubmitError> (*)(rhi::Device&);
 }
 
@@ -215,6 +237,8 @@ class RuntimeApplication {
   // camera is substituted. Empty without a scene or an active camera. Frame
   // thread only.
   [[nodiscard]] std::optional<ActiveCameraInput> activeCameraPose() const;
+  [[nodiscard]] connection::PlaytestResult playtestView(const connection::PlaytestRequest&, std::uint64_t owner);
+  void forgetPlaytestView(std::uint64_t owner);
   [[nodiscard]] atlantis::connection::ViewportNavigationResult viewportNavigation(
       std::span<const atlantis::asset_system::EntityGuid> targets) const;
 
@@ -710,6 +734,23 @@ class RuntimeApplication {
   bool viewportVisibilityEnabled_ = false;
   std::uint64_t visibilityRevision_ = 0;
   std::optional<connection::ViewportStamp> presentedVisibility_;
+  struct PlaytestOwner {
+    std::uint64_t highWater = 0;
+    std::optional<connection::PlaytestStatus> terminal;
+  };
+  struct PlaytestLease {
+    std::uint64_t owner;
+    connection::PlaytestStatus status;
+    connection::ViewportCamera pose;
+  };
+  bool hostedPlaytest_ = false;
+  std::optional<PlaytestLease> playtest_;
+  std::unordered_map<std::uint64_t, PlaytestOwner> playtestOwners_;
+  detail::PlaytestPresentation playtestPresentation_;
+  void invalidatePlaytest();
+  void settlePlaytest(detail::PlaytestFrame, rhi::PresentOutcome);
+  [[nodiscard]] std::optional<connection::ViewportCamera> playtestStart(
+      std::optional<asset_system::EntityGuid> guid) const;
   std::optional<ResolvedVisibility> visibility_;
   [[nodiscard]] connection::ViewportStamp visibilityStamp() const noexcept;
   [[nodiscard]] std::optional<connection::ViewportVisibilityError> checkVisibilityStamp(connection::ViewportStamp stamp) const;
