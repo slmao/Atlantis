@@ -75,10 +75,9 @@ Play time runs from the Editor accepting the action to its observation of
 the first accepted, matching Game presentation. Stop time additionally
 includes revalidating the edit context and restoring edit input. These
 are Editor monotonic observations with receipt and scheduling time included.
-The two storefront trials show accepted look input and different camera
-poses. Sustained physical WASD was exercised in the S2 sphere fixture.
-The storefront captures do not independently establish a sustained WASD
-walk through the storefront.
+The two timed storefront trials show accepted look input and different camera
+poses. Sustained physical WASD was exercised in S2 and independently verified
+with the storefront in the follow-up below.
 
 Both Stops restored the edit camera, selection, Gizmo and focused Name draft.
 The document stayed dirty and the authored source hash did not change. Between
@@ -111,6 +110,23 @@ name and did not restore the stale draft. [External write](s3-external-write.jso
 The subsequent `960f7c6a` product change explicitly initializes the already
 zero-initialized Busy response fields to satisfy Clang warnings-as-errors.
 It leaves the Windows input, pose, document and presentation paths unchanged.
+
+### Physical storefront movement on Windows 100%
+
+Using the Windows Runtime built at `960f7c6a` and the same Editor build, the
+maintainer captured the native viewport and held W+D to walk toward the
+storefront on Apply generation 1, document revision 2. Esc released capture and
+left Game at the nearer, laterally shifted viewpoint. Stop restored the edit
+camera, sphere selection and Gizmo. This follow-up was separate from the two
+timed storefront trials above.
+
+[Start](s3-storefront-walk-before.jpg) · [After movement and Esc](s3-storefront-walk-after.jpg)
+· [After Stop](s3-storefront-walk-stop.jpg) · [Editor log](s3-storefront-walk-editor.txt)
+
+After Stop, the ordinary client reported the playtest lease idle, the same
+active Camera, and the same Apply receipt and generation. The document stayed
+dirty at revision 2 with saved revision 1. Its source SHA-256 stayed
+`1a87b4fceae6fbcb1afad2de0cdde961733a82e44e1b33409067881135efa61f`.
 
 ## Final candidate checks
 
