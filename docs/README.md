@@ -3,6 +3,7 @@
 This directory holds every kind of project documentation, kept in
 distinct, purpose-specific subdirectories. Don't mix content across them.
 
+- **[Editor V1 使用手册](editor/index.html)** — an offline Chinese user guide for the Windows Editor. Open the HTML file in a browser.
 - **[specs/](specs/)** — proposed work, pre-implementation: problem,
   requirements, proposed design, what's out of scope. See
   [specs/README.md](specs/README.md) for the status registry.
