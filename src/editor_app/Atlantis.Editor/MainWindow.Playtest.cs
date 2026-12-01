@@ -24,6 +24,7 @@ public sealed partial class MainWindow
     private long _playtestSentAt;
     private bool _playtestCaptured;
     private bool _playtestClick;
+    private long _playtestReleaseAt;
     private bool _playtestPoseDirty;
     private bool _playtestPoseInFlight;
     private PlaytestNavigation? _playtestNavigation;
@@ -179,11 +180,37 @@ public sealed partial class MainWindow
             }
             return;
         }
-        if (pointer.Kind == ViewportPointer.LeftDown) _playtestClick = true;
+        if (pointer.Kind == ViewportPointer.LeftDown)
+        {
+            _playtestReleaseAt = 0;
+            _playtestClick = true;
+        }
         if (pointer.Kind != ViewportPointer.LeftUp || !_playtestClick) return;
         _playtestClick = false;
-        if (pointer.X < 0 || pointer.Y < 0 || pointer.X >= window.Width || pointer.Y >= window.Height ||
+        if (pointer.X < 0 || pointer.Y < 0 || pointer.X >= window.Width || pointer.Y >= window.Height) return;
+        _playtestReleaseAt = pointer.ArrivalTicks;
+        // The child forwards button-up before releasing its own native capture.
+        Dispatcher.UIThread.Post(() => TryPlaytestCapture(window), DispatcherPriority.Background);
+    }
+
+    private void OnPlaytestCaptureChanged(ViewportWindow window)
+    {
+        // The Runtime child's earlier capture-change can arrive after the host
+        // acquired capture itself. Current native ownership takes precedence.
+        if (_playtestCaptured)
+        {
+            if (!window.HasPlaytestCapture) ReleasePlaytestInput();
+        }
+        else TryPlaytestCapture(window);
+    }
+
+    private void TryPlaytestCapture(ViewportWindow window)
+    {
+        if (_playtestCaptured || _playtestPhase != PlaytestPhase.Playing || !IsActive ||
+            !ReferenceEquals(_viewport.Window, window) || _playtestReleaseAt == 0 ||
+            Stopwatch.GetElapsedTime(_playtestReleaseAt).TotalMilliseconds > 150 ||
             !window.TakePlaytestCapture()) return;
+        _playtestReleaseAt = 0;
         _playtestCaptured = true;
         _worker?.SetPlaytestInput(_playtestIntent);
         _playtestSampleAt = Stopwatch.GetTimestamp();
@@ -210,6 +237,7 @@ public sealed partial class MainWindow
     private void ReleasePlaytestInput()
     {
         _playtestClick = false;
+        _playtestReleaseAt = 0;
         _playtestPoseDirty = false;
         _playtestNavigation?.ReleaseInput();
         _playtestTick.Stop();

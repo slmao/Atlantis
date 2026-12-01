@@ -1286,7 +1286,7 @@ public sealed partial class MainWindow : Window
         window.CaptureLost += () =>
         {
             if (_leaveInProgress || !ReferenceEquals(_viewport.Window, window)) return;
-            if (PlaytestActive) { ReleasePlaytestInput(); return; }
+            if (PlaytestActive) { OnPlaytestCaptureChanged(window); return; }
             if (_marqueeAnchor is not null) CancelMarquee("Box selection canceled.");
             if (_groupGrab is not null) CancelGroupGesture();
         };
