@@ -141,6 +141,16 @@ public sealed class ViewportWindow : IDisposable
         return false;
     }
 
+    internal bool TryReadPlaytestDelta(out int dx, out int dy)
+    {
+        dx = dy = 0;
+        if (!HasPlaytestCapture || !GetCursorPos(out POINT point) || !ScreenToClient(Handle, ref point))
+            return false;
+        dx = point.X - Width / 2;
+        dy = point.Y - Height / 2;
+        return true;
+    }
+
     internal bool RecenterPlaytestPointer()
     {
         var point = new POINT { X = Width / 2, Y = Height / 2 };
@@ -378,6 +388,12 @@ public sealed class ViewportWindow : IDisposable
 
     [DllImport("user32.dll")]
     private static extern bool ReleaseCapture();
+
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out POINT point);
+
+    [DllImport("user32.dll")]
+    private static extern bool ScreenToClient(IntPtr hwnd, ref POINT point);
 
     [DllImport("user32.dll")]
     private static extern bool SetCursorPos(int x, int y);

@@ -11,7 +11,9 @@ public sealed partial class EditorWorker
 {
     private PlaytestBegin? _playtestRun;
     private PlaytestPhase _playtestPhase;
-    private long _playtestMotionIntent;
+    private long _playtestInputEpoch;
+    private long _playtestActiveInput;
+    private long _playtestLoggedInput;
 
     internal event Action<ulong, PlaytestStatus?, string?>? PlaytestChanged;
 
@@ -50,31 +52,44 @@ public sealed partial class EditorWorker
         PublishPlaytest(intent, accepted, null);
     });
 
-    internal void SetPlaytestInput(ulong intent) => Interlocked.Exchange(ref _playtestMotionIntent, (long)intent);
+    internal long SetPlaytestInput(bool active)
+    {
+        long epoch = Interlocked.Increment(ref _playtestInputEpoch);
+        Interlocked.Exchange(ref _playtestActiveInput, active ? epoch : 0);
+        return epoch;
+    }
 
     internal void StopPlaytest(ulong intent)
     {
-        Interlocked.Exchange(ref _playtestMotionIntent, 0);
+        Interlocked.Exchange(ref _playtestActiveInput, 0);
         Enqueue(session =>
         {
             if (_playtestRun?.Intent == intent) EndPlaytest(session, intent);
         });
     }
 
-    internal void SendPlaytestPose(ulong intent, ulong generation, ulong sequence, CameraPose camera, Action complete)
+    internal void SendPlaytestPose(ulong intent, ulong generation, long inputEpoch, ulong sequence, CameraPose camera, Action complete)
     {
         Enqueue(session =>
         {
             try
             {
-                if ((ulong)Interlocked.Read(ref _playtestMotionIntent) != intent ||
+                if (inputEpoch == 0 || Interlocked.Read(ref _playtestActiveInput) != inputEpoch ||
                     _playtestRun?.Intent != intent || _playtestPhase != PlaytestPhase.Playing)
                     return;
                 var pose = new PlaytestPose(intent, generation, sequence, SceneReader.ToViewportCamera(camera));
                 var reply = session.Control.SetPlaytestPose(pose);
                 if (reply.Value is { } value && value.Intent == intent && value.Generation == generation &&
                     value.Sequence == sequence && value.Phase == PlaytestPhase.Playing)
+                {
+                    if (_playtestLoggedInput != inputEpoch)
+                    {
+                        _playtestLoggedInput = inputEpoch;
+                        _log.Write(FormattableString.Invariant(
+                            $"playtest first pose accepted intent {intent} capture {inputEpoch} sequence {sequence}"));
+                    }
                     return;
+                }
                 EndPlaytest(session, intent);
             }
             finally { _post(complete); }
@@ -83,7 +98,7 @@ public sealed partial class EditorWorker
 
     private void EndPlaytest(RemoteSession session, ulong intent)
     {
-        Interlocked.Exchange(ref _playtestMotionIntent, 0);
+        Interlocked.Exchange(ref _playtestActiveInput, 0);
         var reply = session.Control.EndPlaytest(intent);
         if (reply.Value is { } value && value.Intent == intent)
         {

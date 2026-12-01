@@ -1492,6 +1492,7 @@ public sealed partial class MainWindow : Window
             _previewSession = session;
             _bistroBuiltIn = session.Scene.ToString() == BistroReferenceView.BistroScene;
             OnConnected(snapshot);
+            UpdatePlaytestControls();
             SyncPreviewSelection();
             _newSceneSessionReady = true;
             UpdateNewSceneButton();

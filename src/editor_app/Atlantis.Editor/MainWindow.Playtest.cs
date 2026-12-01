@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Linq;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -18,6 +19,7 @@ public sealed partial class MainWindow
     private ulong _playtestIntent;
     private ulong _playtestGeneration;
     private ulong _playtestSequence;
+    private long _playtestInputEpoch;
     private long _playtestEnteredAt;
     private long _playtestExitedAt;
     private long _playtestSampleAt;
@@ -157,8 +159,15 @@ public sealed partial class MainWindow
 
     private void UpdatePlaytestControls()
     {
-        if (PlaytestActive) _play.Content = "Stop";
-        else EditorVisuals.WorkspaceGlyph(_play, EditorVisuals.Play, "");
+        string action = PlaytestActive ? "Stop" : "Play";
+        if (!Equals(_play.Content, action))
+        {
+            _play.Content = action;
+            if (PlaytestActive) _play.ContentTemplate = null;
+            else EditorVisuals.WorkspaceGlyph(_play, EditorVisuals.Play, "");
+        }
+        AutomationProperties.SetName(_play, action);
+        ToolTip.SetTip(_play, action);
         _play.IsEnabled = _playtestPhase != PlaytestPhase.Stopping && (PlaytestActive || _runtime is not null);
         _pause.IsEnabled = !PlaytestActive && _lastTransportRunning;
         _step.IsEnabled = !PlaytestActive && !_lastTransportRunning;
@@ -173,7 +182,14 @@ public sealed partial class MainWindow
         {
             if (!window.HasPlaytestCapture) { ReleasePlaytestInput(); return; }
             if (pointer.Kind != ViewportPointer.Move) return;
-            if (navigation.Look(pointer.X - window.Width / 2, pointer.Y - window.Height / 2))
+            // The Runtime can have forwarded a move before the recenter. Read the
+            // current cursor once, so an older message cannot move the camera again.
+            if (!window.TryReadPlaytestDelta(out int dx, out int dy))
+            {
+                ReleasePlaytestInput();
+                return;
+            }
+            if (navigation.Look(dx, dy))
             {
                 _playtestPoseDirty = true;
                 if (!window.RecenterPlaytestPointer()) ReleasePlaytestInput();
@@ -212,7 +228,7 @@ public sealed partial class MainWindow
             !window.TakePlaytestCapture()) return;
         _playtestReleaseAt = 0;
         _playtestCaptured = true;
-        _worker?.SetPlaytestInput(_playtestIntent);
+        _playtestInputEpoch = _worker?.SetPlaytestInput(true) ?? 0;
         _playtestSampleAt = Stopwatch.GetTimestamp();
         _viewportNavFeedback.Text = "Game view · W/A/S/D to move · Esc to release input.";
         _log.Write("playtest input captured");
@@ -243,7 +259,7 @@ public sealed partial class MainWindow
         _playtestTick.Stop();
         if (!_playtestCaptured) return;
         _playtestCaptured = false;
-        _worker?.SetPlaytestInput(0);
+        _worker?.SetPlaytestInput(false);
         _viewport.Window?.ReleasePlaytestCapture();
         _log.Write("playtest input released");
         if (_playtestPhase == PlaytestPhase.Playing)
@@ -267,7 +283,7 @@ public sealed partial class MainWindow
         _playtestPoseDirty = false;
         _playtestPoseInFlight = true;
         ulong intent = _playtestIntent;
-        worker.SendPlaytestPose(intent, _playtestGeneration, ++_playtestSequence, navigation.Pose(), () =>
+        worker.SendPlaytestPose(intent, _playtestGeneration, _playtestInputEpoch, ++_playtestSequence, navigation.Pose(), () =>
         {
             if (_playtestIntent == intent) _playtestPoseInFlight = false;
         });
