@@ -2642,7 +2642,9 @@ connection::PlaytestResult RuntimeApplication::playtestView(const connection::Pl
       if (terminal && terminal->intent == *status->intent) return R::Ok(*terminal);
       return R::Err(E::StaleIntent);
     }
-    return R::Ok(playtest_ ? PlaytestStatus{P::Busy} : PlaytestStatus{});
+    PlaytestStatus availability{};
+    if (playtest_) availability.phase = P::Busy;
+    return R::Ok(availability);
   }
   if (const auto* begin = std::get_if<PlaytestBegin>(&request)) {
     auto& ownerState = playtestOwners_[owner];
