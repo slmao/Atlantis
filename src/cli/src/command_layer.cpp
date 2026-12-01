@@ -2165,6 +2165,85 @@ Reply CommandLayer::run(std::span<const std::string_view> t, std::string_view li
     return failed(command, usageError(std::string(kUsage)));
   }
 
+  if (t.size() >= 2 && t[0] == "runtime" && t[1] == "playtest") {
+    using namespace connection;
+    const std::string command = "runtime playtest";
+    const auto usage = [&] { return failed(command, usageError(
+        "runtime playtest status [INTENT] | begin INTENT DOCUMENT REVISION APPLY GENERATION [START_CAMERA] | "
+        "pose INTENT GENERATION SEQUENCE --camera <16 matrix values> FOV NEAR FAR | end INTENT")); };
+    if (t.size() < 3) return usage();
+    if (!control_) return failed(command, plainError("NoRuntimeControl", ErrorCategory::Runtime,
+                                                      "this connection carries no Runtime control"));
+    const auto number = [](std::string_view token) -> std::optional<std::uint64_t> {
+      std::uint64_t value = 0;
+      const auto end = token.data() + token.size();
+      const auto result = std::from_chars(token.data(), end, value);
+      return result.ec == std::errc{} && result.ptr == end ? std::optional{value} : std::nullopt;
+    };
+    const auto intent = t.size() > 3 ? number(t[3]) : std::nullopt;
+    PlaytestRequest request;
+    if (t[2] == "status" && (t.size() == 3 || (t.size() == 4 && intent && *intent != 0))) {
+      request = PlaytestStatusRequest{intent};
+    } else {
+      if (!intent || *intent == 0) return usage();
+      if (t[2] == "end" && t.size() == 4) {
+        request = PlaytestEnd{*intent};
+      } else if (t[2] == "begin" && (t.size() == 8 || t.size() == 9)) {
+        const auto document = text::parseEntity(t[4]);
+        const auto revision = number(t[5]);
+        const auto apply = ac::parseApplyId(t[6]);
+        const auto generation = number(t[7]);
+        if (document.isErr() || !revision || apply.isErr() || !generation) return usage();
+        std::optional<EntityGuid> start;
+        if (t.size() == 9) {
+          const auto camera = text::parseEntity(t[8]);
+          if (camera.isErr() || camera.value() == EntityGuid{}) return usage();
+          start = camera.value();
+        }
+        request = PlaytestBegin{*intent, {document.value(), *revision}, apply.value(), *generation, start};
+      } else if (t[2] == "pose" && t.size() == 26 && t[6] == "--camera") {
+        const auto generation = number(t[4]), sequence = number(t[5]);
+        const auto matrix = parseFloats<16>(t, 7);
+        const auto lens = parseFloats<3>(t, 23);
+        if (!generation || !sequence || *sequence == 0 || !matrix || !lens) return usage();
+        request = PlaytestPose{*intent, *generation, *sequence, {*matrix, (*lens)[0], (*lens)[1], (*lens)[2]}};
+      } else return usage();
+    }
+    const auto result = control_->playtestView(request);
+    if (result.isErr()) {
+      using E = PlaytestError;
+      constexpr std::array names{
+          "Unsupported", "Unavailable", "InvalidRequest", "StaleProjection", "Busy", "NotOwner",
+          "InvalidStart", "InvalidPose", "StaleIntent", "StalePose", "TransportFailure", "ProtocolFailure", "RpcFailure"};
+      const auto error = result.error();
+      const auto category = error == E::TransportFailure || error == E::ProtocolFailure
+          ? ErrorCategory::Connection : ErrorCategory::Refused;
+      const std::string name = names[static_cast<std::size_t>(error)];
+      return failed(command, plainError(name, category, "playtest view: " + name));
+    }
+    const auto& status = result.value();
+    constexpr std::array phases{"Idle", "Busy", "Starting", "Playing", "Stopping", "Stopped", "Invalidated"};
+    auto data = Value::object();
+    data.set("phase", Value::string(phases[static_cast<std::size_t>(status.phase)]));
+    data.set("intent", Value::number(status.intent));
+    data.set("generation", Value::number(status.generation));
+    data.set("sequence", Value::number(status.sequence));
+    data.set("marker", status.marker ? Value::number(*status.marker) : Value{});
+    Value start;
+    if (status.start) {
+      start = Value::object();
+      auto matrix = Value::array();
+      for (const float coordinate : status.start->worldMatrix) matrix.push(Value::number(coordinate));
+      start.set("worldMatrix", std::move(matrix));
+      start.set("fovYRadians", Value::number(status.start->fovYRadians));
+      start.set("nearZ", Value::number(status.start->nearZ));
+      start.set("farZ", Value::number(status.start->farZ));
+    }
+    data.set("start", std::move(start));
+    auto description = json::write(data) + "\n";
+    return done(command, std::move(description), std::move(data));
+  }
+
   if (t.size() >= 2 && t[0] == "runtime" && t[1] == "visibility") {
     const std::string command = "runtime visibility";
     const auto usage = [&] { return failed(command, usageError(

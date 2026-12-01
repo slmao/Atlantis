@@ -210,6 +210,9 @@ internal sealed partial class ToolRegistry(IAtlantisSession session)
             "Pick against a presented viewport revision with one selection ray or one or two alignment rays.", ControlModel,
             ToolSchemas.Parameters(("sceneGeneration", ToolSchemas.Integer), ("revision", ToolSchemas.Integer),
                 ("kind", ToolSchemas.ViewportPickKind), ("rays", ToolSchemas.AlignmentRays))),
+        Declare("control.playtest_view", "control.playtestView",
+            "Begin, query, move or end a temporary hosted play view on this persistent connection.", ControlModel,
+            ToolSchemas.PlaytestParameters()),
         Declare("control.pick_viewport_rectangle", "control.pickViewportRectangle",
             "Read projected mesh centers in one presented viewport rectangle, including occluded meshes.", ControlModel,
             ToolSchemas.Parameters(
@@ -326,6 +329,7 @@ internal sealed partial class ToolRegistry(IAtlantisSession session)
                 return RecoveryOperation(mapping.Method, wireParameters);
             if (mapping.Method is "control.viewportVisibility" or "control.setViewportVisibility" or "control.pickViewport" or "control.pickViewportRectangle")
                 return ViewportPolicyCall(mapping.Method, wireParameters);
+            if (mapping.Method == "control.playtestView") return PlaytestView(wireParameters);
             if (mapping.Method == "control.pickMaterialBinding") return PickMaterialBinding(wireParameters);
             if (mapping.Method == "control.captureDirectionalShadowDiagnostic") return CaptureDirectionalShadowDiagnostic(wireParameters);
             if (mapping.Method == "control.captureMaterialDiagnostic") return CaptureMaterialDiagnostic(wireParameters);

@@ -195,6 +195,8 @@ internal static partial class Program
         ("control.pick_viewport", "control.pickViewport",
             """{"sceneGeneration":4,"revision":8,"kind":"Selection","rays":[{"origin":[0,0,2],"direction":[0,0,-1]}]}""",
             """{"ok":{"sceneGeneration":4,"revision":8,"hit":null}}"""),
+        ("control.playtest_view", "control.playtestView", """{"op":"status","intent":null}""",
+            """{"ok":{"phase":"Idle","intent":0,"generation":0,"sequence":0,"marker":null,"start":null}}"""),
         ("control.pick_viewport_rectangle", "control.pickViewportRectangle",
             """{"viewport":{"sceneGeneration":4,"revision":8},"camera":{"worldMatrix":[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],"fovYRadians":1,"nearZ":0.125,"farZ":16},"extent":{"width":160,"height":90},"rectangle":{"left":10,"top":12,"right":50,"bottom":40}}""",
             """{"ok":{"viewport":{"sceneGeneration":4,"revision":8},"camera":{"worldMatrix":[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],"fovYRadians":1,"nearZ":0.125,"farZ":16},"extent":{"width":160,"height":90},"rectangle":{"left":10,"top":12,"right":50,"bottom":40},"nodes":[]}}"""),
@@ -612,7 +614,7 @@ internal static partial class Program
                 "authoring.syncPrefab" or "authoring.replayPrefab" or "authoring.documentState" or "authoring.saveIfCurrent" or
                 "authoring.reopenIfCurrent" or "authoring.recoveryStatus" or "authoring.restoreRecovery" or
                 "authoring.discardRecovery" or "control.viewportNavigation" or "control.pickAlignmentFaces" or "control.pickMaterialBinding" or
-                "control.viewportVisibility" or "control.setViewportVisibility" or "control.pickViewport" or "control.pickViewportRectangle" or
+                "control.viewportVisibility" or "control.setViewportVisibility" or "control.pickViewport" or "control.pickViewportRectangle" or "control.playtestView" or
                 "assets.checkTextureRemoval" or "assets.textureRemovalCheckStatus" or "assets.removeTexture" or
                 "assets.staticGroupReimportReview" or "assets.commitStaticGroupReimport")
             {

@@ -2154,7 +2154,14 @@ std::optional<connection::PlaytestStatus> decodePlaytestStatus(const Value& valu
   const auto c = decodeViewportCamera(*start);
   if (p == kPlaytestPhases.end() || !i || !g || !s ||
       (!marker->isNull() && (!m || *m == 0)) || (!start->isNull() && !c)) return std::nullopt;
-  return connection::PlaytestStatus{static_cast<connection::PlaytestPhase>(p - kPlaytestPhases.begin()), *i, *g, *s, m, c};
+  using Phase = connection::PlaytestPhase;
+  const auto state = static_cast<Phase>(p - kPlaytestPhases.begin());
+  if (state == Phase::Idle || state == Phase::Busy) {
+    if (*i != 0 || *g != 0 || *s != 0 || m || c) return std::nullopt;
+  } else if (*i == 0 || !c || (state == Phase::Playing || state == Phase::Stopped) != m.has_value()) {
+    return std::nullopt;
+  }
+  return connection::PlaytestStatus{state, *i, *g, *s, m, c};
 }
 
 Value encode(connection::PlaytestError error) {

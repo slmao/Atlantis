@@ -1687,6 +1687,7 @@ public sealed partial class MainWindow : Window
         worker.DocumentOpened += info =>
         {
             if (!ReferenceEquals(_worker, worker)) return;
+            _playtestStartCamera = null;
             _reparentDocumentOpen = info is not null;
             _viewportGuides.IsEnabled = _reparentDocumentOpen;
             _prefabSyncSupported = info?.SupportsPrefabSync == true;

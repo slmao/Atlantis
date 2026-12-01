@@ -607,3 +607,28 @@ TEST_CASE("viewport rectangle replies prove their exact basis and node order", "
   supported.supportsViewportRectanglePick = true;
   CHECK(codec::decodeStatus(codec::encode(supported))->supportsViewportRectanglePick);
 }
+
+
+TEST_CASE("Playtest wire discriminates operations and validates presentation settlement", "[remote][playtest]") {
+  namespace c = atlantis::connection;
+  const c::ViewportCamera camera{{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,2,5,1}, 1, 0.1f, 100};
+  const auto entity = atlantis::asset_system::parseEntityGuid("12345678-1234-4234-8234-123456781234").value();
+  const auto apply = c::authoring::parseApplyId("23456789-1234-4234-8234-123456781234").value();
+  const std::array<c::PlaytestRequest, 4> operations{
+      c::PlaytestStatusRequest{3}, c::PlaytestBegin{3, {entity, 4}, apply, 5, entity},
+      c::PlaytestPose{3, 5, 1, camera}, c::PlaytestEnd{3}};
+  for (const auto& request : operations) {
+    auto encoded = codec::encode(request);
+    const auto decoded = codec::decodePlaytestRequest(encoded);
+    REQUIRE(decoded.has_value());
+    CHECK(codec::encode(*decoded) == encoded);
+    encoded.set("owner", json::Value::number(std::uint64_t{1}));
+    CHECK_FALSE(codec::decodePlaytestRequest(encoded));
+  }
+  const c::PlaytestStatus active{c::PlaytestPhase::Playing, 3, 5, 1, 2, camera};
+  auto encoded = codec::encode(active);
+  CHECK(codec::decodePlaytestStatus(encoded) == active);
+  encoded.set("marker", json::Value{});
+  CHECK_FALSE(codec::decodePlaytestStatus(encoded));
+  CHECK(codec::decodePlaytestError(codec::encode(c::PlaytestError::NotOwner)) == c::PlaytestError::NotOwner);
+}

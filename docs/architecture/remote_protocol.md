@@ -143,6 +143,7 @@ error     {"id":<id>,"error":{"code":"<name>","message":"<text>"}}
 | `control.diagnostics` | `after: <n>, max: <n>` | `{"entries":[…],"latest":<n>,"dropped":<n>}` |
 | `control.setViewportCamera` | `camera: <ViewportCamera>\|null` | `null` |
 | `control.viewportNavigation` | `targets: [<entity GUID>, …]` | `{"ok":{"sceneGeneration":<n>,"sceneCamera":<ViewportCamera>,"bounds":[…]}}\|{"err":{"code":<name>,"target"?:<entity GUID>}}` |
+| `control.playtestView` | One hosted play-view operation described below | `{"ok":<PlaytestStatus>}\|{"err":<name>}` |
 | `control.viewportVisibility` | no parameters | Current hosted presentation stamp, `presented`, `owner` and `policy` |
 | `control.setViewportVisibility` | `sceneGeneration`, `revision`, `policy` | Accepted policy snapshot or a typed refusal |
 | `control.pickViewport` | `sceneGeneration`, `revision`, `kind`, `rays` | Same stamp and `hit` or `alignment`, or a typed refusal |
@@ -188,6 +189,28 @@ error     {"id":<id>,"error":{"code":"<name>","message":"<text>"}}
   units along a unit `direction`, or `null` for a miss. It answers
   `NoGeometry` when the Runtime keeps no pick geometry: `--listen` keeps it
   unless `--no-pick-geometry` is given.
+
+**The hosted play view** ([ADR-0204](../adr/0204-hosted-playtest-view-ownership.md),
+[ADR-0205](../adr/0205-presentation-acceptance-outcome.md)):
+
+| `op` | Other required keys |
+| --- | --- |
+| `status` | `intent` (null or a positive connection-local integer) |
+| `begin` | `intent`, `document` (DocumentToken), `apply` (Apply GUID), `generation`, `start` (Camera entity GUID or null) |
+| `pose` | `intent`, `generation`, `sequence`, `camera` (ViewportCamera with the start lens) |
+| `end` | `intent` |
+
+Status contains `phase`, `intent`, `generation`, `sequence`, `marker`
+and `start`. The phases are Idle, Busy, Starting, Playing, Stopping,
+Stopped and Invalidated. Idle and Busy have zero identity/sequence and null
+marker/start. The owner receives the resolved start and the marker when the
+matching present has settled Playing or Stopped. Keep the same authenticated
+connection for all operations. Earlier begin intents and pose sequences
+cannot be reused. Repeat End for the exact retained intent or read Status.
+Busy does not disclose another caller's intent or start. Only the
+embedded presentation can use this camera. Ordinary capture and view
+queries keep their existing meanings. An old host reports Unknown Method
+via the existing envelope and new clients expose Unsupported.
 
 **The Viewport overlay** (Spec 0066, ADR-0132 D2):
 - `control.setViewportOverlay` replaces this client's overlay (§6.6); `null`

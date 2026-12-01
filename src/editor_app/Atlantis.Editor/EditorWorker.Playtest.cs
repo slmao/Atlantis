@@ -1,5 +1,6 @@
 using System;
 using System.Threading;
+using System.Linq;
 using Atlantis.Editor.Model;
 using Atlantis.Gameplay;
 using Atlantis.Gameplay.Authoring;
@@ -7,17 +8,23 @@ using Atlantis.Gameplay.Remote;
 
 namespace Atlantis.Editor;
 
+internal sealed record PlaytestCameraChoice(EntityGuid Node, object Incarnation, long Lifetime, string Name)
+{
+    public string Label => (string.IsNullOrEmpty(Name) ? "Unnamed camera" : Name) + " · " + Node;
+}
+
 public sealed partial class EditorWorker
 {
     private PlaytestBegin? _playtestRun;
     private PlaytestPhase _playtestPhase;
+    private string? _playtestStartLabel;
     private long _playtestInputEpoch;
     private long _playtestActiveInput;
     private long _playtestLoggedInput;
 
     internal event Action<ulong, PlaytestStatus?, string?>? PlaytestChanged;
 
-    internal void BeginPlaytest(ulong intent) => Enqueue(session =>
+    internal void BeginPlaytest(ulong intent, PlaytestCameraChoice? start) => Enqueue(session =>
     {
         void Refuse(string message) => PublishPlaytest(intent, null, message);
         if (_playtestRun is not null || _dragActive || _gizmoActive || _groupGrab is not null ||
@@ -25,6 +32,24 @@ public sealed partial class EditorWorker
         {
             Refuse("Finish the current edit or gesture before Play.");
             return;
+        }
+        if (start is { } choice)
+        {
+            if (_document is not RemoteAuthoringDocument source || source.ObserveEvents() is not { } observed)
+            {
+                Refuse("The selected start cannot be verified. Refresh and choose it again.");
+                return;
+            }
+            if (observed.Count != 0)
+                PollDocument(session, observed, pollApply: false, refreshInspector: false, refreshOverlay: false);
+            if (_document is null || choice.Lifetime != MeshDocumentLifetime ||
+                !ReferenceEquals(choice.Incarnation, _tree.IncarnationOf(choice.Node)) ||
+                SceneSchema.TypeOf(_document.Schema, "Camera") is not TypeId camera ||
+                !_tree.ComponentsOf(choice.Node).Contains(camera))
+            {
+                Refuse("The selected start camera changed. Choose it again or use the active camera.");
+                return;
+            }
         }
         var document = session.Authoring.DocumentState();
         var apply = session.Authoring.ApplyStatus();
@@ -38,7 +63,20 @@ public sealed partial class EditorWorker
             return;
         }
 
-        var request = new PlaytestBegin(intent, state.Token, projection.Receipt.Id, projection.Generation);
+        EntityGuid? active = null;
+        if (start is null && (_document is not RemoteAuthoringDocument view || !view.ObserveActiveCamera(out active) || active is null))
+        {
+            Refuse("The active scene camera is unavailable.");
+            return;
+        }
+        if (session.Authoring.DocumentState().Value?.Token != state.Token)
+        {
+            Refuse("The document changed while reviewing the start. Apply the current revision and retry.");
+            return;
+        }
+        var request = new PlaytestBegin(intent, state.Token, projection.Receipt.Id, projection.Generation, start?.Node);
+        _playtestStartLabel = start?.Label ?? (string.IsNullOrEmpty(_tree.NameOf(active!.Value))
+            ? "Active camera · " + active.Value : _tree.NameOf(active.Value) + " · " + active.Value);
         var reply = session.Control.BeginPlaytest(request);
         if (reply.Value is not { Phase: PlaytestPhase.Starting } accepted ||
             accepted.Intent != intent || accepted.Generation != request.Generation)
@@ -131,7 +169,7 @@ public sealed partial class EditorWorker
         _playtestPhase = status.Phase;
         if (status.Phase is PlaytestPhase.Stopped or PlaytestPhase.Invalidated)
             _playtestRun = null;
-        PublishPlaytest(status.Intent, status, null);
+        PublishPlaytest(status.Intent, status, status.Phase == PlaytestPhase.Playing ? _playtestStartLabel : null);
     }
 
     private void PublishPlaytest(ulong intent, PlaytestStatus? status, string? message) =>

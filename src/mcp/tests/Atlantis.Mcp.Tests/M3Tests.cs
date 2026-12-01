@@ -46,8 +46,8 @@ internal static partial class Program
 
     private static void CompositionChecks(string repo)
     {
-        Check(ToolRegistry.AllMappings.Length == 105 && ToolRegistry.AllMappings.Select(m => m.Tool.Name).Distinct().Count() == 105,
-            "105 unique approved tools including metallic and environment diagnostics");
+        Check(ToolRegistry.AllMappings.Length == 106 && ToolRegistry.AllMappings.Select(m => m.Tool.Name).Distinct().Count() == 106,
+            "106 unique approved tools including the hosted play view");
         FakeSession oldCapture = new() { Response =
             $$$"""{"result":{"paused":false,"frame":5,"scene":"{{{Entity}}}","sceneGeneration":1}}""" };
         JsonValue values = JsonValue.NewArray();

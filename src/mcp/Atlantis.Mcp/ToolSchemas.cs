@@ -210,6 +210,19 @@ internal static class ToolSchemas
             Object(("mode", Enum("read", "cancel")), ("id", String)))["oneOf"]!.DeepClone()
     });
 
+    internal static JsonElement PlaytestParameters() => JsonSerializer.SerializeToElement(new JsonObject
+    {
+        ["type"] = "object",
+        ["oneOf"] = Choice(
+            Object(("op", Enum("status")), ("intent", Nullable(Integer))),
+            Object(("op", Enum("begin")), ("intent", Integer),
+                ("document", Object(("documentId", String), ("documentRevision", Integer))),
+                ("apply", String), ("generation", Integer), ("start", Nullable(String))),
+            Object(("op", Enum("pose")), ("intent", Integer), ("generation", Integer),
+                ("sequence", Integer), ("camera", Camera)),
+            Object(("op", Enum("end")), ("intent", Integer)))["oneOf"]!.DeepClone()
+    });
+
     internal static JsonElement RebuildStatusParameters()
     {
         JsonObject shape = Object(("jobId", String));

@@ -1072,6 +1072,11 @@ between frames (ADR-0004).
 **Status: Approved** (Spec 0055,
 [ADR-0106](../adr/0106-attachable-runtime-transport-and-control.md)).
 
+The shared hosted play view in [ADR-0204](../adr/0204-hosted-playtest-view-ownership.md)
+uses the same client surfaces. Remote binds the request to its authenticated
+connection. Runtime owns presentation settlement and the transient view.
+The Editor owns native input and local edit-state protection.
+
 **Responsibilities:** the attachable-Runtime transport — a loopback-TCP,
 JSON-lines RPC (`atlantis.remote/1`) whose payload is exactly
 `RuntimeConnection` and `RuntimeControl` calls; the session file. Client half

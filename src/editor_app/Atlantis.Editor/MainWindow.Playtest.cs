@@ -32,6 +32,26 @@ public sealed partial class MainWindow
     private PlaytestNavigation? _playtestNavigation;
     private PlaytestPhase _playtestPhase;
     private SceneInput? _playtestDraft;
+    private PlaytestCameraChoice? _playtestStartCamera;
+
+    private HierarchyRow? SelectedPlaytestCamera() =>
+        _selection.Node is EntityGuid node &&
+        _markers.Any(marker => marker.Entity == node && marker.Kind == MarkerKind.Camera) &&
+        _hierarchyPathRows.TryGetValue(node, out var row) ? row : null;
+
+    private void ChoosePlaytestStart()
+    {
+        if (PlaytestActive || _worker is not { } worker || SelectedPlaytestCamera() is not { } row) return;
+        _playtestStartCamera = new(row.Node, row.Incarnation, worker.MeshDocumentLifetime, row.Name);
+        _viewportNavFeedback.Text = "Play start · " + _playtestStartCamera.Label;
+    }
+
+    private void UseActivePlaytestCamera()
+    {
+        if (PlaytestActive) return;
+        _playtestStartCamera = null;
+        _viewportNavFeedback.Text = "Play start · active scene camera";
+    }
     private Action? _playtestAfterStop;
 
     private bool PlaytestActive => _playtestIntent != 0;
@@ -82,7 +102,7 @@ public sealed partial class MainWindow
         _playtestSentAt = 0;
         _viewportNavFeedback.Text = "Starting Play…";
         UpdatePlaytestControls();
-        worker.BeginPlaytest(_playtestIntent);
+        worker.BeginPlaytest(_playtestIntent, _playtestStartCamera);
     }
 
     private void RequestPlaytestStop(Action? after = null)
@@ -125,6 +145,11 @@ public sealed partial class MainWindow
             _playtestGeneration = status.Generation;
             _playtestPhase = PlaytestPhase.Playing;
             _viewportNavFeedback.Text = "Game view · click the viewport to move.";
+            if (message is not null)
+            {
+                ToolTip.SetTip(_viewportNavFeedback, "Play start · " + message);
+                _log.Write("playtest start " + message);
+            }
             LogPlaytestBoundary("Play", _playtestEnteredAt, intent, status.Generation, marker);
             UpdatePlaytestControls();
         }
