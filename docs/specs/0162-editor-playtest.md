@@ -1,11 +1,11 @@
 # Spec 0162: Game View and In-Editor Playtest V1
 
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Codex
 - **Created:** 2026-12-01
 - **Related Plan:** [Plan 0162](../plans/0162-editor-playtest.md)
-- **Approval:** Pending joint human review
-- **Related ADR:** [ADR-0204](../adr/0204-hosted-playtest-view-ownership.md) (Proposed)
+- **Approval:** Maintainer approved `efd2e9b7` on 2026-12-01 in [PR #487](https://github.com/slmao/Atlantis/pull/487#issuecomment-7312389750)
+- **Related ADR:** [ADR-0204](../adr/0204-hosted-playtest-view-ownership.md) (Accepted)
 
 ## Summary
 
@@ -143,7 +143,7 @@ graphics, platform and performance checks.
 
 ## Risks & Open Questions
 
-J1–J4 in the Plan are pending. In particular, the Runtime child already
+The Runtime child already
 participates in native pointer capture and forwards input to its Editor parent.
 The Editor host's input ownership and return to ordinary picking and Gizmo
 must be proved on Windows before the rest of the workflow proceeds.

@@ -1,9 +1,9 @@
 # Plan 0162: Game View and In-Editor Playtest V1
 
 - **Spec:** [Spec 0162](../specs/0162-editor-playtest.md)
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Codex
-- **Joint Human Review:** Pending
+- **Joint Human Review:** Maintainer approved Spec/Plan 0162 and J1–J4 at `efd2e9b7` on 2026-12-01 in [PR #487](https://github.com/slmao/Atlantis/pull/487#issuecomment-7312389750). S2–S4 authorized after maintainer merge `8cc13338`.
 - **Related ADR:** [ADR-0204](../adr/0204-hosted-playtest-view-ownership.md)
 - **Design baseline:** `c0fd33f68c20` (merged PR #486)
 

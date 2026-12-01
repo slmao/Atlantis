@@ -1,9 +1,9 @@
 # ADR 0204: Connection-Owned Playtest View for the Hosted Editor
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-01
-- **Deciders:** Pending human review
-- **Acceptance:** Pending
+- **Deciders:** Atlantis maintainer
+- **Acceptance:** Maintainer accepted `efd2e9b7` on 2026-12-01 in [PR #487](https://github.com/slmao/Atlantis/pull/487#issuecomment-7312389750).
 - **Related Spec:** [Spec 0162](../specs/0162-editor-playtest.md)
 
 ## Context
