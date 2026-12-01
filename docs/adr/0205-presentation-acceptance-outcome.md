@@ -1,9 +1,9 @@
 # ADR 0205: Expose Windowed Presentation Acceptance
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-01
-- **Deciders:** Pending human review
-- **Acceptance:** Pending
+- **Deciders:** Atlantis maintainer
+- **Acceptance:** Maintainer accepted `8090cfcd` on 2026-12-01 in [PR #489](https://github.com/slmao/Atlantis/pull/489#issuecomment-7313285490).
 - **Related Spec:** [Spec 0163](../specs/0163-playtest-present-outcome.md)
 
 ## Context

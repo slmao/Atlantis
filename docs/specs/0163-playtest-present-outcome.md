@@ -1,11 +1,11 @@
 # Spec 0163: Confirm Play and Stop from the Presented View
 
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Codex
 - **Created:** 2026-12-01
-- **Approval:** Pending joint human review
+- **Approval:** Maintainer approved `8090cfcd` on 2026-12-01 in [PR #489](https://github.com/slmao/Atlantis/pull/489#issuecomment-7313285490)
 - **Related Plan:** [Plan 0163](../plans/0163-playtest-present-outcome.md)
-- **Related ADR:** [ADR-0205](../adr/0205-presentation-acceptance-outcome.md) (Proposed)
+- **Related ADR:** [ADR-0205](../adr/0205-presentation-acceptance-outcome.md) (Accepted)
 - **Supplement to:** [Spec 0162](0162-editor-playtest.md) and [implementation PR #488](https://github.com/slmao/Atlantis/pull/488)
 - **Design baseline:** `8cc13338` on `main`
 
@@ -87,7 +87,7 @@ storefront trials, and applicable graphics and performance checks.
 
 ## Risks & Open Questions
 
-J1–J4 require joint review. A resize alone does not guarantee the driver will
+A resize alone does not guarantee the driver will
 return out-of-date on any particular call. Exercise that outcome deterministically
 in the regression and verify the real input and viewing workflow separately.
 
