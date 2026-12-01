@@ -1,0 +1,25 @@
+206657.3 apply: applied · generation 1 · apply ef9c832d-570b-4112-bb0b-7b3cfbdd0833 · revision 2 · document revision 2 · Runtime origin generation 1/revision 2 · playing: an apply replaces the scene, gameplay clients' changes included
+480115.0 playtest start Unnamed camera · 74095598-04c8-4454-9f07-2a36be6af65a
+480115.2 playtest Play intent 1 generation 1 marker 1: 133.4 ms
+531410.5 playtest input captured
+627619.8 playtest first pose accepted intent 1 capture 1 sequence 1
+643201.6 playtest input released
+687437.6 playtest Stop intent 1 generation 1 marker 2: 100.2 ms
+752806.4 gizmo move: committed in 31.9 ms after 1 preview batch(es)
+753005.7 apply: applied · generation 2 · apply fe093aca-0a5b-4b23-833e-b9e712998623 · revision 3 · document revision 3 · Runtime origin generation 2/revision 3 · playing: an apply replaces the scene, gameplay clients' changes included
+852140.0 playtest start Unnamed camera · 74095598-04c8-4454-9f07-2a36be6af65a
+852140.0 playtest Play intent 2 generation 2 marker 3: 133.9 ms
+900331.8 playtest input captured
+937509.6 playtest first pose accepted intent 2 capture 3 sequence 1
+958143.9 playtest input released
+1017145.0 playtest Stop intent 2 generation 2 marker 4: 134.8 ms
+1186081.1 history undo: Submitted (undo move) in 33.3 ms
+1186281.2 apply: applied · generation 3 · apply e681f149-df5c-4e77-8ec6-7608f81005fd · revision 4 · document revision 4 · Runtime origin generation 3/revision 4 · playing: an apply replaces the scene, gameplay clients' changes included
+1201777.2 history redo: Submitted (redo move) in 31.5 ms
+1201978.6 apply: applied · generation 4 · apply 51b2b537-88c8-4ee1-8c41-c92a451691e9 · revision 5 · document revision 5 · Runtime origin generation 4/revision 5 · playing: an apply replaces the scene, gameplay clients' changes included
+1312269.5 playtest start Unnamed camera · 74095598-04c8-4454-9f07-2a36be6af65a
+1312269.5 playtest Play intent 3 generation 4 marker 5: 167.3 ms
+1321660.9 playtest Stop intent 3 generation 4 marker 6: 83.9 ms
+1378690.4 playtest start Unnamed camera · 74095598-04c8-4454-9f07-2a36be6af65a
+1378690.5 playtest Play intent 4 generation 4 marker 7: 182.1 ms
+1396222.9 apply: applied · generation 4 · apply 51b2b537-88c8-4ee1-8c41-c92a451691e9 · revision 5 · document revision 6 · Runtime origin generation 4/revision 5 · playing: an apply replaces the scene, gameplay clients' changes included

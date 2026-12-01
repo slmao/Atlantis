@@ -1,0 +1,707 @@
+{
+  "before1": {
+    "session": "20261201-225000-c5e03c",
+    "document": {
+      "ok": {
+        "documentId": "ec681d49-73da-4f1a-b057-93b79f26bd30",
+        "documentRevision": 2,
+        "scene": "5a9d37e0-96ac-4e33-bc59-980665001242",
+        "source": "assets/scenes/pbr_normal_map_demo.scene.txt",
+        "provenance": "HandAuthored",
+        "lastPersistedRevision": 1,
+        "dirty": true
+      }
+    },
+    "activeCamera": {
+      "ok": "74095598-04c8-4454-9f07-2a36be6af65a"
+    },
+    "apply": {
+      "ok": {
+        "currentDocumentRevision": 2,
+        "request": {
+          "receipt": {
+            "id": "ef9c832d-570b-4112-bb0b-7b3cfbdd0833",
+            "documentRevision": 2
+          },
+          "state": "Applied",
+          "generation": 1
+        },
+        "projection": {
+          "receipt": {
+            "id": "ef9c832d-570b-4112-bb0b-7b3cfbdd0833",
+            "documentRevision": 2
+          },
+          "generation": 1
+        }
+      }
+    },
+    "peerPlaytest": {
+      "ok": {
+        "phase": "Idle",
+        "intent": 0,
+        "generation": 0,
+        "sequence": 0,
+        "marker": null,
+        "start": null
+      }
+    },
+    "frame": {
+      "ok": {
+        "frame": 27655,
+        "applied": true,
+        "data": {
+          "directionalLights": [
+            {
+              "direction": [
+                -0.7692451,
+                -0.56464255,
+                -0.29906675
+              ],
+              "color": [
+                1,
+                1,
+                1
+              ],
+              "intensity": 3
+            }
+          ],
+          "pointLights": [],
+          "view": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            0.9363291,
+            0.35112366,
+            0,
+            0,
+            -0.35112366,
+            0.9363291,
+            0,
+            0,
+            0.3511262,
+            -11.899947,
+            1
+          ],
+          "projection": [
+            1.3605847,
+            0,
+            0,
+            0,
+            0,
+            -1.732046,
+            0,
+            0,
+            0,
+            0,
+            -1.001001,
+            -1,
+            0,
+            0,
+            -0.1001001,
+            0
+          ],
+          "drawItemCount": 7,
+          "exposureCompensationEv": 0
+        },
+        "image": {
+          "path": "before1-ordinary.png",
+          "width": 802,
+          "height": 630
+        }
+      }
+    },
+    "sourceSha256": "1a87b4fceae6fbcb1afad2de0cdde961733a82e44e1b33409067881135efa61f",
+    "pngSha256": "6012cb4cd0ca95c32fdc381df7fdb9b3b6be63f44ce4a5895252bea9a182e7ec"
+  },
+  "during1-moved": {
+    "session": "20261201-225000-c5e03c",
+    "document": {
+      "ok": {
+        "documentId": "ec681d49-73da-4f1a-b057-93b79f26bd30",
+        "documentRevision": 2,
+        "scene": "5a9d37e0-96ac-4e33-bc59-980665001242",
+        "source": "assets/scenes/pbr_normal_map_demo.scene.txt",
+        "provenance": "HandAuthored",
+        "lastPersistedRevision": 1,
+        "dirty": true
+      }
+    },
+    "activeCamera": {
+      "ok": "74095598-04c8-4454-9f07-2a36be6af65a"
+    },
+    "apply": {
+      "ok": {
+        "currentDocumentRevision": 2,
+        "request": {
+          "receipt": {
+            "id": "ef9c832d-570b-4112-bb0b-7b3cfbdd0833",
+            "documentRevision": 2
+          },
+          "state": "Applied",
+          "generation": 1
+        },
+        "projection": {
+          "receipt": {
+            "id": "ef9c832d-570b-4112-bb0b-7b3cfbdd0833",
+            "documentRevision": 2
+          },
+          "generation": 1
+        }
+      }
+    },
+    "peerPlaytest": {
+      "ok": {
+        "phase": "Busy",
+        "intent": 0,
+        "generation": 0,
+        "sequence": 0,
+        "marker": null,
+        "start": null
+      }
+    },
+    "frame": {
+      "ok": {
+        "frame": 38890,
+        "applied": true,
+        "data": {
+          "directionalLights": [
+            {
+              "direction": [
+                -0.7692451,
+                -0.56464255,
+                -0.29906675
+              ],
+              "color": [
+                1,
+                1,
+                1
+              ],
+              "intensity": 3
+            }
+          ],
+          "pointLights": [],
+          "view": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            0.9363291,
+            0.35112366,
+            0,
+            0,
+            -0.35112366,
+            0.9363291,
+            0,
+            0,
+            0.3511262,
+            -11.899947,
+            1
+          ],
+          "projection": [
+            1.3605847,
+            0,
+            0,
+            0,
+            0,
+            -1.732046,
+            0,
+            0,
+            0,
+            0,
+            -1.001001,
+            -1,
+            0,
+            0,
+            -0.1001001,
+            0
+          ],
+          "drawItemCount": 7,
+          "exposureCompensationEv": 0
+        },
+        "image": {
+          "path": "during1-moved-ordinary.png",
+          "width": 802,
+          "height": 630
+        }
+      }
+    },
+    "sourceSha256": "1a87b4fceae6fbcb1afad2de0cdde961733a82e44e1b33409067881135efa61f",
+    "contender": {
+      "err": "Busy"
+    },
+    "pngSha256": "6012cb4cd0ca95c32fdc381df7fdb9b3b6be63f44ce4a5895252bea9a182e7ec"
+  },
+  "after1": {
+    "session": "20261201-225000-c5e03c",
+    "document": {
+      "ok": {
+        "documentId": "ec681d49-73da-4f1a-b057-93b79f26bd30",
+        "documentRevision": 2,
+        "scene": "5a9d37e0-96ac-4e33-bc59-980665001242",
+        "source": "assets/scenes/pbr_normal_map_demo.scene.txt",
+        "provenance": "HandAuthored",
+        "lastPersistedRevision": 1,
+        "dirty": true
+      }
+    },
+    "activeCamera": {
+      "ok": "74095598-04c8-4454-9f07-2a36be6af65a"
+    },
+    "apply": {
+      "ok": {
+        "currentDocumentRevision": 2,
+        "request": {
+          "receipt": {
+            "id": "ef9c832d-570b-4112-bb0b-7b3cfbdd0833",
+            "documentRevision": 2
+          },
+          "state": "Applied",
+          "generation": 1
+        },
+        "projection": {
+          "receipt": {
+            "id": "ef9c832d-570b-4112-bb0b-7b3cfbdd0833",
+            "documentRevision": 2
+          },
+          "generation": 1
+        }
+      }
+    },
+    "peerPlaytest": {
+      "ok": {
+        "phase": "Idle",
+        "intent": 0,
+        "generation": 0,
+        "sequence": 0,
+        "marker": null,
+        "start": null
+      }
+    },
+    "frame": {
+      "ok": {
+        "frame": 43008,
+        "applied": true,
+        "data": {
+          "directionalLights": [
+            {
+              "direction": [
+                -0.7692451,
+                -0.56464255,
+                -0.29906675
+              ],
+              "color": [
+                1,
+                1,
+                1
+              ],
+              "intensity": 3
+            }
+          ],
+          "pointLights": [],
+          "view": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            0.9363291,
+            0.35112366,
+            0,
+            0,
+            -0.35112366,
+            0.9363291,
+            0,
+            0,
+            0.3511262,
+            -11.899947,
+            1
+          ],
+          "projection": [
+            1.3951393,
+            0,
+            0,
+            0,
+            0,
+            -1.732046,
+            0,
+            0,
+            0,
+            0,
+            -1.001001,
+            -1,
+            0,
+            0,
+            -0.1001001,
+            0
+          ],
+          "drawItemCount": 7,
+          "exposureCompensationEv": 0
+        },
+        "image": {
+          "path": "after1-ordinary.png",
+          "width": 802,
+          "height": 646
+        }
+      }
+    },
+    "sourceSha256": "1a87b4fceae6fbcb1afad2de0cdde961733a82e44e1b33409067881135efa61f",
+    "contender": null,
+    "pngSha256": "108cce8174be40d7ea5a3f289e0c00fe488fa14f62ce71ea4c97742de0701a95"
+  },
+  "before2": {
+    "session": "20261201-225000-c5e03c",
+    "document": {
+      "ok": {
+        "documentId": "ec681d49-73da-4f1a-b057-93b79f26bd30",
+        "documentRevision": 3,
+        "scene": "5a9d37e0-96ac-4e33-bc59-980665001242",
+        "source": "assets/scenes/pbr_normal_map_demo.scene.txt",
+        "provenance": "HandAuthored",
+        "lastPersistedRevision": 1,
+        "dirty": true
+      }
+    },
+    "activeCamera": {
+      "ok": "74095598-04c8-4454-9f07-2a36be6af65a"
+    },
+    "apply": {
+      "ok": {
+        "currentDocumentRevision": 3,
+        "request": {
+          "receipt": {
+            "id": "fe093aca-0a5b-4b23-833e-b9e712998623",
+            "documentRevision": 3
+          },
+          "state": "Applied",
+          "generation": 2
+        },
+        "projection": {
+          "receipt": {
+            "id": "fe093aca-0a5b-4b23-833e-b9e712998623",
+            "documentRevision": 3
+          },
+          "generation": 2
+        }
+      }
+    },
+    "peerPlaytest": {
+      "ok": {
+        "phase": "Idle",
+        "intent": 0,
+        "generation": 0,
+        "sequence": 0,
+        "marker": null,
+        "start": null
+      }
+    },
+    "frame": {
+      "ok": {
+        "frame": 50583,
+        "applied": true,
+        "data": {
+          "directionalLights": [
+            {
+              "direction": [
+                -0.7692451,
+                -0.56464255,
+                -0.29906675
+              ],
+              "color": [
+                1,
+                1,
+                1
+              ],
+              "intensity": 3
+            }
+          ],
+          "pointLights": [],
+          "view": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            0.9363291,
+            0.35112366,
+            0,
+            0,
+            -0.35112366,
+            0.9363291,
+            0,
+            0,
+            0.3511262,
+            -11.899947,
+            1
+          ],
+          "projection": [
+            1.3605847,
+            0,
+            0,
+            0,
+            0,
+            -1.732046,
+            0,
+            0,
+            0,
+            0,
+            -1.001001,
+            -1,
+            0,
+            0,
+            -0.1001001,
+            0
+          ],
+          "drawItemCount": 7,
+          "exposureCompensationEv": 0
+        },
+        "image": {
+          "path": "before2-ordinary.png",
+          "width": 802,
+          "height": 630
+        }
+      }
+    },
+    "sourceSha256": "1a87b4fceae6fbcb1afad2de0cdde961733a82e44e1b33409067881135efa61f",
+    "contender": null,
+    "pngSha256": "3e7b797b407eda0a94b09848ab55632f9d9ec03dde06a498abe2b21b9e14b95c"
+  },
+  "during2": {
+    "session": "20261201-225000-c5e03c",
+    "document": {
+      "ok": {
+        "documentId": "ec681d49-73da-4f1a-b057-93b79f26bd30",
+        "documentRevision": 3,
+        "scene": "5a9d37e0-96ac-4e33-bc59-980665001242",
+        "source": "assets/scenes/pbr_normal_map_demo.scene.txt",
+        "provenance": "HandAuthored",
+        "lastPersistedRevision": 1,
+        "dirty": true
+      }
+    },
+    "activeCamera": {
+      "ok": "74095598-04c8-4454-9f07-2a36be6af65a"
+    },
+    "apply": {
+      "ok": {
+        "currentDocumentRevision": 3,
+        "request": {
+          "receipt": {
+            "id": "fe093aca-0a5b-4b23-833e-b9e712998623",
+            "documentRevision": 3
+          },
+          "state": "Applied",
+          "generation": 2
+        },
+        "projection": {
+          "receipt": {
+            "id": "fe093aca-0a5b-4b23-833e-b9e712998623",
+            "documentRevision": 3
+          },
+          "generation": 2
+        }
+      }
+    },
+    "peerPlaytest": {
+      "ok": {
+        "phase": "Busy",
+        "intent": 0,
+        "generation": 0,
+        "sequence": 0,
+        "marker": null,
+        "start": null
+      }
+    },
+    "frame": {
+      "ok": {
+        "frame": 57816,
+        "applied": true,
+        "data": {
+          "directionalLights": [
+            {
+              "direction": [
+                -0.7692451,
+                -0.56464255,
+                -0.29906675
+              ],
+              "color": [
+                1,
+                1,
+                1
+              ],
+              "intensity": 3
+            }
+          ],
+          "pointLights": [],
+          "view": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            0.9363291,
+            0.35112366,
+            0,
+            0,
+            -0.35112366,
+            0.9363291,
+            0,
+            0,
+            0.3511262,
+            -11.899947,
+            1
+          ],
+          "projection": [
+            1.3605847,
+            0,
+            0,
+            0,
+            0,
+            -1.732046,
+            0,
+            0,
+            0,
+            0,
+            -1.001001,
+            -1,
+            0,
+            0,
+            -0.1001001,
+            0
+          ],
+          "drawItemCount": 7,
+          "exposureCompensationEv": 0
+        },
+        "image": {
+          "path": "during2-ordinary.png",
+          "width": 802,
+          "height": 630
+        }
+      }
+    },
+    "sourceSha256": "1a87b4fceae6fbcb1afad2de0cdde961733a82e44e1b33409067881135efa61f",
+    "contender": {
+      "err": "Busy"
+    },
+    "pngSha256": "3e7b797b407eda0a94b09848ab55632f9d9ec03dde06a498abe2b21b9e14b95c"
+  },
+  "after2": {
+    "session": "20261201-225000-c5e03c",
+    "document": {
+      "ok": {
+        "documentId": "ec681d49-73da-4f1a-b057-93b79f26bd30",
+        "documentRevision": 3,
+        "scene": "5a9d37e0-96ac-4e33-bc59-980665001242",
+        "source": "assets/scenes/pbr_normal_map_demo.scene.txt",
+        "provenance": "HandAuthored",
+        "lastPersistedRevision": 1,
+        "dirty": true
+      }
+    },
+    "activeCamera": {
+      "ok": "74095598-04c8-4454-9f07-2a36be6af65a"
+    },
+    "apply": {
+      "ok": {
+        "currentDocumentRevision": 3,
+        "request": {
+          "receipt": {
+            "id": "fe093aca-0a5b-4b23-833e-b9e712998623",
+            "documentRevision": 3
+          },
+          "state": "Applied",
+          "generation": 2
+        },
+        "projection": {
+          "receipt": {
+            "id": "fe093aca-0a5b-4b23-833e-b9e712998623",
+            "documentRevision": 3
+          },
+          "generation": 2
+        }
+      }
+    },
+    "peerPlaytest": {
+      "ok": {
+        "phase": "Idle",
+        "intent": 0,
+        "generation": 0,
+        "sequence": 0,
+        "marker": null,
+        "start": null
+      }
+    },
+    "frame": {
+      "ok": {
+        "frame": 62718,
+        "applied": true,
+        "data": {
+          "directionalLights": [
+            {
+              "direction": [
+                -0.7692451,
+                -0.56464255,
+                -0.29906675
+              ],
+              "color": [
+                1,
+                1,
+                1
+              ],
+              "intensity": 3
+            }
+          ],
+          "pointLights": [],
+          "view": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            0.9363291,
+            0.35112366,
+            0,
+            0,
+            -0.35112366,
+            0.9363291,
+            0,
+            0,
+            0.3511262,
+            -11.899947,
+            1
+          ],
+          "projection": [
+            1.3605847,
+            0,
+            0,
+            0,
+            0,
+            -1.732046,
+            0,
+            0,
+            0,
+            0,
+            -1.001001,
+            -1,
+            0,
+            0,
+            -0.1001001,
+            0
+          ],
+          "drawItemCount": 7,
+          "exposureCompensationEv": 0
+        },
+        "image": {
+          "path": "after2-ordinary.png",
+          "width": 802,
+          "height": 630
+        }
+      }
+    },
+    "sourceSha256": "1a87b4fceae6fbcb1afad2de0cdde961733a82e44e1b33409067881135efa61f",
+    "contender": null,
+    "pngSha256": "3e7b797b407eda0a94b09848ab55632f9d9ec03dde06a498abe2b21b9e14b95c"
+  }
+}

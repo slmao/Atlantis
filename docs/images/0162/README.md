@@ -1,4 +1,4 @@
-# Spec 0162 S2 Windows evidence
+# Spec 0162 Windows evidence
 
 ## Physical input on 1c0efcf4
 
@@ -57,3 +57,57 @@ unchanged by the targeted Alt+F4 correction.
 
 S2 passed. The storefront trial and final candidate gates are tracked
 separately.
+
+## Windows 100% storefront trials
+
+The Windows Release Editor at `d84a21ec` used the registered 0161 textured
+storefront (`ac6c0081-6c3b-808f-a442-61ee4be533e1`) in the hand-authored
+`pbr_normal_map_demo` scene. The selected storefront root was
+`baf55bf9-acf3-43d0-b29c-82c879a6432d`. Both plays used the explicitly selected
+Camera `74095598-04c8-4454-9f07-2a36be6af65a`, distinct from the edit view.
+
+| Trial | Apply generation / document revision | Play | Stop | Native screenshots |
+| --- | --- | ---: | ---: | --- |
+| 1 | 1 / 2 | 133.4 ms | 100.2 ms | [Edit before](s3-before-first-play.jpg), [spawn](s3-first-spawn.jpg), [moved view](s3-first-game.jpg), [edit restored](s3-first-stop.jpg) |
+| 2 | 2 / 3 | 133.9 ms | 134.8 ms | [Edit before](s3-before-second-play.jpg), [spawn](s3-second-spawn.jpg), [moved view](s3-second-game.jpg), [edit restored](s3-second-stop.jpg) |
+
+Play time runs from the Editor accepting the action to its observation of
+the first accepted, matching Game presentation. Stop time additionally
+includes revalidating the edit context and restoring edit input. These
+are Editor monotonic observations with receipt and scheduling time included.
+The two storefront trials show accepted look input and different camera
+poses. Sustained physical WASD was exercised in the S2 sphere fixture.
+The storefront captures do not independently establish a sustained WASD
+walk through the storefront.
+
+Both Stops restored the edit camera, selection, Gizmo and focused Name draft.
+The document stayed dirty and the authored source hash did not change. Between
+plays the X Gizmo moved the storefront to `2.0419936`; Apply reached generation
+2 before the second Play. The camera start was the same and the storefront
+appeared at the new position. After the second Stop, one Undo put the
+storefront back and one Redo restored the new position. [Undo](s3-undo-after-stop.jpg)
+and [Redo](s3-redo-after-stop.jpg) show both results.
+
+The second client observed no owner details and received `Busy` when it
+attempted to acquire the same view. Its regular capture did not change when
+the game camera moved. The second trial's before, during and after captures,
+including their view and projection matrices, matched. In the first trial the
+after capture was taken after the Name draft was cancelled explicitly, which
+changed the ordinary viewport height from 630 to 646. The view matrix,
+active Camera, authoring state and Apply witness still matched.
+[Peer receipts and frame reports](s3-peer.json)
+
+In a separate pass the ball and floor were hidden by local storefront
+isolation, visible in Game, and hidden again after Stop.
+[Isolated edit](s3-isolation-before.jpg), [Game](s3-isolation-game.jpg),
+[restored isolation](s3-isolation-stop.jpg)
+
+A second client then changed storefront X to 3 during Play with an unsubmitted
+Name draft. The Editor exited Play, retained the applied projection at
+generation 4 while document revision advanced to 6, displayed the committed
+name and did not restore the stale draft. [External write](s3-external-write.json),
+[Editor result](s3-external-draft.jpg), [Editor log excerpt](s3-storefront-editor.txt)
+
+The subsequent `960f7c6a` product change explicitly initializes the already
+zero-initialized Busy response fields to satisfy Clang warnings-as-errors.
+It leaves the Windows input, pose, document and presentation paths unchanged.
