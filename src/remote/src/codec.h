@@ -184,6 +184,12 @@ class OwnedSchema {
 // Spec 0066 / ADR-0132 (Plan 0066 P2): the Viewport overlay, in Connection's JSON form.
 [[nodiscard]] Value encode(const connection::ViewportOverlay& overlay);
 [[nodiscard]] std::optional<connection::ViewportOverlay> decodeViewportOverlay(const Value& value);
+[[nodiscard]] Value encode(const connection::PlaytestRequest& request);
+[[nodiscard]] Value encode(const connection::PlaytestStatus& status);
+[[nodiscard]] Value encode(connection::PlaytestError error);
+[[nodiscard]] std::optional<connection::PlaytestRequest> decodePlaytestRequest(const Value& value);
+[[nodiscard]] std::optional<connection::PlaytestStatus> decodePlaytestStatus(const Value& value);
+[[nodiscard]] std::optional<connection::PlaytestError> decodePlaytestError(const Value& value);
 [[nodiscard]] Value encode(const connection::ViewportCamera& camera);
 [[nodiscard]] std::optional<connection::ViewportCamera> decodeViewportCamera(const Value& value);
 [[nodiscard]] Value encode(const connection::ViewportPolicy& value);

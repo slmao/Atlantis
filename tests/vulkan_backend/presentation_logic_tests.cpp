@@ -14,6 +14,24 @@ using atlantis::vulkan_backend::detail::selectSurfaceFormat;
 using atlantis::vulkan_backend::detail::supportsClearColorImageUsage;
 using atlantis::vulkan_backend::detail::supportsRequiredSwapchainUsage;
 
+TEST_CASE("Present acceptance is independent of recreation scheduling",
+          "[vulkan_backend][presentation_logic]") {
+  using atlantis::rhi::PresentOutcome;
+  using atlantis::vulkan_backend::detail::classifyPresent;
+  auto result = classifyPresent(VK_SUCCESS);
+  CHECK(result.outcome == PresentOutcome::Accepted);
+  CHECK_FALSE(result.requestRecreation);
+  result = classifyPresent(VK_SUBOPTIMAL_KHR);
+  CHECK(result.outcome == PresentOutcome::Accepted);
+  CHECK(decideRecreateAction({1920, 1080}, result.requestRecreation) == RecreateAction::Recreate);
+  result = classifyPresent(VK_ERROR_OUT_OF_DATE_KHR);
+  CHECK(result.outcome == PresentOutcome::OutOfDate);
+  CHECK(decideRecreateAction({1920, 1080}, result.requestRecreation) == RecreateAction::Recreate);
+  result = classifyPresent(VK_ERROR_DEVICE_LOST);
+  CHECK_FALSE(result.outcome);
+  CHECK_FALSE(result.requestRecreation);
+}
+
 TEST_CASE("decideRecreateAction skips at zero extent regardless of recreationNeeded",
           "[vulkan_backend][presentation_logic]") {
   REQUIRE(decideRecreateAction(Extent2D{0, 0}, true) == RecreateAction::Skip);

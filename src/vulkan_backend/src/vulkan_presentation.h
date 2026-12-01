@@ -49,6 +49,21 @@ enum class AcquireAction {
   return AcquireAction::Fail;
 }
 
+struct PresentDisposition {
+  std::optional<atlantis::rhi::PresentOutcome> outcome;
+  bool requestRecreation;
+};
+
+[[nodiscard]] constexpr PresentDisposition classifyPresent(VkResult result) noexcept {
+  using atlantis::rhi::PresentOutcome;
+  switch (result) {
+    case VK_SUCCESS: return {PresentOutcome::Accepted, false};
+    case VK_SUBOPTIMAL_KHR: return {PresentOutcome::Accepted, true};
+    case VK_ERROR_OUT_OF_DATE_KHR: return {PresentOutcome::OutOfDate, true};
+    default: return {std::nullopt, false};
+  }
+}
+
 // The concrete-surface presentation-support check: supported is
 // vkGetPhysicalDeviceSurfaceSupportKHR's own output parameter, examined
 // here only after that call's own VkResult has already been checked by
@@ -137,7 +152,7 @@ class VulkanPresentation final : public atlantis::rhi::Presentation {
 
   [[nodiscard]] atlantis::Result<std::unique_ptr<atlantis::rhi::RenderTarget>, atlantis::rhi::PresentationError>
   acquireNextTarget() override;
-  [[nodiscard]] atlantis::Result<std::monostate, atlantis::rhi::PresentationError> present(
+  [[nodiscard]] atlantis::Result<atlantis::rhi::PresentOutcome, atlantis::rhi::PresentationError> present(
       std::unique_ptr<atlantis::rhi::RenderTarget> target,
       std::unique_ptr<atlantis::rhi::SubmissionSignal> renderFinished) override;
 

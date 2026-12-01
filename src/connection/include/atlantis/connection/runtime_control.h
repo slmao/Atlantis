@@ -617,9 +617,49 @@ struct DiagnosticBatch {
 
 // Not thread-safe (ADR-0004): every call on the owner's frame thread, between
 // frames -- like RuntimeConnection.
+enum class PlaytestPhase { Idle, Busy, Starting, Playing, Stopping, Stopped, Invalidated };
+enum class PlaytestError {
+  Unsupported, Unavailable, InvalidRequest, StaleProjection, Busy, NotOwner,
+  InvalidStart, InvalidPose, StaleIntent, StalePose, TransportFailure, ProtocolFailure, RpcFailure,
+};
+
+struct PlaytestStatusRequest { std::optional<std::uint64_t> intent; };
+struct PlaytestBegin {
+  std::uint64_t intent;
+  authoring::DocumentToken document;
+  authoring::ApplyId apply;
+  std::uint64_t generation;
+  std::optional<authoring::EntityGuid> start;
+};
+struct PlaytestPose {
+  std::uint64_t intent;
+  std::uint64_t generation;
+  std::uint64_t sequence;
+  ViewportCamera camera;
+};
+struct PlaytestEnd { std::uint64_t intent; };
+using PlaytestRequest = std::variant<PlaytestStatusRequest, PlaytestBegin, PlaytestPose, PlaytestEnd>;
+
+struct PlaytestStatus {
+  PlaytestPhase phase = PlaytestPhase::Idle;
+  std::uint64_t intent = 0;
+  std::uint64_t generation = 0;
+  std::uint64_t sequence = 0;
+  std::optional<std::uint64_t> marker;
+  std::optional<ViewportCamera> start;
+  friend bool operator==(const PlaytestStatus&, const PlaytestStatus&) = default;
+};
+using PlaytestResult = atlantis::Result<PlaytestStatus, PlaytestError>;
+
 class RuntimeControl {
  public:
   virtual ~RuntimeControl() = default;
+
+  // The server supplies the authenticated connection owner. It is never a wire parameter.
+  [[nodiscard]] virtual PlaytestResult playtestView(const PlaytestRequest&, std::uint64_t = 0) {
+    return PlaytestResult::Err(PlaytestError::Unsupported);
+  }
+  virtual void forgetPlaytestView(std::uint64_t) {}
 
   [[nodiscard]] virtual ViewportVisibilityResult viewportVisibility() {
     return ViewportVisibilityResult::Err({ViewportVisibilityError::Unsupported});

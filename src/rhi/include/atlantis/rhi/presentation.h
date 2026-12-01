@@ -10,6 +10,8 @@
 
 namespace atlantis::rhi {
 
+enum class PresentOutcome { Accepted, OutOfDate };
+
 // The swapchain-backed drawable-surface abstraction (ADR-0002), scoped to
 // its non-frame lifecycle only (ADR-0016). Constructed via Vulkan Backend's
 // factory API (ADR-0014) from a Device and a NativeWindowHandle --
@@ -55,9 +57,10 @@ class Presentation {
 
   // Consumes target (ends its borrow) and waits on renderFinished before
   // calling vkQueuePresentKHR internally. Out-of-date/suboptimal from
-  // present itself is routine (marks recreation needed, not Err); any
-  // other Vulkan error is a genuine Err.
-  [[nodiscard]] virtual atlantis::Result<std::monostate, PresentationError> present(
+  // present itself requests recreation on the next acquire. Suboptimal
+  // still returns Accepted. OutOfDate leaves the frame unconfirmed.
+  // Accepted describes API acceptance, not display completion.
+  [[nodiscard]] virtual atlantis::Result<PresentOutcome, PresentationError> present(
       std::unique_ptr<RenderTarget> target, std::unique_ptr<SubmissionSignal> renderFinished) = 0;
 };
 

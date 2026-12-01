@@ -1233,6 +1233,7 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
   textureDataMap_ = std::move(outcome.textureDataMap);
   pickGeometry_ = std::move(outcome.pickGeometry);  // Plan 0062 P5
   pickGeometryRetained_ = config.retainPickGeometry;
+  hostedPlaytest_ = config.parentWindow.has_value();
   viewportVisibilityEnabled_ = config.parentWindow.has_value() && pickGeometryRetained_;  // Spec 0064 / ADR-0128 D2
   sceneGuid_ = outcome.sceneGuid;
   assetCatalogPath_ = config.assetCatalogPath;  // Plan 0065 P4: a reload resolves through it
@@ -1806,7 +1807,18 @@ void RuntimeApplication::runFrame() {
   }
   activeCameraEntity_ = scene_->activeCamera;  // cached for logging only; scene_ is the source of truth
 
-  const ActiveCameraInput frameCamera = (overlay_ || controlCamera_) ? viewportFrameCamera(*activeCamera) : *activeCamera;  // Plan 0062 P4, place 5
+  if (playtest_ && playtest_->status.generation != sceneGeneration_) invalidatePlaytest();
+  const auto playtestFrame = playtestPresentation_.pending();
+  const bool gameView = playtest_ && playtest_->status.phase != connection::PlaytestPhase::Stopping;
+  ActiveCameraInput frameCamera = (overlay_ || controlCamera_) ? viewportFrameCamera(*activeCamera) : *activeCamera;
+  if (gameView) {
+    const auto& pose = playtest_->pose;
+    frameCamera = *activeCamera;
+    frameCamera.worldMatrix = pose.worldMatrix;
+    frameCamera.camera.fovYRadians = pose.fovYRadians;
+    frameCamera.camera.nearZ = pose.nearZ;
+    frameCamera.camera.farZ = pose.farZ;
+  }
   const Mat4& cameraWorldMatrix = frameCamera.worldMatrix;
   const atlantis::world::Camera cameraComponent = frameCamera.camera;
 
@@ -2100,7 +2112,7 @@ void RuntimeApplication::runFrame() {
   ATL_PROFILE_SCOPE_NAMED(extractionZone3, "RenderExtraction");
   std::vector<DrawItem> drawItems;
   // Realize resources from the full scene above so ordinary captures remain complete.
-  const auto visible = filteredViewportDraw()
+  const auto visible = !gameView && filteredViewportDraw()
       ? std::optional{collectVisibleRenderables(*scene_, [this](auto entity) { return viewportVisible(entity); })}
       : std::nullopt;
   for (const RenderableExtractionInput& renderable : visible ? *visible : renderables) {
@@ -2211,7 +2223,7 @@ void RuntimeApplication::runFrame() {
   const atlantis::rhi::ResourceState sceneFinalState =
       overlay_ ? atlantis::rhi::ResourceState::ShaderRead : atlantis::rhi::ResourceState::PresentSource;
   const std::optional<atlantis::renderer::ViewportOverlayDrawList> viewportOverlayList =
-      viewportOverlay_.has_value() ? viewportOverlayDrawList(*viewportOverlay_, currentFormat, filteredViewportDraw()) : std::nullopt;
+      !gameView && viewportOverlay_.has_value() ? viewportOverlayDrawList(*viewportOverlay_, currentFormat, filteredViewportDraw()) : std::nullopt;
   const atlantis::renderer::FrameEndStates sceneEnd = renderer_.drawFrame(*commandList, overlay_ ? overlayViewportTarget() : *target, *depthTexture_, *cameraBuffer_, drawItems,
                        viewportOverlayList ? atlantis::rhi::ResourceState::ColorAttachmentOutput : sceneFinalState, *hdrColorTarget_, *fullscreenTriangleVertexBuffer_,
                        *fullscreenTriangleIndexBuffer_, *effectiveOutputTransformPipeline, *outputTransformSampler_,
@@ -2347,7 +2359,8 @@ void RuntimeApplication::runFrame() {
     lifecycle_.markFailed();
     return;
   }
-  if (viewportVisibilityEnabled_) presentedVisibility_ = visibilityStamp();
+  if (viewportVisibilityEnabled_ && !gameView) presentedVisibility_ = visibilityStamp();
+  if (playtestFrame) settlePlaytest(*playtestFrame, presentResult.value());
 }
 
 std::string_view toString(OverlayAttachError error) noexcept {
@@ -2531,6 +2544,145 @@ void RuntimeApplication::setControlViewportCamera(const std::optional<atlantis::
     return;
   }
   controlCamera_ = ViewportCameraOverride{camera->worldMatrix, camera->fovYRadians, camera->nearZ, camera->farZ};
+}
+
+std::optional<std::uint64_t> detail::PlaytestPresentation::record(PlaytestFrame drawn,
+                                                                 rhi::PresentOutcome outcome) noexcept {
+  if (outcome != rhi::PresentOutcome::Accepted || pending_ != drawn) return std::nullopt;
+  pending_.reset();
+  return ++marker_;
+}
+
+namespace {
+bool usablePlaytestCamera(const connection::ViewportCamera& pose) {
+  const auto finite = [](const auto& values) { return std::ranges::all_of(values, [](float v) { return std::isfinite(v); }); };
+  if (!finite(pose.worldMatrix) || !std::isfinite(pose.fovYRadians) || pose.fovYRadians <= 0 ||
+      pose.fovYRadians >= 3.1415926f || !std::isfinite(pose.nearZ) || !std::isfinite(pose.farZ) ||
+      pose.nearZ <= 0 || pose.farZ <= pose.nearZ) return false;
+  const auto matrices = extractCameraMatrices(pose.worldMatrix, pose.fovYRadians, pose.nearZ, pose.farZ, 1.0f);
+  return matrices.isOk() && finite(matrices.value().view) && finite(matrices.value().projection);
+}
+}  // namespace
+
+std::optional<connection::ViewportCamera> RuntimeApplication::playtestStart(
+    std::optional<asset_system::EntityGuid> guid) const {
+  if (!scene_) return std::nullopt;
+  const auto entity = guid ? scene_->entities.find(*guid) : scene_->activeCamera;
+  if (!entity || !scene_->world.isValid(*entity)) return std::nullopt;
+  const auto camera = scene_->world.get<world::Camera>(*entity);
+  const auto matrix = scene_->world.get<world::WorldMatrix>(*entity);
+  if (camera.isErr() || matrix.isErr()) return std::nullopt;
+  auto m = world::toColumnMajor(matrix.value());
+  const float horizontal = std::hypot(m[8], m[10]);
+  const float length = std::hypot(horizontal, m[9]);
+  if (!std::isfinite(length) || length <= 1e-6f || horizontal / length <= 1e-6f) return std::nullopt;
+  const float pitch = std::clamp(std::atan2(-m[9], horizontal), -1.5533430f, 1.5533430f);
+  const float rx = m[10] / horizontal;
+  const float rz = -m[8] / horizontal;
+  const float cosine = std::cos(pitch);
+  const float sine = std::sin(pitch);
+  m = {rx, 0, rz, 0, -rz * sine, cosine, rx * sine, 0,
+       -rz * cosine, -sine, rx * cosine, 0, m[12], m[13], m[14], 1};
+  const auto& lens = camera.value();
+  connection::ViewportCamera pose{m, lens.fovYRadians, lens.nearZ, lens.farZ};
+  return usablePlaytestCamera(pose) ? std::optional{pose} : std::nullopt;
+}
+
+void RuntimeApplication::settlePlaytest(detail::PlaytestFrame drawn, rhi::PresentOutcome outcome) {
+  const auto marker = playtestPresentation_.record(drawn, outcome);
+  if (!marker || !playtest_) return;
+  auto& lease = *playtest_;
+  lease.status.marker = marker;
+  if (drawn.game) {
+    lease.status.phase = connection::PlaytestPhase::Playing;
+    return;
+  }
+  lease.status.phase = connection::PlaytestPhase::Stopped;
+  if (auto owner = playtestOwners_.find(lease.owner); owner != playtestOwners_.end()) {
+    owner->second.terminal = lease.status;
+  }
+  playtest_.reset();
+}
+
+void RuntimeApplication::invalidatePlaytest() {
+  if (playtest_) {
+    if (auto owner = playtestOwners_.find(playtest_->owner); owner != playtestOwners_.end()) {
+      playtest_->status.phase = connection::PlaytestPhase::Invalidated;
+      playtest_->status.marker.reset();
+      owner->second.terminal = playtest_->status;
+    }
+    playtest_.reset();
+  }
+  playtestPresentation_.invalidate();
+}
+
+void RuntimeApplication::forgetPlaytestView(std::uint64_t owner) {
+  playtestOwners_.erase(owner);
+  if (playtest_ && playtest_->owner == owner) {
+    playtest_->status.phase = connection::PlaytestPhase::Stopping;
+    playtestPresentation_.await({owner, playtest_->status.intent, playtest_->status.generation, false});
+  }
+}
+
+connection::PlaytestResult RuntimeApplication::playtestView(const connection::PlaytestRequest& request,
+                                                           std::uint64_t owner) {
+  using namespace connection;
+  using E = PlaytestError;
+  using P = PlaytestPhase;
+  using R = PlaytestResult;
+  if (!hostedPlaytest_ || !scene_ || owner == 0) return R::Err(E::Unavailable);
+  if (playtest_ && playtest_->status.generation != sceneGeneration_) invalidatePlaytest();
+  auto existing = playtestOwners_.find(owner);
+  const auto terminal = existing == playtestOwners_.end() ? std::nullopt : existing->second.terminal;
+  const bool caller = playtest_ && playtest_->owner == owner;
+  if (const auto* status = std::get_if<PlaytestStatusRequest>(&request)) {
+    if (caller && (!status->intent || *status->intent == playtest_->status.intent))
+      return R::Ok(playtest_->status);
+    if (status->intent) {
+      if (terminal && terminal->intent == *status->intent) return R::Ok(*terminal);
+      return R::Err(E::StaleIntent);
+    }
+    return R::Ok(playtest_ ? PlaytestStatus{P::Busy} : PlaytestStatus{});
+  }
+  if (const auto* begin = std::get_if<PlaytestBegin>(&request)) {
+    auto& ownerState = playtestOwners_[owner];
+    if (begin->intent == 0 || begin->intent <= ownerState.highWater) return R::Err(E::StaleIntent);
+    ownerState.highWater = begin->intent;
+    if (playtest_) return R::Err(E::Busy);
+    if (begin->generation != sceneGeneration_) return R::Err(E::StaleProjection);
+    if (!lastSeenExtent_ || lastSeenExtent_->isZero()) return R::Err(E::Unavailable);
+    const auto start = playtestStart(begin->start);
+    if (!start) return R::Err(E::InvalidStart);
+    playtest_.emplace(PlaytestLease{owner, {P::Starting, begin->intent, begin->generation, 0, {}, start}, *start});
+    playtestPresentation_.await({owner, begin->intent, begin->generation, true});
+    return R::Ok(playtest_->status);
+  }
+  if (const auto* end = std::get_if<PlaytestEnd>(&request)) {
+    if (terminal && terminal->intent == end->intent) return R::Ok(*terminal);
+    if (!playtest_) return R::Err(E::StaleIntent);
+    if (!caller) return R::Err(E::NotOwner);
+    auto& status = playtest_->status;
+    if (status.intent != end->intent) return R::Err(E::StaleIntent);
+    if (status.phase != P::Stopping) {
+      status.phase = P::Stopping;
+      status.marker.reset();
+      playtestPresentation_.await({owner, status.intent, status.generation, false});
+    }
+    return R::Ok(status);
+  }
+  const auto& pose = std::get<PlaytestPose>(request);
+  if (!playtest_) return R::Err(E::StaleIntent);
+  if (!caller) return R::Err(E::NotOwner);
+  auto& status = playtest_->status;
+  if (status.intent != pose.intent || status.phase != P::Playing) return R::Err(E::StaleIntent);
+  if (status.generation != pose.generation) return R::Err(E::StaleProjection);
+  if (pose.sequence <= status.sequence) return R::Err(E::StalePose);
+  auto proposed = playtest_->pose;
+  proposed.worldMatrix = pose.camera.worldMatrix;
+  if (pose.camera != proposed || !usablePlaytestCamera(proposed)) return R::Err(E::InvalidPose);
+  playtest_->pose = proposed;
+  status.sequence = pose.sequence;
+  return R::Ok(status);
 }
 
 std::optional<ActiveCameraInput> RuntimeApplication::activeCameraPose() const {

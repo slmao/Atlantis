@@ -586,6 +586,18 @@ public sealed class RemoteControl
             JsonValue.NewObject().Set("camera", camera is null ? JsonValue.Null() : Codec.Encode(camera)));
 
     /// <summary>Reads bounds and the Runtime's active scene camera in one snapshot. Empty targets read only the camera.</summary>
+    public PlaytestReply PlaytestStatus(ulong? intent = null) => Playtest(Codec.PlaytestParameters("status", intent));
+    public PlaytestReply BeginPlaytest(PlaytestBegin request) => Playtest(Codec.Encode(request));
+    public PlaytestReply SetPlaytestPose(PlaytestPose request) => Playtest(Codec.Encode(request));
+    public PlaytestReply EndPlaytest(ulong intent) => Playtest(Codec.PlaytestParameters("end", intent));
+
+    private PlaytestReply Playtest(JsonValue parameters)
+    {
+        const string method = "control.playtestView";
+        var response = _session.AwaitResponse(_session.Send(method, parameters));
+        return Codec.DecodePlaytestReply(response) ?? throw _session.Malformed(method);
+    }
+
     public ViewportReply<ViewportVisibility> ViewportVisibility() =>
         ViewportCall("control.viewportVisibility", JsonValue.NewObject(), Codec.DecodeViewportVisibility);
 

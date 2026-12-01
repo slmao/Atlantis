@@ -6941,6 +6941,7 @@ public sealed partial class EditorWorker : IDisposable
                 if (_persistence.Availability != DocumentAvailability.Legacy &&
                     Stopwatch.GetElapsedTime(_persistenceRead).TotalMilliseconds >= 250)
                     ObservePersistence(session);
+                PollPlaytest(session);
             }
         }
     }

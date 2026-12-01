@@ -88,6 +88,8 @@ class RuntimeControlHost final : public atlantis::connection::RuntimeControl {
     std::function<atlantis::connection::ViewportVisibilityResult()> viewportVisibility{};
     std::function<atlantis::connection::ViewportVisibilityResult(atlantis::connection::ViewportStamp,
         std::optional<atlantis::connection::ViewportPolicy>)> setViewportVisibility{};
+    std::function<connection::PlaytestResult(const connection::PlaytestRequest&, std::uint64_t)> playtestView{};
+    std::function<void(std::uint64_t)> forgetPlaytestView{};
     std::function<connection::ViewportRectangleResult(const connection::ViewportRectangleRequest&)> pickViewportRectangle{};
     std::function<atlantis::connection::ViewportPickResult(atlantis::connection::ViewportStamp,
         atlantis::connection::ViewportPickKind, std::span<const atlantis::connection::Ray>)> pickViewport{};
@@ -145,6 +147,9 @@ class RuntimeControlHost final : public atlantis::connection::RuntimeControl {
   [[nodiscard]] atlantis::connection::ViewportVisibilityResult viewportVisibility() override;
   [[nodiscard]] atlantis::connection::ViewportVisibilityResult setViewportVisibility(
       atlantis::connection::ViewportStamp stamp, std::optional<atlantis::connection::ViewportPolicy> policy) override;
+  [[nodiscard]] connection::PlaytestResult playtestView(
+      const connection::PlaytestRequest&, std::uint64_t owner = 0) override;
+  void forgetPlaytestView(std::uint64_t owner) override;
   [[nodiscard]] connection::ViewportRectangleResult pickViewportRectangle(
       const connection::ViewportRectangleRequest&) override;
   [[nodiscard]] atlantis::connection::ViewportPickResult pickViewport(atlantis::connection::ViewportStamp stamp,

@@ -623,7 +623,7 @@ public sealed partial class MainWindow : Window
             _retryApply.IsEnabled = false;
             worker.RetryApply();
         };
-        _play.Click += (_, _) => _worker?.Play();
+        WirePlaytest();
         _pause.Click += (_, _) => _worker?.Pause();
         _step.Click += (_, _) => _worker?.StepFrame();
         Deactivated += (_, _) => CancelMarquee();
@@ -643,11 +643,17 @@ public sealed partial class MainWindow : Window
                 _menuFocus = null;
             if (!ReferenceEquals(next, _boxSelect) && !ReferenceEquals(next, _reopen) && !ReferenceEquals(next, _resetWorkspaceLayout) &&
                 !ReferenceEquals(next, _selectionBack) && !ReferenceEquals(next, _selectionForward) &&
-                !ReferenceEquals(next, _savedOpenHere))
+                !ReferenceEquals(next, _savedOpenHere) && !ReferenceEquals(next, _play))
                 SettleInspectorBlur();
         }, RoutingStrategies.Bubble);
         AddHandler(KeyDownEvent, (_, e) =>
         {
+            if (PlaytestActive)
+            {
+                if (e.Key == Key.Escape) { ReleasePlaytestInput(); e.Handled = true; }
+                else if (!ReferenceEquals(FocusManager?.GetFocusedElement(), _play)) e.Handled = true;
+                return;
+            }
             if (HandleMainMenuKey(e)) return;
             if (e.Key == Key.R && e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift) && _reopen.IsEnabled)
             {
@@ -657,10 +663,10 @@ public sealed partial class MainWindow : Window
             }
             if (e.Key == Key.Escape && (CancelMarquee() || CancelAlignment() || CancelGroupGesture())) e.Handled = true;
         }, RoutingStrategies.Tunnel);
-        AddHandler(KeyUpEvent, (_, e) => EnterMainMenuFromAlt(e), RoutingStrategies.Tunnel);
+        AddHandler(KeyUpEvent, (_, e) => { if (!PlaytestActive) EnterMainMenuFromAlt(e); }, RoutingStrategies.Tunnel);
         KeyDown += (_, e) =>
         {
-            if (_leaveInProgress || _recoveryDecision) return;
+            if (PlaytestActive || _leaveInProgress || _recoveryDecision) return;
             // Ctrl+Z / Ctrl+Y (Ctrl+Shift+Z): not while a text box is being edited, which has its own.
             if ((e.KeyModifiers & KeyModifiers.Control) == 0 || FocusManager?.GetFocusedElement() is TextBox) return;
             if (e.Key == Key.Z && (e.KeyModifiers & KeyModifiers.Shift) == 0) { _worker?.Undo(); e.Handled = true; }
@@ -708,6 +714,11 @@ public sealed partial class MainWindow : Window
                 return;
             }
             e.Cancel = true;
+            if (PlaytestActive)
+            {
+                RequestPlaytestStop(() => _ = AskToLeave(reopen: false));
+                return;
+            }
             if (_sceneSwitchCancellation is not null)
             {
                 if (_stagedRuntime is not null) _sceneSwitchCancellation.Cancel();
@@ -1258,6 +1269,7 @@ public sealed partial class MainWindow : Window
             CancelMarquee();
             RetireViewportOleTarget(expireRelease: true);
             _worker?.SetViewportExtent(w, h);
+            ReleasePlaytestInput();
             OnBistroDrawableChanged();
             ++_pickRequest;
             CancelGroupGesture();
@@ -1267,21 +1279,25 @@ public sealed partial class MainWindow : Window
         };
         window.Pointer += pointer =>
         {
-            if (!_leaveInProgress && ReferenceEquals(_viewport.Window, window)) OnPointer(pointer);
+            if (_leaveInProgress || !ReferenceEquals(_viewport.Window, window)) return;
+            if (PlaytestActive) OnPlaytestPointer(window, pointer);
+            else OnPointer(pointer);
         };
         window.CaptureLost += () =>
         {
             if (_leaveInProgress || !ReferenceEquals(_viewport.Window, window)) return;
+            if (PlaytestActive) { ReleasePlaytestInput(); return; }
             if (_marqueeAnchor is not null) CancelMarquee("Box selection canceled.");
             if (_groupGrab is not null) CancelGroupGesture();
         };
         window.Wheel += (delta, ticks) =>
         {
-            if (!_leaveInProgress && ReferenceEquals(_viewport.Window, window)) OnWheel(delta, ticks);
+            if (!PlaytestActive && !_leaveInProgress && ReferenceEquals(_viewport.Window, window)) OnWheel(delta, ticks);
         };
         window.Key += (key, down, _) =>
         {
             if (_leaveInProgress || !ReferenceEquals(_viewport.Window, window)) return;
+            if (PlaytestActive) { OnPlaytestNativeKey(key, down); return; }
             if (key == 0x1b && down && (CancelMarquee() || CancelAlignment() || CancelGroupGesture())) return;
             _inputLine = "forwarded key 0x" + key.ToString("x2", CultureInfo.InvariantCulture) + (down ? " down" : " up");
             UpdateStatus();
@@ -1488,9 +1504,14 @@ public sealed partial class MainWindow : Window
                 if (_projectVisible) RefreshProject();
             }
         };
+        worker.PlaytestChanged += (intent, status, message) =>
+        {
+            if (ReferenceEquals(_worker, worker)) OnPlaytestChanged(intent, status, message);
+        };
         worker.Failed += message =>
         {
             if (!ReferenceEquals(_worker, worker)) return;
+            if (PlaytestActive) FinishPlaytest("Playtest connection lost. Verify the current session.", false);
             _postProcessingPending = null;
             ShowPostProcessing(null, "Authoring session unavailable.");
             LeaveBistroView();
@@ -1657,9 +1678,8 @@ public sealed partial class MainWindow : Window
         {
             if (!ReferenceEquals(_worker, worker)) return;
             _transportState.Text = playing ? "Running" : "Paused";
-            _play.IsEnabled = !playing;
-            _pause.IsEnabled = playing;
-            _step.IsEnabled = !playing;
+            _lastTransportRunning = playing;
+            UpdatePlaytestControls();
             UpdateViewportNavigationActions();
         };
         worker.EditNotice += text => _editLine.Text = text;
@@ -6719,13 +6739,13 @@ public sealed partial class MainWindow : Window
 
     private void DeferInspectorBlur(TextBox box, Action settle)
     {
-        if (_leaveArmed || _leaveInProgress || _recoveryDecision || _shuttingDown) return;
+        if (PlaytestActive || _leaveArmed || _leaveInProgress || _recoveryDecision || _shuttingDown) return;
         void SettleIfCurrent()
         {
-            if (_leaveArmed || _leaveInProgress || _recoveryDecision || _shuttingDown || !IsActive ||
+            if (PlaytestActive || _leaveArmed || _leaveInProgress || _recoveryDecision || _shuttingDown || !IsActive ||
                 (_reopen.IsFocused || _reviewRecovery.IsFocused || _resetWorkspaceLayout.IsFocused ||
                     _selectionBack.IsFocused || _selectionForward.IsFocused || _boxSelect.IsFocused ||
-                    _namedSelectionsAction.IsFocused || _savedOpenHere.IsFocused) && _sceneInput?.Box == box) return;
+                    _namedSelectionsAction.IsFocused || _savedOpenHere.IsFocused || _play.IsFocused) && _sceneInput?.Box == box) return;
             if (TopLevel.GetTopLevel(box) != this) return;
             if (ReferenceEquals(_sceneInput?.Box, box)) _sceneInput = null;
             settle();

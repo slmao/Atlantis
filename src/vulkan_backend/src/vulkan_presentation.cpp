@@ -610,9 +610,9 @@ VulkanPresentation::acquireNextTarget() {
                                                            renderFinishedSemaphores_[imageIndex]));
 }
 
-atlantis::Result<std::monostate, atlantis::rhi::PresentationError> VulkanPresentation::present(
+atlantis::Result<atlantis::rhi::PresentOutcome, atlantis::rhi::PresentationError> VulkanPresentation::present(
     std::unique_ptr<atlantis::rhi::RenderTarget> target, std::unique_ptr<atlantis::rhi::SubmissionSignal> renderFinished) {
-  using ResultT = atlantis::Result<std::monostate, atlantis::rhi::PresentationError>;
+  using ResultT = atlantis::Result<atlantis::rhi::PresentOutcome, atlantis::rhi::PresentationError>;
 
   auto& vulkanTarget = static_cast<VulkanRenderTarget&>(*target);
   auto& vulkanSignal = static_cast<VulkanSubmissionSignal&>(*renderFinished);
@@ -635,16 +635,10 @@ atlantis::Result<std::monostate, atlantis::rhi::PresentationError> VulkanPresent
   target.reset();
   renderFinished.reset();
 
-  if (presentResult == VK_ERROR_OUT_OF_DATE_KHR || presentResult == VK_SUBOPTIMAL_KHR) {
-    // Routine, not Err (ADR-0019): marks recreation needed for the next
-    // acquireNextTarget() call.
-    recreationNeeded_ = true;
-    return ResultT::Ok(std::monostate{});
-  }
-  if (presentResult != VK_SUCCESS) {
-    return ResultT::Err(toPresentFailureError(presentResult));
-  }
-  return ResultT::Ok(std::monostate{});
+  const auto disposition = classifyPresent(presentResult);
+  recreationNeeded_ = recreationNeeded_ || disposition.requestRecreation;
+  if (!disposition.outcome) return ResultT::Err(toPresentFailureError(presentResult));
+  return ResultT::Ok(*disposition.outcome);
 }
 
 }  // namespace atlantis::vulkan_backend::detail

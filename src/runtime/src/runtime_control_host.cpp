@@ -80,9 +80,19 @@ RuntimeControlHost::Target RuntimeControlHost::forApplication(RuntimeApplication
       return application.pickViewportRectangle(request);
     };
   }
+  target.forgetPlaytestView = [&application](std::uint64_t owner) { application.forgetPlaytestView(owner); };
   target.sceneGeneration = [&application] { return application.sceneGeneration(); };
   target.sceneEnvironment = [&application] { return application.sceneEnvironment(); };
   return target;
+}
+
+connection::PlaytestResult RuntimeControlHost::playtestView(
+    const connection::PlaytestRequest& request, std::uint64_t owner) {
+  return target_.playtestView ? target_.playtestView(request, owner) : RuntimeControl::playtestView(request, owner);
+}
+
+void RuntimeControlHost::forgetPlaytestView(std::uint64_t owner) {
+  if (target_.forgetPlaytestView) target_.forgetPlaytestView(owner);
 }
 
 RuntimeControlHost::RuntimeControlHost(Target target, Options options) : target_(std::move(target)) {

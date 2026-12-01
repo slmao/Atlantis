@@ -2054,6 +2054,120 @@ Value encode(const connection::ViewportCamera& camera) {
   return out;
 }
 
+namespace {
+constexpr std::array<std::string_view, 7> kPlaytestPhases{
+    "Idle", "Busy", "Starting", "Playing", "Stopping", "Stopped", "Invalidated"};
+constexpr std::array<std::string_view, 13> kPlaytestErrors{
+    "Unsupported", "Unavailable", "InvalidRequest", "StaleProjection", "Busy", "NotOwner",
+    "InvalidStart", "InvalidPose", "StaleIntent", "StalePose", "TransportFailure", "ProtocolFailure", "RpcFailure"};
+}  // namespace
+
+Value encode(const connection::PlaytestRequest& request) {
+  Value result = Value::object();
+  std::visit([&](const auto& item) {
+    using T = std::decay_t<decltype(item)>;
+    using namespace connection;
+    if constexpr (std::is_same_v<T, PlaytestStatusRequest>) {
+      result.set("op", Value::string("status"));
+      result.set("intent", item.intent ? Value::number(*item.intent) : Value());
+    } else {
+      result.set("intent", Value::number(item.intent));
+      if constexpr (std::is_same_v<T, PlaytestBegin>) {
+        result.set("op", Value::string("begin"));
+        result.set("document", encode(item.document));
+        result.set("apply", Value::string(authoring::toString(item.apply)));
+        result.set("generation", Value::number(item.generation));
+        result.set("start", item.start ? encodeEntity(*item.start) : Value());
+      } else if constexpr (std::is_same_v<T, PlaytestPose>) {
+        result.set("op", Value::string("pose"));
+        result.set("generation", Value::number(item.generation));
+        result.set("sequence", Value::number(item.sequence));
+        result.set("camera", encode(item.camera));
+      } else {
+        result.set("op", Value::string("end"));
+      }
+    }
+  }, request);
+  return result;
+}
+
+std::optional<connection::PlaytestRequest> decodePlaytestRequest(const Value& value) {
+  using namespace connection;
+  const auto* mode = value.find("op");
+  const auto* rawIntent = value.find("intent");
+  if (!value.isObject() || !mode || !mode->isString() || !rawIntent) return std::nullopt;
+  const auto intent = decodeUInt64(*rawIntent);
+  const auto size = value.asObject().size();
+  if (mode->asString() == "status" && size == 2 && (rawIntent->isNull() || (intent && *intent > 0)))
+    return PlaytestStatusRequest{intent};
+  if (!intent || *intent == 0) return std::nullopt;
+  if (mode->asString() == "end" && size == 2) return PlaytestEnd{*intent};
+  const auto* rawGeneration = value.find("generation");
+  if (!rawGeneration) return std::nullopt;
+  const auto generation = decodeUInt64(*rawGeneration);
+  if (!generation) return std::nullopt;
+  if (mode->asString() == "begin" && size == 6) {
+    const auto* document = value.find("document");
+    const auto* apply = value.find("apply");
+    const auto* start = value.find("start");
+    if (!document || !apply || !apply->isString() || !start) return std::nullopt;
+    const auto d = decodeDocumentToken(*document);
+    const auto a = authoring::parseApplyId(apply->asString());
+    const auto g = start->isNull() ? std::nullopt : decodeEntity(*start);
+    if (d && a.isOk() && (start->isNull() || (g && *g != asset_system::EntityGuid{})))
+      return PlaytestBegin{*intent, *d, a.value(), *generation, g};
+  }
+  if (mode->asString() == "pose" && size == 5) {
+    const auto* sequence = value.find("sequence");
+    const auto* camera = value.find("camera");
+    if (!sequence || !camera) return std::nullopt;
+    const auto s = decodeUInt64(*sequence);
+    const auto c = decodeViewportCamera(*camera);
+    if (s && *s > 0 && c) return PlaytestPose{*intent, *generation, *s, *c};
+  }
+  return std::nullopt;
+}
+
+Value encode(const connection::PlaytestStatus& status) {
+  Value result = Value::object();
+  result.set("phase", Value::string(std::string(kPlaytestPhases[static_cast<std::size_t>(status.phase)])));
+  result.set("intent", Value::number(status.intent));
+  result.set("generation", Value::number(status.generation));
+  result.set("sequence", Value::number(status.sequence));
+  result.set("marker", status.marker ? Value::number(*status.marker) : Value());
+  result.set("start", status.start ? encode(*status.start) : Value());
+  return result;
+}
+
+std::optional<connection::PlaytestStatus> decodePlaytestStatus(const Value& value) {
+  if (!value.isObject() || value.asObject().size() != 6) return std::nullopt;
+  const auto* phase = value.find("phase");
+  const auto* intent = value.find("intent");
+  const auto* generation = value.find("generation");
+  const auto* sequence = value.find("sequence");
+  const auto* marker = value.find("marker");
+  const auto* start = value.find("start");
+  if (!phase || !phase->isString() || !intent || !generation || !sequence || !marker || !start) return std::nullopt;
+  const auto p = std::ranges::find(kPlaytestPhases, phase->asString());
+  const auto i = decodeUInt64(*intent), g = decodeUInt64(*generation), s = decodeUInt64(*sequence);
+  const auto m = decodeUInt64(*marker);
+  const auto c = decodeViewportCamera(*start);
+  if (p == kPlaytestPhases.end() || !i || !g || !s ||
+      (!marker->isNull() && (!m || *m == 0)) || (!start->isNull() && !c)) return std::nullopt;
+  return connection::PlaytestStatus{static_cast<connection::PlaytestPhase>(p - kPlaytestPhases.begin()), *i, *g, *s, m, c};
+}
+
+Value encode(connection::PlaytestError error) {
+  return Value::string(std::string(kPlaytestErrors[static_cast<std::size_t>(error)]));
+}
+
+std::optional<connection::PlaytestError> decodePlaytestError(const Value& value) {
+  if (!value.isString()) return std::nullopt;
+  const auto it = std::ranges::find(kPlaytestErrors, value.asString());
+  if (it == kPlaytestErrors.end()) return std::nullopt;
+  return static_cast<connection::PlaytestError>(it - kPlaytestErrors.begin());
+}
+
 std::optional<connection::ViewportCamera> decodeViewportCamera(const Value& value) {
   const auto matrix = floatsMember<16>(value, "worldMatrix");
   const auto fov = floatMember(value, "fovYRadians");
