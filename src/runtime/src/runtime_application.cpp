@@ -1576,19 +1576,18 @@ bool RuntimeApplication::prepareLocalShadowPipelines(std::span<DrawItem> items, 
 
   const auto& light = lighting.pointLights[lighting.localShadowPointSlot - 1];
   const std::array position{light.position[0], light.position[1], light.position[2]};
-  for (DrawItem& item : items) {
+  const auto cacheFor = [&](const DrawItem& item) -> LocalShadowReceivers& {
+    return item.omitEnvironmentSpecular && isolatedReceivers ? *isolatedReceivers : localShadowReceivers_;
+  };
+  for (const DrawItem& item : items) {
     const auto& material = *item.material;
     const bool lit = material.isLitTextured();
     if (!lit && material.pushConstantLayout() != renderer::MaterialPushConstantLayout::PbrDirectLit) continue;
     if (!renderer::intersectsPointLightRange(item, position, light.range)) continue;
     // Materials with distinct textures need distinct viewport descriptor sets.
     // A capture-only material's set and lifetime belong to its scratch map.
-    auto& cache = item.omitEnvironmentSpecular && isolatedReceivers ? *isolatedReceivers : localShadowReceivers_;
-    if (const auto found = cache.find(&material); found != cache.end()) {
-      item.localShadowPipeline = found->second.pipeline.get();
-      item.localShadowBinding = found->second.binding;
-      continue;
-    }
+    auto& cache = cacheFor(item);
+    if (cache.contains(&material)) continue;
     const bool ibl = material.environmentBinding() == renderer::MaterialEnvironmentBinding::Ibl;
     const bool normal = material.normalMapTexture() != nullptr;
     const bool packed = material.metallicRoughnessMap() != nullptr;
@@ -1625,9 +1624,17 @@ bool RuntimeApplication::prepareLocalShadowPipelines(std::span<DrawItem> items, 
         ATLANTIS_LOG_WARN("Local shadow receiver pipeline {} failed ({})", shader, static_cast<int>(pipeline.error()));
         return false;
       }
-      auto& receiver = cache.emplace(&material, LocalShadowReceiver{std::move(pipeline.value()), atlasBinding}).first->second;
-      item.localShadowPipeline = receiver.pipeline.get();
-      item.localShadowBinding = receiver.binding;
+      cache.emplace(&material, LocalShadowReceiver{std::move(pipeline.value()), atlasBinding});
+    }
+  }
+  // Use one pipeline for all occurrences of a material in the frame. The
+  // shader already rejects fragments outside range. Using both variants for
+  // the same material would also spend two sets in an isolated capture.
+  for (DrawItem& item : items) {
+    const auto& cache = cacheFor(item);
+    if (const auto found = cache.find(item.material); found != cache.end()) {
+      item.localShadowPipeline = found->second.pipeline.get();
+      item.localShadowBinding = found->second.binding;
     }
   }
   return true;
