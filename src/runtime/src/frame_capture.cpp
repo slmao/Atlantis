@@ -1006,29 +1006,36 @@ std::vector<DrawItem> RuntimeApplication::assembleCaptureDrawItems(
   for (const auto& [assetId, material] : materialResourceMap_) knownMaterialIds.push_back(assetId);
 
   std::vector<DrawItem> drawItems;
-  for (const RenderableExtractionInput& renderable : renderables) {
-    if (resolveMeshAsset(renderable.renderable.meshAsset, knownMeshAssetIds).isErr()) continue;
-    const atlantis::renderer::Material* resolvedMaterial = fallbackMaterial_.get();
-    if (const auto& materialAsset = renderable.renderable.materialAsset; materialAsset.has_value()) {
-      if (resolveMaterialAsset(*materialAsset, knownMaterialIds).isErr()) continue;
-      const auto materialDataIt = materialDataMap_.find(*materialAsset);
-      if (materialDataIt == materialDataMap_.end()) continue;  // runFrame() CHECKs this never happens
-      if ((materialDataIt->second.kind == atlantis::asset_system::MaterialKind::LitTextured ||
-           materialDataIt->second.kind == atlantis::asset_system::MaterialKind::PbrDirectLit) &&
-          checkInvertibleNormalTransform(renderable.worldMatrix).isErr()) {
-        continue;  // runFrame()'s skip (ADR-0134 D2)
+  const auto appendDrawItems = [&]<bool selectReceiver>() {
+    for (const RenderableExtractionInput& renderable : renderables) {
+      if (resolveMeshAsset(renderable.renderable.meshAsset, knownMeshAssetIds).isErr()) continue;
+      const atlantis::renderer::Material* resolvedMaterial = fallbackMaterial_.get();
+      if (const auto& materialAsset = renderable.renderable.materialAsset; materialAsset.has_value()) {
+        if (resolveMaterialAsset(*materialAsset, knownMaterialIds).isErr()) continue;
+        const auto materialDataIt = materialDataMap_.find(*materialAsset);
+        if (materialDataIt == materialDataMap_.end()) continue;  // runFrame() CHECKs this never happens
+        if ((materialDataIt->second.kind == atlantis::asset_system::MaterialKind::LitTextured ||
+             materialDataIt->second.kind == atlantis::asset_system::MaterialKind::PbrDirectLit) &&
+            checkInvertibleNormalTransform(renderable.worldMatrix).isErr()) {
+          continue;  // runFrame()'s skip (ADR-0134 D2)
+        }
+        const auto it = materialResourceMap_.find(*materialAsset);
+        if (it == materialResourceMap_.end()) continue;
+        resolvedMaterial = it->second.get();
       }
-      const auto it = materialResourceMap_.find(*materialAsset);
-      if (it == materialResourceMap_.end()) continue;
-      resolvedMaterial = it->second.get();
+      DrawItem item;
+      item.mesh = &meshResourceMap_.at(renderable.renderable.meshAsset);
+      if constexpr (selectReceiver) item.planarReceiver = isPlanarReceiver(renderable);
+      item.material = resolvedMaterial;
+      item.objectToWorld = renderable.worldMatrix;
+      if (inputOrdinal && &renderable == &renderables[*inputOrdinal]) *trackedOrdinal = drawItems.size();
+      drawItems.push_back(item);
     }
-    DrawItem item;
-    item.mesh = &meshResourceMap_.at(renderable.renderable.meshAsset);
-    item.planarReceiver = isPlanarReceiver(renderable);
-    item.material = resolvedMaterial;
-    item.objectToWorld = renderable.worldMatrix;
-    if (inputOrdinal && &renderable == &renderables[*inputOrdinal]) *trackedOrdinal = drawItems.size();
-    drawItems.push_back(item);
+  };
+  if (planarReceiver_) {
+    appendDrawItems.template operator()<true>();
+  } else {
+    appendDrawItems.template operator()<false>();
   }
   return drawItems;
 }

@@ -2419,83 +2419,90 @@ void RuntimeApplication::runFrame() {
   const auto visible = !gameView && filteredViewportDraw()
       ? std::optional{collectVisibleRenderables(*scene_, [this](auto entity) { return viewportVisible(entity); })}
       : std::nullopt;
-  for (const RenderableExtractionInput& renderable : visible ? *visible : renderables) {
-    const auto resolveResult = resolveMeshAsset(renderable.renderable.meshAsset, knownMeshAssetIds);
-    if (resolveResult.isErr()) {
-      // Recoverable, per-entity: a single bad reference should not
-      // halt an otherwise-valid scene, matching the general "keep
-      // going, log, retry/skip" philosophy the existing extent-change
-      // retry logic above already establishes.
-      ATLANTIS_LOG_ERROR("runFrame(): resolveMeshAsset() could not resolve a Renderable entity's own AssetId");
-      continue;
-    }
-
-    // Plan 0018 Section P14 (Spec 0018 D4's three-state semantics):
-    // absent -> fallbackMaterial_ (always valid once Running, Plan 0024
-    // Milestone 6 correction); present -> a real, asset-sourced
-    // Material, resolved through a priority chain (this frame's own
-    // newly-realized candidates first, then the existing, already-
-    // realized materialResourceMap_); present but resolved by neither
-    // -> skip this entity for this frame only (never the fallback --
-    // D4 case 3, distinct from case 1 by construction).
-    const atlantis::renderer::Material* resolvedMaterial = fallbackMaterial_.get();
-    if (const auto& materialAsset = renderable.renderable.materialAsset; materialAsset.has_value()) {
-      const auto materialResolveResult = resolveMaterialAsset(*materialAsset, knownMaterialIds);
-      if (materialResolveResult.isErr()) {
-        ATLANTIS_LOG_ERROR(
-            "runFrame(): resolveMaterialAsset() could not resolve a Renderable entity's own material AssetId -- "
-            "skipping this entity for this frame only");
+  const auto appendDrawItems = [&]<bool selectReceiver>() {
+    for (const RenderableExtractionInput& renderable : visible ? *visible : renderables) {
+      const auto resolveResult = resolveMeshAsset(renderable.renderable.meshAsset, knownMeshAssetIds);
+      if (resolveResult.isErr()) {
+        // Recoverable, per-entity: a single bad reference should not
+        // halt an otherwise-valid scene, matching the general "keep
+        // going, log, retry/skip" philosophy the existing extent-change
+        // retry logic above already establishes.
+        ATLANTIS_LOG_ERROR("runFrame(): resolveMeshAsset() could not resolve a Renderable entity's own AssetId");
         continue;
       }
 
-      // Plan 0019 Section P15: gated on this entity's OWN
-      // MaterialAssetData.kind (already loaded by Phase 1, into
-      // materialDataMap_, read here a second time -- never a new
-      // load) -- an UnlitTextured-bound entity, or one with no
-      // material at all (the untextured fallback path, handled
-      // outside this if block entirely), is never checked.
-      // ADR-0134 D2 (Spec 0067, superseding Spec 0019 D7): the lit
-      // shaders transform normals by the world 3x3's cofactor, correct
-      // for any invertible matrix, so only a degenerate one is skipped
-      // -- by the one predicate the capture path and pickRenderable()
-      // also call.
-      const auto materialDataIt = materialDataMap_.find(*materialAsset);
-      ATLANTIS_CHECK_MSG(materialDataIt != materialDataMap_.end(),
-                          "runFrame(): a resolveMaterialAsset()-confirmed material AssetId must already be a key "
-                          "in materialDataMap_ (Phase 1 load)");
-      if (materialDataIt->second.kind == atlantis::asset_system::MaterialKind::LitTextured ||
-          materialDataIt->second.kind == atlantis::asset_system::MaterialKind::PbrDirectLit) {
-        const auto normalTransformResult = checkInvertibleNormalTransform(renderable.worldMatrix);
-        if (normalTransformResult.isErr()) {
-          // Recoverable, per-entity, per-frame -- never scene-load-
-          // fatal, matching this loop's own established "keep going,
-          // log, skip" philosophy for a bad mesh/material reference.
+      // Plan 0018 Section P14 (Spec 0018 D4's three-state semantics):
+      // absent -> fallbackMaterial_ (always valid once Running, Plan 0024
+      // Milestone 6 correction); present -> a real, asset-sourced
+      // Material, resolved through a priority chain (this frame's own
+      // newly-realized candidates first, then the existing, already-
+      // realized materialResourceMap_); present but resolved by neither
+      // -> skip this entity for this frame only (never the fallback --
+      // D4 case 3, distinct from case 1 by construction).
+      const atlantis::renderer::Material* resolvedMaterial = fallbackMaterial_.get();
+      if (const auto& materialAsset = renderable.renderable.materialAsset; materialAsset.has_value()) {
+        const auto materialResolveResult = resolveMaterialAsset(*materialAsset, knownMaterialIds);
+        if (materialResolveResult.isErr()) {
           ATLANTIS_LOG_ERROR(
-              "runFrame(): a LitTextured- or PbrDirectLit-bound entity's own world matrix is degenerate "
-              "(checkInvertibleNormalTransform()) -- skipping this entity for this frame only");
+              "runFrame(): resolveMaterialAsset() could not resolve a Renderable entity's own material AssetId -- "
+              "skipping this entity for this frame only");
           continue;
         }
+
+        // Plan 0019 Section P15: gated on this entity's OWN
+        // MaterialAssetData.kind (already loaded by Phase 1, into
+        // materialDataMap_, read here a second time -- never a new
+        // load) -- an UnlitTextured-bound entity, or one with no
+        // material at all (the untextured fallback path, handled
+        // outside this if block entirely), is never checked.
+        // ADR-0134 D2 (Spec 0067, superseding Spec 0019 D7): the lit
+        // shaders transform normals by the world 3x3's cofactor, correct
+        // for any invertible matrix, so only a degenerate one is skipped
+        // -- by the one predicate the capture path and pickRenderable()
+        // also call.
+        const auto materialDataIt = materialDataMap_.find(*materialAsset);
+        ATLANTIS_CHECK_MSG(materialDataIt != materialDataMap_.end(),
+                            "runFrame(): a resolveMaterialAsset()-confirmed material AssetId must already be a key "
+                            "in materialDataMap_ (Phase 1 load)");
+        if (materialDataIt->second.kind == atlantis::asset_system::MaterialKind::LitTextured ||
+            materialDataIt->second.kind == atlantis::asset_system::MaterialKind::PbrDirectLit) {
+          const auto normalTransformResult = checkInvertibleNormalTransform(renderable.worldMatrix);
+          if (normalTransformResult.isErr()) {
+            // Recoverable, per-entity, per-frame -- never scene-load-
+            // fatal, matching this loop's own established "keep going,
+            // log, skip" philosophy for a bad mesh/material reference.
+            ATLANTIS_LOG_ERROR(
+                "runFrame(): a LitTextured- or PbrDirectLit-bound entity's own world matrix is degenerate "
+                "(checkInvertibleNormalTransform()) -- skipping this entity for this frame only");
+            continue;
+          }
+        }
+
+        resolvedMaterial = nullptr;
+        if (const auto it = realizedCandidates.find(*materialAsset); it != realizedCandidates.end()) {
+          resolvedMaterial = it->second.material.get();
+        }
+        if (!resolvedMaterial) {
+          const auto it = materialResourceMap_.find(*materialAsset);
+          if (it != materialResourceMap_.end()) resolvedMaterial = it->second.get();
+        }
+        ATLANTIS_CHECK_MSG(resolvedMaterial != nullptr,
+                            "runFrame(): resolveMaterialAsset() succeeded but no source map actually had the id -- "
+                            "knownMaterialIds must be out of sync with its own sources");
       }
 
-      resolvedMaterial = nullptr;
-      if (const auto it = realizedCandidates.find(*materialAsset); it != realizedCandidates.end()) {
-        resolvedMaterial = it->second.material.get();
-      }
-      if (!resolvedMaterial) {
-        const auto it = materialResourceMap_.find(*materialAsset);
-        if (it != materialResourceMap_.end()) resolvedMaterial = it->second.get();
-      }
-      ATLANTIS_CHECK_MSG(resolvedMaterial != nullptr,
-                          "runFrame(): resolveMaterialAsset() succeeded but no source map actually had the id -- "
-                          "knownMaterialIds must be out of sync with its own sources");
+      DrawItem item;
+      item.mesh = &meshResourceMap_.at(renderable.renderable.meshAsset);
+      item.material = resolvedMaterial;
+      item.objectToWorld = renderable.worldMatrix;
+      if constexpr (selectReceiver) item.planarReceiver = isPlanarReceiver(renderable);
+      drawItems.push_back(item);
     }
-
-    DrawItem item;
-    item.mesh = &meshResourceMap_.at(renderable.renderable.meshAsset);
-    item.material = resolvedMaterial;
-    item.objectToWorld = renderable.worldMatrix;
-    item.planarReceiver = isPlanarReceiver(renderable);
-    drawItems.push_back(item);
+  };
+  if (planarReceiver_) {
+    appendDrawItems.template operator()<true>();
+  } else {
+    appendDrawItems.template operator()<false>();
   }
   std::optional<renderer::LocalShadowInput> localShadow;
   if (frameLighting.localShadowPointSlot && !localShadowUnavailable_) {

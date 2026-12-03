@@ -215,18 +215,22 @@ constexpr atlantis::rhi::ClearColorValue kBackgroundClearColor{0.05f, 0.05f, 0.0
   return computeDrawOrder(sortInputs, cameraWorldPosition);
 }
 
+enum class DrawView { Main, MainWithPlanar, Reflected };
+
+template <DrawView view>
 void drawOne(rhi::CommandList& cmd, const DrawItem& item, rhi::Buffer& cameraUniformBuffer,
              const EnvironmentLighting* environmentLighting, rhi::ShadowMap& shadowMap,
              rhi::Sampler& shadowMapSampler, const LocalShadowInput* localShadow,
              const PlanarReflectionInput* planar) {
-  const bool receivesPlanar = planar && item.planarReceiver;
+  bool receivesPlanar = false;
+  if constexpr (view == DrawView::MainWithPlanar) receivesPlanar = item.planarReceiver;
   const bool receivesLocalShadow = localShadow && item.localShadowPipeline && !receivesPlanar;
-  auto* pipeline = item.planarProducerPipeline;
-  if (!pipeline) {
-    pipeline = receivesPlanar ? &planar->receiverPipeline
-        : receivesLocalShadow ? item.localShadowPipeline : &item.material->pipeline();
+  if constexpr (view == DrawView::Reflected) {
+    cmd.bindPipeline(item.planarProducerPipeline ? *item.planarProducerPipeline : item.material->pipeline());
+  } else {
+    cmd.bindPipeline(receivesPlanar ? planar->receiverPipeline
+                                   : receivesLocalShadow ? *item.localShadowPipeline : item.material->pipeline());
   }
-  cmd.bindPipeline(*pipeline);
   cmd.bindVertexBuffer(item.mesh->vertexBuffer());
   cmd.bindIndexBuffer(item.mesh->indexBuffer());
   cmd.bindUniformBuffer(receivesPlanar ? planar->receiverCamera : cameraUniformBuffer);
@@ -503,8 +507,10 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
     builder.writes(pass, reflectionDepth, rhi::ResourceState::DepthAttachmentReadWrite);
     builder.reads(drawPass, reflectionColor, rhi::ResourceState::ShaderRead);
     builder.setExecute(pass, [planar, environmentLighting, &shadowMap, &shadowMapSampler](rhi::CommandList& cmd) {
-      for (const auto& item : planar->reflectedItems)
-        drawOne(cmd, item, planar->reflectedCamera, environmentLighting, shadowMap, shadowMapSampler, nullptr, nullptr);
+      for (const auto& item : planar->reflectedItems) {
+        drawOne<DrawView::Reflected>(cmd, item, planar->reflectedCamera, environmentLighting, shadowMap,
+                                    shadowMapSampler, nullptr, nullptr);
+      }
     });
     bloomResourceBase += 2;
   }
@@ -538,12 +544,21 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
 #if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
     DrawRegions drawRegions(cmd);
 #endif
-    for (const std::uint32_t index : drawOrder) {
-      const DrawItem& item = drawItems[index];
+    // Select the recording path once so ordinary draws do not inspect planar state.
+    const auto record = [&]<DrawView view>(const PlanarReflectionInput* reflection) {
+      for (const std::uint32_t index : drawOrder) {
+        const DrawItem& item = drawItems[index];
 #if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
-      drawRegions.onItem(isBlended(item));
+        drawRegions.onItem(isBlended(item));
 #endif
-      drawOne(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap, shadowMapSampler, localShadow, planar);
+        drawOne<view>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap, shadowMapSampler, localShadow,
+                      reflection);
+      }
+    };
+    if (planar) {
+      record.template operator()<DrawView::MainWithPlanar>(planar);
+    } else {
+      record.template operator()<DrawView::Main>(nullptr);
     }
   });
 
