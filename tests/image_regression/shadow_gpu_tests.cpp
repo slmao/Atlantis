@@ -49,6 +49,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <memory>
 #include <optional>
@@ -700,7 +701,8 @@ TEST_CASE("Local point shadow follows the caster and light and restores the off 
   auto rigOpt = setUpShadowTestRig();
   REQUIRE(rigOpt.has_value());
   auto& rig = *rigOpt;
-  const std::string dir = ATLANTIS_SHADOW_TEST_LOCAL_SHADER_DIR;
+  const std::string dir = (std::filesystem::path(ATLANTIS_SHADOW_TEST_SHADOW_CAST_SHADER_DIR).parent_path() /
+                           "local_shadow").generic_string();
   const auto casterVertex = loadSpirvFile(dir + "/local_shadow_cast.vert.spv");
   const auto casterFragment = loadSpirvFile(dir + "/local_shadow_cast.frag.spv");
   const auto receiverVertex = loadSpirvFile(dir + "/local_shadow_pbr_direct_lit.vert.spv");
