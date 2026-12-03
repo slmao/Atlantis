@@ -3,6 +3,8 @@
 #include <atlantis/asset_system/mesh_artifact.h>
 #include <atlantis/asset_system/scene_types.h>
 #include <atlantis/runtime/scene_extraction.h>
+#include <atlantis/runtime/planar_reflection.h>
+#include <atlantis/runtime/scene_load.h>
 
 #include <atlantis/assert.h>
 #include <atlantis/world/light.h>
@@ -1286,4 +1288,58 @@ TEST_CASE("ClusterLightData: the camera uniform ends with the cluster region, wi
   STATIC_REQUIRE(atlantis::runtime::kCameraUniformBufferSizeBytes == 13328);
   STATIC_REQUIRE(atlantis::runtime::kCameraUniformBufferSizeBytes <= 16384);
   STATIC_REQUIRE(atlantis::runtime::kCameraUniformBufferSizeBytes + 128 == 13456);  // declared uniform_write_bytes
+}
+
+
+TEST_CASE("Planar reflection projects offscreen geometry through the pane and clips its rear side",
+          "[runtime][planar_reflection]") {
+  using namespace atlantis::runtime;
+  const PickMeshGeometry plane{
+      .positions = {{-1, -1, 0}, {1, -1, 0}, {1, 1, 0}, {-1, 1, 0}, {5, 5, 3}},
+      .indices = {0, 1, 2, 2, 3, 0},
+  };
+  const auto surface = findPlanarSurface(plane);
+  REQUIRE(surface);
+  auto bent = plane;
+  bent.positions[3][2] = 0.05f;
+  CHECK_FALSE(findPlanarSurface(bent));
+  auto reversed = plane;
+  reversed.indices[4] = 0;
+  reversed.indices[5] = 3;
+  CHECK_FALSE(findPlanarSurface(reversed));
+
+  const auto eye = CameraWorldPositionData{0.5f, 0, 2};
+  const auto camera = CameraMatrices{lookAtMatrix(eye.x, eye.y, eye.z, eye.x, eye.y, 0),
+                                     perspectiveMatrix(1.0f, 1.5f, .05f, 80)};
+  const auto view = makePlanarView(*surface, identityMatrix(), camera, eye, 1920, 1061);
+  REQUIRE(view);
+  CHECK(view->position.z == -2.0f);
+  CHECK(view->extent[0] <= 960);
+  CHECK(view->extent[1] <= 531);
+  const auto clip = [&](Vec3 point) {
+    const auto& m = view->worldToClip;
+    return std::array{m[0]*point.x + m[4]*point.y + m[8]*point.z + m[12],
+                      m[1]*point.x + m[5]*point.y + m[9]*point.z + m[13],
+                      m[2]*point.x + m[6]*point.y + m[10]*point.z + m[14],
+                      m[3]*point.x + m[7]*point.y + m[11]*point.z + m[15]};
+  };
+  const auto front = clip({0, 0, 1});
+  const auto rear = clip({0, 0, -1});
+  CHECK(front[2] > 0);
+  CHECK(front[2] < front[3]);
+  CHECK(rear[2] < 0);
+  CHECK(overlapsPlanarFrustum(view->worldToClip, identityMatrix(), {-0.2f, -0.2f, 1}, {0.2f, 0.2f, 2}));
+  CHECK_FALSE(overlapsPlanarFrustum(view->worldToClip, identityMatrix(), {-1, -1, -2}, {1, 1, -1}));
+  CHECK_FALSE(makePlanarView(*surface, identityMatrix(), camera, {0, 0, -1}, 1920, 1061));
+  auto collapsed = identityMatrix();
+  collapsed[0] = 0;
+  CHECK_FALSE(makePlanarView(*surface, collapsed, camera, eye, 1920, 1061));
+
+  // Verify the screen mapping at the plane. It must survive the horizontal
+  // parity correction and aperture crop performed for the reflected pass.
+  const auto panePoint = clip({0.25f, 0, 0});
+  const float primaryNdc = camera.projection[0] * (.25f - eye.x) / eye.z;
+  const auto& uv = view->screenToUv;
+  const float fromScreen = (primaryNdc + 1.0f) * 960.0f * uv[0] + uv[2];
+  CHECK(std::abs(fromScreen - (panePoint[0] / panePoint[3] + 1.0f) * .5f) < .0001f);
 }

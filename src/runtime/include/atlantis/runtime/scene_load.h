@@ -1,5 +1,7 @@
 #pragma once
 
+#include <atlantis/runtime/planar_reflection.h>
+
 #include <atlantis/asset_system/asset_guid.h>
 #include <atlantis/asset_system/asset_id.h>
 #include <atlantis/asset_system/material_types.h>
@@ -79,6 +81,7 @@ struct SceneLoadOutcome {
   // asked for it (BootstrapConfig::retainPickGeometry).
   std::unordered_map<atlantis::asset_system::AssetId, PickMeshGeometry> pickGeometry;
   std::optional<atlantis::world::ecs::EntityId> localShadowLight;
+  std::optional<PlanarReceiver> planarReceiver;
 };
 
 // Plan 0015 Section D10, steps (a)-(g) -- factored out of
@@ -128,6 +131,7 @@ struct SceneReloadOutcome {
   std::vector<atlantis::asset_system::AssetId> materials;
   std::vector<atlantis::asset_system::AssetId> textures;
   std::optional<atlantis::world::ecs::EntityId> localShadowLight;
+  std::optional<PlanarReceiver> planarReceiver;
 };
 
 [[nodiscard]] atlantis::Result<SceneReloadOutcome, RuntimeInitError> loadSceneForReload(

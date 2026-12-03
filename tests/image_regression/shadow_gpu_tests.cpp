@@ -39,6 +39,7 @@
 #include <atlantis/rhi/types.h>
 #include <atlantis/runtime/bootstrap_config.h>
 #include <atlantis/runtime/scene_extraction.h>
+#include <atlantis/runtime/planar_reflection.h>
 #include <atlantis/shader_system/reflection_loader.h>
 #include <atlantis/shader_system/rhi_integration/vertex_input_mapping.h>
 #include <atlantis/vulkan_backend/vulkan_backend.h>
@@ -578,55 +579,25 @@ struct LocalShadowTest {
   float range;
 };
 
-PixelBuffer renderShadowScene(ShadowTestRig& rig, std::optional<Vec3> occluderCenter, bool includeProbe,
-                              const LocalShadowTest* pointShadow = nullptr) {
+PixelBuffer renderOffscreenItems(ShadowTestRig& rig, std::span<const DrawItem> drawItems,
+    std::span<const DrawItem> shadowCasters, const atlantis::renderer::LocalShadowInput* pointShadow,
+    const atlantis::renderer::PlanarReflectionInput* planar = nullptr,
+    const std::optional<std::array<float, 3>>& eye = std::nullopt) {
   auto acquireResult = rig.offscreenTarget->acquireTarget();
   REQUIRE(acquireResult.isOk());
   std::unique_ptr<atlantis::rhi::RenderTarget> target = std::move(acquireResult.value());
-
-  DrawItem groundItem;
-  groundItem.mesh = &rig.groundMesh;
-  groundItem.material = &rig.material;
-  groundItem.objectToWorld = identityMatrix();
-  if (pointShadow) {
-    groundItem.localShadowPipeline = &pointShadow->receiver;
-    groundItem.localShadowBinding = 4;
-  }
-  std::vector<DrawItem> drawItems{groundItem};
-  if (includeProbe) {
-    DrawItem probeItem;
-    probeItem.mesh = &rig.probeMesh;
-    probeItem.material = &rig.material;
-    probeItem.objectToWorld = identityMatrix();
-    drawItems.push_back(probeItem);
-  }
-
-  std::vector<DrawItem> shadowCasterDrawItems;
-  DrawItem occluderItem;
-  if (occluderCenter.has_value()) {
-    occluderItem.mesh = &rig.occluderMesh;
-    occluderItem.material = &rig.material;
-    occluderItem.objectToWorld = translationMatrix(occluderCenter->x, occluderCenter->y, occluderCenter->z);
-    shadowCasterDrawItems.push_back(occluderItem);
-  }
 
   auto commandListResult = rig.device->createCommandList();
   REQUIRE(commandListResult.isOk());
   std::unique_ptr<CommandList> commandList = std::move(commandListResult.value());
 
   Renderer renderer;
-  std::optional<atlantis::renderer::LocalShadowInput> localShadow;
-  if (pointShadow) {
-    localShadow.emplace(atlantis::renderer::LocalShadowInput{pointShadow->atlas, *rig.shadowMapSampler,
-        pointShadow->caster, pointShadow->position, pointShadow->range, shadowCasterDrawItems});
-  }
   renderer.drawFrame(*commandList, *target, *rig.depthTexture, *rig.cameraBuffer, drawItems,
                       atlantis::rhi::ResourceState::TransferSource, *rig.hdrColorTarget,
                       *rig.fullscreenTriangleVertexBuffer, *rig.fullscreenTriangleIndexBuffer,
                       *rig.outputTransformPipeline, *rig.outputTransformSampler, 0.0f, nullptr, nullptr, *rig.shadowMap,
                       *rig.shadowMapSampler, *rig.shadowCastPipeline, *rig.shadowLightSpaceBuffer,
-                      pointShadow ? std::span<const DrawItem>{} : std::span<const DrawItem>{shadowCasterDrawItems},
-                      std::nullopt, nullptr, localShadow ? &*localShadow : nullptr);
+                      shadowCasters, eye, nullptr, pointShadow, planar);
 
   atlantis::render_graph::RenderGraphBuilder copyBuilder;
   const auto copyResource = copyBuilder.declareResource("color-copy");
@@ -655,6 +626,44 @@ PixelBuffer renderShadowScene(ShadowTestRig& rig, std::optional<Vec3> occluderCe
   result.rgba8.assign(readbackData, readbackData + byteCount);
   target.reset();
   return result;
+}
+
+PixelBuffer renderShadowScene(ShadowTestRig& rig, std::optional<Vec3> occluderCenter, bool includeProbe,
+                              const LocalShadowTest* pointShadow = nullptr) {
+  DrawItem groundItem;
+  groundItem.mesh = &rig.groundMesh;
+  groundItem.material = &rig.material;
+  groundItem.objectToWorld = identityMatrix();
+  if (pointShadow) {
+    groundItem.localShadowPipeline = &pointShadow->receiver;
+    groundItem.localShadowBinding = 4;
+  }
+  std::vector<DrawItem> drawItems{groundItem};
+  if (includeProbe) {
+    DrawItem probeItem;
+    probeItem.mesh = &rig.probeMesh;
+    probeItem.material = &rig.material;
+    probeItem.objectToWorld = identityMatrix();
+    drawItems.push_back(probeItem);
+  }
+
+  std::vector<DrawItem> shadowCasterDrawItems;
+  DrawItem occluderItem;
+  if (occluderCenter.has_value()) {
+    occluderItem.mesh = &rig.occluderMesh;
+    occluderItem.material = &rig.material;
+    occluderItem.objectToWorld = translationMatrix(occluderCenter->x, occluderCenter->y, occluderCenter->z);
+    shadowCasterDrawItems.push_back(occluderItem);
+  }
+
+  std::optional<atlantis::renderer::LocalShadowInput> localShadow;
+  if (pointShadow) {
+    localShadow.emplace(atlantis::renderer::LocalShadowInput{pointShadow->atlas, *rig.shadowMapSampler,
+        pointShadow->caster, pointShadow->position, pointShadow->range, shadowCasterDrawItems});
+  }
+  return renderOffscreenItems(rig, drawItems,
+      pointShadow ? std::span<const DrawItem>{} : std::span<const DrawItem>{shadowCasterDrawItems},
+      localShadow ? &*localShadow : nullptr);
 }
 
 [[nodiscard]] std::array<std::uint8_t, 4> pixelAt(const PixelBuffer& frame, std::uint32_t x, std::uint32_t y) {
@@ -765,6 +774,135 @@ TEST_CASE("Local point shadow follows the caster and light and restores the off 
   CHECK(firstDifferingByte(off, capture(false, 0.0f, 0.0f)) == off.rgba8.size());
 }
 
+TEST_CASE("Planar reflection moves with its offscreen source and preserves the view through glass",
+          "[image_regression][gpu][planar_reflection]") {
+  namespace rt = atlantis::runtime;
+  namespace rhi = atlantis::rhi;
+  auto rigStorage = setUpShadowTestRig();
+  REQUIRE(rigStorage);
+  auto& rig = *rigStorage;
+  const std::string normalDir = ATLANTIS_SHADOW_TEST_PBR_DIRECT_LIT_SHADER_DIR;
+  const auto planarDir = (std::filesystem::path(ATLANTIS_SHADOW_TEST_SHADOW_CAST_SHADER_DIR).parent_path() /
+                          "planar_reflection").generic_string();
+  const auto normalVs = loadSpirvFile(normalDir + "/pbr_direct_lit.vert.spv");
+  const auto normalFs = loadSpirvFile(normalDir + "/pbr_direct_lit.frag.spv");
+  const auto planarVs = loadSpirvFile(planarDir + "/planar_pbr_direct_lit.vert.spv");
+  const auto planarFs = loadSpirvFile(planarDir + "/planar_pbr_direct_lit.frag.spv");
+  REQUIRE((normalVs && normalFs && planarVs && planarFs));
+  const auto reflected = loadReflectionMetadata(normalDir + "/pbr_direct_lit.vert.refl.json");
+  REQUIRE(reflected.isOk());
+  const auto layout = pbrVertexLayout(reflected.value());
+  REQUIRE(layout);
+  const auto makeMaterial = [&](bool blend, std::array<float, 3> emissive) {
+    auto material = atlantis::renderer::createMaterial(*rig.device,
+        {.vertexShader = {normalVs->data(), normalVs->size()}, .fragmentShader = {normalFs->data(), normalFs->size()},
+         .vertexInputLayout = *layout, .colorFormat = rhi::HdrFormat::Rgba16Float,
+         .depthFormat = DepthFormat::D32Sfloat, .pushConstantSizeBytes = sizeof(atlantis::renderer::PbrPushConstants),
+         .sampledTextureBindingCount = 3, .depthWriteEnabled = !blend,
+         .colorBlendMode = blend ? rhi::ColorBlendMode::AlphaBlend : rhi::ColorBlendMode::Disabled},
+        rig.texture.get(), rig.sampler.get(), atlantis::renderer::MaterialPushConstantLayout::PbrDirectLit,
+        {1, 1, 1, blend ? .65f : 1.0f}, 0, .2f, atlantis::renderer::MaterialEnvironmentBinding::None,
+        nullptr, 0, 0, {0,0,0}, 0, 0, 0, emissive,
+        blend ? atlantis::renderer::MaterialAlphaMode::Blend : atlantis::renderer::MaterialAlphaMode::Opaque,
+        0, rig.texture.get());
+    REQUIRE(material.isOk());
+    return std::move(material.value());
+  };
+  auto glass = makeMaterial(true, {0,0,0});
+  auto source = makeMaterial(false, {9,0,0});
+  auto interior = makeMaterial(false, {0,0,1});
+  auto blocker = makeMaterial(false, {0,0,0});
+  auto receiver = rig.device->createPipeline({
+      .vertexShader = {planarVs->data(), planarVs->size()}, .fragmentShader = {planarFs->data(), planarFs->size()},
+      .vertexInputLayout = *layout, .colorFormat = rhi::HdrFormat::Rgba16Float, .depthFormat = DepthFormat::D32Sfloat,
+      .pushConstantSizeBytes = sizeof(atlantis::renderer::PbrPushConstants), .sampledTextureBindingCount = 4,
+      .depthWriteEnabled = false, .colorBlendMode = rhi::ColorBlendMode::AlphaBlend});
+  REQUIRE(receiver.isOk());
+  const auto quad = [&](float half, bool rear) {
+    const std::array<Vertex, 4> vertices{{
+        {{-half,-half,0}, {1,1,1}, {0,0}, {0,0,1}, {}},
+        {{half,-half,0}, {1,1,1}, {1,0}, {0,0,1}, {}},
+        {{half,half,0}, {1,1,1}, {1,1}, {0,0,1}, {}},
+        {{-half,half,0}, {1,1,1}, {0,1}, {0,0,1}, {}},
+    }};
+    const std::array<std::uint16_t,6> indices = rear ? std::array<std::uint16_t,6>{0,2,1,0,3,2}
+                                                    : std::array<std::uint16_t,6>{0,1,2,0,2,3};
+    auto mesh = createMesh(*rig.device, *layout, vertices.data(), sizeof(vertices), indices.data(), 6);
+    REQUIRE(mesh.isOk());
+    return std::move(mesh.value());
+  };
+  const auto glassMesh = quad(.76f, false);
+  const auto sourceMesh = quad(.16f, true);
+  const auto interiorMesh = quad(.9f, false);
+  const auto blockerMesh = quad(.12f, false);
+  const rt::PlanarSurface plane{
+      .triangle = {{{-.76f,-.76f,0}, {.76f,-.76f,0}, {.76f,.76f,0}}},
+      .minimum = {-.76f,-.76f,0}, .maximum = {.76f,.76f,0}};
+  const auto makeUniform = [&](std::size_t size) {
+    auto b = rig.device->createBuffer({.purpose = BufferPurpose::Uniform, .sizeBytes = size});
+    REQUIRE(b.isOk());
+    return std::move(b.value());
+  };
+  auto reflectionUniform = makeUniform(rt::kCameraUniformBufferSizeBytes);
+  auto receiverUniform = makeUniform(rt::kCameraUniformBufferSizeBytes+16);
+
+  struct Frame {
+    PixelBuffer image;
+    std::uint32_t predictedX;
+  };
+  const auto draw = [&](float eyeX, float sourceX, bool enabled, bool occluded = false) {
+    const auto viewMatrix = lookAtMatrixFromForward(0,0,-1,eyeX,0,2);
+    const auto projection = perspectiveMatrixDirect(.95f,1,.05f,80);
+    const CameraMatrices mainCamera{viewMatrix, projection};
+    const auto view = rt::makePlanarView(plane, identityMatrix(), mainCamera, {eyeX,0,2},
+                                        kExtent.width,kExtent.height);
+    REQUIRE(view);
+    auto* base = static_cast<std::byte*>(rig.cameraBuffer->mappedData());
+    std::memset(base,0,rt::kCameraUniformBufferSizeBytes);
+    std::memcpy(base,&mainCamera,sizeof(mainCamera));
+    const rt::CameraWorldPositionData eye{eyeX,0,2};
+    std::memcpy(base+rt::kCameraUniformWorldPositionOffsetBytes,&eye,sizeof(eye));
+    auto* mirror = static_cast<std::byte*>(reflectionUniform->mappedData());
+    auto* sample = static_cast<std::byte*>(receiverUniform->mappedData());
+    std::memcpy(mirror,base,rt::kCameraUniformBufferSizeBytes);
+    std::memcpy(sample,base,rt::kCameraUniformBufferSizeBytes);
+    std::memcpy(mirror,&view->camera,sizeof(view->camera));
+    std::memcpy(mirror+rt::kCameraUniformWorldPositionOffsetBytes,&view->position,sizeof(view->position));
+    std::memcpy(sample+rt::kCameraUniformBufferSizeBytes,view->screenToUv.data(),16);
+    std::vector<DrawItem> primary{
+        {.mesh=&interiorMesh,.material=&interior,.objectToWorld=translationMatrix(0,0,-1)},
+        {.mesh=&glassMesh,.material=&glass,.objectToWorld=identityMatrix(),.planarReceiver=true}};
+    if (occluded) primary.push_back({.mesh=&blockerMesh,.material=&blocker,
+                                     .objectToWorld=translationMatrix(eyeX+(sourceX-eyeX)/5,0,1)});
+    // The second red quad is between the virtual camera and the pane.
+    // Only the positive-z source should survive the oblique near clip.
+    const std::array<DrawItem,2> reflectedItems{{
+        {.mesh=&sourceMesh,.material=&source,.objectToWorld=translationMatrix(sourceX,0,3)},
+        {.mesh=&sourceMesh,.material=&source,.objectToWorld=translationMatrix(.45f,0,-.4f)}}};
+    const rhi::Extent2D extent{view->extent[0],view->extent[1]};
+    auto color = rig.device->createHdrColorTarget({.extent=extent});
+    auto depth = rig.device->createTexture({.extent=extent});
+    REQUIRE((color.isOk() && depth.isOk()));
+    const atlantis::renderer::PlanarReflectionInput planar{*color.value(),*depth.value(),*reflectionUniform,
+        *receiverUniform,*receiver.value(),*rig.outputTransformSampler,4,reflectedItems};
+    return Frame{renderOffscreenItems(rig,primary,{},nullptr,enabled ? &planar : nullptr,
+                     std::array<float,3>{eyeX,0,2}),
+                 static_cast<std::uint32_t>(.5f*kExtent.width*(1+projection[0]*(sourceX-eyeX)/5))};
+  };
+  const auto off = draw(0,-.5f,false);
+  const auto on = draw(0,-.5f,true);
+  const auto moved = draw(0,.75f,true);
+  const auto side = draw(.25f,-.5f,true);
+  const auto covered = draw(0,-.5f,true,true);
+  const auto red = [](const Frame& f, std::uint32_t x) { return pixelAt(f.image,x,kExtent.height/2)[0]; };
+  CHECK(red(on,on.predictedX) > red(off,on.predictedX)+10);
+  CHECK(red(moved,moved.predictedX) > red(moved,on.predictedX)+10);
+  CHECK(red(side,side.predictedX) > red(side,on.predictedX)+10);
+  CHECK(red(covered,on.predictedX) == 0);
+  CHECK(pixelAt(on.image,on.predictedX,kExtent.height/2)[2] == pixelAt(off.image,on.predictedX,kExtent.height/2)[2]);
+  CHECK(red(on,400) == red(off,400));
+  CHECK(firstDifferingByte(off.image,draw(0,-.5f,false).image) == off.image.rgba8.size());
+}
 TEST_CASE("Directional shadow: an occluder casts a shadow onto the ground, and a reference point outside the "
           "footprint stays lit (P10 Group A check 1)",
           "[image_regression][gpu][shadow]") {

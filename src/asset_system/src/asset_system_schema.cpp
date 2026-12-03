@@ -50,8 +50,9 @@ constexpr FieldDescriptor enumField(std::string_view owner, std::string_view nam
           schema::typeId(enumType),     kData, static_cast<std::uint32_t>(offset)};
 }
 
-constexpr TypeDescriptor structType(std::string_view name, std::span<const FieldDescriptor> fields) {
-  return {schema::typeId(name), name, TypeKind::Struct, 1, fields, {}};
+constexpr TypeDescriptor structType(std::string_view name, std::span<const FieldDescriptor> fields,
+                                    std::uint32_t version = 1) {
+  return {schema::typeId(name), name, TypeKind::Struct, version, fields, {}};
 }
 
 constexpr TypeDescriptor enumType(std::string_view name, std::span<const EnumConstantDescriptor> constants) {
@@ -138,6 +139,7 @@ constexpr std::string_view kSceneCameraBloom = "asset_system::scene::CameraBloom
 constexpr std::string_view kSceneRenderable = "asset_system::scene::Renderable";
 constexpr std::string_view kSceneLight = "asset_system::scene::Light";
 constexpr std::string_view kSceneLightKind = "asset_system::scene::LightKind";
+constexpr std::string_view kPlanarReflectionSwitch = "asset_system::scene::PlanarReflectionSwitch";
 constexpr std::string_view kLocalShadowSwitch = "asset_system::scene::LocalShadowSwitch";
 
 constexpr std::array kSceneTransformFields{
@@ -179,6 +181,8 @@ constexpr std::array kSceneRenderableFields{
               offsetof(scene::Renderable, meshAsset), "mesh"),
     primitive(kSceneRenderable, "materialAsset", PrimitiveKind::AssetGuid, kAssetRef | FieldFlags::Optional,
               offsetof(scene::Renderable, materialAsset), "material"),
+    enumField(kSceneRenderable, "planarReflection", kPlanarReflectionSwitch,
+              offsetof(scene::Renderable, planarReflection)),
 };
 
 constexpr std::array kSceneLightFields{
@@ -192,6 +196,11 @@ constexpr std::array kSceneLightFields{
 constexpr std::array kSceneLightKindConstants{
     constant("Directional", scene::LightKind::Directional),
     constant("Point", scene::LightKind::Point),
+};
+
+constexpr std::array kPlanarReflectionSwitchConstants{
+    constant("Off", scene::PlanarReflectionSwitch::Off),
+    constant("On", scene::PlanarReflectionSwitch::On),
 };
 
 constexpr std::array kLocalShadowSwitchConstants{
@@ -210,10 +219,11 @@ constexpr std::array kAssetSystemSchema{
     structType(kSceneCamera, kSceneCameraFields),
     structType(kSceneCameraFog, kSceneCameraFogFields),
     structType(kSceneCameraBloom, kSceneCameraBloomFields),
-    structType(kSceneRenderable, kSceneRenderableFields),
+    structType(kSceneRenderable, kSceneRenderableFields, 2),
     structType(kSceneLight, kSceneLightFields),
     enumType(kSceneLightKind, kSceneLightKindConstants),
     enumType(kLocalShadowSwitch, kLocalShadowSwitchConstants),
+    enumType(kPlanarReflectionSwitch, kPlanarReflectionSwitchConstants),
 };
 
 static_assert(schema::isWellFormed(kAssetSystemSchema));

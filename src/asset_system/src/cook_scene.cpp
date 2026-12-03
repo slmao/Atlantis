@@ -194,6 +194,7 @@ namespace fs = std::filesystem;
 
     ValidatedSceneNode node;
     node.transform = parsedNode.transform;
+    node.planarReflection = parsedNode.planarReflection;
 
     if (parsedNode.camera.has_value()) {
       if (!std::isfinite(parsedNode.camera->fovYRadians) || !std::isfinite(parsedNode.camera->nearZ) ||
@@ -253,7 +254,8 @@ namespace fs = std::filesystem;
   SceneMetadata metadata;
   metadata.assetGuid = assetGuid;
   const bool localShadow = std::ranges::any_of(nodes, [](const auto& node) { return node.light && node.light->castLocalShadow; });
-  metadata.schemaVersion = sceneArtifactSchema(parsed.environment.has_value(), localShadow);
+  const bool planarReflection = std::ranges::any_of(nodes, [](const auto& node) { return node.planarReflection; });
+  metadata.schemaVersion = sceneArtifactSchema(parsed.environment.has_value(), localShadow, planarReflection);
   metadata.nodeCount = static_cast<std::uint32_t>(nodes.size());
   cooked.metadataText = serializeSceneMetadata(metadata);
 

@@ -82,6 +82,7 @@ struct RenderLookResources {
   std::unique_ptr<rhi::Pipeline> diagnosticPipeline;
   std::unique_ptr<renderer::Material> substitutedMaterial;
   RuntimeApplication::LocalShadowReceivers localShadowReceivers;
+  RuntimeApplication::PlanarResources planar;
 };
 
 struct CaptureVariant {
@@ -91,6 +92,7 @@ struct CaptureVariant {
   std::vector<rhi::Pipeline*> pipelines;
   bool omitDirectionalShadowCasters = false;
   std::span<const DrawItem> originalShadowCasters{};
+  std::vector<DrawItem> beforePlanarCulling;
 };
 
 connection::FrameData toFrameData(const FrameLightingData& lighting, const CameraMatrices& camera,
@@ -323,7 +325,20 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     scratch->bloomPipelines = std::move(*localPipelines);
   }
   const auto& bloomPipelines = scratch->bloomPipelines.front() ? scratch->bloomPipelines : bloomPipelines_;
+  const auto planarView = !variants.empty() && planarReceiver_
+      ? preparePlanarReflection(scratch->planar, variants.front().items, camera,
+            extractCameraWorldPosition(variants.front().camera.worldMatrix), extent, true)
+      : std::nullopt;
+  const auto primaryClip = planarView ? cameraViewProjection(camera) : Mat4{};
   for (auto& variant : variants) {
+    if (planarView) {
+      variant.beforePlanarCulling = variant.items;
+      std::erase_if(variant.items, [&](const auto& item) {
+        const auto& bounds = item.mesh->localBounds();
+        return !item.planarReceiver && bounds &&
+            !overlapsPlanarFrustum(primaryClip, item.objectToWorld, bounds->minimum, bounds->maximum);
+      });
+    }
     std::unordered_set<rhi::Pipeline*> distinct;
     const auto add = [&](rhi::Pipeline* p) {
       if (p && distinct.insert(p).second) variant.pipelines.push_back(p);
@@ -334,6 +349,11 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     if (variant.lighting.localShadowPointSlot) add(localShadowCaster_.get());
     for (const auto& item : variant.items) add(variant.lighting.localShadowPointSlot && item.localShadowPipeline
         ? item.localShadowPipeline : &item.material->pipeline());
+    if (planarView) {
+      if (std::ranges::any_of(variant.items, [](const auto& item) { return item.planarReceiver && !item.omitEnvironmentSpecular; }))
+        add(scratch->planar.receiverPipeline.get());
+      for (const auto& item : scratch->planar.reflectedItems) add(item.planarProducerPipeline);
+    }
     if (variant.camera.camera.bloom.strength > 0.0f)
       for (const auto& p : bloomPipelines) add(p.get());
     const auto checked = device_->checkIsolatedBindings(variant.pipelines);
@@ -377,6 +397,8 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     const auto& active = variant.camera;
     writeLookUniforms(*scratch, camera, variant.lighting, active,
         environmentLightingResources_ ? &environmentLightingResources_->irradianceSh : nullptr);
+    std::optional<renderer::PlanarReflectionInput> planar;
+    if (planarView) planar.emplace(writePlanarReflection(scratch->planar, *planarView, *scratch->camera));
     auto commands = device_->createIsolatedCommandList(variant.pipelines);
     if (commands.isErr()) return E::CaptureFailed;
     std::optional<renderer::BloomInput> bloom;
@@ -386,17 +408,19 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
       for (std::size_t p = 0; p < bloomPipelines.size(); ++p) bloom->pipelines[p] = bloomPipelines[p].get();
     }
     const auto position = extractCameraWorldPosition(active.worldMatrix);
+    const auto fullItems = variant.beforePlanarCulling.empty()
+        ? std::span(variant.items) : std::span(variant.beforePlanarCulling);
+    const auto localCasters = variant.originalShadowCasters.empty() ? fullItems : variant.originalShadowCasters;
     const auto casters = variant.omitDirectionalShadowCasters || variant.lighting.directionalLightCount == 0
-        ? std::span<const DrawItem>{}
-        : (variant.originalShadowCasters.empty() ? std::span(variant.items) : variant.originalShadowCasters);
-    const auto localCasters = variant.originalShadowCasters.empty() ? std::span(variant.items) : variant.originalShadowCasters;
+        ? std::span<const DrawItem>{} : localCasters;
     const auto localShadow = localShadowInput(variant.lighting, scratch->localShadow.get(), localCasters);
     renderer_.drawFrame(*commands.value(), *scratch->target, *scratch->depth, *scratch->camera, variant.items,
         rhi::ResourceState::TransferSource, *scratch->hdr, *fullscreenTriangleVertexBuffer_,
         *fullscreenTriangleIndexBuffer_, *output, *outputTransformSampler_, active.camera.exposureCompensationEv,
         environment ? &*environment : nullptr, skyPipeline_.get(), *scratch->shadow,
         *shadowMapSampler_, *shadowCastPipeline_, *scratch->shadowSpace, casters,
-        std::array{position.x, position.y, position.z}, bloom ? &*bloom : nullptr, localShadow ? &*localShadow : nullptr);
+        std::array{position.x, position.y, position.z}, bloom ? &*bloom : nullptr, localShadow ? &*localShadow : nullptr,
+        planar ? &*planar : nullptr);
     if (!recordLookReadback(*commands.value(), *scratch->target, *scratch->readback))
       return E::CaptureFailed;
     const auto submitted = device_->submit(std::move(commands.value()), *scratch->target);
@@ -1000,6 +1024,7 @@ std::vector<DrawItem> RuntimeApplication::assembleCaptureDrawItems(
     }
     DrawItem item;
     item.mesh = &meshResourceMap_.at(renderable.renderable.meshAsset);
+    item.planarReceiver = isPlanarReceiver(renderable);
     item.material = resolvedMaterial;
     item.objectToWorld = renderable.worldMatrix;
     if (inputOrdinal && &renderable == &renderables[*inputOrdinal]) *trackedOrdinal = drawItems.size();
@@ -1112,6 +1137,14 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
       buildClusterLightData(lighting.value(), camera.value());
   std::memcpy(cameraData + kCameraUniformClusterOffsetBytes / sizeof(float), &clusterLightData, sizeof(clusterLightData));
 
+  PlanarResources planarScratch;
+  std::optional<renderer::PlanarReflectionInput> planar;
+  if (planarReceiver_) {
+    const auto view = preparePlanarReflection(planarScratch, drawItems, camera.value(), *cameraWorldPositionData,
+                                             extent, false, true);
+    if (view) planar.emplace(writePlanarReflection(planarScratch, *view, *cameraBuffer_));
+  }
+
   std::optional<atlantis::renderer::EnvironmentLighting> environmentLightingView;
   if (environmentLightingResources_.has_value()) {
     environmentLightingView.emplace(environmentLightingResources_->borrowedView());
@@ -1150,7 +1183,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
                       *shadowMap_, *shadowMapSampler_, *shadowCastPipeline_, *shadowLightSpaceBuffer_,
                       hasDirectionalLight ? std::span<const DrawItem>(drawItems) : std::span<const DrawItem>(),
                       cameraWorldPosition, bloomInput.has_value() ? &*bloomInput : nullptr,
-                      localShadow ? &*localShadow : nullptr);
+                      localShadow ? &*localShadow : nullptr, planar ? &*planar : nullptr);
   if (overlayList) {
     static_cast<void>(drawViewportOverlayInto(*commandList.value(), *target, sceneEnd, ResourceState::TransferSource,
                                               camera.value(), *overlayList));

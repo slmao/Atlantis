@@ -17,6 +17,7 @@ struct ValidatedSceneNode {
   std::optional<DecodedCamera> camera;
   std::optional<DecodedRenderable> renderable;
   std::optional<DecodedLight> light;  // Spec 0019 D3
+  bool planarReflection = false;
 };
 
 class ValidatedSceneData;
@@ -63,6 +64,7 @@ class ValidatedSceneData {
   [[nodiscard]] std::optional<std::size_t> activeCameraIndex() const noexcept { return activeCameraIndex_; }
   [[nodiscard]] std::optional<AssetGuid> environment() const noexcept { return environment_; }
   [[nodiscard]] std::optional<std::size_t> localShadowLightIndex() const noexcept { return localShadowLightIndex_; }
+  [[nodiscard]] std::optional<std::size_t> planarReflectionIndex() const noexcept { return planarReflectionIndex_; }
   // Plan 0047 P17 (ADR-0097 D5): the node's persistent identity. Decoding
   // guarantees one per node, non-nil and unique within the scene.
   [[nodiscard]] const EntityGuid& entityGuid(std::size_t index) const noexcept { return entityGuids_[index]; }
@@ -82,18 +84,20 @@ class ValidatedSceneData {
 
   ValidatedSceneData(std::vector<ValidatedSceneNode> nodes, std::vector<std::optional<std::size_t>> parents,
                       std::optional<std::size_t> activeCameraIndex, std::vector<EntityGuid> entityGuids,
-                      std::optional<AssetGuid> environment = {}, std::optional<std::size_t> localShadowLightIndex = {})
+                      std::optional<AssetGuid> environment = {}, std::optional<std::size_t> localShadowLightIndex = {},
+                      std::optional<std::size_t> planarReflectionIndex = {})
       : nodes_(std::move(nodes)),
         parents_(std::move(parents)),
         activeCameraIndex_(activeCameraIndex),
         environment_(environment),
-        localShadowLightIndex_(localShadowLightIndex), entityGuids_(std::move(entityGuids)) {}
+        localShadowLightIndex_(localShadowLightIndex), planarReflectionIndex_(planarReflectionIndex), entityGuids_(std::move(entityGuids)) {}
 
   std::vector<ValidatedSceneNode> nodes_;
   std::vector<std::optional<std::size_t>> parents_;
   std::optional<std::size_t> activeCameraIndex_;
   std::optional<AssetGuid> environment_;
   std::optional<std::size_t> localShadowLightIndex_;
+  std::optional<std::size_t> planarReflectionIndex_;
   std::vector<EntityGuid> entityGuids_;
 };
 

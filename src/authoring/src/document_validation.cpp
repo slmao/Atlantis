@@ -190,6 +190,15 @@ class GuidIndex {
         if (point ? !(node.light->range > 0.0f) : node.light->range != 0.0f) return ac::Error::LightRangeMatchesKind;
       }
       return std::nullopt;
+    case scene::Constraint::PlanarReflectionSelection: {
+      bool selected = false;
+      for (const auto& node : document.nodes) {
+        if (!node.renderable || node.renderable->planarReflection == scene::PlanarReflectionSwitch::Off) continue;
+        if (selected || !node.renderable->materialAsset) return ac::Error::FieldOutOfDomain;
+        selected = true;
+      }
+      return std::nullopt;
+    }
     case scene::Constraint::LocalShadowSelection: {
       bool selected = false;
       for (const auto& node : document.nodes) {

@@ -98,6 +98,20 @@ function(atlantis_add_slang_shader_pair)
         "${CMAKE_SOURCE_DIR}/shaders/common/local_shadow.slang")
     set_property(GLOBAL APPEND PROPERTY ATLANTIS_LOCAL_SHADOW_SHADER_TARGETS "${variant}_shaders")
   endif()
+  if(ARG_EXPECTED_CONTRACT MATCHES "^pbr-(direct-lit|ibl)(-|$)" AND NOT ARG_EXPECTED_CONTRACT MATCHES "without-specular$")
+    set(variant "planar_${ARG_NAME}")
+    set(wrapper "${CMAKE_BINARY_DIR}/generated/shaders/${variant}.slang")
+    file(GENERATE OUTPUT "${wrapper}"
+      CONTENT "#define ATLANTIS_PLANAR_REFLECTION 1\n#include \"${ARG_SOURCE}\"\n")
+    atlantis_add_slang_shader_pair(
+      NAME "${variant}" SOURCE "${wrapper}"
+      VERTEX_ENTRY "${ARG_VERTEX_ENTRY}" FRAGMENT_ENTRY "${ARG_FRAGMENT_ENTRY}"
+      OUTPUT_DIR "${CMAKE_BINARY_DIR}/shaders/planar_reflection"
+      EXPECTED_CONTRACT "planar-reflection:${ARG_EXPECTED_CONTRACT}"
+      SOURCE_DEPENDENCY "${ARG_SOURCE}" ${ARG_SOURCE_DEPENDENCY}
+        "${CMAKE_SOURCE_DIR}/shaders/common/planar_reflection.slang")
+    set_property(GLOBAL APPEND PROPERTY ATLANTIS_PLANAR_REFLECTION_SHADER_TARGETS "${variant}_shaders")
+  endif()
 endfunction()
 
 # Known, human-reviewed multi-config behavior (Plan 0008 Section 7/9's

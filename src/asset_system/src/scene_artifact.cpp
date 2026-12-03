@@ -93,20 +93,26 @@ std::vector<std::byte> encodeSceneArtifact(const std::vector<ValidatedSceneNode>
     return node.light && node.light->castLocalShadow;
   });
   const bool hasLocalShadow = selected != nodes.end();
-  const auto extensionSize = (environment ? environment->bytes.size() : 0) + (hasLocalShadow ? 4 : 0);
+  const auto receiver = std::ranges::find_if(nodes, [](const auto& node) { return node.planarReflection; });
+  const bool hasPlanarReflection = receiver != nodes.end();
+  const auto extensionSize = (environment ? environment->bytes.size() : 0) +
+      (hasLocalShadow ? 4 : 0) + (hasPlanarReflection ? 4 : 0);
   out.reserve(kSceneArtifactHeaderSizeBytes + extensionSize + nodes.size() * kSceneArtifactNodeRecordSizeBytes);
 
   for (char c : kMagic) out.push_back(static_cast<std::byte>(c));
-  const auto schemaVersion = sceneArtifactSchema(environment.has_value(), hasLocalShadow);
+  const auto schemaVersion = sceneArtifactSchema(environment.has_value(), hasLocalShadow, hasPlanarReflection);
   appendU32LE(out, schemaVersion);
   appendU32LE(out, static_cast<std::uint32_t>(nodes.size()));
   appendU32LE(out, activeCameraIndex.has_value() ? 1U : 0U);
   appendU32LE(out, activeCameraIndex.has_value() ? static_cast<std::uint32_t>(*activeCameraIndex) : 0U);
   // In v9 the header extension word holds the environment-present flag;
   // the required selected node index follows any environment GUID.
-  appendU32LE(out, hasLocalShadow ? (environment ? 1U : 0U) : (environment ? kSceneEnvironmentSemanticVersion : 0U));
+  const std::uint32_t flags = (environment ? 1U : 0U) | (hasLocalShadow ? 2U : 0U);
+  appendU32LE(out, hasPlanarReflection ? flags
+      : hasLocalShadow ? (flags & 1U) : (environment ? kSceneEnvironmentSemanticVersion : 0U));
   if (environment) out.insert(out.end(), environment->bytes.begin(), environment->bytes.end());
   if (hasLocalShadow) appendU32LE(out, static_cast<std::uint32_t>(selected - nodes.begin()));
+  if (hasPlanarReflection) appendU32LE(out, static_cast<std::uint32_t>(receiver - nodes.begin()));
 
   for (std::size_t i = 0; i < nodes.size(); ++i) {
     const ValidatedSceneNode& node = nodes[i];
@@ -178,12 +184,14 @@ atlantis::Result<DecodedSceneArtifact, SceneArtifactDecodeError> decodeSceneArti
 
   const std::uint32_t schemaVersion = readU32LE(bytes.data() + 4);
   const std::uint32_t extension = readU32LE(bytes.data() + 20);
-  const bool hasLocalShadow = schemaVersion == kSceneLocalShadowArtifactSchemaVersion;
+  const bool hasPlanarReflection = schemaVersion == kScenePlanarReflectionArtifactSchemaVersion;
+  const bool localShadowVersion = schemaVersion == kSceneLocalShadowArtifactSchemaVersion;
+  const bool hasLocalShadow = localShadowVersion || (hasPlanarReflection && (extension & 2U) != 0);
   const bool environmentVersion = schemaVersion == kSceneEnvironmentArtifactSchemaVersion;
-  const bool hasEnvironment = environmentVersion || (hasLocalShadow && extension == 1U);
-  if ((!hasLocalShadow && !environmentVersion && schemaVersion != kSceneArtifactSchemaVersion) ||
+  const bool hasEnvironment = environmentVersion || ((localShadowVersion || hasPlanarReflection) && (extension & 1U) != 0);
+  if ((!hasPlanarReflection && !localShadowVersion && !environmentVersion && schemaVersion != kSceneArtifactSchemaVersion) ||
       (environmentVersion && extension != kSceneEnvironmentSemanticVersion) ||
-      (hasLocalShadow && extension > 1U)) {
+      (localShadowVersion && extension > 1U) || (hasPlanarReflection && extension > 3U)) {
     return ResultT::Err(SceneArtifactDecodeError::UnknownSchemaVersion);
   }
 
@@ -191,7 +199,8 @@ atlantis::Result<DecodedSceneArtifact, SceneArtifactDecodeError> decodeSceneArti
   const std::uint32_t hasActiveCameraFlag = readU32LE(bytes.data() + 12);
   const std::uint32_t activeCameraIndexRaw = readU32LE(bytes.data() + 16);
   const auto localShadowOffset = kSceneArtifactHeaderSizeBytes + (hasEnvironment ? GuidBytes{}.size() : 0);
-  const auto headerSize = localShadowOffset + (hasLocalShadow ? 4 : 0);
+  const auto planarReflectionOffset = localShadowOffset + (hasLocalShadow ? 4 : 0);
+  const auto headerSize = planarReflectionOffset + (hasPlanarReflection ? 4 : 0);
 
   // Step 3: EmptyScene, re-checked independently of the cooker.
   if (nodeCount == 0) return ResultT::Err(SceneArtifactDecodeError::EmptyScene);
@@ -390,6 +399,15 @@ atlantis::Result<DecodedSceneArtifact, SceneArtifactDecodeError> decodeSceneArti
     }
     decoded.nodes[selected].light->castLocalShadow = true;
     decoded.localShadowLightIndex = selected;
+  }
+  if (hasPlanarReflection) {
+    const auto index = readU32LE(bytes.data() + planarReflectionOffset);
+    if (index >= decoded.nodes.size() || !decoded.nodes[index].renderable ||
+        !decoded.nodes[index].renderable->materialAsset) {
+      return ResultT::Err(SceneArtifactDecodeError::MaterialWithoutRenderable);
+    }
+    decoded.nodes[index].planarReflection = true;
+    decoded.planarReflectionIndex = index;
   }
 
   // Spec 0074: keep prior artifact errors ahead of these enforcement repairs;

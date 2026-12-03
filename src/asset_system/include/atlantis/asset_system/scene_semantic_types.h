@@ -63,9 +63,12 @@ struct Light {
 
 // Authoring references are AssetGuids (ADR-0097); the artifact carries their
 // AssetId keys as a projection (Spec 0049 R5).
+enum class PlanarReflectionSwitch { Off, On };
+
 struct Renderable {
   AssetGuid meshAsset;
   std::optional<AssetGuid> materialAsset;
+  PlanarReflectionSwitch planarReflection = PlanarReflectionSwitch::Off;
   friend bool operator==(const Renderable&, const Renderable&) = default;
 };
 

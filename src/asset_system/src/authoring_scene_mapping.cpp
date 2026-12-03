@@ -130,7 +130,10 @@ atlantis::Result<AuthoringScene, SceneMappingError> toAuthoringScene(const Parse
     if (parsed.materialAsset.has_value() && !parsed.meshAsset.has_value()) {
       return ResultT::Err(SceneMappingError::MaterialWithoutMesh);
     }
-    if (parsed.meshAsset.has_value()) node.renderable = Renderable{*parsed.meshAsset, parsed.materialAsset};
+    if (parsed.meshAsset.has_value()) {
+      node.renderable = Renderable{*parsed.meshAsset, parsed.materialAsset,
+          parsed.planarReflection ? PlanarReflectionSwitch::On : PlanarReflectionSwitch::Off};
+    }
     if (parsed.light.has_value()) node.light = toSemantic(*parsed.light);
     scene.nodes.push_back(std::move(node));
   }
@@ -174,6 +177,7 @@ atlantis::Result<ParsedSceneSource, SceneMappingError> toParsedSceneSource(const
     if (node.renderable.has_value()) {
       parsed.meshAsset = node.renderable->meshAsset;
       parsed.materialAsset = node.renderable->materialAsset;
+      parsed.planarReflection = node.renderable->planarReflection == PlanarReflectionSwitch::On;
     }
     if (node.light.has_value()) parsed.light = toDecoded(*node.light);
     source.nodes.push_back(std::move(parsed));

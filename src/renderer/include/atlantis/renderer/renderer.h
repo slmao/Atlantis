@@ -42,6 +42,17 @@ struct LocalShadowInput {
   std::span<const DrawItem> casters;
 };
 
+struct PlanarReflectionInput {
+  rhi::HdrColorTarget& color;
+  rhi::Texture& depth;
+  rhi::Buffer& reflectedCamera;
+  rhi::Buffer& receiverCamera;
+  rhi::Pipeline& receiverPipeline;
+  rhi::Sampler& sampler;
+  std::uint32_t textureBinding;
+  std::span<const DrawItem> reflectedItems;
+};
+
 [[nodiscard]] bool intersectsPointLightRange(const DrawItem& item, const std::array<float, 3>& position,
                                              float range);
 
@@ -179,7 +190,8 @@ class Renderer {
                  atlantis::rhi::Pipeline& shadowCastPipeline, atlantis::rhi::Buffer& shadowLightSpaceBuffer,
                  std::span<const DrawItem> shadowCasterDrawItems,
                  const std::optional<std::array<float, 3>>& cameraWorldPosition = std::nullopt,
-                 const BloomInput* bloom = nullptr, const LocalShadowInput* localShadow = nullptr);
+                 const BloomInput* bloom = nullptr, const LocalShadowInput* localShadow = nullptr,
+                 const PlanarReflectionInput* planar = nullptr);
 
   // Records a capture-only color and depth pass, leaving color ready for readback.
   // The caller owns and settles the command list and its bindings (ADR-0194).

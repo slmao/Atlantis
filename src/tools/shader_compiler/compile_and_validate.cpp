@@ -166,6 +166,9 @@ void logDiagnostics(const std::string& toolLabel, const std::string& diagnostics
   constexpr std::string_view localShadowPrefix = "local-shadow:";
   const bool localShadow = requestedContract.starts_with(localShadowPrefix);
   if (localShadow) requestedContract.remove_prefix(localShadowPrefix.size());
+  constexpr std::string_view planarPrefix = "planar-reflection:";
+  const bool planar = requestedContract.starts_with(planarPrefix);
+  if (planar) requestedContract.remove_prefix(planarPrefix.size());
   const auto base = specularDiagnosticBaseContract(requestedContract);
   const auto expectedContract = base.empty() ? requestedContract : base;
   std::vector<DescriptorBinding> fullContract;
@@ -246,7 +249,7 @@ void logDiagnostics(const std::string& toolLabel, const std::string& diagnostics
     std::cerr << "atlantis_shader_compiler: unknown --expected-contract value '" << expectedContract << "'\n";
     return false;
   }
-  if (localShadow) {
+  if (localShadow || planar) {
     std::uint32_t nextBinding = 0;
     for (const auto& binding : fullContract) nextBinding = (std::max)(nextBinding, binding.binding + 1);
     fullContract.push_back({.set = 0, .binding = nextBinding,
@@ -537,6 +540,8 @@ int compileAndValidate(const CompileAndValidateRequest& request) {
   std::string_view originalContract = request.expectedContract;
   constexpr std::string_view localShadowPrefix = "local-shadow:";
   if (originalContract.starts_with(localShadowPrefix)) originalContract.remove_prefix(localShadowPrefix.size());
+  constexpr std::string_view planarPrefix = "planar-reflection:";
+  if (originalContract.starts_with(planarPrefix)) originalContract.remove_prefix(planarPrefix.size());
   const auto specularBase = specularDiagnosticBaseContract(originalContract);
   const std::string layoutContract(specularBase.empty() ? originalContract : specularBase);
   bool validationOk =

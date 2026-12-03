@@ -1,9 +1,9 @@
 # ADR-0208 — A Clipped RenderGraph View for One Planar Glass Receiver
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-03
 - **Deciders:** Atlantis maintainers
-- **Acceptance:** Pending
+- **Acceptance:** Maintainer joint approval following [PR #494](https://github.com/slmao/Atlantis/pull/494), merged as `95296d74` on 2026-12-03.
 - **Related Spec:** [Spec 0165](../specs/0165-single-pane-planar-reflection.md)
 
 ## Context

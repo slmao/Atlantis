@@ -66,6 +66,9 @@ struct CameraUniform {
     uint4 clusterGrid;
     float4 clusterSlicing;
     uint4 clusterMasks[672];
+#ifdef ATLANTIS_PLANAR_REFLECTION
+    float4 planarScreenToUv;
+#endif
 };
 
 [[vk::binding(0, 0)]]
@@ -112,7 +115,7 @@ Sampler2D shadowMapSampler;
 [[vk::binding(5, 0)]]
 Sampler2D emissiveSampler;
 
-#ifdef ATLANTIS_LOCAL_SHADOW
+#if defined(ATLANTIS_LOCAL_SHADOW) || defined(ATLANTIS_PLANAR_REFLECTION)
 #if defined(ATLANTIS_OCCLUSION) && defined(ATLANTIS_METALLIC_ROUGHNESS)
 #define ATLANTIS_LOCAL_SHADOW_BINDING 8
 #elif defined(ATLANTIS_OCCLUSION)
@@ -120,7 +123,11 @@ Sampler2D emissiveSampler;
 #else
 #define ATLANTIS_LOCAL_SHADOW_BINDING 6
 #endif
+#ifdef ATLANTIS_LOCAL_SHADOW
 #include "../common/local_shadow.slang"
+#else
+#include "../common/planar_reflection.slang"
+#endif
 #endif
 
 static const float kPointLightDistanceEpsilon = 1e-4;
@@ -372,6 +379,9 @@ float4 fragmentMain(Varying input) : SV_Target {
     float3 R = reflect(-V, N);
     float lod = roughness * (kSpecularMipCount - 1.0);
     float3 prefiltered = environmentSampler.SampleLevel(R, lod).rgb;
+#ifdef ATLANTIS_PLANAR_REFLECTION
+    prefiltered = planarReflection(input.position.xy, prefiltered);
+#endif
     float2 dfg = dfgLutSampler.Sample(float2(NdotV, roughness)).rg;
     float3 specularIbl = prefiltered * (F0 * dfg.x + dfg.y);
 #endif

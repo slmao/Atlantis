@@ -30,6 +30,8 @@ constexpr std::string_view kPrefabVersionLine = "atlantis_scene_source_version: 
 constexpr std::string_view kPrefabBaselineVersionLine = "atlantis_scene_source_version: 10";
 constexpr std::string_view kEnvironmentVersionLine = "atlantis_scene_source_version: 11";
 constexpr std::string_view kLocalShadowVersionLine = "atlantis_scene_source_version: 12";
+constexpr std::string_view kPlanarReflectionVersionLine = "atlantis_scene_source_version: 13";
+constexpr std::string_view kPlanarReflectionToken = "planar_reflection=1";
 constexpr std::string_view kLocalShadowToken = "local_shadow=1";
 constexpr std::string_view kEnvironmentPrefix = "environment: ";
 constexpr std::string_view kPrefabPrefix = "prefab=";
@@ -189,12 +191,14 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
 
   if (lineIndex >= lines.size() || (lines[lineIndex] != kVersionLine && lines[lineIndex] != kLegacyVersionLine &&
                                   lines[lineIndex] != kPrefabVersionLine && lines[lineIndex] != kPrefabBaselineVersionLine &&
-                                  lines[lineIndex] != kEnvironmentVersionLine && lines[lineIndex] != kLocalShadowVersionLine)) {
+                                  lines[lineIndex] != kEnvironmentVersionLine && lines[lineIndex] != kLocalShadowVersionLine &&
+                                  lines[lineIndex] != kPlanarReflectionVersionLine)) {
     return ResultT::Err(SceneSourceParseError::UnknownSourceVersion);
   }
   const bool legacy = lines[lineIndex] == kLegacyVersionLine;
   const bool hasEnvironment = lines[lineIndex] == kEnvironmentVersionLine;
-  const bool supportsLocalShadow = lines[lineIndex] == kLocalShadowVersionLine;
+  const bool supportsPlanarReflection = lines[lineIndex] == kPlanarReflectionVersionLine;
+  const bool supportsLocalShadow = supportsPlanarReflection || lines[lineIndex] == kLocalShadowVersionLine;
   const bool supportsBaseline = hasEnvironment || supportsLocalShadow || lines[lineIndex] == kPrefabBaselineVersionLine;
   const bool supportsOrigin = supportsBaseline || lines[lineIndex] == kPrefabVersionLine;
   ++lineIndex;
@@ -368,6 +372,10 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
     }
 
     ParsedSceneNode node;
+    if (supportsPlanarReflection && tokens.size() == 14 && tokens.back() == kPlanarReflectionToken) {
+      node.planarReflection = true;
+      tokens.pop_back();
+    }
     node.entityGuid = entityGuid;
     node.name = std::move(name);
     node.prefabOrigin = prefabOrigin;
@@ -587,6 +595,8 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
   if (directionalCount > 1 || pointCount > kMaxPointLightsPerScene) {
     return ResultT::Err(SceneSourceParseError::TooManyLights);
   }
+  if (std::ranges::count_if(parsed.nodes, [](const auto& node) { return node.planarReflection; }) > 1)
+    return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
   if (localShadowCount > 1) return ResultT::Err(SceneSourceParseError::InvalidLocalShadowSelection);
 
   if (lineIndex != lines.size()) return ResultT::Err(SceneSourceParseError::TrailingContent);
@@ -596,7 +606,9 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
 
 std::string serializeSceneSource(const ParsedSceneSource& source) {
   std::string out;
-  if (std::ranges::any_of(source.nodes, [](const auto& node) { return node.light && node.light->castLocalShadow; }))
+  if (std::ranges::any_of(source.nodes, [](const auto& node) { return node.planarReflection; }))
+    out += kPlanarReflectionVersionLine;
+  else if (std::ranges::any_of(source.nodes, [](const auto& node) { return node.light && node.light->castLocalShadow; }))
     out += kLocalShadowVersionLine;
   else if (source.environment)
     out += kEnvironmentVersionLine;
@@ -707,6 +719,10 @@ std::string serializeSceneSource(const ParsedSceneSource& source) {
       }
     }
 
+    if (node.planarReflection) {
+      out += ' ';
+      out += kPlanarReflectionToken;
+    }
     out += '\n';
   }
 

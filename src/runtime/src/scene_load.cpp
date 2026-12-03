@@ -51,7 +51,8 @@ using atlantis::asset_system::CatalogAssetType;
     case CatalogAssetType::Scene:
       return schema == atlantis::asset_system::kSceneArtifactSchemaVersion ||
              schema == atlantis::asset_system::kSceneEnvironmentArtifactSchemaVersion ||
-             schema == atlantis::asset_system::kSceneLocalShadowArtifactSchemaVersion;
+             schema == atlantis::asset_system::kSceneLocalShadowArtifactSchemaVersion ||
+             schema == atlantis::asset_system::kScenePlanarReflectionArtifactSchemaVersion;
     case CatalogAssetType::Environment:
       return schema == atlantis::asset_system::kEnvironmentArtifactSchemaVersion;
     case CatalogAssetType::GltfImport:
@@ -85,6 +86,7 @@ using atlantis::asset_system::CatalogAssetType;
 // dependencies, before any World exists.
 struct LoadedScene {
   atlantis::asset_system::ValidatedSceneData scene;
+  std::optional<PlanarSurface> planarSurface;
   std::unordered_map<atlantis::asset_system::AssetId, atlantis::renderer::Mesh> meshResourceMap;
   std::unordered_map<atlantis::asset_system::AssetId, atlantis::asset_system::MaterialAssetData> materialDataMap;
   std::unordered_map<atlantis::asset_system::AssetId, atlantis::asset_system::TextureAssetData> textureDataMap;
@@ -95,6 +97,7 @@ struct LoadedScene {
 // and everything of that `loaded` lacks, loaded. With no `loaded` (the
 // startup path) every reference is loaded, exactly as before the split.
 struct LoadedDependencies {
+  std::optional<PlanarSurface> planarSurface;
   std::unordered_map<atlantis::asset_system::AssetId, atlantis::renderer::Mesh> meshResourceMap;
   std::unordered_map<atlantis::asset_system::AssetId, atlantis::asset_system::MaterialAssetData> materialDataMap;
   std::unordered_map<atlantis::asset_system::AssetId, atlantis::asset_system::TextureAssetData> textureDataMap;
@@ -406,6 +409,30 @@ struct LoadedDependencies {
     materialDataMap.emplace(distinctMaterialIds[i], materialAssetData);
   }
 
+  if (const auto index = scene.planarReflectionIndex()) {
+    const auto& receiver = *scene.node(*index).renderable;
+    const auto material = *receiver.materialAsset;
+    const auto candidate = materialDataMap.find(material);
+    const auto& recipe = candidate != materialDataMap.end() ? candidate->second : loaded->materials.at(material);
+    if (recipe.kind != asset_system::MaterialKind::PbrDirectLit || recipe.alphaMode != asset_system::MaterialAlphaMode::Blend) {
+      ATLANTIS_LOG_ERROR("Planar reflection requires a Blend PBR material");
+      return ResultT::Err(RuntimeInitError::SceneDependencyLoadFailed);
+    }
+    const auto record = resolveDependency(catalog, receiver.meshAsset, CatalogAssetType::Mesh);
+    if (record.isErr()) return ResultT::Err(record.error());
+    const auto mesh = asset_system::loadStaticMeshAsset(record.value()->artifact, record.value()->metadata);
+    if (mesh.isErr()) return ResultT::Err(RuntimeInitError::SceneDependencyLoadFailed);
+    const auto& data = mesh.value();
+    const auto geometry = data.indexType() == asset_system::MeshIndexType::Uint32
+        ? detail::buildPickGeometry(vertexInputLayout, data.vertexBytes(), data.indices32())
+        : detail::buildPickGeometry(vertexInputLayout, data.vertexBytes(), data.indices());
+    out.planarSurface = findPlanarSurface(geometry);
+    if (!out.planarSurface) {
+      ATLANTIS_LOG_ERROR("Planar reflection requires one consistently wound coplanar mesh");
+      return ResultT::Err(RuntimeInitError::SceneDependencyLoadFailed);
+    }
+  }
+
   return ResultT::Ok(std::move(out));
 }
 
@@ -415,6 +442,16 @@ std::optional<atlantis::world::ecs::EntityId> resolveLocalShadowLight(
     const atlantis::asset_system::ValidatedSceneData& scene, const atlantis::world::BakedScene& baked) {
   const auto index = scene.localShadowLightIndex();
   return index ? baked.entities.find(scene.entityGuid(*index)) : std::nullopt;
+}
+
+static std::optional<PlanarReceiver> resolvePlanarReceiver(const asset_system::ValidatedSceneData& scene,
+    const world::BakedScene& baked, const std::optional<PlanarSurface>& surface) {
+  if (!surface) return {};
+  const auto index = *scene.planarReflectionIndex();
+  const auto entity = baked.entities.find(scene.entityGuid(index));
+  if (!entity) return {};
+  const auto& renderable = *scene.node(index).renderable;
+  return PlanarReceiver{*entity, renderable.meshAsset, *renderable.materialAsset, *surface};
 }
 
 Result<asset_system::ValidatedSceneData, RuntimeInitError> decodeCatalogScene(
@@ -436,7 +473,7 @@ Result<asset_system::ValidatedSceneData, RuntimeInitError> decodeCatalogScene(
   }
   const auto environment = sceneResult.value().environment();
   const auto expectedSchema = asset_system::sceneArtifactSchema(environment.has_value(),
-      sceneResult.value().localShadowLightIndex().has_value());
+      sceneResult.value().localShadowLightIndex().has_value(), sceneResult.value().planarReflectionIndex().has_value());
   if (sceneRecord->artifactSchema != expectedSchema)
     return ResultT::Err(RuntimeInitError::UnsupportedArtifactSchema);
   std::size_t environmentEdges = 0;
@@ -483,7 +520,7 @@ namespace {
   auto dependencies = loadDependencies(*catalog, scene, nullptr, device, vertexInputLayout, config.retainPickGeometry);
   if (dependencies.isErr()) return ResultT::Err(dependencies.error());
   LoadedDependencies& parts = dependencies.value();
-  return ResultT::Ok(LoadedScene{std::move(scene), std::move(parts.meshResourceMap), std::move(parts.materialDataMap),
+  return ResultT::Ok(LoadedScene{std::move(scene), parts.planarSurface, std::move(parts.meshResourceMap), std::move(parts.materialDataMap),
                                   std::move(parts.textureDataMap), std::move(parts.pickGeometry)});
 }
 
@@ -501,6 +538,7 @@ atlantis::Result<SceneLoadOutcome, RuntimeInitError> loadAndBakeScene(
   // (f) Bake -- infallible (Spec 0051 ruling Q5 E1): the Runtime World.
   atlantis::world::BakedScene baked = atlantis::world::bakeScene(parts.scene);
   const auto localShadowLight = resolveLocalShadowLight(parts.scene, baked);
+  const auto receiver = resolvePlanarReceiver(parts.scene, baked, parts.planarSurface);
 
   // (g) Publish -- the caller (RuntimeApplication::initializeSteps())
   //     performs the actual scene_.emplace()/meshResourceMap_ = ...
@@ -509,7 +547,7 @@ atlantis::Result<SceneLoadOutcome, RuntimeInitError> loadAndBakeScene(
   //     any caller-owned state until this Ok() is actually consumed.
   return ResultT::Ok(SceneLoadOutcome{std::move(baked), std::move(parts.meshResourceMap),
                                        std::move(parts.materialDataMap), std::move(parts.textureDataMap),
-                                       config.sceneAsset, std::move(parts.pickGeometry), localShadowLight});
+                                       config.sceneAsset, std::move(parts.pickGeometry), localShadowLight, receiver});
 }
 
 atlantis::Result<SceneReloadOutcome, RuntimeInitError> loadSceneForReload(
@@ -532,10 +570,11 @@ atlantis::Result<SceneReloadOutcome, RuntimeInitError> loadSceneForReload(
   LoadedDependencies& parts = dependencies.value();
   auto baked = atlantis::world::bakeScene(scene);
   const auto localShadowLight = resolveLocalShadowLight(scene, baked);
+  const auto receiver = resolvePlanarReceiver(scene, baked, parts.planarSurface);
   return ResultT::Ok(SceneReloadOutcome{std::move(baked), std::move(parts.meshResourceMap),
                                          std::move(parts.pickGeometry), std::move(parts.materialDataMap),
                                          std::move(parts.textureDataMap), std::move(parts.meshIds),
-                                         std::move(parts.materialIds), std::move(parts.textureIds), localShadowLight});
+                                         std::move(parts.materialIds), std::move(parts.textureIds), localShadowLight, receiver});
 }
 
 }  // namespace atlantis::runtime

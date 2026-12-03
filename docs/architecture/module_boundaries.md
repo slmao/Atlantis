@@ -1838,3 +1838,10 @@ no shared "Tools library" API is assumed here.
 **Extension points:** left to individual tool specs as they're proposed.
 Whether Tools runs on the same target platforms as the engine (Windows/
 Android) or is desktop-only (Windows) tooling is not decided here.
+
+Spec 0165 adds one optional planar Blend PBR receiver per scene. Runtime
+validates its cooked mesh and material, resolves the marked occurrence in the
+current scene generation, and prepares a clipped aperture camera. Renderer
+records its HDR/depth producer and the receiving draw in the normal RenderGraph.
+Viewport and independent captures own distinct reflection resources. See
+[ADR-0208](../adr/0208-single-pane-planar-reflection.md).

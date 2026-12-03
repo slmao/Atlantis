@@ -166,6 +166,10 @@ struct Cooked {
           n.renderable->materialAsset.has_value() ? std::optional<as::AssetId>(as::assetKey(*n.renderable->materialAsset))
                                                   : std::nullopt};
     }
+    if (n.renderable && n.renderable->planarReflection == scene::PlanarReflectionSwitch::On) {
+      v.planarReflection = true;
+      out.planarReflectionIndex = out.nodes.size();
+    }
     if (n.light.has_value()) {
       const auto& l = *n.light;
       v.light = as::DecodedLight{l.kind == scene::LightKind::Point ? as::DecodedLightKind::Point
@@ -218,12 +222,13 @@ template <typename T>
   if (a.nodes.size() != b.nodes.size()) return false;
   for (std::size_t i = 0; i < a.nodes.size(); ++i) {
     if (!same(a.nodes[i].transform, b.nodes[i].transform) || !same(a.nodes[i].camera, b.nodes[i].camera) ||
-        !same(a.nodes[i].renderable, b.nodes[i].renderable) || !same(a.nodes[i].light, b.nodes[i].light)) {
+        !same(a.nodes[i].renderable, b.nodes[i].renderable) || !same(a.nodes[i].light, b.nodes[i].light) ||
+        a.nodes[i].planarReflection != b.nodes[i].planarReflection) {
       return false;
     }
   }
   return a.parents == b.parents && a.activeCameraIndex == b.activeCameraIndex && a.entityGuids == b.entityGuids &&
-         a.localShadowLightIndex == b.localShadowLightIndex;
+         a.localShadowLightIndex == b.localShadowLightIndex && a.planarReflectionIndex == b.planarReflectionIndex;
 }
 
 // ------------------------------------------------------- artifact patching
@@ -414,6 +419,10 @@ struct FieldCase {
           [](scene::AuthoringScene& s) { s.nodes[kLightNode].light->castLocalShadow = scene::LocalShadowSwitch::On; }, {}},
       FieldCase{kR, "meshAsset", kMeshNode, 96, 0, nullptr,
           [](scene::AuthoringScene& s) { s.nodes[kMeshNode].renderable->meshAsset = asset(4); }, {}},
+      FieldCase{kR, "planarReflection", kMeshNode, 0, 0, nullptr,
+          [](scene::AuthoringScene& s) {
+            s.nodes[kMeshNode].renderable->planarReflection = scene::PlanarReflectionSwitch::On;
+          }, {}},
       FieldCase{kR, "materialAsset", kMeshNode, 108, 0, nullptr,
           [](scene::AuthoringScene& s) { s.nodes[kMeshNode].renderable->materialAsset = asset(5); }, {}},
   };
@@ -818,6 +827,21 @@ struct ConstraintCase {
                      baseArtifact};
     c.authoringOnly = true;
     out.push_back(c);
+  }
+  {
+    auto marked = base;
+    auto receiver = std::ranges::find_if(marked.nodes, [](const auto& node) { return node.renderable.has_value(); });
+    REQUIRE(receiver != marked.nodes.end());
+    receiver->renderable->planarReflection = scene::PlanarReflectionSwitch::On;
+    auto artifact = cook(textOf(marked)).artifact;
+    REQUIRE(artifact.size() >= as::kSceneArtifactHeaderSizeBytes + 4);
+    putU32(artifact, as::kSceneArtifactHeaderSizeBytes, 0);
+    auto duplicate = *receiver;
+    duplicate.guid = entity(62);
+    marked.nodes.push_back(duplicate);
+    out.push_back({Constraint::PlanarReflectionSelection, textOf(marked),
+                   parseFails(SceneSourceParseError::InvalidComponentGroup), std::move(artifact),
+                   SceneArtifactDecodeError::MaterialWithoutRenderable});
   }
   {  // LocalShadowSelection: two marked points in source, a non-light target in the artifact.
     scene::AuthoringScene marked = base;

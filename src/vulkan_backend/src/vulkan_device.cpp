@@ -1078,6 +1078,10 @@ VulkanDevice::createTexture(const atlantis::rhi::TextureCreateParams& params) {
     return ResultT::Err(atlantis::rhi::TextureCreateError::ImageViewCreationFailed);
   }
 
+  if (params.debugName.starts_with("planar:")) {
+    ATLANTIS_LOG_INFO("Planar reflection {} depth {}x{}: {} bytes", params.debugName, params.extent.width,
+                      params.extent.height, allocInfo.allocationSize);
+  }
   nameImageObjects(debugUtils_, device_, image, memory, imageView, params.debugName);
   return ResultT::Ok(
       std::make_unique<VulkanTexture>(device_, image, memory, imageView, params.extent, params.format));
@@ -1756,6 +1760,10 @@ VulkanDevice::createHdrColorTarget(const atlantis::rhi::HdrColorTargetCreatePara
     return ResultT::Err(atlantis::rhi::HdrColorTargetCreateError::ImageViewCreationFailed);
   }
 
+  if (params.debugName.starts_with("planar:")) {
+    ATLANTIS_LOG_INFO("Planar reflection {} HDR {}x{}: {} bytes", params.debugName, params.extent.width,
+                      params.extent.height, allocInfo.allocationSize);
+  }
   nameImageObjects(debugUtils_, device_, image, memory, imageView, params.debugName);
   return ResultT::Ok(
       std::make_unique<VulkanHdrColorTarget>(device_, image, memory, imageView, params.extent, params.format));
