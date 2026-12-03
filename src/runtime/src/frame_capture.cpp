@@ -34,6 +34,7 @@
 #include <atlantis/runtime/material_realization.h>
 #include <atlantis/runtime/runtime_application.h>
 #include <atlantis/runtime/scene_extraction.h>
+#include <atlantis/runtime/scene_load.h>
 
 #include <algorithm>
 #include <array>
@@ -44,6 +45,7 @@
 #include <optional>
 #include <cstring>
 #include <span>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -69,6 +71,7 @@ struct RenderLookResources {
   std::unique_ptr<rhi::Buffer> camera;
   std::unique_ptr<rhi::Buffer> shadowSpace;
   std::unique_ptr<rhi::ShadowMap> shadow;
+  std::unique_ptr<rhi::ShadowMap> localShadow;
   std::unique_ptr<rhi::Texture> depth;
   std::unique_ptr<rhi::HdrColorTarget> hdr;
   std::optional<renderer::BloomTargets> bloom;
@@ -78,6 +81,7 @@ struct RenderLookResources {
   std::unique_ptr<rhi::RenderTarget> target;
   std::unique_ptr<rhi::Pipeline> diagnosticPipeline;
   std::unique_ptr<renderer::Material> substitutedMaterial;
+  RuntimeApplication::LocalShadowReceivers localShadowReceivers;
 };
 
 struct CaptureVariant {
@@ -297,6 +301,22 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
   });
   auto scratch = std::make_shared<detail::RenderLookResources>();
   scratch->substitutedMaterial = std::move(substitutedMaterial);
+  if (std::ranges::any_of(variants, [](const auto& variant) { return variant.lighting.localShadowPointSlot != 0; })) {
+    scratch->localShadow = createLocalShadowAtlas("point-shadow-capture-atlas");
+    if (scratch->localShadow) {
+      for (auto& variant : variants) {
+        if (variant.lighting.localShadowPointSlot &&
+            !prepareLocalShadowPipelines(variant.items, variant.lighting, &scratch->localShadowReceivers)) {
+          scratch->localShadow.reset();
+          break;
+        }
+      }
+    }
+    if (!scratch->localShadow) {
+      logLocalShadowFallback();
+      for (auto& variant : variants) variant.lighting.localShadowPointSlot = 0;
+    }
+  }
   if (wantsBloom && !bloomPipelines_.front()) {
     auto localPipelines = createRenderLookBloomPipelines(config);
     if (!localPipelines) return E::Unavailable;
@@ -311,7 +331,9 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     add(output.get());
     add(shadowCastPipeline_.get());
     add(skyPipeline_.get());
-    for (const auto& item : variant.items) add(&item.material->pipeline());
+    if (variant.lighting.localShadowPointSlot) add(localShadowCaster_.get());
+    for (const auto& item : variant.items) add(variant.lighting.localShadowPointSlot && item.localShadowPipeline
+        ? item.localShadowPipeline : &item.material->pipeline());
     if (variant.camera.camera.bloom.strength > 0.0f)
       for (const auto& p : bloomPipelines) add(p.get());
     const auto checked = device_->checkIsolatedBindings(variant.pipelines);
@@ -367,12 +389,14 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     const auto casters = variant.omitDirectionalShadowCasters || variant.lighting.directionalLightCount == 0
         ? std::span<const DrawItem>{}
         : (variant.originalShadowCasters.empty() ? std::span(variant.items) : variant.originalShadowCasters);
+    const auto localCasters = variant.originalShadowCasters.empty() ? std::span(variant.items) : variant.originalShadowCasters;
+    const auto localShadow = localShadowInput(variant.lighting, scratch->localShadow.get(), localCasters);
     renderer_.drawFrame(*commands.value(), *scratch->target, *scratch->depth, *scratch->camera, variant.items,
         rhi::ResourceState::TransferSource, *scratch->hdr, *fullscreenTriangleVertexBuffer_,
         *fullscreenTriangleIndexBuffer_, *output, *outputTransformSampler_, active.camera.exposureCompensationEv,
         environment ? &*environment : nullptr, skyPipeline_.get(), *scratch->shadow,
         *shadowMapSampler_, *shadowCastPipeline_, *scratch->shadowSpace, casters,
-        std::array{position.x, position.y, position.z}, bloom ? &*bloom : nullptr);
+        std::array{position.x, position.y, position.z}, bloom ? &*bloom : nullptr, localShadow ? &*localShadow : nullptr);
     if (!recordLookReadback(*commands.value(), *scratch->target, *scratch->readback))
       return E::CaptureFailed;
     const auto submitted = device_->submit(std::move(commands.value()), *scratch->target);
@@ -413,7 +437,7 @@ connection::RenderLookCaptureResult RuntimeApplication::captureRenderLook(
   for (std::size_t i = 0; i < variants.size(); ++i) {
     auto baked = world::bakeScene(looks[i]);
     const auto active = collectActiveCamera(baked);
-    const auto lighting = extractFrameLightingData(collectLights(baked));
+    const auto lighting = extractFrameLightingData(collectLights(baked, resolveLocalShadowLight(looks[i], baked)));
     if (!active || lighting.isErr()) return R::Err(E::InvalidRequest);
     const auto renderables = collectRenderables(baked);
     for (const auto& item : renderables) {
@@ -524,7 +548,7 @@ connection::DirectionalShadowDiagnosticResult RuntimeApplication::captureDirecti
                            presentedVisibility_ != *request.viewport || visibility_)) return R::Err(E::StaleProjection);
   auto active = collectActiveCamera(*scene_);
   if (!active || scene_->entities.find(activeCamera) != scene_->activeCamera) return R::Err(E::StaleProjection);
-  const auto lighting = extractFrameLightingData(collectLights(*scene_));
+  const auto lighting = extractFrameLightingData(collectLights(*scene_, localShadowLight_));
   if (lighting.isErr() || lighting.value().directionalLightCount != 1) return R::Err(E::Unavailable);
   const auto& sun = lighting.value().directionalLights[0];
   if (sun.intensity <= 0 || std::ranges::none_of(sun.color, [](float channel) { return channel > 0; }))
@@ -588,7 +612,7 @@ Result<detail::MaterialDiagnosticBasis, connection::RenderLookCaptureError> Runt
   if (target.size() != 1 ||
       !target.front().material->sampledTexture() || !target.front().material->sampler()) return R::Err(E::Unavailable);
   const auto active = collectActiveCamera(*scene_);
-  const auto lighting = extractFrameLightingData(collectLights(*scene_));
+  const auto lighting = extractFrameLightingData(collectLights(*scene_, localShadowLight_));
   if (!active || lighting.isErr()) return R::Err(E::Unavailable);
   const auto camera = extractCameraMatrices(observation.worldMatrix, observation.fovYRadians,
       observation.nearZ, observation.farZ, static_cast<float>(extent.width) / static_cast<float>(extent.height));
@@ -911,6 +935,7 @@ connection::MetallicEnvironmentDiagnosticResult RuntimeApplication::captureMetal
         material.alphaCutoff(), material.emissiveTexture(), packed, ao);
     variants[1] = variants[0];
     variants[1].items[*basis.drawOrdinal].material = controlMaterial.get();
+    variants[1].items[*basis.drawOrdinal].omitEnvironmentSpecular = true;
     variants[1].originalShadowCasters = variants[0].items;
   }
   const std::size_t shadedCount = ibl ? 2 : 1;
@@ -998,9 +1023,9 @@ atlantis::Result<connection::FrameData, connection::ControlError> RuntimeApplica
       extent.height != 0 ? static_cast<float>(extent.width) / static_cast<float>(extent.height) : 1.0f;
   const auto camera = extractCameraMatrices(activeCamera->worldMatrix, activeCamera->camera.fovYRadians,
                                             activeCamera->camera.nearZ, activeCamera->camera.farZ, aspect);
-  const auto lighting = extractFrameLightingData(collectLights(*scene_));
+  const auto lighting = extractFrameLightingData(collectLights(*scene_, localShadowLight_));
   if (camera.isErr() || lighting.isErr()) return ResultT::Err(connection::ControlError::NotRendering);
-  const std::vector<DrawItem> drawItems = assembleCaptureDrawItems(collectRenderables(*scene_));
+  const auto drawItems = assembleCaptureDrawItems(collectRenderables(*scene_));
   return ResultT::Ok(detail::toFrameData(lighting.value(), camera.value(), drawItems.size(),
                                         activeCamera->camera.exposureCompensationEv));
 }
@@ -1038,10 +1063,23 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
       extent.height != 0 ? static_cast<float>(extent.width) / static_cast<float>(extent.height) : 1.0f;
   const auto camera = extractCameraMatrices(activeCamera->worldMatrix, activeCamera->camera.fovYRadians,
                                             activeCamera->camera.nearZ, activeCamera->camera.farZ, aspect);
-  const auto lighting = extractFrameLightingData(collectLights(*scene_));
+  auto lighting = extractFrameLightingData(collectLights(*scene_, localShadowLight_));
   if (camera.isErr() || lighting.isErr()) return ResultT::Err(connection::ControlError::NotRendering);
 
   if (device_->waitIdle().isErr()) return ResultT::Err(connection::ControlError::CaptureFailed);
+  auto drawItems = assembleCaptureDrawItems(collectRenderables(*scene_));
+  std::unique_ptr<rhi::ShadowMap> localShadowAtlas;
+  std::optional<renderer::LocalShadowInput> localShadow;
+  if (lighting.value().localShadowPointSlot) {
+    localShadowAtlas = createLocalShadowAtlas("point-shadow-capture-atlas");
+    if (localShadowAtlas && prepareLocalShadowPipelines(drawItems, lighting.value())) {
+      if (const auto input = localShadowInput(lighting.value(), localShadowAtlas.get(), drawItems))
+        localShadow.emplace(*input);
+    } else {
+      lighting.value().localShadowPointSlot = 0;
+      logLocalShadowFallback();
+    }
+  }
   auto* cameraData = static_cast<float*>(cameraBuffer_->mappedData());
   for (std::size_t i = 0; i < 16; ++i) cameraData[i] = camera.value().view[i];
   for (std::size_t i = 0; i < 16; ++i) cameraData[16 + i] = camera.value().projection[i];
@@ -1074,8 +1112,6 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
       buildClusterLightData(lighting.value(), camera.value());
   std::memcpy(cameraData + kCameraUniformClusterOffsetBytes / sizeof(float), &clusterLightData, sizeof(clusterLightData));
 
-  // The draw arguments, as runFrame() assembles them.
-  const std::vector<DrawItem> drawItems = assembleCaptureDrawItems(collectRenderables(*scene_));
   std::optional<atlantis::renderer::EnvironmentLighting> environmentLightingView;
   if (environmentLightingResources_.has_value()) {
     environmentLightingView.emplace(environmentLightingResources_->borrowedView());
@@ -1113,7 +1149,8 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
                       environmentLightingView.has_value() ? &*environmentLightingView : nullptr, skyPipeline_.get(),
                       *shadowMap_, *shadowMapSampler_, *shadowCastPipeline_, *shadowLightSpaceBuffer_,
                       hasDirectionalLight ? std::span<const DrawItem>(drawItems) : std::span<const DrawItem>(),
-                      cameraWorldPosition, bloomInput.has_value() ? &*bloomInput : nullptr);
+                      cameraWorldPosition, bloomInput.has_value() ? &*bloomInput : nullptr,
+                      localShadow ? &*localShadow : nullptr);
   if (overlayList) {
     static_cast<void>(drawViewportOverlayInto(*commandList.value(), *target, sceneEnd, ResourceState::TransferSource,
                                               camera.value(), *overlayList));

@@ -295,6 +295,7 @@ public enum AuthoringError
     InvalidSceneEnvironment,
     SceneEnvironmentStaleDocument,
     SceneEnvironmentUnavailable,
+    InvalidLocalShadowSelection,
 }
 
 /// <summary>

@@ -18,6 +18,9 @@ struct DrawItem {
   const Mesh* mesh = nullptr;
   const Material* material = nullptr;
   std::array<float, 16> objectToWorld{};
+  rhi::Pipeline* localShadowPipeline = nullptr;
+  std::uint32_t localShadowBinding = 0;
+  bool omitEnvironmentSpecular = false;
 };
 
 }  // namespace atlantis::renderer

@@ -16,7 +16,7 @@ namespace atlantis::asset_system {
 // cooker's own behavior version -- independently versioned from
 // kImporterVersion (cook.h), matching that constant's own
 // determinism-preserving role and rationale exactly.
-inline constexpr std::string_view kSceneCookerVersion = "atlantis-scene-cooker/2";
+inline constexpr std::string_view kSceneCookerVersion = "atlantis-scene-cooker/3";
 
 // Plan 0065 P1 (ADR-0131 D2): a scene cooked in memory -- exactly the bytes
 // cookScene() writes to the artifact file and the sidecar text it writes to

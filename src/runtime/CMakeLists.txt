@@ -311,7 +311,9 @@ target_compile_definitions(atlantis_runtime PRIVATE
 # atlantis_add_scene_asset()'s own macro already wires each scene
 # target's own MESH_DEPENDENCIES/MATERIAL_DEPENDENCIES/
 # TEXTURE_DEPENDENCIES internally, so no other target name needs adding.
-add_dependencies(atlantis_runtime minimal_mesh_shaders textured_quad_shaders lit_textured_shaders
+get_property(atlantis_local_shadow_shader_targets GLOBAL PROPERTY ATLANTIS_LOCAL_SHADOW_SHADER_TARGETS)
+add_dependencies(atlantis_runtime local_shadow_cast_shaders ${atlantis_local_shadow_shader_targets}
+  minimal_mesh_shaders textured_quad_shaders lit_textured_shaders
   pbr_direct_lit_shaders pbr_ibl_shaders pbr_ibl_occlusion_shaders pbr_ibl_occlusion_packed_shaders
   pbr_ibl_normal_map_occlusion_shaders pbr_ibl_normal_map_occlusion_packed_shaders output_transform_unorm_shaders output_transform_srgb_shaders sky_shaders
   shadow_cast_shaders pbr_direct_lit_normal_map_shaders pbr_ibl_normal_map_shaders

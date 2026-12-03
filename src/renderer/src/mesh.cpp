@@ -1,6 +1,7 @@
 #include <atlantis/renderer/mesh.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <string>
 #include <limits>
@@ -12,33 +13,33 @@
 namespace atlantis::renderer {
 
 Mesh::Mesh(std::unique_ptr<atlantis::rhi::Buffer> vertexBuffer, std::unique_ptr<atlantis::rhi::Buffer> indexBuffer,
-           std::uint32_t indexCount, std::array<float, 3> localBoundsCentre) noexcept
+           std::uint32_t indexCount, std::array<float, 3> localBoundsCentre,
+           std::optional<MeshLocalBounds> localBounds) noexcept
     : vertexBuffer_(std::move(vertexBuffer)),
       indexBuffer_(std::move(indexBuffer)),
       indexCount_(indexCount),
-      localBoundsCentre_(localBoundsCentre) {}
+      localBoundsCentre_(localBoundsCentre), localBounds_(localBounds) {}
 
-std::array<float, 3> computeLocalBoundsCentre(const atlantis::rhi::VertexInputLayout& layout, const void* vertexData,
-                                              std::size_t vertexDataSizeBytes) {
-  constexpr std::array<float, 3> kOrigin{0.0f, 0.0f, 0.0f};
+static std::optional<MeshLocalBounds> computeLocalBounds(const atlantis::rhi::VertexInputLayout& layout,
+                                                        const void* vertexData, std::size_t vertexDataSizeBytes) {
   if (layout.strideBytes == 0) {
     ATLANTIS_CHECK_MSG(false, "createMesh(): the vertex layout must have a non-zero stride");
-    return kOrigin;
+    return {};
   }
   if (vertexDataSizeBytes % layout.strideBytes != 0) {
     ATLANTIS_CHECK_MSG(false, "createMesh(): the vertex data size must be a multiple of the layout stride");
-    return kOrigin;
+    return {};
   }
   const auto position = std::find_if(layout.attributes.begin(), layout.attributes.end(),
                                      [](const atlantis::rhi::VertexAttribute& attribute) { return attribute.location == 0; });
   if (position == layout.attributes.end() || position->format != atlantis::rhi::VertexAttributeFormat::Float3 ||
       position->offsetBytes + 3 * sizeof(float) > layout.strideBytes) {
     ATLANTIS_CHECK_MSG(false, "createMesh(): the vertex layout must place a Float3 position at location 0");
-    return kOrigin;
+    return {};
   }
 
   const std::size_t vertexCount = vertexDataSizeBytes / layout.strideBytes;
-  if (vertexCount == 0) return kOrigin;
+  if (vertexCount == 0) return {};
   std::array<float, 3> minimum{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(),
                                std::numeric_limits<float>::max()};
   std::array<float, 3> maximum{std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest(),
@@ -48,11 +49,23 @@ std::array<float, 3> computeLocalBoundsCentre(const atlantis::rhi::VertexInputLa
     float xyz[3];
     std::memcpy(xyz, bytes + v * layout.strideBytes + position->offsetBytes, sizeof(xyz));
     for (std::size_t axis = 0; axis < 3; ++axis) {
+      if (!std::isfinite(xyz[axis])) return {};
       minimum[axis] = std::min(minimum[axis], xyz[axis]);
       maximum[axis] = std::max(maximum[axis], xyz[axis]);
     }
   }
+  return MeshLocalBounds{minimum, maximum};
+}
+
+static std::array<float, 3> centre(const std::optional<MeshLocalBounds>& bounds) {
+  if (!bounds) return {};
+  const auto& [minimum, maximum] = *bounds;
   return {(minimum[0] + maximum[0]) * 0.5f, (minimum[1] + maximum[1]) * 0.5f, (minimum[2] + maximum[2]) * 0.5f};
+}
+
+std::array<float, 3> computeLocalBoundsCentre(const atlantis::rhi::VertexInputLayout& layout, const void* vertexData,
+                                             std::size_t vertexDataSizeBytes) {
+  return centre(computeLocalBounds(layout, vertexData, vertexDataSizeBytes));
 }
 
 atlantis::Result<Mesh, CreateMeshError> createMesh(atlantis::rhi::Device& device,
@@ -67,7 +80,7 @@ atlantis::Result<Mesh, CreateMeshError> createMesh(atlantis::rhi::Device& device
   // still does not parse or reflect vertex layouts (ADR-0027). Plan 0042
   // Milestone 3 (Q2): a narrow ADR-0027-adjacent invariant correction,
   // human-ruled 2026-09-23.
-  const std::array<float, 3> localBoundsCentre = computeLocalBoundsCentre(layout, vertexData, vertexDataSizeBytes);
+  const auto localBounds = computeLocalBounds(layout, vertexData, vertexDataSizeBytes);
 
   const std::string vertexName = debugName.empty() ? std::string() : std::string(debugName) + "/vertices";
   const std::string indexName = debugName.empty() ? std::string() : std::string(debugName) + "/indices";
@@ -90,7 +103,7 @@ atlantis::Result<Mesh, CreateMeshError> createMesh(atlantis::rhi::Device& device
   std::unique_ptr<atlantis::rhi::Buffer> indexBuffer = std::move(indexBufferResult.value());
   std::memcpy(indexBuffer->mappedData(), indices, indexDataSizeBytes);
 
-  return ResultT::Ok(Mesh(std::move(vertexBuffer), std::move(indexBuffer), indexCount, localBoundsCentre));
+  return ResultT::Ok(Mesh(std::move(vertexBuffer), std::move(indexBuffer), indexCount, centre(localBounds), localBounds));
 }
 
 
@@ -106,7 +119,7 @@ atlantis::Result<Mesh, CreateMeshError> createMesh(atlantis::rhi::Device& device
   using ResultT = atlantis::Result<Mesh, CreateMeshError>;
 
   // As in the overload above: the layout's single, creation-time use.
-  const std::array<float, 3> localBoundsCentre = computeLocalBoundsCentre(layout, vertexData, vertexDataSizeBytes);
+  const auto localBounds = computeLocalBounds(layout, vertexData, vertexDataSizeBytes);
 
   const std::string vertexName = debugName.empty() ? std::string() : std::string(debugName) + "/vertices";
   const std::string indexName = debugName.empty() ? std::string() : std::string(debugName) + "/indices";
@@ -133,7 +146,7 @@ atlantis::Result<Mesh, CreateMeshError> createMesh(atlantis::rhi::Device& device
   std::unique_ptr<atlantis::rhi::Buffer> indexBuffer = std::move(indexBufferResult.value());
   std::memcpy(indexBuffer->mappedData(), indices, indexDataSizeBytes);
 
-  return ResultT::Ok(Mesh(std::move(vertexBuffer), std::move(indexBuffer), indexCount, localBoundsCentre));
+  return ResultT::Ok(Mesh(std::move(vertexBuffer), std::move(indexBuffer), indexCount, centre(localBounds), localBounds));
 }
 
 }  // namespace atlantis::renderer

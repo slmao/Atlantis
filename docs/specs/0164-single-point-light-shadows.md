@@ -1,12 +1,12 @@
 # Spec 0164 — Optional Shadows for One Point Light
 
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Codex
 - **Created:** 2026-12-03
 - **Design baseline:** `4c134e6e` on `main`
 - **Related Plan:** [Plan 0164](../plans/0164-single-point-light-shadows.md)
-- **Approval:** Pending joint human review
-- **Related ADRs:** [ADR-0206](../adr/0206-scene-owned-point-shadow-selection.md) and [ADR-0207](../adr/0207-single-point-shadow-depth-atlas.md), both Proposed
+- **Approval:** Design merged in [PR #492](https://github.com/slmao/Atlantis/pull/492) at `f1c6d64b`. Maintainer authorized implementation on 2026-12-03 in the implementation conversation.
+- **Related ADRs:** [ADR-0206](../adr/0206-scene-owned-point-shadow-selection.md) and [ADR-0207](../adr/0207-single-point-shadow-depth-atlas.md), both Accepted
 
 ## Summary
 

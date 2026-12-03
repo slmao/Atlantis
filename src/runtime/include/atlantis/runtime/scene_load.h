@@ -78,6 +78,7 @@ struct SceneLoadOutcome {
   // Plan 0062 P5: keyed by mesh AssetId; empty unless the configuration
   // asked for it (BootstrapConfig::retainPickGeometry).
   std::unordered_map<atlantis::asset_system::AssetId, PickMeshGeometry> pickGeometry;
+  std::optional<atlantis::world::ecs::EntityId> localShadowLight;
 };
 
 // Plan 0015 Section D10, steps (a)-(g) -- factored out of
@@ -99,6 +100,8 @@ struct SceneLoadOutcome {
     std::optional<asset_system::ValidatedSceneData> decoded = {});
 [[nodiscard]] Result<asset_system::ValidatedSceneData, RuntimeInitError> decodeCatalogScene(
     const asset_system::AssetCatalog& catalog, const asset_system::AssetGuid& scene);
+[[nodiscard]] std::optional<atlantis::world::ecs::EntityId> resolveLocalShadowLight(
+    const asset_system::ValidatedSceneData& scene, const atlantis::world::BakedScene& baked);
 
 // Plan 0065 P4 (ADR-0131 D4): what a running Runtime has loaded, which a
 // reload reuses instead of loading again.
@@ -124,6 +127,7 @@ struct SceneReloadOutcome {
   std::vector<atlantis::asset_system::AssetId> meshes;
   std::vector<atlantis::asset_system::AssetId> materials;
   std::vector<atlantis::asset_system::AssetId> textures;
+  std::optional<atlantis::world::ecs::EntityId> localShadowLight;
 };
 
 [[nodiscard]] atlantis::Result<SceneReloadOutcome, RuntimeInitError> loadSceneForReload(

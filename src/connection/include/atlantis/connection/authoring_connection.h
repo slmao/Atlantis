@@ -368,6 +368,7 @@ enum class Error : std::uint8_t {
   InvalidSceneEnvironment,
   SceneEnvironmentStaleDocument,
   SceneEnvironmentUnavailable,
+  InvalidLocalShadowSelection,
 };
 
 [[nodiscard]] std::string_view toString(Error error) noexcept;

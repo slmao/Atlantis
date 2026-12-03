@@ -1,14 +1,16 @@
 # Plan 0164 — Optional Shadows for One Point Light
 
 - **Spec:** [Spec 0164](../specs/0164-single-point-light-shadows.md)
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Codex
-- **Joint Human Review:** Pending for Spec 0164 and Plan 0164
+- **Joint Human Review:** The maintainer authorized implementation of Spec 0164 and Plan 0164 on 2026-12-03 after [PR #492](https://github.com/slmao/Atlantis/pull/492) merged as `f1c6d64b`.
 - **Related ADRs:** [ADR-0206](../adr/0206-scene-owned-point-shadow-selection.md) and [ADR-0207](../adr/0207-single-point-shadow-depth-atlas.md)
 
 ## Objective
 
 Implement and verify one author-selected point light's dynamic local shadow through the existing editor, runtime and Vulkan rendering paths. Establish the gain and cost with repeatable Bistro comparisons while preserving the current default-off result.
+
+The maintainer clarified on 2026-12-03 that the existing `Off`/`On` reflection enum carries the Inspector switch and that this implementation review requires PC verification only. The shared Android shader and packaging path remains in scope.
 
 ## Milestones and dependencies
 

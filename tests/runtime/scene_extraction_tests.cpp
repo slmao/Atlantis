@@ -625,8 +625,8 @@ TEST_CASE("extractFrameLightingData(): a second call with fewer Point lights tha
   // The struct's own explicit padding is likewise zero -- not merely
   // "probably", since it is default-member-initialized identically to
   // every other field.
-  CHECK(secondCallResult.value()._pad1[0] == 0);
-  CHECK(secondCallResult.value()._pad1[1] == 0);
+  CHECK(secondCallResult.value().localShadowPointSlot == 0);
+  CHECK(secondCallResult.value()._pad1 == 0);
 }
 
 TEST_CASE("extractFrameLightingData(): calling it twice with byte-identical input produces byte-identical "
@@ -1159,7 +1159,7 @@ TEST_CASE("FrameLightingData: a populated instance's own byte layout matches Pla
 
   REQUIRE(readU32(bytes.data(), 0) == 1);   // directionalLightCount
   REQUIRE(readU32(bytes.data(), 4) == 2);   // pointLightCount
-  REQUIRE(isZeroRange(bytes.data(), 8, 8));  // _pad1[2]
+  REQUIRE(isZeroRange(bytes.data(), 8, 8));  // localShadowPointSlot and _pad1, with the feature off
 
   REQUIRE(std::abs(readFloat(bytes.data(), 16) - 0.1f) < kEpsilon);   // direction.x
   REQUIRE(std::abs(readFloat(bytes.data(), 20) - 0.2f) < kEpsilon);   // direction.y

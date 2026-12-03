@@ -50,7 +50,8 @@ using atlantis::asset_system::CatalogAssetType;
              schema == atlantis::asset_system::kCombinedMaterialArtifactSchemaVersion;
     case CatalogAssetType::Scene:
       return schema == atlantis::asset_system::kSceneArtifactSchemaVersion ||
-             schema == atlantis::asset_system::kSceneEnvironmentArtifactSchemaVersion;
+             schema == atlantis::asset_system::kSceneEnvironmentArtifactSchemaVersion ||
+             schema == atlantis::asset_system::kSceneLocalShadowArtifactSchemaVersion;
     case CatalogAssetType::Environment:
       return schema == atlantis::asset_system::kEnvironmentArtifactSchemaVersion;
     case CatalogAssetType::GltfImport:
@@ -410,6 +411,12 @@ struct LoadedDependencies {
 
 }  // namespace
 
+std::optional<atlantis::world::ecs::EntityId> resolveLocalShadowLight(
+    const atlantis::asset_system::ValidatedSceneData& scene, const atlantis::world::BakedScene& baked) {
+  const auto index = scene.localShadowLightIndex();
+  return index ? baked.entities.find(scene.entityGuid(*index)) : std::nullopt;
+}
+
 Result<asset_system::ValidatedSceneData, RuntimeInitError> decodeCatalogScene(
     const asset_system::AssetCatalog& catalog, const asset_system::AssetGuid& sceneGuid) {
   using ResultT = Result<asset_system::ValidatedSceneData, RuntimeInitError>;
@@ -428,8 +435,8 @@ Result<asset_system::ValidatedSceneData, RuntimeInitError> decodeCatalogScene(
     return ResultT::Err(RuntimeInitError::SceneArtifactLoadFailed);
   }
   const auto environment = sceneResult.value().environment();
-  const auto expectedSchema = environment ? asset_system::kSceneEnvironmentArtifactSchemaVersion
-                                          : asset_system::kSceneArtifactSchemaVersion;
+  const auto expectedSchema = asset_system::sceneArtifactSchema(environment.has_value(),
+      sceneResult.value().localShadowLightIndex().has_value());
   if (sceneRecord->artifactSchema != expectedSchema)
     return ResultT::Err(RuntimeInitError::UnsupportedArtifactSchema);
   std::size_t environmentEdges = 0;
@@ -493,6 +500,7 @@ atlantis::Result<SceneLoadOutcome, RuntimeInitError> loadAndBakeScene(
 
   // (f) Bake -- infallible (Spec 0051 ruling Q5 E1): the Runtime World.
   atlantis::world::BakedScene baked = atlantis::world::bakeScene(parts.scene);
+  const auto localShadowLight = resolveLocalShadowLight(parts.scene, baked);
 
   // (g) Publish -- the caller (RuntimeApplication::initializeSteps())
   //     performs the actual scene_.emplace()/meshResourceMap_ = ...
@@ -501,7 +509,7 @@ atlantis::Result<SceneLoadOutcome, RuntimeInitError> loadAndBakeScene(
   //     any caller-owned state until this Ok() is actually consumed.
   return ResultT::Ok(SceneLoadOutcome{std::move(baked), std::move(parts.meshResourceMap),
                                        std::move(parts.materialDataMap), std::move(parts.textureDataMap),
-                                       config.sceneAsset, std::move(parts.pickGeometry)});
+                                       config.sceneAsset, std::move(parts.pickGeometry), localShadowLight});
 }
 
 atlantis::Result<SceneReloadOutcome, RuntimeInitError> loadSceneForReload(
@@ -522,10 +530,12 @@ atlantis::Result<SceneReloadOutcome, RuntimeInitError> loadSceneForReload(
       loadDependencies(catalogResult.value(), scene, &loaded, device, vertexInputLayout, retainPickGeometry);
   if (dependencies.isErr()) return ResultT::Err(dependencies.error());
   LoadedDependencies& parts = dependencies.value();
-  return ResultT::Ok(SceneReloadOutcome{atlantis::world::bakeScene(scene), std::move(parts.meshResourceMap),
+  auto baked = atlantis::world::bakeScene(scene);
+  const auto localShadowLight = resolveLocalShadowLight(scene, baked);
+  return ResultT::Ok(SceneReloadOutcome{std::move(baked), std::move(parts.meshResourceMap),
                                          std::move(parts.pickGeometry), std::move(parts.materialDataMap),
                                          std::move(parts.textureDataMap), std::move(parts.meshIds),
-                                         std::move(parts.materialIds), std::move(parts.textureIds)});
+                                         std::move(parts.materialIds), std::move(parts.textureIds), localShadowLight});
 }
 
 }  // namespace atlantis::runtime

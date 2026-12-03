@@ -71,6 +71,7 @@ enum class SceneSourceParseError {
   // collection check, never a per-node one. A hard, structural error,
   // never a silent, deterministic truncation.
   TooManyLights,
+  InvalidLocalShadowSelection,
   // Plan 0047 P9: a guid=, mesh= or material= value that is not a
   // canonical GUID (a nil mesh/material reference included).
   MalformedGuid,
@@ -96,9 +97,10 @@ enum class SceneSourceParseError {
 // serializer (source v8, bounded legacy-v7 reader) encodes -- see scene::kSemanticVersion in
 // scene_semantic_schema.h. A semantic bump fails the conformance build until
 // this declaration (and the format, per ADR-0045) follows.
-inline constexpr std::uint32_t kSceneSourceSemanticVersion = 2;
+inline constexpr std::uint32_t kSceneSourceSemanticVersion = 3;
 inline constexpr std::uint32_t kSceneEnvironmentSemanticVersion = 3;
 inline constexpr std::uint32_t kSceneEnvironmentSourceVersion = 11;
+inline constexpr std::uint32_t kSceneLocalShadowSourceVersion = 12;
 
 // Serializes back to the exact grammar parseSceneSource() accepts. Lossless
 // since Plan 0065 P1 (Spec 0065 Correction 2026-10-22; fixes Plan 0049 F5):

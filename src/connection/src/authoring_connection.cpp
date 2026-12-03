@@ -102,6 +102,7 @@ std::string_view toString(Error error) noexcept {
     case Error::LightRangeMatchesKind: return "LightRangeMatchesKind";
     case Error::MaxDirectionalLights: return "MaxDirectionalLights";
     case Error::MaxPointLights: return "MaxPointLights";
+    case Error::InvalidLocalShadowSelection: return "InvalidLocalShadowSelection";
     case Error::CookRefused: return "CookRefused";
     case Error::NotRepresentableInSource: return "NotRepresentableInSource";
   }

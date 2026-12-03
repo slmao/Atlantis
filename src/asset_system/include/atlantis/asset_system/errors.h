@@ -178,6 +178,7 @@ enum class SceneArtifactDecodeError {
   ConflictingComponents,
   ZeroAssetReference,
   InvalidEnvironmentGuid,
+  InvalidLocalShadowSelection,
 };
 
 // Plan 0016 Section D8: cookTexture()'s own validation conditions --

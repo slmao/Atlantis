@@ -52,7 +52,7 @@ class VulkanCommandList final : public atlantis::rhi::CommandList {
   struct IsolatedSet {
     VkDescriptorSet descriptor = VK_NULL_HANDLE;
     VkBuffer uniform = VK_NULL_HANDLE;
-    std::array<VkDescriptorImageInfo, 8> images{};
+    std::array<VkDescriptorImageInfo, 9> images{};
     bool sealed = false;
   };
   using IsolatedSets = std::unordered_map<VkPipeline, IsolatedSet>;
@@ -139,6 +139,7 @@ class VulkanCommandList final : public atlantis::rhi::CommandList {
   void bindTexture(std::uint32_t binding, const atlantis::rhi::RenderTarget& sampledTarget,
                    const atlantis::rhi::Sampler& sampler) override;
   void setScissor(atlantis::rhi::Rect2D rect) override;
+  void setViewport(atlantis::rhi::Rect2D rect) override;
   void drawIndexed(std::uint32_t indexCount, std::uint32_t firstIndex, std::int32_t vertexOffset) override;
 
   // Spec 0059 / ADR-0115 D1-D2: a region is a debug label (debug utils) and, in a
@@ -265,7 +266,7 @@ class VulkanCommandList final : public atlantis::rhi::CommandList {
   // own new normal-map slot is binding 5. ADR-0096 (Plan 0046 Milestone 1,
   // the ADR-0072 D-7 precedent): widened again to 7 -- pbr_ibl_normal_map's
   // emissive-texture slot is binding 6.
-  static constexpr std::size_t kMaxTextureBindingSlots = 9;
+  static constexpr std::size_t kMaxTextureBindingSlots = 10;
   // Outer key: the VkDescriptorSet itself (2026-09-14 fix, see
   // uniformBufferMemo_'s own comment above for the full reasoning) --
   // default-constructed to an all-nullptr array of kMaxTextureBindingSlots

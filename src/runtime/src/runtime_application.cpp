@@ -1108,6 +1108,8 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
     return atlantis::Result<std::monostate, RuntimeInitError>::Err(RuntimeInitError::ShadowCastPipelineCreateFailed);
   }
   shadowCastPipeline_ = std::move(shadowCastPipelineResult.value());
+  localShadowShaderDirectory_ = std::filesystem::path(config.shadowCastVertexShaderSpirvPath).parent_path().parent_path() /
+                                "local_shadow";
 
   // Step 4f (Plan 0044 P9, ruling Q5): the bloom Pipelines, created
   // by this composition root like every other Pipeline -- no camera
@@ -1227,6 +1229,7 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
   // throw, and the second cannot throw either), not merely assumed
   // safe; no catch/rollback exists here because none is needed.
   scene_ = std::move(bakedScene);
+  localShadowLight_ = outcome.localShadowLight;
   worldAccess_.emplace(std::move(access));  // Plan 0052 P9: the client boundary over scene_
   meshResourceMap_ = std::move(outcome.meshResourceMap);
   materialDataMap_ = std::move(outcome.materialDataMap);
@@ -1483,6 +1486,14 @@ void RuntimeApplication::performPendingSceneReload() {
   if (endpoint_.endpoint) endpoint_.endpoint->detach();
   worldAccess_ = std::move(access);
   scene_ = std::move(bakedScene);
+  localShadowLight_ = outcome.localShadowLight;
+  localShadowUnavailable_ = false;
+  localShadowFailureLogged_ = false;
+  localShadowReceivers_.clear();
+  if (!localShadowLight_) {
+    localShadowAtlas_.reset();
+    localShadowCaster_.reset();
+  }
   if (endpoint_.endpoint) endpoint_.endpoint->attach(*worldAccess_);
 
   // Release what the new scene no longer references, then adopt what it
@@ -1525,6 +1536,101 @@ void RuntimeApplication::performPendingSceneReload() {
     ATLANTIS_LOG_INFO("apply {} applied generation {}", connection::authoring::toString(*applyId), sceneGeneration_);
   }
   ATLANTIS_LOG_INFO("scene reload swapped in: generation {}", sceneGeneration_);
+}
+
+void RuntimeApplication::logLocalShadowFallback() {
+  if (localShadowFailureLogged_) return;
+  ATLANTIS_LOG_WARN("Local point shadow unavailable for scene generation {}. Check atlas device support and shader package.",
+                    sceneGeneration_);
+  localShadowFailureLogged_ = true;
+}
+
+std::unique_ptr<rhi::ShadowMap> RuntimeApplication::createLocalShadowAtlas(std::string_view name) {
+  auto atlas = device_->createShadowMap({.extent = renderer::kLocalShadowExtent, .debugName = name});
+  return atlas.isOk() ? std::move(atlas.value()) : nullptr;
+}
+
+std::optional<renderer::LocalShadowInput> RuntimeApplication::localShadowInput(
+    const FrameLightingData& lighting, rhi::ShadowMap* atlas, std::span<const DrawItem> casters) const {
+  if (!atlas || !localShadowCaster_ || !lighting.localShadowPointSlot) return {};
+  const auto& point = lighting.pointLights[lighting.localShadowPointSlot - 1];
+  return renderer::LocalShadowInput{*atlas, *shadowMapSampler_, *localShadowCaster_,
+                                   {point.position[0], point.position[1], point.position[2]}, point.range, casters};
+}
+
+bool RuntimeApplication::prepareLocalShadowPipelines(std::span<DrawItem> items, const FrameLightingData& lighting,
+                                                       LocalShadowReceivers* isolatedReceivers) {
+  if (!localShadowCaster_) {
+    const auto vertex = loadSpirvFile((localShadowShaderDirectory_ / "local_shadow_cast.vert.spv").string());
+    const auto fragment = loadSpirvFile((localShadowShaderDirectory_ / "local_shadow_cast.frag.spv").string());
+    if (!vertex || !fragment) return false;
+    auto pipeline = device_->createPipeline({
+        .vertexShader = {vertex->data(), vertex->size()}, .fragmentShader = {fragment->data(), fragment->size()},
+        .vertexInputLayout = meshPositionVertexLayout_, .depthFormat = rhi::DepthFormat::D32Sfloat,
+        .pushConstantSizeBytes = sizeof(Mat4), .hasCameraUniformBinding = false,
+        .hasDepthAttachment = true, .depthWriteEnabled = true, .hasColorAttachment = false,
+        .debugName = ATL_DEBUG_NAME("pipeline:local_shadow_cast")});
+    if (pipeline.isErr()) return false;
+    localShadowCaster_ = std::move(pipeline.value());
+  }
+
+  const auto& light = lighting.pointLights[lighting.localShadowPointSlot - 1];
+  const std::array position{light.position[0], light.position[1], light.position[2]};
+  for (DrawItem& item : items) {
+    const auto& material = *item.material;
+    const bool lit = material.isLitTextured();
+    if (!lit && material.pushConstantLayout() != renderer::MaterialPushConstantLayout::PbrDirectLit) continue;
+    if (!renderer::intersectsPointLightRange(item, position, light.range)) continue;
+    // Materials with distinct textures need distinct viewport descriptor sets.
+    // A capture-only material's set and lifetime belong to its scratch map.
+    auto& cache = item.omitEnvironmentSpecular && isolatedReceivers ? *isolatedReceivers : localShadowReceivers_;
+    if (const auto found = cache.find(&material); found != cache.end()) {
+      item.localShadowPipeline = found->second.pipeline.get();
+      item.localShadowBinding = found->second.binding;
+      continue;
+    }
+    const bool ibl = material.environmentBinding() == renderer::MaterialEnvironmentBinding::Ibl;
+    const bool normal = material.normalMapTexture() != nullptr;
+    const bool packed = material.metallicRoughnessMap() != nullptr;
+    const bool occlusion = material.occlusionMap() != nullptr;
+    const bool blend = material.alphaMode() == renderer::MaterialAlphaMode::Blend;
+    std::string shader = lit ? "lit_textured" : (ibl ? "pbr_ibl" : "pbr_direct_lit");
+    if (normal) shader += "_normal_map";
+    if (ibl && occlusion) shader += packed ? "_occlusion_packed" : "_occlusion";
+    else if (packed) shader += "_metallic_roughness";
+    if (item.omitEnvironmentSpecular) shader.insert(0, "without_specular_");
+    const auto kind = lit ? asset_system::MaterialKind::LitTextured : asset_system::MaterialKind::PbrDirectLit;
+    const auto atlasBinding = sampledTextureBindingCountFor(kind, ibl, normal) + (packed ? 1u : 0u) +
+                              (occlusion ? 1u : 0u) + 1u;
+    {
+      const auto base = localShadowShaderDirectory_ / ("local_shadow_" + shader);
+      const auto vertex = loadSpirvFile(base.string() + ".vert.spv");
+      const auto fragment = loadSpirvFile(base.string() + ".frag.spv");
+      if (!vertex || !fragment) {
+        ATLANTIS_LOG_WARN("Local shadow receiver shader missing: {}", base.string());
+        return false;
+      }
+      const auto& layout = lit ? litTexturedVertexInputLayout_
+          : (normal ? (ibl ? pbrIblNormalMapVertexInputLayout_ : pbrDirectLitNormalMapVertexInputLayout_)
+                    : (ibl ? pbrIblVertexInputLayout_ : pbrDirectLitVertexInputLayout_));
+      auto pipeline = device_->createPipeline({
+          .vertexShader = {vertex->data(), vertex->size()}, .fragmentShader = {fragment->data(), fragment->size()},
+          .vertexInputLayout = layout, .colorFormat = rhi::HdrFormat::Rgba16Float,
+          .depthFormat = rhi::DepthFormat::D32Sfloat, .pushConstantSizeBytes = lit ? 64u : 112u,
+          .sampledTextureBindingCount = atlasBinding, .depthWriteEnabled = !blend,
+          .colorBlendMode = blend ? rhi::ColorBlendMode::AlphaBlend : rhi::ColorBlendMode::Disabled,
+          .isolatedBindingsOnly = &cache == isolatedReceivers,
+          .debugName = ATL_DEBUG_NAME("pipeline:local_shadow:" + shader)});
+      if (pipeline.isErr()) {
+        ATLANTIS_LOG_WARN("Local shadow receiver pipeline {} failed ({})", shader, static_cast<int>(pipeline.error()));
+        return false;
+      }
+      auto& receiver = cache.emplace(&material, LocalShadowReceiver{std::move(pipeline.value()), atlasBinding}).first->second;
+      item.localShadowPipeline = receiver.pipeline.get();
+      item.localShadowBinding = receiver.binding;
+    }
+  }
+  return true;
 }
 
 void RuntimeApplication::runFrame() {
@@ -1855,7 +1961,7 @@ void RuntimeApplication::runFrame() {
   // next successful frame reaching this point -- collectLights() is a live,
   // uncached query; local-Transform and parent edits are not (the baked
   // world has no hierarchy).
-  const std::vector<LightExtractionInput> lightInputs = collectLights(*scene_);
+  const std::vector<LightExtractionInput> lightInputs = collectLights(*scene_, localShadowLight_);
   const auto lightingResult = extractFrameLightingData(lightInputs);
   if (lightingResult.isErr()) {
     // extractFrameLightingData()'s own two real failure modes are not
@@ -1893,7 +1999,7 @@ void RuntimeApplication::runFrame() {
   // trailing slot bytes (extractFrameLightingData() itself already
   // value-initializes a fresh result every call).
   auto* lightingData = reinterpret_cast<FrameLightingData*>(cameraData + 32);
-  *lightingData = lightingResult.value();
+  FrameLightingData frameLighting = lightingResult.value();
   ATL_PROFILE_VALUE("lights_directional", lightingResult.value().directionalLightCount);
   ATL_PROFILE_VALUE("lights_point", lightingResult.value().pointLightCount);
 
@@ -2192,6 +2298,20 @@ void RuntimeApplication::runFrame() {
     item.objectToWorld = renderable.worldMatrix;
     drawItems.push_back(item);
   }
+  std::optional<renderer::LocalShadowInput> localShadow;
+  if (frameLighting.localShadowPointSlot && !localShadowUnavailable_) {
+    if (!localShadowAtlas_) localShadowAtlas_ = createLocalShadowAtlas("point-shadow-atlas");
+    if (localShadowAtlas_ && prepareLocalShadowPipelines(drawItems, frameLighting)) {
+      // DrawItems carry scene visibility and no view-frustum rejection.
+      if (const auto input = localShadowInput(frameLighting, localShadowAtlas_.get(), drawItems))
+        localShadow.emplace(*input);
+    } else {
+      localShadowUnavailable_ = true;
+      logLocalShadowFallback();
+    }
+  }
+  if (!localShadow) frameLighting.localShadowPointSlot = 0;
+  *lightingData = frameLighting;
   ATL_PROFILE_SCOPE_END(extractionZone3);
   ATL_PROFILE_VALUE("renderables_drawn", drawItems.size());
   ATL_PROFILE_VALUE("renderables_culled", 0);  // no culling exists; the key is stable for when one does
@@ -2245,7 +2365,8 @@ void RuntimeApplication::runFrame() {
                        // computed above, alongside the light-space buffer writes it also
                        // gates.
                        hasDirectionalLight ? std::span<const DrawItem>(drawItems) : std::span<const DrawItem>(),
-                       cameraWorldPosition, bloomInput.has_value() ? &*bloomInput : nullptr);
+                       cameraWorldPosition, bloomInput.has_value() ? &*bloomInput : nullptr,
+                       localShadow ? &*localShadow : nullptr);
   if (viewportOverlayList) {
     static_cast<void>(drawViewportOverlayInto(*commandList, overlay_ ? overlayViewportTarget() : *target, sceneEnd,
                                               sceneFinalState, extractionResult.value(), *viewportOverlayList));
@@ -3328,6 +3449,9 @@ RuntimeExitReason RuntimeApplication::shutdown() {
   fullscreenTriangleVertexBuffer_.reset();
   fallbackMaterial_.reset();
   shadowLightSpaceBuffer_.reset();
+  localShadowAtlas_.reset();
+  localShadowCaster_.reset();
+  localShadowReceivers_.clear();
   shadowCastPipeline_.reset();
   shadowMapSampler_.reset();
   shadowMap_.reset();

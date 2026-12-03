@@ -354,6 +354,7 @@ TEST_CASE("the default load overload forwards both-Clear and refuses a Load", "[
     void bindTexture(std::uint32_t, const atlantis::rhi::ShadowMap&, const atlantis::rhi::Sampler&) override {}
     void bindTexture(std::uint32_t, const atlantis::rhi::RenderTarget&, const atlantis::rhi::Sampler&) override {}
     void setScissor(atlantis::rhi::Rect2D) override {}
+    void setViewport(atlantis::rhi::Rect2D) override {}
     void drawIndexed(std::uint32_t, std::uint32_t, std::int32_t) override {}
   };
   ClearOnly list;

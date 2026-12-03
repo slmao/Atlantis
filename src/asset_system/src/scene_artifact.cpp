@@ -89,16 +89,24 @@ std::vector<std::byte> encodeSceneArtifact(const std::vector<ValidatedSceneNode>
                                             const std::vector<EntityGuid>& entityGuids,
                                             std::optional<AssetGuid> environment) {
   std::vector<std::byte> out;
-  const auto extensionSize = environment ? environment->bytes.size() : 0;
+  const auto selected = std::find_if(nodes.begin(), nodes.end(), [](const auto& node) {
+    return node.light && node.light->castLocalShadow;
+  });
+  const bool hasLocalShadow = selected != nodes.end();
+  const auto extensionSize = (environment ? environment->bytes.size() : 0) + (hasLocalShadow ? 4 : 0);
   out.reserve(kSceneArtifactHeaderSizeBytes + extensionSize + nodes.size() * kSceneArtifactNodeRecordSizeBytes);
 
   for (char c : kMagic) out.push_back(static_cast<std::byte>(c));
-  appendU32LE(out, environment ? kSceneEnvironmentArtifactSchemaVersion : kSceneArtifactSchemaVersion);
+  const auto schemaVersion = sceneArtifactSchema(environment.has_value(), hasLocalShadow);
+  appendU32LE(out, schemaVersion);
   appendU32LE(out, static_cast<std::uint32_t>(nodes.size()));
   appendU32LE(out, activeCameraIndex.has_value() ? 1U : 0U);
   appendU32LE(out, activeCameraIndex.has_value() ? static_cast<std::uint32_t>(*activeCameraIndex) : 0U);
-  appendU32LE(out, environment ? kSceneEnvironmentSemanticVersion : 0U);
+  // In v9 the header extension word holds the environment-present flag;
+  // the required selected node index follows any environment GUID.
+  appendU32LE(out, hasLocalShadow ? (environment ? 1U : 0U) : (environment ? kSceneEnvironmentSemanticVersion : 0U));
   if (environment) out.insert(out.end(), environment->bytes.begin(), environment->bytes.end());
+  if (hasLocalShadow) appendU32LE(out, static_cast<std::uint32_t>(selected - nodes.begin()));
 
   for (std::size_t i = 0; i < nodes.size(); ++i) {
     const ValidatedSceneNode& node = nodes[i];
@@ -169,16 +177,21 @@ atlantis::Result<DecodedSceneArtifact, SceneArtifactDecodeError> decodeSceneArti
   }
 
   const std::uint32_t schemaVersion = readU32LE(bytes.data() + 4);
-  const bool hasEnvironment = schemaVersion == kSceneEnvironmentArtifactSchemaVersion;
-  if ((!hasEnvironment && schemaVersion != kSceneArtifactSchemaVersion) ||
-      (hasEnvironment && readU32LE(bytes.data() + 20) != kSceneEnvironmentSemanticVersion)) {
+  const std::uint32_t extension = readU32LE(bytes.data() + 20);
+  const bool hasLocalShadow = schemaVersion == kSceneLocalShadowArtifactSchemaVersion;
+  const bool environmentVersion = schemaVersion == kSceneEnvironmentArtifactSchemaVersion;
+  const bool hasEnvironment = environmentVersion || (hasLocalShadow && extension == 1U);
+  if ((!hasLocalShadow && !environmentVersion && schemaVersion != kSceneArtifactSchemaVersion) ||
+      (environmentVersion && extension != kSceneEnvironmentSemanticVersion) ||
+      (hasLocalShadow && extension > 1U)) {
     return ResultT::Err(SceneArtifactDecodeError::UnknownSchemaVersion);
   }
 
   const std::uint32_t nodeCount = readU32LE(bytes.data() + 8);
   const std::uint32_t hasActiveCameraFlag = readU32LE(bytes.data() + 12);
   const std::uint32_t activeCameraIndexRaw = readU32LE(bytes.data() + 16);
-  const auto headerSize = kSceneArtifactHeaderSizeBytes + (hasEnvironment ? GuidBytes{}.size() : 0);
+  const auto localShadowOffset = kSceneArtifactHeaderSizeBytes + (hasEnvironment ? GuidBytes{}.size() : 0);
+  const auto headerSize = localShadowOffset + (hasLocalShadow ? 4 : 0);
 
   // Step 3: EmptyScene, re-checked independently of the cooker.
   if (nodeCount == 0) return ResultT::Err(SceneArtifactDecodeError::EmptyScene);
@@ -367,6 +380,16 @@ atlantis::Result<DecodedSceneArtifact, SceneArtifactDecodeError> decodeSceneArti
       return ResultT::Err(SceneArtifactDecodeError::ActiveCameraMissingCamera);
     }
     decoded.activeCameraIndex = activeCameraIndexRaw;
+  }
+
+  if (hasLocalShadow) {
+    const auto selected = readU32LE(bytes.data() + localShadowOffset);
+    if (selected >= nodeCount || !decoded.nodes[selected].light ||
+        decoded.nodes[selected].light->kind != DecodedLightKind::Point) {
+      return ResultT::Err(SceneArtifactDecodeError::InvalidLocalShadowSelection);
+    }
+    decoded.nodes[selected].light->castLocalShadow = true;
+    decoded.localShadowLightIndex = selected;
   }
 
   // Spec 0074: keep prior artifact errors ahead of these enforcement repairs;

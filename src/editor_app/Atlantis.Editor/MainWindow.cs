@@ -5933,8 +5933,12 @@ public sealed partial class MainWindow : Window
                 headings.ColumnSpacing = 4;
                 body.Children.Add(EditorVisuals.Columns("92,*", new TextBlock(), headings));
             }
+            bool pointLight = fields.Any(f => f.Path == "Light.kind" && f.Text == "Point");
             foreach (InspectorField field in fields)
-                body.Children.Add(FieldRow(field, referenceDetails));
+            {
+                if (field.Path != "Light.castLocalShadow" || pointLight)
+                    body.Children.Add(FieldRow(field, referenceDetails));
+            }
             if (referenceDetails is not null) body.Children.Add(referenceDetails);
             _inspectorPanel.Children.Add(EditorVisuals.Group(header, body));
         }
@@ -6081,6 +6085,7 @@ public sealed partial class MainWindow : Window
             "Transform.localScale" => "Scale",
             "Renderable.meshAsset" => "Mesh",
             "Renderable.materialAsset" => "Material",
+            "Light.castLocalShadow" => "Cast Local Shadow",
             _ => field.Label,
         };
         var label = EditorVisuals.Secondary(name);
@@ -6088,7 +6093,14 @@ public sealed partial class MainWindow : Window
         var row = EditorVisuals.Columns(vector ? "92,*" : "92,*,Auto,Auto", label);
         row.Tag = field.Path;
         Control editor;
-        if (field.Control == FieldControl.Enum && field.Editable)
+        if (field.Path == "Light.castLocalShadow")
+        {
+            var check = new CheckBox { IsChecked = field.Text == "On", IsEnabled = field.Editable };
+            AutomationProperties.SetName(check, name);
+            check.Click += (_, _) => _worker?.CommitField(field.Path, check.IsChecked == true ? "On" : "Off");
+            editor = check;
+        }
+        else if (field.Control == FieldControl.Enum && field.Editable)
         {
             var combo = new ComboBox { ItemsSource = field.Choices.Select(c => c.Name).ToList(), SelectedItem = field.Text, HorizontalAlignment = HorizontalAlignment.Stretch };
             combo.SelectionChanged += (_, _) =>

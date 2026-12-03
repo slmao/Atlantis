@@ -1,9 +1,9 @@
 # ADR 0207 — A Depth Atlas for One Point Light
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-03
 - **Deciders:** Atlantis maintainers
-- **Acceptance:** Pending joint review
+- **Acceptance:** Design merged in [PR #492](https://github.com/slmao/Atlantis/pull/492). The maintainer authorized implementation on 2026-12-03.
 - **Related Spec:** [Spec 0164](../specs/0164-single-point-light-shadows.md)
 
 ## Context
@@ -25,6 +25,8 @@ Gather opaque casters from scene geometry independent of camera frustum, using t
 Use the existing light-uniform padding at byte 136 for a zero-or-slot-plus-one index, retaining all current offsets, block size and the 64 light slots. Choose the same dominant-axis face and depth convention in the receiver, including deterministic tie breaking. The 512×512 tiles include two guard texels per edge with an expanded face frustum. Use up to four nearest taps confined to the selected tile and an initial fixed world-space receiver bias bounded to 2–10 mm, increasing with obliquity. Verify depth math, offsets, guard and seams in unit and GPU tests. Fragments outside the selected range use existing point lighting behavior.
 
 Use an additional fixed atlas sampler binding in enabled variants of the existing point-lit receiver shader families. Share the visibility calculation and apply it only to the selected direct-light term, including lit material diagnostic variants that preserve point lighting. Shader reflection and the renderer's actual binds must agree. Use original shaders, layouts and draw path when the mark is absent or ineffective. Realize optional enabled variants within the existing material/scene lifetime, avoiding extra asset loads. Retire atlas and variants with existing GPU completion and generation handling when the scene mark is removed. A temporarily ineffective live light can retain the marked scene's resources while doing no local rendering.
+
+Only receivers whose conservative world bounds intersect the light sphere need a shadow-aware pipeline. Each affected material has its own viewport descriptor set, even when two materials use the same shader. This keeps descriptor updates valid during command recording and confines demand to the existing pool budget.
 
 The optional atlas and pipelines obey Runtime ownership and current command-list settlement. An isolated capture uses its own scratch atlas, reuses it sequentially for the pair, and never mutates viewport resources or descriptor state. Spec 0149 varies only the directional producer. Feature fallback keeps the point contribution and authored choice. Check actual target format, image and framebuffer capabilities through the existing Vulkan backend boundary. Vulkan dimension minima alone do not establish format or performance support. [Khronos Vulkan limits](https://docs.vulkan.org/spec/latest/chapters/limits.html).
 

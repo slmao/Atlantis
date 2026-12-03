@@ -67,7 +67,8 @@ namespace {
   return {l.kind == DecodedLightKind::Point ? LightKind::Point : LightKind::Directional,
           {l.colorR, l.colorG, l.colorB},
           l.intensity,
-          l.range};
+          l.range,
+          l.castLocalShadow ? LocalShadowSwitch::On : LocalShadowSwitch::Off};
 }
 
 [[nodiscard]] DecodedLight toDecoded(const Light& l) {
@@ -78,6 +79,7 @@ namespace {
   out.colorB = l.color[2];
   out.intensity = l.intensity;
   out.range = l.range;
+  out.castLocalShadow = l.castLocalShadow == LocalShadowSwitch::On;
   return out;
 }
 

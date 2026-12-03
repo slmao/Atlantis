@@ -30,6 +30,21 @@ struct FrameEndStates {
   atlantis::rhi::ResourceState depth = atlantis::rhi::ResourceState::Undefined;
 };
 
+inline constexpr std::uint32_t kLocalShadowTileSize = 512;
+inline constexpr rhi::Extent2D kLocalShadowExtent{3 * kLocalShadowTileSize, 2 * kLocalShadowTileSize};
+
+struct LocalShadowInput {
+  rhi::ShadowMap& atlas;
+  rhi::Sampler& sampler;
+  rhi::Pipeline& casterPipeline;
+  std::array<float, 3> position;
+  float range;
+  std::span<const DrawItem> casters;
+};
+
+[[nodiscard]] bool intersectsPointLightRange(const DrawItem& item, const std::array<float, 3>& position,
+                                             float range);
+
 // Stateless orchestrator (ADR-0022): retains no GPU resource, no
 // frame-to-frame state, across calls. Depends only on RHI, RenderGraph,
 // Core -- never Platform, Vulkan Backend, or any Vk* type. Not internally
@@ -164,7 +179,7 @@ class Renderer {
                  atlantis::rhi::Pipeline& shadowCastPipeline, atlantis::rhi::Buffer& shadowLightSpaceBuffer,
                  std::span<const DrawItem> shadowCasterDrawItems,
                  const std::optional<std::array<float, 3>>& cameraWorldPosition = std::nullopt,
-                 const BloomInput* bloom = nullptr);
+                 const BloomInput* bloom = nullptr, const LocalShadowInput* localShadow = nullptr);
 
   // Records a capture-only color and depth pass, leaving color ready for readback.
   // The caller owns and settles the command list and its bindings (ADR-0194).

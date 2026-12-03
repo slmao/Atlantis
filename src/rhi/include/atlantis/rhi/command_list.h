@@ -197,6 +197,10 @@ class CommandList {
   // beginRendering() resets the scissor to the whole render area, as before.
   virtual void setScissor(Rect2D rect) = 0;
 
+  // Set a nonempty viewport inside the current rendering area. The next
+  // beginRendering() resets it to the full attachment extent.
+  virtual void setViewport(Rect2D rect) = 0;
+
   // Plan 0056 P4 (J2): one indexed draw of indexCount indices starting at
   // firstIndex in the bound index buffer, each index added to vertexOffset
   // before it addresses the bound vertex buffer. drawIndexed(indexCount) above

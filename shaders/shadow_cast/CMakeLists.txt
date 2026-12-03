@@ -21,3 +21,12 @@ atlantis_add_slang_shader_pair(
 # of this directory (all children of the root CMakeLists.txt), so they
 # need this second, explicit propagation up to root's own scope.
 set(ATLANTIS_shadow_cast_SHADER_OUTPUT_DIR "${ATLANTIS_shadow_cast_SHADER_OUTPUT_DIR}" PARENT_SCOPE)
+
+atlantis_add_slang_shader_pair(
+  NAME local_shadow_cast
+  SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/local_shadow_cast.slang
+  VERTEX_ENTRY vertexMain
+  FRAGMENT_ENTRY fragmentMain
+  OUTPUT_DIR ${CMAKE_BINARY_DIR}/shaders/local_shadow
+  EXPECTED_CONTRACT local-shadow-cast
+)

@@ -644,6 +644,7 @@ atlantis::Result<RealizedMaterialCandidate, MaterialRealizationError> realizeOne
       emissiveTexturePtr, packedTexture, occlusionTexture);
   if (materialResult.isErr()) return ResultT::Err(MaterialRealizationError::MaterialCreateFailed);
   candidate.material = std::make_unique<atlantis::renderer::Material>(std::move(materialResult.value()));
+  if (materialData.kind == atlantis::asset_system::MaterialKind::LitTextured) candidate.material->setLitTextured();
 
   return ResultT::Ok(std::move(candidate));
 }

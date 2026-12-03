@@ -1,9 +1,9 @@
 # ADR 0206 — Scene-Owned Point Shadow Selection
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-03
 - **Deciders:** Atlantis maintainers
-- **Acceptance:** Pending joint review
+- **Acceptance:** Design merged in [PR #492](https://github.com/slmao/Atlantis/pull/492). The maintainer authorized implementation and explicitly selected the existing `Off`/`On` reflection enum on 2026-12-03.
 - **Related Spec:** [Spec 0164](../specs/0164-single-point-light-shadows.md)
 
 ## Context
@@ -13,6 +13,8 @@ The existing scene schema and Windows Editor light Inspector already support ref
 ## Decision
 
 Add authored `Light.castLocalShadow` to the Asset System's scene schema. Validate it as a point-only boolean with cardinality zero or one per complete document. The shared final-state validator and the cooker enforce the same rule. Existing reflective authoring transports carry the field and existing transaction/revision semantics. The Editor presents a single-selection point-light Inspector toggle and the existing refusal information. No new Runtime World verb or component field is introduced.
+
+The semantic property uses a closed `Off`/`On` enum over the existing reflective transport. The Inspector presents a checkbox and the source and cooked projections store only the selected mark.
 
 Use a new scene source revision and cooked scene schema when the mark is present. For the current baseline these are source 12 and cooked 9. Source 12 appends `local_shadow=1` to the selected point-light record and accommodates both present and absent environment references. Cooked 9 carries the selected node in a versioned optional scene field, validated against the node table with the same type and uniqueness guarantees. Invalid values and references are refused during decode. The writer and cooker retain their existing version selection and legacy output when no mark is present. Older readers explicitly refuse a new marked scene format. Clearing the mark and saving with the new tool restores the existing format path. Bump the relevant schema and cache identities under the current compatibility rules.
 

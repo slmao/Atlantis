@@ -566,6 +566,24 @@ class RuntimeApplication {
   std::unique_ptr<atlantis::rhi::Sampler> shadowMapSampler_;
   std::unique_ptr<atlantis::rhi::Pipeline> shadowCastPipeline_;
   std::unique_ptr<atlantis::rhi::Buffer> shadowLightSpaceBuffer_;
+  std::filesystem::path localShadowShaderDirectory_;
+  std::unique_ptr<rhi::ShadowMap> localShadowAtlas_;
+  std::unique_ptr<rhi::Pipeline> localShadowCaster_;
+  struct LocalShadowReceiver {
+    std::unique_ptr<rhi::Pipeline> pipeline;
+    std::uint32_t binding = 0;
+  };
+  using LocalShadowReceivers = std::unordered_map<const renderer::Material*, LocalShadowReceiver>;
+  friend struct detail::RenderLookResources;
+  LocalShadowReceivers localShadowReceivers_;
+  bool localShadowUnavailable_ = false;
+  bool localShadowFailureLogged_ = false;
+  void logLocalShadowFallback();
+  [[nodiscard]] bool prepareLocalShadowPipelines(std::span<renderer::DrawItem> items, const FrameLightingData& lighting,
+      LocalShadowReceivers* isolatedReceivers = nullptr);
+  [[nodiscard]] std::unique_ptr<rhi::ShadowMap> createLocalShadowAtlas(std::string_view name);
+  [[nodiscard]] std::optional<renderer::LocalShadowInput> localShadowInput(
+      const FrameLightingData& lighting, rhi::ShadowMap* atlas, std::span<const renderer::DrawItem> casters) const;
 
   // Plan 0044 P9 (Spec 0044, ADR-0092 Decision 3 and its Accepted
   // Correction 2026-09-25, ruling Q5): the twelve bloom Pipelines, one per
@@ -685,6 +703,7 @@ class RuntimeApplication {
   // worldAccess_ borrows it by address. Null until initializeSteps() reaches
   // step (g); never reset by shutdown().
   std::unique_ptr<atlantis::world::BakedScene> scene_;
+  std::optional<atlantis::world::ecs::EntityId> localShadowLight_;
   // Spec 0052 / ADR-0103 (Plan 0052 P9): the Runtime World's operation
   // boundary over scene_ -- the only way a client reaches it (ADR-0033).
   // Declared after scene_ so it is destroyed first: it borrows scene_.

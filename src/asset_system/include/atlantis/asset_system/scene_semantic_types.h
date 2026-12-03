@@ -50,12 +50,14 @@ struct Camera {
 };
 
 enum class LightKind { Directional, Point };
+enum class LocalShadowSwitch { Off, On };
 
 struct Light {
   LightKind kind = LightKind::Directional;
   std::array<float, 3> color{1.0f, 1.0f, 1.0f};
   float intensity = 1.0f;
   float range = 0.0f;  // > 0 for Point, 0 for Directional (scene schema)
+  LocalShadowSwitch castLocalShadow = LocalShadowSwitch::Off;
   friend bool operator==(const Light&, const Light&) = default;
 };
 

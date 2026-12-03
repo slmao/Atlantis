@@ -90,7 +90,8 @@ inline constexpr std::uint32_t kMaxPointLights = 64;
 struct alignas(16) FrameLightingData {
   std::uint32_t directionalLightCount = 0;  // offset 0
   std::uint32_t pointLightCount = 0;        // offset 4
-  std::uint32_t _pad1[2] = {};              // offset 8 -- explicit padding,
+  std::uint32_t localShadowPointSlot = 0;  // offset 8 -- point index + 1
+  std::uint32_t _pad1 = 0;                 // offset 12 -- explicit padding,
                                              // never relied on as an implicit
                                              // compiler-inserted gap (std140's
                                              // own vec3-array alignment rule;
@@ -117,7 +118,8 @@ static_assert(std::is_standard_layout_v<FrameLightingData::PointLightGpu>);
 static_assert(alignof(FrameLightingData) == 16);
 static_assert(offsetof(FrameLightingData, directionalLightCount) == 0);
 static_assert(offsetof(FrameLightingData, pointLightCount) == 4);
-static_assert(offsetof(FrameLightingData, _pad1) == 8);
+static_assert(offsetof(FrameLightingData, localShadowPointSlot) == 8);
+static_assert(offsetof(FrameLightingData, _pad1) == 12);
 static_assert(offsetof(FrameLightingData, directionalLights) == 16);
 static_assert(offsetof(FrameLightingData, pointLights) == 48);
 static_assert(offsetof(FrameLightingData::DirectionalLightGpu, direction) == 0);
@@ -274,6 +276,7 @@ static_assert(kCameraUniformBufferSizeBytes <= 16384, "the camera block must fit
 struct LightExtractionInput {
   atlantis::world::Light light;  // the entity's own current Light component
   Mat4 worldMatrix;              // the entity's own current world matrix
+  bool localShadowSelected = false;
 };
 
 // A direct transcription of Spec 0019 D2: iterates lights once, in the
@@ -463,7 +466,8 @@ struct RenderableExtractionInput {
 [[nodiscard]] std::optional<ActiveCameraInput> collectActiveCamera(const atlantis::world::BakedScene& scene);
 
 // Every entity with a Light, in node order -- extractFrameLightingData()'s input.
-[[nodiscard]] std::vector<LightExtractionInput> collectLights(atlantis::world::BakedScene& scene);
+[[nodiscard]] std::vector<LightExtractionInput> collectLights(
+    atlantis::world::BakedScene& scene, std::optional<atlantis::world::ecs::EntityId> localShadowLight = {});
 
 // Every entity with a Renderable, in node order. One call per frame feeds both
 // the referenced-material list and the DrawItem walk.

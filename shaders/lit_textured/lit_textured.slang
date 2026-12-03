@@ -60,6 +60,11 @@ struct VertexInput {
 Sampler2D texturedSampler;
 
 // Spec 0019 D6: a documented, named constant -- never a bare literal.
+#ifdef ATLANTIS_LOCAL_SHADOW
+#define ATLANTIS_LOCAL_SHADOW_BINDING 2
+#include "../common/local_shadow.slang"
+#endif
+
 static const float kPointLightDistanceEpsilon = 1e-4;
 
 // BEGIN cofactorNormal -- ADR-0134 D1 (Spec 0067 R1). Byte-identical in all
@@ -116,6 +121,10 @@ float4 fragmentMain(Varying input) : SV_Target {
         // Spec 0019 D6: explicitly non-physical, linear falloff -- zero
         // at range, one at dist == 0.
         float atten = clamp(1.0 - dist / camera.pointLights[j].range, 0.0, 1.0);
+        #ifdef ATLANTIS_LOCAL_SHADOW
+        if (ndotl > 0.0 && atten > 0.0)
+            atten *= pointShadowVisibility(camera._pad1.x, j, -toLight, camera.pointLights[j].range, ndotl);
+        #endif
         accumulated += camera.pointLights[j].color * camera.pointLights[j].intensity * ndotl * atten;
     }
 
