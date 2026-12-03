@@ -251,8 +251,9 @@ TEST_CASE("asset system schema: authoring target types are scoped to the two Ren
     }
   }
   const auto& type = requireType(renderable);
-  REQUIRE(type.fields.size() == 2);
+  REQUIRE(type.fields.size() == 3);
   CHECK(type.fields[0].targetAssetType == "mesh");
   CHECK(type.fields[1].targetAssetType == "material");
   CHECK(type.fields[1].flags == (kAssetRef | FieldFlags::Optional));
+  CHECK(type.fields[2].name == "planarReflection");
 }
