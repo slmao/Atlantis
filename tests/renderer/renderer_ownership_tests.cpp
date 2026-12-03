@@ -77,9 +77,12 @@ TEST_CASE("Material's sampledTexture()/sampler() are non-owning raw pointer type
 TEST_CASE("The local shadow pass produces the six tiles and samples only after the depth draws",
           "[renderer][local_shadow]") {
   using namespace atlantis;
+  const renderer::MeshLocalBounds crossing{{-0.1f, -0.1f, -0.1f}, {0.1f, 0.1f, 0.1f}};
+  const renderer::MeshLocalBounds distant{{-10.1f, -0.1f, -0.1f}, {-9.9f, 0.1f, 0.1f}};
   Mesh mesh(std::make_unique<FakeBuffer>(rhi::BufferPurpose::Vertex, 0),
-            std::make_unique<FakeBuffer>(rhi::BufferPurpose::Index, 0), 6, {},
-            renderer::MeshLocalBounds{{-0.1f, -0.1f, -0.1f}, {0.1f, 0.1f, 0.1f}});
+            std::make_unique<FakeBuffer>(rhi::BufferPurpose::Index, 0), 9, {},
+            renderer::MeshLocalBounds{distant.minimum, crossing.maximum},
+            {{distant, 0, 3}, {crossing, 3, 3}, {crossing, 6, 3}});
   Material material(std::make_unique<FakePipeline>(), renderer::MaterialPushConstantLayout::ObjectToWorldOnly);
   FakePipeline receiver, caster, directional, output;
   DrawItem seam{.mesh = &mesh, .material = &material,
@@ -113,7 +116,10 @@ TEST_CASE("The local shadow pass produces the six tiles and samples only after t
     CHECK(viewport.extent.width == 512);
     CHECK(viewport.extent.height == 512);
   }
-  CHECK(commands.drawIndexedCounts == std::vector<std::uint32_t>{6, 6, 6, 3});
+  CHECK(commands.drawIndexedCounts == std::vector<std::uint32_t>{6, 6, 9, 3});
+  REQUIRE(commands.rangedDraws.size() >= 2);
+  CHECK(commands.rangedDraws[0].firstIndex == 3);
+  CHECK(commands.rangedDraws[1].firstIndex == 3);
   REQUIRE(commands.boundShadowMapTextures.size() == 1);
   CHECK(commands.boundShadowMapTextures[0].texture == &atlas);
   const auto firstDraw = std::ranges::find(commands.events, FakeCommandList::EventKind::DrawIndexed);

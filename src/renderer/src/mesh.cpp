@@ -14,11 +14,11 @@ namespace atlantis::renderer {
 
 Mesh::Mesh(std::unique_ptr<atlantis::rhi::Buffer> vertexBuffer, std::unique_ptr<atlantis::rhi::Buffer> indexBuffer,
            std::uint32_t indexCount, std::array<float, 3> localBoundsCentre,
-           std::optional<MeshLocalBounds> localBounds) noexcept
+           std::optional<MeshLocalBounds> localBounds, std::vector<MeshIndexBounds> indexBounds) noexcept
     : vertexBuffer_(std::move(vertexBuffer)),
       indexBuffer_(std::move(indexBuffer)),
       indexCount_(indexCount),
-      localBoundsCentre_(localBoundsCentre), localBounds_(localBounds) {}
+      localBoundsCentre_(localBoundsCentre), localBounds_(localBounds), indexBounds_(std::move(indexBounds)) {}
 
 static std::optional<MeshLocalBounds> computeLocalBounds(const atlantis::rhi::VertexInputLayout& layout,
                                                         const void* vertexData, std::size_t vertexDataSizeBytes) {
@@ -63,6 +63,41 @@ static std::array<float, 3> centre(const std::optional<MeshLocalBounds>& bounds)
   return {(minimum[0] + maximum[0]) * 0.5f, (minimum[1] + maximum[1]) * 0.5f, (minimum[2] + maximum[2]) * 0.5f};
 }
 
+// Large batches can straddle several atlas faces even when only a small
+// part of a building or road surface can cast into one face. Keep bounds
+// for sequential, triangle-aligned spans of the original index buffer.
+template <typename Index>
+static std::vector<MeshIndexBounds> buildIndexBounds(const atlantis::rhi::VertexInputLayout& layout,
+                                                     const void* vertexData, std::size_t vertexDataSizeBytes,
+                                                     const Index* indices, std::uint32_t indexCount,
+                                                     const std::optional<MeshLocalBounds>& localBounds) {
+  constexpr std::uint32_t kIndicesPerSpan = 512 * 3;
+  if (!localBounds || indexCount < 4 * kIndicesPerSpan || indexCount % 3 != 0) return {};
+  const auto position = std::find_if(layout.attributes.begin(), layout.attributes.end(),
+      [](const auto& attribute) { return attribute.location == 0; });
+  const auto* bytes = static_cast<const unsigned char*>(vertexData) + position->offsetBytes;
+  const auto vertexCount = vertexDataSizeBytes / layout.strideBytes;
+  std::vector<MeshIndexBounds> result;
+  result.reserve((indexCount - 1) / kIndicesPerSpan + 1);
+  for (std::uint32_t first = 0; first < indexCount;) {
+    const auto count = std::min(kIndicesPerSpan, indexCount - first);
+    MeshLocalBounds bounds{localBounds->maximum, localBounds->minimum};
+    for (std::uint32_t offset = 0; offset < count; ++offset) {
+      const auto vertex = static_cast<std::size_t>(indices[first + offset]);
+      if (vertex >= vertexCount) return {};
+      std::array<float, 3> xyz;
+      std::memcpy(xyz.data(), bytes + vertex * layout.strideBytes, sizeof(xyz));
+      for (std::size_t axis = 0; axis < xyz.size(); ++axis) {
+        bounds.minimum[axis] = std::min(bounds.minimum[axis], xyz[axis]);
+        bounds.maximum[axis] = std::max(bounds.maximum[axis], xyz[axis]);
+      }
+    }
+    result.push_back({bounds, first, count});
+    first += count;
+  }
+  return result;
+}
+
 std::array<float, 3> computeLocalBoundsCentre(const atlantis::rhi::VertexInputLayout& layout, const void* vertexData,
                                              std::size_t vertexDataSizeBytes) {
   return centre(computeLocalBounds(layout, vertexData, vertexDataSizeBytes));
@@ -103,7 +138,8 @@ atlantis::Result<Mesh, CreateMeshError> createMesh(atlantis::rhi::Device& device
   std::unique_ptr<atlantis::rhi::Buffer> indexBuffer = std::move(indexBufferResult.value());
   std::memcpy(indexBuffer->mappedData(), indices, indexDataSizeBytes);
 
-  return ResultT::Ok(Mesh(std::move(vertexBuffer), std::move(indexBuffer), indexCount, centre(localBounds), localBounds));
+  return ResultT::Ok(Mesh(std::move(vertexBuffer), std::move(indexBuffer), indexCount, centre(localBounds), localBounds,
+      buildIndexBounds(layout, vertexData, vertexDataSizeBytes, indices, indexCount, localBounds)));
 }
 
 
@@ -146,7 +182,8 @@ atlantis::Result<Mesh, CreateMeshError> createMesh(atlantis::rhi::Device& device
   std::unique_ptr<atlantis::rhi::Buffer> indexBuffer = std::move(indexBufferResult.value());
   std::memcpy(indexBuffer->mappedData(), indices, indexDataSizeBytes);
 
-  return ResultT::Ok(Mesh(std::move(vertexBuffer), std::move(indexBuffer), indexCount, centre(localBounds), localBounds));
+  return ResultT::Ok(Mesh(std::move(vertexBuffer), std::move(indexBuffer), indexCount, centre(localBounds), localBounds,
+      buildIndexBounds(layout, vertexData, vertexDataSizeBytes, indices, indexCount, localBounds)));
 }
 
 }  // namespace atlantis::renderer

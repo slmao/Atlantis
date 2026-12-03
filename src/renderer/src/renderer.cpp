@@ -20,10 +20,9 @@
 
 namespace atlantis::renderer {
 
-bool intersectsPointLightRange(const DrawItem& item, const std::array<float, 3>& position, float range) {
-  if (!item.mesh->localBounds()) return true;
-  const auto& [minimum, maximum] = *item.mesh->localBounds();
-  const auto& world = item.objectToWorld;
+static bool intersectsPointLightRange(const MeshLocalBounds& bounds, const std::array<float, 16>& world,
+                                      const std::array<float, 3>& position, float range) {
+  const auto& [minimum, maximum] = bounds;
   float distanceSquared = 0.0f;
   for (std::size_t axis = 0; axis < 3; ++axis) {
     float low = world[12 + axis];
@@ -39,6 +38,11 @@ bool intersectsPointLightRange(const DrawItem& item, const std::array<float, 3>&
   }
   const float guardedRange = range + 0.0001f;
   return !(distanceSquared > guardedRange * guardedRange);
+}
+
+bool intersectsPointLightRange(const DrawItem& item, const std::array<float, 3>& position, float range) {
+  const auto& bounds = item.mesh->localBounds();
+  return !bounds || intersectsPointLightRange(*bounds, item.objectToWorld, position, range);
 }
 
 namespace {
@@ -123,10 +127,35 @@ void drawLocalShadow(const LocalShadowInput& light, rhi::CommandList& cmd) {
       const auto clip = multiplyShadowMatrix(matrix, item->objectToWorld);
       const auto& bounds = item->mesh->localBounds();
       if (bounds && !canIntersectFace(*bounds, clip)) continue;
-      cmd.bindVertexBuffer(item->mesh->vertexBuffer());
-      cmd.bindIndexBuffer(item->mesh->indexBuffer());
-      cmd.pushConstant(clip.data(), sizeof(clip));
-      cmd.drawIndexed(item->mesh->indexCount());
+      bool bound = false;
+      const auto draw = [&](std::uint32_t first, std::uint32_t count) {
+        if (!bound) {
+          cmd.bindVertexBuffer(item->mesh->vertexBuffer());
+          cmd.bindIndexBuffer(item->mesh->indexBuffer());
+          cmd.pushConstant(clip.data(), sizeof(clip));
+          bound = true;
+        }
+        cmd.drawIndexed(count, first, 0);
+      };
+      const auto spans = item->mesh->indexBounds();
+      if (spans.empty()) {
+        draw(0, item->mesh->indexCount());
+        continue;
+      }
+      std::uint32_t first = 0;
+      std::uint32_t count = 0;
+      for (const auto& span : spans) {
+        const bool intersects = canIntersectFace(span.bounds, clip) &&
+            intersectsPointLightRange(span.bounds, item->objectToWorld, light.position, light.range);
+        if (!intersects) {
+          if (count) draw(first, count);
+          count = 0;
+          continue;
+        }
+        if (!count) first = span.firstIndex;
+        count += span.indexCount;
+      }
+      if (count) draw(first, count);
     }
   }
 }

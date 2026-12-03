@@ -5,6 +5,8 @@
 #include <string_view>
 #include <memory>
 #include <optional>
+#include <span>
+#include <vector>
 
 #include <atlantis/result.h>
 #include <atlantis/rhi/buffer.h>
@@ -18,6 +20,12 @@ struct MeshLocalBounds {
   std::array<float, 3> maximum;
 };
 
+struct MeshIndexBounds {
+  MeshLocalBounds bounds;
+  std::uint32_t firstIndex;
+  std::uint32_t indexCount;
+};
+
 // Owns exactly one vertex Buffer and one index Buffer (ADR-0022). Move-
 // only, single-owner. Constructed once; never re-uploaded or mutated.
 // Not internally thread-safe; caller-thread-only (ADR-0004).
@@ -25,7 +33,7 @@ class Mesh {
  public:
   Mesh(std::unique_ptr<atlantis::rhi::Buffer> vertexBuffer, std::unique_ptr<atlantis::rhi::Buffer> indexBuffer,
        std::uint32_t indexCount, std::array<float, 3> localBoundsCentre = {0.0f, 0.0f, 0.0f},
-       std::optional<MeshLocalBounds> localBounds = {}) noexcept;
+       std::optional<MeshLocalBounds> localBounds = {}, std::vector<MeshIndexBounds> indexBounds = {}) noexcept;
   ~Mesh() = default;
 
   Mesh(const Mesh&) = delete;
@@ -41,6 +49,7 @@ class Mesh {
   // blended draw is sorted by, after objectToWorld. Immutable.
   [[nodiscard]] const std::array<float, 3>& localBoundsCentre() const noexcept { return localBoundsCentre_; }
   [[nodiscard]] const std::optional<MeshLocalBounds>& localBounds() const noexcept { return localBounds_; }
+  [[nodiscard]] std::span<const MeshIndexBounds> indexBounds() const noexcept { return indexBounds_; }
 
  private:
   std::unique_ptr<atlantis::rhi::Buffer> vertexBuffer_;
@@ -48,6 +57,7 @@ class Mesh {
   std::uint32_t indexCount_;
   std::array<float, 3> localBoundsCentre_;
   std::optional<MeshLocalBounds> localBounds_;
+  std::vector<MeshIndexBounds> indexBounds_;
 };
 
 enum class CreateMeshError {
