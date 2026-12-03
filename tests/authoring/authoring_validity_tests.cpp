@@ -45,6 +45,33 @@ TEST_CASE("authoring: a local point shadow transfers atomically and survives sav
   CHECK(readText(f.source) == textOf(document));
 }
 
+TEST_CASE("authoring: one planar receiver transfers and survives save and reopen",
+          "[authoring][planar_reflection]") {
+  auto document = baseScene();
+  auto second = document.nodes[kMeshNode];
+  second.guid = entity(4);
+  document.nodes.push_back(second);
+  Fixture f(document);
+  auto& connection = *f.connection;
+  const auto mark = [](std::size_t node, bool on) {
+    return ac::SetProperty{address(node, kRenderable, field("Renderable", "planarReflection")),
+                           wa::EnumValue{on ? 1 : 0}};
+  };
+  REQUIRE_FALSE(refusalOf(connection, {mark(kMeshNode, true)}));
+  CHECK(refusalOf(connection, {mark(3, true)}) == ac::Error::FieldOutOfDomain);
+  REQUIRE_FALSE(refusalOf(connection, {mark(3, true), mark(kMeshNode, false)}));
+  REQUIRE(connection.save().isOk());
+  CHECK(readText(f.source).starts_with("atlantis_scene_source_version: 13"));
+  AuthoringSession reopened(DocumentSource{sceneGuid(), HandAuthored{f.source}});
+  auto client = reopened.connect();
+  REQUIRE(client->open().isOk());
+  REQUIRE(reopened.document());
+  CHECK(reopened.document()->nodes[3].renderable->planarReflection == scene::PlanarReflectionSwitch::On);
+  REQUIRE_FALSE(refusalOf(*client, {mark(3, false)}));
+  REQUIRE(client->save().isOk());
+  CHECK(readText(f.source) == textOf(document));
+}
+
 namespace {
 
 struct ConstraintCase {
@@ -107,6 +134,14 @@ struct ConstraintCase {
                    return commands;
                  },
                  ac::Error::MaxPointLights});
+  out.push_back({Constraint::PlanarReflectionSelection,
+                 [] {
+                   return std::vector<ac::Command>{
+                       ac::CreateNode{entity(4), 3, {kRenderable}},
+                       ac::SetProperty{address(3, kRenderable, field("Renderable", "meshAsset")), asset(1)},
+                       ac::SetProperty{address(3, kRenderable, field("Renderable", "planarReflection")),
+                                       wa::EnumValue{1}}};
+                 }, ac::Error::FieldOutOfDomain});
   out.push_back({Constraint::LocalShadowSelection,
                  [] {
                    return std::vector<ac::Command>{ac::CreateNode{entity(10), 3, {kLight}},
@@ -158,6 +193,9 @@ struct DomainCase {
       light("color", std::array<float, 3>{1.5f, 0.0f, 0.0f}),
       light("intensity", -2.0f),
       light("range", nan),
+      DomainCase{field("Renderable", "planarReflection"),
+                 address(kMeshNode, kRenderable, field("Renderable", "planarReflection")),
+                 wa::EnumValue{2}, ac::Error::EnumValueOutOfRange},
       DomainCase{field("Renderable", "meshAsset"), address(kMeshNode, kRenderable, field("Renderable", "meshAsset")),
                  as::AssetGuid{}},
       DomainCase{field("Renderable", "materialAsset"),

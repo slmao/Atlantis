@@ -90,6 +90,9 @@ struct CameraUniform {
     uint4 clusterGrid;
     float4 clusterSlicing;
     uint4 clusterMasks[672];
+#ifdef ATLANTIS_PLANAR_REFLECTION
+    float4 planarScreenToUv;
+#endif
 };
 
 [[vk::binding(0, 0)]]
@@ -138,13 +141,17 @@ Sampler2D metallicRoughnessSampler;
 // Spec 0019 D6's own precedent, reused verbatim for the point-light
 // distance floor. ADR-0067 D-1/D-2's own new constants for the BRDF
 // itself.
-#ifdef ATLANTIS_LOCAL_SHADOW
+#if defined(ATLANTIS_LOCAL_SHADOW) || defined(ATLANTIS_PLANAR_REFLECTION)
 #ifdef ATLANTIS_METALLIC_ROUGHNESS
 #define ATLANTIS_LOCAL_SHADOW_BINDING 5
 #else
 #define ATLANTIS_LOCAL_SHADOW_BINDING 4
 #endif
+#ifdef ATLANTIS_LOCAL_SHADOW
 #include "../common/local_shadow.slang"
+#else
+#include "../common/planar_reflection.slang"
+#endif
 #endif
 
 static const float kPointLightDistanceEpsilon = 1e-4;
@@ -380,6 +387,11 @@ float4 fragmentMain(Varying input) : SV_Target {
     // (0 * inf would be NaN), so fog off is the unfogged value bit for bit.
     // Plan 0046 Milestone 1 (ADR-0096): the factor scaled by the emissive
     // texture -- white x factor is the factor exactly.
+#ifdef ATLANTIS_PLANAR_REFLECTION
+    float NoV = saturate(dot(N, V));
+    float3 fresnel = F0 + (1.0 - F0) * pow(1.0 - NoV, 5.0);
+    accumulated += planarReflection(input.position.xy, float3(0.0)) * fresnel;
+#endif
     float3 color = accumulated + pushConstants.emissiveFactor * emissiveSampler.Sample(input.uv).rgb;
     if (camera.fog.density > 0.0) {
         color = applyHeightFog(color, input.worldPosition);

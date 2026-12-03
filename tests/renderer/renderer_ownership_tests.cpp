@@ -116,14 +116,21 @@ TEST_CASE("The local shadow pass produces the six tiles and samples only after t
     CHECK(viewport.extent.width == 512);
     CHECK(viewport.extent.height == 512);
   }
-  CHECK(commands.drawIndexedCounts == std::vector<std::uint32_t>{6, 6, 9, 3});
-  REQUIRE(commands.rangedDraws.size() >= 2);
+  CHECK(commands.drawIndexedCounts == std::vector<std::uint32_t>{9, 3});
+  REQUIRE(commands.rangedDraws.size() == 2);
+  CHECK(commands.rangedDraws[0].indexCount == 6);
+  CHECK(commands.rangedDraws[1].indexCount == 6);
   CHECK(commands.rangedDraws[0].firstIndex == 3);
   CHECK(commands.rangedDraws[1].firstIndex == 3);
   REQUIRE(commands.boundShadowMapTextures.size() == 1);
   CHECK(commands.boundShadowMapTextures[0].texture == &atlas);
-  const auto firstDraw = std::ranges::find(commands.events, FakeCommandList::EventKind::DrawIndexed);
-  CHECK(firstDraw < std::ranges::find(commands.events, FakeCommandList::EventKind::BindShadowMapTexture));
+  const auto firstDepthDraw = std::ranges::find(commands.events, FakeCommandList::EventKind::DrawIndexedRange);
+  REQUIRE(firstDepthDraw != commands.events.end());
+  const auto lastDepthDraw =
+      std::find(firstDepthDraw + 1, commands.events.end(), FakeCommandList::EventKind::DrawIndexedRange);
+  const auto shadowBind = std::ranges::find(commands.events, FakeCommandList::EventKind::BindShadowMapTexture);
+  REQUIRE(shadowBind != commands.events.end());
+  CHECK(lastDepthDraw < shadowBind);
 }
 
 TEST_CASE("Mesh is movable, not copyable", "[renderer][ownership]") {

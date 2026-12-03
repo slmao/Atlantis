@@ -215,6 +215,193 @@ constexpr atlantis::rhi::ClearColorValue kBackgroundClearColor{0.05f, 0.05f, 0.0
   return computeDrawOrder(sortInputs, cameraWorldPosition);
 }
 
+enum class DrawView { Main, MainWithPlanar, Reflected };
+
+template <DrawView view>
+void drawOne(rhi::CommandList& cmd, const DrawItem& item, rhi::Buffer& cameraUniformBuffer,
+             const EnvironmentLighting* environmentLighting, rhi::ShadowMap& shadowMap,
+             rhi::Sampler& shadowMapSampler, const LocalShadowInput* localShadow,
+             const PlanarReflectionInput* planar) {
+  bool receivesPlanar = false;
+  if constexpr (view == DrawView::MainWithPlanar) receivesPlanar = item.planarReceiver;
+  const bool receivesLocalShadow = localShadow && item.localShadowPipeline && !receivesPlanar;
+  if constexpr (view == DrawView::Reflected) {
+    cmd.bindPipeline(item.planarProducerPipeline ? *item.planarProducerPipeline : item.material->pipeline());
+  } else {
+    cmd.bindPipeline(receivesPlanar ? planar->receiverPipeline
+                                   : receivesLocalShadow ? *item.localShadowPipeline : item.material->pipeline());
+  }
+  cmd.bindVertexBuffer(item.mesh->vertexBuffer());
+  cmd.bindIndexBuffer(item.mesh->indexBuffer());
+  cmd.bindUniformBuffer(receivesPlanar ? planar->receiverCamera : cameraUniformBuffer);
+  if (receivesPlanar) cmd.bindTexture(planar->textureBinding, planar->color, planar->sampler);
+  if (receivesLocalShadow) cmd.bindTexture(item.localShadowBinding, localShadow->atlas, localShadow->sampler);
+  // Spec 0016/D3: an untextured Material (sampledTexture() == nullptr)
+  // skips this call entirely -- bindTexture() is never invoked, and
+  // the existing one-binding descriptor set layout path is exercised
+  // exactly as before this Spec.
+  if (item.material->sampledTexture() != nullptr) {
+    cmd.bindTexture(1, *item.material->sampledTexture(), *item.material->sampler());
+  }
+  switch (item.material->environmentBinding()) {
+    case MaterialEnvironmentBinding::None:
+      break;
+    case MaterialEnvironmentBinding::Ibl:
+      if (environmentLighting == nullptr) {
+        ATLANTIS_CHECK_MSG(false, "an IBL Material requires frame-scoped EnvironmentLighting");
+      } else {
+        cmd.bindTexture(2, environmentLighting->prefilteredEnvironment,
+                        environmentLighting->environmentSampler);
+        cmd.bindTexture(3, environmentLighting->dfgLut, environmentLighting->dfgSampler);
+      }
+      break;
+  }
+  // Plan 0027 Milestone 9 (ADR-0072 D-1/P6): the shadow-map binding
+  // index is decided by this Material's own environmentBinding()
+  // above, never a new MaterialKind -- pbr_direct_lit/pbr_ibl share
+  // one MaterialPushConstantLayout::PbrDirectLit value and are
+  // distinguished only by environmentBinding() (None vs Ibl), which
+  // already drove the texture(2)/texture(3) binds immediately above.
+  if (item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrDirectLit) {
+    const std::uint32_t shadowBinding =
+        item.material->environmentBinding() == MaterialEnvironmentBinding::Ibl ? 4U : 2U;
+    cmd.bindTexture(shadowBinding, shadowMap, shadowMapSampler);
+  }
+  // Plan 0029 Section P14 (ADR-0074 Section 2): the normal-map
+  // binding, at the same conditional-index pattern the shadow map
+  // above already establishes -- reuses material.sampler(), the
+  // same VkSampler handle already bound at binding 1 for base
+  // color (ordinary, valid Vulkan usage, not a new RHI capability).
+  // Plan 0035 Milestone 2/ADR-0081, widened by Milestones 3/4:
+  // PbrClearcoat, PbrSheen, and PbrAnisotropic all have this same,
+  // different binding layout -- no shadow-map binding at all (this
+  // Milestone's own disclosed IBL-only, no-shadow scope, Spec 0035
+  // Non-Goals), so their normal map always sits at binding 4
+  // (base@1, env@2, dfg@3, normal@4) regardless of
+  // environmentBinding() -- a real PbrClearcoat/PbrSheen/
+  // PbrAnisotropic material is always IBL-bound this round
+  // (selectShaderPair()'s own ATLANTIS_CHECK, material_realization.cpp).
+  if (item.material->normalMapTexture() != nullptr) {
+    std::uint32_t normalMapBinding = 0;
+    if (item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrClearcoat ||
+        item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrSheen ||
+        item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrAnisotropic) {
+      normalMapBinding = 4U;
+    } else {
+      normalMapBinding = item.material->environmentBinding() == MaterialEnvironmentBinding::Ibl ? 5U : 3U;
+    }
+    cmd.bindTexture(normalMapBinding, *item.material->normalMapTexture(), *item.material->sampler());
+  }
+  // Plan 0046 Milestone 1 (ADR-0096): the emissive texture, one binding
+  // past the normal map (or where the normal map would be) -- the
+  // same conditional-index pattern, through the same sampler.
+  if (item.material->emissiveTexture() != nullptr) {
+    std::uint32_t emissiveBinding = 0;
+    if (item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrClearcoat ||
+        item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrSheen ||
+        item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrAnisotropic) {
+      emissiveBinding = 4U;
+    } else {
+      emissiveBinding = item.material->environmentBinding() == MaterialEnvironmentBinding::Ibl ? 5U : 3U;
+    }
+    if (item.material->normalMapTexture() != nullptr) ++emissiveBinding;
+    cmd.bindTexture(emissiveBinding, *item.material->emissiveTexture(), *item.material->sampler());
+  }
+  if (item.material->metallicRoughnessMap() || item.material->occlusionMap()) {
+    auto binding = item.material->environmentBinding() == MaterialEnvironmentBinding::Ibl ? 6u : 4u;
+    if (item.material->normalMapTexture()) ++binding;
+    if (const auto* packed = item.material->metallicRoughnessMap())
+      cmd.bindTexture(binding++, *packed, *item.material->sampler());
+    if (const auto* occlusion = item.material->occlusionMap())
+      cmd.bindTexture(binding, *occlusion, *item.material->sampler());
+  }
+  // Plan 0023 Milestone 5 (Spec 0023 D9's own Accepted Correction):
+  // an exhaustive switch, no default: label -- this repository's own
+  // /w14062 /WX already makes a missed MaterialPushConstantLayout
+  // case a compile error, exercised here exactly as
+  // selectShaderPair()'s own switch already exercises it. Never a
+  // new DrawItem field (D10, reaffirmed) -- objectToWorld is read
+  // from the existing item.objectToWorld in both arms.
+  switch (item.material->pushConstantLayout()) {
+    case MaterialPushConstantLayout::ObjectToWorldOnly:
+      cmd.pushConstant(item.objectToWorld.data(), item.objectToWorld.size() * sizeof(float));
+      break;
+    case MaterialPushConstantLayout::PbrDirectLit: {
+      PbrPushConstants payload;
+      std::copy(item.objectToWorld.begin(), item.objectToWorld.end(), std::begin(payload.objectToWorld));
+      const auto& baseColorFactor = item.material->baseColorFactor();
+      std::copy(baseColorFactor.begin(), baseColorFactor.end(), std::begin(payload.baseColorFactor));
+      payload.metallicFactor = item.material->metallicFactor();
+      payload.roughnessFactor = item.material->roughnessFactor();
+      const auto& emissiveFactor = item.material->emissiveFactor();  // Plan 0041 Milestone 2
+      std::copy(emissiveFactor.begin(), emissiveFactor.end(), std::begin(payload.emissiveFactor));
+      payload.alphaCutoff = item.material->alphaCutoff();  // Plan 0042 Milestone 2
+      cmd.pushConstant(&payload, sizeof(payload));
+      break;
+    }
+    // Plan 0035 Milestone 2/ADR-0081: PbrClearcoat's own,
+    // independent 96-byte payload -- objectToWorld from
+    // item.objectToWorld exactly like every other arm here, never
+    // a new DrawItem field (D10, reaffirmed).
+    case MaterialPushConstantLayout::PbrClearcoat: {
+      PbrClearcoatPushConstants payload;
+      std::copy(item.objectToWorld.begin(), item.objectToWorld.end(), std::begin(payload.objectToWorld));
+      const auto& baseColorFactor = item.material->baseColorFactor();
+      std::copy(baseColorFactor.begin(), baseColorFactor.end(), std::begin(payload.baseColorFactor));
+      payload.metallicFactor = item.material->metallicFactor();
+      payload.roughnessFactor = item.material->roughnessFactor();
+      payload.clearcoatFactor = item.material->clearcoatFactor();
+      payload.clearcoatRoughness = item.material->clearcoatRoughness();
+      const auto& emissiveFactor = item.material->emissiveFactor();
+      std::copy(emissiveFactor.begin(), emissiveFactor.end(), std::begin(payload.emissiveFactor));
+      payload.alphaCutoff = item.material->alphaCutoff();
+      cmd.pushConstant(&payload, sizeof(payload));
+      break;
+    }
+    // Plan 0035 Milestone 3/ADR-0081: PbrSheen's own, independent
+    // 112-byte payload (PbrSheenPushConstants's own real, measured
+    // layout -- see that struct's own top comment) -- objectToWorld
+    // from item.objectToWorld exactly like every other arm here.
+    case MaterialPushConstantLayout::PbrSheen: {
+      PbrSheenPushConstants payload;
+      std::copy(item.objectToWorld.begin(), item.objectToWorld.end(), std::begin(payload.objectToWorld));
+      const auto& baseColorFactor = item.material->baseColorFactor();
+      std::copy(baseColorFactor.begin(), baseColorFactor.end(), std::begin(payload.baseColorFactor));
+      payload.metallicFactor = item.material->metallicFactor();
+      payload.roughnessFactor = item.material->roughnessFactor();
+      const auto& sheenColor = item.material->sheenColor();
+      std::copy(sheenColor.begin(), sheenColor.end(), std::begin(payload.sheenColor));
+      payload.sheenRoughness = item.material->sheenRoughness();
+      const auto& emissiveFactor = item.material->emissiveFactor();
+      std::copy(emissiveFactor.begin(), emissiveFactor.end(), std::begin(payload.emissiveFactor));
+      payload.alphaCutoff = item.material->alphaCutoff();
+      cmd.pushConstant(&payload, sizeof(payload));
+      break;
+    }
+    // Plan 0035 Milestone 4/ADR-0081: PbrAnisotropic's own,
+    // independent 96-byte payload (PbrAnisotropicPushConstants's own
+    // real, measured layout -- see that struct's own top comment) --
+    // objectToWorld from item.objectToWorld exactly like every other
+    // arm here.
+    case MaterialPushConstantLayout::PbrAnisotropic: {
+      PbrAnisotropicPushConstants payload;
+      std::copy(item.objectToWorld.begin(), item.objectToWorld.end(), std::begin(payload.objectToWorld));
+      const auto& baseColorFactor = item.material->baseColorFactor();
+      std::copy(baseColorFactor.begin(), baseColorFactor.end(), std::begin(payload.baseColorFactor));
+      payload.metallicFactor = item.material->metallicFactor();
+      payload.roughnessFactor = item.material->roughnessFactor();
+      payload.anisotropyFactor = item.material->anisotropyFactor();
+      payload.anisotropyRotation = item.material->anisotropyRotation();
+      const auto& emissiveFactor = item.material->emissiveFactor();
+      std::copy(emissiveFactor.begin(), emissiveFactor.end(), std::begin(payload.emissiveFactor));
+      payload.alphaCutoff = item.material->alphaCutoff();
+      cmd.pushConstant(&payload, sizeof(payload));
+      break;
+    }
+  }
+  cmd.drawIndexed(item.mesh->indexCount());
+}
+
 }  // namespace
 
 FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atlantis::rhi::RenderTarget& colorTarget,
@@ -231,7 +418,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
                           atlantis::rhi::Pipeline& shadowCastPipeline, atlantis::rhi::Buffer& shadowLightSpaceBuffer,
                           std::span<const DrawItem> shadowCasterDrawItems,
                           const std::optional<std::array<float, 3>>& cameraWorldPosition,
-                          const BloomInput* bloom, const LocalShadowInput* localShadow) {
+                          const BloomInput* bloom, const LocalShadowInput* localShadow, const PlanarReflectionInput* planar) {
   ATL_PROFILE_SCOPE("Renderer");
   // Plan 0031 (Spec 0031 Requirement 7): the one real gate for direct/
   // non-asset callers, which bypass cook/decode's own independent
@@ -310,10 +497,27 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
     builder.setExecute(pass, [localShadow](rhi::CommandList& cmd) { drawLocalShadow(*localShadow, cmd); });
     ++bloomResourceBase;
   }
+  const std::size_t reflectionResourceBase = bloomResourceBase;
+  if (planar) {
+    const auto reflectionColor = builder.declareResource("planar_reflection_hdr");
+    const auto reflectionDepth = builder.declareResource("planar_reflection_depth");
+    const auto pass = builder.declarePass("planar_reflection");
+    builder.reads(pass, shadowMapResource, rhi::ResourceState::ShaderRead);
+    builder.writes(pass, reflectionColor, rhi::ResourceState::ColorAttachmentOutput);
+    builder.writes(pass, reflectionDepth, rhi::ResourceState::DepthAttachmentReadWrite);
+    builder.reads(drawPass, reflectionColor, rhi::ResourceState::ShaderRead);
+    builder.setExecute(pass, [planar, environmentLighting, &shadowMap, &shadowMapSampler](rhi::CommandList& cmd) {
+      for (const auto& item : planar->reflectedItems) {
+        drawOne<DrawView::Reflected>(cmd, item, planar->reflectedCamera, environmentLighting, shadowMap,
+                                    shadowMapSampler, nullptr, nullptr);
+      }
+    });
+    bloomResourceBase += 2;
+  }
   builder.setExecute(drawPass, [&cameraUniformBuffer, drawItems, drawOrder = std::move(drawOrder),
                                 environmentLighting, skyPipeline, &fullscreenTriangleVertexBuffer,
                                 &fullscreenTriangleIndexBuffer, &shadowMap,
-                                &shadowMapSampler, localShadow](atlantis::rhi::CommandList& cmd) {
+                                &shadowMapSampler, localShadow, planar](atlantis::rhi::CommandList& cmd) {
     // Plan 0026 Milestone 2 (ADR-0071 P5, Proposed Correction): the sky
     // draws strictly before every DrawItem below -- a correctness
     // requirement, not merely a convenience (see this function's own
@@ -340,181 +544,21 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
 #if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
     DrawRegions drawRegions(cmd);
 #endif
-    for (const std::uint32_t index : drawOrder) {
-      const DrawItem& item = drawItems[index];
+    // Select the recording path once so ordinary draws do not inspect planar state.
+    const auto record = [&]<DrawView view>(const PlanarReflectionInput* reflection) {
+      for (const std::uint32_t index : drawOrder) {
+        const DrawItem& item = drawItems[index];
 #if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
-      drawRegions.onItem(isBlended(item));
+        drawRegions.onItem(isBlended(item));
 #endif
-      const bool receivesLocalShadow = localShadow && item.localShadowPipeline;
-      cmd.bindPipeline(receivesLocalShadow ? *item.localShadowPipeline : item.material->pipeline());
-      cmd.bindVertexBuffer(item.mesh->vertexBuffer());
-      cmd.bindIndexBuffer(item.mesh->indexBuffer());
-      cmd.bindUniformBuffer(cameraUniformBuffer);
-      if (receivesLocalShadow) cmd.bindTexture(item.localShadowBinding, localShadow->atlas, localShadow->sampler);
-      // Spec 0016/D3: an untextured Material (sampledTexture() == nullptr)
-      // skips this call entirely -- bindTexture() is never invoked, and
-      // the existing one-binding descriptor set layout path is exercised
-      // exactly as before this Spec.
-      if (item.material->sampledTexture() != nullptr) {
-        cmd.bindTexture(1, *item.material->sampledTexture(), *item.material->sampler());
+        drawOne<view>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap, shadowMapSampler, localShadow,
+                      reflection);
       }
-      switch (item.material->environmentBinding()) {
-        case MaterialEnvironmentBinding::None:
-          break;
-        case MaterialEnvironmentBinding::Ibl:
-          if (environmentLighting == nullptr) {
-            ATLANTIS_CHECK_MSG(false, "an IBL Material requires frame-scoped EnvironmentLighting");
-          } else {
-            cmd.bindTexture(2, environmentLighting->prefilteredEnvironment,
-                            environmentLighting->environmentSampler);
-            cmd.bindTexture(3, environmentLighting->dfgLut, environmentLighting->dfgSampler);
-          }
-          break;
-      }
-      // Plan 0027 Milestone 9 (ADR-0072 D-1/P6): the shadow-map binding
-      // index is decided by this Material's own environmentBinding()
-      // above, never a new MaterialKind -- pbr_direct_lit/pbr_ibl share
-      // one MaterialPushConstantLayout::PbrDirectLit value and are
-      // distinguished only by environmentBinding() (None vs Ibl), which
-      // already drove the texture(2)/texture(3) binds immediately above.
-      if (item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrDirectLit) {
-        const std::uint32_t shadowBinding =
-            item.material->environmentBinding() == MaterialEnvironmentBinding::Ibl ? 4U : 2U;
-        cmd.bindTexture(shadowBinding, shadowMap, shadowMapSampler);
-      }
-      // Plan 0029 Section P14 (ADR-0074 Section 2): the normal-map
-      // binding, at the same conditional-index pattern the shadow map
-      // above already establishes -- reuses material.sampler(), the
-      // same VkSampler handle already bound at binding 1 for base
-      // color (ordinary, valid Vulkan usage, not a new RHI capability).
-      // Plan 0035 Milestone 2/ADR-0081, widened by Milestones 3/4:
-      // PbrClearcoat, PbrSheen, and PbrAnisotropic all have this same,
-      // different binding layout -- no shadow-map binding at all (this
-      // Milestone's own disclosed IBL-only, no-shadow scope, Spec 0035
-      // Non-Goals), so their normal map always sits at binding 4
-      // (base@1, env@2, dfg@3, normal@4) regardless of
-      // environmentBinding() -- a real PbrClearcoat/PbrSheen/
-      // PbrAnisotropic material is always IBL-bound this round
-      // (selectShaderPair()'s own ATLANTIS_CHECK, material_realization.cpp).
-      if (item.material->normalMapTexture() != nullptr) {
-        std::uint32_t normalMapBinding = 0;
-        if (item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrClearcoat ||
-            item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrSheen ||
-            item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrAnisotropic) {
-          normalMapBinding = 4U;
-        } else {
-          normalMapBinding = item.material->environmentBinding() == MaterialEnvironmentBinding::Ibl ? 5U : 3U;
-        }
-        cmd.bindTexture(normalMapBinding, *item.material->normalMapTexture(), *item.material->sampler());
-      }
-      // Plan 0046 Milestone 1 (ADR-0096): the emissive texture, one binding
-      // past the normal map (or where the normal map would be) -- the
-      // same conditional-index pattern, through the same sampler.
-      if (item.material->emissiveTexture() != nullptr) {
-        std::uint32_t emissiveBinding = 0;
-        if (item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrClearcoat ||
-            item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrSheen ||
-            item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrAnisotropic) {
-          emissiveBinding = 4U;
-        } else {
-          emissiveBinding = item.material->environmentBinding() == MaterialEnvironmentBinding::Ibl ? 5U : 3U;
-        }
-        if (item.material->normalMapTexture() != nullptr) ++emissiveBinding;
-        cmd.bindTexture(emissiveBinding, *item.material->emissiveTexture(), *item.material->sampler());
-      }
-      if (item.material->metallicRoughnessMap() || item.material->occlusionMap()) {
-        auto binding = item.material->environmentBinding() == MaterialEnvironmentBinding::Ibl ? 6u : 4u;
-        if (item.material->normalMapTexture()) ++binding;
-        if (const auto* packed = item.material->metallicRoughnessMap())
-          cmd.bindTexture(binding++, *packed, *item.material->sampler());
-        if (const auto* occlusion = item.material->occlusionMap())
-          cmd.bindTexture(binding, *occlusion, *item.material->sampler());
-      }
-      // Plan 0023 Milestone 5 (Spec 0023 D9's own Accepted Correction):
-      // an exhaustive switch, no default: label -- this repository's own
-      // /w14062 /WX already makes a missed MaterialPushConstantLayout
-      // case a compile error, exercised here exactly as
-      // selectShaderPair()'s own switch already exercises it. Never a
-      // new DrawItem field (D10, reaffirmed) -- objectToWorld is read
-      // from the existing item.objectToWorld in both arms.
-      switch (item.material->pushConstantLayout()) {
-        case MaterialPushConstantLayout::ObjectToWorldOnly:
-          cmd.pushConstant(item.objectToWorld.data(), item.objectToWorld.size() * sizeof(float));
-          break;
-        case MaterialPushConstantLayout::PbrDirectLit: {
-          PbrPushConstants payload;
-          std::copy(item.objectToWorld.begin(), item.objectToWorld.end(), std::begin(payload.objectToWorld));
-          const auto& baseColorFactor = item.material->baseColorFactor();
-          std::copy(baseColorFactor.begin(), baseColorFactor.end(), std::begin(payload.baseColorFactor));
-          payload.metallicFactor = item.material->metallicFactor();
-          payload.roughnessFactor = item.material->roughnessFactor();
-          const auto& emissiveFactor = item.material->emissiveFactor();  // Plan 0041 Milestone 2
-          std::copy(emissiveFactor.begin(), emissiveFactor.end(), std::begin(payload.emissiveFactor));
-          payload.alphaCutoff = item.material->alphaCutoff();  // Plan 0042 Milestone 2
-          cmd.pushConstant(&payload, sizeof(payload));
-          break;
-        }
-        // Plan 0035 Milestone 2/ADR-0081: PbrClearcoat's own,
-        // independent 96-byte payload -- objectToWorld from
-        // item.objectToWorld exactly like every other arm here, never
-        // a new DrawItem field (D10, reaffirmed).
-        case MaterialPushConstantLayout::PbrClearcoat: {
-          PbrClearcoatPushConstants payload;
-          std::copy(item.objectToWorld.begin(), item.objectToWorld.end(), std::begin(payload.objectToWorld));
-          const auto& baseColorFactor = item.material->baseColorFactor();
-          std::copy(baseColorFactor.begin(), baseColorFactor.end(), std::begin(payload.baseColorFactor));
-          payload.metallicFactor = item.material->metallicFactor();
-          payload.roughnessFactor = item.material->roughnessFactor();
-          payload.clearcoatFactor = item.material->clearcoatFactor();
-          payload.clearcoatRoughness = item.material->clearcoatRoughness();
-          const auto& emissiveFactor = item.material->emissiveFactor();
-          std::copy(emissiveFactor.begin(), emissiveFactor.end(), std::begin(payload.emissiveFactor));
-          payload.alphaCutoff = item.material->alphaCutoff();
-          cmd.pushConstant(&payload, sizeof(payload));
-          break;
-        }
-        // Plan 0035 Milestone 3/ADR-0081: PbrSheen's own, independent
-        // 112-byte payload (PbrSheenPushConstants's own real, measured
-        // layout -- see that struct's own top comment) -- objectToWorld
-        // from item.objectToWorld exactly like every other arm here.
-        case MaterialPushConstantLayout::PbrSheen: {
-          PbrSheenPushConstants payload;
-          std::copy(item.objectToWorld.begin(), item.objectToWorld.end(), std::begin(payload.objectToWorld));
-          const auto& baseColorFactor = item.material->baseColorFactor();
-          std::copy(baseColorFactor.begin(), baseColorFactor.end(), std::begin(payload.baseColorFactor));
-          payload.metallicFactor = item.material->metallicFactor();
-          payload.roughnessFactor = item.material->roughnessFactor();
-          const auto& sheenColor = item.material->sheenColor();
-          std::copy(sheenColor.begin(), sheenColor.end(), std::begin(payload.sheenColor));
-          payload.sheenRoughness = item.material->sheenRoughness();
-          const auto& emissiveFactor = item.material->emissiveFactor();
-          std::copy(emissiveFactor.begin(), emissiveFactor.end(), std::begin(payload.emissiveFactor));
-          payload.alphaCutoff = item.material->alphaCutoff();
-          cmd.pushConstant(&payload, sizeof(payload));
-          break;
-        }
-        // Plan 0035 Milestone 4/ADR-0081: PbrAnisotropic's own,
-        // independent 96-byte payload (PbrAnisotropicPushConstants's own
-        // real, measured layout -- see that struct's own top comment) --
-        // objectToWorld from item.objectToWorld exactly like every other
-        // arm here.
-        case MaterialPushConstantLayout::PbrAnisotropic: {
-          PbrAnisotropicPushConstants payload;
-          std::copy(item.objectToWorld.begin(), item.objectToWorld.end(), std::begin(payload.objectToWorld));
-          const auto& baseColorFactor = item.material->baseColorFactor();
-          std::copy(baseColorFactor.begin(), baseColorFactor.end(), std::begin(payload.baseColorFactor));
-          payload.metallicFactor = item.material->metallicFactor();
-          payload.roughnessFactor = item.material->roughnessFactor();
-          payload.anisotropyFactor = item.material->anisotropyFactor();
-          payload.anisotropyRotation = item.material->anisotropyRotation();
-          const auto& emissiveFactor = item.material->emissiveFactor();
-          std::copy(emissiveFactor.begin(), emissiveFactor.end(), std::begin(payload.emissiveFactor));
-          payload.alphaCutoff = item.material->alphaCutoff();
-          cmd.pushConstant(&payload, sizeof(payload));
-          break;
-        }
-      }
-      cmd.drawIndexed(item.mesh->indexCount());
+    };
+    if (planar) {
+      record.template operator()<DrawView::MainWithPlanar>(planar);
+    } else {
+      record.template operator()<DrawView::Main>(nullptr);
     }
   });
 
@@ -672,6 +716,12 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
   if (localShadow) {
     bindings.push_back({.resource = compileResult.value().resourceAt(4),
                         .depthClear = 1.0f, .shadowMap = &localShadow->atlas, .finalState = std::nullopt});
+  }
+  if (planar) {
+    bindings.push_back({.resource = compileResult.value().resourceAt(reflectionResourceBase),
+                        .colorClear = {-1, -1, -1, 0}, .hdrColorTarget = &planar->color, .finalState = std::nullopt});
+    bindings.push_back({.resource = compileResult.value().resourceAt(reflectionResourceBase + 1),
+                        .depthTexture = &planar->depth, .depthClear = 1.0f, .finalState = std::nullopt});
   }
   // Plan 0044 M2: bloom resource bindings (each is an HdrColorTarget; no
   // clear -- bloom passes write over every pixel of their small targets).

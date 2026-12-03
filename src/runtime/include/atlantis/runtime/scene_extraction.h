@@ -459,6 +459,7 @@ struct ActiveCameraInput {
 struct RenderableExtractionInput {
   atlantis::world::Renderable renderable;  // the entity's Renderable component
   Mat4 worldMatrix;                        // its world matrix (a DrawItem's objectToWorld)
+  world::ecs::EntityId entity{};
 };
 
 // The active camera, or nullopt when the scene has none or its entity has

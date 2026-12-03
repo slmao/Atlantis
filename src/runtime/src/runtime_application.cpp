@@ -1230,6 +1230,8 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
   // safe; no catch/rollback exists here because none is needed.
   scene_ = std::move(bakedScene);
   localShadowLight_ = outcome.localShadowLight;
+  planarReceiver_ = outcome.planarReceiver;
+  planarResources_ = {};
   worldAccess_.emplace(std::move(access));  // Plan 0052 P9: the client boundary over scene_
   meshResourceMap_ = std::move(outcome.meshResourceMap);
   materialDataMap_ = std::move(outcome.materialDataMap);
@@ -1487,6 +1489,8 @@ void RuntimeApplication::performPendingSceneReload() {
   worldAccess_ = std::move(access);
   scene_ = std::move(bakedScene);
   localShadowLight_ = outcome.localShadowLight;
+  planarReceiver_ = outcome.planarReceiver;
+  planarResources_ = {};
   localShadowUnavailable_ = false;
   localShadowFailureLogged_ = false;
   localShadowReceivers_.clear();
@@ -1548,6 +1552,193 @@ void RuntimeApplication::logLocalShadowFallback() {
 std::unique_ptr<rhi::ShadowMap> RuntimeApplication::createLocalShadowAtlas(std::string_view name) {
   auto atlas = device_->createShadowMap({.extent = renderer::kLocalShadowExtent, .debugName = name});
   return atlas.isOk() ? std::move(atlas.value()) : nullptr;
+}
+
+bool RuntimeApplication::isPlanarReceiver(const RenderableExtractionInput& input) const {
+  return planarReceiver_ && input.entity == planarReceiver_->entity &&
+      input.renderable.meshAsset == planarReceiver_->mesh &&
+      input.renderable.materialAsset == planarReceiver_->material;
+}
+
+std::unique_ptr<rhi::Pipeline> RuntimeApplication::makePlanarPipeline(const renderer::Material& material,
+    bool receiver, bool isolated, std::uint32_t& binding) {
+  using Kind = asset_system::MaterialKind;
+  using Layout = renderer::MaterialPushConstantLayout;
+  using Words = std::vector<std::uint32_t>;
+  const bool ibl = material.environmentBinding() == renderer::MaterialEnvironmentBinding::Ibl;
+  const bool normal = material.normalMapTexture() != nullptr;
+  const bool packed = material.metallicRoughnessMap() != nullptr;
+  const bool occlusion = material.occlusionMap() != nullptr;
+  const Words* vertex = &vertexSpirv_;
+  const Words* fragment = &fragmentSpirv_;
+  const rhi::VertexInputLayout* layout = &vertexInputLayout_;
+  Kind kind = Kind::UnlitTextured;
+  std::uint32_t push = 64;
+  std::uint32_t count = 0;
+  const auto select = [&](Kind selected, const rhi::VertexInputLayout& in, const Words& vs,
+                          const Words& fs, std::uint32_t size) {
+    kind = selected;
+    vertex = &vs;
+    fragment = &fs;
+    layout = &in;
+    push = size;
+    count = sampledTextureBindingCountFor(kind, ibl, normal) + (packed ? 1u : 0u) + (occlusion ? 1u : 0u);
+  };
+  switch (material.pushConstantLayout()) {
+    case Layout::ObjectToWorldOnly:
+      if (material.isLitTextured()) {
+        select(Kind::LitTextured, litTexturedVertexInputLayout_, litTexturedVertexSpirv_, litTexturedFragmentSpirv_, 64);
+      } else if (material.sampledTexture()) {
+        select(Kind::UnlitTextured, unlitTexturedVertexInputLayout_, unlitTexturedVertexSpirv_,
+               unlitTexturedFragmentSpirv_, 64);
+      }
+      break;
+    case Layout::PbrDirectLit:
+      if (ibl && normal) {
+        select(Kind::PbrDirectLit, pbrIblNormalMapVertexInputLayout_, pbrIblNormalMapVertexSpirv_,
+               occlusion ? (packed ? occlusionNormalPackedFragmentSpirv_ : occlusionNormalFragmentSpirv_)
+                         : pbrIblNormalMapFragmentSpirv_, 112);
+      } else if (ibl) {
+        select(Kind::PbrDirectLit, pbrIblVertexInputLayout_, pbrIblVertexSpirv_,
+               occlusion ? (packed ? occlusionPackedFragmentSpirv_ : occlusionFragmentSpirv_) : pbrIblFragmentSpirv_, 112);
+      } else if (normal) {
+        select(Kind::PbrDirectLit, pbrDirectLitNormalMapVertexInputLayout_, pbrDirectLitNormalMapVertexSpirv_,
+               packed ? packedNormalFragmentSpirv_ : pbrDirectLitNormalMapFragmentSpirv_, 112);
+      } else {
+        select(Kind::PbrDirectLit, pbrDirectLitVertexInputLayout_, pbrDirectLitVertexSpirv_,
+               packed ? packedFragmentSpirv_ : pbrDirectLitFragmentSpirv_, 112);
+      }
+      break;
+    case Layout::PbrClearcoat:
+      if (normal) select(Kind::PbrClearcoat, pbrClearcoatIblNormalMapVertexInputLayout_,
+                         pbrClearcoatIblNormalMapVertexSpirv_, pbrClearcoatIblNormalMapFragmentSpirv_, 112);
+      else select(Kind::PbrClearcoat, pbrClearcoatIblVertexInputLayout_,
+                  pbrClearcoatIblVertexSpirv_, pbrClearcoatIblFragmentSpirv_, 112);
+      break;
+    case Layout::PbrSheen:
+      if (normal) select(Kind::PbrSheen, pbrSheenIblNormalMapVertexInputLayout_,
+                         pbrSheenIblNormalMapVertexSpirv_, pbrSheenIblNormalMapFragmentSpirv_, 128);
+      else select(Kind::PbrSheen, pbrSheenIblVertexInputLayout_, pbrSheenIblVertexSpirv_, pbrSheenIblFragmentSpirv_, 128);
+      break;
+    case Layout::PbrAnisotropic:
+      if (normal) select(Kind::PbrAnisotropic, pbrAnisotropicIblNormalMapVertexInputLayout_,
+                         pbrAnisotropicIblNormalMapVertexSpirv_, pbrAnisotropicIblNormalMapFragmentSpirv_, 112);
+      else select(Kind::PbrAnisotropic, pbrAnisotropicIblVertexInputLayout_,
+                  pbrAnisotropicIblVertexSpirv_, pbrAnisotropicIblFragmentSpirv_, 112);
+      break;
+  }
+  std::optional<Words> receiverVertex;
+  std::optional<Words> receiverFragment;
+  if (receiver) {
+    if (kind != Kind::PbrDirectLit) return {};
+    std::string shader = ibl ? "pbr_ibl" : "pbr_direct_lit";
+    if (normal) shader += "_normal_map";
+    if (ibl && occlusion) shader += packed ? "_occlusion_packed" : "_occlusion";
+    else if (packed) shader += "_metallic_roughness";
+    const auto path = localShadowShaderDirectory_.parent_path() / "planar_reflection" / ("planar_" + shader);
+    receiverVertex = loadSpirvFile(path.string() + ".vert.spv");
+    receiverFragment = loadSpirvFile(path.string() + ".frag.spv");
+    if (!receiverVertex || !receiverFragment) return {};
+    vertex = &*receiverVertex;
+    fragment = &*receiverFragment;
+    binding = ++count;
+  }
+  if (vertex->empty() || fragment->empty()) return {};
+  auto pipeline = device_->createPipeline({
+      .vertexShader = {vertex->data(), vertex->size()}, .fragmentShader = {fragment->data(), fragment->size()},
+      .vertexInputLayout = *layout, .colorFormat = rhi::HdrFormat::Rgba16Float,
+      .depthFormat = rhi::DepthFormat::D32Sfloat, .pushConstantSizeBytes = push,
+      .sampledTextureBindingCount = count, .depthWriteEnabled = !receiver,
+      .colorBlendMode = receiver ? rhi::ColorBlendMode::AlphaBlend : rhi::ColorBlendMode::Disabled,
+      .isolatedBindingsOnly = isolated,
+      .debugName = ATL_DEBUG_NAME(receiver ? "pipeline:planar_receiver" : "pipeline:planar_producer")});
+  return pipeline.isOk() ? std::move(pipeline.value()) : nullptr;
+}
+
+std::optional<PlanarView> RuntimeApplication::preparePlanarReflection(PlanarResources& resources,
+    std::span<const renderer::DrawItem> items, const CameraMatrices& camera,
+    const CameraWorldPositionData& position, rhi::Extent2D extent, bool isolated, bool capture) {
+  if (!planarReceiver_) return {};
+  const auto receiver = std::ranges::find_if(items, [](const auto& item) { return item.planarReceiver; });
+  if (receiver == items.end() || receiver->omitEnvironmentSpecular) {
+    resources = {};
+    return {};
+  }
+  const auto view = makePlanarView(planarReceiver_->surface, receiver->objectToWorld, camera, position,
+                                   extent.width, extent.height);
+  if (!view) {
+    resources = {};
+    return {};
+  }
+  if (!resources.receiverPipeline || resources.receiverMaterial != receiver->material) {
+    resources.receiverPipeline = makePlanarPipeline(*receiver->material, true, isolated, resources.binding);
+    if (!resources.receiverPipeline) return {};
+    resources.receiverMaterial = receiver->material;
+  }
+
+  const rhi::Extent2D target{view->extent[0], view->extent[1]};
+  if (!resources.color || resources.color->extent().width != target.width ||
+      resources.color->extent().height != target.height) {
+    const auto name = isolated || capture ? "planar:capture" : "planar:viewport";
+    auto color = device_->createHdrColorTarget({.extent = target, .debugName = name});
+    auto depth = device_->createTexture({.extent = target, .debugName = name});
+    if (color.isErr() || depth.isErr()) return {};
+    resources.color = std::move(color.value());
+    resources.depth = std::move(depth.value());
+  }
+  if (!resources.receiverCamera) {
+    auto reflected = device_->createBuffer({.purpose = rhi::BufferPurpose::Uniform,
+                                           .sizeBytes = kCameraUniformBufferSizeBytes});
+    auto receiverBuffer = device_->createBuffer({.purpose = rhi::BufferPurpose::Uniform,
+        .sizeBytes = kCameraUniformBufferSizeBytes + sizeof(view->screenToUv)});
+    auto sampler = device_->createSampler({.filter = rhi::Filter::Linear});
+    if (reflected.isErr() || receiverBuffer.isErr() || sampler.isErr()) return {};
+    resources.reflectedCamera = std::move(reflected.value());
+    resources.receiverCamera = std::move(receiverBuffer.value());
+    resources.sampler = std::move(sampler.value());
+  }
+  resources.reflectedItems.clear();
+  for (const auto& item : items) {
+    if (item.material->alphaMode() == renderer::MaterialAlphaMode::Blend) continue;
+    if (const auto& bounds = item.mesh->localBounds();
+        bounds && !overlapsPlanarFrustum(view->worldToClip, item.objectToWorld, bounds->minimum, bounds->maximum)) continue;
+    auto& pipeline = resources.producerPipelines[item.material];
+    if (!pipeline) {
+      std::uint32_t unused = 0;
+      pipeline = makePlanarPipeline(*item.material, false, isolated, unused);
+    }
+    if (!pipeline) return {};
+    auto& reflected = resources.reflectedItems.emplace_back(item);
+    reflected.planarProducerPipeline = pipeline.get();
+  }
+  return view;
+}
+
+renderer::PlanarReflectionInput RuntimeApplication::writePlanarReflection(
+    PlanarResources& resources, const PlanarView& view, rhi::Buffer& mainCamera) {
+  auto* reflected = static_cast<std::byte*>(resources.reflectedCamera->mappedData());
+  auto* receiver = static_cast<std::byte*>(resources.receiverCamera->mappedData());
+  std::memcpy(reflected, mainCamera.mappedData(), kCameraUniformBufferSizeBytes);
+  std::memcpy(receiver, mainCamera.mappedData(), kCameraUniformBufferSizeBytes);
+  std::memcpy(receiver + kCameraUniformBufferSizeBytes, view.screenToUv.data(), sizeof(view.screenToUv));
+  std::memcpy(reflected, &view.camera, sizeof(view.camera));
+  std::memcpy(reflected + kCameraUniformWorldPositionOffsetBytes, &view.position, sizeof(view.position));
+  auto& lights = *reinterpret_cast<FrameLightingData*>(reflected + kCameraUniformLightingOffsetBytes);
+  lights.localShadowPointSlot = 0;
+  // Oblique clipping changes z, and the aperture makes the projection off-axis.
+  // Use the valid main-view depth slicing with conservative masks for the reflected view.
+  const auto active = std::remove_if(lights.pointLights, lights.pointLights + lights.pointLightCount,
+                                      [](const auto& point) { return point.intensity <= 0.0f; });
+  lights.pointLightCount = static_cast<std::uint32_t>(active - lights.pointLights);
+  CameraMatrices mainMatrices;
+  std::memcpy(&mainMatrices, mainCamera.mappedData(), sizeof(mainMatrices));
+  const auto clusters = allLightsClusterLightData(lights, mainMatrices);
+  std::memcpy(reflected + kCameraUniformClusterOffsetBytes, &clusters, sizeof(clusters));
+  const FogData fog{};
+  std::memcpy(reflected + kCameraUniformFogOffsetBytes, &fog, sizeof(fog));
+  ATL_PROFILE_ADD("uniform_write_bytes", 2 * kCameraUniformBufferSizeBytes + sizeof(view.screenToUv));
+  return {*resources.color, *resources.depth, *resources.reflectedCamera, *resources.receiverCamera,
+          *resources.receiverPipeline, *resources.sampler, resources.binding, resources.reflectedItems};
 }
 
 std::optional<renderer::LocalShadowInput> RuntimeApplication::localShadowInput(
@@ -2228,82 +2419,90 @@ void RuntimeApplication::runFrame() {
   const auto visible = !gameView && filteredViewportDraw()
       ? std::optional{collectVisibleRenderables(*scene_, [this](auto entity) { return viewportVisible(entity); })}
       : std::nullopt;
-  for (const RenderableExtractionInput& renderable : visible ? *visible : renderables) {
-    const auto resolveResult = resolveMeshAsset(renderable.renderable.meshAsset, knownMeshAssetIds);
-    if (resolveResult.isErr()) {
-      // Recoverable, per-entity: a single bad reference should not
-      // halt an otherwise-valid scene, matching the general "keep
-      // going, log, retry/skip" philosophy the existing extent-change
-      // retry logic above already establishes.
-      ATLANTIS_LOG_ERROR("runFrame(): resolveMeshAsset() could not resolve a Renderable entity's own AssetId");
-      continue;
-    }
-
-    // Plan 0018 Section P14 (Spec 0018 D4's three-state semantics):
-    // absent -> fallbackMaterial_ (always valid once Running, Plan 0024
-    // Milestone 6 correction); present -> a real, asset-sourced
-    // Material, resolved through a priority chain (this frame's own
-    // newly-realized candidates first, then the existing, already-
-    // realized materialResourceMap_); present but resolved by neither
-    // -> skip this entity for this frame only (never the fallback --
-    // D4 case 3, distinct from case 1 by construction).
-    const atlantis::renderer::Material* resolvedMaterial = fallbackMaterial_.get();
-    if (const auto& materialAsset = renderable.renderable.materialAsset; materialAsset.has_value()) {
-      const auto materialResolveResult = resolveMaterialAsset(*materialAsset, knownMaterialIds);
-      if (materialResolveResult.isErr()) {
-        ATLANTIS_LOG_ERROR(
-            "runFrame(): resolveMaterialAsset() could not resolve a Renderable entity's own material AssetId -- "
-            "skipping this entity for this frame only");
+  const auto appendDrawItems = [&]<bool selectReceiver>() {
+    for (const RenderableExtractionInput& renderable : visible ? *visible : renderables) {
+      const auto resolveResult = resolveMeshAsset(renderable.renderable.meshAsset, knownMeshAssetIds);
+      if (resolveResult.isErr()) {
+        // Recoverable, per-entity: a single bad reference should not
+        // halt an otherwise-valid scene, matching the general "keep
+        // going, log, retry/skip" philosophy the existing extent-change
+        // retry logic above already establishes.
+        ATLANTIS_LOG_ERROR("runFrame(): resolveMeshAsset() could not resolve a Renderable entity's own AssetId");
         continue;
       }
 
-      // Plan 0019 Section P15: gated on this entity's OWN
-      // MaterialAssetData.kind (already loaded by Phase 1, into
-      // materialDataMap_, read here a second time -- never a new
-      // load) -- an UnlitTextured-bound entity, or one with no
-      // material at all (the untextured fallback path, handled
-      // outside this if block entirely), is never checked.
-      // ADR-0134 D2 (Spec 0067, superseding Spec 0019 D7): the lit
-      // shaders transform normals by the world 3x3's cofactor, correct
-      // for any invertible matrix, so only a degenerate one is skipped
-      // -- by the one predicate the capture path and pickRenderable()
-      // also call.
-      const auto materialDataIt = materialDataMap_.find(*materialAsset);
-      ATLANTIS_CHECK_MSG(materialDataIt != materialDataMap_.end(),
-                          "runFrame(): a resolveMaterialAsset()-confirmed material AssetId must already be a key "
-                          "in materialDataMap_ (Phase 1 load)");
-      if (materialDataIt->second.kind == atlantis::asset_system::MaterialKind::LitTextured ||
-          materialDataIt->second.kind == atlantis::asset_system::MaterialKind::PbrDirectLit) {
-        const auto normalTransformResult = checkInvertibleNormalTransform(renderable.worldMatrix);
-        if (normalTransformResult.isErr()) {
-          // Recoverable, per-entity, per-frame -- never scene-load-
-          // fatal, matching this loop's own established "keep going,
-          // log, skip" philosophy for a bad mesh/material reference.
+      // Plan 0018 Section P14 (Spec 0018 D4's three-state semantics):
+      // absent -> fallbackMaterial_ (always valid once Running, Plan 0024
+      // Milestone 6 correction); present -> a real, asset-sourced
+      // Material, resolved through a priority chain (this frame's own
+      // newly-realized candidates first, then the existing, already-
+      // realized materialResourceMap_); present but resolved by neither
+      // -> skip this entity for this frame only (never the fallback --
+      // D4 case 3, distinct from case 1 by construction).
+      const atlantis::renderer::Material* resolvedMaterial = fallbackMaterial_.get();
+      if (const auto& materialAsset = renderable.renderable.materialAsset; materialAsset.has_value()) {
+        const auto materialResolveResult = resolveMaterialAsset(*materialAsset, knownMaterialIds);
+        if (materialResolveResult.isErr()) {
           ATLANTIS_LOG_ERROR(
-              "runFrame(): a LitTextured- or PbrDirectLit-bound entity's own world matrix is degenerate "
-              "(checkInvertibleNormalTransform()) -- skipping this entity for this frame only");
+              "runFrame(): resolveMaterialAsset() could not resolve a Renderable entity's own material AssetId -- "
+              "skipping this entity for this frame only");
           continue;
         }
+
+        // Plan 0019 Section P15: gated on this entity's OWN
+        // MaterialAssetData.kind (already loaded by Phase 1, into
+        // materialDataMap_, read here a second time -- never a new
+        // load) -- an UnlitTextured-bound entity, or one with no
+        // material at all (the untextured fallback path, handled
+        // outside this if block entirely), is never checked.
+        // ADR-0134 D2 (Spec 0067, superseding Spec 0019 D7): the lit
+        // shaders transform normals by the world 3x3's cofactor, correct
+        // for any invertible matrix, so only a degenerate one is skipped
+        // -- by the one predicate the capture path and pickRenderable()
+        // also call.
+        const auto materialDataIt = materialDataMap_.find(*materialAsset);
+        ATLANTIS_CHECK_MSG(materialDataIt != materialDataMap_.end(),
+                            "runFrame(): a resolveMaterialAsset()-confirmed material AssetId must already be a key "
+                            "in materialDataMap_ (Phase 1 load)");
+        if (materialDataIt->second.kind == atlantis::asset_system::MaterialKind::LitTextured ||
+            materialDataIt->second.kind == atlantis::asset_system::MaterialKind::PbrDirectLit) {
+          const auto normalTransformResult = checkInvertibleNormalTransform(renderable.worldMatrix);
+          if (normalTransformResult.isErr()) {
+            // Recoverable, per-entity, per-frame -- never scene-load-
+            // fatal, matching this loop's own established "keep going,
+            // log, skip" philosophy for a bad mesh/material reference.
+            ATLANTIS_LOG_ERROR(
+                "runFrame(): a LitTextured- or PbrDirectLit-bound entity's own world matrix is degenerate "
+                "(checkInvertibleNormalTransform()) -- skipping this entity for this frame only");
+            continue;
+          }
+        }
+
+        resolvedMaterial = nullptr;
+        if (const auto it = realizedCandidates.find(*materialAsset); it != realizedCandidates.end()) {
+          resolvedMaterial = it->second.material.get();
+        }
+        if (!resolvedMaterial) {
+          const auto it = materialResourceMap_.find(*materialAsset);
+          if (it != materialResourceMap_.end()) resolvedMaterial = it->second.get();
+        }
+        ATLANTIS_CHECK_MSG(resolvedMaterial != nullptr,
+                            "runFrame(): resolveMaterialAsset() succeeded but no source map actually had the id -- "
+                            "knownMaterialIds must be out of sync with its own sources");
       }
 
-      resolvedMaterial = nullptr;
-      if (const auto it = realizedCandidates.find(*materialAsset); it != realizedCandidates.end()) {
-        resolvedMaterial = it->second.material.get();
-      }
-      if (!resolvedMaterial) {
-        const auto it = materialResourceMap_.find(*materialAsset);
-        if (it != materialResourceMap_.end()) resolvedMaterial = it->second.get();
-      }
-      ATLANTIS_CHECK_MSG(resolvedMaterial != nullptr,
-                          "runFrame(): resolveMaterialAsset() succeeded but no source map actually had the id -- "
-                          "knownMaterialIds must be out of sync with its own sources");
+      DrawItem item;
+      item.mesh = &meshResourceMap_.at(renderable.renderable.meshAsset);
+      item.material = resolvedMaterial;
+      item.objectToWorld = renderable.worldMatrix;
+      if constexpr (selectReceiver) item.planarReceiver = isPlanarReceiver(renderable);
+      drawItems.push_back(item);
     }
-
-    DrawItem item;
-    item.mesh = &meshResourceMap_.at(renderable.renderable.meshAsset);
-    item.material = resolvedMaterial;
-    item.objectToWorld = renderable.worldMatrix;
-    drawItems.push_back(item);
+  };
+  if (planarReceiver_) {
+    appendDrawItems.template operator()<true>();
+  } else {
+    appendDrawItems.template operator()<false>();
   }
   std::optional<renderer::LocalShadowInput> localShadow;
   if (frameLighting.localShadowPointSlot && !localShadowUnavailable_) {
@@ -2319,10 +2518,16 @@ void RuntimeApplication::runFrame() {
   }
   if (!localShadow) frameLighting.localShadowPointSlot = 0;
   *lightingData = frameLighting;
+  ATL_PROFILE_VALUE("uniform_write_bytes", kCameraUniformBufferSizeBytes + 128);  // camera buffer + light-space buffer
+  std::optional<renderer::PlanarReflectionInput> planar;
+  if (planarReceiver_) {
+    const auto view = preparePlanarReflection(planarResources_, drawItems, extractionResult.value(),
+        extractCameraWorldPosition(cameraWorldMatrix), currentExtent, false);
+    if (view) planar.emplace(writePlanarReflection(planarResources_, *view, *cameraBuffer_));
+  }
   ATL_PROFILE_SCOPE_END(extractionZone3);
   ATL_PROFILE_VALUE("renderables_drawn", drawItems.size());
-  ATL_PROFILE_VALUE("renderables_culled", 0);  // no culling exists; the key is stable for when one does
-  ATL_PROFILE_VALUE("uniform_write_bytes", kCameraUniformBufferSizeBytes + 128);  // camera buffer + light-space buffer
+  ATL_PROFILE_VALUE("renderables_culled", 0);  // Primary view still uses the existing extraction.
 
   std::optional<atlantis::renderer::EnvironmentLighting> environmentLightingView;
   if (environmentCandidate.has_value()) {
@@ -2373,7 +2578,7 @@ void RuntimeApplication::runFrame() {
                        // gates.
                        hasDirectionalLight ? std::span<const DrawItem>(drawItems) : std::span<const DrawItem>(),
                        cameraWorldPosition, bloomInput.has_value() ? &*bloomInput : nullptr,
-                       localShadow ? &*localShadow : nullptr);
+                       localShadow ? &*localShadow : nullptr, planar ? &*planar : nullptr);
   if (viewportOverlayList) {
     static_cast<void>(drawViewportOverlayInto(*commandList, overlay_ ? overlayViewportTarget() : *target, sceneEnd,
                                               sceneFinalState, extractionResult.value(), *viewportOverlayList));
@@ -3456,6 +3661,7 @@ RuntimeExitReason RuntimeApplication::shutdown() {
   fullscreenTriangleVertexBuffer_.reset();
   fallbackMaterial_.reset();
   shadowLightSpaceBuffer_.reset();
+  planarResources_ = {};
   localShadowAtlas_.reset();
   localShadowCaster_.reset();
   localShadowReceivers_.clear();

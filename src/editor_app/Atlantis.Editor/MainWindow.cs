@@ -6086,6 +6086,7 @@ public sealed partial class MainWindow : Window
             "Renderable.meshAsset" => "Mesh",
             "Renderable.materialAsset" => "Material",
             "Light.castLocalShadow" => "Cast Local Shadow",
+            "Renderable.planarReflection" => "Planar Reflection",
             _ => field.Label,
         };
         var label = EditorVisuals.Secondary(name);
@@ -6093,7 +6094,7 @@ public sealed partial class MainWindow : Window
         var row = EditorVisuals.Columns(vector ? "92,*" : "92,*,Auto,Auto", label);
         row.Tag = field.Path;
         Control editor;
-        if (field.Path == "Light.castLocalShadow")
+        if (field.Path is "Light.castLocalShadow" or "Renderable.planarReflection")
         {
             var check = new CheckBox { IsChecked = field.Text == "On", IsEnabled = field.Editable };
             AutomationProperties.SetName(check, name);

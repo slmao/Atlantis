@@ -1,0 +1,77 @@
+{
+  "candidate": "6ab49683aef13df63bf776282a1046afc51bad77",
+  "referenceCommit": "28c02c5b1545139ff74e4289f700fe82ab30cc1f",
+  "validation_stderr_bytes": 0,
+  "resize": {
+    "windowOuterSizes": [
+      [
+        1920,
+        1029
+      ],
+      [
+        1146,
+        699
+      ],
+      [
+        1471,
+        840
+      ],
+      [
+        1920,
+        1029
+      ]
+    ]
+  },
+  "captures": {
+    "terrace-off": {
+      "candidate": "df72ee56be1467e005c7f90d5e1d6a385935cd82aaf0b17e247649629c1995a2",
+      "prior": "df72ee56be1467e005c7f90d5e1d6a385935cd82aaf0b17e247649629c1995a2",
+      "byte_equal": true
+    },
+    "terrace-reopened-off": {
+      "candidate": "df72ee56be1467e005c7f90d5e1d6a385935cd82aaf0b17e247649629c1995a2",
+      "prior": "df72ee56be1467e005c7f90d5e1d6a385935cd82aaf0b17e247649629c1995a2",
+      "byte_equal": true
+    },
+    "street-off": {
+      "candidate": "e47d10507f755f1ffe8cd41cd1d36699c729ea4ea59d24dbb65a3cfa82c0b64d",
+      "prior": "e47d10507f755f1ffe8cd41cd1d36699c729ea4ea59d24dbb65a3cfa82c0b64d",
+      "byte_equal": true
+    },
+    "street-reopened-off": {
+      "candidate": "e47d10507f755f1ffe8cd41cd1d36699c729ea4ea59d24dbb65a3cfa82c0b64d",
+      "prior": "e47d10507f755f1ffe8cd41cd1d36699c729ea4ea59d24dbb65a3cfa82c0b64d",
+      "byte_equal": true
+    },
+    "side-off": {
+      "candidate": "06d2171f50bc825d2a4e0ce691a9f106b02fdb18a7806732f914819e31bdb6a7",
+      "prior": "06d2171f50bc825d2a4e0ce691a9f106b02fdb18a7806732f914819e31bdb6a7",
+      "byte_equal": true
+    },
+    "side-reopened-off": {
+      "candidate": "06d2171f50bc825d2a4e0ce691a9f106b02fdb18a7806732f914819e31bdb6a7",
+      "prior": "06d2171f50bc825d2a4e0ce691a9f106b02fdb18a7806732f914819e31bdb6a7",
+      "byte_equal": true
+    },
+    "terrace-on": {
+      "candidate": "32c1d742ecc41cd8781cc2b02ef49a6ba4ef7602d12ec4b1d6dba0764ba5381a",
+      "prior": "32c1d742ecc41cd8781cc2b02ef49a6ba4ef7602d12ec4b1d6dba0764ba5381a",
+      "byte_equal": true
+    },
+    "terrace-reopened-on": {
+      "candidate": "32c1d742ecc41cd8781cc2b02ef49a6ba4ef7602d12ec4b1d6dba0764ba5381a",
+      "prior": "32c1d742ecc41cd8781cc2b02ef49a6ba4ef7602d12ec4b1d6dba0764ba5381a",
+      "byte_equal": true
+    },
+    "side-on": {
+      "candidate": "64583120e3b2a7673500e40167504ac54e62ed93f2ebe276e3585feb028aa192",
+      "prior": "64583120e3b2a7673500e40167504ac54e62ed93f2ebe276e3585feb028aa192",
+      "byte_equal": true
+    },
+    "side-reopened-on": {
+      "candidate": "64583120e3b2a7673500e40167504ac54e62ed93f2ebe276e3585feb028aa192",
+      "prior": "64583120e3b2a7673500e40167504ac54e62ed93f2ebe276e3585feb028aa192",
+      "byte_equal": true
+    }
+  }
+}

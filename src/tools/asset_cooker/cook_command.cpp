@@ -491,10 +491,11 @@ constexpr std::uint32_t kOcclusionMaterialSourceSchema = 12;
   const bool localShadow = std::ranges::any_of(parsed.value().nodes, [](const auto& node) {
     return node.light && node.light->castLocalShadow;
   });
-  const auto sourceSchema = localShadow ? kSceneLocalShadowSourceVersion
+  const bool planarReflection = std::ranges::any_of(parsed.value().nodes, [](const auto& node) { return node.planarReflection; });
+  const auto sourceSchema = planarReflection ? kScenePlanarReflectionSourceVersion : localShadow ? kSceneLocalShadowSourceVersion
       : (environment ? kSceneEnvironmentSourceVersion : kSceneSourceSchema);
   if (!writeCookFragment(request, CatalogAssetType::Scene, *guid, artifactPath, metadataPath,
-                         sceneArtifactSchema(environment.has_value(), localShadow), sourceSchema,
+                         sceneArtifactSchema(environment.has_value(), localShadow, planarReflection), sourceSchema,
                          sceneDependencies(parsed.value()))) {
     return 1;
   }

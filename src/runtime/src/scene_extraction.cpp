@@ -673,7 +673,7 @@ std::vector<RenderableExtractionInput> collectRenderables(atlantis::world::Baked
   scene.world.query<const atlantis::world::Renderable, const atlantis::world::WorldMatrix>(
       [&collected](atlantis::world::ecs::EntityId id, const atlantis::world::Renderable& renderable,
                    const atlantis::world::WorldMatrix& worldMatrix) {
-        collected.push_back({id, RenderableExtractionInput{renderable, atlantis::world::toColumnMajor(worldMatrix)}});
+        collected.push_back({id, RenderableExtractionInput{renderable, atlantis::world::toColumnMajor(worldMatrix), id}});
       });
   return inNodeOrder(std::move(collected));
 }
@@ -683,7 +683,7 @@ collectCaptureRenderableOccurrences(atlantis::world::BakedScene& scene) {
   std::vector<std::pair<atlantis::world::ecs::EntityId, RenderableExtractionInput>> collected;
   scene.world.query<const atlantis::world::Renderable, const atlantis::world::WorldMatrix>(
       [&collected](auto id, const auto& renderable, const auto& worldMatrix) {
-        collected.emplace_back(id, RenderableExtractionInput{renderable, atlantis::world::toColumnMajor(worldMatrix)});
+        collected.emplace_back(id, RenderableExtractionInput{renderable, atlantis::world::toColumnMajor(worldMatrix), id});
       });
   std::stable_sort(collected.begin(), collected.end(),
                    [](const auto& lhs, const auto& rhs) { return lhs.first.index() < rhs.first.index(); });
@@ -696,7 +696,7 @@ std::vector<RenderableExtractionInput> collectVisibleRenderables(atlantis::world
   scene.world.query<const atlantis::world::Renderable, const atlantis::world::WorldMatrix>(
       [&](atlantis::world::ecs::EntityId id, const atlantis::world::Renderable& renderable,
           const atlantis::world::WorldMatrix& worldMatrix) {
-        if (visible(id)) collected.push_back({id, {renderable, atlantis::world::toColumnMajor(worldMatrix)}});
+        if (visible(id)) collected.push_back({id, {renderable, atlantis::world::toColumnMajor(worldMatrix), id}});
       });
   return inNodeOrder(std::move(collected));
 }

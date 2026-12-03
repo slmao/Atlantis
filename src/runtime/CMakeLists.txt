@@ -11,6 +11,7 @@ add_library(atlantis_runtime_host STATIC
   src/error_classification.cpp
   src/platform_session.cpp
   src/scene_extraction.cpp
+  src/planar_reflection.cpp
   src/scene_load.cpp
   src/entity_ref_resolution.cpp
   src/material_realization.cpp
@@ -312,7 +313,8 @@ target_compile_definitions(atlantis_runtime PRIVATE
 # target's own MESH_DEPENDENCIES/MATERIAL_DEPENDENCIES/
 # TEXTURE_DEPENDENCIES internally, so no other target name needs adding.
 get_property(atlantis_local_shadow_shader_targets GLOBAL PROPERTY ATLANTIS_LOCAL_SHADOW_SHADER_TARGETS)
-add_dependencies(atlantis_runtime local_shadow_cast_shaders ${atlantis_local_shadow_shader_targets}
+get_property(atlantis_planar_reflection_targets GLOBAL PROPERTY ATLANTIS_PLANAR_REFLECTION_SHADER_TARGETS)
+add_dependencies(atlantis_runtime ${atlantis_planar_reflection_targets} local_shadow_cast_shaders ${atlantis_local_shadow_shader_targets}
   minimal_mesh_shaders textured_quad_shaders lit_textured_shaders
   pbr_direct_lit_shaders pbr_ibl_shaders pbr_ibl_occlusion_shaders pbr_ibl_occlusion_packed_shaders
   pbr_ibl_normal_map_occlusion_shaders pbr_ibl_normal_map_occlusion_packed_shaders output_transform_unorm_shaders output_transform_srgb_shaders sky_shaders

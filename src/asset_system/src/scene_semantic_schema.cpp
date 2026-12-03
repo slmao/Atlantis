@@ -75,6 +75,7 @@ constexpr std::array kDomains{
     of(kLight, "castLocalShadow", DomainKind::Enumerated),
     of(kRenderable, "meshAsset", DomainKind::NonNilGuid),
     of(kRenderable, "materialAsset", DomainKind::NonNilGuid),
+    of(kRenderable, "planarReflection", DomainKind::Enumerated),
 };
 
 // R4 trace rows 1-8, 20-22. The artifact's node-count bound is a format
@@ -92,6 +93,7 @@ constexpr std::array kConstraints{
     ConstraintRule{Constraint::MaxDirectionalLights, 1},
     ConstraintRule{Constraint::MaxPointLights, kMaxPointLightsPerScene},
     ConstraintRule{Constraint::LocalShadowSelection},
+    ConstraintRule{Constraint::PlanarReflectionSelection},
     ConstraintRule{Constraint::InvalidNodeName, kMaxNodeNameBytes},
 };
 
@@ -243,6 +245,7 @@ std::string_view toString(Constraint constraint) noexcept {
     case Constraint::LightRangeMatchesKind: return "LightRangeMatchesKind";
     case Constraint::MaxDirectionalLights: return "MaxDirectionalLights";
     case Constraint::MaxPointLights: return "MaxPointLights";
+    case Constraint::PlanarReflectionSelection: return "PlanarReflectionSelection";
     case Constraint::LocalShadowSelection: return "LocalShadowSelection";
     case Constraint::InvalidNodeName: return "InvalidNodeName";
   }

@@ -54,6 +54,9 @@ template <>
 constexpr std::string_view kQualifiedName<LightKind> = "asset_system::scene::LightKind";
 template <>
 constexpr std::string_view kQualifiedName<LocalShadowSwitch> = "asset_system::scene::LocalShadowSwitch";
+template <>
+constexpr std::string_view kQualifiedName<atlantis::asset_system::scene::PlanarReflectionSwitch> =
+    "asset_system::scene::PlanarReflectionSwitch";
 
 template <typename T>
 constexpr std::optional<PrimitiveKind> primitiveKindOf() {
@@ -199,19 +202,20 @@ TEST_CASE("scene semantic types: Light and LightKind", "[asset_system][schema][s
 }
 
 TEST_CASE("scene semantic types: Renderable", "[asset_system][schema][scene]") {
-  [[maybe_unused]] const auto& [meshAsset, materialAsset] = Renderable{};
+  [[maybe_unused]] const auto& [meshAsset, materialAsset, planarReflection] = Renderable{};
   const TypeDescriptor& type = requireType("asset_system::scene::Renderable");
-  CHECK(type.fields.size() == 2);
+  CHECK(type.fields.size() == 3);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Renderable, meshAsset), kAssetRef);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Renderable, materialAsset), kAssetRef | FieldFlags::Optional);
+  expectField(type, ATLANTIS_SCHEMA_PROBE(Renderable, planarReflection), kData);
 }
 
-TEST_CASE("scene semantic types: every descriptor at SchemaVersion 1", "[asset_system][schema][scene]") {
+TEST_CASE("scene semantic types: descriptor versions", "[asset_system][schema][scene]") {
   for (const std::string_view name :
        {"asset_system::scene::Transform", "asset_system::scene::Camera", "asset_system::scene::CameraFog",
         "asset_system::scene::CameraBloom", "asset_system::scene::Renderable", "asset_system::scene::Light",
         "asset_system::scene::LightKind"}) {
     INFO(name);
-    CHECK(requireType(name).schemaVersion == 1);
+    CHECK(requireType(name).schemaVersion == (name == "asset_system::scene::Renderable" ? 2U : 1U));
   }
 }

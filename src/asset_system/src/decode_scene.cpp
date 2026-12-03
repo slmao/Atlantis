@@ -73,7 +73,8 @@ atlantis::Result<ValidatedSceneData, SceneArtifactDecodeError> decodeScene(const
   if (metadataResult.isErr()) return ResultT::Err(SceneArtifactDecodeError::MetadataParseFailed);
   const SceneMetadata& metadata = metadataResult.value();
 
-  const auto schema = sceneArtifactSchema(decodedArtifact.environment.has_value(), decodedArtifact.localShadowLightIndex.has_value());
+  const auto schema = sceneArtifactSchema(decodedArtifact.environment.has_value(), decodedArtifact.localShadowLightIndex.has_value(),
+                                          decodedArtifact.planarReflectionIndex.has_value());
   if (metadata.schemaVersion != schema ||
       metadata.nodeCount != decodedArtifact.nodes.size()) {
     return ResultT::Err(SceneArtifactDecodeError::MetadataArtifactMismatch);
@@ -85,7 +86,8 @@ atlantis::Result<ValidatedSceneData, SceneArtifactDecodeError> decodeScene(const
   // only now that every check above has passed.
   return ResultT::Ok(ValidatedSceneData(std::move(decodedArtifact.nodes), std::move(decodedArtifact.parents),
                                          decodedArtifact.activeCameraIndex, std::move(decodedArtifact.entityGuids),
-                                         decodedArtifact.environment, decodedArtifact.localShadowLightIndex));
+                                         decodedArtifact.environment, decodedArtifact.localShadowLightIndex,
+                                         decodedArtifact.planarReflectionIndex));
 }
 
 }  // namespace atlantis::asset_system

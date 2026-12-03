@@ -1,9 +1,9 @@
 # Plan 0165 — Planar Reflection for One Glass Pane
 
 - **Spec:** [Spec 0165](../specs/0165-single-pane-planar-reflection.md)
-- **Status:** In Review
+- **Status:** Approved
 - **Author:** Codex
-- **Joint Human Review:** Pending
+- **Joint Human Review:** Maintainer approved Spec 0165 and Plan 0165 together and authorized implementation on 2026-12-03 after merging [PR #494](https://github.com/slmao/Atlantis/pull/494) as `95296d74`.
 
 ## Objective
 

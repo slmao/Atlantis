@@ -566,6 +566,28 @@ class RuntimeApplication {
   std::unique_ptr<atlantis::rhi::Sampler> shadowMapSampler_;
   std::unique_ptr<atlantis::rhi::Pipeline> shadowCastPipeline_;
   std::unique_ptr<atlantis::rhi::Buffer> shadowLightSpaceBuffer_;
+  struct PlanarResources {
+    std::unique_ptr<rhi::HdrColorTarget> color;
+    std::unique_ptr<rhi::Texture> depth;
+    std::unique_ptr<rhi::Sampler> sampler;
+    std::unique_ptr<rhi::Buffer> reflectedCamera;
+    std::unique_ptr<rhi::Buffer> receiverCamera;
+    std::unique_ptr<rhi::Pipeline> receiverPipeline;
+    std::unordered_map<const renderer::Material*, std::unique_ptr<rhi::Pipeline>> producerPipelines;
+    std::vector<renderer::DrawItem> reflectedItems;
+    const renderer::Material* receiverMaterial = nullptr;
+    std::uint32_t binding = 0;
+  };
+  PlanarResources planarResources_;
+  std::optional<PlanarReceiver> planarReceiver_;
+  [[nodiscard]] bool isPlanarReceiver(const RenderableExtractionInput& input) const;
+  [[nodiscard]] std::optional<PlanarView> preparePlanarReflection(PlanarResources& resources,
+      std::span<const renderer::DrawItem> items, const CameraMatrices& camera,
+      const CameraWorldPositionData& position, rhi::Extent2D extent, bool isolated, bool capture = false);
+  [[nodiscard]] renderer::PlanarReflectionInput writePlanarReflection(
+      PlanarResources& resources, const PlanarView& view, rhi::Buffer& mainCamera);
+  [[nodiscard]] std::unique_ptr<rhi::Pipeline> makePlanarPipeline(const renderer::Material& material,
+      bool receiver, bool isolated, std::uint32_t& binding);
   std::filesystem::path localShadowShaderDirectory_;
   std::unique_ptr<rhi::ShadowMap> localShadowAtlas_;
   std::unique_ptr<rhi::Pipeline> localShadowCaster_;
