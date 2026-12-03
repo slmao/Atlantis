@@ -170,7 +170,9 @@ struct Cooked {
       const auto& l = *n.light;
       v.light = as::DecodedLight{l.kind == scene::LightKind::Point ? as::DecodedLightKind::Point
                                                                    : as::DecodedLightKind::Directional,
-                                 l.color[0], l.color[1], l.color[2], l.intensity, l.range};
+                                 l.color[0], l.color[1], l.color[2], l.intensity, l.range,
+                                 l.castLocalShadow == scene::LocalShadowSwitch::On};
+      if (v.light->castLocalShadow) out.localShadowLightIndex = out.nodes.size();
     }
     out.nodes.push_back(v);
     out.parents.push_back(n.parent.has_value() ? std::optional<std::size_t>(indexOf.at(*n.parent)) : std::nullopt);
@@ -204,7 +206,7 @@ struct Cooked {
 
 [[nodiscard]] bool same(const as::DecodedLight& a, const as::DecodedLight& b) {
   return a.kind == b.kind && same(a.colorR, b.colorR) && same(a.colorG, b.colorG) && same(a.colorB, b.colorB) &&
-         same(a.intensity, b.intensity) && same(a.range, b.range);
+         same(a.intensity, b.intensity) && same(a.range, b.range) && a.castLocalShadow == b.castLocalShadow;
 }
 
 template <typename T>
@@ -220,7 +222,8 @@ template <typename T>
       return false;
     }
   }
-  return a.parents == b.parents && a.activeCameraIndex == b.activeCameraIndex && a.entityGuids == b.entityGuids;
+  return a.parents == b.parents && a.activeCameraIndex == b.activeCameraIndex && a.entityGuids == b.entityGuids &&
+         a.localShadowLightIndex == b.localShadowLightIndex;
 }
 
 // ------------------------------------------------------- artifact patching
@@ -407,6 +410,8 @@ struct FieldCase {
             s.nodes[kLightNode].light->range = 0.0f;
           },
           {}},
+      FieldCase{kL, "castLocalShadow", kLightNode, 0, 0, nullptr,
+          [](scene::AuthoringScene& s) { s.nodes[kLightNode].light->castLocalShadow = scene::LocalShadowSwitch::On; }, {}},
       FieldCase{kR, "meshAsset", kMeshNode, 96, 0, nullptr,
           [](scene::AuthoringScene& s) { s.nodes[kMeshNode].renderable->meshAsset = asset(4); }, {}},
       FieldCase{kR, "materialAsset", kMeshNode, 108, 0, nullptr,
@@ -813,6 +818,19 @@ struct ConstraintCase {
                      baseArtifact};
     c.authoringOnly = true;
     out.push_back(c);
+  }
+  {  // LocalShadowSelection: two marked points in source, a non-light target in the artifact.
+    scene::AuthoringScene marked = base;
+    marked.nodes[kLightNode].light->castLocalShadow = scene::LocalShadowSwitch::On;
+    auto artifact = cook(textOf(marked)).artifact;
+    REQUIRE(artifact.size() >= as::kSceneArtifactHeaderSizeBytes + 4);
+    putU32(artifact, as::kSceneArtifactHeaderSizeBytes, 0);
+    auto second = lightNode(60, scene::LightKind::Point);
+    second.light->castLocalShadow = scene::LocalShadowSwitch::On;
+    marked.nodes.push_back(second);
+    out.push_back({Constraint::LocalShadowSelection, textOf(marked),
+                   parseFails(SceneSourceParseError::InvalidLocalShadowSelection), std::move(artifact),
+                   SceneArtifactDecodeError::InvalidLocalShadowSelection});
   }
   return out;
 }

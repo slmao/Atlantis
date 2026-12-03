@@ -74,6 +74,58 @@ TEST_CASE("Material's sampledTexture()/sampler() are non-owning raw pointer type
   CHECK(material.environmentBinding() == MaterialEnvironmentBinding::None);
 }
 
+TEST_CASE("The local shadow pass produces the six tiles and samples only after the depth draws",
+          "[renderer][local_shadow]") {
+  using namespace atlantis;
+  const renderer::MeshLocalBounds crossing{{-0.1f, -0.1f, -0.1f}, {0.1f, 0.1f, 0.1f}};
+  const renderer::MeshLocalBounds distant{{-10.1f, -0.1f, -0.1f}, {-9.9f, 0.1f, 0.1f}};
+  Mesh mesh(std::make_unique<FakeBuffer>(rhi::BufferPurpose::Vertex, 0),
+            std::make_unique<FakeBuffer>(rhi::BufferPurpose::Index, 0), 9, {},
+            renderer::MeshLocalBounds{distant.minimum, crossing.maximum},
+            {{distant, 0, 3}, {crossing, 3, 3}, {crossing, 6, 3}});
+  Material material(std::make_unique<FakePipeline>(), renderer::MaterialPushConstantLayout::ObjectToWorldOnly);
+  FakePipeline receiver, caster, directional, output;
+  DrawItem seam{.mesh = &mesh, .material = &material,
+                .objectToWorld = {-2, 0, 0, 0, 0, 1.5f, 0, 0, 0, 0, 0.75f, 0, 2, 0, 2, 1},
+                .localShadowPipeline = &receiver, .localShadowBinding = 2};
+  DrawItem far = seam;
+  far.objectToWorld[12] = 20.0f;
+  const std::array casters{seam, far};
+  CHECK(renderer::intersectsPointLightRange(seam, {0, 0, 0}, 4.0f));
+  CHECK_FALSE(renderer::intersectsPointLightRange(far, {0, 0, 0}, 4.0f));
+
+  FakeRenderTarget color("color");
+  FakeTexture depth("depth");
+  FakeHdrColorTarget hdr("hdr");
+  FakeBuffer camera(rhi::BufferPurpose::Uniform, 0);
+  FakeBuffer vertices(rhi::BufferPurpose::Vertex, 0);
+  FakeBuffer indices(rhi::BufferPurpose::Index, 0);
+  FakeShadowMap shadow("directional"), atlas("local-atlas");
+  FakeSampler sampler("nearest");
+  FakeCommandList commands;
+  const renderer::LocalShadowInput local{atlas, sampler, caster, {0, 0, 0}, 4.0f, casters};
+  Renderer{}.drawFrame(commands, color, depth, camera, std::span(&seam, 1), rhi::ResourceState::PresentSource,
+      hdr, vertices, indices, output, sampler, 0.0f, nullptr, nullptr, shadow, sampler, directional, camera, {},
+      std::nullopt, nullptr, &local);
+  REQUIRE(commands.viewports.size() == 6);
+  REQUIRE(commands.scissors.size() == 6);
+  for (std::uint32_t i = 0; i < 6; ++i) {
+    const auto viewport = commands.viewports[i];
+    CHECK(viewport.x == static_cast<std::int32_t>((i % 3) * 512));
+    CHECK(viewport.y == static_cast<std::int32_t>((i / 3) * 512));
+    CHECK(viewport.extent.width == 512);
+    CHECK(viewport.extent.height == 512);
+  }
+  CHECK(commands.drawIndexedCounts == std::vector<std::uint32_t>{6, 6, 9, 3});
+  REQUIRE(commands.rangedDraws.size() >= 2);
+  CHECK(commands.rangedDraws[0].firstIndex == 3);
+  CHECK(commands.rangedDraws[1].firstIndex == 3);
+  REQUIRE(commands.boundShadowMapTextures.size() == 1);
+  CHECK(commands.boundShadowMapTextures[0].texture == &atlas);
+  const auto firstDraw = std::ranges::find(commands.events, FakeCommandList::EventKind::DrawIndexed);
+  CHECK(firstDraw < std::ranges::find(commands.events, FakeCommandList::EventKind::BindShadowMapTexture));
+}
+
 TEST_CASE("Mesh is movable, not copyable", "[renderer][ownership]") {
   STATIC_REQUIRE(std::is_move_constructible_v<Mesh>);
   STATIC_REQUIRE(std::is_move_assignable_v<Mesh>);

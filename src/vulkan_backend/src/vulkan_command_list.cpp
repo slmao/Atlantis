@@ -812,6 +812,18 @@ void VulkanCommandList::setScissor(atlantis::rhi::Rect2D rect) {
   vkCmdSetScissor(commandBuffer_, 0, 1, &scissor);
 }
 
+void VulkanCommandList::setViewport(atlantis::rhi::Rect2D rect) {
+  if (!recordingValid_) return;
+  ATLANTIS_CHECK(renderingActive_);
+  ATLANTIS_CHECK(rect.x >= 0 && rect.y >= 0 && rect.extent.width > 0 && rect.extent.height > 0);
+  ATLANTIS_CHECK(static_cast<std::uint64_t>(rect.x) + rect.extent.width <= renderArea_.width &&
+                 static_cast<std::uint64_t>(rect.y) + rect.extent.height <= renderArea_.height);
+  const VkViewport viewport{
+      static_cast<float>(rect.x), static_cast<float>(rect.y),
+      static_cast<float>(rect.extent.width), static_cast<float>(rect.extent.height), 0.0f, 1.0f};
+  vkCmdSetViewport(commandBuffer_, 0, 1, &viewport);
+}
+
 // Plan 0056 P4 (ADR-0108 D3): like bindTexture(HdrColorTarget&, ...) -- bound
 // once per pass, so the descriptor is written unconditionally. Only a sampled
 // offscreen target qualifies: a swapchain image or an offscreen target created

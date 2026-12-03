@@ -138,6 +138,15 @@ Sampler2D metallicRoughnessSampler;
 // Spec 0019 D6's own precedent, reused verbatim for the point-light
 // distance floor. ADR-0067 D-1/D-2's own new constants for the BRDF
 // itself.
+#ifdef ATLANTIS_LOCAL_SHADOW
+#ifdef ATLANTIS_METALLIC_ROUGHNESS
+#define ATLANTIS_LOCAL_SHADOW_BINDING 5
+#else
+#define ATLANTIS_LOCAL_SHADOW_BINDING 4
+#endif
+#include "../common/local_shadow.slang"
+#endif
+
 static const float kPointLightDistanceEpsilon = 1e-4;
 static const float kPi = 3.14159265358979323846;
 static const float kMinAlpha = 1e-3;
@@ -329,6 +338,9 @@ float4 fragmentMain(Varying input) : SV_Target {
             // Plan 0061 M3 (Spec 0061 R3, ADR-0121 D1): the BRDF only where atten > 0 --
             // a skipped light's term would be exactly +0, so the sum is bit-identical.
             if (NdotL > 0.0 && atten > 0.0) {
+                #ifdef ATLANTIS_LOCAL_SHADOW
+                atten *= pointShadowVisibility(camera._pad1.x, j, -toLight, camera.pointLights[j].range, NdotL);
+                #endif
                 float3 radiance = camera.pointLights[j].color * camera.pointLights[j].intensity * atten;
                 float NdotV = max(dot(N, V), kMinDot);
                 float3 H = normalize(L + V);

@@ -138,6 +138,7 @@ constexpr std::string_view kSceneCameraBloom = "asset_system::scene::CameraBloom
 constexpr std::string_view kSceneRenderable = "asset_system::scene::Renderable";
 constexpr std::string_view kSceneLight = "asset_system::scene::Light";
 constexpr std::string_view kSceneLightKind = "asset_system::scene::LightKind";
+constexpr std::string_view kLocalShadowSwitch = "asset_system::scene::LocalShadowSwitch";
 
 constexpr std::array kSceneTransformFields{
     primitive(kSceneTransform, "localPosition", PrimitiveKind::Vec3Float32, kData,
@@ -185,11 +186,17 @@ constexpr std::array kSceneLightFields{
     primitive(kSceneLight, "color", PrimitiveKind::Vec3Float32, kData, offsetof(scene::Light, color)),
     primitive(kSceneLight, "intensity", PrimitiveKind::Float32, kData, offsetof(scene::Light, intensity)),
     primitive(kSceneLight, "range", PrimitiveKind::Float32, kData, offsetof(scene::Light, range)),
+    enumField(kSceneLight, "castLocalShadow", kLocalShadowSwitch, offsetof(scene::Light, castLocalShadow)),
 };
 
 constexpr std::array kSceneLightKindConstants{
     constant("Directional", scene::LightKind::Directional),
     constant("Point", scene::LightKind::Point),
+};
+
+constexpr std::array kLocalShadowSwitchConstants{
+    constant("Off", scene::LocalShadowSwitch::Off),
+    constant("On", scene::LocalShadowSwitch::On),
 };
 
 constexpr std::array kAssetSystemSchema{
@@ -206,6 +213,7 @@ constexpr std::array kAssetSystemSchema{
     structType(kSceneRenderable, kSceneRenderableFields),
     structType(kSceneLight, kSceneLightFields),
     enumType(kSceneLightKind, kSceneLightKindConstants),
+    enumType(kLocalShadowSwitch, kLocalShadowSwitchConstants),
 };
 
 static_assert(schema::isWellFormed(kAssetSystemSchema));

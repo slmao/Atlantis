@@ -61,8 +61,8 @@ target_link_libraries(atlantis_shader_system_rhi_integration
 # shaders/minimal_renderer/CMakeLists.txt (Section 8).
 function(atlantis_add_slang_shader_pair)
   set(options "")
-  set(oneValueArgs NAME SOURCE VERTEX_ENTRY FRAGMENT_ENTRY OUTPUT_DIR EXPECTED_CONTRACT SOURCE_DEPENDENCY)
-  set(multiValueArgs "")
+  set(oneValueArgs NAME SOURCE VERTEX_ENTRY FRAGMENT_ENTRY OUTPUT_DIR EXPECTED_CONTRACT)
+  set(multiValueArgs SOURCE_DEPENDENCY)
   cmake_parse_arguments(ARG "${options}" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
 
   set(stamp "${ARG_OUTPUT_DIR}/${ARG_NAME}.stamp")
@@ -83,6 +83,21 @@ function(atlantis_add_slang_shader_pair)
   )
   add_custom_target(${ARG_NAME}_shaders ALL DEPENDS "${stamp}")
   set(ATLANTIS_${ARG_NAME}_SHADER_OUTPUT_DIR "${ARG_OUTPUT_DIR}" PARENT_SCOPE)
+
+  if(ARG_EXPECTED_CONTRACT MATCHES "^(lit-textured|pbr-(direct-lit|ibl)(-|$))")
+    set(variant "local_shadow_${ARG_NAME}")
+    set(wrapper "${CMAKE_BINARY_DIR}/generated/shaders/${variant}.slang")
+    file(GENERATE OUTPUT "${wrapper}"
+      CONTENT "#define ATLANTIS_LOCAL_SHADOW 1\n#include \"${ARG_SOURCE}\"\n")
+    atlantis_add_slang_shader_pair(
+      NAME "${variant}" SOURCE "${wrapper}"
+      VERTEX_ENTRY "${ARG_VERTEX_ENTRY}" FRAGMENT_ENTRY "${ARG_FRAGMENT_ENTRY}"
+      OUTPUT_DIR "${CMAKE_BINARY_DIR}/shaders/local_shadow"
+      EXPECTED_CONTRACT "local-shadow:${ARG_EXPECTED_CONTRACT}"
+      SOURCE_DEPENDENCY "${ARG_SOURCE}" ${ARG_SOURCE_DEPENDENCY}
+        "${CMAKE_SOURCE_DIR}/shaders/common/local_shadow.slang")
+    set_property(GLOBAL APPEND PROPERTY ATLANTIS_LOCAL_SHADOW_SHADER_TARGETS "${variant}_shaders")
+  endif()
 endfunction()
 
 # Known, human-reviewed multi-config behavior (Plan 0008 Section 7/9's

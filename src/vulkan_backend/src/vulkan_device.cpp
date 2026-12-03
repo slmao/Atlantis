@@ -61,7 +61,7 @@ namespace atlantis::vulkan_backend::detail {
 namespace {
 
 constexpr std::uint32_t kIsolatedBindingSets = 320;
-constexpr std::uint32_t kIsolatedSamplersPerSet = 8;
+constexpr std::uint32_t kIsolatedSamplersPerSet = 9;
 
 constexpr const char* kSwapchainExtension = "VK_KHR_swapchain";
 // Spec 0007 / ADR-0024: the device-level dynamic-rendering extension --
@@ -470,7 +470,8 @@ class DescriptorPoolGuard {
 // vkCreateDescriptorPool failure -- this function itself makes no
 // judgment about how a caller should map that; each call site below
 // does.
-[[nodiscard]] VkDescriptorPool createDescriptorPoolOfSize(VkDevice device, std::uint32_t maxSets) {
+[[nodiscard]] VkDescriptorPool createDescriptorPoolOfSize(VkDevice device, std::uint32_t maxSets,
+                                                          std::uint32_t samplersPerSet = 8) {
   VkDescriptorPoolSize poolSizes[2]{};
   poolSizes[0].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
   poolSizes[0].descriptorCount = maxSets;
@@ -481,7 +482,7 @@ class DescriptorPoolGuard {
   // Milestone 1): widened again to 6U -- pbr_ibl_normal_map's emissive
   // slot, binding 6.
   // ADR-0159: the full IBL combination adds packed G/B and AO.
-  poolSizes[1].descriptorCount = 8U * maxSets;
+  poolSizes[1].descriptorCount = samplersPerSet * maxSets;
 
   VkDescriptorPoolCreateInfo createInfo{};
   createInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -668,7 +669,12 @@ VulkanDevice::createIsolatedCommandList(std::span<atlantis::rhi::Pipeline* const
   if (checked.isErr()) return R::Err(checked.error());
   auto list = createCommandList();
   if (list.isErr()) return list;
-  const VkDescriptorPool pool = createDescriptorPoolOfSize(device_, kIsolatedBindingSets);
+  std::uint32_t samplersPerSet = 8;
+  for (const auto* pipeline : pipelines) {
+    const auto* native = static_cast<const VulkanPipeline*>(pipeline);
+    samplersPerSet = std::max(samplersPerSet, native->sampledTextureBindingCount());
+  }
+  const VkDescriptorPool pool = createDescriptorPoolOfSize(device_, kIsolatedBindingSets, samplersPerSet);
   if (pool == VK_NULL_HANDLE) return R::Err(Error::IsolatedBindingAllocationFailed);
 
   VulkanCommandList::IsolatedSets sets;
@@ -1155,11 +1161,7 @@ VulkanDevice::createPipeline(const atlantis::rhi::PipelineCreateParams& params) 
   // pbr_ibl_normal_map's emissive slot, binding 6, the third of the
   // Backend's per-set sampler limits (beside the bind memo and the pool
   // budget).
-  ATLANTIS_CHECK(params.sampledTextureBindingCount == 0 || params.sampledTextureBindingCount == 1 ||
-                 params.sampledTextureBindingCount == 2 || params.sampledTextureBindingCount == 3 ||
-                 params.sampledTextureBindingCount == 4 || params.sampledTextureBindingCount == 5 ||
-                 params.sampledTextureBindingCount == 6 || params.sampledTextureBindingCount == 7 ||
-                 params.sampledTextureBindingCount == 8);
+  ATLANTIS_CHECK(params.sampledTextureBindingCount <= kIsolatedSamplersPerSet);
 
   auto createShaderModule = [this](const atlantis::rhi::ShaderStageBytecode& bytecode,
                                     VkShaderModule& outModule) -> VkResult {
@@ -1775,6 +1777,15 @@ VulkanDevice::createShadowMap(const atlantis::rhi::ShadowMapCreateParams& params
 
   const VkFormat vkFormat = toVkFormat(params.format);
 
+  VkPhysicalDeviceProperties properties{};
+  vkGetPhysicalDeviceProperties(physicalDevice_, &properties);
+  const auto& limits = properties.limits;
+  if (params.extent.width == 0 || params.extent.height == 0 ||
+      params.extent.width > std::min(limits.maxImageDimension2D, limits.maxFramebufferWidth) ||
+      params.extent.height > std::min(limits.maxImageDimension2D, limits.maxFramebufferHeight)) {
+    return ResultT::Err(atlantis::rhi::ShadowMapCreateError::FormatFeaturesUnsupported);
+  }
+
   VkFormatProperties formatProperties{};
   vkGetPhysicalDeviceFormatProperties(physicalDevice_, vkFormat, &formatProperties);
   if (!hasRequiredShadowMapFeatures(formatProperties.optimalTilingFeatures)) {
@@ -1847,6 +1858,8 @@ VulkanDevice::createShadowMap(const atlantis::rhi::ShadowMapCreateParams& params
   }
 
   nameImageObjects(debugUtils_, device_, image, memory, imageView, params.debugName);
+  if (!params.debugName.empty())
+    ATLANTIS_LOG_INFO("Shadow map allocation: {} {} bytes", params.debugName, allocInfo.allocationSize);
   return ResultT::Ok(std::make_unique<VulkanShadowMap>(device_, image, memory, imageView, params.extent, params.format));
 }
 

@@ -113,6 +113,7 @@ struct DecodedLight {
   float colorR = 1.0f, colorG = 1.0f, colorB = 1.0f;
   float intensity = 1.0f;
   float range = 0.0f;  // Point only; 0.0f for Directional
+  bool castLocalShadow = false;
 };
 
 }  // namespace atlantis::asset_system

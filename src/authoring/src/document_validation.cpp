@@ -190,6 +190,15 @@ class GuidIndex {
         if (point ? !(node.light->range > 0.0f) : node.light->range != 0.0f) return ac::Error::LightRangeMatchesKind;
       }
       return std::nullopt;
+    case scene::Constraint::LocalShadowSelection: {
+      bool selected = false;
+      for (const auto& node : document.nodes) {
+        if (!node.light || node.light->castLocalShadow == scene::LocalShadowSwitch::Off) continue;
+        if (selected || node.light->kind != scene::LightKind::Point) return ac::Error::InvalidLocalShadowSelection;
+        selected = true;
+      }
+      return std::nullopt;
+    }
     case scene::Constraint::MaxDirectionalLights:
     case scene::Constraint::MaxPointLights: {
       const scene::LightKind kind = rule.id == scene::Constraint::MaxDirectionalLights ? scene::LightKind::Directional

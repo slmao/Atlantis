@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <numeric>
 #include <vector>
 
 #include <atlantis/assert.h>
@@ -19,7 +20,145 @@
 
 namespace atlantis::renderer {
 
+static bool intersectsPointLightRange(const MeshLocalBounds& bounds, const std::array<float, 16>& world,
+                                      const std::array<float, 3>& position, float range) {
+  const auto& [minimum, maximum] = bounds;
+  float distanceSquared = 0.0f;
+  for (std::size_t axis = 0; axis < 3; ++axis) {
+    float low = world[12 + axis];
+    float high = low;
+    for (std::size_t i = 0; i < 3; ++i) {
+      const float a = world[i * 4 + axis] * minimum[i];
+      const float b = world[i * 4 + axis] * maximum[i];
+      low += std::min(a, b);
+      high += std::max(a, b);
+    }
+    const float distance = std::max({low - position[axis], position[axis] - high, 0.0f});
+    distanceSquared += distance * distance;
+  }
+  const float guardedRange = range + 0.0001f;
+  return !(distanceSquared > guardedRange * guardedRange);
+}
+
+bool intersectsPointLightRange(const DrawItem& item, const std::array<float, 3>& position, float range) {
+  const auto& bounds = item.mesh->localBounds();
+  return !bounds || intersectsPointLightRange(*bounds, item.objectToWorld, position, range);
+}
+
 namespace {
+
+using ShadowMatrix = std::array<float, 16>;
+using ShadowVector = std::array<float, 3>;
+
+struct ShadowFace {
+  ShadowVector right;
+  ShadowVector down;
+  ShadowVector forward;
+};
+
+// Keep orientation and order in sync with shaders/common/local_shadow.slang.
+constexpr std::array<ShadowFace, 6> kShadowFaces{{
+    {{0, 0, -1}, {0, -1, 0}, {1, 0, 0}}, {{0, 0, 1}, {0, -1, 0}, {-1, 0, 0}},
+    {{1, 0, 0}, {0, 0, 1}, {0, 1, 0}}, {{1, 0, 0}, {0, 0, -1}, {0, -1, 0}},
+    {{1, 0, 0}, {0, -1, 0}, {0, 0, 1}}, {{-1, 0, 0}, {0, -1, 0}, {0, 0, -1}},
+}};
+
+ShadowMatrix shadowFaceMatrix(const ShadowFace& face, const ShadowVector& light, float range) {
+  constexpr float kGuardScale = (kLocalShadowTileSize - 4.0f) / kLocalShadowTileSize;
+  const float nearPlane = std::min(0.02f, range / 64.0f);
+  const float depthScale = range / (range - nearPlane);
+  ShadowMatrix result{};
+  const auto writeRow = [&](std::size_t row, const ShadowVector& axis, float scale, float offset) {
+    for (std::size_t i = 0; i < 3; ++i) result[i * 4 + row] = axis[i] * scale;
+    result[12 + row] = offset - scale * std::inner_product(axis.begin(), axis.end(), light.begin(), 0.0f);
+  };
+  writeRow(0, face.right, kGuardScale, 0.0f);
+  writeRow(1, face.down, kGuardScale, 0.0f);
+  writeRow(2, face.forward, depthScale, -nearPlane * depthScale);
+  writeRow(3, face.forward, 1.0f, 0.0f);
+  return result;
+}
+
+ShadowMatrix multiplyShadowMatrix(const ShadowMatrix& a, const ShadowMatrix& b) {
+  ShadowMatrix result{};
+  for (std::size_t column = 0; column < 4; ++column) {
+    for (std::size_t row = 0; row < 4; ++row) {
+      for (std::size_t i = 0; i < 4; ++i) result[column * 4 + row] += a[i * 4 + row] * b[column * 4 + i];
+    }
+  }
+  return result;
+}
+
+bool canIntersectFace(const MeshLocalBounds& bounds, const ShadowMatrix& clip) {
+  constexpr std::array<std::array<float, 4>, 6> kClipPlanes{{
+      {1, 0, 0, 1}, {-1, 0, 0, 1}, {0, 1, 0, 1}, {0, -1, 0, 1}, {0, 0, 1, 0}, {0, 0, -1, 1},
+  }};
+  for (const auto& plane : kClipPlanes) {
+    std::array<float, 4> localPlane{};
+    for (std::size_t i = 0; i < 4; ++i) {
+      localPlane[i] = std::inner_product(plane.begin(), plane.end(), clip.begin() + i * 4, 0.0f);
+    }
+    float support = localPlane[3];
+    for (std::size_t i = 0; i < 3; ++i) {
+      support += localPlane[i] * (localPlane[i] < 0.0f ? bounds.minimum[i] : bounds.maximum[i]);
+    }
+    if (support < -0.0001f) return false;
+  }
+  return true;
+}
+
+void drawLocalShadow(const LocalShadowInput& light, rhi::CommandList& cmd) {
+  cmd.bindPipeline(light.casterPipeline);
+  std::vector<const DrawItem*> casters;
+  casters.reserve(light.casters.size());
+  for (const DrawItem& item : light.casters) {
+    if (item.material->alphaMode() == MaterialAlphaMode::Opaque && intersectsPointLightRange(item, light.position, light.range))
+      casters.push_back(&item);
+  }
+
+  for (std::uint32_t face = 0; face < kShadowFaces.size(); ++face) {
+    const auto matrix = shadowFaceMatrix(kShadowFaces[face], light.position, light.range);
+    const rhi::Rect2D tile{static_cast<std::int32_t>((face % 3) * kLocalShadowTileSize),
+                           static_cast<std::int32_t>((face / 3) * kLocalShadowTileSize),
+                           {kLocalShadowTileSize, kLocalShadowTileSize}};
+    cmd.setViewport(tile);
+    cmd.setScissor(tile);
+    for (const DrawItem* item : casters) {
+      const auto clip = multiplyShadowMatrix(matrix, item->objectToWorld);
+      const auto& bounds = item->mesh->localBounds();
+      if (bounds && !canIntersectFace(*bounds, clip)) continue;
+      bool bound = false;
+      const auto draw = [&](std::uint32_t first, std::uint32_t count) {
+        if (!bound) {
+          cmd.bindVertexBuffer(item->mesh->vertexBuffer());
+          cmd.bindIndexBuffer(item->mesh->indexBuffer());
+          cmd.pushConstant(clip.data(), sizeof(clip));
+          bound = true;
+        }
+        cmd.drawIndexed(count, first, 0);
+      };
+      const auto spans = item->mesh->indexBounds();
+      if (spans.empty()) {
+        draw(0, item->mesh->indexCount());
+        continue;
+      }
+      std::uint32_t first = 0;
+      std::uint32_t count = 0;
+      for (const auto& span : spans) {
+        const bool intersects = canIntersectFace(span.bounds, clip) &&
+            intersectsPointLightRange(span.bounds, item->objectToWorld, light.position, light.range);
+        if (!intersects) {
+          if (count) draw(first, count);
+          count = 0;
+          continue;
+        }
+        if (!count) first = span.firstIndex;
+        count += span.indexCount;
+      }
+      if (count) draw(first, count);
+    }
+  }
+}
 
 #if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
 // Spec 0059 / ADR-0115 D4 (Spec 0059 Q7): the draw pass's non-blended items,
@@ -92,7 +231,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
                           atlantis::rhi::Pipeline& shadowCastPipeline, atlantis::rhi::Buffer& shadowLightSpaceBuffer,
                           std::span<const DrawItem> shadowCasterDrawItems,
                           const std::optional<std::array<float, 3>>& cameraWorldPosition,
-                          const BloomInput* bloom) {
+                          const BloomInput* bloom, const LocalShadowInput* localShadow) {
   ATL_PROFILE_SCOPE("Renderer");
   // Plan 0031 (Spec 0031 Requirement 7): the one real gate for direct/
   // non-asset callers, which bypass cook/decode's own independent
@@ -162,10 +301,19 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
   builder.writes(drawPass, hdrResource, atlantis::rhi::ResourceState::ColorAttachmentOutput);
   builder.writes(drawPass, depthResource, atlantis::rhi::ResourceState::DepthAttachmentReadWrite);
   builder.reads(drawPass, shadowMapResource, atlantis::rhi::ResourceState::ShaderRead);
+  std::size_t bloomResourceBase = 4;
+  if (localShadow) {
+    const auto atlas = builder.declareResource("point_shadow_atlas");
+    const auto pass = builder.declarePass("point_shadow");
+    builder.writes(pass, atlas, rhi::ResourceState::DepthAttachmentReadWrite);
+    builder.reads(drawPass, atlas, rhi::ResourceState::ShaderRead);
+    builder.setExecute(pass, [localShadow](rhi::CommandList& cmd) { drawLocalShadow(*localShadow, cmd); });
+    ++bloomResourceBase;
+  }
   builder.setExecute(drawPass, [&cameraUniformBuffer, drawItems, drawOrder = std::move(drawOrder),
                                 environmentLighting, skyPipeline, &fullscreenTriangleVertexBuffer,
                                 &fullscreenTriangleIndexBuffer, &shadowMap,
-                                &shadowMapSampler](atlantis::rhi::CommandList& cmd) {
+                                &shadowMapSampler, localShadow](atlantis::rhi::CommandList& cmd) {
     // Plan 0026 Milestone 2 (ADR-0071 P5, Proposed Correction): the sky
     // draws strictly before every DrawItem below -- a correctness
     // requirement, not merely a convenience (see this function's own
@@ -197,10 +345,12 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
 #if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
       drawRegions.onItem(isBlended(item));
 #endif
-      cmd.bindPipeline(item.material->pipeline());
+      const bool receivesLocalShadow = localShadow && item.localShadowPipeline;
+      cmd.bindPipeline(receivesLocalShadow ? *item.localShadowPipeline : item.material->pipeline());
       cmd.bindVertexBuffer(item.mesh->vertexBuffer());
       cmd.bindIndexBuffer(item.mesh->indexBuffer());
       cmd.bindUniformBuffer(cameraUniformBuffer);
+      if (receivesLocalShadow) cmd.bindTexture(item.localShadowBinding, localShadow->atlas, localShadow->sampler);
       // Spec 0016/D3: an untextured Material (sampledTexture() == nullptr)
       // skips this call entirely -- bindTexture() is never invoked, and
       // the existing one-binding descriptor set layout path is exercised
@@ -519,6 +669,10 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
        .shadowMap = &shadowMap,
        .finalState = std::nullopt},
   };
+  if (localShadow) {
+    bindings.push_back({.resource = compileResult.value().resourceAt(4),
+                        .depthClear = 1.0f, .shadowMap = &localShadow->atlas, .finalState = std::nullopt});
+  }
   // Plan 0044 M2: bloom resource bindings (each is an HdrColorTarget; no
   // clear -- bloom passes write over every pixel of their small targets).
   // Plan 0044 M2: bloom resource bindings by declaration index -- the four
@@ -527,16 +681,16 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
   // value -- every bloom pass writes every pixel of its small target.
   if (bloomOn) {
     for (std::size_t i = 0; i < kBloomLevelCount; ++i) {
-      bindings.push_back({.resource = compileResult.value().resourceAt(4 + i),
+      bindings.push_back({.resource = compileResult.value().resourceAt(bloomResourceBase + i),
                           .hdrColorTarget = &bloom->targets.downsampleTarget(i),
                           .finalState = std::nullopt});
     }
     for (std::size_t i = 0; i < kBloomLevelCount - 1; ++i) {
-      bindings.push_back({.resource = compileResult.value().resourceAt(4 + kBloomLevelCount + i),
+      bindings.push_back({.resource = compileResult.value().resourceAt(bloomResourceBase + kBloomLevelCount + i),
                           .hdrColorTarget = &bloom->targets.upsampleTarget(i),
                           .finalState = std::nullopt});
     }
-    bindings.push_back({.resource = compileResult.value().resourceAt(4 + 2 * kBloomLevelCount - 1),
+    bindings.push_back({.resource = compileResult.value().resourceAt(bloomResourceBase + 2 * kBloomLevelCount - 1),
                         .hdrColorTarget = &bloom->targets.compositeTarget(),
                         .finalState = std::nullopt});
   }

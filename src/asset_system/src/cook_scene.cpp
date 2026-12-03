@@ -252,7 +252,8 @@ namespace fs = std::filesystem;
 
   SceneMetadata metadata;
   metadata.assetGuid = assetGuid;
-  metadata.schemaVersion = parsed.environment ? kSceneEnvironmentArtifactSchemaVersion : kSceneArtifactSchemaVersion;
+  const bool localShadow = std::ranges::any_of(nodes, [](const auto& node) { return node.light && node.light->castLocalShadow; });
+  metadata.schemaVersion = sceneArtifactSchema(parsed.environment.has_value(), localShadow);
   metadata.nodeCount = static_cast<std::uint32_t>(nodes.size());
   cooked.metadataText = serializeSceneMetadata(metadata);
 

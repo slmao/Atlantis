@@ -1,0 +1,730 @@
+{
+  "performance": {
+    "build": {
+      "type": "Release",
+      "profiling": true,
+      "tracy": false,
+      "gpu_markers": true,
+      "validation": false,
+      "compiler": "MSVC 1951",
+      "git_revision": "ceb2dc0f17cf",
+      "git_dirty": false
+    },
+    "system": {
+      "os": "windows",
+      "cpu": "AMD Ryzen 7 9700X 8-Core Processor             ",
+      "gpu": "AMD Radeon RX 7900 XT",
+      "driver": "2.0.416 (0x008001a0)",
+      "vulkan_api": "1.4.359",
+      "timestamp_period_ns": 10
+    },
+    "settings": {
+      "resolution": {
+        "width": 1920,
+        "height": 1080
+      },
+      "warmup": 120,
+      "frames": 300,
+      "variant": "baseline",
+      "gpu_timing": true
+    },
+    "interior": {
+      "gpu": {
+        "p50": {
+          "off_median": 4.02544,
+          "on_median": 5.37692,
+          "paired_delta_median": 1.34356,
+          "paired_deltas": [
+            1.3140400000000003,
+            1.35468,
+            1.36036,
+            1.34356,
+            1.3109599999999997
+          ]
+        },
+        "p95": {
+          "off_median": 4.261400000000001,
+          "on_median": 5.7562,
+          "paired_delta_median": 1.4765999999999986,
+          "paired_deltas": [
+            1.465279999999999,
+            1.4899199999999988,
+            1.5084000000000017,
+            1.4765999999999986,
+            1.4406400000000001
+          ]
+        }
+      },
+      "cpu": {
+        "p50": {
+          "off_median": 1.9943000000000008,
+          "on_median": 2.4602000000000004,
+          "paired_delta_median": 0.46560000000000024,
+          "paired_deltas": [
+            0.46560000000000024,
+            0.4602000000000004,
+            0.46639999999999837,
+            0.4858999999999991,
+            0.4450999999999983
+          ]
+        },
+        "p95": {
+          "off_median": 2.1761999999999997,
+          "on_median": 2.6484999999999985,
+          "paired_delta_median": 0.4841999999999995,
+          "paired_deltas": [
+            0.4841999999999995,
+            0.45199999999999996,
+            0.48659999999999926,
+            0.49309999999999654,
+            0.46960000000000157
+          ]
+        }
+      },
+      "main_pass_gpu": {
+        "p50": {
+          "off_median": 2.54916,
+          "on_median": 2.83068,
+          "paired_delta_median": 0.2837200000000002,
+          "paired_deltas": [
+            0.27783999999999986,
+            0.2908400000000002,
+            0.2837200000000002,
+            0.2854399999999999,
+            0.2801199999999997
+          ]
+        },
+        "p95": {
+          "off_median": 2.85992,
+          "on_median": 3.03692,
+          "paired_delta_median": 0.12287999999999988,
+          "paired_deltas": [
+            0.12287999999999988,
+            0.13228000000000018,
+            0.2479600000000004,
+            0.11548000000000025,
+            0.12104000000000026
+          ]
+        }
+      },
+      "draws": {
+        "p50": {
+          "off_median": 3753,
+          "on_median": 4952,
+          "paired_delta_median": 1199,
+          "paired_deltas": [
+            1199,
+            1199,
+            1199,
+            1199,
+            1199
+          ]
+        },
+        "p95": {
+          "off_median": 3753,
+          "on_median": 4952,
+          "paired_delta_median": 1199,
+          "paired_deltas": [
+            1199,
+            1199,
+            1199,
+            1199,
+            1199
+          ]
+        }
+      },
+      "triangles": {
+        "p50": {
+          "off_median": 2002771,
+          "on_median": 3040292,
+          "paired_delta_median": 1037521,
+          "paired_deltas": [
+            1037521,
+            1037521,
+            1037521,
+            1037521,
+            1037521
+          ]
+        },
+        "p95": {
+          "off_median": 2002771,
+          "on_median": 3040292,
+          "paired_delta_median": 1037521,
+          "paired_deltas": [
+            1037521,
+            1037521,
+            1037521,
+            1037521,
+            1037521
+          ]
+        }
+      },
+      "descriptor_writes": {
+        "p50": {
+          "off_median": 420,
+          "on_median": 494,
+          "paired_delta_median": 74,
+          "paired_deltas": [
+            74,
+            74,
+            74,
+            74,
+            74
+          ]
+        },
+        "p95": {
+          "off_median": 420,
+          "on_median": 494,
+          "paired_delta_median": 74,
+          "paired_deltas": [
+            74,
+            74,
+            74,
+            74,
+            74
+          ]
+        }
+      },
+      "atlas_pass_gpu": {
+        "p50": 1.02888,
+        "p95": 1.38612
+      },
+      "atlas_pass_cpu_record": {
+        "p50": 0.3474,
+        "p95": 0.3567
+      },
+      "meets_2_ms_budget_in_all_pairs": true
+    },
+    "night": {
+      "gpu": {
+        "p50": {
+          "off_median": 13.451999999999998,
+          "on_median": 18.320960000000003,
+          "paired_delta_median": 4.846479999999994,
+          "paired_deltas": [
+            4.765759999999998,
+            4.852920000000001,
+            4.846479999999994,
+            4.805800000000005,
+            4.927800000000001
+          ]
+        },
+        "p95": {
+          "off_median": 13.684719999999997,
+          "on_median": 18.543360000000003,
+          "paired_delta_median": 4.823719999999996,
+          "paired_deltas": [
+            4.789880000000002,
+            4.8586400000000065,
+            4.823719999999996,
+            4.802839999999986,
+            4.9107599999999945
+          ]
+        }
+      },
+      "cpu": {
+        "p50": {
+          "off_median": 3.335699999999999,
+          "on_median": 3.770199999999999,
+          "paired_delta_median": 0.4429999999999996,
+          "paired_deltas": [
+            0.44929999999999737,
+            0.4429999999999996,
+            0.4780999999999995,
+            0.39560000000000173,
+            0.4085000000000001
+          ]
+        },
+        "p95": {
+          "off_median": 3.5124000000000013,
+          "on_median": 3.9528999999999996,
+          "paired_delta_median": 0.4198000000000004,
+          "paired_deltas": [
+            0.4443999999999999,
+            0.41809999999999725,
+            0.5008999999999979,
+            0.4198000000000004,
+            0.3777000000000008
+          ]
+        }
+      },
+      "main_pass_gpu": {
+        "p50": {
+          "off_median": 7.17052,
+          "on_median": 7.63892,
+          "paired_delta_median": 0.4597199999999999,
+          "paired_deltas": [
+            0.3848799999999999,
+            0.4597199999999999,
+            0.47211999999999943,
+            0.39548000000000005,
+            0.4817999999999998
+          ]
+        },
+        "p95": {
+          "off_median": 7.47408,
+          "on_median": 7.9136,
+          "paired_delta_median": 0.43423999999999996,
+          "paired_deltas": [
+            0.42215999999999987,
+            0.43423999999999996,
+            0.4603999999999999,
+            0.43123999999999985,
+            0.48635999999999946
+          ]
+        }
+      },
+      "draws": {
+        "p50": {
+          "off_median": 5532,
+          "on_median": 5967,
+          "paired_delta_median": 435,
+          "paired_deltas": [
+            435,
+            435,
+            435,
+            435,
+            435
+          ]
+        },
+        "p95": {
+          "off_median": 5532,
+          "on_median": 5967,
+          "paired_delta_median": 435,
+          "paired_deltas": [
+            435,
+            435,
+            435,
+            435,
+            435
+          ]
+        }
+      },
+      "triangles": {
+        "p50": {
+          "off_median": 8294511,
+          "on_median": 10214931,
+          "paired_delta_median": 1920420,
+          "paired_deltas": [
+            1920420,
+            1920420,
+            1920420,
+            1920420,
+            1920420
+          ]
+        },
+        "p95": {
+          "off_median": 8294511,
+          "on_median": 10214931,
+          "paired_delta_median": 1920420,
+          "paired_deltas": [
+            1920420,
+            1920420,
+            1920420,
+            1920420,
+            1920420
+          ]
+        }
+      },
+      "descriptor_writes": {
+        "p50": {
+          "off_median": 1840,
+          "on_median": 1955,
+          "paired_delta_median": 115,
+          "paired_deltas": [
+            115,
+            115,
+            115,
+            115,
+            115
+          ]
+        },
+        "p95": {
+          "off_median": 1840,
+          "on_median": 1955,
+          "paired_delta_median": 115,
+          "paired_deltas": [
+            115,
+            115,
+            115,
+            115,
+            115
+          ]
+        }
+      },
+      "atlas_pass_gpu": {
+        "p50": 4.36008,
+        "p95": 4.53684
+      },
+      "atlas_pass_cpu_record": {
+        "p50": 0.1416,
+        "p95": 0.146
+      },
+      "meets_2_ms_budget_in_all_pairs": false
+    }
+  },
+  "performance-culling": {
+    "build": {
+      "type": "Release",
+      "profiling": true,
+      "tracy": false,
+      "gpu_markers": true,
+      "validation": false,
+      "compiler": "MSVC 1951",
+      "git_revision": "c2920d78f90d",
+      "git_dirty": false
+    },
+    "system": {
+      "os": "windows",
+      "cpu": "AMD Ryzen 7 9700X 8-Core Processor             ",
+      "gpu": "AMD Radeon RX 7900 XT",
+      "driver": "2.0.416 (0x008001a0)",
+      "vulkan_api": "1.4.359",
+      "timestamp_period_ns": 10
+    },
+    "settings": {
+      "resolution": {
+        "width": 1920,
+        "height": 1080
+      },
+      "warmup": 120,
+      "frames": 300,
+      "variant": "baseline",
+      "gpu_timing": true
+    },
+    "interior": {
+      "gpu": {
+        "p50": {
+          "off_median": 4.0367999999999995,
+          "on_median": 4.87812,
+          "paired_delta_median": 0.84152,
+          "paired_deltas": [
+            0.84152,
+            0.8395999999999999,
+            0.8162400000000023,
+            0.8535600000000008,
+            0.9474799999999988
+          ]
+        },
+        "p95": {
+          "off_median": 4.261559999999999,
+          "on_median": 5.127160000000001,
+          "paired_delta_median": 0.8671600000000002,
+          "paired_deltas": [
+            0.8535599999999981,
+            0.879760000000001,
+            0.8518799999999995,
+            0.8671600000000002,
+            1.0023599999999968
+          ]
+        }
+      },
+      "cpu": {
+        "p50": {
+          "off_median": 1.9662000000000006,
+          "on_median": 2.5093999999999994,
+          "paired_delta_median": 0.5509000000000004,
+          "paired_deltas": [
+            0.570999999999998,
+            0.5381,
+            0.5547000000000004,
+            0.5509000000000004,
+            0.5412000000000017
+          ]
+        },
+        "p95": {
+          "off_median": 2.1656999999999993,
+          "on_median": 2.7059999999999995,
+          "paired_delta_median": 0.5403000000000002,
+          "paired_deltas": [
+            0.5608999999999984,
+            0.5311000000000003,
+            0.5363000000000007,
+            0.5403000000000002,
+            0.5443999999999978
+          ]
+        }
+      },
+      "main_pass_gpu": {
+        "p50": {
+          "off_median": 2.55576,
+          "on_median": 2.76832,
+          "paired_delta_median": 0.21348000000000011,
+          "paired_deltas": [
+            0.21348000000000011,
+            0.20131999999999994,
+            0.1856,
+            0.21416000000000013,
+            0.2137199999999999
+          ]
+        },
+        "p95": {
+          "off_median": 2.86196,
+          "on_median": 2.96692,
+          "paired_delta_median": 0.11220000000000008,
+          "paired_deltas": [
+            0.04072000000000031,
+            0.11751999999999985,
+            0.11220000000000008,
+            0.10431999999999997,
+            0.13183999999999996
+          ]
+        }
+      },
+      "draws": {
+        "p50": {
+          "off_median": 3753,
+          "on_median": 5015,
+          "paired_delta_median": 1262,
+          "paired_deltas": [
+            1262,
+            1262,
+            1262,
+            1262,
+            1262
+          ]
+        },
+        "p95": {
+          "off_median": 3753,
+          "on_median": 5015,
+          "paired_delta_median": 1262,
+          "paired_deltas": [
+            1262,
+            1262,
+            1262,
+            1262,
+            1262
+          ]
+        }
+      },
+      "triangles": {
+        "p50": {
+          "off_median": 2002771,
+          "on_median": 2797737,
+          "paired_delta_median": 794966,
+          "paired_deltas": [
+            794966,
+            794966,
+            794966,
+            794966,
+            794966
+          ]
+        },
+        "p95": {
+          "off_median": 2002771,
+          "on_median": 2797737,
+          "paired_delta_median": 794966,
+          "paired_deltas": [
+            794966,
+            794966,
+            794966,
+            794966,
+            794966
+          ]
+        }
+      },
+      "descriptor_writes": {
+        "p50": {
+          "off_median": 420,
+          "on_median": 494,
+          "paired_delta_median": 74,
+          "paired_deltas": [
+            74,
+            74,
+            74,
+            74,
+            74
+          ]
+        },
+        "p95": {
+          "off_median": 420,
+          "on_median": 494,
+          "paired_delta_median": 74,
+          "paired_deltas": [
+            74,
+            74,
+            74,
+            74,
+            74
+          ]
+        }
+      },
+      "atlas_pass_gpu": {
+        "p50": 0.62416,
+        "p95": 0.90184
+      },
+      "atlas_pass_cpu_record": {
+        "p50": 0.4243,
+        "p95": 0.4333
+      },
+      "meets_2_ms_budget_in_all_pairs": true
+    },
+    "night": {
+      "gpu": {
+        "p50": {
+          "off_median": 13.596839999999998,
+          "on_median": 14.969119999999998,
+          "paired_delta_median": 1.4246399999999984,
+          "paired_deltas": [
+            1.0958400000000044,
+            1.535639999999999,
+            1.2780000000000022,
+            1.4459200000000028,
+            1.4246399999999984
+          ]
+        },
+        "p95": {
+          "off_median": 13.833559999999997,
+          "on_median": 15.177320000000003,
+          "paired_delta_median": 1.4378799999999963,
+          "paired_deltas": [
+            1.0850399999999993,
+            1.4838000000000022,
+            1.2229999999999936,
+            1.4754800000000028,
+            1.4378799999999963
+          ]
+        }
+      },
+      "cpu": {
+        "p50": {
+          "off_median": 3.2977999999999987,
+          "on_median": 3.924699999999998,
+          "paired_delta_median": 0.6422000000000025,
+          "paired_deltas": [
+            0.6422000000000025,
+            0.5937000000000001,
+            0.6645000000000021,
+            0.6422999999999988,
+            0.6329999999999973
+          ]
+        },
+        "p95": {
+          "off_median": 3.5017000000000014,
+          "on_median": 4.104800000000001,
+          "paired_delta_median": 0.5900999999999978,
+          "paired_deltas": [
+            0.5608000000000022,
+            0.5590999999999973,
+            0.6562999999999981,
+            0.6464000000000016,
+            0.5900999999999978
+          ]
+        }
+      },
+      "main_pass_gpu": {
+        "p50": {
+          "off_median": 7.26548,
+          "on_median": 7.26248,
+          "paired_delta_median": 0.029959999999999987,
+          "paired_deltas": [
+            -0.1561199999999996,
+            0.09072000000000013,
+            -0.09851999999999972,
+            0.06527999999999956,
+            0.029959999999999987
+          ]
+        },
+        "p95": {
+          "off_median": 7.53888,
+          "on_median": 7.51604,
+          "paired_delta_median": 0.00156000000000045,
+          "paired_deltas": [
+            -0.20732000000000017,
+            0.10172000000000025,
+            -0.10919999999999952,
+            0.07711999999999986,
+            0.00156000000000045
+          ]
+        }
+      },
+      "draws": {
+        "p50": {
+          "off_median": 5532,
+          "on_median": 6141,
+          "paired_delta_median": 609,
+          "paired_deltas": [
+            609,
+            609,
+            609,
+            609,
+            609
+          ]
+        },
+        "p95": {
+          "off_median": 5532,
+          "on_median": 6141,
+          "paired_delta_median": 609,
+          "paired_deltas": [
+            609,
+            609,
+            609,
+            609,
+            609
+          ]
+        }
+      },
+      "triangles": {
+        "p50": {
+          "off_median": 8294511,
+          "on_median": 8945708,
+          "paired_delta_median": 651197,
+          "paired_deltas": [
+            651197,
+            651197,
+            651197,
+            651197,
+            651197
+          ]
+        },
+        "p95": {
+          "off_median": 8294511,
+          "on_median": 8945708,
+          "paired_delta_median": 651197,
+          "paired_deltas": [
+            651197,
+            651197,
+            651197,
+            651197,
+            651197
+          ]
+        }
+      },
+      "descriptor_writes": {
+        "p50": {
+          "off_median": 1840,
+          "on_median": 1955,
+          "paired_delta_median": 115,
+          "paired_deltas": [
+            115,
+            115,
+            115,
+            115,
+            115
+          ]
+        },
+        "p95": {
+          "off_median": 1840,
+          "on_median": 1955,
+          "paired_delta_median": 115,
+          "paired_deltas": [
+            115,
+            115,
+            115,
+            115,
+            115
+          ]
+        }
+      },
+      "atlas_pass_gpu": {
+        "p50": 1.39396,
+        "p95": 1.51272
+      },
+      "atlas_pass_cpu_record": {
+        "p50": 0.2997,
+        "p95": 0.3066
+      },
+      "meets_2_ms_budget_in_all_pairs": true
+    }
+  }
+}

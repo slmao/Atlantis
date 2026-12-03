@@ -17,6 +17,34 @@
 
 using namespace authoring_test;
 
+TEST_CASE("authoring: a local point shadow transfers atomically and survives save and reopen",
+          "[authoring][local_shadow]") {
+  auto document = baseScene();
+  auto other = document.nodes.back();
+  other.guid = entity(4);
+  document.nodes.push_back(other);
+  Fixture f(document);
+  auto& connection = *f.connection;
+  const auto mark = [&](std::size_t node, bool enabled) {
+    return ac::SetProperty{address(node, kLight, field("Light", "castLocalShadow")), wa::EnumValue{enabled ? 1 : 0}};
+  };
+  REQUIRE_FALSE(refusalOf(connection, {mark(2, true)}));
+  CHECK(refusalOf(connection, {mark(3, true)}) == ac::Error::InvalidLocalShadowSelection);
+  CHECK(f.document().nodes[2].light->castLocalShadow == scene::LocalShadowSwitch::On);
+  REQUIRE_FALSE(refusalOf(connection, {mark(3, true), mark(2, false)}));
+  REQUIRE(connection.save().isOk());
+  CHECK(readText(f.source).starts_with("atlantis_scene_source_version: 12"));
+  AuthoringSession reopened(DocumentSource{sceneGuid(), HandAuthored{f.source}});
+  auto reopenedConnection = reopened.connect();
+  REQUIRE(reopenedConnection->open().isOk());
+  REQUIRE(reopened.document() != nullptr);
+  CHECK(reopened.document()->nodes[2].light->castLocalShadow == scene::LocalShadowSwitch::Off);
+  CHECK(reopened.document()->nodes[3].light->castLocalShadow == scene::LocalShadowSwitch::On);
+  REQUIRE_FALSE(refusalOf(*reopenedConnection, {mark(3, false)}));
+  REQUIRE(reopenedConnection->save().isOk());
+  CHECK(readText(f.source) == textOf(document));
+}
+
 namespace {
 
 struct ConstraintCase {
@@ -79,6 +107,11 @@ struct ConstraintCase {
                    return commands;
                  },
                  ac::Error::MaxPointLights});
+  out.push_back({Constraint::LocalShadowSelection,
+                 [] {
+                   return std::vector<ac::Command>{ac::CreateNode{entity(10), 3, {kLight}},
+                       setLight(10, "castLocalShadow", wa::EnumValue{1})};
+                 }, ac::Error::InvalidLocalShadowSelection});
   return out;
 }
 
@@ -120,6 +153,8 @@ struct DomainCase {
       camera("CameraBloom", "threshold", -1.0f),
       DomainCase{field("Light", "kind"), address(kLightNode, kLight, field("Light", "kind")), wa::EnumValue{5},
                  ac::Error::EnumValueOutOfRange},
+      DomainCase{field("Light", "castLocalShadow"), address(kLightNode, kLight, field("Light", "castLocalShadow")),
+                 wa::EnumValue{2}, ac::Error::EnumValueOutOfRange},
       light("color", std::array<float, 3>{1.5f, 0.0f, 0.0f}),
       light("intensity", -2.0f),
       light("range", nan),

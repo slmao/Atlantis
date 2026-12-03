@@ -52,6 +52,8 @@ template <>
 constexpr std::string_view kQualifiedName<CameraBloom> = "asset_system::scene::CameraBloom";
 template <>
 constexpr std::string_view kQualifiedName<LightKind> = "asset_system::scene::LightKind";
+template <>
+constexpr std::string_view kQualifiedName<LocalShadowSwitch> = "asset_system::scene::LocalShadowSwitch";
 
 template <typename T>
 constexpr std::optional<PrimitiveKind> primitiveKindOf() {
@@ -174,13 +176,14 @@ TEST_CASE("scene semantic types: Camera", "[asset_system][schema][scene]") {
 }
 
 TEST_CASE("scene semantic types: Light and LightKind", "[asset_system][schema][scene]") {
-  [[maybe_unused]] const auto& [kind, color, intensity, range] = Light{};
+  [[maybe_unused]] const auto& [kind, color, intensity, range, castLocalShadow] = Light{};
   const TypeDescriptor& type = requireType("asset_system::scene::Light");
-  CHECK(type.fields.size() == 4);
+  CHECK(type.fields.size() == 5);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Light, kind), kData);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Light, color), kData);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Light, intensity), kData);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Light, range), kData);
+  expectField(type, ATLANTIS_SCHEMA_PROBE(Light, castLocalShadow), kData);
 
   const TypeDescriptor& lightKind = requireType("asset_system::scene::LightKind");
   REQUIRE(lightKind.kind == TypeKind::Enum);

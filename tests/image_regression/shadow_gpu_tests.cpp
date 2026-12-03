@@ -49,6 +49,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <memory>
 #include <optional>
@@ -569,7 +570,16 @@ void writeDirectionalLight(ShadowTestRig& rig, const Vec3& direction) {
 // there and cast (never drawn into the main color pass -- this file only
 // ever samples the ground/probe surfaces, never the occluder's own).
 // includeProbe adds the out-of-bounds probe quad to the main draw pass.
-PixelBuffer renderShadowScene(ShadowTestRig& rig, std::optional<Vec3> occluderCenter, bool includeProbe) {
+struct LocalShadowTest {
+  atlantis::rhi::ShadowMap& atlas;
+  atlantis::rhi::Pipeline& caster;
+  atlantis::rhi::Pipeline& receiver;
+  std::array<float, 3> position;
+  float range;
+};
+
+PixelBuffer renderShadowScene(ShadowTestRig& rig, std::optional<Vec3> occluderCenter, bool includeProbe,
+                              const LocalShadowTest* pointShadow = nullptr) {
   auto acquireResult = rig.offscreenTarget->acquireTarget();
   REQUIRE(acquireResult.isOk());
   std::unique_ptr<atlantis::rhi::RenderTarget> target = std::move(acquireResult.value());
@@ -578,6 +588,10 @@ PixelBuffer renderShadowScene(ShadowTestRig& rig, std::optional<Vec3> occluderCe
   groundItem.mesh = &rig.groundMesh;
   groundItem.material = &rig.material;
   groundItem.objectToWorld = identityMatrix();
+  if (pointShadow) {
+    groundItem.localShadowPipeline = &pointShadow->receiver;
+    groundItem.localShadowBinding = 4;
+  }
   std::vector<DrawItem> drawItems{groundItem};
   if (includeProbe) {
     DrawItem probeItem;
@@ -601,12 +615,18 @@ PixelBuffer renderShadowScene(ShadowTestRig& rig, std::optional<Vec3> occluderCe
   std::unique_ptr<CommandList> commandList = std::move(commandListResult.value());
 
   Renderer renderer;
+  std::optional<atlantis::renderer::LocalShadowInput> localShadow;
+  if (pointShadow) {
+    localShadow.emplace(atlantis::renderer::LocalShadowInput{pointShadow->atlas, *rig.shadowMapSampler,
+        pointShadow->caster, pointShadow->position, pointShadow->range, shadowCasterDrawItems});
+  }
   renderer.drawFrame(*commandList, *target, *rig.depthTexture, *rig.cameraBuffer, drawItems,
                       atlantis::rhi::ResourceState::TransferSource, *rig.hdrColorTarget,
                       *rig.fullscreenTriangleVertexBuffer, *rig.fullscreenTriangleIndexBuffer,
                       *rig.outputTransformPipeline, *rig.outputTransformSampler, 0.0f, nullptr, nullptr, *rig.shadowMap,
                       *rig.shadowMapSampler, *rig.shadowCastPipeline, *rig.shadowLightSpaceBuffer,
-                      shadowCasterDrawItems);
+                      pointShadow ? std::span<const DrawItem>{} : std::span<const DrawItem>{shadowCasterDrawItems},
+                      std::nullopt, nullptr, localShadow ? &*localShadow : nullptr);
 
   atlantis::render_graph::RenderGraphBuilder copyBuilder;
   const auto copyResource = copyBuilder.declareResource("color-copy");
@@ -675,6 +695,75 @@ PixelBuffer renderShadowScene(ShadowTestRig& rig, std::optional<Vec3> occluderCe
 }
 
 }  // namespace
+
+TEST_CASE("Local point shadow follows the caster and light and restores the off image", "[image_regression][gpu][local_shadow]") {
+  namespace rhi = atlantis::rhi;
+  auto rigOpt = setUpShadowTestRig();
+  REQUIRE(rigOpt.has_value());
+  auto& rig = *rigOpt;
+  const std::string dir = (std::filesystem::path(ATLANTIS_SHADOW_TEST_SHADOW_CAST_SHADER_DIR).parent_path() /
+                           "local_shadow").generic_string();
+  const auto casterVertex = loadSpirvFile(dir + "/local_shadow_cast.vert.spv");
+  const auto casterFragment = loadSpirvFile(dir + "/local_shadow_cast.frag.spv");
+  const auto receiverVertex = loadSpirvFile(dir + "/local_shadow_pbr_direct_lit.vert.spv");
+  const auto receiverFragment = loadSpirvFile(dir + "/local_shadow_pbr_direct_lit.frag.spv");
+  REQUIRE((casterVertex && casterFragment && receiverVertex && receiverFragment));
+  const auto reflection = loadReflectionMetadata(dir + "/local_shadow_pbr_direct_lit.vert.refl.json");
+  REQUIRE(reflection.isOk());
+  const auto receiverLayout = pbrVertexLayout(reflection.value());
+  REQUIRE(receiverLayout);
+  auto caster = rig.device->createPipeline({.vertexShader = {casterVertex->data(), casterVertex->size()},
+      .fragmentShader = {casterFragment->data(), casterFragment->size()}, .vertexInputLayout = meshPositionLayout(),
+      .depthFormat = DepthFormat::D32Sfloat, .pushConstantSizeBytes = sizeof(Mat4),
+      .hasCameraUniformBinding = false, .hasColorAttachment = false});
+  auto receiver = rig.device->createPipeline({.vertexShader = {receiverVertex->data(), receiverVertex->size()},
+      .fragmentShader = {receiverFragment->data(), receiverFragment->size()}, .vertexInputLayout = *receiverLayout,
+      .colorFormat = rhi::HdrFormat::Rgba16Float, .depthFormat = DepthFormat::D32Sfloat,
+      .pushConstantSizeBytes = sizeof(atlantis::renderer::PbrPushConstants), .sampledTextureBindingCount = 4});
+  auto atlas = rig.device->createShadowMap({.extent = atlantis::renderer::kLocalShadowExtent});
+  REQUIRE(caster.isOk());
+  REQUIRE(receiver.isOk());
+  REQUIRE(atlas.isOk());
+  writeCamera(rig);
+  const auto capture = [&](bool enabled, float lightX, float blockerX) {
+    FrameLightingData lights{};
+    lights.pointLightCount = 1;
+    lights.localShadowPointSlot = enabled ? 1 : 0;
+    auto& point = lights.pointLights[0];
+    point.position[0] = lightX;
+    point.position[1] = 3.0f;
+    point.range = 7.0f;
+    point.color[0] = point.color[1] = point.color[2] = 1.0f;
+    point.intensity = 4.0f;
+    auto* data = static_cast<float*>(rig.cameraBuffer->mappedData());
+    CameraMatrices camera{};
+    std::copy_n(data, 16, camera.view.begin());
+    std::copy_n(data + 16, 16, camera.projection.begin());
+    std::memcpy(data + 32, &lights, sizeof(lights));
+    const auto clusters = atlantis::runtime::buildClusterLightData(lights, camera);
+    std::memcpy(data + atlantis::runtime::kCameraUniformClusterOffsetBytes / sizeof(float), &clusters, sizeof(clusters));
+    const LocalShadowTest shadow{*atlas.value(), *caster.value(), *receiver.value(), {lightX, 3.0f, 0.0f}, point.range};
+    return renderShadowScene(rig, enabled ? std::optional{Vec3{blockerX, 1.5f, 0.0f}} : std::nullopt,
+                             false, enabled ? &shadow : nullptr);
+  };
+  const auto middle = [](const PixelBuffer& frame, std::uint32_t x, std::uint32_t y) {
+    std::array<int, 81> samples{};
+    std::size_t i = 0;
+    for (auto row = y - 4; row <= y + 4; ++row) {
+      for (auto column = x - 4; column <= x + 4; ++column) samples[i++] = luminance(pixelAt(frame, column, row));
+    }
+    std::ranges::sort(samples);
+    return samples[40];
+  };
+  const auto off = capture(false, 0.0f, 0.0f);
+  const auto on = capture(true, 0.0f, 0.0f);
+  REQUIRE(middle(off, 256, 256) > 30);
+  CHECK(middle(on, 256, 256) < middle(off, 256, 256) * 0.9);
+  CHECK(middle(on, 390, 290) == middle(off, 390, 290));
+  CHECK(middle(capture(true, 0.0f, 2.0f), 256, 256) == middle(off, 256, 256));
+  CHECK(middle(capture(true, 2.0f, 0.0f), 256, 256) == middle(capture(false, 2.0f, 0.0f), 256, 256));
+  CHECK(firstDifferingByte(off, capture(false, 0.0f, 0.0f)) == off.rgba8.size());
+}
 
 TEST_CASE("Directional shadow: an occluder casts a shadow onto the ground, and a reference point outside the "
           "footprint stays lit (P10 Group A check 1)",

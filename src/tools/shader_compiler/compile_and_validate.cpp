@@ -163,6 +163,9 @@ void logDiagnostics(const std::string& toolLabel, const std::string& diagnostics
 
 [[nodiscard]] bool validateDescriptorContractForStage(const ReflectionMetadata& metadata, ShaderStage stage,
                                                         std::string_view requestedContract) {
+  constexpr std::string_view localShadowPrefix = "local-shadow:";
+  const bool localShadow = requestedContract.starts_with(localShadowPrefix);
+  if (localShadow) requestedContract.remove_prefix(localShadowPrefix.size());
   const auto base = specularDiagnosticBaseContract(requestedContract);
   const auto expectedContract = base.empty() ? requestedContract : base;
   std::vector<DescriptorBinding> fullContract;
@@ -230,6 +233,8 @@ void logDiagnostics(const std::string& toolLabel, const std::string& diagnostics
     fullContract = skyExpectedDescriptorContract();
   } else if (expectedContract == "shadow-cast") {
     fullContract = shadowCastExpectedDescriptorContract();
+  } else if (expectedContract == "local-shadow-cast") {
+    fullContract.clear();
   } else if (expectedContract == "viewport-overlay") {
     // Plan 0066 P3 (ADR-0132 D3).
     fullContract = viewportOverlayExpectedDescriptorContract();
@@ -240,6 +245,12 @@ void logDiagnostics(const std::string& toolLabel, const std::string& diagnostics
   } else {
     std::cerr << "atlantis_shader_compiler: unknown --expected-contract value '" << expectedContract << "'\n";
     return false;
+  }
+  if (localShadow) {
+    std::uint32_t nextBinding = 0;
+    for (const auto& binding : fullContract) nextBinding = (std::max)(nextBinding, binding.binding + 1);
+    fullContract.push_back({.set = 0, .binding = nextBinding,
+        .type = atlantis::shader_system::DescriptorType::Sampler, .stage = ShaderStage::Fragment});
   }
   if (!base.empty()) {
     // The isolated pipeline keeps the production layout but this fragment
@@ -523,44 +534,47 @@ int compileAndValidate(const CompileAndValidateRequest& request) {
     return 1;
   }
 
-  const auto specularBase = specularDiagnosticBaseContract(request.expectedContract);
-  const std::string layoutContract = specularBase.empty() ? request.expectedContract : std::string(specularBase);
+  std::string_view originalContract = request.expectedContract;
+  constexpr std::string_view localShadowPrefix = "local-shadow:";
+  if (originalContract.starts_with(localShadowPrefix)) originalContract.remove_prefix(localShadowPrefix.size());
+  const auto specularBase = specularDiagnosticBaseContract(originalContract);
+  const std::string layoutContract(specularBase.empty() ? originalContract : specularBase);
   bool validationOk =
       validateDescriptorContractForStage(vertexResult->metadata, ShaderStage::Vertex, request.expectedContract) &&
       validateDescriptorContractForStage(fragmentResult->metadata, ShaderStage::Fragment, request.expectedContract) &&
       validatePushConstantsForVertexStage(vertexResult->metadata, layoutContract) &&
       validateUniqueVertexInputLocations(vertexResult->metadata) &&
       validateCrossStageInterface(vertexResult->metadata, fragmentResult->metadata);
-  if (validationOk && (!specularBase.empty() || request.expectedContract == "pbr-direct-lit" || request.expectedContract == "pbr-ibl" ||
-                       request.expectedContract == "pbr-ibl-occlusion" ||
-                       request.expectedContract == "pbr-ibl-occlusion-packed" ||
-                       request.expectedContract == "pbr-ibl-normal-map-occlusion" ||
-                       request.expectedContract == "pbr-ibl-normal-map-occlusion-packed" ||
-                       request.expectedContract == "pbr-direct-lit-metallic-roughness" ||
-                       request.expectedContract == "pbr-direct-lit-normal-map-metallic-roughness" ||
-                       request.expectedContract == "pbr-direct-lit-normal-map" ||
-                       request.expectedContract == "pbr-ibl-normal-map" ||
-                       request.expectedContract == "pbr-clearcoat-ibl" ||
-                       request.expectedContract == "pbr-clearcoat-ibl-normal-map" ||
-                       request.expectedContract == "pbr-anisotropic-ibl" ||
-                       request.expectedContract == "pbr-anisotropic-ibl-normal-map")) {
+  if (validationOk && (!specularBase.empty() || layoutContract == "pbr-direct-lit" || layoutContract == "pbr-ibl" ||
+                       layoutContract == "pbr-ibl-occlusion" ||
+                       layoutContract == "pbr-ibl-occlusion-packed" ||
+                       layoutContract == "pbr-ibl-normal-map-occlusion" ||
+                       layoutContract == "pbr-ibl-normal-map-occlusion-packed" ||
+                       layoutContract == "pbr-direct-lit-metallic-roughness" ||
+                       layoutContract == "pbr-direct-lit-normal-map-metallic-roughness" ||
+                       layoutContract == "pbr-direct-lit-normal-map" ||
+                       layoutContract == "pbr-ibl-normal-map" ||
+                       layoutContract == "pbr-clearcoat-ibl" ||
+                       layoutContract == "pbr-clearcoat-ibl-normal-map" ||
+                       layoutContract == "pbr-anisotropic-ibl" ||
+                       layoutContract == "pbr-anisotropic-ibl-normal-map")) {
     // Plan 0041 Milestone 2: 96 -> 112 with emissiveFactor -- the fragment
     // stage reads it, so this second, fragment-stage copy of the size moves
     // with validatePushConstantsForVertexStage()'s own.
     validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 112);
-  } else if (validationOk && (request.expectedContract == "pbr-sheen-ibl" ||
-                              request.expectedContract == "pbr-sheen-ibl-normal-map")) {
+  } else if (validationOk && (layoutContract == "pbr-sheen-ibl" ||
+                              layoutContract == "pbr-sheen-ibl-normal-map")) {
     // Plan 0035 Milestone 3 (ADR-0081 D-3/D-4): 112 bytes, not 96 -- see
     // validatePushConstantsForVertexStage()'s own identical comment. Plan
     // 0041 Milestone 2: 112 -> 128, exactly the 128-byte guarantee.
     validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 128);
-  } else if (validationOk && (request.expectedContract == "output-transform-unorm" ||
-                              request.expectedContract == "output-transform-srgb")) {
+  } else if (validationOk && (layoutContract == "output-transform-unorm" ||
+                              layoutContract == "output-transform-srgb")) {
     validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 4);
-  } else if (validationOk && request.expectedContract == "editor-ui") {
+  } else if (validationOk && layoutContract == "editor-ui") {
     // Plan 0056 P5: the fragment stage reads the texture slot from the same block.
     validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 16);
-  } else if (validationOk && request.expectedContract == "selection-outline") {
+  } else if (validationOk && layoutContract == "selection-outline") {
     // Plan 0066 P3: the fragment stage reads the colour and the extent from the same block.
     validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 32);
   }

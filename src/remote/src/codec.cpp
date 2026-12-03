@@ -2782,6 +2782,7 @@ constexpr std::array kAuthoringErrors = {
     authoring::Error::ActiveCameraExists,   authoring::Error::ActiveCameraHasCamera,
     authoring::Error::ComponentExclusivity, authoring::Error::LightRangeMatchesKind,
     authoring::Error::MaxDirectionalLights, authoring::Error::MaxPointLights,
+    authoring::Error::InvalidLocalShadowSelection,
     authoring::Error::CookRefused,          authoring::Error::NotRepresentableInSource,
     authoring::Error::InvalidNodeName,
     authoring::Error::SiblingOrderStaleRevision, authoring::Error::SiblingOrderRequiresHandAuthored,

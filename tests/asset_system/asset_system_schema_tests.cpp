@@ -173,7 +173,7 @@ constexpr FieldFlags kAssetRef = FieldFlags::Serializable | FieldFlags::AssetRef
 }  // namespace
 
 TEST_CASE("asset system schema: listing order and table check", "[asset_system][schema]") {
-  constexpr std::array<std::string_view, 13> kExpected{
+  constexpr std::array<std::string_view, 14> kExpected{
       "asset_system::MaterialAssetData",     "asset_system::MaterialKind",
       "asset_system::MaterialAlphaMode",     "asset_system::MaterialSamplerFilter",
       "asset_system::MaterialSamplerAddressMode", "asset_system::EntityRef",
@@ -183,6 +183,7 @@ TEST_CASE("asset system schema: listing order and table check", "[asset_system][
       "asset_system::scene::CameraFog",          "asset_system::scene::CameraBloom",
       "asset_system::scene::Renderable",         "asset_system::scene::Light",
       "asset_system::scene::LightKind",
+      "asset_system::scene::LocalShadowSwitch",
   };
   const auto schema = assetSystemSchema();
   REQUIRE(schema.size() == kExpected.size());

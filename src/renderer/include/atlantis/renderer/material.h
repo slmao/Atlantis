@@ -110,6 +110,8 @@ class Material {
   Material& operator=(Material&&) noexcept = default;
 
   [[nodiscard]] atlantis::rhi::Pipeline& pipeline() const noexcept { return *pipeline_; }
+  [[nodiscard]] bool isLitTextured() const noexcept { return litTextured_; }
+  void setLitTextured() noexcept { litTextured_ = true; }
   [[nodiscard]] const atlantis::rhi::SampledTexture* sampledTexture() const noexcept { return sampledTexture_; }
   [[nodiscard]] const atlantis::rhi::Sampler* sampler() const noexcept { return sampler_; }
   [[nodiscard]] MaterialPushConstantLayout pushConstantLayout() const noexcept { return pushConstantLayout_; }
@@ -161,6 +163,7 @@ class Material {
   }
 
  private:
+  bool litTextured_ = false;
   std::unique_ptr<atlantis::rhi::Pipeline> pipeline_;
   const atlantis::rhi::SampledTexture* sampledTexture_ = nullptr;  // borrowed, never owned
   const atlantis::rhi::Sampler* sampler_ = nullptr;                // borrowed, never owned

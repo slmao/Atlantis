@@ -172,6 +172,17 @@ void android_main(struct android_app* app) {
       extractAsset(assetManager, internalDataPath, "shaders/shadow_cast/shadow_cast.frag.spv");
   config.shadowCastFragmentShaderReflectionPath =
       extractAsset(assetManager, internalDataPath, "shaders/shadow_cast/shadow_cast.frag.refl.json");
+  // Renderer variants are loaded lazily from the extracted shader directory.
+  for (const char* shader : {"local_shadow_cast", "local_shadow_lit_textured",
+       "local_shadow_pbr_direct_lit", "local_shadow_pbr_direct_lit_metallic_roughness",
+       "local_shadow_pbr_direct_lit_normal_map", "local_shadow_pbr_direct_lit_normal_map_metallic_roughness",
+       "local_shadow_pbr_ibl", "local_shadow_pbr_ibl_occlusion", "local_shadow_pbr_ibl_occlusion_packed",
+       "local_shadow_pbr_ibl_normal_map", "local_shadow_pbr_ibl_normal_map_occlusion",
+       "local_shadow_pbr_ibl_normal_map_occlusion_packed"}) {
+    const auto base = std::string("shaders/local_shadow/") + shader;
+    static_cast<void>(extractAsset(assetManager, internalDataPath, base + ".vert.spv"));
+    static_cast<void>(extractAsset(assetManager, internalDataPath, base + ".frag.spv"));
+  }
   config.outputTransformUnormVertexShaderSpirvPath = extractAsset(
       assetManager, internalDataPath, "shaders/output_transform_unorm/output_transform_unorm.vert.spv");
   config.outputTransformUnormVertexShaderReflectionPath = extractAsset(

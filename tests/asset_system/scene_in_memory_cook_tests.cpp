@@ -276,7 +276,7 @@ TEST_CASE("codec 0074 preserves cook error numbers and independent behavior vers
       as::SceneCookError::NilEntityGuid, as::SceneCookError::DuplicateEntityGuid, as::SceneCookError::NotRepresentableInSource};
   for (std::size_t i = 0; i < std::size(oldErrors); ++i) CHECK(static_cast<std::size_t>(oldErrors[i]) == i);
   CHECK(static_cast<int>(as::SceneCookError::NodeCountOutOfRange) == 14);
-  CHECK(as::kSceneCookerVersion == "atlantis-scene-cooker/2");
+  CHECK(as::kSceneCookerVersion == "atlantis-scene-cooker/3");
 }
 
 // ================================================== in-memory = build, every scene

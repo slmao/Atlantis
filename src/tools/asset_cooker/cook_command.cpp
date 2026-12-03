@@ -488,9 +488,13 @@ constexpr std::uint32_t kOcclusionMaterialSourceSchema = 12;
     std::cerr << "atlantis_asset_cooker: cook failed: " << sceneCookErrorMessage(written.error()) << "\n";
     return 1;
   }
+  const bool localShadow = std::ranges::any_of(parsed.value().nodes, [](const auto& node) {
+    return node.light && node.light->castLocalShadow;
+  });
+  const auto sourceSchema = localShadow ? kSceneLocalShadowSourceVersion
+      : (environment ? kSceneEnvironmentSourceVersion : kSceneSourceSchema);
   if (!writeCookFragment(request, CatalogAssetType::Scene, *guid, artifactPath, metadataPath,
-                         environment ? kSceneEnvironmentArtifactSchemaVersion : kSceneArtifactSchemaVersion,
-                         environment ? kSceneEnvironmentSourceVersion : kSceneSourceSchema,
+                         sceneArtifactSchema(environment.has_value(), localShadow), sourceSchema,
                          sceneDependencies(parsed.value()))) {
     return 1;
   }

@@ -29,6 +29,8 @@ constexpr std::string_view kLegacyVersionLine = "atlantis_scene_source_version: 
 constexpr std::string_view kPrefabVersionLine = "atlantis_scene_source_version: 9";
 constexpr std::string_view kPrefabBaselineVersionLine = "atlantis_scene_source_version: 10";
 constexpr std::string_view kEnvironmentVersionLine = "atlantis_scene_source_version: 11";
+constexpr std::string_view kLocalShadowVersionLine = "atlantis_scene_source_version: 12";
+constexpr std::string_view kLocalShadowToken = "local_shadow=1";
 constexpr std::string_view kEnvironmentPrefix = "environment: ";
 constexpr std::string_view kPrefabPrefix = "prefab=";
 constexpr std::string_view kBaselinePrefix = "prefabBaseline=";
@@ -187,12 +189,13 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
 
   if (lineIndex >= lines.size() || (lines[lineIndex] != kVersionLine && lines[lineIndex] != kLegacyVersionLine &&
                                   lines[lineIndex] != kPrefabVersionLine && lines[lineIndex] != kPrefabBaselineVersionLine &&
-                                  lines[lineIndex] != kEnvironmentVersionLine)) {
+                                  lines[lineIndex] != kEnvironmentVersionLine && lines[lineIndex] != kLocalShadowVersionLine)) {
     return ResultT::Err(SceneSourceParseError::UnknownSourceVersion);
   }
   const bool legacy = lines[lineIndex] == kLegacyVersionLine;
   const bool hasEnvironment = lines[lineIndex] == kEnvironmentVersionLine;
-  const bool supportsBaseline = hasEnvironment || lines[lineIndex] == kPrefabBaselineVersionLine;
+  const bool supportsLocalShadow = lines[lineIndex] == kLocalShadowVersionLine;
+  const bool supportsBaseline = hasEnvironment || supportsLocalShadow || lines[lineIndex] == kPrefabBaselineVersionLine;
   const bool supportsOrigin = supportsBaseline || lines[lineIndex] == kPrefabVersionLine;
   ++lineIndex;
 
@@ -222,7 +225,7 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
   ++lineIndex;
 
   std::optional<AssetGuid> environment;
-  if (hasEnvironment) {
+  if (hasEnvironment || (supportsLocalShadow && lineIndex < lines.size() && lines[lineIndex].starts_with(kEnvironmentPrefix))) {
     if (lineIndex >= lines.size()) return ResultT::Err(SceneSourceParseError::MissingField);
     if (!lines[lineIndex].starts_with(kEnvironmentPrefix))
       return ResultT::Err(SceneSourceParseError::FieldOrderMismatch);
@@ -359,7 +362,8 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
     }
 
     if (tokens.size() != 11 && tokens.size() != 12 && tokens.size() != 13 && tokens.size() != 14 &&
-        tokens.size() != 15 && tokens.size() != 16 && tokens.size() != 17) {
+        tokens.size() != 15 && tokens.size() != 16 && tokens.size() != 17 &&
+        !(supportsLocalShadow && tokens.size() == 18)) {
       return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
     }
 
@@ -461,7 +465,7 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
         camera.exposureCompensationEv = exposureEv;
       }
       node.camera = camera;
-    } else if (tokens.size() == 16 || tokens.size() == 17) {
+    } else if (tokens.size() == 16 || tokens.size() == 17 || (supportsLocalShadow && tokens.size() == 18)) {
       // Spec 0019 D3/P3: light=<directional|point> color=<r> <g> <b>
       // intensity=<f> [range=<f>]. Value-domain checks (finite, [0,1]
       // color, non-negative intensity, positive range) are grammar-level
@@ -481,18 +485,16 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
       } else {
         return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
       }
-      // range= is mandatory for point (17 tokens) and forbidden for
-      // directional (16 tokens) -- the tokens.size() the branch above
-      // already dispatched on is the structural proof of this, restated
-      // here so a directional line naming 17 tokens (a malformed line
-      // whose own extra token is NOT range=, since the light kind
-      // determines what "one more token" could legally be) is still
-      // caught, not silently accepted as "close enough."
+      // Point lights require range, followed by the optional v12 mark.
       if (kindToken == kDirectionalToken && tokens.size() != 16) {
         return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
       }
-      if (kindToken == kPointToken && tokens.size() != 17) {
+      if (kindToken == kPointToken && tokens.size() < 17) {
         return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
+      }
+      if (tokens.size() == 18) {
+        if (tokens[17] != kLocalShadowToken) return ResultT::Err(SceneSourceParseError::InvalidLocalShadowSelection);
+        light.castLocalShadow = true;
       }
 
       if (tokens[12].substr(0, kColorPrefix.size()) != kColorPrefix) {
@@ -572,8 +574,10 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
   // checks take precedence" ordering throughout.
   std::uint32_t directionalCount = 0;
   std::uint32_t pointCount = 0;
+  std::uint32_t localShadowCount = 0;
   for (const ParsedSceneNode& n : parsed.nodes) {
     if (!n.light.has_value()) continue;
+    if (n.light->castLocalShadow) ++localShadowCount;
     if (n.light->kind == DecodedLightKind::Directional) {
       ++directionalCount;
     } else {
@@ -583,6 +587,7 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
   if (directionalCount > 1 || pointCount > kMaxPointLightsPerScene) {
     return ResultT::Err(SceneSourceParseError::TooManyLights);
   }
+  if (localShadowCount > 1) return ResultT::Err(SceneSourceParseError::InvalidLocalShadowSelection);
 
   if (lineIndex != lines.size()) return ResultT::Err(SceneSourceParseError::TrailingContent);
 
@@ -591,7 +596,9 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
 
 std::string serializeSceneSource(const ParsedSceneSource& source) {
   std::string out;
-  if (source.environment)
+  if (std::ranges::any_of(source.nodes, [](const auto& node) { return node.light && node.light->castLocalShadow; }))
+    out += kLocalShadowVersionLine;
+  else if (source.environment)
     out += kEnvironmentVersionLine;
   else if (std::ranges::any_of(source.nodes, [](const auto& node) { return node.prefabBaseline.has_value(); }))
     out += kPrefabBaselineVersionLine;
@@ -693,6 +700,10 @@ std::string serializeSceneSource(const ParsedSceneSource& source) {
       if (node.light->kind == DecodedLightKind::Point) {
         out += ' ';
         out += std::string(kRangePrefix) + formatFloat(node.light->range);
+      }
+      if (node.light->castLocalShadow) {
+        out += ' ';
+        out += kLocalShadowToken;
       }
     }
 

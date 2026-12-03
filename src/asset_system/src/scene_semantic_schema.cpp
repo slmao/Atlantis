@@ -72,6 +72,7 @@ constexpr std::array kDomains{
     closed(kLight, "color", 0.0f, 1.0f),
     atLeast(kLight, "intensity", 0.0f),
     finite(kLight, "range"),  // and LightRangeMatchesKind
+    of(kLight, "castLocalShadow", DomainKind::Enumerated),
     of(kRenderable, "meshAsset", DomainKind::NonNilGuid),
     of(kRenderable, "materialAsset", DomainKind::NonNilGuid),
 };
@@ -90,6 +91,7 @@ constexpr std::array kConstraints{
     ConstraintRule{Constraint::LightRangeMatchesKind, 0},
     ConstraintRule{Constraint::MaxDirectionalLights, 1},
     ConstraintRule{Constraint::MaxPointLights, kMaxPointLightsPerScene},
+    ConstraintRule{Constraint::LocalShadowSelection},
     ConstraintRule{Constraint::InvalidNodeName, kMaxNodeNameBytes},
 };
 
@@ -241,6 +243,7 @@ std::string_view toString(Constraint constraint) noexcept {
     case Constraint::LightRangeMatchesKind: return "LightRangeMatchesKind";
     case Constraint::MaxDirectionalLights: return "MaxDirectionalLights";
     case Constraint::MaxPointLights: return "MaxPointLights";
+    case Constraint::LocalShadowSelection: return "LocalShadowSelection";
     case Constraint::InvalidNodeName: return "InvalidNodeName";
   }
   return "Unknown";

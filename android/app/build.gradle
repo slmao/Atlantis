@@ -127,6 +127,18 @@ def namedAssetRelativePaths = [
 // extractCatalogClosure() (src/runtime/android/asset_extraction.cpp).
 def sceneCatalogRelativePath = 'integrated_showcase_demo.catalog.txt'
 
+def localShadowShaders = [
+    'local_shadow_cast', 'local_shadow_lit_textured',
+    'local_shadow_pbr_direct_lit', 'local_shadow_pbr_direct_lit_metallic_roughness',
+    'local_shadow_pbr_direct_lit_normal_map', 'local_shadow_pbr_direct_lit_normal_map_metallic_roughness',
+    'local_shadow_pbr_ibl', 'local_shadow_pbr_ibl_occlusion', 'local_shadow_pbr_ibl_occlusion_packed',
+    'local_shadow_pbr_ibl_normal_map', 'local_shadow_pbr_ibl_normal_map_occlusion',
+    'local_shadow_pbr_ibl_normal_map_occlusion_packed',
+]
+namedAssetRelativePaths.addAll(localShadowShaders.collectMany { name ->
+  ['vert', 'frag'].collect { stage -> "shaders/local_shadow/${name}.${stage}.spv".toString() }
+})
+
 // Plan 0034 Milestone 4/5 (ADR-0078/ADR-0080): copies every named asset
 // verbatim, then the scene closure catalog and every file it lists --
 // discovered from the catalog's own content, not a second hardcoded list, so

@@ -84,6 +84,7 @@ TEST_CASE("the instrumentation virtuals are non-pure no-ops on CommandList", "[r
     void bindTexture(std::uint32_t, const ShadowMap&, const Sampler&) override {}
     void bindTexture(std::uint32_t, const RenderTarget&, const Sampler&) override {}
     void setScissor(Rect2D) override {}
+    void setViewport(Rect2D) override {}
     void drawIndexed(std::uint32_t, std::uint32_t, std::int32_t) override {}
   };
   Minimal list;

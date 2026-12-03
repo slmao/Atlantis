@@ -421,6 +421,10 @@ class FakeCommandList final : public atlantis::rhi::CommandList {
     events.push_back(EventKind::SetScissor);
   }
 
+  void setViewport(atlantis::rhi::Rect2D rect) override { viewports.push_back(rect); }
+
+  std::vector<atlantis::rhi::Rect2D> viewports;
+
   void drawIndexed(std::uint32_t indexCount, std::uint32_t firstIndex, std::int32_t vertexOffset) override {
     rangedDraws.push_back(RecordedRangedDraw{indexCount, firstIndex, vertexOffset});
     events.push_back(EventKind::DrawIndexedRange);

@@ -336,6 +336,12 @@ atlantis::Result<FrameLightingData, SceneExtractionError> extractFrameLightingDa
       gpu.color[2] = input.light.color.z;
       gpu.intensity = input.light.intensity;
       ++data.pointLightCount;
+      if (input.localShadowSelected && std::isfinite(gpu.range) && gpu.range >= 0.001f &&
+          std::isfinite(gpu.intensity) && gpu.intensity > 0.0f &&
+          (gpu.color[0] > 0.0f || gpu.color[1] > 0.0f || gpu.color[2] > 0.0f) &&
+          std::isfinite(gpu.position[0]) && std::isfinite(gpu.position[1]) && std::isfinite(gpu.position[2])) {
+        data.localShadowPointSlot = data.pointLightCount;
+      }
     }
   }
 
@@ -650,12 +656,14 @@ std::optional<ActiveCameraInput> collectActiveCamera(const atlantis::world::Bake
   return ActiveCameraInput{camera.value(), atlantis::world::toColumnMajor(worldMatrix.value())};
 }
 
-std::vector<LightExtractionInput> collectLights(atlantis::world::BakedScene& scene) {
+std::vector<LightExtractionInput> collectLights(atlantis::world::BakedScene& scene,
+                                              std::optional<atlantis::world::ecs::EntityId> localShadowLight) {
   std::vector<std::pair<atlantis::world::ecs::EntityId, LightExtractionInput>> collected;
   scene.world.query<const atlantis::world::Light, const atlantis::world::WorldMatrix>(
-      [&collected](atlantis::world::ecs::EntityId id, const atlantis::world::Light& light,
+      [&collected, localShadowLight](atlantis::world::ecs::EntityId id, const atlantis::world::Light& light,
                    const atlantis::world::WorldMatrix& worldMatrix) {
-        collected.push_back({id, LightExtractionInput{light, atlantis::world::toColumnMajor(worldMatrix)}});
+        collected.push_back({id, LightExtractionInput{light, atlantis::world::toColumnMajor(worldMatrix),
+                                                      id == localShadowLight}});
       });
   return inNodeOrder(std::move(collected));
 }
