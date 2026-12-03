@@ -249,6 +249,7 @@ target_compile_definitions(atlantis_image_regression_gpu_tests PRIVATE
   ATLANTIS_SHADOW_TEST_PBR_DIRECT_LIT_SHADER_DIR="${ATLANTIS_pbr_direct_lit_SHADER_OUTPUT_DIR}"
   ATLANTIS_SHADOW_TEST_OUTPUT_TRANSFORM_UNORM_SHADER_DIR="${ATLANTIS_output_transform_unorm_SHADER_OUTPUT_DIR}"
   ATLANTIS_SHADOW_TEST_SHADOW_CAST_SHADER_DIR="${ATLANTIS_shadow_cast_SHADER_OUTPUT_DIR}"
+  ATLANTIS_SHADOW_TEST_LOCAL_SHADER_DIR="${CMAKE_BINARY_DIR}/shaders/local_shadow"
   # Plan 0028 Milestone 4: the integrated showcase demo fixture's own
   # real, cooked scene artifact/metadata/manifest paths and every shader
   # pair's own output directory (this scene always configures an
@@ -432,6 +433,7 @@ add_dependencies(atlantis_image_regression_gpu_tests ${ATLANTIS_minimal_cube_TAR
 # which directory ctest (or a human) happens to invoke this executable
 # from.
 add_dependencies(atlantis_image_regression_gpu_tests minimal_mesh_shaders textured_quad_shaders lit_textured_shaders
+  local_shadow_cast_shaders local_shadow_pbr_direct_lit_shaders
   pbr_direct_lit_shaders pbr_ibl_shaders output_transform_unorm_shaders sky_shaders shadow_cast_shaders
   pbr_ibl_normal_map_shaders pbr_direct_lit_normal_map_shaders pbr_clearcoat_ibl_shaders
   pbr_clearcoat_ibl_normal_map_shaders pbr_sheen_ibl_shaders pbr_sheen_ibl_normal_map_shaders

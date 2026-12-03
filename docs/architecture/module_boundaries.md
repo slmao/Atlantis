@@ -350,6 +350,18 @@ frame's final state. The caller owns the overlay's pipelines and buffers
 (`ViewportOverlayResources`, borrowed); Renderer retains nothing and never
 submits.
 
+Since Spec 0164, `drawFrame()` can borrow one local point-shadow atlas and
+its caster pipeline. A RenderGraph depth producer fills its six atlas
+tiles from opaque geometry before the scene draw samples them. Mesh
+creation records conservative bounds for the mesh and contiguous index
+spans in large meshes. The atlas producer uses those bounds to keep both
+out-of-range geometry and geometry outside each face out of its depth
+draws. Runtime owns the resources, resolves the authored scene light to
+the emitted point-light slot, and supplies the receiver pipelines.
+[ADR-0206](../adr/0206-scene-owned-point-shadow-selection.md) and
+[ADR-0207](../adr/0207-single-point-shadow-depth-atlas.md) define the selection
+and rendering contracts.
+
 **Extension points:** scene/material submission API (future spec);
 multi-`RenderTarget` / multi-viewport rendering (future spec).
 
