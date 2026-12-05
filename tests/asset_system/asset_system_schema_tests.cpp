@@ -191,7 +191,8 @@ TEST_CASE("asset system schema: listing order and table check", "[asset_system][
   REQUIRE(schema.size() == kExpected.size());
   for (std::size_t i = 0; i < kExpected.size(); ++i) {
     CHECK(schema[i].name == kExpected[i]);
-    CHECK(schema[i].schemaVersion == ((schema[i].name == "asset_system::scene::Renderable" || schema[i].name == "asset_system::scene::Camera") ? 2U : 1U));
+    CHECK(schema[i].schemaVersion == ((schema[i].name == "asset_system::scene::Renderable" || schema[i].name == "asset_system::scene::Camera" ||
+                                       schema[i].name == "asset_system::scene::Light") ? 2U : 1U));
   }
   CHECK(atlantis::schema::isWellFormed(schema));
 }

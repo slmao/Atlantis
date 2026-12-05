@@ -293,7 +293,7 @@ struct LightExtractionInput {
 // Release alike -- assert.h), never a Result::Err, silent truncation,
 // or out-of-bounds write.
 [[nodiscard]] atlantis::Result<FrameLightingData, SceneExtractionError> extractFrameLightingData(
-    const std::vector<LightExtractionInput>& lights);
+    const std::vector<LightExtractionInput>& lights, float* directionalShadowDepthOffset = nullptr);
 
 // ADR-0134 D2 (Spec 0067 R2): the one predicate that decides which lit
 // (LitTextured- or PbrDirectLit-bound) entities the frame skips -- called
@@ -401,7 +401,7 @@ inline constexpr float kMinDot = 1e-4f;
 // already established, just with a different response to degeneracy.
 // P4's own fixed orthographic volume (center (0,0,0), half-extent 8.0,
 // near 0.1, far 30.0) is applied uniformly, never scene-fitted.
-[[nodiscard]] CameraMatrices computeShadowLightSpaceMatrices(const Vec3& direction);
+[[nodiscard]] CameraMatrices computeShadowLightSpaceMatrices(const Vec3& direction, float depthOffset = 0.0f);
 
 // Plan 0023 Milestone 2 (ADR-0062's own Accepted Amendment): a small,
 // separate function -- never a widening of extractCameraMatrices()'s

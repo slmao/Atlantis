@@ -5936,8 +5936,10 @@ public sealed partial class MainWindow : Window
             bool pointLight = fields.Any(f => f.Path == "Light.kind" && f.Text == "Point");
             foreach (InspectorField field in fields)
             {
-                if (field.Path != "Light.castLocalShadow" || pointLight)
-                    body.Children.Add(FieldRow(field, referenceDetails));
+                if (field.Path == "Light.castLocalShadow" && !pointLight ||
+                    field.Path == "Light.shadowDepthOffset" && pointLight)
+                    continue;
+                body.Children.Add(FieldRow(field, referenceDetails));
             }
             if (referenceDetails is not null) body.Children.Add(referenceDetails);
             _inspectorPanel.Children.Add(EditorVisuals.Group(header, body));
@@ -6086,6 +6088,7 @@ public sealed partial class MainWindow : Window
             "Renderable.meshAsset" => "Mesh",
             "Renderable.materialAsset" => "Material",
             "Light.castLocalShadow" => "Cast Local Shadow",
+            "Light.shadowDepthOffset" => "Shadow Depth Offset (m)",
             "Renderable.planarReflection" => "Planar Reflection",
             "Camera.shadowGrade.mode" => "Shadow Grade",
             "Camera.shadowGrade.strength" => "Grade Strength",

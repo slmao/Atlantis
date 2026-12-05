@@ -2194,7 +2194,8 @@ void RuntimeApplication::runFrame() {
   // uncached query; local-Transform and parent edits are not (the baked
   // world has no hierarchy).
   const std::vector<LightExtractionInput> lightInputs = collectLights(*scene_, localShadowLight_);
-  const auto lightingResult = extractFrameLightingData(lightInputs);
+  float shadowDepthOffset = 0.0f;
+  const auto lightingResult = extractFrameLightingData(lightInputs, &shadowDepthOffset);
   if (lightingResult.isErr()) {
     // extractFrameLightingData()'s own two real failure modes are not
     // the same kind of thing, precisely: (1) Err(DegenerateLightDirection)
@@ -2283,7 +2284,7 @@ void RuntimeApplication::runFrame() {
   if (hasDirectionalLight) {
     const auto& gpuDirection = lightingResult.value().directionalLights[0].direction;
     const CameraMatrices lightSpaceMatrices =
-        computeShadowLightSpaceMatrices(Vec3{gpuDirection[0], gpuDirection[1], gpuDirection[2]});
+        computeShadowLightSpaceMatrices(Vec3{gpuDirection[0], gpuDirection[1], gpuDirection[2]}, shadowDepthOffset);
     lightSpaceView = lightSpaceMatrices.view;
     lightSpaceProjection = lightSpaceMatrices.projection;
   }

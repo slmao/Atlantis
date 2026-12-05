@@ -31,6 +31,8 @@ constexpr std::string_view kPrefabBaselineVersionLine = "atlantis_scene_source_v
 constexpr std::string_view kEnvironmentVersionLine = "atlantis_scene_source_version: 11";
 constexpr std::string_view kLocalShadowVersionLine = "atlantis_scene_source_version: 12";
 constexpr std::string_view kPlanarReflectionVersionLine = "atlantis_scene_source_version: 13";
+constexpr std::string_view kShadowDepthOffsetVersionLine = "atlantis_scene_source_version: 15";
+constexpr std::string_view kShadowDepthOffsetPrefix = "shadow_depth_offset=";
 constexpr std::string_view kShadowGradeVersionLine = "atlantis_scene_source_version: 14";
 constexpr std::string_view kShadowGradePrefix = "shadow_grade=";
 constexpr std::size_t kShadowGradeTokenCount = 4;
@@ -195,12 +197,14 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
   if (lineIndex >= lines.size() || (lines[lineIndex] != kVersionLine && lines[lineIndex] != kLegacyVersionLine &&
                                   lines[lineIndex] != kPrefabVersionLine && lines[lineIndex] != kPrefabBaselineVersionLine &&
                                   lines[lineIndex] != kEnvironmentVersionLine && lines[lineIndex] != kLocalShadowVersionLine &&
-                                  lines[lineIndex] != kPlanarReflectionVersionLine && lines[lineIndex] != kShadowGradeVersionLine)) {
+                                  lines[lineIndex] != kPlanarReflectionVersionLine && lines[lineIndex] != kShadowGradeVersionLine &&
+                                  lines[lineIndex] != kShadowDepthOffsetVersionLine)) {
     return ResultT::Err(SceneSourceParseError::UnknownSourceVersion);
   }
   const bool legacy = lines[lineIndex] == kLegacyVersionLine;
   const bool hasEnvironment = lines[lineIndex] == kEnvironmentVersionLine;
-  const bool supportsShadowGrade = lines[lineIndex] == kShadowGradeVersionLine;
+  const bool supportsShadowDepthOffset = lines[lineIndex] == kShadowDepthOffsetVersionLine;
+  const bool supportsShadowGrade = supportsShadowDepthOffset || lines[lineIndex] == kShadowGradeVersionLine;
   const bool supportsPlanarReflection = supportsShadowGrade || lines[lineIndex] == kPlanarReflectionVersionLine;
   const bool supportsLocalShadow = supportsPlanarReflection || lines[lineIndex] == kLocalShadowVersionLine;
   const bool supportsBaseline = hasEnvironment || supportsLocalShadow || lines[lineIndex] == kPrefabBaselineVersionLine;
@@ -507,7 +511,11 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
       }
       // Point lights require range, followed by the optional v12 mark.
       if (kindToken == kDirectionalToken && tokens.size() != 16) {
-        return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
+        if (!supportsShadowDepthOffset || tokens.size() != 17 ||
+            !consumePrefixedFloat(tokens[16], kShadowDepthOffsetPrefix, light.shadowDepthOffset) ||
+            !isValidDirectionalShadowDepthOffset(light.shadowDepthOffset, true)) {
+          return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
+        }
       }
       if (kindToken == kPointToken && tokens.size() < 17) {
         return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
@@ -631,7 +639,9 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
 
 std::string serializeSceneSource(const ParsedSceneSource& source) {
   std::string out;
-  if (std::ranges::any_of(source.nodes, [](const auto& node) { return node.camera && !node.camera->shadowGrade.isDefault(); }))
+  if (std::ranges::any_of(source.nodes, [](const auto& node) { return node.light && node.light->shadowDepthOffset != 0.0f; }))
+    out += kShadowDepthOffsetVersionLine;
+  else if (std::ranges::any_of(source.nodes, [](const auto& node) { return node.camera && !node.camera->shadowGrade.isDefault(); }))
     out += kShadowGradeVersionLine;
   else if (std::ranges::any_of(source.nodes, [](const auto& node) { return node.planarReflection; }))
     out += kPlanarReflectionVersionLine;
@@ -745,6 +755,10 @@ std::string serializeSceneSource(const ParsedSceneSource& source) {
       if (node.light->kind == DecodedLightKind::Point) {
         out += ' ';
         out += std::string(kRangePrefix) + formatFloat(node.light->range);
+      }
+      if (node.light->shadowDepthOffset != 0.0f) {
+        out += ' ';
+        out += std::string(kShadowDepthOffsetPrefix) + formatFloat(node.light->shadowDepthOffset);
       }
       if (node.light->castLocalShadow) {
         out += ' ';

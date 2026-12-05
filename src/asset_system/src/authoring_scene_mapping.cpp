@@ -72,7 +72,7 @@ namespace {
           {l.colorR, l.colorG, l.colorB},
           l.intensity,
           l.range,
-          l.castLocalShadow ? LocalShadowSwitch::On : LocalShadowSwitch::Off};
+          l.castLocalShadow ? LocalShadowSwitch::On : LocalShadowSwitch::Off, l.shadowDepthOffset};
 }
 
 [[nodiscard]] DecodedLight toDecoded(const Light& l) {
@@ -84,6 +84,7 @@ namespace {
   out.intensity = l.intensity;
   out.range = l.range;
   out.castLocalShadow = l.castLocalShadow == LocalShadowSwitch::On;
+  out.shadowDepthOffset = l.shadowDepthOffset;
   return out;
 }
 

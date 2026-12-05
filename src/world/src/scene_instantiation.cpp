@@ -71,6 +71,7 @@ SceneInstance instantiateScene(const atlantis::asset_system::ValidatedSceneData&
       light.color = {n.light->colorR, n.light->colorG, n.light->colorB};
       light.intensity = n.light->intensity;
       light.range = n.light->range;
+      light.shadowDepthOffset = n.light->shadowDepthOffset;
       ATLANTIS_CHECK_MSG(world.setLight(id, light).isOk(),
                           "instantiateScene(): setLight() failed for a freshly-created entity");
     }

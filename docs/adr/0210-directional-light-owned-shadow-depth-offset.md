@@ -1,9 +1,9 @@
 # ADR 0210 — Directional-Light-Owned Shadow Depth Offset
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-05
-- **Deciders:** Pending maintainer review
-- **Acceptance:** Pending
+- **Deciders:** Atlantis maintainer
+- **Acceptance:** Maintainer joint approval confirmed 2026-12-05. Design merged in [PR #499](https://github.com/slmao/Atlantis/pull/499).
 - **Related Spec:** [Spec 0167](../specs/0167-directional-shadow-depth-offset.md)
 
 ## Context
