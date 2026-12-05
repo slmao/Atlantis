@@ -98,6 +98,33 @@ function(atlantis_add_slang_shader_pair)
         "${CMAKE_SOURCE_DIR}/shaders/common/local_shadow.slang")
     set_property(GLOBAL APPEND PROPERTY ATLANTIS_LOCAL_SHADOW_SHADER_TARGETS "${variant}_shaders")
   endif()
+  if(ARG_EXPECTED_CONTRACT MATCHES "^pbr-ibl(-|$)")
+    foreach(shadow IN ITEMS off on)
+      set(variant "ao_${ARG_NAME}")
+      set(shadowDefine "")
+      set(contract "screen-ao:${ARG_EXPECTED_CONTRACT}")
+      if(shadow STREQUAL "on")
+        # The combined normal, packed-MR and material AO path already uses all nine slots.
+        if(ARG_EXPECTED_CONTRACT MATCHES "^pbr-ibl-normal-map-occlusion-packed")
+          continue()
+        endif()
+        set(variant "ao_local_shadow_${ARG_NAME}")
+        set(shadowDefine "#define ATLANTIS_LOCAL_SHADOW 1\n")
+        set(contract "screen-ao:local-shadow:${ARG_EXPECTED_CONTRACT}")
+      endif()
+      set(wrapper "${CMAKE_BINARY_DIR}/generated/shaders/${variant}.slang")
+      file(GENERATE OUTPUT "${wrapper}"
+        CONTENT "#define ATLANTIS_SCREEN_AO 1\n#define ATLANTIS_SCREEN_AO_STRENGTH 0.88\n${shadowDefine}#include \"${ARG_SOURCE}\"\n")
+      atlantis_add_slang_shader_pair(
+        NAME "${variant}" SOURCE "${wrapper}"
+        VERTEX_ENTRY "${ARG_VERTEX_ENTRY}" FRAGMENT_ENTRY "${ARG_FRAGMENT_ENTRY}"
+        OUTPUT_DIR "${CMAKE_BINARY_DIR}/shaders/ambient_occlusion"
+        EXPECTED_CONTRACT "${contract}"
+        SOURCE_DEPENDENCY "${ARG_SOURCE}" ${ARG_SOURCE_DEPENDENCY}
+          "${CMAKE_SOURCE_DIR}/shaders/common/local_shadow.slang")
+      set_property(GLOBAL APPEND PROPERTY ATLANTIS_AO_SHADER_TARGETS "${variant}_shaders")
+    endforeach()
+  endif()
   if(ARG_EXPECTED_CONTRACT MATCHES "^pbr-(direct-lit|ibl)(-|$)" AND NOT ARG_EXPECTED_CONTRACT MATCHES "without-specular$")
     set(variant "planar_${ARG_NAME}")
     set(wrapper "${CMAKE_BINARY_DIR}/generated/shaders/${variant}.slang")

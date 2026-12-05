@@ -83,6 +83,7 @@ struct RenderLookResources {
   std::unique_ptr<renderer::Material> substitutedMaterial;
   RuntimeApplication::LocalShadowReceivers localShadowReceivers;
   RuntimeApplication::PlanarResources planar;
+  RuntimeApplication::AmbientOcclusionResources ao;
 };
 
 struct CaptureVariant {
@@ -330,6 +331,15 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
       ? preparePlanarReflection(scratch->planar, variants.front().items, camera,
             extractCameraWorldPosition(variants.front().camera.worldMatrix), extent, true)
       : std::nullopt;
+  struct PreparedAmbientOcclusion {
+    std::vector<renderer::AmbientOcclusionReceiver> receivers;
+    std::optional<renderer::AmbientOcclusionInput> input;
+  };
+  std::vector<PreparedAmbientOcclusion> preparedAo;
+  if (std::ranges::any_of(variants, [](const auto& variant) { return variant.camera.camera.ambientOcclusion; })) {
+    if (device_->waitIdle().isErr()) return E::CaptureFailed;
+    preparedAo.resize(variants.size());
+  }
   const auto primaryClip = planarView ? cameraViewProjection(camera) : Mat4{};
   for (auto& variant : variants) {
     if (planarView) {
@@ -354,8 +364,25 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     add(shadowCastPipeline_.get());
     add(skyPipeline_.get());
     if (variant.lighting.localShadowPointSlot) add(localShadowCaster_.get());
-    for (const auto& item : variant.items) add(variant.lighting.localShadowPointSlot && item.localShadowPipeline
-        ? item.localShadowPipeline : &item.material->pipeline());
+    PreparedAmbientOcclusion* ao = nullptr;
+    if (variant.camera.camera.ambientOcclusion) {
+      auto& prepared = preparedAo[static_cast<std::size_t>(&variant - variants.data())];
+      const auto input = prepareAmbientOcclusion(scratch->ao, prepared.receivers, variant.items, camera, extent,
+                                                 variant.lighting.localShadowPointSlot != 0, true);
+      if (input) {
+        prepared.input.emplace(*input);
+        ao = &prepared;
+        add(&input->cameraDepth);
+        add(&input->evaluate);
+        add(&input->resolve);
+      }
+    }
+    for (std::size_t index = 0; index < variant.items.size(); ++index) {
+      const auto& item = variant.items[index];
+      const auto receiver = ao ? ao->receivers[index].pipeline : nullptr;
+      add(receiver ? receiver : variant.lighting.localShadowPointSlot && item.localShadowPipeline
+          ? item.localShadowPipeline : &item.material->pipeline());
+    }
     if (planarView) {
       if (std::ranges::any_of(variant.items, [](const auto& item) { return item.planarReceiver && !item.omitEnvironmentSpecular; }))
         add(scratch->planar.receiverPipeline.get());
@@ -433,7 +460,8 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
         environment ? &*environment : nullptr, skyPipeline_.get(), *scratch->shadow,
         *shadowMapSampler_, *shadowCastPipeline_, *scratch->shadowSpace, casters,
         std::array{position.x, position.y, position.z}, bloom ? &*bloom : nullptr, localShadow ? &*localShadow : nullptr,
-        planar ? &*planar : nullptr, shadowGrade ? &*shadowGrade : nullptr);
+        planar ? &*planar : nullptr, shadowGrade ? &*shadowGrade : nullptr,
+        !preparedAo.empty() && preparedAo[i].input ? &*preparedAo[i].input : nullptr);
     if (!recordLookReadback(*commands.value(), *scratch->target, *scratch->readback))
       return E::CaptureFailed;
     const auto submitted = device_->submit(std::move(commands.value()), *scratch->target);
@@ -1208,6 +1236,12 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
   // draws one; without it, the capture is exactly as before.
   const std::optional<atlantis::renderer::ViewportOverlayDrawList> overlayList =
       overlay.has_value() ? viewportOverlayDrawList(*overlay, *lastSeenFormat_) : std::nullopt;
+  captureAmbientOcclusion_.retire();
+  std::vector<renderer::AmbientOcclusionReceiver> aoReceivers;
+  const auto ao = activeCamera->camera.ambientOcclusion
+      ? prepareAmbientOcclusion(captureAmbientOcclusion_, aoReceivers, drawItems, camera.value(), extent,
+                                localShadow.has_value(), false)
+      : std::nullopt;
   const atlantis::renderer::FrameEndStates sceneEnd = renderer_.drawFrame(*commandList.value(), *target, *depthTexture_, *cameraBuffer_, drawItems,
                       overlayList ? ResourceState::ColorAttachmentOutput : ResourceState::TransferSource, *hdrColorTarget_, *fullscreenTriangleVertexBuffer_,
                       *fullscreenTriangleIndexBuffer_, *outputTransformPipeline, *outputTransformSampler_,
@@ -1217,7 +1251,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
                       hasDirectionalLight ? std::span<const DrawItem>(drawItems) : std::span<const DrawItem>(),
                       cameraWorldPosition, bloomInput.has_value() ? &*bloomInput : nullptr,
                       localShadow ? &*localShadow : nullptr, planar ? &*planar : nullptr,
-                      shadowGrade ? &*shadowGrade : nullptr);
+                      shadowGrade ? &*shadowGrade : nullptr, ao ? &*ao : nullptr);
   if (overlayList) {
     static_cast<void>(drawViewportOverlayInto(*commandList.value(), *target, sceneEnd, ResourceState::TransferSource,
                                               camera.value(), *overlayList));
@@ -1244,6 +1278,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
 
   auto submitted = device_->submit(std::move(commandList.value()), *target);
   if (submitted.isErr() || device_->waitIdle().isErr()) return ResultT::Err(connection::ControlError::CaptureFailed);
+  captureAmbientOcclusion_.retire();
   target.reset();  // ends the borrow (ADR-0038)
 
   const auto* pixels = static_cast<const std::uint8_t*>(readbackBuffer.mappedData());

@@ -244,3 +244,56 @@ TEST_CASE("execute() rejects binding a RenderTarget to a resource with a declare
 
   REQUIRE_FALSE(failures.empty());
 }
+
+TEST_CASE("execute() samples a sampleable RenderTarget after the color producer", "[render_graph][execution]") {
+  RenderGraphBuilder builder;
+  const auto image = builder.declareResource("visibility");
+  const auto output = builder.declareResource("output");
+  const auto resolve = builder.declarePass("resolve");
+  const auto evaluate = builder.declarePass("evaluate");
+  builder.writes(evaluate, image, ResourceState::ColorAttachmentOutput);
+  builder.reads(resolve, image, ResourceState::ShaderRead);
+  builder.writes(resolve, output, ResourceState::ColorAttachmentOutput);
+  std::vector<std::string_view> callbacks;
+  builder.setExecute(evaluate, [&](auto&) { callbacks.push_back("evaluate"); });
+  builder.setExecute(resolve, [&](auto&) { callbacks.push_back("resolve"); });
+
+  const auto compiled = builder.compile();
+  REQUIRE(compiled.isOk());
+  FakeRenderTarget sampled("visibility", true), result("output");
+  FakeCommandList commands;
+  const auto state = execute(compiled.value(),
+      {{compiled.value().resourceAt(0), &sampled}, {compiled.value().resourceAt(1), &result}}, commands);
+  CHECK(state[0] == ResourceState::ShaderRead);
+  CHECK(callbacks == std::vector<std::string_view>{"evaluate", "resolve"});
+  REQUIRE(commands.transitions.size() == 3);
+  CHECK(commands.transitions[1].before == ResourceState::ColorAttachmentOutput);
+  CHECK(commands.transitions[1].after == ResourceState::ShaderRead);
+}
+
+TEST_CASE("execute() keeps sampleable color target reads constrained", "[render_graph][execution]") {
+  RenderGraphBuilder builder;
+  const auto image = builder.declareResource("visibility");
+  const auto evaluate = builder.declarePass("evaluate");
+  const auto consume = builder.declarePass("consume");
+  SECTION("untagged read") {
+    builder.writes(evaluate, image, ResourceState::ColorAttachmentOutput);
+    builder.reads(consume, image);
+  }
+  SECTION("transfer read") {
+    builder.writes(evaluate, image, ResourceState::ColorAttachmentOutput);
+    builder.reads(consume, image, ResourceState::TransferSource);
+  }
+  SECTION("producer uses the legacy clear state") {
+    builder.writes(evaluate, image, ResourceState::ColorAttachmentWrite);
+    builder.reads(consume, image, ResourceState::ShaderRead);
+  }
+  const auto compiled = builder.compile();
+  REQUIRE(compiled.isOk());
+  FakeRenderTarget sampled("visibility", true);
+  FakeCommandList commands;
+  std::vector<RecordedFailure> failures;
+  ScopedFailureHandler handler(failures);
+  execute(compiled.value(), {{compiled.value().resourceAt(0), &sampled}}, commands);
+  REQUIRE_FALSE(failures.empty());
+}

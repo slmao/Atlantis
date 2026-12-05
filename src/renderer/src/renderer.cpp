@@ -217,25 +217,33 @@ constexpr atlantis::rhi::ClearColorValue kBackgroundClearColor{0.05f, 0.05f, 0.0
 
 enum class DrawView { Main, MainWithPlanar, Reflected };
 
-template <DrawView view>
+template <DrawView view, bool useAo = false>
 void drawOne(rhi::CommandList& cmd, const DrawItem& item, rhi::Buffer& cameraUniformBuffer,
              const EnvironmentLighting* environmentLighting, rhi::ShadowMap& shadowMap,
              rhi::Sampler& shadowMapSampler, const LocalShadowInput* localShadow,
-             const PlanarReflectionInput* planar) {
+             const PlanarReflectionInput* planar, const AmbientOcclusionInput* ao = nullptr,
+             AmbientOcclusionReceiver receiver = {}) {
   bool receivesPlanar = false;
   if constexpr (view == DrawView::MainWithPlanar) receivesPlanar = item.planarReceiver;
   const bool receivesLocalShadow = localShadow && item.localShadowPipeline && !receivesPlanar;
   if constexpr (view == DrawView::Reflected) {
     cmd.bindPipeline(item.planarProducerPipeline ? *item.planarProducerPipeline : item.material->pipeline());
   } else {
-    cmd.bindPipeline(receivesPlanar ? planar->receiverPipeline
-                                   : receivesLocalShadow ? *item.localShadowPipeline : item.material->pipeline());
+    rhi::Pipeline* pipeline = receivesPlanar ? &planar->receiverPipeline
+        : receivesLocalShadow ? item.localShadowPipeline : &item.material->pipeline();
+    if constexpr (useAo) {
+      if (receiver.pipeline && !receivesPlanar) pipeline = receiver.pipeline;
+    }
+    cmd.bindPipeline(*pipeline);
   }
   cmd.bindVertexBuffer(item.mesh->vertexBuffer());
   cmd.bindIndexBuffer(item.mesh->indexBuffer());
   cmd.bindUniformBuffer(receivesPlanar ? planar->receiverCamera : cameraUniformBuffer);
   if (receivesPlanar) cmd.bindTexture(planar->textureBinding, planar->color, planar->sampler);
   if (receivesLocalShadow) cmd.bindTexture(item.localShadowBinding, localShadow->atlas, localShadow->sampler);
+  if constexpr (useAo) {
+    if (receiver.pipeline && !receivesPlanar) cmd.bindTexture(receiver.binding, ao->visibility, ao->sampler);
+  }
   // Spec 0016/D3: an untextured Material (sampledTexture() == nullptr)
   // skips this call entirely -- bindTexture() is never invoked, and
   // the existing one-binding descriptor set layout path is exercised
@@ -419,7 +427,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
                           std::span<const DrawItem> shadowCasterDrawItems,
                           const std::optional<std::array<float, 3>>& cameraWorldPosition,
                           const BloomInput* bloom, const LocalShadowInput* localShadow, const PlanarReflectionInput* planar,
-                          const ShadowGradeOutput* shadowGrade) {
+                          const ShadowGradeOutput* shadowGrade, const AmbientOcclusionInput* ambientOcclusion) {
   ATL_PROFILE_SCOPE("Renderer");
   // Plan 0031 (Spec 0031 Requirement 7): the one real gate for direct/
   // non-asset callers, which bypass cook/decode's own independent
@@ -515,10 +523,52 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
     });
     bloomResourceBase += 2;
   }
+  const std::size_t aoResourceBase = bloomResourceBase;
+  if (ambientOcclusion) {
+    const auto& ao = *ambientOcclusion;
+    const auto aoDepth = builder.declareResource("ao_camera_depth");
+    const auto aoHalf = builder.declareResource("ao_half_visibility");
+    const auto aoVisibility = builder.declareResource("ao_visibility");
+    const auto prepass = builder.declarePass("ao_camera_depth");
+    builder.writes(prepass, aoDepth, rhi::ResourceState::DepthAttachmentReadWrite);
+    builder.setExecute(prepass, [&ao, &cameraUniformBuffer, drawItems](rhi::CommandList& cmd) {
+      cmd.bindPipeline(ao.cameraDepth);
+      cmd.bindUniformBuffer(cameraUniformBuffer);
+      for (const auto& item : drawItems) {
+        if (item.material->alphaMode() != MaterialAlphaMode::Opaque) continue;
+        cmd.bindVertexBuffer(item.mesh->vertexBuffer());
+        cmd.bindIndexBuffer(item.mesh->indexBuffer());
+        cmd.pushConstant(item.objectToWorld.data(), sizeof(item.objectToWorld));
+        cmd.drawIndexed(item.mesh->indexCount());
+      }
+    });
+
+    const auto evaluate = builder.declarePass("ao_evaluate");
+    const auto resolve = builder.declarePass("ao_resolve");
+    builder.reads(evaluate, aoDepth, rhi::ResourceState::ShaderRead);
+    builder.writes(evaluate, aoHalf, rhi::ResourceState::ColorAttachmentOutput);
+    builder.reads(resolve, aoDepth, rhi::ResourceState::ShaderRead);
+    builder.reads(resolve, aoHalf, rhi::ResourceState::ShaderRead);
+    builder.writes(resolve, aoVisibility, rhi::ResourceState::ColorAttachmentOutput);
+    builder.reads(drawPass, aoVisibility, rhi::ResourceState::ShaderRead);
+    const auto drawAo = [&ao, &fullscreenTriangleVertexBuffer, &fullscreenTriangleIndexBuffer]
+        (rhi::CommandList& cmd, bool resolving) {
+      cmd.bindPipeline(resolving ? ao.resolve : ao.evaluate);
+      cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
+      cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
+      cmd.bindTexture(0, ao.depth, ao.sampler);
+      if (resolving) cmd.bindTexture(1, ao.halfVisibility, ao.sampler);
+      cmd.pushConstant(&ao.constants, sizeof(ao.constants));
+      cmd.drawIndexed(3);
+    };
+    builder.setExecute(evaluate, [drawAo](rhi::CommandList& cmd) { drawAo(cmd, false); });
+    builder.setExecute(resolve, [drawAo](rhi::CommandList& cmd) { drawAo(cmd, true); });
+    bloomResourceBase += 3;
+  }
   builder.setExecute(drawPass, [&cameraUniformBuffer, drawItems, drawOrder = std::move(drawOrder),
                                 environmentLighting, skyPipeline, &fullscreenTriangleVertexBuffer,
                                 &fullscreenTriangleIndexBuffer, &shadowMap,
-                                &shadowMapSampler, localShadow, planar](atlantis::rhi::CommandList& cmd) {
+                                &shadowMapSampler, localShadow, planar, ambientOcclusion](atlantis::rhi::CommandList& cmd) {
     // Plan 0026 Milestone 2 (ADR-0071 P5, Proposed Correction): the sky
     // draws strictly before every DrawItem below -- a correctness
     // requirement, not merely a convenience (see this function's own
@@ -546,20 +596,27 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
     DrawRegions drawRegions(cmd);
 #endif
     // Select the recording path once so ordinary draws do not inspect planar state.
-    const auto record = [&]<DrawView view>(const PlanarReflectionInput* reflection) {
+    const auto record = [&]<DrawView view, bool useAo>(const PlanarReflectionInput* reflection) {
       for (const std::uint32_t index : drawOrder) {
         const DrawItem& item = drawItems[index];
 #if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
         drawRegions.onItem(isBlended(item));
 #endif
-        drawOne<view>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap, shadowMapSampler, localShadow,
-                      reflection);
+        if constexpr (useAo) {
+          drawOne<view, true>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap, shadowMapSampler,
+                              localShadow, reflection, ambientOcclusion, ambientOcclusion->receivers[index]);
+        } else {
+          drawOne<view>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap, shadowMapSampler,
+                        localShadow, reflection);
+        }
       }
     };
-    if (planar) {
-      record.template operator()<DrawView::MainWithPlanar>(planar);
+    if (ambientOcclusion) {
+      if (planar) record.template operator()<DrawView::MainWithPlanar, true>(planar);
+      else record.template operator()<DrawView::Main, true>(nullptr);
     } else {
-      record.template operator()<DrawView::Main>(nullptr);
+      if (planar) record.template operator()<DrawView::MainWithPlanar, false>(planar);
+      else record.template operator()<DrawView::Main, false>(nullptr);
     }
   });
 
@@ -729,6 +786,14 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
                         .colorClear = {-1, -1, -1, 0}, .hdrColorTarget = &planar->color, .finalState = std::nullopt});
     bindings.push_back({.resource = compileResult.value().resourceAt(reflectionResourceBase + 1),
                         .depthTexture = &planar->depth, .depthClear = 1.0f, .finalState = std::nullopt});
+  }
+  if (ambientOcclusion) {
+    bindings.push_back({.resource = compileResult.value().resourceAt(aoResourceBase),
+                        .depthClear = 1.0f, .shadowMap = &ambientOcclusion->depth, .finalState = std::nullopt});
+    bindings.push_back({.resource = compileResult.value().resourceAt(aoResourceBase + 1),
+                        .target = &ambientOcclusion->halfVisibility, .finalState = std::nullopt});
+    bindings.push_back({.resource = compileResult.value().resourceAt(aoResourceBase + 2),
+                        .target = &ambientOcclusion->visibility, .finalState = std::nullopt});
   }
   // Plan 0044 M2: bloom resource bindings (each is an HdrColorTarget; no
   // clear -- bloom passes write over every pixel of their small targets).

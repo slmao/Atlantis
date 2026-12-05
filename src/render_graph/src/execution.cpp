@@ -36,6 +36,30 @@ using atlantis::rhi::ResourceState;
   return false;
 }
 
+[[nodiscard]] bool hasOnlySubsequentShaderReads(const CompiledGraph& graph, CompiledResourceId resource) {
+  bool produced = false;
+  for (std::size_t position = 0; position < graph.passCount(); ++position) {
+    const auto pass = graph.passOrder(position);
+    bool reads = false;
+    bool writes = false;
+    bool colorProducer = false;
+    for (std::size_t i = 0; i < graph.usageCount(pass); ++i) {
+      const auto usage = graph.usage(pass, i);
+      if (usage.resource != resource) continue;
+      if (usage.isWrite) {
+        writes = true;
+        colorProducer |= usage.state == ResourceState::ColorAttachmentOutput;
+      } else {
+        if (usage.state != ResourceState::ShaderRead) return false;
+        reads = true;
+      }
+    }
+    if (reads && (!produced || writes)) return false;
+    produced |= colorProducer;
+  }
+  return true;
+}
+
 // Spec 0007/ADR-0026: a pass is a "draw pass" iff any of its declared
 // usages carries ColorAttachmentOutput or DepthAttachmentReadWrite -- and
 // only these two states, never ColorAttachmentWrite (Spec 0006's existing
@@ -103,13 +127,11 @@ std::vector<ResourceState> execute(const CompiledGraph& graph, const std::vector
     ATLANTIS_CHECK_MSG(bound, "execute(): a ResourceState-tagged usage has no supplied binding");
   }
 
-  // Guard 2 (scope unchanged -- target entries only): no bound RenderTarget
-  // may have any declared read usage anywhere in the graph. Not checked for
-  // depthTexture entries (ADR-0026 -- depth-test read is legitimate).
+  // ADR-0212: sampleable color attachments can be read by a later pass.
   for (const ResourceBinding& binding : bindings) {
-    if (binding.target == nullptr) continue;
-    const bool noReadUsage = !hasReadUsage(graph, binding.resource);
-    ATLANTIS_CHECK_MSG(noReadUsage, "execute(): a bound RenderTarget has a declared read usage");
+    if (binding.target == nullptr || !hasReadUsage(graph, binding.resource)) continue;
+    ATLANTIS_CHECK_MSG(binding.target->isSampleable() && hasOnlySubsequentShaderReads(graph, binding.resource),
+                      "execute(): a color target read must sample a color attachment written by a prior pass");
   }
 
   // Guard 3 (Plan 0066 P3, ADR-0133 D3): only a target or depthTexture entry

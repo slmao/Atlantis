@@ -637,7 +637,7 @@ void VulkanCommandList::bindTexture(std::uint32_t binding, const atlantis::rhi::
   // (SampledTexture, Sampler) pair already sits at this (descriptor
   // set, binding) slot, however many other sets were touched in between.
   TextureBindingMemo& memo = textureDescriptorMemos_[boundDescriptorSet_][binding];
-  if (&vulkanTexture != memo.texture || &vulkanSampler != memo.sampler) {
+  if (imageInfo.imageView != memo.textureView || &vulkanSampler != memo.sampler) {
     VkWriteDescriptorSet write{};
     write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
     write.dstSet = boundDescriptorSet_;
@@ -648,7 +648,7 @@ void VulkanCommandList::bindTexture(std::uint32_t binding, const atlantis::rhi::
 
     vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
   ATL_PROFILE_ADD("descriptor_writes", 1);
-    memo.texture = &vulkanTexture;
+    memo.textureView = imageInfo.imageView;
     memo.sampler = &vulkanSampler;
   }
 
@@ -824,20 +824,19 @@ void VulkanCommandList::setViewport(atlantis::rhi::Rect2D rect) {
   vkCmdSetViewport(commandBuffer_, 0, 1, &viewport);
 }
 
-// Plan 0056 P4 (ADR-0108 D3): like bindTexture(HdrColorTarget&, ...) -- bound
-// once per pass, so the descriptor is written unconditionally. Only a sampled
-// offscreen target qualifies: a swapchain image or an offscreen target created
-// without SAMPLED usage is a programmer error.
+// The evaluated visibility is sampled by every draw sharing an AO pipeline.
+// Repeated identical binds must leave the non-update-after-bind set intact.
 void VulkanCommandList::bindTexture(std::uint32_t binding, const atlantis::rhi::RenderTarget& sampledTarget,
                                      const atlantis::rhi::Sampler& sampler) {
   if (!recordingValid_) return;
   ATLANTIS_CHECK(boundDescriptorSet_ != VK_NULL_HANDLE);
   ATLANTIS_CHECK(isSampledTextureBindingInRange(boundSampledTextureFirstBinding_,
                                                 boundSampledTextureBindingCount_, binding));
+  ATLANTIS_CHECK(binding < kMaxTextureBindingSlots);
   const auto* offscreen = dynamic_cast<const VulkanOffscreenRenderTarget*>(&sampledTarget);
-  ATLANTIS_CHECK_MSG(offscreen != nullptr && offscreen->sampled(),
+  ATLANTIS_CHECK_MSG(offscreen != nullptr && offscreen->isSampleable(),
                      "bindTexture() received a RenderTarget that is not a sampled offscreen target");
-  if (offscreen == nullptr || !offscreen->sampled()) return;
+  if (offscreen == nullptr || !offscreen->isSampleable()) return;
   const auto& vulkanSampler = static_cast<const VulkanSampler&>(sampler);
 
   VkDescriptorImageInfo imageInfo{};
@@ -851,16 +850,21 @@ void VulkanCommandList::bindTexture(std::uint32_t binding, const atlantis::rhi::
     return;
   }
 
-  VkWriteDescriptorSet write{};
-  write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-  write.dstSet = boundDescriptorSet_;
-  write.dstBinding = binding;
-  write.descriptorCount = 1;
-  write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-  write.pImageInfo = &imageInfo;
+  TextureBindingMemo& memo = textureDescriptorMemos_[boundDescriptorSet_][binding];
+  if (imageInfo.imageView != memo.textureView || &vulkanSampler != memo.sampler) {
+    VkWriteDescriptorSet write{};
+    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    write.dstSet = boundDescriptorSet_;
+    write.dstBinding = binding;
+    write.descriptorCount = 1;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    write.pImageInfo = &imageInfo;
 
-  vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
-  ATL_PROFILE_ADD("descriptor_writes", 1);
+    vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
+    ATL_PROFILE_ADD("descriptor_writes", 1);
+    memo.textureView = imageInfo.imageView;
+    memo.sampler = &vulkanSampler;
+  }
   vkCmdBindDescriptorSets(commandBuffer_, VK_PIPELINE_BIND_POINT_GRAPHICS, boundPipelineLayout_, 0, 1,
                            &boundDescriptorSet_, 0, nullptr);
   ATL_PROFILE_ADD("descriptor_set_binds", 1);

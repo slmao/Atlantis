@@ -591,6 +591,31 @@ class RuntimeApplication {
       PlanarResources& resources, const PlanarView& view, rhi::Buffer& mainCamera);
   [[nodiscard]] std::unique_ptr<rhi::Pipeline> makePlanarPipeline(const renderer::Material& material,
       bool receiver, bool isolated, std::uint32_t& binding);
+  struct AmbientOcclusionResources {
+    rhi::Extent2D extent{};
+    std::unique_ptr<rhi::ShadowMap> depth;
+    std::unique_ptr<rhi::OffscreenTarget> halfImage;
+    std::unique_ptr<rhi::OffscreenTarget> fullImage;
+    std::unique_ptr<rhi::RenderTarget> halfTarget;
+    std::unique_ptr<rhi::RenderTarget> fullTarget;
+    std::array<std::unordered_map<const renderer::Material*, std::unique_ptr<rhi::Pipeline>>, 4> pipelines;
+    bool unavailable = false;
+
+    void retire() {
+      halfTarget.reset();
+      fullTarget.reset();
+      *this = {};
+    }
+  };
+  AmbientOcclusionResources ambientOcclusion_;
+  AmbientOcclusionResources captureAmbientOcclusion_;
+  std::vector<renderer::AmbientOcclusionReceiver> ambientOcclusionReceivers_;
+  std::unique_ptr<rhi::Pipeline> ambientOcclusionDepthPipeline_;
+  std::array<std::unique_ptr<rhi::Pipeline>, 2> ambientOcclusionPipelines_;
+  [[nodiscard]] std::optional<renderer::AmbientOcclusionInput> prepareAmbientOcclusion(
+      AmbientOcclusionResources& resources, std::vector<renderer::AmbientOcclusionReceiver>& receivers,
+      std::span<const renderer::DrawItem> items, const CameraMatrices& camera, rhi::Extent2D extent,
+      bool localShadow, bool isolated);
   std::filesystem::path localShadowShaderDirectory_;
   std::unique_ptr<rhi::ShadowMap> localShadowAtlas_;
   std::unique_ptr<rhi::Pipeline> localShadowCaster_;

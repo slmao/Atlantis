@@ -249,7 +249,7 @@ class VulkanCommandList final : public atlantis::rhi::CommandList {
   // only, matching the buffer memo's own VkBuffer-handle-identity
   // comparison; no pointer here is ever dereferenced.
   struct TextureBindingMemo {
-    const VulkanSampledTexture* texture = nullptr;
+    VkImageView textureView = VK_NULL_HANDLE;
     // Plan 0027 Milestone 2 (ADR-0072 D-4/D-7): a binding index is always
     // exclusively one resource kind for any given Pipeline's own
     // descriptor layout (the shadow-map slot never coincides with a

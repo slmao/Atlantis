@@ -141,17 +141,10 @@ struct ResourceBinding {
 // - Guard 1 (unchanged in principle, scope generalized to depthTexture/
 //   sampledTexture/hdrColorTarget entries too): every ResourceState-
 //   tagged usage in graph must have a matching entry in bindings.
-// - Guard 2 (scope unchanged -- target entries only): no bound
-//   RenderTarget may have any declared read usage anywhere in graph
-//   (protects RenderTarget's own write-only contract -- see
-//   rhi::RenderTarget's own doc comment -- independent of what
-//   incomingState the caller supplies for it, Spec 0010/ADR-0039). Not
-//   checked for depthTexture entries -- a depth-test read is legitimate,
-//   expressed as part of the single DepthAttachmentReadWrite write usage
-//   (ADR-0026). Not checked for hdrColorTarget entries either -- an
-//   HdrColorTarget is not a RenderTarget and carries no such write-only
-//   contract; its own ShaderRead usage by the output-transform pass is
-//   the entire reason this fourth binding kind exists.
+// - Guard 2 (ADR-0212): only a sampleable RenderTarget may declare a read.
+//   That read must be ShaderRead, follow a distinct ColorAttachmentOutput
+//   producer in the graph, and share no writes in its own pass. Depth and
+//   HDR target bindings retain their existing contracts.
 //
 // A binding that fails Guard 1 is skipped (UB-safe check-then-continue),
 // not dereferenced, under a non-terminating failure handler -- likewise a

@@ -163,6 +163,9 @@ void logDiagnostics(const std::string& toolLabel, const std::string& diagnostics
 
 [[nodiscard]] bool validateDescriptorContractForStage(const ReflectionMetadata& metadata, ShaderStage stage,
                                                         std::string_view requestedContract) {
+  constexpr std::string_view screenAoPrefix = "screen-ao:";
+  const bool screenAo = requestedContract.starts_with(screenAoPrefix);
+  if (screenAo) requestedContract.remove_prefix(screenAoPrefix.size());
   constexpr std::string_view localShadowPrefix = "local-shadow:";
   const bool localShadow = requestedContract.starts_with(localShadowPrefix);
   if (localShadow) requestedContract.remove_prefix(localShadowPrefix.size());
@@ -223,6 +226,11 @@ void logDiagnostics(const std::string& toolLabel, const std::string& diagnostics
     // variants share the identical descriptor contract -- one function,
     // not two.
     fullContract = outputTransformExpectedDescriptorContract();
+  } else if (expectedContract == "ambient_occlusion" || expectedContract == "ambient_occlusion_resolve") {
+    fullContract = outputTransformExpectedDescriptorContract();
+    if (expectedContract == "ambient_occlusion_resolve")
+      fullContract.push_back({.set = 0, .binding = 1, .type = atlantis::shader_system::DescriptorType::Sampler,
+                              .stage = ShaderStage::Fragment});
   } else if (expectedContract == "bloom-downsample") {
     // Plan 0044 Milestone 1 (ADR-0092 Decision 3).
     fullContract = bloomDownsampleExpectedDescriptorContract();
@@ -250,7 +258,8 @@ void logDiagnostics(const std::string& toolLabel, const std::string& diagnostics
     std::cerr << "atlantis_shader_compiler: unknown --expected-contract value '" << expectedContract << "'\n";
     return false;
   }
-  if (localShadow || planar) {
+  for (const bool extraSampler : {localShadow || planar, screenAo}) {
+    if (!extraSampler) continue;
     std::uint32_t nextBinding = 0;
     for (const auto& binding : fullContract) nextBinding = (std::max)(nextBinding, binding.binding + 1);
     fullContract.push_back({.set = 0, .binding = nextBinding,
@@ -315,6 +324,8 @@ void logDiagnostics(const std::string& toolLabel, const std::string& diagnostics
              expectedContract == "bloom-upsample" || expectedContract == "bloom-composite") {
     // Plan 0044 Milestone 1: renderer::Bloom*PushConstants, 16 bytes each.
     expected = {PushConstantRange{.offsetBytes = 0, .sizeBytes = 16, .stage = ShaderStage::Vertex}};
+  } else if (expectedContract == "ambient_occlusion" || expectedContract == "ambient_occlusion_resolve") {
+    expected = {PushConstantRange{.offsetBytes = 0, .sizeBytes = 32, .stage = ShaderStage::Vertex}};
   } else if (expectedContract == "editor-ui") {
     // Plan 0056 P5: renderer::UiOverlayPushConstants (ui_overlay.cpp), 16 bytes.
     expected = {PushConstantRange{.offsetBytes = 0, .sizeBytes = 16, .stage = ShaderStage::Vertex}};
@@ -539,6 +550,8 @@ int compileAndValidate(const CompileAndValidateRequest& request) {
   }
 
   std::string_view originalContract = request.expectedContract;
+  constexpr std::string_view screenAoPrefix = "screen-ao:";
+  if (originalContract.starts_with(screenAoPrefix)) originalContract.remove_prefix(screenAoPrefix.size());
   constexpr std::string_view localShadowPrefix = "local-shadow:";
   if (originalContract.starts_with(localShadowPrefix)) originalContract.remove_prefix(localShadowPrefix.size());
   constexpr std::string_view planarPrefix = "planar-reflection:";
@@ -577,6 +590,8 @@ int compileAndValidate(const CompileAndValidateRequest& request) {
   } else if (validationOk && (layoutContract == "output-transform-unorm" ||
                               layoutContract == "output-transform-srgb")) {
     validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 4);
+  } else if (validationOk && (layoutContract == "ambient_occlusion" || layoutContract == "ambient_occlusion_resolve")) {
+    validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 32);
   } else if (validationOk && layoutContract == "shadow-grade-output") {
     validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 16);
   } else if (validationOk && layoutContract == "editor-ui") {
