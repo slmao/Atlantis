@@ -1,0 +1,9 @@
+{
+  "candidate": "d588c51d455eda11589ac72f7c176061172ba69c",
+  "executableSha256": "764C426F11DEAFFA2A5FDB3F4EC655094D9D497396C88E8CBEFE4E2F72B68487",
+  "command": "atlantis_runtime --gate --json",
+  "started": "2026-12-05T23:49:42.6052782+08:00",
+  "appliesExit": 0,
+  "exit": 4,
+  "ended": "2026-12-05T23:51:46.5114015+08:00"
+}
