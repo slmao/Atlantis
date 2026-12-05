@@ -1,0 +1,172 @@
+{
+  "visual": {
+    "03-off.png": {
+      "previous": "c85a38a57a86ec3acda6c97721f47f4af921dc5d9f85d8f15d3a0e5e8605ccf8",
+      "candidate": "c85a38a57a86ec3acda6c97721f47f4af921dc5d9f85d8f15d3a0e5e8605ccf8",
+      "equal": true
+    },
+    "03-on.png": {
+      "previous": "469381ba8f042478249dabe125161a3ad632ae42a7e61a45eaf61d44824391b6",
+      "candidate": "469381ba8f042478249dabe125161a3ad632ae42a7e61a45eaf61d44824391b6",
+      "equal": true
+    },
+    "03-save-reopen": {
+      "03-off": "c85a38a57a86ec3acda6c97721f47f4af921dc5d9f85d8f15d3a0e5e8605ccf8",
+      "03-on": "469381ba8f042478249dabe125161a3ad632ae42a7e61a45eaf61d44824391b6",
+      "03-reopen-on": "469381ba8f042478249dabe125161a3ad632ae42a7e61a45eaf61d44824391b6",
+      "03-second-camera-off": "c85a38a57a86ec3acda6c97721f47f4af921dc5d9f85d8f15d3a0e5e8605ccf8",
+      "03-restored-off": "c85a38a57a86ec3acda6c97721f47f4af921dc5d9f85d8f15d3a0e5e8605ccf8",
+      "03-reopen-off": "c85a38a57a86ec3acda6c97721f47f4af921dc5d9f85d8f15d3a0e5e8605ccf8",
+      "base-main": "c85a38a57a86ec3acda6c97721f47f4af921dc5d9f85d8f15d3a0e5e8605ccf8"
+    },
+    "04-off.png": {
+      "previous": "2876a53562d0e9ca66b61b96dfef84d14c0bf82a553e563bbbfba0e9fc739da2",
+      "candidate": "2876a53562d0e9ca66b61b96dfef84d14c0bf82a553e563bbbfba0e9fc739da2",
+      "equal": true
+    },
+    "04-on.png": {
+      "previous": "48ce6a38ffad16def4ebfc80fcf8f857741a1071c1024cc8992bb3a82e6dfd26",
+      "candidate": "48ce6a38ffad16def4ebfc80fcf8f857741a1071c1024cc8992bb3a82e6dfd26",
+      "equal": true
+    },
+    "04-save-reopen": {
+      "04-off": "2876a53562d0e9ca66b61b96dfef84d14c0bf82a553e563bbbfba0e9fc739da2",
+      "04-on": "48ce6a38ffad16def4ebfc80fcf8f857741a1071c1024cc8992bb3a82e6dfd26",
+      "04-reopen-on": "48ce6a38ffad16def4ebfc80fcf8f857741a1071c1024cc8992bb3a82e6dfd26",
+      "04-second-camera-off": "2876a53562d0e9ca66b61b96dfef84d14c0bf82a553e563bbbfba0e9fc739da2",
+      "04-restored-off": "2876a53562d0e9ca66b61b96dfef84d14c0bf82a553e563bbbfba0e9fc739da2",
+      "04-reopen-off": "2876a53562d0e9ca66b61b96dfef84d14c0bf82a553e563bbbfba0e9fc739da2",
+      "base-main": "a1091d127ad45ee8c704131ce292a662e0e67d95eb64681d62ac51b9c4d64cd9"
+    },
+    "day-street": {
+      "delivered": "e47d10507f755f1ffe8cd41cd1d36699c729ea4ea59d24dbb65a3cfa82c0b64d",
+      "candidate": "e47d10507f755f1ffe8cd41cd1d36699c729ea4ea59d24dbb65a3cfa82c0b64d",
+      "equal": true
+    },
+    "day-terrace": {
+      "delivered": "df72ee56be1467e005c7f90d5e1d6a385935cd82aaf0b17e247649629c1995a2",
+      "candidate": "df72ee56be1467e005c7f90d5e1d6a385935cd82aaf0b17e247649629c1995a2",
+      "equal": true
+    }
+  },
+  "capture": {
+    "03": {
+      "oldDraws": 2411,
+      "newDraws": 1015,
+      "oldEvent": 23066,
+      "newEvent": 17482,
+      "captures": [
+        "D:\\bistro-ao-design\\implementation\\candidate-rdc\\03-on_frame33.rdc",
+        "D:\\bistro-ao-design\\follow-up\\rdc\\03-on_frame29.rdc"
+      ],
+      "stages": {
+        "ao_camera_depth": {
+          "previous": "ae1229e96fd3a51481e4429f5070216f7d680a3290f113f5b0cb90c949b85f3e",
+          "candidate": "ae1229e96fd3a51481e4429f5070216f7d680a3290f113f5b0cb90c949b85f3e",
+          "equal": true,
+          "event": 17482,
+          "format": "D32"
+        },
+        "ao_evaluate": {
+          "previous": "9fb6a7880ac9e5debbfd03256ff7f401edd67618251efbf68c5a157c71e3ade6",
+          "candidate": "9fb6a7880ac9e5debbfd03256ff7f401edd67618251efbf68c5a157c71e3ade6",
+          "equal": true,
+          "event": 17496,
+          "format": "R8G8B8A8_UNORM"
+        },
+        "ao_resolve": {
+          "previous": "f58f24661e9acf82aa5faf5844991145dd0cb8eb146f0cfc9eab926a995ec92a",
+          "candidate": "f58f24661e9acf82aa5faf5844991145dd0cb8eb146f0cfc9eab926a995ec92a",
+          "equal": true,
+          "event": 17511,
+          "format": "R8G8B8A8_UNORM"
+        },
+        "draw": {
+          "previous": "0214faf186308e704691aaf5f83f5824bd56687f26046d693e2742f5ad2d794a",
+          "candidate": "0214faf186308e704691aaf5f83f5824bd56687f26046d693e2742f5ad2d794a",
+          "equal": true,
+          "event": 54113,
+          "format": "R16G16B16A16_FLOAT"
+        },
+        "output_transform": {
+          "previous": "a7e98fad58991be59b2ab9b7dd6d318c6d9c45d3812bcfe0ccdc00e9446e6b15",
+          "candidate": "a7e98fad58991be59b2ab9b7dd6d318c6d9c45d3812bcfe0ccdc00e9446e6b15",
+          "equal": true,
+          "event": 54128,
+          "format": "B8G8R8A8_UNORM"
+        }
+      }
+    },
+    "04": {
+      "oldDraws": 1723,
+      "newDraws": 1079,
+      "oldEvent": 14868,
+      "newEvent": 12292,
+      "captures": [
+        "D:\\bistro-ao-design\\implementation\\candidate-rdc\\04-on_frame54.rdc",
+        "D:\\bistro-ao-design\\follow-up\\rdc\\04-on_frame64.rdc"
+      ],
+      "stages": {
+        "ao_camera_depth": {
+          "previous": "ac89ca3cb342618c4a52ccd8e2ada81754bb19499615b22ec69ad968a5bccf47",
+          "candidate": "ac89ca3cb342618c4a52ccd8e2ada81754bb19499615b22ec69ad968a5bccf47",
+          "equal": true,
+          "event": 12292,
+          "format": "D32"
+        },
+        "ao_evaluate": {
+          "previous": "f95ccd05b5655eae806d6e2cda122200526133b747427ad4396a2157c661fb29",
+          "candidate": "f95ccd05b5655eae806d6e2cda122200526133b747427ad4396a2157c661fb29",
+          "equal": true,
+          "event": 12306,
+          "format": "R8G8B8A8_UNORM"
+        },
+        "ao_resolve": {
+          "previous": "64e9de9960b2b713a351994523500a332b3173393bc9fd5ce0dc0123969404ce",
+          "candidate": "64e9de9960b2b713a351994523500a332b3173393bc9fd5ce0dc0123969404ce",
+          "equal": true,
+          "event": 12321,
+          "format": "R8G8B8A8_UNORM"
+        },
+        "draw": {
+          "previous": "fb4b6dfae9fb900188d80eebcd8a4cc00b7fd97a1bcab51c9a766cf2d46faa12",
+          "candidate": "fb4b6dfae9fb900188d80eebcd8a4cc00b7fd97a1bcab51c9a766cf2d46faa12",
+          "equal": true,
+          "event": 37434,
+          "format": "R16G16B16A16_FLOAT"
+        },
+        "output_transform": {
+          "previous": "9ce5fb5818cfa729664d05042ac18b6e8695c4cb0874679c90bcbf222278663b",
+          "candidate": "9ce5fb5818cfa729664d05042ac18b6e8695c4cb0874679c90bcbf222278663b",
+          "equal": true,
+          "event": 37623,
+          "format": "B8G8R8A8_UNORM"
+        }
+      }
+    }
+  },
+  "coexistence": {
+    "full": {
+      "ao_camera_depth": false,
+      "planar": true,
+      "point_shadow": true,
+      "fallback": true,
+      "validation": [],
+      "png": {
+        "coexistence-on": "36f8f7e3ca8e4b225128e26bd271c151d9a7a4c84b5d1e84c38b4edfe0e0288d",
+        "coexistence-off": "36f8f7e3ca8e4b225128e26bd271c151d9a7a4c84b5d1e84c38b4edfe0e0288d"
+      }
+    },
+    "isolated": {
+      "ao_camera_depth": true,
+      "planar": true,
+      "point_shadow": true,
+      "fallback": false,
+      "validation": [],
+      "png": {
+        "coexistence-on": "79c75e2ab18f37080071812f336ff4d5ac27e1c37f6bb779a14b2f092913a236",
+        "coexistence-off": "8f740f13cc231f0233ca87fd2a690c009678e38e37d3cc2e05d11c835e5bbca9"
+      }
+    }
+  }
+}

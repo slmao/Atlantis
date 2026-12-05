@@ -1,0 +1,3 @@
+D:\a168i\src\runtime\src\runtime_application.cpp:1853 [WARN] Ambient Occlusion unavailable for 1904x990; using the existing forward path
+D:\a168i\src\runtime\src\runtime_application.cpp:1853 [WARN] Ambient Occlusion unavailable for 1904x990; using the existing forward path
+D:\a168i\src\runtime\src\runtime_application.cpp:1853 [WARN] Ambient Occlusion unavailable for 1920x1061; using the existing forward path
