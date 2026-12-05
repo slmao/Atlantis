@@ -39,6 +39,16 @@ struct CameraBloom {
   friend bool operator==(const CameraBloom&, const CameraBloom&) = default;
 };
 
+enum class ShadowGradeSwitch { Off, On };
+
+struct CameraShadowGrade {
+  ShadowGradeSwitch mode = ShadowGradeSwitch::Off;
+  float strength = 0.0f;
+  float lower = 0.030f;
+  float upper = 0.110f;
+  friend bool operator==(const CameraShadowGrade&, const CameraShadowGrade&) = default;
+};
+
 struct Camera {
   float fovYRadians = 0.0f;
   float nearZ = 0.0f;
@@ -46,6 +56,7 @@ struct Camera {
   float exposureCompensationEv = 0.0f;
   CameraFog fog;
   CameraBloom bloom;
+  CameraShadowGrade shadowGrade;
   friend bool operator==(const Camera&, const Camera&) = default;
 };
 

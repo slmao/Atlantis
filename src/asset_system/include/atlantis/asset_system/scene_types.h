@@ -2,6 +2,7 @@
 
 #include <atlantis/asset_system/asset_id.h>
 
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <optional>
@@ -44,6 +45,25 @@ struct DecodedCameraBloom {
   float threshold = 1.0f;
 };
 
+struct DecodedCameraShadowGrade {
+  bool enabled = false;
+  float strength = 0.0f;
+  float lower = 0.030f;
+  float upper = 0.110f;
+
+  [[nodiscard]] bool isDefault() const noexcept {
+    const DecodedCameraShadowGrade defaults{};
+    return !enabled && std::bit_cast<std::uint32_t>(strength) == 0 &&
+           lower == defaults.lower && upper == defaults.upper;
+  }
+};
+
+[[nodiscard]] inline bool isValidCameraShadowGrade(const DecodedCameraShadowGrade& grade) noexcept {
+  return std::isfinite(grade.strength) && grade.strength >= 0.0f && grade.strength <= 1.0f &&
+         std::isfinite(grade.lower) && std::isfinite(grade.upper) &&
+         grade.lower >= 0.0f && grade.lower < grade.upper && grade.upper <= 1.0f;
+}
+
 struct DecodedCamera {
   float fovYRadians = 0.0f;
   float nearZ = 0.0f;
@@ -51,6 +71,7 @@ struct DecodedCamera {
   float exposureCompensationEv = 0.0f;
   DecodedCameraFog fog;      // Plan 0043: trailing, so positional inits above stay valid
   DecodedCameraBloom bloom;  // Plan 0044: trailing, likewise
+  DecodedCameraShadowGrade shadowGrade;
 };
 
 // Plan 0043 P2 (Spec 0043 R8): the fog group's value domain, checked at

@@ -31,6 +31,9 @@ constexpr std::string_view kPrefabBaselineVersionLine = "atlantis_scene_source_v
 constexpr std::string_view kEnvironmentVersionLine = "atlantis_scene_source_version: 11";
 constexpr std::string_view kLocalShadowVersionLine = "atlantis_scene_source_version: 12";
 constexpr std::string_view kPlanarReflectionVersionLine = "atlantis_scene_source_version: 13";
+constexpr std::string_view kShadowGradeVersionLine = "atlantis_scene_source_version: 14";
+constexpr std::string_view kShadowGradePrefix = "shadow_grade=";
+constexpr std::size_t kShadowGradeTokenCount = 4;
 constexpr std::string_view kPlanarReflectionToken = "planar_reflection=1";
 constexpr std::string_view kLocalShadowToken = "local_shadow=1";
 constexpr std::string_view kEnvironmentPrefix = "environment: ";
@@ -192,12 +195,13 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
   if (lineIndex >= lines.size() || (lines[lineIndex] != kVersionLine && lines[lineIndex] != kLegacyVersionLine &&
                                   lines[lineIndex] != kPrefabVersionLine && lines[lineIndex] != kPrefabBaselineVersionLine &&
                                   lines[lineIndex] != kEnvironmentVersionLine && lines[lineIndex] != kLocalShadowVersionLine &&
-                                  lines[lineIndex] != kPlanarReflectionVersionLine)) {
+                                  lines[lineIndex] != kPlanarReflectionVersionLine && lines[lineIndex] != kShadowGradeVersionLine)) {
     return ResultT::Err(SceneSourceParseError::UnknownSourceVersion);
   }
   const bool legacy = lines[lineIndex] == kLegacyVersionLine;
   const bool hasEnvironment = lines[lineIndex] == kEnvironmentVersionLine;
-  const bool supportsPlanarReflection = lines[lineIndex] == kPlanarReflectionVersionLine;
+  const bool supportsShadowGrade = lines[lineIndex] == kShadowGradeVersionLine;
+  const bool supportsPlanarReflection = supportsShadowGrade || lines[lineIndex] == kPlanarReflectionVersionLine;
   const bool supportsLocalShadow = supportsPlanarReflection || lines[lineIndex] == kLocalShadowVersionLine;
   const bool supportsBaseline = hasEnvironment || supportsLocalShadow || lines[lineIndex] == kPrefabBaselineVersionLine;
   const bool supportsOrigin = supportsBaseline || lines[lineIndex] == kPrefabVersionLine;
@@ -341,8 +345,10 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
     };
     std::vector<std::string_view> fogTokens;
     std::vector<std::string_view> bloomTokens;
+    std::vector<std::string_view> shadowGradeTokens;
     for (std::size_t t = 11; t < tokens.size(); ++t) {
-      if (!hasPrefix(tokens[t], kFogPrefix) && !hasPrefix(tokens[t], kBloomPrefix)) continue;
+      if (!hasPrefix(tokens[t], kFogPrefix) && !hasPrefix(tokens[t], kBloomPrefix) &&
+          !hasPrefix(tokens[t], kShadowGradePrefix)) continue;
       std::size_t cursor = t;
       if (hasPrefix(tokens[cursor], kFogPrefix)) {
         if (tokens.size() - cursor < kFogGroupTokenCount) {
@@ -359,6 +365,12 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
         const auto first = tokens.begin() + static_cast<std::ptrdiff_t>(cursor);
         bloomTokens.assign(first, first + static_cast<std::ptrdiff_t>(kBloomGroupTokenCount));
         cursor += kBloomGroupTokenCount;
+      }
+      if (cursor < tokens.size() && hasPrefix(tokens[cursor], kShadowGradePrefix)) {
+        if (!supportsShadowGrade || tokens.size() - cursor != kShadowGradeTokenCount)
+          return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
+        shadowGradeTokens.assign(tokens.begin() + static_cast<std::ptrdiff_t>(cursor), tokens.end());
+        cursor += kShadowGradeTokenCount;
       }
       if (cursor != tokens.size()) return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
       tokens.resize(t);
@@ -570,6 +582,19 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
       }
     }
 
+    if (!shadowGradeTokens.empty()) {
+      if (!node.camera) return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
+      const auto mode = shadowGradeTokens[0].substr(kShadowGradePrefix.size());
+      if (mode != "0" && mode != "1") return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
+      auto& grade = node.camera->shadowGrade;
+      grade.enabled = mode == "1";
+      if (!parseFloatToken(shadowGradeTokens[1], grade.strength) ||
+          !parseFloatToken(shadowGradeTokens[2], grade.lower) ||
+          !parseFloatToken(shadowGradeTokens[3], grade.upper)) {
+        return ResultT::Err(SceneSourceParseError::MalformedNumber);
+      }
+    }
+
     parsed.nodes.push_back(std::move(node));
     ++lineIndex;
   }
@@ -606,7 +631,9 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
 
 std::string serializeSceneSource(const ParsedSceneSource& source) {
   std::string out;
-  if (std::ranges::any_of(source.nodes, [](const auto& node) { return node.planarReflection; }))
+  if (std::ranges::any_of(source.nodes, [](const auto& node) { return node.camera && !node.camera->shadowGrade.isDefault(); }))
+    out += kShadowGradeVersionLine;
+  else if (std::ranges::any_of(source.nodes, [](const auto& node) { return node.planarReflection; }))
     out += kPlanarReflectionVersionLine;
   else if (std::ranges::any_of(source.nodes, [](const auto& node) { return node.light && node.light->castLocalShadow; }))
     out += kLocalShadowVersionLine;
@@ -698,6 +725,12 @@ std::string serializeSceneSource(const ParsedSceneSource& source) {
       if (!isNoGroupDefault(bloom)) {
         out += ' ';
         out += std::string(kBloomPrefix) + formatFloat(bloom.strength) + ' ' + formatFloat(bloom.threshold);
+      }
+      const auto& grade = node.camera->shadowGrade;
+      if (!grade.isDefault()) {
+        out += ' ';
+        out += std::string(kShadowGradePrefix) + (grade.enabled ? "1" : "0") + ' ' +
+               formatFloat(grade.strength) + ' ' + formatFloat(grade.lower) + ' ' + formatFloat(grade.upper);
       }
     } else if (node.light.has_value()) {
       out += ' ';

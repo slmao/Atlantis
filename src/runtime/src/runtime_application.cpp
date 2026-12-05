@@ -815,6 +815,8 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
   // is resolved via outputTransformVertexLayout() (the fixed
   // fullscreen-triangle schema), not a MaterialKind-specific mesh
   // schema.
+  shadowGradeUnormFragmentSpirvPath_ = config.shadowGradeUnormFragmentSpirvPath;
+  shadowGradeSrgbFragmentSpirvPath_ = config.shadowGradeSrgbFragmentSpirvPath;
   auto outputTransformUnormVertexSpirvOpt = loadSpirvFile(config.outputTransformUnormVertexShaderSpirvPath);
   auto outputTransformUnormFragmentSpirvOpt = loadSpirvFile(config.outputTransformUnormFragmentShaderSpirvPath);
   if (!outputTransformUnormVertexSpirvOpt.has_value() || !outputTransformUnormFragmentSpirvOpt.has_value()) {
@@ -1831,6 +1833,38 @@ bool RuntimeApplication::prepareLocalShadowPipelines(std::span<DrawItem> items, 
   return true;
 }
 
+std::optional<renderer::ShadowGradeOutput> RuntimeApplication::prepareShadowGradeOutput(
+    rhi::Format format, const world::CameraShadowGrade& grade) {
+  auto existing = shadowGradePipelines_.find(format);
+  if (existing == shadowGradePipelines_.end()) {
+    const bool srgb = isSrgbFormat(format);
+    const auto& fragmentPath = srgb ? shadowGradeSrgbFragmentSpirvPath_ : shadowGradeUnormFragmentSpirvPath_;
+    const auto fragment = loadSpirvFile(fragmentPath);
+    if (!fragment) {
+      ATLANTIS_LOG_ERROR("Failed to load camera shadow grade shader {}", fragmentPath);
+      return std::nullopt;
+    }
+    const auto& vertex = srgb ? outputTransformSrgbVertexSpirv_ : outputTransformUnormVertexSpirv_;
+    auto pipeline = device_->createPipeline({
+        .vertexShader = {.spirvWords = vertex.data(), .wordCount = vertex.size()},
+        .fragmentShader = {.spirvWords = fragment->data(), .wordCount = fragment->size()},
+        .vertexInputLayout = srgb ? outputTransformSrgbVertexInputLayout_ : outputTransformUnormVertexInputLayout_,
+        .colorFormat = format,
+        .pushConstantSizeBytes = 16,
+        .sampledTextureBindingCount = 1,
+        .hasCameraUniformBinding = false,
+        .hasDepthAttachment = false,
+        .debugName = ATL_DEBUG_NAME("pipeline:output_transform:shadow_grade"),
+    });
+    if (pipeline.isErr()) {
+      ATLANTIS_LOG_ERROR("Failed to create camera shadow grade output pipeline");
+      return std::nullopt;
+    }
+    existing = shadowGradePipelines_.try_emplace(format, std::move(pipeline.value())).first;
+  }
+  return renderer::ShadowGradeOutput{existing->second.get(), grade.strength, grade.lower, grade.upper};
+}
+
 void RuntimeApplication::runFrame() {
   ATLANTIS_CHECK_MSG(shouldContinue(), "runFrame() called while !shouldContinue()");
   ATL_PROFILE_FRAME();
@@ -2548,6 +2582,12 @@ void RuntimeApplication::runFrame() {
     for (std::size_t i = 0; i < bloomPipelines_.size(); ++i) bloomInput->pipelines[i] = bloomPipelines_[i].get();
   }
 
+  std::optional<renderer::ShadowGradeOutput> shadowGrade;
+  if (cameraComponent.shadowGrade.active()) {
+    shadowGrade = prepareShadowGradeOutput(currentFormat, cameraComponent.shadowGrade);
+    if (!shadowGrade) return;
+  }
+
   // Plan 0066 P4, the named place (ADR-0132 D4, ADR-0133 D5): with a Viewport
   // overlay to draw, the scene stops in ColorAttachmentOutput and the overlay
   // continues from drawFrame()'s reported end states to the scene's final
@@ -2578,7 +2618,8 @@ void RuntimeApplication::runFrame() {
                        // gates.
                        hasDirectionalLight ? std::span<const DrawItem>(drawItems) : std::span<const DrawItem>(),
                        cameraWorldPosition, bloomInput.has_value() ? &*bloomInput : nullptr,
-                       localShadow ? &*localShadow : nullptr, planar ? &*planar : nullptr);
+                       localShadow ? &*localShadow : nullptr, planar ? &*planar : nullptr,
+                       shadowGrade ? &*shadowGrade : nullptr);
   if (viewportOverlayList) {
     static_cast<void>(drawViewportOverlayInto(*commandList, overlay_ ? overlayViewportTarget() : *target, sceneEnd,
                                               sceneFinalState, extractionResult.value(), *viewportOverlayList));
@@ -3654,6 +3695,7 @@ RuntimeExitReason RuntimeApplication::shutdown() {
   // Plan 0044 P9: the bloom resources, before the HDR target and Device.
   bloomTargets_.reset();
   for (auto& pipeline : bloomPipelines_) pipeline.reset();
+  shadowGradePipelines_.clear();
   outputTransformSrgbPipeline_.reset();
   outputTransformUnormPipeline_.reset();
   outputTransformSampler_.reset();

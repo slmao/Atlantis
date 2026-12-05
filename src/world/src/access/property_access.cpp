@@ -1,6 +1,7 @@
 #include "property_access.h"
 
 #include <atlantis/assert.h>
+#include <atlantis/world/camera.h>
 #include <atlantis/world/light.h>
 #include <atlantis/world/renderable.h>
 #include <atlantis/world/vec3.h>
@@ -29,6 +30,7 @@ using schema::TypeKind;
 static_assert(std::is_same_v<std::underlying_type_t<LightKind>, std::int32_t>,
               "Plan 0052 P3: described enums are stored as std::int32_t");
 static_assert(sizeof(LightKind) == sizeof(std::int32_t));
+static_assert(std::is_same_v<std::underlying_type_t<ShadowGradeSwitch>, std::int32_t>);
 
 // PropertyValue's vector alternatives have the shape the descriptor kinds
 // describe (three or four contiguous floats).
@@ -38,7 +40,7 @@ static_assert(sizeof(std::array<float, 4>) == schema::primitiveSize(PrimitiveKin
 static_assert(sizeof(AssetGuid) == schema::primitiveSize(PrimitiveKind::AssetGuid));
 static_assert(sizeof(EntityGuid) == schema::primitiveSize(PrimitiveKind::EntityGuid));
 
-constexpr std::array<schema::TypeId, 1> kInt32Enums{schema::typeId("world::LightKind")};
+constexpr std::array kInt32Enums{schema::typeId("world::LightKind"), schema::typeId("world::ShadowGradeSwitch")};
 
 PropertyValue readMaterialAsset(const std::byte* component) {
   const auto& renderable = *reinterpret_cast<const Renderable*>(component);

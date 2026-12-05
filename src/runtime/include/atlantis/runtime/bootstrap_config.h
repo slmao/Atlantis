@@ -158,6 +158,8 @@ struct BootstrapConfig {
   // Plan 0024 Milestone 6 (ADR-0068 D-6): the two output-transform
   // shader pairs -- mirrors pbrDirectLitVertexShaderSpirvPath/
   // .../pbrDirectLitFragmentShaderReflectionPath's own sourcing exactly.
+  std::string shadowGradeUnormFragmentSpirvPath;
+  std::string shadowGradeSrgbFragmentSpirvPath;
   std::string outputTransformUnormVertexShaderSpirvPath;
   std::string outputTransformUnormVertexShaderReflectionPath;
   std::string outputTransformUnormFragmentShaderSpirvPath;

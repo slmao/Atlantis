@@ -6087,6 +6087,10 @@ public sealed partial class MainWindow : Window
             "Renderable.materialAsset" => "Material",
             "Light.castLocalShadow" => "Cast Local Shadow",
             "Renderable.planarReflection" => "Planar Reflection",
+            "Camera.shadowGrade.mode" => "Shadow Grade",
+            "Camera.shadowGrade.strength" => "Grade Strength",
+            "Camera.shadowGrade.lower" => "Grade Lower Y",
+            "Camera.shadowGrade.upper" => "Grade Upper Y",
             _ => field.Label,
         };
         var label = EditorVisuals.Secondary(name);
@@ -6094,7 +6098,7 @@ public sealed partial class MainWindow : Window
         var row = EditorVisuals.Columns(vector ? "92,*" : "92,*,Auto,Auto", label);
         row.Tag = field.Path;
         Control editor;
-        if (field.Path is "Light.castLocalShadow" or "Renderable.planarReflection")
+        if (field.Path is "Light.castLocalShadow" or "Renderable.planarReflection" or "Camera.shadowGrade.mode")
         {
             var check = new CheckBox { IsChecked = field.Text == "On", IsEnabled = field.Editable };
             AutomationProperties.SetName(check, name);

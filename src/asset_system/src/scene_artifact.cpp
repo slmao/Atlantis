@@ -95,12 +95,17 @@ std::vector<std::byte> encodeSceneArtifact(const std::vector<ValidatedSceneNode>
   const bool hasLocalShadow = selected != nodes.end();
   const auto receiver = std::ranges::find_if(nodes, [](const auto& node) { return node.planarReflection; });
   const bool hasPlanarReflection = receiver != nodes.end();
+  const bool hasShadowGrade = std::ranges::any_of(nodes, [](const auto& node) {
+    return node.camera && !node.camera->shadowGrade.isDefault();
+  });
+  constexpr std::size_t kShadowGradeBytes = 16;
+  const auto recordSize = kSceneArtifactNodeRecordSizeBytes + (hasShadowGrade ? kShadowGradeBytes : 0);
   const auto extensionSize = (environment ? environment->bytes.size() : 0) +
       (hasLocalShadow ? 4 : 0) + (hasPlanarReflection ? 4 : 0);
-  out.reserve(kSceneArtifactHeaderSizeBytes + extensionSize + nodes.size() * kSceneArtifactNodeRecordSizeBytes);
+  out.reserve(kSceneArtifactHeaderSizeBytes + extensionSize + nodes.size() * recordSize);
 
   for (char c : kMagic) out.push_back(static_cast<std::byte>(c));
-  const auto schemaVersion = sceneArtifactSchema(environment.has_value(), hasLocalShadow, hasPlanarReflection);
+  const auto schemaVersion = sceneArtifactSchema(environment.has_value(), hasLocalShadow, hasPlanarReflection, hasShadowGrade);
   appendU32LE(out, schemaVersion);
   appendU32LE(out, static_cast<std::uint32_t>(nodes.size()));
   appendU32LE(out, activeCameraIndex.has_value() ? 1U : 0U);
@@ -108,7 +113,8 @@ std::vector<std::byte> encodeSceneArtifact(const std::vector<ValidatedSceneNode>
   // In v9 the header extension word holds the environment-present flag;
   // the required selected node index follows any environment GUID.
   const std::uint32_t flags = (environment ? 1U : 0U) | (hasLocalShadow ? 2U : 0U);
-  appendU32LE(out, hasPlanarReflection ? flags
+  appendU32LE(out, hasShadowGrade ? flags | (hasPlanarReflection ? 4U : 0U)
+      : hasPlanarReflection ? flags
       : hasLocalShadow ? (flags & 1U) : (environment ? kSceneEnvironmentSemanticVersion : 0U));
   if (environment) out.insert(out.end(), environment->bytes.begin(), environment->bytes.end());
   if (hasLocalShadow) appendU32LE(out, static_cast<std::uint32_t>(selected - nodes.begin()));
@@ -167,6 +173,13 @@ std::vector<std::byte> encodeSceneArtifact(const std::vector<ValidatedSceneNode>
 
     // Plan 0047 P9: the node's EntityGuid, offsets 152-167, text byte order.
     out.insert(out.end(), entityGuids[i].bytes.begin(), entityGuids[i].bytes.end());
+    if (hasShadowGrade) {
+      const auto grade = node.camera ? node.camera->shadowGrade : DecodedCameraShadowGrade{};
+      appendU32LE(out, grade.enabled ? 1U : 0U);
+      appendFloatLE(out, grade.strength);
+      appendFloatLE(out, grade.lower);
+      appendFloatLE(out, grade.upper);
+    }
   }
 
   return out;
@@ -184,14 +197,16 @@ atlantis::Result<DecodedSceneArtifact, SceneArtifactDecodeError> decodeSceneArti
 
   const std::uint32_t schemaVersion = readU32LE(bytes.data() + 4);
   const std::uint32_t extension = readU32LE(bytes.data() + 20);
-  const bool hasPlanarReflection = schemaVersion == kScenePlanarReflectionArtifactSchemaVersion;
+  const bool hasShadowGrade = schemaVersion == kSceneShadowGradeArtifactSchemaVersion;
+  const bool planarVersion = schemaVersion == kScenePlanarReflectionArtifactSchemaVersion;
+  const bool hasPlanarReflection = planarVersion || (hasShadowGrade && (extension & 4U) != 0);
   const bool localShadowVersion = schemaVersion == kSceneLocalShadowArtifactSchemaVersion;
-  const bool hasLocalShadow = localShadowVersion || (hasPlanarReflection && (extension & 2U) != 0);
+  const bool hasLocalShadow = localShadowVersion || ((planarVersion || hasShadowGrade) && (extension & 2U) != 0);
   const bool environmentVersion = schemaVersion == kSceneEnvironmentArtifactSchemaVersion;
-  const bool hasEnvironment = environmentVersion || ((localShadowVersion || hasPlanarReflection) && (extension & 1U) != 0);
-  if ((!hasPlanarReflection && !localShadowVersion && !environmentVersion && schemaVersion != kSceneArtifactSchemaVersion) ||
+  const bool hasEnvironment = environmentVersion || ((localShadowVersion || planarVersion || hasShadowGrade) && (extension & 1U) != 0);
+  if ((!hasShadowGrade && !planarVersion && !localShadowVersion && !environmentVersion && schemaVersion != kSceneArtifactSchemaVersion) ||
       (environmentVersion && extension != kSceneEnvironmentSemanticVersion) ||
-      (localShadowVersion && extension > 1U) || (hasPlanarReflection && extension > 3U)) {
+      (localShadowVersion && extension > 1U) || (planarVersion && extension > 3U) || (hasShadowGrade && extension > 7U)) {
     return ResultT::Err(SceneArtifactDecodeError::UnknownSchemaVersion);
   }
 
@@ -209,9 +224,10 @@ atlantis::Result<DecodedSceneArtifact, SceneArtifactDecodeError> decodeSceneArti
   // enough to allocate on its word alone.
   if (nodeCount > kMaxSceneArtifactNodeCount) return ResultT::Err(SceneArtifactDecodeError::NodeCountOutOfRange);
 
+  const auto recordSize = kSceneArtifactNodeRecordSizeBytes + (hasShadowGrade ? 16 : 0);
   const std::uint64_t expectedSize =
       static_cast<std::uint64_t>(headerSize) +
-      static_cast<std::uint64_t>(nodeCount) * kSceneArtifactNodeRecordSizeBytes;
+      static_cast<std::uint64_t>(nodeCount) * recordSize;
   if (static_cast<std::uint64_t>(bytes.size()) != expectedSize) {
     return ResultT::Err(SceneArtifactDecodeError::SizeMismatch);
   }
@@ -231,7 +247,7 @@ atlantis::Result<DecodedSceneArtifact, SceneArtifactDecodeError> decodeSceneArti
   // finite-value checks.
   for (std::uint32_t i = 0; i < nodeCount; ++i) {
     const std::byte* record =
-        bytes.data() + headerSize + static_cast<std::size_t>(i) * kSceneArtifactNodeRecordSizeBytes;
+        bytes.data() + headerSize + static_cast<std::size_t>(i) * recordSize;
 
     ValidatedSceneNode node;
     node.transform.positionX = readFloatLE(record + 0);
@@ -285,6 +301,16 @@ atlantis::Result<DecodedSceneArtifact, SceneArtifactDecodeError> decodeSceneArti
       camera.fog = fog;
       camera.bloom = bloom;
       node.camera = camera;
+    }
+
+    if (hasShadowGrade) {
+      const auto* gradeSlot = record + kSceneArtifactNodeRecordSizeBytes;
+      const auto mode = readU32LE(gradeSlot);
+      const DecodedCameraShadowGrade grade{mode == 1, readFloatLE(gradeSlot + 4),
+                                          readFloatLE(gradeSlot + 8), readFloatLE(gradeSlot + 12)};
+      if (mode > 1 || !isValidCameraShadowGrade(grade) || (!node.camera && !grade.isDefault()))
+        return ResultT::Err(SceneArtifactDecodeError::NonFiniteValue);
+      if (node.camera) node.camera->shadowGrade = grade;
     }
 
     const std::uint32_t hasRenderableFlag = readU32LE(record + 92);

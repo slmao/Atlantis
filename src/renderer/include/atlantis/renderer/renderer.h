@@ -33,6 +33,13 @@ struct FrameEndStates {
 inline constexpr std::uint32_t kLocalShadowTileSize = 512;
 inline constexpr rhi::Extent2D kLocalShadowExtent{3 * kLocalShadowTileSize, 2 * kLocalShadowTileSize};
 
+struct ShadowGradeOutput {
+  rhi::Pipeline* pipeline;
+  float strength;
+  float lower;
+  float upper;
+};
+
 struct LocalShadowInput {
   rhi::ShadowMap& atlas;
   rhi::Sampler& sampler;
@@ -191,7 +198,7 @@ class Renderer {
                  std::span<const DrawItem> shadowCasterDrawItems,
                  const std::optional<std::array<float, 3>>& cameraWorldPosition = std::nullopt,
                  const BloomInput* bloom = nullptr, const LocalShadowInput* localShadow = nullptr,
-                 const PlanarReflectionInput* planar = nullptr);
+                 const PlanarReflectionInput* planar = nullptr, const ShadowGradeOutput* shadowGrade = nullptr);
 
   // Records a capture-only color and depth pass, leaving color ready for readback.
   // The caller owns and settles the command list and its bindings (ADR-0194).

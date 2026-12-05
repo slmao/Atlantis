@@ -190,6 +190,11 @@ class GuidIndex {
         if (point ? !(node.light->range > 0.0f) : node.light->range != 0.0f) return ac::Error::LightRangeMatchesKind;
       }
       return std::nullopt;
+    case scene::Constraint::ShadowGradeRange:
+      for (const auto& node : document.nodes)
+        if (node.camera && !(node.camera->shadowGrade.lower < node.camera->shadowGrade.upper))
+          return ac::Error::FieldOutOfDomain;
+      return std::nullopt;
     case scene::Constraint::PlanarReflectionSelection: {
       bool selected = false;
       for (const auto& node : document.nodes) {

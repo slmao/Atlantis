@@ -343,7 +343,13 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     const auto add = [&](rhi::Pipeline* p) {
       if (p && distinct.insert(p).second) variant.pipelines.push_back(p);
     };
-    add(output.get());
+    if (variant.camera.camera.shadowGrade.active()) {
+      const auto graded = prepareShadowGradeOutput(*lastSeenFormat_, variant.camera.camera.shadowGrade);
+      if (!graded) return E::CaptureFailed;
+      add(graded->pipeline);
+    } else {
+      add(output.get());
+    }
     add(shadowCastPipeline_.get());
     add(skyPipeline_.get());
     if (variant.lighting.localShadowPointSlot) add(localShadowCaster_.get());
@@ -414,13 +420,18 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     const auto casters = variant.omitDirectionalShadowCasters || variant.lighting.directionalLightCount == 0
         ? std::span<const DrawItem>{} : localCasters;
     const auto localShadow = localShadowInput(variant.lighting, scratch->localShadow.get(), localCasters);
+    std::optional<renderer::ShadowGradeOutput> shadowGrade;
+    if (active.camera.shadowGrade.active()) {
+      shadowGrade = prepareShadowGradeOutput(*lastSeenFormat_, active.camera.shadowGrade);
+      if (!shadowGrade) return E::CaptureFailed;
+    }
     renderer_.drawFrame(*commands.value(), *scratch->target, *scratch->depth, *scratch->camera, variant.items,
         rhi::ResourceState::TransferSource, *scratch->hdr, *fullscreenTriangleVertexBuffer_,
         *fullscreenTriangleIndexBuffer_, *output, *outputTransformSampler_, active.camera.exposureCompensationEv,
         environment ? &*environment : nullptr, skyPipeline_.get(), *scratch->shadow,
         *shadowMapSampler_, *shadowCastPipeline_, *scratch->shadowSpace, casters,
         std::array{position.x, position.y, position.z}, bloom ? &*bloom : nullptr, localShadow ? &*localShadow : nullptr,
-        planar ? &*planar : nullptr);
+        planar ? &*planar : nullptr, shadowGrade ? &*shadowGrade : nullptr);
     if (!recordLookReadback(*commands.value(), *scratch->target, *scratch->readback))
       return E::CaptureFailed;
     const auto submitted = device_->submit(std::move(commands.value()), *scratch->target);
@@ -1091,6 +1102,11 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
   if (!activeCamera.has_value()) return ResultT::Err(connection::ControlError::NotRendering);
   // Plan 0062 P4 (Spec 0062 ruling Q3, F-a): the camera the frame drew.
   if (overlay_ || controlCamera_) activeCamera = viewportFrameCamera(*activeCamera);
+  std::optional<renderer::ShadowGradeOutput> shadowGrade;
+  if (activeCamera->camera.shadowGrade.active()) {
+    shadowGrade = prepareShadowGradeOutput(*lastSeenFormat_, activeCamera->camera.shadowGrade);
+    if (!shadowGrade) return ResultT::Err(connection::ControlError::CaptureFailed);
+  }
   const float aspect =
       extent.height != 0 ? static_cast<float>(extent.width) / static_cast<float>(extent.height) : 1.0f;
   const auto camera = extractCameraMatrices(activeCamera->worldMatrix, activeCamera->camera.fovYRadians,
@@ -1190,7 +1206,8 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
                       *shadowMap_, *shadowMapSampler_, *shadowCastPipeline_, *shadowLightSpaceBuffer_,
                       hasDirectionalLight ? std::span<const DrawItem>(drawItems) : std::span<const DrawItem>(),
                       cameraWorldPosition, bloomInput.has_value() ? &*bloomInput : nullptr,
-                      localShadow ? &*localShadow : nullptr, planar ? &*planar : nullptr);
+                      localShadow ? &*localShadow : nullptr, planar ? &*planar : nullptr,
+                      shadowGrade ? &*shadowGrade : nullptr);
   if (overlayList) {
     static_cast<void>(drawViewportOverlayInto(*commandList.value(), *target, sceneEnd, ResourceState::TransferSource,
                                               camera.value(), *overlayList));

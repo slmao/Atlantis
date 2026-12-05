@@ -53,6 +53,9 @@ SceneInstance instantiateScene(const atlantis::asset_system::ValidatedSceneData&
       // Plan 0044 P3: the bloom group, likewise.
       camera.bloom.strength = n.camera->bloom.strength;
       camera.bloom.threshold = n.camera->bloom.threshold;
+      const auto& grade = n.camera->shadowGrade;
+      camera.shadowGrade = {grade.enabled ? ShadowGradeSwitch::On : ShadowGradeSwitch::Off,
+                            grade.strength, grade.lower, grade.upper};
       ATLANTIS_CHECK_MSG(world.setCamera(id, camera).isOk(),
                           "instantiateScene(): setCamera() failed for a freshly-created entity");
     }

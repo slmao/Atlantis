@@ -1363,3 +1363,60 @@ TEST_CASE("A deliberate Point light attenuation error (an implausibly small rang
   CHECK_FALSE(report.passed);
   CHECK(report.maxChannelDiff > 20);
 }
+
+TEST_CASE("headless camera shadow grade uses both SDR target classes and restores Off",
+          "[image_regression][gpu][shadow_grade]") {
+  using atlantis::rhi::Format;
+  std::array<PixelBuffer, 2> gradedFrames;
+  for (std::size_t i = 0; i < gradedFrames.size(); ++i) {
+    const bool srgb = i == 1;
+    INFO((srgb ? "sRGB" : "UNORM"));
+    auto config = buildTestConfig();
+    const std::string srgbDir = ATLANTIS_LIGHTING_DEMO_OUTPUT_TRANSFORM_SRGB_SHADER_DIR;
+    config.outputTransformSrgbVertexShaderSpirvPath = srgbDir + "/output_transform_srgb.vert.spv";
+    config.outputTransformSrgbVertexShaderReflectionPath = srgbDir + "/output_transform_srgb.vert.refl.json";
+    config.outputTransformSrgbFragmentShaderSpirvPath = srgbDir + "/output_transform_srgb.frag.spv";
+    const auto format = srgb ? Format::Rgba8Srgb : Format::Rgba8Unorm;
+    auto ready = setUpLightingDemoFixture(config, format);
+    REQUIRE(ready.isOk());
+    auto& fixture = ready.value();
+    const auto baseline = renderLightingDemoFrame(fixture);
+    REQUIRE(baseline.isOk());
+
+    const auto shaderPath = srgb ? srgbDir + "/shadow_grade_srgb.frag.spv"
+        : std::string(ATLANTIS_LIGHTING_DEMO_OUTPUT_TRANSFORM_UNORM_SHADER_DIR) + "/shadow_grade_unorm.frag.spv";
+    std::ifstream stream(shaderPath, std::ios::binary | std::ios::ate);
+    REQUIRE(stream.is_open());
+    const auto bytes = static_cast<std::streamoff>(stream.tellg());
+    REQUIRE(bytes > 0);
+    REQUIRE(bytes % sizeof(std::uint32_t) == 0);
+    std::vector<std::uint32_t> fragment(static_cast<std::size_t>(bytes) / sizeof(std::uint32_t));
+    stream.seekg(0);
+    REQUIRE(static_cast<bool>(stream.read(reinterpret_cast<char*>(fragment.data()), bytes)));
+    const auto& vertex = fixture.outputTransformUnormVertexSpirv;
+    auto pipeline = fixture.device->createPipeline({
+        .vertexShader = {.spirvWords = vertex.data(), .wordCount = vertex.size()},
+        .fragmentShader = {.spirvWords = fragment.data(), .wordCount = fragment.size()},
+        .vertexInputLayout = fixture.outputTransformUnormVertexInputLayout,
+        .colorFormat = format,
+        .pushConstantSizeBytes = 16,
+        .sampledTextureBindingCount = 1,
+        .hasCameraUniformBinding = false,
+        .hasDepthAttachment = false,
+    });
+    REQUIRE(pipeline.isOk());
+    const atlantis::renderer::ShadowGradeOutput grade{pipeline.value().get(), 0.82f, 0.030f, 0.110f};
+    auto graded = renderLightingDemoFrame(fixture, &grade);
+    REQUIRE(graded.isOk());
+    CHECK(graded.value().rgba8 != baseline.value().rgba8);
+    for (std::size_t alpha = 3; alpha < baseline.value().rgba8.size(); alpha += 4)
+      if (graded.value().rgba8[alpha] != baseline.value().rgba8[alpha]) FAIL("Shadow grade changed Alpha");
+    const auto restored = renderLightingDemoFrame(fixture);
+    REQUIRE(restored.isOk());
+    CHECK(restored.value().rgba8 == baseline.value().rgba8);
+    gradedFrames[i] = std::move(graded.value());
+  }
+  // Explicit shader encoding and hardware encoding can round differently.
+  const auto comparison = compareBuffers(gradedFrames[0], gradedFrames[1]);
+  CHECK(comparison.maxChannelDiff <= 1);
+}

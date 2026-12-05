@@ -42,6 +42,7 @@
 #include <atlantis/world/scene_instantiation.h>
 
 #include <array>
+#include <map>
 #include <filesystem>
 #include <cstdint>
 #include <memory>
@@ -442,6 +443,8 @@ class RuntimeApplication {
   // RuntimeApplication.
   explicit RuntimeApplication(PlatformSession&& session) noexcept;
 
+  [[nodiscard]] std::optional<atlantis::renderer::ShadowGradeOutput> prepareShadowGradeOutput(
+      atlantis::rhi::Format format, const atlantis::world::CameraShadowGrade& grade);
   atlantis::Result<std::monostate, RuntimeInitError> initializeSteps(const BootstrapConfig& config);
 
   // Declared in EXACTLY this order because C++ destroys non-static data
@@ -637,6 +640,10 @@ class RuntimeApplication {
   std::unique_ptr<atlantis::rhi::Buffer> fullscreenTriangleIndexBuffer_;
   std::unique_ptr<atlantis::rhi::Sampler> outputTransformSampler_;
   std::unique_ptr<atlantis::rhi::Pipeline> outputTransformUnormPipeline_;
+  // Created only on use and retained until device idle at shutdown, including across target format changes.
+  std::map<atlantis::rhi::Format, std::unique_ptr<atlantis::rhi::Pipeline>> shadowGradePipelines_;
+  std::string shadowGradeUnormFragmentSpirvPath_;
+  std::string shadowGradeSrgbFragmentSpirvPath_;
   std::unique_ptr<atlantis::rhi::Pipeline> outputTransformSrgbPipeline_;
 
   // Plan 0056 P6/P7 (ADR-0108 D3): the attached overlay (borrowed; written

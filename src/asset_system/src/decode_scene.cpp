@@ -1,5 +1,7 @@
 #include <atlantis/asset_system/decode_scene.h>
 
+#include <algorithm>
+
 #include <atlantis/asset_system/scene_artifact.h>
 #include <atlantis/asset_system/scene_metadata.h>
 
@@ -74,7 +76,10 @@ atlantis::Result<ValidatedSceneData, SceneArtifactDecodeError> decodeScene(const
   const SceneMetadata& metadata = metadataResult.value();
 
   const auto schema = sceneArtifactSchema(decodedArtifact.environment.has_value(), decodedArtifact.localShadowLightIndex.has_value(),
-                                          decodedArtifact.planarReflectionIndex.has_value());
+                                          decodedArtifact.planarReflectionIndex.has_value(),
+      std::ranges::any_of(decodedArtifact.nodes, [](const auto& node) {
+        return node.camera && !node.camera->shadowGrade.isDefault();
+      }));
   if (metadata.schemaVersion != schema ||
       metadata.nodeCount != decodedArtifact.nodes.size()) {
     return ResultT::Err(SceneArtifactDecodeError::MetadataArtifactMismatch);

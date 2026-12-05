@@ -1,9 +1,9 @@
 # ADR 0209 — Camera-Owned Shadow Grading in the Existing Output Transform
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-05
 - **Deciders:** Atlantis maintainers
-- **Acceptance:** Pending
+- **Acceptance:** Maintainer confirmed acceptance on 2026-12-05 after [PR #497](https://github.com/slmao/Atlantis/pull/497) merged.
 - **Related Spec:** [Spec 0166](../specs/0166-camera-shadow-grading.md)
 
 ## Context

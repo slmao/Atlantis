@@ -80,9 +80,9 @@ TEST_CASE("scene semantic schema: version and fingerprint pin", "[asset_system][
   // Ruling Q2: change only together. A semantic change alters the
   // fingerprint; bump kSemanticVersion, re-pin, and have both serializers
   // declare the new version in the same PR.
-  STATIC_REQUIRE(scene::kSemanticVersion == 4);
+  STATIC_REQUIRE(scene::kSemanticVersion == 5);
   CHECK(scene::sceneSchema().semanticVersion == scene::kSemanticVersion);
-  CHECK(scene::sceneSemanticFingerprint() == 0x2c0b64c52052e28bULL);
+  CHECK(scene::sceneSemanticFingerprint() == 0xf0fafe8c8447a17cULL);
 }
 
 TEST_CASE("scene semantic schema: components (ruling J5)", "[asset_system][scene][schema]") {
@@ -157,6 +157,10 @@ TEST_CASE("scene semantic schema: v1 domains are R4's trace rows 11-19 and 23", 
       {kCameraFog, "heightFalloff", K::AtLeast, 0.0f, 0},             // row 14
       {kCameraFog, "maxOpacity", K::Closed, 0.0f, 1.0f},              // row 14
       {kCameraBloom, "strength", K::Closed, 0.0f, 1.0f},              // row 15
+      {"asset_system::scene::CameraShadowGrade", "mode", K::Enumerated, 0, 0},
+      {"asset_system::scene::CameraShadowGrade", "strength", K::Closed, 0, 1},
+      {"asset_system::scene::CameraShadowGrade", "lower", K::Closed, 0, 1},
+      {"asset_system::scene::CameraShadowGrade", "upper", K::Closed, 0, 1},
       {kCameraBloom, "threshold", K::AtLeast, 0.0f, 0},               // row 15
       {kLight, "kind", K::Enumerated, 0, 0},                          // row 16
       {kLight, "color", K::Closed, 0.0f, 1.0f},                       // row 17
@@ -190,7 +194,7 @@ TEST_CASE("scene semantic schema: v2 retains v1 constraints and adds the node na
       {C::ActiveCameraHasCamera, 0}, {C::ComponentExclusivity, 0},  {C::LightRangeMatchesKind, 0},
       {C::MaxDirectionalLights, 1},  {C::MaxPointLights, as::kMaxPointLightsPerScene},
       {C::InvalidNodeName, scene::kMaxNodeNameBytes}, {C::LocalShadowSelection, 0},
-      {C::PlanarReflectionSelection, 0},
+      {C::PlanarReflectionSelection, 0}, {C::ShadowGradeRange, 0},
   };
   std::map<C, std::uint32_t> actual;
   for (const auto& rule : scene::sceneSchema().constraints) {

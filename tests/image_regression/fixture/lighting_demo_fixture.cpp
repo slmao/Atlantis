@@ -159,7 +159,7 @@ static_assert(sizeof(Vertex) == atlantis::asset_system::kMeshArtifactVertexStrid
 }  // namespace
 
 atlantis::Result<LightingDemoFixture, LightingDemoSetupError> setUpLightingDemoFixture(
-    const atlantis::runtime::BootstrapConfig& config) {
+    const atlantis::runtime::BootstrapConfig& config, atlantis::rhi::Format format) {
   using ResultT = atlantis::Result<LightingDemoFixture, LightingDemoSetupError>;
 
   auto vertexSpirv = loadSpirvFile(config.unlitTexturedVertexShaderSpirvPath.c_str());
@@ -192,16 +192,17 @@ atlantis::Result<LightingDemoFixture, LightingDemoSetupError> setUpLightingDemoF
   const auto pbrVertexInputLayout = pbrDirectLitVertexLayout(pbrVertexReflectionResult.value());
   if (!pbrVertexInputLayout.has_value()) return ResultT::Err(LightingDemoSetupError::ShaderLoadFailed);
 
-  // Plan 0024 Milestone 7: the output-transform-unorm shader pair --
-  // this fixture's own colorFormat is fixed Rgba8Unorm, so only this
-  // one variant is ever loaded.
-  auto outputTransformVertexSpirv = loadSpirvFile(config.outputTransformUnormVertexShaderSpirvPath.c_str());
-  auto outputTransformFragmentSpirv = loadSpirvFile(config.outputTransformUnormFragmentShaderSpirvPath.c_str());
+  const bool srgb = format == rhi::Format::Rgba8Srgb;
+  auto outputTransformVertexSpirv = loadSpirvFile(
+      (srgb ? config.outputTransformSrgbVertexShaderSpirvPath : config.outputTransformUnormVertexShaderSpirvPath).c_str());
+  auto outputTransformFragmentSpirv = loadSpirvFile(
+      (srgb ? config.outputTransformSrgbFragmentShaderSpirvPath : config.outputTransformUnormFragmentShaderSpirvPath).c_str());
   if (!outputTransformVertexSpirv.has_value() || !outputTransformFragmentSpirv.has_value()) {
     return ResultT::Err(LightingDemoSetupError::ShaderLoadFailed);
   }
   auto outputTransformVertexReflectionResult =
-      loadReflectionMetadata(config.outputTransformUnormVertexShaderReflectionPath.c_str());
+      loadReflectionMetadata((srgb ? config.outputTransformSrgbVertexShaderReflectionPath
+                                   : config.outputTransformUnormVertexShaderReflectionPath).c_str());
   if (outputTransformVertexReflectionResult.isErr()) return ResultT::Err(LightingDemoSetupError::ShaderLoadFailed);
   const auto outputTransformVertexInputLayout =
       outputTransformVertexLayout(outputTransformVertexReflectionResult.value());
@@ -266,7 +267,7 @@ atlantis::Result<LightingDemoFixture, LightingDemoSetupError> setUpLightingDemoF
   fixture.depthTexture = std::move(depthTextureResult.value());
 
   auto offscreenTargetResult =
-      fixture.device->createOffscreenTarget({.extent = extent, .format = kLightingDemoColorFormat});
+      fixture.device->createOffscreenTarget({.extent = extent, .format = format});
   if (offscreenTargetResult.isErr()) return ResultT::Err(LightingDemoSetupError::ResourceCreationFailed);
   fixture.offscreenTarget = std::move(offscreenTargetResult.value());
 
@@ -311,7 +312,7 @@ atlantis::Result<LightingDemoFixture, LightingDemoSetupError> setUpLightingDemoF
        .fragmentShader = {.spirvWords = fixture.outputTransformUnormFragmentSpirv.data(),
                            .wordCount = fixture.outputTransformUnormFragmentSpirv.size()},
        .vertexInputLayout = fixture.outputTransformUnormVertexInputLayout,
-       .colorFormat = kLightingDemoColorFormat,
+       .colorFormat = format,
        .pushConstantSizeBytes = 4,  // Plan 0031
        .sampledTextureBindingCount = 1,
        .hasCameraUniformBinding = false,
@@ -356,7 +357,8 @@ atlantis::Result<LightingDemoFixture, LightingDemoSetupError> setUpLightingDemoF
   return ResultT::Ok(std::move(fixture));
 }
 
-atlantis::Result<PixelBuffer, LightingDemoRenderError> renderLightingDemoFrame(LightingDemoFixture& fixture) {
+atlantis::Result<PixelBuffer, LightingDemoRenderError> renderLightingDemoFrame(
+    LightingDemoFixture& fixture, const atlantis::renderer::ShadowGradeOutput* shadowGrade) {
   namespace rhi = atlantis::rhi;
   namespace render_graph = atlantis::render_graph;
   using ResultT = atlantis::Result<PixelBuffer, LightingDemoRenderError>;
@@ -470,7 +472,7 @@ atlantis::Result<PixelBuffer, LightingDemoRenderError> renderLightingDemoFrame(L
                       *fixture.fullscreenTriangleVertexBuffer, *fixture.fullscreenTriangleIndexBuffer,
                       *fixture.outputTransformPipeline, *fixture.outputTransformSampler, 0.0f, nullptr, nullptr,
                       *fixture.shadowMap, *fixture.shadowMapSampler, *fixture.shadowCastPipeline,
-                      *fixture.shadowLightSpaceBuffer, {});
+                      *fixture.shadowLightSpaceBuffer, {}, std::nullopt, nullptr, nullptr, nullptr, shadowGrade);
 
   render_graph::RenderGraphBuilder copyBuilder;
   const auto copyResource = copyBuilder.declareResource("color-copy");

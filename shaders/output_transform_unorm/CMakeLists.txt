@@ -23,3 +23,18 @@ atlantis_add_slang_shader_pair(
 # root CMakeLists.txt), so they need this second, explicit propagation
 # up to root's own scope.
 set(ATLANTIS_output_transform_unorm_SHADER_OUTPUT_DIR "${ATLANTIS_output_transform_unorm_SHADER_OUTPUT_DIR}" PARENT_SCOPE)
+
+# The original output pair remains the Off variant.
+set(shadow_grade_source "${CMAKE_BINARY_DIR}/generated/shaders/shadow_grade_unorm.slang")
+file(GENERATE OUTPUT "${shadow_grade_source}"
+  CONTENT "#define ATLANTIS_SHADOW_GRADE 1\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/output_transform_unorm.slang\"\n")
+atlantis_add_slang_shader_pair(
+  NAME shadow_grade_unorm
+  SOURCE "${shadow_grade_source}"
+  VERTEX_ENTRY vertexMain
+  FRAGMENT_ENTRY fragmentMain
+  OUTPUT_DIR "${CMAKE_BINARY_DIR}/shaders/output_transform_unorm"
+  EXPECTED_CONTRACT shadow-grade-output
+  SOURCE_DEPENDENCY "${CMAKE_CURRENT_SOURCE_DIR}/output_transform_unorm.slang"
+    "${CMAKE_SOURCE_DIR}/shaders/common/shadow_grade.slang"
+)

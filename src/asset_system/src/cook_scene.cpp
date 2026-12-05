@@ -203,7 +203,7 @@ namespace fs = std::filesystem;
           parsedNode.camera->exposureCompensationEv < kExposureCompensationEvMin ||
           parsedNode.camera->exposureCompensationEv > kExposureCompensationEvMax ||
           !isValidCameraFog(parsedNode.camera->fog) ||  // Plan 0043 P2: NonFiniteValue reused, like exposure
-          !isValidCameraBloom(parsedNode.camera->bloom)) {  // Plan 0044 P2: likewise
+          !isValidCameraBloom(parsedNode.camera->bloom) || !isValidCameraShadowGrade(parsedNode.camera->shadowGrade)) {  // Plan 0044 P2: likewise
         return ResultT::Err(SceneCookError::NonFiniteValue);
       }
       node.camera = parsedNode.camera;
@@ -255,7 +255,10 @@ namespace fs = std::filesystem;
   metadata.assetGuid = assetGuid;
   const bool localShadow = std::ranges::any_of(nodes, [](const auto& node) { return node.light && node.light->castLocalShadow; });
   const bool planarReflection = std::ranges::any_of(nodes, [](const auto& node) { return node.planarReflection; });
-  metadata.schemaVersion = sceneArtifactSchema(parsed.environment.has_value(), localShadow, planarReflection);
+  const bool shadowGrade = std::ranges::any_of(parsed.nodes, [](const auto& node) {
+    return node.camera && !node.camera->shadowGrade.isDefault();
+  });
+  metadata.schemaVersion = sceneArtifactSchema(parsed.environment.has_value(), localShadow, planarReflection, shadowGrade);
   metadata.nodeCount = static_cast<std::uint32_t>(nodes.size());
   cooked.metadataText = serializeSceneMetadata(metadata);
 

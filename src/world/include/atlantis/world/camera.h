@@ -24,6 +24,20 @@ struct CameraBloom {
   float threshold = 1.0f;  // scene-referred knee, >= 0
 };
 
+enum class ShadowGradeSwitch { Off, On };
+
+struct CameraShadowGrade {
+  ShadowGradeSwitch mode = ShadowGradeSwitch::Off;
+  float strength = 0.0f;
+  float lower = 0.030f;
+  float upper = 0.110f;
+
+  [[nodiscard]] bool active() const noexcept {
+    return mode == ShadowGradeSwitch::On && strength > 0.0f && strength <= 1.0f &&
+           lower >= 0.0f && lower < upper && upper <= 1.0f;
+  }
+};
+
 struct Camera {
   float fovYRadians = 0.0f;
   float nearZ = 0.0f;
@@ -31,6 +45,7 @@ struct Camera {
   float exposureCompensationEv = 0.0f;
   CameraFog fog;      // Plan 0043: trailing, so existing Camera{...} inits stay valid
   CameraBloom bloom;  // Plan 0044: trailing, likewise
+  CameraShadowGrade shadowGrade;
 };
 
 }  // namespace atlantis::world
