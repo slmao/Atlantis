@@ -158,6 +158,8 @@ struct Cooked {
       d.fog = {c.fog.color[0], c.fog.color[1], c.fog.color[2], c.fog.density, c.fog.height, c.fog.heightFalloff,
                c.fog.maxOpacity};
       d.bloom = {c.bloom.strength, c.bloom.threshold};
+      d.shadowGrade = {c.shadowGrade.mode == scene::ShadowGradeSwitch::On,
+                       c.shadowGrade.strength, c.shadowGrade.lower, c.shadowGrade.upper};
       v.camera = d;
     }
     if (n.renderable.has_value()) {
@@ -201,7 +203,9 @@ struct Cooked {
          same(a.fog.colorG, b.fog.colorG) && same(a.fog.colorB, b.fog.colorB) && same(a.fog.density, b.fog.density) &&
          same(a.fog.height, b.fog.height) && same(a.fog.heightFalloff, b.fog.heightFalloff) &&
          same(a.fog.maxOpacity, b.fog.maxOpacity) && same(a.bloom.strength, b.bloom.strength) &&
-         same(a.bloom.threshold, b.bloom.threshold);
+         same(a.bloom.threshold, b.bloom.threshold) &&
+         a.shadowGrade.enabled == b.shadowGrade.enabled && same(a.shadowGrade.strength, b.shadowGrade.strength) &&
+         same(a.shadowGrade.lower, b.shadowGrade.lower) && same(a.shadowGrade.upper, b.shadowGrade.upper);
 }
 
 [[nodiscard]] bool same(const as::DecodedRenderable& a, const as::DecodedRenderable& b) {
@@ -354,6 +358,7 @@ struct FieldCase {
   constexpr std::string_view kC = "asset_system::scene::Camera";
   constexpr std::string_view kF = "asset_system::scene::CameraFog";
   constexpr std::string_view kB = "asset_system::scene::CameraBloom";
+  constexpr std::string_view kG = "asset_system::scene::CameraShadowGrade";
   constexpr std::string_view kL = "asset_system::scene::Light";
   constexpr std::string_view kR = "asset_system::scene::Renderable";
   return {
@@ -399,6 +404,17 @@ struct FieldCase {
       FieldCase{kB, "threshold", kCameraNode, 88, 1,
           [](scene::AuthoringScene& s, [[maybe_unused]] std::size_t c, float v) { s.nodes[kCameraNode].camera->bloom.threshold = v; },
           [](scene::AuthoringScene& s) { s.nodes[kCameraNode].camera->bloom.threshold = 3.0f; }, nonFinite},
+      FieldCase{kG, "mode", kCameraNode, 168, 0, nullptr,
+          [](scene::AuthoringScene& s) { s.nodes[kCameraNode].camera->shadowGrade.mode = scene::ShadowGradeSwitch::On; }, {}},
+      FieldCase{kG, "strength", kCameraNode, 172, 1,
+          [](scene::AuthoringScene& s, std::size_t, float v) { s.nodes[kCameraNode].camera->shadowGrade.strength = v; },
+          [](scene::AuthoringScene& s) { s.nodes[kCameraNode].camera->shadowGrade.strength = 0.82f; }, nonFinite},
+      FieldCase{kG, "lower", kCameraNode, 176, 1,
+          [](scene::AuthoringScene& s, std::size_t, float v) { s.nodes[kCameraNode].camera->shadowGrade.lower = v; },
+          [](scene::AuthoringScene& s) { s.nodes[kCameraNode].camera->shadowGrade.lower = 0.04f; }, nonFinite},
+      FieldCase{kG, "upper", kCameraNode, 180, 1,
+          [](scene::AuthoringScene& s, std::size_t, float v) { s.nodes[kCameraNode].camera->shadowGrade.upper = v; },
+          [](scene::AuthoringScene& s) { s.nodes[kCameraNode].camera->shadowGrade.upper = 0.12f; }, nonFinite},
       FieldCase{kL, "color", kLightNode, kLightColor, 3,
           [](scene::AuthoringScene& s, [[maybe_unused]] std::size_t c, float v) { s.nodes[kLightNode].light->color[c] = v; },
           [](scene::AuthoringScene& s) { s.nodes[kLightNode].light->color = {1.0f, 0.5f, 0.125f}; }, lightGroup},
@@ -617,24 +633,31 @@ TEST_CASE("conformance: every field domain has a case, and violations are reject
       case scene::DomainKind::NonNilGuid:
       case scene::DomainKind::Enumerated: break;  // written out below
     }
+    const bool gradeField = c.owner == "asset_system::scene::CameraShadowGrade";
+    auto prepared = base;
+    if (gradeField) prepared.nodes[kCameraNode].camera->shadowGrade.mode = scene::ShadowGradeSwitch::On;
+    const auto gradeArtifact = gradeField ? cook(textOf(prepared)).artifact : std::vector<std::byte>{};
     for (const Probe& p : probes) {
+      const bool accepted = p.accepted && !(gradeField && ((c.field == "lower" && p.value == 1.0f) ||
+                                                          (c.field == "upper" && p.value == 0.0f)));
       INFO("value " << p.value << " component " << p.component);
       REQUIRE(c.set != nullptr);
       // Source side.
-      scene::AuthoringScene s = base;
+      scene::AuthoringScene s = prepared;
       c.set(s, p.component, p.value);
-      if (p.accepted) {
-        const Cooked accepted = cook(textOf(s));
-        CHECK_FALSE(accepted.parseError.has_value());
-        CHECK_FALSE(accepted.cookError.has_value());
+      if (accepted) {
+        const Cooked acceptedCook = cook(textOf(s));
+        CHECK_FALSE(acceptedCook.parseError.has_value());
+        CHECK_FALSE(acceptedCook.cookError.has_value());
       } else {
         expectRejected(textOf(s), c.violation);
       }
       // Decode side: the same value patched into a valid artifact.
-      std::vector<std::byte> bytes = baseCooked.artifact;
-      putF32(bytes, recordOffset(c.node, c.artifactOffset + 4 * p.component), p.value);
+      auto bytes = gradeField ? gradeArtifact : baseCooked.artifact;
+      const auto offset = recordOffset(c.node, c.artifactOffset + 4 * p.component) + (gradeField ? 16 * c.node : 0);
+      putF32(bytes, offset, p.value);
       const auto decoded = as::decodeSceneArtifact(bytes);
-      if (p.accepted) {
+      if (accepted) {
         CHECK(decoded.isOk());
       } else {
         REQUIRE(decoded.isErr());
@@ -855,6 +878,15 @@ struct ConstraintCase {
     out.push_back({Constraint::LocalShadowSelection, textOf(marked),
                    parseFails(SceneSourceParseError::InvalidLocalShadowSelection), std::move(artifact),
                    SceneArtifactDecodeError::InvalidLocalShadowSelection});
+  }
+  {
+    auto graded = base;
+    graded.nodes[kCameraNode].camera->shadowGrade.mode = scene::ShadowGradeSwitch::On;
+    auto bytes = cook(textOf(graded)).artifact;
+    graded.nodes[kCameraNode].camera->shadowGrade.upper = 0.030f;
+    putF32(bytes, recordOffset(kCameraNode, 180) + 16 * kCameraNode, 0.030f);
+    out.push_back({Constraint::ShadowGradeRange, textOf(graded), cookFails(as::SceneCookError::NonFiniteValue),
+                   std::move(bytes), SceneArtifactDecodeError::NonFiniteValue});
   }
   return out;
 }

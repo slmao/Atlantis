@@ -418,7 +418,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
                           atlantis::rhi::Pipeline& shadowCastPipeline, atlantis::rhi::Buffer& shadowLightSpaceBuffer,
                           std::span<const DrawItem> shadowCasterDrawItems,
                           const std::optional<std::array<float, 3>>& cameraWorldPosition,
-                          const BloomInput* bloom, const LocalShadowInput* localShadow, const PlanarReflectionInput* planar) {
+                          const BloomInput* bloom, const LocalShadowInput* localShadow, const PlanarReflectionInput* planar,
+                          const ShadowGradeOutput* shadowGrade) {
   ATL_PROFILE_SCOPE("Renderer");
   // Plan 0031 (Spec 0031 Requirement 7): the one real gate for direct/
   // non-asset callers, which bypass cook/decode's own independent
@@ -672,11 +673,17 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
   builder.writes(outputTransformPass, finalColorResource, atlantis::rhi::ResourceState::ColorAttachmentOutput);
   builder.setExecute(outputTransformPass, [&hdrColorTarget, &fullscreenTriangleVertexBuffer,
                                             &fullscreenTriangleIndexBuffer, &outputTransformPipeline,
-                                            &outputTransformSampler, exposureMultiplier, bloom, bloomOn](
+                                            &outputTransformSampler, exposureMultiplier, bloom, bloomOn, shadowGrade](
                                                atlantis::rhi::CommandList& cmd) {
-    cmd.bindPipeline(outputTransformPipeline);
-    const ExposurePushConstants payload{exposureMultiplier};
-    cmd.pushConstant(&payload, sizeof(payload));
+    if (shadowGrade) {
+      cmd.bindPipeline(*shadowGrade->pipeline);
+      const std::array payload{exposureMultiplier, shadowGrade->strength, shadowGrade->lower, shadowGrade->upper};
+      cmd.pushConstant(payload.data(), sizeof(payload));
+    } else {
+      cmd.bindPipeline(outputTransformPipeline);
+      const ExposurePushConstants payload{exposureMultiplier};
+      cmd.pushConstant(&payload, sizeof(payload));
+    }
     cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
     cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
     if (bloomOn)

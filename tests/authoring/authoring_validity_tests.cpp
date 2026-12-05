@@ -142,6 +142,11 @@ struct ConstraintCase {
                        ac::SetProperty{address(3, kRenderable, field("Renderable", "planarReflection")),
                                        wa::EnumValue{1}}};
                  }, ac::Error::FieldOutOfDomain});
+  out.push_back({Constraint::ShadowGradeRange,
+                 [] {
+                   return std::vector<ac::Command>{ac::SetProperty{
+                       address(kCameraNode, kCamera, field("CameraShadowGrade", "upper")), 0.030f}};
+                 }, ac::Error::FieldOutOfDomain});
   out.push_back({Constraint::LocalShadowSelection,
                  [] {
                    return std::vector<ac::Command>{ac::CreateNode{entity(10), 3, {kLight}},
@@ -186,6 +191,12 @@ struct DomainCase {
       camera("CameraFog", "maxOpacity", 1.5f),
       camera("CameraBloom", "strength", 2.0f),
       camera("CameraBloom", "threshold", -1.0f),
+      camera("CameraShadowGrade", "strength", 1.5f),
+      camera("CameraShadowGrade", "lower", -0.01f),
+      camera("CameraShadowGrade", "upper", 1.01f),
+      DomainCase{field("CameraShadowGrade", "mode"),
+                 address(kCameraNode, kCamera, field("CameraShadowGrade", "mode")),
+                 wa::EnumValue{2}, ac::Error::EnumValueOutOfRange},
       DomainCase{field("Light", "kind"), address(kLightNode, kLight, field("Light", "kind")), wa::EnumValue{5},
                  ac::Error::EnumValueOutOfRange},
       DomainCase{field("Light", "castLocalShadow"), address(kLightNode, kLight, field("Light", "castLocalShadow")),

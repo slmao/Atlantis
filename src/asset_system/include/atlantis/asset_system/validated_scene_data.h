@@ -5,6 +5,7 @@
 #include <atlantis/asset_system/scene_types.h>
 #include <atlantis/result.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -65,6 +66,9 @@ class ValidatedSceneData {
   [[nodiscard]] std::optional<AssetGuid> environment() const noexcept { return environment_; }
   [[nodiscard]] std::optional<std::size_t> localShadowLightIndex() const noexcept { return localShadowLightIndex_; }
   [[nodiscard]] std::optional<std::size_t> planarReflectionIndex() const noexcept { return planarReflectionIndex_; }
+  [[nodiscard]] bool hasShadowGrade() const noexcept {
+    return std::ranges::any_of(nodes_, [](const auto& node) { return node.camera && !node.camera->shadowGrade.isDefault(); });
+  }
   // Plan 0047 P17 (ADR-0097 D5): the node's persistent identity. Decoding
   // guarantees one per node, non-nil and unique within the scene.
   [[nodiscard]] const EntityGuid& entityGuid(std::size_t index) const noexcept { return entityGuids_[index]; }

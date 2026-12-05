@@ -28,6 +28,7 @@ using schema::TypeKind;
 static_assert(std::is_standard_layout_v<Transform>);
 static_assert(std::is_standard_layout_v<CameraFog>);
 static_assert(std::is_standard_layout_v<CameraBloom>);
+static_assert(std::is_standard_layout_v<CameraShadowGrade>);
 static_assert(std::is_standard_layout_v<Camera>);
 static_assert(std::is_standard_layout_v<Light>);
 static_assert(std::is_standard_layout_v<Renderable>);
@@ -52,8 +53,9 @@ constexpr FieldDescriptor reference(std::string_view owner, std::string_view nam
           schema::typeId(referenced), flags, static_cast<std::uint32_t>(offset)};
 }
 
-constexpr TypeDescriptor structType(std::string_view name, std::span<const FieldDescriptor> fields) {
-  return {schema::typeId(name), name, TypeKind::Struct, 1, fields, {}};
+constexpr TypeDescriptor structType(std::string_view name, std::span<const FieldDescriptor> fields,
+                                    std::uint32_t version = 1) {
+  return {schema::typeId(name), name, TypeKind::Struct, version, fields, {}};
 }
 
 constexpr TypeDescriptor enumType(std::string_view name, std::span<const EnumConstantDescriptor> constants) {
@@ -62,6 +64,8 @@ constexpr TypeDescriptor enumType(std::string_view name, std::span<const EnumCon
 
 constexpr std::string_view kTransform = "world::Transform";
 constexpr std::string_view kCameraFog = "world::CameraFog";
+constexpr std::string_view kShadowGrade = "world::CameraShadowGrade";
+constexpr std::string_view kShadowGradeSwitch = "world::ShadowGradeSwitch";
 constexpr std::string_view kCameraBloom = "world::CameraBloom";
 constexpr std::string_view kCamera = "world::Camera";
 constexpr std::string_view kLight = "world::Light";
@@ -85,6 +89,17 @@ constexpr std::array kCameraFogFields{
     primitive(kCameraFog, "maxOpacity", PrimitiveKind::Float32, kComponent, offsetof(CameraFog, maxOpacity)),
 };
 
+constexpr std::array kShadowGradeFields{
+    reference(kShadowGrade, "mode", TypeKind::Enum, kShadowGradeSwitch, kComponent, offsetof(CameraShadowGrade, mode)),
+    primitive(kShadowGrade, "strength", PrimitiveKind::Float32, kComponent, offsetof(CameraShadowGrade, strength)),
+    primitive(kShadowGrade, "lower", PrimitiveKind::Float32, kComponent, offsetof(CameraShadowGrade, lower)),
+    primitive(kShadowGrade, "upper", PrimitiveKind::Float32, kComponent, offsetof(CameraShadowGrade, upper)),
+};
+constexpr std::array kShadowGradeConstants{
+    EnumConstantDescriptor{"Off", static_cast<std::int64_t>(ShadowGradeSwitch::Off)},
+    EnumConstantDescriptor{"On", static_cast<std::int64_t>(ShadowGradeSwitch::On)},
+};
+
 constexpr std::array kCameraBloomFields{
     primitive(kCameraBloom, "strength", PrimitiveKind::Float32, kComponent, offsetof(CameraBloom, strength)),
     primitive(kCameraBloom, "threshold", PrimitiveKind::Float32, kComponent, offsetof(CameraBloom, threshold)),
@@ -98,6 +113,7 @@ constexpr std::array kCameraFields{
               offsetof(Camera, exposureCompensationEv)),
     reference(kCamera, "fog", TypeKind::Struct, kCameraFog, kComponent, offsetof(Camera, fog)),
     reference(kCamera, "bloom", TypeKind::Struct, kCameraBloom, kComponent, offsetof(Camera, bloom)),
+    reference(kCamera, "shadowGrade", TypeKind::Struct, kShadowGrade, kComponent, offsetof(Camera, shadowGrade)),
 };
 
 constexpr std::array kLightFields{
@@ -131,7 +147,8 @@ constexpr std::array kWorldMatrixFields{
 
 constexpr std::array kWorldSchema{
     structType(kTransform, kTransformFields),   structType(kCameraFog, kCameraFogFields),
-    structType(kCameraBloom, kCameraBloomFields), structType(kCamera, kCameraFields),
+    structType(kCameraBloom, kCameraBloomFields), structType(kCamera, kCameraFields, 2),
+    structType(kShadowGrade, kShadowGradeFields), enumType(kShadowGradeSwitch, kShadowGradeConstants),
     structType(kLight, kLightFields),           enumType(kLightKind, kLightKindConstants),
     structType(kRenderable, kRenderableFields), structType(kWorldMatrix, kWorldMatrixFields),
 };

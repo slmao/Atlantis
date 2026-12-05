@@ -1,9 +1,9 @@
 # Plan 0166 — Optional Camera Shadow Grading
 
 - **Spec:** [Spec 0166](../specs/0166-camera-shadow-grading.md)
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Codex
-- **Joint Human Review:** Pending explicit implementation authorization, [ADR 0209](../adr/0209-camera-owned-shadow-grading-in-output-transform.md) acceptance, and proposal merge.
+- **Joint Human Review:** Maintainer confirmed joint approval of Spec 0166, Plan 0166 and ADR 0209 and authorized implementation on 2026-12-05 after [PR #497](https://github.com/slmao/Atlantis/pull/497) merged as `3c760d95`. The maintainer limited timings to the formal Windows gate.
 
 ## Objective
 

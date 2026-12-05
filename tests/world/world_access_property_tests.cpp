@@ -132,7 +132,7 @@ void roundTripEveryLeafOf() {
 
 TEST_CASE("world access: the World components have exactly 24 leaf fields", "[world][access]") {
   // Transform 3, Camera 4 + fog 5 + bloom 2, Light 4, Renderable 2, WorldMatrix 4.
-  CHECK(allLeaves().size() == 24);
+  CHECK(allLeaves().size() == 28);
 }
 
 TEST_CASE("world access: every leaf of every World component round-trips through the accessor, leaving the "

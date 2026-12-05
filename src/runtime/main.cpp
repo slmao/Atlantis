@@ -353,6 +353,10 @@ int main(int argc, char** argv) {
       std::string(ATLANTIS_RUNTIME_SHADOW_CAST_SHADER_DIR) + "/shadow_cast.frag.spv";
   config.shadowCastFragmentShaderReflectionPath =
       std::string(ATLANTIS_RUNTIME_SHADOW_CAST_SHADER_DIR) + "/shadow_cast.frag.refl.json";
+  config.shadowGradeUnormFragmentSpirvPath =
+      std::string(ATLANTIS_RUNTIME_OUTPUT_TRANSFORM_UNORM_SHADER_DIR) + "/shadow_grade_unorm.frag.spv";
+  config.shadowGradeSrgbFragmentSpirvPath =
+      std::string(ATLANTIS_RUNTIME_OUTPUT_TRANSFORM_SRGB_SHADER_DIR) + "/shadow_grade_srgb.frag.spv";
   config.outputTransformUnormVertexShaderSpirvPath =
       std::string(ATLANTIS_RUNTIME_OUTPUT_TRANSFORM_UNORM_SHADER_DIR) + "/output_transform_unorm.vert.spv";
   config.outputTransformUnormVertexShaderReflectionPath =

@@ -22,6 +22,7 @@ using schema::typeId;
 constexpr std::string_view kTransform = "asset_system::scene::Transform";
 constexpr std::string_view kCamera = "asset_system::scene::Camera";
 constexpr std::string_view kCameraFog = "asset_system::scene::CameraFog";
+constexpr std::string_view kShadowGrade = "asset_system::scene::CameraShadowGrade";
 constexpr std::string_view kCameraBloom = "asset_system::scene::CameraBloom";
 constexpr std::string_view kRenderable = "asset_system::scene::Renderable";
 constexpr std::string_view kLight = "asset_system::scene::Light";
@@ -68,6 +69,10 @@ constexpr std::array kDomains{
     closed(kCameraFog, "maxOpacity", 0.0f, 1.0f),
     closed(kCameraBloom, "strength", 0.0f, 1.0f),
     atLeast(kCameraBloom, "threshold", 0.0f),
+    of(kShadowGrade, "mode", DomainKind::Enumerated),
+    closed(kShadowGrade, "strength", 0.0f, 1.0f),
+    closed(kShadowGrade, "lower", 0.0f, 1.0f),
+    closed(kShadowGrade, "upper", 0.0f, 1.0f),
     of(kLight, "kind", DomainKind::Enumerated),
     closed(kLight, "color", 0.0f, 1.0f),
     atLeast(kLight, "intensity", 0.0f),
@@ -93,6 +98,7 @@ constexpr std::array kConstraints{
     ConstraintRule{Constraint::MaxDirectionalLights, 1},
     ConstraintRule{Constraint::MaxPointLights, kMaxPointLightsPerScene},
     ConstraintRule{Constraint::LocalShadowSelection},
+    ConstraintRule{Constraint::ShadowGradeRange},
     ConstraintRule{Constraint::PlanarReflectionSelection},
     ConstraintRule{Constraint::InvalidNodeName, kMaxNodeNameBytes},
 };
@@ -246,6 +252,7 @@ std::string_view toString(Constraint constraint) noexcept {
     case Constraint::MaxDirectionalLights: return "MaxDirectionalLights";
     case Constraint::MaxPointLights: return "MaxPointLights";
     case Constraint::PlanarReflectionSelection: return "PlanarReflectionSelection";
+    case Constraint::ShadowGradeRange: return "ShadowGradeRange";
     case Constraint::LocalShadowSelection: return "LocalShadowSelection";
     case Constraint::InvalidNodeName: return "InvalidNodeName";
   }

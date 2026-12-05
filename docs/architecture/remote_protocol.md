@@ -837,7 +837,7 @@ RayHit       {"entity":"<E>","distance":<float>}
 ```
 
 When available, `exposureCompensationEv` is the finite numeric compensation
-used by the active camera's output transform, including when the viewport
+used by the active camera's output transform. The camera's optional shadow grade follows the same active-camera ownership, including when the viewport
 override supplies pose and lens. Omission means unavailable, commonly on
 older Runtime builds. A reported zero is an exposure value. See
 [ADR-0180](../adr/0180-shared-frame-report-exposure.md).

@@ -42,8 +42,17 @@ Sampler2D hdrColorSampler;
 // the exposure multiplier, already computed once per frame in C++
 // (exp2(exposureCompensationEv), Renderer::drawFrame()) -- this
 // shader never computes exp2() itself, only the one multiply below.
+#if defined(ATLANTIS_SHADOW_GRADE)
+#include "../common/shadow_grade.slang"
+#endif
+
 struct ExposurePushConstants {
     float exposureMultiplier;
+#if defined(ATLANTIS_SHADOW_GRADE)
+    float strength;
+    float lower;
+    float upper;
+#endif
 };
 [[vk::push_constant]]
 ConstantBuffer<ExposurePushConstants> exposurePushConstants;
@@ -70,6 +79,10 @@ float4 fragmentMain(Varying input) : SV_Target {
     float3 linearColor = max(hdrColor.rgb, float3(0.0, 0.0, 0.0));
     float3 exposedColor = linearColor * exposurePushConstants.exposureMultiplier;
     float3 tonemapped = exposedColor / (float3(1.0, 1.0, 1.0) + exposedColor);
+#if defined(ATLANTIS_SHADOW_GRADE)
+    tonemapped = applyShadowGrade(tonemapped, exposurePushConstants.strength,
+                                 exposurePushConstants.lower, exposurePushConstants.upper);
+#endif
 
     // ADR-0068 D-6: the exact piecewise sRGB transfer function -- never
     // a pow(x, 1/2.2) approximation.

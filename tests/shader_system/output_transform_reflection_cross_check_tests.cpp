@@ -29,6 +29,7 @@ struct ShaderVariant {
   const char* name;
   const char* outputDirectory;
   const char* artifactStem;
+  std::uint32_t pushBytes = 4;
 };
 
 [[nodiscard]] std::vector<DescriptorBinding> contractForStage(ShaderStage stage) {
@@ -41,11 +42,13 @@ struct ShaderVariant {
 
 }  // namespace
 
-TEST_CASE("Both output-transform variants' real reflection matches the shared C++ descriptor contract",
+TEST_CASE("All output-transform variants' real reflection matches the shared C++ descriptor contract",
           "[shader_system][output_transform][reflection]") {
   const std::array variants = {
       ShaderVariant{"unorm", ATLANTIS_OUTPUT_TRANSFORM_UNORM_SHADER_DIR, "output_transform_unorm"},
       ShaderVariant{"srgb", ATLANTIS_OUTPUT_TRANSFORM_SRGB_SHADER_DIR, "output_transform_srgb"},
+      ShaderVariant{"graded unorm", ATLANTIS_OUTPUT_TRANSFORM_UNORM_SHADER_DIR, "shadow_grade_unorm", 16},
+      ShaderVariant{"graded srgb", ATLANTIS_OUTPUT_TRANSFORM_SRGB_SHADER_DIR, "shadow_grade_srgb", 16},
   };
 
   const std::vector<DescriptorBinding> vertexContract = contractForStage(ShaderStage::Vertex);
@@ -63,7 +66,7 @@ TEST_CASE("Both output-transform variants' real reflection matches the shared C+
       // entry -- confirmed by a real slangc compile, not a guess; see
       // compile_and_validate.cpp's own identical expectation.
       const std::vector<PushConstantRange> expectedVertexPushConstants = {
-          PushConstantRange{.offsetBytes = 0, .sizeBytes = 4, .stage = ShaderStage::Vertex}};
+          PushConstantRange{.offsetBytes = 0, .sizeBytes = variant.pushBytes, .stage = ShaderStage::Vertex}};
       CHECK(vertexResult.value().pushConstantRanges == expectedVertexPushConstants);
       CHECK(validateDescriptorContract(vertexResult.value(), vertexContract).isOk());
 
@@ -74,7 +77,7 @@ TEST_CASE("Both output-transform variants' real reflection matches the shared C+
       // The real, genuinely-used entry -- fragmentMain reads
       // exposurePushConstants.exposureMultiplier.
       const std::vector<PushConstantRange> expectedFragmentPushConstants = {
-          PushConstantRange{.offsetBytes = 0, .sizeBytes = 4, .stage = ShaderStage::Fragment}};
+          PushConstantRange{.offsetBytes = 0, .sizeBytes = variant.pushBytes, .stage = ShaderStage::Fragment}};
       CHECK(fragmentResult.value().pushConstantRanges == expectedFragmentPushConstants);
       CHECK(validateDescriptorContract(fragmentResult.value(), fragmentContract).isOk());
     }

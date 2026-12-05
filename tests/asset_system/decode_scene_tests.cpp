@@ -978,3 +978,24 @@ TEST_CASE("decodeSceneArtifact independently re-validates a camera's bloom slot,
     }
   }
 }
+
+TEST_CASE("shadow grade persists while Off and legacy artifacts keep their camera defaults",
+          "[asset_system][scene][shadow_grade]") {
+  auto node = fogCameraNode();
+  const auto legacy = decodeSceneArtifact(encodeSceneArtifact({node}, {std::nullopt}, 0, testEntityGuids(1)));
+  REQUIRE(legacy.isOk());
+  CHECK(legacy.value().nodes[0].camera->shadowGrade.isDefault());
+
+  node.camera->shadowGrade = {false, 0.82f, 0.030f, 0.110f};
+  auto bytes = encodeSceneArtifact({node}, {std::nullopt}, 0, testEntityGuids(1));
+  const auto decoded = decodeSceneArtifact(bytes);
+  REQUIRE(decoded.isOk());
+  const auto& grade = decoded.value().nodes[0].camera->shadowGrade;
+  CHECK_FALSE(grade.enabled);
+  CHECK(grade.strength == 0.82f);
+  CHECK(grade.lower == 0.030f);
+  CHECK(grade.upper == 0.110f);
+
+  writeFloatAt(bytes, kSceneArtifactHeaderSizeBytes + kSceneArtifactNodeRecordSizeBytes + 12, grade.lower);
+  CHECK(decodeSceneArtifact(bytes).error() == SceneArtifactDecodeError::NonFiniteValue);
+}

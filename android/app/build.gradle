@@ -79,6 +79,8 @@ def namedAssetRelativePaths = [
   'shaders/output_transform_srgb/output_transform_srgb.vert.refl.json',
   'shaders/output_transform_srgb/output_transform_srgb.frag.spv',
   'shaders/output_transform_srgb/output_transform_srgb.frag.refl.json',
+  'shaders/output_transform_unorm/shadow_grade_unorm.frag.spv',
+  'shaders/output_transform_srgb/shadow_grade_srgb.frag.spv',
   // Plan 0044 Milestone 1 (ruling O5): the three bloom shader pairs.
   'shaders/bloom_downsample/bloom_downsample.vert.spv',
   'shaders/bloom_downsample/bloom_downsample.vert.refl.json',

@@ -167,15 +167,17 @@ TEST_CASE("scene semantic types: CameraBloom", "[asset_system][schema][scene]") 
 }
 
 TEST_CASE("scene semantic types: Camera", "[asset_system][schema][scene]") {
-  [[maybe_unused]] const auto& [fovYRadians, nearZ, farZ, exposureCompensationEv, fog, bloom] = Camera{};
+  [[maybe_unused]] const auto& [fovYRadians, nearZ, farZ, exposureCompensationEv, fog, bloom, shadowGrade] = Camera{};
   const TypeDescriptor& type = requireType("asset_system::scene::Camera");
-  CHECK(type.fields.size() == 6);
+  CHECK(type.fields.size() == 7);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, fovYRadians), kData);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, nearZ), kData);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, farZ), kData);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, exposureCompensationEv), kData);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, fog), kData);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, bloom), kData);
+  CHECK(type.fields.back().name == "shadowGrade");
+  CHECK(type.fields.back().type == atlantis::schema::typeId("asset_system::scene::CameraShadowGrade"));
 }
 
 TEST_CASE("scene semantic types: Light and LightKind", "[asset_system][schema][scene]") {
@@ -216,6 +218,6 @@ TEST_CASE("scene semantic types: descriptor versions", "[asset_system][schema][s
         "asset_system::scene::CameraBloom", "asset_system::scene::Renderable", "asset_system::scene::Light",
         "asset_system::scene::LightKind"}) {
     INFO(name);
-    CHECK(requireType(name).schemaVersion == (name == "asset_system::scene::Renderable" ? 2U : 1U));
+    CHECK(requireType(name).schemaVersion == ((name == "asset_system::scene::Renderable" || name == "asset_system::scene::Camera") ? 2U : 1U));
   }
 }

@@ -49,7 +49,9 @@ void expectAligned(std::string_view worldName, std::string_view sceneName) {
   const TypeDescriptor& scene = find(atlantis::asset_system::assetSystemSchema(), sceneName);
   INFO(worldName << " vs " << sceneName);
   REQUIRE(world.kind == scene.kind);
-  REQUIRE(world.fields.size() == scene.fields.size());
+  // Scene-only receiver and caster choices are extracted by Runtime.
+  const bool sceneOnlySelection = worldName == "world::Light" || worldName == "world::Renderable";
+  REQUIRE(world.fields.size() + (sceneOnlySelection ? 1U : 0U) == scene.fields.size());
   for (std::size_t i = 0; i < world.fields.size(); ++i) {
     const auto& w = world.fields[i];
     const auto& s = scene.fields[i];
@@ -83,6 +85,8 @@ TEST_CASE("scene semantic types align with World's by name, order and kind", "[w
   expectAligned("world::CameraFog", "asset_system::scene::CameraFog");
   expectAligned("world::CameraBloom", "asset_system::scene::CameraBloom");
   expectAligned("world::Camera", "asset_system::scene::Camera");
+  expectAligned("world::CameraShadowGrade", "asset_system::scene::CameraShadowGrade");
+  expectAligned("world::ShadowGradeSwitch", "asset_system::scene::ShadowGradeSwitch");
   expectAligned("world::Light", "asset_system::scene::Light");
   expectAligned("world::LightKind", "asset_system::scene::LightKind");
   expectAligned("world::Renderable", "asset_system::scene::Renderable");

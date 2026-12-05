@@ -183,6 +183,10 @@ void android_main(struct android_app* app) {
     static_cast<void>(extractAsset(assetManager, internalDataPath, base + ".vert.spv"));
     static_cast<void>(extractAsset(assetManager, internalDataPath, base + ".frag.spv"));
   }
+  config.shadowGradeUnormFragmentSpirvPath = extractAsset(
+      assetManager, internalDataPath, "shaders/output_transform_unorm/shadow_grade_unorm.frag.spv");
+  config.shadowGradeSrgbFragmentSpirvPath = extractAsset(
+      assetManager, internalDataPath, "shaders/output_transform_srgb/shadow_grade_srgb.frag.spv");
   config.outputTransformUnormVertexShaderSpirvPath = extractAsset(
       assetManager, internalDataPath, "shaders/output_transform_unorm/output_transform_unorm.vert.spv");
   config.outputTransformUnormVertexShaderReflectionPath = extractAsset(

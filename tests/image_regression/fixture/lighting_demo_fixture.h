@@ -5,6 +5,7 @@
 #include <atlantis/asset_system/texture_types.h>
 #include <atlantis/renderer/material.h>
 #include <atlantis/renderer/mesh.h>
+#include <atlantis/renderer/renderer.h>
 #include <atlantis/result.h>
 #include <atlantis/rhi/buffer.h>
 #include <atlantis/rhi/device.h>
@@ -141,7 +142,7 @@ enum class LightingDemoSetupError {
 // atlantis::runtime::BootstrapConfig directly, mirroring
 // setUpMaterialDemoFixture()'s own identical convention.
 [[nodiscard]] atlantis::Result<LightingDemoFixture, LightingDemoSetupError> setUpLightingDemoFixture(
-    const atlantis::runtime::BootstrapConfig& config);
+    const atlantis::runtime::BootstrapConfig& config, atlantis::rhi::Format format = kLightingDemoColorFormat);
 
 enum class LightingDemoRenderError {
   AcquireFailed,
@@ -166,6 +167,6 @@ enum class LightingDemoRenderError {
 // that call's GPU work has finished before this call's own CPU writes
 // begin -- see this fixture's own .cpp for the exact call order.
 [[nodiscard]] atlantis::Result<PixelBuffer, LightingDemoRenderError> renderLightingDemoFrame(
-    LightingDemoFixture& fixture);
+    LightingDemoFixture& fixture, const atlantis::renderer::ShadowGradeOutput* shadowGrade = nullptr);
 
 }  // namespace atlantis::image_regression

@@ -11,6 +11,12 @@
 
 namespace Atlantis.Gameplay.World;
 
+public enum ShadowGradeSwitch : long
+{
+    Off = 0,
+    On = 1,
+}
+
 public enum LightKind : long
 {
     Directional = 0,
@@ -75,6 +81,7 @@ public record struct Camera : global::Atlantis.Gameplay.IEditableComponent<Camer
     public float ExposureCompensationEv;
     public global::Atlantis.Gameplay.World.CameraFog Fog;
     public global::Atlantis.Gameplay.World.CameraBloom Bloom;
+    public global::Atlantis.Gameplay.World.CameraShadowGrade ShadowGrade;
 
     private static readonly global::Atlantis.Gameplay.FieldId[] LeafIds =
     {
@@ -89,6 +96,10 @@ public record struct Camera : global::Atlantis.Gameplay.IEditableComponent<Camer
         new(0x577E84AE44116815UL),  // Camera.fog.maxOpacity
         new(0xF32F11E79783FDDEUL),  // Camera.bloom.strength
         new(0xCD2769C83352BF16UL),  // Camera.bloom.threshold
+        new(0x9128CB5BA9A6BBA4UL),  // Camera.shadowGrade.mode
+        new(0xCEA016EE5B0B389EUL),  // Camera.shadowGrade.strength
+        new(0x74B68CA6EF3F42B8UL),  // Camera.shadowGrade.lower
+        new(0xB491CFACF9BEFACDUL),  // Camera.shadowGrade.upper
     };
 
     static global::Atlantis.Gameplay.TypeBinding global::Atlantis.Gameplay.IComponent<Camera>.Binding => Bindings.Types[3];
@@ -109,6 +120,10 @@ public record struct Camera : global::Atlantis.Gameplay.IEditableComponent<Camer
         output[8] = global::Atlantis.Gameplay.Leaf.F32(value.Fog.MaxOpacity);
         output[9] = global::Atlantis.Gameplay.Leaf.F32(value.Bloom.Strength);
         output[10] = global::Atlantis.Gameplay.Leaf.F32(value.Bloom.Threshold);
+        output[11] = global::Atlantis.Gameplay.Leaf.Enum<global::Atlantis.Gameplay.World.ShadowGradeSwitch>(value.ShadowGrade.Mode);
+        output[12] = global::Atlantis.Gameplay.Leaf.F32(value.ShadowGrade.Strength);
+        output[13] = global::Atlantis.Gameplay.Leaf.F32(value.ShadowGrade.Lower);
+        output[14] = global::Atlantis.Gameplay.Leaf.F32(value.ShadowGrade.Upper);
     }
 
     static bool global::Atlantis.Gameplay.IComponent<Camera>.TryRead(global::System.ReadOnlySpan<global::Atlantis.Gameplay.PropertyValue> input, out Camera value)
@@ -125,8 +140,20 @@ public record struct Camera : global::Atlantis.Gameplay.IEditableComponent<Camer
         if (!global::Atlantis.Gameplay.Leaf.TryF32(input[8], out value.Fog.MaxOpacity)) return false;
         if (!global::Atlantis.Gameplay.Leaf.TryF32(input[9], out value.Bloom.Strength)) return false;
         if (!global::Atlantis.Gameplay.Leaf.TryF32(input[10], out value.Bloom.Threshold)) return false;
+        if (!global::Atlantis.Gameplay.Leaf.TryEnum<global::Atlantis.Gameplay.World.ShadowGradeSwitch>(input[11], out value.ShadowGrade.Mode)) return false;
+        if (!global::Atlantis.Gameplay.Leaf.TryF32(input[12], out value.ShadowGrade.Strength)) return false;
+        if (!global::Atlantis.Gameplay.Leaf.TryF32(input[13], out value.ShadowGrade.Lower)) return false;
+        if (!global::Atlantis.Gameplay.Leaf.TryF32(input[14], out value.ShadowGrade.Upper)) return false;
         return true;
     }
+}
+
+public record struct CameraShadowGrade
+{
+    public global::Atlantis.Gameplay.World.ShadowGradeSwitch Mode;
+    public float Strength;
+    public float Lower;
+    public float Upper;
 }
 
 public record struct Light : global::Atlantis.Gameplay.IEditableComponent<Light>
@@ -144,7 +171,7 @@ public record struct Light : global::Atlantis.Gameplay.IEditableComponent<Light>
         new(0xAA7C73E95660D0C6UL),  // Light.range
     };
 
-    static global::Atlantis.Gameplay.TypeBinding global::Atlantis.Gameplay.IComponent<Light>.Binding => Bindings.Types[4];
+    static global::Atlantis.Gameplay.TypeBinding global::Atlantis.Gameplay.IComponent<Light>.Binding => Bindings.Types[6];
     static global::Atlantis.Gameplay.TypeBinding[] global::Atlantis.Gameplay.IComponent<Light>.Module => Bindings.Types;
     static global::Atlantis.Gameplay.FieldId[] global::Atlantis.Gameplay.IComponent<Light>.Leaves => LeafIds;
     static bool global::Atlantis.Gameplay.IComponent<Light>.AllEditable => true;
@@ -179,7 +206,7 @@ public record struct Renderable : global::Atlantis.Gameplay.IEditableComponent<R
         new(0x145FEC67680BBB4AUL),  // Renderable.materialAsset
     };
 
-    static global::Atlantis.Gameplay.TypeBinding global::Atlantis.Gameplay.IComponent<Renderable>.Binding => Bindings.Types[6];
+    static global::Atlantis.Gameplay.TypeBinding global::Atlantis.Gameplay.IComponent<Renderable>.Binding => Bindings.Types[8];
     static global::Atlantis.Gameplay.TypeBinding[] global::Atlantis.Gameplay.IComponent<Renderable>.Module => Bindings.Types;
     static global::Atlantis.Gameplay.FieldId[] global::Atlantis.Gameplay.IComponent<Renderable>.Leaves => LeafIds;
     static bool global::Atlantis.Gameplay.IComponent<Renderable>.AllEditable => true;
@@ -214,7 +241,7 @@ public record struct WorldMatrix : global::Atlantis.Gameplay.IEditableComponent<
         new(0x89FF1163E5B30AA1UL),  // WorldMatrix.column3
     };
 
-    static global::Atlantis.Gameplay.TypeBinding global::Atlantis.Gameplay.IComponent<WorldMatrix>.Binding => Bindings.Types[7];
+    static global::Atlantis.Gameplay.TypeBinding global::Atlantis.Gameplay.IComponent<WorldMatrix>.Binding => Bindings.Types[9];
     static global::Atlantis.Gameplay.TypeBinding[] global::Atlantis.Gameplay.IComponent<WorldMatrix>.Module => Bindings.Types;
     static global::Atlantis.Gameplay.FieldId[] global::Atlantis.Gameplay.IComponent<WorldMatrix>.Leaves => LeafIds;
     static bool global::Atlantis.Gameplay.IComponent<WorldMatrix>.AllEditable => true;
@@ -281,6 +308,17 @@ public static class Fields
                 new(new global::Atlantis.Gameplay.TypeId(0x8EEDA43EA50D5544UL), new global::Atlantis.Gameplay.FieldId(0xF32F11E79783FDDEUL), "Camera.bloom.strength", global::Atlantis.Gameplay.Leaf.F32, global::Atlantis.Gameplay.Leaf.TryF32);
             public static readonly global::Atlantis.Gameplay.Field<global::Atlantis.Gameplay.World.Camera, float> Threshold =
                 new(new global::Atlantis.Gameplay.TypeId(0x8EEDA43EA50D5544UL), new global::Atlantis.Gameplay.FieldId(0xCD2769C83352BF16UL), "Camera.bloom.threshold", global::Atlantis.Gameplay.Leaf.F32, global::Atlantis.Gameplay.Leaf.TryF32);
+        }
+        public static class ShadowGrade
+        {
+            public static readonly global::Atlantis.Gameplay.Field<global::Atlantis.Gameplay.World.Camera, global::Atlantis.Gameplay.World.ShadowGradeSwitch> Mode =
+                new(new global::Atlantis.Gameplay.TypeId(0x8EEDA43EA50D5544UL), new global::Atlantis.Gameplay.FieldId(0x9128CB5BA9A6BBA4UL), "Camera.shadowGrade.mode", global::Atlantis.Gameplay.Leaf.Enum<global::Atlantis.Gameplay.World.ShadowGradeSwitch>, global::Atlantis.Gameplay.Leaf.TryEnum<global::Atlantis.Gameplay.World.ShadowGradeSwitch>);
+            public static readonly global::Atlantis.Gameplay.Field<global::Atlantis.Gameplay.World.Camera, float> Strength =
+                new(new global::Atlantis.Gameplay.TypeId(0x8EEDA43EA50D5544UL), new global::Atlantis.Gameplay.FieldId(0xCEA016EE5B0B389EUL), "Camera.shadowGrade.strength", global::Atlantis.Gameplay.Leaf.F32, global::Atlantis.Gameplay.Leaf.TryF32);
+            public static readonly global::Atlantis.Gameplay.Field<global::Atlantis.Gameplay.World.Camera, float> Lower =
+                new(new global::Atlantis.Gameplay.TypeId(0x8EEDA43EA50D5544UL), new global::Atlantis.Gameplay.FieldId(0x74B68CA6EF3F42B8UL), "Camera.shadowGrade.lower", global::Atlantis.Gameplay.Leaf.F32, global::Atlantis.Gameplay.Leaf.TryF32);
+            public static readonly global::Atlantis.Gameplay.Field<global::Atlantis.Gameplay.World.Camera, float> Upper =
+                new(new global::Atlantis.Gameplay.TypeId(0x8EEDA43EA50D5544UL), new global::Atlantis.Gameplay.FieldId(0xB491CFACF9BEFACDUL), "Camera.shadowGrade.upper", global::Atlantis.Gameplay.Leaf.F32, global::Atlantis.Gameplay.Leaf.TryF32);
         }
     }
 
@@ -351,7 +389,7 @@ public static class Bindings
             },
             global::System.Array.Empty<global::Atlantis.Gameplay.EnumConstantBinding>(),
             false),
-        new("world::Camera", new global::Atlantis.Gameplay.TypeId(0x8EEDA43EA50D5544UL), global::Atlantis.Gameplay.TypeKind.Struct, 1u,
+        new("world::Camera", new global::Atlantis.Gameplay.TypeId(0x8EEDA43EA50D5544UL), global::Atlantis.Gameplay.TypeKind.Struct, 2u,
             new global::Atlantis.Gameplay.FieldBinding[]
             {
                 new("fovYRadians", new global::Atlantis.Gameplay.FieldId(0xCAFC291D84EC892EUL), global::Atlantis.Gameplay.TypeKind.Primitive, global::Atlantis.Gameplay.PrimitiveKind.Float32, new global::Atlantis.Gameplay.TypeId(0x0000000000000000UL), false, true),
@@ -360,9 +398,28 @@ public static class Bindings
                 new("exposureCompensationEv", new global::Atlantis.Gameplay.FieldId(0xDEB0A07E14E61AF6UL), global::Atlantis.Gameplay.TypeKind.Primitive, global::Atlantis.Gameplay.PrimitiveKind.Float32, new global::Atlantis.Gameplay.TypeId(0x0000000000000000UL), false, true),
                 new("fog", new global::Atlantis.Gameplay.FieldId(0xED3FC7774AB00666UL), global::Atlantis.Gameplay.TypeKind.Struct, global::Atlantis.Gameplay.PrimitiveKind.UInt64, new global::Atlantis.Gameplay.TypeId(0x05BBCAF7360109C4UL), false, true),
                 new("bloom", new global::Atlantis.Gameplay.FieldId(0x3380A8B790C54669UL), global::Atlantis.Gameplay.TypeKind.Struct, global::Atlantis.Gameplay.PrimitiveKind.UInt64, new global::Atlantis.Gameplay.TypeId(0x51F9E89DD8AADCB7UL), false, true),
+                new("shadowGrade", new global::Atlantis.Gameplay.FieldId(0x8057521AAC829291UL), global::Atlantis.Gameplay.TypeKind.Struct, global::Atlantis.Gameplay.PrimitiveKind.UInt64, new global::Atlantis.Gameplay.TypeId(0x954BE34A2CC11EF7UL), false, true),
             },
             global::System.Array.Empty<global::Atlantis.Gameplay.EnumConstantBinding>(),
             false),
+        new("world::CameraShadowGrade", new global::Atlantis.Gameplay.TypeId(0x954BE34A2CC11EF7UL), global::Atlantis.Gameplay.TypeKind.Struct, 1u,
+            new global::Atlantis.Gameplay.FieldBinding[]
+            {
+                new("mode", new global::Atlantis.Gameplay.FieldId(0x9128CB5BA9A6BBA4UL), global::Atlantis.Gameplay.TypeKind.Enum, global::Atlantis.Gameplay.PrimitiveKind.UInt64, new global::Atlantis.Gameplay.TypeId(0x10B9AA627E72E726UL), false, true),
+                new("strength", new global::Atlantis.Gameplay.FieldId(0xCEA016EE5B0B389EUL), global::Atlantis.Gameplay.TypeKind.Primitive, global::Atlantis.Gameplay.PrimitiveKind.Float32, new global::Atlantis.Gameplay.TypeId(0x0000000000000000UL), false, true),
+                new("lower", new global::Atlantis.Gameplay.FieldId(0x74B68CA6EF3F42B8UL), global::Atlantis.Gameplay.TypeKind.Primitive, global::Atlantis.Gameplay.PrimitiveKind.Float32, new global::Atlantis.Gameplay.TypeId(0x0000000000000000UL), false, true),
+                new("upper", new global::Atlantis.Gameplay.FieldId(0xB491CFACF9BEFACDUL), global::Atlantis.Gameplay.TypeKind.Primitive, global::Atlantis.Gameplay.PrimitiveKind.Float32, new global::Atlantis.Gameplay.TypeId(0x0000000000000000UL), false, true),
+            },
+            global::System.Array.Empty<global::Atlantis.Gameplay.EnumConstantBinding>(),
+            false),
+        new("world::ShadowGradeSwitch", new global::Atlantis.Gameplay.TypeId(0x10B9AA627E72E726UL), global::Atlantis.Gameplay.TypeKind.Enum, 1u,
+            global::System.Array.Empty<global::Atlantis.Gameplay.FieldBinding>(),
+            new global::Atlantis.Gameplay.EnumConstantBinding[]
+            {
+                new("Off", 0L),
+                new("On", 1L),
+            },
+            true),
         new("world::Light", new global::Atlantis.Gameplay.TypeId(0x8325934757106B8DUL), global::Atlantis.Gameplay.TypeKind.Struct, 1u,
             new global::Atlantis.Gameplay.FieldBinding[]
             {

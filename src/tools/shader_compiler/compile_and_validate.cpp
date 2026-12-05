@@ -217,7 +217,8 @@ void logDiagnostics(const std::string& toolLabel, const std::string& diagnostics
     fullContract = pbrAnisotropicIblExpectedDescriptorContract();
   } else if (expectedContract == "pbr-anisotropic-ibl-normal-map") {
     fullContract = pbrAnisotropicIblNormalMapExpectedDescriptorContract();
-  } else if (expectedContract == "output-transform-unorm" || expectedContract == "output-transform-srgb") {
+  } else if (expectedContract == "output-transform-unorm" || expectedContract == "output-transform-srgb" ||
+             expectedContract == "shadow-grade-output") {
     // Plan 0024 Milestone 3 (ADR-0068 D-10): both output-transform
     // variants share the identical descriptor contract -- one function,
     // not two.
@@ -310,8 +311,8 @@ void logDiagnostics(const std::string& toolLabel, const std::string& diagnostics
     // per-draw transform either (Plan 0026 Milestone 4).
   } else if (expectedContract == "output-transform-unorm" || expectedContract == "output-transform-srgb") {
     expected = {PushConstantRange{.offsetBytes = 0, .sizeBytes = 4, .stage = ShaderStage::Vertex}};
-  } else if (expectedContract == "bloom-downsample" || expectedContract == "bloom-upsample" ||
-             expectedContract == "bloom-composite") {
+  } else if (expectedContract == "shadow-grade-output" || expectedContract == "bloom-downsample" ||
+             expectedContract == "bloom-upsample" || expectedContract == "bloom-composite") {
     // Plan 0044 Milestone 1: renderer::Bloom*PushConstants, 16 bytes each.
     expected = {PushConstantRange{.offsetBytes = 0, .sizeBytes = 16, .stage = ShaderStage::Vertex}};
   } else if (expectedContract == "editor-ui") {
@@ -576,6 +577,8 @@ int compileAndValidate(const CompileAndValidateRequest& request) {
   } else if (validationOk && (layoutContract == "output-transform-unorm" ||
                               layoutContract == "output-transform-srgb")) {
     validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 4);
+  } else if (validationOk && layoutContract == "shadow-grade-output") {
+    validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 16);
   } else if (validationOk && layoutContract == "editor-ui") {
     // Plan 0056 P5: the fragment stage reads the texture slot from the same block.
     validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 16);

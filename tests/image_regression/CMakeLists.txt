@@ -175,6 +175,7 @@ target_compile_definitions(atlantis_image_regression_gpu_tests PRIVATE
   # Plan 0024 Milestone 7: LightingDemoFixture's own output-transform
   # Pipeline -- mirrors ATLANTIS_MATERIAL_DEMO_OUTPUT_TRANSFORM_UNORM_SHADER_DIR's
   # own identical need above.
+  ATLANTIS_LIGHTING_DEMO_OUTPUT_TRANSFORM_SRGB_SHADER_DIR="${ATLANTIS_output_transform_srgb_SHADER_OUTPUT_DIR}"
   ATLANTIS_LIGHTING_DEMO_OUTPUT_TRANSFORM_UNORM_SHADER_DIR="${ATLANTIS_output_transform_unorm_SHADER_OUTPUT_DIR}"
   # Plan 0040 Milestone 3: multi_light_demo reuses LightingDemoFixture
   # unchanged (scene paths only; every shader dir is the ATLANTIS_LIGHTING_DEMO_* set).
@@ -431,7 +432,8 @@ add_dependencies(atlantis_image_regression_gpu_tests ${ATLANTIS_minimal_cube_TAR
 # instead precisely because they must resolve identically regardless of
 # which directory ctest (or a human) happens to invoke this executable
 # from.
-add_dependencies(atlantis_image_regression_gpu_tests minimal_mesh_shaders textured_quad_shaders lit_textured_shaders
+add_dependencies(atlantis_image_regression_gpu_tests shadow_grade_unorm_shaders shadow_grade_srgb_shaders
+  output_transform_srgb_shaders minimal_mesh_shaders textured_quad_shaders lit_textured_shaders
   local_shadow_cast_shaders local_shadow_pbr_direct_lit_shaders planar_pbr_direct_lit_shaders
   pbr_direct_lit_shaders pbr_ibl_shaders output_transform_unorm_shaders sky_shaders shadow_cast_shaders
   pbr_ibl_normal_map_shaders pbr_direct_lit_normal_map_shaders pbr_clearcoat_ibl_shaders
