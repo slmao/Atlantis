@@ -637,7 +637,7 @@ void VulkanCommandList::bindTexture(std::uint32_t binding, const atlantis::rhi::
   // (SampledTexture, Sampler) pair already sits at this (descriptor
   // set, binding) slot, however many other sets were touched in between.
   TextureBindingMemo& memo = textureDescriptorMemos_[boundDescriptorSet_][binding];
-  if (imageInfo.imageView != memo.textureView || &vulkanSampler != memo.sampler) {
+  if (&vulkanTexture != memo.colorSource || &vulkanSampler != memo.sampler) {
     VkWriteDescriptorSet write{};
     write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
     write.dstSet = boundDescriptorSet_;
@@ -648,7 +648,7 @@ void VulkanCommandList::bindTexture(std::uint32_t binding, const atlantis::rhi::
 
     vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
   ATL_PROFILE_ADD("descriptor_writes", 1);
-    memo.textureView = imageInfo.imageView;
+    memo.colorSource = &vulkanTexture;
     memo.sampler = &vulkanSampler;
   }
 
@@ -851,7 +851,7 @@ void VulkanCommandList::bindTexture(std::uint32_t binding, const atlantis::rhi::
   }
 
   TextureBindingMemo& memo = textureDescriptorMemos_[boundDescriptorSet_][binding];
-  if (imageInfo.imageView != memo.textureView || &vulkanSampler != memo.sampler) {
+  if (offscreen != memo.colorSource || &vulkanSampler != memo.sampler) {
     VkWriteDescriptorSet write{};
     write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
     write.dstSet = boundDescriptorSet_;
@@ -862,7 +862,7 @@ void VulkanCommandList::bindTexture(std::uint32_t binding, const atlantis::rhi::
 
     vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
     ATL_PROFILE_ADD("descriptor_writes", 1);
-    memo.textureView = imageInfo.imageView;
+    memo.colorSource = offscreen;
     memo.sampler = &vulkanSampler;
   }
   vkCmdBindDescriptorSets(commandBuffer_, VK_PIPELINE_BIND_POINT_GRAPHICS, boundPipelineLayout_, 0, 1,

@@ -332,7 +332,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
             extractCameraWorldPosition(variants.front().camera.worldMatrix), extent, true)
       : std::nullopt;
   struct PreparedAmbientOcclusion {
-    std::vector<renderer::AmbientOcclusionReceiver> receivers;
+    AmbientOcclusionDraws draws;
     std::optional<renderer::AmbientOcclusionInput> input;
   };
   std::vector<PreparedAmbientOcclusion> preparedAo;
@@ -367,7 +367,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     PreparedAmbientOcclusion* ao = nullptr;
     if (variant.camera.camera.ambientOcclusion) {
       auto& prepared = preparedAo[static_cast<std::size_t>(&variant - variants.data())];
-      const auto input = prepareAmbientOcclusion(scratch->ao, prepared.receivers, variant.items, camera, extent,
+      const auto input = prepareAmbientOcclusion(scratch->ao, prepared.draws, variant.items, camera, extent,
                                                  variant.lighting.localShadowPointSlot != 0, true);
       if (input) {
         prepared.input.emplace(*input);
@@ -379,7 +379,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     }
     for (std::size_t index = 0; index < variant.items.size(); ++index) {
       const auto& item = variant.items[index];
-      const auto receiver = ao ? ao->receivers[index].pipeline : nullptr;
+      const auto receiver = ao ? ao->draws.receivers[index].pipeline : nullptr;
       add(receiver ? receiver : variant.lighting.localShadowPointSlot && item.localShadowPipeline
           ? item.localShadowPipeline : &item.material->pipeline());
     }
@@ -1237,9 +1237,9 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
   const std::optional<atlantis::renderer::ViewportOverlayDrawList> overlayList =
       overlay.has_value() ? viewportOverlayDrawList(*overlay, *lastSeenFormat_) : std::nullopt;
   captureAmbientOcclusion_.retire();
-  std::vector<renderer::AmbientOcclusionReceiver> aoReceivers;
+  AmbientOcclusionDraws aoDraws;
   const auto ao = activeCamera->camera.ambientOcclusion
-      ? prepareAmbientOcclusion(captureAmbientOcclusion_, aoReceivers, drawItems, camera.value(), extent,
+      ? prepareAmbientOcclusion(captureAmbientOcclusion_, aoDraws, drawItems, camera.value(), extent,
                                 localShadow.has_value(), false)
       : std::nullopt;
   const atlantis::renderer::FrameEndStates sceneEnd = renderer_.drawFrame(*commandList.value(), *target, *depthTexture_, *cameraBuffer_, drawItems,

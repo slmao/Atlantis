@@ -609,11 +609,15 @@ class RuntimeApplication {
   };
   AmbientOcclusionResources ambientOcclusion_;
   AmbientOcclusionResources captureAmbientOcclusion_;
-  std::vector<renderer::AmbientOcclusionReceiver> ambientOcclusionReceivers_;
+  struct AmbientOcclusionDraws {
+    std::vector<renderer::AmbientOcclusionReceiver> receivers;
+    std::vector<std::uint32_t> depthCasters;
+  };
+  AmbientOcclusionDraws ambientOcclusionDraws_;
   std::unique_ptr<rhi::Pipeline> ambientOcclusionDepthPipeline_;
   std::array<std::unique_ptr<rhi::Pipeline>, 2> ambientOcclusionPipelines_;
   [[nodiscard]] std::optional<renderer::AmbientOcclusionInput> prepareAmbientOcclusion(
-      AmbientOcclusionResources& resources, std::vector<renderer::AmbientOcclusionReceiver>& receivers,
+      AmbientOcclusionResources& resources, AmbientOcclusionDraws& draws,
       std::span<const renderer::DrawItem> items, const CameraMatrices& camera, rhi::Extent2D extent,
       bool localShadow, bool isolated);
   std::filesystem::path localShadowShaderDirectory_;

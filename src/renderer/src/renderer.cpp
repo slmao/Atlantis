@@ -217,12 +217,18 @@ constexpr atlantis::rhi::ClearColorValue kBackgroundClearColor{0.05f, 0.05f, 0.0
 
 enum class DrawView { Main, MainWithPlanar, Reflected };
 
-template <DrawView view, bool useAo = false>
+struct AmbientOcclusionDrawBinding {
+  const AmbientOcclusionInput& input;
+  AmbientOcclusionReceiver receiver;
+};
+
+// The ordinary and reflected draw instantiations have no per-draw AO arguments.
+template <DrawView view, class... AoBinding>
 void drawOne(rhi::CommandList& cmd, const DrawItem& item, rhi::Buffer& cameraUniformBuffer,
              const EnvironmentLighting* environmentLighting, rhi::ShadowMap& shadowMap,
              rhi::Sampler& shadowMapSampler, const LocalShadowInput* localShadow,
-             const PlanarReflectionInput* planar, const AmbientOcclusionInput* ao = nullptr,
-             AmbientOcclusionReceiver receiver = {}) {
+             const PlanarReflectionInput* planar, const AoBinding&... aoBinding) {
+  static_assert(sizeof...(AoBinding) <= 1);
   bool receivesPlanar = false;
   if constexpr (view == DrawView::MainWithPlanar) receivesPlanar = item.planarReceiver;
   const bool receivesLocalShadow = localShadow && item.localShadowPipeline && !receivesPlanar;
@@ -231,8 +237,9 @@ void drawOne(rhi::CommandList& cmd, const DrawItem& item, rhi::Buffer& cameraUni
   } else {
     rhi::Pipeline* pipeline = receivesPlanar ? &planar->receiverPipeline
         : receivesLocalShadow ? item.localShadowPipeline : &item.material->pipeline();
-    if constexpr (useAo) {
-      if (receiver.pipeline && !receivesPlanar) pipeline = receiver.pipeline;
+    if constexpr (sizeof...(AoBinding) != 0) {
+      const auto& ao = (aoBinding, ...);
+      if (ao.receiver.pipeline && !receivesPlanar) pipeline = ao.receiver.pipeline;
     }
     cmd.bindPipeline(*pipeline);
   }
@@ -241,8 +248,11 @@ void drawOne(rhi::CommandList& cmd, const DrawItem& item, rhi::Buffer& cameraUni
   cmd.bindUniformBuffer(receivesPlanar ? planar->receiverCamera : cameraUniformBuffer);
   if (receivesPlanar) cmd.bindTexture(planar->textureBinding, planar->color, planar->sampler);
   if (receivesLocalShadow) cmd.bindTexture(item.localShadowBinding, localShadow->atlas, localShadow->sampler);
-  if constexpr (useAo) {
-    if (receiver.pipeline && !receivesPlanar) cmd.bindTexture(receiver.binding, ao->visibility, ao->sampler);
+  if constexpr (sizeof...(AoBinding) != 0) {
+    const auto& ao = (aoBinding, ...);
+    if (ao.receiver.pipeline && !receivesPlanar) {
+      cmd.bindTexture(ao.receiver.binding, ao.input.visibility, ao.input.sampler);
+    }
   }
   // Spec 0016/D3: an untextured Material (sampledTexture() == nullptr)
   // skips this call entirely -- bindTexture() is never invoked, and
@@ -534,8 +544,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
     builder.setExecute(prepass, [&ao, &cameraUniformBuffer, drawItems](rhi::CommandList& cmd) {
       cmd.bindPipeline(ao.cameraDepth);
       cmd.bindUniformBuffer(cameraUniformBuffer);
-      for (const auto& item : drawItems) {
-        if (item.material->alphaMode() != MaterialAlphaMode::Opaque) continue;
+      for (const auto index : ao.depthCasters) {
+        const auto& item = drawItems[index];
         cmd.bindVertexBuffer(item.mesh->vertexBuffer());
         cmd.bindIndexBuffer(item.mesh->indexBuffer());
         cmd.pushConstant(item.objectToWorld.data(), sizeof(item.objectToWorld));
@@ -603,8 +613,9 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
         drawRegions.onItem(isBlended(item));
 #endif
         if constexpr (useAo) {
-          drawOne<view, true>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap, shadowMapSampler,
-                              localShadow, reflection, ambientOcclusion, ambientOcclusion->receivers[index]);
+          drawOne<view>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap, shadowMapSampler,
+                        localShadow, reflection,
+                        AmbientOcclusionDrawBinding{*ambientOcclusion, ambientOcclusion->receivers[index]});
         } else {
           drawOne<view>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap, shadowMapSampler,
                         localShadow, reflection);

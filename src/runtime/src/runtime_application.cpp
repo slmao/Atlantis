@@ -1835,7 +1835,7 @@ bool RuntimeApplication::prepareLocalShadowPipelines(std::span<DrawItem> items, 
 }
 
 std::optional<renderer::AmbientOcclusionInput> RuntimeApplication::prepareAmbientOcclusion(
-    AmbientOcclusionResources& resources, std::vector<renderer::AmbientOcclusionReceiver>& receivers,
+    AmbientOcclusionResources& resources, AmbientOcclusionDraws& draws,
     std::span<const DrawItem> items, const CameraMatrices& camera, rhi::Extent2D extent,
     bool localShadow, bool isolated) {
   // Window acquisition and the independent capture preflight have already retired prior GPU work.
@@ -1856,13 +1856,22 @@ std::optional<renderer::AmbientOcclusionInput> RuntimeApplication::prepareAmbien
     return {};
   };
   const auto directory = localShadowShaderDirectory_.parent_path() / "ambient_occlusion";
-  receivers.assign(items.size(), {});
+  const auto clip = cameraViewProjection(camera);
+  draws.receivers.assign(items.size(), {});
+  draws.depthCasters.clear();
+  draws.depthCasters.reserve(items.size());
   bool anyReceiver = false;
-  for (std::size_t i = 0; i < items.size(); ++i) {
+  for (std::uint32_t i = 0; i < items.size(); ++i) {
     const auto& item = items[i];
     const auto& material = *item.material;
-    if (material.alphaMode() != renderer::MaterialAlphaMode::Opaque ||
-        material.environmentBinding() != renderer::MaterialEnvironmentBinding::Ibl ||
+    if (material.alphaMode() != renderer::MaterialAlphaMode::Opaque) continue;
+    const auto& bounds = item.mesh->localBounds();
+    // Keep unknown bounds and anything crossing a clip plane. This depth
+    // target never sees geometry wholly outside the actual draw camera.
+    if (!bounds || overlapsPlanarFrustum(clip, item.objectToWorld, bounds->minimum, bounds->maximum)) {
+      draws.depthCasters.push_back(i);
+    }
+    if (material.environmentBinding() != renderer::MaterialEnvironmentBinding::Ibl ||
         material.pushConstantLayout() != renderer::MaterialPushConstantLayout::PbrDirectLit) continue;
     const bool normal = material.normalMapTexture() != nullptr;
     const bool packed = material.metallicRoughnessMap() != nullptr;
@@ -1893,7 +1902,7 @@ std::optional<renderer::AmbientOcclusionInput> RuntimeApplication::prepareAmbien
       if (pipeline.isErr()) return fallback();
       found = cache.emplace(&material, std::move(pipeline.value())).first;
     }
-    receivers[i] = {found->second.get(), binding};
+    draws.receivers[i] = {found->second.get(), binding};
     anyReceiver = true;
   }
   if (!anyReceiver) return {};
@@ -1956,7 +1965,7 @@ std::optional<renderer::AmbientOcclusionInput> RuntimeApplication::prepareAmbien
       {1.0f / p[0], 1.0f / p[5], p[10], p[14]}, {extent.width, extent.height}};
   return renderer::AmbientOcclusionInput{*resources.depth, *resources.halfTarget, *resources.fullTarget,
       *ambientOcclusionDepthPipeline_, *ambientOcclusionPipelines_[0], *ambientOcclusionPipelines_[1],
-      *shadowMapSampler_, constants, receivers};
+      *shadowMapSampler_, constants, draws.receivers, draws.depthCasters};
 }
 
 std::optional<renderer::ShadowGradeOutput> RuntimeApplication::prepareShadowGradeOutput(
@@ -2687,12 +2696,12 @@ void RuntimeApplication::runFrame() {
     if (view) planar.emplace(writePlanarReflection(planarResources_, *view, *cameraBuffer_));
   }
   auto ao = cameraComponent.ambientOcclusion
-      ? prepareAmbientOcclusion(ambientOcclusion_, ambientOcclusionReceivers_, drawItems, extractionResult.value(),
+      ? prepareAmbientOcclusion(ambientOcclusion_, ambientOcclusionDraws_, drawItems, extractionResult.value(),
                                 currentExtent, localShadow.has_value(), false)
       : std::nullopt;
   if (!cameraComponent.ambientOcclusion && (ambientOcclusion_.depth || ambientOcclusion_.unavailable)) {
     ambientOcclusion_.retire();
-    ambientOcclusionReceivers_.clear();
+    ambientOcclusionDraws_ = {};
   }
   ATL_PROFILE_SCOPE_END(extractionZone3);
   ATL_PROFILE_VALUE("renderables_drawn", drawItems.size());

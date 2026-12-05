@@ -55,6 +55,7 @@ struct AmbientOcclusionInput {
   rhi::Sampler& sampler;
   AmbientOcclusionConstants constants;
   std::span<const AmbientOcclusionReceiver> receivers;
+  std::span<const std::uint32_t> depthCasters;
 };
 
 struct ShadowGradeOutput {
