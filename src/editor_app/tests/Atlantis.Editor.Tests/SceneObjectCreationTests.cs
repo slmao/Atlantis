@@ -174,8 +174,24 @@ public static partial class Program
         PropertyValue Camera(string field) => camera.Expected.Components.SelectMany(c => c.Values)
             .Single(v => v.Address == SceneSchema.AddressOf(schema, node, "Camera", field)).Value;
         Check(Camera("fovYRadians").AsFloat32() == MathF.PI / 3 && Camera("nearZ").AsFloat32() == .1f &&
-            Camera("farZ").AsFloat32() == 100 && Camera("exposureCompensationEv").AsFloat32() == 0 &&
-            camera.Expected.Components.Sum(c => c.Values.Count) == 14, "camera sets a valid lens and retains the nested defaults");
+            Camera("farZ").AsFloat32() == 100 && Camera("exposureCompensationEv").AsFloat32() == 0,
+            "camera sets a valid lens and retains the exposure default");
+        var grading = new (string Path, PropertyValue Default)[]
+        {
+            ("Camera.shadowGrade.mode", PropertyValue.FromEnum(0)),
+            ("Camera.shadowGrade.strength", PropertyValue.FromFloat32(0)),
+            ("Camera.shadowGrade.lower", PropertyValue.FromFloat32(0.030f)),
+            ("Camera.shadowGrade.upper", PropertyValue.FromFloat32(0.110f)),
+        };
+        foreach (var field in grading)
+        {
+            Check(SchemaText.TryParsePath(schema, field.Path, out TypeId owner, out SchemaField? leaf, out _),
+                "camera preset schema resolves " + field.Path);
+            var address = new SceneAddress(node, owner, leaf!.Id);
+            Check(camera.Expected.Components.SelectMany(c => c.Values).Single(v => v.Address == address).Value == field.Default &&
+                !camera.Edit.Commands.OfType<SetProperty>().Any(command => command.Address == address),
+                "camera creation tracks the native default without writing " + field.Path);
+        }
         var directional = SceneObjectPresets.Build(schema, SceneObjectPreset.DirectionalLight, node, 4, null)!;
         var point = SceneObjectPresets.Build(schema, SceneObjectPreset.PointLight, node, 4, null)!;
         var angle = SceneSchema.AddressOf(schema, node, "Transform", "localEulerAnglesRadians");
