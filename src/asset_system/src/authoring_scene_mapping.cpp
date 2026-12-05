@@ -42,6 +42,7 @@ namespace {
              c.fog.heightFalloff,
              c.fog.maxOpacity};
   out.bloom = {c.bloom.strength, c.bloom.threshold};
+  out.ambientOcclusion = c.ambientOcclusion ? AmbientOcclusionSwitch::On : AmbientOcclusionSwitch::Off;
   out.shadowGrade = {c.shadowGrade.enabled ? ShadowGradeSwitch::On : ShadowGradeSwitch::Off,
                      c.shadowGrade.strength, c.shadowGrade.lower, c.shadowGrade.upper};
   return out;
@@ -62,6 +63,7 @@ namespace {
   out.fog.maxOpacity = c.fog.maxOpacity;
   out.bloom.strength = c.bloom.strength;
   out.bloom.threshold = c.bloom.threshold;
+  out.ambientOcclusion = c.ambientOcclusion == AmbientOcclusionSwitch::On;
   out.shadowGrade = {c.shadowGrade.mode == ShadowGradeSwitch::On,
                      c.shadowGrade.strength, c.shadowGrade.lower, c.shadowGrade.upper};
   return out;

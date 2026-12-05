@@ -31,6 +31,8 @@ constexpr std::string_view kPrefabBaselineVersionLine = "atlantis_scene_source_v
 constexpr std::string_view kEnvironmentVersionLine = "atlantis_scene_source_version: 11";
 constexpr std::string_view kLocalShadowVersionLine = "atlantis_scene_source_version: 12";
 constexpr std::string_view kPlanarReflectionVersionLine = "atlantis_scene_source_version: 13";
+constexpr std::string_view kAmbientOcclusionVersionLine = "atlantis_scene_source_version: 16";
+constexpr std::string_view kAmbientOcclusionPrefix = "ambient_occlusion=";
 constexpr std::string_view kShadowDepthOffsetVersionLine = "atlantis_scene_source_version: 15";
 constexpr std::string_view kShadowDepthOffsetPrefix = "shadow_depth_offset=";
 constexpr std::string_view kShadowGradeVersionLine = "atlantis_scene_source_version: 14";
@@ -198,12 +200,14 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
                                   lines[lineIndex] != kPrefabVersionLine && lines[lineIndex] != kPrefabBaselineVersionLine &&
                                   lines[lineIndex] != kEnvironmentVersionLine && lines[lineIndex] != kLocalShadowVersionLine &&
                                   lines[lineIndex] != kPlanarReflectionVersionLine && lines[lineIndex] != kShadowGradeVersionLine &&
-                                  lines[lineIndex] != kShadowDepthOffsetVersionLine)) {
+                                  lines[lineIndex] != kShadowDepthOffsetVersionLine &&
+                                  lines[lineIndex] != kAmbientOcclusionVersionLine)) {
     return ResultT::Err(SceneSourceParseError::UnknownSourceVersion);
   }
   const bool legacy = lines[lineIndex] == kLegacyVersionLine;
   const bool hasEnvironment = lines[lineIndex] == kEnvironmentVersionLine;
-  const bool supportsShadowDepthOffset = lines[lineIndex] == kShadowDepthOffsetVersionLine;
+  const bool supportsAmbientOcclusion = lines[lineIndex] == kAmbientOcclusionVersionLine;
+  const bool supportsShadowDepthOffset = supportsAmbientOcclusion || lines[lineIndex] == kShadowDepthOffsetVersionLine;
   const bool supportsShadowGrade = supportsShadowDepthOffset || lines[lineIndex] == kShadowGradeVersionLine;
   const bool supportsPlanarReflection = supportsShadowGrade || lines[lineIndex] == kPlanarReflectionVersionLine;
   const bool supportsLocalShadow = supportsPlanarReflection || lines[lineIndex] == kLocalShadowVersionLine;
@@ -350,9 +354,10 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
     std::vector<std::string_view> fogTokens;
     std::vector<std::string_view> bloomTokens;
     std::vector<std::string_view> shadowGradeTokens;
+    std::optional<bool> ambientOcclusion;
     for (std::size_t t = 11; t < tokens.size(); ++t) {
       if (!hasPrefix(tokens[t], kFogPrefix) && !hasPrefix(tokens[t], kBloomPrefix) &&
-          !hasPrefix(tokens[t], kShadowGradePrefix)) continue;
+          !hasPrefix(tokens[t], kShadowGradePrefix) && !hasPrefix(tokens[t], kAmbientOcclusionPrefix)) continue;
       std::size_t cursor = t;
       if (hasPrefix(tokens[cursor], kFogPrefix)) {
         if (tokens.size() - cursor < kFogGroupTokenCount) {
@@ -371,10 +376,17 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
         cursor += kBloomGroupTokenCount;
       }
       if (cursor < tokens.size() && hasPrefix(tokens[cursor], kShadowGradePrefix)) {
-        if (!supportsShadowGrade || tokens.size() - cursor != kShadowGradeTokenCount)
+        if (!supportsShadowGrade || tokens.size() - cursor < kShadowGradeTokenCount)
           return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
-        shadowGradeTokens.assign(tokens.begin() + static_cast<std::ptrdiff_t>(cursor), tokens.end());
+        const auto first = tokens.begin() + static_cast<std::ptrdiff_t>(cursor);
+        shadowGradeTokens.assign(first, first + kShadowGradeTokenCount);
         cursor += kShadowGradeTokenCount;
+      }
+      if (cursor < tokens.size() && hasPrefix(tokens[cursor], kAmbientOcclusionPrefix)) {
+        const auto value = tokens[cursor++].substr(kAmbientOcclusionPrefix.size());
+        if (!supportsAmbientOcclusion || (value != "0" && value != "1"))
+          return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
+        ambientOcclusion = value == "1";
       }
       if (cursor != tokens.size()) return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
       tokens.resize(t);
@@ -603,6 +615,10 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
       }
     }
 
+    if (ambientOcclusion.has_value()) {
+      if (!node.camera) return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
+      node.camera->ambientOcclusion = *ambientOcclusion;
+    }
     parsed.nodes.push_back(std::move(node));
     ++lineIndex;
   }
@@ -639,7 +655,9 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
 
 std::string serializeSceneSource(const ParsedSceneSource& source) {
   std::string out;
-  if (std::ranges::any_of(source.nodes, [](const auto& node) { return node.light && node.light->shadowDepthOffset != 0.0f; }))
+  if (std::ranges::any_of(source.nodes, [](const auto& node) { return node.camera && node.camera->ambientOcclusion; }))
+    out += kAmbientOcclusionVersionLine;
+  else if (std::ranges::any_of(source.nodes, [](const auto& node) { return node.light && node.light->shadowDepthOffset != 0.0f; }))
     out += kShadowDepthOffsetVersionLine;
   else if (std::ranges::any_of(source.nodes, [](const auto& node) { return node.camera && !node.camera->shadowGrade.isDefault(); }))
     out += kShadowGradeVersionLine;
@@ -742,6 +760,7 @@ std::string serializeSceneSource(const ParsedSceneSource& source) {
         out += std::string(kShadowGradePrefix) + (grade.enabled ? "1" : "0") + ' ' +
                formatFloat(grade.strength) + ' ' + formatFloat(grade.lower) + ' ' + formatFloat(grade.upper);
       }
+      if (node.camera->ambientOcclusion) out += " ambient_occlusion=1";
     } else if (node.light.has_value()) {
       out += ' ';
       out += std::string(kLightPrefix) +

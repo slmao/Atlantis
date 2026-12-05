@@ -178,6 +178,7 @@ public static partial class Program
             "camera sets a valid lens and retains the exposure default");
         var grading = new (string Path, PropertyValue Default)[]
         {
+            ("Camera.ambientOcclusion", PropertyValue.FromEnum(0)),
             ("Camera.shadowGrade.mode", PropertyValue.FromEnum(0)),
             ("Camera.shadowGrade.strength", PropertyValue.FromFloat32(0)),
             ("Camera.shadowGrade.lower", PropertyValue.FromFloat32(0.030f)),

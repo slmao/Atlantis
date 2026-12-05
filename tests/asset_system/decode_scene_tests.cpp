@@ -999,3 +999,26 @@ TEST_CASE("shadow grade persists while Off and legacy artifacts keep their camer
   writeFloatAt(bytes, kSceneArtifactHeaderSizeBytes + kSceneArtifactNodeRecordSizeBytes + 12, grade.lower);
   CHECK(decodeSceneArtifact(bytes).error() == SceneArtifactDecodeError::NonFiniteValue);
 }
+
+TEST_CASE("ambient occlusion is opt-in and preserves legacy camera records", "[asset_system][scene][ambient_occlusion]") {
+  auto node = fogCameraNode();
+  const auto legacyBytes = encodeSceneArtifact({node}, {std::nullopt}, 0, testEntityGuids(1));
+  const auto legacy = decodeSceneArtifact(legacyBytes);
+  REQUIRE(legacy.isOk());
+  REQUIRE(legacy.value().nodes[0].camera.has_value());
+  CHECK_FALSE(legacy.value().nodes[0].camera->ambientOcclusion);
+
+  node.camera->ambientOcclusion = true;
+  node.camera->shadowGrade = {true, 0.5f, 0.03f, 0.11f};
+  auto bytes = encodeSceneArtifact({node}, {std::nullopt}, 0, testEntityGuids(1));
+  const auto on = decodeSceneArtifact(bytes);
+  REQUIRE(on.isOk());
+  REQUIRE(on.value().nodes[0].camera.has_value());
+  CHECK(on.value().nodes[0].camera->ambientOcclusion);
+  CHECK(on.value().nodes[0].camera->shadowGrade.enabled);
+
+  bytes[bytes.size() - 4] = std::byte{2};
+  CHECK(decodeSceneArtifact(bytes).error() == SceneArtifactDecodeError::NonFiniteValue);
+  node.camera = legacy.value().nodes[0].camera;
+  CHECK(encodeSceneArtifact({node}, {std::nullopt}, 0, testEntityGuids(1)) == legacyBytes);
+}

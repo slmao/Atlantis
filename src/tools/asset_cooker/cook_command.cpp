@@ -498,11 +498,15 @@ constexpr std::uint32_t kOcclusionMaterialSourceSchema = 12;
   const bool shadowDepthOffset = std::ranges::any_of(parsed.value().nodes, [](const auto& node) {
     return node.light && node.light->shadowDepthOffset != 0.0f;
   });
-  const auto sourceSchema = shadowDepthOffset ? kSceneShadowDepthOffsetSourceVersion
+  const bool ambientOcclusion = std::ranges::any_of(parsed.value().nodes, [](const auto& node) {
+    return node.camera && node.camera->ambientOcclusion;
+  });
+  const auto sourceSchema = ambientOcclusion ? kSceneAmbientOcclusionSourceVersion
+                           : shadowDepthOffset ? kSceneShadowDepthOffsetSourceVersion
       : shadowGrade ? kSceneShadowGradeSourceVersion : planarReflection ? kScenePlanarReflectionSourceVersion : localShadow ? kSceneLocalShadowSourceVersion
       : (environment ? kSceneEnvironmentSourceVersion : kSceneSourceSchema);
   if (!writeCookFragment(request, CatalogAssetType::Scene, *guid, artifactPath, metadataPath,
-                         sceneArtifactSchema(environment.has_value(), localShadow, planarReflection, shadowGrade, shadowDepthOffset),
+                         sceneArtifactSchema(environment.has_value(), localShadow, planarReflection, shadowGrade, shadowDepthOffset, ambientOcclusion),
                          sourceSchema,
                          sceneDependencies(parsed.value()))) {
     return 1;
