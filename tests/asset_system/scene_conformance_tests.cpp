@@ -608,6 +608,8 @@ TEST_CASE("conformance: every semantic field survives the source and artifact ro
 TEST_CASE("conformance: directional shadow offset composes with existing lighting extensions",
           "[asset_system][scene][conformance]") {
   auto document = baseScene();
+  auto point = document.nodes[kLightNode];
+  point.guid = entity(60);
   auto& light = *document.nodes[kLightNode].light;
   light.kind = scene::LightKind::Directional;
   light.range = 0.0f;
@@ -615,7 +617,6 @@ TEST_CASE("conformance: directional shadow offset composes with existing lightin
   document.nodes[kCameraNode].camera->shadowGrade.mode = scene::ShadowGradeSwitch::On;
   document.nodes[kMeshNode].renderable->planarReflection = scene::PlanarReflectionSwitch::On;
   document.environment = asset(9);
-  auto point = lightNode(60, scene::LightKind::Point);
   point.light->castLocalShadow = scene::LocalShadowSwitch::On;
   document.nodes.push_back(point);
   const auto text = textOf(document);
