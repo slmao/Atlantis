@@ -637,15 +637,17 @@ public static class CodecSuite
         t.Equal(A.Provenance.Imported, Codec.DecodeDocumentInfo(wires["authoring.document.imported"])?.Provenance, "an imported document");
         t.Equal(new A.NodeSummary(parent, null), Codec.DecodeNodeSummary(wires["authoring.node.root"]), "a root node");
 
-        // Every name of every error set is a C# enumerator, in the same order.
-        int index = 0;
-        foreach (A.AuthoringError error in Enum.GetValues<A.AuthoringError>())
+        // Verify both directions against the native-generated refusal cases.
+        const string authoringErrorPrefix = "authoring.error.";
+        var authoringErrors = Enum.GetValues<A.AuthoringError>();
+        foreach (A.AuthoringError error in authoringErrors)
         {
-            string name = "authoring.error." + error;
-            t.Check(wires.ContainsKey(name) && Codec.DecodeAuthoringError(wires[name]) == error, "the refusal " + error);
-            ++index;
+            string name = authoringErrorPrefix + error;
+            t.Check(wires.TryGetValue(name, out JsonValue? wire) && Codec.DecodeAuthoringError(wire) == error,
+                "the refusal " + error);
         }
-        t.Equal(41, index, "the AuthoringError set has the C++ set's 41 names");
+        t.Equal(wires.Keys.Count(name => name.StartsWith(authoringErrorPrefix, StringComparison.Ordinal)),
+            authoringErrors.Length, "the C# AuthoringError set matches the generated C++ set");
         foreach (A.OpenError error in Enum.GetValues<A.OpenError>())
         {
             t.Check(Codec.DecodeOpenError(wires["authoring.open_error." + error]) == error, "the open error " + error);

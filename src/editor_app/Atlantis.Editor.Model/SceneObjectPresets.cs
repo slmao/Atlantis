@@ -106,7 +106,23 @@ public static class SceneObjectPresets
             var fields = new List<(SceneAddress, PropertyValue)>();
             foreach (var leaf in SchemaText.LeavesOf(schema, id).Where(l => (l.Leaf.Flags & FieldFlags.Serializable) != 0))
             {
-                if (!wanted.Remove(leaf.Path, out var entry) || !MatchesField(leaf.Leaf, entry.Value)) return null;
+                if (!wanted.Remove(leaf.Path, out var entry))
+                {
+                    // Defaults belong in the creation snapshot for history verification.
+                    // The native component already supplies them when the node is created.
+                    PropertyValue? defaultValue = leaf.Path switch
+                    {
+                        "Camera.shadowGrade.mode" or "Light.castLocalShadow" or "Renderable.planarReflection"
+                            => PropertyValue.FromEnum(0), // Off
+                        "Camera.shadowGrade.strength" => PropertyValue.FromFloat32(0),
+                        "Camera.shadowGrade.lower" => PropertyValue.FromFloat32(0.030f),
+                        "Camera.shadowGrade.upper" => PropertyValue.FromFloat32(0.110f),
+                        _ => null
+                    };
+                    if (defaultValue is not PropertyValue value) return null;
+                    entry = (value, false);
+                }
+                if (!MatchesField(leaf.Leaf, entry.Value)) return null;
                 var address = new SceneAddress(node, id, leaf.Leaf.Id);
                 fields.Add((address, entry.Value));
                 if (entry.Write) writes.Add(new SetProperty(address, entry.Value));

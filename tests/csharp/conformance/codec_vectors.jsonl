@@ -165,6 +165,7 @@
 {"case":"authoring.error.InvalidSceneEnvironment","type":"AuthoringError","wire":"InvalidSceneEnvironment"}
 {"case":"authoring.error.SceneEnvironmentStaleDocument","type":"AuthoringError","wire":"SceneEnvironmentStaleDocument"}
 {"case":"authoring.error.SceneEnvironmentUnavailable","type":"AuthoringError","wire":"SceneEnvironmentUnavailable"}
+{"case":"authoring.error.InvalidLocalShadowSelection","type":"AuthoringError","wire":"InvalidLocalShadowSelection"}
 {"case":"authoring.open_error.SourceUnreadable","type":"OpenError","wire":"SourceUnreadable"}
 {"case":"authoring.open_error.SourceParseFailed","type":"OpenError","wire":"SourceParseFailed"}
 {"case":"authoring.open_error.SourceInvalid","type":"OpenError","wire":"SourceInvalid"}
