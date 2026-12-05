@@ -78,7 +78,8 @@ public static class SceneObjectPresets
         {
             extra = "Light";
             TypeId? light = SceneSchema.TypeOf(schema, extra);
-            SchemaField? kind = schema.FirstOrDefault(t => t.Id == light)?.Fields.FirstOrDefault(f => f.Name == "kind");
+            SchemaType? lightType = schema.FirstOrDefault(t => t.Id == light);
+            SchemaField? kind = lightType?.Fields.FirstOrDefault(f => f.Name == "kind");
             if (kind is not { Kind: TypeKind.Enum }) return null;
             SchemaConstant? constant = schema.FirstOrDefault(t => t.Id == kind.Type && t.Kind == TypeKind.Enum)?
                 .Constants.FirstOrDefault(c => c.Name == (point ? "Point" : "Directional"));
@@ -87,6 +88,15 @@ public static class SceneObjectPresets
             Vec("Light.color", Vector3.One);
             Float("Light.intensity", 1);
             Float("Light.range", point ? 10 : 0, point);
+            if (lightType?.Fields.FirstOrDefault(f => f.Name == "castLocalShadow") is SchemaField localShadow)
+            {
+                SchemaConstant? off = schema.FirstOrDefault(t => t.Id == localShadow.Type && t.Kind == TypeKind.Enum)?
+                    .Constants.FirstOrDefault(c => c.Name == "Off");
+                if (off is null) return null;
+                Value("Light.castLocalShadow", PropertyValue.FromEnum(off.Value));
+            }
+            if (lightType?.Fields.Any(f => f.Name == "shadowDepthOffset") == true)
+                Float("Light.shadowDepthOffset", 0);
         }
         else if (Mesh(preset) is AssetGuid mesh)
         {

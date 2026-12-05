@@ -159,6 +159,18 @@ public static partial class Program
             .Select(line => Json.Parse(line).Find("wire")!).Single())!;
         var node = FakeDocument.Guid(10);
         var parent = FakeDocument.Guid(1);
+        var directional = SceneObjectPresets.Build(schema, SceneObjectPreset.DirectionalLight, node, 4, null)!;
+        var point = SceneObjectPresets.Build(schema, SceneObjectPreset.PointLight, node, 4, null)!;
+        var angle = SceneSchema.AddressOf(schema, node, "Transform", "localEulerAnglesRadians");
+        var range = SceneSchema.AddressOf(schema, node, "Light", "range");
+        Check(directional.Edit.Commands.OfType<SetProperty>().Any(s => s.Address == angle && s.Value.AsVec3() == new Vector3(-MathF.PI/4, 0, 0)) &&
+              point.Edit.Commands.OfType<SetProperty>().Any(s => s.Address == range && s.Value.AsFloat32() == 10),
+            "directional and point presets supply a usable angle or positive range");
+        var offset = SceneSchema.AddressOf(schema, node, "Light", "shadowDepthOffset");
+        Check(offset is not null && new[] { directional, point }.All(plan =>
+              plan.Expected.Components.SelectMany(c => c.Values).Single(v => v.Address == offset).Value.AsFloat32() == 0 &&
+              !plan.Edit.Commands.OfType<SetProperty>().Any(command => command.Address == offset)),
+            "both light presets retain the default zero shadow depth offset");
         foreach (var preset in Enum.GetValues<SceneObjectPreset>())
         {
             bool child = preset == SceneObjectPreset.EmptyChild;
@@ -176,13 +188,6 @@ public static partial class Program
         Check(Camera("fovYRadians").AsFloat32() == MathF.PI / 3 && Camera("nearZ").AsFloat32() == .1f &&
             Camera("farZ").AsFloat32() == 100 && Camera("exposureCompensationEv").AsFloat32() == 0 &&
             camera.Expected.Components.Sum(c => c.Values.Count) == 14, "camera sets a valid lens and retains the nested defaults");
-        var directional = SceneObjectPresets.Build(schema, SceneObjectPreset.DirectionalLight, node, 4, null)!;
-        var point = SceneObjectPresets.Build(schema, SceneObjectPreset.PointLight, node, 4, null)!;
-        var angle = SceneSchema.AddressOf(schema, node, "Transform", "localEulerAnglesRadians");
-        var range = SceneSchema.AddressOf(schema, node, "Light", "range");
-        Check(directional.Edit.Commands.OfType<SetProperty>().Any(s => s.Address == angle && s.Value.AsVec3() == new Vector3(-MathF.PI/4, 0, 0)) &&
-              point.Edit.Commands.OfType<SetProperty>().Any(s => s.Address == range && s.Value.AsFloat32() == 10),
-            "directional and point presets supply a usable angle or positive range");
         var mesh = SceneObjectPresets.Mesh(SceneObjectPreset.Cube)!.Value;
         var cube = SceneObjectPresets.Build(schema, SceneObjectPreset.Cube, node, 4, null)!;
         Check(cube.Edit.Commands.OfType<SetProperty>().Single().Value.AsAsset() == mesh &&

@@ -1,6 +1,6 @@
 # Directional shadow depth offset · Windows PC verification
 
-The Windows Release Vulkan evidence covers [Spec 0167](../../specs/0167-directional-shadow-depth-offset.md) and [Plan 0167](../../plans/0167-directional-shadow-depth-offset.md). The formal gate ran from the clean candidate `0c4fcc69fd4061e87610e0dea9bc2e0d6d5da233`, based on `8d89967c1b65632851e11fbd89b6cfa21ae75b4b`. The visual and Inspector captures used the initial Release compile of the same product sources and shaders. The follow-up source diff at the measured candidate is confined to tests.
+The Windows Release Vulkan evidence covers [Spec 0167](../../specs/0167-directional-shadow-depth-offset.md) and [Plan 0167](../../plans/0167-directional-shadow-depth-offset.md). The formal gate ran from the clean candidate `0c4fcc69fd4061e87610e0dea9bc2e0d6d5da233`, based on `8d89967c1b65632851e11fbd89b6cfa21ae75b4b`. The visual and Inspector captures used the initial Release compile of the same product sources and shaders. The only follow-up product source after measurement is in the managed Editor preset model. The verified Runtime executable hash is unchanged.
 
 ## Scooter and Editor
 
@@ -27,6 +27,8 @@ In the Editor App, selecting the directional light and editing **Shadow Depth Of
 The two 1920×1061 captures are byte-identical to the delivery. Street SHA-256 is `e47d10507f755f1ffe8cd41cd1d36699c729ea4ea59d24dbb65a3cfa82c0b64d`. Terrace SHA-256 is `df72ee56be1467e005c7f90d5e1d6a385935cd82aaf0b17e247649629c1995a2`.
 
 PC checks completed for Asset System (641 cases), Authoring (55), Runtime (451), World (159), native C# conformance (10), and the lighting, shadow and image-golden Vulkan filters (38). The semantic schema pins and vectors were regenerated and rerun. An initial broad Asset System run overlapped the disposable catalog fixture, and was repeated against the normal catalog after it was restored.
+
+The managed Editor smoke and live C# authoring checks passed. Both direction and point light presets record zero as the offset without adding a property write. The broad managed runs still report two baseline failures. The C# codec test's expected set omits the pre-existing `InvalidLocalShadowSelection` error. The Editor camera convention suite fails in `SceneObjectCreationChecks` when the camera preset cannot supply the prior camera-grading fields, after the light-preset assertions pass. The same failures reproduce with #499's unchanged managed codec expectations and scene schema. Their logs are preserved locally in `D:/a167build/offset-evidence` as `base-managed-tests.log`, `base-editor-camera.log` and `current-managed-tests.log`.
 
 ## Formal Windows performance gate
 
