@@ -1,0 +1,305 @@
+{
+  "c4_max_rgb8_error": 1,
+  "c4_mean_abs_rgb8_error": 0.0314849115168085,
+  "c4_rgb8_pixels_exact": 215511,
+  "total_pixels": 237013,
+  "regions": {
+    "road": {
+      "coords": [
+        117,
+        275,
+        124,
+        282
+      ],
+      "delta_e_to_unity_off": 18.51893745107569,
+      "delta_e_to_unity_on": 7.938277898668475,
+      "relative_improvement_pct": 57.13426907110499,
+      "mean_y_off": 0.0629098626504662,
+      "mean_y_on": 0.06292400302901616,
+      "mean_y_unity": 0.08263818389570547,
+      "delta_e_off_to_on_p90": 12.61968888568824,
+      "rgb8_off": [
+        61.0,
+        67.0,
+        89.0
+      ],
+      "rgb8_on": [
+        41.0,
+        69.0,
+        108.0
+      ]
+    },
+    "paint": {
+      "coords": [
+        471,
+        140,
+        478,
+        147
+      ],
+      "delta_e_to_unity_off": 5.560206085498122,
+      "delta_e_to_unity_on": 5.560206085498122,
+      "relative_improvement_pct": 0.0,
+      "mean_y_off": 0.5353679224881741,
+      "mean_y_on": 0.5353679224881741,
+      "mean_y_unity": 0.5478424101497202,
+      "delta_e_off_to_on_p90": 0.0,
+      "rgb8_off": [
+        119.0,
+        206.0,
+        228.0
+      ],
+      "rgb8_on": [
+        119.0,
+        206.0,
+        228.0
+      ]
+    },
+    "light_stone": {
+      "coords": [
+        129,
+        322,
+        136,
+        329
+      ],
+      "delta_e_to_unity_off": 2.899310797913838,
+      "delta_e_to_unity_on": 2.899310797913838,
+      "relative_improvement_pct": 0.0,
+      "mean_y_off": 0.6213153150973201,
+      "mean_y_on": 0.6213180552743947,
+      "mean_y_unity": 0.6847128237887333,
+      "delta_e_off_to_on_p90": 0.0,
+      "rgb8_off": [
+        214.0,
+        213.0,
+        213.0
+      ],
+      "rgb8_on": [
+        214.0,
+        213.0,
+        213.0
+      ]
+    },
+    "menu": {
+      "coords": [
+        241,
+        239,
+        274,
+        300
+      ],
+      "delta_e_to_unity_off": 15.119791278400445,
+      "delta_e_to_unity_on": 13.996691702215847,
+      "relative_improvement_pct": 7.428009788660348,
+      "mean_y_off": 0.08009864638827321,
+      "mean_y_on": 0.0800807861787128,
+      "mean_y_unity": 0.03541965238421263,
+      "delta_e_off_to_on_p90": 12.403258914996632,
+      "rgb8_off": [
+        79.0,
+        81.0,
+        84.0
+      ],
+      "rgb8_on": [
+        62.0,
+        83.0,
+        97.0
+      ]
+    },
+    "menu_ground": {
+      "coords": [
+        178,
+        303,
+        237,
+        341
+      ],
+      "delta_e_to_unity_off": 9.83850834907251,
+      "delta_e_to_unity_on": 10.535255458204912,
+      "relative_improvement_pct": -7.08183684367239,
+      "mean_y_off": 0.03842029841587105,
+      "mean_y_on": 0.03842970347840063,
+      "mean_y_unity": 0.091434108573841,
+      "delta_e_off_to_on_p90": 12.82165651403856,
+      "rgb8_off": [
+        38.0,
+        42.0,
+        54.0
+      ],
+      "rgb8_on": [
+        38.0,
+        42.0,
+        55.0
+      ]
+    },
+    "awning": {
+      "coords": [
+        511,
+        212,
+        572,
+        290
+      ],
+      "delta_e_to_unity_off": 12.09277133763299,
+      "delta_e_to_unity_on": 12.277352418941124,
+      "relative_improvement_pct": -1.5263753539580502,
+      "mean_y_off": 0.07267513481671738,
+      "mean_y_on": 0.07267878447738674,
+      "mean_y_unity": 0.08176970982331883,
+      "delta_e_off_to_on_p90": 12.556790936951224,
+      "rgb8_off": [
+        43.0,
+        49.0,
+        55.0
+      ],
+      "rgb8_on": [
+        40.0,
+        49.0,
+        57.0
+      ]
+    },
+    "door": {
+      "coords": [
+        356,
+        150,
+        410,
+        216
+      ],
+      "delta_e_to_unity_off": 11.578449589667551,
+      "delta_e_to_unity_on": 13.984851987289037,
+      "relative_improvement_pct": -20.783459641858492,
+      "mean_y_off": 0.2615279524265585,
+      "mean_y_on": 0.261535163308682,
+      "mean_y_unity": 0.1314956613684675,
+      "delta_e_off_to_on_p90": 7.726643422150269,
+      "rgb8_off": [
+        101.5,
+        108.0,
+        91.0
+      ],
+      "rgb8_on": [
+        90.0,
+        108.0,
+        93.0
+      ]
+    },
+    "wall": {
+      "coords": [
+        367,
+        87,
+        427,
+        134
+      ],
+      "delta_e_to_unity_off": 19.733419039462703,
+      "delta_e_to_unity_on": 19.733419039462703,
+      "relative_improvement_pct": 0.0,
+      "mean_y_off": 0.43745045177485675,
+      "mean_y_on": 0.43744928506531416,
+      "mean_y_unity": 0.21367843179678592,
+      "delta_e_off_to_on_p90": 0.0,
+      "rgb8_off": [
+        184.0,
+        181.0,
+        178.0
+      ],
+      "rgb8_on": [
+        184.0,
+        181.0,
+        178.0
+      ]
+    },
+    "road_wide": {
+      "coords": [
+        102,
+        258,
+        139,
+        296
+      ],
+      "delta_e_to_unity_off": 13.406311831928752,
+      "delta_e_to_unity_on": 3.1732685563562244,
+      "relative_improvement_pct": 76.33004068427901,
+      "mean_y_off": 0.21466691415618072,
+      "mean_y_on": 0.21467236392213615,
+      "mean_y_unity": 0.06253160834487773,
+      "delta_e_off_to_on_p90": 12.559213146201127,
+      "rgb8_off": [
+        62.0,
+        73.0,
+        101.0
+      ],
+      "rgb8_on": [
+        44.0,
+        74.0,
+        120.0
+      ]
+    },
+    "paint_wide": {
+      "coords": [
+        456,
+        126,
+        493,
+        164
+      ],
+      "delta_e_to_unity_off": 5.706655462349366,
+      "delta_e_to_unity_on": 5.706655462349366,
+      "relative_improvement_pct": 0.0,
+      "mean_y_off": 0.35908515253520096,
+      "mean_y_on": 0.3590918553115384,
+      "mean_y_unity": 0.44247205328997746,
+      "delta_e_off_to_on_p90": 11.477187153936079,
+      "rgb8_off": [
+        109.0,
+        194.0,
+        218.0
+      ],
+      "rgb8_on": [
+        109.0,
+        194.0,
+        218.0
+      ]
+    },
+    "stone_wide": {
+      "coords": [
+        114,
+        305,
+        151,
+        343
+      ],
+      "delta_e_to_unity_off": 3.6563536682436717,
+      "delta_e_to_unity_on": 3.6563536682436717,
+      "relative_improvement_pct": 0.0,
+      "mean_y_off": 0.6194927455885479,
+      "mean_y_on": 0.6194932395210049,
+      "mean_y_unity": 0.4860535047703399,
+      "delta_e_off_to_on_p90": 0.0,
+      "rgb8_off": [
+        212.0,
+        210.0,
+        210.0
+      ],
+      "rgb8_on": [
+        212.0,
+        210.0,
+        210.0
+      ]
+    }
+  },
+  "image_sha256": {
+    "day-street-no-sun-shadow.png": "1955fe955bced60300ce701bec4a6c2e956ef0464266fb55773e61114c9ac576",
+    "day-street.png": "e47d10507f755f1ffe8cd41cd1d36699c729ea4ea59d24dbb65a3cfa82c0b64d",
+    "day-terrace-no-sun-shadow.png": "b56c2ff026410b88541b958f3055b6a94b01b0526c626d10334b69572bd5e753",
+    "day-terrace.png": "df72ee56be1467e005c7f90d5e1d6a385935cd82aaf0b17e247649629c1995a2",
+    "scooter-editor-no-sun-shadow.png": "52436bc812876e086ae1be684980a46ca3ea6fd49ce3892415b91ed1dfb4a2e4",
+    "scooter-editor-reopened-no-sun-shadow.png": "52436bc812876e086ae1be684980a46ca3ea6fd49ce3892415b91ed1dfb4a2e4",
+    "scooter-editor-reopened.png": "cfef306b03cb8346fefd77c33fe0a232503eed9239354b1e5988f76f68ac181a",
+    "scooter-editor.png": "cfef306b03cb8346fefd77c33fe0a232503eed9239354b1e5988f76f68ac181a",
+    "scooter-off-no-sun-shadow.png": "ffe236ba13c04ae0555aa65881a37ed36b05a4d1ada0e46126695056a7f1dc28",
+    "scooter-off.png": "c2a71143596b71794ec3266ca0751bc54a28e6e97e51111f470f925c144b6d32",
+    "scooter-on-no-sun-shadow.png": "52436bc812876e086ae1be684980a46ca3ea6fd49ce3892415b91ed1dfb4a2e4",
+    "scooter-on.png": "cfef306b03cb8346fefd77c33fe0a232503eed9239354b1e5988f76f68ac181a",
+    "scooter-reopened-no-sun-shadow.png": "52436bc812876e086ae1be684980a46ca3ea6fd49ce3892415b91ed1dfb4a2e4",
+    "scooter-reopened.png": "cfef306b03cb8346fefd77c33fe0a232503eed9239354b1e5988f76f68ac181a",
+    "scooter-return-off-no-sun-shadow.png": "ffe236ba13c04ae0555aa65881a37ed36b05a4d1ada0e46126695056a7f1dc28",
+    "scooter-return-off.png": "c2a71143596b71794ec3266ca0751bc54a28e6e97e51111f470f925c144b6d32",
+    "scooter-second-camera-no-sun-shadow.png": "ffe236ba13c04ae0555aa65881a37ed36b05a4d1ada0e46126695056a7f1dc28",
+    "scooter-second-camera.png": "c2a71143596b71794ec3266ca0751bc54a28e6e97e51111f470f925c144b6d32",
+    "scooter-zero-strength-no-sun-shadow.png": "ffe236ba13c04ae0555aa65881a37ed36b05a4d1ada0e46126695056a7f1dc28",
+    "scooter-zero-strength.png": "c2a71143596b71794ec3266ca0751bc54a28e6e97e51111f470f925c144b6d32"
+  }
+}

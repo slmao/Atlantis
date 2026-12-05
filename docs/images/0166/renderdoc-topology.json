@@ -1,0 +1,134 @@
+{
+  "off": {
+    "output_event": 47374,
+    "shader": "ResourceId::3564",
+    "pipeline": "pipeline:output_transform",
+    "inputs": [
+      [
+        "ResourceId::3573",
+        "hdr_color",
+        "R16G16B16A16_FLOAT"
+      ]
+    ],
+    "attachment": [
+      "ResourceId::3541",
+      "Swapchain Image 3541",
+      "B8G8R8A8_UNORM"
+    ],
+    "draws": {
+      "shadow": 2574,
+      "draw/Sky": 1,
+      "draw/Opaque": 2574,
+      "draw/Transparent": 342,
+      "output_transform": 1
+    },
+    "texture_count": 270,
+    "texture_descriptions": {
+      "1024x1024x1 D32 m1 a1": 1,
+      "256x256x1 R16G16B16A16_FLOAT m9 a6": 1,
+      "128x128x1 R16G16_FLOAT m1 a1": 1,
+      "1904x990x1 B8G8R8A8_UNORM m1 a1": 3,
+      "1904x990x1 D32 m1 a1": 1,
+      "1904x990x1 R16G16B16A16_FLOAT m1 a1": 1,
+      "1x1x1 R8G8B8A8_UNORM m1 a1": 1,
+      "1024x1024x1 BC7_SRGB m11 a1": 32,
+      "1024x1024x1 BC7_UNORM m11 a1": 26,
+      "2560x2560x1 BC7_SRGB m12 a1": 1,
+      "2048x2048x1 R8G8B8A8_SRGB m1 a1": 2,
+      "4096x4096x1 BC7_UNORM m13 a1": 16,
+      "4096x4096x1 BC7_SRGB m13 a1": 19,
+      "2048x2048x1 BC7_SRGB m12 a1": 54,
+      "2048x2048x1 BC7_UNORM m12 a1": 47,
+      "4x4x1 BC7_SRGB m1 a1": 1,
+      "256x256x1 BC7_UNORM m9 a1": 4,
+      "2048x1024x1 BC7_SRGB m12 a1": 6,
+      "2048x1024x1 BC7_UNORM m12 a1": 6,
+      "2048x512x1 BC7_SRGB m12 a1": 1,
+      "1024x512x1 BC7_SRGB m11 a1": 3,
+      "512x512x1 BC7_SRGB m10 a1": 8,
+      "512x512x1 BC7_UNORM m10 a1": 7,
+      "64x64x1 BC7_SRGB m7 a1": 3,
+      "256x256x1 BC7_SRGB m9 a1": 5,
+      "256x1024x1 BC7_SRGB m11 a1": 1,
+      "256x1024x1 BC7_UNORM m11 a1": 1,
+      "512x1024x1 BC7_SRGB m11 a1": 3,
+      "4096x4096x1 R8G8B8A8_SRGB m1 a1": 1,
+      "512x256x1 BC7_SRGB m10 a1": 2,
+      "512x256x1 BC7_UNORM m10 a1": 3,
+      "256x128x1 BC7_SRGB m9 a1": 1,
+      "256x128x1 BC7_UNORM m9 a1": 1,
+      "4096x2048x1 BC7_SRGB m13 a1": 2,
+      "4096x2048x1 BC7_UNORM m13 a1": 2,
+      "1024x512x1 BC7_UNORM m11 a1": 2,
+      "4096x2048x1 R8G8B8A8_SRGB m1 a1": 1
+    },
+    "rdc": "D:\\a166build\\grade-evidence\\grade_frame38.rdc"
+  },
+  "on": {
+    "output_event": 47374,
+    "shader": "ResourceId::7722",
+    "pipeline": "pipeline:output_transform:shadow_grade",
+    "inputs": [
+      [
+        "ResourceId::3573",
+        "hdr_color",
+        "R16G16B16A16_FLOAT"
+      ]
+    ],
+    "attachment": [
+      "ResourceId::3539",
+      "Swapchain Image 3539",
+      "B8G8R8A8_UNORM"
+    ],
+    "draws": {
+      "shadow": 2574,
+      "draw/Sky": 1,
+      "draw/Opaque": 2574,
+      "draw/Transparent": 342,
+      "output_transform": 1
+    },
+    "texture_count": 270,
+    "texture_descriptions": {
+      "1024x1024x1 D32 m1 a1": 1,
+      "256x256x1 R16G16B16A16_FLOAT m9 a6": 1,
+      "128x128x1 R16G16_FLOAT m1 a1": 1,
+      "1904x990x1 B8G8R8A8_UNORM m1 a1": 3,
+      "1904x990x1 D32 m1 a1": 1,
+      "1904x990x1 R16G16B16A16_FLOAT m1 a1": 1,
+      "1x1x1 R8G8B8A8_UNORM m1 a1": 1,
+      "1024x1024x1 BC7_SRGB m11 a1": 32,
+      "1024x1024x1 BC7_UNORM m11 a1": 26,
+      "2560x2560x1 BC7_SRGB m12 a1": 1,
+      "2048x2048x1 R8G8B8A8_SRGB m1 a1": 2,
+      "4096x4096x1 BC7_UNORM m13 a1": 16,
+      "4096x4096x1 BC7_SRGB m13 a1": 19,
+      "2048x2048x1 BC7_SRGB m12 a1": 54,
+      "2048x2048x1 BC7_UNORM m12 a1": 47,
+      "4x4x1 BC7_SRGB m1 a1": 1,
+      "256x256x1 BC7_UNORM m9 a1": 4,
+      "2048x1024x1 BC7_SRGB m12 a1": 6,
+      "2048x1024x1 BC7_UNORM m12 a1": 6,
+      "2048x512x1 BC7_SRGB m12 a1": 1,
+      "1024x512x1 BC7_SRGB m11 a1": 3,
+      "512x512x1 BC7_SRGB m10 a1": 8,
+      "512x512x1 BC7_UNORM m10 a1": 7,
+      "64x64x1 BC7_SRGB m7 a1": 3,
+      "256x256x1 BC7_SRGB m9 a1": 5,
+      "256x1024x1 BC7_SRGB m11 a1": 1,
+      "256x1024x1 BC7_UNORM m11 a1": 1,
+      "512x1024x1 BC7_SRGB m11 a1": 3,
+      "4096x4096x1 R8G8B8A8_SRGB m1 a1": 1,
+      "512x256x1 BC7_SRGB m10 a1": 2,
+      "512x256x1 BC7_UNORM m10 a1": 3,
+      "256x128x1 BC7_SRGB m9 a1": 1,
+      "256x128x1 BC7_UNORM m9 a1": 1,
+      "4096x2048x1 BC7_SRGB m13 a1": 2,
+      "4096x2048x1 BC7_UNORM m13 a1": 2,
+      "1024x512x1 BC7_UNORM m11 a1": 2,
+      "4096x2048x1 R8G8B8A8_SRGB m1 a1": 1
+    },
+    "rdc": "D:\\a166build\\grade-evidence\\grade-on_frame189.rdc"
+  },
+  "same_draw_topology": true,
+  "same_texture_topology": true
+}
