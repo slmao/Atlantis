@@ -538,7 +538,7 @@ void writeCamera(ShadowTestRig& rig) {
 // derivation) into BOTH the camera buffer's own 464-byte tail and
 // shadowLightSpaceBuffer -- identical values in both (P5), matching
 // Runtime's own runFrame() exactly.
-void writeDirectionalLight(ShadowTestRig& rig, const Vec3& direction) {
+void writeDirectionalLight(ShadowTestRig& rig, const Vec3& direction, float depthOffset = 0.0f) {
   auto* cameraData = static_cast<float*>(rig.cameraBuffer->mappedData());
   FrameLightingData lighting;
   lighting.directionalLightCount = 1;
@@ -552,7 +552,7 @@ void writeDirectionalLight(ShadowTestRig& rig, const Vec3& direction) {
   auto* lightingData = reinterpret_cast<FrameLightingData*>(cameraData + 32);
   *lightingData = lighting;
 
-  const CameraMatrices lightSpaceMatrices = computeShadowLightSpaceMatrices(direction);
+  const CameraMatrices lightSpaceMatrices = computeShadowLightSpaceMatrices(direction, depthOffset);
   const Mat4& lightSpaceView = lightSpaceMatrices.view;
   const Mat4& lightSpaceProjection = lightSpaceMatrices.projection;
   float* lightSpaceTail = cameraData + atlantis::runtime::kCameraUniformLightSpaceOffsetBytes / sizeof(float);
@@ -903,6 +903,31 @@ TEST_CASE("Planar reflection moves with its offscreen source and preserves the v
   CHECK(red(on,400) == red(off,400));
   CHECK(firstDifferingByte(off.image,draw(0,-.5f,false).image) == off.image.rgba8.size());
 }
+TEST_CASE("Directional shadow depth offset recovers an off-camera caster and restores zero",
+          "[image_regression][gpu][shadow]") {
+  auto rig = setUpShadowTestRig();
+  REQUIRE(rig.has_value());
+  writeCamera(*rig);
+  constexpr Vec3 direction{0.0f, -1.0f, 0.0f};
+  constexpr Vec3 roof{0.0f, 15.65f, 0.0f};
+  const auto render = [&](float offset, std::optional<Vec3> caster) {
+    writeDirectionalLight(*rig, direction, offset);
+    return renderShadowScene(*rig, caster, false);
+  };
+  const auto baseline = render(0.0f, roof);
+  const auto shifted = render(1.5f, roof);
+  const auto cleared = render(1.5f, std::nullopt);
+  const auto restored = render(0.0f, roof);
+  const auto center = [](const PixelBuffer& frame) {
+    return luminance(pixelAt(frame, kExtent.width / 2, kExtent.height / 2));
+  };
+  CHECK(center(baseline) > 30);
+  CHECK(center(shifted) == 0);
+  CHECK(pixelAt(shifted, 402, 331) == pixelAt(baseline, 402, 331));
+  CHECK(firstDifferingByte(cleared, baseline) == baseline.rgba8.size());
+  CHECK(firstDifferingByte(restored, baseline) == baseline.rgba8.size());
+}
+
 TEST_CASE("Directional shadow: an occluder casts a shadow onto the ground, and a reference point outside the "
           "footprint stays lit (P10 Group A check 1)",
           "[image_regression][gpu][shadow]") {

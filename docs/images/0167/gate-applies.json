@@ -1,0 +1,1 @@
+{"applies":true,"matched":["src/runtime/include/atlantis/runtime/scene_extraction.h","src/runtime/src/frame_capture.cpp","src/runtime/src/runtime_application.cpp","src/runtime/src/scene_extraction.cpp","src/runtime/src/scene_load.cpp","src/world/include/atlantis/world/light.h","src/world/src/scene_instantiation.cpp"]}

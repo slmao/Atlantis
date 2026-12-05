@@ -17,6 +17,7 @@ struct Light {
   Vec3 color{1.0f, 1.0f, 1.0f};  // each component in [0, 1]
   float intensity = 1.0f;         // finite, >= 0
   float range = 0.0f;             // Point only; ignored for Directional
+  float shadowDepthOffset = 0.0f;  // Applied scene value, used only for Directional.
 };
 
 }  // namespace atlantis::world

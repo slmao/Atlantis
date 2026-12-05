@@ -45,6 +45,32 @@ TEST_CASE("authoring: a local point shadow transfers atomically and survives sav
   CHECK(readText(f.source) == textOf(document));
 }
 
+TEST_CASE("authoring: directional shadow offset persists and can clear with a kind change",
+          "[authoring][shadow]") {
+  auto sceneInput = baseScene();
+  auto& light = *sceneInput.nodes[2].light;
+  light.kind = scene::LightKind::Directional;
+  light.range = 0.0f;
+  Fixture f(sceneInput);
+  auto& connection = *f.connection;
+  const auto set = [](std::string_view fieldName, ac::PropertyValue value) {
+    return ac::SetProperty{address(2, kLight, field("Light", fieldName)), std::move(value)};
+  };
+  REQUIRE_FALSE(refusalOf(connection, {set("shadowDepthOffset", 1.5f)}));
+  REQUIRE(connection.save().isOk());
+  CHECK(readText(f.source).starts_with("atlantis_scene_source_version: 15"));
+  AuthoringSession reopened(DocumentSource{sceneGuid(), HandAuthored{f.source}});
+  auto client = reopened.connect();
+  REQUIRE(client->open().isOk());
+  REQUIRE(reopened.document());
+  CHECK(reopened.document()->nodes[2].light->shadowDepthOffset == 1.5f);
+  const auto point = set("kind", wa::EnumValue{static_cast<std::int64_t>(scene::LightKind::Point)});
+  const auto range = set("range", 4.0f);
+  CHECK(refusalOf(*client, {point, range}) == ac::Error::FieldOutOfDomain);
+  REQUIRE_FALSE(refusalOf(*client, {point, range, set("shadowDepthOffset", 0.0f)}));
+  CHECK(reopened.document()->nodes[2].light->shadowDepthOffset == 0.0f);
+}
+
 TEST_CASE("authoring: one planar receiver transfers and survives save and reopen",
           "[authoring][planar_reflection]") {
   auto document = baseScene();
@@ -142,6 +168,9 @@ struct ConstraintCase {
                        ac::SetProperty{address(3, kRenderable, field("Renderable", "planarReflection")),
                                        wa::EnumValue{1}}};
                  }, ac::Error::FieldOutOfDomain});
+  out.push_back({Constraint::DirectionalShadowDepthOffset,
+                 [] { return std::vector<ac::Command>{setLight(3, "shadowDepthOffset", 1.0f)}; },
+                 ac::Error::FieldOutOfDomain});
   out.push_back({Constraint::ShadowGradeRange,
                  [] {
                    return std::vector<ac::Command>{ac::SetProperty{
@@ -204,6 +233,7 @@ struct DomainCase {
       light("color", std::array<float, 3>{1.5f, 0.0f, 0.0f}),
       light("intensity", -2.0f),
       light("range", nan),
+      light("shadowDepthOffset", 1.51f),
       DomainCase{field("Renderable", "planarReflection"),
                  address(kMeshNode, kRenderable, field("Renderable", "planarReflection")),
                  wa::EnumValue{2}, ac::Error::EnumValueOutOfRange},

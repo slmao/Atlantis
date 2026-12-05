@@ -181,14 +181,15 @@ TEST_CASE("scene semantic types: Camera", "[asset_system][schema][scene]") {
 }
 
 TEST_CASE("scene semantic types: Light and LightKind", "[asset_system][schema][scene]") {
-  [[maybe_unused]] const auto& [kind, color, intensity, range, castLocalShadow] = Light{};
+  [[maybe_unused]] const auto& [kind, color, intensity, range, castLocalShadow, shadowDepthOffset] = Light{};
   const TypeDescriptor& type = requireType("asset_system::scene::Light");
-  CHECK(type.fields.size() == 5);
+  CHECK(type.fields.size() == 6);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Light, kind), kData);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Light, color), kData);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Light, intensity), kData);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Light, range), kData);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Light, castLocalShadow), kData);
+  expectField(type, ATLANTIS_SCHEMA_PROBE(Light, shadowDepthOffset), kData);
 
   const TypeDescriptor& lightKind = requireType("asset_system::scene::LightKind");
   REQUIRE(lightKind.kind == TypeKind::Enum);
@@ -218,6 +219,7 @@ TEST_CASE("scene semantic types: descriptor versions", "[asset_system][schema][s
         "asset_system::scene::CameraBloom", "asset_system::scene::Renderable", "asset_system::scene::Light",
         "asset_system::scene::LightKind"}) {
     INFO(name);
-    CHECK(requireType(name).schemaVersion == ((name == "asset_system::scene::Renderable" || name == "asset_system::scene::Camera") ? 2U : 1U));
+    CHECK(requireType(name).schemaVersion == ((name == "asset_system::scene::Renderable" || name == "asset_system::scene::Camera" ||
+                                                name == "asset_system::scene::Light") ? 2U : 1U));
   }
 }

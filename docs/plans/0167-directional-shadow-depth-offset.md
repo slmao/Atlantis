@@ -1,9 +1,9 @@
 # Plan 0167 — Optional Directional Shadow Depth Offset
 
 - **Spec:** [Spec 0167](../specs/0167-directional-shadow-depth-offset.md)
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Codex
-- **Joint Human Review:** Pending
+- **Joint Human Review:** Maintainer confirmed joint approval of Spec 0167 and Plan 0167 and authorized implementation on 2026-12-05. Design merged in [PR #499](https://github.com/slmao/Atlantis/pull/499).
 
 ## Objective
 

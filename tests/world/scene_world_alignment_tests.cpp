@@ -49,9 +49,13 @@ void expectAligned(std::string_view worldName, std::string_view sceneName) {
   const TypeDescriptor& scene = find(atlantis::asset_system::assetSystemSchema(), sceneName);
   INFO(worldName << " vs " << sceneName);
   REQUIRE(world.kind == scene.kind);
-  // Scene-only receiver and caster choices are extracted by Runtime.
-  const bool sceneOnlySelection = worldName == "world::Light" || worldName == "world::Renderable";
-  REQUIRE(world.fields.size() + (sceneOnlySelection ? 1U : 0U) == scene.fields.size());
+  // The rendered projection consumes these authored fields outside live reflection.
+  const auto sceneOnly = worldName == "world::Light" ? 2U : worldName == "world::Renderable" ? 1U : 0U;
+  REQUIRE(world.fields.size() + sceneOnly == scene.fields.size());
+  if (worldName == "world::Light") {
+    CHECK(scene.fields[world.fields.size()].name == "castLocalShadow");
+    CHECK(scene.fields[world.fields.size() + 1].name == "shadowDepthOffset");
+  }
   for (std::size_t i = 0; i < world.fields.size(); ++i) {
     const auto& w = world.fields[i];
     const auto& s = scene.fields[i];

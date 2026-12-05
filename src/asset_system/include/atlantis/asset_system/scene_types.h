@@ -129,12 +129,19 @@ struct DecodedRenderable {
 // not a nested Vec3-shaped field.
 enum class DecodedLightKind { Directional, Point };
 
+inline constexpr float kMaxDirectionalShadowDepthOffset = 1.5f;
+
+[[nodiscard]] constexpr bool isValidDirectionalShadowDepthOffset(float offset, bool directional) noexcept {
+  return offset >= 0.0f && offset <= kMaxDirectionalShadowDepthOffset && (directional || offset == 0.0f);
+}
+
 struct DecodedLight {
   DecodedLightKind kind = DecodedLightKind::Directional;
   float colorR = 1.0f, colorG = 1.0f, colorB = 1.0f;
   float intensity = 1.0f;
   float range = 0.0f;  // Point only; 0.0f for Directional
   bool castLocalShadow = false;
+  float shadowDepthOffset = 0.0f;
 };
 
 }  // namespace atlantis::asset_system

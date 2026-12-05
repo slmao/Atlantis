@@ -199,6 +199,11 @@ public static partial class Program
         Check(directional.Edit.Commands.OfType<SetProperty>().Any(s => s.Address == angle && s.Value.AsVec3() == new Vector3(-MathF.PI/4, 0, 0)) &&
               point.Edit.Commands.OfType<SetProperty>().Any(s => s.Address == range && s.Value.AsFloat32() == 10),
             "directional and point presets supply a usable angle or positive range");
+        var offset = SceneSchema.AddressOf(schema, node, "Light", "shadowDepthOffset");
+        Check(offset is not null && new[] { directional, point }.All(plan =>
+              plan.Expected.Components.SelectMany(c => c.Values).Single(v => v.Address == offset).Value.AsFloat32() == 0 &&
+              !plan.Edit.Commands.OfType<SetProperty>().Any(command => command.Address == offset)),
+            "both light presets retain the default zero shadow depth offset");
         var mesh = SceneObjectPresets.Mesh(SceneObjectPreset.Cube)!.Value;
         var cube = SceneObjectPresets.Build(schema, SceneObjectPreset.Cube, node, 4, null)!;
         Check(cube.Edit.Commands.OfType<SetProperty>().Single().Value.AsAsset() == mesh &&

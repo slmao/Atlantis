@@ -79,6 +79,8 @@ atlantis::Result<ValidatedSceneData, SceneArtifactDecodeError> decodeScene(const
                                           decodedArtifact.planarReflectionIndex.has_value(),
       std::ranges::any_of(decodedArtifact.nodes, [](const auto& node) {
         return node.camera && !node.camera->shadowGrade.isDefault();
+      }), std::ranges::any_of(decodedArtifact.nodes, [](const auto& node) {
+        return node.light && node.light->shadowDepthOffset != 0.0f;
       }));
   if (metadata.schemaVersion != schema ||
       metadata.nodeCount != decodedArtifact.nodes.size()) {

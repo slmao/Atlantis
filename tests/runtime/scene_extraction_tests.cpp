@@ -320,6 +320,33 @@ TEST_CASE("computeShadowLightSpaceMatrices(): the projection matrix matches P4's
   REQUIRE(std::abs(projection[15] - 1.0f) < kEpsilon);
 }
 
+TEST_CASE("directional shadow depth offset translates the clip interval with fixed precision",
+          "[runtime][scene_extraction][shadow]") {
+  const auto direction = p10CheckOneDirection();
+  const auto stock = computeShadowLightSpaceMatrices(direction);
+  const auto shifted = computeShadowLightSpaceMatrices(direction, 1.5f);
+  CHECK(stock.view == shifted.view);
+  for (std::size_t i = 0; i < stock.projection.size(); ++i) {
+    if (i != 14) CHECK(stock.projection[i] == shifted.projection[i]);
+  }
+  const float depthTranslation = shifted.projection[14] - stock.projection[14];
+  CHECK(std::abs(depthTranslation - 1.5f / 29.9f) < kEpsilon);
+  CHECK(-0.01f + depthTranslation > 0.0f);
+  CHECK(0.99f + depthTranslation > 1.0f);
+}
+
+TEST_CASE("light extraction reads the selected directional offset with a zero default",
+          "[runtime][scene_extraction][shadow]") {
+  using atlantis::runtime::identityMatrix;
+  const LightExtractionInput point{Light{.kind = LightKind::Point, .range = 1.0f}, identityMatrix()};
+  const LightExtractionInput sun{Light{.shadowDepthOffset = 1.5f}, identityMatrix()};
+  float offset = -1.0f;
+  REQUIRE(extractFrameLightingData({point}, &offset).isOk());
+  CHECK(offset == 0.0f);
+  REQUIRE(extractFrameLightingData({point, sun}, &offset).isOk());
+  CHECK(offset == 1.5f);
+}
+
 // P10's own hand-computed key output values for its own fixed check-1
 // direction, re-checked directly against the production implementation:
 // right_L ~ (0.5547, 0, -0.8320), camUp_L ~ (-0.7824, 0.3392, -0.5217).

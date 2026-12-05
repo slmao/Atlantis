@@ -177,7 +177,7 @@ struct Cooked {
       v.light = as::DecodedLight{l.kind == scene::LightKind::Point ? as::DecodedLightKind::Point
                                                                    : as::DecodedLightKind::Directional,
                                  l.color[0], l.color[1], l.color[2], l.intensity, l.range,
-                                 l.castLocalShadow == scene::LocalShadowSwitch::On};
+                                 l.castLocalShadow == scene::LocalShadowSwitch::On, l.shadowDepthOffset};
       if (v.light->castLocalShadow) out.localShadowLightIndex = out.nodes.size();
     }
     out.nodes.push_back(v);
@@ -214,7 +214,8 @@ struct Cooked {
 
 [[nodiscard]] bool same(const as::DecodedLight& a, const as::DecodedLight& b) {
   return a.kind == b.kind && same(a.colorR, b.colorR) && same(a.colorG, b.colorG) && same(a.colorB, b.colorB) &&
-         same(a.intensity, b.intensity) && same(a.range, b.range) && a.castLocalShadow == b.castLocalShadow;
+         same(a.intensity, b.intensity) && same(a.range, b.range) && a.castLocalShadow == b.castLocalShadow &&
+         same(a.shadowDepthOffset, b.shadowDepthOffset);
 }
 
 template <typename T>
@@ -424,6 +425,14 @@ struct FieldCase {
       FieldCase{kL, "range", kLightNode, kLightRange, 1,
           [](scene::AuthoringScene& s, [[maybe_unused]] std::size_t c, float v) { s.nodes[kLightNode].light->range = v; },
           [](scene::AuthoringScene& s) { s.nodes[kLightNode].light->range = 8.0f; }, lightGroup},
+      FieldCase{kL, "shadowDepthOffset", kLightNode, as::kSceneArtifactNodeRecordSizeBytes, 1,
+          [](scene::AuthoringScene& s, std::size_t, float v) { s.nodes[kLightNode].light->shadowDepthOffset = v; },
+          [](scene::AuthoringScene& s) {
+            auto& light = *s.nodes[kLightNode].light;
+            light.kind = scene::LightKind::Directional;
+            light.range = 0.0f;
+            light.shadowDepthOffset = 1.5f;
+          }, lightGroup},
       // Non-float fields: their domain cases are written out below.
       FieldCase{kL, "kind", kLightNode, kLightKind, 0, nullptr,
           [](scene::AuthoringScene& s) {
@@ -596,6 +605,31 @@ TEST_CASE("conformance: every semantic field survives the source and artifact ro
   }
 }
 
+TEST_CASE("conformance: directional shadow offset composes with existing lighting extensions",
+          "[asset_system][scene][conformance]") {
+  auto document = baseScene();
+  auto point = document.nodes[kLightNode];
+  point.guid = entity(60);
+  auto& light = *document.nodes[kLightNode].light;
+  light.kind = scene::LightKind::Directional;
+  light.range = 0.0f;
+  light.shadowDepthOffset = 1.5f;
+  document.nodes[kCameraNode].camera->shadowGrade.mode = scene::ShadowGradeSwitch::On;
+  document.nodes[kMeshNode].renderable->planarReflection = scene::PlanarReflectionSwitch::On;
+  document.environment = asset(9);
+  point.light->castLocalShadow = scene::LocalShadowSwitch::On;
+  document.nodes.push_back(point);
+  const auto text = textOf(document);
+  CHECK(authoringOf(text) == document);
+  const auto decoded = as::decodeSceneArtifact(cook(text).artifact);
+  REQUIRE(decoded.isOk());
+  CHECK(decoded.value().nodes[kLightNode].light->shadowDepthOffset == 1.5f);
+  CHECK(decoded.value().nodes[kCameraNode].camera->shadowGrade.enabled);
+  CHECK(decoded.value().environment == document.environment);
+  CHECK(decoded.value().localShadowLightIndex == document.nodes.size() - 1);
+  CHECK(decoded.value().planarReflectionIndex == kMeshNode);
+}
+
 // ================================================ R4/R8: domain coverage
 
 TEST_CASE("conformance: every field domain has a case, and violations are rejected on both sides",
@@ -634,9 +668,11 @@ TEST_CASE("conformance: every field domain has a case, and violations are reject
       case scene::DomainKind::Enumerated: break;  // written out below
     }
     const bool gradeField = c.owner == "asset_system::scene::CameraShadowGrade";
+    const bool offsetField = c.field == "shadowDepthOffset";
     auto prepared = base;
     if (gradeField) prepared.nodes[kCameraNode].camera->shadowGrade.mode = scene::ShadowGradeSwitch::On;
-    const auto gradeArtifact = gradeField ? cook(textOf(prepared)).artifact : std::vector<std::byte>{};
+    if (offsetField) c.perturb(prepared);
+    const auto extendedArtifact = gradeField || offsetField ? cook(textOf(prepared)).artifact : std::vector<std::byte>{};
     for (const Probe& p : probes) {
       const bool accepted = p.accepted && !(gradeField && ((c.field == "lower" && p.value == 1.0f) ||
                                                           (c.field == "upper" && p.value == 0.0f)));
@@ -653,8 +689,9 @@ TEST_CASE("conformance: every field domain has a case, and violations are reject
         expectRejected(textOf(s), c.violation);
       }
       // Decode side: the same value patched into a valid artifact.
-      auto bytes = gradeField ? gradeArtifact : baseCooked.artifact;
-      const auto offset = recordOffset(c.node, c.artifactOffset + 4 * p.component) + (gradeField ? 16 * c.node : 0);
+      auto bytes = gradeField || offsetField ? extendedArtifact : baseCooked.artifact;
+      const std::size_t recordExtension = gradeField ? 16 : offsetField ? 4 : 0;
+      const auto offset = recordOffset(c.node, c.artifactOffset + 4 * p.component) + recordExtension * c.node;
       putF32(bytes, offset, p.value);
       const auto decoded = as::decodeSceneArtifact(bytes);
       if (accepted) {
@@ -887,6 +924,23 @@ struct ConstraintCase {
     putF32(bytes, recordOffset(kCameraNode, 180) + 16 * kCameraNode, 0.030f);
     out.push_back({Constraint::ShadowGradeRange, textOf(graded), cookFails(as::SceneCookError::NonFiniteValue),
                    std::move(bytes), SceneArtifactDecodeError::NonFiniteValue});
+  }
+  {
+    auto shifted = base;
+    auto& light = *shifted.nodes[kLightNode].light;
+    light.kind = scene::LightKind::Directional;
+    light.range = 0.0f;
+    light.shadowDepthOffset = 1.5f;
+    auto bytes = cook(textOf(shifted)).artifact;
+    REQUIRE_FALSE(bytes.empty());
+    const auto offset = 4 * kLightNode;
+    putU32(bytes, recordOffset(kLightNode, kLightKind) + offset, 1);
+    putF32(bytes, recordOffset(kLightNode, kLightRange) + offset, 1.0f);
+    light.kind = scene::LightKind::Point;
+    light.range = 1.0f;
+    out.push_back({Constraint::DirectionalShadowDepthOffset, textOf(shifted),
+                   parseFails(SceneSourceParseError::InvalidLocalShadowSelection), std::move(bytes),
+                   SceneArtifactDecodeError::NonFiniteValue});
   }
   return out;
 }

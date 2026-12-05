@@ -1,12 +1,12 @@
 # Spec 0167 — Optional Directional Shadow Depth Offset
 
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Codex
 - **Created:** 2026-12-05
 - **Design baseline:** `f907f974` on `main`
 - **Related Plan:** [Plan 0167](../plans/0167-directional-shadow-depth-offset.md)
-- **Approval:** Pending
-- **Related ADR:** [ADR-0210](../adr/0210-directional-light-owned-shadow-depth-offset.md), Proposed
+- **Approval:** Maintainer joint approval confirmed 2026-12-05. Design merged in [PR #499](https://github.com/slmao/Atlantis/pull/499).
+- **Related ADR:** [ADR-0210](../adr/0210-directional-light-owned-shadow-depth-offset.md), Accepted
 
 ## Summary and motivation
 
