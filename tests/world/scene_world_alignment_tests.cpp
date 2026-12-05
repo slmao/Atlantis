@@ -50,8 +50,10 @@ void expectAligned(std::string_view worldName, std::string_view sceneName) {
   INFO(worldName << " vs " << sceneName);
   REQUIRE(world.kind == scene.kind);
   // The rendered projection consumes these authored fields outside live reflection.
-  const auto sceneOnly = worldName == "world::Light" ? 2U : worldName == "world::Renderable" ? 1U : 0U;
+  const auto sceneOnly = worldName == "world::Light" ? 2U
+      : worldName == "world::Renderable" || worldName == "world::Camera" ? 1U : 0U;
   REQUIRE(world.fields.size() + sceneOnly == scene.fields.size());
+  if (worldName == "world::Camera") CHECK(scene.fields[world.fields.size()].name == "ambientOcclusion");
   if (worldName == "world::Light") {
     CHECK(scene.fields[world.fields.size()].name == "castLocalShadow");
     CHECK(scene.fields[world.fields.size() + 1].name == "shadowDepthOffset");

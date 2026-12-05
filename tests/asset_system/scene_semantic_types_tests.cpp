@@ -47,6 +47,9 @@ struct Probe {
 template <typename T>
 constexpr std::string_view kQualifiedName{};
 template <>
+constexpr std::string_view kQualifiedName<atlantis::asset_system::scene::AmbientOcclusionSwitch> =
+    "asset_system::scene::AmbientOcclusionSwitch";
+template <>
 constexpr std::string_view kQualifiedName<CameraFog> = "asset_system::scene::CameraFog";
 template <>
 constexpr std::string_view kQualifiedName<CameraBloom> = "asset_system::scene::CameraBloom";
@@ -167,17 +170,18 @@ TEST_CASE("scene semantic types: CameraBloom", "[asset_system][schema][scene]") 
 }
 
 TEST_CASE("scene semantic types: Camera", "[asset_system][schema][scene]") {
-  [[maybe_unused]] const auto& [fovYRadians, nearZ, farZ, exposureCompensationEv, fog, bloom, shadowGrade] = Camera{};
+  [[maybe_unused]] const auto& [fovYRadians, nearZ, farZ, exposureCompensationEv, fog, bloom, shadowGrade, ambientOcclusion] = Camera{};
   const TypeDescriptor& type = requireType("asset_system::scene::Camera");
-  CHECK(type.fields.size() == 7);
+  CHECK(type.fields.size() == 8);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, fovYRadians), kData);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, nearZ), kData);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, farZ), kData);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, exposureCompensationEv), kData);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, fog), kData);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, bloom), kData);
-  CHECK(type.fields.back().name == "shadowGrade");
-  CHECK(type.fields.back().type == atlantis::schema::typeId("asset_system::scene::CameraShadowGrade"));
+  CHECK(type.fields[6].name == "shadowGrade");
+  CHECK(type.fields[6].type == atlantis::schema::typeId("asset_system::scene::CameraShadowGrade"));
+  expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, ambientOcclusion), kData);
 }
 
 TEST_CASE("scene semantic types: Light and LightKind", "[asset_system][schema][scene]") {

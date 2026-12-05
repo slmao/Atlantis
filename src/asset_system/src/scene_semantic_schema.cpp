@@ -69,6 +69,7 @@ constexpr std::array kDomains{
     closed(kCameraFog, "maxOpacity", 0.0f, 1.0f),
     closed(kCameraBloom, "strength", 0.0f, 1.0f),
     atLeast(kCameraBloom, "threshold", 0.0f),
+    of(kCamera, "ambientOcclusion", DomainKind::Enumerated),
     of(kShadowGrade, "mode", DomainKind::Enumerated),
     closed(kShadowGrade, "strength", 0.0f, 1.0f),
     closed(kShadowGrade, "lower", 0.0f, 1.0f),
