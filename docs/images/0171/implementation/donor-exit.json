@@ -1,0 +1,92 @@
+[
+  {
+    "x": 0.0,
+    "anchor_pixel_x": 579,
+    "tracked_receiver_bounds": [
+      559,
+      360,
+      599,
+      750
+    ],
+    "whole_frame_changed_percent": 4.136381172839506,
+    "tracked_receiver_changed_percent": 0.0,
+    "red_light_pixels_in_off": 60081,
+    "off_sha": "3ffbf60a070e14ec0c6c888a1fc2807f6b9b82cac41bbe51c4959557c024e415",
+    "on_sha": "bb4efec1cef1bea88c9aa4d2b8b297b2bd1d27baba828ba83dc5b01522bc2673"
+  },
+  {
+    "x": -0.5,
+    "anchor_pixel_x": 826,
+    "tracked_receiver_bounds": [
+      806,
+      360,
+      846,
+      750
+    ],
+    "whole_frame_changed_percent": 4.04711612654321,
+    "tracked_receiver_changed_percent": 0.0,
+    "red_light_pixels_in_off": 60036,
+    "off_sha": "52521e9b1e867473c2822e773f48d561281fb6a2981c8a8d30f9d31c422d0d62",
+    "on_sha": "71fa71fdfa885e8e38011bb1329981cefa7d78a2d1d9d57e6da2b4e18dd30353"
+  },
+  {
+    "x": -1.1,
+    "anchor_pixel_x": 1123,
+    "tracked_receiver_bounds": [
+      1103,
+      360,
+      1143,
+      750
+    ],
+    "whole_frame_changed_percent": 3.8576871141975304,
+    "tracked_receiver_changed_percent": 0.0,
+    "red_light_pixels_in_off": 59750,
+    "off_sha": "ab53877e2ce9654240d48d7ee15d8ed5cf37793164fcac87050afea027fc3dcd",
+    "on_sha": "04cd0211d3fee54c5f1f15910029851c698671d91aee41b8be05283dd6eefeec"
+  },
+  {
+    "x": -1.65,
+    "anchor_pixel_x": 1395,
+    "tracked_receiver_bounds": [
+      1375,
+      360,
+      1415,
+      750
+    ],
+    "whole_frame_changed_percent": 1.9796006944444444,
+    "tracked_receiver_changed_percent": 0.0,
+    "red_light_pixels_in_off": 18312,
+    "off_sha": "a1aecdfc3c5df6b10368325c6c5d0c043ad3b2a9cde98747cb6efc383dc0f88a",
+    "on_sha": "9ba9fd8470c10395252c1a74a912a67d317fc95032111ad215a1e6e717da4ac1"
+  },
+  {
+    "x": -2.1,
+    "anchor_pixel_x": 1618,
+    "tracked_receiver_bounds": [
+      1598,
+      360,
+      1638,
+      750
+    ],
+    "whole_frame_changed_percent": 0.07696759259259259,
+    "tracked_receiver_changed_percent": 0.0,
+    "red_light_pixels_in_off": 0,
+    "off_sha": "881bd0770d2e0c475f781dfa3b07458cc5d2ebed7429bd3e070c90299b325bb8",
+    "on_sha": "a1b1fcf1b99042536f63af4e9f0780a3a97425da19bef70c231ca623e418069e"
+  },
+  {
+    "x": -2.58,
+    "anchor_pixel_x": 1855,
+    "tracked_receiver_bounds": [
+      1835,
+      360,
+      1875,
+      750
+    ],
+    "whole_frame_changed_percent": 0.0,
+    "tracked_receiver_changed_percent": 0.0,
+    "red_light_pixels_in_off": 0,
+    "off_sha": "67fdaf31d48912cc05eadc251426aea8f6f0bd16de6a979cecd3c50512248f64",
+    "on_sha": "67fdaf31d48912cc05eadc251426aea8f6f0bd16de6a979cecd3c50512248f64"
+  }
+]

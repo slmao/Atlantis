@@ -1,0 +1,101 @@
+{
+  "donor-in": {
+    "wall_box": [
+      720,
+      445,
+      1200,
+      705
+    ],
+    "wall_signed_code_change": [
+      197382,
+      563,
+      296
+    ],
+    "wall_changed_pixels": 37308,
+    "changed_pixels": 84660,
+    "bounds": [
+      607,
+      372,
+      1315,
+      1027
+    ],
+    "total_signed_code_change": [
+      363335,
+      6206,
+      3422
+    ]
+  },
+  "donor-out": {
+    "wall_box": [
+      720,
+      445,
+      1200,
+      705
+    ],
+    "wall_signed_code_change": [
+      0,
+      0,
+      0
+    ],
+    "wall_changed_pixels": 0,
+    "changed_pixels": 0,
+    "bounds": null,
+    "total_signed_code_change": [
+      0,
+      0,
+      0
+    ]
+  },
+  "blocker": {
+    "wall_box": [
+      720,
+      445,
+      1200,
+      705
+    ],
+    "wall_signed_code_change": [
+      87668,
+      220,
+      98
+    ],
+    "wall_changed_pixels": 16370,
+    "changed_pixels": 35711,
+    "bounds": [
+      607,
+      372,
+      1315,
+      1027
+    ],
+    "total_signed_code_change": [
+      146400,
+      5157,
+      2598
+    ]
+  },
+  "ibl": {
+    "wall_box": [
+      720,
+      445,
+      1200,
+      705
+    ],
+    "wall_signed_code_change": [
+      58489,
+      -70031,
+      -54191
+    ],
+    "wall_changed_pixels": 54195,
+    "changed_pixels": 167973,
+    "bounds": [
+      491,
+      372,
+      1414,
+      1068
+    ],
+    "total_signed_code_change": [
+      77507,
+      -236260,
+      -233575
+    ]
+  }
+}
