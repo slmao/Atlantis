@@ -41,7 +41,7 @@ struct AmbientOcclusionReceiver {
 struct AmbientOcclusionConstants {
   std::array<float, 4> projection;
   std::array<std::uint32_t, 2> extent;
-  std::array<std::uint32_t, 2> padding{};
+  std::array<float, 2> projectionOffset{};
 };
 static_assert(sizeof(AmbientOcclusionConstants) == 32);
 
@@ -56,6 +56,28 @@ struct AmbientOcclusionInput {
   AmbientOcclusionConstants constants;
   std::span<const AmbientOcclusionReceiver> receivers;
   std::span<const std::uint32_t> depthCasters;
+};
+
+struct TemporalResolveConstants {
+  std::array<float, 16> previousClipFromCurrentView;
+  std::array<float, 4> projection;
+  std::array<float, 2> projectionOffset;
+  std::array<float, 2> inverseExtent;
+  std::uint32_t historyValid;
+  std::array<std::uint32_t, 3> padding{};
+};
+static_assert(sizeof(TemporalResolveConstants) == 112);
+
+struct TemporalAntialiasingInput {
+  rhi::HdrColorTarget* previous;
+  rhi::HdrColorTarget& next;
+  rhi::HdrColorTarget* composition;
+  rhi::Pipeline& resolve;
+  rhi::Pipeline& composite;
+  rhi::Sampler& point;
+  rhi::Sampler& linear;
+  rhi::ResourceState nextIncoming;
+  TemporalResolveConstants constants;
 };
 
 struct ShadowGradeOutput {
@@ -224,7 +246,8 @@ class Renderer {
                  const std::optional<std::array<float, 3>>& cameraWorldPosition = std::nullopt,
                  const BloomInput* bloom = nullptr, const LocalShadowInput* localShadow = nullptr,
                  const PlanarReflectionInput* planar = nullptr, const ShadowGradeOutput* shadowGrade = nullptr,
-                 const AmbientOcclusionInput* ambientOcclusion = nullptr);
+                 const AmbientOcclusionInput* ambientOcclusion = nullptr,
+                         const TemporalAntialiasingInput* temporal = nullptr);
 
   // Records a capture-only color and depth pass, leaving color ready for readback.
   // The caller owns and settles the command list and its bindings (ADR-0194).

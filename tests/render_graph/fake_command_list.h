@@ -111,14 +111,16 @@ class FakeRenderTarget final : public atlantis::rhi::RenderTarget {
 // no real GPU resource, just an identity (label) and fixed extent/format.
 class FakeTexture final : public atlantis::rhi::Texture {
  public:
-  explicit FakeTexture(std::string_view label) : label_(label) {}
+  explicit FakeTexture(std::string_view label, bool sampled = false) : label_(label), sampled_(sampled) {}
 
   [[nodiscard]] atlantis::rhi::Extent2D extent() const override { return atlantis::rhi::Extent2D{1, 1}; }
   [[nodiscard]] atlantis::rhi::DepthFormat format() const override { return atlantis::rhi::DepthFormat::D32Sfloat; }
+  [[nodiscard]] bool isSampleable() const override { return sampled_; }
   [[nodiscard]] std::string_view label() const { return label_; }
 
  private:
   std::string label_;
+  bool sampled_;
 };
 
 // Also usable as a bindable SampledTexture stand-in in tests -- carries
@@ -294,6 +296,13 @@ struct RecordedRangedDraw {
 // anywhere in this test binary.
 class FakeCommandList final : public atlantis::rhi::CommandList {
  public:
+  void beginRenderingReadOnlyDepth(atlantis::rhi::HdrColorTarget& color, atlantis::rhi::Texture& depth,
+                                    atlantis::rhi::ClearColorValue clear) override {
+    readOnlyDepth = &depth;
+    beginRendering(color, &depth, clear, 1.0f);
+  }
+
+  atlantis::rhi::Texture* readOnlyDepth = nullptr;
   void transitionResource(atlantis::rhi::RenderTarget& target, atlantis::rhi::ResourceState before,
                            atlantis::rhi::ResourceState after) override {
     transitions.push_back(RecordedTransition{&target, before, after});

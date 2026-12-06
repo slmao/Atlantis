@@ -47,6 +47,7 @@ struct Camera {
   CameraBloom bloom;  // Plan 0044: trailing, likewise
   CameraShadowGrade shadowGrade;
   bool ambientOcclusion = false;
+  bool temporalAntialiasing = false;
 };
 
 }  // namespace atlantis::world

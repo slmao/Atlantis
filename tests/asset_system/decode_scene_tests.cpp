@@ -1022,3 +1022,25 @@ TEST_CASE("ambient occlusion is opt-in and preserves legacy camera records", "[a
   node.camera = legacy.value().nodes[0].camera;
   CHECK(encodeSceneArtifact({node}, {std::nullopt}, 0, testEntityGuids(1)) == legacyBytes);
 }
+
+TEST_CASE("temporal antialiasing preserves legacy records and round-trips with AO", "[asset_system][scene][taa]") {
+  auto node = fogCameraNode();
+  node.camera->ambientOcclusion = true;
+  node.camera->shadowGrade = {true, 0.5f, 0.03f, 0.11f};
+  const auto aoBytes = encodeSceneArtifact({node}, {std::nullopt}, 0, testEntityGuids(1));
+  const auto ao = decodeSceneArtifact(aoBytes);
+  REQUIRE(ao.isOk());
+  CHECK_FALSE(ao.value().nodes[0].camera->temporalAntialiasing);
+
+  node.camera->temporalAntialiasing = true;
+  auto bytes = encodeSceneArtifact({node}, {std::nullopt}, 0, testEntityGuids(1));
+  const auto both = decodeSceneArtifact(bytes);
+  REQUIRE(both.isOk());
+  CHECK(both.value().nodes[0].camera->temporalAntialiasing);
+  CHECK(both.value().nodes[0].camera->ambientOcclusion);
+  CHECK(both.value().nodes[0].camera->shadowGrade.enabled);
+  bytes[bytes.size() - 4] = std::byte{2};
+  CHECK(decodeSceneArtifact(bytes).error() == SceneArtifactDecodeError::NonFiniteValue);
+  node.camera->temporalAntialiasing = false;
+  CHECK(encodeSceneArtifact({node}, {std::nullopt}, 0, testEntityGuids(1)) == aoBytes);
+}

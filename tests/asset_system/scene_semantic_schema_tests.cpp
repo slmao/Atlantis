@@ -152,6 +152,7 @@ TEST_CASE("scene semantic schema: v1 domains are R4's trace rows 11-19 and 23", 
       {kCamera, "exposureCompensationEv", K::Closed, as::kExposureCompensationEvMin,
        as::kExposureCompensationEvMax},                               // row 13
       {kCamera, "ambientOcclusion", K::Enumerated, 0, 0},
+      {kCamera, "temporalAntialiasing", K::Enumerated, 0, 0},
       {kCameraFog, "color", K::Closed, 0.0f, as::kFogColorMax},       // row 14
       {kCameraFog, "density", K::AtLeast, 0.0f, 0},                   // row 14
       {kCameraFog, "height", K::Finite, 0, 0},                        // row 14

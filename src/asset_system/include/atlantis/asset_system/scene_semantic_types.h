@@ -41,6 +41,7 @@ struct CameraBloom {
 
 enum class ShadowGradeSwitch { Off, On };
 enum class AmbientOcclusionSwitch { Off, On };
+enum class TemporalAntialiasingSwitch { Off, On };
 
 struct CameraShadowGrade {
   ShadowGradeSwitch mode = ShadowGradeSwitch::Off;
@@ -59,6 +60,7 @@ struct Camera {
   CameraBloom bloom;
   CameraShadowGrade shadowGrade;
   AmbientOcclusionSwitch ambientOcclusion = AmbientOcclusionSwitch::Off;
+  TemporalAntialiasingSwitch temporalAntialiasing = TemporalAntialiasingSwitch::Off;
   friend bool operator==(const Camera&, const Camera&) = default;
 };
 

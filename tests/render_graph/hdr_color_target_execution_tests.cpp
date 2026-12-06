@@ -297,3 +297,37 @@ TEST_CASE("execute() runs a real two-pass HDR graph: geometry pass writes hdrCol
   REQUIRE(outputTransformBeginIt != commandList.events.end());
   REQUIRE(geometryBeginIt < outputTransformBeginIt);
 }
+
+TEST_CASE("TAA loads a sampled depth producer read-only after resolve", "[render_graph][execution][taa]") {
+  RenderGraphBuilder graph;
+  auto depth = graph.declareResource("current depth");
+  auto hdr = graph.declareResource("current HDR");
+  auto history = graph.declareResource("next history");
+  auto composed = graph.declareResource("composed HDR");
+  auto opaque = graph.declarePass("opaque");
+  graph.writes(opaque, depth, ResourceState::DepthAttachmentReadWrite);
+  graph.writes(opaque, hdr, ResourceState::ColorAttachmentOutput);
+  auto resolve = graph.declarePass("resolve");
+  graph.reads(resolve, depth, ResourceState::ShaderRead);
+  graph.reads(resolve, hdr, ResourceState::ShaderRead);
+  graph.writes(resolve, history, ResourceState::ColorAttachmentOutput);
+  auto blend = graph.declarePass("blend");
+  graph.reads(blend, history, ResourceState::ShaderRead);
+  graph.reads(blend, depth, ResourceState::DepthAttachmentReadOnly);
+  graph.writes(blend, composed, ResourceState::ColorAttachmentOutput);
+  const auto compiled = graph.compile();
+  REQUIRE(compiled.isOk());
+  FakeTexture fakeDepth("depth", true);
+  FakeHdrColorTarget current("opaque"), next("history"), final("blend");
+  FakeCommandList commands;
+  const auto& g = compiled.value();
+  const auto end = execute(g, {{.resource = g.resourceAt(0), .depthTexture = &fakeDepth},
+                              {.resource = g.resourceAt(1), .hdrColorTarget = &current},
+                              {.resource = g.resourceAt(2), .hdrColorTarget = &next},
+                              {.resource = g.resourceAt(3), .hdrColorTarget = &final}}, commands);
+  REQUIRE(commands.textureTransitions.size() == 3);
+  CHECK(commands.textureTransitions[1].after == ResourceState::ShaderRead);
+  CHECK(commands.textureTransitions[2].after == ResourceState::DepthAttachmentReadOnly);
+  CHECK(commands.readOnlyDepth == &fakeDepth);
+  CHECK(end[0] == ResourceState::DepthAttachmentReadOnly);
+}

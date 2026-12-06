@@ -179,6 +179,7 @@ public static partial class Program
         var grading = new (string Path, PropertyValue Default)[]
         {
             ("Camera.ambientOcclusion", PropertyValue.FromEnum(0)),
+            ("Camera.temporalAntialiasing", PropertyValue.FromEnum(0)),
             ("Camera.shadowGrade.mode", PropertyValue.FromEnum(0)),
             ("Camera.shadowGrade.strength", PropertyValue.FromFloat32(0)),
             ("Camera.shadowGrade.lower", PropertyValue.FromFloat32(0.030f)),

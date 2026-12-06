@@ -336,6 +336,8 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     std::optional<renderer::AmbientOcclusionInput> input;
   };
   std::vector<PreparedAmbientOcclusion> preparedAo;
+  TemporalResources captureTemporal;
+  std::unique_ptr<rhi::Texture> captureTemporalDepth;
   if (std::ranges::any_of(variants, [](const auto& variant) { return variant.camera.camera.ambientOcclusion; })) {
     if (device_->waitIdle().isErr()) return E::CaptureFailed;
     preparedAo.resize(variants.size());
@@ -363,6 +365,13 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     }
     add(shadowCastPipeline_.get());
     add(skyPipeline_.get());
+    if (variant.camera.camera.temporalAntialiasing && prepareTemporalResources(captureTemporal, captureTemporalDepth,
+        extent, std::ranges::any_of(variant.items, [](const auto& item) {
+          return item.material->alphaMode() == renderer::MaterialAlphaMode::Blend;
+        }))) {
+      add(temporalResolve_.get());
+      if (captureTemporal.composition) add(temporalComposite_.get());
+    }
     if (variant.lighting.localShadowPointSlot) add(localShadowCaster_.get());
     PreparedAmbientOcclusion* ao = nullptr;
     if (variant.camera.camera.ambientOcclusion) {
@@ -454,14 +463,22 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
       shadowGrade = prepareShadowGradeOutput(*lastSeenFormat_, active.camera.shadowGrade);
       if (!shadowGrade) return E::CaptureFailed;
     }
-    renderer_.drawFrame(*commands.value(), *scratch->target, *scratch->depth, *scratch->camera, variant.items,
+    std::optional<renderer::TemporalAntialiasingInput> temporal;
+    if (active.camera.temporalAntialiasing && prepareTemporalResources(captureTemporal, captureTemporalDepth, extent,
+        std::ranges::any_of(variant.items, [](const auto& item) {
+          return item.material->alphaMode() == renderer::MaterialAlphaMode::Blend;
+        }))) {
+      temporal.emplace(temporalInput(captureTemporal, camera, position));
+    }
+    renderer_.drawFrame(*commands.value(), *scratch->target,
+        temporal ? *captureTemporalDepth : *scratch->depth, *scratch->camera, variant.items,
         rhi::ResourceState::TransferSource, *scratch->hdr, *fullscreenTriangleVertexBuffer_,
         *fullscreenTriangleIndexBuffer_, *output, *outputTransformSampler_, active.camera.exposureCompensationEv,
         environment ? &*environment : nullptr, skyPipeline_.get(), *scratch->shadow,
         *shadowMapSampler_, *shadowCastPipeline_, *scratch->shadowSpace, casters,
         std::array{position.x, position.y, position.z}, bloom ? &*bloom : nullptr, localShadow ? &*localShadow : nullptr,
         planar ? &*planar : nullptr, shadowGrade ? &*shadowGrade : nullptr,
-        !preparedAo.empty() && preparedAo[i].input ? &*preparedAo[i].input : nullptr);
+        !preparedAo.empty() && preparedAo[i].input ? &*preparedAo[i].input : nullptr, temporal ? &*temporal : nullptr);
     if (!recordLookReadback(*commands.value(), *scratch->target, *scratch->readback))
       return E::CaptureFailed;
     const auto submitted = device_->submit(std::move(commands.value()), *scratch->target);
@@ -1242,7 +1259,18 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
       ? prepareAmbientOcclusion(captureAmbientOcclusion_, aoDraws, drawItems, camera.value(), extent,
                                 localShadow.has_value(), false)
       : std::nullopt;
-  const atlantis::renderer::FrameEndStates sceneEnd = renderer_.drawFrame(*commandList.value(), *target, *depthTexture_, *cameraBuffer_, drawItems,
+  TemporalResources captureTemporal;
+  std::unique_ptr<rhi::Texture> captureTemporalDepth;
+  std::optional<renderer::TemporalAntialiasingInput> temporal;
+  if (activeCamera->camera.temporalAntialiasing && prepareTemporalResources(captureTemporal, captureTemporalDepth, extent,
+      std::ranges::any_of(drawItems, [](const auto& item) {
+        return item.material->alphaMode() == renderer::MaterialAlphaMode::Blend;
+      }))) {
+    temporal.emplace(temporalInput(captureTemporal, camera.value(), *cameraWorldPositionData));
+  }
+  auto& captureDepth = temporal ? *captureTemporalDepth : *depthTexture_;
+  const atlantis::renderer::FrameEndStates sceneEnd = renderer_.drawFrame(*commandList.value(), *target,
+                      captureDepth, *cameraBuffer_, drawItems,
                       overlayList ? ResourceState::ColorAttachmentOutput : ResourceState::TransferSource, *hdrColorTarget_, *fullscreenTriangleVertexBuffer_,
                       *fullscreenTriangleIndexBuffer_, *outputTransformPipeline, *outputTransformSampler_,
                       activeCamera->camera.exposureCompensationEv,
@@ -1251,10 +1279,10 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
                       hasDirectionalLight ? std::span<const DrawItem>(drawItems) : std::span<const DrawItem>(),
                       cameraWorldPosition, bloomInput.has_value() ? &*bloomInput : nullptr,
                       localShadow ? &*localShadow : nullptr, planar ? &*planar : nullptr,
-                      shadowGrade ? &*shadowGrade : nullptr, ao ? &*ao : nullptr);
+                      shadowGrade ? &*shadowGrade : nullptr, ao ? &*ao : nullptr, temporal ? &*temporal : nullptr);
   if (overlayList) {
     static_cast<void>(drawViewportOverlayInto(*commandList.value(), *target, sceneEnd, ResourceState::TransferSource,
-                                              camera.value(), *overlayList));
+                                              camera.value(), *overlayList, &captureDepth));
   }
 
   // The readback copy, as a RenderGraph pass (the image-regression fixtures'

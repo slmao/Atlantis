@@ -21,7 +21,7 @@ namespace atlantis::vulkan_backend::detail {
 class VulkanTexture final : public atlantis::rhi::Texture {
  public:
   VulkanTexture(VkDevice device, VkImage image, VkDeviceMemory memory, VkImageView imageView,
-                atlantis::rhi::Extent2D extent, atlantis::rhi::DepthFormat format);
+                atlantis::rhi::Extent2D extent, atlantis::rhi::DepthFormat format, bool sampled);
   ~VulkanTexture() override;
 
   VulkanTexture(const VulkanTexture&) = delete;
@@ -31,6 +31,7 @@ class VulkanTexture final : public atlantis::rhi::Texture {
 
   [[nodiscard]] atlantis::rhi::Extent2D extent() const override { return extent_; }
   [[nodiscard]] atlantis::rhi::DepthFormat format() const override { return format_; }
+  [[nodiscard]] bool isSampleable() const override { return sampled_; }
 
   // Exist solely for VulkanCommandList's beginRendering()/
   // transitionResource() bodies -- never reached from RHI's public
@@ -45,6 +46,7 @@ class VulkanTexture final : public atlantis::rhi::Texture {
   VkImageView imageView_;
   atlantis::rhi::Extent2D extent_;
   atlantis::rhi::DepthFormat format_;
+  bool sampled_;
 };
 
 }  // namespace atlantis::vulkan_backend::detail

@@ -226,6 +226,15 @@ void logDiagnostics(const std::string& toolLabel, const std::string& diagnostics
     // variants share the identical descriptor contract -- one function,
     // not two.
     fullContract = outputTransformExpectedDescriptorContract();
+  } else if (expectedContract == "taa_resolve" || expectedContract == "taa_composite") {
+    fullContract = outputTransformExpectedDescriptorContract();
+    if (expectedContract == "taa_resolve") {
+      for (std::uint32_t binding = 1; binding <= 2; ++binding) {
+        fullContract.push_back({.set = 0, .binding = binding,
+                                .type = atlantis::shader_system::DescriptorType::Sampler,
+                                .stage = ShaderStage::Fragment});
+      }
+    }
   } else if (expectedContract == "ambient_occlusion" || expectedContract == "ambient_occlusion_resolve") {
     fullContract = outputTransformExpectedDescriptorContract();
     if (expectedContract == "ambient_occlusion_resolve")
@@ -315,7 +324,7 @@ void logDiagnostics(const std::string& toolLabel, const std::string& diagnostics
 [[nodiscard]] bool validatePushConstantsForVertexStage(const ReflectionMetadata& vertexMetadata,
                                                         const std::string& expectedContract) {
   std::vector<PushConstantRange> expected;
-  if (expectedContract == "sky") {
+  if (expectedContract == "sky" || expectedContract == "taa_composite") {
     // expected stays empty -- the sky's own fullscreen triangle needs no
     // per-draw transform either (Plan 0026 Milestone 4).
   } else if (expectedContract == "output-transform-unorm" || expectedContract == "output-transform-srgb") {
@@ -324,6 +333,8 @@ void logDiagnostics(const std::string& toolLabel, const std::string& diagnostics
              expectedContract == "bloom-upsample" || expectedContract == "bloom-composite") {
     // Plan 0044 Milestone 1: renderer::Bloom*PushConstants, 16 bytes each.
     expected = {PushConstantRange{.offsetBytes = 0, .sizeBytes = 16, .stage = ShaderStage::Vertex}};
+  } else if (expectedContract == "taa_resolve") {
+    expected = {PushConstantRange{.offsetBytes = 0, .sizeBytes = 112, .stage = ShaderStage::Vertex}};
   } else if (expectedContract == "ambient_occlusion" || expectedContract == "ambient_occlusion_resolve") {
     expected = {PushConstantRange{.offsetBytes = 0, .sizeBytes = 32, .stage = ShaderStage::Vertex}};
   } else if (expectedContract == "editor-ui") {
@@ -590,6 +601,8 @@ int compileAndValidate(const CompileAndValidateRequest& request) {
   } else if (validationOk && (layoutContract == "output-transform-unorm" ||
                               layoutContract == "output-transform-srgb")) {
     validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 4);
+  } else if (validationOk && layoutContract == "taa_resolve") {
+    validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 112);
   } else if (validationOk && (layoutContract == "ambient_occlusion" || layoutContract == "ambient_occlusion_resolve")) {
     validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 32);
   } else if (validationOk && layoutContract == "shadow-grade-output") {

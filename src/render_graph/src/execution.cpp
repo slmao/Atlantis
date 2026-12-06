@@ -163,6 +163,7 @@ std::vector<ResourceState> execute(const CompiledGraph& graph, const std::vector
     const ResourceBinding* colorBinding = nullptr;
     const ResourceBinding* depthBinding = nullptr;
     bool depthUsagePresent = false;
+    bool readOnlyDepth = false;
 
     for (std::size_t i = 0; i < graph.usageCount(pass); ++i) {
       const CompiledResourceUsage usage = graph.usage(pass, i);
@@ -179,13 +180,21 @@ std::vector<ResourceState> execute(const CompiledGraph& graph, const std::vector
       if (drawPass && *usage.state == ResourceState::ColorAttachmentOutput) {
         colorBinding = binding;
       }
-      if (drawPass && *usage.state == ResourceState::DepthAttachmentReadWrite) {
+      if (drawPass && (*usage.state == ResourceState::DepthAttachmentReadWrite ||
+                       *usage.state == ResourceState::DepthAttachmentReadOnly)) {
+        readOnlyDepth = *usage.state == ResourceState::DepthAttachmentReadOnly;
+        ATLANTIS_CHECK_MSG(!readOnlyDepth || (!usage.isWrite && binding->depthTexture &&
+                           graph.hasProducer(usage.resource)), "read-only depth must load a produced depth texture");
         depthUsagePresent = true;
         depthBinding = binding;
       }
 
       atlantis::rhi::RenderTarget* targetPtr = binding->target;
       atlantis::rhi::Texture* depthPtr = binding->depthTexture;
+      if (depthPtr && *usage.state == ResourceState::ShaderRead) {
+        ATLANTIS_CHECK_MSG(!usage.isWrite && depthPtr->isSampleable() && graph.hasProducer(usage.resource),
+                           "depth shader reads require a produced, sampleable depth texture");
+      }
       atlantis::rhi::SampledTexture* sampledTexturePtr = binding->sampledTexture;
       atlantis::rhi::HdrColorTarget* hdrColorTargetPtr = binding->hdrColorTarget;
       atlantis::rhi::ShadowMap* shadowMapPtr = binding->shadowMap;
@@ -271,7 +280,13 @@ std::vector<ResourceState> execute(const CompiledGraph& graph, const std::vector
               depthUsagePresent ? depthBinding->load : atlantis::rhi::AttachmentLoad::Clear;
           const bool anyLoad =
               colorLoad == atlantis::rhi::AttachmentLoad::Load || depthLoad == atlantis::rhi::AttachmentLoad::Load;
-          if (colorBinding->target != nullptr && anyLoad) {
+          if (readOnlyDepth) {
+            if (!colorBinding->hdrColorTarget || !depthPtr || anyLoad) {
+              ATLANTIS_CHECK_MSG(false, "read-only depth requires a fresh HDR color attachment");
+              continue;
+            }
+            commandList.beginRenderingReadOnlyDepth(*colorBinding->hdrColorTarget, *depthPtr, colorBinding->colorClear);
+          } else if (colorBinding->target != nullptr && anyLoad) {
             commandList.beginRendering(*colorBinding->target, depthPtr, colorBinding->colorClear, depthClearValue,
                                         colorLoad, depthLoad);
           } else if (colorBinding->target != nullptr) {

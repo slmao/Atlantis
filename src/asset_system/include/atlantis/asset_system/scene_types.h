@@ -73,6 +73,7 @@ struct DecodedCamera {
   DecodedCameraBloom bloom;  // Plan 0044: trailing, likewise
   DecodedCameraShadowGrade shadowGrade;
   bool ambientOcclusion = false;
+  bool temporalAntialiasing = false;
 };
 
 // Plan 0043 P2 (Spec 0043 R8): the fog group's value domain, checked at

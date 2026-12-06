@@ -6091,6 +6091,7 @@ public sealed partial class MainWindow : Window
             "Light.shadowDepthOffset" => "Shadow Depth Offset (m)",
             "Renderable.planarReflection" => "Planar Reflection",
             "Camera.ambientOcclusion" => "Ambient Occlusion",
+            "Camera.temporalAntialiasing" => "Temporal Antialiasing",
             "Camera.shadowGrade.mode" => "Shadow Grade",
             "Camera.shadowGrade.strength" => "Grade Strength",
             "Camera.shadowGrade.lower" => "Grade Lower Y",
@@ -6102,7 +6103,7 @@ public sealed partial class MainWindow : Window
         var row = EditorVisuals.Columns(vector ? "92,*" : "92,*,Auto,Auto", label);
         row.Tag = field.Path;
         Control editor;
-        if (field.Path is "Light.castLocalShadow" or "Renderable.planarReflection" or "Camera.shadowGrade.mode" or "Camera.ambientOcclusion")
+        if (field.Path is "Light.castLocalShadow" or "Renderable.planarReflection" or "Camera.shadowGrade.mode" or "Camera.ambientOcclusion" or "Camera.temporalAntialiasing")
         {
             var check = new CheckBox { IsChecked = field.Text == "On", IsEnabled = field.Editable };
             AutomationProperties.SetName(check, name);

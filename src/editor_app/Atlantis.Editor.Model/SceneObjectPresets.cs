@@ -122,7 +122,7 @@ public static class SceneObjectPresets
                     // The native component already supplies them when the node is created.
                     PropertyValue? defaultValue = leaf.Path switch
                     {
-                        "Camera.ambientOcclusion" or "Camera.shadowGrade.mode" or "Light.castLocalShadow" or "Renderable.planarReflection"
+                        "Camera.temporalAntialiasing" or "Camera.ambientOcclusion" or "Camera.shadowGrade.mode" or "Light.castLocalShadow" or "Renderable.planarReflection"
                             => PropertyValue.FromEnum(0), // Off
                         "Camera.shadowGrade.strength" => PropertyValue.FromFloat32(0),
                         "Camera.shadowGrade.lower" => PropertyValue.FromFloat32(0.030f),

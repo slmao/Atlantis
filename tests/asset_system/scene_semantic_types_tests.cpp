@@ -170,9 +170,10 @@ TEST_CASE("scene semantic types: CameraBloom", "[asset_system][schema][scene]") 
 }
 
 TEST_CASE("scene semantic types: Camera", "[asset_system][schema][scene]") {
-  [[maybe_unused]] const auto& [fovYRadians, nearZ, farZ, exposureCompensationEv, fog, bloom, shadowGrade, ambientOcclusion] = Camera{};
+  [[maybe_unused]] const auto& [fovYRadians, nearZ, farZ, exposureCompensationEv, fog, bloom, shadowGrade, ambientOcclusion,
+                                temporalAntialiasing] = Camera{};
   const TypeDescriptor& type = requireType("asset_system::scene::Camera");
-  CHECK(type.fields.size() == 8);
+  CHECK(type.fields.size() == 9);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, fovYRadians), kData);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, nearZ), kData);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, farZ), kData);
@@ -182,6 +183,7 @@ TEST_CASE("scene semantic types: Camera", "[asset_system][schema][scene]") {
   CHECK(type.fields[6].name == "shadowGrade");
   CHECK(type.fields[6].type == atlantis::schema::typeId("asset_system::scene::CameraShadowGrade"));
   expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, ambientOcclusion), kData);
+  expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, temporalAntialiasing), kData);
 }
 
 TEST_CASE("scene semantic types: Light and LightKind", "[asset_system][schema][scene]") {

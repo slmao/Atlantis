@@ -54,6 +54,7 @@ SceneInstance instantiateScene(const atlantis::asset_system::ValidatedSceneData&
       camera.bloom.strength = n.camera->bloom.strength;
       camera.bloom.threshold = n.camera->bloom.threshold;
       camera.ambientOcclusion = n.camera->ambientOcclusion;
+      camera.temporalAntialiasing = n.camera->temporalAntialiasing;
       const auto& grade = n.camera->shadowGrade;
       camera.shadowGrade = {grade.enabled ? ShadowGradeSwitch::On : ShadowGradeSwitch::Off,
                             grade.strength, grade.lower, grade.upper};

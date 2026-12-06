@@ -18,7 +18,7 @@ bool operator==(const BufferCreateParams& lhs, const BufferCreateParams& rhs) {
 }
 
 bool operator==(const TextureCreateParams& lhs, const TextureCreateParams& rhs) {
-  return lhs.extent == rhs.extent && lhs.format == rhs.format;
+  return lhs.extent == rhs.extent && lhs.format == rhs.format && lhs.sampled == rhs.sampled;
 }
 
 bool operator==(const SampledTextureCreateParams& lhs, const SampledTextureCreateParams& rhs) {

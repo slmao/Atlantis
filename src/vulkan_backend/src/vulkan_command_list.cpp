@@ -329,6 +329,16 @@ void VulkanCommandList::beginRendering(atlantis::rhi::RenderTarget& color, atlan
 // HdrColorTarget is not a RenderTarget).
 void VulkanCommandList::beginRendering(atlantis::rhi::HdrColorTarget& color, atlantis::rhi::Texture* depth,
                                         atlantis::rhi::ClearColorValue colorClear, float depthClear) {
+  beginHdrRendering(color, depth, colorClear, depthClear, false);
+}
+
+void VulkanCommandList::beginRenderingReadOnlyDepth(atlantis::rhi::HdrColorTarget& color,
+    atlantis::rhi::Texture& depth, atlantis::rhi::ClearColorValue colorClear) {
+  beginHdrRendering(color, &depth, colorClear, 1.0f, true);
+}
+
+void VulkanCommandList::beginHdrRendering(atlantis::rhi::HdrColorTarget& color, atlantis::rhi::Texture* depth,
+    atlantis::rhi::ClearColorValue colorClear, float depthClear, bool readOnly) {
   auto& vulkanHdrColorTarget = static_cast<VulkanHdrColorTarget&>(color);
 
   VkRenderingAttachmentInfo colorAttachment{};
@@ -344,9 +354,10 @@ void VulkanCommandList::beginRendering(atlantis::rhi::HdrColorTarget& color, atl
     auto& vulkanDepth = static_cast<VulkanTexture&>(*depth);
     depthAttachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
     depthAttachment.imageView = vulkanDepth.imageView();
-    depthAttachment.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-    depthAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-    depthAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    depthAttachment.imageLayout = readOnly ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+                                           : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    depthAttachment.loadOp = readOnly ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
+    depthAttachment.storeOp = readOnly ? VK_ATTACHMENT_STORE_OP_NONE : VK_ATTACHMENT_STORE_OP_STORE;
     depthAttachment.clearValue.depthStencil = VkClearDepthStencilValue{depthClear, 0};
   }
 
@@ -684,6 +695,44 @@ void VulkanCommandList::bindTexture(std::uint32_t binding, const atlantis::rhi::
   VkDescriptorImageInfo imageInfo{};
   imageInfo.sampler = vulkanSampler.sampler();
   imageInfo.imageView = vulkanHdrColorTarget.imageView();
+  // Precondition, enforced by render_graph::execute()'s own algorithm,
+  // not re-checked here: texture must already be in
+  // VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL (ResourceState::ShaderRead)
+  // when this is called.
+  imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+  if (isolated()) {
+    setIsolatedImage(binding, imageInfo);
+    return;
+  }
+
+  VkWriteDescriptorSet write{};
+  write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+  write.dstSet = boundDescriptorSet_;
+  write.dstBinding = binding;
+  write.descriptorCount = 1;
+  write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+  write.pImageInfo = &imageInfo;
+
+  vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
+  ATL_PROFILE_ADD("descriptor_writes", 1);
+  vkCmdBindDescriptorSets(commandBuffer_, VK_PIPELINE_BIND_POINT_GRAPHICS, boundPipelineLayout_, 0, 1,
+                           &boundDescriptorSet_, 0, nullptr);
+  ATL_PROFILE_ADD("descriptor_set_binds", 1);
+}
+
+void VulkanCommandList::bindDepthTexture(std::uint32_t binding, const atlantis::rhi::Texture& texture,
+                                     const atlantis::rhi::Sampler& sampler) {
+  if (!recordingValid_) return;
+  ATLANTIS_CHECK(texture.isSampleable());
+  ATLANTIS_CHECK(boundDescriptorSet_ != VK_NULL_HANDLE);
+  ATLANTIS_CHECK(isSampledTextureBindingInRange(boundSampledTextureFirstBinding_,
+                                                boundSampledTextureBindingCount_, binding));
+  const auto& vulkanDepth = static_cast<const VulkanTexture&>(texture);
+  const auto& vulkanSampler = static_cast<const VulkanSampler&>(sampler);
+
+  VkDescriptorImageInfo imageInfo{};
+  imageInfo.sampler = vulkanSampler.sampler();
+  imageInfo.imageView = vulkanDepth.imageView();
   // Precondition, enforced by render_graph::execute()'s own algorithm,
   // not re-checked here: texture must already be in
   // VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL (ResourceState::ShaderRead)

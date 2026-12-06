@@ -437,7 +437,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
                           std::span<const DrawItem> shadowCasterDrawItems,
                           const std::optional<std::array<float, 3>>& cameraWorldPosition,
                           const BloomInput* bloom, const LocalShadowInput* localShadow, const PlanarReflectionInput* planar,
-                          const ShadowGradeOutput* shadowGrade, const AmbientOcclusionInput* ambientOcclusion) {
+                          const ShadowGradeOutput* shadowGrade, const AmbientOcclusionInput* ambientOcclusion,
+                          const TemporalAntialiasingInput* temporal) {
   ATL_PROFILE_SCOPE("Renderer");
   // Plan 0031 (Spec 0031 Requirement 7): the one real gate for direct/
   // non-asset callers, which bypass cook/decode's own independent
@@ -575,10 +576,11 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
     builder.setExecute(resolve, [drawAo](rhi::CommandList& cmd) { drawAo(cmd, true); });
     bloomResourceBase += 3;
   }
-  builder.setExecute(drawPass, [&cameraUniformBuffer, drawItems, drawOrder = std::move(drawOrder),
+  const auto recordScene = [&cameraUniformBuffer, drawItems, &drawOrder,
                                 environmentLighting, skyPipeline, &fullscreenTriangleVertexBuffer,
                                 &fullscreenTriangleIndexBuffer, &shadowMap,
-                                &shadowMapSampler, localShadow, planar, ambientOcclusion](atlantis::rhi::CommandList& cmd) {
+                                &shadowMapSampler, localShadow, planar, ambientOcclusion]
+      <bool opaqueOnly>(atlantis::rhi::CommandList& cmd) {
     // Plan 0026 Milestone 2 (ADR-0071 P5, Proposed Correction): the sky
     // draws strictly before every DrawItem below -- a correctness
     // requirement, not merely a convenience (see this function's own
@@ -609,6 +611,9 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
     const auto record = [&]<DrawView view, bool useAo>(const PlanarReflectionInput* reflection) {
       for (const std::uint32_t index : drawOrder) {
         const DrawItem& item = drawItems[index];
+        if constexpr (opaqueOnly) {
+          if (isBlended(item)) break;
+        }
 #if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
         drawRegions.onItem(isBlended(item));
 #endif
@@ -629,7 +634,66 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
       if (planar) record.template operator()<DrawView::MainWithPlanar, false>(planar);
       else record.template operator()<DrawView::Main, false>(nullptr);
     }
-  });
+  };
+  if (temporal)
+    builder.setExecute(drawPass, [recordScene](rhi::CommandList& cmd) { recordScene.template operator()<true>(cmd); });
+  else
+    builder.setExecute(drawPass, [recordScene](rhi::CommandList& cmd) { recordScene.template operator()<false>(cmd); });
+
+  auto postResource = hdrResource;
+  auto* postColor = &hdrColorTarget;
+  const auto temporalResourceBase = bloomResourceBase;
+  if (temporal) {
+    const auto next = builder.declareResource("taa_history_next");
+    const auto resolve = builder.declarePass("taa_resolve");
+    builder.reads(resolve, hdrResource, rhi::ResourceState::ShaderRead);
+    builder.reads(resolve, depthResource, rhi::ResourceState::ShaderRead);
+    if (temporal->previous) {
+      const auto previous = builder.declareResource("taa_history_previous");
+      builder.reads(resolve, previous, rhi::ResourceState::ShaderRead);
+    }
+    builder.writes(resolve, next, rhi::ResourceState::ColorAttachmentOutput);
+    builder.setExecute(resolve, [&, temporal](rhi::CommandList& cmd) {
+      cmd.bindPipeline(temporal->resolve);
+      cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
+      cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
+      cmd.bindTexture(0, hdrColorTarget, temporal->point);
+      cmd.bindDepthTexture(1, depthTarget, temporal->point);
+      cmd.bindTexture(2, temporal->previous ? *temporal->previous : hdrColorTarget, temporal->linear);
+      cmd.pushConstant(&temporal->constants, sizeof(temporal->constants));
+      cmd.drawIndexed(3);
+    });
+    bloomResourceBase += temporal->previous ? 2 : 1;
+    postResource = next;
+    postColor = &temporal->next;
+    if (temporal->composition) {
+      const auto composite = builder.declarePass("taa_blended_composite");
+      postResource = builder.declareResource("taa_composed_hdr");
+      postColor = temporal->composition;
+      builder.reads(composite, next, rhi::ResourceState::ShaderRead);
+      builder.reads(composite, depthResource, rhi::ResourceState::DepthAttachmentReadOnly);
+      builder.reads(composite, shadowMapResource, rhi::ResourceState::ShaderRead);
+      builder.writes(composite, postResource, rhi::ResourceState::ColorAttachmentOutput);
+      builder.setExecute(composite, [&, temporal](rhi::CommandList& cmd) {
+        cmd.bindPipeline(temporal->composite);
+        cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
+        cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
+        cmd.bindTexture(0, temporal->next, temporal->point);
+        cmd.drawIndexed(3);
+        const auto begin = std::ranges::find_if(drawOrder, [&](auto index) { return isBlended(drawItems[index]); });
+        for (auto it = begin; it != drawOrder.end(); ++it) {
+          const auto& item = drawItems[*it];
+          if (planar)
+            drawOne<DrawView::MainWithPlanar>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap,
+                                              shadowMapSampler, localShadow, planar);
+          else
+            drawOne<DrawView::Main>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap,
+                                    shadowMapSampler, localShadow, nullptr);
+        }
+      });
+      ++bloomResourceBase;
+    }
+  }
 
   // Plan 0044 Milestone 2 (ADR-0092): bloom's twelve-pass chain --
   // D1..D6 (downsample, D1 carries bright-pass + firefly weight), then
@@ -651,13 +715,13 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
     for (std::size_t level = 0; level < kBloomLevelCount; ++level) {
       const auto pass = builder.declarePass("bloom_down_" + std::to_string(level + 1));
       if (level == 0)
-        builder.reads(pass, hdrResource, atlantis::rhi::ResourceState::ShaderRead);
+        builder.reads(pass, postResource, atlantis::rhi::ResourceState::ShaderRead);
       else
         builder.reads(pass, bloomDownRes[level - 1], atlantis::rhi::ResourceState::ShaderRead);
       builder.writes(pass, bloomDownRes[level], atlantis::rhi::ResourceState::ColorAttachmentOutput);
       const bool isFirst = level == 0;
       const float thresholdValue = bloom->threshold;
-      builder.setExecute(pass, [bloom, level, isFirst, thresholdValue, &hdrColorTarget,
+      builder.setExecute(pass, [bloom, level, isFirst, thresholdValue, postColor,
                                 &fullscreenTriangleVertexBuffer,
                                 &fullscreenTriangleIndexBuffer](atlantis::rhi::CommandList& cmd) {
         cmd.bindPipeline(*bloom->pipelines[kBloomFirstDownsamplePipeline + level]);
@@ -673,7 +737,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
         cmd.pushConstant(&payload, sizeof(payload));
         // Binding 0: the source texture. D1 reads the HDR target; Dk reads D(k-1).
         if (level == 0)
-          cmd.bindTexture(0, hdrColorTarget, bloom->targets.sampler());
+          cmd.bindTexture(0, *postColor, bloom->targets.sampler());
         else
           cmd.bindTexture(0, bloom->targets.downsampleTarget(level - 1), bloom->targets.sampler());
         cmd.drawIndexed(3);
@@ -711,13 +775,13 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
     // Composite: hdr + strength * tent(U1) / 6.
     {
       const auto pass = builder.declarePass("bloom_composite");
-      builder.reads(pass, hdrResource, atlantis::rhi::ResourceState::ShaderRead);
+      builder.reads(pass, postResource, atlantis::rhi::ResourceState::ShaderRead);
       builder.reads(pass, bloomUpRes[0], atlantis::rhi::ResourceState::ShaderRead);
       builder.writes(pass, bloomCompositeRes, atlantis::rhi::ResourceState::ColorAttachmentOutput);
       const float u1W = static_cast<float>(bloomLevelExtents(bloom->targets.extent())[0].width);
       const float u1H = static_cast<float>(bloomLevelExtents(bloom->targets.extent())[0].height);
       const float strengthValue = bloom->strength;
-      builder.setExecute(pass, [bloom, u1W, u1H, strengthValue, &hdrColorTarget,
+      builder.setExecute(pass, [bloom, u1W, u1H, strengthValue, postColor,
                                 &fullscreenTriangleVertexBuffer,
                                 &fullscreenTriangleIndexBuffer](atlantis::rhi::CommandList& cmd) {
         cmd.bindPipeline(*bloom->pipelines[kBloomCompositePipeline]);
@@ -726,7 +790,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
         const BloomCompositePushConstants payload{{1.0f / u1W, 1.0f / u1H}, strengthValue,
                                                     1.0f / static_cast<float>(kBloomLevelCount)};
         cmd.pushConstant(&payload, sizeof(payload));
-        cmd.bindTexture(0, hdrColorTarget, bloom->targets.sampler());
+        cmd.bindTexture(0, *postColor, bloom->targets.sampler());
         cmd.bindTexture(1, bloom->targets.upsampleTarget(0), bloom->targets.sampler());
         cmd.drawIndexed(3);
       });
@@ -737,9 +801,9 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
   if (bloomOn)
     builder.reads(outputTransformPass, bloomCompositeRes, atlantis::rhi::ResourceState::ShaderRead);
   else
-    builder.reads(outputTransformPass, hdrResource, atlantis::rhi::ResourceState::ShaderRead);
+    builder.reads(outputTransformPass, postResource, atlantis::rhi::ResourceState::ShaderRead);
   builder.writes(outputTransformPass, finalColorResource, atlantis::rhi::ResourceState::ColorAttachmentOutput);
-  builder.setExecute(outputTransformPass, [&hdrColorTarget, &fullscreenTriangleVertexBuffer,
+  builder.setExecute(outputTransformPass, [postColor, &fullscreenTriangleVertexBuffer,
                                             &fullscreenTriangleIndexBuffer, &outputTransformPipeline,
                                             &outputTransformSampler, exposureMultiplier, bloom, bloomOn, shadowGrade](
                                                atlantis::rhi::CommandList& cmd) {
@@ -757,7 +821,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
     if (bloomOn)
       cmd.bindTexture(0, bloom->targets.compositeTarget(), outputTransformSampler);
     else
-      cmd.bindTexture(0, hdrColorTarget, outputTransformSampler);
+      cmd.bindTexture(0, *postColor, outputTransformSampler);
     cmd.drawIndexed(3);
   });
 
@@ -805,6 +869,19 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
                         .target = &ambientOcclusion->halfVisibility, .finalState = std::nullopt});
     bindings.push_back({.resource = compileResult.value().resourceAt(aoResourceBase + 2),
                         .target = &ambientOcclusion->visibility, .finalState = std::nullopt});
+  }
+  if (temporal) {
+    auto resource = temporalResourceBase;
+    bindings.push_back({.resource = compileResult.value().resourceAt(resource++),
+                        .hdrColorTarget = &temporal->next, .incomingState = temporal->nextIncoming,
+                        .finalState = rhi::ResourceState::ShaderRead});
+    if (temporal->previous)
+      bindings.push_back({.resource = compileResult.value().resourceAt(resource++),
+                          .hdrColorTarget = temporal->previous, .incomingState = rhi::ResourceState::ShaderRead,
+                          .finalState = std::nullopt});
+    if (temporal->composition)
+      bindings.push_back({.resource = compileResult.value().resourceAt(resource),
+                          .hdrColorTarget = temporal->composition, .finalState = std::nullopt});
   }
   // Plan 0044 M2: bloom resource bindings (each is an HdrColorTarget; no
   // clear -- bloom passes write over every pixel of their small targets).

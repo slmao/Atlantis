@@ -85,6 +85,7 @@ enum class ResourceState {
   DepthAttachmentReadWrite,    // new (Spec 0007) -- depth-test read + depth-write, single writes() usage (ADR-0026)
   TransferSource,              // new (Spec 0010) -- GPU-to-CPU readback copy source state (ADR-0040)
   TransferDestination,         // new (Spec 0016) -- CPU-to-GPU upload copy destination state (ADR-0056)
+  DepthAttachmentReadOnly,     // Loaded depth tests without depth writes (ADR-0213).
   ShaderRead,                  // new (Spec 0016) -- sampled-texture shader-read-only state (ADR-0056)
 };
 
@@ -207,7 +208,8 @@ struct BufferCreateParams {
 
 struct TextureCreateParams {
   Extent2D extent;
-  DepthFormat format = DepthFormat::D32Sfloat;  // this round's only Texture usage is a depth attachment
+  DepthFormat format = DepthFormat::D32Sfloat;
+  bool sampled = false;
   // Spec 0059 / ADR-0115 D5: a human-readable name for debuggers (RenderDoc) and
   // validation messages. Diagnostic only: copied by the backend at creation, ignored
   // when empty or when the backend has no debug naming, and not part of operator==
@@ -416,6 +418,7 @@ struct PipelineCreateParams {
   // always-write-when-tested behavior exactly -- zero source change at
   // any existing call site.
   bool depthWriteEnabled = true;
+  bool depthTestEnabled = true;
   // Plan 0027 Milestone 1 (ADR-0072 D-2): independent of hasDepthAttachment
   // above -- the shadow-casting Pipeline needs a depth attachment but no
   // color attachment at all, a combination hasDepthAttachment's own
