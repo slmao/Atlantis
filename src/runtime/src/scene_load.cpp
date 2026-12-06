@@ -42,7 +42,8 @@ using atlantis::asset_system::CatalogAssetType;
       return schema == atlantis::asset_system::kMeshArtifactSchemaVersion ||
              schema == atlantis::asset_system::kMeshArtifactSchemaVersionU32;
     case CatalogAssetType::Texture:
-      return schema == atlantis::asset_system::kTextureArtifactSchemaVersion;
+      return schema == atlantis::asset_system::kTextureArtifactSchemaVersion ||
+             schema == atlantis::asset_system::kLookLutTextureArtifactSchemaVersion;
     case CatalogAssetType::Material:
       return schema == atlantis::asset_system::kMaterialArtifactSchemaVersion ||
              schema == atlantis::asset_system::kMappedMaterialArtifactSchemaVersion ||
@@ -57,7 +58,8 @@ using atlantis::asset_system::CatalogAssetType;
              schema == atlantis::asset_system::kSceneShadowDepthOffsetArtifactSchemaVersion ||
              schema == atlantis::asset_system::kSceneAmbientOcclusionArtifactSchemaVersion ||
              schema == atlantis::asset_system::kSceneTemporalAntialiasingArtifactSchemaVersion ||
-             schema == atlantis::asset_system::kSceneScreenSpaceDiffuseGiArtifactSchemaVersion;
+             schema == atlantis::asset_system::kSceneScreenSpaceDiffuseGiArtifactSchemaVersion ||
+             schema == atlantis::asset_system::kSceneLookLutArtifactSchemaVersion;
     case CatalogAssetType::Environment:
       return schema == atlantis::asset_system::kEnvironmentArtifactSchemaVersion;
     case CatalogAssetType::GltfImport:

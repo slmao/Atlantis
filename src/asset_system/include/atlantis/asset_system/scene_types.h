@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atlantis/asset_system/asset_guid.h>
 #include <atlantis/asset_system/asset_id.h>
 
 #include <bit>
@@ -75,6 +76,15 @@ struct DecodedCamera {
   bool ambientOcclusion = false;
   bool temporalAntialiasing = false;
   bool screenSpaceDiffuseGi = false;
+  std::optional<AssetGuid> lookLutAsset;
+  float lookLutStrength = 0.0f;
+
+  [[nodiscard]] bool hasLookLutSettings() const noexcept {
+    return lookLutAsset.has_value() || std::bit_cast<std::uint32_t>(lookLutStrength) != 0;
+  }
+  [[nodiscard]] bool validLookLutStrength() const noexcept {
+    return std::isfinite(lookLutStrength) && lookLutStrength >= 0.0f && lookLutStrength <= 1.0f;
+  }
 };
 
 // Plan 0043 P2 (Spec 0043 R8): the fog group's value domain, checked at

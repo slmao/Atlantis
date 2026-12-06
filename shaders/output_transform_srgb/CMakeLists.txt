@@ -38,3 +38,25 @@ atlantis_add_slang_shader_pair(
   SOURCE_DEPENDENCY "${CMAKE_CURRENT_SOURCE_DIR}/output_transform_srgb.slang"
     "${CMAKE_SOURCE_DIR}/shaders/common/shadow_grade.slang"
 )
+
+foreach(look_variant IN ITEMS look_lut shadow_look_lut)
+  set(look_name "${look_variant}_srgb")
+  set(look_source "${CMAKE_BINARY_DIR}/generated/shaders/${look_name}.slang")
+  set(look_defines "#define ATLANTIS_LOOK_LUT 1\n")
+  if(look_variant STREQUAL "shadow_look_lut")
+    string(APPEND look_defines "#define ATLANTIS_SHADOW_GRADE 1\n")
+  endif()
+  file(GENERATE OUTPUT "${look_source}"
+    CONTENT "${look_defines}#include \"${CMAKE_CURRENT_SOURCE_DIR}/output_transform_srgb.slang\"\n")
+  atlantis_add_slang_shader_pair(
+    NAME "${look_name}"
+    SOURCE "${look_source}"
+    VERTEX_ENTRY vertexMain
+    FRAGMENT_ENTRY fragmentMain
+    OUTPUT_DIR "${CMAKE_BINARY_DIR}/shaders/output_transform_srgb"
+    EXPECTED_CONTRACT "${look_variant}"
+    SOURCE_DEPENDENCY "${CMAKE_CURRENT_SOURCE_DIR}/output_transform_srgb.slang"
+      "${CMAKE_SOURCE_DIR}/shaders/common/look_lut.slang"
+      "${CMAKE_SOURCE_DIR}/shaders/common/shadow_grade.slang"
+  )
+endforeach()

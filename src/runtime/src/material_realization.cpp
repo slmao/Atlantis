@@ -49,6 +49,8 @@ using atlantis::rhi::SamplerCreateParams;
       return srgb ? SampledTextureFormat::Rgba8Srgb : SampledTextureFormat::Rgba8Unorm;
     case TextureDataLayout::Bc7:
       return srgb ? SampledTextureFormat::Bc7Srgb : SampledTextureFormat::Bc7Unorm;
+    case TextureDataLayout::LookLutRgba16Float:
+      return SampledTextureFormat::Rgba16Float;
   }
   return SampledTextureFormat::Rgba8Unorm;
 }
@@ -859,6 +861,26 @@ std::unordered_map<atlantis::asset_system::AssetId, RealizedMaterialCandidate> r
   }
 
   return realized;
+}
+
+atlantis::Result<RealizedMaterialCandidate, MaterialRealizationError> recordLookLutUpload(
+    rhi::Device& device, rhi::CommandList& commands, asset_system::AssetId id,
+    const asset_system::TextureAssetData& data) {
+  using Upload = Result<RealizedMaterialCandidate, MaterialRealizationError>;
+  ATLANTIS_CHECK(data.layout == asset_system::TextureDataLayout::LookLutRgba16Float);
+  RealizedMaterialCandidate candidate;
+  candidate.textureAssetId = id;
+  if (const auto error = createBaseColorUpload(device, data, candidate)) return Upload::Err(*error);
+
+  render_graph::RenderGraphBuilder builder;
+  buildTextureUploadPass(builder, **candidate.stagingBuffer, *candidate.newSampledTexture, candidate.uploadRegions);
+  const auto graph = builder.compile();
+  ATLANTIS_CHECK_MSG(graph.isOk(), "A one-pass look LUT upload graph always compiles");
+  const render_graph::ResourceBinding binding{
+      .resource = graph.value().resourceAt(0), .sampledTexture = candidate.newSampledTexture.get(),
+      .finalState = rhi::ResourceState::ShaderRead};
+  render_graph::execute(graph.value(), {binding}, commands);
+  return Upload::Ok(std::move(candidate));
 }
 
 atlantis::Result<DefaultEmissiveTexture, MaterialRealizationError> createDefaultEmissiveTexture(

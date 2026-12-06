@@ -21,9 +21,13 @@ enum class TextureColorSpace {
 // dimensions always a multiple of 4 (Bc7). Like TextureColorSpace above,
 // deliberately never an RHI type; the composition root translates the
 // pair into SampledTextureFormat.
+inline constexpr std::uint32_t kLookLutSize = 33;
+inline constexpr std::uint32_t kLookLutAtlasWidth = kLookLutSize * kLookLutSize;
+
 enum class TextureDataLayout {
   Rgba8,
   Bc7,
+  LookLutRgba16Float,
 };
 
 // CPU-side result of loadTextureAsset() -- pixelBytes' packing depends

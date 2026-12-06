@@ -177,9 +177,9 @@ TEST_CASE("scene semantic types: CameraBloom", "[asset_system][schema][scene]") 
 
 TEST_CASE("scene semantic types: Camera", "[asset_system][schema][scene]") {
   [[maybe_unused]] const auto& [fovYRadians, nearZ, farZ, exposureCompensationEv, fog, bloom, shadowGrade, ambientOcclusion,
-                                temporalAntialiasing, screenSpaceDiffuseGi] = Camera{};
+                                temporalAntialiasing, screenSpaceDiffuseGi, lookLutAsset, lookLutStrength] = Camera{};
   const TypeDescriptor& type = requireType("asset_system::scene::Camera");
-  CHECK(type.fields.size() == 10);
+  CHECK(type.fields.size() == 12);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, fovYRadians), kData);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, nearZ), kData);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, farZ), kData);
@@ -191,6 +191,9 @@ TEST_CASE("scene semantic types: Camera", "[asset_system][schema][scene]") {
   expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, ambientOcclusion), kData);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, temporalAntialiasing), kData);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, screenSpaceDiffuseGi), kData);
+  CHECK(type.fields[10].name == "lookLutAsset");
+  CHECK(type.fields[10].targetAssetType == "texture");
+  expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, lookLutStrength), kData);
 }
 
 TEST_CASE("scene semantic types: Light and LightKind", "[asset_system][schema][scene]") {

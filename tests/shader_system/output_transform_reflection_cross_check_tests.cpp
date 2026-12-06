@@ -30,6 +30,7 @@ struct ShaderVariant {
   const char* outputDirectory;
   const char* artifactStem;
   std::uint32_t pushBytes = 4;
+  bool lookLut = false;
 };
 
 [[nodiscard]] std::vector<DescriptorBinding> contractForStage(ShaderStage stage) {
@@ -49,6 +50,10 @@ TEST_CASE("All output-transform variants' real reflection matches the shared C++
       ShaderVariant{"srgb", ATLANTIS_OUTPUT_TRANSFORM_SRGB_SHADER_DIR, "output_transform_srgb"},
       ShaderVariant{"graded unorm", ATLANTIS_OUTPUT_TRANSFORM_UNORM_SHADER_DIR, "shadow_grade_unorm", 16},
       ShaderVariant{"graded srgb", ATLANTIS_OUTPUT_TRANSFORM_SRGB_SHADER_DIR, "shadow_grade_srgb", 16},
+      ShaderVariant{"LUT unorm", ATLANTIS_OUTPUT_TRANSFORM_UNORM_SHADER_DIR, "look_lut_unorm", 8, true},
+      ShaderVariant{"LUT srgb", ATLANTIS_OUTPUT_TRANSFORM_SRGB_SHADER_DIR, "look_lut_srgb", 8, true},
+      ShaderVariant{"graded LUT unorm", ATLANTIS_OUTPUT_TRANSFORM_UNORM_SHADER_DIR, "shadow_look_lut_unorm", 20, true},
+      ShaderVariant{"graded LUT srgb", ATLANTIS_OUTPUT_TRANSFORM_SRGB_SHADER_DIR, "shadow_look_lut_srgb", 20, true},
   };
 
   const std::vector<DescriptorBinding> vertexContract = contractForStage(ShaderStage::Vertex);
@@ -79,7 +84,13 @@ TEST_CASE("All output-transform variants' real reflection matches the shared C++
       const std::vector<PushConstantRange> expectedFragmentPushConstants = {
           PushConstantRange{.offsetBytes = 0, .sizeBytes = variant.pushBytes, .stage = ShaderStage::Fragment}};
       CHECK(fragmentResult.value().pushConstantRanges == expectedFragmentPushConstants);
-      CHECK(validateDescriptorContract(fragmentResult.value(), fragmentContract).isOk());
+      auto expectedBindings = fragmentContract;
+      if (variant.lookLut) {
+        auto lut = expectedBindings.front();
+        lut.binding = 1;
+        expectedBindings.push_back(lut);
+      }
+      CHECK(validateDescriptorContract(fragmentResult.value(), expectedBindings).isOk());
     }
   }
 }

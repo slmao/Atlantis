@@ -36,6 +36,8 @@ constexpr std::string_view kAmbientOcclusionPrefix = "ambient_occlusion=";
 constexpr std::string_view kTemporalAntialiasingVersionLine = "atlantis_scene_source_version: 17";
 constexpr std::string_view kTemporalAntialiasingPrefix = "temporal_antialiasing=";
 constexpr std::string_view kScreenSpaceDiffuseGiVersionLine = "atlantis_scene_source_version: 18";
+constexpr std::string_view kLookLutVersionLine = "atlantis_scene_source_version: 19";
+constexpr std::string_view kLookLutPrefix = "look_lut=";
 constexpr std::string_view kScreenSpaceDiffuseGiPrefix = "screen_space_diffuse_gi=";
 constexpr std::string_view kShadowDepthOffsetVersionLine = "atlantis_scene_source_version: 15";
 constexpr std::string_view kShadowDepthOffsetPrefix = "shadow_depth_offset=";
@@ -207,12 +209,14 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
                                   lines[lineIndex] != kShadowDepthOffsetVersionLine &&
                                   lines[lineIndex] != kAmbientOcclusionVersionLine &&
                                   lines[lineIndex] != kTemporalAntialiasingVersionLine &&
-                                  lines[lineIndex] != kScreenSpaceDiffuseGiVersionLine)) {
+                                  lines[lineIndex] != kScreenSpaceDiffuseGiVersionLine &&
+                                  lines[lineIndex] != kLookLutVersionLine)) {
     return ResultT::Err(SceneSourceParseError::UnknownSourceVersion);
   }
   const bool legacy = lines[lineIndex] == kLegacyVersionLine;
   const bool hasEnvironment = lines[lineIndex] == kEnvironmentVersionLine;
-  const bool supportsScreenSpaceDiffuseGi = lines[lineIndex] == kScreenSpaceDiffuseGiVersionLine;
+  const bool supportsLookLut = lines[lineIndex] == kLookLutVersionLine;
+  const bool supportsScreenSpaceDiffuseGi = supportsLookLut || lines[lineIndex] == kScreenSpaceDiffuseGiVersionLine;
   const bool supportsTemporalAntialiasing = supportsScreenSpaceDiffuseGi || lines[lineIndex] == kTemporalAntialiasingVersionLine;
   const bool supportsAmbientOcclusion = supportsTemporalAntialiasing || lines[lineIndex] == kAmbientOcclusionVersionLine;
   const bool supportsShadowDepthOffset = supportsAmbientOcclusion || lines[lineIndex] == kShadowDepthOffsetVersionLine;
@@ -365,10 +369,13 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
     std::optional<bool> ambientOcclusion;
     std::optional<bool> temporalAntialiasing;
     std::optional<bool> screenSpaceDiffuseGi;
+    std::optional<AssetGuid> lookLutAsset;
+    std::optional<float> lookLutStrength;
     for (std::size_t t = 11; t < tokens.size(); ++t) {
       if (!hasPrefix(tokens[t], kFogPrefix) && !hasPrefix(tokens[t], kBloomPrefix) &&
           !hasPrefix(tokens[t], kShadowGradePrefix) && !hasPrefix(tokens[t], kAmbientOcclusionPrefix) &&
-          !hasPrefix(tokens[t], kTemporalAntialiasingPrefix) && !hasPrefix(tokens[t], kScreenSpaceDiffuseGiPrefix)) continue;
+          !hasPrefix(tokens[t], kTemporalAntialiasingPrefix) && !hasPrefix(tokens[t], kScreenSpaceDiffuseGiPrefix) &&
+          !hasPrefix(tokens[t], kLookLutPrefix)) continue;
       std::size_t cursor = t;
       if (hasPrefix(tokens[cursor], kFogPrefix)) {
         if (tokens.size() - cursor < kFogGroupTokenCount) {
@@ -410,6 +417,21 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
         if (!supportsScreenSpaceDiffuseGi || (value != "0" && value != "1"))
           return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
         screenSpaceDiffuseGi = value == "1";
+      }
+      if (cursor < tokens.size() && hasPrefix(tokens[cursor], kLookLutPrefix)) {
+        const auto value = tokens[cursor++].substr(kLookLutPrefix.size());
+        float strength = 0.0f;
+        if (!supportsLookLut || cursor == tokens.size() ||
+            !parseFloatToken(tokens[cursor++], strength) || !std::isfinite(strength) ||
+            strength < 0.0f || strength > 1.0f) {
+          return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
+        }
+        if (value != "none") {
+          const auto guid = parseAssetGuid(value);
+          if (guid.isErr() || guid.value() == AssetGuid{}) return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
+          lookLutAsset = guid.value();
+        }
+        lookLutStrength = strength;
       }
       if (cursor != tokens.size()) return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
       tokens.resize(t);
@@ -650,6 +672,11 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
       if (!node.camera) return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
       node.camera->screenSpaceDiffuseGi = *screenSpaceDiffuseGi;
     }
+    if (lookLutStrength) {
+      if (!node.camera) return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
+      node.camera->lookLutAsset = lookLutAsset;
+      node.camera->lookLutStrength = *lookLutStrength;
+    }
     parsed.nodes.push_back(std::move(node));
     ++lineIndex;
   }
@@ -686,7 +713,9 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
 
 std::string serializeSceneSource(const ParsedSceneSource& source) {
   std::string out;
-  if (std::ranges::any_of(source.nodes, [](const auto& node) { return node.camera && node.camera->screenSpaceDiffuseGi; }))
+  if (std::ranges::any_of(source.nodes, [](const auto& node) { return node.camera && node.camera->hasLookLutSettings(); }))
+    out += kLookLutVersionLine;
+  else if (std::ranges::any_of(source.nodes, [](const auto& node) { return node.camera && node.camera->screenSpaceDiffuseGi; }))
     out += kScreenSpaceDiffuseGiVersionLine;
   else if (std::ranges::any_of(source.nodes, [](const auto& node) { return node.camera && node.camera->temporalAntialiasing; }))
     out += kTemporalAntialiasingVersionLine;
@@ -798,6 +827,11 @@ std::string serializeSceneSource(const ParsedSceneSource& source) {
       if (node.camera->ambientOcclusion) out += " ambient_occlusion=1";
       if (node.camera->temporalAntialiasing) out += " temporal_antialiasing=1";
       if (node.camera->screenSpaceDiffuseGi) out += " screen_space_diffuse_gi=1";
+      if (node.camera->hasLookLutSettings()) {
+        const auto& asset = node.camera->lookLutAsset;
+        out += std::string(" look_lut=") + (asset ? toString(*asset) : "none") + ' ' +
+               formatFloat(node.camera->lookLutStrength);
+      }
     } else if (node.light.has_value()) {
       out += ' ';
       out += std::string(kLightPrefix) +

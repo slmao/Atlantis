@@ -111,6 +111,14 @@ diagram — this table is a navigation index, not a second copy of it.
 `Device Backends` is not its own top-level module and not a public
 interface — see [Section 6](#6-device-backend-boundary) below.
 
+An optional camera look LUT is applied by the same SDR output transform that
+handles exposure and tone mapping. The enabled output variant samples a
+single-mip, linear RGBA16F strip after Reinhard and optional shadow grading,
+then uses the existing target-specific sRGB transfer. Runtime shares the
+immutable table between windowed and independent captures. Old scenes and
+zero-strength cameras keep the original output variants and require no LUT
+image. See [ADR 0215](../adr/0215-display-linear-look-lut-in-output-transform.md).
+
 Optional screen-space diffuse GI extends the forward opaque pass with two
 ordered HDR attachments. It traces current sampled depth and colour, uses the
 material's own diffuse records for a signed correction, and composes before

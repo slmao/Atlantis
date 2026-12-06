@@ -322,6 +322,7 @@ class RuntimeApplication {
     std::optional<connection::authoring::SceneEnvironmentApplyDetail> environmentDetail{};
   };
   [[nodiscard]] connection::EffectiveSceneEnvironment sceneEnvironment() const noexcept;
+  [[nodiscard]] bool hasLookLut(const asset_system::AssetGuid& asset) const;
   [[nodiscard]] bool hasSceneEnvironment(const asset_system::AssetGuid& asset) const;
   // Consumed by the executable host after each frame, before the next request batch.
   [[nodiscard]] std::optional<ReloadResult> takeSceneReloadResult();
@@ -445,6 +446,9 @@ class RuntimeApplication {
 
   [[nodiscard]] std::optional<atlantis::renderer::ShadowGradeOutput> prepareShadowGradeOutput(
       atlantis::rhi::Format format, const atlantis::world::CameraShadowGrade& grade);
+  [[nodiscard]] std::optional<renderer::LookLutOutput> prepareLookLutOutput(
+      rhi::Format format, const world::Camera& camera);
+  [[nodiscard]] std::unique_ptr<rhi::SampledTexture> uploadLookLut(asset_system::AssetId id);
   atlantis::Result<std::monostate, RuntimeInitError> initializeSteps(const BootstrapConfig& config);
 
   // Declared in EXACTLY this order because C++ destroys non-static data
@@ -469,6 +473,13 @@ class RuntimeApplication {
   [[nodiscard]] Result<EnvironmentLightingResources, connection::authoring::ReloadError>
   uploadSceneEnvironment(const asset_system::EnvironmentAssetData& data);
   std::optional<EnvironmentUpload> incompleteEnvironmentUpload_;
+  struct LookLutUpload {
+    std::unique_ptr<rhi::SampledTexture> texture;
+    std::unique_ptr<rhi::Buffer> staging;
+    std::unique_ptr<rhi::OffscreenTarget> target;
+    std::unique_ptr<rhi::RenderTarget> attachment;
+  };
+  std::optional<LookLutUpload> incompleteLookLutUpload_;
   std::unique_ptr<atlantis::rhi::Presentation> presentation_;  // lazy: constructed on first SurfaceCreated
   // Plan 0025/M7: declared before borrowing Materials so reverse destruction
   // releases all Materials first, then environment resources, then Device.
@@ -725,6 +736,9 @@ class RuntimeApplication {
   std::map<atlantis::rhi::Format, std::unique_ptr<atlantis::rhi::Pipeline>> shadowGradePipelines_;
   std::string shadowGradeUnormFragmentSpirvPath_;
   std::string shadowGradeSrgbFragmentSpirvPath_;
+  std::map<std::pair<rhi::Format, bool>, std::unique_ptr<rhi::Pipeline>> lookLutPipelines_;
+  asset_system::AssetId requestedLookLut_{};
+  std::unique_ptr<rhi::SampledTexture> lookLutTexture_;
   std::unique_ptr<atlantis::rhi::Pipeline> outputTransformSrgbPipeline_;
 
   // Plan 0056 P6/P7 (ADR-0108 D3): the attached overlay (borrowed; written

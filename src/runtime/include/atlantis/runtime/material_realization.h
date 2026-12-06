@@ -402,6 +402,11 @@ struct DefaultEmissiveTexture {
 [[nodiscard]] atlantis::Result<DefaultEmissiveTexture, MaterialRealizationError> createDefaultEmissiveTexture(
     atlantis::rhi::Device& device, atlantis::rhi::CommandList& commandList);
 
+// Records a sampled texture upload. The caller retains the candidate through GPU settlement.
+[[nodiscard]] atlantis::Result<RealizedMaterialCandidate, MaterialRealizationError> recordLookLutUpload(
+    atlantis::rhi::Device& device, atlantis::rhi::CommandList& commands,
+    atlantis::asset_system::AssetId id, const atlantis::asset_system::TextureAssetData& data);
+
 // Spec 0092 R3. Realizes a validated opaque direct-lit pair and records its
 // texture uploads. The caller keeps the resources and any recorded white
 // emissive texture alive through GPU settlement.

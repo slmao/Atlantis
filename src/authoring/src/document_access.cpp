@@ -36,6 +36,7 @@ const schema::TypeId kTransform = schema::typeId("asset_system::scene::Transform
 const schema::TypeId kCamera = schema::typeId("asset_system::scene::Camera");
 const schema::TypeId kRenderable = schema::typeId("asset_system::scene::Renderable");
 const schema::TypeId kLight = schema::typeId("asset_system::scene::Light");
+const schema::FieldId kLookLutAsset = schema::fieldId("asset_system::scene::Camera", "lookLutAsset");
 const schema::FieldId kMaterialAsset = schema::fieldId("asset_system::scene::Renderable", "materialAsset");
 
 [[nodiscard]] std::vector<schema::TypeId> collectNodeComponents() {
@@ -209,7 +210,12 @@ atlantis::Result<std::monostate, ac::Error> checkKind(const ResolvedField& field
 
 ac::PropertyValue readField(const std::byte* component, schema::TypeId type, schema::FieldId field,
                             const ResolvedField& resolved) {
-  if (type == kRenderable && field == kMaterialAsset) {  // the one Optional field
+  if (type == kCamera && field == kLookLutAsset) {
+    const auto& asset = reinterpret_cast<const scene::Camera*>(component)->lookLutAsset;
+    if (!asset) return atlantis::world::access::Absent{};
+    return *asset;
+  }
+  if (type == kRenderable && field == kMaterialAsset) {
     const auto& renderable = *reinterpret_cast<const scene::Renderable*>(component);
     if (!renderable.materialAsset.has_value()) return atlantis::world::access::Absent{};
     return *renderable.materialAsset;
@@ -260,6 +266,12 @@ ac::PropertyValue readField(const std::byte* component, schema::TypeId type, sch
 
 void writeField(std::byte* component, schema::TypeId type, schema::FieldId field, const ResolvedField& resolved,
                 const ac::PropertyValue& value) {
+  if (type == kCamera && field == kLookLutAsset) {
+    auto& asset = reinterpret_cast<scene::Camera*>(component)->lookLutAsset;
+    if (const auto* guid = std::get_if<AssetGuid>(&value)) asset = *guid;
+    else asset.reset();
+    return;
+  }
   if (type == kRenderable && field == kMaterialAsset) {
     auto& renderable = *reinterpret_cast<scene::Renderable*>(component);
     if (std::holds_alternative<atlantis::world::access::Absent>(value)) {

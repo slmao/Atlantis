@@ -171,6 +171,9 @@ constexpr std::array kSceneCameraFields{
               offsetof(scene::Camera, temporalAntialiasing)),
     enumField(kSceneCamera, "screenSpaceDiffuseGi", kScreenSpaceDiffuseGiSwitch,
               offsetof(scene::Camera, screenSpaceDiffuseGi)),
+    primitive(kSceneCamera, "lookLutAsset", PrimitiveKind::AssetGuid, kAssetRef | FieldFlags::Optional,
+              offsetof(scene::Camera, lookLutAsset), "texture"),
+    primitive(kSceneCamera, "lookLutStrength", PrimitiveKind::Float32, kData, offsetof(scene::Camera, lookLutStrength)),
 };
 
 constexpr std::array kSceneCameraFogFields{
@@ -248,7 +251,7 @@ constexpr std::array kAssetSystemSchema{
     enumType(kAddressMode, kAddressModeConstants),
     structType(kEntityRef, kEntityRefFields),
     structType(kSceneTransform, kSceneTransformFields),
-    structType(kSceneCamera, kSceneCameraFields, 3),
+    structType(kSceneCamera, kSceneCameraFields, 4),
     structType(kSceneShadowGrade, kShadowGradeFields),
     enumType(kShadowGradeSwitch, kShadowGradeConstants),
     enumType(kAmbientOcclusionSwitch, kAmbientOcclusionConstants),

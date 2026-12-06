@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atlantis/asset_system/asset_id.h>
 #include <atlantis/world/vec3.h>
 
 namespace atlantis::world {
@@ -49,6 +50,8 @@ struct Camera {
   bool ambientOcclusion = false;
   bool temporalAntialiasing = false;
   bool screenSpaceDiffuseGi = false;
+  asset_system::AssetId lookLutAsset{};
+  float lookLutStrength = 0.0f;
 };
 
 }  // namespace atlantis::world

@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Collections.Generic;
 using Atlantis.Editor.Model;
 using Atlantis.Gameplay;
 using Atlantis.Gameplay.Assets;
@@ -176,7 +177,10 @@ public sealed class AssetReferencePickerWindow : Window
         long request = _browser.BeginList(); Render();
         _worker.LoadReferenceAssets(Target.Request, request, result =>
         {
-            if (_closed || _invalid || !_browser.CompleteList(request, result)) return;
+            if (_closed || _invalid) return;
+            if (Target.IsLookLut && result.IsOk)
+                result = Outcome<IReadOnlyList<AssetSummary>, AssetError>.Ok(result.Value.Where(Target.Accepts).ToArray());
+            if (!_browser.CompleteList(request, result)) return;
             if (result.IsOk) _displayedListRequest = request;
             if (result.IsOk && _initial)
             {

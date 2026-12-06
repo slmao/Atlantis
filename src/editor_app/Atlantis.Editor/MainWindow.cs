@@ -6093,6 +6093,8 @@ public sealed partial class MainWindow : Window
             "Camera.ambientOcclusion" => "Ambient Occlusion",
             "Camera.temporalAntialiasing" => "Temporal Antialiasing",
             "Camera.screenSpaceDiffuseGi" => "Screen-Space Indirect Light",
+            "Camera.lookLutAsset" => "3D Look LUT",
+            "Camera.lookLutStrength" => "3D Look LUT Strength",
             "Camera.shadowGrade.mode" => "Shadow Grade",
             "Camera.shadowGrade.strength" => "Grade Strength",
             "Camera.shadowGrade.lower" => "Grade Lower Y",

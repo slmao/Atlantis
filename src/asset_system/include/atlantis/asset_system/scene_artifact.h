@@ -43,13 +43,15 @@ inline constexpr std::uint32_t kSceneShadowDepthOffsetArtifactSchemaVersion = 12
 inline constexpr std::uint32_t kSceneAmbientOcclusionArtifactSchemaVersion = 13;
 inline constexpr std::uint32_t kSceneTemporalAntialiasingArtifactSchemaVersion = 14;
 inline constexpr std::uint32_t kSceneScreenSpaceDiffuseGiArtifactSchemaVersion = 15;
+inline constexpr std::uint32_t kSceneLookLutArtifactSchemaVersion = 16;
 [[nodiscard]] constexpr std::uint32_t sceneArtifactSchema(bool hasEnvironment, bool hasLocalShadow,
                                                             bool hasPlanarReflection = false,
                                                             bool hasShadowGrade = false,
                                                             bool hasShadowDepthOffset = false,
                                                             bool hasAmbientOcclusion = false,
                                                             bool hasTemporalAntialiasing = false,
-                                                            bool hasScreenSpaceDiffuseGi = false) noexcept {
+                                                            bool hasScreenSpaceDiffuseGi = false, bool hasLookLut = false) noexcept {
+  if (hasLookLut) return kSceneLookLutArtifactSchemaVersion;
   if (hasScreenSpaceDiffuseGi) return kSceneScreenSpaceDiffuseGiArtifactSchemaVersion;
   if (hasTemporalAntialiasing) return kSceneTemporalAntialiasingArtifactSchemaVersion;
   if (hasAmbientOcclusion) return kSceneAmbientOcclusionArtifactSchemaVersion;
@@ -63,7 +65,7 @@ inline constexpr std::uint32_t kSceneScreenSpaceDiffuseGiArtifactSchemaVersion =
 // artifact format projects -- see scene::kSemanticVersion. Independent of
 // the format version above: a layout-only change leaves it alone.
 // Spec 0069: semantic2 projects authoring names away; format7 bytes are unchanged.
-inline constexpr std::uint32_t kSceneArtifactSemanticVersion = 8;
+inline constexpr std::uint32_t kSceneArtifactSemanticVersion = 9;
 inline constexpr std::size_t kSceneArtifactHeaderSizeBytes = 24;
 // position(12) + rotation(12) + scale(12) + has_camera(4) +
 // fov_y/near_z/far_z(12) + exposure_compensation_ev(4) +
