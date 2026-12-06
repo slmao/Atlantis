@@ -1,9 +1,9 @@
 # Plan 0172 — Optional camera 3D look LUT
 
 - **Spec:** [Spec 0172](../specs/0172-camera-3d-look-lut.md)
-- **Status:** In Review
+- **Status:** Approved
 - **Author:** Codex
-- **Joint Human Review:** Pending explicit authorization of the Spec and Plan
+- **Joint Human Review:** [PR #509](https://github.com/slmao/Atlantis/pull/509), 2026-12-06, approved the Spec and Plan together and authorized implementation.
 
 ## Objective
 

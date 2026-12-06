@@ -1,0 +1,121 @@
+{
+  "02": {
+    "source": "D:\\bistro-lut-study\\implementation\\rdc\\02\\capture_frame12.rdc",
+    "marker": 22454,
+    "event": 22466,
+    "exports": {
+      "hdr": {
+        "id": "ResourceId::8286",
+        "name": "ssgi_composition",
+        "format": "R16G16B16A16_FLOAT",
+        "size": [
+          1904,
+          990
+        ],
+        "sha": "39d92aeec87dc2a34a823ac0493d0f63874660a24de1398d98e1213f21966afe",
+        "file": "hdr.raw"
+      },
+      "look": {
+        "id": "ResourceId::3584",
+        "name": "texture:689f096fc0334186",
+        "format": "R16G16B16A16_FLOAT",
+        "size": [
+          1089,
+          33
+        ],
+        "sha": "bf4e23c2d281826c10732b8349f1db5717c4765838071e7f9d1daf5a11046474",
+        "file": "look.raw"
+      },
+      "sdr": {
+        "id": "ResourceId::3539",
+        "name": "Swapchain Image 3539",
+        "format": "B8G8R8A8_UNORM",
+        "size": [
+          1904,
+          990
+        ],
+        "sha": "0ba866c51392583baeebb190c35698bd88cd54c5ea6105d5ef2117f85547e3cc",
+        "file": "sdr.raw"
+      }
+    },
+    "constants": {
+      "exposureMultiplier": [
+        4.287093162536621
+      ],
+      "strength": [
+        0.8199999928474426
+      ],
+      "lower": [
+        0.029999999329447746
+      ],
+      "upper": [
+        0.10999999940395355
+      ],
+      "lookLutStrength": [
+        1.0
+      ]
+    },
+    "atlas_matches_cooked_bytes": true,
+    "same_input_cpu_vs_gpu": {
+      "p95_srgb8": 0.0,
+      "max_srgb8": 1,
+      "pixels_over_1": 0,
+      "total_pixels": 1884960
+    }
+  },
+  "04": {
+    "source": "D:\\bistro-lut-study\\implementation\\rdc\\04\\capture_frame16.rdc",
+    "marker": 21422,
+    "event": 21434,
+    "exports": {
+      "hdr": {
+        "id": "ResourceId::1390",
+        "name": "bloom_composite",
+        "format": "R16G16B16A16_FLOAT",
+        "size": [
+          1904,
+          990
+        ],
+        "sha": "3425512dc9b94498faed27eb2487122276f32e30a9aa3bd54b642e8e8226987c",
+        "file": "hdr.raw"
+      },
+      "look": {
+        "id": "ResourceId::1402",
+        "name": "texture:689f0b6fc03344ec",
+        "format": "R16G16B16A16_FLOAT",
+        "size": [
+          1089,
+          33
+        ],
+        "sha": "1e3b0d39614a2fd19d5dd783e0fbffd90be3dba3de97437ecd879aa52c980f71",
+        "file": "look.raw"
+      },
+      "sdr": {
+        "id": "ResourceId::1309",
+        "name": "Swapchain Image 1309",
+        "format": "B8G8R8A8_UNORM",
+        "size": [
+          1904,
+          990
+        ],
+        "sha": "0f5a0a53b44c060d2eebe4a849cce5ea79235134ec6e795b62d6072f56d33e59",
+        "file": "sdr.raw"
+      }
+    },
+    "constants": {
+      "exposureMultiplier": [
+        1.148698329925537
+      ],
+      "lookLutStrength": [
+        1.0
+      ]
+    },
+    "atlas_matches_cooked_bytes": true,
+    "same_input_cpu_vs_gpu": {
+      "p95_srgb8": 0.0,
+      "max_srgb8": 1,
+      "pixels_over_1": 0,
+      "total_pixels": 1884960
+    }
+  }
+}

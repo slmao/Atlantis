@@ -1,0 +1,17 @@
+{
+  "saved_camera_line": "node: node_id=5909 guid=2c5aa0de-a6b6-49cb-b5dc-7610fd2a5afb name=\"Bistro Daytime Street Corner\" parent=none position=-10.682438 3.9983594 -0.97292835 rotation=-0.2616038 -1.5914035 -0.003584828 scale=1 1 1 camera_fov_y=0.6561145 camera_near_z=0.8 camera_far_z=200 camera_exposure_ev=2.1 fog=0 0 0.15 0.7 fog_color=0.25 0.2 0.14 screen_space_diffuse_gi=1 look_lut=c9290172-1720-4533-8172-000000000002 1",
+  "source_sha256": "520CBFFFF7A4E414A7B033439259DC249E6E9BA6F119601C9A7EE444F01E0726",
+  "document": {
+    "documentId": "8b82a442-f989-4818-87b1-a2d852767f59",
+    "documentRevision": 3,
+    "lastPersistedRevision": 3,
+    "scene": "c446c084-75ac-8ccb-90ef-b4c13ec25ac0",
+    "source": "D:/a172i/assets/scenes/saved/save_bistro_ssgi_fixture/scene.scene.txt",
+    "provenance": "HandAuthored",
+    "dirty": false
+  },
+  "apply": {
+    "id": "fdbac807-de67-4fc4-914a-f4d82b3e05ef",
+    "documentRevision": 3
+  }
+}

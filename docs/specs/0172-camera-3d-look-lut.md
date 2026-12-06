@@ -1,11 +1,11 @@
 # Spec 0172 — Optional camera 3D look LUT
 
-- **Status:** In Review
+- **Status:** Approved
 - **Author:** Codex
 - **Created:** 2026-12-06
-- **Approval:** Pending
+- **Approval:** Maintainer approval and design merge, 2026-12-06 ([PR #509](https://github.com/slmao/Atlantis/pull/509))
 - **Related Plan:** [Plan 0172](../plans/0172-camera-3d-look-lut.md)
-- **Related ADR:** [ADR 0215](../adr/0215-display-linear-look-lut-in-output-transform.md) (Proposed)
+- **Related ADR:** [ADR 0215](../adr/0215-display-linear-look-lut-in-output-transform.md)
 
 ## Summary
 

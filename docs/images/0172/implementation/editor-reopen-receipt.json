@@ -1,0 +1,29 @@
+{
+  "document": {
+    "documentId": "5afed645-60fb-4ea4-b6fe-8a1832b19a6a",
+    "documentRevision": 1,
+    "lastPersistedRevision": 1,
+    "scene": "c446c084-75ac-8ccb-90ef-b4c13ec25ac0",
+    "source": "D:/a172i/assets/scenes/saved/save_bistro_ssgi_fixture/scene.scene.txt",
+    "provenance": "HandAuthored",
+    "dirty": false
+  },
+  "apply": {
+    "document": {
+      "documentId": "5afed645-60fb-4ea4-b6fe-8a1832b19a6a",
+      "documentRevision": 1
+    },
+    "applyId": "e4f3aef6-21c5-4f95-9260-391ea6d41d84",
+    "generation": 1
+  },
+  "asset": {
+    "guid": "2c5aa0de-a6b6-49cb-b5dc-7610fd2a5afb",
+    "path": "Camera.lookLutAsset",
+    "value": "c9290172-1720-4533-8172-000000000002"
+  },
+  "strength": {
+    "guid": "2c5aa0de-a6b6-49cb-b5dc-7610fd2a5afb",
+    "path": "Camera.lookLutStrength",
+    "value": 1
+  }
+}
