@@ -33,6 +33,8 @@ constexpr std::string_view kLocalShadowVersionLine = "atlantis_scene_source_vers
 constexpr std::string_view kPlanarReflectionVersionLine = "atlantis_scene_source_version: 13";
 constexpr std::string_view kAmbientOcclusionVersionLine = "atlantis_scene_source_version: 16";
 constexpr std::string_view kAmbientOcclusionPrefix = "ambient_occlusion=";
+constexpr std::string_view kTemporalAntialiasingVersionLine = "atlantis_scene_source_version: 17";
+constexpr std::string_view kTemporalAntialiasingPrefix = "temporal_antialiasing=";
 constexpr std::string_view kShadowDepthOffsetVersionLine = "atlantis_scene_source_version: 15";
 constexpr std::string_view kShadowDepthOffsetPrefix = "shadow_depth_offset=";
 constexpr std::string_view kShadowGradeVersionLine = "atlantis_scene_source_version: 14";
@@ -201,12 +203,14 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
                                   lines[lineIndex] != kEnvironmentVersionLine && lines[lineIndex] != kLocalShadowVersionLine &&
                                   lines[lineIndex] != kPlanarReflectionVersionLine && lines[lineIndex] != kShadowGradeVersionLine &&
                                   lines[lineIndex] != kShadowDepthOffsetVersionLine &&
-                                  lines[lineIndex] != kAmbientOcclusionVersionLine)) {
+                                  lines[lineIndex] != kAmbientOcclusionVersionLine &&
+                                  lines[lineIndex] != kTemporalAntialiasingVersionLine)) {
     return ResultT::Err(SceneSourceParseError::UnknownSourceVersion);
   }
   const bool legacy = lines[lineIndex] == kLegacyVersionLine;
   const bool hasEnvironment = lines[lineIndex] == kEnvironmentVersionLine;
-  const bool supportsAmbientOcclusion = lines[lineIndex] == kAmbientOcclusionVersionLine;
+  const bool supportsTemporalAntialiasing = lines[lineIndex] == kTemporalAntialiasingVersionLine;
+  const bool supportsAmbientOcclusion = supportsTemporalAntialiasing || lines[lineIndex] == kAmbientOcclusionVersionLine;
   const bool supportsShadowDepthOffset = supportsAmbientOcclusion || lines[lineIndex] == kShadowDepthOffsetVersionLine;
   const bool supportsShadowGrade = supportsShadowDepthOffset || lines[lineIndex] == kShadowGradeVersionLine;
   const bool supportsPlanarReflection = supportsShadowGrade || lines[lineIndex] == kPlanarReflectionVersionLine;
@@ -355,9 +359,11 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
     std::vector<std::string_view> bloomTokens;
     std::vector<std::string_view> shadowGradeTokens;
     std::optional<bool> ambientOcclusion;
+    std::optional<bool> temporalAntialiasing;
     for (std::size_t t = 11; t < tokens.size(); ++t) {
       if (!hasPrefix(tokens[t], kFogPrefix) && !hasPrefix(tokens[t], kBloomPrefix) &&
-          !hasPrefix(tokens[t], kShadowGradePrefix) && !hasPrefix(tokens[t], kAmbientOcclusionPrefix)) continue;
+          !hasPrefix(tokens[t], kShadowGradePrefix) && !hasPrefix(tokens[t], kAmbientOcclusionPrefix) &&
+          !hasPrefix(tokens[t], kTemporalAntialiasingPrefix)) continue;
       std::size_t cursor = t;
       if (hasPrefix(tokens[cursor], kFogPrefix)) {
         if (tokens.size() - cursor < kFogGroupTokenCount) {
@@ -387,6 +393,12 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
         if (!supportsAmbientOcclusion || (value != "0" && value != "1"))
           return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
         ambientOcclusion = value == "1";
+      }
+      if (cursor < tokens.size() && hasPrefix(tokens[cursor], kTemporalAntialiasingPrefix)) {
+        const auto value = tokens[cursor++].substr(kTemporalAntialiasingPrefix.size());
+        if (!supportsTemporalAntialiasing || (value != "0" && value != "1"))
+          return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
+        temporalAntialiasing = value == "1";
       }
       if (cursor != tokens.size()) return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
       tokens.resize(t);
@@ -619,6 +631,10 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
       if (!node.camera) return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
       node.camera->ambientOcclusion = *ambientOcclusion;
     }
+    if (temporalAntialiasing) {
+      if (!node.camera) return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
+      node.camera->temporalAntialiasing = *temporalAntialiasing;
+    }
     parsed.nodes.push_back(std::move(node));
     ++lineIndex;
   }
@@ -655,7 +671,9 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
 
 std::string serializeSceneSource(const ParsedSceneSource& source) {
   std::string out;
-  if (std::ranges::any_of(source.nodes, [](const auto& node) { return node.camera && node.camera->ambientOcclusion; }))
+  if (std::ranges::any_of(source.nodes, [](const auto& node) { return node.camera && node.camera->temporalAntialiasing; }))
+    out += kTemporalAntialiasingVersionLine;
+  else if (std::ranges::any_of(source.nodes, [](const auto& node) { return node.camera && node.camera->ambientOcclusion; }))
     out += kAmbientOcclusionVersionLine;
   else if (std::ranges::any_of(source.nodes, [](const auto& node) { return node.light && node.light->shadowDepthOffset != 0.0f; }))
     out += kShadowDepthOffsetVersionLine;
@@ -761,6 +779,7 @@ std::string serializeSceneSource(const ParsedSceneSource& source) {
                formatFloat(grade.strength) + ' ' + formatFloat(grade.lower) + ' ' + formatFloat(grade.upper);
       }
       if (node.camera->ambientOcclusion) out += " ambient_occlusion=1";
+      if (node.camera->temporalAntialiasing) out += " temporal_antialiasing=1";
     } else if (node.light.has_value()) {
       out += ' ';
       out += std::string(kLightPrefix) +

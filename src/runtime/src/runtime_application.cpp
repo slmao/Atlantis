@@ -1,3 +1,5 @@
+#include "temporal_reprojection.h"
+#include <bit>
 #include <atlantis/runtime/runtime_application.h>
 
 #include <atlantis/assert.h>
@@ -1834,6 +1836,98 @@ bool RuntimeApplication::prepareLocalShadowPipelines(std::span<DrawItem> items, 
   return true;
 }
 
+namespace {
+std::uint64_t temporalContent(std::span<const renderer::DrawItem> draws, const FrameLightingData& lights,
+                              float shadowOffset, const FogData& fog) {
+  std::uint64_t digest = 14695981039346656037ULL;
+  const auto mix = [&](std::uint64_t value) { digest = (digest ^ value) * 1099511628211ULL; };
+  for (const auto& draw : draws) {
+    mix(reinterpret_cast<std::uintptr_t>(draw.mesh));
+    mix(reinterpret_cast<std::uintptr_t>(draw.material));
+    for (const float value : draw.objectToWorld) mix(std::bit_cast<std::uint32_t>(value));
+  }
+  for (const auto byte : std::as_bytes(std::span(&lights, 1))) mix(std::to_integer<unsigned>(byte));
+  for (const auto byte : std::as_bytes(std::span(&fog, 1))) mix(std::to_integer<unsigned>(byte));
+  mix(std::bit_cast<std::uint32_t>(shadowOffset));
+  return digest;
+}
+} // namespace
+
+bool RuntimeApplication::prepareTemporalResources(TemporalResources& resources,
+    std::unique_ptr<rhi::Texture>& depth, rhi::Extent2D extent, bool blend) {
+  if (!(resources.extent == extent)) {
+    resources = {};
+    resources.extent = extent;
+  }
+  if (resources.unavailable) return false;
+  const auto fallback = [&] {
+    resources = {};
+    resources.extent = extent;
+    resources.unavailable = true;
+    ATLANTIS_LOG_WARN("Temporal antialiasing unavailable for {}x{}; using the existing forward path",
+                      extent.width, extent.height);
+    return false;
+  };
+  if (!temporalResolve_) {
+    const auto directory = localShadowShaderDirectory_.parent_path() / "temporal_antialiasing";
+    const auto pipeline = [&](std::string_view name, bool resolve) -> std::unique_ptr<rhi::Pipeline> {
+      const auto base = directory / name;
+      const auto vertex = loadSpirvFile(base.string() + ".vert.spv");
+      const auto fragment = loadSpirvFile(base.string() + ".frag.spv");
+      if (!vertex || !fragment) return {};
+      auto result = device_->createPipeline({
+          .vertexShader = {vertex->data(), vertex->size()}, .fragmentShader = {fragment->data(), fragment->size()},
+          .vertexInputLayout = {sizeof(float) * 2, {{0, 0, rhi::VertexAttributeFormat::Float2}}},
+          .colorFormat = rhi::HdrFormat::Rgba16Float,
+          .pushConstantSizeBytes = resolve ? sizeof(renderer::TemporalResolveConstants) : 0,
+          .sampledTextureBindingCount = resolve ? 3U : 1U, .hasCameraUniformBinding = false,
+          .hasDepthAttachment = !resolve, .depthWriteEnabled = false, .depthTestEnabled = false,
+          .debugName = ATL_DEBUG_NAME(name)});
+      return result.isOk() ? std::move(result.value()) : nullptr;
+    };
+    auto resolve = pipeline("taa_resolve", true);
+    auto composite = pipeline("taa_composite", false);
+    auto linear = device_->createSampler({.filter = rhi::Filter::Linear, .debugName = ATL_DEBUG_NAME("taa_linear")});
+    if (!resolve || !composite || linear.isErr()) return fallback();
+    temporalResolve_ = std::move(resolve);
+    temporalComposite_ = std::move(composite);
+    temporalLinear_ = std::move(linear.value());
+  }
+  if (!resources.history[0]) {
+    auto a = device_->createHdrColorTarget({.extent = extent, .debugName = ATL_DEBUG_NAME("taa_history_0")});
+    auto b = device_->createHdrColorTarget({.extent = extent, .debugName = ATL_DEBUG_NAME("taa_history_1")});
+    if (a.isErr() || b.isErr()) return fallback();
+    resources.history[0] = std::move(a.value());
+    resources.history[1] = std::move(b.value());
+  }
+  if (blend && !resources.composition) {
+    auto composed = device_->createHdrColorTarget({.extent = extent, .debugName = ATL_DEBUG_NAME("taa_composition")});
+    if (composed.isErr()) return fallback();
+    resources.composition = std::move(composed.value());
+  } else if (!blend) {
+    resources.composition.reset();
+  }
+  if (!depth || !depth->isSampleable()) {
+    auto sampled = device_->createTexture({.extent = extent, .sampled = true, .debugName = ATL_DEBUG_NAME("taa_depth")});
+    if (sampled.isErr()) return fallback();
+    depth = std::move(sampled.value());
+  }
+  return true;
+}
+
+renderer::TemporalAntialiasingInput RuntimeApplication::temporalInput(TemporalResources& resources,
+    const CameraMatrices& camera, const CameraWorldPositionData& position) const {
+  const auto& p = camera.projection;
+  const auto index = resources.next;
+  return {resources.valid ? resources.history[1 - index].get() : nullptr,
+          *resources.history[index], resources.composition.get(), *temporalResolve_, *temporalComposite_,
+          *shadowMapSampler_, *temporalLinear_,
+          resources.initialized[index] ? rhi::ResourceState::ShaderRead : rhi::ResourceState::Undefined,
+          {detail::previousClipFromView(resources.previousClip, camera.view, position),
+           {1.0f / p[0], 1.0f / p[5], p[10], p[14]}, {p[8], p[9]},
+           {1.0f / resources.extent.width, 1.0f / resources.extent.height}, resources.valid ? 1U : 0U}};
+}
+
 std::optional<renderer::AmbientOcclusionInput> RuntimeApplication::prepareAmbientOcclusion(
     AmbientOcclusionResources& resources, AmbientOcclusionDraws& draws,
     std::span<const DrawItem> items, const CameraMatrices& camera, rhi::Extent2D extent,
@@ -1962,7 +2056,7 @@ std::optional<renderer::AmbientOcclusionInput> RuntimeApplication::prepareAmbien
   // Inverse of the main camera's Vulkan perspective projection in factored form.
   const auto& p = camera.projection;
   const renderer::AmbientOcclusionConstants constants{
-      {1.0f / p[0], 1.0f / p[5], p[10], p[14]}, {extent.width, extent.height}};
+      {1.0f / p[0], 1.0f / p[5], p[10], p[14]}, {extent.width, extent.height}, {p[8], p[9]}};
   return renderer::AmbientOcclusionInput{*resources.depth, *resources.halfTarget, *resources.fullTarget,
       *ambientOcclusionDepthPipeline_, *ambientOcclusionPipelines_[0], *ambientOcclusionPipelines_[1],
       *shadowMapSampler_, constants, draws.receivers, draws.depthCasters};
@@ -2102,12 +2196,14 @@ void RuntimeApplication::runFrame() {
   auto acquireResult = presentation_->acquireNextTarget();
   ATL_PROFILE_SCOPE_END(acquireZone);
   if (acquireResult.isErr()) {
+    temporal_.valid = false;
     ATLANTIS_LOG_ERROR("acquireNextTarget() failed");
     static_cast<void>(classifyPresentationError(acquireResult.error()));  // classification result: always Unrecoverable
     lifecycle_.markFailed();
     return;
   }
   if (acquireResult.value() == nullptr) {
+    temporal_.valid = false;
     return;  // zero extent, or an internally-deferred out-of-date swapchain
   }
   std::unique_ptr<atlantis::rhi::RenderTarget> target = std::move(acquireResult.value());
@@ -2283,8 +2379,11 @@ void RuntimeApplication::runFrame() {
   if (playtest_ && playtest_->status.generation != sceneGeneration_) invalidatePlaytest();
   const auto playtestFrame = playtestPresentation_.pending();
   const bool gameView = playtest_ && playtest_->status.phase != connection::PlaytestPhase::Stopping;
-  ActiveCameraInput frameCamera = (overlay_ || controlCamera_) ? viewportFrameCamera(*activeCamera) : *activeCamera;
+  unsigned temporalSource = 0;
+  ActiveCameraInput frameCamera = (overlay_ || controlCamera_)
+      ? viewportFrameCamera(*activeCamera, &temporalSource) : *activeCamera;
   if (gameView) {
+    temporalSource = 3;
     const auto& pose = playtest_->pose;
     frameCamera = *activeCamera;
     frameCamera.worldMatrix = pose.worldMatrix;
@@ -2689,14 +2788,54 @@ void RuntimeApplication::runFrame() {
   if (!localShadow) frameLighting.localShadowPointSlot = 0;
   *lightingData = frameLighting;
   ATL_PROFILE_VALUE("uniform_write_bytes", kCameraUniformBufferSizeBytes + 128);  // camera buffer + light-space buffer
+  CameraMatrices beautyCamera = extractionResult.value();
+  std::optional<renderer::TemporalAntialiasingInput> temporal;
+  std::array<float, 2> jitter{};
+  std::uint64_t content = 0;
+  if (cameraComponent.temporalAntialiasing) {
+    const bool blend = std::ranges::any_of(drawItems, [](const auto& item) {
+      return item.material->alphaMode() == renderer::MaterialAlphaMode::Blend;
+    });
+    if (prepareTemporalResources(temporal_, depthTexture_, currentExtent, blend)) {
+      content = temporalContent(drawItems, frameLighting, shadowDepthOffset, *fogData);
+      if (temporal_.scene != sceneGeneration_ || temporal_.entity != activeCameraEntity_ ||
+          temporal_.source != temporalSource || temporal_.previousProjection != beautyCamera.projection ||
+          temporal_.content != content || environmentCandidate.has_value() ||
+          detail::temporalCut(temporal_.previousWorld, cameraWorldMatrix, temporal_.previousView, beautyCamera.view)) {
+        temporal_.valid = false;
+      }
+      if (temporal_.valid) {
+        const unsigned index = temporal_.sample % 8 + 1;
+        jitter = {0.22f * (detail::temporalHalton(index, 2) - 0.4453125f),
+                  0.22f * (detail::temporalHalton(index, 3) - 0.5000000f)};
+        beautyCamera.projection[8] -= 2.0f * jitter[0] / currentExtent.width;
+        beautyCamera.projection[9] -= 2.0f * jitter[1] / currentExtent.height;
+        std::memcpy(cameraData + 16, beautyCamera.projection.data(), sizeof(Mat4));
+      } else {
+        temporal_.sample = 0;
+      }
+      temporal.emplace(temporalInput(temporal_, beautyCamera, extractCameraWorldPosition(cameraWorldMatrix)));
+    }
+  } else if (temporal_.history[0] || temporal_.unavailable) {
+    temporal_ = {};
+  }
+  if (!temporal && depthTexture_->isSampleable()) {
+    auto ordinary = device_->createTexture({.extent = currentExtent, .debugName = ATL_DEBUG_NAME("scene_depth")});
+    if (ordinary.isOk()) depthTexture_ = std::move(ordinary.value());
+  }
+
   std::optional<renderer::PlanarReflectionInput> planar;
   if (planarReceiver_) {
-    const auto view = preparePlanarReflection(planarResources_, drawItems, extractionResult.value(),
+    auto view = preparePlanarReflection(planarResources_, drawItems, extractionResult.value(),
         extractCameraWorldPosition(cameraWorldMatrix), currentExtent, false);
-    if (view) planar.emplace(writePlanarReflection(planarResources_, *view, *cameraBuffer_));
+    if (view) {
+      view->screenToUv[2] -= jitter[0] * view->screenToUv[0];
+      view->screenToUv[3] -= jitter[1] * view->screenToUv[1];
+      planar.emplace(writePlanarReflection(planarResources_, *view, *cameraBuffer_));
+    }
   }
   auto ao = cameraComponent.ambientOcclusion
-      ? prepareAmbientOcclusion(ambientOcclusion_, ambientOcclusionDraws_, drawItems, extractionResult.value(),
+      ? prepareAmbientOcclusion(ambientOcclusion_, ambientOcclusionDraws_, drawItems, beautyCamera,
                                 currentExtent, localShadow.has_value(), false)
       : std::nullopt;
   if (!cameraComponent.ambientOcclusion && (ambientOcclusion_.depth || ambientOcclusion_.unavailable)) {
@@ -2763,7 +2902,7 @@ void RuntimeApplication::runFrame() {
                        hasDirectionalLight ? std::span<const DrawItem>(drawItems) : std::span<const DrawItem>(),
                        cameraWorldPosition, bloomInput.has_value() ? &*bloomInput : nullptr,
                        localShadow ? &*localShadow : nullptr, planar ? &*planar : nullptr,
-                       shadowGrade ? &*shadowGrade : nullptr, ao ? &*ao : nullptr);
+                       shadowGrade ? &*shadowGrade : nullptr, ao ? &*ao : nullptr, temporal ? &*temporal : nullptr);
   if (viewportOverlayList) {
     static_cast<void>(drawViewportOverlayInto(*commandList, overlay_ ? overlayViewportTarget() : *target, sceneEnd,
                                               sceneFinalState, extractionResult.value(), *viewportOverlayList));
@@ -2774,6 +2913,7 @@ void RuntimeApplication::runFrame() {
   auto submitResult = device_->submit(std::move(commandList), *target);
   ATL_PROFILE_SCOPE_END(submitZone);
   if (submitResult.isErr()) {
+    temporal_.valid = false;
     ATLANTIS_LOG_ERROR("submit() failed");
     static_cast<void>(classifySubmitError(submitResult.error()));
     lifecycle_.markFailed();
@@ -2788,6 +2928,20 @@ void RuntimeApplication::runFrame() {
   // PREVIOUS frame's GPU work has finished -- is it safe to swap in the
   // rebuilt output-transform Pipeline candidate; the OLD Pipeline this
   // overwrites is destroyed here, provably safe.
+  if (temporal) {
+    temporal_.initialized[temporal_.next] = true;
+    temporal_.next = 1 - temporal_.next;
+    if (temporal_.valid) ++temporal_.sample;
+    temporal_.previousClip = cameraViewProjection(extractionResult.value());
+    temporal_.previousProjection = extractionResult.value().projection;
+    temporal_.previousView = extractionResult.value().view;
+    temporal_.previousWorld = cameraWorldMatrix;
+    temporal_.scene = sceneGeneration_;
+    temporal_.entity = activeCameraEntity_;
+    temporal_.source = temporalSource;
+    temporal_.content = content;
+    temporal_.valid = true;
+  }
   ATL_PROFILE_SCOPE_NAMED(runtimeZone3, "Runtime");
   if (pendingOutputTransformPipeline.has_value()) {
     // Plan 0024 Milestone 6 (ADR-0068 D-6): isSrgbFormat(currentFormat)
@@ -3029,8 +3183,9 @@ atlantis::rhi::RenderTarget& RuntimeApplication::overlayViewportTarget() { retur
 // place of the active camera's world matrix and lens, only if the frame can
 // use it, so client input never fails the lifecycle; exposure, fog and bloom
 // stay the active camera's.
-ActiveCameraInput RuntimeApplication::viewportFrameCamera(const ActiveCameraInput& active) {
+ActiveCameraInput RuntimeApplication::viewportFrameCamera(const ActiveCameraInput& active, unsigned* source) {
   std::optional<ViewportCameraOverride> supplied = overlay_ != nullptr ? overlay_->viewportCamera() : std::nullopt;
+  const bool fromOverlay = supplied.has_value();
   if (!supplied.has_value()) supplied = controlCamera_;
   if (!supplied.has_value()) return active;
   bool usable = std::isfinite(supplied->fovYRadians) && std::isfinite(supplied->nearZ) &&
@@ -3048,6 +3203,7 @@ ActiveCameraInput RuntimeApplication::viewportFrameCamera(const ActiveCameraInpu
     return active;
   }
   overlayCameraRejectionLogged_ = false;
+  if (source) *source = fromOverlay ? 2U : 1U;
   ActiveCameraInput substituted = active;
   substituted.worldMatrix = supplied->worldMatrix;
   substituted.camera.fovYRadians = supplied->fovYRadians;
@@ -3732,7 +3888,8 @@ std::optional<atlantis::renderer::ViewportOverlayDrawList> RuntimeApplication::v
 atlantis::renderer::FrameEndStates RuntimeApplication::drawViewportOverlayInto(
     atlantis::rhi::CommandList& commandList, atlantis::rhi::RenderTarget& target,
     atlantis::renderer::FrameEndStates sceneEnd, atlantis::rhi::ResourceState finalState,
-    const CameraMatrices& camera, const atlantis::renderer::ViewportOverlayDrawList& list) {
+    const CameraMatrices& camera, const atlantis::renderer::ViewportOverlayDrawList& list,
+    rhi::Texture* capturedDepth) {
   const auto grow = [this](std::unique_ptr<atlantis::rhi::Buffer>& buffer, BufferPurpose purpose, std::size_t bytes) {
     if (buffer && buffer->sizeBytes() >= bytes) return;
     std::size_t size = buffer ? buffer->sizeBytes() : std::size_t{64 * 1024};
@@ -3776,7 +3933,7 @@ atlantis::renderer::FrameEndStates RuntimeApplication::drawViewportOverlayInto(
                                                                *selectionMaskTarget_,
                                                                *selectionMaskSampler_,
                                                                isSrgbFormat(target.format())};
-  return renderer_.drawViewportOverlay(commandList, target, *depthTexture_, sceneEnd, finalState,
+  return renderer_.drawViewportOverlay(commandList, target, capturedDepth ? *capturedDepth : *depthTexture_, sceneEnd, finalState,
                                        atlantis::renderer::ViewportOverlayCamera{camera.view, camera.projection}, list,
                                        resources);
 }
@@ -3851,6 +4008,10 @@ RuntimeExitReason RuntimeApplication::shutdown() {
   localShadowAtlas_.reset();
   localShadowCaster_.reset();
   localShadowReceivers_.clear();
+  temporal_ = {};
+  temporalResolve_.reset();
+  temporalComposite_.reset();
+  temporalLinear_.reset();
   ambientOcclusion_.retire();
   captureAmbientOcclusion_.retire();
   ambientOcclusionDepthPipeline_.reset();

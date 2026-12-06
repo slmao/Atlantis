@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atlantis/assert.h>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -159,6 +160,13 @@ class CommandList {
   // SampledTexture overload above (texture must be in
   // ResourceState::ShaderRead when this is recorded).
   virtual void bindTexture(std::uint32_t binding, const HdrColorTarget& texture, const Sampler& sampler) = 0;
+  // ADR-0213: a sampled depth texture and a later HDR scope with read-only depth.
+  virtual void bindDepthTexture(std::uint32_t, const Texture&, const Sampler&) {
+    ATLANTIS_CHECK_MSG(false, "sampled depth is unsupported by this command list");
+  }
+  virtual void beginRenderingReadOnlyDepth(HdrColorTarget&, Texture&, ClearColorValue) {
+    ATLANTIS_CHECK_MSG(false, "read-only depth is unsupported by this command list");
+  }
 
   // Plan 0027 Milestone 2 (ADR-0072 D-4): a fifth transitionResource()
   // overload, alongside RenderTarget/depth-Texture/SampledTexture/

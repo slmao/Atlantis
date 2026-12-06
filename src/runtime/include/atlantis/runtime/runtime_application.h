@@ -377,7 +377,7 @@ class RuntimeApplication {
   // in place of its world matrix and lens, when the frame can use it. Called
   // only while overlay_ or controlCamera_ is set, by runFrame() and the
   // capture path.
-  [[nodiscard]] ActiveCameraInput viewportFrameCamera(const ActiveCameraInput& active);
+  [[nodiscard]] ActiveCameraInput viewportFrameCamera(const ActiveCameraInput& active, unsigned* source = nullptr);
 
   // Plan 0066 P4 (ADR-0132 D4, ADR-0133 D5): the helpers of runFrame()'s named
   // overlay place, also used by the capture path. viewportOverlayDrawList()
@@ -394,7 +394,7 @@ class RuntimeApplication {
   [[nodiscard]] atlantis::renderer::FrameEndStates drawViewportOverlayInto(
       atlantis::rhi::CommandList& commandList, atlantis::rhi::RenderTarget& target,
       atlantis::renderer::FrameEndStates sceneEnd, atlantis::rhi::ResourceState finalState,
-      const CameraMatrices& camera, const atlantis::renderer::ViewportOverlayDrawList& list);
+      const CameraMatrices& camera, const atlantis::renderer::ViewportOverlayDrawList& list, rhi::Texture* capturedDepth = nullptr);
   [[nodiscard]] bool viewportOverlayPipelinesFor(atlantis::rhi::Format format);
   void releaseViewportOverlayResources();
 
@@ -591,6 +591,32 @@ class RuntimeApplication {
       PlanarResources& resources, const PlanarView& view, rhi::Buffer& mainCamera);
   [[nodiscard]] std::unique_ptr<rhi::Pipeline> makePlanarPipeline(const renderer::Material& material,
       bool receiver, bool isolated, std::uint32_t& binding);
+  struct TemporalResources {
+    rhi::Extent2D extent{};
+    std::array<std::unique_ptr<rhi::HdrColorTarget>, 2> history;
+    std::unique_ptr<rhi::HdrColorTarget> composition;
+    std::array<bool, 2> initialized{};
+    Mat4 previousClip{};
+    Mat4 previousView{};
+    Mat4 previousWorld{};
+    Mat4 previousProjection{};
+    std::optional<world::ecs::EntityId> entity;
+    std::uint64_t scene = 0;
+    std::uint64_t content = 0;
+    std::uint32_t next = 0;
+    std::uint32_t sample = 0;
+    unsigned source = 0;
+    bool valid = false;
+    bool unavailable = false;
+  };
+  TemporalResources temporal_;
+  std::unique_ptr<rhi::Pipeline> temporalResolve_;
+  std::unique_ptr<rhi::Pipeline> temporalComposite_;
+  std::unique_ptr<rhi::Sampler> temporalLinear_;
+  [[nodiscard]] bool prepareTemporalResources(TemporalResources& resources,
+      std::unique_ptr<rhi::Texture>& depth, rhi::Extent2D extent, bool blend);
+  [[nodiscard]] renderer::TemporalAntialiasingInput temporalInput(TemporalResources& resources,
+      const CameraMatrices& camera, const CameraWorldPositionData& position) const;
   struct AmbientOcclusionResources {
     rhi::Extent2D extent{};
     std::unique_ptr<rhi::ShadowMap> depth;

@@ -266,6 +266,7 @@ add_subdirectory(shaders/shadow_cast)
 # unconditional production content, declared before src/runtime for the
 # same add_dependencies()-ordering reason.
 add_subdirectory(shaders/ambient_occlusion)
+add_subdirectory(shaders/temporal_antialiasing)
 add_subdirectory(shaders/bloom_downsample)
 add_subdirectory(shaders/bloom_upsample)
 add_subdirectory(shaders/bloom_composite)

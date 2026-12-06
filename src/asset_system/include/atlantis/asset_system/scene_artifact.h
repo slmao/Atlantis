@@ -41,11 +41,14 @@ inline constexpr std::uint32_t kScenePlanarReflectionArtifactSchemaVersion = 10;
 inline constexpr std::uint32_t kSceneShadowGradeArtifactSchemaVersion = 11;
 inline constexpr std::uint32_t kSceneShadowDepthOffsetArtifactSchemaVersion = 12;
 inline constexpr std::uint32_t kSceneAmbientOcclusionArtifactSchemaVersion = 13;
+inline constexpr std::uint32_t kSceneTemporalAntialiasingArtifactSchemaVersion = 14;
 [[nodiscard]] constexpr std::uint32_t sceneArtifactSchema(bool hasEnvironment, bool hasLocalShadow,
                                                             bool hasPlanarReflection = false,
                                                             bool hasShadowGrade = false,
                                                             bool hasShadowDepthOffset = false,
-                                                            bool hasAmbientOcclusion = false) noexcept {
+                                                            bool hasAmbientOcclusion = false,
+                                                            bool hasTemporalAntialiasing = false) noexcept {
+  if (hasTemporalAntialiasing) return kSceneTemporalAntialiasingArtifactSchemaVersion;
   if (hasAmbientOcclusion) return kSceneAmbientOcclusionArtifactSchemaVersion;
   if (hasShadowDepthOffset) return kSceneShadowDepthOffsetArtifactSchemaVersion;
   if (hasShadowGrade) return kSceneShadowGradeArtifactSchemaVersion;

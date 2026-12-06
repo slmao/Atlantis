@@ -1025,6 +1025,17 @@ VulkanDevice::createTexture(const atlantis::rhi::TextureCreateParams& params) {
   imageCreateInfo.samples = VK_SAMPLE_COUNT_1_BIT;
   imageCreateInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
   imageCreateInfo.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+  if (params.sampled) {
+    VkFormatProperties formatProperties{};
+    vkGetPhysicalDeviceFormatProperties(physicalDevice_, vkFormat, &formatProperties);
+    VkPhysicalDeviceProperties deviceProperties{};
+    vkGetPhysicalDeviceProperties(physicalDevice_, &deviceProperties);
+    if (deviceProperties.apiVersion < VK_API_VERSION_1_3 ||
+        !(formatProperties.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)) {
+      return ResultT::Err(atlantis::rhi::TextureCreateError::ImageCreationFailed);
+    }
+    imageCreateInfo.usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
+  }
   imageCreateInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
   imageCreateInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 
@@ -1084,7 +1095,7 @@ VulkanDevice::createTexture(const atlantis::rhi::TextureCreateParams& params) {
   }
   nameImageObjects(debugUtils_, device_, image, memory, imageView, params.debugName);
   return ResultT::Ok(
-      std::make_unique<VulkanTexture>(device_, image, memory, imageView, params.extent, params.format));
+      std::make_unique<VulkanTexture>(device_, image, memory, imageView, params.extent, params.format, params.sampled));
 }
 
 std::optional<atlantis::rhi::PipelineCreateError> VulkanDevice::allocateDescriptorSet(
@@ -1366,7 +1377,7 @@ VulkanDevice::createPipeline(const atlantis::rhi::PipelineCreateParams& params) 
   // and depthCompareOp are unchanged by this field.
   VkPipelineDepthStencilStateCreateInfo depthStencilState{};
   depthStencilState.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-  depthStencilState.depthTestEnable = params.hasDepthAttachment ? VK_TRUE : VK_FALSE;
+  depthStencilState.depthTestEnable = (params.hasDepthAttachment && params.depthTestEnabled) ? VK_TRUE : VK_FALSE;
   depthStencilState.depthWriteEnable =
       (params.hasDepthAttachment && params.depthWriteEnabled) ? VK_TRUE : VK_FALSE;
   depthStencilState.depthCompareOp = VK_COMPARE_OP_LESS;

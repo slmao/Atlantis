@@ -1,0 +1,28 @@
+{
+  "wheel": {
+    "moving_reduction_pct": 28.636724592817774,
+    "rest_residual_added": 0.1504164247186064,
+    "settled_gradient_pct": 115.14477818958491,
+    "eighth_hold_over_4_codes_pct": 0.7100200897157167
+  },
+  "rail": {
+    "moving_reduction_pct": 35.32800695306404,
+    "rest_residual_added": 0.8617634997867933,
+    "settled_gradient_pct": 104.99227197251734,
+    "eighth_hold_over_4_codes_pct": 4.163620857699804
+  },
+  "awning": {
+    "moving_reduction_pct": 51.93273530177365,
+    "rest_residual_added": 0.34310834446564886,
+    "settled_gradient_pct": 105.45547910780527,
+    "eighth_hold_over_4_codes_pct": 1.5744274809160304
+  },
+  "cut": {
+    "shape": [
+      1080,
+      1920,
+      3
+    ],
+    "exact": true
+  }
+}

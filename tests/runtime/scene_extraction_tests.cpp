@@ -1,3 +1,5 @@
+#include <catch2/catch_approx.hpp>
+#include "../../src/runtime/src/temporal_reprojection.h"
 #include "../../src/runtime/src/mesh_preview.h"
 
 #include <atlantis/asset_system/mesh_artifact.h>
@@ -1380,4 +1382,26 @@ TEST_CASE("Camera frustum culling keeps bounds that intersect a clip plane") {
   CHECK_FALSE(overlapsPlanarFrustum(clip, model, {4, -1, -2}, {5, 1, -1}));
   CHECK(overlapsPlanarFrustum(clip, model, {-.1f, -.1f, -.2f}, {.1f, .1f, 0}));
   CHECK(overlapsPlanarFrustum(clip, model, {-5, -1, -2}, {5, 1, -1}));
+}
+
+TEST_CASE("Camera reprojection keeps identity and rejects an implicit cut", "[runtime][taa]") {
+  using namespace atlantis::runtime;
+  auto identity = identityMatrix();
+  auto projection = perspectiveMatrix(0.8f, 1.6f, 0.1f, 100.0f);
+  const auto sameView = detail::previousClipFromView(projection, identity, {0, 0, 0});
+  CHECK(sameView == projection);
+  const auto translated = detail::previousClipFromView(projection, identity, {0.2f, 0, 0});
+  CHECK(translated[12] == Catch::Approx(0.2f * projection[0]));
+  auto world = identity;
+  world[12] = 0.9f;
+  CHECK_FALSE(detail::temporalCut(identity, world, identity, identity));
+  world[12] = 1.01f;
+  CHECK(detail::temporalCut(identity, world, identity, identity));
+  auto rotated = identity;
+  rotated[0] = 0; rotated[2] = -1;
+  rotated[8] = 1; rotated[10] = 0;
+  CHECK(detail::temporalCut(identity, identity, identity, rotated));
+  CHECK(detail::temporalHalton(1, 2) == Catch::Approx(0.5f));
+  CHECK(detail::temporalHalton(2, 2) == Catch::Approx(0.25f));
+  CHECK(detail::temporalHalton(2, 3) == Catch::Approx(2.0f / 3.0f));
 }

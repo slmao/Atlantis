@@ -15,6 +15,7 @@ Sampler2D<float4> halfVisibility;
 struct Constants {
     float4 projection;
     uint2 extent;
+    float2 projectionOffset;
 };
 [[vk::push_constant]]
 ConstantBuffer<Constants> constants;
@@ -38,7 +39,7 @@ float viewDistance(float depth) {
 float3 viewPosition(int2 pixel, float depth) {
     float2 ndc = 2.0 * (float2(pixel) + 0.5) / float2(constants.extent) - 1.0;
     float distance = viewDistance(depth);
-    return float3(ndc * constants.projection.xy, -1.0) * distance;
+    return float3((ndc + constants.projectionOffset) * constants.projection.xy, -1.0) * distance;
 }
 
 float3 deltaAt(int2 pixel, float3 center) {

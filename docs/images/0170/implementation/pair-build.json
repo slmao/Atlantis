@@ -1,0 +1,9 @@
+{
+  "motion_probe_sha256": "a025a77b3ad606fbad59e2a445b8a4c14b0bc02baf5320ad036e3fb08a181e7b",
+  "shaders": {
+    "taa_composite.frag.spv": "012d6f379cd0bb723e0616fe3dc3c6a9c5dec0d8ca98b38a7d37180fa202e0d1",
+    "taa_composite.vert.spv": "c78782c7a8c12d54eecc8e03056dc533d7d9ee8087819d2f473322794257c41d",
+    "taa_resolve.frag.spv": "917d20f8791ed6622a394860e1e00aa64d8107122f529f9c3258caee834f86af",
+    "taa_resolve.vert.spv": "eb7b459e7d6fa67ec060a6dec353f9de78b36e51517cd546b2a7e7816469c0e5"
+  }
+}

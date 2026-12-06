@@ -210,7 +210,7 @@ TEST_CASE("planTransition still asserts on a plausible-sounding but unlisted Sam
   std::vector<RecordedFailure> failures;
   ScopedFailureHandler handler(failures);
 
-  static_cast<void>(planTransition(ResourceState::ShaderRead, ResourceState::ColorAttachmentOutput));
+  static_cast<void>(planTransition(ResourceState::ShaderRead, ResourceState::PresentSource));
 
   REQUIRE_FALSE(failures.empty());
 }
@@ -261,4 +261,17 @@ TEST_CASE("planTransition still asserts on any other before == after pair", "[vu
   ScopedFailureHandler handler(failures);
   static_cast<void>(planTransition(ResourceState::ShaderRead, ResourceState::ShaderRead));
   REQUIRE_FALSE(failures.empty());
+}
+
+TEST_CASE("TAA barriers reuse color history and preserve current depth for blend tests",
+          "[vulkan_backend][resource_state_mapping][taa]") {
+  const auto resolve = planTransition(ResourceState::DepthAttachmentReadWrite, ResourceState::ShaderRead);
+  CHECK(resolve.srcAccessMask == VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+  const auto blend = planTransition(ResourceState::ShaderRead, ResourceState::DepthAttachmentReadOnly);
+  CHECK(blend.oldLayout == resolve.newLayout);
+  CHECK(blend.newLayout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
+  CHECK(blend.dstAccessMask == VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT);
+  const auto pingPong = planTransition(ResourceState::ShaderRead, ResourceState::ColorAttachmentOutput);
+  CHECK(pingPong.srcAccessMask == VK_ACCESS_SHADER_READ_BIT);
+  CHECK(pingPong.dstAccessMask == VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
 }

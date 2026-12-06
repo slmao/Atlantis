@@ -118,6 +118,12 @@ class VulkanCommandList final : public atlantis::rhi::CommandList {
                            atlantis::rhi::ResourceState after) override;
   void beginRendering(atlantis::rhi::HdrColorTarget& color, atlantis::rhi::Texture* depth,
                        atlantis::rhi::ClearColorValue colorClear, float depthClear) override;
+  void bindDepthTexture(std::uint32_t binding, const atlantis::rhi::Texture& texture,
+                        const atlantis::rhi::Sampler& sampler) override;
+  void beginRenderingReadOnlyDepth(atlantis::rhi::HdrColorTarget& color, atlantis::rhi::Texture& depth,
+                                    atlantis::rhi::ClearColorValue colorClear) override;
+  void beginHdrRendering(atlantis::rhi::HdrColorTarget& color, atlantis::rhi::Texture* depth,
+                         atlantis::rhi::ClearColorValue colorClear, float depthClear, bool readOnly);
   void bindTexture(std::uint32_t binding, const atlantis::rhi::HdrColorTarget& texture,
                    const atlantis::rhi::Sampler& sampler) override;
 
