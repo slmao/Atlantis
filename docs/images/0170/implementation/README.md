@@ -45,9 +45,12 @@ coverage changes. Larger disocclusions reject history. Bounded luma detail
 restoration keeps settled edge contrast.
 
 Both locked Off captures, restoration after On, and independently reopened
-capture match the merged-AO baselines. The authored On field survives saving
-and reopening through the authoring endpoint, and the cold screenshot stays
-deterministic. Off with AO On is byte-identical against merged-AO main for
+capture match the merged-AO baselines. In the Windows Editor App, the Bistro
+test camera starts unchecked. Checking Temporal Antialiasing, clicking Apply
+and Save writes `temporal_antialiasing=1`. A new Editor process reopening that
+source shows the checkbox checked. The independent authoring round trip also
+verifies the cold screenshot stays deterministic. Off with AO On is
+byte-identical against merged-AO main for
 both locks. The two delivered daytime views are exactly restored by default
 Off. Injected history allocation failure falls back to the original output
 at 1920×1080 and 1919×1079. [Save/reopen hashes](stills.json) · [AO and day regression hashes](regression.json).
