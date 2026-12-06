@@ -209,8 +209,10 @@ float3 applyHeightFog(float3 lit, float3 worldPosition) {
     return lit * (1.0 - f) + camera.fog.color * f;
 }
 
+#include "../common/diffuse_gi_output.slang"
+
 [shader("fragment")]
-float4 fragmentMain(Varying input) : SV_Target {
+ATLANTIS_GI_FRAGMENT fragmentMain(Varying input) ATLANTIS_GI_TARGET {
     float4 texColor = baseColorSampler.Sample(input.uv);
     float3 baseColor = texColor.rgb * pushConstants.baseColorFactor.rgb;
     float alphaOut = texColor.a * pushConstants.baseColorFactor.a;
@@ -281,5 +283,5 @@ float4 fragmentMain(Varying input) : SV_Target {
     if (camera.fog.density > 0.0) {
         color = applyHeightFog(color, input.worldPosition);
     }
-    return float4(color, alphaOut);
+    return ATLANTIS_GI_CLEAR(float4(color, alphaOut));
 }

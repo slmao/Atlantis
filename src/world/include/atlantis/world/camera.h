@@ -48,6 +48,7 @@ struct Camera {
   CameraShadowGrade shadowGrade;
   bool ambientOcclusion = false;
   bool temporalAntialiasing = false;
+  bool screenSpaceDiffuseGi = false;
 };
 
 }  // namespace atlantis::world

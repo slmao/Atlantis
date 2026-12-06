@@ -331,3 +331,38 @@ TEST_CASE("TAA loads a sampled depth producer read-only after resolve", "[render
   CHECK(commands.readOnlyDepth == &fakeDepth);
   CHECK(end[0] == ResourceState::DepthAttachmentReadOnly);
 }
+
+TEST_CASE("forward diffuse GI preserves colour output order through its consumers",
+          "[render_graph][execution][ssgi]") {
+  RenderGraphBuilder graph;
+  const auto hdr = graph.declareResource("HDR");
+  const auto depth = graph.declareResource("depth");
+  const auto fallback = graph.declareResource("fallback");
+  const auto response = graph.declareResource("response");
+  const auto trace = graph.declareResource("trace");
+  const auto opaque = graph.declarePass("GI opaque");
+  graph.writes(opaque, hdr, ResourceState::ColorAttachmentOutput);
+  graph.writes(opaque, depth, ResourceState::DepthAttachmentReadWrite);
+  graph.writes(opaque, response, ResourceState::ColorAttachmentOutput);
+  graph.writes(opaque, fallback, ResourceState::ColorAttachmentOutput);
+  const auto tracePass = graph.declarePass("trace");
+  graph.reads(tracePass, fallback, ResourceState::ShaderRead);
+  graph.reads(tracePass, depth, ResourceState::ShaderRead);
+  graph.writes(tracePass, trace, ResourceState::ColorAttachmentOutput);
+  const auto compiled = graph.compile();
+  REQUIRE(compiled.isOk());
+  FakeHdrColorTarget colorImage("HDR"), responseImage("response"), fallbackImage("fallback"), traceImage("trace");
+  FakeTexture depthImage("depth", true);
+  FakeCommandList commands;
+  const auto& g = compiled.value();
+  const auto end = execute(g, {{.resource = g.resourceAt(0), .hdrColorTarget = &colorImage},
+                              {.resource = g.resourceAt(1), .depthTexture = &depthImage},
+                              {.resource = g.resourceAt(2), .hdrColorTarget = &fallbackImage},
+                              {.resource = g.resourceAt(3), .hdrColorTarget = &responseImage},
+                              {.resource = g.resourceAt(4), .hdrColorTarget = &traceImage}}, commands);
+  const std::vector<atlantis::rhi::HdrColorTarget*> expected{&colorImage,&responseImage,&fallbackImage};
+  CHECK(commands.diffuseGiAttachments == expected);
+  CHECK(end[1] == ResourceState::ShaderRead);
+  CHECK(end[2] == ResourceState::ShaderRead);
+  CHECK(end[4] == ResourceState::ColorAttachmentOutput);
+}

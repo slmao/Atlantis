@@ -436,6 +436,8 @@ struct PipelineCreateParams {
   ColorBlendMode colorBlendMode = ColorBlendMode::Disabled;
   // ADR-0192: private capture pipelines require isolated command lists.
   bool isolatedBindingsOnly = false;
+  // ADR 0214: add two ordered RGBA16F colour records to the opaque HDR output.
+  bool hasDiffuseGiAttachments = false;
   // Spec 0059 / ADR-0115 D5: a human-readable name for debuggers (RenderDoc) and
   // validation messages. Diagnostic only: copied by the backend at creation, ignored
   // when empty or when the backend has no debug naming, and not part of operator==

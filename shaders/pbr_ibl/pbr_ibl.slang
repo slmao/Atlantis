@@ -259,13 +259,13 @@ float fogHeightIntegral(float x) {
 
 // tau = density * d * e^(-heightFalloff * h) * g(heightFalloff * dy);
 // f = min(1 - e^-tau, maxOpacity); rgb = lit * (1 - f) + color * f.
-float3 applyHeightFog(float3 lit, float3 worldPosition) {
+float heightFogAmount(float3 worldPosition) {
     float3 toPoint = worldPosition - camera.cameraWorldPosition;
     float h = camera.cameraWorldPosition.y - camera.fog.height;
     float tau = camera.fog.density * length(toPoint) * exp(-camera.fog.heightFalloff * h) *
                 fogHeightIntegral(camera.fog.heightFalloff * toPoint.y);
     float f = min(1.0 - exp(-tau), camera.fog.maxOpacity);
-    return lit * (1.0 - f) + camera.fog.color * f;
+    return f;
 }
 
 // Plan 0061 Stage 2 (Spec 0061 Revision 1 S2-R4, ADR-0122 D3): the cluster of
@@ -289,8 +289,10 @@ uint computeClusterIndex(float3 worldPosition) {
     return uint(x + gx * (y + gy * z));
 }
 
+#include "../common/diffuse_gi_output.slang"
+
 [shader("fragment")]
-float4 fragmentMain(Varying input) : SV_Target {
+ATLANTIS_GI_FRAGMENT fragmentMain(Varying input) ATLANTIS_GI_TARGET {
     float4 texColor = baseColorSampler.Sample(input.uv);
     float3 baseColor = texColor.rgb * pushConstants.baseColorFactor.rgb;
     float alphaOut = texColor.a * pushConstants.baseColorFactor.a;
@@ -414,11 +416,14 @@ float4 fragmentMain(Varying input) : SV_Target {
     uint width, height;
     screenAoSampler.GetDimensions(width, height);
     float visibility = screenAoSampler.SampleLevel(input.position.xy / float2(width, height), 0).r;
-    accumulated += min(materialAo, lerp(1.0, visibility, ATLANTIS_SCREEN_AO_STRENGTH)) * diffuseIbl + materialAo * specularIbl;
+    float diffuseVisibility = min(materialAo, lerp(1.0, visibility, ATLANTIS_SCREEN_AO_STRENGTH));
+    accumulated += diffuseVisibility * diffuseIbl + materialAo * specularIbl;
 #else
     #ifdef ATLANTIS_OCCLUSION
-    accumulated += occlusionSampler.Sample(input.uv).r * (diffuseIbl + specularIbl);
+    float diffuseVisibility = occlusionSampler.Sample(input.uv).r;
+    accumulated += diffuseVisibility * (diffuseIbl + specularIbl);
     #else
+    const float diffuseVisibility = 1.0;
     accumulated += diffuseIbl + specularIbl;
     #endif
 #endif
@@ -432,8 +437,16 @@ float4 fragmentMain(Varying input) : SV_Target {
     // Plan 0046 Milestone 1 (ADR-0096): the factor scaled by the emissive
     // texture -- white x factor is the factor exactly.
     float3 color = accumulated + pushConstants.emissiveFactor * emissiveSampler.Sample(input.uv).rgb;
+    float fog = 0.0;
     if (camera.fog.density > 0.0) {
-        color = applyHeightFog(color, input.worldPosition);
+        fog = heightFogAmount(input.worldPosition);
+        color = color * (1.0 - fog) + camera.fog.color * fog;
     }
+#if defined(ATLANTIS_SSGI)
+    float depth = -mul(camera.view, float4(input.worldPosition, 1.0)).z;
+    return diffuseGiOutput(float4(color, alphaOut), diffuseVisibility * kD * baseColor / kPi,
+                           diffuseVisibility * diffuseIbl, depth, metallic, roughness, 1.0 - fog);
+#else
     return float4(color, alphaOut);
+#endif
 }

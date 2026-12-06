@@ -288,8 +288,8 @@ TEST_CASE("parseSceneSource rejects the superseded version 2 outright, with no d
 }
 
 TEST_CASE("parseSceneSource rejects an unrecognized future version line", "[asset_system][scene]") {
-  // Spec 0170 admits source 17. Unknown versions still fail closed.
-  const auto result = parseSceneSource("atlantis_scene_source_version: 18\n");
+  // Spec 0171 admits source 18. Unknown versions still fail closed.
+  const auto result = parseSceneSource("atlantis_scene_source_version: 19\n");
   REQUIRE(result.isErr());
   CHECK(result.error() == SceneSourceParseError::UnknownSourceVersion);
 }

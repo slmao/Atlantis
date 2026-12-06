@@ -223,11 +223,11 @@ struct AmbientOcclusionDrawBinding {
 };
 
 // The ordinary and reflected draw instantiations have no per-draw AO arguments.
-template <DrawView view, class... AoBinding>
+template <DrawView view, bool diffuseGi = false, class... AoBinding>
 void drawOne(rhi::CommandList& cmd, const DrawItem& item, rhi::Buffer& cameraUniformBuffer,
              const EnvironmentLighting* environmentLighting, rhi::ShadowMap& shadowMap,
              rhi::Sampler& shadowMapSampler, const LocalShadowInput* localShadow,
-             const PlanarReflectionInput* planar, const AoBinding&... aoBinding) {
+             const PlanarReflectionInput* planar, rhi::Pipeline* giPipeline, const AoBinding&... aoBinding) {
   static_assert(sizeof...(AoBinding) <= 1);
   bool receivesPlanar = false;
   if constexpr (view == DrawView::MainWithPlanar) receivesPlanar = item.planarReceiver;
@@ -241,6 +241,7 @@ void drawOne(rhi::CommandList& cmd, const DrawItem& item, rhi::Buffer& cameraUni
       const auto& ao = (aoBinding, ...);
       if (ao.receiver.pipeline && !receivesPlanar) pipeline = ao.receiver.pipeline;
     }
+    if constexpr (diffuseGi) pipeline = giPipeline;
     cmd.bindPipeline(*pipeline);
   }
   cmd.bindVertexBuffer(item.mesh->vertexBuffer());
@@ -438,7 +439,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
                           const std::optional<std::array<float, 3>>& cameraWorldPosition,
                           const BloomInput* bloom, const LocalShadowInput* localShadow, const PlanarReflectionInput* planar,
                           const ShadowGradeOutput* shadowGrade, const AmbientOcclusionInput* ambientOcclusion,
-                          const TemporalAntialiasingInput* temporal) {
+                          const TemporalAntialiasingInput* temporal,
+                          const ScreenSpaceDiffuseGiInput* diffuseGi) {
   ATL_PROFILE_SCOPE("Renderer");
   // Plan 0031 (Spec 0031 Requirement 7): the one real gate for direct/
   // non-asset callers, which bypass cook/decode's own independent
@@ -529,7 +531,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
     builder.setExecute(pass, [planar, environmentLighting, &shadowMap, &shadowMapSampler](rhi::CommandList& cmd) {
       for (const auto& item : planar->reflectedItems) {
         drawOne<DrawView::Reflected>(cmd, item, planar->reflectedCamera, environmentLighting, shadowMap,
-                                    shadowMapSampler, nullptr, nullptr);
+                                    shadowMapSampler, nullptr, nullptr, nullptr);
       }
     });
     bloomResourceBase += 2;
@@ -579,8 +581,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
   const auto recordScene = [&cameraUniformBuffer, drawItems, &drawOrder,
                                 environmentLighting, skyPipeline, &fullscreenTriangleVertexBuffer,
                                 &fullscreenTriangleIndexBuffer, &shadowMap,
-                                &shadowMapSampler, localShadow, planar, ambientOcclusion]
-      <bool opaqueOnly>(atlantis::rhi::CommandList& cmd) {
+                                &shadowMapSampler, localShadow, planar, ambientOcclusion, diffuseGi]
+      <bool opaqueOnly, bool withGi = false>(atlantis::rhi::CommandList& cmd) {
     // Plan 0026 Milestone 2 (ADR-0071 P5, Proposed Correction): the sky
     // draws strictly before every DrawItem below -- a correctness
     // requirement, not merely a convenience (see this function's own
@@ -593,7 +595,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
       if (environmentLighting == nullptr) {
         ATLANTIS_CHECK_MSG(false, "a non-null skyPipeline requires frame-scoped EnvironmentLighting");
       } else {
-        cmd.bindPipeline(*skyPipeline);
+        cmd.bindPipeline(withGi ? *diffuseGi->skyPipeline : *skyPipeline);
         cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
         cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
         cmd.bindUniformBuffer(cameraUniformBuffer);
@@ -614,16 +616,20 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
         if constexpr (opaqueOnly) {
           if (isBlended(item)) break;
         }
+        if constexpr (withGi) {
+          if (!diffuseGi->materialPipelines[index]) continue;
+        }
 #if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
         drawRegions.onItem(isBlended(item));
 #endif
+        auto* giPipeline = withGi ? diffuseGi->materialPipelines[index] : nullptr;
         if constexpr (useAo) {
-          drawOne<view>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap, shadowMapSampler,
-                        localShadow, reflection,
-                        AmbientOcclusionDrawBinding{*ambientOcclusion, ambientOcclusion->receivers[index]});
+          drawOne<view, withGi>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap, shadowMapSampler,
+                               localShadow, reflection, giPipeline,
+                               AmbientOcclusionDrawBinding{*ambientOcclusion, ambientOcclusion->receivers[index]});
         } else {
-          drawOne<view>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap, shadowMapSampler,
-                        localShadow, reflection);
+          drawOne<view, withGi>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap, shadowMapSampler,
+                               localShadow, reflection, giPipeline);
         }
       }
     };
@@ -635,31 +641,101 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
       else record.template operator()<DrawView::Main, false>(nullptr);
     }
   };
-  if (temporal)
+  if (diffuseGi)
+    builder.setExecute(drawPass, [recordScene](rhi::CommandList& cmd) { recordScene.template operator()<true, true>(cmd); });
+  else if (temporal)
     builder.setExecute(drawPass, [recordScene](rhi::CommandList& cmd) { recordScene.template operator()<true>(cmd); });
   else
     builder.setExecute(drawPass, [recordScene](rhi::CommandList& cmd) { recordScene.template operator()<false>(cmd); });
 
   auto postResource = hdrResource;
   auto* postColor = &hdrColorTarget;
+  const auto drawBlends = [&, planar, localShadow](rhi::CommandList& cmd) {
+    const auto begin = std::ranges::find_if(drawOrder, [&](auto index) { return isBlended(drawItems[index]); });
+    for (auto it = begin; it != drawOrder.end(); ++it) {
+      const auto& item = drawItems[*it];
+      if (planar)
+        drawOne<DrawView::MainWithPlanar>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap,
+                                          shadowMapSampler, localShadow, planar, nullptr);
+      else
+        drawOne<DrawView::Main>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap,
+                                shadowMapSampler, localShadow, nullptr, nullptr);
+    }
+  };
+  const auto diffuseGiResourceBase = bloomResourceBase;
+  if (diffuseGi) {
+    const auto diffuseResponse = builder.declareResource("ssgi_diffuse_response");
+    const auto diffuseFallback = builder.declareResource("ssgi_diffuse_fallback");
+    const auto trace = builder.declareResource("ssgi_half_radiance");
+    const auto composition = builder.declareResource("ssgi_composition");
+    builder.writes(drawPass, diffuseResponse, rhi::ResourceState::ColorAttachmentOutput);
+    builder.writes(drawPass, diffuseFallback, rhi::ResourceState::ColorAttachmentOutput);
+
+    const auto tracePass = builder.declarePass("ssgi_trace");
+    builder.reads(tracePass, depthResource, rhi::ResourceState::ShaderRead);
+    builder.reads(tracePass, hdrResource, rhi::ResourceState::ShaderRead);
+    builder.reads(tracePass, diffuseFallback, rhi::ResourceState::ShaderRead);
+    builder.writes(tracePass, trace, rhi::ResourceState::ColorAttachmentOutput);
+    builder.setExecute(tracePass, [&, diffuseGi](rhi::CommandList& cmd) {
+      cmd.bindPipeline(diffuseGi->tracePipeline);
+      cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
+      cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
+      cmd.bindDepthTexture(0, depthTarget, diffuseGi->sampler);
+      cmd.bindTexture(1, hdrColorTarget, diffuseGi->sampler);
+      cmd.bindTexture(2, diffuseGi->fallback, diffuseGi->sampler);
+      cmd.pushConstant(&diffuseGi->constants, sizeof(diffuseGi->constants));
+      cmd.drawIndexed(3);
+    });
+
+    const auto compose = builder.declarePass("ssgi_diffuse_composition");
+    builder.reads(compose, hdrResource, rhi::ResourceState::ShaderRead);
+    builder.reads(compose, diffuseResponse, rhi::ResourceState::ShaderRead);
+    builder.reads(compose, diffuseFallback, rhi::ResourceState::ShaderRead);
+    builder.reads(compose, trace, rhi::ResourceState::ShaderRead);
+    if (diffuseGi->blendAfterComposition) {
+      builder.reads(compose, depthResource, rhi::ResourceState::DepthAttachmentReadOnly);
+      builder.reads(compose, shadowMapResource, rhi::ResourceState::ShaderRead);
+    }
+    builder.writes(compose, composition, rhi::ResourceState::ColorAttachmentOutput);
+    builder.setExecute(compose, [&, diffuseGi, drawBlends](rhi::CommandList& cmd) {
+      cmd.bindPipeline(diffuseGi->compositionPipeline);
+      cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
+      cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
+      cmd.bindTexture(0, hdrColorTarget, diffuseGi->sampler);
+      cmd.bindTexture(1, diffuseGi->response, diffuseGi->sampler);
+      cmd.bindTexture(2, diffuseGi->fallback, diffuseGi->sampler);
+      cmd.bindTexture(3, diffuseGi->trace, diffuseGi->sampler);
+      cmd.pushConstant(&diffuseGi->constants, sizeof(diffuseGi->constants));
+      cmd.drawIndexed(3);
+      if (diffuseGi->blendAfterComposition) {
+#if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
+        ATL_PROFILE_GPU_SCOPE(cmd, "SSGI transparent draws");
+#endif
+        drawBlends(cmd);
+      }
+    });
+    postResource = composition;
+    postColor = &diffuseGi->composition;
+    bloomResourceBase += 4;
+  }
   const auto temporalResourceBase = bloomResourceBase;
   if (temporal) {
     const auto next = builder.declareResource("taa_history_next");
     const auto resolve = builder.declarePass("taa_resolve");
-    builder.reads(resolve, hdrResource, rhi::ResourceState::ShaderRead);
+    builder.reads(resolve, postResource, rhi::ResourceState::ShaderRead);
     builder.reads(resolve, depthResource, rhi::ResourceState::ShaderRead);
     if (temporal->previous) {
       const auto previous = builder.declareResource("taa_history_previous");
       builder.reads(resolve, previous, rhi::ResourceState::ShaderRead);
     }
     builder.writes(resolve, next, rhi::ResourceState::ColorAttachmentOutput);
-    builder.setExecute(resolve, [&, temporal](rhi::CommandList& cmd) {
+    builder.setExecute(resolve, [&, temporal, input = postColor](rhi::CommandList& cmd) {
       cmd.bindPipeline(temporal->resolve);
       cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
       cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
-      cmd.bindTexture(0, hdrColorTarget, temporal->point);
+      cmd.bindTexture(0, *input, temporal->point);
       cmd.bindDepthTexture(1, depthTarget, temporal->point);
-      cmd.bindTexture(2, temporal->previous ? *temporal->previous : hdrColorTarget, temporal->linear);
+      cmd.bindTexture(2, temporal->previous ? *temporal->previous : *input, temporal->linear);
       cmd.pushConstant(&temporal->constants, sizeof(temporal->constants));
       cmd.drawIndexed(3);
     });
@@ -674,22 +750,13 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
       builder.reads(composite, depthResource, rhi::ResourceState::DepthAttachmentReadOnly);
       builder.reads(composite, shadowMapResource, rhi::ResourceState::ShaderRead);
       builder.writes(composite, postResource, rhi::ResourceState::ColorAttachmentOutput);
-      builder.setExecute(composite, [&, temporal](rhi::CommandList& cmd) {
+      builder.setExecute(composite, [&, temporal, drawBlends](rhi::CommandList& cmd) {
         cmd.bindPipeline(temporal->composite);
         cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
         cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
         cmd.bindTexture(0, temporal->next, temporal->point);
         cmd.drawIndexed(3);
-        const auto begin = std::ranges::find_if(drawOrder, [&](auto index) { return isBlended(drawItems[index]); });
-        for (auto it = begin; it != drawOrder.end(); ++it) {
-          const auto& item = drawItems[*it];
-          if (planar)
-            drawOne<DrawView::MainWithPlanar>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap,
-                                              shadowMapSampler, localShadow, planar);
-          else
-            drawOne<DrawView::Main>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap,
-                                    shadowMapSampler, localShadow, nullptr);
-        }
+        drawBlends(cmd);
       });
       ++bloomResourceBase;
     }
@@ -869,6 +936,13 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
                         .target = &ambientOcclusion->halfVisibility, .finalState = std::nullopt});
     bindings.push_back({.resource = compileResult.value().resourceAt(aoResourceBase + 2),
                         .target = &ambientOcclusion->visibility, .finalState = std::nullopt});
+  }
+  if (diffuseGi) {
+    const std::array images{&diffuseGi->response, &diffuseGi->fallback, &diffuseGi->trace, &diffuseGi->composition};
+    for (std::size_t i = 0; i < images.size(); ++i) {
+      bindings.push_back({.resource = compileResult.value().resourceAt(diffuseGiResourceBase + i),
+                          .colorClear = {0, 0, 0, 0}, .hdrColorTarget = images[i], .finalState = std::nullopt});
+    }
   }
   if (temporal) {
     auto resource = temporalResourceBase;

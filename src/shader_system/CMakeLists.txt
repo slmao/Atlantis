@@ -65,6 +65,10 @@ function(atlantis_add_slang_shader_pair)
   set(multiValueArgs SOURCE_DEPENDENCY)
   cmake_parse_arguments(ARG "${options}" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
 
+  if(ARG_EXPECTED_CONTRACT MATCHES "^(ssgi:)?(minimal-renderer|textured-material|sky|((screen-ao:)?(local-shadow:)?(lit-textured|pbr-.*)))$")
+    list(APPEND ARG_SOURCE_DEPENDENCY "${CMAKE_SOURCE_DIR}/shaders/common/diffuse_gi_output.slang")
+  endif()
+
   set(stamp "${ARG_OUTPUT_DIR}/${ARG_NAME}.stamp")
   add_custom_command(
     OUTPUT "${stamp}"
@@ -83,6 +87,20 @@ function(atlantis_add_slang_shader_pair)
   )
   add_custom_target(${ARG_NAME}_shaders ALL DEPENDS "${stamp}")
   set(ATLANTIS_${ARG_NAME}_SHADER_OUTPUT_DIR "${ARG_OUTPUT_DIR}" PARENT_SCOPE)
+
+  if(ARG_EXPECTED_CONTRACT MATCHES "^(minimal-renderer|textured-material|sky|((screen-ao:)?(local-shadow:)?(lit-textured|pbr-.*)))$")
+    set(variant "${ARG_NAME}")
+    set(wrapper "${CMAKE_BINARY_DIR}/generated/shaders/ssgi_${variant}.slang")
+    file(GENERATE OUTPUT "${wrapper}"
+      CONTENT "#define ATLANTIS_SSGI 1\n#include \"${ARG_SOURCE}\"\n")
+    atlantis_add_slang_shader_pair(
+      NAME "ssgi_${variant}" SOURCE "${wrapper}"
+      VERTEX_ENTRY "${ARG_VERTEX_ENTRY}" FRAGMENT_ENTRY "${ARG_FRAGMENT_ENTRY}"
+      OUTPUT_DIR "${CMAKE_BINARY_DIR}/shaders/screen_space_diffuse_gi"
+      EXPECTED_CONTRACT "ssgi:${ARG_EXPECTED_CONTRACT}"
+      SOURCE_DEPENDENCY "${ARG_SOURCE}" ${ARG_SOURCE_DEPENDENCY})
+    set_property(GLOBAL APPEND PROPERTY ATLANTIS_SSGI_SHADER_TARGETS "ssgi_${variant}_shaders")
+  endif()
 
   if(ARG_EXPECTED_CONTRACT MATCHES "^(lit-textured|pbr-(direct-lit|ibl)(-|$))")
     set(variant "local_shadow_${ARG_NAME}")

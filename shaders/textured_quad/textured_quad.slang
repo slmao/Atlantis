@@ -49,7 +49,9 @@ Varying vertexMain(VertexInput input) {
     return output;
 }
 
+#include "../common/diffuse_gi_output.slang"
+
 [shader("fragment")]
-float4 fragmentMain(Varying input) : SV_Target {
-    return texturedSampler.Sample(input.uv);
+ATLANTIS_GI_FRAGMENT fragmentMain(Varying input) ATLANTIS_GI_TARGET {
+    return ATLANTIS_GI_CLEAR(texturedSampler.Sample(input.uv));
 }

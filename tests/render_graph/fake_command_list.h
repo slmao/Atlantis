@@ -296,6 +296,14 @@ struct RecordedRangedDraw {
 // anywhere in this test binary.
 class FakeCommandList final : public atlantis::rhi::CommandList {
  public:
+  void beginDiffuseGiRendering(atlantis::rhi::HdrColorTarget& color, atlantis::rhi::HdrColorTarget& response,
+      atlantis::rhi::HdrColorTarget& fallback, atlantis::rhi::Texture& depth,
+      atlantis::rhi::ClearColorValue clear, float depthClear) override {
+    diffuseGiAttachments = {&color, &response, &fallback};
+    beginRendering(color, &depth, clear, depthClear);
+  }
+
+  std::vector<atlantis::rhi::HdrColorTarget*> diffuseGiAttachments;
   void beginRenderingReadOnlyDepth(atlantis::rhi::HdrColorTarget& color, atlantis::rhi::Texture& depth,
                                     atlantis::rhi::ClearColorValue clear) override {
     readOnlyDepth = &depth;

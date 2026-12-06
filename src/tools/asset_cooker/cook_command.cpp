@@ -504,13 +504,17 @@ constexpr std::uint32_t kOcclusionMaterialSourceSchema = 12;
   const bool temporalAntialiasing = std::ranges::any_of(parsed.value().nodes, [](const auto& node) {
     return node.camera && node.camera->temporalAntialiasing;
   });
-  const auto sourceSchema = temporalAntialiasing ? kSceneTemporalAntialiasingSourceVersion
+  const bool screenSpaceDiffuseGi = std::ranges::any_of(parsed.value().nodes, [](const auto& node) {
+    return node.camera && node.camera->screenSpaceDiffuseGi;
+  });
+  const auto sourceSchema = screenSpaceDiffuseGi ? kSceneScreenSpaceDiffuseGiSourceVersion
+                           : temporalAntialiasing ? kSceneTemporalAntialiasingSourceVersion
                            : ambientOcclusion ? kSceneAmbientOcclusionSourceVersion
                            : shadowDepthOffset ? kSceneShadowDepthOffsetSourceVersion
       : shadowGrade ? kSceneShadowGradeSourceVersion : planarReflection ? kScenePlanarReflectionSourceVersion : localShadow ? kSceneLocalShadowSourceVersion
       : (environment ? kSceneEnvironmentSourceVersion : kSceneSourceSchema);
   if (!writeCookFragment(request, CatalogAssetType::Scene, *guid, artifactPath, metadataPath,
-                         sceneArtifactSchema(environment.has_value(), localShadow, planarReflection, shadowGrade, shadowDepthOffset, ambientOcclusion, temporalAntialiasing),
+                         sceneArtifactSchema(environment.has_value(), localShadow, planarReflection, shadowGrade, shadowDepthOffset, ambientOcclusion, temporalAntialiasing, screenSpaceDiffuseGi),
                          sourceSchema,
                          sceneDependencies(parsed.value()))) {
     return 1;

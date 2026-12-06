@@ -163,6 +163,7 @@ void logDiagnostics(const std::string& toolLabel, const std::string& diagnostics
 
 [[nodiscard]] bool validateDescriptorContractForStage(const ReflectionMetadata& metadata, ShaderStage stage,
                                                         std::string_view requestedContract) {
+  if (requestedContract.starts_with("ssgi:")) requestedContract.remove_prefix(5);
   constexpr std::string_view screenAoPrefix = "screen-ao:";
   const bool screenAo = requestedContract.starts_with(screenAoPrefix);
   if (screenAo) requestedContract.remove_prefix(screenAoPrefix.size());
@@ -226,6 +227,14 @@ void logDiagnostics(const std::string& toolLabel, const std::string& diagnostics
     // variants share the identical descriptor contract -- one function,
     // not two.
     fullContract = outputTransformExpectedDescriptorContract();
+  } else if (expectedContract == "ssgi_trace" || expectedContract == "ssgi_compose") {
+    fullContract = outputTransformExpectedDescriptorContract();
+    const std::uint32_t count = expectedContract == "ssgi_trace" ? 3 : 4;
+    for (std::uint32_t binding = 1; binding < count; ++binding) {
+      fullContract.push_back({.set = 0, .binding = binding,
+                              .type = atlantis::shader_system::DescriptorType::Sampler,
+                              .stage = ShaderStage::Fragment});
+    }
   } else if (expectedContract == "taa_resolve" || expectedContract == "taa_composite") {
     fullContract = outputTransformExpectedDescriptorContract();
     if (expectedContract == "taa_resolve") {
@@ -335,6 +344,8 @@ void logDiagnostics(const std::string& toolLabel, const std::string& diagnostics
     expected = {PushConstantRange{.offsetBytes = 0, .sizeBytes = 16, .stage = ShaderStage::Vertex}};
   } else if (expectedContract == "taa_resolve") {
     expected = {PushConstantRange{.offsetBytes = 0, .sizeBytes = 112, .stage = ShaderStage::Vertex}};
+  } else if (expectedContract == "ssgi_trace" || expectedContract == "ssgi_compose") {
+    expected = {PushConstantRange{.offsetBytes = 0, .sizeBytes = 48, .stage = ShaderStage::Vertex}};
   } else if (expectedContract == "ambient_occlusion" || expectedContract == "ambient_occlusion_resolve") {
     expected = {PushConstantRange{.offsetBytes = 0, .sizeBytes = 32, .stage = ShaderStage::Vertex}};
   } else if (expectedContract == "editor-ui") {
@@ -561,6 +572,7 @@ int compileAndValidate(const CompileAndValidateRequest& request) {
   }
 
   std::string_view originalContract = request.expectedContract;
+  if (originalContract.starts_with("ssgi:")) originalContract.remove_prefix(5);
   constexpr std::string_view screenAoPrefix = "screen-ao:";
   if (originalContract.starts_with(screenAoPrefix)) originalContract.remove_prefix(screenAoPrefix.size());
   constexpr std::string_view localShadowPrefix = "local-shadow:";
@@ -603,6 +615,8 @@ int compileAndValidate(const CompileAndValidateRequest& request) {
     validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 4);
   } else if (validationOk && layoutContract == "taa_resolve") {
     validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 112);
+  } else if (validationOk && (layoutContract == "ssgi_trace" || layoutContract == "ssgi_compose")) {
+    validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 48);
   } else if (validationOk && (layoutContract == "ambient_occlusion" || layoutContract == "ambient_occlusion_resolve")) {
     validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 32);
   } else if (validationOk && layoutContract == "shadow-grade-output") {

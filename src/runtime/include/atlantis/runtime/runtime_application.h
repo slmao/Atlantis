@@ -589,8 +589,33 @@ class RuntimeApplication {
       const CameraWorldPositionData& position, rhi::Extent2D extent, bool isolated, bool capture = false);
   [[nodiscard]] renderer::PlanarReflectionInput writePlanarReflection(
       PlanarResources& resources, const PlanarView& view, rhi::Buffer& mainCamera);
-  [[nodiscard]] std::unique_ptr<rhi::Pipeline> makePlanarPipeline(const renderer::Material& material,
-      bool receiver, bool isolated, std::uint32_t& binding);
+  struct DiffuseGiMaterialVariant;
+  [[nodiscard]] std::unique_ptr<rhi::Pipeline> makeSceneVariantPipeline(const renderer::Material& material,
+      bool planarReceiver, bool isolated, std::uint32_t& binding, const DiffuseGiMaterialVariant* gi = nullptr);
+  struct DiffuseGiMaterialVariant {
+    bool localShadow;
+    bool ambientOcclusion;
+    bool omitSpecular;
+  };
+  struct DiffuseGiResources {
+    struct MaterialPipelines {
+      std::array<std::unique_ptr<rhi::Pipeline>, 8> pipelines;
+      unsigned used = 0;
+    };
+    rhi::Extent2D extent{};
+    std::array<std::unique_ptr<rhi::HdrColorTarget>, 4> images;
+    std::unordered_map<const renderer::Material*, MaterialPipelines> materialPipelines;
+    bool unavailable = false;
+  };
+  DiffuseGiResources diffuseGi_;
+  std::vector<rhi::Pipeline*> diffuseGiDraws_;
+  std::unique_ptr<rhi::Pipeline> diffuseGiTrace_;
+  std::array<std::unique_ptr<rhi::Pipeline>, 2> diffuseGiComposition_;
+  std::unique_ptr<rhi::Pipeline> diffuseGiSky_;
+  [[nodiscard]] std::optional<renderer::ScreenSpaceDiffuseGiInput> prepareDiffuseGi(
+      DiffuseGiResources& resources, std::vector<rhi::Pipeline*>& draws, std::unique_ptr<rhi::Texture>& depth,
+      std::span<const renderer::DrawItem> items, const CameraMatrices& camera, rhi::Extent2D extent,
+      const renderer::AmbientOcclusionInput* ao, bool localShadow, bool temporal, bool isolated);
   struct TemporalResources {
     rhi::Extent2D extent{};
     std::array<std::unique_ptr<rhi::HdrColorTarget>, 2> history;
@@ -608,6 +633,7 @@ class RuntimeApplication {
     unsigned source = 0;
     bool valid = false;
     bool unavailable = false;
+    bool diffuseGi = false;
   };
   TemporalResources temporal_;
   std::unique_ptr<rhi::Pipeline> temporalResolve_;

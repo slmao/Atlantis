@@ -173,7 +173,7 @@ constexpr FieldFlags kAssetRef = FieldFlags::Serializable | FieldFlags::AssetRef
 }  // namespace
 
 TEST_CASE("asset system schema: listing order and table check", "[asset_system][schema]") {
-  constexpr std::array<std::string_view, 19> kExpected{
+  constexpr std::array<std::string_view, 20> kExpected{
       "asset_system::MaterialAssetData",     "asset_system::MaterialKind",
       "asset_system::MaterialAlphaMode",     "asset_system::MaterialSamplerFilter",
       "asset_system::MaterialSamplerAddressMode", "asset_system::EntityRef",
@@ -182,6 +182,7 @@ TEST_CASE("asset system schema: listing order and table check", "[asset_system][
       "asset_system::scene::Transform",          "asset_system::scene::Camera",
       "asset_system::scene::CameraShadowGrade",  "asset_system::scene::ShadowGradeSwitch",
       "asset_system::scene::AmbientOcclusionSwitch", "asset_system::scene::TemporalAntialiasingSwitch",
+      "asset_system::scene::ScreenSpaceDiffuseGiSwitch",
       "asset_system::scene::CameraFog",          "asset_system::scene::CameraBloom",
       "asset_system::scene::Renderable",         "asset_system::scene::Light",
       "asset_system::scene::LightKind",

@@ -1,9 +1,9 @@
 # ADR 0214 — Forward diffuse records and current-frame SSGI
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-06
 - **Deciders:** Atlantis maintainers
-- **Acceptance:** Pending joint human review
+- **Acceptance:** Maintainer decision recorded in [PR #507](https://github.com/slmao/Atlantis/pull/507), 2026-12-06
 - **Related Spec:** [Spec 0171](../specs/0171-screen-space-diffuse-gi.md)
 
 ## Context

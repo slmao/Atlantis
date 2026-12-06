@@ -44,6 +44,7 @@ namespace {
   out.bloom = {c.bloom.strength, c.bloom.threshold};
   out.ambientOcclusion = c.ambientOcclusion ? AmbientOcclusionSwitch::On : AmbientOcclusionSwitch::Off;
   out.temporalAntialiasing = c.temporalAntialiasing ? TemporalAntialiasingSwitch::On : TemporalAntialiasingSwitch::Off;
+  out.screenSpaceDiffuseGi = c.screenSpaceDiffuseGi ? ScreenSpaceDiffuseGiSwitch::On : ScreenSpaceDiffuseGiSwitch::Off;
   out.shadowGrade = {c.shadowGrade.enabled ? ShadowGradeSwitch::On : ShadowGradeSwitch::Off,
                      c.shadowGrade.strength, c.shadowGrade.lower, c.shadowGrade.upper};
   return out;
@@ -66,6 +67,7 @@ namespace {
   out.bloom.threshold = c.bloom.threshold;
   out.ambientOcclusion = c.ambientOcclusion == AmbientOcclusionSwitch::On;
   out.temporalAntialiasing = c.temporalAntialiasing == TemporalAntialiasingSwitch::On;
+  out.screenSpaceDiffuseGi = c.screenSpaceDiffuseGi == ScreenSpaceDiffuseGiSwitch::On;
   out.shadowGrade = {c.shadowGrade.mode == ShadowGradeSwitch::On,
                      c.shadowGrade.strength, c.shadowGrade.lower, c.shadowGrade.upper};
   return out;

@@ -140,6 +140,7 @@ constexpr std::string_view kSceneShadowGrade = "asset_system::scene::CameraShado
 constexpr std::string_view kShadowGradeSwitch = "asset_system::scene::ShadowGradeSwitch";
 constexpr std::string_view kAmbientOcclusionSwitch = "asset_system::scene::AmbientOcclusionSwitch";
 constexpr std::string_view kTemporalAntialiasingSwitch = "asset_system::scene::TemporalAntialiasingSwitch";
+constexpr std::string_view kScreenSpaceDiffuseGiSwitch = "asset_system::scene::ScreenSpaceDiffuseGiSwitch";
 constexpr std::string_view kSceneCameraBloom = "asset_system::scene::CameraBloom";
 constexpr std::string_view kSceneRenderable = "asset_system::scene::Renderable";
 constexpr std::string_view kSceneLight = "asset_system::scene::Light";
@@ -168,6 +169,8 @@ constexpr std::array kSceneCameraFields{
     enumField(kSceneCamera, "ambientOcclusion", kAmbientOcclusionSwitch, offsetof(scene::Camera, ambientOcclusion)),
     enumField(kSceneCamera, "temporalAntialiasing", kTemporalAntialiasingSwitch,
               offsetof(scene::Camera, temporalAntialiasing)),
+    enumField(kSceneCamera, "screenSpaceDiffuseGi", kScreenSpaceDiffuseGiSwitch,
+              offsetof(scene::Camera, screenSpaceDiffuseGi)),
 };
 
 constexpr std::array kSceneCameraFogFields{
@@ -190,6 +193,9 @@ constexpr std::array kAmbientOcclusionConstants{
 };
 constexpr std::array kTemporalAntialiasingConstants{
     constant("Off", scene::TemporalAntialiasingSwitch::Off), constant("On", scene::TemporalAntialiasingSwitch::On),
+};
+constexpr std::array kScreenSpaceDiffuseGiConstants{
+    constant("Off", scene::ScreenSpaceDiffuseGiSwitch::Off), constant("On", scene::ScreenSpaceDiffuseGiSwitch::On),
 };
 constexpr std::array kShadowGradeConstants{
     constant("Off", scene::ShadowGradeSwitch::Off), constant("On", scene::ShadowGradeSwitch::On),
@@ -242,11 +248,12 @@ constexpr std::array kAssetSystemSchema{
     enumType(kAddressMode, kAddressModeConstants),
     structType(kEntityRef, kEntityRefFields),
     structType(kSceneTransform, kSceneTransformFields),
-    structType(kSceneCamera, kSceneCameraFields, 2),
+    structType(kSceneCamera, kSceneCameraFields, 3),
     structType(kSceneShadowGrade, kShadowGradeFields),
     enumType(kShadowGradeSwitch, kShadowGradeConstants),
     enumType(kAmbientOcclusionSwitch, kAmbientOcclusionConstants),
     enumType(kTemporalAntialiasingSwitch, kTemporalAntialiasingConstants),
+    enumType(kScreenSpaceDiffuseGiSwitch, kScreenSpaceDiffuseGiConstants),
     structType(kSceneCameraFog, kSceneCameraFogFields),
     structType(kSceneCameraBloom, kSceneCameraBloomFields),
     structType(kSceneRenderable, kSceneRenderableFields, 2),

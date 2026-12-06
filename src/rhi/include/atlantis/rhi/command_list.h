@@ -164,6 +164,13 @@ class CommandList {
   virtual void bindDepthTexture(std::uint32_t, const Texture&, const Sampler&) {
     ATLANTIS_CHECK_MSG(false, "sampled depth is unsupported by this command list");
   }
+  // Clear and store three distinct, same-extent RGBA16F colour images in this order.
+  // The two auxiliary attachments clear to zero and share the writable main depth.
+  virtual void beginDiffuseGiRendering(HdrColorTarget&, HdrColorTarget&, HdrColorTarget&,
+                                       Texture&, ClearColorValue, float) {
+    ATLANTIS_CHECK_MSG(false, "diffuse GI attachments are unsupported by this command list");
+  }
+
   virtual void beginRenderingReadOnlyDepth(HdrColorTarget&, Texture&, ClearColorValue) {
     ATLANTIS_CHECK_MSG(false, "read-only depth is unsupported by this command list");
   }

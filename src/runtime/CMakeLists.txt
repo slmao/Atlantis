@@ -312,6 +312,8 @@ target_compile_definitions(atlantis_runtime PRIVATE
 # atlantis_add_scene_asset()'s own macro already wires each scene
 # target's own MESH_DEPENDENCIES/MATERIAL_DEPENDENCIES/
 # TEXTURE_DEPENDENCIES internally, so no other target name needs adding.
+get_property(atlantis_ssgi_shader_targets GLOBAL PROPERTY ATLANTIS_SSGI_SHADER_TARGETS)
+add_dependencies(atlantis_runtime ssgi_trace_shaders ssgi_compose_shaders ${atlantis_ssgi_shader_targets})
 get_property(atlantis_ao_shader_targets GLOBAL PROPERTY ATLANTIS_AO_SHADER_TARGETS)
 add_dependencies(atlantis_runtime taa_resolve_shaders taa_composite_shaders
   ambient_occlusion_shaders ambient_occlusion_resolve_shaders ${atlantis_ao_shader_targets})

@@ -1177,6 +1177,12 @@ VulkanDevice::createPipeline(const atlantis::rhi::PipelineCreateParams& params) 
   // Backend's per-set sampler limits (beside the bind memo and the pool
   // budget).
   ATLANTIS_CHECK(params.sampledTextureBindingCount <= kIsolatedSamplersPerSet);
+  const auto* hdrFormat = std::get_if<atlantis::rhi::HdrFormat>(&params.colorFormat);
+  if (params.hasDiffuseGiAttachments && (!params.hasColorAttachment || !params.hasDepthAttachment ||
+      !hdrFormat || *hdrFormat != atlantis::rhi::HdrFormat::Rgba16Float ||
+      params.colorBlendMode != atlantis::rhi::ColorBlendMode::Disabled)) {
+    return ResultT::Err(atlantis::rhi::PipelineCreateError::PipelineCreationFailed);
+  }
 
   auto createShaderModule = [this](const atlantis::rhi::ShaderStageBytecode& bytecode,
                                     VkShaderModule& outModule) -> VkResult {
@@ -1413,8 +1419,10 @@ VulkanDevice::createPipeline(const atlantis::rhi::PipelineCreateParams& params) 
   // requires the two counts to match. colorBlendAttachment itself is
   // still constructed unconditionally above; it is simply unused when
   // hasColorAttachment == false.
-  colorBlendState.attachmentCount = params.hasColorAttachment ? 1 : 0;
-  colorBlendState.pAttachments = params.hasColorAttachment ? &colorBlendAttachment : nullptr;
+  const std::array blendAttachments{colorBlendAttachment, colorBlendAttachment, colorBlendAttachment};
+  const std::uint32_t colorCount = params.hasDiffuseGiAttachments ? 3U : (params.hasColorAttachment ? 1U : 0U);
+  colorBlendState.attachmentCount = colorCount;
+  colorBlendState.pAttachments = colorCount ? blendAttachments.data() : nullptr;
 
   const VkDynamicState dynamicStates[2] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
   VkPipelineDynamicStateCreateInfo dynamicState{};
@@ -1450,8 +1458,9 @@ VulkanDevice::createPipeline(const atlantis::rhi::PipelineCreateParams& params) 
   // Plan 0027 Milestone 1 (ADR-0072 D-2): zero color attachments for the
   // shadow-casting Pipeline -- a real depth-only path, not a hypothetical
   // one; every existing Pipeline still declares exactly one.
-  renderingCreateInfo.colorAttachmentCount = params.hasColorAttachment ? 1 : 0;
-  renderingCreateInfo.pColorAttachmentFormats = params.hasColorAttachment ? &colorFormat : nullptr;
+  const std::array colorFormats{colorFormat, colorFormat, colorFormat};
+  renderingCreateInfo.colorAttachmentCount = colorCount;
+  renderingCreateInfo.pColorAttachmentFormats = colorCount ? colorFormats.data() : nullptr;
   renderingCreateInfo.depthAttachmentFormat = depthFormat;
 
   VkGraphicsPipelineCreateInfo pipelineCreateInfo{};
@@ -1499,7 +1508,7 @@ VulkanDevice::createPipeline(const atlantis::rhi::PipelineCreateParams& params) 
   return ResultT::Ok(std::make_unique<VulkanPipeline>(device_, originPool, pipeline, pipelineLayout,
                                                         descriptorSetLayout, descriptorSet,
                                                         sampledTextureFirstBinding,
-                                                        params.sampledTextureBindingCount));
+                                                        params.sampledTextureBindingCount, params.hasDiffuseGiAttachments));
 }
 
 atlantis::Result<std::unique_ptr<atlantis::rhi::OffscreenTarget>, atlantis::rhi::OffscreenTargetCreateError>

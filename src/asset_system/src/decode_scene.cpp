@@ -85,6 +85,8 @@ atlantis::Result<ValidatedSceneData, SceneArtifactDecodeError> decodeScene(const
         return node.camera && node.camera->ambientOcclusion;
       }), std::ranges::any_of(decodedArtifact.nodes, [](const auto& node) {
         return node.camera && node.camera->temporalAntialiasing;
+      }), std::ranges::any_of(decodedArtifact.nodes, [](const auto& node) {
+        return node.camera && node.camera->screenSpaceDiffuseGi;
       }));
   if (metadata.schemaVersion != schema ||
       metadata.nodeCount != decodedArtifact.nodes.size()) {
