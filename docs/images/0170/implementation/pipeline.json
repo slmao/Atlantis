@@ -1,0 +1,214 @@
+{
+  "capture": "D:\\bistro-taa-design\\implementation\\rdc\\03-on_frame25.rdc",
+  "passes": {
+    "ao_camera_depth": {
+      "event": 21454,
+      "draws": 2007,
+      "inputs": [],
+      "color": [],
+      "depth": {
+        "id": "ResourceId::8723",
+        "name": "ao_camera_depth",
+        "image": [
+          1920,
+          1080,
+          "D32"
+        ]
+      }
+    },
+    "ao_evaluate": {
+      "event": 21468,
+      "draws": 1,
+      "inputs": [
+        {
+          "slot": 0,
+          "id": "ResourceId::8723",
+          "name": "ao_camera_depth",
+          "image": [
+            1920,
+            1080,
+            "D32"
+          ]
+        }
+      ],
+      "color": [
+        {
+          "id": "ResourceId::8727",
+          "name": "ao_half_visibility",
+          "image": [
+            960,
+            540,
+            "R8G8B8A8_UNORM"
+          ]
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::0",
+        "name": null,
+        "image": null
+      }
+    },
+    "ao_resolve": {
+      "event": 21483,
+      "draws": 1,
+      "inputs": [
+        {
+          "slot": 0,
+          "id": "ResourceId::8723",
+          "name": "ao_camera_depth",
+          "image": [
+            1920,
+            1080,
+            "D32"
+          ]
+        },
+        {
+          "slot": 1,
+          "id": "ResourceId::8727",
+          "name": "ao_half_visibility",
+          "image": [
+            960,
+            540,
+            "R8G8B8A8_UNORM"
+          ]
+        }
+      ],
+      "color": [
+        {
+          "id": "ResourceId::8731",
+          "name": "ao_visibility",
+          "image": [
+            1920,
+            1080,
+            "R8G8B8A8_UNORM"
+          ]
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::0",
+        "name": null,
+        "image": null
+      }
+    },
+    "taa_resolve": {
+      "event": 54285,
+      "draws": 1,
+      "inputs": [
+        {
+          "slot": 0,
+          "id": "ResourceId::8700",
+          "name": "hdr_color",
+          "image": [
+            1920,
+            1080,
+            "R16G16B16A16_FLOAT"
+          ]
+        },
+        {
+          "slot": 1,
+          "id": "ResourceId::8719",
+          "name": "taa_depth",
+          "image": [
+            1920,
+            1080,
+            "D32"
+          ]
+        },
+        {
+          "slot": 2,
+          "id": "ResourceId::8711",
+          "name": "taa_history_1",
+          "image": [
+            1920,
+            1080,
+            "R16G16B16A16_FLOAT"
+          ]
+        }
+      ],
+      "color": [
+        {
+          "id": "ResourceId::8707",
+          "name": "taa_history_0",
+          "image": [
+            1920,
+            1080,
+            "R16G16B16A16_FLOAT"
+          ]
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::0",
+        "name": null,
+        "image": null
+      }
+    },
+    "taa_blended_composite": {
+      "event": 54299,
+      "draws": 343,
+      "inputs": [
+        {
+          "slot": 0,
+          "id": "ResourceId::8707",
+          "name": "taa_history_0",
+          "image": [
+            1920,
+            1080,
+            "R16G16B16A16_FLOAT"
+          ]
+        }
+      ],
+      "color": [
+        {
+          "id": "ResourceId::8715",
+          "name": "taa_composition",
+          "image": [
+            1920,
+            1080,
+            "R16G16B16A16_FLOAT"
+          ]
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::8719",
+        "name": "taa_depth",
+        "image": [
+          1920,
+          1080,
+          "D32"
+        ]
+      }
+    },
+    "output_transform": {
+      "event": 58129,
+      "draws": 1,
+      "inputs": [
+        {
+          "slot": 0,
+          "id": "ResourceId::8715",
+          "name": "taa_composition",
+          "image": [
+            1920,
+            1080,
+            "R16G16B16A16_FLOAT"
+          ]
+        }
+      ],
+      "color": [
+        {
+          "id": "ResourceId::8676",
+          "name": "Swapchain Image 8676",
+          "image": [
+            1920,
+            1080,
+            "B8G8R8A8_UNORM"
+          ]
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::0",
+        "name": null,
+        "image": null
+      }
+    }
+  }
+}
