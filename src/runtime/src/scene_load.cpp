@@ -483,7 +483,7 @@ Result<asset_system::ValidatedSceneData, RuntimeInitError> decodeCatalogScene(
       sceneResult.value().localShadowLightIndex().has_value(), sceneResult.value().planarReflectionIndex().has_value(),
       sceneResult.value().hasShadowGrade(), sceneResult.value().hasShadowDepthOffset(),
       sceneResult.value().hasAmbientOcclusion(), sceneResult.value().hasTemporalAntialiasing(),
-      sceneResult.value().hasScreenSpaceDiffuseGi());
+      sceneResult.value().hasScreenSpaceDiffuseGi(), sceneResult.value().hasLookLutSettings());
   if (sceneRecord->artifactSchema != expectedSchema)
     return ResultT::Err(RuntimeInitError::UnsupportedArtifactSchema);
   std::size_t environmentEdges = 0;

@@ -113,7 +113,18 @@ void expectEquivalent(const ValidatedSceneData& scene) {
   // The camera: component, world matrix, and what the frame derives from them.
   REQUIRE(expected.camera.has_value() == camera.has_value());
   if (camera.has_value()) {
-    CHECK(bytesEqual(expected.camera->camera, camera->camera));  // fov/near/far/exposure, fog, bloom
+    const auto& a = expected.camera->camera;
+    const auto& b = camera->camera;
+    // Compare the frame inputs themselves. Object padding is not a renderer input.
+    CHECK(bytesEqual(std::array{a.fovYRadians, a.nearZ, a.farZ, a.exposureCompensationEv, a.lookLutStrength},
+                     std::array{b.fovYRadians, b.nearZ, b.farZ, b.exposureCompensationEv, b.lookLutStrength}));
+    CHECK(bytesEqual(a.fog, b.fog));
+    CHECK(bytesEqual(a.bloom, b.bloom));
+    CHECK(bytesEqual(a.shadowGrade, b.shadowGrade));
+    CHECK(a.ambientOcclusion == b.ambientOcclusion);
+    CHECK(a.temporalAntialiasing == b.temporalAntialiasing);
+    CHECK(a.screenSpaceDiffuseGi == b.screenSpaceDiffuseGi);
+    CHECK(a.lookLutAsset == b.lookLutAsset);
     CHECK(bytesEqual(expected.camera->worldMatrix, camera->worldMatrix));
     for (const float aspect : {1.0f, 16.0f / 9.0f}) {
       INFO("aspect " << aspect);

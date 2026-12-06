@@ -235,7 +235,7 @@ TEST_CASE("scene semantic types: descriptor versions", "[asset_system][schema][s
         "asset_system::scene::CameraBloom", "asset_system::scene::Renderable", "asset_system::scene::Light",
         "asset_system::scene::LightKind"}) {
     INFO(name);
-    CHECK(requireType(name).schemaVersion == (name == "asset_system::scene::Camera" ? 3U :
+    CHECK(requireType(name).schemaVersion == (name == "asset_system::scene::Camera" ? 4U :
         (name == "asset_system::scene::Renderable" || name == "asset_system::scene::Light") ? 2U : 1U));
   }
 }

@@ -295,6 +295,26 @@ TEST_CASE("loadAndBakeScene V20: rejects an unreadable scene artifact, no device
   CHECK(result.error() == RuntimeInitError::SceneArtifactLoadFailed);
 }
 
+TEST_CASE("loadAndBakeScene accepts the catalog schema of a camera with a saved look LUT",
+          "[runtime][scene][look_lut]") {
+  namespace as = atlantis::asset_system;
+  TempDirGuard dir("scene_camera_look");
+  const auto table = testAssetGuid("table.cube");
+  const auto source =
+      "atlantis_scene_source_version: 19\nnode_count: 1\nactive_camera: 1\nnode: node_id=1" +
+      testNodeGuidToken(1) + " parent=none position=0 0 0 rotation=0 0 0 scale=1 1 1"
+      " camera_fov_y=1 camera_near_z=0.1 camera_far_z=100 look_lut=" + as::toString(table) + " 0\n";
+  const auto cooked = as::cookSceneSource(source, testAssetGuid("scene"));
+  REQUIRE(cooked.isOk());
+  const auto artifact = dir.path / "scene.ascene";
+  const auto metadata = dir.path / "scene.ascene.meta.txt";
+  REQUIRE(as::writeCookedScene(cooked.value(), artifact.string(), metadata.string()).isOk());
+  const auto catalog = CatalogBuilder(dir.path)
+      .add(CatalogAssetType::Scene, "scene", artifact, metadata, as::kSceneLookLutArtifactSchemaVersion).write();
+  const auto loaded = loadAndBakeScene(makeConfig(catalog), nullptr, VertexInputLayout{});
+  REQUIRE(loaded.isOk());
+}
+
 TEST_CASE("loadAndBakeScene V17: a referenced AssetId with no catalog record fails with "
           "SceneDependencyUnresolved, before any Entity could exist",
           "[runtime][scene]") {

@@ -167,6 +167,7 @@ enum class LightingDemoRenderError {
 // that call's GPU work has finished before this call's own CPU writes
 // begin -- see this fixture's own .cpp for the exact call order.
 [[nodiscard]] atlantis::Result<PixelBuffer, LightingDemoRenderError> renderLightingDemoFrame(
-    LightingDemoFixture& fixture, const atlantis::renderer::ShadowGradeOutput* shadowGrade = nullptr);
+    LightingDemoFixture& fixture, const atlantis::renderer::ShadowGradeOutput* shadowGrade = nullptr,
+    const atlantis::renderer::LookLutOutput* lookLut = nullptr);
 
 }  // namespace atlantis::image_regression

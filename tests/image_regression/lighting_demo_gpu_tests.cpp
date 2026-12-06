@@ -9,8 +9,11 @@
 #include <atlantis/asset_system/asset_guid.h>
 #include <atlantis/asset_system/asset_id.h>
 #include <atlantis/asset_system/cook_scene.h>
+#include <atlantis/asset_system/cook_texture.h>
+#include <atlantis/asset_system/load_texture.h>
 #include <atlantis/asset_system/material_types.h>
 #include <atlantis/runtime/bootstrap_config.h>
+#include <atlantis/runtime/material_realization.h>
 #include <atlantis/runtime/scene_extraction.h>
 #include <atlantis/world/light.h>
 #include <atlantis/world/transform.h>
@@ -1419,4 +1422,83 @@ TEST_CASE("headless camera shadow grade uses both SDR target classes and restore
   // Explicit shader encoding and hardware encoding can round differently.
   const auto comparison = compareBuffers(gradedFrames[0], gradedFrames[1]);
   CHECK(comparison.maxChannelDiff <= 1);
+}
+
+TEST_CASE("headless camera LUT permutes the expected channels on both SDR target classes",
+          "[image_regression][gpu][look_lut]") {
+  namespace as = atlantis::asset_system;
+  using atlantis::rhi::Format;
+  TempDirGuard dir("look_lut");
+  const auto id = as::parseAssetGuid("01720172-0172-4072-8072-017201720172").value();
+  std::ostringstream cube;
+  cube << "LUT_3D_SIZE 33\n";
+  for (unsigned b = 0; b < 33; ++b)
+    for (unsigned g = 0; g < 33; ++g)
+      for (unsigned r = 0; r < 33; ++r)
+        cube << b / 32.0f << ' ' << g / 32.0f << ' ' << r / 32.0f << '\n';
+  const auto artifact = dir.path / "axis.atex";
+  const auto metadata = dir.path / "axis.atex.meta.txt";
+  REQUIRE(as::cookLookLut(cube.str(), "axis.cube", id, artifact, metadata).isOk());
+  const auto lut = as::loadTextureAsset(artifact.string(), metadata.string());
+  REQUIRE(lut.isOk());
+
+  for (const auto format : {Format::Rgba8Unorm, Format::Rgba8Srgb}) {
+    const bool srgb = format == Format::Rgba8Srgb;
+    const std::string srgbDir = ATLANTIS_LIGHTING_DEMO_OUTPUT_TRANSFORM_SRGB_SHADER_DIR;
+    const std::string unormDir = ATLANTIS_LIGHTING_DEMO_OUTPUT_TRANSFORM_UNORM_SHADER_DIR;
+    auto config = buildTestConfig();
+    config.outputTransformSrgbVertexShaderSpirvPath = srgbDir + "/output_transform_srgb.vert.spv";
+    config.outputTransformSrgbVertexShaderReflectionPath = srgbDir + "/output_transform_srgb.vert.refl.json";
+    config.outputTransformSrgbFragmentShaderSpirvPath = srgbDir + "/output_transform_srgb.frag.spv";
+    auto ready = setUpLightingDemoFixture(config, format);
+    REQUIRE(ready.isOk());
+    auto& fixture = ready.value();
+    const auto baseline = renderLightingDemoFrame(fixture);
+    REQUIRE(baseline.isOk());
+    auto upload = [&] {
+      auto commands = fixture.device->createCommandList();
+      auto target = fixture.offscreenTarget->acquireTarget();
+      REQUIRE(commands.isOk());
+      REQUIRE(target.isOk());
+      auto candidate = atlantis::runtime::recordLookLutUpload(*fixture.device, *commands.value(),
+                                                              as::assetKey(id), lut.value());
+      REQUIRE(candidate.isOk());
+      REQUIRE(fixture.device->submit(std::move(commands.value()), *target.value()).isOk());
+      REQUIRE(fixture.device->waitIdle().isOk());
+      return std::move(candidate.value().newSampledTexture);
+    }();
+
+    const auto shaderPath = srgb ? srgbDir + "/look_lut_srgb.frag.spv" : unormDir + "/look_lut_unorm.frag.spv";
+    std::ifstream stream(shaderPath, std::ios::binary | std::ios::ate);
+    REQUIRE(stream.is_open());
+    const auto bytes = static_cast<std::streamoff>(stream.tellg());
+    REQUIRE(bytes > 0);
+    REQUIRE(bytes % sizeof(std::uint32_t) == 0);
+    std::vector<std::uint32_t> fragment(static_cast<std::size_t>(bytes) / sizeof(std::uint32_t));
+    stream.seekg(0);
+    REQUIRE(static_cast<bool>(stream.read(reinterpret_cast<char*>(fragment.data()), bytes)));
+    const auto& vertex = fixture.outputTransformUnormVertexSpirv;
+    auto pipeline = fixture.device->createPipeline({
+        .vertexShader = {.spirvWords = vertex.data(), .wordCount = vertex.size()},
+        .fragmentShader = {.spirvWords = fragment.data(), .wordCount = fragment.size()},
+        .vertexInputLayout = fixture.outputTransformUnormVertexInputLayout,
+        .colorFormat = format,
+        .pushConstantSizeBytes = 8,
+        .sampledTextureBindingCount = 2,
+        .hasCameraUniformBinding = false,
+        .hasDepthAttachment = false,
+    });
+    REQUIRE(pipeline.isOk());
+    const atlantis::renderer::LookLutOutput look{*pipeline.value(), *upload, 1.0f};
+    const auto graded = renderLightingDemoFrame(fixture, nullptr, &look);
+    REQUIRE(graded.isOk());
+    auto expected = baseline.value();
+    for (std::size_t i = 0; i < expected.rgba8.size(); i += 4)
+      std::swap(expected.rgba8[i], expected.rgba8[i + 2]);
+    CHECK(compareBuffers(expected, graded.value()).maxChannelDiff <= 1);
+    CHECK(graded.value().rgba8 != baseline.value().rgba8);
+    const auto restored = renderLightingDemoFrame(fixture);
+    REQUIRE(restored.isOk());
+    CHECK(restored.value().rgba8 == baseline.value().rgba8);
+  }
 }

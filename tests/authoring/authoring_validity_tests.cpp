@@ -213,6 +213,8 @@ struct DomainCase {
       camera("Camera", "nearZ", inf),
       camera("Camera", "farZ", nan),
       camera("Camera", "exposureCompensationEv", as::kExposureCompensationEvMax + 1.0f),
+      camera("Camera", "lookLutAsset", as::AssetGuid{}),
+      camera("Camera", "lookLutStrength", 1.25f),
       camera("CameraFog", "color", std::array<float, 3>{0.0f, -1.0f, 0.0f}),
       camera("CameraFog", "density", -0.5f),
       camera("CameraFog", "height", inf),
