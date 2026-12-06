@@ -42,7 +42,9 @@ Varying vertexMain(VertexInput input) {
     return output;
 }
 
+#include "../common/diffuse_gi_output.slang"
+
 [shader("fragment")]
-float4 fragmentMain(Varying input) : SV_Target {
-    return float4(input.color, 1.0);
+ATLANTIS_GI_FRAGMENT fragmentMain(Varying input) ATLANTIS_GI_TARGET {
+    return ATLANTIS_GI_CLEAR(float4(input.color, 1.0));
 }

@@ -53,8 +53,10 @@ Varying vertexMain(VertexInput input) {
     return output;
 }
 
+#include "../common/diffuse_gi_output.slang"
+
 [shader("fragment")]
-float4 fragmentMain(Varying input) : SV_Target {
+ATLANTIS_GI_FRAGMENT fragmentMain(Varying input) ATLANTIS_GI_TARGET {
     // ADR-0071 P2: reconstructs the per-pixel view ray from screen UV and
     // the existing projection matrix's own diagonal terms -- no separate
     // fovY/aspect uniform. camera.view's own upper-left 3x3 is orthonormal
@@ -71,5 +73,5 @@ float4 fragmentMain(Varying input) : SV_Target {
     // pbr_ibl.slang's own environment.SampleLevel(R, lod) call already
     // uses for specular reflection (Spec 0025) -- mip 0 is the directly
     // resampled, un-blurred base level (Plan 0025 P1).
-    return environmentSampler.SampleLevel(worldSpaceDir, 0.0);
+    return ATLANTIS_GI_CLEAR(environmentSampler.SampleLevel(worldSpaceDir, 0.0));
 }

@@ -74,6 +74,7 @@ struct DecodedCamera {
   DecodedCameraShadowGrade shadowGrade;
   bool ambientOcclusion = false;
   bool temporalAntialiasing = false;
+  bool screenSpaceDiffuseGi = false;
 };
 
 // Plan 0043 P2 (Spec 0043 R8): the fog group's value domain, checked at

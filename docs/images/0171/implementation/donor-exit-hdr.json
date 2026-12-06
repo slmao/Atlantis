@@ -1,0 +1,11 @@
+{
+  "native_off_opaque_event": 78,
+  "on_opaque_event": 65,
+  "on_trace_event": 84,
+  "on_composition_event": 102,
+  "hdr_equal": true,
+  "opaque_and_composite_sha256": "1c9b029db4fb90ac1ea256605c9ddf89df4861b7b2af6fcb55b3903628db1c64",
+  "positive_confidence_pixel_count": 0,
+  "hdr_nonzero_correction_components": 0,
+  "hdr_max_abs_difference": 0.0
+}

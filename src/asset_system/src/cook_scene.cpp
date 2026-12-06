@@ -264,11 +264,14 @@ namespace fs = std::filesystem;
   const bool temporalAntialiasing = std::ranges::any_of(parsed.nodes, [](const auto& node) {
     return node.camera && node.camera->temporalAntialiasing;
   });
+  const bool screenSpaceDiffuseGi = std::ranges::any_of(parsed.nodes, [](const auto& node) {
+    return node.camera && node.camera->screenSpaceDiffuseGi;
+  });
   const bool shadowDepthOffset = std::ranges::any_of(nodes, [](const auto& node) {
     return node.light && node.light->shadowDepthOffset != 0.0f;
   });
   metadata.schemaVersion = sceneArtifactSchema(parsed.environment.has_value(), localShadow, planarReflection,
-                                               shadowGrade, shadowDepthOffset, ambientOcclusion, temporalAntialiasing);
+                                               shadowGrade, shadowDepthOffset, ambientOcclusion, temporalAntialiasing, screenSpaceDiffuseGi);
   metadata.nodeCount = static_cast<std::uint32_t>(nodes.size());
   cooked.metadataText = serializeSceneMetadata(metadata);
 

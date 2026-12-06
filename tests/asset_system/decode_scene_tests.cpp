@@ -1044,3 +1044,25 @@ TEST_CASE("temporal antialiasing preserves legacy records and round-trips with A
   node.camera->temporalAntialiasing = false;
   CHECK(encodeSceneArtifact({node}, {std::nullopt}, 0, testEntityGuids(1)) == aoBytes);
 }
+
+TEST_CASE("screen-space diffuse GI preserves the v14 layout and combines with AO and TAA",
+          "[asset_system][scene][ssgi]") {
+  auto node = fogCameraNode();
+  node.camera->ambientOcclusion = true;
+  node.camera->temporalAntialiasing = true;
+  const auto legacy = encodeSceneArtifact({node}, {std::nullopt}, 0, testEntityGuids(1));
+  const auto decoded = decodeSceneArtifact(legacy);
+  REQUIRE(decoded.isOk());
+  CHECK_FALSE(decoded.value().nodes[0].camera->screenSpaceDiffuseGi);
+  node.camera->screenSpaceDiffuseGi = true;
+  auto bytes = encodeSceneArtifact({node}, {std::nullopt}, 0, testEntityGuids(1));
+  const auto combined = decodeSceneArtifact(bytes);
+  REQUIRE(combined.isOk());
+  CHECK(combined.value().nodes[0].camera->screenSpaceDiffuseGi);
+  CHECK(combined.value().nodes[0].camera->temporalAntialiasing);
+  CHECK(combined.value().nodes[0].camera->ambientOcclusion);
+  bytes[bytes.size() - 4] = std::byte{2};
+  CHECK(decodeSceneArtifact(bytes).error() == SceneArtifactDecodeError::NonFiniteValue);
+  node.camera->screenSpaceDiffuseGi = false;
+  CHECK(encodeSceneArtifact({node}, {std::nullopt}, 0, testEntityGuids(1)) == legacy);
+}

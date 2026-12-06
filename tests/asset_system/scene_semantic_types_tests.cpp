@@ -53,6 +53,9 @@ template <>
 constexpr std::string_view kQualifiedName<atlantis::asset_system::scene::TemporalAntialiasingSwitch> =
     "asset_system::scene::TemporalAntialiasingSwitch";
 template <>
+constexpr std::string_view kQualifiedName<atlantis::asset_system::scene::ScreenSpaceDiffuseGiSwitch> =
+    "asset_system::scene::ScreenSpaceDiffuseGiSwitch";
+template <>
 constexpr std::string_view kQualifiedName<CameraFog> = "asset_system::scene::CameraFog";
 template <>
 constexpr std::string_view kQualifiedName<CameraBloom> = "asset_system::scene::CameraBloom";
@@ -174,9 +177,9 @@ TEST_CASE("scene semantic types: CameraBloom", "[asset_system][schema][scene]") 
 
 TEST_CASE("scene semantic types: Camera", "[asset_system][schema][scene]") {
   [[maybe_unused]] const auto& [fovYRadians, nearZ, farZ, exposureCompensationEv, fog, bloom, shadowGrade, ambientOcclusion,
-                                temporalAntialiasing] = Camera{};
+                                temporalAntialiasing, screenSpaceDiffuseGi] = Camera{};
   const TypeDescriptor& type = requireType("asset_system::scene::Camera");
-  CHECK(type.fields.size() == 9);
+  CHECK(type.fields.size() == 10);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, fovYRadians), kData);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, nearZ), kData);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, farZ), kData);
@@ -187,6 +190,7 @@ TEST_CASE("scene semantic types: Camera", "[asset_system][schema][scene]") {
   CHECK(type.fields[6].type == atlantis::schema::typeId("asset_system::scene::CameraShadowGrade"));
   expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, ambientOcclusion), kData);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, temporalAntialiasing), kData);
+  expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, screenSpaceDiffuseGi), kData);
 }
 
 TEST_CASE("scene semantic types: Light and LightKind", "[asset_system][schema][scene]") {
@@ -228,7 +232,7 @@ TEST_CASE("scene semantic types: descriptor versions", "[asset_system][schema][s
         "asset_system::scene::CameraBloom", "asset_system::scene::Renderable", "asset_system::scene::Light",
         "asset_system::scene::LightKind"}) {
     INFO(name);
-    CHECK(requireType(name).schemaVersion == ((name == "asset_system::scene::Renderable" || name == "asset_system::scene::Camera" ||
-                                                name == "asset_system::scene::Light") ? 2U : 1U));
+    CHECK(requireType(name).schemaVersion == (name == "asset_system::scene::Camera" ? 3U :
+        (name == "asset_system::scene::Renderable" || name == "asset_system::scene::Light") ? 2U : 1U));
   }
 }

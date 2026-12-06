@@ -80,6 +80,26 @@ struct TemporalAntialiasingInput {
   TemporalResolveConstants constants;
 };
 
+struct ScreenSpaceDiffuseGiConstants {
+  AmbientOcclusionConstants projection;
+  std::array<float, 4> viewDown;
+};
+static_assert(sizeof(ScreenSpaceDiffuseGiConstants) == 48);
+
+struct ScreenSpaceDiffuseGiInput {
+  rhi::HdrColorTarget& response;
+  rhi::HdrColorTarget& fallback;
+  rhi::HdrColorTarget& trace;
+  rhi::HdrColorTarget& composition;
+  rhi::Pipeline& tracePipeline;
+  rhi::Pipeline& compositionPipeline;
+  rhi::Pipeline* skyPipeline;
+  rhi::Sampler& sampler;
+  std::span<rhi::Pipeline* const> materialPipelines;
+  ScreenSpaceDiffuseGiConstants constants;
+  bool blendAfterComposition;
+};
+
 struct ShadowGradeOutput {
   rhi::Pipeline* pipeline;
   float strength;
@@ -247,7 +267,8 @@ class Renderer {
                  const BloomInput* bloom = nullptr, const LocalShadowInput* localShadow = nullptr,
                  const PlanarReflectionInput* planar = nullptr, const ShadowGradeOutput* shadowGrade = nullptr,
                  const AmbientOcclusionInput* ambientOcclusion = nullptr,
-                         const TemporalAntialiasingInput* temporal = nullptr);
+                         const TemporalAntialiasingInput* temporal = nullptr,
+                         const ScreenSpaceDiffuseGiInput* diffuseGi = nullptr);
 
   // Records a capture-only color and depth pass, leaving color ready for readback.
   // The caller owns and settles the command list and its bindings (ADR-0194).

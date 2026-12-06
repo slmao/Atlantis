@@ -1,0 +1,63 @@
+{
+  "02": {
+    "held_frame_8": {
+      "off": {
+        "fraction_over_four": 0.0,
+        "samples": 13248,
+        "luma_mean_absolute_difference": 0.0,
+        "off_route_match": true
+      },
+      "on": {
+        "fraction_over_four": 0.0,
+        "samples": 13248,
+        "luma_mean_absolute_difference": 0.0,
+        "off_route_match": true
+      },
+      "on-taa": {
+        "fraction_over_four": 0.00966183574879227,
+        "samples": 13248,
+        "luma_mean_absolute_difference": 0.31447367904589374,
+        "off_route_match": true
+      }
+    },
+    "stills": {
+      "off": "ab29e8953a034fd879c746d909006cba54a8e5197339f2cc9a34f8e047b786c8",
+      "on": "8a93ee033f7fa6f20dcb11abbf1c4da83277d4e4ab16e4e5eaaaa99bf6f14e8f",
+      "on-reopened": "8a93ee033f7fa6f20dcb11abbf1c4da83277d4e4ab16e4e5eaaaa99bf6f14e8f",
+      "restored-off": "ab29e8953a034fd879c746d909006cba54a8e5197339f2cc9a34f8e047b786c8"
+    }
+  },
+  "04": {
+    "held_frame_8": {
+      "off": {
+        "fraction_over_four": 0.0,
+        "samples": 6450,
+        "luma_mean_absolute_difference": 0.0,
+        "off_route_match": true
+      },
+      "on": {
+        "fraction_over_four": 0.0,
+        "samples": 6450,
+        "luma_mean_absolute_difference": 0.0,
+        "off_route_match": true
+      },
+      "on-taa": {
+        "fraction_over_four": 0.0,
+        "samples": 6450,
+        "luma_mean_absolute_difference": 0.13863658914728674,
+        "off_route_match": true
+      }
+    },
+    "stills": {
+      "off": "a1091d127ad45ee8c704131ce292a662e0e67d95eb64681d62ac51b9c4d64cd9",
+      "on": "9b29de2995a17ee11c26eb062593230f51a900376de3554a8f10d720bac4b88d",
+      "on-reopened": "9b29de2995a17ee11c26eb062593230f51a900376de3554a8f10d720bac4b88d",
+      "restored-off": "a1091d127ad45ee8c704131ce292a662e0e67d95eb64681d62ac51b9c4d64cd9"
+    }
+  },
+  "cut": {
+    "cut": "af81e00fd30b5e6ec64614e15a4c7d7a623cb7a0aa80c3b8ab4aec0cf62894e6",
+    "fresh": "af81e00fd30b5e6ec64614e15a4c7d7a623cb7a0aa80c3b8ab4aec0cf62894e6",
+    "identical": true
+  }
+}

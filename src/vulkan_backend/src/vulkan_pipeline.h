@@ -30,7 +30,7 @@ class VulkanPipeline final : public atlantis::rhi::Pipeline {
   VulkanPipeline(VkDevice device, VkDescriptorPool descriptorPool, VkPipeline pipeline,
                  VkPipelineLayout pipelineLayout, VkDescriptorSetLayout descriptorSetLayout,
                  VkDescriptorSet descriptorSet, std::uint32_t sampledTextureFirstBinding,
-                 std::uint32_t sampledTextureBindingCount);
+                 std::uint32_t sampledTextureBindingCount, bool hasDiffuseGiAttachments = false);
   ~VulkanPipeline() override;
 
   VulkanPipeline(const VulkanPipeline&) = delete;
@@ -48,6 +48,8 @@ class VulkanPipeline final : public atlantis::rhi::Pipeline {
   [[nodiscard]] std::uint32_t sampledTextureFirstBinding() const noexcept { return sampledTextureFirstBinding_; }
   [[nodiscard]] std::uint32_t sampledTextureBindingCount() const noexcept { return sampledTextureBindingCount_; }
 
+  [[nodiscard]] bool hasDiffuseGiAttachments() const noexcept { return hasDiffuseGiAttachments_; }
+
  private:
   VkDevice device_;                  // non-owning; must outlive this object (caller-enforced)
   VkDescriptorPool descriptorPool_;  // non-owning; VulkanDevice's pool, must outlive this object
@@ -57,6 +59,7 @@ class VulkanPipeline final : public atlantis::rhi::Pipeline {
   VkDescriptorSet descriptorSet_;
   std::uint32_t sampledTextureFirstBinding_;
   std::uint32_t sampledTextureBindingCount_;
+  bool hasDiffuseGiAttachments_;
 };
 
 }  // namespace atlantis::vulkan_backend::detail

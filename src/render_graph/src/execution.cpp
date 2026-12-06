@@ -161,6 +161,8 @@ std::vector<ResourceState> execute(const CompiledGraph& graph, const std::vector
 #endif
 
     const ResourceBinding* colorBinding = nullptr;
+    std::array<const ResourceBinding*, 2> auxiliaryColors;
+    std::size_t auxiliaryColorCount = 0;
     const ResourceBinding* depthBinding = nullptr;
     bool depthUsagePresent = false;
     bool readOnlyDepth = false;
@@ -178,7 +180,12 @@ std::vector<ResourceState> execute(const CompiledGraph& graph, const std::vector
       if (binding == nullptr) continue;
 
       if (drawPass && *usage.state == ResourceState::ColorAttachmentOutput) {
-        colorBinding = binding;
+        if (!colorBinding) {
+          colorBinding = binding;
+        } else {
+          if (auxiliaryColorCount < auxiliaryColors.size()) auxiliaryColors[auxiliaryColorCount] = binding;
+          ++auxiliaryColorCount;
+        }
       }
       if (drawPass && (*usage.state == ResourceState::DepthAttachmentReadWrite ||
                        *usage.state == ResourceState::DepthAttachmentReadOnly)) {
@@ -244,6 +251,23 @@ std::vector<ResourceState> execute(const CompiledGraph& graph, const std::vector
 #endif
 
     if (drawPass) {
+      if (auxiliaryColorCount != 0) {
+        if (auxiliaryColorCount != auxiliaryColors.size() || !colorBinding->hdrColorTarget || !depthBinding ||
+            !depthBinding->depthTexture || readOnlyDepth || depthBinding->load != atlantis::rhi::AttachmentLoad::Clear ||
+            !auxiliaryColors[0]->hdrColorTarget || !auxiliaryColors[1]->hdrColorTarget ||
+            colorBinding->load != atlantis::rhi::AttachmentLoad::Clear ||
+            auxiliaryColors[0]->load != atlantis::rhi::AttachmentLoad::Clear ||
+            auxiliaryColors[1]->load != atlantis::rhi::AttachmentLoad::Clear) {
+          ATLANTIS_CHECK_MSG(false, "multiple colour attachments require three cleared HDR outputs and writable depth");
+          continue;
+        }
+        commandList.beginDiffuseGiRendering(*colorBinding->hdrColorTarget, *auxiliaryColors[0]->hdrColorTarget,
+            *auxiliaryColors[1]->hdrColorTarget, *depthBinding->depthTexture, colorBinding->colorClear,
+            depthBinding->depthClear);
+        if (executeFn) executeFn(commandList);
+        commandList.endRendering();
+        continue;
+      }
       // Plan 0027 Milestone 3 (ADR-0072 D-4): a pass whose only
       // DepthAttachmentReadWrite usage is bound via shadowMap (not
       // depthTexture) is genuinely depth-only -- it has no

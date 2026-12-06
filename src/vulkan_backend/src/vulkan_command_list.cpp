@@ -337,8 +337,34 @@ void VulkanCommandList::beginRenderingReadOnlyDepth(atlantis::rhi::HdrColorTarge
   beginHdrRendering(color, &depth, colorClear, 1.0f, true);
 }
 
+void VulkanCommandList::beginDiffuseGiRendering(atlantis::rhi::HdrColorTarget& color,
+    atlantis::rhi::HdrColorTarget& response, atlantis::rhi::HdrColorTarget& fallback,
+    atlantis::rhi::Texture& depth, atlantis::rhi::ClearColorValue colorClear, float depthClear) {
+  using atlantis::rhi::HdrFormat;
+  if (&color == &response || &color == &fallback || &response == &fallback ||
+      color.extent() != response.extent() || color.extent() != fallback.extent() ||
+      color.extent() != depth.extent() || color.format() != HdrFormat::Rgba16Float ||
+      response.format() != color.format() || fallback.format() != color.format()) {
+    ATLANTIS_CHECK_MSG(false, "invalid ordered diffuse GI attachments");
+    return;
+  }
+  std::array<VkRenderingAttachmentInfo, 3> attachments{};
+  const std::array targets{&color, &response, &fallback};
+  for (std::size_t i = 0; i < targets.size(); ++i) {
+    auto& attachment = attachments[i];
+    attachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+    attachment.imageView = static_cast<VulkanHdrColorTarget&>(*targets[i]).imageView();
+    attachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+  }
+  attachments[0].clearValue.color = {.float32 = {colorClear.r, colorClear.g, colorClear.b, colorClear.a}};
+  beginHdrRendering(color, &depth, colorClear, depthClear, false, attachments.data());
+}
+
 void VulkanCommandList::beginHdrRendering(atlantis::rhi::HdrColorTarget& color, atlantis::rhi::Texture* depth,
-    atlantis::rhi::ClearColorValue colorClear, float depthClear, bool readOnly) {
+    atlantis::rhi::ClearColorValue colorClear, float depthClear, bool readOnly,
+    const VkRenderingAttachmentInfo* attachments) {
   auto& vulkanHdrColorTarget = static_cast<VulkanHdrColorTarget&>(color);
 
   VkRenderingAttachmentInfo colorAttachment{};
@@ -366,9 +392,10 @@ void VulkanCommandList::beginHdrRendering(atlantis::rhi::HdrColorTarget& color, 
   renderingInfo.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
   renderingInfo.renderArea = VkRect2D{{0, 0}, {extent.width, extent.height}};
   renderingInfo.layerCount = 1;
-  renderingInfo.colorAttachmentCount = 1;
-  renderingInfo.pColorAttachments = &colorAttachment;
+  renderingInfo.pColorAttachments = attachments ? attachments : &colorAttachment;
+  renderingInfo.colorAttachmentCount = attachments ? 3 : 1;
   renderingInfo.pDepthAttachment = depth != nullptr ? &depthAttachment : nullptr;
+  diffuseGiRendering_ = attachments != nullptr;
 
   ATLANTIS_CHECK(cmdBeginRendering_ != nullptr);
   cmdBeginRendering_(commandBuffer_, &renderingInfo);
@@ -443,11 +470,17 @@ void VulkanCommandList::beginRendering(atlantis::rhi::ShadowMap& depth, float de
 void VulkanCommandList::endRendering() {
   ATLANTIS_CHECK(cmdEndRendering_ != nullptr);
   cmdEndRendering_(commandBuffer_);
+  diffuseGiRendering_ = false;
   renderingActive_ = false;
 }
 
 void VulkanCommandList::bindPipeline(atlantis::rhi::Pipeline& pipeline) {
   auto& vulkanPipeline = static_cast<VulkanPipeline&>(pipeline);
+  if (diffuseGiRendering_ != vulkanPipeline.hasDiffuseGiAttachments()) {
+    ATLANTIS_CHECK_MSG(false, "pipeline and colour attachment layouts do not match");
+    recordingValid_ = false;
+    return;
+  }
   auto descriptor = vulkanPipeline.descriptorSet();
   if (isolated()) {
     const auto it = isolatedSets_.find(vulkanPipeline.vkPipeline());

@@ -1499,6 +1499,8 @@ void RuntimeApplication::performPendingSceneReload() {
   localShadowFailureLogged_ = false;
   localShadowReceivers_.clear();
   ambientOcclusion_.retire();
+  diffuseGi_ = {};
+  diffuseGiDraws_.clear();
   if (!localShadowLight_) {
     localShadowAtlas_.reset();
     localShadowCaster_.reset();
@@ -1565,8 +1567,8 @@ bool RuntimeApplication::isPlanarReceiver(const RenderableExtractionInput& input
       input.renderable.materialAsset == planarReceiver_->material;
 }
 
-std::unique_ptr<rhi::Pipeline> RuntimeApplication::makePlanarPipeline(const renderer::Material& material,
-    bool receiver, bool isolated, std::uint32_t& binding) {
+std::unique_ptr<rhi::Pipeline> RuntimeApplication::makeSceneVariantPipeline(const renderer::Material& material,
+    bool receiver, bool isolated, std::uint32_t& binding, const DiffuseGiMaterialVariant* gi) {
   using Kind = asset_system::MaterialKind;
   using Layout = renderer::MaterialPushConstantLayout;
   using Words = std::vector<std::uint32_t>;
@@ -1634,19 +1636,36 @@ std::unique_ptr<rhi::Pipeline> RuntimeApplication::makePlanarPipeline(const rend
   }
   std::optional<Words> receiverVertex;
   std::optional<Words> receiverFragment;
-  if (receiver) {
-    if (kind != Kind::PbrDirectLit) return {};
-    std::string shader = ibl ? "pbr_ibl" : "pbr_direct_lit";
+  if (receiver || gi) {
+    if (receiver && kind != Kind::PbrDirectLit) return {};
+    std::string shader;
+    switch (kind) {
+      case Kind::UnlitTextured: shader = material.sampledTexture() ? "textured_quad" : "minimal_mesh"; break;
+      case Kind::LitTextured: shader = "lit_textured"; break;
+      case Kind::PbrDirectLit: shader = ibl ? "pbr_ibl" : "pbr_direct_lit"; break;
+      case Kind::PbrClearcoat: shader = "pbr_clearcoat_ibl"; break;
+      case Kind::PbrSheen: shader = "pbr_sheen_ibl"; break;
+      case Kind::PbrAnisotropic: shader = "pbr_anisotropic_ibl"; break;
+    }
     if (normal) shader += "_normal_map";
     if (ibl && occlusion) shader += packed ? "_occlusion_packed" : "_occlusion";
     else if (packed) shader += "_metallic_roughness";
-    const auto path = localShadowShaderDirectory_.parent_path() / "planar_reflection" / ("planar_" + shader);
+    if (gi) {
+      if (gi->omitSpecular) shader.insert(0, "without_specular_");
+      if (gi->localShadow) { shader.insert(0, "local_shadow_"); ++count; }
+      if (gi->ambientOcclusion) { shader.insert(0, "ao_"); ++count; }
+    }
+    const auto path = localShadowShaderDirectory_.parent_path() /
+        (gi ? "screen_space_diffuse_gi" : "planar_reflection") / ((gi ? "ssgi_" : "planar_") + shader);
     receiverVertex = loadSpirvFile(path.string() + ".vert.spv");
     receiverFragment = loadSpirvFile(path.string() + ".frag.spv");
-    if (!receiverVertex || !receiverFragment) return {};
+    if (!receiverVertex || !receiverFragment) {
+      if (gi) ATLANTIS_LOG_WARN("Screen-space diffuse GI shader missing: {}", path.string());
+      return {};
+    }
     vertex = &*receiverVertex;
     fragment = &*receiverFragment;
-    binding = ++count;
+    if (receiver) binding = ++count;
   }
   if (vertex->empty() || fragment->empty()) return {};
   auto pipeline = device_->createPipeline({
@@ -1655,8 +1674,10 @@ std::unique_ptr<rhi::Pipeline> RuntimeApplication::makePlanarPipeline(const rend
       .depthFormat = rhi::DepthFormat::D32Sfloat, .pushConstantSizeBytes = push,
       .sampledTextureBindingCount = count, .depthWriteEnabled = !receiver,
       .colorBlendMode = receiver ? rhi::ColorBlendMode::AlphaBlend : rhi::ColorBlendMode::Disabled,
-      .isolatedBindingsOnly = isolated,
-      .debugName = ATL_DEBUG_NAME(receiver ? "pipeline:planar_receiver" : "pipeline:planar_producer")});
+      .isolatedBindingsOnly = isolated, .hasDiffuseGiAttachments = gi != nullptr,
+      .debugName = ATL_DEBUG_NAME(gi ? "pipeline:ssgi_material" : receiver ? "pipeline:planar_receiver" : "pipeline:planar_producer")});
+  if (gi && pipeline.isErr())
+    ATLANTIS_LOG_WARN("Screen-space diffuse GI material pipeline creation failed ({})", static_cast<int>(pipeline.error()));
   return pipeline.isOk() ? std::move(pipeline.value()) : nullptr;
 }
 
@@ -1676,7 +1697,7 @@ std::optional<PlanarView> RuntimeApplication::preparePlanarReflection(PlanarReso
     return {};
   }
   if (!resources.receiverPipeline || resources.receiverMaterial != receiver->material) {
-    resources.receiverPipeline = makePlanarPipeline(*receiver->material, true, isolated, resources.binding);
+    resources.receiverPipeline = makeSceneVariantPipeline(*receiver->material, true, isolated, resources.binding);
     if (!resources.receiverPipeline) return {};
     resources.receiverMaterial = receiver->material;
   }
@@ -1710,7 +1731,7 @@ std::optional<PlanarView> RuntimeApplication::preparePlanarReflection(PlanarReso
     auto& pipeline = resources.producerPipelines[item.material];
     if (!pipeline) {
       std::uint32_t unused = 0;
-      pipeline = makePlanarPipeline(*item.material, false, isolated, unused);
+      pipeline = makeSceneVariantPipeline(*item.material, false, isolated, unused);
     }
     if (!pipeline) return {};
     auto& reflected = resources.reflectedItems.emplace_back(item);
@@ -1926,6 +1947,117 @@ renderer::TemporalAntialiasingInput RuntimeApplication::temporalInput(TemporalRe
           {detail::previousClipFromView(resources.previousClip, camera.view, position),
            {1.0f / p[0], 1.0f / p[5], p[10], p[14]}, {p[8], p[9]},
            {1.0f / resources.extent.width, 1.0f / resources.extent.height}, resources.valid ? 1U : 0U}};
+}
+
+std::optional<renderer::ScreenSpaceDiffuseGiInput> RuntimeApplication::prepareDiffuseGi(
+    DiffuseGiResources& resources, std::vector<rhi::Pipeline*>& draws, std::unique_ptr<rhi::Texture>& depth,
+    std::span<const DrawItem> items, const CameraMatrices& camera, rhi::Extent2D extent,
+    const renderer::AmbientOcclusionInput* ao, bool localShadow, bool temporal, bool isolated) {
+  // The acquired window or the capture's idle preflight has retired work using the previous extent.
+  if (resources.extent != extent) {
+    resources = {};
+    resources.extent = extent;
+  }
+  if (resources.unavailable) return {};
+  const auto fallback = [&](std::string_view reason) -> std::optional<renderer::ScreenSpaceDiffuseGiInput> {
+    resources = {};
+    resources.extent = extent;
+    resources.unavailable = true;
+    draws.clear();
+    ATLANTIS_LOG_WARN("Screen-space diffuse GI unavailable for {}x{} ({}); using existing lighting",
+                      extent.width, extent.height, reason);
+    return {};
+  };
+  const auto dir = localShadowShaderDirectory_.parent_path() / "screen_space_diffuse_gi";
+  const auto shader = [&](std::string_view name, rhi::VertexInputLayout layout, std::uint32_t textures,
+                          std::uint32_t push, bool depthAttachment, bool sky) -> std::unique_ptr<rhi::Pipeline> {
+    const auto base = dir / name;
+    const auto vertex = loadSpirvFile(base.string() + ".vert.spv");
+    const auto fragment = loadSpirvFile(base.string() + ".frag.spv");
+    if (!vertex || !fragment) return {};
+    auto pipeline = device_->createPipeline({
+        .vertexShader = {vertex->data(), vertex->size()}, .fragmentShader = {fragment->data(), fragment->size()},
+        .vertexInputLayout = std::move(layout), .colorFormat = rhi::HdrFormat::Rgba16Float,
+        .pushConstantSizeBytes = push, .sampledTextureBindingCount = textures, .hasCameraUniformBinding = sky,
+        .hasDepthAttachment = depthAttachment, .depthWriteEnabled = false, .depthTestEnabled = sky,
+        .hasDiffuseGiAttachments = sky, .debugName = ATL_DEBUG_NAME(name)});
+    return pipeline.isOk() ? std::move(pipeline.value()) : nullptr;
+  };
+  bool blend = false;
+  const auto materialVariant = [&](std::size_t i) -> DiffuseGiMaterialVariant {
+    const auto& item = items[i];
+    return {localShadow && item.localShadowPipeline, ao && ao->receivers[i].pipeline, item.omitEnvironmentSpecular};
+  };
+  const auto variantIndex = [](const DiffuseGiMaterialVariant& variant) {
+    return (variant.localShadow ? 1U : 0U) + (variant.ambientOcclusion ? 2U : 0U) + (variant.omitSpecular ? 4U : 0U);
+  };
+  // Keep the optional draw inside the existing descriptor budget. Unknown and
+  // intersecting bounds remain visible. Expand the clip just past the TAA jitter.
+  auto conservativeCamera = camera;
+  conservativeCamera.projection[0] *= extent.width / (extent.width + 2.0f);
+  conservativeCamera.projection[5] *= extent.height / (extent.height + 2.0f);
+  const auto clip = cameraViewProjection(conservativeCamera);
+  draws.assign(items.size(), nullptr);
+  for (auto& [material, variants] : resources.materialPipelines) variants.used = 0;
+  for (std::size_t i = 0; i < items.size(); ++i) {
+    const auto& item = items[i];
+    if (item.material->alphaMode() == renderer::MaterialAlphaMode::Blend) {
+      blend = true;
+      continue;
+    }
+    const auto& bounds = item.mesh->localBounds();
+    if (bounds && !overlapsPlanarFrustum(clip, item.objectToWorld, bounds->minimum, bounds->maximum)) continue;
+    resources.materialPipelines[item.material].used |= 1U << variantIndex(materialVariant(i));
+  }
+  std::erase_if(resources.materialPipelines, [](const auto& entry) { return entry.second.used == 0; });
+  for (auto& [material, variants] : resources.materialPipelines) {
+    for (std::size_t key = 0; key < variants.pipelines.size(); ++key) {
+      if (!(variants.used & (1U << key))) variants.pipelines[key].reset();
+    }
+  }
+  for (std::size_t i = 0; i < items.size(); ++i) {
+    const auto& item = items[i];
+    if (item.material->alphaMode() == renderer::MaterialAlphaMode::Blend) continue;
+    const auto& bounds = item.mesh->localBounds();
+    if (bounds && !overlapsPlanarFrustum(clip, item.objectToWorld, bounds->minimum, bounds->maximum)) continue;
+    const auto variant = materialVariant(i);
+    auto& pipeline = resources.materialPipelines[item.material].pipelines[variantIndex(variant)];
+    if (!pipeline) {
+      std::uint32_t unused = 0;
+      pipeline = makeSceneVariantPipeline(*item.material, false, isolated, unused, &variant);
+      if (!pipeline) return fallback("material pipeline");
+    }
+    draws[i] = pipeline.get();
+  }
+  const bool compositionHasDepth = !temporal && blend;
+  auto& composition = diffuseGiComposition_[compositionHasDepth ? 1 : 0];
+  const auto triangle = rhi::VertexInputLayout{sizeof(float) * 2, {{0, 0, rhi::VertexAttributeFormat::Float2}}};
+  if (!diffuseGiTrace_)
+    diffuseGiTrace_ = shader("ssgi_trace", triangle, 3, sizeof(renderer::ScreenSpaceDiffuseGiConstants), false, false);
+  if (!composition)
+    composition = shader("ssgi_compose", triangle, 4, sizeof(renderer::ScreenSpaceDiffuseGiConstants), compositionHasDepth, false);
+  if (skyPipeline_ && !diffuseGiSky_) diffuseGiSky_ = shader("ssgi_sky", skyVertexInputLayout_, 1, 0, true, true);
+  if (!diffuseGiTrace_ || !composition || (skyPipeline_ && !diffuseGiSky_)) return fallback("fullscreen pipeline");
+  if (!resources.images[0]) {
+    constexpr std::array<std::string_view, 4> names{
+        "ssgi_diffuse_response", "ssgi_diffuse_fallback", "ssgi_half_radiance", "ssgi_composition"};
+    for (std::size_t i = 0; i < names.size(); ++i) {
+      const rhi::Extent2D size = i == 2 ? rhi::Extent2D{(extent.width + 1) / 2, (extent.height + 1) / 2} : extent;
+      auto image = device_->createHdrColorTarget({.extent = size, .debugName = ATL_DEBUG_NAME(names[i])});
+      if (image.isErr()) return fallback(names[i]);
+      resources.images[i] = std::move(image.value());
+    }
+  }
+  if (!depth || !depth->isSampleable()) {
+    auto created = device_->createTexture({.extent = extent, .sampled = true, .debugName = ATL_DEBUG_NAME("ssgi_depth")});
+    if (created.isErr()) return fallback("sampled depth");
+    depth = std::move(created.value());
+  }
+  const auto& p = camera.projection;
+  return renderer::ScreenSpaceDiffuseGiInput{*resources.images[0], *resources.images[1], *resources.images[2],
+      *resources.images[3], *diffuseGiTrace_, *composition, diffuseGiSky_.get(), *shadowMapSampler_, draws,
+      {{{1.0f / p[0], 1.0f / p[5], p[10], p[14]}, {extent.width, extent.height}, {p[8], p[9]}},
+       {-camera.view[4], -camera.view[5], -camera.view[6], 0.0f}}, compositionHasDepth};
 }
 
 std::optional<renderer::AmbientOcclusionInput> RuntimeApplication::prepareAmbientOcclusion(
@@ -2819,7 +2951,34 @@ void RuntimeApplication::runFrame() {
   } else if (temporal_.history[0] || temporal_.unavailable) {
     temporal_ = {};
   }
-  if (!temporal && depthTexture_->isSampleable()) {
+  auto ao = cameraComponent.ambientOcclusion
+      ? prepareAmbientOcclusion(ambientOcclusion_, ambientOcclusionDraws_, drawItems, beautyCamera,
+                                currentExtent, localShadow.has_value(), false)
+      : std::nullopt;
+  if (!cameraComponent.ambientOcclusion && (ambientOcclusion_.depth || ambientOcclusion_.unavailable)) {
+    ambientOcclusion_.retire();
+    ambientOcclusionDraws_ = {};
+  }
+  auto diffuseGi = cameraComponent.screenSpaceDiffuseGi
+      ? prepareDiffuseGi(diffuseGi_, diffuseGiDraws_, depthTexture_, drawItems, beautyCamera, currentExtent,
+                         ao ? &*ao : nullptr, localShadow.has_value(), temporal.has_value(), false)
+      : std::nullopt;
+  if (!cameraComponent.screenSpaceDiffuseGi && (diffuseGi_.images[0] || diffuseGi_.unavailable)) {
+    diffuseGi_ = {};
+    diffuseGiDraws_.clear();
+  }
+  if (temporal && temporal_.diffuseGi != diffuseGi.has_value()) {
+    temporal_.valid = false;
+    temporal_.sample = 0;
+    jitter = {};
+    beautyCamera = extractionResult.value();
+    std::memcpy(cameraData + 16, beautyCamera.projection.data(), sizeof(Mat4));
+    temporal.emplace(temporalInput(temporal_, beautyCamera, extractCameraWorldPosition(cameraWorldMatrix)));
+    const std::array offset{beautyCamera.projection[8], beautyCamera.projection[9]};
+    if (ao) ao->constants.projectionOffset = offset;
+    if (diffuseGi) diffuseGi->constants.projection.projectionOffset = offset;
+  }
+  if (!temporal && !diffuseGi && depthTexture_->isSampleable()) {
     auto ordinary = device_->createTexture({.extent = currentExtent, .debugName = ATL_DEBUG_NAME("scene_depth")});
     if (ordinary.isOk()) depthTexture_ = std::move(ordinary.value());
   }
@@ -2833,14 +2992,6 @@ void RuntimeApplication::runFrame() {
       view->screenToUv[3] -= jitter[1] * view->screenToUv[1];
       planar.emplace(writePlanarReflection(planarResources_, *view, *cameraBuffer_));
     }
-  }
-  auto ao = cameraComponent.ambientOcclusion
-      ? prepareAmbientOcclusion(ambientOcclusion_, ambientOcclusionDraws_, drawItems, beautyCamera,
-                                currentExtent, localShadow.has_value(), false)
-      : std::nullopt;
-  if (!cameraComponent.ambientOcclusion && (ambientOcclusion_.depth || ambientOcclusion_.unavailable)) {
-    ambientOcclusion_.retire();
-    ambientOcclusionDraws_ = {};
   }
   ATL_PROFILE_SCOPE_END(extractionZone3);
   ATL_PROFILE_VALUE("renderables_drawn", drawItems.size());
@@ -2902,7 +3053,7 @@ void RuntimeApplication::runFrame() {
                        hasDirectionalLight ? std::span<const DrawItem>(drawItems) : std::span<const DrawItem>(),
                        cameraWorldPosition, bloomInput.has_value() ? &*bloomInput : nullptr,
                        localShadow ? &*localShadow : nullptr, planar ? &*planar : nullptr,
-                       shadowGrade ? &*shadowGrade : nullptr, ao ? &*ao : nullptr, temporal ? &*temporal : nullptr);
+                       shadowGrade ? &*shadowGrade : nullptr, ao ? &*ao : nullptr, temporal ? &*temporal : nullptr, diffuseGi ? &*diffuseGi : nullptr);
   if (viewportOverlayList) {
     static_cast<void>(drawViewportOverlayInto(*commandList, overlay_ ? overlayViewportTarget() : *target, sceneEnd,
                                               sceneFinalState, extractionResult.value(), *viewportOverlayList));
@@ -2940,6 +3091,7 @@ void RuntimeApplication::runFrame() {
     temporal_.entity = activeCameraEntity_;
     temporal_.source = temporalSource;
     temporal_.content = content;
+    temporal_.diffuseGi = diffuseGi.has_value();
     temporal_.valid = true;
   }
   ATL_PROFILE_SCOPE_NAMED(runtimeZone3, "Runtime");
@@ -4012,6 +4164,11 @@ RuntimeExitReason RuntimeApplication::shutdown() {
   temporalResolve_.reset();
   temporalComposite_.reset();
   temporalLinear_.reset();
+  diffuseGi_ = {};
+  diffuseGiDraws_.clear();
+  diffuseGiTrace_.reset();
+  diffuseGiComposition_ = {};
+  diffuseGiSky_.reset();
   ambientOcclusion_.retire();
   captureAmbientOcclusion_.retire();
   ambientOcclusionDepthPipeline_.reset();

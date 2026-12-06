@@ -1,0 +1,291 @@
+{
+  "capture": "D:\\bistro-ssgi-design\\implementation\\rdc\\04-on-v4_frame220.rdc",
+  "passes": {
+    "draw": {
+      "event": 18158,
+      "draws": 1084,
+      "read": [
+        {
+          "binding": 0,
+          "id": "ResourceId::1545",
+          "name": "texture:e0f8c258c68584b1",
+          "image": [
+            4,
+            4,
+            "BC7_SRGB"
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::112",
+          "name": "shadow_map",
+          "image": [
+            1024,
+            1024,
+            "D32"
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::1398",
+          "name": "default_emissive_texture",
+          "image": [
+            1,
+            1,
+            "R8G8B8A8_UNORM"
+          ]
+        }
+      ],
+      "color": [
+        {
+          "id": "ResourceId::1342",
+          "name": "hdr_color",
+          "image": [
+            1920,
+            1080,
+            "R16G16B16A16_FLOAT"
+          ]
+        },
+        {
+          "id": "ResourceId::3033",
+          "name": "ssgi_diffuse_response",
+          "image": [
+            1920,
+            1080,
+            "R16G16B16A16_FLOAT"
+          ]
+        },
+        {
+          "id": "ResourceId::3037",
+          "name": "ssgi_diffuse_fallback",
+          "image": [
+            1920,
+            1080,
+            "R16G16B16A16_FLOAT"
+          ]
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::3049",
+        "name": "ssgi_depth",
+        "image": [
+          1920,
+          1080,
+          "D32"
+        ]
+      }
+    },
+    "ssgi_trace": {
+      "event": 18177,
+      "draws": 1,
+      "read": [
+        {
+          "binding": 0,
+          "id": "ResourceId::3049",
+          "name": "ssgi_depth",
+          "image": [
+            1920,
+            1080,
+            "D32"
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::1342",
+          "name": "hdr_color",
+          "image": [
+            1920,
+            1080,
+            "R16G16B16A16_FLOAT"
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::3037",
+          "name": "ssgi_diffuse_fallback",
+          "image": [
+            1920,
+            1080,
+            "R16G16B16A16_FLOAT"
+          ]
+        }
+      ],
+      "color": [
+        {
+          "id": "ResourceId::3041",
+          "name": "ssgi_half_radiance",
+          "image": [
+            960,
+            540,
+            "R16G16B16A16_FLOAT"
+          ]
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::0",
+        "name": null,
+        "image": null
+      }
+    },
+    "ssgi_diffuse_composition": {
+      "event": 18196,
+      "draws": 281,
+      "read": [
+        {
+          "binding": 0,
+          "id": "ResourceId::1342",
+          "name": "hdr_color",
+          "image": [
+            1920,
+            1080,
+            "R16G16B16A16_FLOAT"
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::3033",
+          "name": "ssgi_diffuse_response",
+          "image": [
+            1920,
+            1080,
+            "R16G16B16A16_FLOAT"
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::3037",
+          "name": "ssgi_diffuse_fallback",
+          "image": [
+            1920,
+            1080,
+            "R16G16B16A16_FLOAT"
+          ]
+        },
+        {
+          "binding": 3,
+          "id": "ResourceId::3041",
+          "name": "ssgi_half_radiance",
+          "image": [
+            960,
+            540,
+            "R16G16B16A16_FLOAT"
+          ]
+        }
+      ],
+      "color": [
+        {
+          "id": "ResourceId::3045",
+          "name": "ssgi_composition",
+          "image": [
+            1920,
+            1080,
+            "R16G16B16A16_FLOAT"
+          ]
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::3049",
+        "name": "ssgi_depth",
+        "image": [
+          1920,
+          1080,
+          "D32"
+        ]
+      }
+    },
+    "output_transform": {
+      "event": 20920,
+      "draws": 1,
+      "read": [
+        {
+          "binding": 0,
+          "id": "ResourceId::1390",
+          "name": "bloom_composite",
+          "image": [
+            1920,
+            1080,
+            "R16G16B16A16_FLOAT"
+          ]
+        }
+      ],
+      "color": [
+        {
+          "id": "ResourceId::1309",
+          "name": "Swapchain Image 1309",
+          "image": [
+            1920,
+            1080,
+            "B8G8R8A8_UNORM"
+          ]
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::0",
+        "name": null,
+        "image": null
+      }
+    }
+  },
+  "exports": {
+    "hdr_color": {
+      "event": 18158,
+      "file": "04-on-v4-hdr_color.raw",
+      "shape": [
+        1920,
+        1080,
+        "R16G16B16A16_FLOAT"
+      ],
+      "sha": "22265614dec73fa0f149723c54aabbb2db43eb9f22767504547a6782b6b47a5b"
+    },
+    "ssgi_diffuse_response": {
+      "event": 18158,
+      "file": "04-on-v4-ssgi_diffuse_response.raw",
+      "shape": [
+        1920,
+        1080,
+        "R16G16B16A16_FLOAT"
+      ],
+      "sha": "51f289a063a68cf0f29aa7f4204411bec335e830f6d4d3b776a63a3c394f07ae"
+    },
+    "ssgi_diffuse_fallback": {
+      "event": 18158,
+      "file": "04-on-v4-ssgi_diffuse_fallback.raw",
+      "shape": [
+        1920,
+        1080,
+        "R16G16B16A16_FLOAT"
+      ],
+      "sha": "9f558024bbaedc4579ae5738e92441e1ece37dc522c815cb50ced0a009b389e5"
+    },
+    "main_depth": {
+      "event": 18158,
+      "file": "04-on-v4-main_depth.raw",
+      "shape": [
+        1920,
+        1080,
+        "D32"
+      ],
+      "sha": "ac89ca3cb342618c4a52ccd8e2ada81754bb19499615b22ec69ad968a5bccf47"
+    },
+    "ssgi_half_radiance": {
+      "event": 18177,
+      "file": "04-on-v4-ssgi_half_radiance.raw",
+      "shape": [
+        960,
+        540,
+        "R16G16B16A16_FLOAT"
+      ],
+      "sha": "a7ae8df0b1b88d2295d6be5285b760fa1af2f01cf0dd11f129905d9016974970"
+    },
+    "ssgi_composition": {
+      "event": 18196,
+      "file": "04-on-v4-ssgi_composition.raw",
+      "shape": [
+        1920,
+        1080,
+        "R16G16B16A16_FLOAT"
+      ],
+      "sha": "e39d3335e278f4ee767f878ba10bee733aaf7590efca917620b3103aa136b4c7"
+    }
+  }
+}

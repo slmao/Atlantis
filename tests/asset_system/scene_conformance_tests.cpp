@@ -157,6 +157,7 @@ struct Cooked {
       d.exposureCompensationEv = c.exposureCompensationEv;
       d.ambientOcclusion = c.ambientOcclusion == scene::AmbientOcclusionSwitch::On;
       d.temporalAntialiasing = c.temporalAntialiasing == scene::TemporalAntialiasingSwitch::On;
+      d.screenSpaceDiffuseGi = c.screenSpaceDiffuseGi == scene::ScreenSpaceDiffuseGiSwitch::On;
       d.fog = {c.fog.color[0], c.fog.color[1], c.fog.color[2], c.fog.density, c.fog.height, c.fog.heightFalloff,
                c.fog.maxOpacity};
       d.bloom = {c.bloom.strength, c.bloom.threshold};
@@ -207,6 +208,7 @@ struct Cooked {
          same(a.fog.maxOpacity, b.fog.maxOpacity) && same(a.bloom.strength, b.bloom.strength) &&
          same(a.bloom.threshold, b.bloom.threshold) &&
          a.ambientOcclusion == b.ambientOcclusion && a.temporalAntialiasing == b.temporalAntialiasing &&
+         a.screenSpaceDiffuseGi == b.screenSpaceDiffuseGi &&
          a.shadowGrade.enabled == b.shadowGrade.enabled && same(a.shadowGrade.strength, b.shadowGrade.strength) &&
          same(a.shadowGrade.lower, b.shadowGrade.lower) && same(a.shadowGrade.upper, b.shadowGrade.upper);
 }
@@ -386,6 +388,8 @@ struct FieldCase {
           [](scene::AuthoringScene& s) { s.nodes[kCameraNode].camera->farZ = 128.0f; }, nonFinite},
       FieldCase{kC, "temporalAntialiasing", kCameraNode, 0, 0, nullptr,
           [](scene::AuthoringScene& s) { s.nodes[kCameraNode].camera->temporalAntialiasing = scene::TemporalAntialiasingSwitch::On; }, {}},
+      FieldCase{kC, "screenSpaceDiffuseGi", kCameraNode, 0, 0, nullptr,
+          [](scene::AuthoringScene& s) { s.nodes[kCameraNode].camera->screenSpaceDiffuseGi = scene::ScreenSpaceDiffuseGiSwitch::On; }, {}},
       FieldCase{kC, "ambientOcclusion", kCameraNode, 0, 0, nullptr,
           [](scene::AuthoringScene& s) { s.nodes[kCameraNode].camera->ambientOcclusion = scene::AmbientOcclusionSwitch::On; }, {}},
       FieldCase{kC, "exposureCompensationEv", kCameraNode, 52, 1,

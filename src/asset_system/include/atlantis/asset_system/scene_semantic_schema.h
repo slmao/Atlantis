@@ -18,7 +18,7 @@ namespace atlantis::asset_system::scene {
 // unchanged (ruling Q7). Immutable static data, safe for concurrent reads.
 
 // Bumped, with the fingerprint pin, on any semantic change (ruling Q2).
-inline constexpr std::uint32_t kSemanticVersion = 7;
+inline constexpr std::uint32_t kSemanticVersion = 8;
 inline constexpr std::uint32_t kMaxNodeNameBytes = 255;
 
 // Spec 0069 R1: exact UTF-8, bounded encoded length, no control/line separator

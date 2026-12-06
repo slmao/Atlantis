@@ -1,10 +1,10 @@
 # Spec 0171 — Optional screen-space diffuse indirect lighting
 
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Codex
 - **Created:** 2026-12-06
 - **Related Plan:** [Plan 0171](../plans/0171-screen-space-diffuse-gi.md)
-- **Approval:** Pending joint human review
+- **Approval:** Maintainer approval and design merge, 2026-12-06 ([PR #507](https://github.com/slmao/Atlantis/pull/507))
 - **Related ADR:** [ADR 0214](../adr/0214-forward-diffuse-indirect-composition.md)
 
 ## Summary

@@ -111,6 +111,14 @@ diagram — this table is a navigation index, not a second copy of it.
 `Device Backends` is not its own top-level module and not a public
 interface — see [Section 6](#6-device-backend-boundary) below.
 
+Optional screen-space diffuse GI extends the forward opaque pass with two
+ordered HDR attachments. It traces current sampled depth and colour, uses the
+material's own diffuse records for a signed correction, and composes before
+TAA. Window and capture contexts own separate transient images. The optional
+opaque draw rejects wholly out-of-frustum meshes before allocating its
+material variants within the existing descriptor budget. See
+[ADR 0214](../adr/0214-forward-diffuse-indirect-composition.md).
+
 ## 5. Status Legend and Long-Term Direction
 
 | Tag | Meaning |

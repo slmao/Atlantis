@@ -71,6 +71,7 @@ constexpr std::array kDomains{
     atLeast(kCameraBloom, "threshold", 0.0f),
     of(kCamera, "ambientOcclusion", DomainKind::Enumerated),
     of(kCamera, "temporalAntialiasing", DomainKind::Enumerated),
+    of(kCamera, "screenSpaceDiffuseGi", DomainKind::Enumerated),
     of(kShadowGrade, "mode", DomainKind::Enumerated),
     closed(kShadowGrade, "strength", 0.0f, 1.0f),
     closed(kShadowGrade, "lower", 0.0f, 1.0f),

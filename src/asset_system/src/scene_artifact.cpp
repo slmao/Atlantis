@@ -104,18 +104,21 @@ std::vector<std::byte> encodeSceneArtifact(const std::vector<ValidatedSceneNode>
   const bool hasTemporalAntialiasing = std::ranges::any_of(nodes, [](const auto& node) {
     return node.camera && node.camera->temporalAntialiasing;
   });
+  const bool hasScreenSpaceDiffuseGi = std::ranges::any_of(nodes, [](const auto& node) {
+    return node.camera && node.camera->screenSpaceDiffuseGi;
+  });
   const bool hasShadowDepthOffset = std::ranges::any_of(nodes, [](const auto& node) {
     return node.light && node.light->shadowDepthOffset != 0.0f;
   });
   const auto recordSize = kSceneArtifactNodeRecordSizeBytes + (hasShadowGrade ? 16 : 0) +
-      (hasShadowDepthOffset ? 4 : 0) + (hasAmbientOcclusion ? 4 : 0) + (hasTemporalAntialiasing ? 4 : 0);
+      (hasShadowDepthOffset ? 4 : 0) + (hasAmbientOcclusion ? 4 : 0) + (hasTemporalAntialiasing ? 4 : 0) + (hasScreenSpaceDiffuseGi ? 4 : 0);
   const auto extensionSize = (environment ? environment->bytes.size() : 0) +
       (hasLocalShadow ? 4 : 0) + (hasPlanarReflection ? 4 : 0);
   out.reserve(kSceneArtifactHeaderSizeBytes + extensionSize + nodes.size() * recordSize);
 
   for (char c : kMagic) out.push_back(static_cast<std::byte>(c));
   const auto schemaVersion = sceneArtifactSchema(environment.has_value(), hasLocalShadow, hasPlanarReflection, hasShadowGrade,
-                                                 hasShadowDepthOffset, hasAmbientOcclusion, hasTemporalAntialiasing);
+                                                 hasShadowDepthOffset, hasAmbientOcclusion, hasTemporalAntialiasing, hasScreenSpaceDiffuseGi);
   appendU32LE(out, schemaVersion);
   appendU32LE(out, static_cast<std::uint32_t>(nodes.size()));
   appendU32LE(out, activeCameraIndex.has_value() ? 1U : 0U);
@@ -123,9 +126,10 @@ std::vector<std::byte> encodeSceneArtifact(const std::vector<ValidatedSceneNode>
   // In v9 the header extension word holds the environment-present flag;
   // the required selected node index follows any environment GUID.
   const std::uint32_t flags = (environment ? 1U : 0U) | (hasLocalShadow ? 2U : 0U);
-  appendU32LE(out, hasAmbientOcclusion || hasTemporalAntialiasing
+  appendU32LE(out, hasAmbientOcclusion || hasTemporalAntialiasing || hasScreenSpaceDiffuseGi
       ? flags | (hasPlanarReflection ? 4U : 0U) | (hasShadowGrade ? 8U : 0U) | (hasShadowDepthOffset ? 16U : 0U) |
-        (hasTemporalAntialiasing && hasAmbientOcclusion ? 32U : 0U)
+        ((hasTemporalAntialiasing || hasScreenSpaceDiffuseGi) && hasAmbientOcclusion ? 32U : 0U) |
+        (hasScreenSpaceDiffuseGi && hasTemporalAntialiasing ? 64U : 0U)
       : hasShadowDepthOffset ? flags | (hasPlanarReflection ? 4U : 0U) | (hasShadowGrade ? 8U : 0U)
       : hasShadowGrade ? flags | (hasPlanarReflection ? 4U : 0U)
       : hasPlanarReflection ? flags
@@ -197,6 +201,7 @@ std::vector<std::byte> encodeSceneArtifact(const std::vector<ValidatedSceneNode>
     if (hasShadowDepthOffset) appendFloatLE(out, node.light ? node.light->shadowDepthOffset : 0.0f);
     if (hasAmbientOcclusion) appendU32LE(out, node.camera && node.camera->ambientOcclusion ? 1U : 0U);
     if (hasTemporalAntialiasing) appendU32LE(out, node.camera && node.camera->temporalAntialiasing ? 1U : 0U);
+    if (hasScreenSpaceDiffuseGi) appendU32LE(out, node.camera && node.camera->screenSpaceDiffuseGi ? 1U : 0U);
   }
 
   return out;
@@ -214,13 +219,15 @@ atlantis::Result<DecodedSceneArtifact, SceneArtifactDecodeError> decodeSceneArti
 
   const std::uint32_t schemaVersion = readU32LE(bytes.data() + 4);
   const std::uint32_t extension = readU32LE(bytes.data() + 20);
-  const bool hasTemporalAntialiasing = schemaVersion == kSceneTemporalAntialiasingArtifactSchemaVersion;
+  const bool hasScreenSpaceDiffuseGi = schemaVersion == kSceneScreenSpaceDiffuseGiArtifactSchemaVersion;
+  const bool temporalVersion = schemaVersion == kSceneTemporalAntialiasingArtifactSchemaVersion;
+  const bool hasTemporalAntialiasing = temporalVersion || (hasScreenSpaceDiffuseGi && (extension & 64U) != 0);
   const bool aoVersion = schemaVersion == kSceneAmbientOcclusionArtifactSchemaVersion;
-  const bool hasAmbientOcclusion = aoVersion || (hasTemporalAntialiasing && (extension & 32U) != 0);
+  const bool hasAmbientOcclusion = aoVersion || ((temporalVersion || hasScreenSpaceDiffuseGi) && (extension & 32U) != 0);
   const bool depthOffsetVersion = schemaVersion == kSceneShadowDepthOffsetArtifactSchemaVersion;
-  const bool hasShadowDepthOffset = depthOffsetVersion || ((aoVersion || hasTemporalAntialiasing) && (extension & 16U) != 0);
+  const bool hasShadowDepthOffset = depthOffsetVersion || ((aoVersion || temporalVersion || hasScreenSpaceDiffuseGi) && (extension & 16U) != 0);
   const bool shadowGradeVersion = schemaVersion == kSceneShadowGradeArtifactSchemaVersion;
-  const bool extendedFlags = shadowGradeVersion || depthOffsetVersion || aoVersion || hasTemporalAntialiasing;
+  const bool extendedFlags = shadowGradeVersion || depthOffsetVersion || aoVersion || temporalVersion || hasScreenSpaceDiffuseGi;
   const bool hasShadowGrade = shadowGradeVersion || (extendedFlags && (extension & 8U) != 0);
   const bool planarVersion = schemaVersion == kScenePlanarReflectionArtifactSchemaVersion;
   const bool hasPlanarReflection = planarVersion || (extendedFlags && (extension & 4U) != 0);
@@ -232,7 +239,7 @@ atlantis::Result<DecodedSceneArtifact, SceneArtifactDecodeError> decodeSceneArti
       (environmentVersion && extension != kSceneEnvironmentSemanticVersion) ||
       (localShadowVersion && extension > 1U) || (planarVersion && extension > 3U) || (shadowGradeVersion && extension > 7U) ||
       (depthOffsetVersion && extension > 15U) || (aoVersion && extension > 31U) ||
-      (hasTemporalAntialiasing && extension > 63U)) {
+      (temporalVersion && extension > 63U) || (hasScreenSpaceDiffuseGi && extension > 127U)) {
     return ResultT::Err(SceneArtifactDecodeError::UnknownSchemaVersion);
   }
 
@@ -251,7 +258,7 @@ atlantis::Result<DecodedSceneArtifact, SceneArtifactDecodeError> decodeSceneArti
   if (nodeCount > kMaxSceneArtifactNodeCount) return ResultT::Err(SceneArtifactDecodeError::NodeCountOutOfRange);
 
   const auto recordSize = kSceneArtifactNodeRecordSizeBytes + (hasShadowGrade ? 16 : 0) +
-      (hasShadowDepthOffset ? 4 : 0) + (hasAmbientOcclusion ? 4 : 0) + (hasTemporalAntialiasing ? 4 : 0);
+      (hasShadowDepthOffset ? 4 : 0) + (hasAmbientOcclusion ? 4 : 0) + (hasTemporalAntialiasing ? 4 : 0) + (hasScreenSpaceDiffuseGi ? 4 : 0);
   const std::uint64_t expectedSize =
       static_cast<std::uint64_t>(headerSize) +
       static_cast<std::uint64_t>(nodeCount) * recordSize;
@@ -390,14 +397,19 @@ atlantis::Result<DecodedSceneArtifact, SceneArtifactDecodeError> decodeSceneArti
     }
 
     if (hasAmbientOcclusion) {
-      const auto flag = readU32LE(record + recordSize - (hasTemporalAntialiasing ? 8 : 4));
+      const auto flag = readU32LE(record + recordSize - 4 - (hasTemporalAntialiasing ? 4 : 0) - (hasScreenSpaceDiffuseGi ? 4 : 0));
       if (flag > 1U || (flag != 0U && !node.camera)) return ResultT::Err(SceneArtifactDecodeError::NonFiniteValue);
       if (node.camera) node.camera->ambientOcclusion = flag != 0U;
     }
     if (hasTemporalAntialiasing) {
-      const auto flag = readU32LE(record + recordSize - 4);
+      const auto flag = readU32LE(record + recordSize - (hasScreenSpaceDiffuseGi ? 8 : 4));
       if (flag > 1U || (flag != 0U && !node.camera)) return ResultT::Err(SceneArtifactDecodeError::NonFiniteValue);
       if (node.camera) node.camera->temporalAntialiasing = flag != 0U;
+    }
+    if (hasScreenSpaceDiffuseGi) {
+      const auto flag = readU32LE(record + recordSize - 4);
+      if (flag > 1U || (flag != 0U && !node.camera)) return ResultT::Err(SceneArtifactDecodeError::NonFiniteValue);
+      if (node.camera) node.camera->screenSpaceDiffuseGi = flag != 0U;
     }
 
     const std::uint32_t hasParentFlag = readU32LE(record + 144);

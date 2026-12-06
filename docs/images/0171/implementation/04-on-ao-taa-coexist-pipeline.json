@@ -1,0 +1,395 @@
+{
+  "capture": "D:\\bistro-ssgi-design\\implementation\\rdc\\04-on-ao-taa-coexist_frame218.rdc",
+  "passes": {
+    "draw": {
+      "event": 18162,
+      "draws": 1084,
+      "read": [
+        {
+          "binding": 0,
+          "id": "ResourceId::1545",
+          "name": "texture:e0f8c258c68584b1",
+          "image": [
+            4,
+            4,
+            "BC7_SRGB"
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::112",
+          "name": "shadow_map",
+          "image": [
+            1024,
+            1024,
+            "D32"
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::1398",
+          "name": "default_emissive_texture",
+          "image": [
+            1,
+            1,
+            "R8G8B8A8_UNORM"
+          ]
+        }
+      ],
+      "color": [
+        {
+          "id": "ResourceId::1342",
+          "name": "hdr_color",
+          "image": [
+            1920,
+            1080,
+            "R16G16B16A16_FLOAT"
+          ]
+        },
+        {
+          "id": "ResourceId::3062",
+          "name": "ssgi_diffuse_response",
+          "image": [
+            1920,
+            1080,
+            "R16G16B16A16_FLOAT"
+          ]
+        },
+        {
+          "id": "ResourceId::3066",
+          "name": "ssgi_diffuse_fallback",
+          "image": [
+            1920,
+            1080,
+            "R16G16B16A16_FLOAT"
+          ]
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::2685",
+        "name": "taa_depth",
+        "image": [
+          1920,
+          1080,
+          "D32"
+        ]
+      }
+    },
+    "ssgi_trace": {
+      "event": 18181,
+      "draws": 1,
+      "read": [
+        {
+          "binding": 0,
+          "id": "ResourceId::2685",
+          "name": "taa_depth",
+          "image": [
+            1920,
+            1080,
+            "D32"
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::1342",
+          "name": "hdr_color",
+          "image": [
+            1920,
+            1080,
+            "R16G16B16A16_FLOAT"
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::3066",
+          "name": "ssgi_diffuse_fallback",
+          "image": [
+            1920,
+            1080,
+            "R16G16B16A16_FLOAT"
+          ]
+        }
+      ],
+      "color": [
+        {
+          "id": "ResourceId::3070",
+          "name": "ssgi_half_radiance",
+          "image": [
+            960,
+            540,
+            "R16G16B16A16_FLOAT"
+          ]
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::0",
+        "name": null,
+        "image": null
+      }
+    },
+    "ssgi_diffuse_composition": {
+      "event": 18199,
+      "draws": 1,
+      "read": [
+        {
+          "binding": 0,
+          "id": "ResourceId::1342",
+          "name": "hdr_color",
+          "image": [
+            1920,
+            1080,
+            "R16G16B16A16_FLOAT"
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::3062",
+          "name": "ssgi_diffuse_response",
+          "image": [
+            1920,
+            1080,
+            "R16G16B16A16_FLOAT"
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::3066",
+          "name": "ssgi_diffuse_fallback",
+          "image": [
+            1920,
+            1080,
+            "R16G16B16A16_FLOAT"
+          ]
+        },
+        {
+          "binding": 3,
+          "id": "ResourceId::3070",
+          "name": "ssgi_half_radiance",
+          "image": [
+            960,
+            540,
+            "R16G16B16A16_FLOAT"
+          ]
+        }
+      ],
+      "color": [
+        {
+          "id": "ResourceId::3074",
+          "name": "ssgi_composition",
+          "image": [
+            1920,
+            1080,
+            "R16G16B16A16_FLOAT"
+          ]
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::0",
+        "name": null,
+        "image": null
+      }
+    },
+    "taa_resolve": {
+      "event": 18215,
+      "draws": 1,
+      "read": [
+        {
+          "binding": 0,
+          "id": "ResourceId::3074",
+          "name": "ssgi_composition",
+          "image": [
+            1920,
+            1080,
+            "R16G16B16A16_FLOAT"
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::2685",
+          "name": "taa_depth",
+          "image": [
+            1920,
+            1080,
+            "D32"
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::2677",
+          "name": "taa_history_1",
+          "image": [
+            1920,
+            1080,
+            "R16G16B16A16_FLOAT"
+          ]
+        }
+      ],
+      "color": [
+        {
+          "id": "ResourceId::2673",
+          "name": "taa_history_0",
+          "image": [
+            1920,
+            1080,
+            "R16G16B16A16_FLOAT"
+          ]
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::0",
+        "name": null,
+        "image": null
+      }
+    },
+    "taa_blended_composite": {
+      "event": 18229,
+      "draws": 281,
+      "read": [
+        {
+          "binding": 0,
+          "id": "ResourceId::2673",
+          "name": "taa_history_0",
+          "image": [
+            1920,
+            1080,
+            "R16G16B16A16_FLOAT"
+          ]
+        }
+      ],
+      "color": [
+        {
+          "id": "ResourceId::2681",
+          "name": "taa_composition",
+          "image": [
+            1920,
+            1080,
+            "R16G16B16A16_FLOAT"
+          ]
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::2685",
+        "name": "taa_depth",
+        "image": [
+          1920,
+          1080,
+          "D32"
+        ]
+      }
+    },
+    "output_transform": {
+      "event": 20953,
+      "draws": 1,
+      "read": [
+        {
+          "binding": 0,
+          "id": "ResourceId::1390",
+          "name": "bloom_composite",
+          "image": [
+            1920,
+            1080,
+            "R16G16B16A16_FLOAT"
+          ]
+        }
+      ],
+      "color": [
+        {
+          "id": "ResourceId::1310",
+          "name": "Swapchain Image 1310",
+          "image": [
+            1920,
+            1080,
+            "B8G8R8A8_UNORM"
+          ]
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::0",
+        "name": null,
+        "image": null
+      }
+    }
+  },
+  "exports": {
+    "hdr_color": {
+      "event": 18162,
+      "file": "04-on-ao-taa-coexist-hdr_color.raw",
+      "shape": [
+        1920,
+        1080,
+        "R16G16B16A16_FLOAT"
+      ],
+      "sha": "a5cc769a96576f2f8f681c282e28bcf9c3dc3bbc512c3b11663f018e0938e955"
+    },
+    "ssgi_diffuse_response": {
+      "event": 18162,
+      "file": "04-on-ao-taa-coexist-ssgi_diffuse_response.raw",
+      "shape": [
+        1920,
+        1080,
+        "R16G16B16A16_FLOAT"
+      ],
+      "sha": "9dd65cda6967f7422797ccf034d8cd8e63ac7911ce605608e4b54ee6f6677523"
+    },
+    "ssgi_diffuse_fallback": {
+      "event": 18162,
+      "file": "04-on-ao-taa-coexist-ssgi_diffuse_fallback.raw",
+      "shape": [
+        1920,
+        1080,
+        "R16G16B16A16_FLOAT"
+      ],
+      "sha": "161a95e278ebbfa1b8242b2079f8c981045115fcce2fe7f3ba8f14ca4a7b9e12"
+    },
+    "main_depth": {
+      "event": 18162,
+      "file": "04-on-ao-taa-coexist-main_depth.raw",
+      "shape": [
+        1920,
+        1080,
+        "D32"
+      ],
+      "sha": "b80e63e935e87aac1576db71230076ae5d8f7e9f616154903ac06237052b3a5b"
+    },
+    "ssgi_half_radiance": {
+      "event": 18181,
+      "file": "04-on-ao-taa-coexist-ssgi_half_radiance.raw",
+      "shape": [
+        960,
+        540,
+        "R16G16B16A16_FLOAT"
+      ],
+      "sha": "97a3766b1f848ed69f1f3ba6aa14eb0e6b402cb652938e68980e3bce90a79dea"
+    },
+    "ssgi_composition": {
+      "event": 18199,
+      "file": "04-on-ao-taa-coexist-ssgi_composition.raw",
+      "shape": [
+        1920,
+        1080,
+        "R16G16B16A16_FLOAT"
+      ],
+      "sha": "b1cf6d957fd54e360b249670683baab3201d70530a55b984e602714375461007"
+    },
+    "taa_history_0": {
+      "event": 18215,
+      "file": "04-on-ao-taa-coexist-taa_history_0.raw",
+      "shape": [
+        1920,
+        1080,
+        "R16G16B16A16_FLOAT"
+      ],
+      "sha": "f3ae577e85827dc86deac765669b782c92afdca9bb007038e7fed529033d1c38"
+    },
+    "taa_composition": {
+      "event": 18229,
+      "file": "04-on-ao-taa-coexist-taa_composition.raw",
+      "shape": [
+        1920,
+        1080,
+        "R16G16B16A16_FLOAT"
+      ],
+      "sha": "a383d20d67e907a7af2942c5511cacccfe4ca9bc90eafe789f9a4530f565213b"
+    }
+  }
+}

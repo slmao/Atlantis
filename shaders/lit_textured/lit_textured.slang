@@ -99,8 +99,10 @@ Varying vertexMain(VertexInput input) {
     return output;
 }
 
+#include "../common/diffuse_gi_output.slang"
+
 [shader("fragment")]
-float4 fragmentMain(Varying input) : SV_Target {
+ATLANTIS_GI_FRAGMENT fragmentMain(Varying input) ATLANTIS_GI_TARGET {
     float4 texColor = texturedSampler.Sample(input.uv);
     // Spec 0019 D6: N = normalize(worldNormal) -- interpolation across a
     // triangle does not preserve unit length.
@@ -135,5 +137,5 @@ float4 fragmentMain(Varying input) : SV_Target {
     // mapping and the display transfer function now happen once,
     // downstream, in the new output-transform pass. No other line in
     // this function changes.
-    return float4(texColor.rgb * accumulated, texColor.a);
+    return ATLANTIS_GI_CLEAR(float4(texColor.rgb * accumulated, texColor.a));
 }
