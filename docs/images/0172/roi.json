@@ -1,0 +1,17 @@
+{
+  "02": {
+    "blue paint": [1666, 846, 1726, 889],
+    "shadow road": {"unity": [137, 742, 231, 771], "atlantis": [1130, 815, 1195, 854]},
+    "registered road coverage": [137, 742, 231, 771],
+    "sunlit stone": {"unity": [324, 914, 358, 935], "atlantis": [111, 742, 146, 755]},
+    "menu face": {"unity": [600, 601, 680, 722], "atlantis": [608, 600, 683, 721]},
+    "dark blue flank": [1718, 982, 1766, 988]
+  },
+  "04": {
+    "red wall": [235, 109, 328, 155],
+    "wood bar": [925, 585, 975, 714],
+    "white foreground plate": {"unity": [430, 951, 478, 977], "atlantis": [430, 951, 478, 977]},
+    "counter bowl (different surface)": {"unity": [886, 394, 918, 407], "atlantis": [888, 400, 920, 417]},
+    "tile floor": [243, 702, 302, 753]
+  }
+}
