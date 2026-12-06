@@ -82,7 +82,7 @@ TEST_CASE("scene semantic schema: version and fingerprint pin", "[asset_system][
   // declare the new version in the same PR.
   STATIC_REQUIRE(scene::kSemanticVersion == 7);
   CHECK(scene::sceneSchema().semanticVersion == scene::kSemanticVersion);
-  CHECK(scene::sceneSemanticFingerprint() == 0x04ef0f17663dd29cULL);
+  CHECK(scene::sceneSemanticFingerprint() == 0x2108fd6b107754b5ULL);
 }
 
 TEST_CASE("scene semantic schema: components (ruling J5)", "[asset_system][scene][schema]") {

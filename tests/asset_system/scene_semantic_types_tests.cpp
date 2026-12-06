@@ -50,6 +50,9 @@ template <>
 constexpr std::string_view kQualifiedName<atlantis::asset_system::scene::AmbientOcclusionSwitch> =
     "asset_system::scene::AmbientOcclusionSwitch";
 template <>
+constexpr std::string_view kQualifiedName<atlantis::asset_system::scene::TemporalAntialiasingSwitch> =
+    "asset_system::scene::TemporalAntialiasingSwitch";
+template <>
 constexpr std::string_view kQualifiedName<CameraFog> = "asset_system::scene::CameraFog";
 template <>
 constexpr std::string_view kQualifiedName<CameraBloom> = "asset_system::scene::CameraBloom";

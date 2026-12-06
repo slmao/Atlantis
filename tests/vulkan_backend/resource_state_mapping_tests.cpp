@@ -210,7 +210,7 @@ TEST_CASE("planTransition still asserts on a plausible-sounding but unlisted Sam
   std::vector<RecordedFailure> failures;
   ScopedFailureHandler handler(failures);
 
-  static_cast<void>(planTransition(ResourceState::ShaderRead, ResourceState::ColorAttachmentOutput));
+  static_cast<void>(planTransition(ResourceState::ShaderRead, ResourceState::PresentSource));
 
   REQUIRE_FALSE(failures.empty());
 }
