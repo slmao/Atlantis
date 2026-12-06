@@ -1,0 +1,18 @@
+{
+  "02": {
+    "file": "02-look.cube",
+    "raw_sha256": "3e157ed2b2b4035c66dece356a24d69698e3ef229295d5dbbad9bcd728747cc7",
+    "cube_sha256": "20b1683b451bf7cbba25e1709b9d4fcfdd3b6421e69ecd062d45bbac2c2e8d5a",
+    "strips_finite_rgb": true,
+    "samples": 5027,
+    "max_abs_rgb_atlas_error": 1.7881393432617188e-07
+  },
+  "04": {
+    "file": "04-look.cube",
+    "raw_sha256": "92e915d1c575f5f6f6f0c4ba42324ff9ffb7e50c91004da6283a459fb1de5064",
+    "cube_sha256": "c88bb80d0771ce2062c701c9c6a67467cc44cd810c655ea017aaeb767addf28c",
+    "strips_finite_rgb": true,
+    "samples": 5027,
+    "max_abs_rgb_atlas_error": 1.7881393432617188e-07
+  }
+}

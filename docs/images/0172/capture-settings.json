@@ -1,0 +1,110 @@
+{
+  "id": "lut-capture",
+  "mode": "capture",
+  "width": 1920,
+  "height": 1080,
+  "lights": [
+    {
+      "position": [
+        -6.3,
+        4.25,
+        -7.2
+      ],
+      "range": 12,
+      "intensity": 1900
+    },
+    {
+      "position": [
+        -7.4,
+        4.3,
+        -0.8
+      ],
+      "range": 13,
+      "intensity": 2450
+    },
+    {
+      "position": [
+        -11.7,
+        4.3,
+        1.5
+      ],
+      "range": 13,
+      "intensity": 2650
+    },
+    {
+      "position": [
+        -9,
+        4.05,
+        -12.4
+      ],
+      "range": 10,
+      "intensity": 1650
+    }
+  ],
+  "shots": [
+    {
+      "name": "02-vespa-authored",
+      "position": [
+        10.51,
+        1.834,
+        4.55
+      ],
+      "target": [
+        6.8,
+        1.8,
+        -2.8
+      ],
+      "fov": 26.0,
+      "interior": false,
+      "neutral": false
+    },
+    {
+      "name": "02-vespa-neutral",
+      "position": [
+        10.51,
+        1.834,
+        4.55
+      ],
+      "target": [
+        6.8,
+        1.8,
+        -2.8
+      ],
+      "fov": 26.0,
+      "interior": false,
+      "neutral": true
+    },
+    {
+      "name": "04-interior-bar-authored",
+      "position": [
+        -7.5,
+        3.45,
+        1.6
+      ],
+      "target": [
+        -10.1,
+        2.0,
+        -5.0
+      ],
+      "fov": 46.0,
+      "interior": true,
+      "neutral": false
+    },
+    {
+      "name": "04-interior-bar-neutral",
+      "position": [
+        -7.5,
+        3.45,
+        1.6
+      ],
+      "target": [
+        -10.1,
+        2.0,
+        -5.0
+      ],
+      "fov": 46.0,
+      "interior": true,
+      "neutral": true
+    }
+  ]
+}

@@ -1,0 +1,1445 @@
+{
+  "unity": {
+    "02-vespa": {
+      "original": {
+        "source": "D:\\BistroUnity\\Logs\\RenderDoc\\Bistro-DX11-NoDOF\\02-vespa.rdc",
+        "events": {
+          "UberPost": 11654,
+          "FinalPost": 11681,
+          "Final Blit (Dev Build Only)": 11700,
+          "FixedExposure": 25
+        },
+        "uber": {
+          "e": 11654,
+          "lutSlot": 4,
+          "reads": {
+            "0": {
+              "id": "ResourceId::22837",
+              "name": "CameraSSSDiffuseLighting_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+              "format": "R11G11B10_FLOAT",
+              "view_format": "R11G11B10_FLOAT",
+              "size": [
+                1920,
+                1080,
+                1
+              ]
+            },
+            "1": {
+              "id": "ResourceId::15861",
+              "name": "Black Texture2DArray",
+              "format": "R8G8B8A8_SRGB",
+              "view_format": "R8G8B8A8_SRGB",
+              "size": [
+                1,
+                1,
+                1
+              ]
+            },
+            "2": {
+              "id": "ResourceId::8853",
+              "name": "UnityBlack",
+              "format": "R8G8B8A8_SRGB",
+              "view_format": "R8G8B8A8_SRGB",
+              "size": [
+                4,
+                4,
+                1
+              ]
+            },
+            "3": {
+              "id": "ResourceId::22550",
+              "name": "Chromatic Aberration Spectral LUT",
+              "format": "R8G8B8A8_SRGB",
+              "view_format": "R8G8B8A8_SRGB",
+              "size": [
+                3,
+                1,
+                1
+              ]
+            },
+            "4": {
+              "id": "ResourceId::15021",
+              "name": "GradingAndTonemappingLUT_32x32x32_R16G16B16A16_SFloat_Tex3D",
+              "format": "R16G16B16A16_TYPELESS",
+              "view_format": "R16G16B16A16_FLOAT",
+              "size": [
+                32,
+                32,
+                32
+              ]
+            },
+            "5": {
+              "id": "ResourceId::8853",
+              "name": "UnityBlack",
+              "format": "R8G8B8A8_SRGB",
+              "view_format": "R8G8B8A8_SRGB",
+              "size": [
+                4,
+                4,
+                1
+              ]
+            }
+          },
+          "writes": {
+            "0": {
+              "id": "ResourceId::22854",
+              "name": "SSSCameraFiltering_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+              "format": "R11G11B10_FLOAT",
+              "view_format": "R11G11B10_FLOAT",
+              "size": [
+                1920,
+                1080,
+                1
+              ]
+            }
+          }
+        },
+        "exports": {
+          "lut": {
+            "event": 11654,
+            "resource": {
+              "id": "ResourceId::15021",
+              "name": "GradingAndTonemappingLUT_32x32x32_R16G16B16A16_SFloat_Tex3D",
+              "format": "R16G16B16A16_TYPELESS",
+              "view_format": "",
+              "size": [
+                32,
+                32,
+                32
+              ]
+            },
+            "file": "02-vespa-original-lut.raw",
+            "sha256": "21d0e13b567fdf917cdfff6240b8499b36631673394842ff3085a14952268d43"
+          },
+          "input": {
+            "event": 11654,
+            "resource": {
+              "id": "ResourceId::22837",
+              "name": "CameraSSSDiffuseLighting_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+              "format": "R11G11B10_FLOAT",
+              "view_format": "",
+              "size": [
+                1920,
+                1080,
+                1
+              ]
+            },
+            "file": "02-vespa-original-input.raw",
+            "sha256": "dc509f401790370c0b16cc3e8fe0d3a98526a6889489a6f8d4d7170b8faf8403"
+          },
+          "uber": {
+            "event": 11654,
+            "resource": {
+              "id": "ResourceId::22854",
+              "name": "SSSCameraFiltering_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+              "format": "R11G11B10_FLOAT",
+              "view_format": "",
+              "size": [
+                1920,
+                1080,
+                1
+              ]
+            },
+            "file": "02-vespa-original-uber.raw",
+            "sha256": "b6863103741d0a259f4d64e71709e728345747af6884eeb6fd8790a755b8d06f"
+          },
+          "final": {
+            "event": 11700,
+            "resource": {
+              "id": "ResourceId::23938",
+              "name": "Bistro Final Color - 02-vespa",
+              "format": "R8G8B8A8_TYPELESS",
+              "view_format": "",
+              "size": [
+                1920,
+                1080,
+                1
+              ]
+            },
+            "file": "02-vespa-original-final.raw",
+            "sha256": "59374b232ea152a10b4c436d0344bc20c39a5227c94e7dc79f7129b9aa460457"
+          }
+        },
+        "physical_exposure_receipt": [
+          0.00038580273394472897,
+          11.076814651489258
+        ]
+      },
+      "authored": {
+        "source": "D:\\bistro-lut-study\\02-vespa-authored.rdc",
+        "events": {
+          "UberPost": 11609,
+          "FinalPost": 11636,
+          "Final Blit (Dev Build Only)": 11655,
+          "FixedExposure": 25
+        },
+        "uber": {
+          "e": 11609,
+          "lutSlot": 4,
+          "reads": {
+            "0": {
+              "id": "ResourceId::23015",
+              "name": "CameraColor_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+              "format": "R11G11B10_FLOAT",
+              "view_format": "R11G11B10_FLOAT",
+              "size": [
+                1920,
+                1080,
+                1
+              ]
+            },
+            "1": {
+              "id": "ResourceId::16032",
+              "name": "Black Texture2DArray",
+              "format": "R8G8B8A8_SRGB",
+              "view_format": "R8G8B8A8_SRGB",
+              "size": [
+                1,
+                1,
+                1
+              ]
+            },
+            "2": {
+              "id": "ResourceId::8945",
+              "name": "UnityBlack",
+              "format": "R8G8B8A8_SRGB",
+              "view_format": "R8G8B8A8_SRGB",
+              "size": [
+                4,
+                4,
+                1
+              ]
+            },
+            "3": {
+              "id": "ResourceId::22693",
+              "name": "Chromatic Aberration Spectral LUT",
+              "format": "R8G8B8A8_SRGB",
+              "view_format": "R8G8B8A8_SRGB",
+              "size": [
+                3,
+                1,
+                1
+              ]
+            },
+            "4": {
+              "id": "ResourceId::15195",
+              "name": "GradingAndTonemappingLUT_32x32x32_R16G16B16A16_SFloat_Tex3D",
+              "format": "R16G16B16A16_TYPELESS",
+              "view_format": "R16G16B16A16_FLOAT",
+              "size": [
+                32,
+                32,
+                32
+              ]
+            },
+            "5": {
+              "id": "ResourceId::8945",
+              "name": "UnityBlack",
+              "format": "R8G8B8A8_SRGB",
+              "view_format": "R8G8B8A8_SRGB",
+              "size": [
+                4,
+                4,
+                1
+              ]
+            }
+          },
+          "writes": {
+            "0": {
+              "id": "ResourceId::22980",
+              "name": "CameraSSSDiffuseLighting_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+              "format": "R11G11B10_FLOAT",
+              "view_format": "R11G11B10_FLOAT",
+              "size": [
+                1920,
+                1080,
+                1
+              ]
+            }
+          }
+        },
+        "exports": {
+          "lut": {
+            "event": 11609,
+            "resource": {
+              "id": "ResourceId::15195",
+              "name": "GradingAndTonemappingLUT_32x32x32_R16G16B16A16_SFloat_Tex3D",
+              "format": "R16G16B16A16_TYPELESS",
+              "view_format": "",
+              "size": [
+                32,
+                32,
+                32
+              ]
+            },
+            "file": "02-vespa-authored-lut.raw",
+            "sha256": "21d0e13b567fdf917cdfff6240b8499b36631673394842ff3085a14952268d43"
+          },
+          "input": {
+            "event": 11609,
+            "resource": {
+              "id": "ResourceId::23015",
+              "name": "CameraColor_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+              "format": "R11G11B10_FLOAT",
+              "view_format": "",
+              "size": [
+                1920,
+                1080,
+                1
+              ]
+            },
+            "file": "02-vespa-authored-input.raw",
+            "sha256": "4cea960b1ce9c92d55dc3ed1f5b0b99e0a46466013517eacb08682c11a96b65a"
+          },
+          "uber": {
+            "event": 11609,
+            "resource": {
+              "id": "ResourceId::22980",
+              "name": "CameraSSSDiffuseLighting_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+              "format": "R11G11B10_FLOAT",
+              "view_format": "",
+              "size": [
+                1920,
+                1080,
+                1
+              ]
+            },
+            "file": "02-vespa-authored-uber.raw",
+            "sha256": "01d09dcbe7731d7a9a7c9cd1208f46ad5a0b70080257b4f6424b39e90e3df422"
+          },
+          "final": {
+            "event": 11655,
+            "resource": {
+              "id": "ResourceId::15081",
+              "name": "Bistro Final Color - 02-vespa-authored",
+              "format": "R8G8B8A8_TYPELESS",
+              "view_format": "",
+              "size": [
+                1920,
+                1080,
+                1
+              ]
+            },
+            "file": "02-vespa-authored-final.raw",
+            "sha256": "dedd85ec6603d43e90097c53b0d2917be0db5dc31ff6200c1cbac52f7a91a319"
+          }
+        },
+        "physical_exposure_receipt": [
+          0.00038580273394472897,
+          11.076814651489258
+        ]
+      },
+      "neutral": {
+        "source": "D:\\bistro-lut-study\\02-vespa-neutral.rdc",
+        "events": {
+          "UberPost": 11609,
+          "FinalPost": 11636,
+          "Final Blit (Dev Build Only)": 11655,
+          "FixedExposure": 25
+        },
+        "uber": {
+          "e": 11609,
+          "lutSlot": 4,
+          "reads": {
+            "0": {
+              "id": "ResourceId::23015",
+              "name": "CameraColor_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+              "format": "R11G11B10_FLOAT",
+              "view_format": "R11G11B10_FLOAT",
+              "size": [
+                1920,
+                1080,
+                1
+              ]
+            },
+            "1": {
+              "id": "ResourceId::16032",
+              "name": "Black Texture2DArray",
+              "format": "R8G8B8A8_SRGB",
+              "view_format": "R8G8B8A8_SRGB",
+              "size": [
+                1,
+                1,
+                1
+              ]
+            },
+            "2": {
+              "id": "ResourceId::8945",
+              "name": "UnityBlack",
+              "format": "R8G8B8A8_SRGB",
+              "view_format": "R8G8B8A8_SRGB",
+              "size": [
+                4,
+                4,
+                1
+              ]
+            },
+            "3": {
+              "id": "ResourceId::22693",
+              "name": "Chromatic Aberration Spectral LUT",
+              "format": "R8G8B8A8_SRGB",
+              "view_format": "R8G8B8A8_SRGB",
+              "size": [
+                3,
+                1,
+                1
+              ]
+            },
+            "4": {
+              "id": "ResourceId::15195",
+              "name": "GradingAndTonemappingLUT_32x32x32_R16G16B16A16_SFloat_Tex3D",
+              "format": "R16G16B16A16_TYPELESS",
+              "view_format": "R16G16B16A16_FLOAT",
+              "size": [
+                32,
+                32,
+                32
+              ]
+            },
+            "5": {
+              "id": "ResourceId::8945",
+              "name": "UnityBlack",
+              "format": "R8G8B8A8_SRGB",
+              "view_format": "R8G8B8A8_SRGB",
+              "size": [
+                4,
+                4,
+                1
+              ]
+            }
+          },
+          "writes": {
+            "0": {
+              "id": "ResourceId::22980",
+              "name": "CameraSSSDiffuseLighting_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+              "format": "R11G11B10_FLOAT",
+              "view_format": "R11G11B10_FLOAT",
+              "size": [
+                1920,
+                1080,
+                1
+              ]
+            }
+          }
+        },
+        "exports": {
+          "lut": {
+            "event": 11609,
+            "resource": {
+              "id": "ResourceId::15195",
+              "name": "GradingAndTonemappingLUT_32x32x32_R16G16B16A16_SFloat_Tex3D",
+              "format": "R16G16B16A16_TYPELESS",
+              "view_format": "",
+              "size": [
+                32,
+                32,
+                32
+              ]
+            },
+            "file": "02-vespa-neutral-lut.raw",
+            "sha256": "738efa88f570e4d2bebd4e0314e7f0500a0490293c48146e374b253643cff058"
+          },
+          "input": {
+            "event": 11609,
+            "resource": {
+              "id": "ResourceId::23015",
+              "name": "CameraColor_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+              "format": "R11G11B10_FLOAT",
+              "view_format": "",
+              "size": [
+                1920,
+                1080,
+                1
+              ]
+            },
+            "file": "02-vespa-neutral-input.raw",
+            "sha256": "af7176fee60aef2cc2f6e0c2399226a1660801262f960a99732362e8623ea6b1"
+          },
+          "uber": {
+            "event": 11609,
+            "resource": {
+              "id": "ResourceId::22980",
+              "name": "CameraSSSDiffuseLighting_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+              "format": "R11G11B10_FLOAT",
+              "view_format": "",
+              "size": [
+                1920,
+                1080,
+                1
+              ]
+            },
+            "file": "02-vespa-neutral-uber.raw",
+            "sha256": "1bd5eb2cdadd5cb006c2c7740f03e80052d854d3bdff077abc6e107d1fd030ef"
+          },
+          "final": {
+            "event": 11655,
+            "resource": {
+              "id": "ResourceId::23537",
+              "name": "Bistro Final Color - 02-vespa-neutral",
+              "format": "R8G8B8A8_TYPELESS",
+              "view_format": "",
+              "size": [
+                1920,
+                1080,
+                1
+              ]
+            },
+            "file": "02-vespa-neutral-final.raw",
+            "sha256": "e40ccf0fcd3aa7bd223ee84c1a25395c0bbd72b22fbaee29eb829b2cee890155"
+          }
+        },
+        "physical_exposure_receipt": [
+          0.00038580273394472897,
+          11.076814651489258
+        ]
+      },
+      "original_final_bindings": {
+        "FinalPost": {
+          "event": 11681,
+          "reads": [
+            [
+              "SSSCameraFiltering_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+              "R11G11B10_FLOAT",
+              "ResourceId::22854"
+            ],
+            [
+              "Thin01",
+              "A8_UNORM",
+              "ResourceId::8671"
+            ],
+            [
+              "DBuffer0_1920x1080_R8G8B8A8_SRGB_Tex2DArray_Dynamic",
+              "R8G8B8A8_SRGB",
+              "ResourceId::22713"
+            ],
+            [
+              "White Texture2DArray",
+              "R8G8B8A8_SRGB",
+              "ResourceId::15866"
+            ]
+          ],
+          "writes": [
+            [
+              "Intermediate Postprocess buffer_1920x1080_B10G11R11_UFloatPack32_Tex2DArray",
+              "R11G11B10_FLOAT",
+              "ResourceId::22993"
+            ]
+          ]
+        },
+        "Final Blit (Dev Build Only)": {
+          "event": 11700,
+          "reads": [
+            [
+              "Intermediate Postprocess buffer_1920x1080_B10G11R11_UFloatPack32_Tex2DArray",
+              "R11G11B10_FLOAT",
+              "ResourceId::22993"
+            ]
+          ],
+          "writes": [
+            [
+              "Bistro Final Color - 02-vespa",
+              "R8G8B8A8_SRGB",
+              "ResourceId::23938"
+            ]
+          ]
+        }
+      }
+    },
+    "04-interior-bar": {
+      "original": {
+        "source": "D:\\BistroUnity\\Logs\\RenderDoc\\Bistro-DX11-NoDOF\\04-interior-bar.rdc",
+        "events": {
+          "UberPost": 46315,
+          "FinalPost": 46342,
+          "Final Blit (Dev Build Only)": 46361,
+          "FixedExposure": 28
+        },
+        "uber": {
+          "e": 46315,
+          "lutSlot": 4,
+          "reads": {
+            "0": {
+              "id": "ResourceId::22837",
+              "name": "CameraSSSDiffuseLighting_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+              "format": "R11G11B10_FLOAT",
+              "view_format": "R11G11B10_FLOAT",
+              "size": [
+                1920,
+                1080,
+                1
+              ]
+            },
+            "1": {
+              "id": "ResourceId::15861",
+              "name": "Black Texture2DArray",
+              "format": "R8G8B8A8_SRGB",
+              "view_format": "R8G8B8A8_SRGB",
+              "size": [
+                1,
+                1,
+                1
+              ]
+            },
+            "2": {
+              "id": "ResourceId::8853",
+              "name": "UnityBlack",
+              "format": "R8G8B8A8_SRGB",
+              "view_format": "R8G8B8A8_SRGB",
+              "size": [
+                4,
+                4,
+                1
+              ]
+            },
+            "3": {
+              "id": "ResourceId::22550",
+              "name": "Chromatic Aberration Spectral LUT",
+              "format": "R8G8B8A8_SRGB",
+              "view_format": "R8G8B8A8_SRGB",
+              "size": [
+                3,
+                1,
+                1
+              ]
+            },
+            "4": {
+              "id": "ResourceId::15021",
+              "name": "GradingAndTonemappingLUT_32x32x32_R16G16B16A16_SFloat_Tex3D",
+              "format": "R16G16B16A16_TYPELESS",
+              "view_format": "R16G16B16A16_FLOAT",
+              "size": [
+                32,
+                32,
+                32
+              ]
+            },
+            "5": {
+              "id": "ResourceId::8853",
+              "name": "UnityBlack",
+              "format": "R8G8B8A8_SRGB",
+              "view_format": "R8G8B8A8_SRGB",
+              "size": [
+                4,
+                4,
+                1
+              ]
+            }
+          },
+          "writes": {
+            "0": {
+              "id": "ResourceId::22854",
+              "name": "SSSCameraFiltering_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+              "format": "R11G11B10_FLOAT",
+              "view_format": "R11G11B10_FLOAT",
+              "size": [
+                1920,
+                1080,
+                1
+              ]
+            }
+          }
+        },
+        "exports": {
+          "lut": {
+            "event": 46315,
+            "resource": {
+              "id": "ResourceId::15021",
+              "name": "GradingAndTonemappingLUT_32x32x32_R16G16B16A16_SFloat_Tex3D",
+              "format": "R16G16B16A16_TYPELESS",
+              "view_format": "",
+              "size": [
+                32,
+                32,
+                32
+              ]
+            },
+            "file": "04-interior-bar-original-lut.raw",
+            "sha256": "21d0e13b567fdf917cdfff6240b8499b36631673394842ff3085a14952268d43"
+          },
+          "input": {
+            "event": 46315,
+            "resource": {
+              "id": "ResourceId::22837",
+              "name": "CameraSSSDiffuseLighting_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+              "format": "R11G11B10_FLOAT",
+              "view_format": "",
+              "size": [
+                1920,
+                1080,
+                1
+              ]
+            },
+            "file": "04-interior-bar-original-input.raw",
+            "sha256": "cdf3a6bc25b62d74b7c48da303cfe54dac3218ba29e3ad7a4a038e22373a6fe6"
+          },
+          "uber": {
+            "event": 46315,
+            "resource": {
+              "id": "ResourceId::22854",
+              "name": "SSSCameraFiltering_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+              "format": "R11G11B10_FLOAT",
+              "view_format": "",
+              "size": [
+                1920,
+                1080,
+                1
+              ]
+            },
+            "file": "04-interior-bar-original-uber.raw",
+            "sha256": "260d21561df50b59c7c1f75ab96eb086181ba14678ff59aaf2f827638c7c548b"
+          },
+          "final": {
+            "event": 46361,
+            "resource": {
+              "id": "ResourceId::23993",
+              "name": "Bistro Final Color - 04-interior-bar",
+              "format": "R8G8B8A8_TYPELESS",
+              "view_format": "",
+              "size": [
+                1920,
+                1080,
+                1
+              ]
+            },
+            "file": "04-interior-bar-original-final.raw",
+            "sha256": "22a34f05ffb01c57d2167511af15283db5dbf44282fb79c54121d632d1779154"
+          }
+        },
+        "physical_exposure_receipt": [
+          0.00038580273394472897,
+          11.076814651489258
+        ]
+      },
+      "authored": {
+        "source": "D:\\bistro-lut-study\\04-interior-bar-authored.rdc",
+        "events": {
+          "UberPost": 46278,
+          "FinalPost": 46305,
+          "Final Blit (Dev Build Only)": 46324,
+          "FixedExposure": 28
+        },
+        "uber": {
+          "e": 46278,
+          "lutSlot": 4,
+          "reads": {
+            "0": {
+              "id": "ResourceId::23015",
+              "name": "CameraColor_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+              "format": "R11G11B10_FLOAT",
+              "view_format": "R11G11B10_FLOAT",
+              "size": [
+                1920,
+                1080,
+                1
+              ]
+            },
+            "1": {
+              "id": "ResourceId::16032",
+              "name": "Black Texture2DArray",
+              "format": "R8G8B8A8_SRGB",
+              "view_format": "R8G8B8A8_SRGB",
+              "size": [
+                1,
+                1,
+                1
+              ]
+            },
+            "2": {
+              "id": "ResourceId::8945",
+              "name": "UnityBlack",
+              "format": "R8G8B8A8_SRGB",
+              "view_format": "R8G8B8A8_SRGB",
+              "size": [
+                4,
+                4,
+                1
+              ]
+            },
+            "3": {
+              "id": "ResourceId::22693",
+              "name": "Chromatic Aberration Spectral LUT",
+              "format": "R8G8B8A8_SRGB",
+              "view_format": "R8G8B8A8_SRGB",
+              "size": [
+                3,
+                1,
+                1
+              ]
+            },
+            "4": {
+              "id": "ResourceId::15195",
+              "name": "GradingAndTonemappingLUT_32x32x32_R16G16B16A16_SFloat_Tex3D",
+              "format": "R16G16B16A16_TYPELESS",
+              "view_format": "R16G16B16A16_FLOAT",
+              "size": [
+                32,
+                32,
+                32
+              ]
+            },
+            "5": {
+              "id": "ResourceId::8945",
+              "name": "UnityBlack",
+              "format": "R8G8B8A8_SRGB",
+              "view_format": "R8G8B8A8_SRGB",
+              "size": [
+                4,
+                4,
+                1
+              ]
+            }
+          },
+          "writes": {
+            "0": {
+              "id": "ResourceId::22980",
+              "name": "CameraSSSDiffuseLighting_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+              "format": "R11G11B10_FLOAT",
+              "view_format": "R11G11B10_FLOAT",
+              "size": [
+                1920,
+                1080,
+                1
+              ]
+            }
+          }
+        },
+        "exports": {
+          "lut": {
+            "event": 46278,
+            "resource": {
+              "id": "ResourceId::15195",
+              "name": "GradingAndTonemappingLUT_32x32x32_R16G16B16A16_SFloat_Tex3D",
+              "format": "R16G16B16A16_TYPELESS",
+              "view_format": "",
+              "size": [
+                32,
+                32,
+                32
+              ]
+            },
+            "file": "04-interior-bar-authored-lut.raw",
+            "sha256": "21d0e13b567fdf917cdfff6240b8499b36631673394842ff3085a14952268d43"
+          },
+          "input": {
+            "event": 46278,
+            "resource": {
+              "id": "ResourceId::23015",
+              "name": "CameraColor_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+              "format": "R11G11B10_FLOAT",
+              "view_format": "",
+              "size": [
+                1920,
+                1080,
+                1
+              ]
+            },
+            "file": "04-interior-bar-authored-input.raw",
+            "sha256": "beffe4c71f2242bc239e069e0383c505fb2bd4c6dc541c02d7b86b567f886920"
+          },
+          "uber": {
+            "event": 46278,
+            "resource": {
+              "id": "ResourceId::22980",
+              "name": "CameraSSSDiffuseLighting_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+              "format": "R11G11B10_FLOAT",
+              "view_format": "",
+              "size": [
+                1920,
+                1080,
+                1
+              ]
+            },
+            "file": "04-interior-bar-authored-uber.raw",
+            "sha256": "02cc8837212b439db39e4125b2cf0c3e1950fcb5eb3c73fdc1e586007e772678"
+          },
+          "final": {
+            "event": 46324,
+            "resource": {
+              "id": "ResourceId::23554",
+              "name": "Bistro Final Color - 04-interior-bar-authored",
+              "format": "R8G8B8A8_TYPELESS",
+              "view_format": "",
+              "size": [
+                1920,
+                1080,
+                1
+              ]
+            },
+            "file": "04-interior-bar-authored-final.raw",
+            "sha256": "b3781814bd437819ed5a117281e1e01252e6f520830cd20a50ea2626aecf62a3"
+          }
+        },
+        "physical_exposure_receipt": [
+          0.00038580273394472897,
+          11.076814651489258
+        ]
+      },
+      "neutral": {
+        "source": "D:\\bistro-lut-study\\04-interior-bar-neutral.rdc",
+        "events": {
+          "UberPost": 46278,
+          "FinalPost": 46305,
+          "Final Blit (Dev Build Only)": 46324,
+          "FixedExposure": 28
+        },
+        "uber": {
+          "e": 46278,
+          "lutSlot": 4,
+          "reads": {
+            "0": {
+              "id": "ResourceId::23015",
+              "name": "CameraColor_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+              "format": "R11G11B10_FLOAT",
+              "view_format": "R11G11B10_FLOAT",
+              "size": [
+                1920,
+                1080,
+                1
+              ]
+            },
+            "1": {
+              "id": "ResourceId::16032",
+              "name": "Black Texture2DArray",
+              "format": "R8G8B8A8_SRGB",
+              "view_format": "R8G8B8A8_SRGB",
+              "size": [
+                1,
+                1,
+                1
+              ]
+            },
+            "2": {
+              "id": "ResourceId::8945",
+              "name": "UnityBlack",
+              "format": "R8G8B8A8_SRGB",
+              "view_format": "R8G8B8A8_SRGB",
+              "size": [
+                4,
+                4,
+                1
+              ]
+            },
+            "3": {
+              "id": "ResourceId::22693",
+              "name": "Chromatic Aberration Spectral LUT",
+              "format": "R8G8B8A8_SRGB",
+              "view_format": "R8G8B8A8_SRGB",
+              "size": [
+                3,
+                1,
+                1
+              ]
+            },
+            "4": {
+              "id": "ResourceId::15195",
+              "name": "GradingAndTonemappingLUT_32x32x32_R16G16B16A16_SFloat_Tex3D",
+              "format": "R16G16B16A16_TYPELESS",
+              "view_format": "R16G16B16A16_FLOAT",
+              "size": [
+                32,
+                32,
+                32
+              ]
+            },
+            "5": {
+              "id": "ResourceId::8945",
+              "name": "UnityBlack",
+              "format": "R8G8B8A8_SRGB",
+              "view_format": "R8G8B8A8_SRGB",
+              "size": [
+                4,
+                4,
+                1
+              ]
+            }
+          },
+          "writes": {
+            "0": {
+              "id": "ResourceId::22980",
+              "name": "CameraSSSDiffuseLighting_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+              "format": "R11G11B10_FLOAT",
+              "view_format": "R11G11B10_FLOAT",
+              "size": [
+                1920,
+                1080,
+                1
+              ]
+            }
+          }
+        },
+        "exports": {
+          "lut": {
+            "event": 46278,
+            "resource": {
+              "id": "ResourceId::15195",
+              "name": "GradingAndTonemappingLUT_32x32x32_R16G16B16A16_SFloat_Tex3D",
+              "format": "R16G16B16A16_TYPELESS",
+              "view_format": "",
+              "size": [
+                32,
+                32,
+                32
+              ]
+            },
+            "file": "04-interior-bar-neutral-lut.raw",
+            "sha256": "738efa88f570e4d2bebd4e0314e7f0500a0490293c48146e374b253643cff058"
+          },
+          "input": {
+            "event": 46278,
+            "resource": {
+              "id": "ResourceId::23015",
+              "name": "CameraColor_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+              "format": "R11G11B10_FLOAT",
+              "view_format": "",
+              "size": [
+                1920,
+                1080,
+                1
+              ]
+            },
+            "file": "04-interior-bar-neutral-input.raw",
+            "sha256": "15acbba3550073dddf72eda18c17ff5f18caf8f28a642334ee0536f139569e93"
+          },
+          "uber": {
+            "event": 46278,
+            "resource": {
+              "id": "ResourceId::22980",
+              "name": "CameraSSSDiffuseLighting_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+              "format": "R11G11B10_FLOAT",
+              "view_format": "",
+              "size": [
+                1920,
+                1080,
+                1
+              ]
+            },
+            "file": "04-interior-bar-neutral-uber.raw",
+            "sha256": "b44eb8d0bd788690b69e35604f7fc60b71610c2114e3cd6fe451fdf7bbde7cee"
+          },
+          "final": {
+            "event": 46324,
+            "resource": {
+              "id": "ResourceId::23881",
+              "name": "Bistro Final Color - 04-interior-bar-neutral",
+              "format": "R8G8B8A8_TYPELESS",
+              "view_format": "",
+              "size": [
+                1920,
+                1080,
+                1
+              ]
+            },
+            "file": "04-interior-bar-neutral-final.raw",
+            "sha256": "ddc0ea8b4137d0b885c2143e3c7ffcc07ca972c8789a9097cad81cde64871566"
+          }
+        },
+        "physical_exposure_receipt": [
+          0.00038580273394472897,
+          11.076814651489258
+        ]
+      },
+      "original_final_bindings": {
+        "FinalPost": {
+          "event": 46342,
+          "reads": [
+            [
+              "SSSCameraFiltering_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+              "R11G11B10_FLOAT",
+              "ResourceId::22854"
+            ],
+            [
+              "Thin01",
+              "A8_UNORM",
+              "ResourceId::8671"
+            ],
+            [
+              "DBuffer0_1920x1080_R8G8B8A8_SRGB_Tex2DArray_Dynamic",
+              "R8G8B8A8_SRGB",
+              "ResourceId::22713"
+            ],
+            [
+              "White Texture2DArray",
+              "R8G8B8A8_SRGB",
+              "ResourceId::15866"
+            ]
+          ],
+          "writes": [
+            [
+              "Intermediate Postprocess buffer_1920x1080_B10G11R11_UFloatPack32_Tex2DArray",
+              "R11G11B10_FLOAT",
+              "ResourceId::22993"
+            ]
+          ]
+        },
+        "Final Blit (Dev Build Only)": {
+          "event": 46361,
+          "reads": [
+            [
+              "Intermediate Postprocess buffer_1920x1080_B10G11R11_UFloatPack32_Tex2DArray",
+              "R11G11B10_FLOAT",
+              "ResourceId::22993"
+            ]
+          ],
+          "writes": [
+            [
+              "Bistro Final Color - 04-interior-bar",
+              "R8G8B8A8_SRGB",
+              "ResourceId::23993"
+            ]
+          ]
+        }
+      }
+    }
+  },
+  "atlantis": {
+    "02": {
+      "source": "D:\\bistro-ssgi-design\\implementation\\rdc\\02-on-v4_frame37.rdc",
+      "event": 22371,
+      "exports": {
+        "hdr": {
+          "id": "ResourceId::8260",
+          "name": "ssgi_composition",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1080
+          ],
+          "sha": "b9640fc2ebaac5c7261cd6baa23469b334b503b369b6e486c18c1069255518fc",
+          "file": "atlantis-02-hdr.raw"
+        },
+        "sdr": {
+          "id": "ResourceId::3540",
+          "name": "Swapchain Image 3540",
+          "format": "B8G8R8A8_UNORM",
+          "size": [
+            1920,
+            1080
+          ],
+          "sha": "55cf4ee6c35976ac7aa6a6453bd4ce35afbe35f870e860c81fe0eb7721c9f133",
+          "file": "atlantis-02-sdr.raw"
+        }
+      },
+      "renderdoc_constants": {
+        "exposureMultiplier": [
+          4.287093162536621
+        ]
+      }
+    },
+    "04": {
+      "source": "D:\\bistro-ssgi-design\\implementation\\rdc\\04-on-v4_frame220.rdc",
+      "event": 20920,
+      "exports": {
+        "hdr": {
+          "id": "ResourceId::1390",
+          "name": "bloom_composite",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1080
+          ],
+          "sha": "67073b064cb79986edf61708d957e76183c2c2564af1a8e474c1aa0b4d371351",
+          "file": "atlantis-04-hdr.raw"
+        },
+        "sdr": {
+          "id": "ResourceId::1309",
+          "name": "Swapchain Image 1309",
+          "format": "B8G8R8A8_UNORM",
+          "size": [
+            1920,
+            1080
+          ],
+          "sha": "805bf8673bc2ab04cf5c5c6a784a0a17c2697d27d6d7bf177cd639e54416cd4b",
+          "file": "atlantis-04-sdr.raw"
+        }
+      },
+      "renderdoc_constants": {
+        "exposureMultiplier": [
+          1.148698329925537
+        ]
+      }
+    }
+  },
+  "generator": {
+    "authored": {
+      "source": "D:\\bistro-lut-study\\lut-generation\\02-vespa-authored.rdc",
+      "builder": {
+        "e": 11609,
+        "labels": [
+          "Camera.CustomRender",
+          "HDRenderPipelineRenderCamera",
+          "ExecuteRenderGraph",
+          "PostProcessing",
+          "ColorGradingLUTBuilder",
+          "ID3D11DeviceContext::Dispatch()"
+        ],
+        "dispatch": [
+          8,
+          8,
+          8
+        ],
+        "reads": {
+          "0": {
+            "id": "ResourceId::23112",
+            "name": "CurveTexture",
+            "format": "R16_FLOAT",
+            "view_format": "R16_FLOAT",
+            "size": [
+              128,
+              1,
+              1
+            ]
+          },
+          "1": {
+            "id": "ResourceId::23115",
+            "name": "CurveTexture",
+            "format": "R16_FLOAT",
+            "view_format": "R16_FLOAT",
+            "size": [
+              128,
+              1,
+              1
+            ]
+          },
+          "2": {
+            "id": "ResourceId::23118",
+            "name": "CurveTexture",
+            "format": "R16_FLOAT",
+            "view_format": "R16_FLOAT",
+            "size": [
+              128,
+              1,
+              1
+            ]
+          },
+          "3": {
+            "id": "ResourceId::23121",
+            "name": "CurveTexture",
+            "format": "R16_FLOAT",
+            "view_format": "R16_FLOAT",
+            "size": [
+              128,
+              1,
+              1
+            ]
+          },
+          "4": {
+            "id": "ResourceId::23124",
+            "name": "CurveTexture",
+            "format": "R16_FLOAT",
+            "view_format": "R16_FLOAT",
+            "size": [
+              128,
+              1,
+              1
+            ]
+          },
+          "5": {
+            "id": "ResourceId::23127",
+            "name": "CurveTexture",
+            "format": "R16_FLOAT",
+            "view_format": "R16_FLOAT",
+            "size": [
+              128,
+              1,
+              1
+            ]
+          },
+          "6": {
+            "id": "ResourceId::23133",
+            "name": "CurveTexture",
+            "format": "R16_FLOAT",
+            "view_format": "R16_FLOAT",
+            "size": [
+              128,
+              1,
+              1
+            ]
+          },
+          "7": {
+            "id": "ResourceId::23130",
+            "name": "CurveTexture",
+            "format": "R16_FLOAT",
+            "view_format": "R16_FLOAT",
+            "size": [
+              128,
+              1,
+              1
+            ]
+          }
+        },
+        "writes": {
+          "0": {
+            "id": "ResourceId::15195",
+            "name": "GradingAndTonemappingLUT_32x32x32_R16G16B16A16_SFloat_Tex3D",
+            "format": "R16G16B16A16_TYPELESS",
+            "view_format": "R16G16B16A16_FLOAT",
+            "size": [
+              32,
+              32,
+              32
+            ]
+          }
+        },
+        "shaderId": "ResourceId::23383"
+      },
+      "lut": {
+        "event": 11637,
+        "resource": {
+          "id": "ResourceId::15195",
+          "name": "GradingAndTonemappingLUT_32x32x32_R16G16B16A16_SFloat_Tex3D",
+          "format": "R16G16B16A16_TYPELESS",
+          "view_format": "",
+          "size": [
+            32,
+            32,
+            32
+          ]
+        },
+        "file": "02-vespa-authored-lut.raw",
+        "sha256": "21d0e13b567fdf917cdfff6240b8499b36631673394842ff3085a14952268d43"
+      },
+      "builder_asm_sha256": "6ee6969b055fbb788c925443b254d7ddc7c8f3fbca647dd3764af16df0e434be"
+    },
+    "neutral": {
+      "source": "D:\\bistro-lut-study\\lut-generation\\02-vespa-neutral.rdc",
+      "builder": {
+        "e": 11609,
+        "labels": [
+          "Camera.CustomRender",
+          "HDRenderPipelineRenderCamera",
+          "ExecuteRenderGraph",
+          "PostProcessing",
+          "ColorGradingLUTBuilder",
+          "ID3D11DeviceContext::Dispatch()"
+        ],
+        "dispatch": [
+          8,
+          8,
+          8
+        ],
+        "reads": {
+          "0": {
+            "id": "ResourceId::23112",
+            "name": "CurveTexture",
+            "format": "R16_FLOAT",
+            "view_format": "R16_FLOAT",
+            "size": [
+              128,
+              1,
+              1
+            ]
+          },
+          "1": {
+            "id": "ResourceId::23115",
+            "name": "CurveTexture",
+            "format": "R16_FLOAT",
+            "view_format": "R16_FLOAT",
+            "size": [
+              128,
+              1,
+              1
+            ]
+          },
+          "2": {
+            "id": "ResourceId::23118",
+            "name": "CurveTexture",
+            "format": "R16_FLOAT",
+            "view_format": "R16_FLOAT",
+            "size": [
+              128,
+              1,
+              1
+            ]
+          },
+          "3": {
+            "id": "ResourceId::23121",
+            "name": "CurveTexture",
+            "format": "R16_FLOAT",
+            "view_format": "R16_FLOAT",
+            "size": [
+              128,
+              1,
+              1
+            ]
+          },
+          "4": {
+            "id": "ResourceId::23124",
+            "name": "CurveTexture",
+            "format": "R16_FLOAT",
+            "view_format": "R16_FLOAT",
+            "size": [
+              128,
+              1,
+              1
+            ]
+          },
+          "5": {
+            "id": "ResourceId::23127",
+            "name": "CurveTexture",
+            "format": "R16_FLOAT",
+            "view_format": "R16_FLOAT",
+            "size": [
+              128,
+              1,
+              1
+            ]
+          },
+          "6": {
+            "id": "ResourceId::23133",
+            "name": "CurveTexture",
+            "format": "R16_FLOAT",
+            "view_format": "R16_FLOAT",
+            "size": [
+              128,
+              1,
+              1
+            ]
+          },
+          "7": {
+            "id": "ResourceId::23130",
+            "name": "CurveTexture",
+            "format": "R16_FLOAT",
+            "view_format": "R16_FLOAT",
+            "size": [
+              128,
+              1,
+              1
+            ]
+          }
+        },
+        "writes": {
+          "0": {
+            "id": "ResourceId::15195",
+            "name": "GradingAndTonemappingLUT_32x32x32_R16G16B16A16_SFloat_Tex3D",
+            "format": "R16G16B16A16_TYPELESS",
+            "view_format": "R16G16B16A16_FLOAT",
+            "size": [
+              32,
+              32,
+              32
+            ]
+          }
+        },
+        "shaderId": "ResourceId::23383"
+      },
+      "lut": {
+        "event": 11637,
+        "resource": {
+          "id": "ResourceId::15195",
+          "name": "GradingAndTonemappingLUT_32x32x32_R16G16B16A16_SFloat_Tex3D",
+          "format": "R16G16B16A16_TYPELESS",
+          "view_format": "",
+          "size": [
+            32,
+            32,
+            32
+          ]
+        },
+        "file": "02-vespa-neutral-lut.raw",
+        "sha256": "738efa88f570e4d2bebd4e0314e7f0500a0490293c48146e374b253643cff058"
+      },
+      "builder_asm_sha256": "6ee6969b055fbb788c925443b254d7ddc7c8f3fbca647dd3764af16df0e434be"
+    }
+  },
+  "measured_windows_gpu": false
+}

@@ -1,0 +1,24 @@
+{
+  "02": {
+    "hdr_difference": {
+      "mean": 0.0017003166722133756,
+      "p99": 0.01318657398223877,
+      "fraction_within_one_storage_ulp": 0.9746672453703704
+    },
+    "srgb8_mean_abs_code_value": 0.3700733024691358,
+    "chromatic_aberration": true,
+    "vignette": true,
+    "bloom": false
+  },
+  "04": {
+    "hdr_difference": {
+      "mean": 0.0006352166528813541,
+      "p99": 0.007122635841369629,
+      "fraction_within_one_storage_ulp": 0.9752732767489712
+    },
+    "srgb8_mean_abs_code_value": 0.2418230774176955,
+    "chromatic_aberration": true,
+    "vignette": true,
+    "bloom": false
+  }
+}
