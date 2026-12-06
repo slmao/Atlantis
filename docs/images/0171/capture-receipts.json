@@ -121,7 +121,6 @@
       "events": [
         {
           "event": 8987,
-          "name": "DispatchIndirect(<32640, 1, 1>)",
           "path": [
             "Camera.CustomRender",
             "HDRenderPipelineRenderCamera",
@@ -129,6 +128,7 @@
             "Deferred Lighting",
             "RenderDeferredLightingCompute"
           ],
+          "name": "DispatchIndirect(<32640, 1, 1>)",
           "read": [
             [
               0,
@@ -171,22 +171,6 @@
               [
                 "ResourceId::22930",
                 "LightList",
-                null
-              ]
-            ],
-            [
-              4,
-              [
-                "ResourceId::15375",
-                "Buffer-16-2816",
-                null
-              ]
-            ],
-            [
-              5,
-              [
-                "ResourceId::15378",
-                "Buffer-16-129024",
                 null
               ]
             ],
@@ -251,14 +235,6 @@
               ]
             ],
             [
-              11,
-              [
-                "ResourceId::16125",
-                "Buffer-16-112",
-                null
-              ]
-            ],
-            [
               12,
               [
                 "ResourceId::22979",
@@ -315,126 +291,6 @@
                   4096,
                   4096,
                   "R32_TYPELESS"
-                ]
-              ]
-            ],
-            [
-              17,
-              [
-                "ResourceId::15387",
-                "Buffer-16-30720",
-                null
-              ]
-            ],
-            [
-              18,
-              [
-                "ResourceId::15390",
-                "Buffer-16-104",
-                null
-              ]
-            ],
-            [
-              19,
-              [
-                "ResourceId::16108",
-                "Buffer-16-12",
-                null
-              ]
-            ],
-            [
-              20,
-              [
-                "ResourceId::16108",
-                "Buffer-16-12",
-                null
-              ]
-            ],
-            [
-              21,
-              [
-                "ResourceId::16108",
-                "Buffer-16-12",
-                null
-              ]
-            ],
-            [
-              22,
-              [
-                "ResourceId::16108",
-                "Buffer-16-12",
-                null
-              ]
-            ],
-            [
-              23,
-              [
-                "ResourceId::16111",
-                "Texture3D-494-1x1x1",
-                [
-                  1,
-                  1,
-                  "R8G8B8A8_SRGB"
-                ]
-              ]
-            ],
-            [
-              24,
-              [
-                "ResourceId::16111",
-                "Texture3D-494-1x1x1",
-                [
-                  1,
-                  1,
-                  "R8G8B8A8_SRGB"
-                ]
-              ]
-            ],
-            [
-              25,
-              [
-                "ResourceId::16111",
-                "Texture3D-494-1x1x1",
-                [
-                  1,
-                  1,
-                  "R8G8B8A8_SRGB"
-                ]
-              ]
-            ],
-            [
-              26,
-              [
-                "ResourceId::16111",
-                "Texture3D-494-1x1x1",
-                [
-                  1,
-                  1,
-                  "R8G8B8A8_SRGB"
-                ]
-              ]
-            ],
-            [
-              27,
-              [
-                "ResourceId::16111",
-                "Texture3D-494-1x1x1",
-                [
-                  1,
-                  1,
-                  "R8G8B8A8_SRGB"
-                ]
-              ]
-            ],
-            [
-              28,
-              [
-                "ResourceId::16111",
-                "Texture3D-494-1x1x1",
-                [
-                  1,
-                  1,
-                  "R8G8B8A8_SRGB"
                 ]
               ]
             ],
@@ -545,52 +401,10 @@
               ]
             ]
           ],
-          "color": [
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ]
-          ]
+          "color": []
         },
         {
           "event": 11366,
-          "name": "ID3D11DeviceContext::Draw()",
           "path": [
             "Camera.CustomRender",
             "HDRenderPipelineRenderCamera",
@@ -598,6 +412,7 @@
             "PostProcessing",
             "TemporalAntialiasing"
           ],
+          "name": "ID3D11DeviceContext::Draw()",
           "read": [
             [
               0,
@@ -671,47 +486,11 @@
                 1080,
                 "R11G11B10_FLOAT"
               ]
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
             ]
           ]
         },
         {
           "event": 11376,
-          "name": "ID3D11DeviceContext::Draw()",
           "path": [
             "Camera.CustomRender",
             "HDRenderPipelineRenderCamera",
@@ -719,6 +498,7 @@
             "PostProcessing",
             "TemporalAntialiasing"
           ],
+          "name": "ID3D11DeviceContext::Draw()",
           "read": [
             [
               0,
@@ -743,774 +523,11 @@
                 1080,
                 "R11G11B10_FLOAT"
               ]
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
             ]
           ]
         }
       ],
       "exposure_readback": [
-        {
-          "event": 8822,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 8822,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 8875,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 8875,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 8927,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 8927,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 8987,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 8987,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9048,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9048,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9108,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9108,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9171,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9171,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9237,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9237,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9298,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9298,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9360,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9360,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9421,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9421,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9485,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9485,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9552,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9552,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9612,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9612,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9673,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9673,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9733,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9733,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9796,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9796,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9862,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9862,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9922,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9922,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9983,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9983,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 10043,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 10043,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 10106,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 10106,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 10172,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 10172,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 10232,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 10232,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 10293,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 10293,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 10353,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 10353,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 10416,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 10416,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 10482,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 10482,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
         {
           "event": 10550,
           "read": [
@@ -1614,7 +631,6 @@
       "events": [
         {
           "event": 8811,
-          "name": "ID3D11DeviceContext::Dispatch()",
           "path": [
             "Camera.CustomRender",
             "HDRenderPipelineRenderCamera",
@@ -1622,6 +638,7 @@
             "SSGIPass",
             "SSGITrace"
           ],
+          "name": "ID3D11DeviceContext::Dispatch()",
           "read": [
             [
               0,
@@ -1682,14 +699,6 @@
                   "R32_TYPELESS"
                 ]
               ]
-            ],
-            [
-              5,
-              [
-                "ResourceId::15475",
-                "Buffer-16-120",
-                null
-              ]
             ]
           ],
           "write": [
@@ -1706,52 +715,10 @@
               ]
             ]
           ],
-          "color": [
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ]
-          ]
+          "color": []
         },
         {
           "event": 8860,
-          "name": "ID3D11DeviceContext::Dispatch()",
           "path": [
             "Camera.CustomRender",
             "HDRenderPipelineRenderCamera",
@@ -1759,6 +726,7 @@
             "SSGIPass",
             "SSGITrace"
           ],
+          "name": "ID3D11DeviceContext::Dispatch()",
           "read": [
             [
               0,
@@ -1805,14 +773,6 @@
               ]
             ],
             [
-              4,
-              [
-                "ResourceId::15381",
-                "Buffer-16-11520",
-                null
-              ]
-            ],
-            [
               5,
               [
                 "ResourceId::15320",
@@ -1822,14 +782,6 @@
                   4096,
                   "R11G11B10_FLOAT"
                 ]
-              ]
-            ],
-            [
-              6,
-              [
-                "ResourceId::16125",
-                "Buffer-16-112",
-                null
               ]
             ],
             [
@@ -1853,110 +805,6 @@
                   1920,
                   1080,
                   "R8G8B8A8_TYPELESS"
-                ]
-              ]
-            ],
-            [
-              9,
-              [
-                "ResourceId::16108",
-                "Buffer-16-12",
-                null
-              ]
-            ],
-            [
-              10,
-              [
-                "ResourceId::16108",
-                "Buffer-16-12",
-                null
-              ]
-            ],
-            [
-              11,
-              [
-                "ResourceId::16108",
-                "Buffer-16-12",
-                null
-              ]
-            ],
-            [
-              12,
-              [
-                "ResourceId::16108",
-                "Buffer-16-12",
-                null
-              ]
-            ],
-            [
-              13,
-              [
-                "ResourceId::16111",
-                "Texture3D-494-1x1x1",
-                [
-                  1,
-                  1,
-                  "R8G8B8A8_SRGB"
-                ]
-              ]
-            ],
-            [
-              14,
-              [
-                "ResourceId::16111",
-                "Texture3D-494-1x1x1",
-                [
-                  1,
-                  1,
-                  "R8G8B8A8_SRGB"
-                ]
-              ]
-            ],
-            [
-              15,
-              [
-                "ResourceId::16111",
-                "Texture3D-494-1x1x1",
-                [
-                  1,
-                  1,
-                  "R8G8B8A8_SRGB"
-                ]
-              ]
-            ],
-            [
-              16,
-              [
-                "ResourceId::16111",
-                "Texture3D-494-1x1x1",
-                [
-                  1,
-                  1,
-                  "R8G8B8A8_SRGB"
-                ]
-              ]
-            ],
-            [
-              17,
-              [
-                "ResourceId::16111",
-                "Texture3D-494-1x1x1",
-                [
-                  1,
-                  1,
-                  "R8G8B8A8_SRGB"
-                ]
-              ]
-            ],
-            [
-              18,
-              [
-                "ResourceId::16111",
-                "Texture3D-494-1x1x1",
-                [
-                  1,
-                  1,
-                  "R8G8B8A8_SRGB"
                 ]
               ]
             ],
@@ -2047,52 +895,10 @@
               ]
             ]
           ],
-          "color": [
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ]
-          ]
+          "color": []
         },
         {
           "event": 8887,
-          "name": "ID3D11DeviceContext::Dispatch()",
           "path": [
             "Camera.CustomRender",
             "HDRenderPipelineRenderCamera",
@@ -2100,6 +906,7 @@
             "SSGIPass",
             "TemporalFilter"
           ],
+          "name": "ID3D11DeviceContext::Dispatch()",
           "read": [
             [
               0,
@@ -2212,52 +1019,10 @@
               ]
             ]
           ],
-          "color": [
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ]
-          ]
+          "color": []
         },
         {
           "event": 8904,
-          "name": "ID3D11DeviceContext::Dispatch()",
           "path": [
             "Camera.CustomRender",
             "HDRenderPipelineRenderCamera",
@@ -2265,6 +1030,7 @@
             "SSGIPass",
             "TemporalFilter"
           ],
+          "name": "ID3D11DeviceContext::Dispatch()",
           "read": [
             [
               0,
@@ -2293,52 +1059,10 @@
               ]
             ]
           ],
-          "color": [
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ]
-          ]
+          "color": []
         },
         {
           "event": 8928,
-          "name": "ID3D11DeviceContext::Dispatch()",
           "path": [
             "Camera.CustomRender",
             "HDRenderPipelineRenderCamera",
@@ -2346,6 +1070,7 @@
             "SSGIPass",
             "DiffuseFilter"
           ],
+          "name": "ID3D11DeviceContext::Dispatch()",
           "read": [
             [
               0,
@@ -2394,14 +1119,6 @@
                   "R16G16B16A16_TYPELESS"
                 ]
               ]
-            ],
-            [
-              4,
-              [
-                "ResourceId::23540",
-                "Buffer-16-512",
-                null
-              ]
             ]
           ],
           "write": [
@@ -2418,52 +1135,10 @@
               ]
             ]
           ],
-          "color": [
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ]
-          ]
+          "color": []
         },
         {
           "event": 8955,
-          "name": "ID3D11DeviceContext::Dispatch()",
           "path": [
             "Camera.CustomRender",
             "HDRenderPipelineRenderCamera",
@@ -2471,6 +1146,7 @@
             "SSGIPass",
             "TemporalFilter"
           ],
+          "name": "ID3D11DeviceContext::Dispatch()",
           "read": [
             [
               0,
@@ -2583,52 +1259,10 @@
               ]
             ]
           ],
-          "color": [
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ]
-          ]
+          "color": []
         },
         {
           "event": 8972,
-          "name": "ID3D11DeviceContext::Dispatch()",
           "path": [
             "Camera.CustomRender",
             "HDRenderPipelineRenderCamera",
@@ -2636,6 +1270,7 @@
             "SSGIPass",
             "TemporalFilter"
           ],
+          "name": "ID3D11DeviceContext::Dispatch()",
           "read": [
             [
               0,
@@ -2664,52 +1299,10 @@
               ]
             ]
           ],
-          "color": [
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ]
-          ]
+          "color": []
         },
         {
           "event": 8996,
-          "name": "ID3D11DeviceContext::Dispatch()",
           "path": [
             "Camera.CustomRender",
             "HDRenderPipelineRenderCamera",
@@ -2717,6 +1310,7 @@
             "SSGIPass",
             "DiffuseFilter"
           ],
+          "name": "ID3D11DeviceContext::Dispatch()",
           "read": [
             [
               0,
@@ -2765,14 +1359,6 @@
                   "R16G16B16A16_TYPELESS"
                 ]
               ]
-            ],
-            [
-              4,
-              [
-                "ResourceId::23540",
-                "Buffer-16-512",
-                null
-              ]
             ]
           ],
           "write": [
@@ -2789,52 +1375,10 @@
               ]
             ]
           ],
-          "color": [
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ]
-          ]
+          "color": []
         },
         {
           "event": 9225,
-          "name": "DispatchIndirect(<32640, 1, 1>)",
           "path": [
             "Camera.CustomRender",
             "HDRenderPipelineRenderCamera",
@@ -2842,6 +1386,7 @@
             "Deferred Lighting",
             "RenderDeferredLightingCompute"
           ],
+          "name": "DispatchIndirect(<32640, 1, 1>)",
           "read": [
             [
               0,
@@ -2884,22 +1429,6 @@
               [
                 "ResourceId::22930",
                 "LightList",
-                null
-              ]
-            ],
-            [
-              4,
-              [
-                "ResourceId::15375",
-                "Buffer-16-2816",
-                null
-              ]
-            ],
-            [
-              5,
-              [
-                "ResourceId::15378",
-                "Buffer-16-129024",
                 null
               ]
             ],
@@ -2964,14 +1493,6 @@
               ]
             ],
             [
-              11,
-              [
-                "ResourceId::16125",
-                "Buffer-16-112",
-                null
-              ]
-            ],
-            [
               12,
               [
                 "ResourceId::22979",
@@ -3028,126 +1549,6 @@
                   4096,
                   4096,
                   "R32_TYPELESS"
-                ]
-              ]
-            ],
-            [
-              17,
-              [
-                "ResourceId::15387",
-                "Buffer-16-30720",
-                null
-              ]
-            ],
-            [
-              18,
-              [
-                "ResourceId::15390",
-                "Buffer-16-104",
-                null
-              ]
-            ],
-            [
-              19,
-              [
-                "ResourceId::16108",
-                "Buffer-16-12",
-                null
-              ]
-            ],
-            [
-              20,
-              [
-                "ResourceId::16108",
-                "Buffer-16-12",
-                null
-              ]
-            ],
-            [
-              21,
-              [
-                "ResourceId::16108",
-                "Buffer-16-12",
-                null
-              ]
-            ],
-            [
-              22,
-              [
-                "ResourceId::16108",
-                "Buffer-16-12",
-                null
-              ]
-            ],
-            [
-              23,
-              [
-                "ResourceId::16111",
-                "Texture3D-494-1x1x1",
-                [
-                  1,
-                  1,
-                  "R8G8B8A8_SRGB"
-                ]
-              ]
-            ],
-            [
-              24,
-              [
-                "ResourceId::16111",
-                "Texture3D-494-1x1x1",
-                [
-                  1,
-                  1,
-                  "R8G8B8A8_SRGB"
-                ]
-              ]
-            ],
-            [
-              25,
-              [
-                "ResourceId::16111",
-                "Texture3D-494-1x1x1",
-                [
-                  1,
-                  1,
-                  "R8G8B8A8_SRGB"
-                ]
-              ]
-            ],
-            [
-              26,
-              [
-                "ResourceId::16111",
-                "Texture3D-494-1x1x1",
-                [
-                  1,
-                  1,
-                  "R8G8B8A8_SRGB"
-                ]
-              ]
-            ],
-            [
-              27,
-              [
-                "ResourceId::16111",
-                "Texture3D-494-1x1x1",
-                [
-                  1,
-                  1,
-                  "R8G8B8A8_SRGB"
-                ]
-              ]
-            ],
-            [
-              28,
-              [
-                "ResourceId::16111",
-                "Texture3D-494-1x1x1",
-                [
-                  1,
-                  1,
-                  "R8G8B8A8_SRGB"
                 ]
               ]
             ],
@@ -3258,52 +1659,10 @@
               ]
             ]
           ],
-          "color": [
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ]
-          ]
+          "color": []
         },
         {
           "event": 11609,
-          "name": "ID3D11DeviceContext::Draw()",
           "path": [
             "Camera.CustomRender",
             "HDRenderPipelineRenderCamera",
@@ -3311,6 +1670,7 @@
             "PostProcessing",
             "TemporalAntialiasing"
           ],
+          "name": "ID3D11DeviceContext::Draw()",
           "read": [
             [
               0,
@@ -3384,47 +1744,11 @@
                 1080,
                 "R11G11B10_FLOAT"
               ]
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
             ]
           ]
         },
         {
           "event": 11619,
-          "name": "ID3D11DeviceContext::Draw()",
           "path": [
             "Camera.CustomRender",
             "HDRenderPipelineRenderCamera",
@@ -3432,6 +1756,7 @@
             "PostProcessing",
             "TemporalAntialiasing"
           ],
+          "name": "ID3D11DeviceContext::Draw()",
           "read": [
             [
               0,
@@ -3456,774 +1781,11 @@
                 1080,
                 "R11G11B10_FLOAT"
               ]
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
             ]
           ]
         }
       ],
       "exposure_readback": [
-        {
-          "event": 9060,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9060,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9113,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9113,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9165,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9165,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9225,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9225,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9286,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9286,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9346,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9346,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9409,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9409,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9475,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9475,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9536,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9536,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9598,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9598,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9659,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9659,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9723,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9723,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9790,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9790,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9850,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9850,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9911,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9911,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9971,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 9971,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 10034,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 10034,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 10100,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 10100,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 10160,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 10160,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 10221,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 10221,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 10281,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 10281,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 10344,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 10344,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 10410,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 10410,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 10470,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 10470,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 10531,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 10531,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 10591,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 10591,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 10654,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 10654,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 10720,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 10720,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
         {
           "event": 10788,
           "read": [
@@ -4340,7 +1902,6 @@
       "events": [
         {
           "event": 40717,
-          "name": "DispatchIndirect(<32640, 1, 1>)",
           "path": [
             "Camera.CustomRender",
             "HDRenderPipelineRenderCamera",
@@ -4348,6 +1909,7 @@
             "Deferred Lighting",
             "RenderDeferredLightingCompute"
           ],
+          "name": "DispatchIndirect(<32640, 1, 1>)",
           "read": [
             [
               0,
@@ -4390,22 +1952,6 @@
               [
                 "ResourceId::22930",
                 "LightList",
-                null
-              ]
-            ],
-            [
-              4,
-              [
-                "ResourceId::15375",
-                "Buffer-16-2816",
-                null
-              ]
-            ],
-            [
-              5,
-              [
-                "ResourceId::15378",
-                "Buffer-16-129024",
                 null
               ]
             ],
@@ -4470,14 +2016,6 @@
               ]
             ],
             [
-              11,
-              [
-                "ResourceId::16125",
-                "Buffer-16-112",
-                null
-              ]
-            ],
-            [
               12,
               [
                 "ResourceId::22979",
@@ -4534,126 +2072,6 @@
                   4096,
                   4096,
                   "R32_TYPELESS"
-                ]
-              ]
-            ],
-            [
-              17,
-              [
-                "ResourceId::15387",
-                "Buffer-16-30720",
-                null
-              ]
-            ],
-            [
-              18,
-              [
-                "ResourceId::15390",
-                "Buffer-16-104",
-                null
-              ]
-            ],
-            [
-              19,
-              [
-                "ResourceId::16108",
-                "Buffer-16-12",
-                null
-              ]
-            ],
-            [
-              20,
-              [
-                "ResourceId::16108",
-                "Buffer-16-12",
-                null
-              ]
-            ],
-            [
-              21,
-              [
-                "ResourceId::16108",
-                "Buffer-16-12",
-                null
-              ]
-            ],
-            [
-              22,
-              [
-                "ResourceId::16108",
-                "Buffer-16-12",
-                null
-              ]
-            ],
-            [
-              23,
-              [
-                "ResourceId::16111",
-                "Texture3D-494-1x1x1",
-                [
-                  1,
-                  1,
-                  "R8G8B8A8_SRGB"
-                ]
-              ]
-            ],
-            [
-              24,
-              [
-                "ResourceId::16111",
-                "Texture3D-494-1x1x1",
-                [
-                  1,
-                  1,
-                  "R8G8B8A8_SRGB"
-                ]
-              ]
-            ],
-            [
-              25,
-              [
-                "ResourceId::16111",
-                "Texture3D-494-1x1x1",
-                [
-                  1,
-                  1,
-                  "R8G8B8A8_SRGB"
-                ]
-              ]
-            ],
-            [
-              26,
-              [
-                "ResourceId::16111",
-                "Texture3D-494-1x1x1",
-                [
-                  1,
-                  1,
-                  "R8G8B8A8_SRGB"
-                ]
-              ]
-            ],
-            [
-              27,
-              [
-                "ResourceId::16111",
-                "Texture3D-494-1x1x1",
-                [
-                  1,
-                  1,
-                  "R8G8B8A8_SRGB"
-                ]
-              ]
-            ],
-            [
-              28,
-              [
-                "ResourceId::16111",
-                "Texture3D-494-1x1x1",
-                [
-                  1,
-                  1,
-                  "R8G8B8A8_SRGB"
                 ]
               ]
             ],
@@ -4764,52 +2182,10 @@
               ]
             ]
           ],
-          "color": [
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ]
-          ]
+          "color": []
         },
         {
           "event": 46056,
-          "name": "ID3D11DeviceContext::Draw()",
           "path": [
             "Camera.CustomRender",
             "HDRenderPipelineRenderCamera",
@@ -4817,6 +2193,7 @@
             "PostProcessing",
             "TemporalAntialiasing"
           ],
+          "name": "ID3D11DeviceContext::Draw()",
           "read": [
             [
               0,
@@ -4890,47 +2267,11 @@
                 1080,
                 "R11G11B10_FLOAT"
               ]
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
             ]
           ]
         },
         {
           "event": 46066,
-          "name": "ID3D11DeviceContext::Draw()",
           "path": [
             "Camera.CustomRender",
             "HDRenderPipelineRenderCamera",
@@ -4938,6 +2279,7 @@
             "PostProcessing",
             "TemporalAntialiasing"
           ],
+          "name": "ID3D11DeviceContext::Draw()",
           "read": [
             [
               0,
@@ -4962,774 +2304,11 @@
                 1080,
                 "R11G11B10_FLOAT"
               ]
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
             ]
           ]
         }
       ],
       "exposure_readback": [
-        {
-          "event": 40552,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 40552,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 40605,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 40605,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 40657,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 40657,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 40717,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 40717,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 40778,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 40778,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 40838,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 40838,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 40901,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 40901,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 40967,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 40967,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41028,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41028,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41090,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41090,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41151,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41151,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41215,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41215,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41282,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41282,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41342,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41342,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41403,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41403,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41463,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41463,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41526,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41526,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41592,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41592,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41652,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41652,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41713,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41713,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41773,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41773,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41836,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41836,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41902,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41902,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41962,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41962,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 42023,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 42023,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 42083,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 42083,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 42146,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 42146,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 42212,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 42212,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
         {
           "event": 42280,
           "read": [
@@ -5833,7 +2412,6 @@
       "events": [
         {
           "event": 40541,
-          "name": "ID3D11DeviceContext::Dispatch()",
           "path": [
             "Camera.CustomRender",
             "HDRenderPipelineRenderCamera",
@@ -5841,6 +2419,7 @@
             "SSGIPass",
             "SSGITrace"
           ],
+          "name": "ID3D11DeviceContext::Dispatch()",
           "read": [
             [
               0,
@@ -5901,14 +2480,6 @@
                   "R32_TYPELESS"
                 ]
               ]
-            ],
-            [
-              5,
-              [
-                "ResourceId::15475",
-                "Buffer-16-120",
-                null
-              ]
             ]
           ],
           "write": [
@@ -5925,52 +2496,10 @@
               ]
             ]
           ],
-          "color": [
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ]
-          ]
+          "color": []
         },
         {
           "event": 40590,
-          "name": "ID3D11DeviceContext::Dispatch()",
           "path": [
             "Camera.CustomRender",
             "HDRenderPipelineRenderCamera",
@@ -5978,6 +2507,7 @@
             "SSGIPass",
             "SSGITrace"
           ],
+          "name": "ID3D11DeviceContext::Dispatch()",
           "read": [
             [
               0,
@@ -6024,14 +2554,6 @@
               ]
             ],
             [
-              4,
-              [
-                "ResourceId::15381",
-                "Buffer-16-11520",
-                null
-              ]
-            ],
-            [
               5,
               [
                 "ResourceId::15320",
@@ -6041,14 +2563,6 @@
                   4096,
                   "R11G11B10_FLOAT"
                 ]
-              ]
-            ],
-            [
-              6,
-              [
-                "ResourceId::16125",
-                "Buffer-16-112",
-                null
               ]
             ],
             [
@@ -6072,110 +2586,6 @@
                   1920,
                   1080,
                   "R8G8B8A8_TYPELESS"
-                ]
-              ]
-            ],
-            [
-              9,
-              [
-                "ResourceId::16108",
-                "Buffer-16-12",
-                null
-              ]
-            ],
-            [
-              10,
-              [
-                "ResourceId::16108",
-                "Buffer-16-12",
-                null
-              ]
-            ],
-            [
-              11,
-              [
-                "ResourceId::16108",
-                "Buffer-16-12",
-                null
-              ]
-            ],
-            [
-              12,
-              [
-                "ResourceId::16108",
-                "Buffer-16-12",
-                null
-              ]
-            ],
-            [
-              13,
-              [
-                "ResourceId::16111",
-                "Texture3D-494-1x1x1",
-                [
-                  1,
-                  1,
-                  "R8G8B8A8_SRGB"
-                ]
-              ]
-            ],
-            [
-              14,
-              [
-                "ResourceId::16111",
-                "Texture3D-494-1x1x1",
-                [
-                  1,
-                  1,
-                  "R8G8B8A8_SRGB"
-                ]
-              ]
-            ],
-            [
-              15,
-              [
-                "ResourceId::16111",
-                "Texture3D-494-1x1x1",
-                [
-                  1,
-                  1,
-                  "R8G8B8A8_SRGB"
-                ]
-              ]
-            ],
-            [
-              16,
-              [
-                "ResourceId::16111",
-                "Texture3D-494-1x1x1",
-                [
-                  1,
-                  1,
-                  "R8G8B8A8_SRGB"
-                ]
-              ]
-            ],
-            [
-              17,
-              [
-                "ResourceId::16111",
-                "Texture3D-494-1x1x1",
-                [
-                  1,
-                  1,
-                  "R8G8B8A8_SRGB"
-                ]
-              ]
-            ],
-            [
-              18,
-              [
-                "ResourceId::16111",
-                "Texture3D-494-1x1x1",
-                [
-                  1,
-                  1,
-                  "R8G8B8A8_SRGB"
                 ]
               ]
             ],
@@ -6266,52 +2676,10 @@
               ]
             ]
           ],
-          "color": [
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ]
-          ]
+          "color": []
         },
         {
           "event": 40617,
-          "name": "ID3D11DeviceContext::Dispatch()",
           "path": [
             "Camera.CustomRender",
             "HDRenderPipelineRenderCamera",
@@ -6319,6 +2687,7 @@
             "SSGIPass",
             "TemporalFilter"
           ],
+          "name": "ID3D11DeviceContext::Dispatch()",
           "read": [
             [
               0,
@@ -6431,52 +2800,10 @@
               ]
             ]
           ],
-          "color": [
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ]
-          ]
+          "color": []
         },
         {
           "event": 40634,
-          "name": "ID3D11DeviceContext::Dispatch()",
           "path": [
             "Camera.CustomRender",
             "HDRenderPipelineRenderCamera",
@@ -6484,6 +2811,7 @@
             "SSGIPass",
             "TemporalFilter"
           ],
+          "name": "ID3D11DeviceContext::Dispatch()",
           "read": [
             [
               0,
@@ -6512,52 +2840,10 @@
               ]
             ]
           ],
-          "color": [
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ]
-          ]
+          "color": []
         },
         {
           "event": 40658,
-          "name": "ID3D11DeviceContext::Dispatch()",
           "path": [
             "Camera.CustomRender",
             "HDRenderPipelineRenderCamera",
@@ -6565,6 +2851,7 @@
             "SSGIPass",
             "DiffuseFilter"
           ],
+          "name": "ID3D11DeviceContext::Dispatch()",
           "read": [
             [
               0,
@@ -6613,14 +2900,6 @@
                   "R16G16B16A16_TYPELESS"
                 ]
               ]
-            ],
-            [
-              4,
-              [
-                "ResourceId::23540",
-                "Buffer-16-512",
-                null
-              ]
             ]
           ],
           "write": [
@@ -6637,52 +2916,10 @@
               ]
             ]
           ],
-          "color": [
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ]
-          ]
+          "color": []
         },
         {
           "event": 40685,
-          "name": "ID3D11DeviceContext::Dispatch()",
           "path": [
             "Camera.CustomRender",
             "HDRenderPipelineRenderCamera",
@@ -6690,6 +2927,7 @@
             "SSGIPass",
             "TemporalFilter"
           ],
+          "name": "ID3D11DeviceContext::Dispatch()",
           "read": [
             [
               0,
@@ -6802,52 +3040,10 @@
               ]
             ]
           ],
-          "color": [
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ]
-          ]
+          "color": []
         },
         {
           "event": 40702,
-          "name": "ID3D11DeviceContext::Dispatch()",
           "path": [
             "Camera.CustomRender",
             "HDRenderPipelineRenderCamera",
@@ -6855,6 +3051,7 @@
             "SSGIPass",
             "TemporalFilter"
           ],
+          "name": "ID3D11DeviceContext::Dispatch()",
           "read": [
             [
               0,
@@ -6883,52 +3080,10 @@
               ]
             ]
           ],
-          "color": [
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ]
-          ]
+          "color": []
         },
         {
           "event": 40726,
-          "name": "ID3D11DeviceContext::Dispatch()",
           "path": [
             "Camera.CustomRender",
             "HDRenderPipelineRenderCamera",
@@ -6936,6 +3091,7 @@
             "SSGIPass",
             "DiffuseFilter"
           ],
+          "name": "ID3D11DeviceContext::Dispatch()",
           "read": [
             [
               0,
@@ -6984,14 +3140,6 @@
                   "R16G16B16A16_TYPELESS"
                 ]
               ]
-            ],
-            [
-              4,
-              [
-                "ResourceId::23540",
-                "Buffer-16-512",
-                null
-              ]
             ]
           ],
           "write": [
@@ -7008,52 +3156,10 @@
               ]
             ]
           ],
-          "color": [
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ]
-          ]
+          "color": []
         },
         {
           "event": 40955,
-          "name": "DispatchIndirect(<32640, 1, 1>)",
           "path": [
             "Camera.CustomRender",
             "HDRenderPipelineRenderCamera",
@@ -7061,6 +3167,7 @@
             "Deferred Lighting",
             "RenderDeferredLightingCompute"
           ],
+          "name": "DispatchIndirect(<32640, 1, 1>)",
           "read": [
             [
               0,
@@ -7103,22 +3210,6 @@
               [
                 "ResourceId::22930",
                 "LightList",
-                null
-              ]
-            ],
-            [
-              4,
-              [
-                "ResourceId::15375",
-                "Buffer-16-2816",
-                null
-              ]
-            ],
-            [
-              5,
-              [
-                "ResourceId::15378",
-                "Buffer-16-129024",
                 null
               ]
             ],
@@ -7183,14 +3274,6 @@
               ]
             ],
             [
-              11,
-              [
-                "ResourceId::16125",
-                "Buffer-16-112",
-                null
-              ]
-            ],
-            [
               12,
               [
                 "ResourceId::22979",
@@ -7247,126 +3330,6 @@
                   4096,
                   4096,
                   "R32_TYPELESS"
-                ]
-              ]
-            ],
-            [
-              17,
-              [
-                "ResourceId::15387",
-                "Buffer-16-30720",
-                null
-              ]
-            ],
-            [
-              18,
-              [
-                "ResourceId::15390",
-                "Buffer-16-104",
-                null
-              ]
-            ],
-            [
-              19,
-              [
-                "ResourceId::16108",
-                "Buffer-16-12",
-                null
-              ]
-            ],
-            [
-              20,
-              [
-                "ResourceId::16108",
-                "Buffer-16-12",
-                null
-              ]
-            ],
-            [
-              21,
-              [
-                "ResourceId::16108",
-                "Buffer-16-12",
-                null
-              ]
-            ],
-            [
-              22,
-              [
-                "ResourceId::16108",
-                "Buffer-16-12",
-                null
-              ]
-            ],
-            [
-              23,
-              [
-                "ResourceId::16111",
-                "Texture3D-494-1x1x1",
-                [
-                  1,
-                  1,
-                  "R8G8B8A8_SRGB"
-                ]
-              ]
-            ],
-            [
-              24,
-              [
-                "ResourceId::16111",
-                "Texture3D-494-1x1x1",
-                [
-                  1,
-                  1,
-                  "R8G8B8A8_SRGB"
-                ]
-              ]
-            ],
-            [
-              25,
-              [
-                "ResourceId::16111",
-                "Texture3D-494-1x1x1",
-                [
-                  1,
-                  1,
-                  "R8G8B8A8_SRGB"
-                ]
-              ]
-            ],
-            [
-              26,
-              [
-                "ResourceId::16111",
-                "Texture3D-494-1x1x1",
-                [
-                  1,
-                  1,
-                  "R8G8B8A8_SRGB"
-                ]
-              ]
-            ],
-            [
-              27,
-              [
-                "ResourceId::16111",
-                "Texture3D-494-1x1x1",
-                [
-                  1,
-                  1,
-                  "R8G8B8A8_SRGB"
-                ]
-              ]
-            ],
-            [
-              28,
-              [
-                "ResourceId::16111",
-                "Texture3D-494-1x1x1",
-                [
-                  1,
-                  1,
-                  "R8G8B8A8_SRGB"
                 ]
               ]
             ],
@@ -7477,52 +3440,10 @@
               ]
             ]
           ],
-          "color": [
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ]
-          ]
+          "color": []
         },
         {
           "event": 46299,
-          "name": "ID3D11DeviceContext::Draw()",
           "path": [
             "Camera.CustomRender",
             "HDRenderPipelineRenderCamera",
@@ -7530,6 +3451,7 @@
             "PostProcessing",
             "TemporalAntialiasing"
           ],
+          "name": "ID3D11DeviceContext::Draw()",
           "read": [
             [
               0,
@@ -7603,47 +3525,11 @@
                 1080,
                 "R11G11B10_FLOAT"
               ]
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
             ]
           ]
         },
         {
           "event": 46309,
-          "name": "ID3D11DeviceContext::Draw()",
           "path": [
             "Camera.CustomRender",
             "HDRenderPipelineRenderCamera",
@@ -7651,6 +3537,7 @@
             "PostProcessing",
             "TemporalAntialiasing"
           ],
+          "name": "ID3D11DeviceContext::Draw()",
           "read": [
             [
               0,
@@ -7675,774 +3562,11 @@
                 1080,
                 "R11G11B10_FLOAT"
               ]
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
-            ],
-            [
-              "ResourceId::0",
-              null,
-              null
             ]
           ]
         }
       ],
       "exposure_readback": [
-        {
-          "event": 40790,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 40790,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 40843,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 40843,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 40895,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 40895,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 40955,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 40955,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41016,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41016,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41076,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41076,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41139,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41139,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41205,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41205,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41266,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41266,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41328,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41328,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41389,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41389,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41453,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41453,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41520,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41520,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41580,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41580,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41641,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41641,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41701,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41701,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41764,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41764,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41830,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41830,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41890,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41890,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41951,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 41951,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 42011,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 42011,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 42074,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 42074,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 42140,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 42140,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 42200,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 42200,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 42261,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 42261,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 42321,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 42321,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 42384,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 42384,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 42450,
-          "read": [
-            "ResourceId::16083",
-            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
-        {
-          "event": 42450,
-          "read": [
-            "ResourceId::16091",
-            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
-            [
-              1,
-              1,
-              "R32G32_TYPELESS"
-            ]
-          ],
-          "hex": "9145ca39a23a3141"
-        },
         {
           "event": 42518,
           "read": [
