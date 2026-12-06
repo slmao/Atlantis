@@ -46,6 +46,7 @@ struct Camera {
   CameraFog fog;      // Plan 0043: trailing, so existing Camera{...} inits stay valid
   CameraBloom bloom;  // Plan 0044: trailing, likewise
   CameraShadowGrade shadowGrade;
+  bool ambientOcclusion = false;
 };
 
 }  // namespace atlantis::world

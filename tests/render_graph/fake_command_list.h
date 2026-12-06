@@ -94,14 +94,17 @@ struct RecordedShadowMapBindTexture {
 // so ResourceBinding::target has something concrete to point at.
 class FakeRenderTarget final : public atlantis::rhi::RenderTarget {
  public:
-  explicit FakeRenderTarget(std::string_view label) : label_(label) {}
+  explicit FakeRenderTarget(std::string_view label, bool sampleable = false)
+      : label_(label), sampleable_(sampleable) {}
 
   [[nodiscard]] atlantis::rhi::Extent2D extent() const override { return atlantis::rhi::Extent2D{1, 1}; }
   [[nodiscard]] atlantis::rhi::Format format() const override { return atlantis::rhi::Format::Bgra8Unorm; }
+  [[nodiscard]] bool isSampleable() const noexcept override { return sampleable_; }
   [[nodiscard]] std::string_view label() const { return label_; }
 
  private:
   std::string label_;
+  bool sampleable_;
 };
 
 // Also usable as a bindable depth "Texture" stand-in in tests -- carries

@@ -265,6 +265,7 @@ add_subdirectory(shaders/shadow_cast)
 # Plan 0044 Milestone 1 (ADR-0092): the three bloom shader pairs --
 # unconditional production content, declared before src/runtime for the
 # same add_dependencies()-ordering reason.
+add_subdirectory(shaders/ambient_occlusion)
 add_subdirectory(shaders/bloom_downsample)
 add_subdirectory(shaders/bloom_upsample)
 add_subdirectory(shaders/bloom_composite)

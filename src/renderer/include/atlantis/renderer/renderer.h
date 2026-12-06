@@ -33,6 +33,31 @@ struct FrameEndStates {
 inline constexpr std::uint32_t kLocalShadowTileSize = 512;
 inline constexpr rhi::Extent2D kLocalShadowExtent{3 * kLocalShadowTileSize, 2 * kLocalShadowTileSize};
 
+struct AmbientOcclusionReceiver {
+  rhi::Pipeline* pipeline = nullptr;
+  std::uint32_t binding = 0;
+};
+
+struct AmbientOcclusionConstants {
+  std::array<float, 4> projection;
+  std::array<std::uint32_t, 2> extent;
+  std::array<std::uint32_t, 2> padding{};
+};
+static_assert(sizeof(AmbientOcclusionConstants) == 32);
+
+struct AmbientOcclusionInput {
+  rhi::ShadowMap& depth;
+  rhi::RenderTarget& halfVisibility;
+  rhi::RenderTarget& visibility;
+  rhi::Pipeline& cameraDepth;
+  rhi::Pipeline& evaluate;
+  rhi::Pipeline& resolve;
+  rhi::Sampler& sampler;
+  AmbientOcclusionConstants constants;
+  std::span<const AmbientOcclusionReceiver> receivers;
+  std::span<const std::uint32_t> depthCasters;
+};
+
 struct ShadowGradeOutput {
   rhi::Pipeline* pipeline;
   float strength;
@@ -198,7 +223,8 @@ class Renderer {
                  std::span<const DrawItem> shadowCasterDrawItems,
                  const std::optional<std::array<float, 3>>& cameraWorldPosition = std::nullopt,
                  const BloomInput* bloom = nullptr, const LocalShadowInput* localShadow = nullptr,
-                 const PlanarReflectionInput* planar = nullptr, const ShadowGradeOutput* shadowGrade = nullptr);
+                 const PlanarReflectionInput* planar = nullptr, const ShadowGradeOutput* shadowGrade = nullptr,
+                 const AmbientOcclusionInput* ambientOcclusion = nullptr);
 
   // Records a capture-only color and depth pass, leaving color ready for readback.
   // The caller owns and settles the command list and its bindings (ADR-0194).

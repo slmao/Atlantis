@@ -10,8 +10,7 @@ namespace atlantis::rhi {
 // it (ADR-0003). Frame-scoped: valid from the acquireNextTarget() call
 // that vended it until the matching present() call consumes it -- using
 // it outside that window is a lifetime precondition violation, not a
-// guaranteed-detectable error. Write-only this round: no method here (or
-// on CommandList) ever reads its prior contents. Held exclusively behind
+// guaranteed-detectable error. Presentation targets remain write-only. Held exclusively behind
 // std::unique_ptr<RenderTarget> (ADR-0014's mechanism); not copyable.
 // Not internally thread-safe; caller-thread-only (ADR-0004).
 class RenderTarget {
@@ -20,6 +19,8 @@ class RenderTarget {
 
   [[nodiscard]] virtual Extent2D extent() const = 0;
   [[nodiscard]] virtual Format format() const = 0;
+  // Sampled offscreen borrows can also serve as shader inputs (ADR-0212).
+  [[nodiscard]] virtual bool isSampleable() const noexcept { return false; }
 };
 
 }  // namespace atlantis::rhi

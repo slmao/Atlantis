@@ -128,6 +128,8 @@ TEST_CASE("authoring: the queries read the document", "[authoring][session]") {
   CHECK(c.activeCamera().value() == entity(1));
 
   CHECK(c.getProperty(address(kCameraNode, kCamera, field("Camera", "fovYRadians"))).value() == ac::PropertyValue{1.0f});
+  CHECK(c.getProperty(address(kCameraNode, kCamera, field("Camera", "ambientOcclusion"))).value() ==
+        ac::PropertyValue{atlantis::world::access::EnumValue{0}});
   // A nested leaf, addressed under its node component (Spec 0049 R7).
   CHECK(c.getProperty(address(kCameraNode, kCamera, field("CameraFog", "density"))).value() ==
         ac::PropertyValue{0.125f});
@@ -146,7 +148,8 @@ TEST_CASE("authoring: the queries read the document", "[authoring][session]") {
   std::vector<std::string_view> names;
   for (const auto& type : c.schema()) names.push_back(type.name);
   std::sort(names.begin(), names.end());
-  CHECK(names == std::vector<std::string_view>{"asset_system::scene::Camera",
+  CHECK(names == std::vector<std::string_view>{"asset_system::scene::AmbientOcclusionSwitch",
+      "asset_system::scene::Camera",
       "asset_system::scene::CameraBloom", "asset_system::scene::CameraFog", "asset_system::scene::CameraShadowGrade",
       "asset_system::scene::Light", "asset_system::scene::LightKind", "asset_system::scene::LocalShadowSwitch",
       "asset_system::scene::PlanarReflectionSwitch", "asset_system::scene::Renderable",

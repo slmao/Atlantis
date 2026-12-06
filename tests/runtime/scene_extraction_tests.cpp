@@ -1370,3 +1370,14 @@ TEST_CASE("Planar reflection projects offscreen geometry through the pane and cl
   const float fromScreen = (primaryNdc + 1.0f) * 960.0f * uv[0] + uv[2];
   CHECK(std::abs(fromScreen - (panePoint[0] / panePoint[3] + 1.0f) * .5f) < .0001f);
 }
+
+TEST_CASE("Camera frustum culling keeps bounds that intersect a clip plane") {
+  using namespace atlantis::runtime;
+  const CameraMatrices camera{identityMatrix(), perspectiveMatrix(1.0f, 1.5f, .1f, 80)};
+  const auto clip = cameraViewProjection(camera);
+  const auto model = identityMatrix();
+  CHECK_FALSE(overlapsPlanarFrustum(clip, model, {-1, -1, 1}, {1, 1, 2}));
+  CHECK_FALSE(overlapsPlanarFrustum(clip, model, {4, -1, -2}, {5, 1, -1}));
+  CHECK(overlapsPlanarFrustum(clip, model, {-.1f, -.1f, -.2f}, {.1f, .1f, 0}));
+  CHECK(overlapsPlanarFrustum(clip, model, {-5, -1, -2}, {5, 1, -1}));
+}

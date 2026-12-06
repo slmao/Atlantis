@@ -1,0 +1,26 @@
+{
+  "main:src/renderer/src/renderer.cpp": {
+    "before": "9c4b9beb2b53d049572d91cd6345ecd346565e8dc92ebfd71094792306c67ee6",
+    "diagnostic": "ddcd86ba3fc27a051f4510995db0bf668d819e9378871acdbe1dbdf875ec93aa"
+  },
+  "main:src/runtime/src/runtime_application.cpp": {
+    "before": "f526c9bb6b0e7573f4dbfe5e533d23bc6a2689c7ead92783171dd61963c240fb",
+    "diagnostic": "dba82fd7fb1c3c16f156c576e3f1c5be641ce215f9db3a328957e8a3d6eed045"
+  },
+  "head:src/renderer/src/renderer.cpp": {
+    "before": "955550c8eae7f2ac77e9a7e6b3dd926dc936405b514c812cbee10d2d25276c8c",
+    "diagnostic": "ecc5c192a05ef2c3eecb0b0df88d802be29b71c5a844b3fc65c6ee80fd150cbe"
+  },
+  "head:src/runtime/src/runtime_application.cpp": {
+    "before": "db8680743ac9ec56e08f6b75090ec5af9774468098df8d8d0e93a2372749bcec",
+    "diagnostic": "ca500d49bc1a8b80d4247ac78142267ff5a693b4b1fecc289f54c8a86b9a5f8a"
+  },
+  "main:src/runtime/benchmark_report.cpp": {
+    "before": "0e809ba689519ab407e9b513bc58224eb7bb18956b1ad0c42fd06ebd2bca6554",
+    "diagnostic": "2b65e92264ac3c20fe2374557fdde0000033ad5ff219829f5b8404b23d4b201a"
+  },
+  "head:src/runtime/benchmark_report.cpp": {
+    "before": "0e809ba689519ab407e9b513bc58224eb7bb18956b1ad0c42fd06ebd2bca6554",
+    "diagnostic": "2b65e92264ac3c20fe2374557fdde0000033ad5ff219829f5b8404b23d4b201a"
+  }
+}

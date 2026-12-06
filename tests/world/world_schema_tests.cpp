@@ -198,7 +198,7 @@ TEST_CASE("world schema: CameraBloom", "[world][schema]") {
 }
 
 TEST_CASE("world schema: Camera", "[world][schema]") {
-  [[maybe_unused]] const auto& [fovYRadians, nearZ, farZ, exposureCompensationEv, fog, bloom, shadowGrade] = Camera{};
+  [[maybe_unused]] const auto& [fovYRadians, nearZ, farZ, exposureCompensationEv, fog, bloom, shadowGrade, ambientOcclusion] = Camera{};
   const TypeDescriptor& type = requireType("world::Camera");
   CHECK(type.fields.size() == 7);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, fovYRadians), kComponent);

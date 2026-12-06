@@ -155,6 +155,7 @@ struct Cooked {
       d.nearZ = c.nearZ;
       d.farZ = c.farZ;
       d.exposureCompensationEv = c.exposureCompensationEv;
+      d.ambientOcclusion = c.ambientOcclusion == scene::AmbientOcclusionSwitch::On;
       d.fog = {c.fog.color[0], c.fog.color[1], c.fog.color[2], c.fog.density, c.fog.height, c.fog.heightFalloff,
                c.fog.maxOpacity};
       d.bloom = {c.bloom.strength, c.bloom.threshold};
@@ -204,7 +205,7 @@ struct Cooked {
          same(a.fog.height, b.fog.height) && same(a.fog.heightFalloff, b.fog.heightFalloff) &&
          same(a.fog.maxOpacity, b.fog.maxOpacity) && same(a.bloom.strength, b.bloom.strength) &&
          same(a.bloom.threshold, b.bloom.threshold) &&
-         a.shadowGrade.enabled == b.shadowGrade.enabled && same(a.shadowGrade.strength, b.shadowGrade.strength) &&
+         a.ambientOcclusion == b.ambientOcclusion && a.shadowGrade.enabled == b.shadowGrade.enabled && same(a.shadowGrade.strength, b.shadowGrade.strength) &&
          same(a.shadowGrade.lower, b.shadowGrade.lower) && same(a.shadowGrade.upper, b.shadowGrade.upper);
 }
 
@@ -381,6 +382,8 @@ struct FieldCase {
       FieldCase{kC, "farZ", kCameraNode, 48, 1,
           [](scene::AuthoringScene& s, [[maybe_unused]] std::size_t c, float v) { s.nodes[kCameraNode].camera->farZ = v; },
           [](scene::AuthoringScene& s) { s.nodes[kCameraNode].camera->farZ = 128.0f; }, nonFinite},
+      FieldCase{kC, "ambientOcclusion", kCameraNode, 0, 0, nullptr,
+          [](scene::AuthoringScene& s) { s.nodes[kCameraNode].camera->ambientOcclusion = scene::AmbientOcclusionSwitch::On; }, {}},
       FieldCase{kC, "exposureCompensationEv", kCameraNode, 52, 1,
           [](scene::AuthoringScene& s, [[maybe_unused]] std::size_t c, float v) { s.nodes[kCameraNode].camera->exposureCompensationEv = v; },
           [](scene::AuthoringScene& s) { s.nodes[kCameraNode].camera->exposureCompensationEv = -3.5f; }, nonFinite},

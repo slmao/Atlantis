@@ -40,10 +40,13 @@ inline constexpr std::uint32_t kSceneLocalShadowArtifactSchemaVersion = 9;
 inline constexpr std::uint32_t kScenePlanarReflectionArtifactSchemaVersion = 10;
 inline constexpr std::uint32_t kSceneShadowGradeArtifactSchemaVersion = 11;
 inline constexpr std::uint32_t kSceneShadowDepthOffsetArtifactSchemaVersion = 12;
+inline constexpr std::uint32_t kSceneAmbientOcclusionArtifactSchemaVersion = 13;
 [[nodiscard]] constexpr std::uint32_t sceneArtifactSchema(bool hasEnvironment, bool hasLocalShadow,
                                                             bool hasPlanarReflection = false,
                                                             bool hasShadowGrade = false,
-                                                            bool hasShadowDepthOffset = false) noexcept {
+                                                            bool hasShadowDepthOffset = false,
+                                                            bool hasAmbientOcclusion = false) noexcept {
+  if (hasAmbientOcclusion) return kSceneAmbientOcclusionArtifactSchemaVersion;
   if (hasShadowDepthOffset) return kSceneShadowDepthOffsetArtifactSchemaVersion;
   if (hasShadowGrade) return kSceneShadowGradeArtifactSchemaVersion;
   if (hasPlanarReflection) return kScenePlanarReflectionArtifactSchemaVersion;
@@ -54,7 +57,7 @@ inline constexpr std::uint32_t kSceneShadowDepthOffsetArtifactSchemaVersion = 12
 // artifact format projects -- see scene::kSemanticVersion. Independent of
 // the format version above: a layout-only change leaves it alone.
 // Spec 0069: semantic2 projects authoring names away; format7 bytes are unchanged.
-inline constexpr std::uint32_t kSceneArtifactSemanticVersion = 6;
+inline constexpr std::uint32_t kSceneArtifactSemanticVersion = 7;
 inline constexpr std::size_t kSceneArtifactHeaderSizeBytes = 24;
 // position(12) + rotation(12) + scale(12) + has_camera(4) +
 // fov_y/near_z/far_z(12) + exposure_compensation_ev(4) +

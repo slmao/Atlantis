@@ -1,0 +1,360 @@
+{
+  "03-failure.stdout.txt": {
+    "peak_bytes": 11550720,
+    "peak_1920x1080_bytes": 11550720,
+    "window_1920x1080_bytes": 11550720,
+    "end_bytes": 0,
+    "records": [
+      {
+        "bytes": 2113536,
+        "width": 952,
+        "height": 495,
+        "name": "ao_half_visibility"
+      },
+      {
+        "bytes": 7897088,
+        "width": 1904,
+        "height": 990,
+        "name": "ao_visibility"
+      },
+      {
+        "bytes": 2637824,
+        "width": 960,
+        "height": 540,
+        "name": "ao_half_visibility"
+      },
+      {
+        "bytes": 8912896,
+        "width": 1920,
+        "height": 1080,
+        "name": "ao_visibility"
+      },
+      {
+        "bytes": 2637824,
+        "width": 960,
+        "height": 540,
+        "name": "ao_half_visibility"
+      },
+      {
+        "bytes": 8912896,
+        "width": 1920,
+        "height": 1080,
+        "name": "ao_visibility"
+      },
+      {
+        "bytes": 2637824,
+        "width": 960,
+        "height": 540,
+        "name": "ao_half_visibility"
+      },
+      {
+        "bytes": 8912896,
+        "width": 1920,
+        "height": 1080,
+        "name": "ao_visibility"
+      }
+    ]
+  },
+  "03-off.stdout.txt": {
+    "peak_bytes": 0,
+    "peak_1920x1080_bytes": 0,
+    "window_1920x1080_bytes": 0,
+    "end_bytes": 0,
+    "records": []
+  },
+  "03-on.stdout.txt": {
+    "peak_bytes": 41582624,
+    "peak_1920x1080_bytes": 41582624,
+    "window_1920x1080_bytes": 20791312,
+    "end_bytes": 20791312,
+    "records": [
+      {
+        "bytes": 8060944,
+        "width": 1904,
+        "height": 990,
+        "name": "ao_camera_depth"
+      },
+      {
+        "bytes": 2113536,
+        "width": 952,
+        "height": 495,
+        "name": "ao_half_visibility"
+      },
+      {
+        "bytes": 7897088,
+        "width": 1904,
+        "height": 990,
+        "name": "ao_visibility"
+      },
+      {
+        "bytes": 9240592,
+        "width": 1920,
+        "height": 1080,
+        "name": "ao_camera_depth"
+      },
+      {
+        "bytes": 2637824,
+        "width": 960,
+        "height": 540,
+        "name": "ao_half_visibility"
+      },
+      {
+        "bytes": 8912896,
+        "width": 1920,
+        "height": 1080,
+        "name": "ao_visibility"
+      },
+      {
+        "bytes": 9240592,
+        "width": 1920,
+        "height": 1080,
+        "name": "ao_camera_depth"
+      },
+      {
+        "bytes": 2637824,
+        "width": 960,
+        "height": 540,
+        "name": "ao_half_visibility"
+      },
+      {
+        "bytes": 8912896,
+        "width": 1920,
+        "height": 1080,
+        "name": "ao_visibility"
+      },
+      {
+        "bytes": 9240592,
+        "width": 1920,
+        "height": 1080,
+        "name": "ao_camera_depth"
+      },
+      {
+        "bytes": 2637824,
+        "width": 960,
+        "height": 540,
+        "name": "ao_half_visibility"
+      },
+      {
+        "bytes": 8912896,
+        "width": 1920,
+        "height": 1080,
+        "name": "ao_visibility"
+      },
+      {
+        "bytes": 9240592,
+        "width": 1919,
+        "height": 1079,
+        "name": "ao_camera_depth"
+      },
+      {
+        "bytes": 2637824,
+        "width": 960,
+        "height": 540,
+        "name": "ao_half_visibility"
+      },
+      {
+        "bytes": 8912896,
+        "width": 1919,
+        "height": 1079,
+        "name": "ao_visibility"
+      },
+      {
+        "bytes": 9240592,
+        "width": 1919,
+        "height": 1079,
+        "name": "ao_camera_depth"
+      },
+      {
+        "bytes": 2637824,
+        "width": 960,
+        "height": 540,
+        "name": "ao_half_visibility"
+      },
+      {
+        "bytes": 8912896,
+        "width": 1919,
+        "height": 1079,
+        "name": "ao_visibility"
+      }
+    ]
+  },
+  "04-failure.stdout.txt": {
+    "peak_bytes": 11550720,
+    "peak_1920x1080_bytes": 11550720,
+    "window_1920x1080_bytes": 11550720,
+    "end_bytes": 0,
+    "records": [
+      {
+        "bytes": 2113536,
+        "width": 952,
+        "height": 495,
+        "name": "ao_half_visibility"
+      },
+      {
+        "bytes": 7897088,
+        "width": 1904,
+        "height": 990,
+        "name": "ao_visibility"
+      },
+      {
+        "bytes": 2637824,
+        "width": 960,
+        "height": 540,
+        "name": "ao_half_visibility"
+      },
+      {
+        "bytes": 8912896,
+        "width": 1920,
+        "height": 1080,
+        "name": "ao_visibility"
+      },
+      {
+        "bytes": 2637824,
+        "width": 960,
+        "height": 540,
+        "name": "ao_half_visibility"
+      },
+      {
+        "bytes": 8912896,
+        "width": 1920,
+        "height": 1080,
+        "name": "ao_visibility"
+      },
+      {
+        "bytes": 2637824,
+        "width": 960,
+        "height": 540,
+        "name": "ao_half_visibility"
+      },
+      {
+        "bytes": 8912896,
+        "width": 1920,
+        "height": 1080,
+        "name": "ao_visibility"
+      }
+    ]
+  },
+  "04-off.stdout.txt": {
+    "peak_bytes": 0,
+    "peak_1920x1080_bytes": 0,
+    "window_1920x1080_bytes": 0,
+    "end_bytes": 0,
+    "records": []
+  },
+  "04-on.stdout.txt": {
+    "peak_bytes": 41582624,
+    "peak_1920x1080_bytes": 41582624,
+    "window_1920x1080_bytes": 20791312,
+    "end_bytes": 20791312,
+    "records": [
+      {
+        "bytes": 8060944,
+        "width": 1904,
+        "height": 990,
+        "name": "ao_camera_depth"
+      },
+      {
+        "bytes": 2113536,
+        "width": 952,
+        "height": 495,
+        "name": "ao_half_visibility"
+      },
+      {
+        "bytes": 7897088,
+        "width": 1904,
+        "height": 990,
+        "name": "ao_visibility"
+      },
+      {
+        "bytes": 9240592,
+        "width": 1920,
+        "height": 1080,
+        "name": "ao_camera_depth"
+      },
+      {
+        "bytes": 2637824,
+        "width": 960,
+        "height": 540,
+        "name": "ao_half_visibility"
+      },
+      {
+        "bytes": 8912896,
+        "width": 1920,
+        "height": 1080,
+        "name": "ao_visibility"
+      },
+      {
+        "bytes": 9240592,
+        "width": 1920,
+        "height": 1080,
+        "name": "ao_camera_depth"
+      },
+      {
+        "bytes": 2637824,
+        "width": 960,
+        "height": 540,
+        "name": "ao_half_visibility"
+      },
+      {
+        "bytes": 8912896,
+        "width": 1920,
+        "height": 1080,
+        "name": "ao_visibility"
+      },
+      {
+        "bytes": 9240592,
+        "width": 1920,
+        "height": 1080,
+        "name": "ao_camera_depth"
+      },
+      {
+        "bytes": 2637824,
+        "width": 960,
+        "height": 540,
+        "name": "ao_half_visibility"
+      },
+      {
+        "bytes": 8912896,
+        "width": 1920,
+        "height": 1080,
+        "name": "ao_visibility"
+      },
+      {
+        "bytes": 9240592,
+        "width": 1919,
+        "height": 1079,
+        "name": "ao_camera_depth"
+      },
+      {
+        "bytes": 2637824,
+        "width": 960,
+        "height": 540,
+        "name": "ao_half_visibility"
+      },
+      {
+        "bytes": 8912896,
+        "width": 1919,
+        "height": 1079,
+        "name": "ao_visibility"
+      },
+      {
+        "bytes": 9240592,
+        "width": 1919,
+        "height": 1079,
+        "name": "ao_camera_depth"
+      },
+      {
+        "bytes": 2637824,
+        "width": 960,
+        "height": 540,
+        "name": "ao_half_visibility"
+      },
+      {
+        "bytes": 8912896,
+        "width": 1919,
+        "height": 1079,
+        "name": "ao_visibility"
+      }
+    ]
+  }
+}

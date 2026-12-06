@@ -69,6 +69,9 @@ class ValidatedSceneData {
   [[nodiscard]] bool hasShadowDepthOffset() const noexcept {
     return std::ranges::any_of(nodes_, [](const auto& node) { return node.light && node.light->shadowDepthOffset != 0.0f; });
   }
+  [[nodiscard]] bool hasAmbientOcclusion() const noexcept {
+    return std::ranges::any_of(nodes_, [](const auto& node) { return node.camera && node.camera->ambientOcclusion; });
+  }
   [[nodiscard]] bool hasShadowGrade() const noexcept {
     return std::ranges::any_of(nodes_, [](const auto& node) { return node.camera && !node.camera->shadowGrade.isDefault(); });
   }

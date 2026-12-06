@@ -143,6 +143,26 @@ Sampler2D<float4> occlusionSampler;
 #endif
 
 static const float kPointLightDistanceEpsilon = 1e-4;
+#if defined(ATLANTIS_SCREEN_AO)
+#if defined(ATLANTIS_METALLIC_ROUGHNESS)
+#define ATLANTIS_AO_MR_TEXTURES 1
+#else
+#define ATLANTIS_AO_MR_TEXTURES 0
+#endif
+#if defined(ATLANTIS_OCCLUSION)
+#define ATLANTIS_AO_MATERIAL_TEXTURES 1
+#else
+#define ATLANTIS_AO_MATERIAL_TEXTURES 0
+#endif
+#if defined(ATLANTIS_LOCAL_SHADOW)
+#define ATLANTIS_AO_SHADOW_TEXTURES 1
+#else
+#define ATLANTIS_AO_SHADOW_TEXTURES 0
+#endif
+[[vk::binding(7 + ATLANTIS_AO_MR_TEXTURES + ATLANTIS_AO_MATERIAL_TEXTURES + ATLANTIS_AO_SHADOW_TEXTURES, 0)]]
+Sampler2D<float4> screenAoSampler;
+#endif
+
 static const float kPi = 3.14159265358979323846;
 static const float kMinAlpha = 1e-3;
 static const float kMinDot = 1e-4;
@@ -384,10 +404,22 @@ float4 fragmentMain(Varying input) : SV_Target {
     float2 dfg = dfgLutSampler.Sample(float2(NdotV, roughness)).rg;
     float3 specularIbl = prefiltered * (F0 * dfg.x + dfg.y);
 #endif
+#if defined(ATLANTIS_SCREEN_AO)
+#ifdef ATLANTIS_OCCLUSION
+    float materialAo = occlusionSampler.Sample(input.uv).r;
+#else
+    float materialAo = 1.0;
+#endif
+    uint width, height;
+    screenAoSampler.GetDimensions(width, height);
+    float visibility = screenAoSampler.SampleLevel(input.position.xy / float2(width, height), 0).r;
+    accumulated += min(materialAo, lerp(1.0, visibility, ATLANTIS_SCREEN_AO_STRENGTH)) * diffuseIbl + materialAo * specularIbl;
+#else
 #ifdef ATLANTIS_OCCLUSION
     accumulated += occlusionSampler.Sample(input.uv).r * (diffuseIbl + specularIbl);
 #else
     accumulated += diffuseIbl + specularIbl;
+#endif
 #endif
 
     // Plan 0041 Milestone 2 (Spec 0041 R6, ADR-0089 Decision 3): self-lit
