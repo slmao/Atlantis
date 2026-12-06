@@ -1,0 +1,6 @@
+﻿Capture,Area,Composition,Position X,Position Y,Position Z,Target X,Target Y,Target Z,Vertical FOV (degrees)
+01-corner-overlook.rdc,Exterior,街角俯瞰,14,8,12,-3,3,1.5,37
+02-vespa.rdc,Exterior,蓝色踏板车,10.51,1.834,4.55,6.8,1.8,-2.8,26
+03-terrace-arcade.rdc,Exterior,露台与拱廊,3.7,2,15.3,-13,3.5,10,38
+04-interior-bar.rdc,Interior,室内吧台,-7.5,3.45,1.6,-10.1,2,-5,46
+05-interior-dining.rdc,Interior,室内用餐区,-12.6,2.65,2.7,-4.8,2.4,-3.1,47

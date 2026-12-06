@@ -1,0 +1,8 @@
+shot 2 frame 18 reset=False jitterIndex=34
+shot 2 frame 48 reset=False jitterIndex=64
+shot 2 frame 90 reset=False jitterIndex=106
+shot 3 frame 18 reset=False jitterIndex=34
+shot 3 frame 48 reset=False jitterIndex=64
+shot 3 frame 90 reset=False jitterIndex=106
+cut destination first reset=True jitterIndex=0
+fresh destination first reset=True jitterIndex=0

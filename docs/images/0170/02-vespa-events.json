@@ -1,0 +1,344 @@
+{
+  "markers": [
+    [
+      4770,
+      [
+        "Camera.CustomRender",
+        "HDRenderPipelineRenderCamera",
+        "ExecuteRenderGraph",
+        "CameraMotionVectors"
+      ]
+    ],
+    [
+      4782,
+      [
+        "Camera.CustomRender",
+        "HDRenderPipelineRenderCamera",
+        "ExecuteRenderGraph",
+        "CameraMotionVectors",
+        "ID3DUserDefinedAnnotation::EndEvent()"
+      ]
+    ],
+    [
+      11583,
+      [
+        "Camera.CustomRender",
+        "HDRenderPipelineRenderCamera",
+        "ExecuteRenderGraph",
+        "PostProcessing",
+        "CustomPostProcessBeforeTAA"
+      ]
+    ],
+    [
+      11584,
+      [
+        "Camera.CustomRender",
+        "HDRenderPipelineRenderCamera",
+        "ExecuteRenderGraph",
+        "PostProcessing",
+        "CustomPostProcessBeforeTAA",
+        "ID3DUserDefinedAnnotation::EndEvent()"
+      ]
+    ],
+    [
+      11585,
+      [
+        "Camera.CustomRender",
+        "HDRenderPipelineRenderCamera",
+        "ExecuteRenderGraph",
+        "PostProcessing",
+        "TemporalAntialiasing"
+      ]
+    ],
+    [
+      11623,
+      [
+        "Camera.CustomRender",
+        "HDRenderPipelineRenderCamera",
+        "ExecuteRenderGraph",
+        "PostProcessing",
+        "TemporalAntialiasing",
+        "ID3DUserDefinedAnnotation::EndEvent()"
+      ]
+    ]
+  ],
+  "events": [
+    {
+      "event": 4781,
+      "path": [
+        "Camera.CustomRender",
+        "HDRenderPipelineRenderCamera",
+        "ExecuteRenderGraph",
+        "CameraMotionVectors",
+        "ID3D11DeviceContext::Draw()"
+      ],
+      "srvs": [
+        {
+          "slot": 0,
+          "resource": "ResourceId::22706",
+          "name": "CameraDepthBufferMipChain_1920x1890_R32_SFloat_Tex2DArray_Dynamic",
+          "image": [
+            1920,
+            1890,
+            "R32_TYPELESS"
+          ]
+        }
+      ],
+      "uavs": [],
+      "rts": [
+        {
+          "resource": "ResourceId::22756",
+          "name": "Motion Vectors_1920x1080_R16G16_SFloat_Tex2DArray_Dynamic",
+          "image": [
+            1920,
+            1080,
+            "R16G16_TYPELESS"
+          ]
+        },
+        {
+          "resource": "ResourceId::0",
+          "name": null,
+          "image": null
+        },
+        {
+          "resource": "ResourceId::0",
+          "name": null,
+          "image": null
+        },
+        {
+          "resource": "ResourceId::0",
+          "name": null,
+          "image": null
+        },
+        {
+          "resource": "ResourceId::0",
+          "name": null,
+          "image": null
+        },
+        {
+          "resource": "ResourceId::0",
+          "name": null,
+          "image": null
+        },
+        {
+          "resource": "ResourceId::0",
+          "name": null,
+          "image": null
+        },
+        {
+          "resource": "ResourceId::0",
+          "name": null,
+          "image": null
+        }
+      ],
+      "depth": {
+        "resource": "ResourceId::22688",
+        "name": "CameraDepthStencil_1920x1080_D32_SFloat_S8_UInt_Tex2DArray_Dynamic",
+        "image": [
+          1920,
+          1080,
+          "D32S8_TYPELESS"
+        ]
+      }
+    },
+    {
+      "event": 11611,
+      "path": [
+        "Camera.CustomRender",
+        "HDRenderPipelineRenderCamera",
+        "ExecuteRenderGraph",
+        "PostProcessing",
+        "TemporalAntialiasing",
+        "ID3D11DeviceContext::Draw()"
+      ],
+      "srvs": [
+        {
+          "slot": 0,
+          "resource": "ResourceId::22756",
+          "name": "Motion Vectors_1920x1080_R16G16_SFloat_Tex2DArray_Dynamic",
+          "image": [
+            1920,
+            1080,
+            "R16G16_TYPELESS"
+          ]
+        },
+        {
+          "slot": 1,
+          "resource": "ResourceId::22706",
+          "name": "CameraDepthBufferMipChain_1920x1890_R32_SFloat_Tex2DArray_Dynamic",
+          "image": [
+            1920,
+            1890,
+            "R32_TYPELESS"
+          ]
+        },
+        {
+          "slot": 2,
+          "resource": "ResourceId::22872",
+          "name": "CameraColor_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+          "image": [
+            1920,
+            1080,
+            "R11G11B10_FLOAT"
+          ]
+        },
+        {
+          "slot": 3,
+          "resource": "ResourceId::22522",
+          "name": "Main Camera TAA History 0_1920x1080_B10G11R11_UFloatPack32_Tex2DArray",
+          "image": [
+            1920,
+            1080,
+            "R11G11B10_FLOAT"
+          ]
+        }
+      ],
+      "uavs": [
+        {
+          "slot": 0,
+          "resource": "ResourceId::22529",
+          "name": "Main Camera TAA History 1_1920x1080_B10G11R11_UFloatPack32_Tex2DArray",
+          "image": [
+            1920,
+            1080,
+            "R11G11B10_FLOAT"
+          ]
+        }
+      ],
+      "rts": [
+        {
+          "resource": "ResourceId::22837",
+          "name": "CameraSSSDiffuseLighting_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+          "image": [
+            1920,
+            1080,
+            "R11G11B10_FLOAT"
+          ]
+        },
+        {
+          "resource": "ResourceId::0",
+          "name": null,
+          "image": null
+        },
+        {
+          "resource": "ResourceId::0",
+          "name": null,
+          "image": null
+        },
+        {
+          "resource": "ResourceId::0",
+          "name": null,
+          "image": null
+        },
+        {
+          "resource": "ResourceId::0",
+          "name": null,
+          "image": null
+        },
+        {
+          "resource": "ResourceId::0",
+          "name": null,
+          "image": null
+        },
+        {
+          "resource": "ResourceId::0",
+          "name": null,
+          "image": null
+        },
+        {
+          "resource": "ResourceId::0",
+          "name": null,
+          "image": null
+        }
+      ],
+      "depth": {
+        "resource": "ResourceId::22688",
+        "name": "CameraDepthStencil_1920x1080_D32_SFloat_S8_UInt_Tex2DArray_Dynamic",
+        "image": [
+          1920,
+          1080,
+          "D32S8_TYPELESS"
+        ]
+      }
+    },
+    {
+      "event": 11621,
+      "path": [
+        "Camera.CustomRender",
+        "HDRenderPipelineRenderCamera",
+        "ExecuteRenderGraph",
+        "PostProcessing",
+        "TemporalAntialiasing",
+        "ID3D11DeviceContext::Draw()"
+      ],
+      "srvs": [
+        {
+          "slot": 0,
+          "resource": "ResourceId::22872",
+          "name": "CameraColor_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+          "image": [
+            1920,
+            1080,
+            "R11G11B10_FLOAT"
+          ]
+        }
+      ],
+      "uavs": [],
+      "rts": [
+        {
+          "resource": "ResourceId::22837",
+          "name": "CameraSSSDiffuseLighting_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+          "image": [
+            1920,
+            1080,
+            "R11G11B10_FLOAT"
+          ]
+        },
+        {
+          "resource": "ResourceId::0",
+          "name": null,
+          "image": null
+        },
+        {
+          "resource": "ResourceId::0",
+          "name": null,
+          "image": null
+        },
+        {
+          "resource": "ResourceId::0",
+          "name": null,
+          "image": null
+        },
+        {
+          "resource": "ResourceId::0",
+          "name": null,
+          "image": null
+        },
+        {
+          "resource": "ResourceId::0",
+          "name": null,
+          "image": null
+        },
+        {
+          "resource": "ResourceId::0",
+          "name": null,
+          "image": null
+        },
+        {
+          "resource": "ResourceId::0",
+          "name": null,
+          "image": null
+        }
+      ],
+      "depth": {
+        "resource": "ResourceId::22688",
+        "name": "CameraDepthStencil_1920x1080_D32_SFloat_S8_UInt_Tex2DArray_Dynamic",
+        "image": [
+          1920,
+          1080,
+          "D32S8_TYPELESS"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "ResourceId::15927": {
+    "name": "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
+    "format": "R32G32_TYPELESS",
+    "raw": "9145ca39a23a3141",
+    "values": [
+      0.00038580273394472897,
+      11.076814651489258
+    ]
+  },
+  "ResourceId::15935": {
+    "name": "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
+    "format": "R32G32_TYPELESS",
+    "raw": "9145ca39a23a3141",
+    "values": [
+      0.00038580273394472897,
+      11.076814651489258
+    ]
+  }
+}
