@@ -1,0 +1,3709 @@
+{
+  "unity": "6000.3.30f1 2fdaaa454674",
+  "hdrp": "17.3.0 eb479e583536",
+  "api": "Direct3D11",
+  "capture_helper": {
+    "digest": "cd0c73fc15015626e13aa19f1ea4549085b41c9c0cc3b7bba5c42f3aed9a9ac9",
+    "path": "D:\\bistro-ssgi-design\\BistroSsgiCapture.cs"
+  },
+  "mode": "GlobalIllumination.enable override, RayMarching; all other SSGI settings from profile",
+  "capture_count": 56,
+  "check_indices": [
+    32,
+    40,
+    48,
+    56
+  ],
+  "camera": [
+    {
+      "Capture": "02-vespa.rdc",
+      "Area": "Exterior",
+      "Composition": "蓝色踏板车",
+      "Position X": "10.51",
+      "Position Y": "1.834",
+      "Position Z": "4.55",
+      "Target X": "6.8",
+      "Target Y": "1.8",
+      "Target Z": "-2.8",
+      "Vertical FOV (degrees)": "26"
+    },
+    {
+      "Capture": "04-interior-bar.rdc",
+      "Area": "Interior",
+      "Composition": "室内吧台",
+      "Position X": "-7.5",
+      "Position Y": "3.45",
+      "Position Z": "1.6",
+      "Target X": "-10.1",
+      "Target Y": "2",
+      "Target Z": "-5",
+      "Vertical FOV (degrees)": "46"
+    }
+  ],
+  "settings": "Unity=6000.3.30f1 AA=TemporalAntialiasing VolumeMask=1 ExposureFixedEV=11.0768147 DoF=False lens=0.1,100",
+  "fresh_camera_projection": "02-vespa-ssgi-off render=1920x1080 fov=26 sensor=(24.89, 18.67) gate=Vertical physical=True projection=2.43646\t0.00000\t0.00000\t0.00000\n0.00000\t4.33148\t0.00000\t0.00000\n0.00000\t0.00000\t-1.00200\t-0.20020\n0.00000\t0.00000\t-1.00000\t0.00000\n\n02-vespa-ssgi-on render=1920x1080 fov=26 sensor=(24.89, 18.67) gate=Vertical physical=True projection=2.43646\t0.00000\t0.00000\t0.00000\n0.00000\t4.33148\t0.00000\t0.00000\n0.00000\t0.00000\t-1.00200\t-0.20020\n0.00000\t0.00000\t-1.00000\t0.00000\n\n04-interior-bar-ssgi-off render=1920x1080 fov=46 sensor=(24.89, 18.67) gate=Vertical physical=True projection=1.32517\t0.00000\t0.00000\t0.00000\n0.00000\t2.35585\t0.00000\t0.00000\n0.00000\t0.00000\t-1.00200\t-0.20020\n0.00000\t0.00000\t-1.00000\t0.00000\n\n04-interior-bar-ssgi-on render=1920x1080 fov=46 sensor=(24.89, 18.67) gate=Vertical physical=True projection=1.32517\t0.00000\t0.00000\t0.00000\n0.00000\t2.35585\t0.00000\t0.00000\n0.00000\t0.00000\t-1.00200\t-0.20020\n0.00000\t0.00000\t-1.00000\t0.00000\n\n",
+  "interior_fills": {
+    "tint": [
+      1,
+      0.85,
+      0.71
+    ],
+    "shadows": "Soft",
+    "lights": [
+      {
+        "position": [
+          -6.3,
+          4.25,
+          -7.2
+        ],
+        "range": 12,
+        "intensity": 1900
+      },
+      {
+        "position": [
+          -7.4,
+          4.3,
+          -0.8
+        ],
+        "range": 13,
+        "intensity": 2450
+      },
+      {
+        "position": [
+          -11.7,
+          4.3,
+          1.5
+        ],
+        "range": 13,
+        "intensity": 2650
+      },
+      {
+        "position": [
+          -9,
+          4.05,
+          -12.4
+        ],
+        "range": 10,
+        "intensity": 1650
+      }
+    ]
+  },
+  "unity_inputs": {
+    "Assets/Main.unity": "aaf9620cb4a01312c637ca865f818b1d4f0fd7d1858d34f65b42a9d169021c34",
+    "Assets/Volumes/Lighting.asset": "1bc52ad2a3d2c9fb672260921ae28208ed7f8ebffa1abca64f896ad018d45d62",
+    "Assets/Volumes/Lens.asset": "cb785e32f3569161ea526605cf6be5a9ed8774229557b63167a409a17feacfd6",
+    "Assets/Volumes/Sky.asset": "df80c634f5fce16da87f01fcd34bb0f1c0025bd424223ca0034fe2c7855222ad",
+    "Packages/packages-lock.json": "86b7c5b2faa3c28d7dc511bb2c95d4abc6fd2a01e3e28cfdcbb9b87059df3102"
+  },
+  "atlantis": {
+    "main": "7f48e634",
+    "compiled": "086fae893cc88899486c99ad09fe15a19c86ff24",
+    "binary_sha256": "2589de63f88b60fcb26d7a1caef29ddb16e40c013763ce4bbccd9ae41cdcc68e",
+    "02": {
+      "fixture_path": "D:\\bistro-ssgi-design\\atlantis-02-fixture.scene.txt",
+      "fixture_sha256": "8b75c45995de9cfb62b6eef6e41bfb5c825545efd98d9a992c93991b7a6cf1ac",
+      "png_sha256": "ab29e8953a034fd879c746d909006cba54a8e5197339f2cc9a34f8e047b786c8",
+      "png_path": "D:\\bistro-ssgi-design\\atlantis-02.png"
+    },
+    "04": {
+      "fixture_path": "D:\\bistro-ssgi-design\\atlantis-04-fixture.scene.txt",
+      "fixture_sha256": "c93372e2f66e8f46f9145c4aeb4843b674268732f38580c80368784d0638078e",
+      "png_sha256": "a1091d127ad45ee8c704131ce292a662e0e67d95eb64681d62ac51b9c4d64cd9",
+      "png_path": "D:\\bistro-ssgi-design\\atlantis-04.png"
+    }
+  },
+  "frames": {
+    "02-vespa-ssgi-off": {
+      "rdc": "D:\\bistro-ssgi-design\\02-vespa-ssgi-off.rdc",
+      "capture_sha256": "764fb307f826a665d29f3c24864ff834c8531794abc12718c83b5025e0a37fb7",
+      "bytes": 787924525,
+      "png_sha256": "55e1d44aeb07eef9da32f2aeeb83adda78c8217df945b55da0410e4b0e5eca3b",
+      "events": [
+        {
+          "event": 8987,
+          "path": [
+            "Camera.CustomRender",
+            "HDRenderPipelineRenderCamera",
+            "ExecuteRenderGraph",
+            "Deferred Lighting",
+            "RenderDeferredLightingCompute"
+          ],
+          "name": "DispatchIndirect(<32640, 1, 1>)",
+          "read": [
+            [
+              0,
+              [
+                "ResourceId::22862",
+                "CameraDepthBufferMipChain_1920x1890_R32_SFloat_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1890,
+                  "R32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              1,
+              [
+                "ResourceId::16083",
+                "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
+                [
+                  1,
+                  1,
+                  "R32G32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              2,
+              [
+                "ResourceId::16091",
+                "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
+                [
+                  1,
+                  1,
+                  "R32G32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              3,
+              [
+                "ResourceId::22930",
+                "LightList",
+                null
+              ]
+            ],
+            [
+              6,
+              [
+                "ResourceId::15293",
+                "Cookie Atlas (Punctual Lights)_2048x2048_Mips_B10G11R11_UFloatPack32_Tex2D",
+                [
+                  2048,
+                  2048,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ],
+            [
+              7,
+              [
+                "ResourceId::15990",
+                "Black UInt Texture Array",
+                [
+                  1,
+                  1,
+                  "R32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              8,
+              [
+                "ResourceId::16017",
+                "Black Texture2DArray",
+                [
+                  1,
+                  1,
+                  "R8G8B8A8_SRGB"
+                ]
+              ]
+            ],
+            [
+              9,
+              [
+                "ResourceId::8943",
+                "UnityBlack",
+                [
+                  4,
+                  4,
+                  "R8G8B8A8_SRGB"
+                ]
+              ]
+            ],
+            [
+              10,
+              [
+                "ResourceId::16260",
+                "SkyboxCubemapConvolution",
+                [
+                  256,
+                  256,
+                  "R16G16B16A16_FLOAT"
+                ]
+              ]
+            ],
+            [
+              12,
+              [
+                "ResourceId::22979",
+                "Ambient Occlusion_1920x1080_R8_UNorm_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              13,
+              [
+                "ResourceId::16017",
+                "Black Texture2DArray",
+                [
+                  1,
+                  1,
+                  "R8G8B8A8_SRGB"
+                ]
+              ]
+            ],
+            [
+              14,
+              [
+                "ResourceId::15083",
+                "DefaultShadowTexture_1x1_Shadowmap",
+                [
+                  1,
+                  1,
+                  "R32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              15,
+              [
+                "ResourceId::15083",
+                "DefaultShadowTexture_1x1_Shadowmap",
+                [
+                  1,
+                  1,
+                  "R32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              16,
+              [
+                "ResourceId::22643",
+                "Cascade Shadow Map Atlas_4096x4096_Shadowmap",
+                [
+                  4096,
+                  4096,
+                  "R32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              29,
+              [
+                "ResourceId::22887",
+                "SSSBuffer_1920x1080_R8G8B8A8_SRGB_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R8G8B8A8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              30,
+              [
+                "ResourceId::22855",
+                "NormalBuffer_1920x1080_R8G8B8A8_UNorm_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R8G8B8A8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              31,
+              [
+                "ResourceId::22894",
+                "GBuffer2_1920x1080_R8G8B8A8_UNorm_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R8G8B8A8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              32,
+              [
+                "ResourceId::22900",
+                "GBuffer3_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ],
+            [
+              33,
+              [
+                "ResourceId::16022",
+                "White Texture2DArray",
+                [
+                  4,
+                  4,
+                  "R8G8B8A8_SRGB"
+                ]
+              ]
+            ],
+            [
+              34,
+              [
+                "ResourceId::15286",
+                "preIntegratedFGD_GGXAndDisneyDiffuse_64x64_A2B10G10R10_UNormPack32",
+                [
+                  64,
+                  64,
+                  "R10G10B10A2_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              35,
+              [
+                "ResourceId::22844",
+                "CameraDepthStencil_1920x1080_D32_SFloat_S8_UInt_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "D32S8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              36,
+              [
+                "ResourceId::22933",
+                "TileList",
+                null
+              ]
+            ]
+          ],
+          "write": [
+            [
+              0,
+              [
+                "ResourceId::22986",
+                "CameraColor_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ]
+          ],
+          "color": []
+        },
+        {
+          "event": 11366,
+          "path": [
+            "Camera.CustomRender",
+            "HDRenderPipelineRenderCamera",
+            "ExecuteRenderGraph",
+            "PostProcessing",
+            "TemporalAntialiasing"
+          ],
+          "name": "ID3D11DeviceContext::Draw()",
+          "read": [
+            [
+              0,
+              [
+                "ResourceId::22912",
+                "Motion Vectors_1920x1080_R16G16_SFloat_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R16G16_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              1,
+              [
+                "ResourceId::22862",
+                "CameraDepthBufferMipChain_1920x1890_R32_SFloat_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1890,
+                  "R32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              2,
+              [
+                "ResourceId::23028",
+                "CameraColor_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ],
+            [
+              3,
+              [
+                "ResourceId::22678",
+                "Main Camera TAA History 0_1920x1080_B10G11R11_UFloatPack32_Tex2DArray",
+                [
+                  1920,
+                  1080,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ]
+          ],
+          "write": [
+            [
+              0,
+              [
+                "ResourceId::22685",
+                "Main Camera TAA History 1_1920x1080_B10G11R11_UFloatPack32_Tex2DArray",
+                [
+                  1920,
+                  1080,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ]
+          ],
+          "color": [
+            [
+              "ResourceId::22993",
+              "CameraSSSDiffuseLighting_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+              [
+                1920,
+                1080,
+                "R11G11B10_FLOAT"
+              ]
+            ]
+          ]
+        },
+        {
+          "event": 11376,
+          "path": [
+            "Camera.CustomRender",
+            "HDRenderPipelineRenderCamera",
+            "ExecuteRenderGraph",
+            "PostProcessing",
+            "TemporalAntialiasing"
+          ],
+          "name": "ID3D11DeviceContext::Draw()",
+          "read": [
+            [
+              0,
+              [
+                "ResourceId::23028",
+                "CameraColor_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ]
+          ],
+          "write": [],
+          "color": [
+            [
+              "ResourceId::22993",
+              "CameraSSSDiffuseLighting_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+              [
+                1920,
+                1080,
+                "R11G11B10_FLOAT"
+              ]
+            ]
+          ]
+        }
+      ],
+      "exposure_readback": [
+        {
+          "event": 10550,
+          "read": [
+            "ResourceId::16083",
+            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
+            [
+              1,
+              1,
+              "R32G32_TYPELESS"
+            ]
+          ],
+          "hex": "9145ca39a23a3141"
+        },
+        {
+          "event": 10550,
+          "read": [
+            "ResourceId::16091",
+            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
+            [
+              1,
+              1,
+              "R32G32_TYPELESS"
+            ]
+          ],
+          "hex": "9145ca39a23a3141"
+        }
+      ],
+      "exports": {
+        "hdr": {
+          "event": 8987,
+          "binding": [
+            "ResourceId::22986",
+            "CameraColor_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+            [
+              1920,
+              1080,
+              "R11G11B10_FLOAT"
+            ]
+          ],
+          "sha256": "2edb7cbab932effea528d68b249a00eec964d8f7c2510c92d1becf494abc3971"
+        },
+        "ao": {
+          "event": 8987,
+          "binding": [
+            "ResourceId::22979",
+            "Ambient Occlusion_1920x1080_R8_UNorm_Tex2DArray_Dynamic",
+            [
+              1920,
+              1080,
+              "R8_TYPELESS"
+            ]
+          ],
+          "sha256": "7bb58acafaa2bc18c320079be7304e4a3c3965104d9785d518faf3735341ca50"
+        },
+        "baked": {
+          "event": 8987,
+          "binding": [
+            "ResourceId::22900",
+            "GBuffer3_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+            [
+              1920,
+              1080,
+              "R11G11B10_FLOAT"
+            ]
+          ],
+          "sha256": "f687fe44d8f5bad5a4f12994d281019479fe1f0f855243edb56854484cdb5679"
+        },
+        "pre-taa": {
+          "event": 11366,
+          "binding": [
+            "ResourceId::23028",
+            "CameraColor_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+            [
+              1920,
+              1080,
+              "R11G11B10_FLOAT"
+            ]
+          ],
+          "sha256": "ef81f7fed141750250fd71beef228a389aed61ba037355f11ea2826506d0a1c4"
+        },
+        "post-taa": {
+          "event": 11366,
+          "binding": [
+            "ResourceId::22993",
+            "CameraSSSDiffuseLighting_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+            [
+              1920,
+              1080,
+              "R11G11B10_FLOAT"
+            ]
+          ],
+          "sha256": "88d34635991db067854e1555e7ca7f67d9c2edc78995f36a349d65f15f5792b5"
+        }
+      }
+    },
+    "02-vespa-ssgi-on": {
+      "rdc": "D:\\bistro-ssgi-design\\02-vespa-ssgi-on.rdc",
+      "capture_sha256": "00635776d288be17aeab9680b756d4f041e5d0e2e355799f110043287613929c",
+      "bytes": 870843532,
+      "png_sha256": "c7da0c62e0a54153188d75eefaa47a56a4a16e0be4e61a8edbac8d66399da64f",
+      "events": [
+        {
+          "event": 8811,
+          "path": [
+            "Camera.CustomRender",
+            "HDRenderPipelineRenderCamera",
+            "ExecuteRenderGraph",
+            "SSGIPass",
+            "SSGITrace"
+          ],
+          "name": "ID3D11DeviceContext::Dispatch()",
+          "read": [
+            [
+              0,
+              [
+                "ResourceId::22855",
+                "NormalBuffer_1920x1080_R8G8B8A8_UNorm_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R8G8B8A8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              1,
+              [
+                "ResourceId::9247",
+                "OwenScrambledNoise256",
+                [
+                  256,
+                  256,
+                  "R8G8B8A8_UNORM"
+                ]
+              ]
+            ],
+            [
+              2,
+              [
+                "ResourceId::9262",
+                "ScramblingTile8SPP",
+                [
+                  128,
+                  1024,
+                  "R8G8B8A8_UNORM"
+                ]
+              ]
+            ],
+            [
+              3,
+              [
+                "ResourceId::9259",
+                "RankingTile8SPP",
+                [
+                  128,
+                  1024,
+                  "R8G8B8A8_UNORM"
+                ]
+              ]
+            ],
+            [
+              4,
+              [
+                "ResourceId::22862",
+                "CameraDepthBufferMipChain_1920x1890_R32_SFloat_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1890,
+                  "R32_TYPELESS"
+                ]
+              ]
+            ]
+          ],
+          "write": [
+            [
+              0,
+              [
+                "ResourceId::23564",
+                "SSGI Hit Point_1920x1080_R16G16_SFloat_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R16G16_TYPELESS"
+                ]
+              ]
+            ]
+          ],
+          "color": []
+        },
+        {
+          "event": 8860,
+          "path": [
+            "Camera.CustomRender",
+            "HDRenderPipelineRenderCamera",
+            "ExecuteRenderGraph",
+            "SSGIPass",
+            "SSGITrace"
+          ],
+          "name": "ID3D11DeviceContext::Dispatch()",
+          "read": [
+            [
+              0,
+              [
+                "ResourceId::23482",
+                "Main Camera_CameraColorBufferMipChain1_1920x1080_Mips_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ],
+            [
+              1,
+              [
+                "ResourceId::16083",
+                "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
+                [
+                  1,
+                  1,
+                  "R32G32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              2,
+              [
+                "ResourceId::16091",
+                "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
+                [
+                  1,
+                  1,
+                  "R32G32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              3,
+              [
+                "ResourceId::22930",
+                "LightList",
+                null
+              ]
+            ],
+            [
+              5,
+              [
+                "ResourceId::15320",
+                "ReflectionProbeCacheTextureAtlas_4096x4096_Mips_B10G11R11_UFloatPack32_Tex2DArray",
+                [
+                  4096,
+                  4096,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ],
+            [
+              7,
+              [
+                "ResourceId::22912",
+                "Motion Vectors_1920x1080_R16G16_SFloat_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R16G16_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              8,
+              [
+                "ResourceId::22855",
+                "NormalBuffer_1920x1080_R8G8B8A8_UNorm_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R8G8B8A8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              19,
+              [
+                "ResourceId::9247",
+                "OwenScrambledNoise256",
+                [
+                  256,
+                  256,
+                  "R8G8B8A8_UNORM"
+                ]
+              ]
+            ],
+            [
+              20,
+              [
+                "ResourceId::9262",
+                "ScramblingTile8SPP",
+                [
+                  128,
+                  1024,
+                  "R8G8B8A8_UNORM"
+                ]
+              ]
+            ],
+            [
+              21,
+              [
+                "ResourceId::9259",
+                "RankingTile8SPP",
+                [
+                  128,
+                  1024,
+                  "R8G8B8A8_UNORM"
+                ]
+              ]
+            ],
+            [
+              22,
+              [
+                "ResourceId::22862",
+                "CameraDepthBufferMipChain_1920x1890_R32_SFloat_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1890,
+                  "R32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              23,
+              [
+                "ResourceId::23564",
+                "SSGI Hit Point_1920x1080_R16G16_SFloat_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R16G16_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              24,
+              [
+                "ResourceId::23586",
+                "Main Camera_Depth History Buffer_1920x1080_R32_SFloat_Tex2DArray",
+                [
+                  1920,
+                  1080,
+                  "R32_TYPELESS"
+                ]
+              ]
+            ]
+          ],
+          "write": [
+            [
+              0,
+              [
+                "ResourceId::22993",
+                "CameraSSSDiffuseLighting_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ]
+          ],
+          "color": []
+        },
+        {
+          "event": 8887,
+          "path": [
+            "Camera.CustomRender",
+            "HDRenderPipelineRenderCamera",
+            "ExecuteRenderGraph",
+            "SSGIPass",
+            "TemporalFilter"
+          ],
+          "name": "ID3D11DeviceContext::Dispatch()",
+          "read": [
+            [
+              0,
+              [
+                "ResourceId::16083",
+                "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
+                [
+                  1,
+                  1,
+                  "R32G32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              1,
+              [
+                "ResourceId::16091",
+                "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
+                [
+                  1,
+                  1,
+                  "R32G32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              2,
+              [
+                "ResourceId::22912",
+                "Motion Vectors_1920x1080_R16G16_SFloat_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R16G16_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              3,
+              [
+                "ResourceId::22844",
+                "CameraDepthStencil_1920x1080_D32_SFloat_S8_UInt_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "D32S8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              4,
+              [
+                "ResourceId::16017",
+                "Black Texture2DArray",
+                [
+                  1,
+                  1,
+                  "R8G8B8A8_SRGB"
+                ]
+              ]
+            ],
+            [
+              5,
+              [
+                "ResourceId::23557",
+                "ValidationTexture_1920x1080_R8_UInt_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              6,
+              [
+                "ResourceId::23543",
+                "Main Camera_IndirectDiffuseHistoryBuffer0_1920x1080_R16G16B16A16_SFloat_Tex2DArray",
+                [
+                  1920,
+                  1080,
+                  "R16G16B16A16_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              7,
+              [
+                "ResourceId::22993",
+                "CameraSSSDiffuseLighting_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ]
+          ],
+          "write": [
+            [
+              0,
+              [
+                "ResourceId::23572",
+                "Temporal Filter Output_1920x1080_R16G16B16A16_SFloat_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R16G16B16A16_TYPELESS"
+                ]
+              ]
+            ]
+          ],
+          "color": []
+        },
+        {
+          "event": 8904,
+          "path": [
+            "Camera.CustomRender",
+            "HDRenderPipelineRenderCamera",
+            "ExecuteRenderGraph",
+            "SSGIPass",
+            "TemporalFilter"
+          ],
+          "name": "ID3D11DeviceContext::Dispatch()",
+          "read": [
+            [
+              0,
+              [
+                "ResourceId::23572",
+                "Temporal Filter Output_1920x1080_R16G16B16A16_SFloat_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R16G16B16A16_TYPELESS"
+                ]
+              ]
+            ]
+          ],
+          "write": [
+            [
+              0,
+              [
+                "ResourceId::23543",
+                "Main Camera_IndirectDiffuseHistoryBuffer0_1920x1080_R16G16B16A16_SFloat_Tex2DArray",
+                [
+                  1920,
+                  1080,
+                  "R16G16B16A16_TYPELESS"
+                ]
+              ]
+            ]
+          ],
+          "color": []
+        },
+        {
+          "event": 8928,
+          "path": [
+            "Camera.CustomRender",
+            "HDRenderPipelineRenderCamera",
+            "ExecuteRenderGraph",
+            "SSGIPass",
+            "DiffuseFilter"
+          ],
+          "name": "ID3D11DeviceContext::Dispatch()",
+          "read": [
+            [
+              0,
+              [
+                "ResourceId::22855",
+                "NormalBuffer_1920x1080_R8G8B8A8_UNorm_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R8G8B8A8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              1,
+              [
+                "ResourceId::22844",
+                "CameraDepthStencil_1920x1080_D32_SFloat_S8_UInt_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "D32S8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              2,
+              [
+                "ResourceId::22844",
+                "CameraDepthStencil_1920x1080_D32_SFloat_S8_UInt_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "D32S8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              3,
+              [
+                "ResourceId::23572",
+                "Temporal Filter Output_1920x1080_R16G16B16A16_SFloat_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R16G16B16A16_TYPELESS"
+                ]
+              ]
+            ]
+          ],
+          "write": [
+            [
+              0,
+              [
+                "ResourceId::22993",
+                "CameraSSSDiffuseLighting_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ]
+          ],
+          "color": []
+        },
+        {
+          "event": 8955,
+          "path": [
+            "Camera.CustomRender",
+            "HDRenderPipelineRenderCamera",
+            "ExecuteRenderGraph",
+            "SSGIPass",
+            "TemporalFilter"
+          ],
+          "name": "ID3D11DeviceContext::Dispatch()",
+          "read": [
+            [
+              0,
+              [
+                "ResourceId::16083",
+                "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
+                [
+                  1,
+                  1,
+                  "R32G32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              1,
+              [
+                "ResourceId::16091",
+                "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
+                [
+                  1,
+                  1,
+                  "R32G32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              2,
+              [
+                "ResourceId::22912",
+                "Motion Vectors_1920x1080_R16G16_SFloat_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R16G16_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              3,
+              [
+                "ResourceId::22844",
+                "CameraDepthStencil_1920x1080_D32_SFloat_S8_UInt_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "D32S8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              4,
+              [
+                "ResourceId::16017",
+                "Black Texture2DArray",
+                [
+                  1,
+                  1,
+                  "R8G8B8A8_SRGB"
+                ]
+              ]
+            ],
+            [
+              5,
+              [
+                "ResourceId::23557",
+                "ValidationTexture_1920x1080_R8_UInt_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              6,
+              [
+                "ResourceId::23550",
+                "Main Camera_IndirectDiffuseHistoryBuffer0_1920x1080_R16G16B16A16_SFloat_Tex2DArray",
+                [
+                  1920,
+                  1080,
+                  "R16G16B16A16_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              7,
+              [
+                "ResourceId::22993",
+                "CameraSSSDiffuseLighting_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ]
+          ],
+          "write": [
+            [
+              0,
+              [
+                "ResourceId::23572",
+                "Temporal Filter Output_1920x1080_R16G16B16A16_SFloat_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R16G16B16A16_TYPELESS"
+                ]
+              ]
+            ]
+          ],
+          "color": []
+        },
+        {
+          "event": 8972,
+          "path": [
+            "Camera.CustomRender",
+            "HDRenderPipelineRenderCamera",
+            "ExecuteRenderGraph",
+            "SSGIPass",
+            "TemporalFilter"
+          ],
+          "name": "ID3D11DeviceContext::Dispatch()",
+          "read": [
+            [
+              0,
+              [
+                "ResourceId::23572",
+                "Temporal Filter Output_1920x1080_R16G16B16A16_SFloat_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R16G16B16A16_TYPELESS"
+                ]
+              ]
+            ]
+          ],
+          "write": [
+            [
+              0,
+              [
+                "ResourceId::23550",
+                "Main Camera_IndirectDiffuseHistoryBuffer0_1920x1080_R16G16B16A16_SFloat_Tex2DArray",
+                [
+                  1920,
+                  1080,
+                  "R16G16B16A16_TYPELESS"
+                ]
+              ]
+            ]
+          ],
+          "color": []
+        },
+        {
+          "event": 8996,
+          "path": [
+            "Camera.CustomRender",
+            "HDRenderPipelineRenderCamera",
+            "ExecuteRenderGraph",
+            "SSGIPass",
+            "DiffuseFilter"
+          ],
+          "name": "ID3D11DeviceContext::Dispatch()",
+          "read": [
+            [
+              0,
+              [
+                "ResourceId::22855",
+                "NormalBuffer_1920x1080_R8G8B8A8_UNorm_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R8G8B8A8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              1,
+              [
+                "ResourceId::22844",
+                "CameraDepthStencil_1920x1080_D32_SFloat_S8_UInt_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "D32S8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              2,
+              [
+                "ResourceId::22844",
+                "CameraDepthStencil_1920x1080_D32_SFloat_S8_UInt_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "D32S8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              3,
+              [
+                "ResourceId::23572",
+                "Temporal Filter Output_1920x1080_R16G16B16A16_SFloat_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R16G16B16A16_TYPELESS"
+                ]
+              ]
+            ]
+          ],
+          "write": [
+            [
+              0,
+              [
+                "ResourceId::22993",
+                "CameraSSSDiffuseLighting_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ]
+          ],
+          "color": []
+        },
+        {
+          "event": 9225,
+          "path": [
+            "Camera.CustomRender",
+            "HDRenderPipelineRenderCamera",
+            "ExecuteRenderGraph",
+            "Deferred Lighting",
+            "RenderDeferredLightingCompute"
+          ],
+          "name": "DispatchIndirect(<32640, 1, 1>)",
+          "read": [
+            [
+              0,
+              [
+                "ResourceId::22862",
+                "CameraDepthBufferMipChain_1920x1890_R32_SFloat_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1890,
+                  "R32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              1,
+              [
+                "ResourceId::16083",
+                "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
+                [
+                  1,
+                  1,
+                  "R32G32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              2,
+              [
+                "ResourceId::16091",
+                "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
+                [
+                  1,
+                  1,
+                  "R32G32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              3,
+              [
+                "ResourceId::22930",
+                "LightList",
+                null
+              ]
+            ],
+            [
+              6,
+              [
+                "ResourceId::15293",
+                "Cookie Atlas (Punctual Lights)_2048x2048_Mips_B10G11R11_UFloatPack32_Tex2D",
+                [
+                  2048,
+                  2048,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ],
+            [
+              7,
+              [
+                "ResourceId::15990",
+                "Black UInt Texture Array",
+                [
+                  1,
+                  1,
+                  "R32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              8,
+              [
+                "ResourceId::22993",
+                "CameraSSSDiffuseLighting_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ],
+            [
+              9,
+              [
+                "ResourceId::8943",
+                "UnityBlack",
+                [
+                  4,
+                  4,
+                  "R8G8B8A8_SRGB"
+                ]
+              ]
+            ],
+            [
+              10,
+              [
+                "ResourceId::16260",
+                "SkyboxCubemapConvolution",
+                [
+                  256,
+                  256,
+                  "R16G16B16A16_FLOAT"
+                ]
+              ]
+            ],
+            [
+              12,
+              [
+                "ResourceId::22979",
+                "Ambient Occlusion_1920x1080_R8_UNorm_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              13,
+              [
+                "ResourceId::16017",
+                "Black Texture2DArray",
+                [
+                  1,
+                  1,
+                  "R8G8B8A8_SRGB"
+                ]
+              ]
+            ],
+            [
+              14,
+              [
+                "ResourceId::15083",
+                "DefaultShadowTexture_1x1_Shadowmap",
+                [
+                  1,
+                  1,
+                  "R32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              15,
+              [
+                "ResourceId::15083",
+                "DefaultShadowTexture_1x1_Shadowmap",
+                [
+                  1,
+                  1,
+                  "R32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              16,
+              [
+                "ResourceId::22643",
+                "Cascade Shadow Map Atlas_4096x4096_Shadowmap",
+                [
+                  4096,
+                  4096,
+                  "R32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              29,
+              [
+                "ResourceId::22887",
+                "SSSBuffer_1920x1080_R8G8B8A8_SRGB_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R8G8B8A8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              30,
+              [
+                "ResourceId::22855",
+                "NormalBuffer_1920x1080_R8G8B8A8_UNorm_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R8G8B8A8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              31,
+              [
+                "ResourceId::22894",
+                "GBuffer2_1920x1080_R8G8B8A8_UNorm_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R8G8B8A8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              32,
+              [
+                "ResourceId::22900",
+                "GBuffer3_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ],
+            [
+              33,
+              [
+                "ResourceId::16022",
+                "White Texture2DArray",
+                [
+                  4,
+                  4,
+                  "R8G8B8A8_SRGB"
+                ]
+              ]
+            ],
+            [
+              34,
+              [
+                "ResourceId::15286",
+                "preIntegratedFGD_GGXAndDisneyDiffuse_64x64_A2B10G10R10_UNormPack32",
+                [
+                  64,
+                  64,
+                  "R10G10B10A2_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              35,
+              [
+                "ResourceId::22844",
+                "CameraDepthStencil_1920x1080_D32_SFloat_S8_UInt_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "D32S8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              36,
+              [
+                "ResourceId::22933",
+                "TileList",
+                null
+              ]
+            ]
+          ],
+          "write": [
+            [
+              0,
+              [
+                "ResourceId::22986",
+                "CameraColor_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ]
+          ],
+          "color": []
+        },
+        {
+          "event": 11609,
+          "path": [
+            "Camera.CustomRender",
+            "HDRenderPipelineRenderCamera",
+            "ExecuteRenderGraph",
+            "PostProcessing",
+            "TemporalAntialiasing"
+          ],
+          "name": "ID3D11DeviceContext::Draw()",
+          "read": [
+            [
+              0,
+              [
+                "ResourceId::22912",
+                "Motion Vectors_1920x1080_R16G16_SFloat_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R16G16_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              1,
+              [
+                "ResourceId::22862",
+                "CameraDepthBufferMipChain_1920x1890_R32_SFloat_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1890,
+                  "R32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              2,
+              [
+                "ResourceId::23028",
+                "CameraColor_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ],
+            [
+              3,
+              [
+                "ResourceId::22678",
+                "Main Camera TAA History 0_1920x1080_B10G11R11_UFloatPack32_Tex2DArray",
+                [
+                  1920,
+                  1080,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ]
+          ],
+          "write": [
+            [
+              0,
+              [
+                "ResourceId::22685",
+                "Main Camera TAA History 1_1920x1080_B10G11R11_UFloatPack32_Tex2DArray",
+                [
+                  1920,
+                  1080,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ]
+          ],
+          "color": [
+            [
+              "ResourceId::22993",
+              "CameraSSSDiffuseLighting_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+              [
+                1920,
+                1080,
+                "R11G11B10_FLOAT"
+              ]
+            ]
+          ]
+        },
+        {
+          "event": 11619,
+          "path": [
+            "Camera.CustomRender",
+            "HDRenderPipelineRenderCamera",
+            "ExecuteRenderGraph",
+            "PostProcessing",
+            "TemporalAntialiasing"
+          ],
+          "name": "ID3D11DeviceContext::Draw()",
+          "read": [
+            [
+              0,
+              [
+                "ResourceId::23028",
+                "CameraColor_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ]
+          ],
+          "write": [],
+          "color": [
+            [
+              "ResourceId::22993",
+              "CameraSSSDiffuseLighting_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+              [
+                1920,
+                1080,
+                "R11G11B10_FLOAT"
+              ]
+            ]
+          ]
+        }
+      ],
+      "exposure_readback": [
+        {
+          "event": 10788,
+          "read": [
+            "ResourceId::16083",
+            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
+            [
+              1,
+              1,
+              "R32G32_TYPELESS"
+            ]
+          ],
+          "hex": "9145ca39a23a3141"
+        },
+        {
+          "event": 10788,
+          "read": [
+            "ResourceId::16091",
+            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
+            [
+              1,
+              1,
+              "R32G32_TYPELESS"
+            ]
+          ],
+          "hex": "9145ca39a23a3141"
+        }
+      ],
+      "exports": {
+        "hdr": {
+          "event": 9225,
+          "binding": [
+            "ResourceId::22986",
+            "CameraColor_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+            [
+              1920,
+              1080,
+              "R11G11B10_FLOAT"
+            ]
+          ],
+          "sha256": "dfd3473f77810dcc28abbea414f682510bc95de3478fe725e573ae816af8fe6d"
+        },
+        "ao": {
+          "event": 9225,
+          "binding": [
+            "ResourceId::22979",
+            "Ambient Occlusion_1920x1080_R8_UNorm_Tex2DArray_Dynamic",
+            [
+              1920,
+              1080,
+              "R8_TYPELESS"
+            ]
+          ],
+          "sha256": "747985ce4e21864ad3b18870e5303d5bd88b92f1c38144190acbf03683e6586f"
+        },
+        "baked": {
+          "event": 9225,
+          "binding": [
+            "ResourceId::22900",
+            "GBuffer3_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+            [
+              1920,
+              1080,
+              "R11G11B10_FLOAT"
+            ]
+          ],
+          "sha256": "f687fe44d8f5bad5a4f12994d281019479fe1f0f855243edb56854484cdb5679"
+        },
+        "gi": {
+          "event": 9225,
+          "binding": [
+            "ResourceId::22993",
+            "CameraSSSDiffuseLighting_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+            [
+              1920,
+              1080,
+              "R11G11B10_FLOAT"
+            ]
+          ],
+          "sha256": "2e36f3ceafcf57cfbf89208e3097da0ca047dc16833ce8e7c66970842644d774"
+        },
+        "pre-taa": {
+          "event": 11609,
+          "binding": [
+            "ResourceId::23028",
+            "CameraColor_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+            [
+              1920,
+              1080,
+              "R11G11B10_FLOAT"
+            ]
+          ],
+          "sha256": "a170b7d561cdcb4da4fb87074bf53936356c6fbfcb896d3fc553d74368382f0b"
+        },
+        "post-taa": {
+          "event": 11609,
+          "binding": [
+            "ResourceId::22993",
+            "CameraSSSDiffuseLighting_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+            [
+              1920,
+              1080,
+              "R11G11B10_FLOAT"
+            ]
+          ],
+          "sha256": "89ead67e5dc3630661971753a60d7006aa94e91a55dccca7a793c8172aaaaa74"
+        }
+      }
+    },
+    "04-interior-bar-ssgi-off": {
+      "rdc": "D:\\bistro-ssgi-design\\04-interior-bar-ssgi-off.rdc",
+      "capture_sha256": "026648edd81e7fcdfafc9cf4b39afc64fb6eff9a7db7f1c831327ace87f43c0f",
+      "bytes": 526768764,
+      "png_sha256": "552a8407aa9d043e798e3a5749440cb43e32e91dd8a5097b7a9faf258bfd1ec1",
+      "events": [
+        {
+          "event": 40717,
+          "path": [
+            "Camera.CustomRender",
+            "HDRenderPipelineRenderCamera",
+            "ExecuteRenderGraph",
+            "Deferred Lighting",
+            "RenderDeferredLightingCompute"
+          ],
+          "name": "DispatchIndirect(<32640, 1, 1>)",
+          "read": [
+            [
+              0,
+              [
+                "ResourceId::22862",
+                "CameraDepthBufferMipChain_1920x1890_R32_SFloat_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1890,
+                  "R32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              1,
+              [
+                "ResourceId::16083",
+                "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
+                [
+                  1,
+                  1,
+                  "R32G32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              2,
+              [
+                "ResourceId::16091",
+                "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
+                [
+                  1,
+                  1,
+                  "R32G32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              3,
+              [
+                "ResourceId::22930",
+                "LightList",
+                null
+              ]
+            ],
+            [
+              6,
+              [
+                "ResourceId::15293",
+                "Cookie Atlas (Punctual Lights)_2048x2048_Mips_B10G11R11_UFloatPack32_Tex2D",
+                [
+                  2048,
+                  2048,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ],
+            [
+              7,
+              [
+                "ResourceId::15990",
+                "Black UInt Texture Array",
+                [
+                  1,
+                  1,
+                  "R32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              8,
+              [
+                "ResourceId::16017",
+                "Black Texture2DArray",
+                [
+                  1,
+                  1,
+                  "R8G8B8A8_SRGB"
+                ]
+              ]
+            ],
+            [
+              9,
+              [
+                "ResourceId::8943",
+                "UnityBlack",
+                [
+                  4,
+                  4,
+                  "R8G8B8A8_SRGB"
+                ]
+              ]
+            ],
+            [
+              10,
+              [
+                "ResourceId::16260",
+                "SkyboxCubemapConvolution",
+                [
+                  256,
+                  256,
+                  "R16G16B16A16_FLOAT"
+                ]
+              ]
+            ],
+            [
+              12,
+              [
+                "ResourceId::22979",
+                "Ambient Occlusion_1920x1080_R8_UNorm_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              13,
+              [
+                "ResourceId::16017",
+                "Black Texture2DArray",
+                [
+                  1,
+                  1,
+                  "R8G8B8A8_SRGB"
+                ]
+              ]
+            ],
+            [
+              14,
+              [
+                "ResourceId::23950",
+                "Shadow Map Atlas_4096x4096_Shadowmap",
+                [
+                  4096,
+                  4096,
+                  "R16_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              15,
+              [
+                "ResourceId::15083",
+                "DefaultShadowTexture_1x1_Shadowmap",
+                [
+                  1,
+                  1,
+                  "R32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              16,
+              [
+                "ResourceId::22643",
+                "Cascade Shadow Map Atlas_4096x4096_Shadowmap",
+                [
+                  4096,
+                  4096,
+                  "R32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              29,
+              [
+                "ResourceId::22887",
+                "SSSBuffer_1920x1080_R8G8B8A8_SRGB_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R8G8B8A8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              30,
+              [
+                "ResourceId::22855",
+                "NormalBuffer_1920x1080_R8G8B8A8_UNorm_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R8G8B8A8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              31,
+              [
+                "ResourceId::22894",
+                "GBuffer2_1920x1080_R8G8B8A8_UNorm_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R8G8B8A8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              32,
+              [
+                "ResourceId::22900",
+                "GBuffer3_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ],
+            [
+              33,
+              [
+                "ResourceId::16022",
+                "White Texture2DArray",
+                [
+                  4,
+                  4,
+                  "R8G8B8A8_SRGB"
+                ]
+              ]
+            ],
+            [
+              34,
+              [
+                "ResourceId::15286",
+                "preIntegratedFGD_GGXAndDisneyDiffuse_64x64_A2B10G10R10_UNormPack32",
+                [
+                  64,
+                  64,
+                  "R10G10B10A2_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              35,
+              [
+                "ResourceId::22844",
+                "CameraDepthStencil_1920x1080_D32_SFloat_S8_UInt_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "D32S8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              36,
+              [
+                "ResourceId::22933",
+                "TileList",
+                null
+              ]
+            ]
+          ],
+          "write": [
+            [
+              0,
+              [
+                "ResourceId::22986",
+                "CameraColor_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ]
+          ],
+          "color": []
+        },
+        {
+          "event": 46056,
+          "path": [
+            "Camera.CustomRender",
+            "HDRenderPipelineRenderCamera",
+            "ExecuteRenderGraph",
+            "PostProcessing",
+            "TemporalAntialiasing"
+          ],
+          "name": "ID3D11DeviceContext::Draw()",
+          "read": [
+            [
+              0,
+              [
+                "ResourceId::22912",
+                "Motion Vectors_1920x1080_R16G16_SFloat_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R16G16_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              1,
+              [
+                "ResourceId::22862",
+                "CameraDepthBufferMipChain_1920x1890_R32_SFloat_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1890,
+                  "R32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              2,
+              [
+                "ResourceId::23028",
+                "CameraColor_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ],
+            [
+              3,
+              [
+                "ResourceId::22678",
+                "Main Camera TAA History 0_1920x1080_B10G11R11_UFloatPack32_Tex2DArray",
+                [
+                  1920,
+                  1080,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ]
+          ],
+          "write": [
+            [
+              0,
+              [
+                "ResourceId::22685",
+                "Main Camera TAA History 1_1920x1080_B10G11R11_UFloatPack32_Tex2DArray",
+                [
+                  1920,
+                  1080,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ]
+          ],
+          "color": [
+            [
+              "ResourceId::22993",
+              "CameraSSSDiffuseLighting_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+              [
+                1920,
+                1080,
+                "R11G11B10_FLOAT"
+              ]
+            ]
+          ]
+        },
+        {
+          "event": 46066,
+          "path": [
+            "Camera.CustomRender",
+            "HDRenderPipelineRenderCamera",
+            "ExecuteRenderGraph",
+            "PostProcessing",
+            "TemporalAntialiasing"
+          ],
+          "name": "ID3D11DeviceContext::Draw()",
+          "read": [
+            [
+              0,
+              [
+                "ResourceId::23028",
+                "CameraColor_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ]
+          ],
+          "write": [],
+          "color": [
+            [
+              "ResourceId::22993",
+              "CameraSSSDiffuseLighting_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+              [
+                1920,
+                1080,
+                "R11G11B10_FLOAT"
+              ]
+            ]
+          ]
+        }
+      ],
+      "exposure_readback": [
+        {
+          "event": 42280,
+          "read": [
+            "ResourceId::16083",
+            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
+            [
+              1,
+              1,
+              "R32G32_TYPELESS"
+            ]
+          ],
+          "hex": "9145ca39a23a3141"
+        },
+        {
+          "event": 42280,
+          "read": [
+            "ResourceId::16091",
+            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
+            [
+              1,
+              1,
+              "R32G32_TYPELESS"
+            ]
+          ],
+          "hex": "9145ca39a23a3141"
+        }
+      ],
+      "exports": {
+        "hdr": {
+          "event": 40717,
+          "binding": [
+            "ResourceId::22986",
+            "CameraColor_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+            [
+              1920,
+              1080,
+              "R11G11B10_FLOAT"
+            ]
+          ],
+          "sha256": "9d6e996e5b4a9a599a6edcfd2a5464243681e37c9ddc62fdb58b69fe51b4d36c"
+        },
+        "ao": {
+          "event": 40717,
+          "binding": [
+            "ResourceId::22979",
+            "Ambient Occlusion_1920x1080_R8_UNorm_Tex2DArray_Dynamic",
+            [
+              1920,
+              1080,
+              "R8_TYPELESS"
+            ]
+          ],
+          "sha256": "056924e97012a070ad8c7219eccac1a383c45a87d3167eb7e848fe54596136d7"
+        },
+        "baked": {
+          "event": 40717,
+          "binding": [
+            "ResourceId::22900",
+            "GBuffer3_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+            [
+              1920,
+              1080,
+              "R11G11B10_FLOAT"
+            ]
+          ],
+          "sha256": "abf430dd9dedc4f1014e493c92e0a033c7b6b217a4bc01b460d6738f546e56dc"
+        },
+        "pre-taa": {
+          "event": 46056,
+          "binding": [
+            "ResourceId::23028",
+            "CameraColor_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+            [
+              1920,
+              1080,
+              "R11G11B10_FLOAT"
+            ]
+          ],
+          "sha256": "575ffca30b9f6aecb9e7dde87492dcc24d7d46535122681b8d09c9dd6c7ebda7"
+        },
+        "post-taa": {
+          "event": 46056,
+          "binding": [
+            "ResourceId::22993",
+            "CameraSSSDiffuseLighting_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+            [
+              1920,
+              1080,
+              "R11G11B10_FLOAT"
+            ]
+          ],
+          "sha256": "2b4090f60a171632ef77b9d5335e030a0b50209787971f276b6f28a376f6a948"
+        }
+      }
+    },
+    "04-interior-bar-ssgi-on": {
+      "rdc": "D:\\bistro-ssgi-design\\04-interior-bar-ssgi-on.rdc",
+      "capture_sha256": "57265fd637d71ffed6670705451dcd5a449fbc02db7329df3edb79e332283cbd",
+      "bytes": 605710877,
+      "png_sha256": "c6c7c783b709217d3a35ed52c2c7ae082b09360f0730b2692338485458829403",
+      "events": [
+        {
+          "event": 40541,
+          "path": [
+            "Camera.CustomRender",
+            "HDRenderPipelineRenderCamera",
+            "ExecuteRenderGraph",
+            "SSGIPass",
+            "SSGITrace"
+          ],
+          "name": "ID3D11DeviceContext::Dispatch()",
+          "read": [
+            [
+              0,
+              [
+                "ResourceId::22855",
+                "NormalBuffer_1920x1080_R8G8B8A8_UNorm_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R8G8B8A8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              1,
+              [
+                "ResourceId::9247",
+                "OwenScrambledNoise256",
+                [
+                  256,
+                  256,
+                  "R8G8B8A8_UNORM"
+                ]
+              ]
+            ],
+            [
+              2,
+              [
+                "ResourceId::9262",
+                "ScramblingTile8SPP",
+                [
+                  128,
+                  1024,
+                  "R8G8B8A8_UNORM"
+                ]
+              ]
+            ],
+            [
+              3,
+              [
+                "ResourceId::9259",
+                "RankingTile8SPP",
+                [
+                  128,
+                  1024,
+                  "R8G8B8A8_UNORM"
+                ]
+              ]
+            ],
+            [
+              4,
+              [
+                "ResourceId::22862",
+                "CameraDepthBufferMipChain_1920x1890_R32_SFloat_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1890,
+                  "R32_TYPELESS"
+                ]
+              ]
+            ]
+          ],
+          "write": [
+            [
+              0,
+              [
+                "ResourceId::24158",
+                "SSGI Hit Point_1920x1080_R16G16_SFloat_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R16G16_TYPELESS"
+                ]
+              ]
+            ]
+          ],
+          "color": []
+        },
+        {
+          "event": 40590,
+          "path": [
+            "Camera.CustomRender",
+            "HDRenderPipelineRenderCamera",
+            "ExecuteRenderGraph",
+            "SSGIPass",
+            "SSGITrace"
+          ],
+          "name": "ID3D11DeviceContext::Dispatch()",
+          "read": [
+            [
+              0,
+              [
+                "ResourceId::24093",
+                "Main Camera_CameraColorBufferMipChain1_1920x1080_Mips_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ],
+            [
+              1,
+              [
+                "ResourceId::16083",
+                "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
+                [
+                  1,
+                  1,
+                  "R32G32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              2,
+              [
+                "ResourceId::16091",
+                "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
+                [
+                  1,
+                  1,
+                  "R32G32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              3,
+              [
+                "ResourceId::22930",
+                "LightList",
+                null
+              ]
+            ],
+            [
+              5,
+              [
+                "ResourceId::15320",
+                "ReflectionProbeCacheTextureAtlas_4096x4096_Mips_B10G11R11_UFloatPack32_Tex2DArray",
+                [
+                  4096,
+                  4096,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ],
+            [
+              7,
+              [
+                "ResourceId::22912",
+                "Motion Vectors_1920x1080_R16G16_SFloat_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R16G16_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              8,
+              [
+                "ResourceId::22855",
+                "NormalBuffer_1920x1080_R8G8B8A8_UNorm_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R8G8B8A8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              19,
+              [
+                "ResourceId::9247",
+                "OwenScrambledNoise256",
+                [
+                  256,
+                  256,
+                  "R8G8B8A8_UNORM"
+                ]
+              ]
+            ],
+            [
+              20,
+              [
+                "ResourceId::9262",
+                "ScramblingTile8SPP",
+                [
+                  128,
+                  1024,
+                  "R8G8B8A8_UNORM"
+                ]
+              ]
+            ],
+            [
+              21,
+              [
+                "ResourceId::9259",
+                "RankingTile8SPP",
+                [
+                  128,
+                  1024,
+                  "R8G8B8A8_UNORM"
+                ]
+              ]
+            ],
+            [
+              22,
+              [
+                "ResourceId::22862",
+                "CameraDepthBufferMipChain_1920x1890_R32_SFloat_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1890,
+                  "R32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              23,
+              [
+                "ResourceId::24158",
+                "SSGI Hit Point_1920x1080_R16G16_SFloat_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R16G16_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              24,
+              [
+                "ResourceId::23586",
+                "Main Camera_Depth History Buffer_1920x1080_R32_SFloat_Tex2DArray",
+                [
+                  1920,
+                  1080,
+                  "R32_TYPELESS"
+                ]
+              ]
+            ]
+          ],
+          "write": [
+            [
+              0,
+              [
+                "ResourceId::22993",
+                "CameraSSSDiffuseLighting_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ]
+          ],
+          "color": []
+        },
+        {
+          "event": 40617,
+          "path": [
+            "Camera.CustomRender",
+            "HDRenderPipelineRenderCamera",
+            "ExecuteRenderGraph",
+            "SSGIPass",
+            "TemporalFilter"
+          ],
+          "name": "ID3D11DeviceContext::Dispatch()",
+          "read": [
+            [
+              0,
+              [
+                "ResourceId::16083",
+                "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
+                [
+                  1,
+                  1,
+                  "R32G32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              1,
+              [
+                "ResourceId::16091",
+                "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
+                [
+                  1,
+                  1,
+                  "R32G32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              2,
+              [
+                "ResourceId::22912",
+                "Motion Vectors_1920x1080_R16G16_SFloat_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R16G16_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              3,
+              [
+                "ResourceId::22844",
+                "CameraDepthStencil_1920x1080_D32_SFloat_S8_UInt_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "D32S8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              4,
+              [
+                "ResourceId::16017",
+                "Black Texture2DArray",
+                [
+                  1,
+                  1,
+                  "R8G8B8A8_SRGB"
+                ]
+              ]
+            ],
+            [
+              5,
+              [
+                "ResourceId::24151",
+                "ValidationTexture_1920x1080_R8_UInt_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              6,
+              [
+                "ResourceId::23543",
+                "Main Camera_IndirectDiffuseHistoryBuffer0_1920x1080_R16G16B16A16_SFloat_Tex2DArray",
+                [
+                  1920,
+                  1080,
+                  "R16G16B16A16_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              7,
+              [
+                "ResourceId::22993",
+                "CameraSSSDiffuseLighting_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ]
+          ],
+          "write": [
+            [
+              0,
+              [
+                "ResourceId::24165",
+                "Temporal Filter Output_1920x1080_R16G16B16A16_SFloat_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R16G16B16A16_TYPELESS"
+                ]
+              ]
+            ]
+          ],
+          "color": []
+        },
+        {
+          "event": 40634,
+          "path": [
+            "Camera.CustomRender",
+            "HDRenderPipelineRenderCamera",
+            "ExecuteRenderGraph",
+            "SSGIPass",
+            "TemporalFilter"
+          ],
+          "name": "ID3D11DeviceContext::Dispatch()",
+          "read": [
+            [
+              0,
+              [
+                "ResourceId::24165",
+                "Temporal Filter Output_1920x1080_R16G16B16A16_SFloat_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R16G16B16A16_TYPELESS"
+                ]
+              ]
+            ]
+          ],
+          "write": [
+            [
+              0,
+              [
+                "ResourceId::23543",
+                "Main Camera_IndirectDiffuseHistoryBuffer0_1920x1080_R16G16B16A16_SFloat_Tex2DArray",
+                [
+                  1920,
+                  1080,
+                  "R16G16B16A16_TYPELESS"
+                ]
+              ]
+            ]
+          ],
+          "color": []
+        },
+        {
+          "event": 40658,
+          "path": [
+            "Camera.CustomRender",
+            "HDRenderPipelineRenderCamera",
+            "ExecuteRenderGraph",
+            "SSGIPass",
+            "DiffuseFilter"
+          ],
+          "name": "ID3D11DeviceContext::Dispatch()",
+          "read": [
+            [
+              0,
+              [
+                "ResourceId::22855",
+                "NormalBuffer_1920x1080_R8G8B8A8_UNorm_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R8G8B8A8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              1,
+              [
+                "ResourceId::22844",
+                "CameraDepthStencil_1920x1080_D32_SFloat_S8_UInt_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "D32S8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              2,
+              [
+                "ResourceId::22844",
+                "CameraDepthStencil_1920x1080_D32_SFloat_S8_UInt_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "D32S8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              3,
+              [
+                "ResourceId::24165",
+                "Temporal Filter Output_1920x1080_R16G16B16A16_SFloat_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R16G16B16A16_TYPELESS"
+                ]
+              ]
+            ]
+          ],
+          "write": [
+            [
+              0,
+              [
+                "ResourceId::22993",
+                "CameraSSSDiffuseLighting_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ]
+          ],
+          "color": []
+        },
+        {
+          "event": 40685,
+          "path": [
+            "Camera.CustomRender",
+            "HDRenderPipelineRenderCamera",
+            "ExecuteRenderGraph",
+            "SSGIPass",
+            "TemporalFilter"
+          ],
+          "name": "ID3D11DeviceContext::Dispatch()",
+          "read": [
+            [
+              0,
+              [
+                "ResourceId::16083",
+                "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
+                [
+                  1,
+                  1,
+                  "R32G32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              1,
+              [
+                "ResourceId::16091",
+                "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
+                [
+                  1,
+                  1,
+                  "R32G32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              2,
+              [
+                "ResourceId::22912",
+                "Motion Vectors_1920x1080_R16G16_SFloat_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R16G16_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              3,
+              [
+                "ResourceId::22844",
+                "CameraDepthStencil_1920x1080_D32_SFloat_S8_UInt_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "D32S8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              4,
+              [
+                "ResourceId::16017",
+                "Black Texture2DArray",
+                [
+                  1,
+                  1,
+                  "R8G8B8A8_SRGB"
+                ]
+              ]
+            ],
+            [
+              5,
+              [
+                "ResourceId::24151",
+                "ValidationTexture_1920x1080_R8_UInt_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              6,
+              [
+                "ResourceId::23550",
+                "Main Camera_IndirectDiffuseHistoryBuffer0_1920x1080_R16G16B16A16_SFloat_Tex2DArray",
+                [
+                  1920,
+                  1080,
+                  "R16G16B16A16_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              7,
+              [
+                "ResourceId::22993",
+                "CameraSSSDiffuseLighting_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ]
+          ],
+          "write": [
+            [
+              0,
+              [
+                "ResourceId::24165",
+                "Temporal Filter Output_1920x1080_R16G16B16A16_SFloat_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R16G16B16A16_TYPELESS"
+                ]
+              ]
+            ]
+          ],
+          "color": []
+        },
+        {
+          "event": 40702,
+          "path": [
+            "Camera.CustomRender",
+            "HDRenderPipelineRenderCamera",
+            "ExecuteRenderGraph",
+            "SSGIPass",
+            "TemporalFilter"
+          ],
+          "name": "ID3D11DeviceContext::Dispatch()",
+          "read": [
+            [
+              0,
+              [
+                "ResourceId::24165",
+                "Temporal Filter Output_1920x1080_R16G16B16A16_SFloat_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R16G16B16A16_TYPELESS"
+                ]
+              ]
+            ]
+          ],
+          "write": [
+            [
+              0,
+              [
+                "ResourceId::23550",
+                "Main Camera_IndirectDiffuseHistoryBuffer0_1920x1080_R16G16B16A16_SFloat_Tex2DArray",
+                [
+                  1920,
+                  1080,
+                  "R16G16B16A16_TYPELESS"
+                ]
+              ]
+            ]
+          ],
+          "color": []
+        },
+        {
+          "event": 40726,
+          "path": [
+            "Camera.CustomRender",
+            "HDRenderPipelineRenderCamera",
+            "ExecuteRenderGraph",
+            "SSGIPass",
+            "DiffuseFilter"
+          ],
+          "name": "ID3D11DeviceContext::Dispatch()",
+          "read": [
+            [
+              0,
+              [
+                "ResourceId::22855",
+                "NormalBuffer_1920x1080_R8G8B8A8_UNorm_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R8G8B8A8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              1,
+              [
+                "ResourceId::22844",
+                "CameraDepthStencil_1920x1080_D32_SFloat_S8_UInt_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "D32S8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              2,
+              [
+                "ResourceId::22844",
+                "CameraDepthStencil_1920x1080_D32_SFloat_S8_UInt_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "D32S8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              3,
+              [
+                "ResourceId::24165",
+                "Temporal Filter Output_1920x1080_R16G16B16A16_SFloat_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R16G16B16A16_TYPELESS"
+                ]
+              ]
+            ]
+          ],
+          "write": [
+            [
+              0,
+              [
+                "ResourceId::22993",
+                "CameraSSSDiffuseLighting_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ]
+          ],
+          "color": []
+        },
+        {
+          "event": 40955,
+          "path": [
+            "Camera.CustomRender",
+            "HDRenderPipelineRenderCamera",
+            "ExecuteRenderGraph",
+            "Deferred Lighting",
+            "RenderDeferredLightingCompute"
+          ],
+          "name": "DispatchIndirect(<32640, 1, 1>)",
+          "read": [
+            [
+              0,
+              [
+                "ResourceId::22862",
+                "CameraDepthBufferMipChain_1920x1890_R32_SFloat_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1890,
+                  "R32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              1,
+              [
+                "ResourceId::16083",
+                "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
+                [
+                  1,
+                  1,
+                  "R32G32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              2,
+              [
+                "ResourceId::16091",
+                "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
+                [
+                  1,
+                  1,
+                  "R32G32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              3,
+              [
+                "ResourceId::22930",
+                "LightList",
+                null
+              ]
+            ],
+            [
+              6,
+              [
+                "ResourceId::15293",
+                "Cookie Atlas (Punctual Lights)_2048x2048_Mips_B10G11R11_UFloatPack32_Tex2D",
+                [
+                  2048,
+                  2048,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ],
+            [
+              7,
+              [
+                "ResourceId::15990",
+                "Black UInt Texture Array",
+                [
+                  1,
+                  1,
+                  "R32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              8,
+              [
+                "ResourceId::22993",
+                "CameraSSSDiffuseLighting_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ],
+            [
+              9,
+              [
+                "ResourceId::8943",
+                "UnityBlack",
+                [
+                  4,
+                  4,
+                  "R8G8B8A8_SRGB"
+                ]
+              ]
+            ],
+            [
+              10,
+              [
+                "ResourceId::16260",
+                "SkyboxCubemapConvolution",
+                [
+                  256,
+                  256,
+                  "R16G16B16A16_FLOAT"
+                ]
+              ]
+            ],
+            [
+              12,
+              [
+                "ResourceId::22979",
+                "Ambient Occlusion_1920x1080_R8_UNorm_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              13,
+              [
+                "ResourceId::16017",
+                "Black Texture2DArray",
+                [
+                  1,
+                  1,
+                  "R8G8B8A8_SRGB"
+                ]
+              ]
+            ],
+            [
+              14,
+              [
+                "ResourceId::23950",
+                "Shadow Map Atlas_4096x4096_Shadowmap",
+                [
+                  4096,
+                  4096,
+                  "R16_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              15,
+              [
+                "ResourceId::15083",
+                "DefaultShadowTexture_1x1_Shadowmap",
+                [
+                  1,
+                  1,
+                  "R32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              16,
+              [
+                "ResourceId::22643",
+                "Cascade Shadow Map Atlas_4096x4096_Shadowmap",
+                [
+                  4096,
+                  4096,
+                  "R32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              29,
+              [
+                "ResourceId::22887",
+                "SSSBuffer_1920x1080_R8G8B8A8_SRGB_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R8G8B8A8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              30,
+              [
+                "ResourceId::22855",
+                "NormalBuffer_1920x1080_R8G8B8A8_UNorm_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R8G8B8A8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              31,
+              [
+                "ResourceId::22894",
+                "GBuffer2_1920x1080_R8G8B8A8_UNorm_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R8G8B8A8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              32,
+              [
+                "ResourceId::22900",
+                "GBuffer3_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ],
+            [
+              33,
+              [
+                "ResourceId::16022",
+                "White Texture2DArray",
+                [
+                  4,
+                  4,
+                  "R8G8B8A8_SRGB"
+                ]
+              ]
+            ],
+            [
+              34,
+              [
+                "ResourceId::15286",
+                "preIntegratedFGD_GGXAndDisneyDiffuse_64x64_A2B10G10R10_UNormPack32",
+                [
+                  64,
+                  64,
+                  "R10G10B10A2_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              35,
+              [
+                "ResourceId::22844",
+                "CameraDepthStencil_1920x1080_D32_SFloat_S8_UInt_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "D32S8_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              36,
+              [
+                "ResourceId::22933",
+                "TileList",
+                null
+              ]
+            ]
+          ],
+          "write": [
+            [
+              0,
+              [
+                "ResourceId::22986",
+                "CameraColor_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ]
+          ],
+          "color": []
+        },
+        {
+          "event": 46299,
+          "path": [
+            "Camera.CustomRender",
+            "HDRenderPipelineRenderCamera",
+            "ExecuteRenderGraph",
+            "PostProcessing",
+            "TemporalAntialiasing"
+          ],
+          "name": "ID3D11DeviceContext::Draw()",
+          "read": [
+            [
+              0,
+              [
+                "ResourceId::22912",
+                "Motion Vectors_1920x1080_R16G16_SFloat_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R16G16_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              1,
+              [
+                "ResourceId::22862",
+                "CameraDepthBufferMipChain_1920x1890_R32_SFloat_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1890,
+                  "R32_TYPELESS"
+                ]
+              ]
+            ],
+            [
+              2,
+              [
+                "ResourceId::23028",
+                "CameraColor_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ],
+            [
+              3,
+              [
+                "ResourceId::22678",
+                "Main Camera TAA History 0_1920x1080_B10G11R11_UFloatPack32_Tex2DArray",
+                [
+                  1920,
+                  1080,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ]
+          ],
+          "write": [
+            [
+              0,
+              [
+                "ResourceId::22685",
+                "Main Camera TAA History 1_1920x1080_B10G11R11_UFloatPack32_Tex2DArray",
+                [
+                  1920,
+                  1080,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ]
+          ],
+          "color": [
+            [
+              "ResourceId::22993",
+              "CameraSSSDiffuseLighting_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+              [
+                1920,
+                1080,
+                "R11G11B10_FLOAT"
+              ]
+            ]
+          ]
+        },
+        {
+          "event": 46309,
+          "path": [
+            "Camera.CustomRender",
+            "HDRenderPipelineRenderCamera",
+            "ExecuteRenderGraph",
+            "PostProcessing",
+            "TemporalAntialiasing"
+          ],
+          "name": "ID3D11DeviceContext::Draw()",
+          "read": [
+            [
+              0,
+              [
+                "ResourceId::23028",
+                "CameraColor_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+                [
+                  1920,
+                  1080,
+                  "R11G11B10_FLOAT"
+                ]
+              ]
+            ]
+          ],
+          "write": [],
+          "color": [
+            [
+              "ResourceId::22993",
+              "CameraSSSDiffuseLighting_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+              [
+                1920,
+                1080,
+                "R11G11B10_FLOAT"
+              ]
+            ]
+          ]
+        }
+      ],
+      "exposure_readback": [
+        {
+          "event": 42518,
+          "read": [
+            "ResourceId::16083",
+            "Main Camera Exposure Texture 0_1x1_R32G32_SFloat_Tex2D",
+            [
+              1,
+              1,
+              "R32G32_TYPELESS"
+            ]
+          ],
+          "hex": "9145ca39a23a3141"
+        },
+        {
+          "event": 42518,
+          "read": [
+            "ResourceId::16091",
+            "Main Camera Exposure Texture 1_1x1_R32G32_SFloat_Tex2D",
+            [
+              1,
+              1,
+              "R32G32_TYPELESS"
+            ]
+          ],
+          "hex": "9145ca39a23a3141"
+        }
+      ],
+      "exports": {
+        "hdr": {
+          "event": 40955,
+          "binding": [
+            "ResourceId::22986",
+            "CameraColor_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+            [
+              1920,
+              1080,
+              "R11G11B10_FLOAT"
+            ]
+          ],
+          "sha256": "d9d84f28b309eaa7dab7d71f8f2cf7f5cf122a918588de12060fe5488319b02d"
+        },
+        "ao": {
+          "event": 40955,
+          "binding": [
+            "ResourceId::22979",
+            "Ambient Occlusion_1920x1080_R8_UNorm_Tex2DArray_Dynamic",
+            [
+              1920,
+              1080,
+              "R8_TYPELESS"
+            ]
+          ],
+          "sha256": "e3fb20245d890f12197056e05cf628da3ffafcb2d7afde6da23e4a0ebec50daf"
+        },
+        "baked": {
+          "event": 40955,
+          "binding": [
+            "ResourceId::22900",
+            "GBuffer3_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+            [
+              1920,
+              1080,
+              "R11G11B10_FLOAT"
+            ]
+          ],
+          "sha256": "abf430dd9dedc4f1014e493c92e0a033c7b6b217a4bc01b460d6738f546e56dc"
+        },
+        "gi": {
+          "event": 40955,
+          "binding": [
+            "ResourceId::22993",
+            "CameraSSSDiffuseLighting_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+            [
+              1920,
+              1080,
+              "R11G11B10_FLOAT"
+            ]
+          ],
+          "sha256": "f7cb3ff11a896d8f86df6b19d38ef24dd260e1ab054fa268c3df725583de763a"
+        },
+        "pre-taa": {
+          "event": 46299,
+          "binding": [
+            "ResourceId::23028",
+            "CameraColor_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+            [
+              1920,
+              1080,
+              "R11G11B10_FLOAT"
+            ]
+          ],
+          "sha256": "f6292828d75ee229541e134226abacf6b4ecafddae9898a8d4143c4822403fcb"
+        },
+        "post-taa": {
+          "event": 46299,
+          "binding": [
+            "ResourceId::22993",
+            "CameraSSSDiffuseLighting_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+            [
+              1920,
+              1080,
+              "R11G11B10_FLOAT"
+            ]
+          ],
+          "sha256": "17b61da8d52778e9ead197bc2a9f23114123126ee928e934fdd740eee5107985"
+        }
+      }
+    }
+  },
+  "atlantis_regions": {
+    "02": {
+      "menu face": [
+        608,
+        600,
+        700,
+        744
+      ],
+      "sunlit stone": [
+        45,
+        670,
+        135,
+        710
+      ]
+    },
+    "04": {
+      "dark bar fascia": [
+        925,
+        585,
+        975,
+        714
+      ],
+      "fill-lit red wall": [
+        235,
+        109,
+        328,
+        155
+      ]
+    }
+  }
+}
