@@ -1,0 +1,292 @@
+{
+  "VsGsBusyCycles": {
+    "unit": "CounterUnit.Cycles",
+    "description": "Number of GPU cycles that the ShaderUnit has VS or GS work to do in a VS-[GS-]PS pipeline.",
+    "events": 1015,
+    "invalid": 0,
+    "total": 9025654.0,
+    "top5": [
+      [
+        13822,
+        647780.0
+      ],
+      [
+        13814,
+        523731.0
+      ],
+      [
+        13606,
+        399562.0
+      ],
+      [
+        13610,
+        312395.0
+      ],
+      [
+        17278,
+        282983.0
+      ]
+    ]
+  },
+  "PrimitiveAssemblyBusyCycles": {
+    "unit": "CounterUnit.Cycles",
+    "description": "Number of GPU cycles the primitive assembly (clipping and culling) is busy. High values may be caused by having many small primitives; mid to low values may indicate pixel shader or output buffer bottleneck.",
+    "events": 1015,
+    "invalid": 0,
+    "total": 2076064.0,
+    "top5": [
+      [
+        13822,
+        296802.0
+      ],
+      [
+        13814,
+        130474.0
+      ],
+      [
+        13606,
+        82122.0
+      ],
+      [
+        13610,
+        61392.0
+      ],
+      [
+        17278,
+        54666.0
+      ]
+    ]
+  },
+  "PAStalledOnRasterizerCycles": {
+    "unit": "CounterUnit.Cycles",
+    "description": "Number of GPU cycles the primitive assembly waits for rasterization to be ready to accept data. Indicates the number of GPU cycles the pipeline is bottlenecked by pixel operations.",
+    "events": 1015,
+    "invalid": 0,
+    "total": 37950.0,
+    "top5": [
+      [
+        17378,
+        10936.0
+      ],
+      [
+        16802,
+        4987.0
+      ],
+      [
+        13526,
+        4545.0
+      ],
+      [
+        15762,
+        4193.0
+      ],
+      [
+        13838,
+        2520.0
+      ]
+    ]
+  },
+  "DepthStencilTestBusyCycles": {
+    "unit": "CounterUnit.Cycles",
+    "description": "Number of GPU cycles spent performing depth and stencil tests.",
+    "events": 1015,
+    "invalid": 0,
+    "total": 1369116.0,
+    "top5": [
+      [
+        13822,
+        56197.0
+      ],
+      [
+        17422,
+        49348.0
+      ],
+      [
+        13838,
+        43621.0
+      ],
+      [
+        13462,
+        37040.0
+      ],
+      [
+        13814,
+        31254.0
+      ]
+    ]
+  },
+  "PreZSamplesPassing": {
+    "unit": "CounterUnit.Absolute",
+    "description": "Number of samples tested for Z before shading and passed.",
+    "events": 1015,
+    "invalid": 0,
+    "total": 5058276.0,
+    "top5": [
+      [
+        13838,
+        599196.0
+      ],
+      [
+        13850,
+        373455.0
+      ],
+      [
+        13458,
+        270138.0
+      ],
+      [
+        13462,
+        265000.0
+      ],
+      [
+        13546,
+        253202.0
+      ]
+    ]
+  },
+  "PreZSamplesFailingZ": {
+    "unit": "CounterUnit.Absolute",
+    "description": "Number of samples tested for Z before shading and failed Z test.",
+    "events": 1015,
+    "invalid": 0,
+    "total": 2981476.0,
+    "top5": [
+      [
+        13850,
+        404586.0
+      ],
+      [
+        13514,
+        354230.0
+      ],
+      [
+        13838,
+        222969.0
+      ],
+      [
+        17422,
+        128082.0
+      ],
+      [
+        13462,
+        124799.0
+      ]
+    ]
+  },
+  "ZUnitStalledCycles": {
+    "unit": "CounterUnit.Cycles",
+    "description": "Number of GPU cycles the depth buffer spends waiting for the color buffer to be ready to accept data. Larger numbers indicate a bottleneck in color buffer operations.",
+    "events": 1015,
+    "invalid": 0,
+    "total": 0.0,
+    "top5": [
+      [
+        13426,
+        0.0
+      ],
+      [
+        13430,
+        0.0
+      ],
+      [
+        13434,
+        0.0
+      ],
+      [
+        13438,
+        0.0
+      ],
+      [
+        13442,
+        0.0
+      ]
+    ]
+  },
+  "DBMemRead": {
+    "unit": "CounterUnit.Bytes",
+    "description": "Number of bytes read from the depth buffer.",
+    "events": 1015,
+    "invalid": 0,
+    "total": 31064928.0,
+    "top5": [
+      [
+        13850,
+        1373568.0
+      ],
+      [
+        13838,
+        924160.0
+      ],
+      [
+        13514,
+        831904.0
+      ],
+      [
+        17422,
+        599904.0
+      ],
+      [
+        17290,
+        595136.0
+      ]
+    ]
+  },
+  "DBMemWritten": {
+    "unit": "CounterUnit.Bytes",
+    "description": "Number of bytes written to the depth buffer.",
+    "events": 1015,
+    "invalid": 0,
+    "total": 13866080.0,
+    "top5": [
+      [
+        13838,
+        1507616.0
+      ],
+      [
+        13510,
+        656000.0
+      ],
+      [
+        13850,
+        653696.0
+      ],
+      [
+        13554,
+        474304.0
+      ],
+      [
+        13562,
+        425824.0
+      ]
+    ]
+  },
+  "FetchSize": {
+    "unit": "CounterUnit.Bytes",
+    "description": "The total bytes fetched from the video memory. This is measured with all extra fetches and any cache or memory effects taken into account.",
+    "events": 1015,
+    "invalid": 0,
+    "total": 107397408.0,
+    "top5": [
+      [
+        13822,
+        8651520.0
+      ],
+      [
+        13814,
+        7177600.0
+      ],
+      [
+        13606,
+        5487936.0
+      ],
+      [
+        13610,
+        4348800.0
+      ],
+      [
+        17278,
+        4062048.0
+      ]
+    ]
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "pixels": 2073600,
+  "ao_coverage": 2073600,
+  "main_coverage": 2073600,
+  "both_coverage": 2073600,
+  "exact_all": 1877440,
+  "exact_on_shared_coverage": 1877440,
+  "main_only": 0,
+  "ao_only": 0,
+  "main_nearer_on_shared": 196160,
+  "ao_nearer_on_shared": 0,
+  "abs_on_shared": {
+    "median": 0.0,
+    "p95": 0.0004987120628356934,
+    "max": 0.006071984767913818
+  },
+  "rdc_events": {
+    "ao_depth": 17482,
+    "main_draw_depth": 54113
+  }
+}

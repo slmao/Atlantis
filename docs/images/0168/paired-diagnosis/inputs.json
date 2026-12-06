@@ -1,0 +1,19 @@
+{
+  "revision": {
+    "main": "d12c8d262661eab9efaefa0703743db7312f27d9",
+    "head": "708babe1e35ba155db8355ea5346b8ed53a8de9a"
+  },
+  "executable_sha256": {
+    "main": "f88635645751b67e6406659419c56a4e987cc41ace798964bad220a8d15d2043",
+    "head": "adbbd02a64ebc2ca0e3b85a2fd2ba84cc5fca216af95f3f1dbe62df6359d6f84"
+  },
+  "catalog_sha256": {
+    "main": "85d71700bf891e5a09e0ec2e63be49542586daeba4db98f25afa588e1c57aec1",
+    "head": "85d71700bf891e5a09e0ec2e63be49542586daeba4db98f25afa588e1c57aec1"
+  },
+  "scene_artefact": "bistro/cooked/bistro/bistro.ascene",
+  "scene_sha256": {
+    "main": "dd59dd98bdea40e24a04f71a7228e81bf23c8b352500d3128c031185cceda30b",
+    "head": "dd59dd98bdea40e24a04f71a7228e81bf23c8b352500d3128c031185cceda30b"
+  }
+}

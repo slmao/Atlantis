@@ -1,0 +1,1152 @@
+{
+  "original": {
+    "capture": "D:\\bistro-ao-design\\implementation\\candidate-rdc\\03-on_frame33.rdc",
+    "groups": {
+      "ao_camera_depth": {
+        "draws": 2411,
+        "first_event": 13426,
+        "last_event": 23066,
+        "indices": 9336147,
+        "top10": [
+          {
+            "event": 14666,
+            "indices": 355554,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 14166,
+            "indices": 250014,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 15046,
+            "indices": 250014,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 14698,
+            "indices": 245331,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 22014,
+            "indices": 202404,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 14170,
+            "indices": 192996,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 15050,
+            "indices": 192996,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 14766,
+            "indices": 134283,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 14842,
+            "indices": 83271,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 15146,
+            "indices": 82959,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          }
+        ],
+        "top50_indices": 3723048
+      },
+      "shadow": {
+        "draws": 2574,
+        "first_event": 3121,
+        "last_event": 13413,
+        "indices": 12191685,
+        "top10": [
+          {
+            "event": 4405,
+            "indices": 355554,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 3893,
+            "indices": 250014,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 4973,
+            "indices": 250014,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 4461,
+            "indices": 245331,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 11993,
+            "indices": 202404,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 3897,
+            "indices": 192996,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 4977,
+            "indices": 192996,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 4469,
+            "indices": 182496,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 4681,
+            "indices": 134283,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 4465,
+            "indices": 93936,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          }
+        ],
+        "top50_indices": 4543896
+      },
+      "draw": {
+        "draws": 2917,
+        "first_event": 23112,
+        "last_event": 59697,
+        "indices": 12685761,
+        "top10": [
+          {
+            "event": 27268,
+            "indices": 355554,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 25618,
+            "indices": 250014,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 29063,
+            "indices": 250014,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 27444,
+            "indices": 245331,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 51450,
+            "indices": 202404,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 25631,
+            "indices": 192996,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 29076,
+            "indices": 192996,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 27466,
+            "indices": 182496,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 28119,
+            "indices": 134283,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 27455,
+            "indices": 93936,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          }
+        ],
+        "top50_indices": 4543896
+      }
+    }
+  },
+  "culled": {
+    "capture": "D:\\bistro-ao-design\\follow-up\\rdc\\03-on_frame29.rdc",
+    "groups": {
+      "ao_camera_depth": {
+        "draws": 1015,
+        "first_event": 13426,
+        "last_event": 17482,
+        "indices": 3733443,
+        "top10": [
+          {
+            "event": 13814,
+            "indices": 355554,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 13606,
+            "indices": 250014,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 13822,
+            "indices": 245331,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 17278,
+            "indices": 202404,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 13610,
+            "indices": 192996,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 13838,
+            "indices": 134283,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 13510,
+            "indices": 65976,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 13462,
+            "indices": 60288,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 17422,
+            "indices": 53772,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 17438,
+            "indices": 37470,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          }
+        ],
+        "top50_indices": 2339883,
+        "depth": {
+          "resource": "ResourceId::8687",
+          "format": "D32",
+          "width": 1920,
+          "height": 1080
+        }
+      },
+      "shadow": {
+        "draws": 2574,
+        "first_event": 3121,
+        "last_event": 13413,
+        "indices": 12191685,
+        "top10": [
+          {
+            "event": 4405,
+            "indices": 355554,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 3893,
+            "indices": 250014,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 4973,
+            "indices": 250014,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 4461,
+            "indices": 245331,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 11993,
+            "indices": 202404,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 3897,
+            "indices": 192996,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 4977,
+            "indices": 192996,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 4469,
+            "indices": 182496,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 4681,
+            "indices": 134283,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 4465,
+            "indices": 93936,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          }
+        ],
+        "top50_indices": 4543896
+      },
+      "draw": {
+        "draws": 2917,
+        "first_event": 17528,
+        "last_event": 54113,
+        "indices": 12685761,
+        "top10": [
+          {
+            "event": 21684,
+            "indices": 355554,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 20034,
+            "indices": 250014,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 23479,
+            "indices": 250014,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 21860,
+            "indices": 245331,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 45866,
+            "indices": 202404,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 20047,
+            "indices": 192996,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 23492,
+            "indices": 192996,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 21882,
+            "indices": 182496,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 22535,
+            "indices": 134283,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          },
+          {
+            "event": 21871,
+            "indices": 93936,
+            "instances": 1,
+            "name": "vkCmdDrawIndexed()"
+          }
+        ],
+        "top50_indices": 4543896,
+        "depth": {
+          "resource": "ResourceId::8676",
+          "format": "D32",
+          "width": 1920,
+          "height": 1080
+        }
+      }
+    },
+    "vulkan_structural_counters": {
+      "ao_camera_depth": {
+        "IAPrimitives": {
+          "events": 1015,
+          "total": 1244481,
+          "zeros": 0,
+          "top10": [
+            [
+              13814,
+              118518
+            ],
+            [
+              13606,
+              83338
+            ],
+            [
+              13822,
+              81777
+            ],
+            [
+              17278,
+              67468
+            ],
+            [
+              13610,
+              64332
+            ],
+            [
+              13838,
+              44761
+            ],
+            [
+              13510,
+              21992
+            ],
+            [
+              13462,
+              20096
+            ],
+            [
+              17422,
+              17924
+            ],
+            [
+              17438,
+              12490
+            ]
+          ]
+        },
+        "VSInvocations": {
+          "events": 1015,
+          "total": 1294837,
+          "zeros": 0,
+          "top10": [
+            [
+              13822,
+              130060
+            ],
+            [
+              13814,
+              96877
+            ],
+            [
+              13606,
+              83095
+            ],
+            [
+              13610,
+              64104
+            ],
+            [
+              17278,
+              56229
+            ],
+            [
+              13838,
+              43152
+            ],
+            [
+              13462,
+              24921
+            ],
+            [
+              13510,
+              21529
+            ],
+            [
+              17422,
+              19989
+            ],
+            [
+              17438,
+              13556
+            ]
+          ]
+        },
+        "RasterizerInvocations": {
+          "events": 1015,
+          "total": 1244481,
+          "zeros": 0,
+          "top10": [
+            [
+              13814,
+              118518
+            ],
+            [
+              13606,
+              83338
+            ],
+            [
+              13822,
+              81777
+            ],
+            [
+              17278,
+              67468
+            ],
+            [
+              13610,
+              64332
+            ],
+            [
+              13838,
+              44761
+            ],
+            [
+              13510,
+              21992
+            ],
+            [
+              13462,
+              20096
+            ],
+            [
+              17422,
+              17924
+            ],
+            [
+              17438,
+              12490
+            ]
+          ]
+        },
+        "RasterizedPrimitives": {
+          "events": 1015,
+          "total": 722652,
+          "zeros": 3,
+          "top10": [
+            [
+              13606,
+              33784
+            ],
+            [
+              13814,
+              33774
+            ],
+            [
+              13610,
+              22048
+            ],
+            [
+              17278,
+              12763
+            ],
+            [
+              13554,
+              11673
+            ],
+            [
+              13838,
+              10880
+            ],
+            [
+              17378,
+              10654
+            ],
+            [
+              17406,
+              10654
+            ],
+            [
+              13562,
+              9201
+            ],
+            [
+              15118,
+              8094
+            ]
+          ]
+        },
+        "PSInvocations": {
+          "events": 1015,
+          "total": 0,
+          "zeros": 1015,
+          "top10": [
+            [
+              13426,
+              0
+            ],
+            [
+              13430,
+              0
+            ],
+            [
+              13434,
+              0
+            ],
+            [
+              13438,
+              0
+            ],
+            [
+              13442,
+              0
+            ],
+            [
+              13446,
+              0
+            ],
+            [
+              13450,
+              0
+            ],
+            [
+              13454,
+              0
+            ],
+            [
+              13458,
+              0
+            ],
+            [
+              13462,
+              0
+            ]
+          ]
+        }
+      },
+      "shadow": {
+        "IAPrimitives": {
+          "events": 2574,
+          "total": 4063895,
+          "zeros": 0,
+          "top10": [
+            [
+              4405,
+              118518
+            ],
+            [
+              3893,
+              83338
+            ],
+            [
+              4973,
+              83338
+            ],
+            [
+              4461,
+              81777
+            ],
+            [
+              11993,
+              67468
+            ],
+            [
+              3897,
+              64332
+            ],
+            [
+              4977,
+              64332
+            ],
+            [
+              4469,
+              60832
+            ],
+            [
+              4681,
+              44761
+            ],
+            [
+              4465,
+              31312
+            ]
+          ]
+        },
+        "VSInvocations": {
+          "events": 2574,
+          "total": 4402954,
+          "zeros": 0,
+          "top10": [
+            [
+              4461,
+              130060
+            ],
+            [
+              4405,
+              96877
+            ],
+            [
+              3893,
+              83095
+            ],
+            [
+              4973,
+              83095
+            ],
+            [
+              3897,
+              64104
+            ],
+            [
+              4977,
+              64104
+            ],
+            [
+              4469,
+              58370
+            ],
+            [
+              11993,
+              56229
+            ],
+            [
+              4401,
+              54717
+            ],
+            [
+              4681,
+              43152
+            ]
+          ]
+        },
+        "RasterizerInvocations": {
+          "events": 2574,
+          "total": 4063895,
+          "zeros": 0,
+          "top10": [
+            [
+              4405,
+              118518
+            ],
+            [
+              3893,
+              83338
+            ],
+            [
+              4973,
+              83338
+            ],
+            [
+              4461,
+              81777
+            ],
+            [
+              11993,
+              67468
+            ],
+            [
+              3897,
+              64332
+            ],
+            [
+              4977,
+              64332
+            ],
+            [
+              4469,
+              60832
+            ],
+            [
+              4681,
+              44761
+            ],
+            [
+              4465,
+              31312
+            ]
+          ]
+        },
+        "RasterizedPrimitives": {
+          "events": 2574,
+          "total": 1149805,
+          "zeros": 1506,
+          "top10": [
+            [
+              4761,
+              27757
+            ],
+            [
+              3217,
+              26858
+            ],
+            [
+              13181,
+              26252
+            ],
+            [
+              4389,
+              21415
+            ],
+            [
+              3449,
+              20383
+            ],
+            [
+              4473,
+              18196
+            ],
+            [
+              4477,
+              18196
+            ],
+            [
+              12301,
+              18196
+            ],
+            [
+              12305,
+              18196
+            ],
+            [
+              12365,
+              18196
+            ]
+          ]
+        },
+        "PSInvocations": {
+          "events": 2574,
+          "total": 0,
+          "zeros": 2574,
+          "top10": [
+            [
+              3121,
+              0
+            ],
+            [
+              3125,
+              0
+            ],
+            [
+              3129,
+              0
+            ],
+            [
+              3133,
+              0
+            ],
+            [
+              3137,
+              0
+            ],
+            [
+              3141,
+              0
+            ],
+            [
+              3145,
+              0
+            ],
+            [
+              3149,
+              0
+            ],
+            [
+              3153,
+              0
+            ],
+            [
+              3157,
+              0
+            ]
+          ]
+        }
+      },
+      "draw": {
+        "IAPrimitives": {
+          "events": 2917,
+          "total": 4228587,
+          "zeros": 0,
+          "top10": [
+            [
+              21684,
+              118518
+            ],
+            [
+              20034,
+              83338
+            ],
+            [
+              23479,
+              83338
+            ],
+            [
+              21860,
+              81777
+            ],
+            [
+              45866,
+              67468
+            ],
+            [
+              20047,
+              64332
+            ],
+            [
+              23492,
+              64332
+            ],
+            [
+              21882,
+              60832
+            ],
+            [
+              22535,
+              44761
+            ],
+            [
+              21871,
+              31312
+            ]
+          ]
+        },
+        "VSInvocations": {
+          "events": 2917,
+          "total": 4553631,
+          "zeros": 0,
+          "top10": [
+            [
+              21860,
+              130060
+            ],
+            [
+              21684,
+              96877
+            ],
+            [
+              20034,
+              83095
+            ],
+            [
+              23479,
+              83095
+            ],
+            [
+              20047,
+              64104
+            ],
+            [
+              23492,
+              64104
+            ],
+            [
+              21882,
+              58370
+            ],
+            [
+              45866,
+              56229
+            ],
+            [
+              21671,
+              54717
+            ],
+            [
+              22535,
+              43152
+            ]
+          ]
+        },
+        "RasterizerInvocations": {
+          "events": 2917,
+          "total": 4228587,
+          "zeros": 0,
+          "top10": [
+            [
+              21684,
+              118518
+            ],
+            [
+              20034,
+              83338
+            ],
+            [
+              23479,
+              83338
+            ],
+            [
+              21860,
+              81777
+            ],
+            [
+              45866,
+              67468
+            ],
+            [
+              20047,
+              64332
+            ],
+            [
+              23492,
+              64332
+            ],
+            [
+              21882,
+              60832
+            ],
+            [
+              22535,
+              44761
+            ],
+            [
+              21871,
+              31312
+            ]
+          ]
+        },
+        "RasterizedPrimitives": {
+          "events": 2917,
+          "total": 966940,
+          "zeros": 1656,
+          "top10": [
+            [
+              20034,
+              33784
+            ],
+            [
+              21684,
+              33774
+            ],
+            [
+              20047,
+              22048
+            ],
+            [
+              46695,
+              18196
+            ],
+            [
+              46707,
+              18196
+            ],
+            [
+              47205,
+              18196
+            ],
+            [
+              47217,
+              18196
+            ],
+            [
+              45866,
+              12763
+            ],
+            [
+              19854,
+              11673
+            ],
+            [
+              22535,
+              10880
+            ]
+          ]
+        },
+        "PSInvocations": {
+          "events": 2917,
+          "total": 11873455,
+          "zeros": 2184,
+          "top10": [
+            [
+              17528,
+              2073600
+            ],
+            [
+              22535,
+              795193
+            ],
+            [
+              22600,
+              674636
+            ],
+            [
+              18372,
+              448184
+            ],
+            [
+              18617,
+              432702
+            ],
+            [
+              19828,
+              428318
+            ],
+            [
+              19892,
+              341640
+            ],
+            [
+              20034,
+              314181
+            ],
+            [
+              18359,
+              275390
+            ],
+            [
+              19854,
+              253460
+            ]
+          ]
+        }
+      }
+    }
+  },
+  "note": "The generic Samples Passed query wrapped for culled AO event E13658 and is excluded. AMD Pre-Z samples were read in a separate replay."
+}
