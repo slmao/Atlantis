@@ -64,6 +64,8 @@ constexpr TypeDescriptor enumType(std::string_view name, std::span<const EnumCon
 
 constexpr std::string_view kTransform = "world::Transform";
 constexpr std::string_view kCameraFog = "world::CameraFog";
+constexpr std::string_view kDepthOfField = "world::CameraDepthOfField";
+constexpr std::string_view kDepthOfFieldSwitch = "world::DepthOfFieldSwitch";
 constexpr std::string_view kShadowGrade = "world::CameraShadowGrade";
 constexpr std::string_view kShadowGradeSwitch = "world::ShadowGradeSwitch";
 constexpr std::string_view kCameraBloom = "world::CameraBloom";
@@ -87,6 +89,17 @@ constexpr std::array kCameraFogFields{
     primitive(kCameraFog, "height", PrimitiveKind::Float32, kComponent, offsetof(CameraFog, height)),
     primitive(kCameraFog, "heightFalloff", PrimitiveKind::Float32, kComponent, offsetof(CameraFog, heightFalloff)),
     primitive(kCameraFog, "maxOpacity", PrimitiveKind::Float32, kComponent, offsetof(CameraFog, maxOpacity)),
+};
+
+constexpr std::array kDepthOfFieldFields{
+    reference(kDepthOfField, "mode", TypeKind::Enum, kDepthOfFieldSwitch, kComponent, offsetof(CameraDepthOfField, mode)),
+    primitive(kDepthOfField, "focusDistance", PrimitiveKind::Float32, kComponent, offsetof(CameraDepthOfField, focusDistance)),
+    primitive(kDepthOfField, "farTransition", PrimitiveKind::Float32, kComponent, offsetof(CameraDepthOfField, farTransition)),
+    primitive(kDepthOfField, "farBlurRadius", PrimitiveKind::Float32, kComponent, offsetof(CameraDepthOfField, farBlurRadius)),
+};
+constexpr std::array kDepthOfFieldConstants{
+    EnumConstantDescriptor{"Off", static_cast<std::int64_t>(DepthOfFieldSwitch::Off)},
+    EnumConstantDescriptor{"On", static_cast<std::int64_t>(DepthOfFieldSwitch::On)},
 };
 
 constexpr std::array kShadowGradeFields{
@@ -114,6 +127,7 @@ constexpr std::array kCameraFields{
     reference(kCamera, "fog", TypeKind::Struct, kCameraFog, kComponent, offsetof(Camera, fog)),
     reference(kCamera, "bloom", TypeKind::Struct, kCameraBloom, kComponent, offsetof(Camera, bloom)),
     reference(kCamera, "shadowGrade", TypeKind::Struct, kShadowGrade, kComponent, offsetof(Camera, shadowGrade)),
+    reference(kCamera, "depthOfField", TypeKind::Struct, kDepthOfField, kComponent, offsetof(Camera, depthOfField)),
 };
 
 constexpr std::array kLightFields{
@@ -147,7 +161,8 @@ constexpr std::array kWorldMatrixFields{
 
 constexpr std::array kWorldSchema{
     structType(kTransform, kTransformFields),   structType(kCameraFog, kCameraFogFields),
-    structType(kCameraBloom, kCameraBloomFields), structType(kCamera, kCameraFields, 2),
+    structType(kCameraBloom, kCameraBloomFields), structType(kCamera, kCameraFields, 3),
+    structType(kDepthOfField, kDepthOfFieldFields), enumType(kDepthOfFieldSwitch, kDepthOfFieldConstants),
     structType(kShadowGrade, kShadowGradeFields), enumType(kShadowGradeSwitch, kShadowGradeConstants),
     structType(kLight, kLightFields),           enumType(kLightKind, kLightKindConstants),
     structType(kRenderable, kRenderableFields), structType(kWorldMatrix, kWorldMatrixFields),

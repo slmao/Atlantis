@@ -109,6 +109,7 @@ inline constexpr std::uint32_t kSceneAmbientOcclusionSourceVersion = 16;
 inline constexpr std::uint32_t kSceneTemporalAntialiasingSourceVersion = 17;
 inline constexpr std::uint32_t kSceneScreenSpaceDiffuseGiSourceVersion = 18;
 inline constexpr std::uint32_t kSceneLookLutSourceVersion = 19;
+inline constexpr std::uint32_t kSceneDepthOfFieldSourceVersion = 20;
 
 // Serializes back to the exact grammar parseSceneSource() accepts. Lossless
 // since Plan 0065 P1 (Spec 0065 Correction 2026-10-22; fixes Plan 0049 F5):

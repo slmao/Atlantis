@@ -646,6 +646,21 @@ class RuntimeApplication {
     bool unavailable = false;
     bool diffuseGi = false;
   };
+  struct DepthOfFieldResources {
+    rhi::Extent2D extent{};
+    std::unique_ptr<rhi::HdrColorTarget> color;
+    std::unique_ptr<rhi::HdrColorTarget> continuation;
+    bool unavailable = false;
+  };
+  DepthOfFieldResources depthOfField_;
+  std::unique_ptr<rhi::Pipeline> depthOfFieldGather_;
+  [[nodiscard]] std::optional<renderer::DepthOfFieldInput> prepareDepthOfField(
+      DepthOfFieldResources& resources, std::unique_ptr<rhi::Texture>& depth, rhi::Extent2D extent,
+      const world::CameraDepthOfField& lens, const CameraMatrices& camera,
+      std::span<const renderer::DrawItem> items, bool existingBlendTarget);
+  [[nodiscard]] std::unique_ptr<rhi::Pipeline> createFullscreenHdrPipeline(
+      const std::filesystem::path& base, std::string_view name, std::uint32_t textureCount,
+      std::uint32_t pushBytes, bool depthAttachment);
   TemporalResources temporal_;
   std::unique_ptr<rhi::Pipeline> temporalResolve_;
   std::unique_ptr<rhi::Pipeline> temporalComposite_;

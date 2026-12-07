@@ -525,14 +525,17 @@ constexpr std::uint32_t kOcclusionMaterialSourceSchema = 12;
   const bool lookLut = std::ranges::any_of(parsed.value().nodes, [](const auto& node) {
     return node.camera && node.camera->hasLookLutSettings();
   });
-  const auto sourceSchema = lookLut ? kSceneLookLutSourceVersion : screenSpaceDiffuseGi ? kSceneScreenSpaceDiffuseGiSourceVersion
+  const bool depthOfField = std::ranges::any_of(parsed.value().nodes, [](const auto& node) {
+    return node.camera && !node.camera->depthOfField.isDefault();
+  });
+  const auto sourceSchema = depthOfField ? kSceneDepthOfFieldSourceVersion : lookLut ? kSceneLookLutSourceVersion : screenSpaceDiffuseGi ? kSceneScreenSpaceDiffuseGiSourceVersion
                            : temporalAntialiasing ? kSceneTemporalAntialiasingSourceVersion
                            : ambientOcclusion ? kSceneAmbientOcclusionSourceVersion
                            : shadowDepthOffset ? kSceneShadowDepthOffsetSourceVersion
       : shadowGrade ? kSceneShadowGradeSourceVersion : planarReflection ? kScenePlanarReflectionSourceVersion : localShadow ? kSceneLocalShadowSourceVersion
       : (environment ? kSceneEnvironmentSourceVersion : kSceneSourceSchema);
   if (!writeCookFragment(request, CatalogAssetType::Scene, *guid, artifactPath, metadataPath,
-                         sceneArtifactSchema(environment.has_value(), localShadow, planarReflection, shadowGrade, shadowDepthOffset, ambientOcclusion, temporalAntialiasing, screenSpaceDiffuseGi, lookLut),
+                         sceneArtifactSchema(environment.has_value(), localShadow, planarReflection, shadowGrade, shadowDepthOffset, ambientOcclusion, temporalAntialiasing, screenSpaceDiffuseGi, lookLut, depthOfField),
                          sourceSchema,
                          sceneDependencies(parsed.value()))) {
     return 1;

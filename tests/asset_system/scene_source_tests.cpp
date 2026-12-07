@@ -1,4 +1,5 @@
 #include <atlantis/asset_system/cook_scene.h>
+#include <atlantis/asset_system/scene_artifact.h>
 #include <atlantis/asset_system/scene_source.h>
 #include <atlantis/asset_system/scene_semantic_schema.h>
 #include <atlantis/asset_system/scene_types.h>
@@ -288,8 +289,8 @@ TEST_CASE("parseSceneSource rejects the superseded version 2 outright, with no d
 }
 
 TEST_CASE("parseSceneSource rejects an unrecognized future version line", "[asset_system][scene]") {
-  // Spec 0172 admits source 19. Unknown versions still fail closed.
-  const auto result = parseSceneSource("atlantis_scene_source_version: 20\n");
+  // Spec 0173 admits source 20. Unknown versions still fail closed.
+  const auto result = parseSceneSource("atlantis_scene_source_version: 21\n");
   REQUIRE(result.isErr());
   CHECK(result.error() == SceneSourceParseError::UnknownSourceVersion);
 }
@@ -1258,4 +1259,52 @@ TEST_CASE("serializeSceneSource writes a group that differs from the default onl
   const auto bloomBack = parseSceneSource(serializeSceneSource(bloom.value()));
   REQUIRE(bloomBack.isOk());
   CHECK(std::signbit(bloomBack.value().nodes[0].camera->bloom.strength));
+}
+
+TEST_CASE("Depth of field camera groups preserve authored Off values and legacy bytes",
+          "[asset_system][scene][dof]") {
+  const auto scene = testAssetGuid("scene");
+  const auto legacy = cookSceneSource(kValidTwoNodeSource, scene);
+  REQUIRE(legacy.isOk());
+  const auto oldArtifact = decodeSceneArtifact(legacy.value().artifactBytes);
+  REQUIRE(oldArtifact.isOk());
+  CHECK(oldArtifact.value().nodes.back().camera->depthOfField.isDefault());
+
+  const auto withGroup = [](std::string_view group) {
+    std::string source{kValidTwoNodeSource};
+    source.replace(source.find(": 7"), 3, ": 20");
+    source.pop_back();
+    source += ' ';
+    source += group;
+    source += '\n';
+    return source;
+  };
+
+  const auto explicitOff = cookSceneSource(withGroup("depth_of_field=off 6 0.15 1.32"), scene);
+  REQUIRE(explicitOff.isOk());
+  CHECK(explicitOff.value() == legacy.value());
+
+  const auto authored = withGroup("depth_of_field=off 15 0.125 1.75");
+  const auto parsed = parseSceneSource(authored);
+  REQUIRE(parsed.isOk());
+  const auto serialized = serializeSceneSource(parsed.value());
+  CHECK(serialized.find("depth_of_field=off 15 0.125 1.75") != std::string::npos);
+  const auto cooked = cookSceneSource(serialized, scene);
+  REQUIRE(cooked.isOk());
+  const auto decoded = decodeSceneArtifact(cooked.value().artifactBytes);
+  REQUIRE(decoded.isOk());
+  const auto& lens = decoded.value().nodes.back().camera->depthOfField;
+  CHECK_FALSE(lens.enabled);
+  CHECK(lens.focusDistance == 15.0f);
+  CHECK(lens.farTransition == 0.125f);
+  CHECK(lens.farBlurRadius == 1.75f);
+
+  auto damaged = cooked.value().artifactBytes;
+  damaged[damaged.size() - 13] = std::byte{2};
+  CHECK(decodeSceneArtifact(damaged).isErr());
+  for (const auto* invalid : {"depth_of_field=1 6 0.15 1.32", "depth_of_field=on 6 0.15",
+                              "depth_of_field=on 0 0.15 1.32", "depth_of_field=on 6 nan 1.32",
+                              "depth_of_field=on 6 0.15 3", "depth_of_field=off 6 0.15 -1"}) {
+    CHECK(parseSceneSource(withGroup(invalid)).isErr());
+  }
 }

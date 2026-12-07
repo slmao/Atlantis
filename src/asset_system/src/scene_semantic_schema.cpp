@@ -22,6 +22,7 @@ using schema::typeId;
 constexpr std::string_view kTransform = "asset_system::scene::Transform";
 constexpr std::string_view kCamera = "asset_system::scene::Camera";
 constexpr std::string_view kCameraFog = "asset_system::scene::CameraFog";
+constexpr std::string_view kDepthOfField = "asset_system::scene::CameraDepthOfField";
 constexpr std::string_view kShadowGrade = "asset_system::scene::CameraShadowGrade";
 constexpr std::string_view kCameraBloom = "asset_system::scene::CameraBloom";
 constexpr std::string_view kRenderable = "asset_system::scene::Renderable";
@@ -74,6 +75,10 @@ constexpr std::array kDomains{
     of(kCamera, "screenSpaceDiffuseGi", DomainKind::Enumerated),
     of(kCamera, "lookLutAsset", DomainKind::NonNilGuid),
     closed(kCamera, "lookLutStrength", 0.0f, 1.0f),
+    of(kDepthOfField, "mode", DomainKind::Enumerated),
+    closed(kDepthOfField, "focusDistance", 0.10f, 1000.0f),
+    closed(kDepthOfField, "farTransition", 0.001f, 2.0f),
+    closed(kDepthOfField, "farBlurRadius", 0.0f, 2.0f),
     of(kShadowGrade, "mode", DomainKind::Enumerated),
     closed(kShadowGrade, "strength", 0.0f, 1.0f),
     closed(kShadowGrade, "lower", 0.0f, 1.0f),

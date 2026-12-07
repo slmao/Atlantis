@@ -6095,6 +6095,10 @@ public sealed partial class MainWindow : Window
             "Camera.screenSpaceDiffuseGi" => "Screen-Space Indirect Light",
             "Camera.lookLutAsset" => "3D Look LUT",
             "Camera.lookLutStrength" => "3D Look LUT Strength",
+            "Camera.depthOfField.mode" => "Depth of Field",
+            "Camera.depthOfField.focusDistance" => "Focus Distance (m)",
+            "Camera.depthOfField.farTransition" => "Far Transition (1/m)",
+            "Camera.depthOfField.farBlurRadius" => "Far Blur Radius (px at 343h)",
             "Camera.shadowGrade.mode" => "Shadow Grade",
             "Camera.shadowGrade.strength" => "Grade Strength",
             "Camera.shadowGrade.lower" => "Grade Lower Y",
@@ -6103,10 +6107,12 @@ public sealed partial class MainWindow : Window
         };
         var label = EditorVisuals.Secondary(name);
         label.VerticalAlignment = VerticalAlignment.Center;
+        if (field.Path == "Camera.depthOfField.farTransition")
+            ToolTip.SetTip(label, "Larger values spread the onset of far blur over a broader range.");
         var row = EditorVisuals.Columns(vector ? "92,*" : "92,*,Auto,Auto", label);
         row.Tag = field.Path;
         Control editor;
-        if (field.Path is "Light.castLocalShadow" or "Renderable.planarReflection" or "Camera.shadowGrade.mode" or "Camera.ambientOcclusion" or "Camera.temporalAntialiasing" or "Camera.screenSpaceDiffuseGi")
+        if (field.Path is "Light.castLocalShadow" or "Renderable.planarReflection" or "Camera.shadowGrade.mode" or "Camera.ambientOcclusion" or "Camera.temporalAntialiasing" or "Camera.screenSpaceDiffuseGi" or "Camera.depthOfField.mode")
         {
             var check = new CheckBox { IsChecked = field.Text == "On", IsEnabled = field.Editable };
             AutomationProperties.SetName(check, name);

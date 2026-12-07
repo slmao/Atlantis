@@ -59,7 +59,8 @@ using atlantis::asset_system::CatalogAssetType;
              schema == atlantis::asset_system::kSceneAmbientOcclusionArtifactSchemaVersion ||
              schema == atlantis::asset_system::kSceneTemporalAntialiasingArtifactSchemaVersion ||
              schema == atlantis::asset_system::kSceneScreenSpaceDiffuseGiArtifactSchemaVersion ||
-             schema == atlantis::asset_system::kSceneLookLutArtifactSchemaVersion;
+             schema == atlantis::asset_system::kSceneLookLutArtifactSchemaVersion ||
+             schema == atlantis::asset_system::kSceneDepthOfFieldArtifactSchemaVersion;
     case CatalogAssetType::Environment:
       return schema == atlantis::asset_system::kEnvironmentArtifactSchemaVersion;
     case CatalogAssetType::GltfImport:
@@ -483,7 +484,8 @@ Result<asset_system::ValidatedSceneData, RuntimeInitError> decodeCatalogScene(
       sceneResult.value().localShadowLightIndex().has_value(), sceneResult.value().planarReflectionIndex().has_value(),
       sceneResult.value().hasShadowGrade(), sceneResult.value().hasShadowDepthOffset(),
       sceneResult.value().hasAmbientOcclusion(), sceneResult.value().hasTemporalAntialiasing(),
-      sceneResult.value().hasScreenSpaceDiffuseGi(), sceneResult.value().hasLookLutSettings());
+      sceneResult.value().hasScreenSpaceDiffuseGi(), sceneResult.value().hasLookLutSettings(),
+      sceneResult.value().hasDepthOfFieldSettings());
   if (sceneRecord->artifactSchema != expectedSchema)
     return ResultT::Err(RuntimeInitError::UnsupportedArtifactSchema);
   std::size_t environmentEdges = 0;

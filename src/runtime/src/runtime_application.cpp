@@ -1886,6 +1886,74 @@ std::uint64_t temporalContent(std::span<const renderer::DrawItem> draws, const F
 }
 } // namespace
 
+std::unique_ptr<rhi::Pipeline> RuntimeApplication::createFullscreenHdrPipeline(
+    const std::filesystem::path& base, std::string_view name, std::uint32_t textureCount,
+    std::uint32_t pushBytes, bool depthAttachment) {
+  const auto vertex = loadSpirvFile(base.string() + ".vert.spv");
+  const auto fragment = loadSpirvFile(base.string() + ".frag.spv");
+  if (!vertex || !fragment) return {};
+  auto result = device_->createPipeline({
+      .vertexShader = {vertex->data(), vertex->size()}, .fragmentShader = {fragment->data(), fragment->size()},
+      .vertexInputLayout = {sizeof(float) * 2, {{0, 0, rhi::VertexAttributeFormat::Float2}}},
+      .colorFormat = rhi::HdrFormat::Rgba16Float, .pushConstantSizeBytes = pushBytes,
+      .sampledTextureBindingCount = textureCount, .hasCameraUniformBinding = false,
+      .hasDepthAttachment = depthAttachment, .depthWriteEnabled = false, .depthTestEnabled = false,
+      .debugName = ATL_DEBUG_NAME(name)});
+  return result.isOk() ? std::move(result.value()) : nullptr;
+}
+
+std::optional<renderer::DepthOfFieldInput> RuntimeApplication::prepareDepthOfField(
+    DepthOfFieldResources& resources, std::unique_ptr<rhi::Texture>& depth, rhi::Extent2D extent,
+    const world::CameraDepthOfField& lens, const CameraMatrices& camera,
+    std::span<const renderer::DrawItem> items, bool existingBlendTarget) {
+  if (resources.extent != extent) {
+    resources = {};
+    resources.extent = extent;
+  }
+  if (resources.unavailable) return std::nullopt;
+  const auto fallback = [&]() -> std::optional<renderer::DepthOfFieldInput> {
+    resources = {.extent = extent, .unavailable = true};
+    ATLANTIS_LOG_WARN("Depth of field unavailable for {}x{}; preserving the current camera render path",
+                      extent.width, extent.height);
+    return std::nullopt;
+  };
+  const auto parent = localShadowShaderDirectory_.parent_path();
+  if (!depthOfFieldGather_) {
+    depthOfFieldGather_ = createFullscreenHdrPipeline(parent / "depth_of_field/depth_of_field",
+        "depth_of_field", 2, sizeof(renderer::DepthOfFieldConstants), false);
+    if (!depthOfFieldGather_) return fallback();
+  }
+  const bool needsBlendTarget = !existingBlendTarget && std::ranges::any_of(items, [](const auto& item) {
+    return item.material->alphaMode() == renderer::MaterialAlphaMode::Blend;
+  });
+  if (needsBlendTarget && !temporalComposite_) {
+    temporalComposite_ = createFullscreenHdrPipeline(parent / "temporal_antialiasing/taa_composite",
+                                                      "taa_composite", 1, 0, true);
+    if (!temporalComposite_) return fallback();
+  }
+  if (!resources.color) {
+    auto result = device_->createHdrColorTarget({.extent = extent, .debugName = ATL_DEBUG_NAME("dof_hdr")});
+    if (result.isErr()) return fallback();
+    resources.color = std::move(result.value());
+  }
+  if (!needsBlendTarget) {
+    resources.continuation.reset();
+  } else if (!resources.continuation) {
+    auto result = device_->createHdrColorTarget({.extent = extent, .debugName = ATL_DEBUG_NAME("dof_composition")});
+    if (result.isErr()) return fallback();
+    resources.continuation = std::move(result.value());
+  }
+  if (!depth || !depth->isSampleable()) {
+    auto sampled = device_->createTexture({.extent = extent, .sampled = true, .debugName = ATL_DEBUG_NAME("dof_depth")});
+    if (sampled.isErr()) return fallback();
+    depth = std::move(sampled.value());
+  }
+  return renderer::DepthOfFieldInput{*resources.color, *depthOfFieldGather_, *shadowMapSampler_,
+      {{1.0f / extent.width, 1.0f / extent.height}, {camera.projection[10], camera.projection[14]},
+       1.0f / lens.focusDistance, 1.0f / lens.farTransition, lens.farBlurRadius},
+      resources.continuation.get(), needsBlendTarget ? temporalComposite_.get() : nullptr};
+}
+
 bool RuntimeApplication::prepareTemporalResources(TemporalResources& resources,
     std::unique_ptr<rhi::Texture>& depth, rhi::Extent2D extent, bool blend) {
   if (!(resources.extent == extent)) {
@@ -1903,27 +1971,15 @@ bool RuntimeApplication::prepareTemporalResources(TemporalResources& resources,
   };
   if (!temporalResolve_) {
     const auto directory = localShadowShaderDirectory_.parent_path() / "temporal_antialiasing";
-    const auto pipeline = [&](std::string_view name, bool resolve) -> std::unique_ptr<rhi::Pipeline> {
-      const auto base = directory / name;
-      const auto vertex = loadSpirvFile(base.string() + ".vert.spv");
-      const auto fragment = loadSpirvFile(base.string() + ".frag.spv");
-      if (!vertex || !fragment) return {};
-      auto result = device_->createPipeline({
-          .vertexShader = {vertex->data(), vertex->size()}, .fragmentShader = {fragment->data(), fragment->size()},
-          .vertexInputLayout = {sizeof(float) * 2, {{0, 0, rhi::VertexAttributeFormat::Float2}}},
-          .colorFormat = rhi::HdrFormat::Rgba16Float,
-          .pushConstantSizeBytes = resolve ? sizeof(renderer::TemporalResolveConstants) : 0,
-          .sampledTextureBindingCount = resolve ? 3U : 1U, .hasCameraUniformBinding = false,
-          .hasDepthAttachment = !resolve, .depthWriteEnabled = false, .depthTestEnabled = false,
-          .debugName = ATL_DEBUG_NAME(name)});
-      return result.isOk() ? std::move(result.value()) : nullptr;
-    };
-    auto resolve = pipeline("taa_resolve", true);
-    auto composite = pipeline("taa_composite", false);
+    auto resolve = createFullscreenHdrPipeline(directory / "taa_resolve", "taa_resolve", 3,
+                                                sizeof(renderer::TemporalResolveConstants), false);
     auto linear = device_->createSampler({.filter = rhi::Filter::Linear, .debugName = ATL_DEBUG_NAME("taa_linear")});
-    if (!resolve || !composite || linear.isErr()) return fallback();
+    if (!resolve || linear.isErr()) return fallback();
+    if (!temporalComposite_) {
+      temporalComposite_ = createFullscreenHdrPipeline(directory / "taa_composite", "taa_composite", 1, 0, true);
+      if (!temporalComposite_) return fallback();
+    }
     temporalResolve_ = std::move(resolve);
-    temporalComposite_ = std::move(composite);
     temporalLinear_ = std::move(linear.value());
   }
   if (!resources.history[0]) {
@@ -3073,7 +3129,14 @@ void RuntimeApplication::runFrame() {
     if (ao) ao->constants.projectionOffset = offset;
     if (diffuseGi) diffuseGi->constants.projection.projectionOffset = offset;
   }
-  if (!temporal && !diffuseGi && depthTexture_->isSampleable()) {
+  const bool wantsDof = cameraComponent.depthOfField.active();
+  const auto dof = wantsDof
+      ? prepareDepthOfField(depthOfField_, depthTexture_, currentExtent, cameraComponent.depthOfField,
+                            beautyCamera, drawItems, temporal && temporal->composition)
+      : std::nullopt;
+  if (!wantsDof && (depthOfField_.color || depthOfField_.unavailable))
+    depthOfField_ = {};
+  if (!temporal && !diffuseGi && !dof && depthTexture_->isSampleable()) {
     auto ordinary = device_->createTexture({.extent = currentExtent, .debugName = ATL_DEBUG_NAME("scene_depth")});
     if (ordinary.isOk()) depthTexture_ = std::move(ordinary.value());
   }
@@ -3149,7 +3212,7 @@ void RuntimeApplication::runFrame() {
                        cameraWorldPosition, bloomInput.has_value() ? &*bloomInput : nullptr,
                        localShadow ? &*localShadow : nullptr, planar ? &*planar : nullptr,
                        shadowGrade ? &*shadowGrade : nullptr, ao ? &*ao : nullptr, temporal ? &*temporal : nullptr, diffuseGi ? &*diffuseGi : nullptr,
-                       lookLut ? &*lookLut : nullptr);
+                       lookLut ? &*lookLut : nullptr, dof ? &*dof : nullptr);
   if (viewportOverlayList) {
     static_cast<void>(drawViewportOverlayInto(*commandList, overlay_ ? overlayViewportTarget() : *target, sceneEnd,
                                               sceneFinalState, extractionResult.value(), *viewportOverlayList));
@@ -4262,6 +4325,8 @@ RuntimeExitReason RuntimeApplication::shutdown() {
   temporal_ = {};
   temporalResolve_.reset();
   temporalComposite_.reset();
+  depthOfField_ = {};
+  depthOfFieldGather_.reset();
   temporalLinear_.reset();
   diffuseGi_ = {};
   diffuseGiDraws_.clear();

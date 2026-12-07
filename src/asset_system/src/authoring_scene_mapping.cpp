@@ -47,6 +47,8 @@ namespace {
   out.screenSpaceDiffuseGi = c.screenSpaceDiffuseGi ? ScreenSpaceDiffuseGiSwitch::On : ScreenSpaceDiffuseGiSwitch::Off;
   out.lookLutAsset = c.lookLutAsset;
   out.lookLutStrength = c.lookLutStrength;
+  out.depthOfField = {c.depthOfField.enabled ? DepthOfFieldSwitch::On : DepthOfFieldSwitch::Off,
+                      c.depthOfField.focusDistance, c.depthOfField.farTransition, c.depthOfField.farBlurRadius};
   out.shadowGrade = {c.shadowGrade.enabled ? ShadowGradeSwitch::On : ShadowGradeSwitch::Off,
                      c.shadowGrade.strength, c.shadowGrade.lower, c.shadowGrade.upper};
   return out;
@@ -72,6 +74,8 @@ namespace {
   out.screenSpaceDiffuseGi = c.screenSpaceDiffuseGi == ScreenSpaceDiffuseGiSwitch::On;
   out.lookLutAsset = c.lookLutAsset;
   out.lookLutStrength = c.lookLutStrength;
+  out.depthOfField = {c.depthOfField.mode == DepthOfFieldSwitch::On,
+                      c.depthOfField.focusDistance, c.depthOfField.farTransition, c.depthOfField.farBlurRadius};
   out.shadowGrade = {c.shadowGrade.mode == ShadowGradeSwitch::On,
                      c.shadowGrade.strength, c.shadowGrade.lower, c.shadowGrade.upper};
   return out;

@@ -267,6 +267,7 @@ add_subdirectory(shaders/shadow_cast)
 # same add_dependencies()-ordering reason.
 add_subdirectory(shaders/ambient_occlusion)
 add_subdirectory(shaders/temporal_antialiasing)
+add_subdirectory(shaders/depth_of_field)
 add_subdirectory(shaders/screen_space_diffuse_gi)
 add_subdirectory(shaders/bloom_downsample)
 add_subdirectory(shaders/bloom_upsample)

@@ -44,6 +44,16 @@ enum class AmbientOcclusionSwitch { Off, On };
 enum class TemporalAntialiasingSwitch { Off, On };
 enum class ScreenSpaceDiffuseGiSwitch { Off, On };
 
+enum class DepthOfFieldSwitch { Off, On };
+
+struct CameraDepthOfField {
+  DepthOfFieldSwitch mode = DepthOfFieldSwitch::Off;
+  float focusDistance = 6.0f;
+  float farTransition = 0.15f;
+  float farBlurRadius = 1.32f;
+  friend bool operator==(const CameraDepthOfField&, const CameraDepthOfField&) = default;
+};
+
 struct CameraShadowGrade {
   ShadowGradeSwitch mode = ShadowGradeSwitch::Off;
   float strength = 0.0f;
@@ -65,6 +75,7 @@ struct Camera {
   ScreenSpaceDiffuseGiSwitch screenSpaceDiffuseGi = ScreenSpaceDiffuseGiSwitch::Off;
   std::optional<AssetGuid> lookLutAsset;
   float lookLutStrength = 0.0f;
+  CameraDepthOfField depthOfField;
   friend bool operator==(const Camera&, const Camera&) = default;
 };
 

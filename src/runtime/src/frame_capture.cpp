@@ -84,6 +84,8 @@ struct RenderLookResources {
   RuntimeApplication::LocalShadowReceivers localShadowReceivers;
   RuntimeApplication::PlanarResources planar;
   RuntimeApplication::AmbientOcclusionResources ao;
+  std::vector<RuntimeApplication::DepthOfFieldResources> dof;
+  std::unique_ptr<rhi::Texture> sampledDofDepth;
 };
 
 struct CaptureVariant {
@@ -345,7 +347,12 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
   if (std::ranges::any_of(variants, [](const auto& variant) { return variant.camera.camera.screenSpaceDiffuseGi; }))
     preparedGi.resize(variants.size());
   TemporalResources captureTemporal;
-  std::unique_ptr<rhi::Texture> captureTemporalDepth;
+  auto& captureTemporalDepth = scratch->sampledDofDepth;
+  std::vector<std::optional<renderer::DepthOfFieldInput>> preparedDof;
+  if (std::ranges::any_of(variants, [](const auto& variant) { return variant.camera.camera.depthOfField.active(); })) {
+    scratch->dof.resize(variants.size());
+    preparedDof.resize(variants.size());
+  }
   if (std::ranges::any_of(variants, [](const auto& variant) { return variant.camera.camera.ambientOcclusion; })) {
     if (device_->waitIdle().isErr()) return E::CaptureFailed;
     preparedAo.resize(variants.size());
@@ -384,6 +391,16 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     if (temporalReady) {
       add(temporalResolve_.get());
       if (captureTemporal.composition) add(temporalComposite_.get());
+    }
+    if (variant.camera.camera.depthOfField.active()) {
+      const auto index = static_cast<std::size_t>(&variant - variants.data());
+      auto dof = prepareDepthOfField(scratch->dof[index], captureTemporalDepth, extent,
+          variant.camera.camera.depthOfField, camera, variant.items, temporalReady && captureTemporal.composition);
+      if (dof) {
+        preparedDof[index].emplace(*dof);
+        add(&dof->gather);
+        add(dof->copy);
+      }
     }
     if (variant.lighting.localShadowPointSlot) add(localShadowCaster_.get());
     PreparedAmbientOcclusion* ao = nullptr;
@@ -502,8 +519,9 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     }
     const auto lookLut = prepareLookLutOutput(*lastSeenFormat_, active.camera);
     const auto* gi = !preparedGi.empty() && preparedGi[i].input ? &*preparedGi[i].input : nullptr;
+    const auto* dof = !preparedDof.empty() && preparedDof[i] ? &*preparedDof[i] : nullptr;
     renderer_.drawFrame(*commands.value(), *scratch->target,
-        (temporal || gi) ? *captureTemporalDepth : *scratch->depth, *scratch->camera, variant.items,
+        (temporal || gi || dof) ? *captureTemporalDepth : *scratch->depth, *scratch->camera, variant.items,
         rhi::ResourceState::TransferSource, *scratch->hdr, *fullscreenTriangleVertexBuffer_,
         *fullscreenTriangleIndexBuffer_, *output, *outputTransformSampler_, active.camera.exposureCompensationEv,
         environment ? &*environment : nullptr, skyPipeline_.get(), *scratch->shadow,
@@ -511,7 +529,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
         std::array{position.x, position.y, position.z}, bloom ? &*bloom : nullptr, localShadow ? &*localShadow : nullptr,
         planar ? &*planar : nullptr, shadowGrade ? &*shadowGrade : nullptr,
         !preparedAo.empty() && preparedAo[i].input ? &*preparedAo[i].input : nullptr, temporal ? &*temporal : nullptr, gi,
-        lookLut ? &*lookLut : nullptr);
+        lookLut ? &*lookLut : nullptr, dof);
     if (!recordLookReadback(*commands.value(), *scratch->target, *scratch->readback))
       return E::CaptureFailed;
     const auto submitted = device_->submit(std::move(commands.value()), *scratch->target);
@@ -1308,7 +1326,12 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
                          ao ? &*ao : nullptr, localShadow.has_value(), temporal.has_value(), false)
       : std::nullopt;
   const auto lookLut = prepareLookLutOutput(*lastSeenFormat_, activeCamera->camera);
-  auto& captureDepth = (temporal || gi) ? *captureTemporalDepth : *depthTexture_;
+  DepthOfFieldResources captureDof;
+  const auto dof = activeCamera->camera.depthOfField.active()
+      ? prepareDepthOfField(captureDof, captureTemporalDepth, extent, activeCamera->camera.depthOfField,
+                            camera.value(), drawItems, temporal && temporal->composition)
+      : std::nullopt;
+  auto& captureDepth = (temporal || gi || dof) ? *captureTemporalDepth : *depthTexture_;
   const atlantis::renderer::FrameEndStates sceneEnd = renderer_.drawFrame(*commandList.value(), *target,
                       captureDepth, *cameraBuffer_, drawItems,
                       overlayList ? ResourceState::ColorAttachmentOutput : ResourceState::TransferSource, *hdrColorTarget_, *fullscreenTriangleVertexBuffer_,
@@ -1320,7 +1343,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
                       cameraWorldPosition, bloomInput.has_value() ? &*bloomInput : nullptr,
                       localShadow ? &*localShadow : nullptr, planar ? &*planar : nullptr,
                       shadowGrade ? &*shadowGrade : nullptr, ao ? &*ao : nullptr, temporal ? &*temporal : nullptr, gi ? &*gi : nullptr,
-                      lookLut ? &*lookLut : nullptr);
+                      lookLut ? &*lookLut : nullptr, dof ? &*dof : nullptr);
   if (overlayList) {
     static_cast<void>(drawViewportOverlayInto(*commandList.value(), *target, sceneEnd, ResourceState::TransferSource,
                                               camera.value(), *overlayList, &captureDepth));
