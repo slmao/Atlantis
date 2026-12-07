@@ -98,6 +98,35 @@ run in a separate probe binary. It also demonstrated a 72.94 MiB peak before
 the redundant-depth fix, followed by the measured reduction above. The
 probe did not supply the performance samples. [Device receipts](device-allocations.json)
 
+## Additional PC validation
+
+The final native Asset System, World, Authoring and C++ codec runs passed
+646, 159, 55 and 10 cases. The managed codec, generated bindings and live
+authoring checks passed after correcting the generated camera-leaf
+expectation. All six Editor checks passed, including the Windows runtime
+smoke and the default and Bistro Editor integrations. The headless Vulkan
+image executable passed 159 cases and skipped the separately calibrated
+environment fixture because its hardware sidecar is absent. The first
+direct invocation from the repository directory could not resolve the
+fixture's relative shaders. The successful rerun used the fixture's
+declared working directory. No golden was updated.
+
+The live and isolated capture routes ran with Vulkan validation. The
+all-enabled Bistro check used DoF, TAA, SSGI, AO, Bloom and shadow grading
+through a 150 mm side move and a standalone screenshot. An additional
+SSGI-only coexistence check exercised the late Blend routing without TAA.
+Focus set beyond the far plane restored the Off pixels. A five-opaque-mesh
+depth-edge fixture changed 22 background edge pixels and kept the four
+50 × 50 sky corner patches unchanged. The separately saved right-pane
+planar reflection scene ran with DoF on the terrace at 957 × 529 after
+mounting the two original pane split meshes. The tested Vulkan application
+logs contain no validation warnings/errors. [Coexistence receipts](coexist-routes.json) ·
+[Opaque and planar receipts](secondary-validation.json)
+
+Verification media and raw captures on the reference machine are under
+`D:/bistro-dof-study`. The original reference inputs are in
+[the design settings and study](../README.md).
+
 ## Human review
 
 Pending. The primary review crops are the far door, far wall and handlebar
