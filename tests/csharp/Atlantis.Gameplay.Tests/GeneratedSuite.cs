@@ -39,7 +39,7 @@ public static class GeneratedSuite
         t.Check(!IsEditable<S.Locked>() && IsEditable<S.Probe>() && IsEditable<W.Light>(), "IEditableComponent only on all-Editable types");
         t.Equal(new[] { W.Fields.Light.Kind.Id, W.Fields.Light.Color.Id, W.Fields.Light.Intensity.Id, W.Fields.Light.Range.Id },
                 LeavesOf<W.Light>(), "Light's leaves in schema order", SequenceComparer<FieldId>.Instance);
-        t.Equal(11, LeavesOf<W.Camera>().Length, "Camera's leaves: nested structs expanded in place");
+        t.Equal(19, LeavesOf<W.Camera>().Length, "Camera's leaves: nested structs expanded in place");
 
         // Value initialization (Spec 0057 R10 over C#).
         W.Light light = default;

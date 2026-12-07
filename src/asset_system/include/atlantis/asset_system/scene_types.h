@@ -65,6 +65,25 @@ struct DecodedCameraShadowGrade {
          grade.lower >= 0.0f && grade.lower < grade.upper && grade.upper <= 1.0f;
 }
 
+struct DecodedCameraDepthOfField {
+  bool enabled = false;
+  float focusDistance = 6.0f;
+  float farTransition = 0.15f;
+  float farBlurRadius = 1.32f;
+
+  [[nodiscard]] bool isDefault() const noexcept {
+    const DecodedCameraDepthOfField defaults{};
+    return !enabled && focusDistance == defaults.focusDistance &&
+           farTransition == defaults.farTransition && farBlurRadius == defaults.farBlurRadius;
+  }
+
+  [[nodiscard]] bool isValid() const noexcept {
+    return focusDistance >= 0.10f && focusDistance <= 1000.0f &&
+           farTransition >= 0.001f && farTransition <= 2.0f &&
+           farBlurRadius >= 0.0f && farBlurRadius <= 2.0f;
+  }
+};
+
 struct DecodedCamera {
   float fovYRadians = 0.0f;
   float nearZ = 0.0f;
@@ -78,6 +97,7 @@ struct DecodedCamera {
   bool screenSpaceDiffuseGi = false;
   std::optional<AssetGuid> lookLutAsset;
   float lookLutStrength = 0.0f;
+  DecodedCameraDepthOfField depthOfField;
 
   [[nodiscard]] bool hasLookLutSettings() const noexcept {
     return lookLutAsset.has_value() || std::bit_cast<std::uint32_t>(lookLutStrength) != 0;

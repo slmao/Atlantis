@@ -177,9 +177,9 @@ TEST_CASE("scene semantic types: CameraBloom", "[asset_system][schema][scene]") 
 
 TEST_CASE("scene semantic types: Camera", "[asset_system][schema][scene]") {
   [[maybe_unused]] const auto& [fovYRadians, nearZ, farZ, exposureCompensationEv, fog, bloom, shadowGrade, ambientOcclusion,
-                                temporalAntialiasing, screenSpaceDiffuseGi, lookLutAsset, lookLutStrength] = Camera{};
+                                temporalAntialiasing, screenSpaceDiffuseGi, lookLutAsset, lookLutStrength, depthOfField] = Camera{};
   const TypeDescriptor& type = requireType("asset_system::scene::Camera");
-  CHECK(type.fields.size() == 12);
+  CHECK(type.fields.size() == 13);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, fovYRadians), kData);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, nearZ), kData);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, farZ), kData);
@@ -194,6 +194,13 @@ TEST_CASE("scene semantic types: Camera", "[asset_system][schema][scene]") {
   CHECK(type.fields[10].name == "lookLutAsset");
   CHECK(type.fields[10].targetAssetType == "texture");
   expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, lookLutStrength), kData);
+  const auto& lens = type.fields.back();
+  CHECK(lens.name == "depthOfField");
+  CHECK(lens.type == atlantis::schema::typeId("asset_system::scene::CameraDepthOfField"));
+  CHECK(depthOfField.mode == DepthOfFieldSwitch::Off);
+  CHECK(depthOfField.focusDistance == 6.0f);
+  CHECK(depthOfField.farTransition == 0.15f);
+  CHECK(depthOfField.farBlurRadius == 1.32f);
 }
 
 TEST_CASE("scene semantic types: Light and LightKind", "[asset_system][schema][scene]") {
@@ -235,7 +242,7 @@ TEST_CASE("scene semantic types: descriptor versions", "[asset_system][schema][s
         "asset_system::scene::CameraBloom", "asset_system::scene::Renderable", "asset_system::scene::Light",
         "asset_system::scene::LightKind"}) {
     INFO(name);
-    CHECK(requireType(name).schemaVersion == (name == "asset_system::scene::Camera" ? 4U :
+    CHECK(requireType(name).schemaVersion == (name == "asset_system::scene::Camera" ? 5U :
         (name == "asset_system::scene::Renderable" || name == "asset_system::scene::Light") ? 2U : 1U));
   }
 }

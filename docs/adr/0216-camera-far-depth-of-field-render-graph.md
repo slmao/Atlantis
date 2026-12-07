@@ -1,9 +1,9 @@
 # ADR 0216 — Camera-owned far depth of field in the forward graph
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-07
 - **Deciders:** Atlantis maintainers
-- **Acceptance:** Pending
+- **Acceptance:** slmao, 2026-12-08, [PR #511](https://github.com/slmao/Atlantis/pull/511)
 - **Related Spec:** [Spec 0173](../specs/0173-camera-depth-of-field.md)
 
 ## Context

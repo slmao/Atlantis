@@ -37,6 +37,8 @@ constexpr std::string_view kTemporalAntialiasingVersionLine = "atlantis_scene_so
 constexpr std::string_view kTemporalAntialiasingPrefix = "temporal_antialiasing=";
 constexpr std::string_view kScreenSpaceDiffuseGiVersionLine = "atlantis_scene_source_version: 18";
 constexpr std::string_view kLookLutVersionLine = "atlantis_scene_source_version: 19";
+constexpr std::string_view kDepthOfFieldVersionLine = "atlantis_scene_source_version: 20";
+constexpr std::string_view kDepthOfFieldPrefix = "depth_of_field=";
 constexpr std::string_view kLookLutPrefix = "look_lut=";
 constexpr std::string_view kScreenSpaceDiffuseGiPrefix = "screen_space_diffuse_gi=";
 constexpr std::string_view kShadowDepthOffsetVersionLine = "atlantis_scene_source_version: 15";
@@ -210,12 +212,14 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
                                   lines[lineIndex] != kAmbientOcclusionVersionLine &&
                                   lines[lineIndex] != kTemporalAntialiasingVersionLine &&
                                   lines[lineIndex] != kScreenSpaceDiffuseGiVersionLine &&
-                                  lines[lineIndex] != kLookLutVersionLine)) {
+                                  lines[lineIndex] != kLookLutVersionLine &&
+                                  lines[lineIndex] != kDepthOfFieldVersionLine)) {
     return ResultT::Err(SceneSourceParseError::UnknownSourceVersion);
   }
   const bool legacy = lines[lineIndex] == kLegacyVersionLine;
   const bool hasEnvironment = lines[lineIndex] == kEnvironmentVersionLine;
-  const bool supportsLookLut = lines[lineIndex] == kLookLutVersionLine;
+  const bool supportsDepthOfField = lines[lineIndex] == kDepthOfFieldVersionLine;
+  const bool supportsLookLut = supportsDepthOfField || lines[lineIndex] == kLookLutVersionLine;
   const bool supportsScreenSpaceDiffuseGi = supportsLookLut || lines[lineIndex] == kScreenSpaceDiffuseGiVersionLine;
   const bool supportsTemporalAntialiasing = supportsScreenSpaceDiffuseGi || lines[lineIndex] == kTemporalAntialiasingVersionLine;
   const bool supportsAmbientOcclusion = supportsTemporalAntialiasing || lines[lineIndex] == kAmbientOcclusionVersionLine;
@@ -371,11 +375,12 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
     std::optional<bool> screenSpaceDiffuseGi;
     std::optional<AssetGuid> lookLutAsset;
     std::optional<float> lookLutStrength;
+    std::optional<DecodedCameraDepthOfField> depthOfField;
     for (std::size_t t = 11; t < tokens.size(); ++t) {
       if (!hasPrefix(tokens[t], kFogPrefix) && !hasPrefix(tokens[t], kBloomPrefix) &&
           !hasPrefix(tokens[t], kShadowGradePrefix) && !hasPrefix(tokens[t], kAmbientOcclusionPrefix) &&
           !hasPrefix(tokens[t], kTemporalAntialiasingPrefix) && !hasPrefix(tokens[t], kScreenSpaceDiffuseGiPrefix) &&
-          !hasPrefix(tokens[t], kLookLutPrefix)) continue;
+          !hasPrefix(tokens[t], kLookLutPrefix) && !hasPrefix(tokens[t], kDepthOfFieldPrefix)) continue;
       std::size_t cursor = t;
       if (hasPrefix(tokens[cursor], kFogPrefix)) {
         if (tokens.size() - cursor < kFogGroupTokenCount) {
@@ -432,6 +437,19 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
           lookLutAsset = guid.value();
         }
         lookLutStrength = strength;
+      }
+      if (cursor < tokens.size() && hasPrefix(tokens[cursor], kDepthOfFieldPrefix)) {
+        if (!supportsDepthOfField || tokens.size() - cursor < 4)
+          return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
+        const auto mode = tokens[cursor++].substr(kDepthOfFieldPrefix.size());
+        DecodedCameraDepthOfField lens;
+        lens.enabled = mode == "on";
+        if ((mode != "off" && !lens.enabled) ||
+            !parseFloatToken(tokens[cursor++], lens.focusDistance) ||
+            !parseFloatToken(tokens[cursor++], lens.farTransition) ||
+            !parseFloatToken(tokens[cursor++], lens.farBlurRadius) || !lens.isValid())
+          return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
+        depthOfField = lens;
       }
       if (cursor != tokens.size()) return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
       tokens.resize(t);
@@ -677,6 +695,10 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
       node.camera->lookLutAsset = lookLutAsset;
       node.camera->lookLutStrength = *lookLutStrength;
     }
+    if (depthOfField) {
+      if (!node.camera) return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
+      node.camera->depthOfField = *depthOfField;
+    }
     parsed.nodes.push_back(std::move(node));
     ++lineIndex;
   }
@@ -713,7 +735,9 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
 
 std::string serializeSceneSource(const ParsedSceneSource& source) {
   std::string out;
-  if (std::ranges::any_of(source.nodes, [](const auto& node) { return node.camera && node.camera->hasLookLutSettings(); }))
+  if (std::ranges::any_of(source.nodes, [](const auto& node) { return node.camera && !node.camera->depthOfField.isDefault(); }))
+    out += kDepthOfFieldVersionLine;
+  else if (std::ranges::any_of(source.nodes, [](const auto& node) { return node.camera && node.camera->hasLookLutSettings(); }))
     out += kLookLutVersionLine;
   else if (std::ranges::any_of(source.nodes, [](const auto& node) { return node.camera && node.camera->screenSpaceDiffuseGi; }))
     out += kScreenSpaceDiffuseGiVersionLine;
@@ -831,6 +855,12 @@ std::string serializeSceneSource(const ParsedSceneSource& source) {
         const auto& asset = node.camera->lookLutAsset;
         out += std::string(" look_lut=") + (asset ? toString(*asset) : "none") + ' ' +
                formatFloat(node.camera->lookLutStrength);
+      }
+      const auto& lens = node.camera->depthOfField;
+      if (!lens.isDefault()) {
+        out += " " + std::string(kDepthOfFieldPrefix) +
+               (lens.enabled ? "on" : "off") + ' ' + formatFloat(lens.focusDistance) + ' ' +
+               formatFloat(lens.farTransition) + ' ' + formatFloat(lens.farBlurRadius);
       }
     } else if (node.light.has_value()) {
       out += ' ';

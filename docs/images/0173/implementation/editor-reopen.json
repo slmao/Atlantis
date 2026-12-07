@@ -1,0 +1,26 @@
+{
+  "mode": {
+    "guid": "47dab07d-076a-465a-99e7-86bbc2de5ad9",
+    "path": "Camera.depthOfField.mode",
+    "value": {
+      "name": "On",
+      "value": 1
+    }
+  },
+  "focusDistance": {
+    "guid": "47dab07d-076a-465a-99e7-86bbc2de5ad9",
+    "path": "Camera.depthOfField.focusDistance",
+    "value": 6
+  },
+  "farTransition": {
+    "guid": "47dab07d-076a-465a-99e7-86bbc2de5ad9",
+    "path": "Camera.depthOfField.farTransition",
+    "value": 0.15
+  },
+  "farBlurRadius": {
+    "guid": "47dab07d-076a-465a-99e7-86bbc2de5ad9",
+    "path": "Camera.depthOfField.farBlurRadius",
+    "value": 1.32
+  },
+  "image": "D:\\bistro-dof-study\\implementation\\editor-saved-reopened.png"
+}

@@ -44,13 +44,16 @@ inline constexpr std::uint32_t kSceneAmbientOcclusionArtifactSchemaVersion = 13;
 inline constexpr std::uint32_t kSceneTemporalAntialiasingArtifactSchemaVersion = 14;
 inline constexpr std::uint32_t kSceneScreenSpaceDiffuseGiArtifactSchemaVersion = 15;
 inline constexpr std::uint32_t kSceneLookLutArtifactSchemaVersion = 16;
+inline constexpr std::uint32_t kSceneDepthOfFieldArtifactSchemaVersion = 17;
 [[nodiscard]] constexpr std::uint32_t sceneArtifactSchema(bool hasEnvironment, bool hasLocalShadow,
                                                             bool hasPlanarReflection = false,
                                                             bool hasShadowGrade = false,
                                                             bool hasShadowDepthOffset = false,
                                                             bool hasAmbientOcclusion = false,
                                                             bool hasTemporalAntialiasing = false,
-                                                            bool hasScreenSpaceDiffuseGi = false, bool hasLookLut = false) noexcept {
+                                                            bool hasScreenSpaceDiffuseGi = false, bool hasLookLut = false,
+                                                            bool hasDepthOfField = false) noexcept {
+  if (hasDepthOfField) return kSceneDepthOfFieldArtifactSchemaVersion;
   if (hasLookLut) return kSceneLookLutArtifactSchemaVersion;
   if (hasScreenSpaceDiffuseGi) return kSceneScreenSpaceDiffuseGiArtifactSchemaVersion;
   if (hasTemporalAntialiasing) return kSceneTemporalAntialiasingArtifactSchemaVersion;

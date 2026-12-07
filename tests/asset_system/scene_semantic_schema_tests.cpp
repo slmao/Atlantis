@@ -82,7 +82,7 @@ TEST_CASE("scene semantic schema: version and fingerprint pin", "[asset_system][
   // declare the new version in the same PR.
   STATIC_REQUIRE(scene::kSemanticVersion == 9);
   CHECK(scene::sceneSchema().semanticVersion == scene::kSemanticVersion);
-  CHECK(scene::sceneSemanticFingerprint() == 0xdba59658f40ccdceULL);
+  CHECK(scene::sceneSemanticFingerprint() == 0xc453c5cbae57218dULL);
 }
 
 TEST_CASE("scene semantic schema: components (ruling J5)", "[asset_system][scene][schema]") {
@@ -162,6 +162,10 @@ TEST_CASE("scene semantic schema: v1 domains are R4's trace rows 11-19 and 23", 
       {kCameraFog, "heightFalloff", K::AtLeast, 0.0f, 0},             // row 14
       {kCameraFog, "maxOpacity", K::Closed, 0.0f, 1.0f},              // row 14
       {kCameraBloom, "strength", K::Closed, 0.0f, 1.0f},              // row 15
+      {"asset_system::scene::CameraDepthOfField", "mode", K::Enumerated, 0, 0},
+      {"asset_system::scene::CameraDepthOfField", "focusDistance", K::Closed, 0.10f, 1000.0f},
+      {"asset_system::scene::CameraDepthOfField", "farTransition", K::Closed, 0.001f, 2.0f},
+      {"asset_system::scene::CameraDepthOfField", "farBlurRadius", K::Closed, 0.0f, 2.0f},
       {"asset_system::scene::CameraShadowGrade", "mode", K::Enumerated, 0, 0},
       {"asset_system::scene::CameraShadowGrade", "strength", K::Closed, 0, 1},
       {"asset_system::scene::CameraShadowGrade", "lower", K::Closed, 0, 1},

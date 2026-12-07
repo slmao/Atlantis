@@ -160,6 +160,8 @@ struct Cooked {
       d.screenSpaceDiffuseGi = c.screenSpaceDiffuseGi == scene::ScreenSpaceDiffuseGiSwitch::On;
       d.lookLutAsset = c.lookLutAsset;
       d.lookLutStrength = c.lookLutStrength;
+      d.depthOfField = {c.depthOfField.mode == scene::DepthOfFieldSwitch::On,
+                        c.depthOfField.focusDistance, c.depthOfField.farTransition, c.depthOfField.farBlurRadius};
       d.fog = {c.fog.color[0], c.fog.color[1], c.fog.color[2], c.fog.density, c.fog.height, c.fog.heightFalloff,
                c.fog.maxOpacity};
       d.bloom = {c.bloom.strength, c.bloom.threshold};
@@ -212,6 +214,10 @@ struct Cooked {
          a.ambientOcclusion == b.ambientOcclusion && a.temporalAntialiasing == b.temporalAntialiasing &&
          a.screenSpaceDiffuseGi == b.screenSpaceDiffuseGi &&
          a.lookLutAsset == b.lookLutAsset && same(a.lookLutStrength, b.lookLutStrength) &&
+         a.depthOfField.enabled == b.depthOfField.enabled &&
+         same(a.depthOfField.focusDistance, b.depthOfField.focusDistance) &&
+         same(a.depthOfField.farTransition, b.depthOfField.farTransition) &&
+         same(a.depthOfField.farBlurRadius, b.depthOfField.farBlurRadius) &&
          a.shadowGrade.enabled == b.shadowGrade.enabled && same(a.shadowGrade.strength, b.shadowGrade.strength) &&
          same(a.shadowGrade.lower, b.shadowGrade.lower) && same(a.shadowGrade.upper, b.shadowGrade.upper);
 }
@@ -367,6 +373,7 @@ struct FieldCase {
   constexpr std::string_view kC = "asset_system::scene::Camera";
   constexpr std::string_view kF = "asset_system::scene::CameraFog";
   constexpr std::string_view kB = "asset_system::scene::CameraBloom";
+  constexpr std::string_view kD = "asset_system::scene::CameraDepthOfField";
   constexpr std::string_view kG = "asset_system::scene::CameraShadowGrade";
   constexpr std::string_view kL = "asset_system::scene::Light";
   constexpr std::string_view kR = "asset_system::scene::Renderable";
@@ -424,6 +431,17 @@ struct FieldCase {
       FieldCase{kC, "lookLutStrength", kCameraNode, as::kSceneArtifactNodeRecordSizeBytes + 16, 1,
           [](scene::AuthoringScene& s, std::size_t, float v) { s.nodes[kCameraNode].camera->lookLutStrength = v; },
           [](scene::AuthoringScene& s) { s.nodes[kCameraNode].camera->lookLutStrength = 0.625f; }, lightGroup},
+      FieldCase{kD, "mode", kCameraNode, 0, 0, nullptr,
+          [](scene::AuthoringScene& s) { s.nodes[kCameraNode].camera->depthOfField.mode = scene::DepthOfFieldSwitch::On; }, {}},
+      FieldCase{kD, "focusDistance", kCameraNode, as::kSceneArtifactNodeRecordSizeBytes + 1, 1,
+          [](scene::AuthoringScene& s, std::size_t, float v) { s.nodes[kCameraNode].camera->depthOfField.focusDistance = v; },
+          [](scene::AuthoringScene& s) { s.nodes[kCameraNode].camera->depthOfField.focusDistance = 7.0f; }, lightGroup},
+      FieldCase{kD, "farTransition", kCameraNode, as::kSceneArtifactNodeRecordSizeBytes + 5, 1,
+          [](scene::AuthoringScene& s, std::size_t, float v) { s.nodes[kCameraNode].camera->depthOfField.farTransition = v; },
+          [](scene::AuthoringScene& s) { s.nodes[kCameraNode].camera->depthOfField.farTransition = 0.25f; }, lightGroup},
+      FieldCase{kD, "farBlurRadius", kCameraNode, as::kSceneArtifactNodeRecordSizeBytes + 9, 1,
+          [](scene::AuthoringScene& s, std::size_t, float v) { s.nodes[kCameraNode].camera->depthOfField.farBlurRadius = v; },
+          [](scene::AuthoringScene& s) { s.nodes[kCameraNode].camera->depthOfField.farBlurRadius = 1.5f; }, lightGroup},
       FieldCase{kG, "mode", kCameraNode, 168, 0, nullptr,
           [](scene::AuthoringScene& s) { s.nodes[kCameraNode].camera->shadowGrade.mode = scene::ShadowGradeSwitch::On; }, {}},
       FieldCase{kG, "strength", kCameraNode, 172, 1,
@@ -689,11 +707,13 @@ TEST_CASE("conformance: every field domain has a case, and violations are reject
     const bool gradeField = c.owner == "asset_system::scene::CameraShadowGrade";
     const bool offsetField = c.field == "shadowDepthOffset";
     const bool lookStrength = c.field == "lookLutStrength";
+    const bool dofField = c.owner == "asset_system::scene::CameraDepthOfField";
     auto prepared = base;
     if (gradeField) prepared.nodes[kCameraNode].camera->shadowGrade.mode = scene::ShadowGradeSwitch::On;
     if (offsetField) c.perturb(prepared);
     if (lookStrength) prepared.nodes[kCameraNode].camera->lookLutAsset = asset(6);
-    const bool extended = gradeField || offsetField || lookStrength;
+    if (dofField) prepared.nodes[kCameraNode].camera->depthOfField.mode = scene::DepthOfFieldSwitch::On;
+    const bool extended = gradeField || offsetField || lookStrength || dofField;
     const auto extendedArtifact = extended ? cook(textOf(prepared)).artifact : std::vector<std::byte>{};
     for (const Probe& p : probes) {
       const bool accepted = p.accepted && !(gradeField && ((c.field == "lower" && p.value == 1.0f) ||
@@ -712,7 +732,7 @@ TEST_CASE("conformance: every field domain has a case, and violations are reject
       }
       // Decode side: the same value patched into a valid artifact.
       auto bytes = extended ? extendedArtifact : baseCooked.artifact;
-      const std::size_t recordExtension = gradeField ? 16 : offsetField ? 4 : lookStrength ? 20 : 0;
+      const std::size_t recordExtension = gradeField ? 16 : offsetField ? 4 : lookStrength ? 20 : dofField ? 13 : 0;
       const auto offset = recordOffset(c.node, c.artifactOffset + 4 * p.component) + recordExtension * c.node;
       putF32(bytes, offset, p.value);
       const auto decoded = as::decodeSceneArtifact(bytes);

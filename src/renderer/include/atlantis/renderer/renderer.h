@@ -100,6 +100,27 @@ struct ScreenSpaceDiffuseGiInput {
   bool blendAfterComposition;
 };
 
+struct DepthOfFieldConstants {
+  std::array<float, 2> inverseExtent;
+  std::array<float, 2> depthProjection;
+  float inverseFocusDistance;
+  float inverseFarTransition;
+  float farBlurRadius;
+  float unused = 0.0f;
+};
+static_assert(sizeof(DepthOfFieldConstants) == 32);
+
+// Borrowed for one frame. The optional continuation is used when TAA does
+// not already supply late Blend storage. Main depth must be sampleable.
+struct DepthOfFieldInput {
+  rhi::HdrColorTarget& color;
+  rhi::Pipeline& gather;
+  rhi::Sampler& point;
+  DepthOfFieldConstants constants;
+  rhi::HdrColorTarget* continuation = nullptr;
+  rhi::Pipeline* copy = nullptr;
+};
+
 struct LookLutOutput {
   rhi::Pipeline& pipeline;
   rhi::SampledTexture& texture;
@@ -274,7 +295,8 @@ class Renderer {
                  const PlanarReflectionInput* planar = nullptr, const ShadowGradeOutput* shadowGrade = nullptr,
                  const AmbientOcclusionInput* ambientOcclusion = nullptr,
                          const TemporalAntialiasingInput* temporal = nullptr,
-                         const ScreenSpaceDiffuseGiInput* diffuseGi = nullptr, const LookLutOutput* lookLut = nullptr);
+                         const ScreenSpaceDiffuseGiInput* diffuseGi = nullptr, const LookLutOutput* lookLut = nullptr,
+                         const DepthOfFieldInput* depthOfField = nullptr);
 
   // Records a capture-only color and depth pass, leaving color ready for readback.
   // The caller owns and settles the command list and its bindings (ADR-0194).

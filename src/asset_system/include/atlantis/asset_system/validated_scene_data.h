@@ -78,6 +78,11 @@ class ValidatedSceneData {
   [[nodiscard]] bool hasScreenSpaceDiffuseGi() const noexcept {
     return std::ranges::any_of(nodes_, [](const auto& node) { return node.camera && node.camera->screenSpaceDiffuseGi; });
   }
+  [[nodiscard]] bool hasDepthOfFieldSettings() const noexcept {
+    return std::ranges::any_of(nodes_, [](const auto& node) {
+      return node.camera && !node.camera->depthOfField.isDefault();
+    });
+  }
   [[nodiscard]] bool hasLookLutSettings() const noexcept {
     return std::ranges::any_of(nodes_, [](const auto& node) {
       return node.camera && node.camera->hasLookLutSettings();

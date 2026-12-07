@@ -1,9 +1,9 @@
 # Plan 0173 — Optional camera depth of field
 
 - **Spec:** [Spec 0173](../specs/0173-camera-depth-of-field.md)
-- **Status:** In Review
+- **Status:** Approved
 - **Author:** Codex
-- **Joint Human Review:** Pending explicit Spec and Plan sign-off, ADR acceptance and design merge.
+- **Joint Human Review:** slmao, 2026-12-08, [PR #511](https://github.com/slmao/Atlantis/pull/511). The maintainer confirmed the joint approval of Spec and Plan 0173, the ADR and the design merge, and authorized the PC implementation and validation.
 
 ## Objective
 

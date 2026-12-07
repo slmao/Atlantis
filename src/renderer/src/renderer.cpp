@@ -440,7 +440,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
                           const BloomInput* bloom, const LocalShadowInput* localShadow, const PlanarReflectionInput* planar,
                           const ShadowGradeOutput* shadowGrade, const AmbientOcclusionInput* ambientOcclusion,
                           const TemporalAntialiasingInput* temporal,
-                          const ScreenSpaceDiffuseGiInput* diffuseGi, const LookLutOutput* lookLut) {
+                          const ScreenSpaceDiffuseGiInput* diffuseGi, const LookLutOutput* lookLut,
+                          const DepthOfFieldInput* depthOfField) {
   ATL_PROFILE_SCOPE("Renderer");
   // Plan 0031 (Spec 0031 Requirement 7): the one real gate for direct/
   // non-asset callers, which bypass cook/decode's own independent
@@ -643,7 +644,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
   };
   if (diffuseGi)
     builder.setExecute(drawPass, [recordScene](rhi::CommandList& cmd) { recordScene.template operator()<true, true>(cmd); });
-  else if (temporal)
+  else if (temporal || depthOfField)
     builder.setExecute(drawPass, [recordScene](rhi::CommandList& cmd) { recordScene.template operator()<true>(cmd); });
   else
     builder.setExecute(drawPass, [recordScene](rhi::CommandList& cmd) { recordScene.template operator()<false>(cmd); });
@@ -692,12 +693,13 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
     builder.reads(compose, diffuseResponse, rhi::ResourceState::ShaderRead);
     builder.reads(compose, diffuseFallback, rhi::ResourceState::ShaderRead);
     builder.reads(compose, trace, rhi::ResourceState::ShaderRead);
-    if (diffuseGi->blendAfterComposition) {
+    const bool blendAfterGi = diffuseGi->blendAfterComposition && !depthOfField;
+    if (blendAfterGi) {
       builder.reads(compose, depthResource, rhi::ResourceState::DepthAttachmentReadOnly);
       builder.reads(compose, shadowMapResource, rhi::ResourceState::ShaderRead);
     }
     builder.writes(compose, composition, rhi::ResourceState::ColorAttachmentOutput);
-    builder.setExecute(compose, [&, diffuseGi, drawBlends](rhi::CommandList& cmd) {
+    builder.setExecute(compose, [&, diffuseGi, drawBlends, blendAfterGi](rhi::CommandList& cmd) {
       cmd.bindPipeline(diffuseGi->compositionPipeline);
       cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
       cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
@@ -707,7 +709,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
       cmd.bindTexture(3, diffuseGi->trace, diffuseGi->sampler);
       cmd.pushConstant(&diffuseGi->constants, sizeof(diffuseGi->constants));
       cmd.drawIndexed(3);
-      if (diffuseGi->blendAfterComposition) {
+      if (blendAfterGi) {
 #if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
         ATL_PROFILE_GPU_SCOPE(cmd, "SSGI transparent draws");
 #endif
@@ -742,24 +744,52 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
     bloomResourceBase += temporal->previous ? 2 : 1;
     postResource = next;
     postColor = &temporal->next;
-    if (temporal->composition) {
-      const auto composite = builder.declarePass("taa_blended_composite");
-      postResource = builder.declareResource("taa_composed_hdr");
-      postColor = temporal->composition;
-      builder.reads(composite, next, rhi::ResourceState::ShaderRead);
-      builder.reads(composite, depthResource, rhi::ResourceState::DepthAttachmentReadOnly);
-      builder.reads(composite, shadowMapResource, rhi::ResourceState::ShaderRead);
-      builder.writes(composite, postResource, rhi::ResourceState::ColorAttachmentOutput);
-      builder.setExecute(composite, [&, temporal, drawBlends](rhi::CommandList& cmd) {
-        cmd.bindPipeline(temporal->composite);
-        cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
-        cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
-        cmd.bindTexture(0, temporal->next, temporal->point);
-        cmd.drawIndexed(3);
-        drawBlends(cmd);
-      });
-      ++bloomResourceBase;
-    }
+  }
+
+  const auto depthOfFieldResource = bloomResourceBase;
+  if (depthOfField) {
+    const auto blurred = builder.declareResource("dof_hdr");
+    const auto gather = builder.declarePass("depth_of_field");
+    builder.reads(gather, postResource, rhi::ResourceState::ShaderRead);
+    builder.reads(gather, depthResource, rhi::ResourceState::ShaderRead);
+    builder.writes(gather, blurred, rhi::ResourceState::ColorAttachmentOutput);
+    builder.setExecute(gather, [&, depthOfField, input = postColor](rhi::CommandList& cmd) {
+      cmd.bindPipeline(depthOfField->gather);
+      cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
+      cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
+      cmd.bindTexture(0, *input, depthOfField->point);
+      cmd.bindDepthTexture(1, depthTarget, depthOfField->point);
+      cmd.pushConstant(&depthOfField->constants, sizeof(depthOfField->constants));
+      cmd.drawIndexed(3);
+    });
+    ++bloomResourceBase;
+    postResource = blurred;
+    postColor = &depthOfField->color;
+  }
+
+  auto* blendTarget = temporal && temporal->composition ? temporal->composition
+      : depthOfField ? depthOfField->continuation : nullptr;
+  const auto blendResource = bloomResourceBase;
+  if (blendTarget) {
+    const auto composite = builder.declarePass(depthOfField ? "dof_blended_composite" : "taa_blended_composite");
+    const auto composed = builder.declareResource(depthOfField ? "dof_composed_hdr" : "taa_composed_hdr");
+    auto* copy = temporal && temporal->composition ? &temporal->composite : depthOfField->copy;
+    auto* point = temporal && temporal->composition ? &temporal->point : &depthOfField->point;
+    builder.reads(composite, postResource, rhi::ResourceState::ShaderRead);
+    builder.reads(composite, depthResource, rhi::ResourceState::DepthAttachmentReadOnly);
+    builder.reads(composite, shadowMapResource, rhi::ResourceState::ShaderRead);
+    builder.writes(composite, composed, rhi::ResourceState::ColorAttachmentOutput);
+    builder.setExecute(composite, [&, copy, point, input = postColor, drawBlends](rhi::CommandList& cmd) {
+      cmd.bindPipeline(*copy);
+      cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
+      cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
+      cmd.bindTexture(0, *input, *point);
+      cmd.drawIndexed(3);
+      drawBlends(cmd);
+    });
+    ++bloomResourceBase;
+    postResource = composed;
+    postColor = blendTarget;
   }
 
   // Plan 0044 Milestone 2 (ADR-0092): bloom's twelve-pass chain --
@@ -968,10 +998,13 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
       bindings.push_back({.resource = compileResult.value().resourceAt(resource++),
                           .hdrColorTarget = temporal->previous, .incomingState = rhi::ResourceState::ShaderRead,
                           .finalState = std::nullopt});
-    if (temporal->composition)
-      bindings.push_back({.resource = compileResult.value().resourceAt(resource),
-                          .hdrColorTarget = temporal->composition, .finalState = std::nullopt});
   }
+  if (depthOfField)
+    bindings.push_back({.resource = compileResult.value().resourceAt(depthOfFieldResource),
+                        .hdrColorTarget = &depthOfField->color, .finalState = std::nullopt});
+  if (blendTarget)
+    bindings.push_back({.resource = compileResult.value().resourceAt(blendResource),
+                        .hdrColorTarget = blendTarget, .finalState = std::nullopt});
   // Plan 0044 M2: bloom resource bindings (each is an HdrColorTarget; no
   // clear -- bloom passes write over every pixel of their small targets).
   // Plan 0044 M2: bloom resource bindings by declaration index -- the four

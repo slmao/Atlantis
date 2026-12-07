@@ -1,11 +1,11 @@
 # Spec 0173 — Optional camera depth of field
 
-- **Status:** In Review
+- **Status:** Approved
 - **Author:** Codex
 - **Created:** 2026-12-07
 - **Related Plan:** [Plan 0173](../plans/0173-camera-depth-of-field.md)
-- **Approval:** Pending joint human review
-- **Related ADR:** [ADR-0216](../adr/0216-camera-far-depth-of-field-render-graph.md), Proposed
+- **Approval:** slmao, 2026-12-08, [PR #511](https://github.com/slmao/Atlantis/pull/511)
+- **Related ADR:** [ADR-0216](../adr/0216-camera-far-depth-of-field-render-graph.md), Accepted
 
 ## Summary
 

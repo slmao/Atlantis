@@ -1,0 +1,259 @@
+{
+  "off-final": {
+    "path": "D:\\bistro-dof-study\\implementation\\rdc\\off-final\\capture_frame31.rdc",
+    "exports": {
+      "depth": {
+        "event": 47359,
+        "id": "ResourceId::7252",
+        "name": "depth",
+        "format": "D32",
+        "size": [
+          691,
+          343
+        ],
+        "bytes": 948052,
+        "sha256": "846813f0cad3c06e941b8eb5fe19b3c0863d26f74a8d2af68dd669cb64bf3b44"
+      },
+      "pre-output": {
+        "event": 47374,
+        "id": "ResourceId::7256",
+        "name": "hdr_color",
+        "format": "R16G16B16A16_FLOAT",
+        "size": [
+          691,
+          343
+        ],
+        "bytes": 1896104,
+        "sha256": "e3732c0104900ac22c0b7e0d95a597d9a022afe2beb0b3e6b941968fdd8a94f6"
+      },
+      "display": {
+        "event": 47374,
+        "id": "ResourceId::7233",
+        "name": "Swapchain Image 7233",
+        "format": "B8G8R8A8_UNORM",
+        "size": [
+          691,
+          343
+        ],
+        "bytes": 948052,
+        "sha256": "270284a748afe8ba6cd353eb0a4e294e9af5ce5d0c8c119db039571211bdefbc"
+      }
+    },
+    "passes": {
+      "draw": [
+        13185,
+        47359
+      ],
+      "output_transform": [
+        47374,
+        47374
+      ]
+    }
+  },
+  "on-final": {
+    "path": "D:\\bistro-dof-study\\implementation\\rdc\\on-final\\capture_frame30.rdc",
+    "exports": {
+      "hdr-before": {
+        "event": 43561,
+        "id": "ResourceId::7277",
+        "name": "hdr_color",
+        "format": "R16G16B16A16_FLOAT",
+        "size": [
+          691,
+          343
+        ],
+        "bytes": 1896104,
+        "sha256": "ccd511e1a705888eeab26056cc2475da4073f1a6c89d76209a8c4db29ff968b3"
+      },
+      "depth": {
+        "event": 43561,
+        "id": "ResourceId::7292",
+        "name": "dof_depth",
+        "format": "D32",
+        "size": [
+          691,
+          343
+        ],
+        "bytes": 948052,
+        "sha256": "846813f0cad3c06e941b8eb5fe19b3c0863d26f74a8d2af68dd669cb64bf3b44"
+      },
+      "hdr-after": {
+        "event": 43561,
+        "id": "ResourceId::7284",
+        "name": "dof_hdr",
+        "format": "R16G16B16A16_FLOAT",
+        "size": [
+          691,
+          343
+        ],
+        "bytes": 1896104,
+        "sha256": "715f0fa15dfc1be40e11cda94fe61ce9bbf4e001006e752cbc3ee579f218f9e7"
+      },
+      "blend-source": {
+        "event": 43575,
+        "id": "ResourceId::7284",
+        "name": "dof_hdr",
+        "format": "R16G16B16A16_FLOAT",
+        "size": [
+          691,
+          343
+        ],
+        "bytes": 1896104,
+        "sha256": "715f0fa15dfc1be40e11cda94fe61ce9bbf4e001006e752cbc3ee579f218f9e7"
+      },
+      "pre-output": {
+        "event": 47405,
+        "id": "ResourceId::7288",
+        "name": "dof_composition",
+        "format": "R16G16B16A16_FLOAT",
+        "size": [
+          691,
+          343
+        ],
+        "bytes": 1896104,
+        "sha256": "0fe0bee26280a043d28d6d44688b6b871be249f1fb4b57e602da553808928cbd"
+      },
+      "display": {
+        "event": 47405,
+        "id": "ResourceId::7254",
+        "name": "Swapchain Image 7254",
+        "format": "B8G8R8A8_UNORM",
+        "size": [
+          691,
+          343
+        ],
+        "bytes": 948052,
+        "sha256": "f27e5342ff1d47f1c049d2a75eaffc79c7687f870cde76bdcd12f8c38173fa74"
+      }
+    },
+    "passes": {
+      "draw": [
+        13188,
+        43544
+      ],
+      "depth_of_field": [
+        43561,
+        43561
+      ],
+      "dof_blended_composite": [
+        43575,
+        47391
+      ],
+      "output_transform": [
+        47405,
+        47405
+      ]
+    }
+  },
+  "taa-final": {
+    "path": "D:\\bistro-dof-study\\implementation\\rdc\\taa-final\\capture_frame30.rdc",
+    "exports": {
+      "taa": {
+        "event": 43565,
+        "id": "ResourceId::7306",
+        "name": "taa_history_1",
+        "format": "R16G16B16A16_FLOAT",
+        "size": [
+          691,
+          343
+        ],
+        "bytes": 1896104,
+        "sha256": "c07f734624bf7c11396faa271f94844757d7ea265aae1bd1dae4f4ec1998e688"
+      },
+      "hdr-before": {
+        "event": 43580,
+        "id": "ResourceId::7306",
+        "name": "taa_history_1",
+        "format": "R16G16B16A16_FLOAT",
+        "size": [
+          691,
+          343
+        ],
+        "bytes": 1896104,
+        "sha256": "c07f734624bf7c11396faa271f94844757d7ea265aae1bd1dae4f4ec1998e688"
+      },
+      "depth": {
+        "event": 43580,
+        "id": "ResourceId::7314",
+        "name": "taa_depth",
+        "format": "D32",
+        "size": [
+          691,
+          343
+        ],
+        "bytes": 948052,
+        "sha256": "f4dcc7916a9ca10bc650edd9204ce7e5beec22c59d65714624b930a089617718"
+      },
+      "hdr-after": {
+        "event": 43580,
+        "id": "ResourceId::7318",
+        "name": "dof_hdr",
+        "format": "R16G16B16A16_FLOAT",
+        "size": [
+          691,
+          343
+        ],
+        "bytes": 1896104,
+        "sha256": "7f295f2d335e02a5851d7c47d61f971ba1600e80bed2fb387218cdc500694a8e"
+      },
+      "blend-source": {
+        "event": 43594,
+        "id": "ResourceId::7318",
+        "name": "dof_hdr",
+        "format": "R16G16B16A16_FLOAT",
+        "size": [
+          691,
+          343
+        ],
+        "bytes": 1896104,
+        "sha256": "7f295f2d335e02a5851d7c47d61f971ba1600e80bed2fb387218cdc500694a8e"
+      },
+      "pre-output": {
+        "event": 47424,
+        "id": "ResourceId::7310",
+        "name": "taa_composition",
+        "format": "R16G16B16A16_FLOAT",
+        "size": [
+          691,
+          343
+        ],
+        "bytes": 1896104,
+        "sha256": "86e372cf7d70f762611f483829a7bf6b710fff724712a1c283c3e519742da6c5"
+      },
+      "display": {
+        "event": 47424,
+        "id": "ResourceId::7271",
+        "name": "Swapchain Image 7271",
+        "format": "B8G8R8A8_UNORM",
+        "size": [
+          691,
+          343
+        ],
+        "bytes": 948052,
+        "sha256": "10dee95418bdd1c446be617bd0df89eda897a03b460ff5e5f5e098fd729c18f8"
+      }
+    },
+    "passes": {
+      "draw": [
+        13191,
+        43547
+      ],
+      "taa_resolve": [
+        43565,
+        43565
+      ],
+      "depth_of_field": [
+        43580,
+        43580
+      ],
+      "dof_blended_composite": [
+        43594,
+        47410
+      ],
+      "output_transform": [
+        47424,
+        47424
+      ]
+    }
+  }
+}

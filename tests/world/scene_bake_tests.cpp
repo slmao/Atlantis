@@ -78,7 +78,7 @@ void writeFile(const fs::path& path, const std::string& content) {
 // parent, node 3, so the bake cannot rely on parents preceding children.
 // Node 5 is an unparented Directional light.
 constexpr const char* kHierarchySceneSource =
-    "atlantis_scene_source_version: 7\n"
+    "atlantis_scene_source_version: 20\n"
     "node_count: 6\n"
     "active_camera: 6\n"
     "node: node_id=1 guid=51051051-0001-4051-8051-000000000001 parent=3 position=0.5 -1.0 2.0 "
@@ -93,7 +93,8 @@ constexpr const char* kHierarchySceneSource =
     "node: node_id=5 guid=51051051-0005-4051-8051-000000000005 parent=none position=0.0 5.0 0.0 "
     "rotation=0.5 -0.6 0.0 scale=1.0 1.0 1.0 light=directional color=0.6 0.7 1.0 intensity=1.2\n"
     "node: node_id=6 guid=51051051-0006-4051-8051-000000000006 parent=4 position=0.0 2.2 7.0 "
-    "rotation=-0.3054 0.0 0.0 scale=1.0 1.0 1.0 camera_fov_y=1.0472 camera_near_z=0.1 camera_far_z=100.0\n";
+    "rotation=-0.3054 0.0 0.0 scale=1.0 1.0 1.0 camera_fov_y=1.0472 camera_near_z=0.1 camera_far_z=100.0 "
+    "depth_of_field=on 7.5 0.25 1.5\n";
 
 constexpr const char* kNoCameraSceneSource =
     "atlantis_scene_source_version: 7\n"
@@ -150,7 +151,28 @@ TEST_CASE("bakeScene: each entity carries exactly its node's authored components
 
     const auto camera = reference.world.getCamera(source);
     REQUIRE(baked.world.has<Camera>(entity).value() == camera.isOk());
-    if (camera.isOk()) CHECK(bytesEqual(baked.world.get<Camera>(entity).value(), camera.value()));
+    if (camera.isOk()) {
+      const auto actual = baked.world.get<Camera>(entity).value();
+      const auto& expected = camera.value();
+      // Camera includes alignment padding around optional feature flags.
+      CHECK(actual.fovYRadians == expected.fovYRadians);
+      CHECK(actual.nearZ == expected.nearZ);
+      CHECK(actual.farZ == expected.farZ);
+      CHECK(actual.exposureCompensationEv == expected.exposureCompensationEv);
+      CHECK(bytesEqual(actual.fog, expected.fog));
+      CHECK(bytesEqual(actual.bloom, expected.bloom));
+      CHECK(bytesEqual(actual.shadowGrade, expected.shadowGrade));
+      CHECK(actual.ambientOcclusion == expected.ambientOcclusion);
+      CHECK(actual.temporalAntialiasing == expected.temporalAntialiasing);
+      CHECK(actual.screenSpaceDiffuseGi == expected.screenSpaceDiffuseGi);
+      CHECK(actual.lookLutAsset == expected.lookLutAsset);
+      CHECK(actual.lookLutStrength == expected.lookLutStrength);
+      CHECK(bytesEqual(actual.depthOfField, expected.depthOfField));
+      CHECK(actual.depthOfField.active());
+      CHECK(actual.depthOfField.focusDistance == 7.5f);
+      CHECK(actual.depthOfField.farTransition == 0.25f);
+      CHECK(actual.depthOfField.farBlurRadius == 1.5f);
+    }
 
     const auto light = reference.world.getLight(source);
     REQUIRE(baked.world.has<Light>(entity).value() == light.isOk());

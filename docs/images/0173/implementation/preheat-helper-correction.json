@@ -1,0 +1,4 @@
+{
+  "preheatRetained": true,
+  "reason": "Standalone benchmark JSON omits affinity. The original process exited 0 with --pin-process on, 3571 discarded frames and no skips. Its runtime refuses before rendering if fixed-core pinning fails. The formal run identified core 7 on this machine. No replacement preheat was run."
+}

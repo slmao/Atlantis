@@ -1,0 +1,587 @@
+{
+  "additional": {
+    "on": {
+      "steadyBytes": 33619968,
+      "additionalPeakBytes": 67239936,
+      "offPeakBytes": 52101152,
+      "onPeakBytes": 119341088
+    },
+    "taa-on": {
+      "steadyBytes": 16809984,
+      "additionalPeakBytes": 24379376,
+      "offPeakBytes": 162201648,
+      "onPeakBytes": 186581024
+    }
+  },
+  "sampleableDepthAndLegacyBytesPerImage": 9240592,
+  "hdrBytesPerImage": 16809984,
+  "hostReadbackPayloadBytes": 8294400,
+  "fallbackMatchesOff": true,
+  "probe_binary_sha256": "25e1600c3ab88968b541cd996854bd7159862cda7444ac9777bfbc17d6eac084",
+  "product_binary_sha256": "6c8372a266f4b9c1fb3ac72afbbf4564da8e6a8133fae7c2081c9071a63c3170",
+  "beforeRedundantDepthFixPeakDelta": 76480528,
+  "raw": {
+    "off": {
+      "sha": "6546cb5a9900f6a9e74c6b55ea7db6d99ccfe91b3f2b85cfcac1e949312a8477",
+      "peak": 52101152,
+      "peakByName": {
+        "depth": 9240592,
+        "hdr_color": 16809984,
+        "": 26050576
+      },
+      "events": [
+        {
+          "allocated": "6024224208590183",
+          "name": "depth",
+          "bytes": 9240592,
+          "memoryType": 0
+        },
+        {
+          "allocated": "6027522743473514",
+          "name": "hdr_color",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        {
+          "allocated": "6038517859751284",
+          "name": "",
+          "bytes": 9240592,
+          "memoryType": 0
+        },
+        {
+          "allocated": "6041816394634615",
+          "name": "",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        {
+          "freed": "6041816394634615",
+          "name": "",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        {
+          "freed": "6038517859751284",
+          "name": "",
+          "bytes": 9240592,
+          "memoryType": 0
+        }
+      ],
+      "liveAtEnd": {
+        "6024224208590183": {
+          "name": "depth",
+          "bytes": 9240592,
+          "memoryType": 0
+        },
+        "6027522743473514": {
+          "name": "hdr_color",
+          "bytes": 16809984,
+          "memoryType": 0
+        }
+      }
+    },
+    "on": {
+      "sha": "9b7c0f01d33f8dc168c6aed2411c1bb06ccb6bc971a3b4d18092b548927bfd00",
+      "peak": 119341088,
+      "peakByName": {
+        "depth": 9240592,
+        "hdr_color": 16809984,
+        "dof_hdr": 33619968,
+        "dof_composition": 33619968,
+        "dof_depth": 18481184,
+        "": 16809984
+      },
+      "events": [
+        {
+          "allocated": "6047313952773500",
+          "name": "depth",
+          "bytes": 9240592,
+          "memoryType": 0
+        },
+        {
+          "allocated": "6050612487656831",
+          "name": "hdr_color",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        {
+          "allocated": "6053911022540162",
+          "name": "dof_hdr",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        {
+          "allocated": "6057209557423493",
+          "name": "dof_composition",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        {
+          "allocated": "6060508092306824",
+          "name": "dof_depth",
+          "bytes": 9240592,
+          "memoryType": 0
+        },
+        {
+          "freed": "6047313952773500",
+          "name": "depth",
+          "bytes": 9240592,
+          "memoryType": 0
+        },
+        {
+          "allocated": "6063806627190155",
+          "name": "dof_hdr",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        {
+          "allocated": "6067105162073486",
+          "name": "dof_composition",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        {
+          "allocated": "6070403696956817",
+          "name": "dof_depth",
+          "bytes": 9240592,
+          "memoryType": 0
+        },
+        {
+          "allocated": "6081398813234587",
+          "name": "",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        {
+          "freed": "6070403696956817",
+          "name": "dof_depth",
+          "bytes": 9240592,
+          "memoryType": 0
+        },
+        {
+          "freed": "6067105162073486",
+          "name": "dof_composition",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        {
+          "freed": "6063806627190155",
+          "name": "dof_hdr",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        {
+          "freed": "6081398813234587",
+          "name": "",
+          "bytes": 16809984,
+          "memoryType": 0
+        }
+      ],
+      "liveAtEnd": {
+        "6050612487656831": {
+          "name": "hdr_color",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        "6053911022540162": {
+          "name": "dof_hdr",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        "6057209557423493": {
+          "name": "dof_composition",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        "6060508092306824": {
+          "name": "dof_depth",
+          "bytes": 9240592,
+          "memoryType": 0
+        }
+      }
+    },
+    "taa-off": {
+      "sha": "6546cb5a9900f6a9e74c6b55ea7db6d99ccfe91b3f2b85cfcac1e949312a8477",
+      "peak": 162201648,
+      "peakByName": {
+        "depth": 9240592,
+        "hdr_color": 16809984,
+        "taa_history_0": 33619968,
+        "taa_history_1": 33619968,
+        "taa_composition": 33619968,
+        "taa_depth": 18481184,
+        "": 26050576
+      },
+      "events": [
+        {
+          "allocated": "6051711999284608",
+          "name": "depth",
+          "bytes": 9240592,
+          "memoryType": 0
+        },
+        {
+          "allocated": "6055010534167939",
+          "name": "hdr_color",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        {
+          "allocated": "6058309069051270",
+          "name": "taa_history_0",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        {
+          "allocated": "6061607603934601",
+          "name": "taa_history_1",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        {
+          "allocated": "6064906138817932",
+          "name": "taa_composition",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        {
+          "allocated": "6068204673701263",
+          "name": "taa_depth",
+          "bytes": 9240592,
+          "memoryType": 0
+        },
+        {
+          "freed": "6051711999284608",
+          "name": "depth",
+          "bytes": 9240592,
+          "memoryType": 0
+        },
+        {
+          "allocated": "6071503208584594",
+          "name": "taa_history_0",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        {
+          "allocated": "6074801743467925",
+          "name": "taa_history_1",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        {
+          "allocated": "6078100278351256",
+          "name": "taa_composition",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        {
+          "allocated": "6081398813234587",
+          "name": "taa_depth",
+          "bytes": 9240592,
+          "memoryType": 0
+        },
+        {
+          "allocated": "6092393929512357",
+          "name": "",
+          "bytes": 9240592,
+          "memoryType": 0
+        },
+        {
+          "allocated": "6095692464395688",
+          "name": "",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        {
+          "freed": "6078100278351256",
+          "name": "taa_composition",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        {
+          "freed": "6074801743467925",
+          "name": "taa_history_1",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        {
+          "freed": "6071503208584594",
+          "name": "taa_history_0",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        {
+          "freed": "6081398813234587",
+          "name": "taa_depth",
+          "bytes": 9240592,
+          "memoryType": 0
+        },
+        {
+          "freed": "6095692464395688",
+          "name": "",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        {
+          "freed": "6092393929512357",
+          "name": "",
+          "bytes": 9240592,
+          "memoryType": 0
+        }
+      ],
+      "liveAtEnd": {
+        "6055010534167939": {
+          "name": "hdr_color",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        "6058309069051270": {
+          "name": "taa_history_0",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        "6061607603934601": {
+          "name": "taa_history_1",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        "6064906138817932": {
+          "name": "taa_composition",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        "6068204673701263": {
+          "name": "taa_depth",
+          "bytes": 9240592,
+          "memoryType": 0
+        }
+      }
+    },
+    "taa-on": {
+      "sha": "9b7c0f01d33f8dc168c6aed2411c1bb06ccb6bc971a3b4d18092b548927bfd00",
+      "peak": 186581024,
+      "peakByName": {
+        "depth": 9240592,
+        "hdr_color": 16809984,
+        "taa_history_0": 33619968,
+        "taa_history_1": 33619968,
+        "taa_composition": 33619968,
+        "taa_depth": 18481184,
+        "dof_hdr": 33619968,
+        "": 16809984
+      },
+      "events": [
+        {
+          "allocated": "6061607603934601",
+          "name": "depth",
+          "bytes": 9240592,
+          "memoryType": 0
+        },
+        {
+          "allocated": "6064906138817932",
+          "name": "hdr_color",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        {
+          "allocated": "6068204673701263",
+          "name": "taa_history_0",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        {
+          "allocated": "6071503208584594",
+          "name": "taa_history_1",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        {
+          "allocated": "6074801743467925",
+          "name": "taa_composition",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        {
+          "allocated": "6078100278351256",
+          "name": "taa_depth",
+          "bytes": 9240592,
+          "memoryType": 0
+        },
+        {
+          "freed": "6061607603934601",
+          "name": "depth",
+          "bytes": 9240592,
+          "memoryType": 0
+        },
+        {
+          "allocated": "6081398813234587",
+          "name": "dof_hdr",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        {
+          "allocated": "6084697348117918",
+          "name": "taa_history_0",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        {
+          "allocated": "6087995883001249",
+          "name": "taa_history_1",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        {
+          "allocated": "6091294417884580",
+          "name": "taa_composition",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        {
+          "allocated": "6094592952767911",
+          "name": "taa_depth",
+          "bytes": 9240592,
+          "memoryType": 0
+        },
+        {
+          "allocated": "6097891487651242",
+          "name": "dof_hdr",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        {
+          "allocated": "6108886603929012",
+          "name": "",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        {
+          "freed": "6091294417884580",
+          "name": "taa_composition",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        {
+          "freed": "6087995883001249",
+          "name": "taa_history_1",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        {
+          "freed": "6084697348117918",
+          "name": "taa_history_0",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        {
+          "freed": "6094592952767911",
+          "name": "taa_depth",
+          "bytes": 9240592,
+          "memoryType": 0
+        },
+        {
+          "freed": "6097891487651242",
+          "name": "dof_hdr",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        {
+          "freed": "6108886603929012",
+          "name": "",
+          "bytes": 16809984,
+          "memoryType": 0
+        }
+      ],
+      "liveAtEnd": {
+        "6064906138817932": {
+          "name": "hdr_color",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        "6068204673701263": {
+          "name": "taa_history_0",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        "6071503208584594": {
+          "name": "taa_history_1",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        "6074801743467925": {
+          "name": "taa_composition",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        "6078100278351256": {
+          "name": "taa_depth",
+          "bytes": 9240592,
+          "memoryType": 0
+        },
+        "6081398813234587": {
+          "name": "dof_hdr",
+          "bytes": 16809984,
+          "memoryType": 0
+        }
+      }
+    },
+    "fallback": {
+      "sha": "6546cb5a9900f6a9e74c6b55ea7db6d99ccfe91b3f2b85cfcac1e949312a8477",
+      "peak": 52101152,
+      "peakByName": {
+        "depth": 9240592,
+        "hdr_color": 16809984,
+        "": 26050576
+      },
+      "events": [
+        {
+          "allocated": "6038517859751284",
+          "name": "depth",
+          "bytes": 9240592,
+          "memoryType": 0
+        },
+        {
+          "allocated": "6041816394634615",
+          "name": "hdr_color",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        {
+          "allocated": "6055010534167939",
+          "name": "",
+          "bytes": 9240592,
+          "memoryType": 0
+        },
+        {
+          "allocated": "6058309069051270",
+          "name": "",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        {
+          "freed": "6058309069051270",
+          "name": "",
+          "bytes": 16809984,
+          "memoryType": 0
+        },
+        {
+          "freed": "6055010534167939",
+          "name": "",
+          "bytes": 9240592,
+          "memoryType": 0
+        }
+      ],
+      "liveAtEnd": {
+        "6038517859751284": {
+          "name": "depth",
+          "bytes": 9240592,
+          "memoryType": 0
+        },
+        "6041816394634615": {
+          "name": "hdr_color",
+          "bytes": 16809984,
+          "memoryType": 0
+        }
+      }
+    }
+  }
+}

@@ -127,6 +127,15 @@ opaque draw rejects wholly out-of-frustum meshes before allocating its
 material variants within the existing descriptor budget. See
 [ADR 0214](../adr/0214-forward-diffuse-indirect-composition.md).
 
+Optional camera depth of field gathers far opaque color from the active
+camera's resolved HDR and sampled depth. The RenderGraph pass follows
+optional SSGI and TAA and leaves TAA history unfiltered. The existing late
+Blend continuation draws transparency on the softened HDR before Bloom and
+the output transform. Runtime and independent captures own their transient
+targets. Off preserves the existing graph and does not request sampled
+depth solely for the effect. See
+[ADR 0216](../adr/0216-camera-far-depth-of-field-render-graph.md).
+
 ## 5. Status Legend and Long-Term Direction
 
 | Tag | Meaning |

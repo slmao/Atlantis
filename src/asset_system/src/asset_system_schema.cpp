@@ -136,6 +136,8 @@ constexpr FieldDescriptor structField(std::string_view owner, std::string_view n
 constexpr std::string_view kSceneTransform = "asset_system::scene::Transform";
 constexpr std::string_view kSceneCamera = "asset_system::scene::Camera";
 constexpr std::string_view kSceneCameraFog = "asset_system::scene::CameraFog";
+constexpr std::string_view kSceneDepthOfField = "asset_system::scene::CameraDepthOfField";
+constexpr std::string_view kDepthOfFieldSwitch = "asset_system::scene::DepthOfFieldSwitch";
 constexpr std::string_view kSceneShadowGrade = "asset_system::scene::CameraShadowGrade";
 constexpr std::string_view kShadowGradeSwitch = "asset_system::scene::ShadowGradeSwitch";
 constexpr std::string_view kAmbientOcclusionSwitch = "asset_system::scene::AmbientOcclusionSwitch";
@@ -174,6 +176,7 @@ constexpr std::array kSceneCameraFields{
     primitive(kSceneCamera, "lookLutAsset", PrimitiveKind::AssetGuid, kAssetRef | FieldFlags::Optional,
               offsetof(scene::Camera, lookLutAsset), "texture"),
     primitive(kSceneCamera, "lookLutStrength", PrimitiveKind::Float32, kData, offsetof(scene::Camera, lookLutStrength)),
+    structField(kSceneCamera, "depthOfField", kSceneDepthOfField, offsetof(scene::Camera, depthOfField)),
 };
 
 constexpr std::array kSceneCameraFogFields{
@@ -185,6 +188,15 @@ constexpr std::array kSceneCameraFogFields{
     primitive(kSceneCameraFog, "maxOpacity", PrimitiveKind::Float32, kData, offsetof(scene::CameraFog, maxOpacity)),
 };
 
+constexpr std::array kDepthOfFieldFields{
+    enumField(kSceneDepthOfField, "mode", kDepthOfFieldSwitch, offsetof(scene::CameraDepthOfField, mode)),
+    primitive(kSceneDepthOfField, "focusDistance", PrimitiveKind::Float32, kData, offsetof(scene::CameraDepthOfField, focusDistance)),
+    primitive(kSceneDepthOfField, "farTransition", PrimitiveKind::Float32, kData, offsetof(scene::CameraDepthOfField, farTransition)),
+    primitive(kSceneDepthOfField, "farBlurRadius", PrimitiveKind::Float32, kData, offsetof(scene::CameraDepthOfField, farBlurRadius)),
+};
+constexpr std::array kDepthOfFieldConstants{
+    constant("Off", scene::DepthOfFieldSwitch::Off), constant("On", scene::DepthOfFieldSwitch::On),
+};
 constexpr std::array kShadowGradeFields{
     enumField(kSceneShadowGrade, "mode", kShadowGradeSwitch, offsetof(scene::CameraShadowGrade, mode)),
     primitive(kSceneShadowGrade, "strength", PrimitiveKind::Float32, kData, offsetof(scene::CameraShadowGrade, strength)),
@@ -251,7 +263,9 @@ constexpr std::array kAssetSystemSchema{
     enumType(kAddressMode, kAddressModeConstants),
     structType(kEntityRef, kEntityRefFields),
     structType(kSceneTransform, kSceneTransformFields),
-    structType(kSceneCamera, kSceneCameraFields, 4),
+    structType(kSceneCamera, kSceneCameraFields, 5),
+    structType(kSceneDepthOfField, kDepthOfFieldFields),
+    enumType(kDepthOfFieldSwitch, kDepthOfFieldConstants),
     structType(kSceneShadowGrade, kShadowGradeFields),
     enumType(kShadowGradeSwitch, kShadowGradeConstants),
     enumType(kAmbientOcclusionSwitch, kAmbientOcclusionConstants),

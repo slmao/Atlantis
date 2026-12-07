@@ -39,6 +39,20 @@ struct CameraShadowGrade {
   }
 };
 
+enum class DepthOfFieldSwitch { Off, On };
+
+struct CameraDepthOfField {
+  DepthOfFieldSwitch mode = DepthOfFieldSwitch::Off;
+  float focusDistance = 6.0f;
+  float farTransition = 0.15f;
+  float farBlurRadius = 1.32f;
+
+  [[nodiscard]] bool active() const noexcept {
+    return mode == DepthOfFieldSwitch::On && focusDistance >= 0.10f && focusDistance <= 1000.0f &&
+           farTransition >= 0.001f && farTransition <= 2.0f && farBlurRadius > 0.0f && farBlurRadius <= 2.0f;
+  }
+};
+
 struct Camera {
   float fovYRadians = 0.0f;
   float nearZ = 0.0f;
@@ -52,6 +66,7 @@ struct Camera {
   bool screenSpaceDiffuseGi = false;
   asset_system::AssetId lookLutAsset{};
   float lookLutStrength = 0.0f;
+  CameraDepthOfField depthOfField;
 };
 
 }  // namespace atlantis::world

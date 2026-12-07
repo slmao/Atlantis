@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <span>
 #include <string>
@@ -50,17 +51,18 @@ void expectAligned(std::string_view worldName, std::string_view sceneName) {
   INFO(worldName << " vs " << sceneName);
   REQUIRE(world.kind == scene.kind);
   // The rendered projection consumes these authored fields outside live reflection.
-  const auto sceneOnly = worldName == "world::Light" ? 2U
-      : worldName == "world::Renderable" || worldName == "world::Camera" ? 1U : 0U;
-  REQUIRE(world.fields.size() + sceneOnly == scene.fields.size());
-  if (worldName == "world::Camera") CHECK(scene.fields[world.fields.size()].name == "ambientOcclusion");
-  if (worldName == "world::Light") {
-    CHECK(scene.fields[world.fields.size()].name == "castLocalShadow");
-    CHECK(scene.fields[world.fields.size() + 1].name == "shadowDepthOffset");
-  }
-  for (std::size_t i = 0; i < world.fields.size(); ++i) {
-    const auto& w = world.fields[i];
-    const auto& s = scene.fields[i];
+  std::size_t sceneIndex = 0;
+  const auto sceneOnly = [&](std::string_view name) {
+    if (worldName == "world::Camera")
+      return name == "ambientOcclusion" || name == "temporalAntialiasing" ||
+          name == "screenSpaceDiffuseGi" || name == "lookLutAsset" || name == "lookLutStrength";
+    if (worldName == "world::Light") return name == "castLocalShadow" || name == "shadowDepthOffset";
+    return worldName == "world::Renderable" && name == "planarReflection";
+  };
+  for (const auto& w : world.fields) {
+    while (sceneIndex < scene.fields.size() && sceneOnly(scene.fields[sceneIndex].name)) ++sceneIndex;
+    REQUIRE(sceneIndex < scene.fields.size());
+    const auto& s = scene.fields[sceneIndex++];
     INFO(w.name);
     CHECK(w.name == s.name);
     CHECK(w.kind == s.kind);
@@ -77,6 +79,9 @@ void expectAligned(std::string_view worldName, std::string_view sceneName) {
             unqualified(findById(atlantis::asset_system::assetSystemSchema(), s.type).name));
     }
   }
+  CHECK(std::ranges::all_of(scene.fields.subspan(sceneIndex), [&](const auto& field) {
+    return sceneOnly(field.name);
+  }));
   REQUIRE(world.constants.size() == scene.constants.size());
   for (std::size_t i = 0; i < world.constants.size(); ++i) {
     CHECK(world.constants[i].name == scene.constants[i].name);
@@ -91,6 +96,8 @@ TEST_CASE("scene semantic types align with World's by name, order and kind", "[w
   expectAligned("world::CameraFog", "asset_system::scene::CameraFog");
   expectAligned("world::CameraBloom", "asset_system::scene::CameraBloom");
   expectAligned("world::Camera", "asset_system::scene::Camera");
+  expectAligned("world::CameraDepthOfField", "asset_system::scene::CameraDepthOfField");
+  expectAligned("world::DepthOfFieldSwitch", "asset_system::scene::DepthOfFieldSwitch");
   expectAligned("world::CameraShadowGrade", "asset_system::scene::CameraShadowGrade");
   expectAligned("world::ShadowGradeSwitch", "asset_system::scene::ShadowGradeSwitch");
   expectAligned("world::Light", "asset_system::scene::Light");
