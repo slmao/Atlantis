@@ -1,0 +1,92 @@
+{
+  "unity-before": {
+    "path": "D:/BistroUnity/Logs/RenderDoc/Bistro-GameView-DX11.rdc",
+    "event": 36441,
+    "resource": 23571,
+    "format": "R11G11B10_FLOAT",
+    "width": 691,
+    "height": 343,
+    "bytes": 948052,
+    "sha256": "f16d48cd6ef3127ab0ac64bbc1d70c57dde432012047a5a75cf84d37d3cf6612"
+  },
+  "unity-coc": {
+    "path": "D:/BistroUnity/Logs/RenderDoc/Bistro-GameView-DX11.rdc",
+    "event": 36464,
+    "resource": 23698,
+    "format": "R16_TYPELESS",
+    "width": 691,
+    "height": 343,
+    "bytes": 474026,
+    "sha256": "a708c37c045d92fb0c6889ad123a862cf94a51ea672cb25d14e94331e1eaf1fe"
+  },
+  "unity-after": {
+    "path": "D:/BistroUnity/Logs/RenderDoc/Bistro-GameView-DX11.rdc",
+    "event": 36621,
+    "resource": 23588,
+    "format": "R11G11B10_FLOAT",
+    "width": 691,
+    "height": 343,
+    "bytes": 948052,
+    "sha256": "ec65e96d93bae8323ef59af496ea9f75f9f3d7fe77a4d0fdbd8a2401e0d8c31a"
+  },
+  "unity-display": {
+    "path": "D:/BistroUnity/Logs/RenderDoc/Bistro-GameView-DX11.rdc",
+    "event": 36737,
+    "resource": 15336,
+    "format": "R8G8B8A8_TYPELESS",
+    "width": 691,
+    "height": 343,
+    "bytes": 948052,
+    "sha256": "e6a4feee0acbed39281d6ff7a6be9f5f5955a8d07190f737f18393988083c534"
+  },
+  "atl-depth": {
+    "path": "D:/bistro-unity-match/rdc-shadow-shift/atlantis-closeup_frame136.rdc",
+    "event": 43541,
+    "resource": 8694,
+    "format": "D32",
+    "width": 691,
+    "height": 343,
+    "bytes": 948052,
+    "sha256": "846813f0cad3c06e941b8eb5fe19b3c0863d26f74a8d2af68dd669cb64bf3b44"
+  },
+  "atl-depth-after-transparency": {
+    "path": "D:/bistro-unity-match/rdc-shadow-shift/atlantis-closeup_frame136.rdc",
+    "event": 47359,
+    "resource": 8694,
+    "format": "D32",
+    "width": 691,
+    "height": 343,
+    "bytes": 948052,
+    "sha256": "846813f0cad3c06e941b8eb5fe19b3c0863d26f74a8d2af68dd669cb64bf3b44"
+  },
+  "atl-opaque-hdr": {
+    "path": "D:/bistro-unity-match/rdc-shadow-shift/atlantis-closeup_frame136.rdc",
+    "event": 43541,
+    "resource": 8698,
+    "format": "R16G16B16A16_FLOAT",
+    "width": 691,
+    "height": 343,
+    "bytes": 1896104,
+    "sha256": "ccd511e1a705888eeab26056cc2475da4073f1a6c89d76209a8c4db29ff968b3"
+  },
+  "atl-hdr": {
+    "path": "D:/bistro-unity-match/rdc-shadow-shift/atlantis-closeup_frame136.rdc",
+    "event": 47359,
+    "resource": 8698,
+    "format": "R16G16B16A16_FLOAT",
+    "width": 691,
+    "height": 343,
+    "bytes": 1896104,
+    "sha256": "e3732c0104900ac22c0b7e0d95a597d9a022afe2beb0b3e6b941968fdd8a94f6"
+  },
+  "atl-display": {
+    "path": "D:/bistro-unity-match/rdc-shadow-shift/atlantis-closeup_frame136.rdc",
+    "event": 47374,
+    "resource": 8674,
+    "format": "B8G8R8A8_UNORM",
+    "width": 691,
+    "height": 343,
+    "bytes": 948052,
+    "sha256": "270284a748afe8ba6cd353eb0a4e294e9af5ce5d0c8c119db039571211bdefbc"
+  }
+}
