@@ -1905,14 +1905,17 @@ std::unique_ptr<rhi::Pipeline> RuntimeApplication::createFullscreenHdrPipeline(
 std::optional<renderer::DepthOfFieldInput> RuntimeApplication::prepareDepthOfField(
     DepthOfFieldResources& resources, std::unique_ptr<rhi::Texture>& depth, rhi::Extent2D extent,
     const world::CameraDepthOfField& lens, const CameraMatrices& camera,
-    std::span<const renderer::DrawItem> items, bool existingBlendTarget) {
+    std::span<const renderer::DrawItem> items, bool existingBlendTarget, bool retainPreparedTargets) {
   if (resources.extent != extent) {
     resources = {};
     resources.extent = extent;
   }
   if (resources.unavailable) return std::nullopt;
   const auto fallback = [&]() -> std::optional<renderer::DepthOfFieldInput> {
-    resources = {.extent = extent, .unavailable = true};
+    // Independent capture preflights several serial submissions. Earlier
+    // views may already borrow these targets even if a later one is refused.
+    if (!retainPreparedTargets) resources = {.extent = extent};
+    resources.unavailable = true;
     ATLANTIS_LOG_WARN("Depth of field unavailable for {}x{}; preserving the current camera render path",
                       extent.width, extent.height);
     return std::nullopt;
@@ -1937,7 +1940,7 @@ std::optional<renderer::DepthOfFieldInput> RuntimeApplication::prepareDepthOfFie
     resources.color = std::move(result.value());
   }
   if (!needsBlendTarget) {
-    resources.continuation.reset();
+    if (!retainPreparedTargets) resources.continuation.reset();
   } else if (!resources.continuation) {
     auto result = device_->createHdrColorTarget({.extent = extent, .debugName = ATL_DEBUG_NAME("dof_composition")});
     if (result.isErr()) return fallback();
@@ -1951,7 +1954,8 @@ std::optional<renderer::DepthOfFieldInput> RuntimeApplication::prepareDepthOfFie
   return renderer::DepthOfFieldInput{*resources.color, *depthOfFieldGather_, *shadowMapSampler_,
       {{1.0f / extent.width, 1.0f / extent.height}, {camera.projection[10], camera.projection[14]},
        1.0f / lens.focusDistance, 1.0f / lens.farTransition, lens.farBlurRadius},
-      resources.continuation.get(), needsBlendTarget ? temporalComposite_.get() : nullptr};
+      needsBlendTarget ? resources.continuation.get() : nullptr,
+      needsBlendTarget ? temporalComposite_.get() : nullptr};
 }
 
 bool RuntimeApplication::prepareTemporalResources(TemporalResources& resources,

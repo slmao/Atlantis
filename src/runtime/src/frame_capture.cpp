@@ -84,7 +84,7 @@ struct RenderLookResources {
   RuntimeApplication::LocalShadowReceivers localShadowReceivers;
   RuntimeApplication::PlanarResources planar;
   RuntimeApplication::AmbientOcclusionResources ao;
-  std::vector<RuntimeApplication::DepthOfFieldResources> dof;
+  RuntimeApplication::DepthOfFieldResources dof;
   std::unique_ptr<rhi::Texture> sampledDofDepth;
 };
 
@@ -350,7 +350,6 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
   auto& captureTemporalDepth = scratch->sampledDofDepth;
   std::vector<std::optional<renderer::DepthOfFieldInput>> preparedDof;
   if (std::ranges::any_of(variants, [](const auto& variant) { return variant.camera.camera.depthOfField.active(); })) {
-    scratch->dof.resize(variants.size());
     preparedDof.resize(variants.size());
   }
   if (std::ranges::any_of(variants, [](const auto& variant) { return variant.camera.camera.ambientOcclusion; })) {
@@ -394,8 +393,11 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     }
     if (variant.camera.camera.depthOfField.active()) {
       const auto index = static_cast<std::size_t>(&variant - variants.data());
-      auto dof = prepareDepthOfField(scratch->dof[index], captureTemporalDepth, extent,
-          variant.camera.camera.depthOfField, camera, variant.items, temporalReady && captureTemporal.composition);
+      // Capture variants submit serially and wait before the next write.
+      // Share targets so adding a comparison view does not duplicate HDR storage.
+      auto dof = prepareDepthOfField(scratch->dof, captureTemporalDepth, extent,
+          variant.camera.camera.depthOfField, camera, variant.items,
+          temporalReady && captureTemporal.composition, true);
       if (dof) {
         preparedDof[index].emplace(*dof);
         add(&dof->gather);

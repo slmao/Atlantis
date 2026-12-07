@@ -657,7 +657,7 @@ class RuntimeApplication {
   [[nodiscard]] std::optional<renderer::DepthOfFieldInput> prepareDepthOfField(
       DepthOfFieldResources& resources, std::unique_ptr<rhi::Texture>& depth, rhi::Extent2D extent,
       const world::CameraDepthOfField& lens, const CameraMatrices& camera,
-      std::span<const renderer::DrawItem> items, bool existingBlendTarget);
+      std::span<const renderer::DrawItem> items, bool existingBlendTarget, bool retainPreparedTargets = false);
   [[nodiscard]] std::unique_ptr<rhi::Pipeline> createFullscreenHdrPipeline(
       const std::filesystem::path& base, std::string_view name, std::uint32_t textureCount,
       std::uint32_t pushBytes, bool depthAttachment);
