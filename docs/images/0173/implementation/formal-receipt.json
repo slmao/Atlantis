@@ -1,0 +1,13 @@
+{
+  "candidate": "71b152327da6f7545aedaf8d12c16ffe8cf8c2a3",
+  "executableSHA256": "c72ba6089188db89855db6ef6b1e4deee44d58857e1cad247cf7c03bb2b4b325",
+  "catalogSHA256": "c5193daba9b6d4993edac4b60e82a742f78e14fc9ea4e8338bccbb4ecb831d51",
+  "started": "2026-12-08T00:48:22+0800",
+  "command": [
+    "D:\\a173ibuild\\src\\runtime\\Release\\atlantis_runtime.exe",
+    "--gate",
+    "--json"
+  ],
+  "exit": 0,
+  "ended": "2026-12-08T00:50:26+0800"
+}
