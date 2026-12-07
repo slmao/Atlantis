@@ -343,3 +343,51 @@ TEST_CASE("cookTextureBc7 rejects a mip count of 0 or beyond the full chain, and
   CHECK(result.error() == TextureCookError::BlockDataSizeMismatch);
   CHECK_FALSE(fs::exists(dir.path / "a.atex"));
 }
+
+TEST_CASE("33 cube look LUT packs red-fastest source data into validated linear half-float slices",
+          "[asset_system][look_lut]") {
+  TempDirGuard dir("look_lut");
+  const auto artifact = dir.path / "look.atex";
+  const auto meta = dir.path / "look.atex.meta.txt";
+  const auto cook = [&](std::string_view text) {
+    return cookLookLut(text, "tests/look.cube", testAssetGuid("tests/look.cube"), artifact, meta);
+  };
+  std::ostringstream rows;
+  for (unsigned b = 0; b < 33; ++b)
+    for (unsigned g = 0; g < 33; ++g)
+      for (unsigned r = 0; r < 33; ++r)
+        rows << r / 32.0f << ' ' << g / 32.0f << ' ' << b / 32.0f << '\n';
+  const std::string payload = rows.str();
+  const std::string header = "TITLE \"Axis markers\"\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX 1 1 1\nLUT_3D_SIZE 33\n";
+  REQUIRE(cook(header + payload).isOk());
+  const auto metadata = parseTextureMetadata(readFile(meta));
+  REQUIRE(metadata.isOk());
+  CHECK(metadata.value().layout == TextureDataLayout::LookLutRgba16Float);
+  const auto bytes = readFile(artifact);
+  const auto raw = std::as_bytes(std::span(bytes));
+  const auto decoded = decodeTextureArtifact(std::vector<std::byte>(raw.begin(), raw.end()));
+  REQUIRE(decoded.isOk());
+  CHECK(decoded.value().width == 1089);
+  CHECK(decoded.value().height == 33);
+  CHECK(decoded.value().mipCount == 1);
+  CHECK(decoded.value().colorSpace == TextureColorSpace::Unorm);
+  const auto half = [&](unsigned r, unsigned g, unsigned b, unsigned channel) {
+    const auto offset = 8u * (1089u * g + 33u * b + r) + 2u * channel;
+    return decoded.value().pixelBytes[offset] | (decoded.value().pixelBytes[offset + 1] << 8);
+  };
+  CHECK(half(32, 0, 0, 0) == 0x3c00);
+  CHECK(half(32, 0, 0, 1) == 0x0000);
+  CHECK(half(0, 32, 0, 1) == 0x3c00);
+  CHECK(half(0, 0, 32, 2) == 0x3c00);
+  CHECK(half(8, 16, 24, 0) == 0x3400);
+  CHECK(half(8, 16, 24, 1) == 0x3800);
+  CHECK(half(8, 16, 24, 2) == 0x3a00);
+  CHECK(half(8, 16, 24, 3) == 0x3c00);
+
+  CHECK(cook(header + payload + "0 0 0\n").error() == TextureCookError::InvalidLookLut);
+  CHECK(cook("LUT_1D_SIZE 33\n" + header + payload).error() == TextureCookError::InvalidLookLut);
+  CHECK(cook("DOMAIN_MIN -1 0 0\nLUT_3D_SIZE 33\n" + payload).error() == TextureCookError::InvalidLookLut);
+  CHECK(cook(header + "nan 0 0\n" + payload.substr(6)).error() == TextureCookError::InvalidLookLut);
+  CHECK(cook(header + "1.1 0 0\n" + payload.substr(6)).error() == TextureCookError::InvalidLookLut);
+  CHECK(cook(header + "0 0 0\n").error() == TextureCookError::InvalidLookLut);
+}

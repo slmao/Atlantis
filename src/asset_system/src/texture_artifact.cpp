@@ -35,6 +35,8 @@ void appendU32LE(std::vector<std::byte>& out, std::uint32_t value) {
       return 0;
     case TextureDataLayout::Bc7:
       return 1;
+    case TextureDataLayout::LookLutRgba16Float:
+      return 2;
   }
   return 0;
 }
@@ -66,7 +68,8 @@ std::vector<TextureMipLevel> textureMipLevels(std::uint32_t width, std::uint32_t
     level.offsetBytes = offset;
     level.sizeBytes = layout == TextureDataLayout::Bc7
                           ? bc7BlockByteCount(level.width, level.height)
-                          : static_cast<std::uint64_t>(level.width) * level.height * 4ULL;
+                          : static_cast<std::uint64_t>(level.width) * level.height *
+                                (layout == TextureDataLayout::LookLutRgba16Float ? 8ULL : 4ULL);
     offset += level.sizeBytes;
     levels.push_back(level);
   }
@@ -87,7 +90,8 @@ std::vector<std::byte> encodeTextureArtifact(std::uint32_t width, std::uint32_t 
   out.reserve(kTextureArtifactHeaderSizeBytes + pixelByteCount);
 
   for (char c : kMagic) out.push_back(static_cast<std::byte>(c));
-  appendU32LE(out, kTextureArtifactSchemaVersion);
+  appendU32LE(out, layout == TextureDataLayout::LookLutRgba16Float
+                       ? kLookLutTextureArtifactSchemaVersion : kTextureArtifactSchemaVersion);
   appendU32LE(out, width);
   appendU32LE(out, height);
   appendU32LE(out, colorSpaceToFormatField(colorSpace));
@@ -123,7 +127,7 @@ atlantis::Result<ValidatedTextureHeader, TextureArtifactDecodeError> validateTex
   }
 
   const std::uint32_t schemaVersion = readU32LE(bytes.data() + 8);
-  if (schemaVersion != kTextureArtifactSchemaVersion) {
+  if (schemaVersion != kTextureArtifactSchemaVersion && schemaVersion != kLookLutTextureArtifactSchemaVersion) {
     return ResultT::Err(TextureArtifactDecodeError::UnsupportedSchemaVersion);
   }
 
@@ -154,7 +158,13 @@ atlantis::Result<ValidatedTextureHeader, TextureArtifactDecodeError> validateTex
 
   const std::uint32_t dataLayoutField = readU32LE(bytes.data() + 36);
   TextureDataLayout layout = TextureDataLayout::Rgba8;
-  if (dataLayoutField == 0) {
+  if (schemaVersion == kLookLutTextureArtifactSchemaVersion) {
+    if (dataLayoutField != 2 || width != kLookLutAtlasWidth || height != kLookLutSize ||
+        mipCount != 1 || colorSpace != TextureColorSpace::Unorm) {
+      return ResultT::Err(TextureArtifactDecodeError::UnknownDataLayout);
+    }
+    layout = TextureDataLayout::LookLutRgba16Float;
+  } else if (dataLayoutField == 0) {
     layout = TextureDataLayout::Rgba8;
   } else if (dataLayoutField == 1) {
     layout = TextureDataLayout::Bc7;
@@ -222,6 +232,16 @@ atlantis::Result<DecodedTextureArtifact, TextureArtifactDecodeError> decodeTextu
   decoded.colorSpace = h.colorSpace;
   decoded.layout = h.layout;
   decoded.mipCount = h.mipCount;
+  if (h.layout == TextureDataLayout::LookLutRgba16Float) {
+    for (std::uint32_t i = 0; i < h.pixelDataSizeBytes; i += 2U) {
+      const auto lo = static_cast<std::uint32_t>(bytes[h.pixelDataOffset + i]);
+      const auto hi = static_cast<std::uint32_t>(bytes[h.pixelDataOffset + i + 1U]);
+      const std::uint32_t sample = lo | (hi << 8U);
+      if (sample > 0x3c00U || (i % 8U == 6U && sample != 0x3c00U)) {
+        return R::Err(TextureArtifactDecodeError::UnknownDataLayout);
+      }
+    }
+  }
   decoded.pixelBytes.reserve(h.pixelDataSizeBytes);
   for (std::uint32_t i = 0; i < h.pixelDataSizeBytes; ++i) {
     decoded.pixelBytes.push_back(static_cast<std::uint8_t>(bytes[h.pixelDataOffset + i]));

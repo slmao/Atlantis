@@ -1,0 +1,14 @@
+{
+  "applies_exit": 0,
+  "command": [
+    "D:\\a172ibuild\\src\\runtime\\Release\\atlantis_runtime.exe",
+    "--gate",
+    "--json"
+  ],
+  "cwd": "D:\\a172ibuild",
+  "candidate": "2db19b9b5762e547bf8623a598d155733bf18779",
+  "exe_sha256": "cd2aac978ccce9784fec19ec44692203d98b9cc98559b9728f48b3137f98f552",
+  "started": "2026-12-07T00:04:23+0800",
+  "exit": 4,
+  "ended": "2026-12-07T00:06:26+0800"
+}

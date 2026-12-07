@@ -227,6 +227,11 @@ void logDiagnostics(const std::string& toolLabel, const std::string& diagnostics
     // variants share the identical descriptor contract -- one function,
     // not two.
     fullContract = outputTransformExpectedDescriptorContract();
+  } else if (expectedContract == "look_lut" || expectedContract == "shadow_look_lut") {
+    fullContract = outputTransformExpectedDescriptorContract();
+    fullContract.push_back({.set = 0, .binding = 1,
+                            .type = atlantis::shader_system::DescriptorType::Sampler,
+                            .stage = ShaderStage::Fragment});
   } else if (expectedContract == "ssgi_trace" || expectedContract == "ssgi_compose") {
     fullContract = outputTransformExpectedDescriptorContract();
     const std::uint32_t count = expectedContract == "ssgi_trace" ? 3 : 4;
@@ -338,6 +343,9 @@ void logDiagnostics(const std::string& toolLabel, const std::string& diagnostics
     // per-draw transform either (Plan 0026 Milestone 4).
   } else if (expectedContract == "output-transform-unorm" || expectedContract == "output-transform-srgb") {
     expected = {PushConstantRange{.offsetBytes = 0, .sizeBytes = 4, .stage = ShaderStage::Vertex}};
+  } else if (expectedContract == "look_lut" || expectedContract == "shadow_look_lut") {
+    const std::uint32_t size = expectedContract == "look_lut" ? 8 : 20;
+    expected = {PushConstantRange{.offsetBytes = 0, .sizeBytes = size, .stage = ShaderStage::Vertex}};
   } else if (expectedContract == "shadow-grade-output" || expectedContract == "bloom-downsample" ||
              expectedContract == "bloom-upsample" || expectedContract == "bloom-composite") {
     // Plan 0044 Milestone 1: renderer::Bloom*PushConstants, 16 bytes each.
@@ -619,6 +627,8 @@ int compileAndValidate(const CompileAndValidateRequest& request) {
     validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 48);
   } else if (validationOk && (layoutContract == "ambient_occlusion" || layoutContract == "ambient_occlusion_resolve")) {
     validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 32);
+  } else if (validationOk && (layoutContract == "look_lut" || layoutContract == "shadow_look_lut")) {
+    validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, layoutContract == "look_lut" ? 8 : 20);
   } else if (validationOk && layoutContract == "shadow-grade-output") {
     validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 16);
   } else if (validationOk && layoutContract == "editor-ui") {

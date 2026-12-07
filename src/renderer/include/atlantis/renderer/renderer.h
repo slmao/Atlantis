@@ -100,6 +100,12 @@ struct ScreenSpaceDiffuseGiInput {
   bool blendAfterComposition;
 };
 
+struct LookLutOutput {
+  rhi::Pipeline& pipeline;
+  rhi::SampledTexture& texture;
+  float strength;
+};
+
 struct ShadowGradeOutput {
   rhi::Pipeline* pipeline;
   float strength;
@@ -268,7 +274,7 @@ class Renderer {
                  const PlanarReflectionInput* planar = nullptr, const ShadowGradeOutput* shadowGrade = nullptr,
                  const AmbientOcclusionInput* ambientOcclusion = nullptr,
                          const TemporalAntialiasingInput* temporal = nullptr,
-                         const ScreenSpaceDiffuseGiInput* diffuseGi = nullptr);
+                         const ScreenSpaceDiffuseGiInput* diffuseGi = nullptr, const LookLutOutput* lookLut = nullptr);
 
   // Records a capture-only color and depth pass, leaving color ready for readback.
   // The caller owns and settles the command list and its bindings (ADR-0194).

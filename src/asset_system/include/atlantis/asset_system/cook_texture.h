@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <variant>
 
 namespace atlantis::asset_system {
@@ -62,5 +63,10 @@ namespace atlantis::asset_system {
     std::uint32_t mipCount, TextureColorSpace colorSpace, const std::string& logicalPathInput,
     const AssetGuid& assetGuid, const std::filesystem::path& artifactOutputPath,
     const std::filesystem::path& metadataOutputPath);
+
+// Cook the fixed-size, unit-domain display-linear table of Spec 0172.
+[[nodiscard]] Result<std::monostate, TextureCookError> cookLookLut(
+    std::string_view source, const std::string& logicalPath, const AssetGuid& assetGuid,
+    const std::filesystem::path& artifactOutputPath, const std::filesystem::path& metadataOutputPath);
 
 }  // namespace atlantis::asset_system

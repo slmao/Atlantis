@@ -158,6 +158,8 @@ struct Cooked {
       d.ambientOcclusion = c.ambientOcclusion == scene::AmbientOcclusionSwitch::On;
       d.temporalAntialiasing = c.temporalAntialiasing == scene::TemporalAntialiasingSwitch::On;
       d.screenSpaceDiffuseGi = c.screenSpaceDiffuseGi == scene::ScreenSpaceDiffuseGiSwitch::On;
+      d.lookLutAsset = c.lookLutAsset;
+      d.lookLutStrength = c.lookLutStrength;
       d.fog = {c.fog.color[0], c.fog.color[1], c.fog.color[2], c.fog.density, c.fog.height, c.fog.heightFalloff,
                c.fog.maxOpacity};
       d.bloom = {c.bloom.strength, c.bloom.threshold};
@@ -209,6 +211,7 @@ struct Cooked {
          same(a.bloom.threshold, b.bloom.threshold) &&
          a.ambientOcclusion == b.ambientOcclusion && a.temporalAntialiasing == b.temporalAntialiasing &&
          a.screenSpaceDiffuseGi == b.screenSpaceDiffuseGi &&
+         a.lookLutAsset == b.lookLutAsset && same(a.lookLutStrength, b.lookLutStrength) &&
          a.shadowGrade.enabled == b.shadowGrade.enabled && same(a.shadowGrade.strength, b.shadowGrade.strength) &&
          same(a.shadowGrade.lower, b.shadowGrade.lower) && same(a.shadowGrade.upper, b.shadowGrade.upper);
 }
@@ -416,6 +419,11 @@ struct FieldCase {
       FieldCase{kB, "threshold", kCameraNode, 88, 1,
           [](scene::AuthoringScene& s, [[maybe_unused]] std::size_t c, float v) { s.nodes[kCameraNode].camera->bloom.threshold = v; },
           [](scene::AuthoringScene& s) { s.nodes[kCameraNode].camera->bloom.threshold = 3.0f; }, nonFinite},
+      FieldCase{kC, "lookLutAsset", kCameraNode, as::kSceneArtifactNodeRecordSizeBytes, 0, nullptr,
+          [](scene::AuthoringScene& s) { s.nodes[kCameraNode].camera->lookLutAsset = asset(6); }, {}},
+      FieldCase{kC, "lookLutStrength", kCameraNode, as::kSceneArtifactNodeRecordSizeBytes + 16, 1,
+          [](scene::AuthoringScene& s, std::size_t, float v) { s.nodes[kCameraNode].camera->lookLutStrength = v; },
+          [](scene::AuthoringScene& s) { s.nodes[kCameraNode].camera->lookLutStrength = 0.625f; }, lightGroup},
       FieldCase{kG, "mode", kCameraNode, 168, 0, nullptr,
           [](scene::AuthoringScene& s) { s.nodes[kCameraNode].camera->shadowGrade.mode = scene::ShadowGradeSwitch::On; }, {}},
       FieldCase{kG, "strength", kCameraNode, 172, 1,
@@ -680,10 +688,13 @@ TEST_CASE("conformance: every field domain has a case, and violations are reject
     }
     const bool gradeField = c.owner == "asset_system::scene::CameraShadowGrade";
     const bool offsetField = c.field == "shadowDepthOffset";
+    const bool lookStrength = c.field == "lookLutStrength";
     auto prepared = base;
     if (gradeField) prepared.nodes[kCameraNode].camera->shadowGrade.mode = scene::ShadowGradeSwitch::On;
     if (offsetField) c.perturb(prepared);
-    const auto extendedArtifact = gradeField || offsetField ? cook(textOf(prepared)).artifact : std::vector<std::byte>{};
+    if (lookStrength) prepared.nodes[kCameraNode].camera->lookLutAsset = asset(6);
+    const bool extended = gradeField || offsetField || lookStrength;
+    const auto extendedArtifact = extended ? cook(textOf(prepared)).artifact : std::vector<std::byte>{};
     for (const Probe& p : probes) {
       const bool accepted = p.accepted && !(gradeField && ((c.field == "lower" && p.value == 1.0f) ||
                                                           (c.field == "upper" && p.value == 0.0f)));
@@ -700,8 +711,8 @@ TEST_CASE("conformance: every field domain has a case, and violations are reject
         expectRejected(textOf(s), c.violation);
       }
       // Decode side: the same value patched into a valid artifact.
-      auto bytes = gradeField || offsetField ? extendedArtifact : baseCooked.artifact;
-      const std::size_t recordExtension = gradeField ? 16 : offsetField ? 4 : 0;
+      auto bytes = extended ? extendedArtifact : baseCooked.artifact;
+      const std::size_t recordExtension = gradeField ? 16 : offsetField ? 4 : lookStrength ? 20 : 0;
       const auto offset = recordOffset(c.node, c.artifactOffset + 4 * p.component) + recordExtension * c.node;
       putF32(bytes, offset, p.value);
       const auto decoded = as::decodeSceneArtifact(bytes);

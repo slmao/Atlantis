@@ -56,6 +56,8 @@ SceneInstance instantiateScene(const atlantis::asset_system::ValidatedSceneData&
       camera.ambientOcclusion = n.camera->ambientOcclusion;
       camera.temporalAntialiasing = n.camera->temporalAntialiasing;
       camera.screenSpaceDiffuseGi = n.camera->screenSpaceDiffuseGi;
+      if (n.camera->lookLutAsset) camera.lookLutAsset = asset_system::assetKey(*n.camera->lookLutAsset);
+      camera.lookLutStrength = n.camera->lookLutStrength;
       const auto& grade = n.camera->shadowGrade;
       camera.shadowGrade = {grade.enabled ? ShadowGradeSwitch::On : ShadowGradeSwitch::Off,
                             grade.strength, grade.lower, grade.upper};

@@ -364,7 +364,10 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     const auto add = [&](rhi::Pipeline* p) {
       if (p && distinct.insert(p).second) variant.pipelines.push_back(p);
     };
-    if (variant.camera.camera.shadowGrade.active()) {
+    const auto lookLut = prepareLookLutOutput(*lastSeenFormat_, variant.camera.camera);
+    if (lookLut) {
+      add(&lookLut->pipeline);
+    } else if (variant.camera.camera.shadowGrade.active()) {
       const auto graded = prepareShadowGradeOutput(*lastSeenFormat_, variant.camera.camera.shadowGrade);
       if (!graded) return E::CaptureFailed;
       add(graded->pipeline);
@@ -497,6 +500,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
         }))) {
       temporal.emplace(temporalInput(captureTemporal, camera, position));
     }
+    const auto lookLut = prepareLookLutOutput(*lastSeenFormat_, active.camera);
     const auto* gi = !preparedGi.empty() && preparedGi[i].input ? &*preparedGi[i].input : nullptr;
     renderer_.drawFrame(*commands.value(), *scratch->target,
         (temporal || gi) ? *captureTemporalDepth : *scratch->depth, *scratch->camera, variant.items,
@@ -506,7 +510,8 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
         *shadowMapSampler_, *shadowCastPipeline_, *scratch->shadowSpace, casters,
         std::array{position.x, position.y, position.z}, bloom ? &*bloom : nullptr, localShadow ? &*localShadow : nullptr,
         planar ? &*planar : nullptr, shadowGrade ? &*shadowGrade : nullptr,
-        !preparedAo.empty() && preparedAo[i].input ? &*preparedAo[i].input : nullptr, temporal ? &*temporal : nullptr, gi);
+        !preparedAo.empty() && preparedAo[i].input ? &*preparedAo[i].input : nullptr, temporal ? &*temporal : nullptr, gi,
+        lookLut ? &*lookLut : nullptr);
     if (!recordLookReadback(*commands.value(), *scratch->target, *scratch->readback))
       return E::CaptureFailed;
     const auto submitted = device_->submit(std::move(commands.value()), *scratch->target);
@@ -1302,6 +1307,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
       ? prepareDiffuseGi(captureGi, captureGiDraws, captureTemporalDepth, drawItems, camera.value(), extent,
                          ao ? &*ao : nullptr, localShadow.has_value(), temporal.has_value(), false)
       : std::nullopt;
+  const auto lookLut = prepareLookLutOutput(*lastSeenFormat_, activeCamera->camera);
   auto& captureDepth = (temporal || gi) ? *captureTemporalDepth : *depthTexture_;
   const atlantis::renderer::FrameEndStates sceneEnd = renderer_.drawFrame(*commandList.value(), *target,
                       captureDepth, *cameraBuffer_, drawItems,
@@ -1313,7 +1319,8 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
                       hasDirectionalLight ? std::span<const DrawItem>(drawItems) : std::span<const DrawItem>(),
                       cameraWorldPosition, bloomInput.has_value() ? &*bloomInput : nullptr,
                       localShadow ? &*localShadow : nullptr, planar ? &*planar : nullptr,
-                      shadowGrade ? &*shadowGrade : nullptr, ao ? &*ao : nullptr, temporal ? &*temporal : nullptr, gi ? &*gi : nullptr);
+                      shadowGrade ? &*shadowGrade : nullptr, ao ? &*ao : nullptr, temporal ? &*temporal : nullptr, gi ? &*gi : nullptr,
+                      lookLut ? &*lookLut : nullptr);
   if (overlayList) {
     static_cast<void>(drawViewportOverlayInto(*commandList.value(), *target, sceneEnd, ResourceState::TransferSource,
                                               camera.value(), *overlayList, &captureDepth));

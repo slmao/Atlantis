@@ -77,6 +77,9 @@ std::unique_ptr<atlantis::connection::AuthoringConnection> AuthoringHost::connec
         return application_.hasSceneEnvironment(environment);
       });
     }
+    session_->setLookLutLookup([this](const as::AssetGuid& table) {
+      return application_.hasLookLut(table);
+    });
     session_->setSceneSink([this](connection::authoring::ApplyId id, as::ValidatedSceneData scene) {
       return application_.requestSceneReload(id, std::move(scene));
     });

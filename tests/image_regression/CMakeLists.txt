@@ -433,6 +433,7 @@ add_dependencies(atlantis_image_regression_gpu_tests ${ATLANTIS_minimal_cube_TAR
 # which directory ctest (or a human) happens to invoke this executable
 # from.
 add_dependencies(atlantis_image_regression_gpu_tests shadow_grade_unorm_shaders shadow_grade_srgb_shaders
+  look_lut_unorm_shaders look_lut_srgb_shaders
   output_transform_srgb_shaders minimal_mesh_shaders textured_quad_shaders lit_textured_shaders
   local_shadow_cast_shaders local_shadow_pbr_direct_lit_shaders planar_pbr_direct_lit_shaders
   pbr_direct_lit_shaders pbr_ibl_shaders output_transform_unorm_shaders sky_shaders shadow_cast_shaders

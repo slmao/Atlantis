@@ -1,9 +1,9 @@
 # ADR 0215 — Display-linear camera LUT in the existing output pass
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-06
 - **Deciders:** Atlantis maintainers
-- **Acceptance:** Pending joint review
+- **Acceptance:** Maintainer decision recorded in [PR #509](https://github.com/slmao/Atlantis/pull/509), 2026-12-06
 - **Related Spec:** [Spec 0172](../specs/0172-camera-3d-look-lut.md)
 
 ## Context

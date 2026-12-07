@@ -1,0 +1,30 @@
+[
+  {
+    "name": "preheat",
+    "command": [
+      "D:\\a172ibuild\\src\\runtime\\Release\\atlantis_runtime.exe",
+      "--benchmark",
+      "bistro",
+      "--frames",
+      "1",
+      "--warmup",
+      "120",
+      "--resolution",
+      "1920x1080",
+      "--pin-process",
+      "on",
+      "--json",
+      "--series",
+      "--output",
+      "D:\\bistro-lut-study\\implementation\\performance\\preheat.json",
+      "--warmup-seconds",
+      "60"
+    ],
+    "catalog_sha256": "aaa98251f4cb32fc846c78a307a3f6943aacc4cf1ed1c11193e7d098cf5690a0",
+    "started": "2026-12-07T00:07:34+0800",
+    "exit": 1,
+    "conforming": false,
+    "failure": "Command '['D:\\\\a172ibuild\\\\src\\\\runtime\\\\Release\\\\atlantis_runtime.exe', '--benchmark', 'bistro', '--frames', '1', '--warmup', '120', '--resolution', '1920x1080', '--pin-process', 'on', '--json', '--series', '--output', 'D:\\\\bistro-lut-study\\\\implementation\\\\performance\\\\preheat.json', '--warmup-seconds', '60']' returned non-zero exit status 1.",
+    "ended": "2026-12-07T00:07:34+0800"
+  }
+]

@@ -358,7 +358,8 @@ atlantis::Result<LightingDemoFixture, LightingDemoSetupError> setUpLightingDemoF
 }
 
 atlantis::Result<PixelBuffer, LightingDemoRenderError> renderLightingDemoFrame(
-    LightingDemoFixture& fixture, const atlantis::renderer::ShadowGradeOutput* shadowGrade) {
+    LightingDemoFixture& fixture, const atlantis::renderer::ShadowGradeOutput* shadowGrade,
+    const atlantis::renderer::LookLutOutput* lookLut) {
   namespace rhi = atlantis::rhi;
   namespace render_graph = atlantis::render_graph;
   using ResultT = atlantis::Result<PixelBuffer, LightingDemoRenderError>;
@@ -472,7 +473,8 @@ atlantis::Result<PixelBuffer, LightingDemoRenderError> renderLightingDemoFrame(
                       *fixture.fullscreenTriangleVertexBuffer, *fixture.fullscreenTriangleIndexBuffer,
                       *fixture.outputTransformPipeline, *fixture.outputTransformSampler, 0.0f, nullptr, nullptr,
                       *fixture.shadowMap, *fixture.shadowMapSampler, *fixture.shadowCastPipeline,
-                      *fixture.shadowLightSpaceBuffer, {}, std::nullopt, nullptr, nullptr, nullptr, shadowGrade);
+                      *fixture.shadowLightSpaceBuffer, {}, std::nullopt, nullptr, nullptr, nullptr, shadowGrade,
+                      nullptr, nullptr, nullptr, lookLut);
 
   render_graph::RenderGraphBuilder copyBuilder;
   const auto copyResource = copyBuilder.declareResource("color-copy");

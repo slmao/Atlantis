@@ -35,6 +35,7 @@
 #include <iterator>
 #include <map>
 #include <optional>
+#include <ranges>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -182,6 +183,7 @@ constexpr std::string_view kEnvironmentAuthoringExtension = ".hdr";
 // exactly, for TextureCookError.
 [[nodiscard]] const char* textureCookErrorMessage(TextureCookError error) {
   switch (error) {
+    case TextureCookError::InvalidLookLut: return "invalid display-linear 33-cubed LUT";
     case TextureCookError::ZeroDimension:
       return "zero width or height";
     case TextureCookError::DimensionExceedsMaximum:
@@ -353,6 +355,7 @@ constexpr std::uint32_t kOcclusionMaterialSourceSchema = 12;
   for (const ParsedSceneNode& node : scene.nodes) {
     if (node.meshAsset) dependencies.push_back(*node.meshAsset);
     if (node.materialAsset) dependencies.push_back(*node.materialAsset);
+    if (node.camera && node.camera->lookLutAsset) dependencies.push_back(*node.camera->lookLutAsset);
   }
   return dependencies;
 }
@@ -473,14 +476,26 @@ constexpr std::uint32_t kOcclusionMaterialSourceSchema = 12;
   const auto parsed = parseSceneSource(*text);
   if (parsed.isErr()) return 1;
   const auto environment = parsed.value().environment;
-  if (environment) {
+  auto lookRefs = parsed.value().nodes | std::views::filter([](const auto& node) {
+    return node.camera && node.camera->lookLutAsset;
+  });
+  if (environment || !lookRefs.empty()) {
     const auto catalogText = readTextFile(request.catalogSourcePath);
     const auto catalog = catalogText ? std::optional{parseAssetCatalogSource(*catalogText)} : std::nullopt;
-    const auto* record = catalog && catalog->isOk() ? catalog->value().find(*environment) : nullptr;
-    if (!record || record->type != CatalogAssetType::Environment) {
+    const auto* record = environment && catalog && catalog->isOk() ? catalog->value().find(*environment) : nullptr;
+    if (environment && (!record || record->type != CatalogAssetType::Environment)) {
       std::cerr << "atlantis_asset_cooker: scene environment " << toString(*environment)
                 << " is not an Environment in the catalog source\n";
       return 1;
+    }
+    for (const auto& node : lookRefs) {
+      const auto& tableId = *node.camera->lookLutAsset;
+      const auto* table = catalog && catalog->isOk() ? catalog->value().find(tableId) : nullptr;
+      if (!table || table->type != CatalogAssetType::Texture || fs::path(table->path).extension() != ".cube") {
+        std::cerr << "atlantis_asset_cooker: camera look LUT " << toString(tableId)
+                  << " is not a .cube Texture in the catalog source\n";
+        return 1;
+      }
     }
   }
   const auto written = writeCookedScene(cooked.value(), artifactPath.string(), metadataPath.string());
@@ -507,14 +522,17 @@ constexpr std::uint32_t kOcclusionMaterialSourceSchema = 12;
   const bool screenSpaceDiffuseGi = std::ranges::any_of(parsed.value().nodes, [](const auto& node) {
     return node.camera && node.camera->screenSpaceDiffuseGi;
   });
-  const auto sourceSchema = screenSpaceDiffuseGi ? kSceneScreenSpaceDiffuseGiSourceVersion
+  const bool lookLut = std::ranges::any_of(parsed.value().nodes, [](const auto& node) {
+    return node.camera && node.camera->hasLookLutSettings();
+  });
+  const auto sourceSchema = lookLut ? kSceneLookLutSourceVersion : screenSpaceDiffuseGi ? kSceneScreenSpaceDiffuseGiSourceVersion
                            : temporalAntialiasing ? kSceneTemporalAntialiasingSourceVersion
                            : ambientOcclusion ? kSceneAmbientOcclusionSourceVersion
                            : shadowDepthOffset ? kSceneShadowDepthOffsetSourceVersion
       : shadowGrade ? kSceneShadowGradeSourceVersion : planarReflection ? kScenePlanarReflectionSourceVersion : localShadow ? kSceneLocalShadowSourceVersion
       : (environment ? kSceneEnvironmentSourceVersion : kSceneSourceSchema);
   if (!writeCookFragment(request, CatalogAssetType::Scene, *guid, artifactPath, metadataPath,
-                         sceneArtifactSchema(environment.has_value(), localShadow, planarReflection, shadowGrade, shadowDepthOffset, ambientOcclusion, temporalAntialiasing, screenSpaceDiffuseGi),
+                         sceneArtifactSchema(environment.has_value(), localShadow, planarReflection, shadowGrade, shadowDepthOffset, ambientOcclusion, temporalAntialiasing, screenSpaceDiffuseGi, lookLut),
                          sourceSchema,
                          sceneDependencies(parsed.value()))) {
     return 1;
@@ -628,6 +646,32 @@ constexpr std::uint32_t kOcclusionMaterialSourceSchema = 12;
 
   if (fs::path(request.sourcePath).extension() == ".dds") {
     return runCookTextureDdsMode(request);
+  }
+  if (fs::path(request.sourcePath).extension() == ".cube") {
+    constexpr std::streamoff kMaxCubeBytes = 8 * 1024 * 1024;
+    std::ifstream file(request.sourcePath, std::ios::binary | std::ios::ate);
+    const auto bytes = file.tellg();
+    if (sealedTexture || request.colorSpace != "unorm" || bytes <= 0 || bytes > kMaxCubeBytes) {
+      std::cerr << "atlantis_asset_cooker: .cube requires a valid standalone linear texture source\n";
+      return 1;
+    }
+    std::string source(static_cast<std::size_t>(bytes), '\0');
+    file.seekg(0);
+    if (!file.read(source.data(), static_cast<std::streamsize>(source.size()))) return 1;
+    const auto guid = resolveCookGuid(request, CatalogAssetType::Texture);
+    if (!guid) return 1;
+    const auto base = fs::path(request.stampPath).stem().string();
+    const auto artifact = fs::path(request.outputDir) / (base + ".atex");
+    const auto metadata = fs::path(request.outputDir) / (base + ".atex.meta.txt");
+    const auto cooked = atlantis::asset_system::cookLookLut(
+        source, computeRelativePathString(request.sourcePath, request.assetRoot), *guid, artifact, metadata);
+    if (cooked.isErr()) {
+      std::cerr << "atlantis_asset_cooker: " << textureCookErrorMessage(cooked.error()) << "\n";
+      return 1;
+    }
+    return writeCookFragment(request, CatalogAssetType::Texture, *guid, artifact, metadata,
+                             kLookLutTextureArtifactSchemaVersion, std::nullopt, {}) &&
+           writeStamp(request.stampPath) ? 0 : 1;
   }
 
   const std::string relativePath = computeRelativePathString(request.sourcePath, request.assetRoot);

@@ -1,0 +1,30 @@
+{
+  "02": {
+    "off": {
+      "frame": 53,
+      "sha256": "f7706b3bbea7a3f65eef7a4f5c5379095b528d085afaba324a3a44e0dff10afe"
+    },
+    "on": {
+      "frame": 104,
+      "sha256": "0ffce92db917405bba24488135f0a3d453aee13614e717483df5a90cdfc9b941"
+    },
+    "restored": {
+      "frame": 155,
+      "sha256": "f7706b3bbea7a3f65eef7a4f5c5379095b528d085afaba324a3a44e0dff10afe"
+    }
+  },
+  "04": {
+    "off": {
+      "frame": 56,
+      "sha256": "6508812b08758a5b1f9feafb69879189ea6d288449ca99ae6e98f70b07aee5c1"
+    },
+    "on": {
+      "frame": 107,
+      "sha256": "6df0e096a5d400bb577529eacd7bfc15cd82d8abaefb1268f3b23f0fcfe87c6d"
+    },
+    "restored": {
+      "frame": 160,
+      "sha256": "6508812b08758a5b1f9feafb69879189ea6d288449ca99ae6e98f70b07aee5c1"
+    }
+  }
+}

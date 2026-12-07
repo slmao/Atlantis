@@ -35,6 +35,8 @@ target_compile_definitions(atlantis_shader_system_tests
 add_dependencies(atlantis_shader_system_tests
   shadow_grade_unorm_shaders
   shadow_grade_srgb_shaders
+  look_lut_unorm_shaders look_lut_srgb_shaders
+  shadow_look_lut_unorm_shaders shadow_look_lut_srgb_shaders
   output_transform_unorm_shaders
   output_transform_srgb_shaders
   pbr_ibl_shaders

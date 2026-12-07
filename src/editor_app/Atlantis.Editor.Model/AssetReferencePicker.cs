@@ -32,6 +32,10 @@ public sealed record AssetReferenceTarget(long Request, SceneAddress Address, st
                                           PropertyValue Before, AssetType? TargetAssetType, AssetGuid? OpeningMesh)
 {
     public bool SupportsMaterialPreview => Path == "Renderable.materialAsset";
+    public bool IsLookLut => Path == "Camera.lookLutAsset";
+    public bool Accepts(AssetSummary asset) =>
+        (TargetAssetType is null || asset.Type == TargetAssetType) &&
+        (!IsLookLut || asset.Source.EndsWith(".cube", StringComparison.OrdinalIgnoreCase));
 }
 
 /// <summary>Worker-thread-only target guard. Invalidations are sticky; these local
@@ -69,8 +73,8 @@ public sealed class AssetReferencePicker
     public void CompleteList(long listRequest, Outcome<IReadOnlyList<AssetSummary>, AssetError> result)
     {
         if (Refusal is not null || Submitted || listRequest != _listRequest) return;
-        if (Target.TargetAssetType is AssetType type && result.IsOk)
-            _eligible = result.Value.Where(asset => asset.Type == type).Select(asset => asset.Guid).ToHashSet();
+        if (Target.TargetAssetType is not null && result.IsOk)
+            _eligible = result.Value.Where(Target.Accepts).Select(asset => asset.Guid).ToHashSet();
     }
 
     public void Invalidate(string reason)

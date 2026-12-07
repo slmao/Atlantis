@@ -1,0 +1,22 @@
+{
+  "main": {
+    "02": "24c429fbc344719cc17e756520883233468940c8c2479b22d9f0f6c63cd523ab",
+    "04": "9b29de2995a17ee11c26eb062593230f51a900376de3554a8f10d720bac4b88d"
+  },
+  "candidate": {
+    "02": "24c429fbc344719cc17e756520883233468940c8c2479b22d9f0f6c63cd523ab",
+    "04": "9b29de2995a17ee11c26eb062593230f51a900376de3554a8f10d720bac4b88d"
+  },
+  "delivered_day": {
+    "street": {
+      "previous": "e47d10507f755f1ffe8cd41cd1d36699c729ea4ea59d24dbb65a3cfa82c0b64d",
+      "candidate": "e47d10507f755f1ffe8cd41cd1d36699c729ea4ea59d24dbb65a3cfa82c0b64d",
+      "equal": true
+    },
+    "terrace": {
+      "previous": "df72ee56be1467e005c7f90d5e1d6a385935cd82aaf0b17e247649629c1995a2",
+      "candidate": "df72ee56be1467e005c7f90d5e1d6a385935cd82aaf0b17e247649629c1995a2",
+      "equal": true
+    }
+  }
+}

@@ -168,6 +168,7 @@ class AuthoringSession {
   void setPrefabUpdateSink(PrefabUpdateSink sink);
   void setPrefabLookup(PrefabLookup lookup);
   void setSceneEnvironmentLookup(SceneEnvironmentLookup lookup);
+  void setLookLutLookup(std::function<bool(const asset_system::AssetGuid&)> lookup);
   void setRecoveryStore(RecoveryStore& store);
 
   // The host reports that the Runtime swapped in an applied document (Plan

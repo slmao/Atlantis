@@ -230,6 +230,7 @@ struct AuthoringSession::State {
   PrefabAssets prefabAssets;
   PrefabLookup prefabLookup;
   SceneEnvironmentLookup sceneEnvironmentLookup;
+  std::function<bool(const AssetGuid&)> lookLutLookup;
   RecoveryStore* recovery = nullptr;
   std::optional<std::string> recoveryBase;
   std::uint64_t documentRevision = 0;
@@ -721,6 +722,13 @@ struct AuthoringSession::State {
     for (std::size_t i = guard != commands.end() ? 1 : 0; i < commands.size(); ++i) {
       if (const auto refusal = applyCommand(candidate, commands[i], events)) {
         return ac::CommandFailure{CommandTicket{first.value + i}, *refusal};
+      }
+      const auto* property = std::get_if<ac::SetProperty>(&commands[i]);
+      if (property && property->address.component == schema::typeId("asset_system::scene::Camera") &&
+          property->address.field == schema::fieldId("asset_system::scene::Camera", "lookLutAsset")) {
+        const auto* table = std::get_if<AssetGuid>(&property->value);
+        if (table && (!lookLutLookup || !lookLutLookup(*table)))
+          return ac::CommandFailure{CommandTicket{first.value + i}, ac::Error::FieldOutOfDomain};
       }
     }
     if (duplicate) {
@@ -1431,6 +1439,10 @@ void AuthoringSession::setPrefabSync(PrefabRead read, PrefabDigest digest, Prefa
 }
 void AuthoringSession::setPrefabUpdateSink(PrefabUpdateSink sink) { state_->prefabUpdateSink = std::move(sink); }
 void AuthoringSession::setPrefabLookup(PrefabLookup lookup) { state_->prefabLookup = std::move(lookup); }
+void AuthoringSession::setLookLutLookup(std::function<bool(const AssetGuid&)> lookup) {
+  state_->lookLutLookup = std::move(lookup);
+}
+
 void AuthoringSession::setSceneEnvironmentLookup(SceneEnvironmentLookup lookup) {
   state_->sceneEnvironmentLookup = std::move(lookup);
 }

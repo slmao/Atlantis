@@ -72,6 +72,8 @@ constexpr std::array kDomains{
     of(kCamera, "ambientOcclusion", DomainKind::Enumerated),
     of(kCamera, "temporalAntialiasing", DomainKind::Enumerated),
     of(kCamera, "screenSpaceDiffuseGi", DomainKind::Enumerated),
+    of(kCamera, "lookLutAsset", DomainKind::NonNilGuid),
+    closed(kCamera, "lookLutStrength", 0.0f, 1.0f),
     of(kShadowGrade, "mode", DomainKind::Enumerated),
     closed(kShadowGrade, "strength", 0.0f, 1.0f),
     closed(kShadowGrade, "lower", 0.0f, 1.0f),

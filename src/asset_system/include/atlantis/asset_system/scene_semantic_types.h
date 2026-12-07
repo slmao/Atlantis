@@ -63,6 +63,8 @@ struct Camera {
   AmbientOcclusionSwitch ambientOcclusion = AmbientOcclusionSwitch::Off;
   TemporalAntialiasingSwitch temporalAntialiasing = TemporalAntialiasingSwitch::Off;
   ScreenSpaceDiffuseGiSwitch screenSpaceDiffuseGi = ScreenSpaceDiffuseGiSwitch::Off;
+  std::optional<AssetGuid> lookLutAsset;
+  float lookLutStrength = 0.0f;
   friend bool operator==(const Camera&, const Camera&) = default;
 };
 

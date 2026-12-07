@@ -124,7 +124,8 @@ public static class SceneObjectPresets
                     {
                         "Camera.screenSpaceDiffuseGi" or "Camera.temporalAntialiasing" or "Camera.ambientOcclusion" or "Camera.shadowGrade.mode" or "Light.castLocalShadow" or "Renderable.planarReflection"
                             => PropertyValue.FromEnum(0), // Off
-                        "Camera.shadowGrade.strength" => PropertyValue.FromFloat32(0),
+                        "Camera.shadowGrade.strength" or "Camera.lookLutStrength" => PropertyValue.FromFloat32(0),
+                        "Camera.lookLutAsset" => PropertyValue.Absent,
                         "Camera.shadowGrade.lower" => PropertyValue.FromFloat32(0.030f),
                         "Camera.shadowGrade.upper" => PropertyValue.FromFloat32(0.110f),
                         _ => null

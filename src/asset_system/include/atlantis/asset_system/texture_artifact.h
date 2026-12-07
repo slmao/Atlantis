@@ -48,6 +48,7 @@ namespace atlantis::asset_system {
 // are whatever the halving gives, a sub-block level still one block.
 
 inline constexpr std::uint32_t kTextureArtifactSchemaVersion = 3;
+inline constexpr std::uint32_t kLookLutTextureArtifactSchemaVersion = 4;
 inline constexpr std::size_t kTextureArtifactHeaderSizeBytes = 40;
 inline constexpr std::uint32_t kMaxTextureDimension = 8192;  // 8192*8192*4 = 268,435,456, well within uint32_t
 

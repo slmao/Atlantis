@@ -5,6 +5,8 @@
 #include <atlantis/assert.h>
 #include <atlantis/asset_system/mesh_artifact.h>
 #include <atlantis/asset_system/load_environment.h>
+#include <atlantis/asset_system/load_texture.h>
+#include <atlantis/asset_system/texture_artifact.h>
 #include <atlantis/log.h>
 #include <atlantis/platform/platform.h>
 #include <atlantis/platform/platform_event.h>
@@ -34,6 +36,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <limits>
 #include <optional>
@@ -1355,6 +1358,15 @@ connection::EffectiveSceneEnvironment RuntimeApplication::sceneEnvironment() con
   return {activeEnvironment_.has_value(), activeEnvironment_ ? activeEnvironment_->asset : std::nullopt};
 }
 
+bool RuntimeApplication::hasLookLut(const asset_system::AssetGuid& asset) const {
+  const auto catalog = asset_system::loadAssetCatalog(assetCatalogPath_);
+  const auto* record = catalog.isOk() ? catalog.value().find(asset_system::assetKey(asset)) : nullptr;
+  if (!record || record->type != asset_system::CatalogAssetType::Texture ||
+      record->artifactSchema != asset_system::kLookLutTextureArtifactSchemaVersion) return false;
+  const auto table = asset_system::loadTextureAsset(record->artifact, record->metadata);
+  return table.isOk() && table.value().layout == asset_system::TextureDataLayout::LookLutRgba16Float;
+}
+
 bool RuntimeApplication::hasSceneEnvironment(const asset_system::AssetGuid& asset) const {
   return sceneEnvironmentCatalog_ && selectSceneEnvironment(*sceneEnvironmentCatalog_, asset).has_value();
 }
@@ -2226,6 +2238,88 @@ std::optional<renderer::ShadowGradeOutput> RuntimeApplication::prepareShadowGrad
   return renderer::ShadowGradeOutput{existing->second.get(), grade.strength, grade.lower, grade.upper};
 }
 
+std::unique_ptr<rhi::SampledTexture> RuntimeApplication::uploadLookLut(asset_system::AssetId id) {
+  const auto catalog = asset_system::loadAssetCatalog(assetCatalogPath_);
+  const auto* record = catalog.isOk() ? catalog.value().find(id) : nullptr;
+  if (!record || record->type != asset_system::CatalogAssetType::Texture) return nullptr;
+  const auto texture = asset_system::loadTextureAsset(record->artifact, record->metadata);
+  if (texture.isErr() || texture.value().layout != asset_system::TextureDataLayout::LookLutRgba16Float)
+    return nullptr;
+
+  auto target = device_->createOffscreenTarget({.extent = {1, 1}, .debugName = ATL_DEBUG_NAME("look_lut_upload")});
+  if (target.isErr()) return nullptr;
+  auto attachment = target.value()->acquireTarget();
+  auto commands = device_->createCommandList();
+  if (attachment.isErr() || commands.isErr()) return nullptr;
+  auto upload = recordLookLutUpload(*device_, *commands.value(), id, texture.value());
+  if (upload.isErr()) return nullptr;
+
+  const auto submitted = device_->submit(std::move(commands.value()), *attachment.value());
+  if (submitted.isErr()) {
+    if (submitted.error() == rhi::SubmitError::DeviceLost) lifecycle_.markFailed();
+    return nullptr;
+  }
+  if (device_->waitIdle().isErr()) {
+    incompleteLookLutUpload_.emplace(std::move(upload.value().newSampledTexture),
+                                     std::move(*upload.value().stagingBuffer), std::move(target.value()),
+                                     std::move(attachment.value()));
+    lifecycle_.markFailed();
+    return nullptr;
+  }
+  return std::move(upload.value().newSampledTexture);
+}
+
+std::optional<renderer::LookLutOutput> RuntimeApplication::prepareLookLutOutput(
+    rhi::Format format, const world::Camera& camera) {
+  const auto wanted = camera.lookLutStrength > 0.0f ? camera.lookLutAsset : asset_system::AssetId{};
+  if (!wanted && !requestedLookLut_) return std::nullopt;
+  if (wanted != requestedLookLut_) {
+    requestedLookLut_ = wanted;
+    if (lookLutTexture_ && device_->waitIdle().isErr()) {
+      lifecycle_.markFailed();
+      return std::nullopt;
+    }
+    // Keep the previous table alive until its last submission retires. During a
+    // successful switch only the old and new tables can be resident.
+    auto next = wanted ? uploadLookLut(wanted) : nullptr;
+    lookLutTexture_ = std::move(next);
+    if (wanted && !lookLutTexture_)
+      ATLANTIS_LOG_WARN("Camera look LUT {} unavailable; using the legacy output transform",
+                        asset_system::toHexString(wanted));
+  }
+  if (!lookLutTexture_) return std::nullopt;
+
+  const bool grade = camera.shadowGrade.active();
+  const auto key = std::pair{format, grade};
+  auto [entry, inserted] = lookLutPipelines_.try_emplace(key);
+  if (inserted) {
+    const bool srgb = isSrgbFormat(format);
+    const auto& gradePath = srgb ? shadowGradeSrgbFragmentSpirvPath_ : shadowGradeUnormFragmentSpirvPath_;
+    const auto shaderName = std::string(grade ? "shadow_look_lut_" : "look_lut_") + (srgb ? "srgb" : "unorm");
+    const auto fragmentPath = (std::filesystem::path(gradePath).parent_path() / (shaderName + ".frag.spv")).string();
+    const auto fragment = loadSpirvFile(fragmentPath);
+    if (fragment) {
+      const auto& vertex = srgb ? outputTransformSrgbVertexSpirv_ : outputTransformUnormVertexSpirv_;
+      auto pipeline = device_->createPipeline({
+          .vertexShader = {.spirvWords = vertex.data(), .wordCount = vertex.size()},
+          .fragmentShader = {.spirvWords = fragment->data(), .wordCount = fragment->size()},
+          .vertexInputLayout = srgb ? outputTransformSrgbVertexInputLayout_ : outputTransformUnormVertexInputLayout_,
+          .colorFormat = format,
+          .pushConstantSizeBytes = grade ? 20u : 8u,
+          .sampledTextureBindingCount = 2,
+          .hasCameraUniformBinding = false,
+          .hasDepthAttachment = false,
+          .debugName = ATL_DEBUG_NAME("pipeline:output_transform:" + shaderName),
+      });
+      if (pipeline.isOk()) entry->second = std::move(pipeline.value());
+    }
+    if (!entry->second)
+      ATLANTIS_LOG_WARN("Camera look LUT pipeline {} unavailable; using the legacy output transform", shaderName);
+  }
+  if (!entry->second) return std::nullopt;
+  return renderer::LookLutOutput{*entry->second, *lookLutTexture_, camera.lookLutStrength};
+}
+
 void RuntimeApplication::runFrame() {
   ATLANTIS_CHECK_MSG(shouldContinue(), "runFrame() called while !shouldContinue()");
   ATL_PROFILE_FRAME();
@@ -2711,6 +2805,7 @@ void RuntimeApplication::runFrame() {
       loadedMaterialIdsOnly(referencedMaterialIds, materialDataMap_), alreadyRealizedMaterialIds);
   ATL_PROFILE_SCOPE_END(extractionZone2);
 
+  const auto lookLut = prepareLookLutOutput(currentFormat, cameraComponent);
   ATL_PROFILE_SCOPE_NAMED(runtimeZone2, "Runtime");
   auto commandListResult = device_->createCommandList();
   if (commandListResult.isErr()) {
@@ -3053,7 +3148,8 @@ void RuntimeApplication::runFrame() {
                        hasDirectionalLight ? std::span<const DrawItem>(drawItems) : std::span<const DrawItem>(),
                        cameraWorldPosition, bloomInput.has_value() ? &*bloomInput : nullptr,
                        localShadow ? &*localShadow : nullptr, planar ? &*planar : nullptr,
-                       shadowGrade ? &*shadowGrade : nullptr, ao ? &*ao : nullptr, temporal ? &*temporal : nullptr, diffuseGi ? &*diffuseGi : nullptr);
+                       shadowGrade ? &*shadowGrade : nullptr, ao ? &*ao : nullptr, temporal ? &*temporal : nullptr, diffuseGi ? &*diffuseGi : nullptr,
+                       lookLut ? &*lookLut : nullptr);
   if (viewportOverlayList) {
     static_cast<void>(drawViewportOverlayInto(*commandList, overlay_ ? overlayViewportTarget() : *target, sceneEnd,
                                               sceneFinalState, extractionResult.value(), *viewportOverlayList));
@@ -4130,6 +4226,7 @@ RuntimeExitReason RuntimeApplication::shutdown() {
 
   incompleteMeshPreview_.reset();  // Spec 0091 R3: after the terminal drain, before Device teardown.
   incompleteRenderLook_.reset();  // ADR-0192: after completion or confirmed device loss.
+  incompleteLookLutUpload_.reset();
   incompleteEnvironmentUpload_.reset();  // ADR-0196: same terminal drain requirement.
 
   // Plan 0018 Section P10: explicit clear, texture/sampler-before-
@@ -4148,6 +4245,8 @@ RuntimeExitReason RuntimeApplication::shutdown() {
   // Plan 0044 P9: the bloom resources, before the HDR target and Device.
   bloomTargets_.reset();
   for (auto& pipeline : bloomPipelines_) pipeline.reset();
+  lookLutPipelines_.clear();
+  lookLutTexture_.reset();
   shadowGradePipelines_.clear();
   outputTransformSrgbPipeline_.reset();
   outputTransformUnormPipeline_.reset();

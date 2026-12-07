@@ -126,6 +126,8 @@ atlantis::Result<TextureMetadata, MetadataParseError> parseTextureMetadata(std::
     metadata.layout = TextureDataLayout::Rgba8;
   } else if (value == kLayoutBc7) {
     metadata.layout = TextureDataLayout::Bc7;
+  } else if (value == "LOOK_LUT_RGBA16_FLOAT") {
+    metadata.layout = TextureDataLayout::LookLutRgba16Float;
   } else {
     return ResultT::Err(MetadataParseError::MalformedValue);
   }
@@ -162,7 +164,11 @@ std::string serializeTextureMetadata(const TextureMetadata& metadata) {
   out += (metadata.format == TextureColorSpace::Srgb ? kFormatSrgb : kFormatUnorm);
   out += '\n';
   out += kDataLayoutPrefix;
-  out += (metadata.layout == TextureDataLayout::Bc7 ? kLayoutBc7 : kLayoutRgba8);
+  switch (metadata.layout) {
+    case TextureDataLayout::Rgba8: out += kLayoutRgba8; break;
+    case TextureDataLayout::Bc7: out += kLayoutBc7; break;
+    case TextureDataLayout::LookLutRgba16Float: out += "LOOK_LUT_RGBA16_FLOAT"; break;
+  }
   out += '\n';
   out += kMipCountPrefix;
   out += std::to_string(metadata.mipCount);

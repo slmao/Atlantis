@@ -193,6 +193,7 @@ enum class SceneArtifactDecodeError {
 // does, so it needs the matching rejection case -- named to match
 // CookError::LogicalPathInvalid exactly, not a new naming convention.
 enum class TextureCookError {
+  InvalidLookLut,
   ZeroDimension,
   DimensionExceedsMaximum,
   SourceOverflow,

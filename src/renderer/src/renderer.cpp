@@ -440,7 +440,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
                           const BloomInput* bloom, const LocalShadowInput* localShadow, const PlanarReflectionInput* planar,
                           const ShadowGradeOutput* shadowGrade, const AmbientOcclusionInput* ambientOcclusion,
                           const TemporalAntialiasingInput* temporal,
-                          const ScreenSpaceDiffuseGiInput* diffuseGi) {
+                          const ScreenSpaceDiffuseGiInput* diffuseGi, const LookLutOutput* lookLut) {
   ATL_PROFILE_SCOPE("Renderer");
   // Plan 0031 (Spec 0031 Requirement 7): the one real gate for direct/
   // non-asset callers, which bypass cook/decode's own independent
@@ -869,12 +869,27 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
     builder.reads(outputTransformPass, bloomCompositeRes, atlantis::rhi::ResourceState::ShaderRead);
   else
     builder.reads(outputTransformPass, postResource, atlantis::rhi::ResourceState::ShaderRead);
+  if (lookLut) {
+    const auto table = builder.declareResource("camera_look_lut");
+    builder.reads(outputTransformPass, table, rhi::ResourceState::ShaderRead);
+  }
   builder.writes(outputTransformPass, finalColorResource, atlantis::rhi::ResourceState::ColorAttachmentOutput);
   builder.setExecute(outputTransformPass, [postColor, &fullscreenTriangleVertexBuffer,
                                             &fullscreenTriangleIndexBuffer, &outputTransformPipeline,
-                                            &outputTransformSampler, exposureMultiplier, bloom, bloomOn, shadowGrade](
+                                            &outputTransformSampler, exposureMultiplier, bloom, bloomOn, shadowGrade, lookLut](
                                                atlantis::rhi::CommandList& cmd) {
-    if (shadowGrade) {
+    if (lookLut) {
+      cmd.bindPipeline(lookLut->pipeline);
+      if (shadowGrade) {
+        const std::array payload{exposureMultiplier, shadowGrade->strength, shadowGrade->lower,
+                                 shadowGrade->upper, lookLut->strength};
+        cmd.pushConstant(payload.data(), sizeof(payload));
+      } else {
+        const std::array payload{exposureMultiplier, lookLut->strength};
+        cmd.pushConstant(payload.data(), sizeof(payload));
+      }
+      cmd.bindTexture(1, lookLut->texture, outputTransformSampler);
+    } else if (shadowGrade) {
       cmd.bindPipeline(*shadowGrade->pipeline);
       const std::array payload{exposureMultiplier, shadowGrade->strength, shadowGrade->lower, shadowGrade->upper};
       cmd.pushConstant(payload.data(), sizeof(payload));
@@ -976,6 +991,12 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
     }
     bindings.push_back({.resource = compileResult.value().resourceAt(bloomResourceBase + 2 * kBloomLevelCount - 1),
                         .hdrColorTarget = &bloom->targets.compositeTarget(),
+                        .finalState = std::nullopt});
+  }
+  if (lookLut) {
+    const auto& graph = compileResult.value();
+    bindings.push_back({.resource = graph.resourceAt(graph.resourceCount() - 1),
+                        .sampledTexture = &lookLut->texture, .incomingState = rhi::ResourceState::ShaderRead,
                         .finalState = std::nullopt});
   }
   // Plan 0066 P3 (ADR-0133 D3): bindings 2 and 1 are the colour target and

@@ -50,12 +50,19 @@ Sampler2D hdrColorSampler;
 #include "../common/shadow_grade.slang"
 #endif
 
+#if defined(ATLANTIS_LOOK_LUT)
+#include "../common/look_lut.slang"
+#endif
+
 struct ExposurePushConstants {
     float exposureMultiplier;
 #if defined(ATLANTIS_SHADOW_GRADE)
     float strength;
     float lower;
     float upper;
+#endif
+#if defined(ATLANTIS_LOOK_LUT)
+    float lookLutStrength;
 #endif
 };
 [[vk::push_constant]]
@@ -86,6 +93,9 @@ float4 fragmentMain(Varying input) : SV_Target {
 #if defined(ATLANTIS_SHADOW_GRADE)
     tonemapped = applyShadowGrade(tonemapped, exposurePushConstants.strength,
                                  exposurePushConstants.lower, exposurePushConstants.upper);
+#endif
+#if defined(ATLANTIS_LOOK_LUT)
+    tonemapped = applyLookLut(tonemapped, exposurePushConstants.lookLutStrength);
 #endif
 
     // No manual OETF here -- the *_Srgb final target's own hardware
