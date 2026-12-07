@@ -1,0 +1,63 @@
+{
+  "extent": [
+    691,
+    343
+  ],
+  "verticalFovDegrees": 19.2647,
+  "unity": {
+    "editor": "6000.3.30f1",
+    "hdrp": "17.3.0",
+    "focalLengthMm": 55,
+    "gateFit": "Vertical",
+    "iso": 200,
+    "shutterSeconds": 0.0003333333333333333,
+    "aperture": 1.2,
+    "focusMetres": 12,
+    "preExposure": 0.000385803
+  },
+  "atlantis": {
+    "captureRevision": "6ab49683aef1",
+    "pose": {
+      "worldMatrix": [
+        0.9039387715958555,
+        0.006735789470367761,
+        0.4276088473663596,
+        0.0,
+        -0.018896609965139054,
+        0.9995284922056801,
+        0.024201475179524916,
+        0.0,
+        -0.42724421042022465,
+        -0.02995700935091212,
+        0.9036398410058889,
+        0.0,
+        -2.748795205700531,
+        1.2021494212680441,
+        8.433275513413728,
+        1.0
+      ],
+      "fovYRadians": 0.33623252561598954,
+      "nearZ": 0.1,
+      "farZ": 100.0
+    },
+    "exposureEV": 2.25,
+    "taa": "Off",
+    "bloom": "Off",
+    "output": "RGB Reinhard followed by sRGB",
+    "shadowGrade": "Off",
+    "lookLut": "Off",
+    "daylight": "Captured original scene unchanged",
+    "studyFocusDistanceMetres": 6.0,
+    "studyTransitionInverseMetres": 0.15,
+    "studyRadiusAt343": 1.32
+  },
+  "fixtures": {
+    "source": "D:/BistroUnity/Logs/RenderDoc/Bistro-DX11-NoDOF/Camera-Positions.csv",
+    "extent": [
+      1920,
+      1080
+    ],
+    "depthOfField": "Off",
+    "scooter02VerticalFovDegrees": 26
+  }
+}
