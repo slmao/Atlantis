@@ -460,16 +460,20 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
   auto uniform = device_->createBuffer({.purpose = rhi::BufferPurpose::Uniform, .sizeBytes = kCameraUniformBufferSizeBytes});
   auto shadowUniform = device_->createBuffer({.purpose = rhi::BufferPurpose::Uniform, .sizeBytes = sizeof(CameraMatrices)});
   auto shadow = device_->createShadowMap({.extent = {1024, 1024}});
-  auto depth = device_->createTexture({.extent = extent, .format = rhi::DepthFormat::D32Sfloat});
+  const bool hasDofDepth = std::ranges::any_of(preparedDof, [](const auto& input) { return input.has_value(); });
+  if (!hasDofDepth) {
+    auto depth = device_->createTexture({.extent = extent, .format = rhi::DepthFormat::D32Sfloat});
+    if (depth.isErr()) return E::CaptureFailed;
+    scratch->depth = std::move(depth.value());
+  }
   auto hdr = device_->createHdrColorTarget({.extent = extent});
   auto readback = device_->createBuffer({.purpose = rhi::BufferPurpose::Readback, .sizeBytes = bytes});
   auto target = device_->createOffscreenTarget({.extent = extent, .format = *lastSeenFormat_});
-  if (uniform.isErr() || shadowUniform.isErr() || shadow.isErr() || depth.isErr() || hdr.isErr() ||
+  if (uniform.isErr() || shadowUniform.isErr() || shadow.isErr() || hdr.isErr() ||
       readback.isErr() || target.isErr()) return E::CaptureFailed;
   scratch->camera = std::move(uniform.value());
   scratch->shadowSpace = std::move(shadowUniform.value());
   scratch->shadow = std::move(shadow.value());
-  scratch->depth = std::move(depth.value());
   scratch->hdr = std::move(hdr.value());
   scratch->readback = std::move(readback.value());
   scratch->output = std::move(target.value());
@@ -523,7 +527,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     const auto* gi = !preparedGi.empty() && preparedGi[i].input ? &*preparedGi[i].input : nullptr;
     const auto* dof = !preparedDof.empty() && preparedDof[i] ? &*preparedDof[i] : nullptr;
     renderer_.drawFrame(*commands.value(), *scratch->target,
-        (temporal || gi || dof) ? *captureTemporalDepth : *scratch->depth, *scratch->camera, variant.items,
+        (hasDofDepth || temporal || gi) ? *captureTemporalDepth : *scratch->depth, *scratch->camera, variant.items,
         rhi::ResourceState::TransferSource, *scratch->hdr, *fullscreenTriangleVertexBuffer_,
         *fullscreenTriangleIndexBuffer_, *output, *outputTransformSampler_, active.camera.exposureCompensationEv,
         environment ? &*environment : nullptr, skyPipeline_.get(), *scratch->shadow,
