@@ -1,0 +1,40 @@
+# Plan 0175 — Optional deferred lighting for Atlantis
+
+- **Spec:** [Spec 0175](../specs/0175-optional-deferred-rendering.md)
+- **Status:** Draft
+- **Author:** Codex
+- **Joint Human Review:** Pending
+
+## Objective
+
+Review one bounded architecture for an optional deferred opaque path, with a preserved Forward default and explicit platform admission. This plan sequences future work. Submit the design and evidence first. Implementation slices require reviewed scope and explicit authorization.
+
+## Milestones and decision points
+
+| Slice | Scope | Evidence and next decision |
+| --- | --- | --- |
+| 0 · Design | Save current Forward 02 and 04, inspect material coverage, and map Unity and Atlantis material, HDR and final stages. | Confirm the architecture and proposed caps in the joint review. Existing image and pass evidence is in the [study](../images/0175/README.md). |
+| 1 · Shared material and graph contract | Extract only shader math used by both paths. Admit the semantic-neutral ordered three-HDR-attachment pass through the current RenderGraph/RHI and validate it with synthetic attachments. Keep the existing single-target and SSGI entry behavior compatible. | Build, SPIR-V reflection and attachment tests; unchanged Forward/windowed/headless goldens and SSGI conformance. Size RenderGraph impact before wiring production admission. |
+| 2A · Windows opaque prototype | Out-of-release pilot at fixed poses, with opaque/masked PBR records, world-position reconstruction, CPU point masks, direct shadow visibility, environment and material AO. Include paired stress fixtures and intermediate resource exports. | Verify numerical parity, depth edges and real GPU region timings. Prototype artifacts keep their enabled/disabled envelope explicit. Continue to release scope if cost and input parity are viable. |
+| 2B · Windows opt-in | Add startup/effective-path receipts, opaque passthrough for non-whitelist built-in models, Blend continuation, shared post chain, resource failure and capture isolation. Test Editor launch and headless through normal entry points. | Complete R1–R4 at the release gate. Request human review before advancing budgets or releasing supported configurations. |
+| 3 · Effect coexistence | Separately select AO, TAA/DoF, planar, and SSGI slices according to measured need. AO can evaluate authoritative depth but must preserve the indirect-only rule. TAA/DoF consume shared opaque HDR and true main depth, with the existing Blend ordering and path-key history reset. Planar donor stays Forward. SSGI needs exact diffuse response, fallback irradiance and valid donors before enabling; evaluate writing these from resolve without widening the material records or introducing feedback. | For each approved combination compare the effect on/off, edge coverage, mixed materials, motion and capture isolation. Review resource and feature conflicts before admitting each effect. |
+| 4 · Android enablement | Compare compact records and tile-local G-buffer/resolve on representative hardware. Decide whether bandwidth, continuation and physical memory meet R5. Ship the existing Forward route until a mobile design is accepted. | Separate approval with named Adreno and Mali devices, Android/Vulkan versions, thermal protocol, allocation/GPU receipts and rollback. |
+
+## Expected ownership and files for follow-up plans
+
+- Runtime composition and view lifecycle in `src/runtime/` plus the product Editor's normal launch path in `src/editor_app/` for the explicit child argument. The future implementation plan should enumerate protected frame/capture entry points. Scene schema and asset/material authorship remain shared.
+- Material/BRDF shader source and coverage/lighting variants under `shaders/`. Match the original Slang include and reflection contracts. Record parity checks for texture fields, channel layout and directional/point/environment bindings.
+- Opaque producer, resolve, transparent continuation and shared post dispatch in Renderer. RenderGraph declares dependencies. Backend-neutral ordered draw bindings belong to RHI/RenderGraph; Vulkan translates frame-scoped typed bindings and queries the chosen physical format capabilities.
+- Focused tests under `tests/runtime`, `tests/render_graph`, `tests/vulkan_backend` and `tests/image_regression`. Use the current profiling/gate tooling and unchanged golden provenance. A later Android path needs coordinated package/build coverage.
+
+## Verification checklist
+
+- [ ] **R1.** On Windows exercise default and explicit Forward, supported Deferred, unrecognized request, preset camera change, resolution beyond the cap, the unsupported effect set, failed shader/admission/allocation and recovery. Verify startup/effective reason, resize, scene apply/reopen, normal Editor child launch/restart, independent capture and headless. A failed capture request must leave the live effective path and resources intact.
+- [ ] **R2.** Use synthetic overlapping standard and passthrough draws, including exact depth ties in both draw orders, masked edges, normal/ORM/emissive inputs, a clearcoat/sheen/aniso example, and two sorted Blend surfaces. Inspect declared resources, depth access, tags surviving coverage, shadow producer/consumers and exact sampled material channels. Spot-check no Blend and transparent-over-opaque cases.
+- [ ] **R3.** Freeze 02 and 04 source/catalog digests, positions, 1920×1080, FOV, light parameters, exposure and output settings. Keep the bar's four fills. Export visible material records and D32, opaque HDR before Blend, composed HDR before output, and final images with event IDs, resource formats and sample patches. For 02 check scooter blue paint, shadowed/bright paving and board cutouts. For 04 check red wall, bar wood, bright dishware and glass silhouettes. Use a fixed lateral sequence to check range and visibility transitions and save both exact Forward comparisons and Deferred tolerance results. Run applicable image regressions and Vulkan Validation Layers on successful, fallback and teardown paths. Record human review only on receipt.
+- [ ] **R4.** Freeze the paired protocol in slice 2 review. Proposed Windows RX 7900 XT protocol is a 60 s preheat followed by five alternating pairs for each locked Bistro view and one active-light stress view, fixed reference core, 120 discarded frames, 300 measured per state. Freeze the stress camera and author both builds against the same scene with 48 positive, overlapping finite-range points within the existing 64-slot cap. Measure the whole-frame and nested stage metrics separately. Track `OpaqueRecords`, deferred resolve, transparent copy/draw, `gpu_busy_ms`, `gpu_span_ms`, CPU active, counted allocations and peak with capture/one retired set. Include normal/no Blend, resize and allocation failure. Stop at approved budget or invalid/refused sample and keep raw results. When the applicability gate selects implementation files, run formal `atlantis_runtime --gate --json` on the default Forward route with unchanged baseline and policy.
+- [ ] **R5.** For the Windows release build/package Android and smoke-test the unaffected Forward route on the approved emulator/device reference. Validate that unavailable Deferred consumes no runtime view allocations or packaged shaders. Android enablement later requires sampled-depth/format/MRT and sampler-limit receipts, 720p matched perf/thermal runs and reset/resize/surface-lifecycle checks on both hardware families. Use Android-native GPU/frame timing appropriate to the device, the same workload in each pair, and a protocol frozen during that slice's review. Repository Android packages currently omit Windows profiler/markers and the Windows debug messenger, so agree on Android-capable measurement and Vulkan validation instrumentation for that slice.
+
+## Rollback
+
+Launch with Forward or remove the Deferred choice. The same scene source and cooked material assets work in either mode. Reverting the optional branch preserves the stable Forward graph and asset contracts.
