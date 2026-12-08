@@ -554,14 +554,14 @@ Vec3 shaderMaskWalk(const Fragment& f, const FrameLightingData& lighting, std::u
   return accumulated;
 }
 
-// Conservativeness at one fragment: every light with transcribed atten > 0 is set in the mask.
+// Conservativeness at one fragment: keep every nonzero light with transcribed atten > 0.
 bool everyReachingLightInMask(const Fragment& f, const FrameLightingData& lighting, std::uint64_t mask) {
   for (std::uint32_t j = 0; j < lighting.pointLightCount; ++j) {
     const auto& pl = lighting.pointLights[j];
     const Vec3 toLight{pl.position[0] - f.position.x, pl.position[1] - f.position.y, pl.position[2] - f.position.z};
     const float dist = std::max(length3(toLight), kPointLightDistanceEpsilon);
     const float atten = std::clamp(1.0f - dist / pl.range, 0.0f, 1.0f);
-    if (atten > 0.0f && ((mask >> j) & 1u) == 0) return false;
+    if (pl.intensity != 0.0f && atten > 0.0f && ((mask >> j) & 1u) == 0) return false;
   }
   return true;
 }
@@ -831,6 +831,66 @@ TEST_CASE("buildClusterLightData(): its header matches the transcription, and it
   }
   REQUIRE(misses == 0);
   REQUIRE(wrongMisses > 0);
+}
+
+TEST_CASE("Cluster masks omit signed zero and retain the slots of dim and shadowed lights",
+          "[runtime][point-light-rejection][clustered-lights]") {
+  using atlantis::runtime::identityMatrix;
+  using atlantis::runtime::LightExtractionInput;
+  using atlantis::world::LightKind;
+
+  const CameraMatrices camera{identityMatrix(), perspectiveMatrix(1.0f, 16.0f / 9.0f, 0.1f, 100.0f)};
+  auto transform = identityMatrix();
+  transform[14] = -5.0f;
+  std::vector<LightExtractionInput> inputs(kMaxPointLights);
+  for (auto& input : inputs) {
+    input.light.kind = LightKind::Point;
+    input.light.color = {1.0f, 1.0f, 1.0f};
+    input.light.intensity = 0.0f;
+    input.light.range = 3.0f;
+    input.worldMatrix = transform;
+  }
+  inputs[1].light.intensity = 1e-10f;
+  inputs[31].light.intensity = -0.0f;
+  inputs[63].light.intensity = 4.0f;
+  inputs[63].localShadowSelected = true;
+
+  const auto build = [&]() {
+    const auto extracted = atlantis::runtime::extractFrameLightingData(inputs);
+    REQUIRE(extracted.isOk());
+    REQUIRE(extracted.value().pointLightCount == kMaxPointLights);
+    REQUIRE(extracted.value().localShadowPointSlot == 64u);
+    return atlantis::runtime::buildClusterLightData(extracted.value(), camera);
+  };
+  const auto silent = build();
+  inputs[31].light.intensity = 2.0f;
+  inputs[32].light.intensity = 3.0f;
+  const auto relit = build();
+  inputs[31].light.intensity = -0.0f;
+  inputs[32].light.intensity = 0.0f;
+  const auto restored = build();
+  const auto full = atlantis::runtime::allLightsClusterLightData(
+      atlantis::runtime::extractFrameLightingData(inputs).value(), camera);
+
+  std::size_t hitCount = 0;
+  for (std::size_t i = 0; i < std::size(silent.masks); i += 2) {
+    REQUIRE(full.masks[i] == UINT32_MAX);
+    REQUIRE(full.masks[i + 1] == UINT32_MAX);
+    REQUIRE(restored.masks[i] == silent.masks[i]);
+    REQUIRE(restored.masks[i + 1] == silent.masks[i + 1]);
+    if (silent.masks[i] == 0) {
+      REQUIRE(silent.masks[i + 1] == 0);
+      REQUIRE(relit.masks[i] == 0);
+      REQUIRE(relit.masks[i + 1] == 0);
+      continue;
+    }
+    ++hitCount;
+    REQUIRE(silent.masks[i] == 1u << 1);
+    REQUIRE(silent.masks[i + 1] == 1u << 31);
+    REQUIRE(relit.masks[i] == ((1u << 1) | (1u << 31)));
+    REQUIRE(relit.masks[i + 1] == (1u | (1u << 31)));
+  }
+  REQUIRE(hitCount > 0);
 }
 
 // Plan 0061 Stage 2 M3b (Plan P6/P7): the twin's mask walk. The twin keeps its pre-existing radiance grouping

@@ -1,0 +1,22 @@
+{
+  "layouts": {
+    "baseline": {
+      "binary": "617563761bc2c17c685f3849ea03cd82886bf842423e5d1d5cded42b0a46b4e2",
+      "commit": "1ff5630609d2"
+    },
+    "candidate": {
+      "binary": "d938f314439a23e5289f2d59a427eab5f23ca508f8d00bf7ab9e659b96c6855a",
+      "commit": "bed958ebca4a"
+    }
+  },
+  "pairs": 5,
+  "preheat_s": 60,
+  "discard": 120,
+  "count": 300,
+  "logical_core": 7,
+  "stop": "First invalid or refused sample, or on reaching the approved budget",
+  "scenes": [
+    "02",
+    "04"
+  ]
+}

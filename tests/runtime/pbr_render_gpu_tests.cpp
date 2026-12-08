@@ -357,7 +357,8 @@ struct PbrTestRig {
 [[nodiscard]] std::optional<std::vector<std::uint8_t>> renderOneFrame(Device& device, atlantis::rhi::Buffer& cameraBuffer,
                                                                         const std::vector<DrawItem>& drawItems,
                                                                         Format finalFormat = kColorFormat,
-                                                                        float exposureCompensationEv = 0.0f) {
+                                                                        float exposureCompensationEv = 0.0f,
+                                                                        std::optional<std::array<float, 3>> cameraWorldPosition = std::nullopt) {
   auto depthTextureResult = device.createTexture({.extent = kExtent, .format = DepthFormat::D32Sfloat});
   if (depthTextureResult.isErr()) return std::nullopt;
 
@@ -491,7 +492,7 @@ struct PbrTestRig {
                       atlantis::rhi::ResourceState::TransferSource, *hdrColorTarget, *fullscreenTriangleVertexBuffer,
                       *fullscreenTriangleIndexBuffer, *outputTransformPipeline, *outputTransformSampler,
                       exposureCompensationEv, nullptr, nullptr, *shadowMap, *shadowMapSampler, *shadowCastPipeline,
-                      *shadowLightSpaceBuffer, {});
+                      *shadowLightSpaceBuffer, {}, cameraWorldPosition);
 
   atlantis::render_graph::RenderGraphBuilder copyBuilder;
   const auto copyResource = copyBuilder.declareResource("color-copy");
@@ -746,6 +747,65 @@ TEST_CASE("A mixed UnlitTextured+LitTextured+PbrDirectLit scene renders all thre
   CHECK(hasThreeDrawnRegions(*srgbPixels));
 }
 
+TEST_CASE("A Blend receiver matches the all-light list across a point light's range boundary",
+          "[runtime][gpu][pbr][render][point-light-rejection]") {
+  using atlantis::renderer::MaterialAlphaMode;
+  using atlantis::runtime::kCameraUniformBufferSizeBytes;
+  using atlantis::runtime::kCameraUniformClusterOffsetBytes;
+  auto rigResult = setUpPbrTestRig("Atlantis clustered Blend receiver");
+  REQUIRE(rigResult.has_value());
+  auto& rig = *rigResult;
+  auto material = createMaterial(
+      *rig.device,
+      {.vertexShader = {.spirvWords = rig.pbrVertexSpirv.data(), .wordCount = rig.pbrVertexSpirv.size()},
+       .fragmentShader = {.spirvWords = rig.pbrFragmentSpirv.data(), .wordCount = rig.pbrFragmentSpirv.size()},
+       .vertexInputLayout = rig.pbrLayout,
+       .colorFormat = HdrFormat::Rgba16Float,
+       .depthFormat = DepthFormat::D32Sfloat,
+       .pushConstantSizeBytes = sizeof(atlantis::renderer::PbrPushConstants),
+       .sampledTextureBindingCount = 3,
+       .depthWriteEnabled = false,
+       .colorBlendMode = atlantis::rhi::ColorBlendMode::AlphaBlend},
+      rig.texture.get(), rig.sampler.get(), MaterialPushConstantLayout::PbrDirectLit,
+      {1.0f, 1.0f, 1.0f, 0.5f}, 0.0f, 0.5f, atlantis::renderer::MaterialEnvironmentBinding::None,
+      nullptr, 0.0f, 0.0f, {}, 0.0f, 0.0f, 0.0f, {}, MaterialAlphaMode::Blend, 0.0f, rig.texture.get());
+  REQUIRE(material.isOk());
+  auto cameraBuffer = rig.device->createBuffer({.purpose = BufferPurpose::Uniform,
+                                                .sizeBytes = kCameraUniformBufferSizeBytes});
+  REQUIRE(cameraBuffer.isOk());
+
+  DrawItem receiver;
+  receiver.mesh = &rig.mesh;
+  receiver.material = &material.value();
+  receiver.objectToWorld = kIdentityMatrix;
+  receiver.objectToWorld[14] = -3.0f;
+  const auto projection = atlantis::runtime::perspectiveMatrix(1.0f, 1.0f, 0.1f, 100.0f);
+  FrameLightingData lights{};
+  lights.pointLightCount = 2;
+  lights.pointLights[0] = {{0.0f, 0.0f, -2.5f}, 3.0f, {1.0f, 1.0f, 1.0f}, -0.0f};
+  lights.pointLights[1] = lights.pointLights[0];
+  lights.pointLights[1].intensity = 8.0f;
+
+  const auto render = [&](float radius, bool reference) {
+    lights.pointLights[1].range = radius;
+    auto& buffer = *cameraBuffer.value();
+    writeCameraBuffer(buffer, kIdentityMatrix, projection, lights, CameraWorldPositionData{});
+    if (reference) {
+      const auto clusters = atlantis::runtime::allLightsClusterLightData(lights, {kIdentityMatrix, projection});
+      auto* mapped = static_cast<std::byte*>(buffer.mappedData());
+      std::memcpy(mapped + kCameraUniformClusterOffsetBytes, &clusters, sizeof(clusters));
+    }
+    return renderOneFrame(*rig.device, buffer, {receiver}, kColorFormat, 0.0f, std::array<float, 3>{});
+  };
+  const auto outside = render(0.49f, false);
+  const auto inside = render(0.80f, false);
+  REQUIRE(outside.has_value());
+  REQUIRE(inside.has_value());
+  CHECK(outside == render(0.49f, true));
+  CHECK(inside == render(0.80f, true));
+  CHECK(readCenterPixel(*inside, kExtent.width, kExtent.height)[0] >
+        readCenterPixel(*outside, kExtent.width, kExtent.height)[0]);
+}
 TEST_CASE("Above-1.0 PBR radiance survives the HDR intermediate and follows Reinhard roll-off instead of clipping",
           "[runtime][gpu][pbr][render][hdr][tone_mapping]") {
   auto rigOpt = setUpPbrTestRig("Atlantis PBR Render GPU Tests (HDR roll-off)");

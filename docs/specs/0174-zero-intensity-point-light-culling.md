@@ -1,10 +1,10 @@
 # Spec 0174 — Zero-intensity point-light culling
 
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Codex
 - **Created:** 2026-12-08
 - **Related Plan:** [Plan 0174](../plans/0174-zero-intensity-point-light-culling.md)
-- **Approval:** Pending
+- **Approval:** Maintainer, 2026-12-08, [PR #513](https://github.com/slmao/Atlantis/pull/513) and explicit joint authorization.
 - **Related ADR:** [ADR 0217](../adr/0217-cluster-eligibility-for-zero-intensity-point-lights.md)
 
 ## Summary

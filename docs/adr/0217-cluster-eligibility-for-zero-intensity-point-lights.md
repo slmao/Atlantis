@@ -1,9 +1,9 @@
 # ADR 0217 — Cluster eligibility for zero-intensity point lights
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-08
-- **Deciders:** Pending
-- **Acceptance:** Pending
+- **Deciders:** Maintainer
+- **Acceptance:** Maintainer, 2026-12-08, [PR #513](https://github.com/slmao/Atlantis/pull/513) and explicit joint authorization.
 - **Related Spec:** [Spec 0174](../specs/0174-zero-intensity-point-light-culling.md)
 - **Related ADRs:** [0122](0122-clustered-light-association.md),
   [0121](0121-point-light-association-model.md),

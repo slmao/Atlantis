@@ -560,6 +560,7 @@ ClusterLightData buildClusterLightData(const FrameLightingData& lighting, const 
   constexpr float kNdcSlack = 1e-3f;
   for (std::uint32_t j = 0; j < lighting.pointLightCount; ++j) {
     const auto& pl = lighting.pointLights[j];
+    if (pl.intensity == 0.0f) continue;
     const float radius = pl.range * (1.0f + 1e-3f) + 0.01f;  // ADR-0122 D4
     const Vec3 rel{pl.position[0] - f.eye.x, pl.position[1] - f.eye.y, pl.position[2] - f.eye.z};
     const float vx = dot(rel, f.right);

@@ -1,0 +1,826 @@
+{
+  "02": {
+    "pairs": [
+      {
+        "baseline": {
+          "gpu_busy_ms": 13.020360000000002,
+          "gpu_span_ms": 12.9224,
+          "cpu_active_ms": 2.4982999999999986,
+          "Opaque": 6.95008,
+          "Transparent": 0.14152,
+          "ClusterBuild": 0.019,
+          "counters": {
+            "uniform_write_bytes": 13456,
+            "descriptor_writes": 1777,
+            "descriptor_set_binds": 19594,
+            "draw_calls": 5492,
+            "lights_point": 59,
+            "lights_directional": 1
+          },
+          "gpuPasses": [
+            "Opaque",
+            "Sky",
+            "Transparent",
+            "draw",
+            "output_transform",
+            "shadow"
+          ],
+          "scene": {
+            "name": "bistro",
+            "guid": "c446c084-75ac-8ccb-90ef-b4c13ec25ac0",
+            "content_pin": "1da7b749ef0e3fb606ab46dde8e5bfbacd078a02"
+          }
+        },
+        "candidate": {
+          "gpu_busy_ms": 12.81772,
+          "gpu_span_ms": 12.73024,
+          "cpu_active_ms": 2.3917,
+          "Opaque": 6.68152,
+          "Transparent": 0.12852,
+          "ClusterBuild": 0.0019,
+          "counters": {
+            "uniform_write_bytes": 13456,
+            "descriptor_writes": 1777,
+            "descriptor_set_binds": 19594,
+            "draw_calls": 5492,
+            "lights_point": 59,
+            "lights_directional": 1
+          },
+          "gpuPasses": [
+            "Opaque",
+            "Sky",
+            "Transparent",
+            "draw",
+            "output_transform",
+            "shadow"
+          ],
+          "scene": {
+            "name": "bistro",
+            "guid": "c446c084-75ac-8ccb-90ef-b4c13ec25ac0",
+            "content_pin": "1da7b749ef0e3fb606ab46dde8e5bfbacd078a02"
+          }
+        },
+        "savings": {
+          "gpu_busy_ms": 0.20264000000000237,
+          "gpu_span_ms": 0.19215999999999944,
+          "Opaque": 0.2685599999999999,
+          "Transparent": 0.013000000000000012,
+          "ClusterBuild": 0.0171,
+          "cpu_active_ms": 0.10659999999999847
+        }
+      },
+      {
+        "candidate": {
+          "gpu_busy_ms": 12.7918,
+          "gpu_span_ms": 12.70028,
+          "cpu_active_ms": 2.4175000000000004,
+          "Opaque": 6.69768,
+          "Transparent": 0.12384,
+          "ClusterBuild": 0.0018,
+          "counters": {
+            "uniform_write_bytes": 13456,
+            "descriptor_writes": 1777,
+            "descriptor_set_binds": 19594,
+            "draw_calls": 5492,
+            "lights_point": 59,
+            "lights_directional": 1
+          },
+          "gpuPasses": [
+            "Opaque",
+            "Sky",
+            "Transparent",
+            "draw",
+            "output_transform",
+            "shadow"
+          ],
+          "scene": {
+            "name": "bistro",
+            "guid": "c446c084-75ac-8ccb-90ef-b4c13ec25ac0",
+            "content_pin": "1da7b749ef0e3fb606ab46dde8e5bfbacd078a02"
+          }
+        },
+        "baseline": {
+          "gpu_busy_ms": 12.982359999999998,
+          "gpu_span_ms": 12.8856,
+          "cpu_active_ms": 2.464500000000001,
+          "Opaque": 6.9502,
+          "Transparent": 0.14032,
+          "ClusterBuild": 0.0187,
+          "counters": {
+            "uniform_write_bytes": 13456,
+            "descriptor_writes": 1777,
+            "descriptor_set_binds": 19594,
+            "draw_calls": 5492,
+            "lights_point": 59,
+            "lights_directional": 1
+          },
+          "gpuPasses": [
+            "Opaque",
+            "Sky",
+            "Transparent",
+            "draw",
+            "output_transform",
+            "shadow"
+          ],
+          "scene": {
+            "name": "bistro",
+            "guid": "c446c084-75ac-8ccb-90ef-b4c13ec25ac0",
+            "content_pin": "1da7b749ef0e3fb606ab46dde8e5bfbacd078a02"
+          }
+        },
+        "savings": {
+          "gpu_busy_ms": 0.19055999999999784,
+          "gpu_span_ms": 0.18532000000000082,
+          "Opaque": 0.25251999999999963,
+          "Transparent": 0.016479999999999995,
+          "ClusterBuild": 0.016900000000000002,
+          "cpu_active_ms": 0.0470000000000006
+        }
+      },
+      {
+        "baseline": {
+          "gpu_busy_ms": 13.0062,
+          "gpu_span_ms": 12.91124,
+          "cpu_active_ms": 2.4918000000000013,
+          "Opaque": 6.91768,
+          "Transparent": 0.14,
+          "ClusterBuild": 0.0187,
+          "counters": {
+            "uniform_write_bytes": 13456,
+            "descriptor_writes": 1777,
+            "descriptor_set_binds": 19594,
+            "draw_calls": 5492,
+            "lights_point": 59,
+            "lights_directional": 1
+          },
+          "gpuPasses": [
+            "Opaque",
+            "Sky",
+            "Transparent",
+            "draw",
+            "output_transform",
+            "shadow"
+          ],
+          "scene": {
+            "name": "bistro",
+            "guid": "c446c084-75ac-8ccb-90ef-b4c13ec25ac0",
+            "content_pin": "1da7b749ef0e3fb606ab46dde8e5bfbacd078a02"
+          }
+        },
+        "candidate": {
+          "gpu_busy_ms": 12.6674,
+          "gpu_span_ms": 12.57768,
+          "cpu_active_ms": 2.4128000000000007,
+          "Opaque": 6.6462,
+          "Transparent": 0.12612,
+          "ClusterBuild": 0.0016,
+          "counters": {
+            "uniform_write_bytes": 13456,
+            "descriptor_writes": 1777,
+            "descriptor_set_binds": 19594,
+            "draw_calls": 5492,
+            "lights_point": 59,
+            "lights_directional": 1
+          },
+          "gpuPasses": [
+            "Opaque",
+            "Sky",
+            "Transparent",
+            "draw",
+            "output_transform",
+            "shadow"
+          ],
+          "scene": {
+            "name": "bistro",
+            "guid": "c446c084-75ac-8ccb-90ef-b4c13ec25ac0",
+            "content_pin": "1da7b749ef0e3fb606ab46dde8e5bfbacd078a02"
+          }
+        },
+        "savings": {
+          "gpu_busy_ms": 0.3387999999999991,
+          "gpu_span_ms": 0.3335599999999985,
+          "Opaque": 0.2714799999999995,
+          "Transparent": 0.013880000000000003,
+          "ClusterBuild": 0.0171,
+          "cpu_active_ms": 0.07900000000000063
+        }
+      },
+      {
+        "candidate": {
+          "gpu_busy_ms": 12.715160000000001,
+          "gpu_span_ms": 12.62636,
+          "cpu_active_ms": 2.4231000000000016,
+          "Opaque": 6.692,
+          "Transparent": 0.1288,
+          "ClusterBuild": 0.0018,
+          "counters": {
+            "uniform_write_bytes": 13456,
+            "descriptor_writes": 1777,
+            "descriptor_set_binds": 19594,
+            "draw_calls": 5492,
+            "lights_point": 59,
+            "lights_directional": 1
+          },
+          "gpuPasses": [
+            "Opaque",
+            "Sky",
+            "Transparent",
+            "draw",
+            "output_transform",
+            "shadow"
+          ],
+          "scene": {
+            "name": "bistro",
+            "guid": "c446c084-75ac-8ccb-90ef-b4c13ec25ac0",
+            "content_pin": "1da7b749ef0e3fb606ab46dde8e5bfbacd078a02"
+          }
+        },
+        "baseline": {
+          "gpu_busy_ms": 12.951640000000001,
+          "gpu_span_ms": 12.85724,
+          "cpu_active_ms": 2.507699999999998,
+          "Opaque": 6.9162,
+          "Transparent": 0.13968,
+          "ClusterBuild": 0.0187,
+          "counters": {
+            "uniform_write_bytes": 13456,
+            "descriptor_writes": 1777,
+            "descriptor_set_binds": 19594,
+            "draw_calls": 5492,
+            "lights_point": 59,
+            "lights_directional": 1
+          },
+          "gpuPasses": [
+            "Opaque",
+            "Sky",
+            "Transparent",
+            "draw",
+            "output_transform",
+            "shadow"
+          ],
+          "scene": {
+            "name": "bistro",
+            "guid": "c446c084-75ac-8ccb-90ef-b4c13ec25ac0",
+            "content_pin": "1da7b749ef0e3fb606ab46dde8e5bfbacd078a02"
+          }
+        },
+        "savings": {
+          "gpu_busy_ms": 0.23648000000000025,
+          "gpu_span_ms": 0.23087999999999909,
+          "Opaque": 0.22419999999999973,
+          "Transparent": 0.01088,
+          "ClusterBuild": 0.016900000000000002,
+          "cpu_active_ms": 0.08459999999999646
+        }
+      },
+      {
+        "baseline": {
+          "gpu_busy_ms": 12.993640000000001,
+          "gpu_span_ms": 12.89564,
+          "cpu_active_ms": 2.4747000000000003,
+          "Opaque": 6.92416,
+          "Transparent": 0.14048,
+          "ClusterBuild": 0.0187,
+          "counters": {
+            "uniform_write_bytes": 13456,
+            "descriptor_writes": 1777,
+            "descriptor_set_binds": 19594,
+            "draw_calls": 5492,
+            "lights_point": 59,
+            "lights_directional": 1
+          },
+          "gpuPasses": [
+            "Opaque",
+            "Sky",
+            "Transparent",
+            "draw",
+            "output_transform",
+            "shadow"
+          ],
+          "scene": {
+            "name": "bistro",
+            "guid": "c446c084-75ac-8ccb-90ef-b4c13ec25ac0",
+            "content_pin": "1da7b749ef0e3fb606ab46dde8e5bfbacd078a02"
+          }
+        },
+        "candidate": {
+          "gpu_busy_ms": 12.699560000000002,
+          "gpu_span_ms": 12.60432,
+          "cpu_active_ms": 2.3949999999999996,
+          "Opaque": 6.67412,
+          "Transparent": 0.12632,
+          "ClusterBuild": 0.0017,
+          "counters": {
+            "uniform_write_bytes": 13456,
+            "descriptor_writes": 1777,
+            "descriptor_set_binds": 19594,
+            "draw_calls": 5492,
+            "lights_point": 59,
+            "lights_directional": 1
+          },
+          "gpuPasses": [
+            "Opaque",
+            "Sky",
+            "Transparent",
+            "draw",
+            "output_transform",
+            "shadow"
+          ],
+          "scene": {
+            "name": "bistro",
+            "guid": "c446c084-75ac-8ccb-90ef-b4c13ec25ac0",
+            "content_pin": "1da7b749ef0e3fb606ab46dde8e5bfbacd078a02"
+          }
+        },
+        "savings": {
+          "gpu_busy_ms": 0.29407999999999923,
+          "gpu_span_ms": 0.2913200000000007,
+          "Opaque": 0.2500399999999994,
+          "Transparent": 0.014160000000000006,
+          "ClusterBuild": 0.017,
+          "cpu_active_ms": 0.07970000000000077
+        }
+      }
+    ],
+    "median": {
+      "gpu_busy_ms": 0.23648000000000025,
+      "gpu_span_ms": 0.23087999999999909,
+      "Opaque": 0.25251999999999963,
+      "Transparent": 0.013880000000000003,
+      "ClusterBuild": 0.017,
+      "cpu_active_ms": 0.07970000000000077
+    }
+  },
+  "04": {
+    "pairs": [
+      {
+        "baseline": {
+          "gpu_busy_ms": 3.8770800000000007,
+          "gpu_span_ms": 3.61696,
+          "cpu_active_ms": 1.7093000000000025,
+          "Opaque": 2.10164,
+          "Transparent": 0.11272,
+          "ClusterBuild": 0.0061,
+          "counters": {
+            "uniform_write_bytes": 13456,
+            "descriptor_writes": 420,
+            "descriptor_set_binds": 9326,
+            "draw_calls": 3751,
+            "lights_point": 4,
+            "lights_directional": 1
+          },
+          "gpuPasses": [
+            "Bloom",
+            "Opaque",
+            "Transparent",
+            "bloom_composite",
+            "bloom_down_1",
+            "bloom_down_2",
+            "bloom_down_3",
+            "bloom_down_4",
+            "bloom_down_5",
+            "bloom_down_6",
+            "bloom_up_1",
+            "bloom_up_2",
+            "bloom_up_3",
+            "bloom_up_4",
+            "bloom_up_5",
+            "draw",
+            "output_transform",
+            "shadow"
+          ],
+          "scene": {
+            "name": "bistro",
+            "guid": "c446c084-75ac-8ccb-90ef-b4c13ec25ac0",
+            "content_pin": "1da7b749ef0e3fb606ab46dde8e5bfbacd078a02"
+          }
+        },
+        "candidate": {
+          "gpu_busy_ms": 3.8513999999999995,
+          "gpu_span_ms": 3.58804,
+          "cpu_active_ms": 1.6881999999999984,
+          "Opaque": 2.11592,
+          "Transparent": 0.11304,
+          "ClusterBuild": 0.0063,
+          "counters": {
+            "uniform_write_bytes": 13456,
+            "descriptor_writes": 420,
+            "descriptor_set_binds": 9326,
+            "draw_calls": 3751,
+            "lights_point": 4,
+            "lights_directional": 1
+          },
+          "gpuPasses": [
+            "Bloom",
+            "Opaque",
+            "Transparent",
+            "bloom_composite",
+            "bloom_down_1",
+            "bloom_down_2",
+            "bloom_down_3",
+            "bloom_down_4",
+            "bloom_down_5",
+            "bloom_down_6",
+            "bloom_up_1",
+            "bloom_up_2",
+            "bloom_up_3",
+            "bloom_up_4",
+            "bloom_up_5",
+            "draw",
+            "output_transform",
+            "shadow"
+          ],
+          "scene": {
+            "name": "bistro",
+            "guid": "c446c084-75ac-8ccb-90ef-b4c13ec25ac0",
+            "content_pin": "1da7b749ef0e3fb606ab46dde8e5bfbacd078a02"
+          }
+        },
+        "savings": {
+          "gpu_busy_ms": 0.025680000000001257,
+          "gpu_span_ms": 0.02892000000000028,
+          "Opaque": -0.014279999999999848,
+          "Transparent": -0.00032000000000000084,
+          "ClusterBuild": -0.00019999999999999966,
+          "cpu_active_ms": 0.021100000000004115
+        }
+      },
+      {
+        "candidate": {
+          "gpu_busy_ms": 3.8588800000000005,
+          "gpu_span_ms": 3.6028,
+          "cpu_active_ms": 1.694700000000001,
+          "Opaque": 2.14048,
+          "Transparent": 0.11428,
+          "ClusterBuild": 0.0066,
+          "counters": {
+            "uniform_write_bytes": 13456,
+            "descriptor_writes": 420,
+            "descriptor_set_binds": 9326,
+            "draw_calls": 3751,
+            "lights_point": 4,
+            "lights_directional": 1
+          },
+          "gpuPasses": [
+            "Bloom",
+            "Opaque",
+            "Transparent",
+            "bloom_composite",
+            "bloom_down_1",
+            "bloom_down_2",
+            "bloom_down_3",
+            "bloom_down_4",
+            "bloom_down_5",
+            "bloom_down_6",
+            "bloom_up_1",
+            "bloom_up_2",
+            "bloom_up_3",
+            "bloom_up_4",
+            "bloom_up_5",
+            "draw",
+            "output_transform",
+            "shadow"
+          ],
+          "scene": {
+            "name": "bistro",
+            "guid": "c446c084-75ac-8ccb-90ef-b4c13ec25ac0",
+            "content_pin": "1da7b749ef0e3fb606ab46dde8e5bfbacd078a02"
+          }
+        },
+        "baseline": {
+          "gpu_busy_ms": 3.8560799999999995,
+          "gpu_span_ms": 3.59624,
+          "cpu_active_ms": 1.6982000000000017,
+          "Opaque": 2.14056,
+          "Transparent": 0.113,
+          "ClusterBuild": 0.0063,
+          "counters": {
+            "uniform_write_bytes": 13456,
+            "descriptor_writes": 420,
+            "descriptor_set_binds": 9326,
+            "draw_calls": 3751,
+            "lights_point": 4,
+            "lights_directional": 1
+          },
+          "gpuPasses": [
+            "Bloom",
+            "Opaque",
+            "Transparent",
+            "bloom_composite",
+            "bloom_down_1",
+            "bloom_down_2",
+            "bloom_down_3",
+            "bloom_down_4",
+            "bloom_down_5",
+            "bloom_down_6",
+            "bloom_up_1",
+            "bloom_up_2",
+            "bloom_up_3",
+            "bloom_up_4",
+            "bloom_up_5",
+            "draw",
+            "output_transform",
+            "shadow"
+          ],
+          "scene": {
+            "name": "bistro",
+            "guid": "c446c084-75ac-8ccb-90ef-b4c13ec25ac0",
+            "content_pin": "1da7b749ef0e3fb606ab46dde8e5bfbacd078a02"
+          }
+        },
+        "savings": {
+          "gpu_busy_ms": -0.002800000000001024,
+          "gpu_span_ms": -0.006559999999999899,
+          "Opaque": 7.999999999963592e-05,
+          "Transparent": -0.0012800000000000034,
+          "ClusterBuild": -0.0002999999999999999,
+          "cpu_active_ms": 0.0035000000000007248
+        }
+      },
+      {
+        "baseline": {
+          "gpu_busy_ms": 3.8525599999999995,
+          "gpu_span_ms": 3.59672,
+          "cpu_active_ms": 1.7032000000000007,
+          "Opaque": 2.15768,
+          "Transparent": 0.1132,
+          "ClusterBuild": 0.0061,
+          "counters": {
+            "uniform_write_bytes": 13456,
+            "descriptor_writes": 420,
+            "descriptor_set_binds": 9326,
+            "draw_calls": 3751,
+            "lights_point": 4,
+            "lights_directional": 1
+          },
+          "gpuPasses": [
+            "Bloom",
+            "Opaque",
+            "Transparent",
+            "bloom_composite",
+            "bloom_down_1",
+            "bloom_down_2",
+            "bloom_down_3",
+            "bloom_down_4",
+            "bloom_down_5",
+            "bloom_down_6",
+            "bloom_up_1",
+            "bloom_up_2",
+            "bloom_up_3",
+            "bloom_up_4",
+            "bloom_up_5",
+            "draw",
+            "output_transform",
+            "shadow"
+          ],
+          "scene": {
+            "name": "bistro",
+            "guid": "c446c084-75ac-8ccb-90ef-b4c13ec25ac0",
+            "content_pin": "1da7b749ef0e3fb606ab46dde8e5bfbacd078a02"
+          }
+        },
+        "candidate": {
+          "gpu_busy_ms": 3.8479999999999994,
+          "gpu_span_ms": 3.59172,
+          "cpu_active_ms": 1.7073,
+          "Opaque": 2.1544,
+          "Transparent": 0.11396,
+          "ClusterBuild": 0.0064,
+          "counters": {
+            "uniform_write_bytes": 13456,
+            "descriptor_writes": 420,
+            "descriptor_set_binds": 9326,
+            "draw_calls": 3751,
+            "lights_point": 4,
+            "lights_directional": 1
+          },
+          "gpuPasses": [
+            "Bloom",
+            "Opaque",
+            "Transparent",
+            "bloom_composite",
+            "bloom_down_1",
+            "bloom_down_2",
+            "bloom_down_3",
+            "bloom_down_4",
+            "bloom_down_5",
+            "bloom_down_6",
+            "bloom_up_1",
+            "bloom_up_2",
+            "bloom_up_3",
+            "bloom_up_4",
+            "bloom_up_5",
+            "draw",
+            "output_transform",
+            "shadow"
+          ],
+          "scene": {
+            "name": "bistro",
+            "guid": "c446c084-75ac-8ccb-90ef-b4c13ec25ac0",
+            "content_pin": "1da7b749ef0e3fb606ab46dde8e5bfbacd078a02"
+          }
+        },
+        "savings": {
+          "gpu_busy_ms": 0.0045600000000001195,
+          "gpu_span_ms": 0.004999999999999893,
+          "Opaque": 0.0032800000000001717,
+          "Transparent": -0.0007600000000000107,
+          "ClusterBuild": -0.0002999999999999999,
+          "cpu_active_ms": -0.004099999999999326
+        }
+      },
+      {
+        "candidate": {
+          "gpu_busy_ms": 3.65256,
+          "gpu_span_ms": 3.39652,
+          "cpu_active_ms": 1.713000000000001,
+          "Opaque": 2.09808,
+          "Transparent": 0.11352,
+          "ClusterBuild": 0.0064,
+          "counters": {
+            "uniform_write_bytes": 13456,
+            "descriptor_writes": 420,
+            "descriptor_set_binds": 9326,
+            "draw_calls": 3751,
+            "lights_point": 4,
+            "lights_directional": 1
+          },
+          "gpuPasses": [
+            "Bloom",
+            "Opaque",
+            "Transparent",
+            "bloom_composite",
+            "bloom_down_1",
+            "bloom_down_2",
+            "bloom_down_3",
+            "bloom_down_4",
+            "bloom_down_5",
+            "bloom_down_6",
+            "bloom_up_1",
+            "bloom_up_2",
+            "bloom_up_3",
+            "bloom_up_4",
+            "bloom_up_5",
+            "draw",
+            "output_transform",
+            "shadow"
+          ],
+          "scene": {
+            "name": "bistro",
+            "guid": "c446c084-75ac-8ccb-90ef-b4c13ec25ac0",
+            "content_pin": "1da7b749ef0e3fb606ab46dde8e5bfbacd078a02"
+          }
+        },
+        "baseline": {
+          "gpu_busy_ms": 3.6811199999999995,
+          "gpu_span_ms": 3.42352,
+          "cpu_active_ms": 1.7126000000000001,
+          "Opaque": 2.11584,
+          "Transparent": 0.11388,
+          "ClusterBuild": 0.0061,
+          "counters": {
+            "uniform_write_bytes": 13456,
+            "descriptor_writes": 420,
+            "descriptor_set_binds": 9326,
+            "draw_calls": 3751,
+            "lights_point": 4,
+            "lights_directional": 1
+          },
+          "gpuPasses": [
+            "Bloom",
+            "Opaque",
+            "Transparent",
+            "bloom_composite",
+            "bloom_down_1",
+            "bloom_down_2",
+            "bloom_down_3",
+            "bloom_down_4",
+            "bloom_down_5",
+            "bloom_down_6",
+            "bloom_up_1",
+            "bloom_up_2",
+            "bloom_up_3",
+            "bloom_up_4",
+            "bloom_up_5",
+            "draw",
+            "output_transform",
+            "shadow"
+          ],
+          "scene": {
+            "name": "bistro",
+            "guid": "c446c084-75ac-8ccb-90ef-b4c13ec25ac0",
+            "content_pin": "1da7b749ef0e3fb606ab46dde8e5bfbacd078a02"
+          }
+        },
+        "savings": {
+          "gpu_busy_ms": 0.028559999999999697,
+          "gpu_span_ms": 0.02699999999999969,
+          "Opaque": 0.017759999999999998,
+          "Transparent": 0.0003599999999999992,
+          "ClusterBuild": -0.0002999999999999999,
+          "cpu_active_ms": -0.0004000000000008441
+        }
+      },
+      {
+        "baseline": {
+          "gpu_busy_ms": 3.6242399999999995,
+          "gpu_span_ms": 3.37084,
+          "cpu_active_ms": 1.7007000000000012,
+          "Opaque": 2.05952,
+          "Transparent": 0.11276,
+          "ClusterBuild": 0.0061,
+          "counters": {
+            "uniform_write_bytes": 13456,
+            "descriptor_writes": 420,
+            "descriptor_set_binds": 9326,
+            "draw_calls": 3751,
+            "lights_point": 4,
+            "lights_directional": 1
+          },
+          "gpuPasses": [
+            "Bloom",
+            "Opaque",
+            "Transparent",
+            "bloom_composite",
+            "bloom_down_1",
+            "bloom_down_2",
+            "bloom_down_3",
+            "bloom_down_4",
+            "bloom_down_5",
+            "bloom_down_6",
+            "bloom_up_1",
+            "bloom_up_2",
+            "bloom_up_3",
+            "bloom_up_4",
+            "bloom_up_5",
+            "draw",
+            "output_transform",
+            "shadow"
+          ],
+          "scene": {
+            "name": "bistro",
+            "guid": "c446c084-75ac-8ccb-90ef-b4c13ec25ac0",
+            "content_pin": "1da7b749ef0e3fb606ab46dde8e5bfbacd078a02"
+          }
+        },
+        "candidate": {
+          "gpu_busy_ms": 3.8610399999999996,
+          "gpu_span_ms": 3.60292,
+          "cpu_active_ms": 1.6799999999999997,
+          "Opaque": 2.10912,
+          "Transparent": 0.11372,
+          "ClusterBuild": 0.007,
+          "counters": {
+            "uniform_write_bytes": 13456,
+            "descriptor_writes": 420,
+            "descriptor_set_binds": 9326,
+            "draw_calls": 3751,
+            "lights_point": 4,
+            "lights_directional": 1
+          },
+          "gpuPasses": [
+            "Bloom",
+            "Opaque",
+            "Transparent",
+            "bloom_composite",
+            "bloom_down_1",
+            "bloom_down_2",
+            "bloom_down_3",
+            "bloom_down_4",
+            "bloom_down_5",
+            "bloom_down_6",
+            "bloom_up_1",
+            "bloom_up_2",
+            "bloom_up_3",
+            "bloom_up_4",
+            "bloom_up_5",
+            "draw",
+            "output_transform",
+            "shadow"
+          ],
+          "scene": {
+            "name": "bistro",
+            "guid": "c446c084-75ac-8ccb-90ef-b4c13ec25ac0",
+            "content_pin": "1da7b749ef0e3fb606ab46dde8e5bfbacd078a02"
+          }
+        },
+        "savings": {
+          "gpu_busy_ms": -0.23680000000000012,
+          "gpu_span_ms": -0.23208000000000029,
+          "Opaque": -0.049599999999999866,
+          "Transparent": -0.0009600000000000025,
+          "ClusterBuild": -0.0008999999999999998,
+          "cpu_active_ms": 0.020700000000001495
+        }
+      }
+    ],
+    "median": {
+      "gpu_busy_ms": 0.0045600000000001195,
+      "gpu_span_ms": 0.004999999999999893,
+      "Opaque": 7.999999999963592e-05,
+      "Transparent": -0.0007600000000000107,
+      "ClusterBuild": -0.0002999999999999999,
+      "cpu_active_ms": 0.0035000000000007248
+    }
+  }
+}
