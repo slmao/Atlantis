@@ -1,0 +1,6436 @@
+{
+  "02-ssgi": {
+    "captures": [
+      "D:\\bistro-slice1-verification\\base\\02-ssgi-rdc\\frame_frame1.rdc",
+      "D:\\bistro-slice1-verification\\candidate\\02-ssgi-rdc\\frame_frame1.rdc"
+    ],
+    "stages": {
+      "draw": {
+        "events": [
+          18501,
+          18501
+        ],
+        "draws": [
+          494,
+          494
+        ],
+        "depth_write": [
+          true,
+          true
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "hdr_color",
+              "hdr_color"
+            ],
+            "hashes": [
+              "3f713a5b3a53b13a07a7ec649a49c825bd878a4065cc5b874d6ee9ab30416e13",
+              "3f713a5b3a53b13a07a7ec649a49c825bd878a4065cc5b874d6ee9ab30416e13"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 0,
+            "positive_alpha": 2073567,
+            "negative_alpha": 0
+          },
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "ssgi_diffuse_response",
+              "ssgi_diffuse_response"
+            ],
+            "hashes": [
+              "c6d44dc7703c43fdfb32ae2facef44a77b1846a1bec9309b742c01ec5c03ad48",
+              "c6d44dc7703c43fdfb32ae2facef44a77b1846a1bec9309b742c01ec5c03ad48"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 93792,
+            "positive_alpha": 0,
+            "negative_alpha": 0
+          },
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "ssgi_diffuse_fallback",
+              "ssgi_diffuse_fallback"
+            ],
+            "hashes": [
+              "cd251c771c9a424a88d352e0177dffad3981cd55b4e3a63e6a1a624ac608d19a",
+              "cd251c771c9a424a88d352e0177dffad3981cd55b4e3a63e6a1a624ac608d19a"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 26228,
+            "positive_alpha": 980283,
+            "negative_alpha": 1067089
+          },
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "D32",
+            "formats_match": true,
+            "names": [
+              "ssgi_depth",
+              "ssgi_depth"
+            ],
+            "hashes": [
+              "69b41654da207b6d3b3bde017cefb325914dad6a0c7321c0f5b2884f7abb4831",
+              "69b41654da207b6d3b3bde017cefb325914dad6a0c7321c0f5b2884f7abb4831"
+            ],
+            "byte_equal": true
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::5529",
+              "name": "texture:3a3b80b597f2303b",
+              "format": "BC7_SRGB",
+              "size": [
+                256,
+                128
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::3512",
+              "name": "environment_prefiltered",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                256,
+                256
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3516",
+              "name": "environment_dfg_lut",
+              "format": "R16G16_FLOAT",
+              "size": [
+                128,
+                128
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::118",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 4,
+              "id": "ResourceId::5536",
+              "name": "texture:236c9f1729e855ec",
+              "format": "BC7_UNORM",
+              "size": [
+                256,
+                128
+              ]
+            },
+            {
+              "binding": 5,
+              "id": "ResourceId::3580",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::5529",
+              "name": "texture:3a3b80b597f2303b",
+              "format": "BC7_SRGB",
+              "size": [
+                256,
+                128
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::3512",
+              "name": "environment_prefiltered",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                256,
+                256
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3516",
+              "name": "environment_dfg_lut",
+              "format": "R16G16_FLOAT",
+              "size": [
+                128,
+                128
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::118",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 4,
+              "id": "ResourceId::5536",
+              "name": "texture:236c9f1729e855ec",
+              "format": "BC7_UNORM",
+              "size": [
+                256,
+                128
+              ]
+            },
+            {
+              "binding": 5,
+              "id": "ResourceId::3580",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ]
+        ]
+      },
+      "composition": {
+        "events": [
+          18539,
+          18539
+        ],
+        "draws": [
+          343,
+          343
+        ],
+        "depth_write": [
+          false,
+          false
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "ssgi_composition",
+              "ssgi_composition"
+            ],
+            "hashes": [
+              "041415bf70bfe2eabf749bf63aceb83aca79a4603f925dd2141bbefbc25bf06e",
+              "041415bf70bfe2eabf749bf63aceb83aca79a4603f925dd2141bbefbc25bf06e"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 0,
+            "positive_alpha": 2073567,
+            "negative_alpha": 0
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::3573",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::8248",
+              "name": "ssgi_diffuse_response",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::8252",
+              "name": "ssgi_diffuse_fallback",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::8256",
+              "name": "ssgi_half_radiance",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                960,
+                540
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::3573",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::8248",
+              "name": "ssgi_diffuse_response",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::8252",
+              "name": "ssgi_diffuse_fallback",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::8256",
+              "name": "ssgi_half_radiance",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                960,
+                540
+              ]
+            }
+          ]
+        ]
+      },
+      "trace": {
+        "events": [
+          18520,
+          18520
+        ],
+        "draws": [
+          1,
+          1
+        ],
+        "depth_write": [
+          false,
+          false
+        ],
+        "attachments": [
+          {
+            "shape": [
+              960,
+              540
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "ssgi_half_radiance",
+              "ssgi_half_radiance"
+            ],
+            "hashes": [
+              "4ce365ecae76415081a3b959f6d1a5ac6a0a68db54343b0da08ae3996075baa5",
+              "4ce365ecae76415081a3b959f6d1a5ac6a0a68db54343b0da08ae3996075baa5"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 485415,
+            "positive_alpha": 32610,
+            "negative_alpha": 0
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::8264",
+              "name": "ssgi_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::3573",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::8252",
+              "name": "ssgi_diffuse_fallback",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::8264",
+              "name": "ssgi_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::3573",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::8252",
+              "name": "ssgi_diffuse_fallback",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ]
+        ]
+      },
+      "final": {
+        "events": [
+          22371,
+          22371
+        ],
+        "draws": [
+          1,
+          1
+        ],
+        "depth_write": [
+          false,
+          false
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "B8G8R8A8_UNORM",
+            "formats_match": true,
+            "names": [
+              "Swapchain Image 3540",
+              "Swapchain Image 3540"
+            ],
+            "hashes": [
+              "55cf4ee6c35976ac7aa6a6453bd4ce35afbe35f870e860c81fe0eb7721c9f133",
+              "55cf4ee6c35976ac7aa6a6453bd4ce35afbe35f870e860c81fe0eb7721c9f133"
+            ],
+            "byte_equal": true
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::8260",
+              "name": "ssgi_composition",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::8260",
+              "name": "ssgi_composition",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ]
+        ]
+      },
+      "composed": {
+        "events": [
+          22356,
+          22356
+        ],
+        "draws": [
+          343,
+          343
+        ],
+        "depth_write": [
+          false,
+          false
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "ssgi_composition",
+              "ssgi_composition"
+            ],
+            "hashes": [
+              "b9640fc2ebaac5c7261cd6baa23469b334b503b369b6e486c18c1069255518fc",
+              "b9640fc2ebaac5c7261cd6baa23469b334b503b369b6e486c18c1069255518fc"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 0,
+            "positive_alpha": 2073567,
+            "negative_alpha": 0
+          },
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "D32",
+            "formats_match": true,
+            "names": [
+              "ssgi_depth",
+              "ssgi_depth"
+            ],
+            "hashes": [
+              "69b41654da207b6d3b3bde017cefb325914dad6a0c7321c0f5b2884f7abb4831",
+              "69b41654da207b6d3b3bde017cefb325914dad6a0c7321c0f5b2884f7abb4831"
+            ],
+            "byte_equal": true
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::3797",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::3512",
+              "name": "environment_prefiltered",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                256,
+                256
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3516",
+              "name": "environment_dfg_lut",
+              "format": "R16G16_FLOAT",
+              "size": [
+                128,
+                128
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::118",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 4,
+              "id": "ResourceId::5403",
+              "name": "texture:c34f35df7eb1cbec",
+              "format": "BC7_UNORM",
+              "size": [
+                4096,
+                4096
+              ]
+            },
+            {
+              "binding": 5,
+              "id": "ResourceId::3580",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::3797",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::3512",
+              "name": "environment_prefiltered",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                256,
+                256
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3516",
+              "name": "environment_dfg_lut",
+              "format": "R16G16_FLOAT",
+              "size": [
+                128,
+                128
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::118",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 4,
+              "id": "ResourceId::5403",
+              "name": "texture:c34f35df7eb1cbec",
+              "format": "BC7_UNORM",
+              "size": [
+                4096,
+                4096
+              ]
+            },
+            {
+              "binding": 5,
+              "id": "ResourceId::3580",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ]
+        ]
+      }
+    },
+    "counters": [
+      {
+        "draw_calls": 3413,
+        "lights_directional": 1,
+        "lights_point": 59,
+        "descriptor_set_binds": 5508,
+        "descriptor_writes": 1214,
+        "uniform_write_bytes": 13456
+      },
+      {
+        "draw_calls": 3413,
+        "lights_directional": 1,
+        "lights_point": 59,
+        "descriptor_set_binds": 5508,
+        "descriptor_writes": 1214,
+        "uniform_write_bytes": 13456
+      }
+    ],
+    "blend_preserves_d32": [
+      true,
+      true
+    ]
+  },
+  "04-ssgi": {
+    "captures": [
+      "D:\\bistro-slice1-verification\\base\\04-ssgi-rdc\\frame_frame63.rdc",
+      "D:\\bistro-slice1-verification\\candidate\\04-ssgi-rdc\\frame_frame95.rdc"
+    ],
+    "stages": {
+      "draw": {
+        "events": [
+          18158,
+          18158
+        ],
+        "draws": [
+          1084,
+          1084
+        ],
+        "depth_write": [
+          true,
+          true
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "hdr_color",
+              "hdr_color"
+            ],
+            "hashes": [
+              "22265614dec73fa0f149723c54aabbb2db43eb9f22767504547a6782b6b47a5b",
+              "22265614dec73fa0f149723c54aabbb2db43eb9f22767504547a6782b6b47a5b"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 0,
+            "positive_alpha": 2073600,
+            "negative_alpha": 0
+          },
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "ssgi_diffuse_response",
+              "ssgi_diffuse_response"
+            ],
+            "hashes": [
+              "51f289a063a68cf0f29aa7f4204411bec335e830f6d4d3b776a63a3c394f07ae",
+              "51f289a063a68cf0f29aa7f4204411bec335e830f6d4d3b776a63a3c394f07ae"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 101548,
+            "positive_alpha": 0,
+            "negative_alpha": 0
+          },
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "ssgi_diffuse_fallback",
+              "ssgi_diffuse_fallback"
+            ],
+            "hashes": [
+              "9f558024bbaedc4579ae5738e92441e1ece37dc522c815cb50ced0a009b389e5",
+              "9f558024bbaedc4579ae5738e92441e1ece37dc522c815cb50ced0a009b389e5"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 10607,
+            "positive_alpha": 1632008,
+            "negative_alpha": 430985
+          },
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "D32",
+            "formats_match": true,
+            "names": [
+              "ssgi_depth",
+              "ssgi_depth"
+            ],
+            "hashes": [
+              "ac89ca3cb342618c4a52ccd8e2ada81754bb19499615b22ec69ad968a5bccf47",
+              "ac89ca3cb342618c4a52ccd8e2ada81754bb19499615b22ec69ad968a5bccf47"
+            ],
+            "byte_equal": true
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::1545",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::112",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::1398",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::1545",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::112",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::1398",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ]
+        ]
+      },
+      "composition": {
+        "events": [
+          18196,
+          18196
+        ],
+        "draws": [
+          281,
+          281
+        ],
+        "depth_write": [
+          false,
+          false
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "ssgi_composition",
+              "ssgi_composition"
+            ],
+            "hashes": [
+              "e39d3335e278f4ee767f878ba10bee733aaf7590efca917620b3103aa136b4c7",
+              "e39d3335e278f4ee767f878ba10bee733aaf7590efca917620b3103aa136b4c7"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 0,
+            "positive_alpha": 2073600,
+            "negative_alpha": 0
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::1342",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::3033",
+              "name": "ssgi_diffuse_response",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3037",
+              "name": "ssgi_diffuse_fallback",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::3041",
+              "name": "ssgi_half_radiance",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                960,
+                540
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::1342",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::3033",
+              "name": "ssgi_diffuse_response",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3037",
+              "name": "ssgi_diffuse_fallback",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::3041",
+              "name": "ssgi_half_radiance",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                960,
+                540
+              ]
+            }
+          ]
+        ]
+      },
+      "trace": {
+        "events": [
+          18177,
+          18177
+        ],
+        "draws": [
+          1,
+          1
+        ],
+        "depth_write": [
+          false,
+          false
+        ],
+        "attachments": [
+          {
+            "shape": [
+              960,
+              540
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "ssgi_half_radiance",
+              "ssgi_half_radiance"
+            ],
+            "hashes": [
+              "a7ae8df0b1b88d2295d6be5285b760fa1af2f01cf0dd11f129905d9016974970",
+              "a7ae8df0b1b88d2295d6be5285b760fa1af2f01cf0dd11f129905d9016974970"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 447636,
+            "positive_alpha": 69903,
+            "negative_alpha": 0
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::3049",
+              "name": "ssgi_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::1342",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3037",
+              "name": "ssgi_diffuse_fallback",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::3049",
+              "name": "ssgi_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::1342",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3037",
+              "name": "ssgi_diffuse_fallback",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ]
+        ]
+      },
+      "final": {
+        "events": [
+          20922,
+          20922
+        ],
+        "draws": [
+          1,
+          1
+        ],
+        "depth_write": [
+          false,
+          false
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "B8G8R8A8_UNORM",
+            "formats_match": true,
+            "names": [
+              "Swapchain Image 1308",
+              "Swapchain Image 1310"
+            ],
+            "hashes": [
+              "805bf8673bc2ab04cf5c5c6a784a0a17c2697d27d6d7bf177cd639e54416cd4b",
+              "805bf8673bc2ab04cf5c5c6a784a0a17c2697d27d6d7bf177cd639e54416cd4b"
+            ],
+            "byte_equal": true
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::1390",
+              "name": "bloom_composite",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::1390",
+              "name": "bloom_composite",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ]
+        ]
+      },
+      "composed": {
+        "events": [
+          20733,
+          20733
+        ],
+        "draws": [
+          281,
+          281
+        ],
+        "depth_write": [
+          false,
+          false
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "ssgi_composition",
+              "ssgi_composition"
+            ],
+            "hashes": [
+              "5655dac562f999f5777545f66d8104c91676bf4ae7a56add0ddd5bcf8ad64704",
+              "5655dac562f999f5777545f66d8104c91676bf4ae7a56add0ddd5bcf8ad64704"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 0,
+            "positive_alpha": 2073600,
+            "negative_alpha": 0
+          },
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "D32",
+            "formats_match": true,
+            "names": [
+              "ssgi_depth",
+              "ssgi_depth"
+            ],
+            "hashes": [
+              "ac89ca3cb342618c4a52ccd8e2ada81754bb19499615b22ec69ad968a5bccf47",
+              "ac89ca3cb342618c4a52ccd8e2ada81754bb19499615b22ec69ad968a5bccf47"
+            ],
+            "byte_equal": true
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::1545",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::112",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::1398",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::1545",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::112",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::1398",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ]
+        ]
+      }
+    },
+    "counters": [
+      {
+        "draw_calls": 3108,
+        "lights_directional": 1,
+        "lights_point": 4,
+        "descriptor_set_binds": 6241,
+        "descriptor_writes": 349,
+        "uniform_write_bytes": 13456
+      },
+      {
+        "draw_calls": 3108,
+        "lights_directional": 1,
+        "lights_point": 4,
+        "descriptor_set_binds": 6241,
+        "descriptor_writes": 349,
+        "uniform_write_bytes": 13456
+      }
+    ],
+    "blend_preserves_d32": [
+      true,
+      true
+    ]
+  },
+  "02-coex": {
+    "captures": [
+      "D:\\bistro-slice1-verification\\base\\02-coex-rdc\\frame_frame1.rdc",
+      "D:\\bistro-slice1-verification\\candidate\\02-coex-rdc\\frame_frame1.rdc"
+    ],
+    "stages": {
+      "draw": {
+        "events": [
+          48069,
+          48069
+        ],
+        "draws": [
+          2575,
+          2575
+        ],
+        "depth_write": [
+          true,
+          true
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "hdr_color",
+              "hdr_color"
+            ],
+            "hashes": [
+              "1cf1f45e23736b59cba95224e1d7089c40e429bbdebd525473e695718c2606b8",
+              "1cf1f45e23736b59cba95224e1d7089c40e429bbdebd525473e695718c2606b8"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 0,
+            "positive_alpha": 2073562,
+            "negative_alpha": 0
+          },
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "D32",
+            "formats_match": true,
+            "names": [
+              "taa_depth",
+              "taa_depth"
+            ],
+            "hashes": [
+              "9e8841104349c8aafeaf11e120f21a69fc7079a30399f34892b67592ab1d2220",
+              "9e8841104349c8aafeaf11e120f21a69fc7079a30399f34892b67592ab1d2220"
+            ],
+            "byte_equal": true
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::3643",
+              "name": "texture:92ac2584848d1e11",
+              "format": "BC7_SRGB",
+              "size": [
+                4096,
+                4096
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::3512",
+              "name": "environment_prefiltered",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                256,
+                256
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3516",
+              "name": "environment_dfg_lut",
+              "format": "R16G16_FLOAT",
+              "size": [
+                128,
+                128
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::118",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 4,
+              "id": "ResourceId::3650",
+              "name": "texture:ac075fc0b08f256e",
+              "format": "BC7_UNORM",
+              "size": [
+                4096,
+                4096
+              ]
+            },
+            {
+              "binding": 5,
+              "id": "ResourceId::3580",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            },
+            {
+              "binding": 6,
+              "id": "ResourceId::8663",
+              "name": "ao_visibility",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::3643",
+              "name": "texture:92ac2584848d1e11",
+              "format": "BC7_SRGB",
+              "size": [
+                4096,
+                4096
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::3512",
+              "name": "environment_prefiltered",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                256,
+                256
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3516",
+              "name": "environment_dfg_lut",
+              "format": "R16G16_FLOAT",
+              "size": [
+                128,
+                128
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::118",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 4,
+              "id": "ResourceId::3650",
+              "name": "texture:ac075fc0b08f256e",
+              "format": "BC7_UNORM",
+              "size": [
+                4096,
+                4096
+              ]
+            },
+            {
+              "binding": 5,
+              "id": "ResourceId::3580",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            },
+            {
+              "binding": 6,
+              "id": "ResourceId::8663",
+              "name": "ao_visibility",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ]
+        ]
+      },
+      "ao": {
+        "events": [
+          15285,
+          15285
+        ],
+        "draws": [
+          1,
+          1
+        ],
+        "depth_write": [
+          false,
+          false
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R8G8B8A8_UNORM",
+            "formats_match": true,
+            "names": [
+              "ao_visibility",
+              "ao_visibility"
+            ],
+            "hashes": [
+              "1054028d96a47c890250ffc85a3cb587554eb056a386b4e584ee2c2124462416",
+              "1054028d96a47c890250ffc85a3cb587554eb056a386b4e584ee2c2124462416"
+            ],
+            "byte_equal": true
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::8655",
+              "name": "ao_camera_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::8659",
+              "name": "ao_half_visibility",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                960,
+                540
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::8655",
+              "name": "ao_camera_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::8659",
+              "name": "ao_half_visibility",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                960,
+                540
+              ]
+            }
+          ]
+        ]
+      },
+      "taa": {
+        "events": [
+          48087,
+          48087
+        ],
+        "draws": [
+          1,
+          1
+        ],
+        "depth_write": [
+          false,
+          false
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "taa_history_1",
+              "taa_history_1"
+            ],
+            "hashes": [
+              "2ebe83031442690a5c6644f2ad6abb0e1d92485cd7ba7d72725d5ced7fad03d7",
+              "2ebe83031442690a5c6644f2ad6abb0e1d92485cd7ba7d72725d5ced7fad03d7"
+            ],
+            "byte_equal": true
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::3573",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::7319",
+              "name": "taa_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::7307",
+              "name": "taa_history_0",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::3573",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::7319",
+              "name": "taa_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::7307",
+              "name": "taa_history_0",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ]
+        ]
+      },
+      "final": {
+        "events": [
+          51931,
+          51931
+        ],
+        "draws": [
+          1,
+          1
+        ],
+        "depth_write": [
+          false,
+          false
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "B8G8R8A8_UNORM",
+            "formats_match": true,
+            "names": [
+              "Swapchain Image 3540",
+              "Swapchain Image 3540"
+            ],
+            "hashes": [
+              "6444c936b99cafc5af918724096e248e12f8606182c030d9d94a8d82c17e905f",
+              "6444c936b99cafc5af918724096e248e12f8606182c030d9d94a8d82c17e905f"
+            ],
+            "byte_equal": true
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::7315",
+              "name": "taa_composition",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::7315",
+              "name": "taa_composition",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ]
+        ]
+      },
+      "transparent": {
+        "events": [
+          51917,
+          51917
+        ],
+        "draws": [
+          343,
+          343
+        ],
+        "depth_write": [
+          false,
+          false
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "taa_composition",
+              "taa_composition"
+            ],
+            "hashes": [
+              "c198a6c26b98cff8cbf56f507bdd34903be9dd000a282c6f0a742072db6271c9",
+              "c198a6c26b98cff8cbf56f507bdd34903be9dd000a282c6f0a742072db6271c9"
+            ],
+            "byte_equal": true
+          },
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "D32",
+            "formats_match": true,
+            "names": [
+              "taa_depth",
+              "taa_depth"
+            ],
+            "hashes": [
+              "9e8841104349c8aafeaf11e120f21a69fc7079a30399f34892b67592ab1d2220",
+              "9e8841104349c8aafeaf11e120f21a69fc7079a30399f34892b67592ab1d2220"
+            ],
+            "byte_equal": true
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::3797",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::3512",
+              "name": "environment_prefiltered",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                256,
+                256
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3516",
+              "name": "environment_dfg_lut",
+              "format": "R16G16_FLOAT",
+              "size": [
+                128,
+                128
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::118",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 4,
+              "id": "ResourceId::5403",
+              "name": "texture:c34f35df7eb1cbec",
+              "format": "BC7_UNORM",
+              "size": [
+                4096,
+                4096
+              ]
+            },
+            {
+              "binding": 5,
+              "id": "ResourceId::3580",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::3797",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::3512",
+              "name": "environment_prefiltered",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                256,
+                256
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3516",
+              "name": "environment_dfg_lut",
+              "format": "R16G16_FLOAT",
+              "size": [
+                128,
+                128
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::118",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 4,
+              "id": "ResourceId::5403",
+              "name": "texture:c34f35df7eb1cbec",
+              "format": "BC7_UNORM",
+              "size": [
+                4096,
+                4096
+              ]
+            },
+            {
+              "binding": 5,
+              "id": "ResourceId::3580",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ]
+        ]
+      }
+    },
+    "counters": [
+      {
+        "draw_calls": 5954,
+        "lights_directional": 1,
+        "lights_point": 59,
+        "descriptor_set_binds": 22013,
+        "descriptor_writes": 2004,
+        "uniform_write_bytes": 13456
+      },
+      {
+        "draw_calls": 5954,
+        "lights_directional": 1,
+        "lights_point": 59,
+        "descriptor_set_binds": 22013,
+        "descriptor_writes": 2004,
+        "uniform_write_bytes": 13456
+      }
+    ]
+  },
+  "04-coex": {
+    "captures": [
+      "D:\\bistro-slice1-verification\\base\\04-coex-rdc\\frame_frame73.rdc",
+      "D:\\bistro-slice1-verification\\candidate\\04-coex-rdc\\frame_frame97.rdc"
+    ],
+    "stages": {
+      "draw": {
+        "events": [
+          18162,
+          18162
+        ],
+        "draws": [
+          1084,
+          1084
+        ],
+        "depth_write": [
+          true,
+          true
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "hdr_color",
+              "hdr_color"
+            ],
+            "hashes": [
+              "2a953b57a4993fe21a9e14ec1f5a621148adf1c7341ba99d0a57536ba0b192e5",
+              "2a953b57a4993fe21a9e14ec1f5a621148adf1c7341ba99d0a57536ba0b192e5"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 0,
+            "positive_alpha": 2073600,
+            "negative_alpha": 0
+          },
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "ssgi_diffuse_response",
+              "ssgi_diffuse_response"
+            ],
+            "hashes": [
+              "9278115fbf385f0ebd2b805b6553ff711855c95fe2607a03d24c118697f9439d",
+              "9278115fbf385f0ebd2b805b6553ff711855c95fe2607a03d24c118697f9439d"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 101568,
+            "positive_alpha": 0,
+            "negative_alpha": 0
+          },
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "ssgi_diffuse_fallback",
+              "ssgi_diffuse_fallback"
+            ],
+            "hashes": [
+              "b7cbecd103fb5f36ebdbc8a84e4b0b01d0da30e345aec0a41b74245f85dc30c0",
+              "b7cbecd103fb5f36ebdbc8a84e4b0b01d0da30e345aec0a41b74245f85dc30c0"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 10605,
+            "positive_alpha": 1631978,
+            "negative_alpha": 431017
+          },
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "D32",
+            "formats_match": true,
+            "names": [
+              "taa_depth",
+              "taa_depth"
+            ],
+            "hashes": [
+              "8f3920c8ca445c40fe050530ce03a09605eb5ff820116d017ea8e0a6edc0d2ea",
+              "8f3920c8ca445c40fe050530ce03a09605eb5ff820116d017ea8e0a6edc0d2ea"
+            ],
+            "byte_equal": true
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::1545",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::112",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::1398",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::1545",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::112",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::1398",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ]
+        ]
+      },
+      "composition": {
+        "events": [
+          18199,
+          18199
+        ],
+        "draws": [
+          1,
+          1
+        ],
+        "depth_write": [
+          false,
+          false
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "ssgi_composition",
+              "ssgi_composition"
+            ],
+            "hashes": [
+              "e9aed64e0caf0ebb8f96d6bc420f71a45ebffa4237c6b2f1fc85851a14802a63",
+              "e9aed64e0caf0ebb8f96d6bc420f71a45ebffa4237c6b2f1fc85851a14802a63"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 0,
+            "positive_alpha": 2073600,
+            "negative_alpha": 0
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::1342",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::3062",
+              "name": "ssgi_diffuse_response",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3066",
+              "name": "ssgi_diffuse_fallback",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::3070",
+              "name": "ssgi_half_radiance",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                960,
+                540
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::1342",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::3062",
+              "name": "ssgi_diffuse_response",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3066",
+              "name": "ssgi_diffuse_fallback",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::3070",
+              "name": "ssgi_half_radiance",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                960,
+                540
+              ]
+            }
+          ]
+        ]
+      },
+      "taa": {
+        "events": [
+          18215,
+          18215
+        ],
+        "draws": [
+          1,
+          1
+        ],
+        "depth_write": [
+          false,
+          false
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "taa_history_1",
+              "taa_history_1"
+            ],
+            "hashes": [
+              "8699cc890d230071fb89fc025eafbddd53d759d4842ad1b76806c989a71bde09",
+              "0de6b9195642b646b15efdc45bf2fe07c6846bfdf51ade71ef80f69a3c809ca6"
+            ],
+            "byte_equal": false
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::3074",
+              "name": "ssgi_composition",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::2685",
+              "name": "taa_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::2673",
+              "name": "taa_history_0",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::3074",
+              "name": "ssgi_composition",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::2685",
+              "name": "taa_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::2673",
+              "name": "taa_history_0",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ]
+        ]
+      },
+      "final": {
+        "events": [
+          20953,
+          20953
+        ],
+        "draws": [
+          1,
+          1
+        ],
+        "depth_write": [
+          false,
+          false
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "B8G8R8A8_UNORM",
+            "formats_match": true,
+            "names": [
+              "Swapchain Image 1309",
+              "Swapchain Image 1309"
+            ],
+            "hashes": [
+              "4fe56ee75ba81ece317bb927834743f266a289c1bdfe3d0fb02767b1874575a8",
+              "0bef12d8ec328890b183fb3d6862abab144d674e9633299ccb608ae7168ac693"
+            ],
+            "byte_equal": false
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::1390",
+              "name": "bloom_composite",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::1390",
+              "name": "bloom_composite",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ]
+        ]
+      },
+      "trace": {
+        "events": [
+          18181,
+          18181
+        ],
+        "draws": [
+          1,
+          1
+        ],
+        "depth_write": [
+          false,
+          false
+        ],
+        "attachments": [
+          {
+            "shape": [
+              960,
+              540
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "ssgi_half_radiance",
+              "ssgi_half_radiance"
+            ],
+            "hashes": [
+              "b216f93aad0af91bb2077382510c47bbd9c20b5202f369fb880efbe06a078d01",
+              "b216f93aad0af91bb2077382510c47bbd9c20b5202f369fb880efbe06a078d01"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 447557,
+            "positive_alpha": 69970,
+            "negative_alpha": 0
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::2685",
+              "name": "taa_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::1342",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3066",
+              "name": "ssgi_diffuse_fallback",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::2685",
+              "name": "taa_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::1342",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3066",
+              "name": "ssgi_diffuse_fallback",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ]
+        ]
+      },
+      "transparent": {
+        "events": [
+          20765,
+          20765
+        ],
+        "draws": [
+          281,
+          281
+        ],
+        "depth_write": [
+          false,
+          false
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "taa_composition",
+              "taa_composition"
+            ],
+            "hashes": [
+              "4b9dc0e50d58fee17e557e0f0ce1ec2fd1230dc63986fc5b636394c4b40bb546",
+              "62b41c46be00fd3ef5a5d939f25769ff5ce18bea7fd3da8d989771df1d72f5e1"
+            ],
+            "byte_equal": false
+          },
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "D32",
+            "formats_match": true,
+            "names": [
+              "taa_depth",
+              "taa_depth"
+            ],
+            "hashes": [
+              "8f3920c8ca445c40fe050530ce03a09605eb5ff820116d017ea8e0a6edc0d2ea",
+              "8f3920c8ca445c40fe050530ce03a09605eb5ff820116d017ea8e0a6edc0d2ea"
+            ],
+            "byte_equal": true
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::1545",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::112",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::1398",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::1545",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::112",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::1398",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ]
+        ]
+      },
+      "composed": {
+        "events": [
+          18199,
+          18199
+        ],
+        "draws": [
+          1,
+          1
+        ],
+        "depth_write": [
+          false,
+          false
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "ssgi_composition",
+              "ssgi_composition"
+            ],
+            "hashes": [
+              "e9aed64e0caf0ebb8f96d6bc420f71a45ebffa4237c6b2f1fc85851a14802a63",
+              "e9aed64e0caf0ebb8f96d6bc420f71a45ebffa4237c6b2f1fc85851a14802a63"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 0,
+            "positive_alpha": 2073600,
+            "negative_alpha": 0
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::1342",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::3062",
+              "name": "ssgi_diffuse_response",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3066",
+              "name": "ssgi_diffuse_fallback",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::3070",
+              "name": "ssgi_half_radiance",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                960,
+                540
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::1342",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::3062",
+              "name": "ssgi_diffuse_response",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3066",
+              "name": "ssgi_diffuse_fallback",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::3070",
+              "name": "ssgi_half_radiance",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                960,
+                540
+              ]
+            }
+          ]
+        ]
+      }
+    },
+    "counters": [
+      {
+        "draw_calls": 3110,
+        "lights_directional": 1,
+        "lights_point": 4,
+        "descriptor_set_binds": 6245,
+        "descriptor_writes": 353,
+        "uniform_write_bytes": 13456
+      },
+      {
+        "draw_calls": 3110,
+        "lights_directional": 1,
+        "lights_point": 4,
+        "descriptor_set_binds": 6245,
+        "descriptor_writes": 353,
+        "uniform_write_bytes": 13456
+      }
+    ],
+    "blend_preserves_d32": [
+      false,
+      false
+    ]
+  },
+  "04-coex-queued": {
+    "captures": [
+      "D:\\bistro-slice1-verification\\base\\04-coex-queued-rdc\\frame_frame240.rdc",
+      "D:\\bistro-slice1-verification\\candidate\\04-coex-queued-rdc\\frame_frame240.rdc"
+    ],
+    "stages": {
+      "draw": {
+        "events": [
+          18162,
+          18162
+        ],
+        "draws": [
+          1084,
+          1084
+        ],
+        "depth_write": [
+          true,
+          true
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "hdr_color",
+              "hdr_color"
+            ],
+            "hashes": [
+              "ec23bcf5c6e63e9b3c1569a1c019a2d8f16eedb6ac83ebd3565a37a2b4ac27e5",
+              "ec23bcf5c6e63e9b3c1569a1c019a2d8f16eedb6ac83ebd3565a37a2b4ac27e5"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 0,
+            "positive_alpha": 2073600,
+            "negative_alpha": 0
+          },
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "ssgi_diffuse_response",
+              "ssgi_diffuse_response"
+            ],
+            "hashes": [
+              "8e06ab84e05c963d134f62d11af7086fcf4e6839f27e494f2391c4f5750c0b35",
+              "8e06ab84e05c963d134f62d11af7086fcf4e6839f27e494f2391c4f5750c0b35"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 101568,
+            "positive_alpha": 0,
+            "negative_alpha": 0
+          },
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "ssgi_diffuse_fallback",
+              "ssgi_diffuse_fallback"
+            ],
+            "hashes": [
+              "561f33eeb321a78daca7956fe4f23291abb14ad6dc4116fb9ae234f9830ed0f1",
+              "561f33eeb321a78daca7956fe4f23291abb14ad6dc4116fb9ae234f9830ed0f1"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 10642,
+            "positive_alpha": 1632077,
+            "negative_alpha": 430881
+          },
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "D32",
+            "formats_match": true,
+            "names": [
+              "taa_depth",
+              "taa_depth"
+            ],
+            "hashes": [
+              "14958d22d76ed29cba2e1b88ee009d70835a1d9800968161e8060cd4ca7f79cd",
+              "14958d22d76ed29cba2e1b88ee009d70835a1d9800968161e8060cd4ca7f79cd"
+            ],
+            "byte_equal": true
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::1545",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::112",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::1398",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::1545",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::112",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::1398",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ]
+        ]
+      },
+      "composition": {
+        "events": [
+          18199,
+          18199
+        ],
+        "draws": [
+          1,
+          1
+        ],
+        "depth_write": [
+          false,
+          false
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "ssgi_composition",
+              "ssgi_composition"
+            ],
+            "hashes": [
+              "234f31d15ebba67cce316bc9ae328d376772b255a78fc35acfbeec6f12cb04f4",
+              "234f31d15ebba67cce316bc9ae328d376772b255a78fc35acfbeec6f12cb04f4"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 0,
+            "positive_alpha": 2073600,
+            "negative_alpha": 0
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::1342",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::3062",
+              "name": "ssgi_diffuse_response",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3066",
+              "name": "ssgi_diffuse_fallback",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::3070",
+              "name": "ssgi_half_radiance",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                960,
+                540
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::1342",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::3062",
+              "name": "ssgi_diffuse_response",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3066",
+              "name": "ssgi_diffuse_fallback",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::3070",
+              "name": "ssgi_half_radiance",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                960,
+                540
+              ]
+            }
+          ]
+        ]
+      },
+      "taa": {
+        "events": [
+          18215,
+          18215
+        ],
+        "draws": [
+          1,
+          1
+        ],
+        "depth_write": [
+          false,
+          false
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "taa_history_0",
+              "taa_history_0"
+            ],
+            "hashes": [
+              "62cce94fdfee1a2f30d38dbd7942b0aea9cc0f34c41d5b153d51cb5adc8bc7d5",
+              "79d0b8d652de1b0b96255c342cce10ce3dcd644ea4bc31ccc92e01041a72a5fc"
+            ],
+            "byte_equal": false
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::3074",
+              "name": "ssgi_composition",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::2685",
+              "name": "taa_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::2677",
+              "name": "taa_history_1",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::3074",
+              "name": "ssgi_composition",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::2685",
+              "name": "taa_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::2677",
+              "name": "taa_history_1",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ]
+        ]
+      },
+      "final": {
+        "events": [
+          20953,
+          20953
+        ],
+        "draws": [
+          1,
+          1
+        ],
+        "depth_write": [
+          false,
+          false
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "B8G8R8A8_UNORM",
+            "formats_match": true,
+            "names": [
+              "Swapchain Image 1308",
+              "Swapchain Image 1308"
+            ],
+            "hashes": [
+              "a0181fdc8f0ded1990cffb67483ac6f01e3d81760f136dbfdfcb48b5660097d4",
+              "827db9dadfd7452298ee79b6cfd301908dc426a90bd40aa17ab24012d172331f"
+            ],
+            "byte_equal": false
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::1390",
+              "name": "bloom_composite",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::1390",
+              "name": "bloom_composite",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ]
+        ]
+      },
+      "trace": {
+        "events": [
+          18181,
+          18181
+        ],
+        "draws": [
+          1,
+          1
+        ],
+        "depth_write": [
+          false,
+          false
+        ],
+        "attachments": [
+          {
+            "shape": [
+              960,
+              540
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "ssgi_half_radiance",
+              "ssgi_half_radiance"
+            ],
+            "hashes": [
+              "1a1832038fed705b5638ff0d1e0c84d408de50b75d170ffb640d7c54388dd21c",
+              "1a1832038fed705b5638ff0d1e0c84d408de50b75d170ffb640d7c54388dd21c"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 447509,
+            "positive_alpha": 70020,
+            "negative_alpha": 0
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::2685",
+              "name": "taa_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::1342",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3066",
+              "name": "ssgi_diffuse_fallback",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::2685",
+              "name": "taa_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::1342",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3066",
+              "name": "ssgi_diffuse_fallback",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ]
+        ]
+      },
+      "transparent": {
+        "events": [
+          20765,
+          20765
+        ],
+        "draws": [
+          281,
+          281
+        ],
+        "depth_write": [
+          false,
+          false
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "taa_composition",
+              "taa_composition"
+            ],
+            "hashes": [
+              "ceb871882d614cf5f05444a3f6490ae7cdf6dd482270987859d4a43d5c1c86ef",
+              "a6d92a108e93c4b12c76d1b9e0d0d9e8136108173d1a09e7785a9db5bef741d3"
+            ],
+            "byte_equal": false
+          },
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "D32",
+            "formats_match": true,
+            "names": [
+              "taa_depth",
+              "taa_depth"
+            ],
+            "hashes": [
+              "14958d22d76ed29cba2e1b88ee009d70835a1d9800968161e8060cd4ca7f79cd",
+              "14958d22d76ed29cba2e1b88ee009d70835a1d9800968161e8060cd4ca7f79cd"
+            ],
+            "byte_equal": true
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::1545",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::112",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::1398",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::1545",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::112",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::1398",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ]
+        ]
+      },
+      "composed": {
+        "events": [
+          18199,
+          18199
+        ],
+        "draws": [
+          1,
+          1
+        ],
+        "depth_write": [
+          false,
+          false
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "ssgi_composition",
+              "ssgi_composition"
+            ],
+            "hashes": [
+              "234f31d15ebba67cce316bc9ae328d376772b255a78fc35acfbeec6f12cb04f4",
+              "234f31d15ebba67cce316bc9ae328d376772b255a78fc35acfbeec6f12cb04f4"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 0,
+            "positive_alpha": 2073600,
+            "negative_alpha": 0
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::1342",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::3062",
+              "name": "ssgi_diffuse_response",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3066",
+              "name": "ssgi_diffuse_fallback",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::3070",
+              "name": "ssgi_half_radiance",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                960,
+                540
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::1342",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::3062",
+              "name": "ssgi_diffuse_response",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3066",
+              "name": "ssgi_diffuse_fallback",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::3070",
+              "name": "ssgi_half_radiance",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                960,
+                540
+              ]
+            }
+          ]
+        ]
+      }
+    },
+    "counters": [
+      {
+        "draw_calls": 3110,
+        "lights_directional": 1,
+        "lights_point": 4,
+        "descriptor_set_binds": 6245,
+        "descriptor_writes": 353,
+        "uniform_write_bytes": 13456
+      },
+      {
+        "draw_calls": 3110,
+        "lights_directional": 1,
+        "lights_point": 4,
+        "descriptor_set_binds": 6245,
+        "descriptor_writes": 353,
+        "uniform_write_bytes": 13456
+      }
+    ],
+    "blend_preserves_d32": [
+      false,
+      false
+    ]
+  },
+  "02-fallback-off": {
+    "captures": [
+      "D:\\bistro-slice1-verification\\base\\02-fallback-off-rdc\\frame_frame1.rdc",
+      "D:\\bistro-slice1-verification\\candidate\\02-fallback-off-rdc\\frame_frame1.rdc"
+    ],
+    "stages": {
+      "draw": {
+        "events": [
+          48069,
+          48069
+        ],
+        "draws": [
+          2575,
+          2575
+        ],
+        "depth_write": [
+          true,
+          true
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "hdr_color",
+              "hdr_color"
+            ],
+            "hashes": [
+              "1cf1f45e23736b59cba95224e1d7089c40e429bbdebd525473e695718c2606b8",
+              "1cf1f45e23736b59cba95224e1d7089c40e429bbdebd525473e695718c2606b8"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 0,
+            "positive_alpha": 2073562,
+            "negative_alpha": 0
+          },
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "D32",
+            "formats_match": true,
+            "names": [
+              "taa_depth",
+              "taa_depth"
+            ],
+            "hashes": [
+              "9e8841104349c8aafeaf11e120f21a69fc7079a30399f34892b67592ab1d2220",
+              "9e8841104349c8aafeaf11e120f21a69fc7079a30399f34892b67592ab1d2220"
+            ],
+            "byte_equal": true
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::3643",
+              "name": "texture:92ac2584848d1e11",
+              "format": "BC7_SRGB",
+              "size": [
+                4096,
+                4096
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::3512",
+              "name": "environment_prefiltered",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                256,
+                256
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3516",
+              "name": "environment_dfg_lut",
+              "format": "R16G16_FLOAT",
+              "size": [
+                128,
+                128
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::118",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 4,
+              "id": "ResourceId::3650",
+              "name": "texture:ac075fc0b08f256e",
+              "format": "BC7_UNORM",
+              "size": [
+                4096,
+                4096
+              ]
+            },
+            {
+              "binding": 5,
+              "id": "ResourceId::3580",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            },
+            {
+              "binding": 6,
+              "id": "ResourceId::8663",
+              "name": "ao_visibility",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::3643",
+              "name": "texture:92ac2584848d1e11",
+              "format": "BC7_SRGB",
+              "size": [
+                4096,
+                4096
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::3512",
+              "name": "environment_prefiltered",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                256,
+                256
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3516",
+              "name": "environment_dfg_lut",
+              "format": "R16G16_FLOAT",
+              "size": [
+                128,
+                128
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::118",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 4,
+              "id": "ResourceId::3650",
+              "name": "texture:ac075fc0b08f256e",
+              "format": "BC7_UNORM",
+              "size": [
+                4096,
+                4096
+              ]
+            },
+            {
+              "binding": 5,
+              "id": "ResourceId::3580",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            },
+            {
+              "binding": 6,
+              "id": "ResourceId::8663",
+              "name": "ao_visibility",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ]
+        ]
+      },
+      "ao": {
+        "events": [
+          15285,
+          15285
+        ],
+        "draws": [
+          1,
+          1
+        ],
+        "depth_write": [
+          false,
+          false
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R8G8B8A8_UNORM",
+            "formats_match": true,
+            "names": [
+              "ao_visibility",
+              "ao_visibility"
+            ],
+            "hashes": [
+              "1054028d96a47c890250ffc85a3cb587554eb056a386b4e584ee2c2124462416",
+              "1054028d96a47c890250ffc85a3cb587554eb056a386b4e584ee2c2124462416"
+            ],
+            "byte_equal": true
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::8655",
+              "name": "ao_camera_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::8659",
+              "name": "ao_half_visibility",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                960,
+                540
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::8655",
+              "name": "ao_camera_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::8659",
+              "name": "ao_half_visibility",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                960,
+                540
+              ]
+            }
+          ]
+        ]
+      },
+      "taa": {
+        "events": [
+          48087,
+          48087
+        ],
+        "draws": [
+          1,
+          1
+        ],
+        "depth_write": [
+          false,
+          false
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "taa_history_1",
+              "taa_history_1"
+            ],
+            "hashes": [
+              "2ebe83031442690a5c6644f2ad6abb0e1d92485cd7ba7d72725d5ced7fad03d7",
+              "2ebe83031442690a5c6644f2ad6abb0e1d92485cd7ba7d72725d5ced7fad03d7"
+            ],
+            "byte_equal": true
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::3573",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::7319",
+              "name": "taa_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::7307",
+              "name": "taa_history_0",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::3573",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::7319",
+              "name": "taa_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::7307",
+              "name": "taa_history_0",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ]
+        ]
+      },
+      "final": {
+        "events": [
+          51931,
+          51931
+        ],
+        "draws": [
+          1,
+          1
+        ],
+        "depth_write": [
+          false,
+          false
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "B8G8R8A8_UNORM",
+            "formats_match": true,
+            "names": [
+              "Swapchain Image 3540",
+              "Swapchain Image 3540"
+            ],
+            "hashes": [
+              "6444c936b99cafc5af918724096e248e12f8606182c030d9d94a8d82c17e905f",
+              "6444c936b99cafc5af918724096e248e12f8606182c030d9d94a8d82c17e905f"
+            ],
+            "byte_equal": true
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::7315",
+              "name": "taa_composition",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::7315",
+              "name": "taa_composition",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ]
+        ]
+      },
+      "transparent": {
+        "events": [
+          51917,
+          51917
+        ],
+        "draws": [
+          343,
+          343
+        ],
+        "depth_write": [
+          false,
+          false
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "taa_composition",
+              "taa_composition"
+            ],
+            "hashes": [
+              "c198a6c26b98cff8cbf56f507bdd34903be9dd000a282c6f0a742072db6271c9",
+              "c198a6c26b98cff8cbf56f507bdd34903be9dd000a282c6f0a742072db6271c9"
+            ],
+            "byte_equal": true
+          },
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "D32",
+            "formats_match": true,
+            "names": [
+              "taa_depth",
+              "taa_depth"
+            ],
+            "hashes": [
+              "9e8841104349c8aafeaf11e120f21a69fc7079a30399f34892b67592ab1d2220",
+              "9e8841104349c8aafeaf11e120f21a69fc7079a30399f34892b67592ab1d2220"
+            ],
+            "byte_equal": true
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::3797",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::3512",
+              "name": "environment_prefiltered",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                256,
+                256
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3516",
+              "name": "environment_dfg_lut",
+              "format": "R16G16_FLOAT",
+              "size": [
+                128,
+                128
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::118",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 4,
+              "id": "ResourceId::5403",
+              "name": "texture:c34f35df7eb1cbec",
+              "format": "BC7_UNORM",
+              "size": [
+                4096,
+                4096
+              ]
+            },
+            {
+              "binding": 5,
+              "id": "ResourceId::3580",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::3797",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::3512",
+              "name": "environment_prefiltered",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                256,
+                256
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3516",
+              "name": "environment_dfg_lut",
+              "format": "R16G16_FLOAT",
+              "size": [
+                128,
+                128
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::118",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 4,
+              "id": "ResourceId::5403",
+              "name": "texture:c34f35df7eb1cbec",
+              "format": "BC7_UNORM",
+              "size": [
+                4096,
+                4096
+              ]
+            },
+            {
+              "binding": 5,
+              "id": "ResourceId::3580",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ]
+        ]
+      }
+    },
+    "counters": [
+      {
+        "draw_calls": 5954,
+        "lights_directional": 1,
+        "lights_point": 59,
+        "descriptor_set_binds": 22013,
+        "descriptor_writes": 2004,
+        "uniform_write_bytes": 13456
+      },
+      {
+        "draw_calls": 5954,
+        "lights_directional": 1,
+        "lights_point": 59,
+        "descriptor_set_binds": 22013,
+        "descriptor_writes": 2004,
+        "uniform_write_bytes": 13456
+      }
+    ]
+  },
+  "02-reduced-queued": {
+    "captures": [
+      "D:\\bistro-slice1-verification\\base\\02-reduced-queued-rdc\\frame_frame240.rdc",
+      "D:\\bistro-slice1-verification\\candidate\\02-reduced-queued-rdc\\frame_frame240.rdc"
+    ],
+    "stages": {
+      "draw": {
+        "events": [
+          3616,
+          3616
+        ],
+        "draws": [
+          73,
+          73
+        ],
+        "depth_write": [
+          true,
+          true
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "hdr_color",
+              "hdr_color"
+            ],
+            "hashes": [
+              "8455b68a26e68b9476dccd51c634b444419e023481c064e52fb95970660c7f09",
+              "8455b68a26e68b9476dccd51c634b444419e023481c064e52fb95970660c7f09"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 0,
+            "positive_alpha": 2073597,
+            "negative_alpha": 0
+          },
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "ssgi_diffuse_response",
+              "ssgi_diffuse_response"
+            ],
+            "hashes": [
+              "0c50c6720480c13e9d5421722eeefca57b094bd4996363ee59452bccbbb642f7",
+              "0c50c6720480c13e9d5421722eeefca57b094bd4996363ee59452bccbbb642f7"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 1089857,
+            "positive_alpha": 0,
+            "negative_alpha": 0
+          },
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "ssgi_diffuse_fallback",
+              "ssgi_diffuse_fallback"
+            ],
+            "hashes": [
+              "a9a261552c57c9834044efeeb3748f88fb7e627bc2a13dd4ffb0bcde47133415",
+              "a9a261552c57c9834044efeeb3748f88fb7e627bc2a13dd4ffb0bcde47133415"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 1088686,
+            "positive_alpha": 537600,
+            "negative_alpha": 447314
+          },
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "D32",
+            "formats_match": true,
+            "names": [
+              "taa_depth",
+              "taa_depth"
+            ],
+            "hashes": [
+              "349faea9a66352d56bdd91964ac6252158ae561d476dccfec26e00c0cb307590",
+              "349faea9a66352d56bdd91964ac6252158ae561d476dccfec26e00c0cb307590"
+            ],
+            "byte_equal": true
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::3187",
+              "name": "texture:f1e41a437e7cc4ef",
+              "format": "BC7_SRGB",
+              "size": [
+                256,
+                256
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::1388",
+              "name": "environment_prefiltered",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                256,
+                256
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::1392",
+              "name": "environment_dfg_lut",
+              "format": "R16G16_FLOAT",
+              "size": [
+                128,
+                128
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::118",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 4,
+              "id": "ResourceId::3194",
+              "name": "texture:4e7fb94e9bad32a1",
+              "format": "BC7_SRGB",
+              "size": [
+                256,
+                256
+              ]
+            },
+            {
+              "binding": 5,
+              "id": "ResourceId::4029",
+              "name": "ao_visibility",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::3187",
+              "name": "texture:f1e41a437e7cc4ef",
+              "format": "BC7_SRGB",
+              "size": [
+                256,
+                256
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::1388",
+              "name": "environment_prefiltered",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                256,
+                256
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::1392",
+              "name": "environment_dfg_lut",
+              "format": "R16G16_FLOAT",
+              "size": [
+                128,
+                128
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::118",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 4,
+              "id": "ResourceId::3194",
+              "name": "texture:4e7fb94e9bad32a1",
+              "format": "BC7_SRGB",
+              "size": [
+                256,
+                256
+              ]
+            },
+            {
+              "binding": 5,
+              "id": "ResourceId::4029",
+              "name": "ao_visibility",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ]
+        ]
+      },
+      "composition": {
+        "events": [
+          3653,
+          3653
+        ],
+        "draws": [
+          1,
+          1
+        ],
+        "depth_write": [
+          false,
+          false
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "ssgi_composition",
+              "ssgi_composition"
+            ],
+            "hashes": [
+              "eaf8587d455186795d2ecde32975bd4c4c41a65085f9edaed7fbccf54e0109db",
+              "eaf8587d455186795d2ecde32975bd4c4c41a65085f9edaed7fbccf54e0109db"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 0,
+            "positive_alpha": 2073597,
+            "negative_alpha": 0
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::1449",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::4352",
+              "name": "ssgi_diffuse_response",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::4356",
+              "name": "ssgi_diffuse_fallback",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::4360",
+              "name": "ssgi_half_radiance",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                960,
+                540
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::1449",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::4352",
+              "name": "ssgi_diffuse_response",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::4356",
+              "name": "ssgi_diffuse_fallback",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::4360",
+              "name": "ssgi_half_radiance",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                960,
+                540
+              ]
+            }
+          ]
+        ]
+      },
+      "ao": {
+        "events": [
+          2673,
+          2673
+        ],
+        "draws": [
+          1,
+          1
+        ],
+        "depth_write": [
+          false,
+          false
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R8G8B8A8_UNORM",
+            "formats_match": true,
+            "names": [
+              "ao_visibility",
+              "ao_visibility"
+            ],
+            "hashes": [
+              "57a624b298b6bea2c20a52841d84b9019c2f4cd621ce921f15229d995a9c77db",
+              "57a624b298b6bea2c20a52841d84b9019c2f4cd621ce921f15229d995a9c77db"
+            ],
+            "byte_equal": true
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::4021",
+              "name": "ao_camera_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::4025",
+              "name": "ao_half_visibility",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                960,
+                540
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::4021",
+              "name": "ao_camera_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::4025",
+              "name": "ao_half_visibility",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                960,
+                540
+              ]
+            }
+          ]
+        ]
+      },
+      "taa": {
+        "events": [
+          3669,
+          3669
+        ],
+        "draws": [
+          1,
+          1
+        ],
+        "depth_write": [
+          false,
+          false
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "taa_history_0",
+              "taa_history_0"
+            ],
+            "hashes": [
+              "b9ba242a51ad9a0e6f2da9362163f888aeb7b27aa4c5dadbf7a950b1104062ee",
+              "b9ba242a51ad9a0e6f2da9362163f888aeb7b27aa4c5dadbf7a950b1104062ee"
+            ],
+            "byte_equal": true
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::4364",
+              "name": "ssgi_composition",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::3381",
+              "name": "taa_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3373",
+              "name": "taa_history_1",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::4364",
+              "name": "ssgi_composition",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::3381",
+              "name": "taa_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3373",
+              "name": "taa_history_1",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ]
+        ]
+      },
+      "transparent": {
+        "events": [
+          4151,
+          4151
+        ],
+        "draws": [
+          43,
+          43
+        ],
+        "depth_write": [
+          false,
+          false
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "taa_composition",
+              "taa_composition"
+            ],
+            "hashes": [
+              "b94017fa28e9c8ac8b688f116186a64057a7389f04b5fc9c09c907fa6c53fed9",
+              "b94017fa28e9c8ac8b688f116186a64057a7389f04b5fc9c09c907fa6c53fed9"
+            ],
+            "byte_equal": true
+          },
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "D32",
+            "formats_match": true,
+            "names": [
+              "taa_depth",
+              "taa_depth"
+            ],
+            "hashes": [
+              "349faea9a66352d56bdd91964ac6252158ae561d476dccfec26e00c0cb307590",
+              "349faea9a66352d56bdd91964ac6252158ae561d476dccfec26e00c0cb307590"
+            ],
+            "byte_equal": true
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::1772",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::1388",
+              "name": "environment_prefiltered",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                256,
+                256
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::1392",
+              "name": "environment_dfg_lut",
+              "format": "R16G16_FLOAT",
+              "size": [
+                128,
+                128
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::118",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 4,
+              "id": "ResourceId::3173",
+              "name": "texture:6488ac87517e8a3a",
+              "format": "BC7_UNORM",
+              "size": [
+                512,
+                256
+              ]
+            },
+            {
+              "binding": 5,
+              "id": "ResourceId::1456",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::1772",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::1388",
+              "name": "environment_prefiltered",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                256,
+                256
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::1392",
+              "name": "environment_dfg_lut",
+              "format": "R16G16_FLOAT",
+              "size": [
+                128,
+                128
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::118",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 4,
+              "id": "ResourceId::3173",
+              "name": "texture:6488ac87517e8a3a",
+              "format": "BC7_UNORM",
+              "size": [
+                512,
+                256
+              ]
+            },
+            {
+              "binding": 5,
+              "id": "ResourceId::1456",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ]
+        ]
+      },
+      "final": {
+        "events": [
+          4165,
+          4165
+        ],
+        "draws": [
+          1,
+          1
+        ],
+        "depth_write": [
+          false,
+          false
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "B8G8R8A8_UNORM",
+            "formats_match": true,
+            "names": [
+              "Swapchain Image 1415",
+              "Swapchain Image 1415"
+            ],
+            "hashes": [
+              "c4d51d4c00816c063c8e45433894ae039e5090b0fa4258838ae7ea3014382ab6",
+              "c4d51d4c00816c063c8e45433894ae039e5090b0fa4258838ae7ea3014382ab6"
+            ],
+            "byte_equal": true
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::3377",
+              "name": "taa_composition",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::3377",
+              "name": "taa_composition",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ]
+        ]
+      },
+      "trace": {
+        "events": [
+          3635,
+          3635
+        ],
+        "draws": [
+          1,
+          1
+        ],
+        "depth_write": [
+          false,
+          false
+        ],
+        "attachments": [
+          {
+            "shape": [
+              960,
+              540
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "ssgi_half_radiance",
+              "ssgi_half_radiance"
+            ],
+            "hashes": [
+              "259014547dbe399c888265f07aa76549704d1e09f077cdabd8e4dd4091f30744",
+              "259014547dbe399c888265f07aa76549704d1e09f077cdabd8e4dd4091f30744"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 512558,
+            "positive_alpha": 5802,
+            "negative_alpha": 0
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::3381",
+              "name": "taa_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::1449",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::4356",
+              "name": "ssgi_diffuse_fallback",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::3381",
+              "name": "taa_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::1449",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::4356",
+              "name": "ssgi_diffuse_fallback",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ]
+        ]
+      },
+      "composed": {
+        "events": [
+          3653,
+          3653
+        ],
+        "draws": [
+          1,
+          1
+        ],
+        "depth_write": [
+          false,
+          false
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "ssgi_composition",
+              "ssgi_composition"
+            ],
+            "hashes": [
+              "eaf8587d455186795d2ecde32975bd4c4c41a65085f9edaed7fbccf54e0109db",
+              "eaf8587d455186795d2ecde32975bd4c4c41a65085f9edaed7fbccf54e0109db"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 0,
+            "positive_alpha": 2073597,
+            "negative_alpha": 0
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::1449",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::4352",
+              "name": "ssgi_diffuse_response",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::4356",
+              "name": "ssgi_diffuse_fallback",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::4360",
+              "name": "ssgi_half_radiance",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                960,
+                540
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::1449",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::4352",
+              "name": "ssgi_diffuse_response",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::4356",
+              "name": "ssgi_diffuse_fallback",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::4360",
+              "name": "ssgi_half_radiance",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                960,
+                540
+              ]
+            }
+          ]
+        ]
+      }
+    },
+    "counters": [
+      {
+        "draw_calls": 565,
+        "lights_directional": 1,
+        "lights_point": 59,
+        "descriptor_set_binds": 839,
+        "descriptor_writes": 454,
+        "uniform_write_bytes": 13456
+      },
+      {
+        "draw_calls": 565,
+        "lights_directional": 1,
+        "lights_point": 59,
+        "descriptor_set_binds": 839,
+        "descriptor_writes": 454,
+        "uniform_write_bytes": 13456
+      }
+    ],
+    "blend_preserves_d32": [
+      false,
+      false
+    ]
+  },
+  "blocker-ssgi": {
+    "captures": [
+      "D:\\bistro-slice1-verification\\base\\blocker-ssgi-rdc\\frame_frame130.rdc",
+      "D:\\bistro-slice1-verification\\candidate\\blocker-ssgi-rdc\\frame_frame149.rdc"
+    ],
+    "stages": {
+      "draw": {
+        "events": [
+          100,
+          100
+        ],
+        "draws": [
+          4,
+          4
+        ],
+        "depth_write": [
+          true,
+          true
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "hdr_color",
+              "hdr_color"
+            ],
+            "hashes": [
+              "576b2cfb20807c28c9e99b5e5d6e4e42ecfe518026325e44a67ef97b1b3598cf",
+              "576b2cfb20807c28c9e99b5e5d6e4e42ecfe518026325e44a67ef97b1b3598cf"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 0,
+            "positive_alpha": 2073600,
+            "negative_alpha": 0
+          },
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "ssgi_diffuse_response",
+              "ssgi_diffuse_response"
+            ],
+            "hashes": [
+              "09b5a456c5435039c8bc046bc1b6facc6d786168aeee1bd0c24a00234ce5a287",
+              "09b5a456c5435039c8bc046bc1b6facc6d786168aeee1bd0c24a00234ce5a287"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 1675394,
+            "positive_alpha": 0,
+            "negative_alpha": 0
+          },
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "ssgi_diffuse_fallback",
+              "ssgi_diffuse_fallback"
+            ],
+            "hashes": [
+              "57444ce01bdcdcc61eb1a77956beac27338e211110d6a11780e964ccc87baaa5",
+              "57444ce01bdcdcc61eb1a77956beac27338e211110d6a11780e964ccc87baaa5"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 1675394,
+            "positive_alpha": 244902,
+            "negative_alpha": 153304
+          },
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "D32",
+            "formats_match": true,
+            "names": [
+              "ssgi_depth",
+              "ssgi_depth"
+            ],
+            "hashes": [
+              "dc25199de8b9ebcb7efb413ba97e180d5668e7f5e0c71b644630cb8da955f9e8",
+              "dc25199de8b9ebcb7efb413ba97e180d5668e7f5e0c71b644630cb8da955f9e8"
+            ],
+            "byte_equal": true
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::292",
+              "name": "texture:218c8bffd0b68045",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                64,
+                64
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::292",
+              "name": "texture:218c8bffd0b68045",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                64,
+                64
+              ]
+            }
+          ]
+        ]
+      },
+      "composition": {
+        "events": [
+          137,
+          137
+        ],
+        "draws": [
+          1,
+          1
+        ],
+        "depth_write": [
+          false,
+          false
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "ssgi_composition",
+              "ssgi_composition"
+            ],
+            "hashes": [
+              "8a747acab418225394779aa02191694e8bed311319ab77f8c174a5e8db0e995e",
+              "8a747acab418225394779aa02191694e8bed311319ab77f8c174a5e8db0e995e"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 0,
+            "positive_alpha": 2073600,
+            "negative_alpha": 0
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::250",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::336",
+              "name": "ssgi_diffuse_response",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::340",
+              "name": "ssgi_diffuse_fallback",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::344",
+              "name": "ssgi_half_radiance",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                960,
+                540
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::250",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::336",
+              "name": "ssgi_diffuse_response",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::340",
+              "name": "ssgi_diffuse_fallback",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::344",
+              "name": "ssgi_half_radiance",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                960,
+                540
+              ]
+            }
+          ]
+        ]
+      },
+      "trace": {
+        "events": [
+          119,
+          119
+        ],
+        "draws": [
+          1,
+          1
+        ],
+        "depth_write": [
+          false,
+          false
+        ],
+        "attachments": [
+          {
+            "shape": [
+              960,
+              540
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "ssgi_half_radiance",
+              "ssgi_half_radiance"
+            ],
+            "hashes": [
+              "25df66b2817ec4d5bd13dad926514fc5b3eeb5cc5e48c71e41b2bac4575e9715",
+              "25df66b2817ec4d5bd13dad926514fc5b3eeb5cc5e48c71e41b2bac4575e9715"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 502506,
+            "positive_alpha": 15779,
+            "negative_alpha": 0
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::352",
+              "name": "ssgi_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::250",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::340",
+              "name": "ssgi_diffuse_fallback",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::352",
+              "name": "ssgi_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::250",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::340",
+              "name": "ssgi_diffuse_fallback",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ]
+        ]
+      },
+      "final": {
+        "events": [
+          151,
+          151
+        ],
+        "draws": [
+          1,
+          1
+        ],
+        "depth_write": [
+          false,
+          false
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "B8G8R8A8_UNORM",
+            "formats_match": true,
+            "names": [
+              "Swapchain Image 217",
+              "Swapchain Image 218"
+            ],
+            "hashes": [
+              "5c1016bcfd995b635c969e586d152c5c57018410432b1867d4fd99695dd5e1ae",
+              "5c1016bcfd995b635c969e586d152c5c57018410432b1867d4fd99695dd5e1ae"
+            ],
+            "byte_equal": true
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::348",
+              "name": "ssgi_composition",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::348",
+              "name": "ssgi_composition",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ]
+        ]
+      },
+      "composed": {
+        "events": [
+          137,
+          137
+        ],
+        "draws": [
+          1,
+          1
+        ],
+        "depth_write": [
+          false,
+          false
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "ssgi_composition",
+              "ssgi_composition"
+            ],
+            "hashes": [
+              "8a747acab418225394779aa02191694e8bed311319ab77f8c174a5e8db0e995e",
+              "8a747acab418225394779aa02191694e8bed311319ab77f8c174a5e8db0e995e"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 0,
+            "positive_alpha": 2073600,
+            "negative_alpha": 0
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::250",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::336",
+              "name": "ssgi_diffuse_response",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::340",
+              "name": "ssgi_diffuse_fallback",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::344",
+              "name": "ssgi_half_radiance",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                960,
+                540
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::250",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::336",
+              "name": "ssgi_diffuse_response",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::340",
+              "name": "ssgi_diffuse_fallback",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::344",
+              "name": "ssgi_half_radiance",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                960,
+                540
+              ]
+            }
+          ]
+        ]
+      }
+    },
+    "counters": [
+      {
+        "draw_calls": 11,
+        "lights_directional": 1,
+        "lights_point": 1,
+        "descriptor_set_binds": 23,
+        "descriptor_writes": 19,
+        "uniform_write_bytes": 13456
+      },
+      {
+        "draw_calls": 11,
+        "lights_directional": 1,
+        "lights_point": 1,
+        "descriptor_set_binds": 23,
+        "descriptor_writes": 19,
+        "uniform_write_bytes": 13456
+      }
+    ],
+    "blend_preserves_d32": [
+      false,
+      false
+    ]
+  },
+  "donor-ssgi": {
+    "captures": [
+      "D:\\bistro-slice1-verification\\base\\donor-ssgi-rdc\\frame_frame150.rdc",
+      "D:\\bistro-slice1-verification\\candidate\\donor-ssgi-rdc\\frame_frame123.rdc"
+    ],
+    "stages": {
+      "draw": {
+        "events": [
+          87,
+          87
+        ],
+        "draws": [
+          3,
+          3
+        ],
+        "depth_write": [
+          true,
+          true
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "hdr_color",
+              "hdr_color"
+            ],
+            "hashes": [
+              "bfe33ffb720993b2cc29833e2200f957377d49588f8edae2ba5e51b56c164a3b",
+              "bfe33ffb720993b2cc29833e2200f957377d49588f8edae2ba5e51b56c164a3b"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 0,
+            "positive_alpha": 2073600,
+            "negative_alpha": 0
+          },
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "ssgi_diffuse_response",
+              "ssgi_diffuse_response"
+            ],
+            "hashes": [
+              "e6e26190c9d23040512fe9b248790fd24125891ea1f11dbaef290a0c4d394d53",
+              "e6e26190c9d23040512fe9b248790fd24125891ea1f11dbaef290a0c4d394d53"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 1594454,
+            "positive_alpha": 0,
+            "negative_alpha": 0
+          },
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "ssgi_diffuse_fallback",
+              "ssgi_diffuse_fallback"
+            ],
+            "hashes": [
+              "0fcd88fb1f68710a788562b39eb3e307e8c60979914369ea9125844f2f328d81",
+              "0fcd88fb1f68710a788562b39eb3e307e8c60979914369ea9125844f2f328d81"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 1594454,
+            "positive_alpha": 321534,
+            "negative_alpha": 157612
+          },
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "D32",
+            "formats_match": true,
+            "names": [
+              "ssgi_depth",
+              "ssgi_depth"
+            ],
+            "hashes": [
+              "9317eea0b121d609db0af94b9d0b97d6d07839064d06003432136fd3fd216483",
+              "9317eea0b121d609db0af94b9d0b97d6d07839064d06003432136fd3fd216483"
+            ],
+            "byte_equal": true
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::264",
+              "name": "texture:25fa64373c0bf5c8",
+              "format": "R8G8B8A8_SRGB",
+              "size": [
+                64,
+                64
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::112",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::257",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::264",
+              "name": "texture:25fa64373c0bf5c8",
+              "format": "R8G8B8A8_SRGB",
+              "size": [
+                64,
+                64
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::112",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::257",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ]
+        ]
+      },
+      "composition": {
+        "events": [
+          124,
+          124
+        ],
+        "draws": [
+          1,
+          1
+        ],
+        "depth_write": [
+          false,
+          false
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "ssgi_composition",
+              "ssgi_composition"
+            ],
+            "hashes": [
+              "ff29bb827f1f212ef7f0cc1a28c8441d74e9307ff60eadab2362317389c36668",
+              "ff29bb827f1f212ef7f0cc1a28c8441d74e9307ff60eadab2362317389c36668"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 0,
+            "positive_alpha": 2073600,
+            "negative_alpha": 0
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::250",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::316",
+              "name": "ssgi_diffuse_response",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::320",
+              "name": "ssgi_diffuse_fallback",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::324",
+              "name": "ssgi_half_radiance",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                960,
+                540
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::250",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::316",
+              "name": "ssgi_diffuse_response",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::320",
+              "name": "ssgi_diffuse_fallback",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::324",
+              "name": "ssgi_half_radiance",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                960,
+                540
+              ]
+            }
+          ]
+        ]
+      },
+      "trace": {
+        "events": [
+          106,
+          106
+        ],
+        "draws": [
+          1,
+          1
+        ],
+        "depth_write": [
+          false,
+          false
+        ],
+        "attachments": [
+          {
+            "shape": [
+              960,
+              540
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "ssgi_half_radiance",
+              "ssgi_half_radiance"
+            ],
+            "hashes": [
+              "5707b1e9259aec472aa8291884b161abf55ca795d8015c49cbc8be4a5ebb3da3",
+              "5707b1e9259aec472aa8291884b161abf55ca795d8015c49cbc8be4a5ebb3da3"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 490998,
+            "positive_alpha": 27287,
+            "negative_alpha": 0
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::332",
+              "name": "ssgi_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::250",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::320",
+              "name": "ssgi_diffuse_fallback",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::332",
+              "name": "ssgi_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::250",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::320",
+              "name": "ssgi_diffuse_fallback",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ]
+        ]
+      },
+      "final": {
+        "events": [
+          138,
+          138
+        ],
+        "draws": [
+          1,
+          1
+        ],
+        "depth_write": [
+          false,
+          false
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "B8G8R8A8_UNORM",
+            "formats_match": true,
+            "names": [
+              "Swapchain Image 216",
+              "Swapchain Image 216"
+            ],
+            "hashes": [
+              "49d9a8dc4d65db90146e758d4c097d543390961277e3a8ffc727658e6d9a2a79",
+              "49d9a8dc4d65db90146e758d4c097d543390961277e3a8ffc727658e6d9a2a79"
+            ],
+            "byte_equal": true
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::328",
+              "name": "ssgi_composition",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::328",
+              "name": "ssgi_composition",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ]
+        ]
+      },
+      "composed": {
+        "events": [
+          124,
+          124
+        ],
+        "draws": [
+          1,
+          1
+        ],
+        "depth_write": [
+          false,
+          false
+        ],
+        "attachments": [
+          {
+            "shape": [
+              1920,
+              1080
+            ],
+            "sizes_match": true,
+            "format": "R16G16B16A16_FLOAT",
+            "formats_match": true,
+            "names": [
+              "ssgi_composition",
+              "ssgi_composition"
+            ],
+            "hashes": [
+              "ff29bb827f1f212ef7f0cc1a28c8441d74e9307ff60eadab2362317389c36668",
+              "ff29bb827f1f212ef7f0cc1a28c8441d74e9307ff60eadab2362317389c36668"
+            ],
+            "byte_equal": true,
+            "zero_rgba_pixels": 0,
+            "positive_alpha": 2073600,
+            "negative_alpha": 0
+          }
+        ],
+        "inputs": [
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::250",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::316",
+              "name": "ssgi_diffuse_response",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::320",
+              "name": "ssgi_diffuse_fallback",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::324",
+              "name": "ssgi_half_radiance",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                960,
+                540
+              ]
+            }
+          ],
+          [
+            {
+              "binding": 0,
+              "id": "ResourceId::250",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::316",
+              "name": "ssgi_diffuse_response",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::320",
+              "name": "ssgi_diffuse_fallback",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::324",
+              "name": "ssgi_half_radiance",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                960,
+                540
+              ]
+            }
+          ]
+        ]
+      }
+    },
+    "counters": [
+      {
+        "draw_calls": 9,
+        "lights_directional": 1,
+        "lights_point": 1,
+        "descriptor_set_binds": 21,
+        "descriptor_writes": 17,
+        "uniform_write_bytes": 13456
+      },
+      {
+        "draw_calls": 9,
+        "lights_directional": 1,
+        "lights_point": 1,
+        "descriptor_set_binds": 21,
+        "descriptor_writes": 17,
+        "uniform_write_bytes": 13456
+      }
+    ],
+    "blend_preserves_d32": [
+      false,
+      false
+    ]
+  }
+}

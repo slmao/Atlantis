@@ -1,0 +1,218 @@
+{
+  "02-coex-rdc": {
+    "base": {
+      "hdr_color": 16809984,
+      "taa_depth": 9240592,
+      "ao_visibility": 8912896,
+      "taa_history_1": 16809984,
+      "taa_composition": 16809984
+    },
+    "candidate": {
+      "hdr_color": 16809984,
+      "taa_depth": 9240592,
+      "ao_visibility": 8912896,
+      "taa_history_1": 16809984,
+      "taa_composition": 16809984
+    },
+    "same_keyed_bytes": true,
+    "captured_set_delta_bytes": 0
+  },
+  "02-fallback-off-rdc": {
+    "base": {
+      "hdr_color": 16809984,
+      "taa_depth": 9240592,
+      "ao_visibility": 8912896,
+      "taa_history_1": 16809984,
+      "taa_composition": 16809984
+    },
+    "candidate": {
+      "hdr_color": 16809984,
+      "taa_depth": 9240592,
+      "ao_visibility": 8912896,
+      "taa_history_1": 16809984,
+      "taa_composition": 16809984
+    },
+    "same_keyed_bytes": true,
+    "captured_set_delta_bytes": 0
+  },
+  "02-reduced-queued-rdc": {
+    "base": {
+      "hdr_color": 16809984,
+      "ssgi_diffuse_response": 16809984,
+      "ssgi_diffuse_fallback": 16809984,
+      "taa_depth": 9240592,
+      "ssgi_half_radiance": 4751360,
+      "ssgi_composition": 16809984,
+      "ao_visibility": 8912896,
+      "taa_history_0": 16809984,
+      "taa_composition": 16809984
+    },
+    "candidate": {
+      "hdr_color": 16809984,
+      "ssgi_diffuse_response": 16809984,
+      "ssgi_diffuse_fallback": 16809984,
+      "taa_depth": 9240592,
+      "ssgi_half_radiance": 4751360,
+      "ssgi_composition": 16809984,
+      "ao_visibility": 8912896,
+      "taa_history_0": 16809984,
+      "taa_composition": 16809984
+    },
+    "same_keyed_bytes": true,
+    "captured_set_delta_bytes": 0
+  },
+  "02-reduced-rdc": {
+    "base": {
+      "hdr_color": 16809984,
+      "ssgi_diffuse_response": 16809984,
+      "ssgi_diffuse_fallback": 16809984,
+      "taa_depth": 9240592,
+      "ssgi_half_radiance": 4751360,
+      "ssgi_composition": 16809984,
+      "ao_visibility": 8912896,
+      "taa_history_1": 16809984,
+      "taa_composition": 16809984
+    },
+    "candidate": {
+      "hdr_color": 16809984,
+      "ssgi_diffuse_response": 16809984,
+      "ssgi_diffuse_fallback": 16809984,
+      "taa_depth": 9240592,
+      "ssgi_half_radiance": 4751360,
+      "ssgi_composition": 16809984,
+      "ao_visibility": 8912896,
+      "taa_history_1": 16809984,
+      "taa_composition": 16809984
+    },
+    "same_keyed_bytes": true,
+    "captured_set_delta_bytes": 0
+  },
+  "02-ssgi-rdc": {
+    "base": {
+      "hdr_color": 16809984,
+      "ssgi_diffuse_response": 16809984,
+      "ssgi_diffuse_fallback": 16809984,
+      "ssgi_depth": 9240592,
+      "ssgi_half_radiance": 4751360,
+      "ssgi_composition": 16809984
+    },
+    "candidate": {
+      "hdr_color": 16809984,
+      "ssgi_diffuse_response": 16809984,
+      "ssgi_diffuse_fallback": 16809984,
+      "ssgi_depth": 9240592,
+      "ssgi_half_radiance": 4751360,
+      "ssgi_composition": 16809984
+    },
+    "same_keyed_bytes": true,
+    "captured_set_delta_bytes": 0
+  },
+  "04-coex-queued-rdc": {
+    "base": {
+      "hdr_color": 16809984,
+      "ssgi_diffuse_response": 16809984,
+      "ssgi_diffuse_fallback": 16809984,
+      "taa_depth": 9240592,
+      "ssgi_half_radiance": 4751360,
+      "ssgi_composition": 16809984,
+      "taa_history_0": 16809984,
+      "taa_composition": 16809984
+    },
+    "candidate": {
+      "hdr_color": 16809984,
+      "ssgi_diffuse_response": 16809984,
+      "ssgi_diffuse_fallback": 16809984,
+      "taa_depth": 9240592,
+      "ssgi_half_radiance": 4751360,
+      "ssgi_composition": 16809984,
+      "taa_history_0": 16809984,
+      "taa_composition": 16809984
+    },
+    "same_keyed_bytes": true,
+    "captured_set_delta_bytes": 0
+  },
+  "04-coex-rdc": {
+    "base": {
+      "hdr_color": 16809984,
+      "ssgi_diffuse_response": 16809984,
+      "ssgi_diffuse_fallback": 16809984,
+      "taa_depth": 9240592,
+      "ssgi_half_radiance": 4751360,
+      "ssgi_composition": 16809984,
+      "taa_history_1": 16809984,
+      "taa_composition": 16809984
+    },
+    "candidate": {
+      "hdr_color": 16809984,
+      "ssgi_diffuse_response": 16809984,
+      "ssgi_diffuse_fallback": 16809984,
+      "taa_depth": 9240592,
+      "ssgi_half_radiance": 4751360,
+      "ssgi_composition": 16809984,
+      "taa_history_1": 16809984,
+      "taa_composition": 16809984
+    },
+    "same_keyed_bytes": true,
+    "captured_set_delta_bytes": 0
+  },
+  "04-ssgi-rdc": {
+    "base": {
+      "hdr_color": 16809984,
+      "ssgi_diffuse_response": 16809984,
+      "ssgi_diffuse_fallback": 16809984,
+      "ssgi_depth": 9240592,
+      "ssgi_half_radiance": 4751360,
+      "ssgi_composition": 16809984
+    },
+    "candidate": {
+      "hdr_color": 16809984,
+      "ssgi_diffuse_response": 16809984,
+      "ssgi_diffuse_fallback": 16809984,
+      "ssgi_depth": 9240592,
+      "ssgi_half_radiance": 4751360,
+      "ssgi_composition": 16809984
+    },
+    "same_keyed_bytes": true,
+    "captured_set_delta_bytes": 0
+  },
+  "blocker-ssgi-rdc": {
+    "base": {
+      "hdr_color": 16809984,
+      "ssgi_diffuse_response": 16809984,
+      "ssgi_diffuse_fallback": 16809984,
+      "ssgi_depth": 9240592,
+      "ssgi_half_radiance": 4751360,
+      "ssgi_composition": 16809984
+    },
+    "candidate": {
+      "hdr_color": 16809984,
+      "ssgi_diffuse_response": 16809984,
+      "ssgi_diffuse_fallback": 16809984,
+      "ssgi_depth": 9240592,
+      "ssgi_half_radiance": 4751360,
+      "ssgi_composition": 16809984
+    },
+    "same_keyed_bytes": true,
+    "captured_set_delta_bytes": 0
+  },
+  "donor-ssgi-rdc": {
+    "base": {
+      "hdr_color": 16809984,
+      "ssgi_diffuse_response": 16809984,
+      "ssgi_diffuse_fallback": 16809984,
+      "ssgi_depth": 9240592,
+      "ssgi_half_radiance": 4751360,
+      "ssgi_composition": 16809984
+    },
+    "candidate": {
+      "hdr_color": 16809984,
+      "ssgi_diffuse_response": 16809984,
+      "ssgi_diffuse_fallback": 16809984,
+      "ssgi_depth": 9240592,
+      "ssgi_half_radiance": 4751360,
+      "ssgi_composition": 16809984
+    },
+    "same_keyed_bytes": true,
+    "captured_set_delta_bytes": 0
+  }
+}
