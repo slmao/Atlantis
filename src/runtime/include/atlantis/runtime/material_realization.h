@@ -231,7 +231,11 @@ struct RealizedMaterialCandidate {
     // borrowed, and it must outlive the returned Material.
     const atlantis::rhi::SampledTexture& defaultEmissiveTexture,
     const atlantis::asset_system::TextureAssetData* packedTextureData = nullptr,
-    const atlantis::asset_system::TextureAssetData* occlusionTextureData = nullptr);
+    const atlantis::asset_system::TextureAssetData* occlusionTextureData = nullptr
+#ifdef ATLANTIS_OPAQUE_PROBE
+    , const std::vector<std::uint32_t>* opaqueRecordSpirv = nullptr
+#endif
+    );
 
 // Step 1 of Spec 0018 D8: the pending set is a pure function of current
 // state, recomputed every frame -- never a persisted queue. Returns a
@@ -335,7 +339,11 @@ struct RealizedMaterialCandidate {
     const std::vector<std::uint32_t>& occlusionFragmentSpirv = {},
     const std::vector<std::uint32_t>& occlusionPackedFragmentSpirv = {},
     const std::vector<std::uint32_t>& occlusionNormalFragmentSpirv = {},
-    const std::vector<std::uint32_t>& occlusionNormalPackedFragmentSpirv = {});
+    const std::vector<std::uint32_t>& occlusionNormalPackedFragmentSpirv = {}
+#ifdef ATLANTIS_OPAQUE_PROBE
+    , const std::array<std::vector<std::uint32_t>, 8>* opaqueRecordShaders = nullptr
+#endif
+    );
 
 // Compatibility overload for every no-environment composition root. It keeps
 // the pre-Spec-0025 call shape and selects pbr_direct_lit exactly.

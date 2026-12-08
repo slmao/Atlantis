@@ -15,6 +15,7 @@ add_compile_definitions(ATLANTIS_ASSET_CATALOG_PATH="${ATLANTIS_ASSET_CATALOG_PA
 # no home library to link against). cli_tests.cpp is the new test file
 # exercising it. No change to atlantis_runtime_gpu_tests below.
 add_executable(atlantis_runtime_tests
+  deferred_probe_math_tests.cpp
   asset_host_tests.cpp
   asset_rebuild_host_tests.cpp
   scene_recovery_store_tests.cpp
@@ -333,3 +334,7 @@ add_test(NAME "scene reload: a reload of an edited document equals a fresh start
   WORKING_DIRECTORY "$<TARGET_FILE_DIR:atlantis_runtime_gpu_tests>")
 set_tests_properties("scene reload: a reload of an edited document equals a fresh start on it; applying back releases"
   PROPERTIES FIXTURES_REQUIRED scene_reload_fresh LABELS "gpu")
+
+if(TARGET atlantis_deferred_opaque_probe)
+  include(deferred_opaque_probe_shaders.cmake)
+endif()

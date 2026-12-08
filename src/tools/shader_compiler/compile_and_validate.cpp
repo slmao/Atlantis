@@ -176,7 +176,18 @@ void logDiagnostics(const std::string& toolLabel, const std::string& diagnostics
   const auto base = specularDiagnosticBaseContract(requestedContract);
   const auto expectedContract = base.empty() ? requestedContract : base;
   std::vector<DescriptorBinding> fullContract;
-  if (expectedContract == "minimal-renderer") {
+  if (expectedContract.starts_with("deferred-records-") || expectedContract.starts_with("deferred-resolve-")) {
+    const bool records = expectedContract.starts_with("deferred-records-");
+    const auto count = expectedContract.back() - '0';
+    if (count < (records ? 2 : 5) || count > (records ? 5 : 8)) return false;
+    fullContract.push_back({.set = 0, .binding = 0,
+        .type = atlantis::shader_system::DescriptorType::UniformBuffer,
+        .stage = records ? ShaderStage::Vertex : ShaderStage::Fragment});
+    for (std::uint32_t binding = 1; binding <= static_cast<std::uint32_t>(count); ++binding) {
+      fullContract.push_back({.set = 0, .binding = binding,
+          .type = atlantis::shader_system::DescriptorType::Sampler, .stage = ShaderStage::Fragment});
+    }
+  } else if (expectedContract == "minimal-renderer") {
     fullContract = minimalRendererExpectedDescriptorContract();
   } else if (expectedContract == "textured-material") {
     fullContract = texturedMaterialExpectedDescriptorContract();
@@ -339,7 +350,10 @@ void logDiagnostics(const std::string& toolLabel, const std::string& diagnostics
 [[nodiscard]] bool validatePushConstantsForVertexStage(const ReflectionMetadata& vertexMetadata,
                                                         const std::string& expectedContract) {
   std::vector<PushConstantRange> expected;
-  if (expectedContract == "sky" || expectedContract == "taa_composite") {
+  if (expectedContract.starts_with("deferred-records-") || expectedContract.starts_with("deferred-resolve-")) {
+    const auto size = expectedContract.starts_with("deferred-records-") ? 112U : 80U;
+    expected = {PushConstantRange{.offsetBytes = 0, .sizeBytes = size, .stage = ShaderStage::Vertex}};
+  } else if (expectedContract == "sky" || expectedContract == "taa_composite") {
     // expected stays empty -- the sky's own fullscreen triangle needs no
     // per-draw transform either (Plan 0026 Milestone 4).
   } else if (expectedContract == "output-transform-unorm" || expectedContract == "output-transform-srgb") {
@@ -597,7 +611,10 @@ int compileAndValidate(const CompileAndValidateRequest& request) {
       validatePushConstantsForVertexStage(vertexResult->metadata, layoutContract) &&
       validateUniqueVertexInputLocations(vertexResult->metadata) &&
       validateCrossStageInterface(vertexResult->metadata, fragmentResult->metadata);
-  if (validationOk && (!specularBase.empty() || layoutContract == "pbr-direct-lit" || layoutContract == "pbr-ibl" ||
+  if (validationOk && (layoutContract.starts_with("deferred-records-") || layoutContract.starts_with("deferred-resolve-"))) {
+    const auto size = layoutContract.starts_with("deferred-records-") ? 112U : 80U;
+    validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, size);
+  } else if (validationOk && (!specularBase.empty() || layoutContract == "pbr-direct-lit" || layoutContract == "pbr-ibl" ||
                        layoutContract == "pbr-ibl-occlusion" ||
                        layoutContract == "pbr-ibl-occlusion-packed" ||
                        layoutContract == "pbr-ibl-normal-map-occlusion" ||

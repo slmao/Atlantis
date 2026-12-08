@@ -1,0 +1,45 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <span>
+
+namespace atlantis::rhi {
+class Buffer;
+class CommandList;
+class HdrColorTarget;
+class Pipeline;
+class Sampler;
+class ShadowMap;
+class Texture;
+}
+
+namespace atlantis::renderer {
+struct DrawItem;
+struct EnvironmentLighting;
+struct LocalShadowInput;
+
+struct OpaqueProbeConstants {
+  std::array<float, 16> inverseRelativeProjection;
+  std::array<float, 2> inverseExtent;
+  std::array<float, 2> padding{};
+};
+static_assert(sizeof(OpaqueProbeConstants) == 80);
+
+// Runtime owns this fixed view's resources and pipelines. Renderer borrows
+// them only during graph recording on the frame thread.
+struct OpaqueProbeInput {
+  std::array<rhi::HdrColorTarget*, 3> records;
+  rhi::Pipeline& resolve;
+  rhi::Sampler& recordSampler;
+  OpaqueProbeConstants constants;
+};
+
+void recordOpaqueMaterials(rhi::CommandList& commands, rhi::Buffer& camera, std::span<const DrawItem> items,
+                           std::span<const std::uint32_t> drawOrder);
+void resolveOpaqueMaterials(rhi::CommandList& commands, const OpaqueProbeInput& probe,
+                            rhi::Buffer& camera, rhi::Texture& depth, rhi::ShadowMap& shadow,
+                            rhi::Sampler& shadowSampler, const LocalShadowInput* local,
+                            const EnvironmentLighting* environment, rhi::Buffer& triangleVertices,
+                            rhi::Buffer& triangleIndices);
+}

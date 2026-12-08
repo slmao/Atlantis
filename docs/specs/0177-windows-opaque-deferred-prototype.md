@@ -1,11 +1,11 @@
 # Spec 0177 — Windows opaque Deferred prototype
 
-- **Status:** In Review
+- **Status:** Approved
 - **Author:** Codex
 - **Created:** 2026-12-09
 - **Parent:** [Plan 0175, Slice 2A](../plans/0175-optional-deferred-rendering.md), approved and merged in [PR #515](https://github.com/slmao/Atlantis/pull/515)
 - **Related Plan:** [Plan 0177](../plans/0177-windows-opaque-deferred-prototype.md)
-- **Approval:** Pending joint human review
+- **Approval:** Maintainer joint approval and design merge in [PR #518](https://github.com/slmao/Atlantis/pull/518).
 - **Related ADR:** [ADR 0222](../adr/0222-windows-opaque-deferred-probe.md)
 
 ## Summary

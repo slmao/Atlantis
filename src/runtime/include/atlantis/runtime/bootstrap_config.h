@@ -24,6 +24,10 @@ namespace atlantis::runtime {
 // parsing, no config file, no environment variable is read by
 // Atlantis::RuntimeHost.
 struct BootstrapConfig {
+#ifdef ATLANTIS_OPAQUE_PROBE
+  bool probeDeferred = false;
+  std::string probeShaderDirectory;
+#endif
   std::string applicationName = "Atlantis Runtime";
   std::string vertexShaderSpirvPath;
   std::string vertexShaderReflectionPath;

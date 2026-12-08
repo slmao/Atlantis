@@ -419,7 +419,11 @@ atlantis::Result<RealizedMaterialCandidate, MaterialRealizationError> realizeOne
         effectiveSampledTextures,
     const atlantis::rhi::SampledTexture& defaultEmissiveTexture,
     const atlantis::asset_system::TextureAssetData* packedTextureData,
-    const atlantis::asset_system::TextureAssetData* occlusionTextureData) {
+    const atlantis::asset_system::TextureAssetData* occlusionTextureData
+#ifdef ATLANTIS_OPAQUE_PROBE
+    , const std::vector<std::uint32_t>* opaqueRecordSpirv
+#endif
+    ) {
   using ResultT = atlantis::Result<RealizedMaterialCandidate, MaterialRealizationError>;
   const bool hasNormalMap = materialData.normalMapTexture != 0;
 
@@ -596,11 +600,23 @@ atlantis::Result<RealizedMaterialCandidate, MaterialRealizationError> realizeOne
   // harmless for a kind whose own Renderer-side switch (renderer.cpp)
   // never reads them.
   const AlphaModeRealization alphaRealization = alphaModeRealizationFor(materialData.alphaMode);
+  const auto* fragmentSpirv = shaderPair.fragmentSpirv;
+  auto samplerCount = sampledTextureBindingCountFor(materialData.kind, environmentEnabled, hasNormalMap) +
+      (packedTexture ? 1u : 0u) + (occlusionTexture ? 1u : 0u);
+  auto colorLayout = atlantis::rhi::ColorAttachmentLayout::Default;
+#ifdef ATLANTIS_OPAQUE_PROBE
+  // Use the recorded material's own persistent descriptor set in the probe.
+  // The opaque Deferred arm never uses the corresponding Forward pipeline.
+  if (opaqueRecordSpirv) {
+    fragmentSpirv = opaqueRecordSpirv;
+    samplerCount = 2 + hasNormalMap + (packedTexture != nullptr) + (occlusionTexture != nullptr);
+    colorLayout = atlantis::rhi::ColorAttachmentLayout::ThreeHdr;
+  }
+#endif
   auto materialResult = createMaterial(
       device,
       {.vertexShader = {.spirvWords = shaderPair.vertexSpirv->data(), .wordCount = shaderPair.vertexSpirv->size()},
-       .fragmentShader = {.spirvWords = shaderPair.fragmentSpirv->data(),
-                           .wordCount = shaderPair.fragmentSpirv->size()},
+       .fragmentShader = {.spirvWords = fragmentSpirv->data(), .wordCount = fragmentSpirv->size()},
        .vertexInputLayout = *shaderPair.vertexInputLayout,
        // Plan 0024 Milestone 6 (ADR-0068 D-1/D-3): every geometry
        // Pipeline now renders into the fixed HDR intermediate, never
@@ -609,11 +625,11 @@ atlantis::Result<RealizedMaterialCandidate, MaterialRealizationError> realizeOne
        .colorFormat = atlantis::rhi::HdrFormat::Rgba16Float,
        .depthFormat = DepthFormat::D32Sfloat,
        .pushConstantSizeBytes = pushConstantSizeBytesFor(materialData.kind),
-       .sampledTextureBindingCount =
-           sampledTextureBindingCountFor(materialData.kind, environmentEnabled, hasNormalMap) + (packedTexture ? 1u : 0u) + (occlusionTexture ? 1u : 0u),
+       .sampledTextureBindingCount = samplerCount,
        // Plan 0042 Milestone 1 (ADR-0090 Decisions 1/3).
        .depthWriteEnabled = alphaRealization.depthWriteEnabled,
        .colorBlendMode = alphaRealization.colorBlendMode,
+       .colorAttachmentLayout = colorLayout,
        .debugName = ATL_DEBUG_NAME("pipeline:material:" + atlantis::asset_system::toHexString(materialAssetId))},
       sampledTexturePtr, candidate.sampler.get(), pushConstantLayoutFor(materialData.kind),
       {materialData.baseColorFactor[0], materialData.baseColorFactor[1], materialData.baseColorFactor[2],
@@ -720,7 +736,11 @@ std::unordered_map<atlantis::asset_system::AssetId, RealizedMaterialCandidate> r
     const std::vector<std::uint32_t>& occlusionFragmentSpirv,
     const std::vector<std::uint32_t>& occlusionPackedFragmentSpirv,
     const std::vector<std::uint32_t>& occlusionNormalFragmentSpirv,
-    const std::vector<std::uint32_t>& occlusionNormalPackedFragmentSpirv) {
+    const std::vector<std::uint32_t>& occlusionNormalPackedFragmentSpirv
+#ifdef ATLANTIS_OPAQUE_PROBE
+    , const std::array<std::vector<std::uint32_t>, 8>* opaqueRecordShaders
+#endif
+    ) {
   namespace render_graph = atlantis::render_graph;
 
   // Seeded from the persistent map; extended below with each new
@@ -788,6 +808,12 @@ std::unordered_map<atlantis::asset_system::AssetId, RealizedMaterialCandidate> r
       ATLANTIS_LOG_ERROR("Missing metallic-roughness shader");
       continue;
     }
+#ifdef ATLANTIS_OPAQUE_PROBE
+    const bool useOpaqueRecord = opaqueRecordShaders &&
+        materialIt->second.kind == atlantis::asset_system::MaterialKind::PbrDirectLit &&
+        materialIt->second.alphaMode != atlantis::asset_system::MaterialAlphaMode::Blend;
+    const unsigned recordVariant = (normalMapTextureData ? 1u : 0u) | (packedData ? 2u : 0u) | (aoData ? 4u : 0u);
+#endif
     auto candidateResult = realizeOneMaterialCandidate(
         device, unlitTexturedVertexInputLayout, unlitTexturedVertexSpirv, unlitTexturedFragmentSpirv,
         litTexturedVertexInputLayout, litTexturedVertexSpirv, litTexturedFragmentSpirv, pbrDirectLitVertexInputLayout,
@@ -805,7 +831,11 @@ std::unordered_map<atlantis::asset_system::AssetId, RealizedMaterialCandidate> r
         pbrAnisotropicIblNormalMapVertexSpirv, pbrAnisotropicIblNormalMapFragmentSpirv,
         ibl, id,
         materialIt->second, textureIt->second, normalMapTextureData, emissiveTextureData, effectiveSampledTextures,
-        defaultEmissiveTexture, packedData, aoData);
+        defaultEmissiveTexture, packedData, aoData
+#ifdef ATLANTIS_OPAQUE_PROBE
+        , useOpaqueRecord ? &(*opaqueRecordShaders)[recordVariant] : nullptr
+#endif
+        );
     if (candidateResult.isErr()) {
       ATLANTIS_LOG_ERROR("realizeOneMaterialCandidate() failed -- material stays pending, retried next frame");
       continue;

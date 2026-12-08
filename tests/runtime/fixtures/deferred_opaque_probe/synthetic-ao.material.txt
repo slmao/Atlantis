@@ -1,0 +1,10 @@
+atlantis_material_source_version: 12
+kind: pbr_direct_lit
+texture: 859a82af-a31e-457d-bc46-274c1a80ffba
+filter: nearest
+address_mode: clamp_to_edge
+base_color_factor: .8 .7 .6 1
+metallic_factor: .25
+roughness_factor: .5
+emissive_factor: .08 .07 .06
+occlusion_map_asset: 77777777-0000-4000-8000-00000000006f

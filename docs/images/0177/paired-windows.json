@@ -1,0 +1,1894 @@
+{
+  "provenance": {
+    "source": "509853e1dd41a92202e9549ba2269faade1f7e6d",
+    "binary_sha256": "4a7e072ef87617d2354450f29eb16136c58b6988ebfedb90ca05ba3695d9b891",
+    "prerequisites": {
+      "native_visual_synthetic": true,
+      "stress_48_uploaded_masked_positive_and_off_control": true,
+      "vulkan_validation": true,
+      "production_image_regression": true,
+      "locked_02_04_visual": true
+    },
+    "quiet_cpu_pct": [
+      1.76,
+      1.56,
+      1.56
+    ],
+    "count_pairs_per_fixture": 5,
+    "warmup": 120,
+    "measured": 300,
+    "preheat_seconds": 60,
+    "extent": [
+      1920,
+      1080
+    ],
+    "processor": 7,
+    "fixtures": {
+      "02": {
+        "tag": "02",
+        "camera": {
+          "worldMatrix": [
+            0.8927203059190825,
+            -0.0,
+            0.45061120203534644,
+            0.0,
+            0.0018608238862603977,
+            0.999991473350081,
+            -0.0036865378878743723,
+            0.0,
+            -0.4506073598313771,
+            0.00412955531920938,
+            0.8927126940055583,
+            0.0,
+            -2.8440254557730533,
+            1.1626518184598913,
+            1.915744212716372,
+            1.0
+          ],
+          "fovYRadians": 0.4537856055185257,
+          "nearZ": 0.045,
+          "farZ": 200.0
+        },
+        "source_sha": "5163a4e1705d590ef4c6fc2534f9c4d2b298648d74100b10f1e6ecb1ef03322d",
+        "cooked": "D:\\a177b\\opaque-fixtures\\02\\fixture-day\\fixture.ascene",
+        "cooked_sha": "46a472105b1fe334def128492bde5fe9c4cb8073c1ece517afaab4374331a0d5",
+        "catalog_sha": "958bcab676aa28cf9618218bb6aa505aa8dcdc74b8c827bc8e0139a18bca0d54"
+      },
+      "04": {
+        "tag": "04",
+        "camera": {
+          "worldMatrix": [
+            0.9304083928170915,
+            -0.0,
+            0.3665245183824905,
+            0.0,
+            0.07340272277844022,
+            0.9797413820188624,
+            -0.18632998859142522,
+            0.0,
+            -0.35909923818385925,
+            0.2002668828333062,
+            0.911559604620566,
+            0.0,
+            -1.3811182252500718,
+            2.385368117085849,
+            3.139901660733873,
+            1.0
+          ],
+          "fovYRadians": 0.8028514559173916,
+          "nearZ": 0.05,
+          "farZ": 100
+        },
+        "source_sha": "0bba97bad79c1f28ab957c1ab1b708b8cc2411a54bcec2ea8349f7320b64d5f1",
+        "cooked": "D:\\a177b\\opaque-fixtures\\04\\fixture-basic\\fixture.ascene",
+        "cooked_sha": "91e0bd3c9e06b20345e8434446c37411437afb575a167fc46fd09ef18125699a",
+        "catalog_sha": "4b57b07abc8297565ae6e655a7098b9e00c0d9ff0664815c5d9ce6fba0dde17d"
+      },
+      "48": {
+        "tag": "48",
+        "camera": {
+          "worldMatrix": [
+            0.9304083928170915,
+            -0.0,
+            0.3665245183824905,
+            0.0,
+            0.07340272277844022,
+            0.9797413820188624,
+            -0.18632998859142522,
+            0.0,
+            -0.35909923818385925,
+            0.2002668828333062,
+            0.911559604620566,
+            0.0,
+            -1.3811182252500718,
+            2.385368117085849,
+            3.139901660733873,
+            1.0
+          ],
+          "fovYRadians": 0.8028514559173916,
+          "nearZ": 0.05,
+          "farZ": 100
+        },
+        "source_sha": "48249bb5d34ba23b7efb8dc8f7cdaf96016747d7eba9ec6c1c8ae2f0ebcd8ee7",
+        "cooked": "D:\\a177b\\opaque-fixtures\\48\\fixture-basic\\fixture.ascene",
+        "cooked_sha": "12093f8a4416c24f127dc70c454581968b927f2b43b02d970070a216a856ab9a",
+        "catalog_sha": "96d363edf3cc1b755c6a62eb69b70d8c6f58841907968329e1fae7c720ed1b89"
+      }
+    },
+    "stop": "first refused or invalid run or completion of 30 runs"
+  },
+  "stop": {
+    "reason": "reached approved budget",
+    "completed": {
+      "02": 5,
+      "04": 5,
+      "48": 5
+    }
+  },
+  "summary": {
+    "02": {
+      "forwardOpaque": 6.76096,
+      "records": 6.46676,
+      "resolve": 0.18144,
+      "forwardSpan": 12.55584,
+      "deferredSpan": 12.42264,
+      "pairedDeltaSpan": -0.1409199999999995,
+      "pairedDeltaBusy": 0.019560000000000244,
+      "forwardBusy": 12.669,
+      "deferredBusy": 12.69756,
+      "pairedDeltaCpu": -0.1432999999999982,
+      "forwardCpu": 2.3611999999999984,
+      "deferredCpu": 2.2179,
+      "shadows": [
+        5.94392,
+        5.99412
+      ],
+      "outputTransform": [
+        0.08324,
+        0.18264
+      ],
+      "savings": 0.011234127768671954,
+      "allSavings": true
+    },
+    "04": {
+      "forwardOpaque": 2.07996,
+      "records": 1.55228,
+      "resolve": 0.207,
+      "forwardSpan": 3.17328,
+      "deferredSpan": 2.84944,
+      "pairedDeltaSpan": -0.34428000000000036,
+      "pairedDeltaBusy": -0.17912000000000017,
+      "forwardBusy": 3.1971600000000002,
+      "deferredBusy": 3.0451599999999996,
+      "pairedDeltaCpu": -0.025500000000002743,
+      "forwardCpu": 1.5951000000000004,
+      "deferredCpu": 1.5792000000000002,
+      "shadows": [
+        1.16904,
+        1.1906
+      ],
+      "outputTransform": [
+        0.06868,
+        0.2318
+      ],
+      "savings": 0.11526408827940873,
+      "allSavings": true
+    },
+    "48": {
+      "forwardOpaque": 5.57968,
+      "records": 1.51648,
+      "resolve": 0.82204,
+      "forwardSpan": 6.60868,
+      "deferredSpan": 3.43152,
+      "pairedDeltaSpan": -3.1843600000000003,
+      "pairedDeltaBusy": -2.4561600000000006,
+      "forwardBusy": 6.6754,
+      "deferredBusy": 4.2444,
+      "pairedDeltaCpu": -0.03229999999999755,
+      "forwardCpu": 1.6053999999999995,
+      "deferredCpu": 1.583400000000001,
+      "shadows": [
+        1.16292,
+        1.15164
+      ],
+      "outputTransform": [
+        0.12656,
+        0.84656
+      ],
+      "savings": 0.4807556123159239,
+      "allSavings": true
+    }
+  },
+  "pairs": {
+    "02": [
+      {
+        "pair": 1,
+        "order": [
+          "forward",
+          "deferred"
+        ],
+        "modes": {
+          "forward": {
+            "p95": {
+              "gpu_span_ms": 12.60468,
+              "gpu_busy_ms": 12.7188,
+              "cpu_active_ms": 2.3325999999999993,
+              "draw": 6.77668,
+              "shadow": 5.9846,
+              "output_transform": 0.08912
+            },
+            "counters": {
+              "triangles": 8127792,
+              "draw_calls": 5150,
+              "renderables_total": 2916,
+              "renderables_drawn": 2916,
+              "lights_point": 59,
+              "lights_directional": 1
+            }
+          },
+          "deferred": {
+            "p95": {
+              "gpu_span_ms": 12.42996,
+              "gpu_busy_ms": 12.704999999999998,
+              "cpu_active_ms": 2.1900999999999975,
+              "OpaqueRecords": 6.4398,
+              "DeferredResolve": 0.18228,
+              "shadow": 6.00812,
+              "output_transform": 0.18348
+            },
+            "counters": {
+              "triangles": 8127792,
+              "draw_calls": 5150,
+              "renderables_total": 2916,
+              "renderables_drawn": 2916,
+              "lights_point": 59,
+              "lights_directional": 1
+            }
+          }
+        },
+        "deltas": {
+          "gpu_span_ms": -0.17472000000000065,
+          "gpu_busy_ms": -0.013800000000001589,
+          "cpu_active_ms": -0.14250000000000185
+        },
+        "saving_fraction": 0.013861518102799964
+      },
+      {
+        "pair": 2,
+        "order": [
+          "deferred",
+          "forward"
+        ],
+        "modes": {
+          "deferred": {
+            "p95": {
+              "gpu_span_ms": 12.403,
+              "gpu_busy_ms": 12.67816,
+              "cpu_active_ms": 2.2179,
+              "OpaqueRecords": 6.46676,
+              "DeferredResolve": 0.18,
+              "shadow": 5.98076,
+              "output_transform": 0.18152
+            },
+            "counters": {
+              "triangles": 8127792,
+              "draw_calls": 5150,
+              "renderables_total": 2916,
+              "renderables_drawn": 2916,
+              "lights_point": 59,
+              "lights_directional": 1
+            }
+          },
+          "forward": {
+            "p95": {
+              "gpu_span_ms": 12.54392,
+              "gpu_busy_ms": 12.6586,
+              "cpu_active_ms": 2.3611999999999984,
+              "draw": 6.74832,
+              "shadow": 5.95404,
+              "output_transform": 0.0846
+            },
+            "counters": {
+              "triangles": 8127792,
+              "draw_calls": 5150,
+              "renderables_total": 2916,
+              "renderables_drawn": 2916,
+              "lights_point": 59,
+              "lights_directional": 1
+            }
+          }
+        },
+        "deltas": {
+          "gpu_span_ms": -0.1409199999999995,
+          "gpu_busy_ms": 0.019560000000000244,
+          "cpu_active_ms": -0.1432999999999982
+        },
+        "saving_fraction": 0.011234127768671954
+      },
+      {
+        "pair": 3,
+        "order": [
+          "forward",
+          "deferred"
+        ],
+        "modes": {
+          "forward": {
+            "p95": {
+              "gpu_span_ms": 12.55052,
+              "gpu_busy_ms": 12.667159999999999,
+              "cpu_active_ms": 2.372,
+              "draw": 6.755,
+              "shadow": 5.9374,
+              "output_transform": 0.08324
+            },
+            "counters": {
+              "triangles": 8127792,
+              "draw_calls": 5150,
+              "renderables_total": 2916,
+              "renderables_drawn": 2916,
+              "lights_point": 59,
+              "lights_directional": 1
+            }
+          },
+          "deferred": {
+            "p95": {
+              "gpu_span_ms": 12.42264,
+              "gpu_busy_ms": 12.69756,
+              "cpu_active_ms": 2.2349999999999994,
+              "OpaqueRecords": 6.45844,
+              "DeferredResolve": 0.18196,
+              "shadow": 5.9976,
+              "output_transform": 0.18264
+            },
+            "counters": {
+              "triangles": 8127792,
+              "draw_calls": 5150,
+              "renderables_total": 2916,
+              "renderables_drawn": 2916,
+              "lights_point": 59,
+              "lights_directional": 1
+            }
+          }
+        },
+        "deltas": {
+          "gpu_span_ms": -0.1278800000000011,
+          "gpu_busy_ms": 0.030400000000000205,
+          "cpu_active_ms": -0.13700000000000045
+        },
+        "saving_fraction": 0.010189219251473333
+      },
+      {
+        "pair": 4,
+        "order": [
+          "deferred",
+          "forward"
+        ],
+        "modes": {
+          "deferred": {
+            "p95": {
+              "gpu_span_ms": 12.44348,
+              "gpu_busy_ms": 12.720320000000001,
+              "cpu_active_ms": 2.222199999999999,
+              "OpaqueRecords": 6.48944,
+              "DeferredResolve": 0.18048,
+              "shadow": 5.99412,
+              "output_transform": 0.18144
+            },
+            "counters": {
+              "triangles": 8127792,
+              "draw_calls": 5150,
+              "renderables_total": 2916,
+              "renderables_drawn": 2916,
+              "lights_point": 59,
+              "lights_directional": 1
+            }
+          },
+          "forward": {
+            "p95": {
+              "gpu_span_ms": 12.55584,
+              "gpu_busy_ms": 12.67376,
+              "cpu_active_ms": 2.4689999999999994,
+              "draw": 6.78088,
+              "shadow": 5.93524,
+              "output_transform": 0.08232
+            },
+            "counters": {
+              "triangles": 8127792,
+              "draw_calls": 5150,
+              "renderables_total": 2916,
+              "renderables_drawn": 2916,
+              "lights_point": 59,
+              "lights_directional": 1
+            }
+          }
+        },
+        "deltas": {
+          "gpu_span_ms": -0.11236000000000068,
+          "gpu_busy_ms": 0.04656000000000127,
+          "cpu_active_ms": -0.24680000000000035
+        },
+        "saving_fraction": 0.008948823814257005
+      },
+      {
+        "pair": 5,
+        "order": [
+          "forward",
+          "deferred"
+        ],
+        "modes": {
+          "forward": {
+            "p95": {
+              "gpu_span_ms": 12.5568,
+              "gpu_busy_ms": 12.669,
+              "cpu_active_ms": 2.331800000000001,
+              "draw": 6.76096,
+              "shadow": 5.94392,
+              "output_transform": 0.08184
+            },
+            "counters": {
+              "triangles": 8127792,
+              "draw_calls": 5150,
+              "renderables_total": 2916,
+              "renderables_drawn": 2916,
+              "lights_point": 59,
+              "lights_directional": 1
+            }
+          },
+          "deferred": {
+            "p95": {
+              "gpu_span_ms": 12.4006,
+              "gpu_busy_ms": 12.679920000000001,
+              "cpu_active_ms": 2.171999999999999,
+              "OpaqueRecords": 6.47004,
+              "DeferredResolve": 0.18144,
+              "shadow": 5.95864,
+              "output_transform": 0.18312
+            },
+            "counters": {
+              "triangles": 8127792,
+              "draw_calls": 5150,
+              "renderables_total": 2916,
+              "renderables_drawn": 2916,
+              "lights_point": 59,
+              "lights_directional": 1
+            }
+          }
+        },
+        "deltas": {
+          "gpu_span_ms": -0.15620000000000012,
+          "gpu_busy_ms": 0.010920000000000485,
+          "cpu_active_ms": -0.15980000000000238
+        },
+        "saving_fraction": 0.012439475025484209
+      }
+    ],
+    "04": [
+      {
+        "pair": 1,
+        "order": [
+          "forward",
+          "deferred"
+        ],
+        "modes": {
+          "forward": {
+            "p95": {
+              "gpu_span_ms": 2.98688,
+              "gpu_busy_ms": 3.00988,
+              "cpu_active_ms": 1.6582000000000008,
+              "draw": 2.06504,
+              "shadow": 0.96428,
+              "output_transform": 0.06868
+            },
+            "counters": {
+              "triangles": 1840825,
+              "draw_calls": 3459,
+              "renderables_total": 2009,
+              "renderables_drawn": 2009,
+              "lights_point": 4,
+              "lights_directional": 1
+            }
+          },
+          "deferred": {
+            "p95": {
+              "gpu_span_ms": 2.6426,
+              "gpu_busy_ms": 2.8307599999999997,
+              "cpu_active_ms": 1.5980999999999987,
+              "OpaqueRecords": 1.53784,
+              "DeferredResolve": 0.20732,
+              "shadow": 0.9612,
+              "output_transform": 0.2318
+            },
+            "counters": {
+              "triangles": 1840826,
+              "draw_calls": 3460,
+              "renderables_total": 2009,
+              "renderables_drawn": 2009,
+              "lights_point": 4,
+              "lights_directional": 1
+            }
+          }
+        },
+        "deltas": {
+          "gpu_span_ms": -0.34428000000000036,
+          "gpu_busy_ms": -0.17912000000000017,
+          "cpu_active_ms": -0.06010000000000204
+        },
+        "saving_fraction": 0.11526408827940873
+      },
+      {
+        "pair": 2,
+        "order": [
+          "deferred",
+          "forward"
+        ],
+        "modes": {
+          "deferred": {
+            "p95": {
+              "gpu_span_ms": 2.85488,
+              "gpu_busy_ms": 3.0451599999999996,
+              "cpu_active_ms": 1.5744999999999987,
+              "OpaqueRecords": 1.57848,
+              "DeferredResolve": 0.19884,
+              "shadow": 0.99244,
+              "output_transform": 0.2232
+            },
+            "counters": {
+              "triangles": 1840826,
+              "draw_calls": 3460,
+              "renderables_total": 2009,
+              "renderables_drawn": 2009,
+              "lights_point": 4,
+              "lights_directional": 1
+            }
+          },
+          "forward": {
+            "p95": {
+              "gpu_span_ms": 3.24488,
+              "gpu_busy_ms": 3.26784,
+              "cpu_active_ms": 1.6000000000000014,
+              "draw": 2.10456,
+              "shadow": 1.22808,
+              "output_transform": 0.06892
+            },
+            "counters": {
+              "triangles": 1840825,
+              "draw_calls": 3459,
+              "renderables_total": 2009,
+              "renderables_drawn": 2009,
+              "lights_point": 4,
+              "lights_directional": 1
+            }
+          }
+        },
+        "deltas": {
+          "gpu_span_ms": -0.3900000000000001,
+          "gpu_busy_ms": -0.22268000000000043,
+          "cpu_active_ms": -0.025500000000002743
+        },
+        "saving_fraction": 0.12018934444417054
+      },
+      {
+        "pair": 3,
+        "order": [
+          "forward",
+          "deferred"
+        ],
+        "modes": {
+          "forward": {
+            "p95": {
+              "gpu_span_ms": 3.23868,
+              "gpu_busy_ms": 3.2599600000000004,
+              "cpu_active_ms": 1.5896999999999988,
+              "draw": 2.13152,
+              "shadow": 1.21508,
+              "output_transform": 0.06904
+            },
+            "counters": {
+              "triangles": 1840825,
+              "draw_calls": 3459,
+              "renderables_total": 2009,
+              "renderables_drawn": 2009,
+              "lights_point": 4,
+              "lights_directional": 1
+            }
+          },
+          "deferred": {
+            "p95": {
+              "gpu_span_ms": 2.84944,
+              "gpu_busy_ms": 3.0458399999999997,
+              "cpu_active_ms": 1.6046999999999993,
+              "OpaqueRecords": 1.57716,
+              "DeferredResolve": 0.207,
+              "shadow": 1.20428,
+              "output_transform": 0.23192
+            },
+            "counters": {
+              "triangles": 1840826,
+              "draw_calls": 3460,
+              "renderables_total": 2009,
+              "renderables_drawn": 2009,
+              "lights_point": 4,
+              "lights_directional": 1
+            }
+          }
+        },
+        "deltas": {
+          "gpu_span_ms": -0.38924000000000003,
+          "gpu_busy_ms": -0.21412000000000075,
+          "cpu_active_ms": 0.015000000000000568
+        },
+        "saving_fraction": 0.12018476663331976
+      },
+      {
+        "pair": 4,
+        "order": [
+          "deferred",
+          "forward"
+        ],
+        "modes": {
+          "deferred": {
+            "p95": {
+              "gpu_span_ms": 2.85364,
+              "gpu_busy_ms": 3.04572,
+              "cpu_active_ms": 1.5577999999999985,
+              "OpaqueRecords": 1.54128,
+              "DeferredResolve": 0.19864,
+              "shadow": 1.20476,
+              "output_transform": 0.22324
+            },
+            "counters": {
+              "triangles": 1840826,
+              "draw_calls": 3460,
+              "renderables_total": 2009,
+              "renderables_drawn": 2009,
+              "lights_point": 4,
+              "lights_directional": 1
+            }
+          },
+          "forward": {
+            "p95": {
+              "gpu_span_ms": 3.17328,
+              "gpu_busy_ms": 3.1971600000000002,
+              "cpu_active_ms": 1.5951000000000004,
+              "draw": 2.07996,
+              "shadow": 1.16768,
+              "output_transform": 0.0678
+            },
+            "counters": {
+              "triangles": 1840825,
+              "draw_calls": 3459,
+              "renderables_total": 2009,
+              "renderables_drawn": 2009,
+              "lights_point": 4,
+              "lights_directional": 1
+            }
+          }
+        },
+        "deltas": {
+          "gpu_span_ms": -0.31964000000000015,
+          "gpu_busy_ms": -0.15144000000000002,
+          "cpu_active_ms": -0.03730000000000189
+        },
+        "saving_fraction": 0.10072858367367524
+      },
+      {
+        "pair": 5,
+        "order": [
+          "forward",
+          "deferred"
+        ],
+        "modes": {
+          "forward": {
+            "p95": {
+              "gpu_span_ms": 3.15012,
+              "gpu_busy_ms": 3.166,
+              "cpu_active_ms": 1.583400000000001,
+              "draw": 2.07968,
+              "shadow": 1.16904,
+              "output_transform": 0.0672
+            },
+            "counters": {
+              "triangles": 1840825,
+              "draw_calls": 3459,
+              "renderables_total": 2009,
+              "renderables_drawn": 2009,
+              "lights_point": 4,
+              "lights_directional": 1
+            }
+          },
+          "deferred": {
+            "p95": {
+              "gpu_span_ms": 2.83588,
+              "gpu_busy_ms": 3.0341199999999997,
+              "cpu_active_ms": 1.5792000000000002,
+              "OpaqueRecords": 1.55228,
+              "DeferredResolve": 0.20856,
+              "shadow": 1.1906,
+              "output_transform": 0.23216
+            },
+            "counters": {
+              "triangles": 1840826,
+              "draw_calls": 3460,
+              "renderables_total": 2009,
+              "renderables_drawn": 2009,
+              "lights_point": 4,
+              "lights_directional": 1
+            }
+          }
+        },
+        "deltas": {
+          "gpu_span_ms": -0.31423999999999985,
+          "gpu_busy_ms": -0.13188000000000022,
+          "cpu_active_ms": -0.00420000000000087
+        },
+        "saving_fraction": 0.0997549299709217
+      }
+    ],
+    "48": [
+      {
+        "pair": 1,
+        "order": [
+          "forward",
+          "deferred"
+        ],
+        "modes": {
+          "forward": {
+            "p95": {
+              "gpu_span_ms": 6.60868,
+              "gpu_busy_ms": 6.6754,
+              "cpu_active_ms": 1.6033999999999988,
+              "draw": 5.58064,
+              "shadow": 1.16292,
+              "output_transform": 0.12656
+            },
+            "counters": {
+              "triangles": 1840825,
+              "draw_calls": 3459,
+              "renderables_total": 2009,
+              "renderables_drawn": 2009,
+              "lights_point": 48,
+              "lights_directional": 1
+            }
+          },
+          "deferred": {
+            "p95": {
+              "gpu_span_ms": 3.43152,
+              "gpu_busy_ms": 4.2444,
+              "cpu_active_ms": 1.5711000000000013,
+              "OpaqueRecords": 1.57144,
+              "DeferredResolve": 0.8236,
+              "shadow": 1.15164,
+              "output_transform": 0.8476
+            },
+            "counters": {
+              "triangles": 1840826,
+              "draw_calls": 3460,
+              "renderables_total": 2009,
+              "renderables_drawn": 2009,
+              "lights_point": 48,
+              "lights_directional": 1
+            }
+          }
+        },
+        "deltas": {
+          "gpu_span_ms": -3.1771599999999998,
+          "gpu_busy_ms": -2.431,
+          "cpu_active_ms": -0.03229999999999755
+        },
+        "saving_fraction": 0.4807556123159239
+      },
+      {
+        "pair": 2,
+        "order": [
+          "deferred",
+          "forward"
+        ],
+        "modes": {
+          "deferred": {
+            "p95": {
+              "gpu_span_ms": 3.25552,
+              "gpu_busy_ms": 4.06228,
+              "cpu_active_ms": 1.5919000000000025,
+              "OpaqueRecords": 1.5368,
+              "DeferredResolve": 0.81388,
+              "shadow": 0.969,
+              "output_transform": 0.83788
+            },
+            "counters": {
+              "triangles": 1840826,
+              "draw_calls": 3460,
+              "renderables_total": 2009,
+              "renderables_drawn": 2009,
+              "lights_point": 48,
+              "lights_directional": 1
+            }
+          },
+          "forward": {
+            "p95": {
+              "gpu_span_ms": 6.4788,
+              "gpu_busy_ms": 6.555840000000001,
+              "cpu_active_ms": 1.6053999999999995,
+              "draw": 5.58032,
+              "shadow": 0.94048,
+              "output_transform": 0.12808
+            },
+            "counters": {
+              "triangles": 1840825,
+              "draw_calls": 3459,
+              "renderables_total": 2009,
+              "renderables_drawn": 2009,
+              "lights_point": 48,
+              "lights_directional": 1
+            }
+          }
+        },
+        "deltas": {
+          "gpu_span_ms": -3.2232799999999995,
+          "gpu_busy_ms": -2.4935600000000004,
+          "cpu_active_ms": -0.013499999999996959
+        },
+        "saving_fraction": 0.49751188491695986
+      },
+      {
+        "pair": 3,
+        "order": [
+          "forward",
+          "deferred"
+        ],
+        "modes": {
+          "forward": {
+            "p95": {
+              "gpu_span_ms": 6.45864,
+              "gpu_busy_ms": 6.52632,
+              "cpu_active_ms": 1.5833000000000013,
+              "draw": 5.57828,
+              "shadow": 0.9392,
+              "output_transform": 0.12628
+            },
+            "counters": {
+              "triangles": 1840825,
+              "draw_calls": 3459,
+              "renderables_total": 2009,
+              "renderables_drawn": 2009,
+              "lights_point": 48,
+              "lights_directional": 1
+            }
+          },
+          "deferred": {
+            "p95": {
+              "gpu_span_ms": 3.24104,
+              "gpu_busy_ms": 4.06188,
+              "cpu_active_ms": 1.5840000000000014,
+              "OpaqueRecords": 1.50612,
+              "DeferredResolve": 0.82316,
+              "shadow": 0.97044,
+              "output_transform": 0.84752
+            },
+            "counters": {
+              "triangles": 1840826,
+              "draw_calls": 3460,
+              "renderables_total": 2009,
+              "renderables_drawn": 2009,
+              "lights_point": 48,
+              "lights_directional": 1
+            }
+          }
+        },
+        "deltas": {
+          "gpu_span_ms": -3.2176,
+          "gpu_busy_ms": -2.4644399999999997,
+          "cpu_active_ms": 0.000700000000000145
+        },
+        "saving_fraction": 0.4981853764879294
+      },
+      {
+        "pair": 4,
+        "order": [
+          "deferred",
+          "forward"
+        ],
+        "modes": {
+          "deferred": {
+            "p95": {
+              "gpu_span_ms": 3.4686,
+              "gpu_busy_ms": 4.27424,
+              "cpu_active_ms": 1.5776999999999983,
+              "OpaqueRecords": 1.51648,
+              "DeferredResolve": 0.81468,
+              "shadow": 1.21248,
+              "output_transform": 0.83896
+            },
+            "counters": {
+              "triangles": 1840826,
+              "draw_calls": 3460,
+              "renderables_total": 2009,
+              "renderables_drawn": 2009,
+              "lights_point": 48,
+              "lights_directional": 1
+            }
+          },
+          "forward": {
+            "p95": {
+              "gpu_span_ms": 6.65296,
+              "gpu_busy_ms": 6.7304,
+              "cpu_active_ms": 1.6274999999999995,
+              "draw": 5.56804,
+              "shadow": 1.20704,
+              "output_transform": 0.12568
+            },
+            "counters": {
+              "triangles": 1840825,
+              "draw_calls": 3459,
+              "renderables_total": 2009,
+              "renderables_drawn": 2009,
+              "lights_point": 48,
+              "lights_directional": 1
+            }
+          }
+        },
+        "deltas": {
+          "gpu_span_ms": -3.1843600000000003,
+          "gpu_busy_ms": -2.4561600000000006,
+          "cpu_active_ms": -0.04980000000000118
+        },
+        "saving_fraction": 0.47863807989225854
+      },
+      {
+        "pair": 5,
+        "order": [
+          "forward",
+          "deferred"
+        ],
+        "modes": {
+          "forward": {
+            "p95": {
+              "gpu_span_ms": 6.61924,
+              "gpu_busy_ms": 6.69564,
+              "cpu_active_ms": 1.6228000000000016,
+              "draw": 5.57968,
+              "shadow": 1.18296,
+              "output_transform": 0.12712
+            },
+            "counters": {
+              "triangles": 1840825,
+              "draw_calls": 3459,
+              "renderables_total": 2009,
+              "renderables_drawn": 2009,
+              "lights_point": 48,
+              "lights_directional": 1
+            }
+          },
+          "deferred": {
+            "p95": {
+              "gpu_span_ms": 3.44176,
+              "gpu_busy_ms": 4.24952,
+              "cpu_active_ms": 1.583400000000001,
+              "OpaqueRecords": 1.511,
+              "DeferredResolve": 0.82204,
+              "shadow": 1.18744,
+              "output_transform": 0.84656
+            },
+            "counters": {
+              "triangles": 1840826,
+              "draw_calls": 3460,
+              "renderables_total": 2009,
+              "renderables_drawn": 2009,
+              "lights_point": 48,
+              "lights_directional": 1
+            }
+          }
+        },
+        "deltas": {
+          "gpu_span_ms": -3.1774799999999996,
+          "gpu_busy_ms": -2.4461199999999996,
+          "cpu_active_ms": -0.039400000000000546
+        },
+        "saving_fraction": 0.48003698309775744
+      }
+    ]
+  },
+  "rawSeriesDirectory": "D:\\bistro-deferred-opaque\\pairs",
+  "runReceipts": {
+    "02-1-deferred-receipt.json": {
+      "command": [
+        "D:\\a177b\\src\\runtime\\Release\\atlantis_deferred_opaque_probe.exe",
+        "--probe-deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "D:\\bistro-deferred-opaque\\pairs\\02-1-deferred.json"
+      ],
+      "fixture": "02",
+      "mode": "deferred",
+      "start_epoch": 1796748583.056352,
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "raw_sha256": "4bd846ed942226378c26827efaa304c20b7d03c996f45d78d8afc64dddd187b4",
+      "end_epoch": 1796748593.2614548
+    },
+    "02-1-forward-receipt.json": {
+      "command": [
+        "D:\\a177b\\src\\runtime\\Release\\atlantis_deferred_opaque_probe.exe",
+        "--probe-forward",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "D:\\bistro-deferred-opaque\\pairs\\02-1-forward.json"
+      ],
+      "fixture": "02",
+      "mode": "forward",
+      "start_epoch": 1796748572.9452548,
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "raw_sha256": "276c13efb01a8b10ea667fae7b46372baa3b16e5cb24dcbf5c198da574ebaa8a",
+      "end_epoch": 1796748583.056352
+    },
+    "02-2-deferred-receipt.json": {
+      "command": [
+        "D:\\a177b\\src\\runtime\\Release\\atlantis_deferred_opaque_probe.exe",
+        "--probe-deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "D:\\bistro-deferred-opaque\\pairs\\02-2-deferred.json"
+      ],
+      "fixture": "02",
+      "mode": "deferred",
+      "start_epoch": 1796748593.262455,
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "raw_sha256": "c980ac64bdeabb3ba21b02bae2b52ccdac70b2a86f998d331ad9cbeac9981d8d",
+      "end_epoch": 1796748603.393135
+    },
+    "02-2-forward-receipt.json": {
+      "command": [
+        "D:\\a177b\\src\\runtime\\Release\\atlantis_deferred_opaque_probe.exe",
+        "--probe-forward",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "D:\\bistro-deferred-opaque\\pairs\\02-2-forward.json"
+      ],
+      "fixture": "02",
+      "mode": "forward",
+      "start_epoch": 1796748603.3951354,
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "raw_sha256": "fb7e337cf6a2e948d0e0c1b3ce472f86cca5cefedb870e0278e5c7e8e5f80fad",
+      "end_epoch": 1796748613.5046263
+    },
+    "02-3-deferred-receipt.json": {
+      "command": [
+        "D:\\a177b\\src\\runtime\\Release\\atlantis_deferred_opaque_probe.exe",
+        "--probe-deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "D:\\bistro-deferred-opaque\\pairs\\02-3-deferred.json"
+      ],
+      "fixture": "02",
+      "mode": "deferred",
+      "start_epoch": 1796748623.6508663,
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "raw_sha256": "439ce029deaf55701a821cb00c4cc0ccf73263398cee26deaa7c8af83aafe948",
+      "end_epoch": 1796748633.7604704
+    },
+    "02-3-forward-receipt.json": {
+      "command": [
+        "D:\\a177b\\src\\runtime\\Release\\atlantis_deferred_opaque_probe.exe",
+        "--probe-forward",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "D:\\bistro-deferred-opaque\\pairs\\02-3-forward.json"
+      ],
+      "fixture": "02",
+      "mode": "forward",
+      "start_epoch": 1796748613.5056262,
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "raw_sha256": "c13261c9241a42bd87288e8f30bdebce05dcc53d3b903ba56efd73bcadff525a",
+      "end_epoch": 1796748623.6508663
+    },
+    "02-4-deferred-receipt.json": {
+      "command": [
+        "D:\\a177b\\src\\runtime\\Release\\atlantis_deferred_opaque_probe.exe",
+        "--probe-deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "D:\\bistro-deferred-opaque\\pairs\\02-4-deferred.json"
+      ],
+      "fixture": "02",
+      "mode": "deferred",
+      "start_epoch": 1796748633.7614706,
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "raw_sha256": "13b1923d28d160df9b2b26c9440c521b5c00590e5e46119259c82283867bdf17",
+      "end_epoch": 1796748643.871603
+    },
+    "02-4-forward-receipt.json": {
+      "command": [
+        "D:\\a177b\\src\\runtime\\Release\\atlantis_deferred_opaque_probe.exe",
+        "--probe-forward",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "D:\\bistro-deferred-opaque\\pairs\\02-4-forward.json"
+      ],
+      "fixture": "02",
+      "mode": "forward",
+      "start_epoch": 1796748643.8721113,
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "raw_sha256": "4db152d478b5d47c5dfb47b3ac7408cb6980c83ce5c2cf6000fd7af3f102127b",
+      "end_epoch": 1796748653.9939795
+    },
+    "02-5-deferred-receipt.json": {
+      "command": [
+        "D:\\a177b\\src\\runtime\\Release\\atlantis_deferred_opaque_probe.exe",
+        "--probe-deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "D:\\bistro-deferred-opaque\\pairs\\02-5-deferred.json"
+      ],
+      "fixture": "02",
+      "mode": "deferred",
+      "start_epoch": 1796748664.1150095,
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "raw_sha256": "1e67a2826b4b6af8f34461bb92ddef27ddc7156aa7b12e6b829292f519f3cf8c",
+      "end_epoch": 1796748674.2436724
+    },
+    "02-5-forward-receipt.json": {
+      "command": [
+        "D:\\a177b\\src\\runtime\\Release\\atlantis_deferred_opaque_probe.exe",
+        "--probe-forward",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "D:\\bistro-deferred-opaque\\pairs\\02-5-forward.json"
+      ],
+      "fixture": "02",
+      "mode": "forward",
+      "start_epoch": 1796748653.9949794,
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "raw_sha256": "3a9aa47e4481ffca22beea76c5db8d98afb6984fda3d1958e607b3094543b9ea",
+      "end_epoch": 1796748664.1140099
+    },
+    "04-1-deferred-receipt.json": {
+      "command": [
+        "D:\\a177b\\src\\runtime\\Release\\atlantis_deferred_opaque_probe.exe",
+        "--probe-deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "D:\\bistro-deferred-opaque\\pairs\\04-1-deferred.json"
+      ],
+      "fixture": "04",
+      "mode": "deferred",
+      "start_epoch": 1796748682.3225954,
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "raw_sha256": "ba6307fb51eacb1ae5e90e2941ce66b14758936f36dd8c0c18e0ae3cfa32e3d7",
+      "end_epoch": 1796748690.3419797
+    },
+    "04-1-forward-receipt.json": {
+      "command": [
+        "D:\\a177b\\src\\runtime\\Release\\atlantis_deferred_opaque_probe.exe",
+        "--probe-forward",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "D:\\bistro-deferred-opaque\\pairs\\04-1-forward.json"
+      ],
+      "fixture": "04",
+      "mode": "forward",
+      "start_epoch": 1796748674.2446723,
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "raw_sha256": "681e3946294d5e82ab224fa3d9c85da60d04473a1ea7499373ab523ce938dff8",
+      "end_epoch": 1796748682.3215952
+    },
+    "04-2-deferred-receipt.json": {
+      "command": [
+        "D:\\a177b\\src\\runtime\\Release\\atlantis_deferred_opaque_probe.exe",
+        "--probe-deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "D:\\bistro-deferred-opaque\\pairs\\04-2-deferred.json"
+      ],
+      "fixture": "04",
+      "mode": "deferred",
+      "start_epoch": 1796748690.3429804,
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "raw_sha256": "2dca829546d7bffe9f681d206e5ca0232134cd790e865a515a722a52f4eda137",
+      "end_epoch": 1796748698.3135076
+    },
+    "04-2-forward-receipt.json": {
+      "command": [
+        "D:\\a177b\\src\\runtime\\Release\\atlantis_deferred_opaque_probe.exe",
+        "--probe-forward",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "D:\\bistro-deferred-opaque\\pairs\\04-2-forward.json"
+      ],
+      "fixture": "04",
+      "mode": "forward",
+      "start_epoch": 1796748698.314508,
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "raw_sha256": "cbf4927b86098b3d1e88d7ceae503bf5c0d753139100217e06e14745d759f0c5",
+      "end_epoch": 1796748706.3089223
+    },
+    "04-3-deferred-receipt.json": {
+      "command": [
+        "D:\\a177b\\src\\runtime\\Release\\atlantis_deferred_opaque_probe.exe",
+        "--probe-deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "D:\\bistro-deferred-opaque\\pairs\\04-3-deferred.json"
+      ],
+      "fixture": "04",
+      "mode": "deferred",
+      "start_epoch": 1796748714.2766533,
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "raw_sha256": "71f0f0eb081f7555c2c9273180b500f0a43e0970e96d23ac9bb55d4700122522",
+      "end_epoch": 1796748722.2554572
+    },
+    "04-3-forward-receipt.json": {
+      "command": [
+        "D:\\a177b\\src\\runtime\\Release\\atlantis_deferred_opaque_probe.exe",
+        "--probe-forward",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "D:\\bistro-deferred-opaque\\pairs\\04-3-forward.json"
+      ],
+      "fixture": "04",
+      "mode": "forward",
+      "start_epoch": 1796748706.3099225,
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "raw_sha256": "f2140ee531b453ee61de8e6f6c31ad4e8afd265676bbc7ef4c3b62028c5bd821",
+      "end_epoch": 1796748714.2766533
+    },
+    "04-4-deferred-receipt.json": {
+      "command": [
+        "D:\\a177b\\src\\runtime\\Release\\atlantis_deferred_opaque_probe.exe",
+        "--probe-deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "D:\\bistro-deferred-opaque\\pairs\\04-4-deferred.json"
+      ],
+      "fixture": "04",
+      "mode": "deferred",
+      "start_epoch": 1796748722.2564576,
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "raw_sha256": "64327f2199535410cbfc530a39e7c4146406a6a438168597fce5cdd07bb0de82",
+      "end_epoch": 1796748730.2219007
+    },
+    "04-4-forward-receipt.json": {
+      "command": [
+        "D:\\a177b\\src\\runtime\\Release\\atlantis_deferred_opaque_probe.exe",
+        "--probe-forward",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "D:\\bistro-deferred-opaque\\pairs\\04-4-forward.json"
+      ],
+      "fixture": "04",
+      "mode": "forward",
+      "start_epoch": 1796748730.2219007,
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "raw_sha256": "dadcd4616907e3aa6c7a54fbfad892a60c1e312eac6ba2fbb4e32a896a0e8ad9",
+      "end_epoch": 1796748738.1769764
+    },
+    "04-5-deferred-receipt.json": {
+      "command": [
+        "D:\\a177b\\src\\runtime\\Release\\atlantis_deferred_opaque_probe.exe",
+        "--probe-deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "D:\\bistro-deferred-opaque\\pairs\\04-5-deferred.json"
+      ],
+      "fixture": "04",
+      "mode": "deferred",
+      "start_epoch": 1796748746.138256,
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "raw_sha256": "f0f3ffbbf54285036070747a2f1a191fe0e5756b08e4310138728688940c52b6",
+      "end_epoch": 1796748754.109581
+    },
+    "04-5-forward-receipt.json": {
+      "command": [
+        "D:\\a177b\\src\\runtime\\Release\\atlantis_deferred_opaque_probe.exe",
+        "--probe-forward",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "D:\\bistro-deferred-opaque\\pairs\\04-5-forward.json"
+      ],
+      "fixture": "04",
+      "mode": "forward",
+      "start_epoch": 1796748738.1779764,
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "raw_sha256": "d4caed92742ea1e1b273d4faaf18a3c1889f34fd34f535421c2e8080ce892a5a",
+      "end_epoch": 1796748746.1372561
+    },
+    "48-1-deferred-receipt.json": {
+      "command": [
+        "D:\\a177b\\src\\runtime\\Release\\atlantis_deferred_opaque_probe.exe",
+        "--probe-deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "D:\\bistro-deferred-opaque\\pairs\\48-1-deferred.json"
+      ],
+      "fixture": "48",
+      "mode": "deferred",
+      "start_epoch": 1796748762.082989,
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "raw_sha256": "9265d96ddd0ac6bfaec650e66072a9f23884156816bda0dab672549688559686",
+      "end_epoch": 1796748770.057577
+    },
+    "48-1-forward-receipt.json": {
+      "command": [
+        "D:\\a177b\\src\\runtime\\Release\\atlantis_deferred_opaque_probe.exe",
+        "--probe-forward",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "D:\\bistro-deferred-opaque\\pairs\\48-1-forward.json"
+      ],
+      "fixture": "48",
+      "mode": "forward",
+      "start_epoch": 1796748754.112582,
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "raw_sha256": "f9cb26061976c2be9cce7bb31e1c85f8b0437c6945c8180760cfd07140731541",
+      "end_epoch": 1796748762.081989
+    },
+    "48-2-deferred-receipt.json": {
+      "command": [
+        "D:\\a177b\\src\\runtime\\Release\\atlantis_deferred_opaque_probe.exe",
+        "--probe-deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "D:\\bistro-deferred-opaque\\pairs\\48-2-deferred.json"
+      ],
+      "fixture": "48",
+      "mode": "deferred",
+      "start_epoch": 1796748770.0585947,
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "raw_sha256": "adf2d5a77b8e63dca4026751f420066377e4075abfdce8ff321f09e6c9896ed5",
+      "end_epoch": 1796748778.0344603
+    },
+    "48-2-forward-receipt.json": {
+      "command": [
+        "D:\\a177b\\src\\runtime\\Release\\atlantis_deferred_opaque_probe.exe",
+        "--probe-forward",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "D:\\bistro-deferred-opaque\\pairs\\48-2-forward.json"
+      ],
+      "fixture": "48",
+      "mode": "forward",
+      "start_epoch": 1796748778.0344603,
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "raw_sha256": "ccd4f2234f15f52863a85cdebd60f011440577a94333086e58c04acce54664fc",
+      "end_epoch": 1796748786.0041177
+    },
+    "48-3-deferred-receipt.json": {
+      "command": [
+        "D:\\a177b\\src\\runtime\\Release\\atlantis_deferred_opaque_probe.exe",
+        "--probe-deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "D:\\bistro-deferred-opaque\\pairs\\48-3-deferred.json"
+      ],
+      "fixture": "48",
+      "mode": "deferred",
+      "start_epoch": 1796748793.9839404,
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "raw_sha256": "0c25c8e5e5f3fd3feb6021b84a1fa9e219f4bad95f5aac383b025f9372690da2",
+      "end_epoch": 1796748801.9833376
+    },
+    "48-3-forward-receipt.json": {
+      "command": [
+        "D:\\a177b\\src\\runtime\\Release\\atlantis_deferred_opaque_probe.exe",
+        "--probe-forward",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "D:\\bistro-deferred-opaque\\pairs\\48-3-forward.json"
+      ],
+      "fixture": "48",
+      "mode": "forward",
+      "start_epoch": 1796748786.0051177,
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "raw_sha256": "d898ab1bef110de799635c4ee855f8958f78ad2290c63f4e9bcd3e566ab34cf9",
+      "end_epoch": 1796748793.9829402
+    },
+    "48-4-deferred-receipt.json": {
+      "command": [
+        "D:\\a177b\\src\\runtime\\Release\\atlantis_deferred_opaque_probe.exe",
+        "--probe-deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "D:\\bistro-deferred-opaque\\pairs\\48-4-deferred.json"
+      ],
+      "fixture": "48",
+      "mode": "deferred",
+      "start_epoch": 1796748801.9843378,
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "raw_sha256": "b0da4eee2df4e074b56926c13b7fee18012aeabbf163b30cb94cb7d248e025a0",
+      "end_epoch": 1796748809.9580104
+    },
+    "48-4-forward-receipt.json": {
+      "command": [
+        "D:\\a177b\\src\\runtime\\Release\\atlantis_deferred_opaque_probe.exe",
+        "--probe-forward",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "D:\\bistro-deferred-opaque\\pairs\\48-4-forward.json"
+      ],
+      "fixture": "48",
+      "mode": "forward",
+      "start_epoch": 1796748809.9580104,
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "raw_sha256": "fb4833c75a43268bf6aa4734e77f606b51ff34d83792eda0b6328ee9f96895e3",
+      "end_epoch": 1796748817.9289112
+    },
+    "48-5-deferred-receipt.json": {
+      "command": [
+        "D:\\a177b\\src\\runtime\\Release\\atlantis_deferred_opaque_probe.exe",
+        "--probe-deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "D:\\bistro-deferred-opaque\\pairs\\48-5-deferred.json"
+      ],
+      "fixture": "48",
+      "mode": "deferred",
+      "start_epoch": 1796748825.920194,
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "raw_sha256": "02df228a195dc16c415e90641d130f39169d94b6bdcc001b0f88f77bc26e7a57",
+      "end_epoch": 1796748833.8828619
+    },
+    "48-5-forward-receipt.json": {
+      "command": [
+        "D:\\a177b\\src\\runtime\\Release\\atlantis_deferred_opaque_probe.exe",
+        "--probe-forward",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "D:\\bistro-deferred-opaque\\pairs\\48-5-forward.json"
+      ],
+      "fixture": "48",
+      "mode": "forward",
+      "start_epoch": 1796748817.9299114,
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "raw_sha256": "10cf80bfb6d540692818009e86a9f6e3596bc81629f41e383b3ff6ac354a6f19",
+      "end_epoch": 1796748825.920194
+    },
+    "preheat-receipt.json": {
+      "command": [
+        "D:\\a177b\\src\\runtime\\Release\\atlantis_deferred_opaque_probe.exe",
+        "--probe-forward",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "1",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "D:\\bistro-deferred-opaque\\pairs\\preheat.json",
+        "--warmup-seconds",
+        "60"
+      ],
+      "fixture": "02",
+      "mode": "forward",
+      "start_epoch": 1796748510.2958865,
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "raw_sha256": "2add881935beb2355c17f19c33e34e34c89fd6ac0711472d0b1cb3f1ad2aa2ce",
+      "end_epoch": 1796748572.9435318
+    }
+  }
+}

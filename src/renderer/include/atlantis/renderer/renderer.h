@@ -21,6 +21,10 @@
 
 namespace atlantis::renderer {
 
+#ifdef ATLANTIS_OPAQUE_PROBE
+struct OpaqueProbeInput;
+#endif
+
 // Plan 0066 P3 (ADR-0133 D3, extending ADR-0022): the states drawFrame() left
 // its colour target and its depth Texture in, as its execute() reported them.
 // A later graph that continues either (the Viewport overlay) binds it with
@@ -296,7 +300,11 @@ class Renderer {
                  const AmbientOcclusionInput* ambientOcclusion = nullptr,
                          const TemporalAntialiasingInput* temporal = nullptr,
                          const ScreenSpaceDiffuseGiInput* diffuseGi = nullptr, const LookLutOutput* lookLut = nullptr,
-                         const DepthOfFieldInput* depthOfField = nullptr);
+                         const DepthOfFieldInput* depthOfField = nullptr
+#ifdef ATLANTIS_OPAQUE_PROBE
+                 , const OpaqueProbeInput* opaqueProbe = nullptr
+#endif
+                 );
 
   // Records a capture-only color and depth pass, leaving color ready for readback.
   // The caller owns and settles the command list and its bindings (ADR-0194).

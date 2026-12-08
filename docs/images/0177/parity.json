@@ -1,0 +1,1111 @@
+{
+  "02": {
+    "d32": {
+      "count": 0,
+      "firstXY": null
+    },
+    "coverage": {
+      "count": 0,
+      "firstXY": null
+    },
+    "forwardAlphaRange": [
+      0.0,
+      1.0
+    ],
+    "deferredAlphaRange": [
+      1.0,
+      1.0
+    ],
+    "classValues": {
+      "2.0": 2073600
+    },
+    "auxNonzeroAtClear": {
+      "shading": 0,
+      "payload": 0
+    },
+    "outputP99": 2.0,
+    "outputMax": 156,
+    "outputChanged": {
+      "count": 346273,
+      "firstXY": [
+        2,
+        0
+      ]
+    },
+    "maxErrorXY": [
+      763,
+      702
+    ],
+    "errorAboveTwo": {
+      "count": 1701,
+      "firstXY": [
+        184,
+        1
+      ]
+    },
+    "regions": {
+      "blue paint": {
+        "roi": [
+          1666,
+          846,
+          1726,
+          889
+        ],
+        "coverage": 2580,
+        "referenceY": 0.031982449069060094,
+        "candidateY": 0.03198629304324009,
+        "brightCount": 2580,
+        "darkCount": 0,
+        "brightMedian": 0.0005484693264325203,
+        "brightP95": 0.001697555140120814,
+        "darkP95": null
+      },
+      "shadow road": {
+        "roi": [
+          1130,
+          815,
+          1195,
+          854
+        ],
+        "coverage": 2535,
+        "referenceY": 0.009553183182334524,
+        "candidateY": 0.009559027669932949,
+        "brightCount": 0,
+        "darkCount": 2535,
+        "brightMedian": null,
+        "brightP95": null,
+        "darkP95": 1.5840148925782768e-05
+      },
+      "sunlit stone": {
+        "roi": [
+          111,
+          742,
+          146,
+          755
+        ],
+        "coverage": 455,
+        "referenceY": 0.30148557088663286,
+        "candidateY": 0.30126559133005665,
+        "brightCount": 455,
+        "darkCount": 0,
+        "brightMedian": 0.0007556125959108514,
+        "brightP95": 0.0015252702608197842,
+        "darkP95": null
+      },
+      "menu face": {
+        "roi": [
+          608,
+          600,
+          683,
+          721
+        ],
+        "coverage": 9075,
+        "referenceY": 0.00503640810879794,
+        "candidateY": 0.005033327312711185,
+        "brightCount": 0,
+        "darkCount": 9075,
+        "brightMedian": null,
+        "brightP95": null,
+        "darkP95": 6.558227539062503e-06
+      }
+    },
+    "events": {
+      "forward": {
+        "shadow": 2675,
+        "depthforward": 43339,
+        "final": 43354
+      },
+      "deferred": {
+        "shadow": 1962,
+        "records": 34897,
+        "opaque": 34921,
+        "final": 34935
+      }
+    },
+    "nonFinite": 0
+  },
+  "04": {
+    "d32": {
+      "count": 0,
+      "firstXY": null
+    },
+    "coverage": {
+      "count": 0,
+      "firstXY": null
+    },
+    "forwardAlphaRange": [
+      0.98583984375,
+      1.0
+    ],
+    "deferredAlphaRange": [
+      1.0,
+      1.0
+    ],
+    "classValues": {
+      "1.0": 2073600
+    },
+    "auxNonzeroAtClear": {
+      "shading": 0,
+      "payload": 0
+    },
+    "outputP99": 1.0,
+    "outputMax": 53,
+    "outputChanged": {
+      "count": 184986,
+      "firstXY": [
+        20,
+        0
+      ]
+    },
+    "maxErrorXY": [
+      1182,
+      209
+    ],
+    "errorAboveTwo": {
+      "count": 211,
+      "firstXY": [
+        1614,
+        67
+      ]
+    },
+    "regions": {
+      "red wall": {
+        "roi": [
+          235,
+          109,
+          328,
+          155
+        ],
+        "coverage": 4278,
+        "referenceY": 0.09875938413173253,
+        "candidateY": 0.09875220304812823,
+        "brightCount": 4278,
+        "darkCount": 0,
+        "brightMedian": 0.0003170656565458864,
+        "brightP95": 0.000934778738336631,
+        "darkP95": null
+      },
+      "wood bar": {
+        "roi": [
+          925,
+          585,
+          975,
+          714
+        ],
+        "coverage": 6450,
+        "referenceY": 0.05816843750283884,
+        "candidateY": 0.058078661447451094,
+        "brightCount": 6450,
+        "darkCount": 0,
+        "brightMedian": 0.0015398630577874613,
+        "brightP95": 0.0023163803043229304,
+        "darkP95": null
+      },
+      "white foreground plate": {
+        "roi": [
+          430,
+          951,
+          478,
+          977
+        ],
+        "coverage": 1248,
+        "referenceY": 1.4059768380972055,
+        "candidateY": 1.4059808714255309,
+        "brightCount": 1248,
+        "darkCount": 0,
+        "brightMedian": 0.0,
+        "brightP95": 0.0006455566802662836,
+        "darkP95": null
+      },
+      "tile floor": {
+        "roi": [
+          243,
+          702,
+          302,
+          753
+        ],
+        "coverage": 3009,
+        "referenceY": 0.17720613393786736,
+        "candidateY": 0.17721282343967446,
+        "brightCount": 3009,
+        "darkCount": 0,
+        "brightMedian": 0.0001210107574350401,
+        "brightP95": 0.0007759032572754926,
+        "darkP95": null
+      }
+    },
+    "events": {
+      "forward": {
+        "shadow": 715,
+        "depthforward": 24452,
+        "final": 24467
+      },
+      "deferred": {
+        "shadow": 645,
+        "records": 22654,
+        "opaque": 22676,
+        "final": 22690
+      }
+    },
+    "nonFinite": 0,
+    "witness": {
+      "opaqueRGBForward": [
+        0.08056640625,
+        0.05767822265625,
+        0.039764404296875
+      ],
+      "opaqueRGBDeferred": [
+        0.0804443359375,
+        0.057586669921875,
+        0.0396728515625
+      ],
+      "shadingNormal": [
+        -0.6636712866667319,
+        -0.004147945541667074,
+        0.7480128460139625
+      ],
+      "d32": 0.9891612529754639,
+      "world": [
+        0.1446079135108806,
+        1.12979984958818,
+        -0.8229802394382634
+      ],
+      "cluster": 221,
+      "mask": "0xf",
+      "maskBitCount": 4,
+      "gpuPointCount": 4,
+      "pointCountPositive": 4,
+      "minNdotL": -0.6595804540480239,
+      "minAttenuation": 0.1403293600597575
+    }
+  },
+  "48": {
+    "d32": {
+      "count": 0,
+      "firstXY": null
+    },
+    "coverage": {
+      "count": 0,
+      "firstXY": null
+    },
+    "forwardAlphaRange": [
+      0.98583984375,
+      1.0
+    ],
+    "deferredAlphaRange": [
+      1.0,
+      1.0
+    ],
+    "classValues": {
+      "1.0": 2073600
+    },
+    "auxNonzeroAtClear": {
+      "shading": 0,
+      "payload": 0
+    },
+    "outputP99": 1.0,
+    "outputMax": 67,
+    "outputChanged": {
+      "count": 141071,
+      "firstXY": [
+        185,
+        0
+      ]
+    },
+    "maxErrorXY": [
+      1022,
+      187
+    ],
+    "errorAboveTwo": {
+      "count": 368,
+      "firstXY": [
+        1180,
+        72
+      ]
+    },
+    "regions": {
+      "red wall": {
+        "roi": [
+          235,
+          109,
+          328,
+          155
+        ],
+        "coverage": 4278,
+        "referenceY": 0.0,
+        "candidateY": 0.0,
+        "brightCount": 0,
+        "darkCount": 4278,
+        "brightMedian": null,
+        "brightP95": null,
+        "darkP95": 0.0
+      },
+      "wood bar": {
+        "roi": [
+          925,
+          585,
+          975,
+          714
+        ],
+        "coverage": 6450,
+        "referenceY": 0.1964627306125848,
+        "candidateY": 0.19621860268100472,
+        "brightCount": 6450,
+        "darkCount": 0,
+        "brightMedian": 0.001223734031244887,
+        "brightP95": 0.0019436156619720966,
+        "darkP95": null
+      },
+      "white foreground plate": {
+        "roi": [
+          430,
+          951,
+          478,
+          977
+        ],
+        "coverage": 1248,
+        "referenceY": 5.3064985242012215,
+        "candidateY": 5.306296282489482,
+        "brightCount": 1248,
+        "darkCount": 0,
+        "brightMedian": 0.0,
+        "brightP95": 0.0005255402108069462,
+        "darkP95": null
+      },
+      "tile floor": {
+        "roi": [
+          243,
+          702,
+          302,
+          753
+        ],
+        "coverage": 3009,
+        "referenceY": 0.05051460178891223,
+        "candidateY": 0.050561701613908265,
+        "brightCount": 2896,
+        "darkCount": 113,
+        "brightMedian": 0.0008758843000190662,
+        "brightP95": 0.002021190633189108,
+        "darkP95": 4.467468261718649e-05
+      }
+    },
+    "events": {
+      "forward": {
+        "shadow": 715,
+        "depthforward": 24452,
+        "final": 24467
+      },
+      "deferred": {
+        "shadow": 645,
+        "records": 22654,
+        "opaque": 22676,
+        "final": 22690
+      }
+    },
+    "nonFinite": 0,
+    "witness": {
+      "opaqueRGBForward": [
+        0.27197265625,
+        0.1966552734375,
+        0.13720703125
+      ],
+      "opaqueRGBDeferred": [
+        0.271728515625,
+        0.1962890625,
+        0.136962890625
+      ],
+      "shadingNormal": [
+        -0.6636712866667319,
+        -0.004147945541667074,
+        0.7480128460139625
+      ],
+      "d32": 0.9891612529754639,
+      "world": [
+        0.1446079135108806,
+        1.12979984958818,
+        -0.8229802394382634
+      ],
+      "cluster": 221,
+      "mask": "0xffffffffffff",
+      "maskBitCount": 48,
+      "gpuPointCount": 48,
+      "pointCountPositive": 48,
+      "minNdotL": 0.44133496327482047,
+      "minAttenuation": 0.1592533697737778
+    }
+  },
+  "48-off": {
+    "d32": {
+      "count": 0,
+      "firstXY": null
+    },
+    "coverage": {
+      "count": 0,
+      "firstXY": null
+    },
+    "forwardAlphaRange": [
+      0.98583984375,
+      1.0
+    ],
+    "deferredAlphaRange": [
+      1.0,
+      1.0
+    ],
+    "classValues": {
+      "1.0": 2073600
+    },
+    "auxNonzeroAtClear": {
+      "shading": 0,
+      "payload": 0
+    },
+    "outputP99": 0.0,
+    "outputMax": 0,
+    "outputChanged": {
+      "count": 0,
+      "firstXY": null
+    },
+    "maxErrorXY": [
+      0,
+      0
+    ],
+    "errorAboveTwo": {
+      "count": 0,
+      "firstXY": null
+    },
+    "regions": {
+      "red wall": {
+        "roi": [
+          235,
+          109,
+          328,
+          155
+        ],
+        "coverage": 4278,
+        "referenceY": 0.0,
+        "candidateY": 0.0,
+        "brightCount": 0,
+        "darkCount": 4278,
+        "brightMedian": null,
+        "brightP95": null,
+        "darkP95": 0.0
+      },
+      "wood bar": {
+        "roi": [
+          925,
+          585,
+          975,
+          714
+        ],
+        "coverage": 6450,
+        "referenceY": 0.0,
+        "candidateY": 0.0,
+        "brightCount": 0,
+        "darkCount": 6450,
+        "brightMedian": null,
+        "brightP95": null,
+        "darkP95": 0.0
+      },
+      "white foreground plate": {
+        "roi": [
+          430,
+          951,
+          478,
+          977
+        ],
+        "coverage": 1248,
+        "referenceY": 0.0,
+        "candidateY": 0.0,
+        "brightCount": 0,
+        "darkCount": 1248,
+        "brightMedian": null,
+        "brightP95": null,
+        "darkP95": 0.0
+      },
+      "tile floor": {
+        "roi": [
+          243,
+          702,
+          302,
+          753
+        ],
+        "coverage": 3009,
+        "referenceY": 0.0,
+        "candidateY": 0.0,
+        "brightCount": 0,
+        "darkCount": 3009,
+        "brightMedian": null,
+        "brightP95": null,
+        "darkP95": 0.0
+      }
+    },
+    "events": {
+      "forward": {
+        "shadow": 715,
+        "depthforward": 24452,
+        "final": 24467
+      },
+      "deferred": {
+        "shadow": 645,
+        "records": 22654,
+        "opaque": 22676,
+        "final": 22690
+      }
+    },
+    "nonFinite": 0,
+    "witness": {
+      "opaqueRGBForward": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "opaqueRGBDeferred": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "shadingNormal": [
+        -0.6636712866667319,
+        -0.004147945541667074,
+        0.7480128460139625
+      ],
+      "d32": 0.9891612529754639,
+      "world": [
+        0.1446079135108806,
+        1.12979984958818,
+        -0.8229802394382634
+      ],
+      "cluster": 221,
+      "mask": "0x0",
+      "maskBitCount": 0,
+      "gpuPointCount": 48,
+      "pointCountPositive": 0,
+      "minNdotL": 0.44133496327482047,
+      "minAttenuation": 0.1592533697737778
+    }
+  },
+  "synthetic": {
+    "d32": {
+      "count": 0,
+      "firstXY": null
+    },
+    "coverage": {
+      "count": 0,
+      "firstXY": null
+    },
+    "forwardAlphaRange": [
+      0.5,
+      1.0
+    ],
+    "deferredAlphaRange": [
+      1.0,
+      1.0
+    ],
+    "classValues": {
+      "0.0": 1875929,
+      "1.0": 197671
+    },
+    "auxNonzeroAtClear": {
+      "shading": 0,
+      "payload": 0
+    },
+    "outputP99": 0.0,
+    "outputMax": 1,
+    "outputChanged": {
+      "count": 438,
+      "firstXY": [
+        965,
+        648
+      ]
+    },
+    "maxErrorXY": [
+      965,
+      648
+    ],
+    "errorAboveTwo": {
+      "count": 0,
+      "firstXY": null
+    },
+    "regions": {
+      "center": {
+        "roi": [
+          800,
+          400,
+          1100,
+          700
+        ],
+        "coverage": 42064,
+        "referenceY": 0.00023291892160896385,
+        "candidateY": 0.0002332439505581214,
+        "brightCount": 0,
+        "darkCount": 42064,
+        "brightMedian": null,
+        "brightP95": null,
+        "darkP95": 1.9073486328125e-06
+      }
+    },
+    "events": {
+      "forward": {
+        "shadow": 52,
+        "depthforward": 223,
+        "final": 238
+      },
+      "deferred": {
+        "shadow": 51,
+        "records": 208,
+        "opaque": 231,
+        "final": 245
+      }
+    },
+    "nonFinite": 0
+  },
+  "synthetic-point": {
+    "d32": {
+      "count": 0,
+      "firstXY": null
+    },
+    "coverage": {
+      "count": 0,
+      "firstXY": null
+    },
+    "forwardAlphaRange": [
+      0.5,
+      1.0
+    ],
+    "deferredAlphaRange": [
+      1.0,
+      1.0
+    ],
+    "classValues": {
+      "0.0": 1875929,
+      "1.0": 197671
+    },
+    "auxNonzeroAtClear": {
+      "shading": 0,
+      "payload": 0
+    },
+    "outputP99": 0.0,
+    "outputMax": 2,
+    "outputChanged": {
+      "count": 474,
+      "firstXY": [
+        965,
+        648
+      ]
+    },
+    "maxErrorXY": [
+      973,
+      763
+    ],
+    "errorAboveTwo": {
+      "count": 0,
+      "firstXY": null
+    },
+    "regions": {
+      "center": {
+        "roi": [
+          800,
+          400,
+          1100,
+          700
+        ],
+        "coverage": 42064,
+        "referenceY": 0.00023291892160896385,
+        "candidateY": 0.00023324395866562272,
+        "brightCount": 0,
+        "darkCount": 42064,
+        "brightMedian": null,
+        "brightP95": null,
+        "darkP95": 1.9073486328125e-06
+      }
+    },
+    "events": {
+      "forward": {
+        "shadow": 50,
+        "depthforward": 187,
+        "final": 202
+      },
+      "deferred": {
+        "shadow": 50,
+        "records": 178,
+        "opaque": 200,
+        "final": 214
+      }
+    },
+    "nonFinite": 0
+  },
+  "synthetic-point-off": {
+    "d32": {
+      "count": 0,
+      "firstXY": null
+    },
+    "coverage": {
+      "count": 0,
+      "firstXY": null
+    },
+    "forwardAlphaRange": [
+      0.5,
+      1.0
+    ],
+    "deferredAlphaRange": [
+      1.0,
+      1.0
+    ],
+    "classValues": {
+      "0.0": 1875929,
+      "1.0": 197671
+    },
+    "auxNonzeroAtClear": {
+      "shading": 0,
+      "payload": 0
+    },
+    "outputP99": 0.0,
+    "outputMax": 0,
+    "outputChanged": {
+      "count": 0,
+      "firstXY": null
+    },
+    "maxErrorXY": [
+      0,
+      0
+    ],
+    "errorAboveTwo": {
+      "count": 0,
+      "firstXY": null
+    },
+    "regions": {
+      "center": {
+        "roi": [
+          800,
+          400,
+          1100,
+          700
+        ],
+        "coverage": 42064,
+        "referenceY": 0.0,
+        "candidateY": 0.0,
+        "brightCount": 0,
+        "darkCount": 42064,
+        "brightMedian": null,
+        "brightP95": null,
+        "darkP95": 0.0
+      }
+    },
+    "events": {
+      "forward": {
+        "shadow": 50,
+        "depthforward": 187,
+        "final": 202
+      },
+      "deferred": {
+        "shadow": 50,
+        "records": 178,
+        "opaque": 200,
+        "final": 214
+      }
+    },
+    "nonFinite": 0
+  },
+  "synthetic-direction": {
+    "d32": {
+      "count": 0,
+      "firstXY": null
+    },
+    "coverage": {
+      "count": 0,
+      "firstXY": null
+    },
+    "forwardAlphaRange": [
+      0.5,
+      1.0
+    ],
+    "deferredAlphaRange": [
+      1.0,
+      1.0
+    ],
+    "classValues": {
+      "0.0": 1875929,
+      "1.0": 197671
+    },
+    "auxNonzeroAtClear": {
+      "shading": 0,
+      "payload": 0
+    },
+    "outputP99": 0.0,
+    "outputMax": 6,
+    "outputChanged": {
+      "count": 4787,
+      "firstXY": [
+        917,
+        289
+      ]
+    },
+    "maxErrorXY": [
+      965,
+      764
+    ],
+    "errorAboveTwo": {
+      "count": 1,
+      "firstXY": [
+        965,
+        764
+      ]
+    },
+    "regions": {
+      "center": {
+        "roi": [
+          800,
+          400,
+          1100,
+          700
+        ],
+        "coverage": 42064,
+        "referenceY": 0.20736070709721857,
+        "candidateY": 0.20745101876300565,
+        "brightCount": 41530,
+        "darkCount": 534,
+        "brightMedian": 0.000724112961622013,
+        "brightP95": 0.0013500857837815093,
+        "darkP95": 0.0
+      }
+    },
+    "events": {
+      "forward": {
+        "shadow": 50,
+        "depthforward": 187,
+        "final": 202
+      },
+      "deferred": {
+        "shadow": 50,
+        "records": 178,
+        "opaque": 200,
+        "final": 214
+      }
+    },
+    "nonFinite": 0
+  },
+  "synthetic-ibl": {
+    "d32": {
+      "count": 0,
+      "firstXY": null
+    },
+    "coverage": {
+      "count": 0,
+      "firstXY": null
+    },
+    "forwardAlphaRange": [
+      0.5,
+      1.0
+    ],
+    "deferredAlphaRange": [
+      1.0,
+      1.0
+    ],
+    "classValues": {
+      "0.0": 1875929,
+      "2.0": 197671
+    },
+    "auxNonzeroAtClear": {
+      "shading": 0,
+      "payload": 0
+    },
+    "outputP99": 0.0,
+    "outputMax": 1,
+    "outputChanged": {
+      "count": 672,
+      "firstXY": [
+        1020,
+        289
+      ]
+    },
+    "maxErrorXY": [
+      1020,
+      289
+    ],
+    "errorAboveTwo": {
+      "count": 0,
+      "firstXY": null
+    },
+    "regions": {
+      "center": {
+        "roi": [
+          800,
+          400,
+          1100,
+          700
+        ],
+        "coverage": 42064,
+        "referenceY": 0.02197760883618235,
+        "candidateY": 0.021978169008188258,
+        "brightCount": 21540,
+        "darkCount": 20524,
+        "brightMedian": 5.527833186122748e-05,
+        "brightP95": 0.0004521051501066941,
+        "darkP95": 2.9861450195315005e-06
+      }
+    },
+    "events": {
+      "forward": {
+        "shadow": 64,
+        "depthforward": 229,
+        "final": 244
+      },
+      "deferred": {
+        "shadow": 52,
+        "records": 180,
+        "opaque": 204,
+        "final": 218
+      }
+    },
+    "nonFinite": 0
+  },
+  "synthetic-ao": {
+    "d32": {
+      "count": 0,
+      "firstXY": null
+    },
+    "coverage": {
+      "count": 0,
+      "firstXY": null
+    },
+    "forwardAlphaRange": [
+      0.5,
+      1.0
+    ],
+    "deferredAlphaRange": [
+      1.0,
+      1.0
+    ],
+    "classValues": {
+      "0.0": 1875929,
+      "2.0": 197671
+    },
+    "auxNonzeroAtClear": {
+      "shading": 0,
+      "payload": 0
+    },
+    "outputP99": 0.0,
+    "outputMax": 2,
+    "outputChanged": {
+      "count": 16970,
+      "firstXY": [
+        961,
+        289
+      ]
+    },
+    "maxErrorXY": [
+      965,
+      764
+    ],
+    "errorAboveTwo": {
+      "count": 0,
+      "firstXY": null
+    },
+    "regions": {
+      "center": {
+        "roi": [
+          800,
+          400,
+          1100,
+          700
+        ],
+        "coverage": 42064,
+        "referenceY": 0.22933707508118534,
+        "candidateY": 0.229429637566244,
+        "brightCount": 41530,
+        "darkCount": 534,
+        "brightMedian": 0.0006903674560663059,
+        "brightP95": 0.0012378196296214893,
+        "darkP95": 2.986145019531067e-06
+      }
+    },
+    "events": {
+      "forward": {
+        "shadow": 71,
+        "depthforward": 237,
+        "final": 252
+      },
+      "deferred": {
+        "shadow": 102,
+        "records": 231,
+        "opaque": 255,
+        "final": 269
+      }
+    },
+    "nonFinite": 0
+  },
+  "synthetic-ao-off": {
+    "d32": {
+      "count": 0,
+      "firstXY": null
+    },
+    "coverage": {
+      "count": 0,
+      "firstXY": null
+    },
+    "forwardAlphaRange": [
+      0.5,
+      1.0
+    ],
+    "deferredAlphaRange": [
+      1.0,
+      1.0
+    ],
+    "classValues": {
+      "0.0": 1875929,
+      "2.0": 197671
+    },
+    "auxNonzeroAtClear": {
+      "shading": 0,
+      "payload": 0
+    },
+    "outputP99": 0.0,
+    "outputMax": 2,
+    "outputChanged": {
+      "count": 17022,
+      "firstXY": [
+        961,
+        289
+      ]
+    },
+    "maxErrorXY": [
+      965,
+      764
+    ],
+    "errorAboveTwo": {
+      "count": 0,
+      "firstXY": null
+    },
+    "regions": {
+      "center": {
+        "roi": [
+          800,
+          400,
+          1100,
+          700
+        ],
+        "coverage": 42064,
+        "referenceY": 0.22933707508118534,
+        "candidateY": 0.229429637566244,
+        "brightCount": 41530,
+        "darkCount": 534,
+        "brightMedian": 0.0006903674560663059,
+        "brightP95": 0.0012378196296214893,
+        "darkP95": 2.986145019531067e-06
+      }
+    },
+    "events": {
+      "forward": {
+        "shadow": 70,
+        "depthforward": 235,
+        "final": 250
+      },
+      "deferred": {
+        "shadow": 55,
+        "records": 183,
+        "opaque": 207,
+        "final": 221
+      }
+    },
+    "nonFinite": 0
+  }
+}

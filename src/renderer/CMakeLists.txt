@@ -43,3 +43,15 @@ target_compile_options(atlantis_renderer PRIVATE
 # Deliberately absent: Atlantis::Platform, Atlantis::VulkanBackend,
 # Vulkan::Vulkan -- linking any of these would itself be an
 # Acceptance-Criteria violation (Spec 0007), not merely undesirable.
+
+if(WIN32 AND ATLANTIS_BUILD_TESTS)
+  get_target_property(renderer_sources atlantis_renderer SOURCES)
+  get_target_property(renderer_links atlantis_renderer LINK_LIBRARIES)
+  get_target_property(renderer_options atlantis_renderer COMPILE_OPTIONS)
+  add_library(atlantis_renderer_opaque_probe STATIC EXCLUDE_FROM_ALL
+    ${renderer_sources} src/deferred_opaque_probe.cpp)
+  target_include_directories(atlantis_renderer_opaque_probe PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  target_compile_definitions(atlantis_renderer_opaque_probe PUBLIC ATLANTIS_OPAQUE_PROBE)
+  target_compile_options(atlantis_renderer_opaque_probe PRIVATE ${renderer_options})
+  target_link_libraries(atlantis_renderer_opaque_probe PUBLIC ${renderer_links})
+endif()

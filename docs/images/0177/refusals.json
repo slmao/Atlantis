@@ -1,0 +1,44 @@
+{
+  "unsupported-material": {
+    "exit": 2,
+    "reason": "unsupported opaque material",
+    "refused": true,
+    "validation_active": true,
+    "vulkan_errors": false,
+    "binary_sha256": "4a7e072ef87617d2354450f29eb16136c58b6988ebfedb90ca05ba3695d9b891",
+    "command": [
+      "D:\\a177b\\src\\runtime\\Release\\atlantis_deferred_opaque_probe.exe",
+      "--probe-deferred",
+      "--scene",
+      "bistro"
+    ]
+  },
+  "missing-resolve": {
+    "exit": 2,
+    "reason": "lighting resolve shader unavailable",
+    "refused": true,
+    "validation_active": true,
+    "vulkan_errors": false,
+    "binary_sha256": "4a7e072ef87617d2354450f29eb16136c58b6988ebfedb90ca05ba3695d9b891",
+    "command": [
+      "D:\\a177b\\src\\runtime\\Release\\atlantis_deferred_opaque_probe.exe",
+      "--probe-deferred",
+      "--scene",
+      "bistro"
+    ]
+  },
+  "allocation-after-two": {
+    "exit": 2,
+    "reason": "injected attachment 2 allocation failure",
+    "refused": true,
+    "validation_active": true,
+    "vulkan_errors": false,
+    "binary_sha256": "c4cf3840bb611cc4fb99f1ec31248bc137a51a2e8e0d9add529f4fcc12f483ad",
+    "command": [
+      "D:\\bistro-deferred-opaque\\refusals\\alloc-fault.exe",
+      "--probe-deferred",
+      "--scene",
+      "bistro"
+    ]
+  }
+}

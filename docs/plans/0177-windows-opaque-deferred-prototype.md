@@ -1,10 +1,10 @@
 # Plan 0177 — Windows opaque Deferred prototype
 
 - **Spec:** [Spec 0177](../specs/0177-windows-opaque-deferred-prototype.md)
-- **Status:** In Review
+- **Status:** Approved
 - **Author:** Codex
 - **Parent:** [Plan 0175, Slice 2A](0175-optional-deferred-rendering.md)
-- **Joint Human Review:** Pending
+- **Joint Human Review:** Maintainer joint approval of Spec and Plan 0177 in [PR #518](https://github.com/slmao/Atlantis/pull/518), merged with explicit Windows implementation and sampling authorization.
 
 ## Objective
 

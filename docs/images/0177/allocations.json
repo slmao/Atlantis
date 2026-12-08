@@ -1,0 +1,293 @@
+{
+  "02": {
+    "forward": {
+      "hdr_color": {
+        "id": "ResourceId::3573",
+        "name": "hdr_color",
+        "format": "R16G16B16A16_FLOAT",
+        "size": [
+          1920,
+          1080
+        ],
+        "file": "depthforward-0.raw",
+        "sha256": "6bb52fc5368f9c70d33cd3bc13b02566edb913c27f6b72e1c6b3a605d6591250",
+        "memory": "ResourceId::3574",
+        "bytes": 16809984
+      },
+      "depth": {
+        "id": "ResourceId::3569",
+        "name": "depth",
+        "format": "D32",
+        "size": [
+          1920,
+          1080
+        ],
+        "file": "depthforward-depth.raw",
+        "sha256": "69b41654da207b6d3b3bde017cefb325914dad6a0c7321c0f5b2884f7abb4831",
+        "memory": "ResourceId::3570",
+        "bytes": 9240592
+      }
+    },
+    "deferred": {
+      "opaque_surface": {
+        "id": "ResourceId::7305",
+        "name": "opaque_surface",
+        "format": "R16G16B16A16_FLOAT",
+        "size": [
+          1920,
+          1080
+        ],
+        "file": "records-0.raw",
+        "sha256": "51f8ab1debe969336b7b06e2cde71f4534cbaeb1fe143e892ece8a5c6df3eec8",
+        "memory": "ResourceId::7306",
+        "bytes": 16809984
+      },
+      "opaque_shading": {
+        "id": "ResourceId::7309",
+        "name": "opaque_shading",
+        "format": "R16G16B16A16_FLOAT",
+        "size": [
+          1920,
+          1080
+        ],
+        "file": "records-1.raw",
+        "sha256": "871f976f5488e99783f85f79f77393bd48efaa9c5d52ba08f6f7c366d8e5fa4c",
+        "memory": "ResourceId::7310",
+        "bytes": 16809984
+      },
+      "opaque_payload": {
+        "id": "ResourceId::7313",
+        "name": "opaque_payload",
+        "format": "R16G16B16A16_FLOAT",
+        "size": [
+          1920,
+          1080
+        ],
+        "file": "records-2.raw",
+        "sha256": "63b6079735926f5b45334ff56cec9680a57c19ae1a242280b7e7a48c0ba37c26",
+        "memory": "ResourceId::7314",
+        "bytes": 16809984
+      },
+      "opaque_probe_depth": {
+        "id": "ResourceId::7300",
+        "name": "opaque_probe_depth",
+        "format": "D32",
+        "size": [
+          1920,
+          1080
+        ],
+        "file": "records-depth.raw",
+        "sha256": "69b41654da207b6d3b3bde017cefb325914dad6a0c7321c0f5b2884f7abb4831",
+        "memory": "ResourceId::7301",
+        "bytes": 9240592
+      },
+      "hdr_color": {
+        "id": "ResourceId::3573",
+        "name": "hdr_color",
+        "format": "R16G16B16A16_FLOAT",
+        "size": [
+          1920,
+          1080
+        ],
+        "file": "opaque-0.raw",
+        "sha256": "7239c03d0fe6eea62c6a8513f6cc91e6b8efb1ae31a667d69a73cee85fdc89f9",
+        "memory": "ResourceId::3574",
+        "bytes": 16809984
+      }
+    }
+  },
+  "04": {
+    "forward": {
+      "hdr_color": {
+        "id": "ResourceId::1342",
+        "name": "hdr_color",
+        "format": "R16G16B16A16_FLOAT",
+        "size": [
+          1920,
+          1080
+        ],
+        "file": "depthforward-0.raw",
+        "sha256": "22265614dec73fa0f149723c54aabbb2db43eb9f22767504547a6782b6b47a5b",
+        "memory": "ResourceId::1343",
+        "bytes": 16809984
+      },
+      "depth": {
+        "id": "ResourceId::1338",
+        "name": "depth",
+        "format": "D32",
+        "size": [
+          1920,
+          1080
+        ],
+        "file": "depthforward-depth.raw",
+        "sha256": "ac89ca3cb342618c4a52ccd8e2ada81754bb19499615b22ec69ad968a5bccf47",
+        "memory": "ResourceId::1339",
+        "bytes": 9240592
+      }
+    },
+    "deferred": {
+      "opaque_surface": {
+        "id": "ResourceId::2671",
+        "name": "opaque_surface",
+        "format": "R16G16B16A16_FLOAT",
+        "size": [
+          1920,
+          1080
+        ],
+        "file": "records-0.raw",
+        "sha256": "a0feb58070167c69fe7445be6078be01d12bda4998c60a317e69d3c1cdc7dbef",
+        "memory": "ResourceId::2672",
+        "bytes": 16809984
+      },
+      "opaque_shading": {
+        "id": "ResourceId::2675",
+        "name": "opaque_shading",
+        "format": "R16G16B16A16_FLOAT",
+        "size": [
+          1920,
+          1080
+        ],
+        "file": "records-1.raw",
+        "sha256": "dd1bfa9b84be9a2c9d10905b916fbdbd552fd152950325cac039eb80b5f4eda5",
+        "memory": "ResourceId::2676",
+        "bytes": 16809984
+      },
+      "opaque_payload": {
+        "id": "ResourceId::2679",
+        "name": "opaque_payload",
+        "format": "R16G16B16A16_FLOAT",
+        "size": [
+          1920,
+          1080
+        ],
+        "file": "records-2.raw",
+        "sha256": "841941206bcb6633775e3675499c9e91de995de005f3d7b85c30ccc46d93b5b0",
+        "memory": "ResourceId::2680",
+        "bytes": 16809984
+      },
+      "opaque_probe_depth": {
+        "id": "ResourceId::2666",
+        "name": "opaque_probe_depth",
+        "format": "D32",
+        "size": [
+          1920,
+          1080
+        ],
+        "file": "records-depth.raw",
+        "sha256": "ac89ca3cb342618c4a52ccd8e2ada81754bb19499615b22ec69ad968a5bccf47",
+        "memory": "ResourceId::2667",
+        "bytes": 9240592
+      },
+      "hdr_color": {
+        "id": "ResourceId::1342",
+        "name": "hdr_color",
+        "format": "R16G16B16A16_FLOAT",
+        "size": [
+          1920,
+          1080
+        ],
+        "file": "opaque-0.raw",
+        "sha256": "a9540ef46d104905b98219d04f69fe366be0bfc1c164ad8afe0b44cee2a6c966",
+        "memory": "ResourceId::1343",
+        "bytes": 16809984
+      }
+    }
+  },
+  "48": {
+    "forward": {
+      "hdr_color": {
+        "id": "ResourceId::1342",
+        "name": "hdr_color",
+        "format": "R16G16B16A16_FLOAT",
+        "size": [
+          1920,
+          1080
+        ],
+        "file": "depthforward-0.raw",
+        "sha256": "e2a0bec47cb281834543732296a9412ea87ad323032f4352c8a2642ca3882ccd",
+        "memory": "ResourceId::1343",
+        "bytes": 16809984
+      },
+      "depth": {
+        "id": "ResourceId::1338",
+        "name": "depth",
+        "format": "D32",
+        "size": [
+          1920,
+          1080
+        ],
+        "file": "depthforward-depth.raw",
+        "sha256": "ac89ca3cb342618c4a52ccd8e2ada81754bb19499615b22ec69ad968a5bccf47",
+        "memory": "ResourceId::1339",
+        "bytes": 9240592
+      }
+    },
+    "deferred": {
+      "opaque_surface": {
+        "id": "ResourceId::2671",
+        "name": "opaque_surface",
+        "format": "R16G16B16A16_FLOAT",
+        "size": [
+          1920,
+          1080
+        ],
+        "file": "records-0.raw",
+        "sha256": "a0feb58070167c69fe7445be6078be01d12bda4998c60a317e69d3c1cdc7dbef",
+        "memory": "ResourceId::2672",
+        "bytes": 16809984
+      },
+      "opaque_shading": {
+        "id": "ResourceId::2675",
+        "name": "opaque_shading",
+        "format": "R16G16B16A16_FLOAT",
+        "size": [
+          1920,
+          1080
+        ],
+        "file": "records-1.raw",
+        "sha256": "dd1bfa9b84be9a2c9d10905b916fbdbd552fd152950325cac039eb80b5f4eda5",
+        "memory": "ResourceId::2676",
+        "bytes": 16809984
+      },
+      "opaque_payload": {
+        "id": "ResourceId::2679",
+        "name": "opaque_payload",
+        "format": "R16G16B16A16_FLOAT",
+        "size": [
+          1920,
+          1080
+        ],
+        "file": "records-2.raw",
+        "sha256": "841941206bcb6633775e3675499c9e91de995de005f3d7b85c30ccc46d93b5b0",
+        "memory": "ResourceId::2680",
+        "bytes": 16809984
+      },
+      "opaque_probe_depth": {
+        "id": "ResourceId::2666",
+        "name": "opaque_probe_depth",
+        "format": "D32",
+        "size": [
+          1920,
+          1080
+        ],
+        "file": "records-depth.raw",
+        "sha256": "ac89ca3cb342618c4a52ccd8e2ada81754bb19499615b22ec69ad968a5bccf47",
+        "memory": "ResourceId::2667",
+        "bytes": 9240592
+      },
+      "hdr_color": {
+        "id": "ResourceId::1342",
+        "name": "hdr_color",
+        "format": "R16G16B16A16_FLOAT",
+        "size": [
+          1920,
+          1080
+        ],
+        "file": "opaque-0.raw",
+        "sha256": "a99779f6442794ed37e34b7869ce1bb01253ba5480d2919a032a4f7503d466d3",
+        "memory": "ResourceId::1343",
+        "bytes": 16809984
+      }
+    }
+  }
+}

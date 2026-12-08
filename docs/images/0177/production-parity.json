@@ -1,0 +1,50 @@
+{
+  "02-off": {
+    "equal": true,
+    "shape": [
+      1080,
+      1920,
+      3
+    ],
+    "diffPixels": 0,
+    "sha256": "ec628d375a563cfef1b574f9fd3c1406815a65204bb075d8cd1a6c0f83289a4f",
+    "base": "D:\\bistro-slice1-verification\\candidate\\02-off.png",
+    "candidate": "D:\\bistro-deferred-opaque\\production\\02-off.png"
+  },
+  "04-off": {
+    "equal": true,
+    "shape": [
+      1080,
+      1920,
+      3
+    ],
+    "diffPixels": 0,
+    "sha256": "34c70cfa6e254477cd1c14603b54d3e0e89f4e762d503ec7a67678435666847a",
+    "base": "D:\\bistro-slice1-verification\\candidate\\04-off.png",
+    "candidate": "D:\\bistro-deferred-opaque\\production\\04-off.png"
+  },
+  "delivered-street": {
+    "equal": true,
+    "shape": [
+      1061,
+      1920,
+      3
+    ],
+    "diffPixels": 0,
+    "sha256": "660b55a6d89c33dc1e9dbae9f840b5a57c02a2ced22189828f3eeb7df6323303",
+    "base": "D:\\bistro-slice1-verification\\candidate\\delivered-street.png",
+    "candidate": "D:\\bistro-deferred-opaque\\production\\delivered-street.png"
+  },
+  "delivered-terrace": {
+    "equal": true,
+    "shape": [
+      1061,
+      1920,
+      3
+    ],
+    "diffPixels": 0,
+    "sha256": "47aef9fc80d7b9be2ec4153d61bcf8066f8726d996da550be713de612617b9c5",
+    "base": "D:\\bistro-slice1-verification\\candidate\\delivered-terrace.png",
+    "candidate": "D:\\bistro-deferred-opaque\\production\\delivered-terrace.png"
+  }
+}
