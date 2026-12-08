@@ -1,0 +1,14 @@
+{
+  "commit": "bed958ebca4ad82b8c345f8abda83da0b268375b",
+  "binary": "D938F314439A23E5289F2D59A427EAB5F23CA508F8D00BF7AB9E659B96C6855A",
+  "started": "2026-12-08T21:48:41.5474507+08:00",
+  "finished": "2026-12-08T21:50:45.2787943+08:00",
+  "command": [
+    "D:/a174ibuild/src/runtime/Release/atlantis_runtime.exe",
+    "--gate",
+    "--json"
+  ],
+  "exit": 0,
+  "baselineSha256": "7AF171393CF4DCE4C05F39DCFB2C592975CAB2FA26F4EA0C57A345463C31D650",
+  "policySha256": "6972121993BB09D699138B68F964F55FAFCAF403BA2C3400270BF1922454B627"
+}

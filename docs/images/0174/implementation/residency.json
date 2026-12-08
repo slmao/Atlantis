@@ -1,0 +1,254 @@
+{
+  "baseline": {
+    "pid": 18164,
+    "independentCaptureEpochs": [
+      [
+        1796738458.3632827,
+        1796738459.1231332
+      ],
+      [
+        1796738459.623256,
+        1796738460.3909352
+      ],
+      [
+        1796738460.8921394,
+        1796738461.650346
+      ]
+    ],
+    "sampledPeaks": {
+      "dedicated usage": 1935695872.0,
+      "total committed": 2035027968.0
+    },
+    "samples": [
+      {
+        "timestamp": "2026-12-08T22:00:56.7725362+08:00",
+        "path": "\\\\pc-msl\\gpu process memory(pid_18164_luid_0x00000000_0x00015829_phys_0)\\dedicated usage",
+        "cookedvalue": 1895587840.0
+      },
+      {
+        "timestamp": "2026-12-08T22:00:56.7725362+08:00",
+        "path": "\\\\pc-msl\\gpu process memory(pid_18164_luid_0x00000000_0x00015829_phys_0)\\total committed",
+        "cookedvalue": 1986605056.0
+      },
+      {
+        "timestamp": "2026-12-08T22:00:57.7826234+08:00",
+        "path": "\\\\pc-msl\\gpu process memory(pid_18164_luid_0x00000000_0x00015829_phys_0)\\dedicated usage",
+        "cookedvalue": 1895587840.0
+      },
+      {
+        "timestamp": "2026-12-08T22:00:57.7826234+08:00",
+        "path": "\\\\pc-msl\\gpu process memory(pid_18164_luid_0x00000000_0x00015829_phys_0)\\total committed",
+        "cookedvalue": 1986605056.0
+      },
+      {
+        "timestamp": "2026-12-08T22:00:58.7960063+08:00",
+        "path": "\\\\pc-msl\\gpu process memory(pid_18164_luid_0x00000000_0x00015829_phys_0)\\dedicated usage",
+        "cookedvalue": 1935695872.0
+      },
+      {
+        "timestamp": "2026-12-08T22:00:58.7960063+08:00",
+        "path": "\\\\pc-msl\\gpu process memory(pid_18164_luid_0x00000000_0x00015829_phys_0)\\total committed",
+        "cookedvalue": 2035027968.0
+      },
+      {
+        "timestamp": "2026-12-08T22:00:59.8058552+08:00",
+        "path": "\\\\pc-msl\\gpu process memory(pid_18164_luid_0x00000000_0x00015829_phys_0)\\dedicated usage",
+        "cookedvalue": 1935695872.0
+      },
+      {
+        "timestamp": "2026-12-08T22:00:59.8058552+08:00",
+        "path": "\\\\pc-msl\\gpu process memory(pid_18164_luid_0x00000000_0x00015829_phys_0)\\total committed",
+        "cookedvalue": 2035027968.0
+      },
+      {
+        "timestamp": "2026-12-08T22:01:00.8066148+08:00",
+        "path": "\\\\pc-msl\\gpu process memory(pid_18164_luid_0x00000000_0x00015829_phys_0)\\dedicated usage",
+        "cookedvalue": 1895849984.0
+      },
+      {
+        "timestamp": "2026-12-08T22:01:00.8066148+08:00",
+        "path": "\\\\pc-msl\\gpu process memory(pid_18164_luid_0x00000000_0x00015829_phys_0)\\total committed",
+        "cookedvalue": 1986867200.0
+      },
+      {
+        "timestamp": "2026-12-08T22:01:01.8105752+08:00",
+        "path": "\\\\pc-msl\\gpu process memory(pid_18164_luid_0x00000000_0x00015829_phys_0)\\dedicated usage",
+        "cookedvalue": 1895849984.0
+      },
+      {
+        "timestamp": "2026-12-08T22:01:01.8105752+08:00",
+        "path": "\\\\pc-msl\\gpu process memory(pid_18164_luid_0x00000000_0x00015829_phys_0)\\total committed",
+        "cookedvalue": 1986867200.0
+      },
+      {
+        "timestamp": "2026-12-08T22:01:02.820689+08:00",
+        "path": "\\\\pc-msl\\gpu process memory(pid_18164_luid_0x00000000_0x00015829_phys_0)\\dedicated usage",
+        "cookedvalue": 1895849984.0
+      },
+      {
+        "timestamp": "2026-12-08T22:01:02.820689+08:00",
+        "path": "\\\\pc-msl\\gpu process memory(pid_18164_luid_0x00000000_0x00015829_phys_0)\\total committed",
+        "cookedvalue": 1986867200.0
+      },
+      {
+        "timestamp": "2026-12-08T22:01:03.8307303+08:00",
+        "path": "\\\\pc-msl\\gpu process memory(pid_18164_luid_0x00000000_0x00015829_phys_0)\\dedicated usage",
+        "cookedvalue": 1895849984.0
+      },
+      {
+        "timestamp": "2026-12-08T22:01:03.8307303+08:00",
+        "path": "\\\\pc-msl\\gpu process memory(pid_18164_luid_0x00000000_0x00015829_phys_0)\\total committed",
+        "cookedvalue": 1986867200.0
+      },
+      {
+        "timestamp": "2026-12-08T22:01:04.8374935+08:00",
+        "path": "\\\\pc-msl\\gpu process memory(pid_18164_luid_0x00000000_0x00015829_phys_0)\\dedicated usage",
+        "cookedvalue": 1895849984.0
+      },
+      {
+        "timestamp": "2026-12-08T22:01:04.8374935+08:00",
+        "path": "\\\\pc-msl\\gpu process memory(pid_18164_luid_0x00000000_0x00015829_phys_0)\\total committed",
+        "cookedvalue": 1986867200.0
+      },
+      {
+        "timestamp": "2026-12-08T22:01:05.8467129+08:00",
+        "path": "\\\\pc-msl\\gpu process memory(pid_18164_luid_0x00000000_0x00015829_phys_0)\\dedicated usage",
+        "cookedvalue": 1895849984.0
+      },
+      {
+        "timestamp": "2026-12-08T22:01:05.8467129+08:00",
+        "path": "\\\\pc-msl\\gpu process memory(pid_18164_luid_0x00000000_0x00015829_phys_0)\\total committed",
+        "cookedvalue": 1986867200.0
+      }
+    ],
+    "allocatorLines": [
+      "Shadow map allocation: shadow_map 4390928 bytes"
+    ]
+  },
+  "candidate": {
+    "pid": 12188,
+    "independentCaptureEpochs": [
+      [
+        1796738479.1711996,
+        1796738479.9571364
+      ],
+      [
+        1796738480.4578283,
+        1796738481.261051
+      ],
+      [
+        1796738481.7618792,
+        1796738482.5073006
+      ]
+    ],
+    "sampledPeaks": {
+      "dedicated usage": 1935695872.0,
+      "total committed": 2035027968.0
+    },
+    "samples": [
+      {
+        "timestamp": "2026-12-08T22:01:17.5753656+08:00",
+        "path": "\\\\pc-msl\\gpu process memory(pid_12188_luid_0x00000000_0x00015829_phys_0)\\dedicated usage",
+        "cookedvalue": 1895587840.0
+      },
+      {
+        "timestamp": "2026-12-08T22:01:17.5753656+08:00",
+        "path": "\\\\pc-msl\\gpu process memory(pid_12188_luid_0x00000000_0x00015829_phys_0)\\total committed",
+        "cookedvalue": 1986605056.0
+      },
+      {
+        "timestamp": "2026-12-08T22:01:18.5817494+08:00",
+        "path": "\\\\pc-msl\\gpu process memory(pid_12188_luid_0x00000000_0x00015829_phys_0)\\dedicated usage",
+        "cookedvalue": 1895587840.0
+      },
+      {
+        "timestamp": "2026-12-08T22:01:18.5817494+08:00",
+        "path": "\\\\pc-msl\\gpu process memory(pid_12188_luid_0x00000000_0x00015829_phys_0)\\total committed",
+        "cookedvalue": 1986605056.0
+      },
+      {
+        "timestamp": "2026-12-08T22:01:19.5906536+08:00",
+        "path": "\\\\pc-msl\\gpu process memory(pid_12188_luid_0x00000000_0x00015829_phys_0)\\dedicated usage",
+        "cookedvalue": 1935695872.0
+      },
+      {
+        "timestamp": "2026-12-08T22:01:19.5906536+08:00",
+        "path": "\\\\pc-msl\\gpu process memory(pid_12188_luid_0x00000000_0x00015829_phys_0)\\total committed",
+        "cookedvalue": 2035027968.0
+      },
+      {
+        "timestamp": "2026-12-08T22:01:20.603778+08:00",
+        "path": "\\\\pc-msl\\gpu process memory(pid_12188_luid_0x00000000_0x00015829_phys_0)\\dedicated usage",
+        "cookedvalue": 1935695872.0
+      },
+      {
+        "timestamp": "2026-12-08T22:01:20.603778+08:00",
+        "path": "\\\\pc-msl\\gpu process memory(pid_12188_luid_0x00000000_0x00015829_phys_0)\\total committed",
+        "cookedvalue": 2035027968.0
+      },
+      {
+        "timestamp": "2026-12-08T22:01:21.6160881+08:00",
+        "path": "\\\\pc-msl\\gpu process memory(pid_12188_luid_0x00000000_0x00015829_phys_0)\\dedicated usage",
+        "cookedvalue": 1895849984.0
+      },
+      {
+        "timestamp": "2026-12-08T22:01:21.6160881+08:00",
+        "path": "\\\\pc-msl\\gpu process memory(pid_12188_luid_0x00000000_0x00015829_phys_0)\\total committed",
+        "cookedvalue": 1986867200.0
+      },
+      {
+        "timestamp": "2026-12-08T22:01:22.6280384+08:00",
+        "path": "\\\\pc-msl\\gpu process memory(pid_12188_luid_0x00000000_0x00015829_phys_0)\\dedicated usage",
+        "cookedvalue": 1895849984.0
+      },
+      {
+        "timestamp": "2026-12-08T22:01:22.6280384+08:00",
+        "path": "\\\\pc-msl\\gpu process memory(pid_12188_luid_0x00000000_0x00015829_phys_0)\\total committed",
+        "cookedvalue": 1986867200.0
+      },
+      {
+        "timestamp": "2026-12-08T22:01:23.6379805+08:00",
+        "path": "\\\\pc-msl\\gpu process memory(pid_12188_luid_0x00000000_0x00015829_phys_0)\\dedicated usage",
+        "cookedvalue": 1895849984.0
+      },
+      {
+        "timestamp": "2026-12-08T22:01:23.6379805+08:00",
+        "path": "\\\\pc-msl\\gpu process memory(pid_12188_luid_0x00000000_0x00015829_phys_0)\\total committed",
+        "cookedvalue": 1986867200.0
+      },
+      {
+        "timestamp": "2026-12-08T22:01:24.6418077+08:00",
+        "path": "\\\\pc-msl\\gpu process memory(pid_12188_luid_0x00000000_0x00015829_phys_0)\\dedicated usage",
+        "cookedvalue": 1895849984.0
+      },
+      {
+        "timestamp": "2026-12-08T22:01:24.6418077+08:00",
+        "path": "\\\\pc-msl\\gpu process memory(pid_12188_luid_0x00000000_0x00015829_phys_0)\\total committed",
+        "cookedvalue": 1986867200.0
+      },
+      {
+        "timestamp": "2026-12-08T22:01:25.6518629+08:00",
+        "path": "\\\\pc-msl\\gpu process memory(pid_12188_luid_0x00000000_0x00015829_phys_0)\\dedicated usage",
+        "cookedvalue": 1895849984.0
+      },
+      {
+        "timestamp": "2026-12-08T22:01:25.6518629+08:00",
+        "path": "\\\\pc-msl\\gpu process memory(pid_12188_luid_0x00000000_0x00015829_phys_0)\\total committed",
+        "cookedvalue": 1986867200.0
+      },
+      {
+        "timestamp": "2026-12-08T22:01:26.6648199+08:00",
+        "path": "\\\\pc-msl\\gpu process memory(pid_12188_luid_0x00000000_0x00015829_phys_0)\\dedicated usage",
+        "cookedvalue": 1895849984.0
+      },
+      {
+        "timestamp": "2026-12-08T22:01:26.6648199+08:00",
+        "path": "\\\\pc-msl\\gpu process memory(pid_12188_luid_0x00000000_0x00015829_phys_0)\\total committed",
+        "cookedvalue": 1986867200.0
+      }
+    ],
+    "allocatorLines": [
+      "Shadow map allocation: shadow_map 4390928 bytes"
+    ]
+  }
+}
