@@ -565,6 +565,16 @@ class RuntimeApplication {
   // format change -- the exact same "created once, never rebuilt"
   // lifecycle fallbackMaterial_ itself now has (ADR-0068 D-4).
   std::unique_ptr<atlantis::rhi::Pipeline> skyPipeline_;
+#ifdef ATLANTIS_OPAQUE_PROBE
+  bool probeDeferred_ = false;
+  std::filesystem::path probeShaderDirectory_;
+  std::array<std::unique_ptr<rhi::HdrColorTarget>, 3> probeRecords_;
+  std::array<std::vector<std::uint32_t>, 8> probeWriterShaders_;
+  bool loadOpaqueProbeWriters();
+  std::array<std::unique_ptr<rhi::Pipeline>, 4> probeResolvers_;
+  std::unique_ptr<rhi::Sampler> probeSampler_;
+  bool prepareOpaqueProbe(rhi::Extent2D extent, std::span<const renderer::DrawItem> items, unsigned resolveKey);
+#endif
 
   // Plan 0027 Milestone 8 (ADR-0072 D-1/P1/P4): the directional shadow
   // map's own fixed-resolution (1024x1024, P4) resources -- created once

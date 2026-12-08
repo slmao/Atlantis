@@ -2,6 +2,10 @@
 #include <atlantis/renderer/bloom.h>
 #include <atlantis/renderer/renderer.h>
 
+#ifdef ATLANTIS_OPAQUE_PROBE
+#include "deferred_opaque_probe.h"
+#endif
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -441,7 +445,11 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
                           const ShadowGradeOutput* shadowGrade, const AmbientOcclusionInput* ambientOcclusion,
                           const TemporalAntialiasingInput* temporal,
                           const ScreenSpaceDiffuseGiInput* diffuseGi, const LookLutOutput* lookLut,
-                          const DepthOfFieldInput* depthOfField) {
+                          const DepthOfFieldInput* depthOfField
+#ifdef ATLANTIS_OPAQUE_PROBE
+                          , const OpaqueProbeInput* opaqueProbe
+#endif
+                          ) {
   ATL_PROFILE_SCOPE("Renderer");
   // Plan 0031 (Spec 0031 Requirement 7): the one real gate for direct/
   // non-asset callers, which bypass cook/decode's own independent
@@ -507,19 +515,52 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
     }
   });
 
+#ifdef ATLANTIS_OPAQUE_PROBE
+  const auto drawPass = builder.declarePass(opaqueProbe ? "OpaqueRecords" : "draw");
+  if (!opaqueProbe)
+#else
   const auto drawPass = builder.declarePass("draw");
-  builder.writes(drawPass, hdrResource, atlantis::rhi::ResourceState::ColorAttachmentOutput);
+#endif
+    builder.writes(drawPass, hdrResource, atlantis::rhi::ResourceState::ColorAttachmentOutput);
   builder.writes(drawPass, depthResource, atlantis::rhi::ResourceState::DepthAttachmentReadWrite);
   builder.reads(drawPass, shadowMapResource, atlantis::rhi::ResourceState::ShaderRead);
   std::size_t bloomResourceBase = 4;
+#ifdef ATLANTIS_OPAQUE_PROBE
+  std::optional<render_graph::ResourceHandle> opaqueProbeAtlas;
+#endif
   if (localShadow) {
     const auto atlas = builder.declareResource("point_shadow_atlas");
+#ifdef ATLANTIS_OPAQUE_PROBE
+    opaqueProbeAtlas = atlas;
+#endif
     const auto pass = builder.declarePass("point_shadow");
     builder.writes(pass, atlas, rhi::ResourceState::DepthAttachmentReadWrite);
     builder.reads(drawPass, atlas, rhi::ResourceState::ShaderRead);
     builder.setExecute(pass, [localShadow](rhi::CommandList& cmd) { drawLocalShadow(*localShadow, cmd); });
     ++bloomResourceBase;
   }
+#ifdef ATLANTIS_OPAQUE_PROBE
+  const std::size_t opaqueProbeResourceBase = bloomResourceBase;
+  if (opaqueProbe) {
+    const auto resolve = builder.declarePass("DeferredResolve");
+    const std::array names{"opaque_surface", "opaque_shading", "opaque_payload"};
+    for (const char* name : names) {
+      const auto resource = builder.declareResource(name);
+      builder.writes(drawPass, resource, rhi::ResourceState::ColorAttachmentOutput);
+      builder.reads(resolve, resource, rhi::ResourceState::ShaderRead);
+    }
+    builder.reads(resolve, depthResource, rhi::ResourceState::ShaderRead);
+    builder.reads(resolve, shadowMapResource, rhi::ResourceState::ShaderRead);
+    if (opaqueProbeAtlas) builder.reads(resolve, *opaqueProbeAtlas, rhi::ResourceState::ShaderRead);
+    builder.writes(resolve, hdrResource, rhi::ResourceState::ColorAttachmentOutput);
+    builder.setExecute(resolve, [&](rhi::CommandList& cmd) {
+      resolveOpaqueMaterials(cmd, *opaqueProbe, cameraUniformBuffer, depthTarget, shadowMap,
+                             shadowMapSampler, localShadow, environmentLighting,
+                             fullscreenTriangleVertexBuffer, fullscreenTriangleIndexBuffer);
+    });
+    bloomResourceBase += names.size();
+  }
+#endif
   const std::size_t reflectionResourceBase = bloomResourceBase;
   if (planar) {
     const auto reflectionColor = builder.declareResource("planar_reflection_hdr");
@@ -642,12 +683,23 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
       else record.template operator()<DrawView::Main, false>(nullptr);
     }
   };
+#ifdef ATLANTIS_OPAQUE_PROBE
+  if (opaqueProbe) {
+    builder.setExecute(drawPass, [&](rhi::CommandList& cmd) {
+      recordOpaqueMaterials(cmd, cameraUniformBuffer, drawItems, drawOrder);
+    });
+  } else {
+    builder.setExecute(drawPass, [recordScene](rhi::CommandList& cmd) { recordScene.template operator()<true>(cmd); });
+  }
+#else
   if (diffuseGi)
     builder.setExecute(drawPass, [recordScene](rhi::CommandList& cmd) { recordScene.template operator()<true, true>(cmd); });
   else if (temporal || depthOfField)
     builder.setExecute(drawPass, [recordScene](rhi::CommandList& cmd) { recordScene.template operator()<true>(cmd); });
   else
     builder.setExecute(drawPass, [recordScene](rhi::CommandList& cmd) { recordScene.template operator()<false>(cmd); });
+
+#endif
 
   auto postResource = hdrResource;
   auto* postColor = &hdrColorTarget;
@@ -968,6 +1020,15 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
     bindings.push_back({.resource = compileResult.value().resourceAt(4),
                         .depthClear = 1.0f, .shadowMap = &localShadow->atlas, .finalState = std::nullopt});
   }
+#ifdef ATLANTIS_OPAQUE_PROBE
+  if (opaqueProbe) {
+    for (std::size_t i = 0; i < opaqueProbe->records.size(); ++i) {
+      bindings.push_back({.resource = compileResult.value().resourceAt(opaqueProbeResourceBase + i),
+                          .colorClear = {0, 0, 0, 0}, .hdrColorTarget = opaqueProbe->records[i],
+                          .finalState = std::nullopt});
+    }
+  }
+#endif
   if (planar) {
     bindings.push_back({.resource = compileResult.value().resourceAt(reflectionResourceBase),
                         .colorClear = {-1, -1, -1, 0}, .hdrColorTarget = &planar->color, .finalState = std::nullopt});

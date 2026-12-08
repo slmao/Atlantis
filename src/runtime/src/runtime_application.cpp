@@ -1,4 +1,8 @@
 #include "temporal_reprojection.h"
+#ifdef ATLANTIS_OPAQUE_PROBE
+#include "deferred_opaque_probe.h"
+#include "deferred_probe_math.h"
+#endif
 #include <bit>
 #include <atlantis/runtime/runtime_application.h>
 
@@ -364,6 +368,13 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
     const BootstrapConfig& launch) {
   using InitResult = Result<std::monostate, RuntimeInitError>;
   BootstrapConfig config = launch;
+#ifdef ATLANTIS_OPAQUE_PROBE
+  probeDeferred_ = config.probeDeferred;
+  probeShaderDirectory_ = config.probeShaderDirectory;
+  if (probeDeferred_ && !loadOpaqueProbeWriters()) {
+    return InitResult::Err(RuntimeInitError::ShaderLoadFailed);
+  }
+#endif
   // Step 1 (Platform session) already ran in createRuntimeApplication(),
   // before this object existed -- platformSession_ was move-constructed
   // from it directly, never assigned into after the fact (PlatformSession's
@@ -2678,7 +2689,19 @@ void RuntimeApplication::runFrame() {
     frameCamera.camera.farZ = pose.farZ;
   }
   const Mat4& cameraWorldMatrix = frameCamera.worldMatrix;
+#ifdef ATLANTIS_OPAQUE_PROBE
+  auto cameraComponent = frameCamera.camera;
+  cameraComponent.bloom = {};
+  cameraComponent.shadowGrade = {};
+  cameraComponent.lookLutAsset = {};
+  cameraComponent.lookLutStrength = 0.0f;
+  cameraComponent.ambientOcclusion = false;
+  cameraComponent.screenSpaceDiffuseGi = false;
+  cameraComponent.temporalAntialiasing = false;
+  cameraComponent.depthOfField = {};
+#else
   const atlantis::world::Camera cameraComponent = frameCamera.camera;
+#endif
 
   const float aspect =
       currentExtent.height != 0 ? static_cast<float>(currentExtent.width) / static_cast<float>(currentExtent.height)
@@ -2936,7 +2959,18 @@ void RuntimeApplication::runFrame() {
                                  sampledTextureResourceMap_, materialDataMap_, textureDataMap_,
                                  *defaultEmissiveTexture_, packedFragmentSpirv_, packedNormalFragmentSpirv_,
                                  occlusionFragmentSpirv_, occlusionPackedFragmentSpirv_, occlusionNormalFragmentSpirv_,
-                                 occlusionNormalPackedFragmentSpirv_);
+                                 occlusionNormalPackedFragmentSpirv_
+#ifdef ATLANTIS_OPAQUE_PROBE
+                                 , probeDeferred_ ? &probeWriterShaders_ : nullptr
+#endif
+                                 );
+#ifdef ATLANTIS_OPAQUE_PROBE
+    if (realizedCandidates.size() != pendingMaterialIds.size()) {
+      ATLANTIS_LOG_ERROR("Opaque probe refused: incomplete material realization");
+      lifecycle_.markFailed();
+      return;
+    }
+#endif
   }
   // Plan 0018 Section P12 (Spec 0018 D8 step 5): gated on "at least one
   // material was newly realized this frame" -- NOT narrowed to "at least
@@ -3140,12 +3174,17 @@ void RuntimeApplication::runFrame() {
       : std::nullopt;
   if (!wantsDof && (depthOfField_.color || depthOfField_.unavailable))
     depthOfField_ = {};
-  if (!temporal && !diffuseGi && !dof && depthTexture_->isSampleable()) {
+  if (!temporal && !diffuseGi && !dof && depthTexture_->isSampleable()
+#ifdef ATLANTIS_OPAQUE_PROBE
+      && !probeDeferred_
+#endif
+     ) {
     auto ordinary = device_->createTexture({.extent = currentExtent, .debugName = ATL_DEBUG_NAME("scene_depth")});
     if (ordinary.isOk()) depthTexture_ = std::move(ordinary.value());
   }
 
   std::optional<renderer::PlanarReflectionInput> planar;
+#ifndef ATLANTIS_OPAQUE_PROBE
   if (planarReceiver_) {
     auto view = preparePlanarReflection(planarResources_, drawItems, extractionResult.value(),
         extractCameraWorldPosition(cameraWorldMatrix), currentExtent, false);
@@ -3155,6 +3194,7 @@ void RuntimeApplication::runFrame() {
       planar.emplace(writePlanarReflection(planarResources_, *view, *cameraBuffer_));
     }
   }
+#endif
   ATL_PROFILE_SCOPE_END(extractionZone3);
   ATL_PROFILE_VALUE("renderables_drawn", drawItems.size());
   ATL_PROFILE_VALUE("renderables_culled", 0);  // Primary view still uses the existing extraction.
@@ -3192,6 +3232,24 @@ void RuntimeApplication::runFrame() {
       overlay_ ? atlantis::rhi::ResourceState::ShaderRead : atlantis::rhi::ResourceState::PresentSource;
   const std::optional<atlantis::renderer::ViewportOverlayDrawList> viewportOverlayList =
       !gameView && viewportOverlay_.has_value() ? viewportOverlayDrawList(*viewportOverlay_, currentFormat, filteredViewportDraw()) : std::nullopt;
+#ifdef ATLANTIS_OPAQUE_PROBE
+  std::optional<renderer::OpaqueProbeInput> opaqueProbe;
+  if (probeDeferred_) {
+    const unsigned resolveKey = (environmentLightingView ? 1U : 0U) | (localShadow ? 2U : 0U);
+    if (!prepareOpaqueProbe(currentExtent, drawItems, resolveKey)) {
+      lifecycle_.markFailed();
+      return;
+    }
+    std::array<rhi::HdrColorTarget*, 3> records{};
+    std::ranges::transform(probeRecords_, records.begin(), [](const auto& ptr) { return ptr.get(); });
+    const renderer::OpaqueProbeConstants constants{inverseProbeRelativeProjection(beautyCamera),
+        {1.0f / currentExtent.width, 1.0f / currentExtent.height}};
+    opaqueProbe.emplace(renderer::OpaqueProbeInput{records, *probeResolvers_[resolveKey], *probeSampler_, constants});
+  } else if (!prepareOpaqueProbe(currentExtent, drawItems, 0)) {
+    lifecycle_.markFailed();
+    return;
+  }
+#endif
   const atlantis::renderer::FrameEndStates sceneEnd = renderer_.drawFrame(*commandList, overlay_ ? overlayViewportTarget() : *target, *depthTexture_, *cameraBuffer_, drawItems,
                        viewportOverlayList ? atlantis::rhi::ResourceState::ColorAttachmentOutput : sceneFinalState, *hdrColorTarget_, *fullscreenTriangleVertexBuffer_,
                        *fullscreenTriangleIndexBuffer_, *effectiveOutputTransformPipeline, *outputTransformSampler_,
@@ -3216,7 +3274,11 @@ void RuntimeApplication::runFrame() {
                        cameraWorldPosition, bloomInput.has_value() ? &*bloomInput : nullptr,
                        localShadow ? &*localShadow : nullptr, planar ? &*planar : nullptr,
                        shadowGrade ? &*shadowGrade : nullptr, ao ? &*ao : nullptr, temporal ? &*temporal : nullptr, diffuseGi ? &*diffuseGi : nullptr,
-                       lookLut ? &*lookLut : nullptr, dof ? &*dof : nullptr);
+                       lookLut ? &*lookLut : nullptr, dof ? &*dof : nullptr
+#ifdef ATLANTIS_OPAQUE_PROBE
+                       , opaqueProbe ? &*opaqueProbe : nullptr
+#endif
+                       );
   if (viewportOverlayList) {
     static_cast<void>(drawViewportOverlayInto(*commandList, overlay_ ? overlayViewportTarget() : *target, sceneEnd,
                                               sceneFinalState, extractionResult.value(), *viewportOverlayList));
@@ -4344,6 +4406,11 @@ RuntimeExitReason RuntimeApplication::shutdown() {
   shadowCastPipeline_.reset();
   shadowMapSampler_.reset();
   shadowMap_.reset();
+#ifdef ATLANTIS_OPAQUE_PROBE
+  probeResolvers_ = {};
+  probeRecords_ = {};
+  probeSampler_.reset();
+#endif
   skyPipeline_.reset();
   materialResourceMap_.clear();
   defaultEmissiveTexture_.reset();  // Plan 0046 Milestone 1: after the Materials borrowing it

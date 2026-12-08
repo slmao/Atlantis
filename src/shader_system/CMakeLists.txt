@@ -90,7 +90,11 @@ function(atlantis_add_slang_shader_pair)
     COMMENT "Compiling and validating Slang shader pair: ${ARG_NAME}"
     VERBATIM
   )
-  add_custom_target(${ARG_NAME}_shaders ALL DEPENDS "${stamp}")
+  if(ARG_EXPECTED_CONTRACT MATCHES "^deferred-(records|resolve)-")
+    add_custom_target(${ARG_NAME}_shaders DEPENDS "${stamp}")
+  else()
+    add_custom_target(${ARG_NAME}_shaders ALL DEPENDS "${stamp}")
+  endif()
   set(ATLANTIS_${ARG_NAME}_SHADER_OUTPUT_DIR "${ARG_OUTPUT_DIR}" PARENT_SCOPE)
 
   if(ARG_EXPECTED_CONTRACT MATCHES "^(minimal-renderer|textured-material|sky|((screen-ao:)?(local-shadow:)?(lit-textured|pbr-.*)))$")

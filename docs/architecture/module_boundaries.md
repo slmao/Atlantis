@@ -1514,6 +1514,17 @@ See [Spec 0082](../specs/0082-generic-asset-reference-picker.md).
 
 ## Atlantis Runtime
 
+[Spec 0177](../specs/0177-windows-opaque-deferred-prototype.md) and
+[ADR 0222](../adr/0222-windows-opaque-deferred-probe.md) add the explicitly built
+Windows test executable `atlantis_deferred_opaque_probe`. Its private Runtime
+host chooses Forward opaque or Deferred opaque once at startup. Deferred
+material realization uses the normal per-material pipeline and texture
+ownership, with the record fragment stage selected for standard Opaque and Mask.
+The Runtime owns the three RGBA16F targets, sampleable D32 and fullscreen resolve.
+The private Renderer borrows those resources for the `OpaqueRecords` and
+`DeferredResolve` passes and reuses the ordinary shadow producers and output
+transform. The production Runtime, Editor and headless paths use Forward.
+
 **Status: Approved, implemented** (Spec 0013, ADR-0046/ADR-0047, all
 `Accepted`; extended by Spec 0014, ADR-0048–ADR-0051, all `Accepted`) —
 this section states the real, built boundary for the Windows windowed

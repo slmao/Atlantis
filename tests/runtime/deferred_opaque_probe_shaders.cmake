@@ -1,0 +1,34 @@
+set(probe_shader_src "${CMAKE_SOURCE_DIR}/shaders/deferred_opaque_probe")
+set(probe_shader_out "${CMAKE_BINARY_DIR}/shaders/deferred_opaque_probe")
+foreach(key RANGE 0 7)
+  math(EXPR has_normal "${key} & 1")
+  math(EXPR has_mr "(${key} >> 1) & 1")
+  math(EXPR has_ao "(${key} >> 2) & 1")
+  math(EXPR sampled "2 + ${has_normal} + ${has_mr} + ${has_ao}")
+  set(name deferred_records_${key})
+  set(wrapper "${CMAKE_BINARY_DIR}/generated/shaders/${name}.slang")
+  file(GENERATE OUTPUT "${wrapper}" CONTENT
+    "#define PROBE_NORMAL ${has_normal}\n#define PROBE_MR ${has_mr}\n#define PROBE_AO ${has_ao}\n#include \"${probe_shader_src}/write.slang\"\n")
+  atlantis_add_slang_shader_pair(NAME "${name}" SOURCE "${wrapper}"
+    VERTEX_ENTRY vertexMain FRAGMENT_ENTRY fragmentMain OUTPUT_DIR "${probe_shader_out}"
+    EXPECTED_CONTRACT "deferred-records-${sampled}"
+    SOURCE_DEPENDENCY "${probe_shader_src}/write.slang" "${probe_shader_src}/records.slang"
+      "${probe_shader_src}/record_vertex.slang" "${CMAKE_SOURCE_DIR}/shaders/common/pbr_surface.slang")
+  add_dependencies(atlantis_deferred_opaque_probe "${name}_shaders")
+endforeach()
+foreach(key RANGE 0 3)
+  math(EXPR has_environment "${key} & 1")
+  math(EXPR has_local_shadow "(${key} >> 1) & 1")
+  math(EXPR sampled "5 + 2 * ${has_environment} + ${has_local_shadow}")
+  set(name deferred_resolve_${key})
+  set(wrapper "${CMAKE_BINARY_DIR}/generated/shaders/${name}.slang")
+  file(GENERATE OUTPUT "${wrapper}" CONTENT
+    "#define PROBE_ENVIRONMENT ${has_environment}\n#define PROBE_LOCAL_SHADOW ${has_local_shadow}\n#include \"${probe_shader_src}/resolve.slang\"\n")
+  atlantis_add_slang_shader_pair(NAME "${name}" SOURCE "${wrapper}"
+    VERTEX_ENTRY vertexMain FRAGMENT_ENTRY fragmentMain OUTPUT_DIR "${probe_shader_out}"
+    EXPECTED_CONTRACT "deferred-resolve-${sampled}"
+    SOURCE_DEPENDENCY "${probe_shader_src}/resolve.slang" "${probe_shader_src}/records.slang"
+      "${probe_shader_src}/lighting.slang" "${probe_shader_src}/camera.slang"
+      "${CMAKE_SOURCE_DIR}/shaders/common/pbr_surface.slang" "${CMAKE_SOURCE_DIR}/shaders/common/local_shadow.slang")
+  add_dependencies(atlantis_deferred_opaque_probe "${name}_shaders")
+endforeach()

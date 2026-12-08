@@ -431,3 +431,26 @@ if(WIN32)
     normal_roughness_shading_normal_shaders normal_roughness_shading_normal_map_shaders
     normal_roughness_roughness_shaders normal_roughness_roughness_map_shaders)
 endif()
+
+if(WIN32 AND ATLANTIS_BUILD_TESTS AND ATLANTIS_bistro_scene_TARGET)
+  get_target_property(probe_host_sources atlantis_runtime_host SOURCES)
+  get_target_property(probe_host_links atlantis_runtime_host LINK_LIBRARIES)
+  get_target_property(probe_host_options atlantis_runtime_host COMPILE_OPTIONS)
+  list(TRANSFORM probe_host_links REPLACE "^Atlantis::Renderer$" "atlantis_renderer_opaque_probe")
+  add_library(atlantis_runtime_host_opaque_probe STATIC EXCLUDE_FROM_ALL
+    ${probe_host_sources} src/deferred_opaque_probe.cpp)
+  target_include_directories(atlantis_runtime_host_opaque_probe PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../renderer/src)
+  target_compile_options(atlantis_runtime_host_opaque_probe PRIVATE ${probe_host_options})
+  target_link_libraries(atlantis_runtime_host_opaque_probe PUBLIC ${probe_host_links})
+
+  get_target_property(probe_sources atlantis_runtime SOURCES)
+  get_target_property(probe_links atlantis_runtime LINK_LIBRARIES)
+  get_target_property(probe_definitions atlantis_runtime COMPILE_DEFINITIONS)
+  list(TRANSFORM probe_links REPLACE "^Atlantis::RuntimeHost$" "atlantis_runtime_host_opaque_probe")
+  add_executable(atlantis_deferred_opaque_probe EXCLUDE_FROM_ALL ${probe_sources})
+  target_link_libraries(atlantis_deferred_opaque_probe PRIVATE ${probe_links})
+  target_compile_definitions(atlantis_deferred_opaque_probe PRIVATE ${probe_definitions}
+    ATLANTIS_OPAQUE_PROBE_SHADER_DIR="${CMAKE_BINARY_DIR}/shaders/deferred_opaque_probe")
+  add_dependencies(atlantis_deferred_opaque_probe atlantis_runtime)
+endif()

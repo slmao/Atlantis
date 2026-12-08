@@ -1,9 +1,9 @@
 # ADR 0222 — Windows opaque Deferred probe boundary
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-09
 - **Deciders:** Atlantis maintainers
-- **Acceptance:** Pending
+- **Acceptance:** Maintainer approval in [PR #518](https://github.com/slmao/Atlantis/pull/518).
 - **Related Spec:** [Spec 0177](../specs/0177-windows-opaque-deferred-prototype.md)
 - **Related decisions:** [ADR 0218](0218-deferred-opaque-records-and-forward-continuation.md), [ADR 0219](0219-deferred-render-path-admission.md), [ADR 0220](0220-ordered-three-hdr-attachment-contract.md), [ADR 0221](0221-shared-standard-pbr-surface-evaluation.md)
 

@@ -69,6 +69,16 @@ namespace {
 }  // namespace
 
 int main(int argc, char** argv) {
+#ifdef ATLANTIS_OPAQUE_PROBE
+  const std::string_view probeMode = argc > 1 ? argv[1] : "";
+  if (probeMode != "--probe-forward" && probeMode != "--probe-deferred") {
+    std::cerr << "atlantis_deferred_opaque_probe requires --probe-forward or --probe-deferred as its first argument\n";
+    return toProcessExitCode(RuntimeExitReason::InitializationFailed);
+  }
+  argv[1] = argv[0];
+  ++argv;
+  --argc;
+#endif
   // Plan 0032 M2: fixed order matches Spec 0032 Requirement 2 exactly --
   // also fixes --list-scenes' own output order (cli.cpp prints
   // whitelist order verbatim). Real, absolute, CMake-injected paths
@@ -179,6 +189,10 @@ int main(int argc, char** argv) {
   ATLANTIS_LOG_INFO("Atlantis Runtime starting");
 
   BootstrapConfig config;
+#ifdef ATLANTIS_OPAQUE_PROBE
+  config.probeDeferred = probeMode == "--probe-deferred";
+  config.probeShaderDirectory = ATLANTIS_OPAQUE_PROBE_SHADER_DIR;
+#endif
   config.applicationName = "Atlantis Runtime";
   config.vertexShaderSpirvPath = std::string(ATLANTIS_RUNTIME_SHADER_DIR) + "/minimal_mesh.vert.spv";
   config.vertexShaderReflectionPath = std::string(ATLANTIS_RUNTIME_SHADER_DIR) + "/minimal_mesh.vert.refl.json";
