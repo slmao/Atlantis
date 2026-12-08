@@ -164,11 +164,17 @@ class CommandList {
   virtual void bindDepthTexture(std::uint32_t, const Texture&, const Sampler&) {
     ATLANTIS_CHECK_MSG(false, "sampled depth is unsupported by this command list");
   }
-  // Clear and store three distinct, same-extent RGBA16F colour images in this order.
-  // The two auxiliary attachments clear to zero and share the writable main depth.
-  virtual void beginDiffuseGiRendering(HdrColorTarget&, HdrColorTarget&, HdrColorTarget&,
-                                       Texture&, ClearColorValue, float) {
-    ATLANTIS_CHECK_MSG(false, "diffuse GI attachments are unsupported by this command list");
+  // Clear and store three distinct, same-extent RGBA16F color images and
+  // writable D32. Locations 1 and 2 clear to literal zero (ADR-0220).
+  virtual void beginThreeColorRendering(HdrColorTarget&, HdrColorTarget&, HdrColorTarget&,
+                                        Texture&, ClearColorValue, float) {
+    ATLANTIS_CHECK_MSG(false, "three HDR attachments are unsupported by this command list");
+  }
+
+  // Compatibility entry for SSGI callers (ADR-0214).
+  virtual void beginDiffuseGiRendering(HdrColorTarget& color, HdrColorTarget& response, HdrColorTarget& fallback,
+                                       Texture& depth, ClearColorValue colorClear, float depthClear) {
+    beginThreeColorRendering(color, response, fallback, depth, colorClear, depthClear);
   }
 
   virtual void beginRenderingReadOnlyDepth(HdrColorTarget&, Texture&, ClearColorValue) {

@@ -1,0 +1,100 @@
+{
+  "base": {
+    "fallback_matches_explicit_off_frame1": true,
+    "stable_bright_control": {
+      "predicate": "first quartile among pixels with depth<1, Y>=0.35, signed record and zero confidence on every composition tap",
+      "coordinate": [
+        1664,
+        220
+      ],
+      "rgb": [
+        2.046875,
+        1.6708984375,
+        0.81884765625
+      ],
+      "pixels": 85945
+    },
+    "ineligible_nearer": {
+      "count": 80940,
+      "coordinate": [
+        951,
+        746
+      ],
+      "donor_response": [
+        0.2275390625,
+        0.0067596435546875,
+        0.0067596435546875,
+        0.0
+      ],
+      "donor_fallback": [
+        0.0,
+        0.0,
+        0.0,
+        2.8984375
+      ],
+      "donor_d32": 0.9852216243743896,
+      "blocker_response": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "blocker_fallback": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "blocker_d32": 0.9843940734863281
+    }
+  },
+  "candidate": {
+    "fallback_matches_explicit_off_frame1": true,
+    "stable_bright_control": {
+      "predicate": "first quartile among pixels with depth<1, Y>=0.35, signed record and zero confidence on every composition tap",
+      "coordinate": [
+        1664,
+        220
+      ],
+      "rgb": [
+        2.046875,
+        1.6708984375,
+        0.81884765625
+      ],
+      "pixels": 85945
+    },
+    "ineligible_nearer": {
+      "count": 80940,
+      "coordinate": [
+        951,
+        746
+      ],
+      "donor_response": [
+        0.2275390625,
+        0.0067596435546875,
+        0.0067596435546875,
+        0.0
+      ],
+      "donor_fallback": [
+        0.0,
+        0.0,
+        0.0,
+        2.8984375
+      ],
+      "donor_d32": 0.9852216243743896,
+      "blocker_response": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "blocker_fallback": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "blocker_d32": 0.9843940734863281
+    }
+  }
+}

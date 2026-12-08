@@ -1,0 +1,388 @@
+{
+  "base/04-coex-rdc / candidate/04-coex-rdc": {
+    "draw": {
+      "extent": [
+        1920,
+        1080
+      ],
+      "changed_rgb_pixels": 0,
+      "max_rgb_delta": 0.0,
+      "first_xy": null
+    },
+    "trace": {
+      "extent": [
+        960,
+        540
+      ],
+      "changed_rgb_pixels": 0,
+      "max_rgb_delta": 0.0,
+      "first_xy": null
+    },
+    "composition": {
+      "extent": [
+        1920,
+        1080
+      ],
+      "changed_rgb_pixels": 0,
+      "max_rgb_delta": 0.0,
+      "first_xy": null
+    },
+    "taa": {
+      "extent": [
+        1920,
+        1080
+      ],
+      "changed_rgb_pixels": 16181,
+      "max_rgb_delta": 3.28125,
+      "first_xy": [
+        247,
+        0
+      ]
+    },
+    "transparent": {
+      "extent": [
+        1920,
+        1080
+      ],
+      "changed_rgb_pixels": 15955,
+      "max_rgb_delta": 3.28125,
+      "first_xy": [
+        247,
+        0
+      ]
+    },
+    "final": {
+      "extent": [
+        1920,
+        1080
+      ],
+      "changed_rgb_pixels": 1354,
+      "max_rgb_delta": 69.0,
+      "first_xy": [
+        976,
+        0
+      ]
+    }
+  },
+  "base/04-coex-queued-rdc / candidate/04-coex-queued-rdc": {
+    "draw": {
+      "extent": [
+        1920,
+        1080
+      ],
+      "changed_rgb_pixels": 0,
+      "max_rgb_delta": 0.0,
+      "first_xy": null
+    },
+    "trace": {
+      "extent": [
+        960,
+        540
+      ],
+      "changed_rgb_pixels": 0,
+      "max_rgb_delta": 0.0,
+      "first_xy": null
+    },
+    "composition": {
+      "extent": [
+        1920,
+        1080
+      ],
+      "changed_rgb_pixels": 0,
+      "max_rgb_delta": 0.0,
+      "first_xy": null
+    },
+    "taa": {
+      "extent": [
+        1920,
+        1080
+      ],
+      "changed_rgb_pixels": 19,
+      "max_rgb_delta": 0.01806640625,
+      "first_xy": [
+        1750,
+        79
+      ]
+    },
+    "transparent": {
+      "extent": [
+        1920,
+        1080
+      ],
+      "changed_rgb_pixels": 19,
+      "max_rgb_delta": 0.01806640625,
+      "first_xy": [
+        1750,
+        79
+      ]
+    },
+    "final": {
+      "extent": [
+        1920,
+        1080
+      ],
+      "changed_rgb_pixels": 3,
+      "max_rgb_delta": 1.0,
+      "first_xy": [
+        490,
+        362
+      ]
+    },
+    "inputs": [
+      {
+        "event": 18215,
+        "inputs": [
+          {
+            "name": "ssgi_composition",
+            "binding": 0,
+            "sha256": "234f31d15ebba67cce316bc9ae328d376772b255a78fc35acfbeec6f12cb04f4"
+          },
+          {
+            "name": "taa_depth",
+            "binding": 1,
+            "sha256": "14958d22d76ed29cba2e1b88ee009d70835a1d9800968161e8060cd4ca7f79cd"
+          },
+          {
+            "name": "taa_history_1",
+            "binding": 2,
+            "sha256": "ef02002c8ff7689ba70c26771ead825b9181a7910efb2c41345ddb1b59cba9a9"
+          }
+        ]
+      },
+      {
+        "event": 18215,
+        "inputs": [
+          {
+            "name": "ssgi_composition",
+            "binding": 0,
+            "sha256": "234f31d15ebba67cce316bc9ae328d376772b255a78fc35acfbeec6f12cb04f4"
+          },
+          {
+            "name": "taa_depth",
+            "binding": 1,
+            "sha256": "14958d22d76ed29cba2e1b88ee009d70835a1d9800968161e8060cd4ca7f79cd"
+          },
+          {
+            "name": "taa_history_1",
+            "binding": 2,
+            "sha256": "f5f8cbdff58b6063cc6bf27fa0a01abcc52cfb1f193cd6b3c7b7a0c85c5a1ba9"
+          }
+        ]
+      }
+    ]
+  },
+  "base/04-coex-queued-rdc / base/04-coex-queued-repeat-rdc": {
+    "draw": {
+      "extent": [
+        1920,
+        1080
+      ],
+      "changed_rgb_pixels": 0,
+      "max_rgb_delta": 0.0,
+      "first_xy": null
+    },
+    "trace": {
+      "extent": [
+        960,
+        540
+      ],
+      "changed_rgb_pixels": 0,
+      "max_rgb_delta": 0.0,
+      "first_xy": null
+    },
+    "composition": {
+      "extent": [
+        1920,
+        1080
+      ],
+      "changed_rgb_pixels": 0,
+      "max_rgb_delta": 0.0,
+      "first_xy": null
+    },
+    "taa": {
+      "extent": [
+        1920,
+        1080
+      ],
+      "changed_rgb_pixels": 20,
+      "max_rgb_delta": 0.005859375,
+      "first_xy": [
+        1750,
+        79
+      ]
+    },
+    "transparent": {
+      "extent": [
+        1920,
+        1080
+      ],
+      "changed_rgb_pixels": 20,
+      "max_rgb_delta": 0.005859375,
+      "first_xy": [
+        1750,
+        79
+      ]
+    },
+    "final": {
+      "extent": [
+        1920,
+        1080
+      ],
+      "changed_rgb_pixels": 2,
+      "max_rgb_delta": 1.0,
+      "first_xy": [
+        493,
+        377
+      ]
+    },
+    "inputs": [
+      {
+        "event": 18215,
+        "inputs": [
+          {
+            "name": "ssgi_composition",
+            "binding": 0,
+            "sha256": "234f31d15ebba67cce316bc9ae328d376772b255a78fc35acfbeec6f12cb04f4"
+          },
+          {
+            "name": "taa_depth",
+            "binding": 1,
+            "sha256": "14958d22d76ed29cba2e1b88ee009d70835a1d9800968161e8060cd4ca7f79cd"
+          },
+          {
+            "name": "taa_history_1",
+            "binding": 2,
+            "sha256": "ef02002c8ff7689ba70c26771ead825b9181a7910efb2c41345ddb1b59cba9a9"
+          }
+        ]
+      },
+      {
+        "event": 18215,
+        "inputs": [
+          {
+            "name": "ssgi_composition",
+            "binding": 0,
+            "sha256": "234f31d15ebba67cce316bc9ae328d376772b255a78fc35acfbeec6f12cb04f4"
+          },
+          {
+            "name": "taa_depth",
+            "binding": 1,
+            "sha256": "14958d22d76ed29cba2e1b88ee009d70835a1d9800968161e8060cd4ca7f79cd"
+          },
+          {
+            "name": "taa_history_1",
+            "binding": 2,
+            "sha256": "717cb8927127f756dc72b1fb9bdb76765469b8a29a28f42ddb06b27ebaf8da34"
+          }
+        ]
+      }
+    ]
+  },
+  "base/04-coex-queued-repeat-rdc / candidate/04-coex-queued-rdc": {
+    "draw": {
+      "extent": [
+        1920,
+        1080
+      ],
+      "changed_rgb_pixels": 0,
+      "max_rgb_delta": 0.0,
+      "first_xy": null
+    },
+    "trace": {
+      "extent": [
+        960,
+        540
+      ],
+      "changed_rgb_pixels": 0,
+      "max_rgb_delta": 0.0,
+      "first_xy": null
+    },
+    "composition": {
+      "extent": [
+        1920,
+        1080
+      ],
+      "changed_rgb_pixels": 0,
+      "max_rgb_delta": 0.0,
+      "first_xy": null
+    },
+    "taa": {
+      "extent": [
+        1920,
+        1080
+      ],
+      "changed_rgb_pixels": 13,
+      "max_rgb_delta": 0.01220703125,
+      "first_xy": [
+        1581,
+        87
+      ]
+    },
+    "transparent": {
+      "extent": [
+        1920,
+        1080
+      ],
+      "changed_rgb_pixels": 13,
+      "max_rgb_delta": 0.01220703125,
+      "first_xy": [
+        1581,
+        87
+      ]
+    },
+    "final": {
+      "extent": [
+        1920,
+        1080
+      ],
+      "changed_rgb_pixels": 2,
+      "max_rgb_delta": 1.0,
+      "first_xy": [
+        490,
+        362
+      ]
+    },
+    "inputs": [
+      {
+        "event": 18215,
+        "inputs": [
+          {
+            "name": "ssgi_composition",
+            "binding": 0,
+            "sha256": "234f31d15ebba67cce316bc9ae328d376772b255a78fc35acfbeec6f12cb04f4"
+          },
+          {
+            "name": "taa_depth",
+            "binding": 1,
+            "sha256": "14958d22d76ed29cba2e1b88ee009d70835a1d9800968161e8060cd4ca7f79cd"
+          },
+          {
+            "name": "taa_history_1",
+            "binding": 2,
+            "sha256": "717cb8927127f756dc72b1fb9bdb76765469b8a29a28f42ddb06b27ebaf8da34"
+          }
+        ]
+      },
+      {
+        "event": 18215,
+        "inputs": [
+          {
+            "name": "ssgi_composition",
+            "binding": 0,
+            "sha256": "234f31d15ebba67cce316bc9ae328d376772b255a78fc35acfbeec6f12cb04f4"
+          },
+          {
+            "name": "taa_depth",
+            "binding": 1,
+            "sha256": "14958d22d76ed29cba2e1b88ee009d70835a1d9800968161e8060cd4ca7f79cd"
+          },
+          {
+            "name": "taa_history_1",
+            "binding": 2,
+            "sha256": "f5f8cbdff58b6063cc6bf27fa0a01abcc52cfb1f193cd6b3c7b7a0c85c5a1ba9"
+          }
+        ]
+      }
+    ]
+  }
+}

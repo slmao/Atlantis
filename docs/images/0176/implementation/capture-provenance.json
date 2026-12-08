@@ -1,0 +1,2655 @@
+{
+  "base": {
+    "02-off": {
+      "scene_source_sha256": "5163a4e1705d590ef4c6fc2534f9c4d2b298648d74100b10f1e6ecb1ef03322d",
+      "camera_lines": [
+        "node: node_id=5909 guid=2c5aa0de-a6b6-49cb-b5dc-7610fd2a5afb name=\"Bistro Daytime Street Corner\" parent=none position=-2.8440254557730533 1.1626518184598913 1.915744212716372 rotation=-0.004129567056340254 -0.467449872046157 -0.0 scale=1 1 1 camera_fov_y=0.4537856055185257 camera_near_z=0.045 camera_far_z=200.0 camera_exposure_ev=2.1 fog=0 0 0.15 0.7 fog_color=0.25 0.2 0.14"
+      ],
+      "lights": [
+        "node: node_id=5910 guid=c50cc53b-8c68-4556-8606-56913c8b706f parent=none position=14.707997 0 -12.993195 rotation=-0.87 2.37 0 scale=1 1 1 light=directional color=1 0.94 0.85 intensity=7.7",
+        "node: node_id=5911 guid=6b63b12c-9cde-4ae2-8391-c0b4cefadb7d parent=none position=-24.907001 3.255 -18.025194 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5912 guid=c8fd0ab9-c679-4e5b-9c96-bb311569a1f7 parent=none position=-23.117002 3.255 -22.265194 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5913 guid=9572fa94-7ac5-4183-868a-a710a3cf6e6b parent=none position=-21.033003 3.998 -12.963195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5914 guid=db0c725f-3123-4209-b677-0a9d9f904ff2 parent=none position=-17.060003 4.352 -19.159195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5915 guid=f510037c-cb48-4f08-a440-076a4cc6ffc3 parent=none position=-16.516003 3.998 -8.222195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5916 guid=1a63fffc-aaa1-495a-9363-476dd7096693 parent=none position=-14.026003 4.001 -15.862195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5917 guid=38d3a668-362e-434a-9241-ca3e8f206b8e parent=none position=-13.602002 3.998 -4.8181944 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5918 guid=0feb60d7-824a-464b-b706-805023a5cc7f parent=none position=-9.661002 3.998 0.27780542 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5919 guid=502c9779-5efe-47e1-b295-8ad38990c7e5 parent=none position=-8.193003 3.998 -10.579195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5920 guid=1b350242-da21-4e26-8d09-2c95bb5d0e89 parent=none position=-5.8890023 4.354 1.1448054 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5921 guid=11725539-10c3-434f-b676-0aeac8bb8249 parent=none position=-4.7020025 4.023 -12.349195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5922 guid=1ffe1204-bcd8-421d-832b-06984d22917a parent=none position=-0.5910024 4.352 -5.1251945 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5923 guid=a6d1c491-e100-4385-94d3-694190ad5762 parent=none position=1.5899975 4.186 -19.243195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5924 guid=3ff1b625-f5a0-4ca8-b3f0-ddd26e85748f parent=none position=1.6409975 4.354 3.6958053 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5925 guid=ce9f8250-5830-408d-8b1a-219a1240ae5e parent=none position=1.9949976 4.352 9.101806 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5926 guid=f55812de-ac2d-4c50-807e-55e19db84c60 parent=none position=7.4939976 4.352 -22.186195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5927 guid=3f0457d8-06f5-4b3c-a654-772f88213fa3 parent=none position=11.557998 4.354 7.7218056 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5928 guid=149aa2ba-47bc-483f-b684-78ac8e5e1db5 parent=none position=12.709997 4.513 -21.005194 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5929 guid=6181dd06-cf9e-49d1-aa01-93123c53db35 parent=none position=21.395998 4.441 -35.332195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5930 guid=f849919a-3296-48e0-b4cb-969acf58af89 parent=none position=21.774998 4.441 -42.504196 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5931 guid=3cd679a9-be3d-49e6-ad02-37a2a30f102c parent=none position=24.563997 4.014 11.8348055 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5932 guid=cf23c55d-03ec-4a7b-858e-26b00d582409 parent=none position=25.306997 4.352 17.865805 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5933 guid=181307a6-b8b9-4de2-903c-dd0e3c9bc04b parent=none position=28.519997 4.474 22.271805 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5934 guid=cb1eab46-390e-4603-8a66-d0dbe80ab19c parent=none position=33.652996 4.014 12.817805 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5935 guid=a2ce780c-9359-4f0b-97da-345f984849c2 parent=none position=37.038 4.354 23.137806 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5936 guid=7e529acf-08c0-49a1-95dc-a20243e51c8e parent=none position=38.830997 4.354 17.367805 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5937 guid=cb1944da-b12a-4f8c-ab1f-72960d7350a6 parent=none position=42.538998 4.354 33.010807 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5938 guid=2635ba8e-348f-4bc1-ad5a-a1296be4c8ac parent=none position=53.047997 4.352 33.412804 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5939 guid=ef79878f-b924-4a2f-b9ad-0eaea1e5aa12 parent=none position=2.7929976 2.543 -3.7731946 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=2.5",
+        "node: node_id=5940 guid=f1cd696b-9d79-417e-9957-b63493f25d98 parent=none position=4.1519976 2.543 -0.38219458 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=2.5",
+        "node: node_id=5941 guid=0cef5b7c-db1b-4c73-b3a5-4b8e17a6935d parent=none position=4.240998 2.543 -6.4431944 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=2.5",
+        "node: node_id=5942 guid=3567f5c7-9355-436d-9602-9dd8690de646 parent=none position=5.6569977 2.543 -9.043195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=2.5",
+        "node: node_id=5943 guid=2bbe5590-dd94-4ce5-91fa-3f0027eeec48 parent=none position=7.0989976 2.543 1.0098054 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=2.5",
+        "node: node_id=5944 guid=397e2ad6-e103-4dbe-be9e-22aa01dccff8 parent=none position=9.912997 2.543 2.1158054 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=2.5",
+        "node: node_id=5945 guid=5febbdd9-e8af-424e-be91-4b1e5a278f73 parent=none position=7.9879975 3.65 -5.8681946 rotation=0 0 0 scale=1 1 1 light=point color=1 0.9 0.7 intensity=0 range=3",
+        "node: node_id=5946 guid=b2acd3b4-cae1-4e9e-9658-cb53a30f691a parent=none position=8.739998 3.65 -1.4381945 rotation=0 0 0 scale=1 1 1 light=point color=1 0.9 0.7 intensity=0 range=3",
+        "node: node_id=5947 guid=b7516ffe-a1e7-4695-8357-b94da1b81888 parent=none position=9.852998 3.504 -9.426194 rotation=0 0 0 scale=1 1 1 light=point color=1 0.9 0.7 intensity=0 range=3",
+        "node: node_id=5948 guid=75bc0d15-ed3d-41f3-b2bd-1c9f34ec46c0 parent=none position=11.722998 3.65 0.06680543 rotation=0 0 0 scale=1 1 1 light=point color=1 0.9 0.7 intensity=0 range=3",
+        "node: node_id=5949 guid=0bf2e085-6b24-4764-9cbc-4b71fba0949a parent=none position=2.7749975 2.797 -5.6431947 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.5 intensity=0 range=2",
+        "node: node_id=5950 guid=82e8bac4-fd30-488d-9d41-6ba0394c9001 parent=none position=4.1199975 2.797 -8.140195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.5 intensity=0 range=2",
+        "node: node_id=5951 guid=eb078995-38f1-4dc6-b800-c3867ba903f9 parent=none position=5.339998 2.797 1.0698054 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.5 intensity=0 range=2",
+        "node: node_id=5952 guid=579881d1-271b-4e21-8305-9dcbfb65f5a7 parent=none position=8.219997 2.797 2.2088053 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.5 intensity=0 range=2",
+        "node: node_id=5953 guid=ed6d7cd1-2b62-460e-a20a-b4c55ccb3b0b parent=none position=11.047997 2.793 3.3368053 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.5 intensity=0 range=2",
+        "node: node_id=5954 guid=f7e9616b-ba55-43dd-ab98-3bd00414d121 parent=none position=11.479998 2.49 -5.5631948 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.5 intensity=0 range=2",
+        "node: node_id=5955 guid=f22f15f3-e18e-4eea-8169-7340af261ea1 parent=none position=0.53199756 4.804 -15.827194 rotation=0 0 0 scale=1 1 1 light=point color=0.94 1 0.004 intensity=0 range=2",
+        "node: node_id=5956 guid=a1fa1997-6c41-478c-b144-ce1005348cbf parent=none position=8.6989975 5.438 11.811806 rotation=0 0 0 scale=1 1 1 light=point color=0.94 1 0.004 intensity=0 range=2",
+        "node: node_id=5957 guid=53f86e64-c74b-46a5-a0a1-f1aa72659810 parent=none position=-3.6810024 4.151 -9.121195 rotation=0 0 0 scale=1 1 1 light=point color=0.969 0.117 1 intensity=0 range=2",
+        "node: node_id=5958 guid=3f07b77d-2e39-4553-9cdd-1964497a24f9 parent=none position=0.097997576 4.033 7.1648054 rotation=0 0 0 scale=1 1 1 light=point color=0.969 0.117 1 intensity=0 range=2",
+        "node: node_id=5959 guid=acfa3b85-b437-497c-a3f8-47d9af5764cc parent=none position=2.0179975 4.746 -14.581195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.016 0.016 intensity=0 range=2",
+        "node: node_id=5960 guid=9fa6a8e7-2a59-4e1b-ab48-3fdbb6034f15 parent=none position=9.5409975 5.363 9.497806 rotation=0 0 0 scale=1 1 1 light=point color=1 0.016 0.016 intensity=0 range=2",
+        "node: node_id=5961 guid=bcdded5e-3db1-47ee-8179-0bfc06408682 parent=none position=1.4849976 4.425 -15.027195 rotation=0 0 0 scale=1 1 1 light=point color=0 1 0.046 intensity=0 range=2",
+        "node: node_id=5962 guid=e047ceac-b746-4d22-a3a1-702bb66063bf parent=none position=3.9839976 3.942 10.581805 rotation=0 0 0 scale=1 1 1 light=point color=0 1 0.046 intensity=0 range=2",
+        "node: node_id=5963 guid=6c88593b-c9a1-4b71-bbb5-d30bbcacd9bb parent=none position=2.4379976 4.13 -14.228194 rotation=0 0 0 scale=1 1 1 light=point color=1 0.04 0 intensity=0 range=2",
+        "node: node_id=5964 guid=583f965d-4264-461f-992f-70011aab7eab parent=none position=9.779998 4.581 8.841805 rotation=0 0 0 scale=1 1 1 light=point color=1 0.04 0 intensity=0 range=2",
+        "node: node_id=5965 guid=462b2b2e-50ef-4913-9426-81426482a378 parent=none position=1.9719976 4.52 -14.619195 rotation=0 0 0 scale=1 1 1 light=point color=0 0.444 1 intensity=0 range=2",
+        "node: node_id=5966 guid=3aece5b4-361a-4c7b-a340-9837250f6643 parent=none position=9.5149975 5.077 9.568806 rotation=0 0 0 scale=1 1 1 light=point color=0 0.444 1 intensity=0 range=2",
+        "node: node_id=5967 guid=425c3b17-dcac-4148-831c-22a454829357 parent=none position=6.7419977 3.42 -3.9091945 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=3",
+        "node: node_id=5968 guid=4c7aa7a7-780b-47c0-9d3a-37b9adf573cd parent=none position=14.676997 4.18 -34.708195 rotation=0 0 0 scale=1 1 1 light=point color=0.5 1 0.5 intensity=0 range=2",
+        "node: node_id=5969 guid=6b1d635b-c832-464e-b245-6ad793638cd6 parent=none position=-19.274002 4.519 -10.717195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=2"
+      ]
+    },
+    "04-off": {
+      "scene_source_sha256": "0bba97bad79c1f28ab957c1ab1b708b8cc2411a54bcec2ea8349f7320b64d5f1",
+      "camera_lines": [
+        "node: node_id=4060 guid=45daa155-7a7c-43ff-9798-9ceea1fc1af9 name=\"Bistro Interior Bar\" parent=none position=-1.3811182252500718 2.385368117085849 3.139901660733873 rotation=-0.20163031451766444 -0.37527082285595725 -0.0 scale=1 1 1 camera_fov_y=0.8028514559173916 camera_near_z=0.05 camera_far_z=100 camera_exposure_ev=0.2 bloom=0.065 1.86"
+      ],
+      "lights": [
+        "node: node_id=4067 guid=63879d23-5452-4c58-9b46-2c33e3d97ed9 name=\"Room directional fill\" parent=none position=0 0 0 rotation=-1 -0.8 0 scale=1 1 1 light=directional color=1 0.91 0.8 intensity=0.055",
+        "node: node_id=7000 guid=62de2859-76b8-55d5-9e45-d5f8749e3752 name=\"AO Capture Fill 1\" parent=none position=-2.202847 2.9331873 -2.8861094 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.71 intensity=5.7 range=8.2172878",
+        "node: node_id=7001 guid=0b874c0f-6532-52b2-8b35-1c77d5abcbdf name=\"AO Capture Fill 2\" parent=none position=-1.4495956 2.967426 1.4964441 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.71 intensity=7.35 range=8.9020618",
+        "node: node_id=7002 guid=78cfebf2-4751-5ef1-84a1-39271a7e02b8 name=\"AO Capture Fill 3\" parent=none position=1.4949325 2.967426 3.0714243 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.71 intensity=7.95 range=8.9020618",
+        "node: node_id=7003 guid=ebef8951-3fdb-5e17-be98-cd2620900618 name=\"AO Capture Fill 4\" parent=none position=-0.35395724 2.7962325 -6.4469342 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.71 intensity=4.95 range=6.8477399"
+      ]
+    },
+    "02-ssgi": {
+      "scene_source_sha256": "7018d1a566d217f3c73faf2237e8b83f12f49b49ef3f4e19546f5fad596e6d8a",
+      "camera_lines": [
+        "node: node_id=5909 guid=2c5aa0de-a6b6-49cb-b5dc-7610fd2a5afb name=\"Bistro Daytime Street Corner\" parent=none position=-2.8440254557730533 1.1626518184598913 1.915744212716372 rotation=-0.004129567056340254 -0.467449872046157 -0.0 scale=1 1 1 camera_fov_y=0.4537856055185257 camera_near_z=0.045 camera_far_z=200.0 camera_exposure_ev=2.1 fog=0 0 0.15 0.7 fog_color=0.25 0.2 0.14 screen_space_diffuse_gi=1"
+      ],
+      "lights": [
+        "node: node_id=5910 guid=c50cc53b-8c68-4556-8606-56913c8b706f parent=none position=14.707997 0 -12.993195 rotation=-0.87 2.37 0 scale=1 1 1 light=directional color=1 0.94 0.85 intensity=7.7",
+        "node: node_id=5911 guid=6b63b12c-9cde-4ae2-8391-c0b4cefadb7d parent=none position=-24.907001 3.255 -18.025194 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5912 guid=c8fd0ab9-c679-4e5b-9c96-bb311569a1f7 parent=none position=-23.117002 3.255 -22.265194 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5913 guid=9572fa94-7ac5-4183-868a-a710a3cf6e6b parent=none position=-21.033003 3.998 -12.963195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5914 guid=db0c725f-3123-4209-b677-0a9d9f904ff2 parent=none position=-17.060003 4.352 -19.159195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5915 guid=f510037c-cb48-4f08-a440-076a4cc6ffc3 parent=none position=-16.516003 3.998 -8.222195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5916 guid=1a63fffc-aaa1-495a-9363-476dd7096693 parent=none position=-14.026003 4.001 -15.862195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5917 guid=38d3a668-362e-434a-9241-ca3e8f206b8e parent=none position=-13.602002 3.998 -4.8181944 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5918 guid=0feb60d7-824a-464b-b706-805023a5cc7f parent=none position=-9.661002 3.998 0.27780542 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5919 guid=502c9779-5efe-47e1-b295-8ad38990c7e5 parent=none position=-8.193003 3.998 -10.579195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5920 guid=1b350242-da21-4e26-8d09-2c95bb5d0e89 parent=none position=-5.8890023 4.354 1.1448054 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5921 guid=11725539-10c3-434f-b676-0aeac8bb8249 parent=none position=-4.7020025 4.023 -12.349195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5922 guid=1ffe1204-bcd8-421d-832b-06984d22917a parent=none position=-0.5910024 4.352 -5.1251945 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5923 guid=a6d1c491-e100-4385-94d3-694190ad5762 parent=none position=1.5899975 4.186 -19.243195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5924 guid=3ff1b625-f5a0-4ca8-b3f0-ddd26e85748f parent=none position=1.6409975 4.354 3.6958053 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5925 guid=ce9f8250-5830-408d-8b1a-219a1240ae5e parent=none position=1.9949976 4.352 9.101806 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5926 guid=f55812de-ac2d-4c50-807e-55e19db84c60 parent=none position=7.4939976 4.352 -22.186195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5927 guid=3f0457d8-06f5-4b3c-a654-772f88213fa3 parent=none position=11.557998 4.354 7.7218056 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5928 guid=149aa2ba-47bc-483f-b684-78ac8e5e1db5 parent=none position=12.709997 4.513 -21.005194 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5929 guid=6181dd06-cf9e-49d1-aa01-93123c53db35 parent=none position=21.395998 4.441 -35.332195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5930 guid=f849919a-3296-48e0-b4cb-969acf58af89 parent=none position=21.774998 4.441 -42.504196 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5931 guid=3cd679a9-be3d-49e6-ad02-37a2a30f102c parent=none position=24.563997 4.014 11.8348055 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5932 guid=cf23c55d-03ec-4a7b-858e-26b00d582409 parent=none position=25.306997 4.352 17.865805 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5933 guid=181307a6-b8b9-4de2-903c-dd0e3c9bc04b parent=none position=28.519997 4.474 22.271805 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5934 guid=cb1eab46-390e-4603-8a66-d0dbe80ab19c parent=none position=33.652996 4.014 12.817805 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5935 guid=a2ce780c-9359-4f0b-97da-345f984849c2 parent=none position=37.038 4.354 23.137806 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5936 guid=7e529acf-08c0-49a1-95dc-a20243e51c8e parent=none position=38.830997 4.354 17.367805 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5937 guid=cb1944da-b12a-4f8c-ab1f-72960d7350a6 parent=none position=42.538998 4.354 33.010807 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5938 guid=2635ba8e-348f-4bc1-ad5a-a1296be4c8ac parent=none position=53.047997 4.352 33.412804 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5939 guid=ef79878f-b924-4a2f-b9ad-0eaea1e5aa12 parent=none position=2.7929976 2.543 -3.7731946 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=2.5",
+        "node: node_id=5940 guid=f1cd696b-9d79-417e-9957-b63493f25d98 parent=none position=4.1519976 2.543 -0.38219458 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=2.5",
+        "node: node_id=5941 guid=0cef5b7c-db1b-4c73-b3a5-4b8e17a6935d parent=none position=4.240998 2.543 -6.4431944 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=2.5",
+        "node: node_id=5942 guid=3567f5c7-9355-436d-9602-9dd8690de646 parent=none position=5.6569977 2.543 -9.043195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=2.5",
+        "node: node_id=5943 guid=2bbe5590-dd94-4ce5-91fa-3f0027eeec48 parent=none position=7.0989976 2.543 1.0098054 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=2.5",
+        "node: node_id=5944 guid=397e2ad6-e103-4dbe-be9e-22aa01dccff8 parent=none position=9.912997 2.543 2.1158054 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=2.5",
+        "node: node_id=5945 guid=5febbdd9-e8af-424e-be91-4b1e5a278f73 parent=none position=7.9879975 3.65 -5.8681946 rotation=0 0 0 scale=1 1 1 light=point color=1 0.9 0.7 intensity=0 range=3",
+        "node: node_id=5946 guid=b2acd3b4-cae1-4e9e-9658-cb53a30f691a parent=none position=8.739998 3.65 -1.4381945 rotation=0 0 0 scale=1 1 1 light=point color=1 0.9 0.7 intensity=0 range=3",
+        "node: node_id=5947 guid=b7516ffe-a1e7-4695-8357-b94da1b81888 parent=none position=9.852998 3.504 -9.426194 rotation=0 0 0 scale=1 1 1 light=point color=1 0.9 0.7 intensity=0 range=3",
+        "node: node_id=5948 guid=75bc0d15-ed3d-41f3-b2bd-1c9f34ec46c0 parent=none position=11.722998 3.65 0.06680543 rotation=0 0 0 scale=1 1 1 light=point color=1 0.9 0.7 intensity=0 range=3",
+        "node: node_id=5949 guid=0bf2e085-6b24-4764-9cbc-4b71fba0949a parent=none position=2.7749975 2.797 -5.6431947 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.5 intensity=0 range=2",
+        "node: node_id=5950 guid=82e8bac4-fd30-488d-9d41-6ba0394c9001 parent=none position=4.1199975 2.797 -8.140195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.5 intensity=0 range=2",
+        "node: node_id=5951 guid=eb078995-38f1-4dc6-b800-c3867ba903f9 parent=none position=5.339998 2.797 1.0698054 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.5 intensity=0 range=2",
+        "node: node_id=5952 guid=579881d1-271b-4e21-8305-9dcbfb65f5a7 parent=none position=8.219997 2.797 2.2088053 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.5 intensity=0 range=2",
+        "node: node_id=5953 guid=ed6d7cd1-2b62-460e-a20a-b4c55ccb3b0b parent=none position=11.047997 2.793 3.3368053 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.5 intensity=0 range=2",
+        "node: node_id=5954 guid=f7e9616b-ba55-43dd-ab98-3bd00414d121 parent=none position=11.479998 2.49 -5.5631948 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.5 intensity=0 range=2",
+        "node: node_id=5955 guid=f22f15f3-e18e-4eea-8169-7340af261ea1 parent=none position=0.53199756 4.804 -15.827194 rotation=0 0 0 scale=1 1 1 light=point color=0.94 1 0.004 intensity=0 range=2",
+        "node: node_id=5956 guid=a1fa1997-6c41-478c-b144-ce1005348cbf parent=none position=8.6989975 5.438 11.811806 rotation=0 0 0 scale=1 1 1 light=point color=0.94 1 0.004 intensity=0 range=2",
+        "node: node_id=5957 guid=53f86e64-c74b-46a5-a0a1-f1aa72659810 parent=none position=-3.6810024 4.151 -9.121195 rotation=0 0 0 scale=1 1 1 light=point color=0.969 0.117 1 intensity=0 range=2",
+        "node: node_id=5958 guid=3f07b77d-2e39-4553-9cdd-1964497a24f9 parent=none position=0.097997576 4.033 7.1648054 rotation=0 0 0 scale=1 1 1 light=point color=0.969 0.117 1 intensity=0 range=2",
+        "node: node_id=5959 guid=acfa3b85-b437-497c-a3f8-47d9af5764cc parent=none position=2.0179975 4.746 -14.581195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.016 0.016 intensity=0 range=2",
+        "node: node_id=5960 guid=9fa6a8e7-2a59-4e1b-ab48-3fdbb6034f15 parent=none position=9.5409975 5.363 9.497806 rotation=0 0 0 scale=1 1 1 light=point color=1 0.016 0.016 intensity=0 range=2",
+        "node: node_id=5961 guid=bcdded5e-3db1-47ee-8179-0bfc06408682 parent=none position=1.4849976 4.425 -15.027195 rotation=0 0 0 scale=1 1 1 light=point color=0 1 0.046 intensity=0 range=2",
+        "node: node_id=5962 guid=e047ceac-b746-4d22-a3a1-702bb66063bf parent=none position=3.9839976 3.942 10.581805 rotation=0 0 0 scale=1 1 1 light=point color=0 1 0.046 intensity=0 range=2",
+        "node: node_id=5963 guid=6c88593b-c9a1-4b71-bbb5-d30bbcacd9bb parent=none position=2.4379976 4.13 -14.228194 rotation=0 0 0 scale=1 1 1 light=point color=1 0.04 0 intensity=0 range=2",
+        "node: node_id=5964 guid=583f965d-4264-461f-992f-70011aab7eab parent=none position=9.779998 4.581 8.841805 rotation=0 0 0 scale=1 1 1 light=point color=1 0.04 0 intensity=0 range=2",
+        "node: node_id=5965 guid=462b2b2e-50ef-4913-9426-81426482a378 parent=none position=1.9719976 4.52 -14.619195 rotation=0 0 0 scale=1 1 1 light=point color=0 0.444 1 intensity=0 range=2",
+        "node: node_id=5966 guid=3aece5b4-361a-4c7b-a340-9837250f6643 parent=none position=9.5149975 5.077 9.568806 rotation=0 0 0 scale=1 1 1 light=point color=0 0.444 1 intensity=0 range=2",
+        "node: node_id=5967 guid=425c3b17-dcac-4148-831c-22a454829357 parent=none position=6.7419977 3.42 -3.9091945 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=3",
+        "node: node_id=5968 guid=4c7aa7a7-780b-47c0-9d3a-37b9adf573cd parent=none position=14.676997 4.18 -34.708195 rotation=0 0 0 scale=1 1 1 light=point color=0.5 1 0.5 intensity=0 range=2",
+        "node: node_id=5969 guid=6b1d635b-c832-464e-b245-6ad793638cd6 parent=none position=-19.274002 4.519 -10.717195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=2"
+      ]
+    },
+    "04-ssgi": {
+      "scene_source_sha256": "f8f692e98f87fb55828ac37050c222e83b370563cbd18c1bf257350526916447",
+      "camera_lines": [
+        "node: node_id=4060 guid=45daa155-7a7c-43ff-9798-9ceea1fc1af9 name=\"Bistro Interior Bar\" parent=none position=-1.3811182252500718 2.385368117085849 3.139901660733873 rotation=-0.20163031451766444 -0.37527082285595725 -0.0 scale=1 1 1 camera_fov_y=0.8028514559173916 camera_near_z=0.05 camera_far_z=100 camera_exposure_ev=0.2 bloom=0.065 1.86 screen_space_diffuse_gi=1"
+      ],
+      "lights": [
+        "node: node_id=4067 guid=63879d23-5452-4c58-9b46-2c33e3d97ed9 name=\"Room directional fill\" parent=none position=0 0 0 rotation=-1 -0.8 0 scale=1 1 1 light=directional color=1 0.91 0.8 intensity=0.055",
+        "node: node_id=7000 guid=62de2859-76b8-55d5-9e45-d5f8749e3752 name=\"AO Capture Fill 1\" parent=none position=-2.202847 2.9331873 -2.8861094 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.71 intensity=5.7 range=8.2172878",
+        "node: node_id=7001 guid=0b874c0f-6532-52b2-8b35-1c77d5abcbdf name=\"AO Capture Fill 2\" parent=none position=-1.4495956 2.967426 1.4964441 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.71 intensity=7.35 range=8.9020618",
+        "node: node_id=7002 guid=78cfebf2-4751-5ef1-84a1-39271a7e02b8 name=\"AO Capture Fill 3\" parent=none position=1.4949325 2.967426 3.0714243 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.71 intensity=7.95 range=8.9020618",
+        "node: node_id=7003 guid=ebef8951-3fdb-5e17-be98-cd2620900618 name=\"AO Capture Fill 4\" parent=none position=-0.35395724 2.7962325 -6.4469342 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.71 intensity=4.95 range=6.8477399"
+      ]
+    },
+    "02-coexist": {
+      "scene_source_sha256": "c5fa6ab2b24a54645480b2420ad781b1adf8ecba92e4590c077d4f607a1cb622",
+      "camera_lines": [
+        "node: node_id=5909 guid=2c5aa0de-a6b6-49cb-b5dc-7610fd2a5afb name=\"Bistro Daytime Street Corner\" parent=none position=-2.8440254557730533 1.1626518184598913 1.915744212716372 rotation=-0.004129567056340254 -0.467449872046157 -0.0 scale=1 1 1 camera_fov_y=0.4537856055185257 camera_near_z=0.045 camera_far_z=200.0 camera_exposure_ev=2.1 fog=0 0 0.15 0.7 fog_color=0.25 0.2 0.14 ambient_occlusion=1 temporal_antialiasing=1 screen_space_diffuse_gi=1"
+      ],
+      "lights": [
+        "node: node_id=5910 guid=c50cc53b-8c68-4556-8606-56913c8b706f parent=none position=14.707997 0 -12.993195 rotation=-0.87 2.37 0 scale=1 1 1 light=directional color=1 0.94 0.85 intensity=7.7",
+        "node: node_id=5911 guid=6b63b12c-9cde-4ae2-8391-c0b4cefadb7d parent=none position=-24.907001 3.255 -18.025194 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5912 guid=c8fd0ab9-c679-4e5b-9c96-bb311569a1f7 parent=none position=-23.117002 3.255 -22.265194 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5913 guid=9572fa94-7ac5-4183-868a-a710a3cf6e6b parent=none position=-21.033003 3.998 -12.963195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5914 guid=db0c725f-3123-4209-b677-0a9d9f904ff2 parent=none position=-17.060003 4.352 -19.159195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5915 guid=f510037c-cb48-4f08-a440-076a4cc6ffc3 parent=none position=-16.516003 3.998 -8.222195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5916 guid=1a63fffc-aaa1-495a-9363-476dd7096693 parent=none position=-14.026003 4.001 -15.862195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5917 guid=38d3a668-362e-434a-9241-ca3e8f206b8e parent=none position=-13.602002 3.998 -4.8181944 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5918 guid=0feb60d7-824a-464b-b706-805023a5cc7f parent=none position=-9.661002 3.998 0.27780542 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5919 guid=502c9779-5efe-47e1-b295-8ad38990c7e5 parent=none position=-8.193003 3.998 -10.579195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5920 guid=1b350242-da21-4e26-8d09-2c95bb5d0e89 parent=none position=-5.8890023 4.354 1.1448054 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5921 guid=11725539-10c3-434f-b676-0aeac8bb8249 parent=none position=-4.7020025 4.023 -12.349195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5922 guid=1ffe1204-bcd8-421d-832b-06984d22917a parent=none position=-0.5910024 4.352 -5.1251945 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5923 guid=a6d1c491-e100-4385-94d3-694190ad5762 parent=none position=1.5899975 4.186 -19.243195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5924 guid=3ff1b625-f5a0-4ca8-b3f0-ddd26e85748f parent=none position=1.6409975 4.354 3.6958053 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5925 guid=ce9f8250-5830-408d-8b1a-219a1240ae5e parent=none position=1.9949976 4.352 9.101806 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5926 guid=f55812de-ac2d-4c50-807e-55e19db84c60 parent=none position=7.4939976 4.352 -22.186195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5927 guid=3f0457d8-06f5-4b3c-a654-772f88213fa3 parent=none position=11.557998 4.354 7.7218056 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5928 guid=149aa2ba-47bc-483f-b684-78ac8e5e1db5 parent=none position=12.709997 4.513 -21.005194 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5929 guid=6181dd06-cf9e-49d1-aa01-93123c53db35 parent=none position=21.395998 4.441 -35.332195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5930 guid=f849919a-3296-48e0-b4cb-969acf58af89 parent=none position=21.774998 4.441 -42.504196 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5931 guid=3cd679a9-be3d-49e6-ad02-37a2a30f102c parent=none position=24.563997 4.014 11.8348055 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5932 guid=cf23c55d-03ec-4a7b-858e-26b00d582409 parent=none position=25.306997 4.352 17.865805 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5933 guid=181307a6-b8b9-4de2-903c-dd0e3c9bc04b parent=none position=28.519997 4.474 22.271805 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5934 guid=cb1eab46-390e-4603-8a66-d0dbe80ab19c parent=none position=33.652996 4.014 12.817805 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5935 guid=a2ce780c-9359-4f0b-97da-345f984849c2 parent=none position=37.038 4.354 23.137806 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5936 guid=7e529acf-08c0-49a1-95dc-a20243e51c8e parent=none position=38.830997 4.354 17.367805 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5937 guid=cb1944da-b12a-4f8c-ab1f-72960d7350a6 parent=none position=42.538998 4.354 33.010807 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5938 guid=2635ba8e-348f-4bc1-ad5a-a1296be4c8ac parent=none position=53.047997 4.352 33.412804 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5939 guid=ef79878f-b924-4a2f-b9ad-0eaea1e5aa12 parent=none position=2.7929976 2.543 -3.7731946 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=2.5",
+        "node: node_id=5940 guid=f1cd696b-9d79-417e-9957-b63493f25d98 parent=none position=4.1519976 2.543 -0.38219458 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=2.5",
+        "node: node_id=5941 guid=0cef5b7c-db1b-4c73-b3a5-4b8e17a6935d parent=none position=4.240998 2.543 -6.4431944 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=2.5",
+        "node: node_id=5942 guid=3567f5c7-9355-436d-9602-9dd8690de646 parent=none position=5.6569977 2.543 -9.043195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=2.5",
+        "node: node_id=5943 guid=2bbe5590-dd94-4ce5-91fa-3f0027eeec48 parent=none position=7.0989976 2.543 1.0098054 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=2.5",
+        "node: node_id=5944 guid=397e2ad6-e103-4dbe-be9e-22aa01dccff8 parent=none position=9.912997 2.543 2.1158054 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=2.5",
+        "node: node_id=5945 guid=5febbdd9-e8af-424e-be91-4b1e5a278f73 parent=none position=7.9879975 3.65 -5.8681946 rotation=0 0 0 scale=1 1 1 light=point color=1 0.9 0.7 intensity=0 range=3",
+        "node: node_id=5946 guid=b2acd3b4-cae1-4e9e-9658-cb53a30f691a parent=none position=8.739998 3.65 -1.4381945 rotation=0 0 0 scale=1 1 1 light=point color=1 0.9 0.7 intensity=0 range=3",
+        "node: node_id=5947 guid=b7516ffe-a1e7-4695-8357-b94da1b81888 parent=none position=9.852998 3.504 -9.426194 rotation=0 0 0 scale=1 1 1 light=point color=1 0.9 0.7 intensity=0 range=3",
+        "node: node_id=5948 guid=75bc0d15-ed3d-41f3-b2bd-1c9f34ec46c0 parent=none position=11.722998 3.65 0.06680543 rotation=0 0 0 scale=1 1 1 light=point color=1 0.9 0.7 intensity=0 range=3",
+        "node: node_id=5949 guid=0bf2e085-6b24-4764-9cbc-4b71fba0949a parent=none position=2.7749975 2.797 -5.6431947 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.5 intensity=0 range=2",
+        "node: node_id=5950 guid=82e8bac4-fd30-488d-9d41-6ba0394c9001 parent=none position=4.1199975 2.797 -8.140195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.5 intensity=0 range=2",
+        "node: node_id=5951 guid=eb078995-38f1-4dc6-b800-c3867ba903f9 parent=none position=5.339998 2.797 1.0698054 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.5 intensity=0 range=2",
+        "node: node_id=5952 guid=579881d1-271b-4e21-8305-9dcbfb65f5a7 parent=none position=8.219997 2.797 2.2088053 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.5 intensity=0 range=2",
+        "node: node_id=5953 guid=ed6d7cd1-2b62-460e-a20a-b4c55ccb3b0b parent=none position=11.047997 2.793 3.3368053 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.5 intensity=0 range=2",
+        "node: node_id=5954 guid=f7e9616b-ba55-43dd-ab98-3bd00414d121 parent=none position=11.479998 2.49 -5.5631948 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.5 intensity=0 range=2",
+        "node: node_id=5955 guid=f22f15f3-e18e-4eea-8169-7340af261ea1 parent=none position=0.53199756 4.804 -15.827194 rotation=0 0 0 scale=1 1 1 light=point color=0.94 1 0.004 intensity=0 range=2",
+        "node: node_id=5956 guid=a1fa1997-6c41-478c-b144-ce1005348cbf parent=none position=8.6989975 5.438 11.811806 rotation=0 0 0 scale=1 1 1 light=point color=0.94 1 0.004 intensity=0 range=2",
+        "node: node_id=5957 guid=53f86e64-c74b-46a5-a0a1-f1aa72659810 parent=none position=-3.6810024 4.151 -9.121195 rotation=0 0 0 scale=1 1 1 light=point color=0.969 0.117 1 intensity=0 range=2",
+        "node: node_id=5958 guid=3f07b77d-2e39-4553-9cdd-1964497a24f9 parent=none position=0.097997576 4.033 7.1648054 rotation=0 0 0 scale=1 1 1 light=point color=0.969 0.117 1 intensity=0 range=2",
+        "node: node_id=5959 guid=acfa3b85-b437-497c-a3f8-47d9af5764cc parent=none position=2.0179975 4.746 -14.581195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.016 0.016 intensity=0 range=2",
+        "node: node_id=5960 guid=9fa6a8e7-2a59-4e1b-ab48-3fdbb6034f15 parent=none position=9.5409975 5.363 9.497806 rotation=0 0 0 scale=1 1 1 light=point color=1 0.016 0.016 intensity=0 range=2",
+        "node: node_id=5961 guid=bcdded5e-3db1-47ee-8179-0bfc06408682 parent=none position=1.4849976 4.425 -15.027195 rotation=0 0 0 scale=1 1 1 light=point color=0 1 0.046 intensity=0 range=2",
+        "node: node_id=5962 guid=e047ceac-b746-4d22-a3a1-702bb66063bf parent=none position=3.9839976 3.942 10.581805 rotation=0 0 0 scale=1 1 1 light=point color=0 1 0.046 intensity=0 range=2",
+        "node: node_id=5963 guid=6c88593b-c9a1-4b71-bbb5-d30bbcacd9bb parent=none position=2.4379976 4.13 -14.228194 rotation=0 0 0 scale=1 1 1 light=point color=1 0.04 0 intensity=0 range=2",
+        "node: node_id=5964 guid=583f965d-4264-461f-992f-70011aab7eab parent=none position=9.779998 4.581 8.841805 rotation=0 0 0 scale=1 1 1 light=point color=1 0.04 0 intensity=0 range=2",
+        "node: node_id=5965 guid=462b2b2e-50ef-4913-9426-81426482a378 parent=none position=1.9719976 4.52 -14.619195 rotation=0 0 0 scale=1 1 1 light=point color=0 0.444 1 intensity=0 range=2",
+        "node: node_id=5966 guid=3aece5b4-361a-4c7b-a340-9837250f6643 parent=none position=9.5149975 5.077 9.568806 rotation=0 0 0 scale=1 1 1 light=point color=0 0.444 1 intensity=0 range=2",
+        "node: node_id=5967 guid=425c3b17-dcac-4148-831c-22a454829357 parent=none position=6.7419977 3.42 -3.9091945 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=3",
+        "node: node_id=5968 guid=4c7aa7a7-780b-47c0-9d3a-37b9adf573cd parent=none position=14.676997 4.18 -34.708195 rotation=0 0 0 scale=1 1 1 light=point color=0.5 1 0.5 intensity=0 range=2",
+        "node: node_id=5969 guid=6b1d635b-c832-464e-b245-6ad793638cd6 parent=none position=-19.274002 4.519 -10.717195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=2"
+      ]
+    },
+    "04-coexist": {
+      "scene_source_sha256": "91c7872a7aea33f810a3666134226b89e84d972d32f81220f9f100a5b9257c96",
+      "camera_lines": [
+        "node: node_id=4060 guid=45daa155-7a7c-43ff-9798-9ceea1fc1af9 name=\"Bistro Interior Bar\" parent=none position=-1.3811182252500718 2.385368117085849 3.139901660733873 rotation=-0.20163031451766444 -0.37527082285595725 -0.0 scale=1 1 1 camera_fov_y=0.8028514559173916 camera_near_z=0.05 camera_far_z=100 camera_exposure_ev=0.2 bloom=0.065 1.86 ambient_occlusion=1 temporal_antialiasing=1 screen_space_diffuse_gi=1"
+      ],
+      "lights": [
+        "node: node_id=4067 guid=63879d23-5452-4c58-9b46-2c33e3d97ed9 name=\"Room directional fill\" parent=none position=0 0 0 rotation=-1 -0.8 0 scale=1 1 1 light=directional color=1 0.91 0.8 intensity=0.055",
+        "node: node_id=7000 guid=62de2859-76b8-55d5-9e45-d5f8749e3752 name=\"AO Capture Fill 1\" parent=none position=-2.202847 2.9331873 -2.8861094 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.71 intensity=5.7 range=8.2172878",
+        "node: node_id=7001 guid=0b874c0f-6532-52b2-8b35-1c77d5abcbdf name=\"AO Capture Fill 2\" parent=none position=-1.4495956 2.967426 1.4964441 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.71 intensity=7.35 range=8.9020618",
+        "node: node_id=7002 guid=78cfebf2-4751-5ef1-84a1-39271a7e02b8 name=\"AO Capture Fill 3\" parent=none position=1.4949325 2.967426 3.0714243 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.71 intensity=7.95 range=8.9020618",
+        "node: node_id=7003 guid=ebef8951-3fdb-5e17-be98-cd2620900618 name=\"AO Capture Fill 4\" parent=none position=-0.35395724 2.7962325 -6.4469342 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.71 intensity=4.95 range=6.8477399"
+      ]
+    },
+    "02-coex-rdc": {
+      "capture": {
+        "file": "D:\\bistro-slice1-verification\\base\\02-coex-rdc\\frame_frame1.rdc",
+        "extent": [
+          1920,
+          1080
+        ],
+        "camera": {
+          "worldMatrix": [
+            0.8927203059190825,
+            -0.0,
+            0.45061120203534644,
+            0.0,
+            0.0018608238862603977,
+            0.999991473350081,
+            -0.0036865378878743723,
+            0.0,
+            -0.4506073598313771,
+            0.00412955531920938,
+            0.8927126940055583,
+            0.0,
+            -2.8440254557730533,
+            1.1626518184598913,
+            1.915744212716372,
+            1.0
+          ],
+          "fovYRadians": 0.4537856055185257,
+          "nearZ": 0.045,
+          "farZ": 200.0
+        },
+        "pid": 14424,
+        "runtime": "21b25e6255f59b57434cae2deea7504f20af5d2fe8aed1994e35075aaebc9da5",
+        "command": [
+          "C:\\Program Files\\RenderDoc\\renderdoccmd.exe",
+          "capture",
+          "-w",
+          "-d",
+          "D:\\a176b",
+          "-c",
+          "D:\\bistro-slice1-verification\\base\\02-coex-rdc\\frame",
+          "D:\\bistro-slice1-verification\\base\\02-coex-rdc\\slice176-base-02.exe",
+          "--benchmark",
+          "bistro",
+          "--resolution",
+          "1920x1080",
+          "--gpu-timing=off",
+          "--pin-process",
+          "off",
+          "--warmup-seconds",
+          "34",
+          "--frames",
+          "1",
+          "--json",
+          "--output",
+          "D:\\bistro-slice1-verification\\base\\02-coex-rdc\\benchmark.json"
+        ],
+        "triggerStarted": true
+      },
+      "meta": {
+        "build": {
+          "type": "Release",
+          "profiling": true,
+          "tracy": false,
+          "gpu_markers": true,
+          "validation": false,
+          "compiler": "MSVC 1951",
+          "git_revision": "3be3c54bbb0a",
+          "git_dirty": false
+        },
+        "system": {
+          "os": "windows",
+          "cpu": "AMD Ryzen 7 9700X 8-Core Processor             ",
+          "gpu": "AMD Radeon RX 7900 XT",
+          "driver": "2.0.416 (0x008001a0)",
+          "vulkan_api": "1.4.0",
+          "timestamp_period_ns": 10
+        },
+        "display": {
+          "present_mode": "FIFO",
+          "refresh_hz": 60
+        }
+      },
+      "content": {
+        "name": "bistro",
+        "guid": "c446c084-75ac-8ccb-90ef-b4c13ec25ac0",
+        "content_pin": "1da7b749ef0e3fb606ab46dde8e5bfbacd078a02"
+      },
+      "settings": {
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "warmup": 120,
+        "frames": 1,
+        "variant": "baseline",
+        "gpu_timing": false
+      },
+      "frames": {
+        "measured": 1,
+        "discarded": 927,
+        "skipped": 0
+      }
+    },
+    "02-fallback-off-rdc": {
+      "capture": {
+        "file": "D:\\bistro-slice1-verification\\base\\02-fallback-off-rdc\\frame_frame1.rdc",
+        "extent": [
+          1920,
+          1080
+        ],
+        "camera": {
+          "worldMatrix": [
+            0.8927203059190825,
+            -0.0,
+            0.45061120203534644,
+            0.0,
+            0.0018608238862603977,
+            0.999991473350081,
+            -0.0036865378878743723,
+            0.0,
+            -0.4506073598313771,
+            0.00412955531920938,
+            0.8927126940055583,
+            0.0,
+            -2.8440254557730533,
+            1.1626518184598913,
+            1.915744212716372,
+            1.0
+          ],
+          "fovYRadians": 0.4537856055185257,
+          "nearZ": 0.045,
+          "farZ": 200.0
+        },
+        "pid": 19988,
+        "runtime": "21b25e6255f59b57434cae2deea7504f20af5d2fe8aed1994e35075aaebc9da5",
+        "command": [
+          "C:\\Program Files\\RenderDoc\\renderdoccmd.exe",
+          "capture",
+          "-w",
+          "-d",
+          "D:\\a176b",
+          "-c",
+          "D:\\bistro-slice1-verification\\base\\02-fallback-off-rdc\\frame",
+          "D:\\bistro-slice1-verification\\base\\02-fallback-off-rdc\\slice176-base-02.exe",
+          "--benchmark",
+          "bistro",
+          "--resolution",
+          "1920x1080",
+          "--gpu-timing=off",
+          "--pin-process",
+          "off",
+          "--warmup-seconds",
+          "34",
+          "--frames",
+          "1",
+          "--json",
+          "--output",
+          "D:\\bistro-slice1-verification\\base\\02-fallback-off-rdc\\benchmark.json"
+        ],
+        "triggerStarted": true
+      },
+      "meta": {
+        "build": {
+          "type": "Release",
+          "profiling": true,
+          "tracy": false,
+          "gpu_markers": true,
+          "validation": false,
+          "compiler": "MSVC 1951",
+          "git_revision": "3be3c54bbb0a",
+          "git_dirty": false
+        },
+        "system": {
+          "os": "windows",
+          "cpu": "AMD Ryzen 7 9700X 8-Core Processor             ",
+          "gpu": "AMD Radeon RX 7900 XT",
+          "driver": "2.0.416 (0x008001a0)",
+          "vulkan_api": "1.4.0",
+          "timestamp_period_ns": 10
+        },
+        "display": {
+          "present_mode": "FIFO",
+          "refresh_hz": 60
+        }
+      },
+      "content": {
+        "name": "bistro",
+        "guid": "c446c084-75ac-8ccb-90ef-b4c13ec25ac0",
+        "content_pin": "1da7b749ef0e3fb606ab46dde8e5bfbacd078a02"
+      },
+      "settings": {
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "warmup": 120,
+        "frames": 1,
+        "variant": "baseline",
+        "gpu_timing": false
+      },
+      "frames": {
+        "measured": 1,
+        "discarded": 1023,
+        "skipped": 0
+      }
+    },
+    "02-reduced-queued-rdc": {
+      "capture": {
+        "file": "D:\\bistro-slice1-verification\\base\\02-reduced-queued-rdc\\frame_frame240.rdc",
+        "extent": [
+          1920,
+          1080
+        ],
+        "camera": {
+          "worldMatrix": [
+            0.8927203059190825,
+            -0.0,
+            0.45061120203534644,
+            0.0,
+            0.0018608238862603977,
+            0.999991473350081,
+            -0.0036865378878743723,
+            0.0,
+            -0.4506073598313771,
+            0.00412955531920938,
+            0.8927126940055583,
+            0.0,
+            -2.8440254557730533,
+            1.1626518184598913,
+            1.915744212716372,
+            1.0
+          ],
+          "fovYRadians": 0.4537856055185257,
+          "nearZ": 0.045,
+          "farZ": 200.0
+        },
+        "pid": 18388,
+        "runtime": "21b25e6255f59b57434cae2deea7504f20af5d2fe8aed1994e35075aaebc9da5",
+        "command": [
+          "C:\\Program Files\\RenderDoc\\renderdoccmd.exe",
+          "capture",
+          "-w",
+          "-d",
+          "D:\\a176b",
+          "-c",
+          "D:\\bistro-slice1-verification\\base\\02-reduced-queued-rdc\\frame",
+          "D:\\bistro-slice1-verification\\base\\02-reduced-queued-rdc\\slice176-base-02.exe",
+          "--benchmark",
+          "bistro",
+          "--resolution",
+          "1920x1080",
+          "--gpu-timing=off",
+          "--pin-process",
+          "off",
+          "--warmup-seconds",
+          "34",
+          "--frames",
+          "1",
+          "--json",
+          "--output",
+          "D:\\bistro-slice1-verification\\base\\02-reduced-queued-rdc\\benchmark.json"
+        ],
+        "triggerStarted": true
+      },
+      "meta": {
+        "build": {
+          "type": "Release",
+          "profiling": true,
+          "tracy": false,
+          "gpu_markers": true,
+          "validation": false,
+          "compiler": "MSVC 1951",
+          "git_revision": "3be3c54bbb0a",
+          "git_dirty": false
+        },
+        "system": {
+          "os": "windows",
+          "cpu": "AMD Ryzen 7 9700X 8-Core Processor             ",
+          "gpu": "AMD Radeon RX 7900 XT",
+          "driver": "2.0.416 (0x008001a0)",
+          "vulkan_api": "1.4.0",
+          "timestamp_period_ns": 10
+        },
+        "display": {
+          "present_mode": "FIFO",
+          "refresh_hz": 60
+        }
+      },
+      "content": {
+        "name": "bistro",
+        "guid": "c446c084-75ac-8ccb-90ef-b4c13ec25ac0",
+        "content_pin": "1da7b749ef0e3fb606ab46dde8e5bfbacd078a02"
+      },
+      "settings": {
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "warmup": 120,
+        "frames": 1,
+        "variant": "baseline",
+        "gpu_timing": false
+      },
+      "frames": {
+        "measured": 1,
+        "discarded": 1943,
+        "skipped": 0
+      }
+    },
+    "02-reduced-rdc": {
+      "capture": {
+        "file": "D:\\bistro-slice1-verification\\base\\02-reduced-rdc\\frame_frame101.rdc",
+        "extent": [
+          1920,
+          1080
+        ],
+        "camera": {
+          "worldMatrix": [
+            0.8927203059190825,
+            -0.0,
+            0.45061120203534644,
+            0.0,
+            0.0018608238862603977,
+            0.999991473350081,
+            -0.0036865378878743723,
+            0.0,
+            -0.4506073598313771,
+            0.00412955531920938,
+            0.8927126940055583,
+            0.0,
+            -2.8440254557730533,
+            1.1626518184598913,
+            1.915744212716372,
+            1.0
+          ],
+          "fovYRadians": 0.4537856055185257,
+          "nearZ": 0.045,
+          "farZ": 200.0
+        },
+        "pid": 5044,
+        "runtime": "21b25e6255f59b57434cae2deea7504f20af5d2fe8aed1994e35075aaebc9da5",
+        "command": [
+          "C:\\Program Files\\RenderDoc\\renderdoccmd.exe",
+          "capture",
+          "-w",
+          "-d",
+          "D:\\a176b",
+          "-c",
+          "D:\\bistro-slice1-verification\\base\\02-reduced-rdc\\frame",
+          "D:\\bistro-slice1-verification\\base\\02-reduced-rdc\\slice176-base-02.exe",
+          "--benchmark",
+          "bistro",
+          "--resolution",
+          "1920x1080",
+          "--gpu-timing=off",
+          "--pin-process",
+          "off",
+          "--warmup-seconds",
+          "34",
+          "--frames",
+          "1",
+          "--json",
+          "--output",
+          "D:\\bistro-slice1-verification\\base\\02-reduced-rdc\\benchmark.json"
+        ],
+        "triggerStarted": true
+      },
+      "meta": {
+        "build": {
+          "type": "Release",
+          "profiling": true,
+          "tracy": false,
+          "gpu_markers": true,
+          "validation": false,
+          "compiler": "MSVC 1951",
+          "git_revision": "3be3c54bbb0a",
+          "git_dirty": false
+        },
+        "system": {
+          "os": "windows",
+          "cpu": "AMD Ryzen 7 9700X 8-Core Processor             ",
+          "gpu": "AMD Radeon RX 7900 XT",
+          "driver": "2.0.416 (0x008001a0)",
+          "vulkan_api": "1.4.0",
+          "timestamp_period_ns": 10
+        },
+        "display": {
+          "present_mode": "FIFO",
+          "refresh_hz": 60
+        }
+      },
+      "content": {
+        "name": "bistro",
+        "guid": "c446c084-75ac-8ccb-90ef-b4c13ec25ac0",
+        "content_pin": "1da7b749ef0e3fb606ab46dde8e5bfbacd078a02"
+      },
+      "settings": {
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "warmup": 120,
+        "frames": 1,
+        "variant": "baseline",
+        "gpu_timing": false
+      },
+      "frames": {
+        "measured": 1,
+        "discarded": 1958,
+        "skipped": 0
+      }
+    },
+    "02-ssgi-rdc": {
+      "capture": {
+        "file": "D:\\bistro-slice1-verification\\base\\02-ssgi-rdc\\frame_frame1.rdc",
+        "extent": [
+          1920,
+          1080
+        ],
+        "camera": {
+          "worldMatrix": [
+            0.8927203059190825,
+            -0.0,
+            0.45061120203534644,
+            0.0,
+            0.0018608238862603977,
+            0.999991473350081,
+            -0.0036865378878743723,
+            0.0,
+            -0.4506073598313771,
+            0.00412955531920938,
+            0.8927126940055583,
+            0.0,
+            -2.8440254557730533,
+            1.1626518184598913,
+            1.915744212716372,
+            1.0
+          ],
+          "fovYRadians": 0.4537856055185257,
+          "nearZ": 0.045,
+          "farZ": 200.0
+        },
+        "pid": 19148,
+        "runtime": "21b25e6255f59b57434cae2deea7504f20af5d2fe8aed1994e35075aaebc9da5",
+        "command": [
+          "C:\\Program Files\\RenderDoc\\renderdoccmd.exe",
+          "capture",
+          "-w",
+          "-d",
+          "D:\\a176b",
+          "-c",
+          "D:\\bistro-slice1-verification\\base\\02-ssgi-rdc\\frame",
+          "D:\\bistro-slice1-verification\\base\\02-ssgi-rdc\\slice176-base-02.exe",
+          "--benchmark",
+          "bistro",
+          "--resolution",
+          "1920x1080",
+          "--gpu-timing=off",
+          "--pin-process",
+          "off",
+          "--warmup-seconds",
+          "34",
+          "--frames",
+          "1",
+          "--json",
+          "--output",
+          "D:\\bistro-slice1-verification\\base\\02-ssgi-rdc\\benchmark.json"
+        ],
+        "triggerStarted": true
+      },
+      "meta": {
+        "build": {
+          "type": "Release",
+          "profiling": true,
+          "tracy": false,
+          "gpu_markers": true,
+          "validation": false,
+          "compiler": "MSVC 1951",
+          "git_revision": "3be3c54bbb0a",
+          "git_dirty": false
+        },
+        "system": {
+          "os": "windows",
+          "cpu": "AMD Ryzen 7 9700X 8-Core Processor             ",
+          "gpu": "AMD Radeon RX 7900 XT",
+          "driver": "2.0.416 (0x008001a0)",
+          "vulkan_api": "1.4.0",
+          "timestamp_period_ns": 10
+        },
+        "display": {
+          "present_mode": "FIFO",
+          "refresh_hz": 60
+        }
+      },
+      "content": {
+        "name": "bistro",
+        "guid": "c446c084-75ac-8ccb-90ef-b4c13ec25ac0",
+        "content_pin": "1da7b749ef0e3fb606ab46dde8e5bfbacd078a02"
+      },
+      "settings": {
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "warmup": 120,
+        "frames": 1,
+        "variant": "baseline",
+        "gpu_timing": false
+      },
+      "frames": {
+        "measured": 1,
+        "discarded": 1869,
+        "skipped": 0
+      }
+    },
+    "04-coex-queued-rdc": {
+      "capture": {
+        "file": "D:\\bistro-slice1-verification\\base\\04-coex-queued-rdc\\frame_frame240.rdc",
+        "extent": [
+          1920,
+          1080
+        ],
+        "camera": {
+          "worldMatrix": [
+            0.9304083928170915,
+            -0.0,
+            0.3665245183824905,
+            0.0,
+            0.07340272277844022,
+            0.9797413820188624,
+            -0.18632998859142522,
+            0.0,
+            -0.35909923818385925,
+            0.2002668828333062,
+            0.911559604620566,
+            0.0,
+            -1.3811182252500718,
+            2.385368117085849,
+            3.139901660733873,
+            1.0
+          ],
+          "fovYRadians": 0.8028514559173916,
+          "nearZ": 0.05,
+          "farZ": 100
+        },
+        "pid": 10076,
+        "runtime": "21b25e6255f59b57434cae2deea7504f20af5d2fe8aed1994e35075aaebc9da5",
+        "command": [
+          "C:\\Program Files\\RenderDoc\\renderdoccmd.exe",
+          "capture",
+          "-w",
+          "-d",
+          "D:\\a176b",
+          "-c",
+          "D:\\bistro-slice1-verification\\base\\04-coex-queued-rdc\\frame",
+          "D:\\bistro-slice1-verification\\base\\04-coex-queued-rdc\\slice176-base-04.exe",
+          "--benchmark",
+          "bistro",
+          "--resolution",
+          "1920x1080",
+          "--gpu-timing=off",
+          "--pin-process",
+          "off",
+          "--warmup-seconds",
+          "34",
+          "--frames",
+          "1",
+          "--json",
+          "--output",
+          "D:\\bistro-slice1-verification\\base\\04-coex-queued-rdc\\benchmark.json"
+        ],
+        "triggerStarted": true
+      },
+      "meta": {
+        "build": {
+          "type": "Release",
+          "profiling": true,
+          "tracy": false,
+          "gpu_markers": true,
+          "validation": false,
+          "compiler": "MSVC 1951",
+          "git_revision": "3be3c54bbb0a",
+          "git_dirty": false
+        },
+        "system": {
+          "os": "windows",
+          "cpu": "AMD Ryzen 7 9700X 8-Core Processor             ",
+          "gpu": "AMD Radeon RX 7900 XT",
+          "driver": "2.0.416 (0x008001a0)",
+          "vulkan_api": "1.4.0",
+          "timestamp_period_ns": 10
+        },
+        "display": {
+          "present_mode": "FIFO",
+          "refresh_hz": 60
+        }
+      },
+      "content": {
+        "name": "bistro",
+        "guid": "c446c084-75ac-8ccb-90ef-b4c13ec25ac0",
+        "content_pin": "1da7b749ef0e3fb606ab46dde8e5bfbacd078a02"
+      },
+      "settings": {
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "warmup": 120,
+        "frames": 1,
+        "variant": "baseline",
+        "gpu_timing": false
+      },
+      "frames": {
+        "measured": 1,
+        "discarded": 1982,
+        "skipped": 0
+      }
+    },
+    "04-coex-queued-repeat-rdc": {
+      "capture": {
+        "file": "D:\\bistro-slice1-verification\\base\\04-coex-queued-repeat-rdc\\frame_frame240.rdc",
+        "extent": [
+          1920,
+          1080
+        ],
+        "camera": {
+          "worldMatrix": [
+            0.9304083928170915,
+            -0.0,
+            0.3665245183824905,
+            0.0,
+            0.07340272277844022,
+            0.9797413820188624,
+            -0.18632998859142522,
+            0.0,
+            -0.35909923818385925,
+            0.2002668828333062,
+            0.911559604620566,
+            0.0,
+            -1.3811182252500718,
+            2.385368117085849,
+            3.139901660733873,
+            1.0
+          ],
+          "fovYRadians": 0.8028514559173916,
+          "nearZ": 0.05,
+          "farZ": 100
+        },
+        "pid": 16932,
+        "runtime": "21b25e6255f59b57434cae2deea7504f20af5d2fe8aed1994e35075aaebc9da5",
+        "command": [
+          "C:\\Program Files\\RenderDoc\\renderdoccmd.exe",
+          "capture",
+          "-w",
+          "-d",
+          "D:\\a176b",
+          "-c",
+          "D:\\bistro-slice1-verification\\base\\04-coex-queued-repeat-rdc\\frame",
+          "D:\\bistro-slice1-verification\\base\\04-coex-queued-repeat-rdc\\slice176-base-04.exe",
+          "--benchmark",
+          "bistro",
+          "--resolution",
+          "1920x1080",
+          "--gpu-timing=off",
+          "--pin-process",
+          "off",
+          "--warmup-seconds",
+          "34",
+          "--frames",
+          "1",
+          "--json",
+          "--output",
+          "D:\\bistro-slice1-verification\\base\\04-coex-queued-repeat-rdc\\benchmark.json"
+        ],
+        "triggerStarted": true
+      },
+      "meta": {
+        "build": {
+          "type": "Release",
+          "profiling": true,
+          "tracy": false,
+          "gpu_markers": true,
+          "validation": false,
+          "compiler": "MSVC 1951",
+          "git_revision": "3be3c54bbb0a",
+          "git_dirty": false
+        },
+        "system": {
+          "os": "windows",
+          "cpu": "AMD Ryzen 7 9700X 8-Core Processor             ",
+          "gpu": "AMD Radeon RX 7900 XT",
+          "driver": "2.0.416 (0x008001a0)",
+          "vulkan_api": "1.4.0",
+          "timestamp_period_ns": 10
+        },
+        "display": {
+          "present_mode": "FIFO",
+          "refresh_hz": 60
+        }
+      },
+      "content": {
+        "name": "bistro",
+        "guid": "c446c084-75ac-8ccb-90ef-b4c13ec25ac0",
+        "content_pin": "1da7b749ef0e3fb606ab46dde8e5bfbacd078a02"
+      },
+      "settings": {
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "warmup": 120,
+        "frames": 1,
+        "variant": "baseline",
+        "gpu_timing": false
+      },
+      "frames": {
+        "measured": 1,
+        "discarded": 1976,
+        "skipped": 0
+      }
+    },
+    "04-coex-rdc": {
+      "capture": {
+        "file": "D:\\bistro-slice1-verification\\base\\04-coex-rdc\\frame_frame73.rdc",
+        "extent": [
+          1920,
+          1080
+        ],
+        "camera": {
+          "worldMatrix": [
+            0.9304083928170915,
+            -0.0,
+            0.3665245183824905,
+            0.0,
+            0.07340272277844022,
+            0.9797413820188624,
+            -0.18632998859142522,
+            0.0,
+            -0.35909923818385925,
+            0.2002668828333062,
+            0.911559604620566,
+            0.0,
+            -1.3811182252500718,
+            2.385368117085849,
+            3.139901660733873,
+            1.0
+          ],
+          "fovYRadians": 0.8028514559173916,
+          "nearZ": 0.05,
+          "farZ": 100
+        },
+        "pid": 18104,
+        "runtime": "21b25e6255f59b57434cae2deea7504f20af5d2fe8aed1994e35075aaebc9da5",
+        "command": [
+          "C:\\Program Files\\RenderDoc\\renderdoccmd.exe",
+          "capture",
+          "-w",
+          "-d",
+          "D:\\a176b",
+          "-c",
+          "D:\\bistro-slice1-verification\\base\\04-coex-rdc\\frame",
+          "D:\\bistro-slice1-verification\\base\\04-coex-rdc\\slice176-base-04.exe",
+          "--benchmark",
+          "bistro",
+          "--resolution",
+          "1920x1080",
+          "--gpu-timing=off",
+          "--pin-process",
+          "off",
+          "--warmup-seconds",
+          "34",
+          "--frames",
+          "1",
+          "--json",
+          "--output",
+          "D:\\bistro-slice1-verification\\base\\04-coex-rdc\\benchmark.json"
+        ],
+        "triggerStarted": true
+      },
+      "meta": {
+        "build": {
+          "type": "Release",
+          "profiling": true,
+          "tracy": false,
+          "gpu_markers": true,
+          "validation": false,
+          "compiler": "MSVC 1951",
+          "git_revision": "3be3c54bbb0a",
+          "git_dirty": false
+        },
+        "system": {
+          "os": "windows",
+          "cpu": "AMD Ryzen 7 9700X 8-Core Processor             ",
+          "gpu": "AMD Radeon RX 7900 XT",
+          "driver": "2.0.416 (0x008001a0)",
+          "vulkan_api": "1.4.0",
+          "timestamp_period_ns": 10
+        },
+        "display": {
+          "present_mode": "FIFO",
+          "refresh_hz": 60
+        }
+      },
+      "content": {
+        "name": "bistro",
+        "guid": "c446c084-75ac-8ccb-90ef-b4c13ec25ac0",
+        "content_pin": "1da7b749ef0e3fb606ab46dde8e5bfbacd078a02"
+      },
+      "settings": {
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "warmup": 120,
+        "frames": 1,
+        "variant": "baseline",
+        "gpu_timing": false
+      },
+      "frames": {
+        "measured": 1,
+        "discarded": 1983,
+        "skipped": 0
+      }
+    },
+    "04-ssgi-rdc": {
+      "capture": {
+        "file": "D:\\bistro-slice1-verification\\base\\04-ssgi-rdc\\frame_frame63.rdc",
+        "extent": [
+          1920,
+          1080
+        ],
+        "camera": {
+          "worldMatrix": [
+            0.9304083928170915,
+            -0.0,
+            0.3665245183824905,
+            0.0,
+            0.07340272277844022,
+            0.9797413820188624,
+            -0.18632998859142522,
+            0.0,
+            -0.35909923818385925,
+            0.2002668828333062,
+            0.911559604620566,
+            0.0,
+            -1.3811182252500718,
+            2.385368117085849,
+            3.139901660733873,
+            1.0
+          ],
+          "fovYRadians": 0.8028514559173916,
+          "nearZ": 0.05,
+          "farZ": 100
+        },
+        "pid": 10948,
+        "runtime": "21b25e6255f59b57434cae2deea7504f20af5d2fe8aed1994e35075aaebc9da5",
+        "command": [
+          "C:\\Program Files\\RenderDoc\\renderdoccmd.exe",
+          "capture",
+          "-w",
+          "-d",
+          "D:\\a176b",
+          "-c",
+          "D:\\bistro-slice1-verification\\base\\04-ssgi-rdc\\frame",
+          "D:\\bistro-slice1-verification\\base\\04-ssgi-rdc\\slice176-base-04.exe",
+          "--benchmark",
+          "bistro",
+          "--resolution",
+          "1920x1080",
+          "--gpu-timing=off",
+          "--pin-process",
+          "off",
+          "--warmup-seconds",
+          "34",
+          "--frames",
+          "1",
+          "--json",
+          "--output",
+          "D:\\bistro-slice1-verification\\base\\04-ssgi-rdc\\benchmark.json"
+        ],
+        "triggerStarted": true
+      },
+      "meta": {
+        "build": {
+          "type": "Release",
+          "profiling": true,
+          "tracy": false,
+          "gpu_markers": true,
+          "validation": false,
+          "compiler": "MSVC 1951",
+          "git_revision": "3be3c54bbb0a",
+          "git_dirty": false
+        },
+        "system": {
+          "os": "windows",
+          "cpu": "AMD Ryzen 7 9700X 8-Core Processor             ",
+          "gpu": "AMD Radeon RX 7900 XT",
+          "driver": "2.0.416 (0x008001a0)",
+          "vulkan_api": "1.4.0",
+          "timestamp_period_ns": 10
+        },
+        "display": {
+          "present_mode": "FIFO",
+          "refresh_hz": 60
+        }
+      },
+      "content": {
+        "name": "bistro",
+        "guid": "c446c084-75ac-8ccb-90ef-b4c13ec25ac0",
+        "content_pin": "1da7b749ef0e3fb606ab46dde8e5bfbacd078a02"
+      },
+      "settings": {
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "warmup": 120,
+        "frames": 1,
+        "variant": "baseline",
+        "gpu_timing": false
+      },
+      "frames": {
+        "measured": 1,
+        "discarded": 1984,
+        "skipped": 0
+      }
+    },
+    "blocker-ssgi-rdc": {
+      "capture": {
+        "file": "D:\\bistro-slice1-verification\\base\\blocker-ssgi-rdc\\frame_frame130.rdc",
+        "extent": [
+          1920,
+          1080
+        ],
+        "camera": {
+          "worldMatrix": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0.12,
+            2.9,
+            1
+          ],
+          "fovYRadians": 0.72,
+          "nearZ": 0.05,
+          "farZ": 20
+        },
+        "pid": 2744,
+        "runtime": "21b25e6255f59b57434cae2deea7504f20af5d2fe8aed1994e35075aaebc9da5",
+        "command": [
+          "C:\\Program Files\\RenderDoc\\renderdoccmd.exe",
+          "capture",
+          "-w",
+          "-d",
+          "D:\\a176b",
+          "-c",
+          "D:\\bistro-slice1-verification\\base\\blocker-ssgi-rdc\\frame",
+          "D:\\bistro-slice1-verification\\base\\blocker-ssgi-rdc\\slice176-base-blocker.exe",
+          "--benchmark",
+          "bistro",
+          "--resolution",
+          "1920x1080",
+          "--gpu-timing=off",
+          "--pin-process",
+          "off",
+          "--warmup-seconds",
+          "34",
+          "--frames",
+          "1",
+          "--json",
+          "--output",
+          "D:\\bistro-slice1-verification\\base\\blocker-ssgi-rdc\\benchmark.json"
+        ],
+        "triggerStarted": true
+      },
+      "meta": {
+        "build": {
+          "type": "Release",
+          "profiling": true,
+          "tracy": false,
+          "gpu_markers": true,
+          "validation": false,
+          "compiler": "MSVC 1951",
+          "git_revision": "3be3c54bbb0a",
+          "git_dirty": false
+        },
+        "system": {
+          "os": "windows",
+          "cpu": "AMD Ryzen 7 9700X 8-Core Processor             ",
+          "gpu": "AMD Radeon RX 7900 XT",
+          "driver": "2.0.416 (0x008001a0)",
+          "vulkan_api": "1.4.0",
+          "timestamp_period_ns": 10
+        },
+        "display": {
+          "present_mode": "FIFO",
+          "refresh_hz": 60
+        }
+      },
+      "content": {
+        "name": "bistro",
+        "guid": "c446c084-75ac-8ccb-90ef-b4c13ec25ac0",
+        "content_pin": "1da7b749ef0e3fb606ab46dde8e5bfbacd078a02"
+      },
+      "settings": {
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "warmup": 120,
+        "frames": 1,
+        "variant": "baseline",
+        "gpu_timing": false
+      },
+      "frames": {
+        "measured": 1,
+        "discarded": 2028,
+        "skipped": 0
+      }
+    },
+    "donor-ssgi-rdc": {
+      "capture": {
+        "file": "D:\\bistro-slice1-verification\\base\\donor-ssgi-rdc\\frame_frame150.rdc",
+        "extent": [
+          1920,
+          1080
+        ],
+        "camera": {
+          "worldMatrix": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0.12,
+            2.9,
+            1
+          ],
+          "fovYRadians": 0.72,
+          "nearZ": 0.05,
+          "farZ": 20
+        },
+        "pid": 19028,
+        "runtime": "21b25e6255f59b57434cae2deea7504f20af5d2fe8aed1994e35075aaebc9da5",
+        "command": [
+          "C:\\Program Files\\RenderDoc\\renderdoccmd.exe",
+          "capture",
+          "-w",
+          "-d",
+          "D:\\a176b",
+          "-c",
+          "D:\\bistro-slice1-verification\\base\\donor-ssgi-rdc\\frame",
+          "D:\\bistro-slice1-verification\\base\\donor-ssgi-rdc\\slice176-base-donor.exe",
+          "--benchmark",
+          "bistro",
+          "--resolution",
+          "1920x1080",
+          "--gpu-timing=off",
+          "--pin-process",
+          "off",
+          "--warmup-seconds",
+          "34",
+          "--frames",
+          "1",
+          "--json",
+          "--output",
+          "D:\\bistro-slice1-verification\\base\\donor-ssgi-rdc\\benchmark.json"
+        ],
+        "triggerStarted": true
+      },
+      "meta": {
+        "build": {
+          "type": "Release",
+          "profiling": true,
+          "tracy": false,
+          "gpu_markers": true,
+          "validation": false,
+          "compiler": "MSVC 1951",
+          "git_revision": "3be3c54bbb0a",
+          "git_dirty": false
+        },
+        "system": {
+          "os": "windows",
+          "cpu": "AMD Ryzen 7 9700X 8-Core Processor             ",
+          "gpu": "AMD Radeon RX 7900 XT",
+          "driver": "2.0.416 (0x008001a0)",
+          "vulkan_api": "1.4.0",
+          "timestamp_period_ns": 10
+        },
+        "display": {
+          "present_mode": "FIFO",
+          "refresh_hz": 60
+        }
+      },
+      "content": {
+        "name": "bistro",
+        "guid": "c446c084-75ac-8ccb-90ef-b4c13ec25ac0",
+        "content_pin": "1da7b749ef0e3fb606ab46dde8e5bfbacd078a02"
+      },
+      "settings": {
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "warmup": 120,
+        "frames": 1,
+        "variant": "baseline",
+        "gpu_timing": false
+      },
+      "frames": {
+        "measured": 1,
+        "discarded": 2028,
+        "skipped": 0
+      }
+    }
+  },
+  "candidate": {
+    "02-off": {
+      "scene_source_sha256": "5163a4e1705d590ef4c6fc2534f9c4d2b298648d74100b10f1e6ecb1ef03322d",
+      "camera_lines": [
+        "node: node_id=5909 guid=2c5aa0de-a6b6-49cb-b5dc-7610fd2a5afb name=\"Bistro Daytime Street Corner\" parent=none position=-2.8440254557730533 1.1626518184598913 1.915744212716372 rotation=-0.004129567056340254 -0.467449872046157 -0.0 scale=1 1 1 camera_fov_y=0.4537856055185257 camera_near_z=0.045 camera_far_z=200.0 camera_exposure_ev=2.1 fog=0 0 0.15 0.7 fog_color=0.25 0.2 0.14"
+      ],
+      "lights": [
+        "node: node_id=5910 guid=c50cc53b-8c68-4556-8606-56913c8b706f parent=none position=14.707997 0 -12.993195 rotation=-0.87 2.37 0 scale=1 1 1 light=directional color=1 0.94 0.85 intensity=7.7",
+        "node: node_id=5911 guid=6b63b12c-9cde-4ae2-8391-c0b4cefadb7d parent=none position=-24.907001 3.255 -18.025194 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5912 guid=c8fd0ab9-c679-4e5b-9c96-bb311569a1f7 parent=none position=-23.117002 3.255 -22.265194 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5913 guid=9572fa94-7ac5-4183-868a-a710a3cf6e6b parent=none position=-21.033003 3.998 -12.963195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5914 guid=db0c725f-3123-4209-b677-0a9d9f904ff2 parent=none position=-17.060003 4.352 -19.159195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5915 guid=f510037c-cb48-4f08-a440-076a4cc6ffc3 parent=none position=-16.516003 3.998 -8.222195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5916 guid=1a63fffc-aaa1-495a-9363-476dd7096693 parent=none position=-14.026003 4.001 -15.862195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5917 guid=38d3a668-362e-434a-9241-ca3e8f206b8e parent=none position=-13.602002 3.998 -4.8181944 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5918 guid=0feb60d7-824a-464b-b706-805023a5cc7f parent=none position=-9.661002 3.998 0.27780542 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5919 guid=502c9779-5efe-47e1-b295-8ad38990c7e5 parent=none position=-8.193003 3.998 -10.579195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5920 guid=1b350242-da21-4e26-8d09-2c95bb5d0e89 parent=none position=-5.8890023 4.354 1.1448054 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5921 guid=11725539-10c3-434f-b676-0aeac8bb8249 parent=none position=-4.7020025 4.023 -12.349195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5922 guid=1ffe1204-bcd8-421d-832b-06984d22917a parent=none position=-0.5910024 4.352 -5.1251945 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5923 guid=a6d1c491-e100-4385-94d3-694190ad5762 parent=none position=1.5899975 4.186 -19.243195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5924 guid=3ff1b625-f5a0-4ca8-b3f0-ddd26e85748f parent=none position=1.6409975 4.354 3.6958053 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5925 guid=ce9f8250-5830-408d-8b1a-219a1240ae5e parent=none position=1.9949976 4.352 9.101806 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5926 guid=f55812de-ac2d-4c50-807e-55e19db84c60 parent=none position=7.4939976 4.352 -22.186195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5927 guid=3f0457d8-06f5-4b3c-a654-772f88213fa3 parent=none position=11.557998 4.354 7.7218056 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5928 guid=149aa2ba-47bc-483f-b684-78ac8e5e1db5 parent=none position=12.709997 4.513 -21.005194 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5929 guid=6181dd06-cf9e-49d1-aa01-93123c53db35 parent=none position=21.395998 4.441 -35.332195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5930 guid=f849919a-3296-48e0-b4cb-969acf58af89 parent=none position=21.774998 4.441 -42.504196 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5931 guid=3cd679a9-be3d-49e6-ad02-37a2a30f102c parent=none position=24.563997 4.014 11.8348055 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5932 guid=cf23c55d-03ec-4a7b-858e-26b00d582409 parent=none position=25.306997 4.352 17.865805 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5933 guid=181307a6-b8b9-4de2-903c-dd0e3c9bc04b parent=none position=28.519997 4.474 22.271805 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5934 guid=cb1eab46-390e-4603-8a66-d0dbe80ab19c parent=none position=33.652996 4.014 12.817805 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5935 guid=a2ce780c-9359-4f0b-97da-345f984849c2 parent=none position=37.038 4.354 23.137806 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5936 guid=7e529acf-08c0-49a1-95dc-a20243e51c8e parent=none position=38.830997 4.354 17.367805 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5937 guid=cb1944da-b12a-4f8c-ab1f-72960d7350a6 parent=none position=42.538998 4.354 33.010807 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5938 guid=2635ba8e-348f-4bc1-ad5a-a1296be4c8ac parent=none position=53.047997 4.352 33.412804 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5939 guid=ef79878f-b924-4a2f-b9ad-0eaea1e5aa12 parent=none position=2.7929976 2.543 -3.7731946 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=2.5",
+        "node: node_id=5940 guid=f1cd696b-9d79-417e-9957-b63493f25d98 parent=none position=4.1519976 2.543 -0.38219458 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=2.5",
+        "node: node_id=5941 guid=0cef5b7c-db1b-4c73-b3a5-4b8e17a6935d parent=none position=4.240998 2.543 -6.4431944 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=2.5",
+        "node: node_id=5942 guid=3567f5c7-9355-436d-9602-9dd8690de646 parent=none position=5.6569977 2.543 -9.043195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=2.5",
+        "node: node_id=5943 guid=2bbe5590-dd94-4ce5-91fa-3f0027eeec48 parent=none position=7.0989976 2.543 1.0098054 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=2.5",
+        "node: node_id=5944 guid=397e2ad6-e103-4dbe-be9e-22aa01dccff8 parent=none position=9.912997 2.543 2.1158054 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=2.5",
+        "node: node_id=5945 guid=5febbdd9-e8af-424e-be91-4b1e5a278f73 parent=none position=7.9879975 3.65 -5.8681946 rotation=0 0 0 scale=1 1 1 light=point color=1 0.9 0.7 intensity=0 range=3",
+        "node: node_id=5946 guid=b2acd3b4-cae1-4e9e-9658-cb53a30f691a parent=none position=8.739998 3.65 -1.4381945 rotation=0 0 0 scale=1 1 1 light=point color=1 0.9 0.7 intensity=0 range=3",
+        "node: node_id=5947 guid=b7516ffe-a1e7-4695-8357-b94da1b81888 parent=none position=9.852998 3.504 -9.426194 rotation=0 0 0 scale=1 1 1 light=point color=1 0.9 0.7 intensity=0 range=3",
+        "node: node_id=5948 guid=75bc0d15-ed3d-41f3-b2bd-1c9f34ec46c0 parent=none position=11.722998 3.65 0.06680543 rotation=0 0 0 scale=1 1 1 light=point color=1 0.9 0.7 intensity=0 range=3",
+        "node: node_id=5949 guid=0bf2e085-6b24-4764-9cbc-4b71fba0949a parent=none position=2.7749975 2.797 -5.6431947 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.5 intensity=0 range=2",
+        "node: node_id=5950 guid=82e8bac4-fd30-488d-9d41-6ba0394c9001 parent=none position=4.1199975 2.797 -8.140195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.5 intensity=0 range=2",
+        "node: node_id=5951 guid=eb078995-38f1-4dc6-b800-c3867ba903f9 parent=none position=5.339998 2.797 1.0698054 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.5 intensity=0 range=2",
+        "node: node_id=5952 guid=579881d1-271b-4e21-8305-9dcbfb65f5a7 parent=none position=8.219997 2.797 2.2088053 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.5 intensity=0 range=2",
+        "node: node_id=5953 guid=ed6d7cd1-2b62-460e-a20a-b4c55ccb3b0b parent=none position=11.047997 2.793 3.3368053 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.5 intensity=0 range=2",
+        "node: node_id=5954 guid=f7e9616b-ba55-43dd-ab98-3bd00414d121 parent=none position=11.479998 2.49 -5.5631948 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.5 intensity=0 range=2",
+        "node: node_id=5955 guid=f22f15f3-e18e-4eea-8169-7340af261ea1 parent=none position=0.53199756 4.804 -15.827194 rotation=0 0 0 scale=1 1 1 light=point color=0.94 1 0.004 intensity=0 range=2",
+        "node: node_id=5956 guid=a1fa1997-6c41-478c-b144-ce1005348cbf parent=none position=8.6989975 5.438 11.811806 rotation=0 0 0 scale=1 1 1 light=point color=0.94 1 0.004 intensity=0 range=2",
+        "node: node_id=5957 guid=53f86e64-c74b-46a5-a0a1-f1aa72659810 parent=none position=-3.6810024 4.151 -9.121195 rotation=0 0 0 scale=1 1 1 light=point color=0.969 0.117 1 intensity=0 range=2",
+        "node: node_id=5958 guid=3f07b77d-2e39-4553-9cdd-1964497a24f9 parent=none position=0.097997576 4.033 7.1648054 rotation=0 0 0 scale=1 1 1 light=point color=0.969 0.117 1 intensity=0 range=2",
+        "node: node_id=5959 guid=acfa3b85-b437-497c-a3f8-47d9af5764cc parent=none position=2.0179975 4.746 -14.581195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.016 0.016 intensity=0 range=2",
+        "node: node_id=5960 guid=9fa6a8e7-2a59-4e1b-ab48-3fdbb6034f15 parent=none position=9.5409975 5.363 9.497806 rotation=0 0 0 scale=1 1 1 light=point color=1 0.016 0.016 intensity=0 range=2",
+        "node: node_id=5961 guid=bcdded5e-3db1-47ee-8179-0bfc06408682 parent=none position=1.4849976 4.425 -15.027195 rotation=0 0 0 scale=1 1 1 light=point color=0 1 0.046 intensity=0 range=2",
+        "node: node_id=5962 guid=e047ceac-b746-4d22-a3a1-702bb66063bf parent=none position=3.9839976 3.942 10.581805 rotation=0 0 0 scale=1 1 1 light=point color=0 1 0.046 intensity=0 range=2",
+        "node: node_id=5963 guid=6c88593b-c9a1-4b71-bbb5-d30bbcacd9bb parent=none position=2.4379976 4.13 -14.228194 rotation=0 0 0 scale=1 1 1 light=point color=1 0.04 0 intensity=0 range=2",
+        "node: node_id=5964 guid=583f965d-4264-461f-992f-70011aab7eab parent=none position=9.779998 4.581 8.841805 rotation=0 0 0 scale=1 1 1 light=point color=1 0.04 0 intensity=0 range=2",
+        "node: node_id=5965 guid=462b2b2e-50ef-4913-9426-81426482a378 parent=none position=1.9719976 4.52 -14.619195 rotation=0 0 0 scale=1 1 1 light=point color=0 0.444 1 intensity=0 range=2",
+        "node: node_id=5966 guid=3aece5b4-361a-4c7b-a340-9837250f6643 parent=none position=9.5149975 5.077 9.568806 rotation=0 0 0 scale=1 1 1 light=point color=0 0.444 1 intensity=0 range=2",
+        "node: node_id=5967 guid=425c3b17-dcac-4148-831c-22a454829357 parent=none position=6.7419977 3.42 -3.9091945 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=3",
+        "node: node_id=5968 guid=4c7aa7a7-780b-47c0-9d3a-37b9adf573cd parent=none position=14.676997 4.18 -34.708195 rotation=0 0 0 scale=1 1 1 light=point color=0.5 1 0.5 intensity=0 range=2",
+        "node: node_id=5969 guid=6b1d635b-c832-464e-b245-6ad793638cd6 parent=none position=-19.274002 4.519 -10.717195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=2"
+      ]
+    },
+    "04-off": {
+      "scene_source_sha256": "0bba97bad79c1f28ab957c1ab1b708b8cc2411a54bcec2ea8349f7320b64d5f1",
+      "camera_lines": [
+        "node: node_id=4060 guid=45daa155-7a7c-43ff-9798-9ceea1fc1af9 name=\"Bistro Interior Bar\" parent=none position=-1.3811182252500718 2.385368117085849 3.139901660733873 rotation=-0.20163031451766444 -0.37527082285595725 -0.0 scale=1 1 1 camera_fov_y=0.8028514559173916 camera_near_z=0.05 camera_far_z=100 camera_exposure_ev=0.2 bloom=0.065 1.86"
+      ],
+      "lights": [
+        "node: node_id=4067 guid=63879d23-5452-4c58-9b46-2c33e3d97ed9 name=\"Room directional fill\" parent=none position=0 0 0 rotation=-1 -0.8 0 scale=1 1 1 light=directional color=1 0.91 0.8 intensity=0.055",
+        "node: node_id=7000 guid=62de2859-76b8-55d5-9e45-d5f8749e3752 name=\"AO Capture Fill 1\" parent=none position=-2.202847 2.9331873 -2.8861094 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.71 intensity=5.7 range=8.2172878",
+        "node: node_id=7001 guid=0b874c0f-6532-52b2-8b35-1c77d5abcbdf name=\"AO Capture Fill 2\" parent=none position=-1.4495956 2.967426 1.4964441 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.71 intensity=7.35 range=8.9020618",
+        "node: node_id=7002 guid=78cfebf2-4751-5ef1-84a1-39271a7e02b8 name=\"AO Capture Fill 3\" parent=none position=1.4949325 2.967426 3.0714243 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.71 intensity=7.95 range=8.9020618",
+        "node: node_id=7003 guid=ebef8951-3fdb-5e17-be98-cd2620900618 name=\"AO Capture Fill 4\" parent=none position=-0.35395724 2.7962325 -6.4469342 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.71 intensity=4.95 range=6.8477399"
+      ]
+    },
+    "02-ssgi": {
+      "scene_source_sha256": "7018d1a566d217f3c73faf2237e8b83f12f49b49ef3f4e19546f5fad596e6d8a",
+      "camera_lines": [
+        "node: node_id=5909 guid=2c5aa0de-a6b6-49cb-b5dc-7610fd2a5afb name=\"Bistro Daytime Street Corner\" parent=none position=-2.8440254557730533 1.1626518184598913 1.915744212716372 rotation=-0.004129567056340254 -0.467449872046157 -0.0 scale=1 1 1 camera_fov_y=0.4537856055185257 camera_near_z=0.045 camera_far_z=200.0 camera_exposure_ev=2.1 fog=0 0 0.15 0.7 fog_color=0.25 0.2 0.14 screen_space_diffuse_gi=1"
+      ],
+      "lights": [
+        "node: node_id=5910 guid=c50cc53b-8c68-4556-8606-56913c8b706f parent=none position=14.707997 0 -12.993195 rotation=-0.87 2.37 0 scale=1 1 1 light=directional color=1 0.94 0.85 intensity=7.7",
+        "node: node_id=5911 guid=6b63b12c-9cde-4ae2-8391-c0b4cefadb7d parent=none position=-24.907001 3.255 -18.025194 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5912 guid=c8fd0ab9-c679-4e5b-9c96-bb311569a1f7 parent=none position=-23.117002 3.255 -22.265194 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5913 guid=9572fa94-7ac5-4183-868a-a710a3cf6e6b parent=none position=-21.033003 3.998 -12.963195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5914 guid=db0c725f-3123-4209-b677-0a9d9f904ff2 parent=none position=-17.060003 4.352 -19.159195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5915 guid=f510037c-cb48-4f08-a440-076a4cc6ffc3 parent=none position=-16.516003 3.998 -8.222195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5916 guid=1a63fffc-aaa1-495a-9363-476dd7096693 parent=none position=-14.026003 4.001 -15.862195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5917 guid=38d3a668-362e-434a-9241-ca3e8f206b8e parent=none position=-13.602002 3.998 -4.8181944 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5918 guid=0feb60d7-824a-464b-b706-805023a5cc7f parent=none position=-9.661002 3.998 0.27780542 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5919 guid=502c9779-5efe-47e1-b295-8ad38990c7e5 parent=none position=-8.193003 3.998 -10.579195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5920 guid=1b350242-da21-4e26-8d09-2c95bb5d0e89 parent=none position=-5.8890023 4.354 1.1448054 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5921 guid=11725539-10c3-434f-b676-0aeac8bb8249 parent=none position=-4.7020025 4.023 -12.349195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5922 guid=1ffe1204-bcd8-421d-832b-06984d22917a parent=none position=-0.5910024 4.352 -5.1251945 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5923 guid=a6d1c491-e100-4385-94d3-694190ad5762 parent=none position=1.5899975 4.186 -19.243195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5924 guid=3ff1b625-f5a0-4ca8-b3f0-ddd26e85748f parent=none position=1.6409975 4.354 3.6958053 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5925 guid=ce9f8250-5830-408d-8b1a-219a1240ae5e parent=none position=1.9949976 4.352 9.101806 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5926 guid=f55812de-ac2d-4c50-807e-55e19db84c60 parent=none position=7.4939976 4.352 -22.186195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5927 guid=3f0457d8-06f5-4b3c-a654-772f88213fa3 parent=none position=11.557998 4.354 7.7218056 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5928 guid=149aa2ba-47bc-483f-b684-78ac8e5e1db5 parent=none position=12.709997 4.513 -21.005194 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5929 guid=6181dd06-cf9e-49d1-aa01-93123c53db35 parent=none position=21.395998 4.441 -35.332195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5930 guid=f849919a-3296-48e0-b4cb-969acf58af89 parent=none position=21.774998 4.441 -42.504196 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5931 guid=3cd679a9-be3d-49e6-ad02-37a2a30f102c parent=none position=24.563997 4.014 11.8348055 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5932 guid=cf23c55d-03ec-4a7b-858e-26b00d582409 parent=none position=25.306997 4.352 17.865805 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5933 guid=181307a6-b8b9-4de2-903c-dd0e3c9bc04b parent=none position=28.519997 4.474 22.271805 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5934 guid=cb1eab46-390e-4603-8a66-d0dbe80ab19c parent=none position=33.652996 4.014 12.817805 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5935 guid=a2ce780c-9359-4f0b-97da-345f984849c2 parent=none position=37.038 4.354 23.137806 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5936 guid=7e529acf-08c0-49a1-95dc-a20243e51c8e parent=none position=38.830997 4.354 17.367805 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5937 guid=cb1944da-b12a-4f8c-ab1f-72960d7350a6 parent=none position=42.538998 4.354 33.010807 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5938 guid=2635ba8e-348f-4bc1-ad5a-a1296be4c8ac parent=none position=53.047997 4.352 33.412804 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5939 guid=ef79878f-b924-4a2f-b9ad-0eaea1e5aa12 parent=none position=2.7929976 2.543 -3.7731946 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=2.5",
+        "node: node_id=5940 guid=f1cd696b-9d79-417e-9957-b63493f25d98 parent=none position=4.1519976 2.543 -0.38219458 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=2.5",
+        "node: node_id=5941 guid=0cef5b7c-db1b-4c73-b3a5-4b8e17a6935d parent=none position=4.240998 2.543 -6.4431944 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=2.5",
+        "node: node_id=5942 guid=3567f5c7-9355-436d-9602-9dd8690de646 parent=none position=5.6569977 2.543 -9.043195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=2.5",
+        "node: node_id=5943 guid=2bbe5590-dd94-4ce5-91fa-3f0027eeec48 parent=none position=7.0989976 2.543 1.0098054 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=2.5",
+        "node: node_id=5944 guid=397e2ad6-e103-4dbe-be9e-22aa01dccff8 parent=none position=9.912997 2.543 2.1158054 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=2.5",
+        "node: node_id=5945 guid=5febbdd9-e8af-424e-be91-4b1e5a278f73 parent=none position=7.9879975 3.65 -5.8681946 rotation=0 0 0 scale=1 1 1 light=point color=1 0.9 0.7 intensity=0 range=3",
+        "node: node_id=5946 guid=b2acd3b4-cae1-4e9e-9658-cb53a30f691a parent=none position=8.739998 3.65 -1.4381945 rotation=0 0 0 scale=1 1 1 light=point color=1 0.9 0.7 intensity=0 range=3",
+        "node: node_id=5947 guid=b7516ffe-a1e7-4695-8357-b94da1b81888 parent=none position=9.852998 3.504 -9.426194 rotation=0 0 0 scale=1 1 1 light=point color=1 0.9 0.7 intensity=0 range=3",
+        "node: node_id=5948 guid=75bc0d15-ed3d-41f3-b2bd-1c9f34ec46c0 parent=none position=11.722998 3.65 0.06680543 rotation=0 0 0 scale=1 1 1 light=point color=1 0.9 0.7 intensity=0 range=3",
+        "node: node_id=5949 guid=0bf2e085-6b24-4764-9cbc-4b71fba0949a parent=none position=2.7749975 2.797 -5.6431947 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.5 intensity=0 range=2",
+        "node: node_id=5950 guid=82e8bac4-fd30-488d-9d41-6ba0394c9001 parent=none position=4.1199975 2.797 -8.140195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.5 intensity=0 range=2",
+        "node: node_id=5951 guid=eb078995-38f1-4dc6-b800-c3867ba903f9 parent=none position=5.339998 2.797 1.0698054 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.5 intensity=0 range=2",
+        "node: node_id=5952 guid=579881d1-271b-4e21-8305-9dcbfb65f5a7 parent=none position=8.219997 2.797 2.2088053 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.5 intensity=0 range=2",
+        "node: node_id=5953 guid=ed6d7cd1-2b62-460e-a20a-b4c55ccb3b0b parent=none position=11.047997 2.793 3.3368053 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.5 intensity=0 range=2",
+        "node: node_id=5954 guid=f7e9616b-ba55-43dd-ab98-3bd00414d121 parent=none position=11.479998 2.49 -5.5631948 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.5 intensity=0 range=2",
+        "node: node_id=5955 guid=f22f15f3-e18e-4eea-8169-7340af261ea1 parent=none position=0.53199756 4.804 -15.827194 rotation=0 0 0 scale=1 1 1 light=point color=0.94 1 0.004 intensity=0 range=2",
+        "node: node_id=5956 guid=a1fa1997-6c41-478c-b144-ce1005348cbf parent=none position=8.6989975 5.438 11.811806 rotation=0 0 0 scale=1 1 1 light=point color=0.94 1 0.004 intensity=0 range=2",
+        "node: node_id=5957 guid=53f86e64-c74b-46a5-a0a1-f1aa72659810 parent=none position=-3.6810024 4.151 -9.121195 rotation=0 0 0 scale=1 1 1 light=point color=0.969 0.117 1 intensity=0 range=2",
+        "node: node_id=5958 guid=3f07b77d-2e39-4553-9cdd-1964497a24f9 parent=none position=0.097997576 4.033 7.1648054 rotation=0 0 0 scale=1 1 1 light=point color=0.969 0.117 1 intensity=0 range=2",
+        "node: node_id=5959 guid=acfa3b85-b437-497c-a3f8-47d9af5764cc parent=none position=2.0179975 4.746 -14.581195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.016 0.016 intensity=0 range=2",
+        "node: node_id=5960 guid=9fa6a8e7-2a59-4e1b-ab48-3fdbb6034f15 parent=none position=9.5409975 5.363 9.497806 rotation=0 0 0 scale=1 1 1 light=point color=1 0.016 0.016 intensity=0 range=2",
+        "node: node_id=5961 guid=bcdded5e-3db1-47ee-8179-0bfc06408682 parent=none position=1.4849976 4.425 -15.027195 rotation=0 0 0 scale=1 1 1 light=point color=0 1 0.046 intensity=0 range=2",
+        "node: node_id=5962 guid=e047ceac-b746-4d22-a3a1-702bb66063bf parent=none position=3.9839976 3.942 10.581805 rotation=0 0 0 scale=1 1 1 light=point color=0 1 0.046 intensity=0 range=2",
+        "node: node_id=5963 guid=6c88593b-c9a1-4b71-bbb5-d30bbcacd9bb parent=none position=2.4379976 4.13 -14.228194 rotation=0 0 0 scale=1 1 1 light=point color=1 0.04 0 intensity=0 range=2",
+        "node: node_id=5964 guid=583f965d-4264-461f-992f-70011aab7eab parent=none position=9.779998 4.581 8.841805 rotation=0 0 0 scale=1 1 1 light=point color=1 0.04 0 intensity=0 range=2",
+        "node: node_id=5965 guid=462b2b2e-50ef-4913-9426-81426482a378 parent=none position=1.9719976 4.52 -14.619195 rotation=0 0 0 scale=1 1 1 light=point color=0 0.444 1 intensity=0 range=2",
+        "node: node_id=5966 guid=3aece5b4-361a-4c7b-a340-9837250f6643 parent=none position=9.5149975 5.077 9.568806 rotation=0 0 0 scale=1 1 1 light=point color=0 0.444 1 intensity=0 range=2",
+        "node: node_id=5967 guid=425c3b17-dcac-4148-831c-22a454829357 parent=none position=6.7419977 3.42 -3.9091945 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=3",
+        "node: node_id=5968 guid=4c7aa7a7-780b-47c0-9d3a-37b9adf573cd parent=none position=14.676997 4.18 -34.708195 rotation=0 0 0 scale=1 1 1 light=point color=0.5 1 0.5 intensity=0 range=2",
+        "node: node_id=5969 guid=6b1d635b-c832-464e-b245-6ad793638cd6 parent=none position=-19.274002 4.519 -10.717195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=2"
+      ]
+    },
+    "04-ssgi": {
+      "scene_source_sha256": "f8f692e98f87fb55828ac37050c222e83b370563cbd18c1bf257350526916447",
+      "camera_lines": [
+        "node: node_id=4060 guid=45daa155-7a7c-43ff-9798-9ceea1fc1af9 name=\"Bistro Interior Bar\" parent=none position=-1.3811182252500718 2.385368117085849 3.139901660733873 rotation=-0.20163031451766444 -0.37527082285595725 -0.0 scale=1 1 1 camera_fov_y=0.8028514559173916 camera_near_z=0.05 camera_far_z=100 camera_exposure_ev=0.2 bloom=0.065 1.86 screen_space_diffuse_gi=1"
+      ],
+      "lights": [
+        "node: node_id=4067 guid=63879d23-5452-4c58-9b46-2c33e3d97ed9 name=\"Room directional fill\" parent=none position=0 0 0 rotation=-1 -0.8 0 scale=1 1 1 light=directional color=1 0.91 0.8 intensity=0.055",
+        "node: node_id=7000 guid=62de2859-76b8-55d5-9e45-d5f8749e3752 name=\"AO Capture Fill 1\" parent=none position=-2.202847 2.9331873 -2.8861094 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.71 intensity=5.7 range=8.2172878",
+        "node: node_id=7001 guid=0b874c0f-6532-52b2-8b35-1c77d5abcbdf name=\"AO Capture Fill 2\" parent=none position=-1.4495956 2.967426 1.4964441 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.71 intensity=7.35 range=8.9020618",
+        "node: node_id=7002 guid=78cfebf2-4751-5ef1-84a1-39271a7e02b8 name=\"AO Capture Fill 3\" parent=none position=1.4949325 2.967426 3.0714243 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.71 intensity=7.95 range=8.9020618",
+        "node: node_id=7003 guid=ebef8951-3fdb-5e17-be98-cd2620900618 name=\"AO Capture Fill 4\" parent=none position=-0.35395724 2.7962325 -6.4469342 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.71 intensity=4.95 range=6.8477399"
+      ]
+    },
+    "02-coexist": {
+      "scene_source_sha256": "c5fa6ab2b24a54645480b2420ad781b1adf8ecba92e4590c077d4f607a1cb622",
+      "camera_lines": [
+        "node: node_id=5909 guid=2c5aa0de-a6b6-49cb-b5dc-7610fd2a5afb name=\"Bistro Daytime Street Corner\" parent=none position=-2.8440254557730533 1.1626518184598913 1.915744212716372 rotation=-0.004129567056340254 -0.467449872046157 -0.0 scale=1 1 1 camera_fov_y=0.4537856055185257 camera_near_z=0.045 camera_far_z=200.0 camera_exposure_ev=2.1 fog=0 0 0.15 0.7 fog_color=0.25 0.2 0.14 ambient_occlusion=1 temporal_antialiasing=1 screen_space_diffuse_gi=1"
+      ],
+      "lights": [
+        "node: node_id=5910 guid=c50cc53b-8c68-4556-8606-56913c8b706f parent=none position=14.707997 0 -12.993195 rotation=-0.87 2.37 0 scale=1 1 1 light=directional color=1 0.94 0.85 intensity=7.7",
+        "node: node_id=5911 guid=6b63b12c-9cde-4ae2-8391-c0b4cefadb7d parent=none position=-24.907001 3.255 -18.025194 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5912 guid=c8fd0ab9-c679-4e5b-9c96-bb311569a1f7 parent=none position=-23.117002 3.255 -22.265194 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5913 guid=9572fa94-7ac5-4183-868a-a710a3cf6e6b parent=none position=-21.033003 3.998 -12.963195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5914 guid=db0c725f-3123-4209-b677-0a9d9f904ff2 parent=none position=-17.060003 4.352 -19.159195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5915 guid=f510037c-cb48-4f08-a440-076a4cc6ffc3 parent=none position=-16.516003 3.998 -8.222195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5916 guid=1a63fffc-aaa1-495a-9363-476dd7096693 parent=none position=-14.026003 4.001 -15.862195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5917 guid=38d3a668-362e-434a-9241-ca3e8f206b8e parent=none position=-13.602002 3.998 -4.8181944 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5918 guid=0feb60d7-824a-464b-b706-805023a5cc7f parent=none position=-9.661002 3.998 0.27780542 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5919 guid=502c9779-5efe-47e1-b295-8ad38990c7e5 parent=none position=-8.193003 3.998 -10.579195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5920 guid=1b350242-da21-4e26-8d09-2c95bb5d0e89 parent=none position=-5.8890023 4.354 1.1448054 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5921 guid=11725539-10c3-434f-b676-0aeac8bb8249 parent=none position=-4.7020025 4.023 -12.349195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5922 guid=1ffe1204-bcd8-421d-832b-06984d22917a parent=none position=-0.5910024 4.352 -5.1251945 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5923 guid=a6d1c491-e100-4385-94d3-694190ad5762 parent=none position=1.5899975 4.186 -19.243195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5924 guid=3ff1b625-f5a0-4ca8-b3f0-ddd26e85748f parent=none position=1.6409975 4.354 3.6958053 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5925 guid=ce9f8250-5830-408d-8b1a-219a1240ae5e parent=none position=1.9949976 4.352 9.101806 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5926 guid=f55812de-ac2d-4c50-807e-55e19db84c60 parent=none position=7.4939976 4.352 -22.186195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5927 guid=3f0457d8-06f5-4b3c-a654-772f88213fa3 parent=none position=11.557998 4.354 7.7218056 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5928 guid=149aa2ba-47bc-483f-b684-78ac8e5e1db5 parent=none position=12.709997 4.513 -21.005194 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5929 guid=6181dd06-cf9e-49d1-aa01-93123c53db35 parent=none position=21.395998 4.441 -35.332195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5930 guid=f849919a-3296-48e0-b4cb-969acf58af89 parent=none position=21.774998 4.441 -42.504196 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5931 guid=3cd679a9-be3d-49e6-ad02-37a2a30f102c parent=none position=24.563997 4.014 11.8348055 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5932 guid=cf23c55d-03ec-4a7b-858e-26b00d582409 parent=none position=25.306997 4.352 17.865805 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5933 guid=181307a6-b8b9-4de2-903c-dd0e3c9bc04b parent=none position=28.519997 4.474 22.271805 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5934 guid=cb1eab46-390e-4603-8a66-d0dbe80ab19c parent=none position=33.652996 4.014 12.817805 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5935 guid=a2ce780c-9359-4f0b-97da-345f984849c2 parent=none position=37.038 4.354 23.137806 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5936 guid=7e529acf-08c0-49a1-95dc-a20243e51c8e parent=none position=38.830997 4.354 17.367805 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5937 guid=cb1944da-b12a-4f8c-ab1f-72960d7350a6 parent=none position=42.538998 4.354 33.010807 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5938 guid=2635ba8e-348f-4bc1-ad5a-a1296be4c8ac parent=none position=53.047997 4.352 33.412804 rotation=0 0 0 scale=1 1 1 light=point color=1 0.8 0.55 intensity=0 range=6",
+        "node: node_id=5939 guid=ef79878f-b924-4a2f-b9ad-0eaea1e5aa12 parent=none position=2.7929976 2.543 -3.7731946 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=2.5",
+        "node: node_id=5940 guid=f1cd696b-9d79-417e-9957-b63493f25d98 parent=none position=4.1519976 2.543 -0.38219458 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=2.5",
+        "node: node_id=5941 guid=0cef5b7c-db1b-4c73-b3a5-4b8e17a6935d parent=none position=4.240998 2.543 -6.4431944 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=2.5",
+        "node: node_id=5942 guid=3567f5c7-9355-436d-9602-9dd8690de646 parent=none position=5.6569977 2.543 -9.043195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=2.5",
+        "node: node_id=5943 guid=2bbe5590-dd94-4ce5-91fa-3f0027eeec48 parent=none position=7.0989976 2.543 1.0098054 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=2.5",
+        "node: node_id=5944 guid=397e2ad6-e103-4dbe-be9e-22aa01dccff8 parent=none position=9.912997 2.543 2.1158054 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=2.5",
+        "node: node_id=5945 guid=5febbdd9-e8af-424e-be91-4b1e5a278f73 parent=none position=7.9879975 3.65 -5.8681946 rotation=0 0 0 scale=1 1 1 light=point color=1 0.9 0.7 intensity=0 range=3",
+        "node: node_id=5946 guid=b2acd3b4-cae1-4e9e-9658-cb53a30f691a parent=none position=8.739998 3.65 -1.4381945 rotation=0 0 0 scale=1 1 1 light=point color=1 0.9 0.7 intensity=0 range=3",
+        "node: node_id=5947 guid=b7516ffe-a1e7-4695-8357-b94da1b81888 parent=none position=9.852998 3.504 -9.426194 rotation=0 0 0 scale=1 1 1 light=point color=1 0.9 0.7 intensity=0 range=3",
+        "node: node_id=5948 guid=75bc0d15-ed3d-41f3-b2bd-1c9f34ec46c0 parent=none position=11.722998 3.65 0.06680543 rotation=0 0 0 scale=1 1 1 light=point color=1 0.9 0.7 intensity=0 range=3",
+        "node: node_id=5949 guid=0bf2e085-6b24-4764-9cbc-4b71fba0949a parent=none position=2.7749975 2.797 -5.6431947 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.5 intensity=0 range=2",
+        "node: node_id=5950 guid=82e8bac4-fd30-488d-9d41-6ba0394c9001 parent=none position=4.1199975 2.797 -8.140195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.5 intensity=0 range=2",
+        "node: node_id=5951 guid=eb078995-38f1-4dc6-b800-c3867ba903f9 parent=none position=5.339998 2.797 1.0698054 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.5 intensity=0 range=2",
+        "node: node_id=5952 guid=579881d1-271b-4e21-8305-9dcbfb65f5a7 parent=none position=8.219997 2.797 2.2088053 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.5 intensity=0 range=2",
+        "node: node_id=5953 guid=ed6d7cd1-2b62-460e-a20a-b4c55ccb3b0b parent=none position=11.047997 2.793 3.3368053 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.5 intensity=0 range=2",
+        "node: node_id=5954 guid=f7e9616b-ba55-43dd-ab98-3bd00414d121 parent=none position=11.479998 2.49 -5.5631948 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.5 intensity=0 range=2",
+        "node: node_id=5955 guid=f22f15f3-e18e-4eea-8169-7340af261ea1 parent=none position=0.53199756 4.804 -15.827194 rotation=0 0 0 scale=1 1 1 light=point color=0.94 1 0.004 intensity=0 range=2",
+        "node: node_id=5956 guid=a1fa1997-6c41-478c-b144-ce1005348cbf parent=none position=8.6989975 5.438 11.811806 rotation=0 0 0 scale=1 1 1 light=point color=0.94 1 0.004 intensity=0 range=2",
+        "node: node_id=5957 guid=53f86e64-c74b-46a5-a0a1-f1aa72659810 parent=none position=-3.6810024 4.151 -9.121195 rotation=0 0 0 scale=1 1 1 light=point color=0.969 0.117 1 intensity=0 range=2",
+        "node: node_id=5958 guid=3f07b77d-2e39-4553-9cdd-1964497a24f9 parent=none position=0.097997576 4.033 7.1648054 rotation=0 0 0 scale=1 1 1 light=point color=0.969 0.117 1 intensity=0 range=2",
+        "node: node_id=5959 guid=acfa3b85-b437-497c-a3f8-47d9af5764cc parent=none position=2.0179975 4.746 -14.581195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.016 0.016 intensity=0 range=2",
+        "node: node_id=5960 guid=9fa6a8e7-2a59-4e1b-ab48-3fdbb6034f15 parent=none position=9.5409975 5.363 9.497806 rotation=0 0 0 scale=1 1 1 light=point color=1 0.016 0.016 intensity=0 range=2",
+        "node: node_id=5961 guid=bcdded5e-3db1-47ee-8179-0bfc06408682 parent=none position=1.4849976 4.425 -15.027195 rotation=0 0 0 scale=1 1 1 light=point color=0 1 0.046 intensity=0 range=2",
+        "node: node_id=5962 guid=e047ceac-b746-4d22-a3a1-702bb66063bf parent=none position=3.9839976 3.942 10.581805 rotation=0 0 0 scale=1 1 1 light=point color=0 1 0.046 intensity=0 range=2",
+        "node: node_id=5963 guid=6c88593b-c9a1-4b71-bbb5-d30bbcacd9bb parent=none position=2.4379976 4.13 -14.228194 rotation=0 0 0 scale=1 1 1 light=point color=1 0.04 0 intensity=0 range=2",
+        "node: node_id=5964 guid=583f965d-4264-461f-992f-70011aab7eab parent=none position=9.779998 4.581 8.841805 rotation=0 0 0 scale=1 1 1 light=point color=1 0.04 0 intensity=0 range=2",
+        "node: node_id=5965 guid=462b2b2e-50ef-4913-9426-81426482a378 parent=none position=1.9719976 4.52 -14.619195 rotation=0 0 0 scale=1 1 1 light=point color=0 0.444 1 intensity=0 range=2",
+        "node: node_id=5966 guid=3aece5b4-361a-4c7b-a340-9837250f6643 parent=none position=9.5149975 5.077 9.568806 rotation=0 0 0 scale=1 1 1 light=point color=0 0.444 1 intensity=0 range=2",
+        "node: node_id=5967 guid=425c3b17-dcac-4148-831c-22a454829357 parent=none position=6.7419977 3.42 -3.9091945 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=3",
+        "node: node_id=5968 guid=4c7aa7a7-780b-47c0-9d3a-37b9adf573cd parent=none position=14.676997 4.18 -34.708195 rotation=0 0 0 scale=1 1 1 light=point color=0.5 1 0.5 intensity=0 range=2",
+        "node: node_id=5969 guid=6b1d635b-c832-464e-b245-6ad793638cd6 parent=none position=-19.274002 4.519 -10.717195 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.6 intensity=0 range=2"
+      ]
+    },
+    "04-coexist": {
+      "scene_source_sha256": "91c7872a7aea33f810a3666134226b89e84d972d32f81220f9f100a5b9257c96",
+      "camera_lines": [
+        "node: node_id=4060 guid=45daa155-7a7c-43ff-9798-9ceea1fc1af9 name=\"Bistro Interior Bar\" parent=none position=-1.3811182252500718 2.385368117085849 3.139901660733873 rotation=-0.20163031451766444 -0.37527082285595725 -0.0 scale=1 1 1 camera_fov_y=0.8028514559173916 camera_near_z=0.05 camera_far_z=100 camera_exposure_ev=0.2 bloom=0.065 1.86 ambient_occlusion=1 temporal_antialiasing=1 screen_space_diffuse_gi=1"
+      ],
+      "lights": [
+        "node: node_id=4067 guid=63879d23-5452-4c58-9b46-2c33e3d97ed9 name=\"Room directional fill\" parent=none position=0 0 0 rotation=-1 -0.8 0 scale=1 1 1 light=directional color=1 0.91 0.8 intensity=0.055",
+        "node: node_id=7000 guid=62de2859-76b8-55d5-9e45-d5f8749e3752 name=\"AO Capture Fill 1\" parent=none position=-2.202847 2.9331873 -2.8861094 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.71 intensity=5.7 range=8.2172878",
+        "node: node_id=7001 guid=0b874c0f-6532-52b2-8b35-1c77d5abcbdf name=\"AO Capture Fill 2\" parent=none position=-1.4495956 2.967426 1.4964441 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.71 intensity=7.35 range=8.9020618",
+        "node: node_id=7002 guid=78cfebf2-4751-5ef1-84a1-39271a7e02b8 name=\"AO Capture Fill 3\" parent=none position=1.4949325 2.967426 3.0714243 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.71 intensity=7.95 range=8.9020618",
+        "node: node_id=7003 guid=ebef8951-3fdb-5e17-be98-cd2620900618 name=\"AO Capture Fill 4\" parent=none position=-0.35395724 2.7962325 -6.4469342 rotation=0 0 0 scale=1 1 1 light=point color=1 0.85 0.71 intensity=4.95 range=6.8477399"
+      ]
+    },
+    "02-coex-rdc": {
+      "capture": {
+        "file": "D:\\bistro-slice1-verification\\candidate\\02-coex-rdc\\frame_frame1.rdc",
+        "extent": [
+          1920,
+          1080
+        ],
+        "camera": {
+          "worldMatrix": [
+            0.8927203059190825,
+            -0.0,
+            0.45061120203534644,
+            0.0,
+            0.0018608238862603977,
+            0.999991473350081,
+            -0.0036865378878743723,
+            0.0,
+            -0.4506073598313771,
+            0.00412955531920938,
+            0.8927126940055583,
+            0.0,
+            -2.8440254557730533,
+            1.1626518184598913,
+            1.915744212716372,
+            1.0
+          ],
+          "fovYRadians": 0.4537856055185257,
+          "nearZ": 0.045,
+          "farZ": 200.0
+        },
+        "pid": 16060,
+        "runtime": "536c7519ef9334102ff83c0c09f5a847508dfdafcc0a4a7ede01f8c62e7c038d",
+        "command": [
+          "C:\\Program Files\\RenderDoc\\renderdoccmd.exe",
+          "capture",
+          "-w",
+          "-d",
+          "D:\\a176ib",
+          "-c",
+          "D:\\bistro-slice1-verification\\candidate\\02-coex-rdc\\frame",
+          "D:\\bistro-slice1-verification\\candidate\\02-coex-rdc\\slice176-candidate-02.exe",
+          "--benchmark",
+          "bistro",
+          "--resolution",
+          "1920x1080",
+          "--gpu-timing=off",
+          "--pin-process",
+          "off",
+          "--warmup-seconds",
+          "34",
+          "--frames",
+          "1",
+          "--json",
+          "--output",
+          "D:\\bistro-slice1-verification\\candidate\\02-coex-rdc\\benchmark.json"
+        ],
+        "triggerStarted": true
+      },
+      "meta": {
+        "build": {
+          "type": "Release",
+          "profiling": true,
+          "tracy": false,
+          "gpu_markers": true,
+          "validation": false,
+          "compiler": "MSVC 1951",
+          "git_revision": "33c9be2b7217",
+          "git_dirty": false
+        },
+        "system": {
+          "os": "windows",
+          "cpu": "AMD Ryzen 7 9700X 8-Core Processor             ",
+          "gpu": "AMD Radeon RX 7900 XT",
+          "driver": "2.0.416 (0x008001a0)",
+          "vulkan_api": "1.4.0",
+          "timestamp_period_ns": 10
+        },
+        "display": {
+          "present_mode": "FIFO",
+          "refresh_hz": 60
+        }
+      },
+      "content": {
+        "name": "bistro",
+        "guid": "c446c084-75ac-8ccb-90ef-b4c13ec25ac0",
+        "content_pin": "1da7b749ef0e3fb606ab46dde8e5bfbacd078a02"
+      },
+      "settings": {
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "warmup": 120,
+        "frames": 1,
+        "variant": "baseline",
+        "gpu_timing": false
+      },
+      "frames": {
+        "measured": 1,
+        "discarded": 1055,
+        "skipped": 0
+      }
+    },
+    "02-fallback-off-rdc": {
+      "capture": {
+        "file": "D:\\bistro-slice1-verification\\candidate\\02-fallback-off-rdc\\frame_frame1.rdc",
+        "extent": [
+          1920,
+          1080
+        ],
+        "camera": {
+          "worldMatrix": [
+            0.8927203059190825,
+            -0.0,
+            0.45061120203534644,
+            0.0,
+            0.0018608238862603977,
+            0.999991473350081,
+            -0.0036865378878743723,
+            0.0,
+            -0.4506073598313771,
+            0.00412955531920938,
+            0.8927126940055583,
+            0.0,
+            -2.8440254557730533,
+            1.1626518184598913,
+            1.915744212716372,
+            1.0
+          ],
+          "fovYRadians": 0.4537856055185257,
+          "nearZ": 0.045,
+          "farZ": 200.0
+        },
+        "pid": 21244,
+        "runtime": "536c7519ef9334102ff83c0c09f5a847508dfdafcc0a4a7ede01f8c62e7c038d",
+        "command": [
+          "C:\\Program Files\\RenderDoc\\renderdoccmd.exe",
+          "capture",
+          "-w",
+          "-d",
+          "D:\\a176ib",
+          "-c",
+          "D:\\bistro-slice1-verification\\candidate\\02-fallback-off-rdc\\frame",
+          "D:\\bistro-slice1-verification\\candidate\\02-fallback-off-rdc\\slice176-candidate-02.exe",
+          "--benchmark",
+          "bistro",
+          "--resolution",
+          "1920x1080",
+          "--gpu-timing=off",
+          "--pin-process",
+          "off",
+          "--warmup-seconds",
+          "34",
+          "--frames",
+          "1",
+          "--json",
+          "--output",
+          "D:\\bistro-slice1-verification\\candidate\\02-fallback-off-rdc\\benchmark.json"
+        ],
+        "triggerStarted": true
+      },
+      "meta": {
+        "build": {
+          "type": "Release",
+          "profiling": true,
+          "tracy": false,
+          "gpu_markers": true,
+          "validation": false,
+          "compiler": "MSVC 1951",
+          "git_revision": "33c9be2b7217",
+          "git_dirty": false
+        },
+        "system": {
+          "os": "windows",
+          "cpu": "AMD Ryzen 7 9700X 8-Core Processor             ",
+          "gpu": "AMD Radeon RX 7900 XT",
+          "driver": "2.0.416 (0x008001a0)",
+          "vulkan_api": "1.4.0",
+          "timestamp_period_ns": 10
+        },
+        "display": {
+          "present_mode": "FIFO",
+          "refresh_hz": 60
+        }
+      },
+      "content": {
+        "name": "bistro",
+        "guid": "c446c084-75ac-8ccb-90ef-b4c13ec25ac0",
+        "content_pin": "1da7b749ef0e3fb606ab46dde8e5bfbacd078a02"
+      },
+      "settings": {
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "warmup": 120,
+        "frames": 1,
+        "variant": "baseline",
+        "gpu_timing": false
+      },
+      "frames": {
+        "measured": 1,
+        "discarded": 1003,
+        "skipped": 0
+      }
+    },
+    "02-reduced-queued-rdc": {
+      "capture": {
+        "file": "D:\\bistro-slice1-verification\\candidate\\02-reduced-queued-rdc\\frame_frame240.rdc",
+        "extent": [
+          1920,
+          1080
+        ],
+        "camera": {
+          "worldMatrix": [
+            0.8927203059190825,
+            -0.0,
+            0.45061120203534644,
+            0.0,
+            0.0018608238862603977,
+            0.999991473350081,
+            -0.0036865378878743723,
+            0.0,
+            -0.4506073598313771,
+            0.00412955531920938,
+            0.8927126940055583,
+            0.0,
+            -2.8440254557730533,
+            1.1626518184598913,
+            1.915744212716372,
+            1.0
+          ],
+          "fovYRadians": 0.4537856055185257,
+          "nearZ": 0.045,
+          "farZ": 200.0
+        },
+        "pid": 20216,
+        "runtime": "f0fc81bb04de3591e260527a2caf6fb0ee6c1a7902e819cc19660e2a45da9e9f",
+        "command": [
+          "C:\\Program Files\\RenderDoc\\renderdoccmd.exe",
+          "capture",
+          "-w",
+          "-d",
+          "D:\\a176ib",
+          "-c",
+          "D:\\bistro-slice1-verification\\candidate\\02-reduced-queued-rdc\\frame",
+          "D:\\bistro-slice1-verification\\candidate\\02-reduced-queued-rdc\\slice176-candidate-02.exe",
+          "--benchmark",
+          "bistro",
+          "--resolution",
+          "1920x1080",
+          "--gpu-timing=off",
+          "--pin-process",
+          "off",
+          "--warmup-seconds",
+          "34",
+          "--frames",
+          "1",
+          "--json",
+          "--output",
+          "D:\\bistro-slice1-verification\\candidate\\02-reduced-queued-rdc\\benchmark.json"
+        ],
+        "triggerStarted": true
+      },
+      "meta": {
+        "build": {
+          "type": "Release",
+          "profiling": true,
+          "tracy": false,
+          "gpu_markers": true,
+          "validation": false,
+          "compiler": "MSVC 1951",
+          "git_revision": "33c9be2b7217",
+          "git_dirty": true
+        },
+        "system": {
+          "os": "windows",
+          "cpu": "AMD Ryzen 7 9700X 8-Core Processor             ",
+          "gpu": "AMD Radeon RX 7900 XT",
+          "driver": "2.0.416 (0x008001a0)",
+          "vulkan_api": "1.4.0",
+          "timestamp_period_ns": 10
+        },
+        "display": {
+          "present_mode": "FIFO",
+          "refresh_hz": 60
+        }
+      },
+      "content": {
+        "name": "bistro",
+        "guid": "c446c084-75ac-8ccb-90ef-b4c13ec25ac0",
+        "content_pin": "1da7b749ef0e3fb606ab46dde8e5bfbacd078a02"
+      },
+      "settings": {
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "warmup": 120,
+        "frames": 1,
+        "variant": "baseline",
+        "gpu_timing": false
+      },
+      "frames": {
+        "measured": 1,
+        "discarded": 1937,
+        "skipped": 0
+      }
+    },
+    "02-reduced-rdc": {
+      "capture": {
+        "file": "D:\\bistro-slice1-verification\\candidate\\02-reduced-rdc\\frame_frame9.rdc",
+        "extent": [
+          1920,
+          1080
+        ],
+        "camera": {
+          "worldMatrix": [
+            0.8927203059190825,
+            -0.0,
+            0.45061120203534644,
+            0.0,
+            0.0018608238862603977,
+            0.999991473350081,
+            -0.0036865378878743723,
+            0.0,
+            -0.4506073598313771,
+            0.00412955531920938,
+            0.8927126940055583,
+            0.0,
+            -2.8440254557730533,
+            1.1626518184598913,
+            1.915744212716372,
+            1.0
+          ],
+          "fovYRadians": 0.4537856055185257,
+          "nearZ": 0.045,
+          "farZ": 200.0
+        },
+        "pid": 20948,
+        "runtime": "f0fc81bb04de3591e260527a2caf6fb0ee6c1a7902e819cc19660e2a45da9e9f",
+        "command": [
+          "C:\\Program Files\\RenderDoc\\renderdoccmd.exe",
+          "capture",
+          "-w",
+          "-d",
+          "D:\\a176ib",
+          "-c",
+          "D:\\bistro-slice1-verification\\candidate\\02-reduced-rdc\\frame",
+          "D:\\bistro-slice1-verification\\candidate\\02-reduced-rdc\\slice176-candidate-02.exe",
+          "--benchmark",
+          "bistro",
+          "--resolution",
+          "1920x1080",
+          "--gpu-timing=off",
+          "--pin-process",
+          "off",
+          "--warmup-seconds",
+          "34",
+          "--frames",
+          "1",
+          "--json",
+          "--output",
+          "D:\\bistro-slice1-verification\\candidate\\02-reduced-rdc\\benchmark.json"
+        ],
+        "triggerStarted": true
+      },
+      "meta": {
+        "build": {
+          "type": "Release",
+          "profiling": true,
+          "tracy": false,
+          "gpu_markers": true,
+          "validation": false,
+          "compiler": "MSVC 1951",
+          "git_revision": "33c9be2b7217",
+          "git_dirty": true
+        },
+        "system": {
+          "os": "windows",
+          "cpu": "AMD Ryzen 7 9700X 8-Core Processor             ",
+          "gpu": "AMD Radeon RX 7900 XT",
+          "driver": "2.0.416 (0x008001a0)",
+          "vulkan_api": "1.4.0",
+          "timestamp_period_ns": 10
+        },
+        "display": {
+          "present_mode": "FIFO",
+          "refresh_hz": 60
+        }
+      },
+      "content": {
+        "name": "bistro",
+        "guid": "c446c084-75ac-8ccb-90ef-b4c13ec25ac0",
+        "content_pin": "1da7b749ef0e3fb606ab46dde8e5bfbacd078a02"
+      },
+      "settings": {
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "warmup": 120,
+        "frames": 1,
+        "variant": "baseline",
+        "gpu_timing": false
+      },
+      "frames": {
+        "measured": 1,
+        "discarded": 1932,
+        "skipped": 0
+      }
+    },
+    "02-ssgi-rdc": {
+      "capture": {
+        "file": "D:\\bistro-slice1-verification\\candidate\\02-ssgi-rdc\\frame_frame1.rdc",
+        "extent": [
+          1920,
+          1080
+        ],
+        "camera": {
+          "worldMatrix": [
+            0.8927203059190825,
+            -0.0,
+            0.45061120203534644,
+            0.0,
+            0.0018608238862603977,
+            0.999991473350081,
+            -0.0036865378878743723,
+            0.0,
+            -0.4506073598313771,
+            0.00412955531920938,
+            0.8927126940055583,
+            0.0,
+            -2.8440254557730533,
+            1.1626518184598913,
+            1.915744212716372,
+            1.0
+          ],
+          "fovYRadians": 0.4537856055185257,
+          "nearZ": 0.045,
+          "farZ": 200.0
+        },
+        "pid": 12852,
+        "runtime": "536c7519ef9334102ff83c0c09f5a847508dfdafcc0a4a7ede01f8c62e7c038d",
+        "command": [
+          "C:\\Program Files\\RenderDoc\\renderdoccmd.exe",
+          "capture",
+          "-w",
+          "-d",
+          "D:\\a176ib",
+          "-c",
+          "D:\\bistro-slice1-verification\\candidate\\02-ssgi-rdc\\frame",
+          "D:\\bistro-slice1-verification\\candidate\\02-ssgi-rdc\\slice176-candidate-02.exe",
+          "--benchmark",
+          "bistro",
+          "--resolution",
+          "1920x1080",
+          "--gpu-timing=off",
+          "--pin-process",
+          "off",
+          "--warmup-seconds",
+          "34",
+          "--frames",
+          "1",
+          "--json",
+          "--output",
+          "D:\\bistro-slice1-verification\\candidate\\02-ssgi-rdc\\benchmark.json"
+        ],
+        "triggerStarted": true
+      },
+      "meta": {
+        "build": {
+          "type": "Release",
+          "profiling": true,
+          "tracy": false,
+          "gpu_markers": true,
+          "validation": false,
+          "compiler": "MSVC 1951",
+          "git_revision": "33c9be2b7217",
+          "git_dirty": false
+        },
+        "system": {
+          "os": "windows",
+          "cpu": "AMD Ryzen 7 9700X 8-Core Processor             ",
+          "gpu": "AMD Radeon RX 7900 XT",
+          "driver": "2.0.416 (0x008001a0)",
+          "vulkan_api": "1.4.0",
+          "timestamp_period_ns": 10
+        },
+        "display": {
+          "present_mode": "FIFO",
+          "refresh_hz": 60
+        }
+      },
+      "content": {
+        "name": "bistro",
+        "guid": "c446c084-75ac-8ccb-90ef-b4c13ec25ac0",
+        "content_pin": "1da7b749ef0e3fb606ab46dde8e5bfbacd078a02"
+      },
+      "settings": {
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "warmup": 120,
+        "frames": 1,
+        "variant": "baseline",
+        "gpu_timing": false
+      },
+      "frames": {
+        "measured": 1,
+        "discarded": 1850,
+        "skipped": 0
+      }
+    },
+    "04-coex-queued-rdc": {
+      "capture": {
+        "file": "D:\\bistro-slice1-verification\\candidate\\04-coex-queued-rdc\\frame_frame240.rdc",
+        "extent": [
+          1920,
+          1080
+        ],
+        "camera": {
+          "worldMatrix": [
+            0.9304083928170915,
+            -0.0,
+            0.3665245183824905,
+            0.0,
+            0.07340272277844022,
+            0.9797413820188624,
+            -0.18632998859142522,
+            0.0,
+            -0.35909923818385925,
+            0.2002668828333062,
+            0.911559604620566,
+            0.0,
+            -1.3811182252500718,
+            2.385368117085849,
+            3.139901660733873,
+            1.0
+          ],
+          "fovYRadians": 0.8028514559173916,
+          "nearZ": 0.05,
+          "farZ": 100
+        },
+        "pid": 19560,
+        "runtime": "f0fc81bb04de3591e260527a2caf6fb0ee6c1a7902e819cc19660e2a45da9e9f",
+        "command": [
+          "C:\\Program Files\\RenderDoc\\renderdoccmd.exe",
+          "capture",
+          "-w",
+          "-d",
+          "D:\\a176ib",
+          "-c",
+          "D:\\bistro-slice1-verification\\candidate\\04-coex-queued-rdc\\frame",
+          "D:\\bistro-slice1-verification\\candidate\\04-coex-queued-rdc\\slice176-candidate-04.exe",
+          "--benchmark",
+          "bistro",
+          "--resolution",
+          "1920x1080",
+          "--gpu-timing=off",
+          "--pin-process",
+          "off",
+          "--warmup-seconds",
+          "34",
+          "--frames",
+          "1",
+          "--json",
+          "--output",
+          "D:\\bistro-slice1-verification\\candidate\\04-coex-queued-rdc\\benchmark.json"
+        ],
+        "triggerStarted": true
+      },
+      "meta": {
+        "build": {
+          "type": "Release",
+          "profiling": true,
+          "tracy": false,
+          "gpu_markers": true,
+          "validation": false,
+          "compiler": "MSVC 1951",
+          "git_revision": "33c9be2b7217",
+          "git_dirty": true
+        },
+        "system": {
+          "os": "windows",
+          "cpu": "AMD Ryzen 7 9700X 8-Core Processor             ",
+          "gpu": "AMD Radeon RX 7900 XT",
+          "driver": "2.0.416 (0x008001a0)",
+          "vulkan_api": "1.4.0",
+          "timestamp_period_ns": 10
+        },
+        "display": {
+          "present_mode": "FIFO",
+          "refresh_hz": 60
+        }
+      },
+      "content": {
+        "name": "bistro",
+        "guid": "c446c084-75ac-8ccb-90ef-b4c13ec25ac0",
+        "content_pin": "1da7b749ef0e3fb606ab46dde8e5bfbacd078a02"
+      },
+      "settings": {
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "warmup": 120,
+        "frames": 1,
+        "variant": "baseline",
+        "gpu_timing": false
+      },
+      "frames": {
+        "measured": 1,
+        "discarded": 1980,
+        "skipped": 0
+      }
+    },
+    "04-coex-rdc": {
+      "capture": {
+        "file": "D:\\bistro-slice1-verification\\candidate\\04-coex-rdc\\frame_frame97.rdc",
+        "extent": [
+          1920,
+          1080
+        ],
+        "camera": {
+          "worldMatrix": [
+            0.9304083928170915,
+            -0.0,
+            0.3665245183824905,
+            0.0,
+            0.07340272277844022,
+            0.9797413820188624,
+            -0.18632998859142522,
+            0.0,
+            -0.35909923818385925,
+            0.2002668828333062,
+            0.911559604620566,
+            0.0,
+            -1.3811182252500718,
+            2.385368117085849,
+            3.139901660733873,
+            1.0
+          ],
+          "fovYRadians": 0.8028514559173916,
+          "nearZ": 0.05,
+          "farZ": 100
+        },
+        "pid": 19644,
+        "runtime": "536c7519ef9334102ff83c0c09f5a847508dfdafcc0a4a7ede01f8c62e7c038d",
+        "command": [
+          "C:\\Program Files\\RenderDoc\\renderdoccmd.exe",
+          "capture",
+          "-w",
+          "-d",
+          "D:\\a176ib",
+          "-c",
+          "D:\\bistro-slice1-verification\\candidate\\04-coex-rdc\\frame",
+          "D:\\bistro-slice1-verification\\candidate\\04-coex-rdc\\slice176-candidate-04.exe",
+          "--benchmark",
+          "bistro",
+          "--resolution",
+          "1920x1080",
+          "--gpu-timing=off",
+          "--pin-process",
+          "off",
+          "--warmup-seconds",
+          "34",
+          "--frames",
+          "1",
+          "--json",
+          "--output",
+          "D:\\bistro-slice1-verification\\candidate\\04-coex-rdc\\benchmark.json"
+        ],
+        "triggerStarted": true
+      },
+      "meta": {
+        "build": {
+          "type": "Release",
+          "profiling": true,
+          "tracy": false,
+          "gpu_markers": true,
+          "validation": false,
+          "compiler": "MSVC 1951",
+          "git_revision": "33c9be2b7217",
+          "git_dirty": false
+        },
+        "system": {
+          "os": "windows",
+          "cpu": "AMD Ryzen 7 9700X 8-Core Processor             ",
+          "gpu": "AMD Radeon RX 7900 XT",
+          "driver": "2.0.416 (0x008001a0)",
+          "vulkan_api": "1.4.0",
+          "timestamp_period_ns": 10
+        },
+        "display": {
+          "present_mode": "FIFO",
+          "refresh_hz": 60
+        }
+      },
+      "content": {
+        "name": "bistro",
+        "guid": "c446c084-75ac-8ccb-90ef-b4c13ec25ac0",
+        "content_pin": "1da7b749ef0e3fb606ab46dde8e5bfbacd078a02"
+      },
+      "settings": {
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "warmup": 120,
+        "frames": 1,
+        "variant": "baseline",
+        "gpu_timing": false
+      },
+      "frames": {
+        "measured": 1,
+        "discarded": 1982,
+        "skipped": 0
+      }
+    },
+    "04-ssgi-rdc": {
+      "capture": {
+        "file": "D:\\bistro-slice1-verification\\candidate\\04-ssgi-rdc\\frame_frame95.rdc",
+        "extent": [
+          1920,
+          1080
+        ],
+        "camera": {
+          "worldMatrix": [
+            0.9304083928170915,
+            -0.0,
+            0.3665245183824905,
+            0.0,
+            0.07340272277844022,
+            0.9797413820188624,
+            -0.18632998859142522,
+            0.0,
+            -0.35909923818385925,
+            0.2002668828333062,
+            0.911559604620566,
+            0.0,
+            -1.3811182252500718,
+            2.385368117085849,
+            3.139901660733873,
+            1.0
+          ],
+          "fovYRadians": 0.8028514559173916,
+          "nearZ": 0.05,
+          "farZ": 100
+        },
+        "pid": 5808,
+        "runtime": "536c7519ef9334102ff83c0c09f5a847508dfdafcc0a4a7ede01f8c62e7c038d",
+        "command": [
+          "C:\\Program Files\\RenderDoc\\renderdoccmd.exe",
+          "capture",
+          "-w",
+          "-d",
+          "D:\\a176ib",
+          "-c",
+          "D:\\bistro-slice1-verification\\candidate\\04-ssgi-rdc\\frame",
+          "D:\\bistro-slice1-verification\\candidate\\04-ssgi-rdc\\slice176-candidate-04.exe",
+          "--benchmark",
+          "bistro",
+          "--resolution",
+          "1920x1080",
+          "--gpu-timing=off",
+          "--pin-process",
+          "off",
+          "--warmup-seconds",
+          "34",
+          "--frames",
+          "1",
+          "--json",
+          "--output",
+          "D:\\bistro-slice1-verification\\candidate\\04-ssgi-rdc\\benchmark.json"
+        ],
+        "triggerStarted": true
+      },
+      "meta": {
+        "build": {
+          "type": "Release",
+          "profiling": true,
+          "tracy": false,
+          "gpu_markers": true,
+          "validation": false,
+          "compiler": "MSVC 1951",
+          "git_revision": "33c9be2b7217",
+          "git_dirty": false
+        },
+        "system": {
+          "os": "windows",
+          "cpu": "AMD Ryzen 7 9700X 8-Core Processor             ",
+          "gpu": "AMD Radeon RX 7900 XT",
+          "driver": "2.0.416 (0x008001a0)",
+          "vulkan_api": "1.4.0",
+          "timestamp_period_ns": 10
+        },
+        "display": {
+          "present_mode": "FIFO",
+          "refresh_hz": 60
+        }
+      },
+      "content": {
+        "name": "bistro",
+        "guid": "c446c084-75ac-8ccb-90ef-b4c13ec25ac0",
+        "content_pin": "1da7b749ef0e3fb606ab46dde8e5bfbacd078a02"
+      },
+      "settings": {
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "warmup": 120,
+        "frames": 1,
+        "variant": "baseline",
+        "gpu_timing": false
+      },
+      "frames": {
+        "measured": 1,
+        "discarded": 1982,
+        "skipped": 0
+      }
+    },
+    "blocker-ssgi-rdc": {
+      "capture": {
+        "file": "D:\\bistro-slice1-verification\\candidate\\blocker-ssgi-rdc\\frame_frame149.rdc",
+        "extent": [
+          1920,
+          1080
+        ],
+        "camera": {
+          "worldMatrix": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0.12,
+            2.9,
+            1
+          ],
+          "fovYRadians": 0.72,
+          "nearZ": 0.05,
+          "farZ": 20
+        },
+        "pid": 21272,
+        "runtime": "f0fc81bb04de3591e260527a2caf6fb0ee6c1a7902e819cc19660e2a45da9e9f",
+        "command": [
+          "C:\\Program Files\\RenderDoc\\renderdoccmd.exe",
+          "capture",
+          "-w",
+          "-d",
+          "D:\\a176ib",
+          "-c",
+          "D:\\bistro-slice1-verification\\candidate\\blocker-ssgi-rdc\\frame",
+          "D:\\bistro-slice1-verification\\candidate\\blocker-ssgi-rdc\\slice176-candidate-blocker.exe",
+          "--benchmark",
+          "bistro",
+          "--resolution",
+          "1920x1080",
+          "--gpu-timing=off",
+          "--pin-process",
+          "off",
+          "--warmup-seconds",
+          "34",
+          "--frames",
+          "1",
+          "--json",
+          "--output",
+          "D:\\bistro-slice1-verification\\candidate\\blocker-ssgi-rdc\\benchmark.json"
+        ],
+        "triggerStarted": true
+      },
+      "meta": {
+        "build": {
+          "type": "Release",
+          "profiling": true,
+          "tracy": false,
+          "gpu_markers": true,
+          "validation": false,
+          "compiler": "MSVC 1951",
+          "git_revision": "33c9be2b7217",
+          "git_dirty": true
+        },
+        "system": {
+          "os": "windows",
+          "cpu": "AMD Ryzen 7 9700X 8-Core Processor             ",
+          "gpu": "AMD Radeon RX 7900 XT",
+          "driver": "2.0.416 (0x008001a0)",
+          "vulkan_api": "1.4.0",
+          "timestamp_period_ns": 10
+        },
+        "display": {
+          "present_mode": "FIFO",
+          "refresh_hz": 60
+        }
+      },
+      "content": {
+        "name": "bistro",
+        "guid": "c446c084-75ac-8ccb-90ef-b4c13ec25ac0",
+        "content_pin": "1da7b749ef0e3fb606ab46dde8e5bfbacd078a02"
+      },
+      "settings": {
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "warmup": 120,
+        "frames": 1,
+        "variant": "baseline",
+        "gpu_timing": false
+      },
+      "frames": {
+        "measured": 1,
+        "discarded": 2027,
+        "skipped": 0
+      }
+    },
+    "donor-ssgi-rdc": {
+      "capture": {
+        "file": "D:\\bistro-slice1-verification\\candidate\\donor-ssgi-rdc\\frame_frame123.rdc",
+        "extent": [
+          1920,
+          1080
+        ],
+        "camera": {
+          "worldMatrix": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0.12,
+            2.9,
+            1
+          ],
+          "fovYRadians": 0.72,
+          "nearZ": 0.05,
+          "farZ": 20
+        },
+        "pid": 11900,
+        "runtime": "f0fc81bb04de3591e260527a2caf6fb0ee6c1a7902e819cc19660e2a45da9e9f",
+        "command": [
+          "C:\\Program Files\\RenderDoc\\renderdoccmd.exe",
+          "capture",
+          "-w",
+          "-d",
+          "D:\\a176ib",
+          "-c",
+          "D:\\bistro-slice1-verification\\candidate\\donor-ssgi-rdc\\frame",
+          "D:\\bistro-slice1-verification\\candidate\\donor-ssgi-rdc\\slice176-candidate-donor.exe",
+          "--benchmark",
+          "bistro",
+          "--resolution",
+          "1920x1080",
+          "--gpu-timing=off",
+          "--pin-process",
+          "off",
+          "--warmup-seconds",
+          "34",
+          "--frames",
+          "1",
+          "--json",
+          "--output",
+          "D:\\bistro-slice1-verification\\candidate\\donor-ssgi-rdc\\benchmark.json"
+        ],
+        "triggerStarted": true
+      },
+      "meta": {
+        "build": {
+          "type": "Release",
+          "profiling": true,
+          "tracy": false,
+          "gpu_markers": true,
+          "validation": false,
+          "compiler": "MSVC 1951",
+          "git_revision": "33c9be2b7217",
+          "git_dirty": true
+        },
+        "system": {
+          "os": "windows",
+          "cpu": "AMD Ryzen 7 9700X 8-Core Processor             ",
+          "gpu": "AMD Radeon RX 7900 XT",
+          "driver": "2.0.416 (0x008001a0)",
+          "vulkan_api": "1.4.0",
+          "timestamp_period_ns": 10
+        },
+        "display": {
+          "present_mode": "FIFO",
+          "refresh_hz": 60
+        }
+      },
+      "content": {
+        "name": "bistro",
+        "guid": "c446c084-75ac-8ccb-90ef-b4c13ec25ac0",
+        "content_pin": "1da7b749ef0e3fb606ab46dde8e5bfbacd078a02"
+      },
+      "settings": {
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "warmup": 120,
+        "frames": 1,
+        "variant": "baseline",
+        "gpu_timing": false
+      },
+      "frames": {
+        "measured": 1,
+        "discarded": 2028,
+        "skipped": 0
+      }
+    }
+  }
+}

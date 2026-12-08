@@ -1,0 +1,362 @@
+{
+  "base": {
+    "routes": {
+      "off": {
+        "peak": 112107552,
+        "ssgi_peak": 0,
+        "allocation_sizes": {
+          "depth/1904/990": 8060944,
+          "hdr_color/1904/990": 15794176,
+          "bloom_d1/952/495": 4210688,
+          "bloom_d2/476/247": 1064960,
+          "bloom_d3/238/123": 278528,
+          "bloom_d4/119/61": 65536,
+          "bloom_d5/59/30": 16384,
+          "bloom_d6/29/15": 4096,
+          "bloom_u1/952/495": 4210688,
+          "bloom_u2/476/247": 1064960,
+          "bloom_u3/238/123": 278528,
+          "bloom_u4/119/61": 65536,
+          "bloom_u5/59/30": 16384,
+          "bloom_composite/1904/990": 15794176,
+          "depth/1920/1080": 9240592,
+          "hdr_color/1920/1080": 16809984,
+          "bloom_d1/960/540": 4751360,
+          "bloom_d2/480/270": 1327104,
+          "bloom_d3/240/135": 409600,
+          "bloom_d4/120/67": 81920,
+          "bloom_d5/60/33": 24576,
+          "bloom_d6/30/16": 4096,
+          "bloom_u1/960/540": 4751360,
+          "bloom_u2/480/270": 1327104,
+          "bloom_u3/240/135": 409600,
+          "bloom_u4/120/67": 81920,
+          "bloom_u5/60/33": 24576,
+          "bloom_composite/1920/1080": 16809984,
+          "depth/1919/1079": 9240592,
+          "hdr_color/1919/1079": 16809984,
+          "bloom_d1/959/539": 4751360,
+          "bloom_d2/479/269": 1327104,
+          "bloom_d3/239/134": 409600,
+          "bloom_d4/119/67": 81920,
+          "bloom_d5/59/33": 24576,
+          "bloom_d6/29/16": 4096,
+          "bloom_u1/959/539": 4751360,
+          "bloom_u2/479/269": 1327104,
+          "bloom_u3/239/134": 409600,
+          "bloom_u4/119/67": 81920,
+          "bloom_u5/59/33": 24576,
+          "bloom_composite/1919/1079": 16809984
+        },
+        "allocation_events": 42,
+        "unbalanced": 14,
+        "missed_frees": 0
+      },
+      "ssgi": {
+        "peak": 175656992,
+        "ssgi_peak": 128843808,
+        "allocation_sizes": {
+          "depth/1904/990": 8060944,
+          "hdr_color/1904/990": 15794176,
+          "bloom_d1/952/495": 4210688,
+          "bloom_d2/476/247": 1064960,
+          "bloom_d3/238/123": 278528,
+          "bloom_d4/119/61": 65536,
+          "bloom_d5/59/30": 16384,
+          "bloom_d6/29/15": 4096,
+          "bloom_u1/952/495": 4210688,
+          "bloom_u2/476/247": 1064960,
+          "bloom_u3/238/123": 278528,
+          "bloom_u4/119/61": 65536,
+          "bloom_u5/59/30": 16384,
+          "bloom_composite/1904/990": 15794176,
+          "ssgi_diffuse_response/1904/990": 15794176,
+          "ssgi_diffuse_fallback/1904/990": 15794176,
+          "ssgi_half_radiance/952/495": 4210688,
+          "ssgi_composition/1904/990": 15794176,
+          "ssgi_depth/1904/990": 8060944,
+          "depth/1920/1080": 9240592,
+          "hdr_color/1920/1080": 16809984,
+          "bloom_d1/960/540": 4751360,
+          "bloom_d2/480/270": 1327104,
+          "bloom_d3/240/135": 409600,
+          "bloom_d4/120/67": 81920,
+          "bloom_d5/60/33": 24576,
+          "bloom_d6/30/16": 4096,
+          "bloom_u1/960/540": 4751360,
+          "bloom_u2/480/270": 1327104,
+          "bloom_u3/240/135": 409600,
+          "bloom_u4/120/67": 81920,
+          "bloom_u5/60/33": 24576,
+          "bloom_composite/1920/1080": 16809984,
+          "ssgi_diffuse_response/1920/1080": 16809984,
+          "ssgi_diffuse_fallback/1920/1080": 16809984,
+          "ssgi_half_radiance/960/540": 4751360,
+          "ssgi_composition/1920/1080": 16809984,
+          "ssgi_depth/1920/1080": 9240592,
+          "depth/1919/1079": 9240592,
+          "hdr_color/1919/1079": 16809984,
+          "bloom_d1/959/539": 4751360,
+          "bloom_d2/479/269": 1327104,
+          "bloom_d3/239/134": 409600,
+          "bloom_d4/119/67": 81920,
+          "bloom_d5/59/33": 24576,
+          "bloom_d6/29/16": 4096,
+          "bloom_u1/959/539": 4751360,
+          "bloom_u2/479/269": 1327104,
+          "bloom_u3/239/134": 409600,
+          "bloom_u4/119/67": 81920,
+          "bloom_u5/59/33": 24576,
+          "bloom_composite/1919/1079": 16809984,
+          "ssgi_diffuse_response/1919/1079": 16809984,
+          "ssgi_diffuse_fallback/1919/1079": 16809984,
+          "ssgi_composition/1919/1079": 16809984,
+          "ssgi_depth/1919/1079": 9240592
+        },
+        "allocation_events": 71,
+        "unbalanced": 18,
+        "missed_frees": 0
+      }
+    },
+    "transient_ssgi": {
+      "1920x1080": {
+        "ssgi_diffuse_response": {
+          "allocation_bytes": 16809984,
+          "allocation_log_line": 75,
+          "free_log_line": 83
+        },
+        "ssgi_diffuse_fallback": {
+          "allocation_bytes": 16809984,
+          "allocation_log_line": 76,
+          "free_log_line": 82
+        },
+        "ssgi_half_radiance": {
+          "allocation_bytes": 4751360,
+          "allocation_log_line": 77,
+          "free_log_line": 81
+        },
+        "ssgi_composition": {
+          "allocation_bytes": 16809984,
+          "allocation_log_line": 78,
+          "free_log_line": 80
+        },
+        "ssgi_depth": {
+          "allocation_bytes": 9240592,
+          "allocation_log_line": 79,
+          "free_log_line": 84
+        }
+      },
+      "1919x1079": {
+        "ssgi_diffuse_response": {
+          "allocation_bytes": 16809984,
+          "allocation_log_line": 123,
+          "free_log_line": 131
+        },
+        "ssgi_diffuse_fallback": {
+          "allocation_bytes": 16809984,
+          "allocation_log_line": 124,
+          "free_log_line": 130
+        },
+        "ssgi_half_radiance": {
+          "allocation_bytes": 4751360,
+          "allocation_log_line": 125,
+          "free_log_line": 129
+        },
+        "ssgi_composition": {
+          "allocation_bytes": 16809984,
+          "allocation_log_line": 126,
+          "free_log_line": 128
+        },
+        "ssgi_depth": {
+          "allocation_bytes": 9240592,
+          "allocation_log_line": 127,
+          "free_log_line": 132
+        }
+      }
+    },
+    "logs": {
+      "off.stdout.txt": "7307f4dc0d859e7d2c4e03d07e1ebe5acbd3292adec9354de9e6d8a7b281d268",
+      "ssgi.stdout.txt": "70dcc042a69d0a8a6307355e7fa36b18922a64cfbf095d9bc09ca84c8d6f4303"
+    }
+  },
+  "candidate": {
+    "routes": {
+      "off": {
+        "peak": 112107552,
+        "ssgi_peak": 0,
+        "allocation_sizes": {
+          "depth/1904/990": 8060944,
+          "hdr_color/1904/990": 15794176,
+          "bloom_d1/952/495": 4210688,
+          "bloom_d2/476/247": 1064960,
+          "bloom_d3/238/123": 278528,
+          "bloom_d4/119/61": 65536,
+          "bloom_d5/59/30": 16384,
+          "bloom_d6/29/15": 4096,
+          "bloom_u1/952/495": 4210688,
+          "bloom_u2/476/247": 1064960,
+          "bloom_u3/238/123": 278528,
+          "bloom_u4/119/61": 65536,
+          "bloom_u5/59/30": 16384,
+          "bloom_composite/1904/990": 15794176,
+          "depth/1920/1080": 9240592,
+          "hdr_color/1920/1080": 16809984,
+          "bloom_d1/960/540": 4751360,
+          "bloom_d2/480/270": 1327104,
+          "bloom_d3/240/135": 409600,
+          "bloom_d4/120/67": 81920,
+          "bloom_d5/60/33": 24576,
+          "bloom_d6/30/16": 4096,
+          "bloom_u1/960/540": 4751360,
+          "bloom_u2/480/270": 1327104,
+          "bloom_u3/240/135": 409600,
+          "bloom_u4/120/67": 81920,
+          "bloom_u5/60/33": 24576,
+          "bloom_composite/1920/1080": 16809984,
+          "depth/1919/1079": 9240592,
+          "hdr_color/1919/1079": 16809984,
+          "bloom_d1/959/539": 4751360,
+          "bloom_d2/479/269": 1327104,
+          "bloom_d3/239/134": 409600,
+          "bloom_d4/119/67": 81920,
+          "bloom_d5/59/33": 24576,
+          "bloom_d6/29/16": 4096,
+          "bloom_u1/959/539": 4751360,
+          "bloom_u2/479/269": 1327104,
+          "bloom_u3/239/134": 409600,
+          "bloom_u4/119/67": 81920,
+          "bloom_u5/59/33": 24576,
+          "bloom_composite/1919/1079": 16809984
+        },
+        "allocation_events": 42,
+        "unbalanced": 14,
+        "missed_frees": 0
+      },
+      "ssgi": {
+        "peak": 175656992,
+        "ssgi_peak": 128843808,
+        "allocation_sizes": {
+          "depth/1904/990": 8060944,
+          "hdr_color/1904/990": 15794176,
+          "bloom_d1/952/495": 4210688,
+          "bloom_d2/476/247": 1064960,
+          "bloom_d3/238/123": 278528,
+          "bloom_d4/119/61": 65536,
+          "bloom_d5/59/30": 16384,
+          "bloom_d6/29/15": 4096,
+          "bloom_u1/952/495": 4210688,
+          "bloom_u2/476/247": 1064960,
+          "bloom_u3/238/123": 278528,
+          "bloom_u4/119/61": 65536,
+          "bloom_u5/59/30": 16384,
+          "bloom_composite/1904/990": 15794176,
+          "ssgi_diffuse_response/1904/990": 15794176,
+          "ssgi_diffuse_fallback/1904/990": 15794176,
+          "ssgi_half_radiance/952/495": 4210688,
+          "ssgi_composition/1904/990": 15794176,
+          "ssgi_depth/1904/990": 8060944,
+          "depth/1920/1080": 9240592,
+          "hdr_color/1920/1080": 16809984,
+          "bloom_d1/960/540": 4751360,
+          "bloom_d2/480/270": 1327104,
+          "bloom_d3/240/135": 409600,
+          "bloom_d4/120/67": 81920,
+          "bloom_d5/60/33": 24576,
+          "bloom_d6/30/16": 4096,
+          "bloom_u1/960/540": 4751360,
+          "bloom_u2/480/270": 1327104,
+          "bloom_u3/240/135": 409600,
+          "bloom_u4/120/67": 81920,
+          "bloom_u5/60/33": 24576,
+          "bloom_composite/1920/1080": 16809984,
+          "ssgi_diffuse_response/1920/1080": 16809984,
+          "ssgi_diffuse_fallback/1920/1080": 16809984,
+          "ssgi_half_radiance/960/540": 4751360,
+          "ssgi_composition/1920/1080": 16809984,
+          "ssgi_depth/1920/1080": 9240592,
+          "depth/1919/1079": 9240592,
+          "hdr_color/1919/1079": 16809984,
+          "bloom_d1/959/539": 4751360,
+          "bloom_d2/479/269": 1327104,
+          "bloom_d3/239/134": 409600,
+          "bloom_d4/119/67": 81920,
+          "bloom_d5/59/33": 24576,
+          "bloom_d6/29/16": 4096,
+          "bloom_u1/959/539": 4751360,
+          "bloom_u2/479/269": 1327104,
+          "bloom_u3/239/134": 409600,
+          "bloom_u4/119/67": 81920,
+          "bloom_u5/59/33": 24576,
+          "bloom_composite/1919/1079": 16809984,
+          "ssgi_diffuse_response/1919/1079": 16809984,
+          "ssgi_diffuse_fallback/1919/1079": 16809984,
+          "ssgi_composition/1919/1079": 16809984,
+          "ssgi_depth/1919/1079": 9240592
+        },
+        "allocation_events": 71,
+        "unbalanced": 18,
+        "missed_frees": 0
+      }
+    },
+    "transient_ssgi": {
+      "1920x1080": {
+        "ssgi_diffuse_response": {
+          "allocation_bytes": 16809984,
+          "allocation_log_line": 75,
+          "free_log_line": 83
+        },
+        "ssgi_diffuse_fallback": {
+          "allocation_bytes": 16809984,
+          "allocation_log_line": 76,
+          "free_log_line": 82
+        },
+        "ssgi_half_radiance": {
+          "allocation_bytes": 4751360,
+          "allocation_log_line": 77,
+          "free_log_line": 81
+        },
+        "ssgi_composition": {
+          "allocation_bytes": 16809984,
+          "allocation_log_line": 78,
+          "free_log_line": 80
+        },
+        "ssgi_depth": {
+          "allocation_bytes": 9240592,
+          "allocation_log_line": 79,
+          "free_log_line": 84
+        }
+      },
+      "1919x1079": {
+        "ssgi_diffuse_response": {
+          "allocation_bytes": 16809984,
+          "allocation_log_line": 123,
+          "free_log_line": 131
+        },
+        "ssgi_diffuse_fallback": {
+          "allocation_bytes": 16809984,
+          "allocation_log_line": 124,
+          "free_log_line": 130
+        },
+        "ssgi_half_radiance": {
+          "allocation_bytes": 4751360,
+          "allocation_log_line": 125,
+          "free_log_line": 129
+        },
+        "ssgi_composition": {
+          "allocation_bytes": 16809984,
+          "allocation_log_line": 126,
+          "free_log_line": 128
+        },
+        "ssgi_depth": {
+          "allocation_bytes": 9240592,
+          "allocation_log_line": 127,
+          "free_log_line": 132
+        }
+      }
+    },
+    "logs": {
+      "off.stdout.txt": "f45d7b78bcbe2ebf38a3525df33f54ca5de538179c94b8f908978ccdef1d4588",
+      "ssgi.stdout.txt": "eaff1ba3d17d713804f517a9443df13506201211b73bfb4e8ba9e814ed03e8de"
+    }
+  }
+}

@@ -355,14 +355,88 @@ TEST_CASE("forward diffuse GI preserves colour output order through its consumer
   FakeTexture depthImage("depth", true);
   FakeCommandList commands;
   const auto& g = compiled.value();
-  const auto end = execute(g, {{.resource = g.resourceAt(0), .hdrColorTarget = &colorImage},
+  const auto end = execute(g, {{.resource = g.resourceAt(4), .hdrColorTarget = &traceImage},
                               {.resource = g.resourceAt(1), .depthTexture = &depthImage},
                               {.resource = g.resourceAt(2), .hdrColorTarget = &fallbackImage},
-                              {.resource = g.resourceAt(3), .hdrColorTarget = &responseImage},
-                              {.resource = g.resourceAt(4), .hdrColorTarget = &traceImage}}, commands);
+                              {.resource = g.resourceAt(0), .hdrColorTarget = &colorImage},
+                              {.resource = g.resourceAt(3), .hdrColorTarget = &responseImage}}, commands);
   const std::vector<atlantis::rhi::HdrColorTarget*> expected{&colorImage,&responseImage,&fallbackImage};
-  CHECK(commands.diffuseGiAttachments == expected);
+  CHECK(commands.threeColorAttachments == expected);
   CHECK(end[1] == ResourceState::ShaderRead);
   CHECK(end[2] == ResourceState::ShaderRead);
-  CHECK(end[4] == ResourceState::ColorAttachmentOutput);
+  CHECK(end[0] == ResourceState::ColorAttachmentOutput);
+
+  FakeCommandList legacy;
+  legacy.beginDiffuseGiRendering(colorImage, responseImage, fallbackImage, depthImage, {}, 1.0f);
+  CHECK(legacy.threeColorAttachments == expected);
+  legacy.endRendering();
+}
+
+TEST_CASE("An invalid three-color scope stops before its transitions and consumers",
+          "[render_graph][execution][three_color]") {
+  enum class DepthAccess { Writable, Missing, ReadOnly };
+  std::size_t colorCount = 3;
+  auto depthAccess = DepthAccess::Writable;
+  auto load = atlantis::rhi::AttachmentLoad::Clear;
+  bool aliasRead = false;
+  bool aliasWrite = false;
+  bool extentMismatch = false;
+  bool wrongType = false;
+  SECTION("two colors") { colorCount = 2; }
+  SECTION("four colors") { colorCount = 4; }
+  SECTION("missing depth") { depthAccess = DepthAccess::Missing; }
+  SECTION("read-only depth") { depthAccess = DepthAccess::ReadOnly; }
+  SECTION("mismatched extent") { extentMismatch = true; }
+  SECTION("wrong color target type") { wrongType = true; }
+  SECTION("an image bound under two color resources") { aliasWrite = true; }
+  SECTION("an attachment also read through another logical resource") { aliasRead = true; }
+  SECTION("attachment load") { load = atlantis::rhi::AttachmentLoad::Load; }
+
+  RenderGraphBuilder builder;
+  const auto first = builder.declareResource("first");
+  const auto depth = builder.declareResource("depth");
+  const auto second = builder.declareResource("second");
+  const auto third = builder.declareResource("third");
+  const auto fourth = builder.declareResource("fourth");
+  const auto alias = builder.declareResource("alias");
+  const auto opaque = builder.declarePass("opaque");
+  builder.writes(opaque, first, ResourceState::ColorAttachmentOutput);
+  if (depthAccess == DepthAccess::Writable) builder.writes(opaque, depth, ResourceState::DepthAttachmentReadWrite);
+  if (depthAccess == DepthAccess::ReadOnly) builder.reads(opaque, depth, ResourceState::DepthAttachmentReadOnly);
+  builder.writes(opaque, second, ResourceState::ColorAttachmentOutput);
+  if (colorCount >= 3) builder.writes(opaque, third, ResourceState::ColorAttachmentOutput);
+  if (colorCount == 4) builder.writes(opaque, fourth, ResourceState::ColorAttachmentOutput);
+  if (aliasRead) builder.reads(opaque, alias, ResourceState::ShaderRead);
+  const auto downstream = builder.declarePass("consumer");
+  builder.reads(downstream, first, ResourceState::ShaderRead);
+  bool recorded = false;
+  builder.setExecute(opaque, [&](auto&) { recorded = true; });
+  builder.setExecute(downstream, [&](auto&) { recorded = true; });
+  const auto compiled = builder.compile();
+  REQUIRE(compiled.isOk());
+
+  FakeHdrColorTarget a("first"), b("second"), c("third", {extentMismatch ? 2u : 1u, 1u}), d("fourth");
+  FakeRenderTarget wrongColor("wrong color type");
+  FakeTexture depthImage("depth", true);
+  const auto& graph = compiled.value();
+  const std::vector<ResourceBinding> bindings{
+      {.resource = graph.resourceAt(0), .hdrColorTarget = &a},
+      {.resource = graph.resourceAt(1), .depthTexture = &depthImage},
+      {.resource = graph.resourceAt(2), .hdrColorTarget = aliasWrite ? &a : &b,
+       .incomingState = ResourceState::ColorAttachmentOutput, .load = load},
+      {.resource = graph.resourceAt(3), .target = wrongType ? &wrongColor : nullptr,
+       .hdrColorTarget = wrongType ? nullptr : &c},
+      {.resource = graph.resourceAt(4), .hdrColorTarget = &d},
+      {.resource = graph.resourceAt(5), .hdrColorTarget = &a, .incomingState = ResourceState::ShaderRead},
+  };
+  std::vector<RecordedFailure> failures;
+  ScopedFailureHandler handler(failures);
+  FakeCommandList commands;
+  const auto states = execute(graph, bindings, commands);
+  CHECK_FALSE(failures.empty());
+  CHECK_FALSE(recorded);
+  CHECK(commands.events.empty());
+  CHECK(commands.threeColorAttachments.empty());
+  REQUIRE(states.size() == bindings.size());
+  CHECK(states[0] == ResourceState::Undefined);
 }

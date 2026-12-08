@@ -287,6 +287,14 @@ D3) a graph can continue what an earlier graph drew:
   later graph continuing a resource passes that state as its `incomingState`,
   never a literal one.
 
+Spec 0176 and [ADR 0220](../adr/0220-ordered-three-hdr-attachment-contract.md)
+define the ordered three-HDR scope. RenderGraph selects the three RGBA16F
+targets from color-write declaration order, validates them and their writable
+D32 attachment before transitions, and calls RHI's neutral
+`beginThreeColorRendering`. Vulkan holds one layout for native scope/pipeline
+matching. The legacy diffuse GI entry forwards to that same layout. Image
+ownership remains with the callers that supply the bindings.
+
 **Extension points:** GPU-driven / data-dependent scheduling is a
 named future phase (see [AGENTS.md](../../AGENTS.md)) — not designed here,
 not to shape this module's Phase 1 shape beyond what an approved spec
@@ -390,6 +398,12 @@ lifetime is RHI's concern.
 **Public/private boundary:** public surface is "source/asset in, compiled
 artifact + reflection metadata out." Compiler internals (parsing,
 target-specific codegen) are private.
+
+Spec 0176 and [ADR 0221](../adr/0221-shared-standard-pbr-surface-evaluation.md)
+share evaluated standard PBR values and direct-light math in a shader-private
+include. Material entry points retain sampling, coverage, resource bindings
+and effect output. The shader build tracks the include for the base pairs and
+their generated variants.
 
 **Extension points:** shader language choice, hot-reload, and multiple
 target profiles are **not decided here** — open questions for that

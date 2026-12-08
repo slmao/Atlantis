@@ -69,6 +69,11 @@ function(atlantis_add_slang_shader_pair)
     list(APPEND ARG_SOURCE_DEPENDENCY "${CMAKE_SOURCE_DIR}/shaders/common/diffuse_gi_output.slang")
   endif()
 
+  if(ARG_EXPECTED_CONTRACT MATCHES "^((ssgi|screen-ao|local-shadow|planar-reflection):)*pbr-(direct-lit|ibl)(-|$)")
+    list(APPEND ARG_SOURCE_DEPENDENCY "${CMAKE_SOURCE_DIR}/shaders/common/pbr_surface.slang")
+    list(REMOVE_DUPLICATES ARG_SOURCE_DEPENDENCY)
+  endif()
+
   set(stamp "${ARG_OUTPUT_DIR}/${ARG_NAME}.stamp")
   add_custom_command(
     OUTPUT "${stamp}"

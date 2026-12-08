@@ -105,6 +105,11 @@ struct ResourceBinding {
   atlantis::rhi::AttachmentLoad load = atlantis::rhi::AttachmentLoad::Clear;
 };
 
+// ADR-0220: an ordered triple uses three distinct cleared RGBA16F images
+// and one equal-extent writable D32 texture. Output locations follow color
+// write declaration order. Malformed triples stop before recording that pass.
+// Location zero uses its binding's clear and locations one and two clear to zero.
+//
 // Walks graph's compiled pass order once. For each pass, for each
 // ResourceState-tagged usage whose declared state differs from that
 // resource's most-recently-recorded state (seeded from the resource's

@@ -149,14 +149,16 @@ class FakeSampledTexture final : public atlantis::rhi::SampledTexture {
 // format (Plan 0024 Milestone 2).
 class FakeHdrColorTarget final : public atlantis::rhi::HdrColorTarget {
  public:
-  explicit FakeHdrColorTarget(std::string_view label) : label_(label) {}
+  explicit FakeHdrColorTarget(std::string_view label, atlantis::rhi::Extent2D extent = {1, 1})
+      : label_(label), extent_(extent) {}
 
-  [[nodiscard]] atlantis::rhi::Extent2D extent() const override { return atlantis::rhi::Extent2D{1, 1}; }
+  [[nodiscard]] atlantis::rhi::Extent2D extent() const override { return extent_; }
   [[nodiscard]] atlantis::rhi::HdrFormat format() const override { return atlantis::rhi::HdrFormat::Rgba16Float; }
   [[nodiscard]] std::string_view label() const { return label_; }
 
  private:
   std::string label_;
+  atlantis::rhi::Extent2D extent_;
 };
 
 // Also usable as a bindable ShadowMap stand-in in tests -- carries no
@@ -296,14 +298,14 @@ struct RecordedRangedDraw {
 // anywhere in this test binary.
 class FakeCommandList final : public atlantis::rhi::CommandList {
  public:
-  void beginDiffuseGiRendering(atlantis::rhi::HdrColorTarget& color, atlantis::rhi::HdrColorTarget& response,
+  void beginThreeColorRendering(atlantis::rhi::HdrColorTarget& color, atlantis::rhi::HdrColorTarget& response,
       atlantis::rhi::HdrColorTarget& fallback, atlantis::rhi::Texture& depth,
       atlantis::rhi::ClearColorValue clear, float depthClear) override {
-    diffuseGiAttachments = {&color, &response, &fallback};
+    threeColorAttachments = {&color, &response, &fallback};
     beginRendering(color, &depth, clear, depthClear);
   }
 
-  std::vector<atlantis::rhi::HdrColorTarget*> diffuseGiAttachments;
+  std::vector<atlantis::rhi::HdrColorTarget*> threeColorAttachments;
   void beginRenderingReadOnlyDepth(atlantis::rhi::HdrColorTarget& color, atlantis::rhi::Texture& depth,
                                     atlantis::rhi::ClearColorValue clear) override {
     readOnlyDepth = &depth;

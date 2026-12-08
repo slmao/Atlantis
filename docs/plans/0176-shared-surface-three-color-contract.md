@@ -1,10 +1,10 @@
 # Plan 0176 — Shared PBR surface evaluation and ordered three-color rendering
 
 - **Spec:** [Spec 0176](../specs/0176-shared-surface-three-color-contract.md)
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Codex
 - **Parent:** [Plan 0175, slice 1](0175-optional-deferred-rendering.md), approved in [PR #515](https://github.com/slmao/Atlantis/pull/515)
-- **Joint Human Review:** Pending
+- **Joint Human Review:** Maintainer, 2026-12-08, [PR #516](https://github.com/slmao/Atlantis/pull/516) merged with Spec 0176 and both ADRs. The maintainer explicitly authorized PC implementation and verification.
 
 ## Objective
 

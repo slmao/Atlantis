@@ -1,0 +1,39 @@
+{
+  "source": "64b3faaa92a6c0b13602c44dfd2f78ece9963648",
+  "comparison_source": "3be3c54bbb0a5810611f2ddca7ad6c2e61d88b8c",
+  "executable_sha256": "f0fc81bb04de3591e260527a2caf6fb0ee6c1a7902e819cc19660e2a45da9e9f",
+  "asset_catalog_sha256": "c5193daba9b6d4993edac4b60e82a742f78e14fc9ea4e8338bccbb4ecb831d51",
+  "policy_sha256": "6972121993bb09d699138b68f964f55fafcaf403ba2c3400270bf1922454b627",
+  "baseline_sha256": "7af171393cf4dce4c05f39dcfb2c592975cab2fa26f4ea0c57a345463c31d650",
+  "command": [
+    "D:\\a176ib\\src\\runtime\\Release\\atlantis_runtime.exe",
+    "--gate",
+    "--json"
+  ],
+  "working_directory": "D:\\a176ib",
+  "branch_tip_before_run": "5ca51f8469a7e956c29870056686f17657d38304",
+  "first_result": {
+    "exit_code": 4,
+    "verdict": "fail",
+    "sha256": "a143a809c52d46c09bdb2d19f9f953b496c2b99875d159b6528380ea4876d6f4"
+  },
+  "start_epoch": 1796744921.3593915,
+  "exit_code": 4,
+  "end_epoch": 1796745045.2915776,
+  "raw_sha256": "fd5a5a4c77d0387eb620035e108770d059a647f3fb38bfc671193ee2970f5a18",
+  "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "verdict": "fail",
+  "protocol": {
+    "runs": 5,
+    "preheat_seconds": 60,
+    "idle_wait": true,
+    "k": 3,
+    "pin": {
+      "power_throttling": "disabled",
+      "priority_class": "high",
+      "cores": "logical_processor_7"
+    },
+    "power": "mains",
+    "conformant": true
+  }
+}

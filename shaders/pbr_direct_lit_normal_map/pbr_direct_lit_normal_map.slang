@@ -133,9 +133,7 @@ Sampler2D metallicRoughnessSampler;
 #endif
 
 static const float kPointLightDistanceEpsilon = 1e-4;
-static const float kPi = 3.14159265358979323846;
-static const float kMinAlpha = 1e-3;
-static const float kMinDot = 1e-4;
+#include "../common/pbr_surface.slang"
 static const float kShadowBias = 0.0015;
 
 float computeShadowFactor(float3 worldPosition) {
@@ -237,23 +235,26 @@ uint computeClusterIndex(float3 worldPosition) {
 [shader("fragment")]
 ATLANTIS_GI_FRAGMENT fragmentMain(Varying input) ATLANTIS_GI_TARGET {
     float4 texColor = baseColorSampler.Sample(input.uv);
-    float3 baseColor = texColor.rgb * pushConstants.baseColorFactor.rgb;
-    float alphaOut = texColor.a * pushConstants.baseColorFactor.a;
+    PbrSurface surface;
+    float4 base = evaluatePbrBaseColor(texColor, pushConstants.baseColorFactor);
+    surface.baseColor = base.rgb;
+    surface.coverageAlpha = base.a;
     // Plan 0042 Milestone 2 (Spec 0042 R6): alpha test, before any lighting
     // work. The cutoff is 0 unless the material is Mask, and alpha >= 0,
     // so Opaque/Blend materials never discard.
-    if (alphaOut < pushConstants.alphaCutoff) discard;
+    if (surface.coverageAlpha < pushConstants.alphaCutoff) discard;
 
-    float metallic = clamp(pushConstants.metallicFactor, 0.0, 1.0);
-    float roughness = clamp(pushConstants.roughnessFactor, 0.0, 1.0);
+    float2 factors = evaluatePbrFactors(pushConstants.metallicFactor, pushConstants.roughnessFactor);
+    surface.metallic = factors.x;
+    surface.roughness = factors.y;
 #ifdef ATLANTIS_METALLIC_ROUGHNESS
     const float2 packedFactors = metallicRoughnessSampler.Sample(input.uv).gb;
-    roughness *= packedFactors.x;
-    metallic *= packedFactors.y;
+    surface.roughness *= packedFactors.x;
+    surface.metallic *= packedFactors.y;
 #endif
-    float alpha = max(roughness * roughness, kMinAlpha);
-    float3 F0 = lerp(float3(0.04, 0.04, 0.04), baseColor, metallic);
-    float3 diffuseColor = baseColor * (1.0 - metallic);
+    float alpha = max(surface.roughness * surface.roughness, kMinAlpha);
+    float3 F0 = lerp(float3(0.04, 0.04, 0.04), surface.baseColor, surface.metallic);
+    float3 diffuseColor = surface.baseColor * (1.0 - surface.metallic);
 
     // Plan 0029 Section P12 (ADR-0074 Section 5/6): a second,
     // fragment-stage Gram-Schmidt pass (per-vertex interpolation
@@ -267,8 +268,11 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input) ATLANTIS_GI_TARGET {
     float3 T = normalize(input.worldTangent - N_geo * dot(N_geo, input.worldTangent));
     float3 B = cross(N_geo, T) * input.tangentHandedness;
     float3 texelN = normalMapSampler.Sample(input.uv).rgb * 2.0 - 1.0;
-    float3 N = normalize(texelN.x * T + texelN.y * B + texelN.z * N_geo);
+    surface.normal = evaluatePbrNormal(texelN, T, B, N_geo);
+    float3 N = surface.normal;
 
+    surface.materialVisibility = 1.0;
+    surface.emissive = float3(0.0);
     float3 V = normalize(camera.cameraWorldPosition - input.worldPosition);
     float3 accumulated = float3(0.0, 0.0, 0.0);  // no ambient term, matching every other MaterialKind
 
@@ -277,25 +281,10 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input) ATLANTIS_GI_TARGET {
         float NdotL = max(dot(N, L), 0.0);
         if (NdotL > 0.0) {
             float3 radiance = camera.directionalLights[i].color * camera.directionalLights[i].intensity;
-            float NdotV = max(dot(N, V), kMinDot);
-            float3 H = normalize(L + V);
-            float NdotH = max(dot(N, H), 0.0);
-            float VdotH = max(dot(V, H), 0.0);
-
-            float D = (alpha * alpha) / (kPi * pow(NdotH * NdotH * (alpha * alpha - 1.0) + 1.0, 2.0));
-
-            float k = (roughness + 1.0) * (roughness + 1.0) / 8.0;
-            float G1V = NdotV / (NdotV * (1.0 - k) + k);
-            float G1L = NdotL / (NdotL * (1.0 - k) + k);
-            float G = G1V * G1L;
-
-            float3 F = F0 + (float3(1.0, 1.0, 1.0) - F0) * pow(1.0 - VdotH, 5.0);
-
-            float3 specular = (D * G * F) / max(4.0 * NdotV * NdotL, kMinDot);
-            float3 kD = (float3(1.0, 1.0, 1.0) - F) * (1.0 - metallic);
+            float3 brdf = evaluatePbrDirect(surface, V, L, NdotL, alpha, F0, diffuseColor);
 
             float shadowFactor = computeShadowFactor(input.worldPosition);
-            accumulated += shadowFactor * (kD * diffuseColor / kPi + specular) * radiance * NdotL;
+            accumulated += shadowFactor * brdf * radiance * NdotL;
         }
     }
 
@@ -321,24 +310,9 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input) ATLANTIS_GI_TARGET {
                 atten *= pointShadowVisibility(camera._pad1.x, j, -toLight, camera.pointLights[j].range, NdotL);
                 #endif
                 float3 radiance = camera.pointLights[j].color * camera.pointLights[j].intensity * atten;
-                float NdotV = max(dot(N, V), kMinDot);
-                float3 H = normalize(L + V);
-                float NdotH = max(dot(N, H), 0.0);
-                float VdotH = max(dot(V, H), 0.0);
+                float3 brdf = evaluatePbrDirect(surface, V, L, NdotL, alpha, F0, diffuseColor);
 
-                float D = (alpha * alpha) / (kPi * pow(NdotH * NdotH * (alpha * alpha - 1.0) + 1.0, 2.0));
-
-                float k = (roughness + 1.0) * (roughness + 1.0) / 8.0;
-                float G1V = NdotV / (NdotV * (1.0 - k) + k);
-                float G1L = NdotL / (NdotL * (1.0 - k) + k);
-                float G = G1V * G1L;
-
-                float3 F = F0 + (float3(1.0, 1.0, 1.0) - F0) * pow(1.0 - VdotH, 5.0);
-
-                float3 specular = (D * G * F) / max(4.0 * NdotV * NdotL, kMinDot);
-                float3 kD = (float3(1.0, 1.0, 1.0) - F) * (1.0 - metallic);
-
-                accumulated += (kD * diffuseColor / kPi + specular) * radiance * NdotL;
+                accumulated += brdf * radiance * NdotL;
             }
         }
     }
@@ -356,7 +330,8 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input) ATLANTIS_GI_TARGET {
     float3 fresnel = F0 + (1.0 - F0) * pow(1.0 - NoV, 5.0);
     accumulated += planarReflection(input.position.xy, float3(0.0)) * fresnel;
 #endif
-    float3 color = accumulated + pushConstants.emissiveFactor * emissiveSampler.Sample(input.uv).rgb;
+    surface.emissive = evaluatePbrEmission(pushConstants.emissiveFactor, emissiveSampler.Sample(input.uv).rgb);
+    float3 color = accumulated + surface.emissive;
     float fog = 0.0;
     if (camera.fog.density > 0.0) {
         fog = heightFogAmount(input.worldPosition);
@@ -364,9 +339,9 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input) ATLANTIS_GI_TARGET {
     }
 #if defined(ATLANTIS_SSGI)
     float depth = -mul(camera.view, float4(input.worldPosition, 1.0)).z;
-    return diffuseGiOutput(float4(color, alphaOut), diffuseColor / kPi,
-                           float3(0.0), depth, metallic, roughness, 1.0 - fog);
+    return diffuseGiOutput(float4(color, surface.coverageAlpha), diffuseColor / kPi,
+                           float3(0.0), depth, surface.metallic, surface.roughness, 1.0 - fog);
 #else
-    return float4(color, alphaOut);
+    return float4(color, surface.coverageAlpha);
 #endif
 }

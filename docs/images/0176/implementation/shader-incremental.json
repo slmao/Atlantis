@@ -1,0 +1,24 @@
+{
+  "exit": 0,
+  "before": [
+    {
+      "FullName": "D:\\a176ib\\shaders\\pbr_direct_lit\\pbr_direct_lit.frag.spv",
+      "LastWriteTimeUtc": "2026-12-08T14:51:15.161941Z"
+    },
+    {
+      "FullName": "D:\\a176ib\\shaders\\screen_space_diffuse_gi\\ssgi_ao_pbr_ibl_normal_map.frag.spv",
+      "LastWriteTimeUtc": "2026-12-08T14:51:23.6836376Z"
+    }
+  ],
+  "after": [
+    {
+      "FullName": "D:\\a176ib\\shaders\\pbr_direct_lit\\pbr_direct_lit.frag.spv",
+      "LastWriteTimeUtc": "2026-12-08T15:16:40.7288384Z"
+    },
+    {
+      "FullName": "D:\\a176ib\\shaders\\screen_space_diffuse_gi\\ssgi_ao_pbr_ibl_normal_map.frag.spv",
+      "LastWriteTimeUtc": "2026-12-08T15:16:41.7329746Z"
+    }
+  ],
+  "rebuilt": true
+}

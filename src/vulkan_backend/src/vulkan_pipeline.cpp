@@ -12,7 +12,7 @@ bool isSampledTextureBindingInRange(std::uint32_t firstBinding, std::uint32_t bi
 VulkanPipeline::VulkanPipeline(VkDevice device, VkDescriptorPool descriptorPool, VkPipeline pipeline,
                                 VkPipelineLayout pipelineLayout, VkDescriptorSetLayout descriptorSetLayout,
                                 VkDescriptorSet descriptorSet, std::uint32_t sampledTextureFirstBinding,
-                                std::uint32_t sampledTextureBindingCount, bool hasDiffuseGiAttachments)
+                                std::uint32_t sampledTextureBindingCount, bool hasThreeColorAttachments)
     : device_(device),
       descriptorPool_(descriptorPool),
       pipeline_(pipeline),
@@ -21,7 +21,7 @@ VulkanPipeline::VulkanPipeline(VkDevice device, VkDescriptorPool descriptorPool,
       descriptorSet_(descriptorSet),
       sampledTextureFirstBinding_(sampledTextureFirstBinding),
       sampledTextureBindingCount_(sampledTextureBindingCount),
-      hasDiffuseGiAttachments_(hasDiffuseGiAttachments) {}
+      hasThreeColorAttachments_(hasThreeColorAttachments) {}
 
 VulkanPipeline::~VulkanPipeline() {
   // Destruction order (Plan 0007 Section 10): vkDestroyPipeline ->

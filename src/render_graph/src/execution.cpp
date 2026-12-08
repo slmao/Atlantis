@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <unordered_map>
@@ -17,6 +18,11 @@ namespace {
 
 using atlantis::rhi::ResourceState;
 
+[[nodiscard]] int bindingObjectCount(const ResourceBinding& binding) {
+  return (binding.target != nullptr) + (binding.depthTexture != nullptr) +
+         (binding.sampledTexture != nullptr) + (binding.hdrColorTarget != nullptr) +
+         (binding.shadowMap != nullptr);
+}
 [[nodiscard]] const ResourceBinding* findBinding(const std::vector<ResourceBinding>& bindings,
                                                    CompiledResourceId resource) {
   for (const ResourceBinding& binding : bindings) {
@@ -64,15 +70,71 @@ using atlantis::rhi::ResourceState;
 // usages carries ColorAttachmentOutput or DepthAttachmentReadWrite -- and
 // only these two states, never ColorAttachmentWrite (Spec 0006's existing
 // clearColor()-only pass stays structurally un-wrapped by this rule).
-[[nodiscard]] bool isDrawPass(const CompiledGraph& graph, CompiledPassId pass) {
+struct PassDrawShape {
+  std::size_t colorCount = 0;
+  bool writesDepth = false;
+
+  [[nodiscard]] bool draws() const { return colorCount != 0 || writesDepth; }
+};
+
+[[nodiscard]] PassDrawShape drawShape(const CompiledGraph& graph, CompiledPassId pass) {
+  PassDrawShape shape;
   for (std::size_t i = 0; i < graph.usageCount(pass); ++i) {
-    const CompiledResourceUsage usage = graph.usage(pass, i);
-    if (!usage.state.has_value()) continue;
-    if (*usage.state == ResourceState::ColorAttachmentOutput || *usage.state == ResourceState::DepthAttachmentReadWrite) {
-      return true;
+    const auto state = graph.usage(pass, i).state;
+    shape.colorCount += state == ResourceState::ColorAttachmentOutput;
+    shape.writesDepth |= state == ResourceState::DepthAttachmentReadWrite;
+  }
+  return shape;
+}
+
+struct ThreeColorPass {
+  std::array<const ResourceBinding*, 3> colors{};
+  const ResourceBinding* depth = nullptr;
+};
+
+[[nodiscard]] std::optional<ThreeColorPass> validateThreeColorPass(
+    const CompiledGraph& graph, CompiledPassId pass, const std::vector<ResourceBinding>& bindings) {
+  using atlantis::rhi::AttachmentLoad;
+  using atlantis::rhi::DepthFormat;
+  using atlantis::rhi::HdrFormat;
+  ThreeColorPass attachments;
+  std::size_t colorIndex = 0;
+  for (std::size_t i = 0; i < graph.usageCount(pass); ++i) {
+    const auto usage = graph.usage(pass, i);
+    if (usage.state == ResourceState::ColorAttachmentOutput) {
+      const auto* binding = findBinding(bindings, usage.resource);
+      if (!usage.isWrite || !binding || bindingObjectCount(*binding) != 1 || !binding->hdrColorTarget ||
+          binding->load != AttachmentLoad::Clear ||
+          binding->hdrColorTarget->format() != HdrFormat::Rgba16Float) return std::nullopt;
+      attachments.colors[colorIndex++] = binding;
+    } else if (usage.state == ResourceState::DepthAttachmentReadWrite) {
+      const auto* binding = findBinding(bindings, usage.resource);
+      if (attachments.depth || !usage.isWrite || !binding || bindingObjectCount(*binding) != 1 ||
+          !binding->depthTexture ||
+          binding->load != AttachmentLoad::Clear || binding->depthTexture->format() != DepthFormat::D32Sfloat)
+        return std::nullopt;
+      attachments.depth = binding;
+    } else if (usage.state == ResourceState::DepthAttachmentReadOnly) {
+      return std::nullopt;
     }
   }
-  return false;
+  if (!attachments.depth) return std::nullopt;
+  const auto extent = attachments.depth->depthTexture->extent();
+  for (const auto* binding : attachments.colors) {
+    if (binding->hdrColorTarget->extent() != extent) return std::nullopt;
+  }
+  // Logical handles do not establish physical image identity. Check any
+  // additional binding used in this pass against its writable attachments.
+  for (std::size_t i = 0; i < graph.usageCount(pass); ++i) {
+    const auto usage = graph.usage(pass, i);
+    const auto* binding = findBinding(bindings, usage.resource);
+    if (!binding) continue;
+    if (binding != attachments.depth && binding->depthTexture == attachments.depth->depthTexture) return std::nullopt;
+    for (const auto* color : attachments.colors) {
+      if (binding != color && binding->hdrColorTarget == color->hdrColorTarget) return std::nullopt;
+    }
+  }
+  return attachments;
 }
 
 
@@ -106,9 +168,7 @@ std::vector<ResourceState> execute(const CompiledGraph& graph, const std::vector
   // multi-resource ambiguity uniformly for all five kinds.
   std::unordered_set<std::size_t> seenBindingResources;
   for (const ResourceBinding& binding : bindings) {
-    const int boundCount = (binding.target != nullptr) + (binding.depthTexture != nullptr) +
-                            (binding.sampledTexture != nullptr) + (binding.hdrColorTarget != nullptr) +
-                            (binding.shadowMap != nullptr);
+    const int boundCount = bindingObjectCount(binding);
     ATLANTIS_CHECK_MSG(
         boundCount == 1,
         "ResourceBinding must bind exactly one of target/depthTexture/sampledTexture/hdrColorTarget/shadowMap");
@@ -148,10 +208,28 @@ std::vector<ResourceState> execute(const CompiledGraph& graph, const std::vector
   // incomingState (Undefined by default) -- this map is entirely local to
   // this call, and holds every resource some pass used.
   std::unordered_map<std::size_t, ResourceState> currentState;
+  const auto currentStates = [&] {
+    std::vector<ResourceState> endStates;
+    endStates.reserve(bindings.size());
+    for (const auto& binding : bindings) {
+      const auto it = currentState.find(binding.resource.index());
+      endStates.push_back(it != currentState.end() ? it->second : binding.incomingState);
+    }
+    return endStates;
+  };
 
   for (std::size_t position = 0; position < graph.passCount(); ++position) {
     const CompiledPassId pass = graph.passOrder(position);
-    const bool drawPass = isDrawPass(graph, pass);
+    const PassDrawShape shape = drawShape(graph, pass);
+    const bool drawPass = shape.draws();
+    std::optional<ThreeColorPass> threeColors;
+    if (shape.colorCount > 1) {
+      if (shape.colorCount == 3) threeColors = validateThreeColorPass(graph, pass, bindings);
+      if (!threeColors) {
+        ATLANTIS_CHECK_MSG(false, "invalid ordered three-color HDR pass");
+        return currentStates();
+      }
+    }
 #if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
     // The region opens before the pass's transitions and closes with this
     // iteration, after endRendering() or the callback (ADR-0115 D4).
@@ -161,8 +239,6 @@ std::vector<ResourceState> execute(const CompiledGraph& graph, const std::vector
 #endif
 
     const ResourceBinding* colorBinding = nullptr;
-    std::array<const ResourceBinding*, 2> auxiliaryColors;
-    std::size_t auxiliaryColorCount = 0;
     const ResourceBinding* depthBinding = nullptr;
     bool depthUsagePresent = false;
     bool readOnlyDepth = false;
@@ -180,12 +256,7 @@ std::vector<ResourceState> execute(const CompiledGraph& graph, const std::vector
       if (binding == nullptr) continue;
 
       if (drawPass && *usage.state == ResourceState::ColorAttachmentOutput) {
-        if (!colorBinding) {
-          colorBinding = binding;
-        } else {
-          if (auxiliaryColorCount < auxiliaryColors.size()) auxiliaryColors[auxiliaryColorCount] = binding;
-          ++auxiliaryColorCount;
-        }
+        if (!colorBinding) colorBinding = binding;
       }
       if (drawPass && (*usage.state == ResourceState::DepthAttachmentReadWrite ||
                        *usage.state == ResourceState::DepthAttachmentReadOnly)) {
@@ -251,19 +322,11 @@ std::vector<ResourceState> execute(const CompiledGraph& graph, const std::vector
 #endif
 
     if (drawPass) {
-      if (auxiliaryColorCount != 0) {
-        if (auxiliaryColorCount != auxiliaryColors.size() || !colorBinding->hdrColorTarget || !depthBinding ||
-            !depthBinding->depthTexture || readOnlyDepth || depthBinding->load != atlantis::rhi::AttachmentLoad::Clear ||
-            !auxiliaryColors[0]->hdrColorTarget || !auxiliaryColors[1]->hdrColorTarget ||
-            colorBinding->load != atlantis::rhi::AttachmentLoad::Clear ||
-            auxiliaryColors[0]->load != atlantis::rhi::AttachmentLoad::Clear ||
-            auxiliaryColors[1]->load != atlantis::rhi::AttachmentLoad::Clear) {
-          ATLANTIS_CHECK_MSG(false, "multiple colour attachments require three cleared HDR outputs and writable depth");
-          continue;
-        }
-        commandList.beginDiffuseGiRendering(*colorBinding->hdrColorTarget, *auxiliaryColors[0]->hdrColorTarget,
-            *auxiliaryColors[1]->hdrColorTarget, *depthBinding->depthTexture, colorBinding->colorClear,
-            depthBinding->depthClear);
+      if (threeColors) {
+        const auto& colors = threeColors->colors;
+        const auto& depth = *threeColors->depth;
+        commandList.beginThreeColorRendering(*colors[0]->hdrColorTarget, *colors[1]->hdrColorTarget,
+            *colors[2]->hdrColorTarget, *depth.depthTexture, colors[0]->colorClear, depth.depthClear);
         if (executeFn) executeFn(commandList);
         commandList.endRendering();
         continue;
@@ -373,13 +436,7 @@ std::vector<ResourceState> execute(const CompiledGraph& graph, const std::vector
   }
 
   // Plan 0066 P3 (ADR-0133 D3): where each bound resource was left.
-  std::vector<ResourceState> endStates;
-  endStates.reserve(bindings.size());
-  for (const ResourceBinding& binding : bindings) {
-    const auto it = currentState.find(binding.resource.index());
-    endStates.push_back(it != currentState.end() ? it->second : binding.incomingState);
-  }
-  return endStates;
+  return currentStates();
 }
 
 }  // namespace atlantis::render_graph
