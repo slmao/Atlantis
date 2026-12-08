@@ -258,8 +258,9 @@ static_assert(kCameraUniformBufferSizeBytes <= 16384, "the camera block must fit
 // sphere can meet -- every slice its depth range meets, and every tile whose
 // two bounding half-spaces (planes through the eye) it reaches and that its
 // slice-clipped screen bounds cover; each test is necessary for the sphere to
-// meet the cluster, so every light a fragment would evaluate (atten > 0) is in
-// its cluster's mask. Pure; no state.
+// meet the cluster. ADR-0217 omits exactly zero-intensity lights. Every
+// nonzero light with atten > 0 keeps its bit at the original point-light slot.
+// Pure; no state.
 [[nodiscard]] ClusterLightData buildClusterLightData(const FrameLightingData& lighting, const CameraMatrices& camera);
 
 // The all-lights fill: every cluster's mask holds bits 0..pointLightCount-1 --

@@ -1,9 +1,9 @@
 # Plan 0174 — Zero-intensity point-light culling
 
 - **Spec:** [Spec 0174](../specs/0174-zero-intensity-point-light-culling.md)
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Codex
-- **Joint Human Review:** Pending
+- **Joint Human Review:** Maintainer, 2026-12-08, [PR #513](https://github.com/slmao/Atlantis/pull/513) merged. The maintainer explicitly approved Spec 0174 with Plan 0174 and ADR 0217 and authorized implementation in the follow-up request.
 
 ## Objective
 
