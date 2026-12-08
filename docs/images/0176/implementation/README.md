@@ -41,7 +41,7 @@ A reduced fixture at the locked 02 pose keeps the lighting and material families
 
 The compared live Vulkan resource sets show **0 B allocation delta**. On the 1920 × 1080 non-TAA SSGI route, three full-resolution SSGI HDR images allocate 16,809,984 B each, half radiance 4,751,360 B and D32 9,240,592 B. The primary HDR has the same additional 16,809,984 B allocation in both revisions. Draw, descriptor and uniform counters match for the captured production routes. The independent 04 probe tracked live HDR and depth allocations through a screenshot and odd-size resize. Both revisions peak at 112,107,552 B with SSGI Off and 175,656,992 B with SSGI On. Both release all five independent SSGI allocations after each capture. These totals cover the instrumented HDR and D32 allocations. [Live Vulkan resource comparison](allocation-comparison.json) · [Independent capture lifetimes](allocation-lifetime.json).
 
-The formal gate selected the change and returned **FAIL, exit 4**. It used the committed reference profile, fixed processor 7, the original tolerance, one 60-second preheat and five conformant runs. The GPU tier is report-only.
+The first formal gate selected the change and returned **FAIL, exit 4**. It used the committed reference profile, fixed processor 7, the original tolerance, one 60-second preheat and five conformant runs. The GPU tier is report-only.
 
 | Gate metric | Baseline ms | Candidate ms | Delta ms | Tolerance ms |
 | --- | ---: | ---: | ---: | ---: |
@@ -51,6 +51,26 @@ The formal gate selected the change and returned **FAIL, exit 4**. It used the c
 | CPU active | 2.0407 | 2.1188 | +0.0781 | 0.1020 |
 | GPU busy, report-only | 12.9135 | 12.6117 | −0.3018 | — |
 
-Draw is scoped inside RenderGraph within Renderer. The triple-specific validation runs only for passes with multiple color outputs. Forward now counts outputs in its existing classification traversal, which runs before entering the per-pass recording timer. The per-bind compatibility check is still a comparison of the same two flags under neutral names. [The prior PR #514 gate](../../0174/implementation/formal.json) was already +0.0606/+0.0949/+0.0995 ms on these three metrics against the committed reference. This historical comparison does not isolate the regression in a same-session A/B. The current fail is preserved and no second formal session was run. The [fixed-core paired follow-up](forward-diagnostic.md) compares the pre-slice and candidate on the same machine. It found equal attachment classification, a +0.2 µs median compile delta and faster Draw recording in all five pairs. The cause of the formal regression remains unresolved. [Raw formal result](formal.json) · [Command, hashes and exit](formal-receipt.json) · [Applicability](gate-applies.json).
+Draw is scoped inside RenderGraph within Renderer. The triple-specific validation runs only for passes with multiple color outputs. Forward now counts outputs in its existing classification traversal, which runs before entering the per-pass recording timer. The per-bind compatibility check is still a comparison of the same two flags under neutral names. [The prior PR #514 gate](../../0174/implementation/formal.json) was already +0.0606/+0.0949/+0.0995 ms on these three metrics against the committed reference. This historical comparison does not isolate the regression in a same-session A/B. The first formal failure is preserved. The [fixed-core paired follow-up](forward-diagnostic.md) compares the pre-slice and candidate on the same machine. It found equal attachment classification, a +0.2 µs median compile delta and faster Draw recording in all five pairs. The cause of the formal regression remains unresolved. [Raw formal result](formal.json) · [Command, hashes and exit](formal-receipt.json) · [Applicability](gate-applies.json).
+
+### Authorized formal rerun
+
+The single authorized rerun on the RX 7900 XT used the exact uninstrumented
+`64b3faaa92a6` binary, asset catalog, baseline and policy from the first
+attempt. It returned **FAIL, exit 4** after one 60-second preheat and five
+conformant runs on logical processor 7. Sampling ended after this result.
+
+| CPU metric | First delta (ms) | Rerun delta (ms) | Rerun tolerance (ms) | Rerun status |
+| --- | ---: | ---: | ---: | --- |
+| Draw CPU recording | +0.1123 | +0.0799 | 0.1000 | Within tolerance |
+| RenderGraph | +0.1446 | +0.1215 | 0.1000 | Regressed |
+| Renderer | +0.1560 | +0.1355 | 0.1000 | Regressed |
+| CPU active | +0.0781 | +0.0620 | 0.1020 | Within tolerance |
+
+The two remaining failed scopes are nested. On 2026-12-08 the request owner
+accepted the reported overage for PR #517. Both formal results remain as
+recorded. The raw JSON blobs preserve the original stdout bytes. [Rerun raw JSON](formal-rerun.json) ·
+[Rerun command, exit and hashes](formal-rerun-receipt.json) ·
+[First raw JSON](formal.json) · [First receipt](formal-receipt.json).
 
 Automated image verification is complete for the recorded matched configurations. Human visual review is pending. Raw .rdc, full-size PNGs, uncompressed attachments, build and Vulkan logs are on the reference PC under `D:/bistro-slice1-verification`. The capture paths and camera matrices are listed in the provenance receipt.

@@ -1,0 +1,2 @@
+formal.json -text whitespace=cr-at-eol
+formal-rerun.json -text whitespace=cr-at-eol
