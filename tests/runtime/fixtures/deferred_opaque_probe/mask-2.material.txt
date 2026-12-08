@@ -1,0 +1,10 @@
+atlantis_material_source_version: 10
+kind: pbr_direct_lit
+texture: 859a82af-a31e-457d-bc46-274c1a80ffba
+filter: nearest
+address_mode: clamp_to_edge
+base_color_factor: 0.25 0.55 0.95 0.75
+metallic_factor: 0.25
+roughness_factor: 0.55
+alpha_mode: mask
+alpha_cutoff: 0.5
