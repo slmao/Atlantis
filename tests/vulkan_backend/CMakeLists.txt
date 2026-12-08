@@ -86,6 +86,7 @@ add_executable(atlantis_vulkan_backend_gpu_tests
   attachment_load_gpu_tests.cpp
   # Plan 0066 M3b (ADR-0132 D3): the Viewport overlay's pixels.
   viewport_overlay_gpu_tests.cpp
+  three_color_gpu_tests.cpp
 )
 
 target_include_directories(atlantis_vulkan_backend_gpu_tests
@@ -190,3 +191,22 @@ add_custom_command(TARGET atlantis_vulkan_backend_gpu_tests POST_BUILD
       "${ATLANTIS_selection_outline_SHADER_OUTPUT_DIR}/selection_outline.frag.spv"
       "$<TARGET_FILE_DIR:atlantis_vulkan_backend_gpu_tests>/shaders/"
 )
+
+# Test-owned shader pair for the ordered three-color RenderGraph fixture.
+atlantis_add_slang_shader_pair(
+  NAME three_color_write SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/three_color_write.slang
+  VERTEX_ENTRY vertexMain FRAGMENT_ENTRY writeThreeColors
+  OUTPUT_DIR ${CMAKE_BINARY_DIR}/shaders/three_color_fixture
+  EXPECTED_CONTRACT ssgi:minimal-renderer
+  SOURCE_DEPENDENCY ${CMAKE_SOURCE_DIR}/shaders/minimal_renderer/minimal_mesh.slang
+)
+atlantis_add_slang_shader_pair(
+  NAME three_color_read SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/three_color_read.slang
+  VERTEX_ENTRY vertexMain FRAGMENT_ENTRY fragmentMain
+  OUTPUT_DIR ${CMAKE_BINARY_DIR}/shaders/three_color_fixture
+  EXPECTED_CONTRACT ssgi_compose
+  SOURCE_DEPENDENCY ${CMAKE_SOURCE_DIR}/shaders/screen_space_diffuse_gi/ssgi_common.slang
+)
+add_dependencies(atlantis_vulkan_backend_gpu_tests three_color_write_shaders three_color_read_shaders)
+target_compile_definitions(atlantis_vulkan_backend_gpu_tests PRIVATE
+  ATLANTIS_THREE_COLOR_SHADER_DIR="${CMAKE_BINARY_DIR}/shaders/three_color_fixture")
