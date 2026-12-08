@@ -1178,8 +1178,11 @@ VulkanDevice::createPipeline(const atlantis::rhi::PipelineCreateParams& params) 
   // budget).
   ATLANTIS_CHECK(params.sampledTextureBindingCount <= kIsolatedSamplersPerSet);
   const auto* hdrFormat = std::get_if<atlantis::rhi::HdrFormat>(&params.colorFormat);
-  if (params.hasDiffuseGiAttachments && (!params.hasColorAttachment || !params.hasDepthAttachment ||
+  const bool threeColors = params.hasDiffuseGiAttachments ||
+      params.colorAttachmentLayout == atlantis::rhi::ColorAttachmentLayout::ThreeHdr;
+  if (threeColors && (!params.hasColorAttachment || !params.hasDepthAttachment ||
       !hdrFormat || *hdrFormat != atlantis::rhi::HdrFormat::Rgba16Float ||
+      params.depthFormat != atlantis::rhi::DepthFormat::D32Sfloat ||
       params.colorBlendMode != atlantis::rhi::ColorBlendMode::Disabled)) {
     return ResultT::Err(atlantis::rhi::PipelineCreateError::PipelineCreationFailed);
   }
@@ -1420,7 +1423,7 @@ VulkanDevice::createPipeline(const atlantis::rhi::PipelineCreateParams& params) 
   // still constructed unconditionally above; it is simply unused when
   // hasColorAttachment == false.
   const std::array blendAttachments{colorBlendAttachment, colorBlendAttachment, colorBlendAttachment};
-  const std::uint32_t colorCount = params.hasDiffuseGiAttachments ? 3U : (params.hasColorAttachment ? 1U : 0U);
+  const std::uint32_t colorCount = threeColors ? 3U : (params.hasColorAttachment ? 1U : 0U);
   colorBlendState.attachmentCount = colorCount;
   colorBlendState.pAttachments = colorCount ? blendAttachments.data() : nullptr;
 
@@ -1508,7 +1511,7 @@ VulkanDevice::createPipeline(const atlantis::rhi::PipelineCreateParams& params) 
   return ResultT::Ok(std::make_unique<VulkanPipeline>(device_, originPool, pipeline, pipelineLayout,
                                                         descriptorSetLayout, descriptorSet,
                                                         sampledTextureFirstBinding,
-                                                        params.sampledTextureBindingCount, params.hasDiffuseGiAttachments));
+                                                        params.sampledTextureBindingCount, threeColors));
 }
 
 atlantis::Result<std::unique_ptr<atlantis::rhi::OffscreenTarget>, atlantis::rhi::OffscreenTargetCreateError>

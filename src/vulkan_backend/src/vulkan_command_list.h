@@ -122,7 +122,7 @@ class VulkanCommandList final : public atlantis::rhi::CommandList {
                         const atlantis::rhi::Sampler& sampler) override;
   void beginRenderingReadOnlyDepth(atlantis::rhi::HdrColorTarget& color, atlantis::rhi::Texture& depth,
                                     atlantis::rhi::ClearColorValue colorClear) override;
-  void beginDiffuseGiRendering(atlantis::rhi::HdrColorTarget& color, atlantis::rhi::HdrColorTarget& response,
+  void beginThreeColorRendering(atlantis::rhi::HdrColorTarget& color, atlantis::rhi::HdrColorTarget& response,
       atlantis::rhi::HdrColorTarget& fallback, atlantis::rhi::Texture& depth,
       atlantis::rhi::ClearColorValue colorClear, float depthClear) override;
   void beginHdrRendering(atlantis::rhi::HdrColorTarget& color, atlantis::rhi::Texture* depth,
@@ -181,7 +181,7 @@ class VulkanCommandList final : public atlantis::rhi::CommandList {
   DebugUtils debugUtils_;
   GpuProfilingResources profiling_;
   GpuRegionRecorder gpuRegions_;
-  bool diffuseGiRendering_ = false;
+  bool threeColorRendering_ = false;
   bool renderingActive_ = false;  // between beginRendering() and endRendering()
 
   // Set by bindPipeline(), read by bindUniformBuffer()/pushConstant() --

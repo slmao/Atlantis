@@ -361,7 +361,7 @@ TEST_CASE("forward diffuse GI preserves colour output order through its consumer
                               {.resource = g.resourceAt(3), .hdrColorTarget = &responseImage},
                               {.resource = g.resourceAt(4), .hdrColorTarget = &traceImage}}, commands);
   const std::vector<atlantis::rhi::HdrColorTarget*> expected{&colorImage,&responseImage,&fallbackImage};
-  CHECK(commands.diffuseGiAttachments == expected);
+  CHECK(commands.threeColorAttachments == expected);
   CHECK(end[1] == ResourceState::ShaderRead);
   CHECK(end[2] == ResourceState::ShaderRead);
   CHECK(end[4] == ResourceState::ColorAttachmentOutput);

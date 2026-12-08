@@ -336,6 +336,11 @@ struct ShaderStageBytecode {
   std::size_t wordCount = 0;
 };
 
+enum class ColorAttachmentLayout {
+  Default,  // hasColorAttachment selects zero or one attachment.
+  ThreeHdr,
+};
+
 struct PipelineCreateParams {
   ShaderStageBytecode vertexShader;
   ShaderStageBytecode fragmentShader;
@@ -437,7 +442,9 @@ struct PipelineCreateParams {
   // ADR-0192: private capture pipelines require isolated command lists.
   bool isolatedBindingsOnly = false;
   // ADR 0214: add two ordered RGBA16F colour records to the opaque HDR output.
+  // Legacy request for the same layout as ColorAttachmentLayout::ThreeHdr.
   bool hasDiffuseGiAttachments = false;
+  ColorAttachmentLayout colorAttachmentLayout = ColorAttachmentLayout::Default;
   // Spec 0059 / ADR-0115 D5: a human-readable name for debuggers (RenderDoc) and
   // validation messages. Diagnostic only: copied by the backend at creation, ignored
   // when empty or when the backend has no debug naming, and not part of operator==

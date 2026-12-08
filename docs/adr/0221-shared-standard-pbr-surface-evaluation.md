@@ -1,9 +1,9 @@
 # ADR 0221 — Shared standard PBR surface evaluation
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-08
 - **Deciders:** Atlantis maintainers
-- **Acceptance:** Pending
+- **Acceptance:** Maintainer joint approval, 2026-12-08, [PR #516](https://github.com/slmao/Atlantis/pull/516) merged and implementation explicitly authorized.
 - **Related Spec:** [Spec 0176](../specs/0176-shared-surface-three-color-contract.md)
 - **Related ADRs:** [ADR 0218](0218-deferred-opaque-records-and-forward-continuation.md) D1–D2 and [ADR 0214](0214-forward-diffuse-indirect-composition.md)
 
