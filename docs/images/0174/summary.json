@@ -1,0 +1,957 @@
+{
+  "geometricProbe": {
+    "protocol": {
+      "benchmark_sha": "318dac72838b916ca471ad9da7579ddc9e1c0642b1c3703b0fe581b9b55719b8",
+      "base": "b0965454",
+      "cutoff_ms": 0.1,
+      "whole_frame_policy": "A candidate needs >=0.10 ms median paired whole-frame GPU p95 saving and the same sign in all three blocks.",
+      "blocks": [
+        [
+          "current",
+          "all",
+          "slice"
+        ],
+        [
+          "slice",
+          "current",
+          "all"
+        ],
+        [
+          "all",
+          "slice",
+          "current"
+        ]
+      ],
+      "fixture_order": [
+        "02",
+        "04"
+      ],
+      "warmup_s": 60,
+      "warmup_frames": 120,
+      "measured_frames": 300,
+      "note": "Exploratory only. Pass timers are reported separately from the whole frame. CPU ClusterBuild is not added to GPU milliseconds."
+    },
+    "measurements": {
+      "02": [
+        {
+          "current": {
+            "whole": [
+              12.93396,
+              13.577910000000001
+            ],
+            "span": [
+              12.83812,
+              13.47875
+            ],
+            "opaque": [
+              6.7378,
+              7.3299
+            ],
+            "clusterBuild": [
+              0.0153,
+              0.0188
+            ],
+            "cpu": [
+              2.170600000000002,
+              2.4863000000000017
+            ],
+            "point": 59,
+            "sun": 1,
+            "draws": 5492,
+            "fragments": 16307871
+          },
+          "all": {
+            "whole": [
+              14.96628,
+              15.60158
+            ],
+            "span": [
+              14.85908,
+              15.49354
+            ],
+            "opaque": [
+              9.00608,
+              9.64899
+            ],
+            "clusterBuild": [
+              0.0029,
+              0.0037
+            ],
+            "cpu": [
+              2.1675999999999984,
+              2.516300000000001
+            ],
+            "point": 59,
+            "sun": 1,
+            "draws": 5492,
+            "fragments": 16325625
+          },
+          "slice": {
+            "whole": [
+              12.839959999999998,
+              13.415090000000001
+            ],
+            "span": [
+              12.74928,
+              13.31961
+            ],
+            "opaque": [
+              6.70364,
+              7.25666
+            ],
+            "clusterBuild": [
+              0.018,
+              0.0224
+            ],
+            "cpu": [
+              2.1789000000000005,
+              2.4755000000000003
+            ],
+            "point": 59,
+            "sun": 1,
+            "draws": 5492,
+            "fragments": 16308389
+          }
+        },
+        {
+          "slice": {
+            "whole": [
+              12.86552,
+              13.491620000000001
+            ],
+            "span": [
+              12.77544,
+              13.3973
+            ],
+            "opaque": [
+              6.7086,
+              7.29129
+            ],
+            "clusterBuild": [
+              0.0211,
+              0.0223
+            ],
+            "cpu": [
+              2.2784999999999993,
+              2.5406000000000013
+            ],
+            "point": 59,
+            "sun": 1,
+            "draws": 5492,
+            "fragments": 16308679
+          },
+          "current": {
+            "whole": [
+              12.9596,
+              13.594259999999998
+            ],
+            "span": [
+              12.86248,
+              13.49818
+            ],
+            "opaque": [
+              6.73196,
+              7.33887
+            ],
+            "clusterBuild": [
+              0.0175,
+              0.0192
+            ],
+            "cpu": [
+              2.2165,
+              2.5174999999999983
+            ],
+            "point": 59,
+            "sun": 1,
+            "draws": 5492,
+            "fragments": 16309865
+          },
+          "all": {
+            "whole": [
+              14.835560000000001,
+              15.330639999999999
+            ],
+            "span": [
+              14.73276,
+              15.23358
+            ],
+            "opaque": [
+              8.95256,
+              9.41604
+            ],
+            "clusterBuild": [
+              0.0029,
+              0.0035
+            ],
+            "cpu": [
+              2.2223000000000006,
+              2.5295000000000005
+            ],
+            "point": 59,
+            "sun": 1,
+            "draws": 5492,
+            "fragments": 16324329
+          }
+        },
+        {
+          "all": {
+            "whole": [
+              15.059000000000001,
+              15.62957
+            ],
+            "span": [
+              14.95408,
+              15.52213
+            ],
+            "opaque": [
+              9.13628,
+              9.68167
+            ],
+            "clusterBuild": [
+              0.003,
+              0.0037
+            ],
+            "cpu": [
+              2.2386,
+              2.549800000000001
+            ],
+            "point": 59,
+            "sun": 1,
+            "draws": 5492,
+            "fragments": 16323151
+          },
+          "slice": {
+            "whole": [
+              12.9288,
+              13.5699
+            ],
+            "span": [
+              12.83604,
+              13.47426
+            ],
+            "opaque": [
+              6.69772,
+              7.29628
+            ],
+            "clusterBuild": [
+              0.0164,
+              0.022
+            ],
+            "cpu": [
+              2.1081000000000003,
+              2.4450000000000003
+            ],
+            "point": 59,
+            "sun": 1,
+            "draws": 5492,
+            "fragments": 16308894
+          },
+          "current": {
+            "whole": [
+              12.91288,
+              13.61381
+            ],
+            "span": [
+              12.82104,
+              13.52097
+            ],
+            "opaque": [
+              6.71632,
+              7.40617
+            ],
+            "clusterBuild": [
+              0.0098,
+              0.0185
+            ],
+            "cpu": [
+              2.0176,
+              2.403299999999998
+            ],
+            "point": 59,
+            "sun": 1,
+            "draws": 5492,
+            "fragments": 16308830
+          }
+        }
+      ],
+      "04": [
+        {
+          "current": {
+            "whole": [
+              3.9504800000000007,
+              5.6230400000000005
+            ],
+            "span": [
+              3.6944,
+              5.10092
+            ],
+            "opaque": [
+              2.11568,
+              3.21088
+            ],
+            "clusterBuild": [
+              0.0041,
+              0.0069
+            ],
+            "cpu": [
+              1.2959999999999994,
+              1.7304999999999993
+            ],
+            "point": 4,
+            "sun": 1,
+            "draws": 3751,
+            "fragments": 6657671
+          },
+          "all": {
+            "whole": [
+              3.945479999999999,
+              5.554560000000001
+            ],
+            "span": [
+              3.6818,
+              5.0768
+            ],
+            "opaque": [
+              2.08556,
+              3.07784
+            ],
+            "clusterBuild": [
+              0.0023,
+              0.0034
+            ],
+            "cpu": [
+              1.2817000000000007,
+              1.7377000000000002
+            ],
+            "point": 4,
+            "sun": 1,
+            "draws": 3751,
+            "fragments": 6656444
+          },
+          "slice": {
+            "whole": [
+              3.8422799999999997,
+              5.506120000000001
+            ],
+            "span": [
+              3.58792,
+              4.99792
+            ],
+            "opaque": [
+              1.99044,
+              3.11052
+            ],
+            "clusterBuild": [
+              0.0068,
+              0.008
+            ],
+            "cpu": [
+              1.4549000000000003,
+              1.7918000000000003
+            ],
+            "point": 4,
+            "sun": 1,
+            "draws": 3751,
+            "fragments": 6658124
+          }
+        },
+        {
+          "slice": {
+            "whole": [
+              3.7472799999999995,
+              5.17936
+            ],
+            "span": [
+              3.4892,
+              4.75892
+            ],
+            "opaque": [
+              2.02592,
+              2.94992
+            ],
+            "clusterBuild": [
+              0.0073,
+              0.0082
+            ],
+            "cpu": [
+              1.5067000000000004,
+              1.809000000000001
+            ],
+            "point": 4,
+            "sun": 1,
+            "draws": 3751,
+            "fragments": 6654179
+          },
+          "current": {
+            "whole": [
+              3.8439199999999993,
+              4.31004
+            ],
+            "span": [
+              3.58316,
+              4.04188
+            ],
+            "opaque": [
+              2.1074,
+              2.83236
+            ],
+            "clusterBuild": [
+              0.0063,
+              0.007
+            ],
+            "cpu": [
+              1.4928000000000008,
+              1.8132000000000001
+            ],
+            "point": 4,
+            "sun": 1,
+            "draws": 3751,
+            "fragments": 6656449
+          },
+          "all": {
+            "whole": [
+              3.793039999999999,
+              4.15728
+            ],
+            "span": [
+              3.53248,
+              3.90156
+            ],
+            "opaque": [
+              1.98584,
+              2.51708
+            ],
+            "clusterBuild": [
+              0.0029,
+              0.0035
+            ],
+            "cpu": [
+              1.4507000000000012,
+              1.778299999999998
+            ],
+            "point": 4,
+            "sun": 1,
+            "draws": 3751,
+            "fragments": 6657055
+          }
+        },
+        {
+          "all": {
+            "whole": [
+              3.76812,
+              4.071479999999999
+            ],
+            "span": [
+              3.50972,
+              3.81028
+            ],
+            "opaque": [
+              1.96756,
+              2.24504
+            ],
+            "clusterBuild": [
+              0.0025,
+              0.0034
+            ],
+            "cpu": [
+              1.4328000000000003,
+              1.7650000000000023
+            ],
+            "point": 4,
+            "sun": 1,
+            "draws": 3751,
+            "fragments": 6656814
+          },
+          "slice": {
+            "whole": [
+              3.7696799999999997,
+              4.079680000000001
+            ],
+            "span": [
+              3.5094,
+              3.81784
+            ],
+            "opaque": [
+              1.96176,
+              2.31176
+            ],
+            "clusterBuild": [
+              0.0075,
+              0.0083
+            ],
+            "cpu": [
+              1.552200000000001,
+              1.7914000000000012
+            ],
+            "point": 4,
+            "sun": 1,
+            "draws": 3751,
+            "fragments": 6657590
+          },
+          "current": {
+            "whole": [
+              3.85128,
+              4.17848
+            ],
+            "span": [
+              3.59292,
+              3.915
+            ],
+            "opaque": [
+              1.98052,
+              2.403
+            ],
+            "clusterBuild": [
+              0.0058,
+              0.0072
+            ],
+            "cpu": [
+              1.469199999999999,
+              1.793899999999999
+            ],
+            "point": 4,
+            "sun": 1,
+            "draws": 3751,
+            "fragments": 6656279
+          }
+        }
+      ]
+    },
+    "imageRGB8": {
+      "02-locked": {
+        "current": "ec628d375a563cfef1b574f9fd3c1406815a65204bb075d8cd1a6c0f83289a4f",
+        "all": "ec628d375a563cfef1b574f9fd3c1406815a65204bb075d8cd1a6c0f83289a4f",
+        "slice": "ec628d375a563cfef1b574f9fd3c1406815a65204bb075d8cd1a6c0f83289a4f"
+      },
+      "02-locked-no-sun-shadow": {
+        "current": "666f233679d013fc9c7f1aa9e6dcc6c98e22a75499a08a2175b5d20e7c79e146",
+        "all": "666f233679d013fc9c7f1aa9e6dcc6c98e22a75499a08a2175b5d20e7c79e146",
+        "slice": "666f233679d013fc9c7f1aa9e6dcc6c98e22a75499a08a2175b5d20e7c79e146"
+      },
+      "02-side": {
+        "current": "5383c927cf2068c95423daf87c3c05ddfc2b493cfdcf57cab90e77dd96f9e5bd",
+        "all": "5383c927cf2068c95423daf87c3c05ddfc2b493cfdcf57cab90e77dd96f9e5bd",
+        "slice": "5383c927cf2068c95423daf87c3c05ddfc2b493cfdcf57cab90e77dd96f9e5bd"
+      },
+      "02-side-no-sun-shadow": {
+        "current": "fc217c9aafe8cde1e33c8c23c3bd67d7ca56657002227e29b118ed8e76cc58ee",
+        "all": "fc217c9aafe8cde1e33c8c23c3bd67d7ca56657002227e29b118ed8e76cc58ee",
+        "slice": "fc217c9aafe8cde1e33c8c23c3bd67d7ca56657002227e29b118ed8e76cc58ee"
+      },
+      "04-locked": {
+        "current": "34c70cfa6e254477cd1c14603b54d3e0e89f4e762d503ec7a67678435666847a",
+        "all": "34c70cfa6e254477cd1c14603b54d3e0e89f4e762d503ec7a67678435666847a",
+        "slice": "34c70cfa6e254477cd1c14603b54d3e0e89f4e762d503ec7a67678435666847a"
+      },
+      "04-locked-no-sun-shadow": {
+        "current": "b5b2ba27a5effd68cc1605f36cc706f4faf9601dc8d6c43ecd4ba718f9f418a4",
+        "all": "b5b2ba27a5effd68cc1605f36cc706f4faf9601dc8d6c43ecd4ba718f9f418a4",
+        "slice": "b5b2ba27a5effd68cc1605f36cc706f4faf9601dc8d6c43ecd4ba718f9f418a4"
+      },
+      "04-side": {
+        "current": "2c7044013c5e00013bd8768b1c764ec9ba179064b2a4eedc16fdbcec41aa9064",
+        "all": "2c7044013c5e00013bd8768b1c764ec9ba179064b2a4eedc16fdbcec41aa9064",
+        "slice": "2c7044013c5e00013bd8768b1c764ec9ba179064b2a4eedc16fdbcec41aa9064"
+      },
+      "04-side-no-sun-shadow": {
+        "current": "c2dabc4128b39776cf8866311801372a5a8b69bc19d4af8bff7e092a66430201",
+        "all": "c2dabc4128b39776cf8866311801372a5a8b69bc19d4af8bff7e092a66430201",
+        "slice": "c2dabc4128b39776cf8866311801372a5a8b69bc19d4af8bff7e092a66430201"
+      }
+    }
+  },
+  "zeroIntensityProbe": {
+    "protocol": {
+      "benchmark_sha": "b9e367d557d6627067693c5a56dbb47fa4037b3144cd6945a8937134ff4f1669",
+      "base": "b0965454",
+      "cutoff_ms": 0.1,
+      "whole_frame_policy": "A candidate needs >=0.10 ms median paired whole-frame GPU p95 saving and the same sign in all three blocks.",
+      "blocks": [
+        [
+          "current",
+          "zero"
+        ],
+        [
+          "zero",
+          "current"
+        ],
+        [
+          "current",
+          "zero"
+        ]
+      ],
+      "fixture_order": [
+        "02",
+        "04"
+      ],
+      "warmup_s": 60,
+      "warmup_frames": 120,
+      "measured_frames": 300,
+      "note": "Exploratory only. Pass timers are reported separately from the whole frame. CPU ClusterBuild is not added to GPU milliseconds."
+    },
+    "measurements": {
+      "02": [
+        {
+          "current": {
+            "whole": [
+              12.89828,
+              13.435
+            ],
+            "span": [
+              12.8046,
+              13.33928
+            ],
+            "opaque": [
+              6.8086,
+              7.31915
+            ],
+            "clusterBuild": [
+              0.018,
+              0.0194
+            ],
+            "cpu": [
+              2.200799999999999,
+              2.451900000000002
+            ],
+            "point": 59,
+            "sun": 1,
+            "draws": 5492,
+            "fragments": 16310578
+          },
+          "zero": {
+            "whole": [
+              12.5572,
+              13.16195
+            ],
+            "span": [
+              12.46504,
+              13.06859
+            ],
+            "opaque": [
+              6.54372,
+              6.98408
+            ],
+            "clusterBuild": [
+              0.0016,
+              0.0024
+            ],
+            "cpu": [
+              2.2545,
+              2.5091
+            ],
+            "point": 59,
+            "sun": 1,
+            "draws": 5492,
+            "fragments": 16304831
+          }
+        },
+        {
+          "zero": {
+            "whole": [
+              12.546479999999999,
+              13.04552
+            ],
+            "span": [
+              12.45008,
+              12.94956
+            ],
+            "opaque": [
+              6.5638,
+              6.68024
+            ],
+            "clusterBuild": [
+              0.0016,
+              0.0022
+            ],
+            "cpu": [
+              2.071299999999999,
+              2.392899999999999
+            ],
+            "point": 59,
+            "sun": 1,
+            "draws": 5492,
+            "fragments": 16300353
+          },
+          "current": {
+            "whole": [
+              12.936079999999999,
+              13.60028
+            ],
+            "span": [
+              12.8408,
+              13.51156
+            ],
+            "opaque": [
+              6.79444,
+              7.32012
+            ],
+            "clusterBuild": [
+              0.0179,
+              0.0194
+            ],
+            "cpu": [
+              2.2041000000000004,
+              2.4422000000000015
+            ],
+            "point": 59,
+            "sun": 1,
+            "draws": 5492,
+            "fragments": 16309709
+          }
+        },
+        {
+          "current": {
+            "whole": [
+              12.733920000000001,
+              13.07704
+            ],
+            "span": [
+              12.63564,
+              12.9792
+            ],
+            "opaque": [
+              6.79676,
+              6.89212
+            ],
+            "clusterBuild": [
+              0.0174,
+              0.0194
+            ],
+            "cpu": [
+              2.1347000000000023,
+              2.4115
+            ],
+            "point": 59,
+            "sun": 1,
+            "draws": 5492,
+            "fragments": 16307771
+          },
+          "zero": {
+            "whole": [
+              12.50104,
+              12.88356
+            ],
+            "span": [
+              12.4044,
+              12.79032
+            ],
+            "opaque": [
+              6.54468,
+              6.67388
+            ],
+            "clusterBuild": [
+              0.0013,
+              0.0019
+            ],
+            "cpu": [
+              1.9116,
+              2.3374000000000006
+            ],
+            "point": 59,
+            "sun": 1,
+            "draws": 5492,
+            "fragments": 16300375
+          }
+        }
+      ],
+      "04": [
+        {
+          "current": {
+            "whole": [
+              3.4283999999999994,
+              3.7542400000000002
+            ],
+            "span": [
+              3.1674,
+              3.49936
+            ],
+            "opaque": [
+              1.94744,
+              2.08944
+            ],
+            "clusterBuild": [
+              0.0044,
+              0.0067
+            ],
+            "cpu": [
+              1.294599999999999,
+              1.6867000000000019
+            ],
+            "point": 4,
+            "sun": 1,
+            "draws": 3751,
+            "fragments": 6656296
+          },
+          "zero": {
+            "whole": [
+              3.4334000000000007,
+              3.7275999999999994
+            ],
+            "span": [
+              3.17364,
+              3.46736
+            ],
+            "opaque": [
+              1.95444,
+              2.01892
+            ],
+            "clusterBuild": [
+              0.0058,
+              0.0068
+            ],
+            "cpu": [
+              1.4900999999999982,
+              1.7533000000000012
+            ],
+            "point": 4,
+            "sun": 1,
+            "draws": 3751,
+            "fragments": 6657996
+          }
+        },
+        {
+          "zero": {
+            "whole": [
+              3.44584,
+              3.7869600000000014
+            ],
+            "span": [
+              3.18544,
+              3.51788
+            ],
+            "opaque": [
+              1.94848,
+              2.06632
+            ],
+            "clusterBuild": [
+              0.0059,
+              0.007
+            ],
+            "cpu": [
+              1.476799999999999,
+              1.750399999999999
+            ],
+            "point": 4,
+            "sun": 1,
+            "draws": 3751,
+            "fragments": 6656230
+          },
+          "current": {
+            "whole": [
+              3.42788,
+              3.7267200000000007
+            ],
+            "span": [
+              3.17008,
+              3.46788
+            ],
+            "opaque": [
+              1.94524,
+              2.09692
+            ],
+            "clusterBuild": [
+              0.0062,
+              0.0069
+            ],
+            "cpu": [
+              1.5092000000000017,
+              1.7546999999999997
+            ],
+            "point": 4,
+            "sun": 1,
+            "draws": 3751,
+            "fragments": 6658336
+          }
+        },
+        {
+          "current": {
+            "whole": [
+              3.275480000000001,
+              3.4506800000000006
+            ],
+            "span": [
+              3.01804,
+              3.19224
+            ],
+            "opaque": [
+              1.95172,
+              2.03148
+            ],
+            "clusterBuild": [
+              0.0051,
+              0.0064
+            ],
+            "cpu": [
+              1.3611000000000004,
+              1.6872999999999987
+            ],
+            "point": 4,
+            "sun": 1,
+            "draws": 3751,
+            "fragments": 6655791
+          },
+          "zero": {
+            "whole": [
+              3.41308,
+              3.8067200000000003
+            ],
+            "span": [
+              3.15368,
+              3.54752
+            ],
+            "opaque": [
+              1.96368,
+              2.282
+            ],
+            "clusterBuild": [
+              0.0059,
+              0.0069
+            ],
+            "cpu": [
+              1.4905000000000008,
+              1.7779999999999987
+            ],
+            "point": 4,
+            "sun": 1,
+            "draws": 3751,
+            "fragments": 6657518
+          }
+        }
+      ]
+    },
+    "imageRGB8": {
+      "02-locked": {
+        "current": "ec628d375a563cfef1b574f9fd3c1406815a65204bb075d8cd1a6c0f83289a4f",
+        "zero": "ec628d375a563cfef1b574f9fd3c1406815a65204bb075d8cd1a6c0f83289a4f"
+      },
+      "02-locked-no-sun-shadow": {
+        "current": "666f233679d013fc9c7f1aa9e6dcc6c98e22a75499a08a2175b5d20e7c79e146",
+        "zero": "666f233679d013fc9c7f1aa9e6dcc6c98e22a75499a08a2175b5d20e7c79e146"
+      },
+      "02-side": {
+        "current": "5383c927cf2068c95423daf87c3c05ddfc2b493cfdcf57cab90e77dd96f9e5bd",
+        "zero": "5383c927cf2068c95423daf87c3c05ddfc2b493cfdcf57cab90e77dd96f9e5bd"
+      },
+      "02-side-no-sun-shadow": {
+        "current": "fc217c9aafe8cde1e33c8c23c3bd67d7ca56657002227e29b118ed8e76cc58ee",
+        "zero": "fc217c9aafe8cde1e33c8c23c3bd67d7ca56657002227e29b118ed8e76cc58ee"
+      },
+      "04-locked": {
+        "current": "34c70cfa6e254477cd1c14603b54d3e0e89f4e762d503ec7a67678435666847a",
+        "zero": "34c70cfa6e254477cd1c14603b54d3e0e89f4e762d503ec7a67678435666847a"
+      },
+      "04-locked-no-sun-shadow": {
+        "current": "b5b2ba27a5effd68cc1605f36cc706f4faf9601dc8d6c43ecd4ba718f9f418a4",
+        "zero": "b5b2ba27a5effd68cc1605f36cc706f4faf9601dc8d6c43ecd4ba718f9f418a4"
+      },
+      "04-side": {
+        "current": "2c7044013c5e00013bd8768b1c764ec9ba179064b2a4eedc16fdbcec41aa9064",
+        "zero": "2c7044013c5e00013bd8768b1c764ec9ba179064b2a4eedc16fdbcec41aa9064"
+      },
+      "04-side-no-sun-shadow": {
+        "current": "c2dabc4128b39776cf8866311801372a5a8b69bc19d4af8bff7e092a66430201",
+        "zero": "c2dabc4128b39776cf8866311801372a5a8b69bc19d4af8bff7e092a66430201"
+      }
+    }
+  }
+}
