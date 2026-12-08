@@ -21,7 +21,7 @@ All 136 RenderGraph tests passed, including unordered resource/binding input and
 | Delivered daytime street corner | 1920 × 1061 | 0 / 2,037,120 |
 | Delivered daytime terrace | 1920 × 1061 | 0 / 2,037,120 |
 
-For 02/04, both the exact-size normal Runtime readback and the independent capture match the respective base, and the paths return the same decoded RGB8. The delivered views use the saved daytime scene and its authored camera settings. The standard image suite passed 159 cases and skipped the optional local environment sidecar missing from this host. All six content GPU image cases, eight PBR GPU cases and 67 focused Runtime CPU cases passed. No golden was changed. [Full-frame comparison](locked-view-comparison.jpg) · [Pixel counts, hashes and first-difference positions](rgb8.json).
+For 02/04, both the exact-size normal Runtime readback and the independent capture match the respective base, and the paths return the same decoded RGB8. The delivered views use the saved daytime scene and its authored camera settings. The standard image suite passed 159 cases and skipped the optional local environment sidecar missing from this host. All six content GPU image cases, eight PBR GPU cases and 67 focused Runtime CPU cases passed. The run used the existing goldens. [Full-frame comparison](locked-view-comparison.jpg) · [Pixel counts, hashes and first-difference positions](rgb8.json).
 
 ## R4 · SSGI and coexistence
 
@@ -39,7 +39,7 @@ A reduced fixture at the locked 02 pose keeps the lighting and material families
 
 ## R5 · Resource counts and formal Windows performance gate
 
-The compared live Vulkan resource sets show **0 B allocation delta**. On the 1920 × 1080 non-TAA SSGI route, three full-resolution SSGI HDR images allocate 16,809,984 B each, half radiance 4,751,360 B and D32 9,240,592 B. The primary HDR has the same additional 16,809,984 B allocation in both revisions. Draw, descriptor and uniform counters match for the captured production routes. Independent capture and odd-size teardown were exercised through the existing capture routes. The captured sizes are real Vulkan allocations for the listed images and are not a fresh process-wide transient peak measurement. [Allocation comparison](allocation-comparison.json).
+The compared live Vulkan resource sets show **0 B allocation delta**. On the 1920 × 1080 non-TAA SSGI route, three full-resolution SSGI HDR images allocate 16,809,984 B each, half radiance 4,751,360 B and D32 9,240,592 B. The primary HDR has the same additional 16,809,984 B allocation in both revisions. Draw, descriptor and uniform counters match for the captured production routes. The independent 04 probe tracked live HDR and depth allocations through a screenshot and odd-size resize. Both revisions peak at 112,107,552 B with SSGI Off and 175,656,992 B with SSGI On. Both release all five independent SSGI allocations after each capture. These totals cover the instrumented HDR and D32 allocations. [Live Vulkan resource comparison](allocation-comparison.json) · [Independent capture lifetimes](allocation-lifetime.json).
 
 The formal gate selected the change and returned **FAIL, exit 4**. It used the committed reference profile, fixed processor 7, the original tolerance, one 60-second preheat and five conformant runs. The GPU tier is report-only.
 
