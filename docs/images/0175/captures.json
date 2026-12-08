@@ -1,0 +1,1726 @@
+{
+  "02": {
+    "forwardBaseline": {
+      "commit": "cbd57e05531f8e0ef4b4f8a539024bd3b572b1c7",
+      "camera": {
+        "worldMatrix": [
+          0.8927203059190825,
+          -0.0,
+          0.45061120203534644,
+          0.0,
+          0.0018608238862603977,
+          0.999991473350081,
+          -0.0036865378878743723,
+          0.0,
+          -0.4506073598313771,
+          0.00412955531920938,
+          0.8927126940055583,
+          0.0,
+          -2.8440254557730533,
+          1.1626518184598913,
+          1.915744212716372,
+          1.0
+        ],
+        "fovYRadians": 0.4537856055185257,
+        "nearZ": 0.045,
+        "farZ": 200.0
+      },
+      "extent": {
+        "width": 1920,
+        "height": 1080
+      },
+      "captured_fov_deg": 26.0,
+      "hashes": {
+        "source": "5163a4e1705d590ef4c6fc2534f9c4d2b298648d74100b10f1e6ecb1ef03322d",
+        "cooked": "46a472105b1fe334def128492bde5fe9c4cb8073c1ece517afaab4374331a0d5",
+        "catalog": "7183ae485162b3777205fcd14900b32283b163f0e1619672d57e6c930f4e382b",
+        "runtime": "5421884eda229097900fe418db06fbba68bec9b0f7027320c0a8ec0f519bd799"
+      },
+      "forwardRGB8": "ec628d375a563cfef1b574f9fd3c1406815a65204bb075d8cd1a6c0f83289a4f",
+      "prior0174RGB8": "ec628d375a563cfef1b574f9fd3c1406815a65204bb075d8cd1a6c0f83289a4f",
+      "priorExact": true,
+      "command": "atlantis_runtime --scene bistro --listen 0",
+      "route": "Authoring Apply, then Vulkan independent Runtime capture",
+      "image": "D:\\bistro-deferred-design\\02\\forward.png",
+      "retainedValidationLog": "D:\\bistro-deferred-design\\02\\02-forward.stderr.txt",
+      "realizedLights": {
+        "directional": [
+          {
+            "direction": [
+              -0.44962326,
+              -0.76432896,
+              0.4622123
+            ],
+            "color": [
+              1,
+              0.94,
+              0.85
+            ],
+            "intensity": 7.7
+          }
+        ],
+        "point": [
+          {
+            "position": [
+              -24.907001,
+              3.255,
+              -18.025194
+            ],
+            "color": [
+              1,
+              0.8,
+              0.55
+            ],
+            "intensity": 0,
+            "range": 6
+          },
+          {
+            "position": [
+              -23.117002,
+              3.255,
+              -22.265194
+            ],
+            "color": [
+              1,
+              0.8,
+              0.55
+            ],
+            "intensity": 0,
+            "range": 6
+          },
+          {
+            "position": [
+              -21.033003,
+              3.998,
+              -12.963195
+            ],
+            "color": [
+              1,
+              0.8,
+              0.55
+            ],
+            "intensity": 0,
+            "range": 6
+          },
+          {
+            "position": [
+              -17.060003,
+              4.352,
+              -19.159195
+            ],
+            "color": [
+              1,
+              0.8,
+              0.55
+            ],
+            "intensity": 0,
+            "range": 6
+          },
+          {
+            "position": [
+              -16.516003,
+              3.998,
+              -8.222195
+            ],
+            "color": [
+              1,
+              0.8,
+              0.55
+            ],
+            "intensity": 0,
+            "range": 6
+          },
+          {
+            "position": [
+              -14.026003,
+              4.001,
+              -15.862195
+            ],
+            "color": [
+              1,
+              0.8,
+              0.55
+            ],
+            "intensity": 0,
+            "range": 6
+          },
+          {
+            "position": [
+              -13.602002,
+              3.998,
+              -4.8181944
+            ],
+            "color": [
+              1,
+              0.8,
+              0.55
+            ],
+            "intensity": 0,
+            "range": 6
+          },
+          {
+            "position": [
+              -9.661002,
+              3.998,
+              0.27780542
+            ],
+            "color": [
+              1,
+              0.8,
+              0.55
+            ],
+            "intensity": 0,
+            "range": 6
+          },
+          {
+            "position": [
+              -8.193003,
+              3.998,
+              -10.579195
+            ],
+            "color": [
+              1,
+              0.8,
+              0.55
+            ],
+            "intensity": 0,
+            "range": 6
+          },
+          {
+            "position": [
+              -5.8890023,
+              4.354,
+              1.1448054
+            ],
+            "color": [
+              1,
+              0.8,
+              0.55
+            ],
+            "intensity": 0,
+            "range": 6
+          },
+          {
+            "position": [
+              -4.7020025,
+              4.023,
+              -12.349195
+            ],
+            "color": [
+              1,
+              0.8,
+              0.55
+            ],
+            "intensity": 0,
+            "range": 6
+          },
+          {
+            "position": [
+              -0.5910024,
+              4.352,
+              -5.1251945
+            ],
+            "color": [
+              1,
+              0.8,
+              0.55
+            ],
+            "intensity": 0,
+            "range": 6
+          },
+          {
+            "position": [
+              1.5899975,
+              4.186,
+              -19.243195
+            ],
+            "color": [
+              1,
+              0.8,
+              0.55
+            ],
+            "intensity": 0,
+            "range": 6
+          },
+          {
+            "position": [
+              1.6409975,
+              4.354,
+              3.6958053
+            ],
+            "color": [
+              1,
+              0.8,
+              0.55
+            ],
+            "intensity": 0,
+            "range": 6
+          },
+          {
+            "position": [
+              1.9949976,
+              4.352,
+              9.101806
+            ],
+            "color": [
+              1,
+              0.8,
+              0.55
+            ],
+            "intensity": 0,
+            "range": 6
+          },
+          {
+            "position": [
+              7.4939976,
+              4.352,
+              -22.186195
+            ],
+            "color": [
+              1,
+              0.8,
+              0.55
+            ],
+            "intensity": 0,
+            "range": 6
+          },
+          {
+            "position": [
+              11.557998,
+              4.354,
+              7.7218056
+            ],
+            "color": [
+              1,
+              0.8,
+              0.55
+            ],
+            "intensity": 0,
+            "range": 6
+          },
+          {
+            "position": [
+              12.709997,
+              4.513,
+              -21.005194
+            ],
+            "color": [
+              1,
+              0.8,
+              0.55
+            ],
+            "intensity": 0,
+            "range": 6
+          },
+          {
+            "position": [
+              21.395998,
+              4.441,
+              -35.332195
+            ],
+            "color": [
+              1,
+              0.8,
+              0.55
+            ],
+            "intensity": 0,
+            "range": 6
+          },
+          {
+            "position": [
+              21.774998,
+              4.441,
+              -42.504196
+            ],
+            "color": [
+              1,
+              0.8,
+              0.55
+            ],
+            "intensity": 0,
+            "range": 6
+          },
+          {
+            "position": [
+              24.563997,
+              4.014,
+              11.8348055
+            ],
+            "color": [
+              1,
+              0.8,
+              0.55
+            ],
+            "intensity": 0,
+            "range": 6
+          },
+          {
+            "position": [
+              25.306997,
+              4.352,
+              17.865805
+            ],
+            "color": [
+              1,
+              0.8,
+              0.55
+            ],
+            "intensity": 0,
+            "range": 6
+          },
+          {
+            "position": [
+              28.519997,
+              4.474,
+              22.271805
+            ],
+            "color": [
+              1,
+              0.8,
+              0.55
+            ],
+            "intensity": 0,
+            "range": 6
+          },
+          {
+            "position": [
+              33.652996,
+              4.014,
+              12.817805
+            ],
+            "color": [
+              1,
+              0.8,
+              0.55
+            ],
+            "intensity": 0,
+            "range": 6
+          },
+          {
+            "position": [
+              37.038,
+              4.354,
+              23.137806
+            ],
+            "color": [
+              1,
+              0.8,
+              0.55
+            ],
+            "intensity": 0,
+            "range": 6
+          },
+          {
+            "position": [
+              38.830997,
+              4.354,
+              17.367805
+            ],
+            "color": [
+              1,
+              0.8,
+              0.55
+            ],
+            "intensity": 0,
+            "range": 6
+          },
+          {
+            "position": [
+              42.538998,
+              4.354,
+              33.010807
+            ],
+            "color": [
+              1,
+              0.8,
+              0.55
+            ],
+            "intensity": 0,
+            "range": 6
+          },
+          {
+            "position": [
+              53.047997,
+              4.352,
+              33.412804
+            ],
+            "color": [
+              1,
+              0.8,
+              0.55
+            ],
+            "intensity": 0,
+            "range": 6
+          },
+          {
+            "position": [
+              2.7929976,
+              2.543,
+              -3.7731946
+            ],
+            "color": [
+              1,
+              0.85,
+              0.6
+            ],
+            "intensity": 0,
+            "range": 2.5
+          },
+          {
+            "position": [
+              4.1519976,
+              2.543,
+              -0.38219458
+            ],
+            "color": [
+              1,
+              0.85,
+              0.6
+            ],
+            "intensity": 0,
+            "range": 2.5
+          },
+          {
+            "position": [
+              4.240998,
+              2.543,
+              -6.4431944
+            ],
+            "color": [
+              1,
+              0.85,
+              0.6
+            ],
+            "intensity": 0,
+            "range": 2.5
+          },
+          {
+            "position": [
+              5.6569977,
+              2.543,
+              -9.043195
+            ],
+            "color": [
+              1,
+              0.85,
+              0.6
+            ],
+            "intensity": 0,
+            "range": 2.5
+          },
+          {
+            "position": [
+              7.0989976,
+              2.543,
+              1.0098054
+            ],
+            "color": [
+              1,
+              0.85,
+              0.6
+            ],
+            "intensity": 0,
+            "range": 2.5
+          },
+          {
+            "position": [
+              9.912997,
+              2.543,
+              2.1158054
+            ],
+            "color": [
+              1,
+              0.85,
+              0.6
+            ],
+            "intensity": 0,
+            "range": 2.5
+          },
+          {
+            "position": [
+              7.9879975,
+              3.65,
+              -5.8681946
+            ],
+            "color": [
+              1,
+              0.9,
+              0.7
+            ],
+            "intensity": 0,
+            "range": 3
+          },
+          {
+            "position": [
+              8.739998,
+              3.65,
+              -1.4381945
+            ],
+            "color": [
+              1,
+              0.9,
+              0.7
+            ],
+            "intensity": 0,
+            "range": 3
+          },
+          {
+            "position": [
+              9.852998,
+              3.504,
+              -9.426194
+            ],
+            "color": [
+              1,
+              0.9,
+              0.7
+            ],
+            "intensity": 0,
+            "range": 3
+          },
+          {
+            "position": [
+              11.722998,
+              3.65,
+              0.06680543
+            ],
+            "color": [
+              1,
+              0.9,
+              0.7
+            ],
+            "intensity": 0,
+            "range": 3
+          },
+          {
+            "position": [
+              2.7749975,
+              2.797,
+              -5.6431947
+            ],
+            "color": [
+              1,
+              0.85,
+              0.5
+            ],
+            "intensity": 0,
+            "range": 2
+          },
+          {
+            "position": [
+              4.1199975,
+              2.797,
+              -8.140195
+            ],
+            "color": [
+              1,
+              0.85,
+              0.5
+            ],
+            "intensity": 0,
+            "range": 2
+          },
+          {
+            "position": [
+              5.339998,
+              2.797,
+              1.0698054
+            ],
+            "color": [
+              1,
+              0.85,
+              0.5
+            ],
+            "intensity": 0,
+            "range": 2
+          },
+          {
+            "position": [
+              8.219997,
+              2.797,
+              2.2088053
+            ],
+            "color": [
+              1,
+              0.85,
+              0.5
+            ],
+            "intensity": 0,
+            "range": 2
+          },
+          {
+            "position": [
+              11.047997,
+              2.793,
+              3.3368053
+            ],
+            "color": [
+              1,
+              0.85,
+              0.5
+            ],
+            "intensity": 0,
+            "range": 2
+          },
+          {
+            "position": [
+              11.479998,
+              2.49,
+              -5.5631948
+            ],
+            "color": [
+              1,
+              0.85,
+              0.5
+            ],
+            "intensity": 0,
+            "range": 2
+          },
+          {
+            "position": [
+              0.53199756,
+              4.804,
+              -15.827194
+            ],
+            "color": [
+              0.94,
+              1,
+              0.004
+            ],
+            "intensity": 0,
+            "range": 2
+          },
+          {
+            "position": [
+              8.6989975,
+              5.438,
+              11.811806
+            ],
+            "color": [
+              0.94,
+              1,
+              0.004
+            ],
+            "intensity": 0,
+            "range": 2
+          },
+          {
+            "position": [
+              -3.6810024,
+              4.151,
+              -9.121195
+            ],
+            "color": [
+              0.969,
+              0.117,
+              1
+            ],
+            "intensity": 0,
+            "range": 2
+          },
+          {
+            "position": [
+              0.097997576,
+              4.033,
+              7.1648054
+            ],
+            "color": [
+              0.969,
+              0.117,
+              1
+            ],
+            "intensity": 0,
+            "range": 2
+          },
+          {
+            "position": [
+              2.0179975,
+              4.746,
+              -14.581195
+            ],
+            "color": [
+              1,
+              0.016,
+              0.016
+            ],
+            "intensity": 0,
+            "range": 2
+          },
+          {
+            "position": [
+              9.5409975,
+              5.363,
+              9.497806
+            ],
+            "color": [
+              1,
+              0.016,
+              0.016
+            ],
+            "intensity": 0,
+            "range": 2
+          },
+          {
+            "position": [
+              1.4849976,
+              4.425,
+              -15.027195
+            ],
+            "color": [
+              0,
+              1,
+              0.046
+            ],
+            "intensity": 0,
+            "range": 2
+          },
+          {
+            "position": [
+              3.9839976,
+              3.942,
+              10.581805
+            ],
+            "color": [
+              0,
+              1,
+              0.046
+            ],
+            "intensity": 0,
+            "range": 2
+          },
+          {
+            "position": [
+              2.4379976,
+              4.13,
+              -14.228194
+            ],
+            "color": [
+              1,
+              0.04,
+              0
+            ],
+            "intensity": 0,
+            "range": 2
+          },
+          {
+            "position": [
+              9.779998,
+              4.581,
+              8.841805
+            ],
+            "color": [
+              1,
+              0.04,
+              0
+            ],
+            "intensity": 0,
+            "range": 2
+          },
+          {
+            "position": [
+              1.9719976,
+              4.52,
+              -14.619195
+            ],
+            "color": [
+              0,
+              0.444,
+              1
+            ],
+            "intensity": 0,
+            "range": 2
+          },
+          {
+            "position": [
+              9.5149975,
+              5.077,
+              9.568806
+            ],
+            "color": [
+              0,
+              0.444,
+              1
+            ],
+            "intensity": 0,
+            "range": 2
+          },
+          {
+            "position": [
+              6.7419977,
+              3.42,
+              -3.9091945
+            ],
+            "color": [
+              1,
+              0.85,
+              0.6
+            ],
+            "intensity": 0,
+            "range": 3
+          },
+          {
+            "position": [
+              14.676997,
+              4.18,
+              -34.708195
+            ],
+            "color": [
+              0.5,
+              1,
+              0.5
+            ],
+            "intensity": 0,
+            "range": 2
+          },
+          {
+            "position": [
+              -19.274002,
+              4.519,
+              -10.717195
+            ],
+            "color": [
+              1,
+              0.85,
+              0.6
+            ],
+            "intensity": 0,
+            "range": 2
+          }
+        ]
+      },
+      "exposure_compensation_ev": 2.1,
+      "draw_items": 2916
+    },
+    "forwardCapture": {
+      "file": "D:\\bistro-deferred-design\\02\\rdc-retry\\forward_frame2.rdc",
+      "stages": {
+        "opaque": {
+          "event": 43562,
+          "resources": [
+            {
+              "id": "ResourceId::3573",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "raw": "forward-opaque-0.raw",
+              "sha256": "6bb52fc5368f9c70d33cd3bc13b02566edb913c27f6b72e1c6b3a605d6591250"
+            }
+          ]
+        },
+        "scene-hdr": {
+          "event": 47380,
+          "resources": [
+            {
+              "id": "ResourceId::3573",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "raw": "forward-scene-hdr-0.raw",
+              "sha256": "fc8b810510f9097e07166d1a6e3a5e19bf23facb23680e1de0b8587d439063d0"
+            }
+          ]
+        },
+        "output": {
+          "event": 47395,
+          "resources": [
+            {
+              "id": "ResourceId::3541",
+              "name": "Swapchain Image 3541",
+              "format": "B8G8R8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ],
+              "raw": "forward-output-0.raw",
+              "sha256": "44eb36fd9f0e7651a7746f69c2c29e4b5904b67473e9669f8a9af98fc6e0fc6c"
+            }
+          ]
+        },
+        "scene-depth": {
+          "event": 47380,
+          "resources": [
+            {
+              "id": "ResourceId::3569",
+              "name": "depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ],
+              "raw": "forward-scene-depth-0.raw",
+              "sha256": "69b41654da207b6d3b3bde017cefb325914dad6a0c7321c0f5b2884f7abb4831"
+            }
+          ]
+        },
+        "pre-output-hdr": {
+          "event": 47395,
+          "resources": [
+            {
+              "id": "ResourceId::3573",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "raw": "forward-pre-output-hdr-0.raw",
+              "sha256": "fc8b810510f9097e07166d1a6e3a5e19bf23facb23680e1de0b8587d439063d0"
+            }
+          ]
+        }
+      },
+      "display-vs-live-PNG": {
+        "changedPixels": 0,
+        "totalPixels": 2073600,
+        "maxChannel": 0,
+        "meanChannel": 0.0
+      }
+    },
+    "unityCapture": {
+      "file": "D:\\BistroUnity\\Logs\\RenderDoc\\Bistro-DX11-NoDOF\\02-vespa.rdc",
+      "stages": {
+        "gbuffer": {
+          "event": 2075,
+          "resources": [
+            {
+              "id": "ResourceId::22731",
+              "name": "SSSBuffer_1920x1080_R8G8B8A8_SRGB_Tex2DArray_Dynamic",
+              "format": "R8G8B8A8_SRGB",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "id": "ResourceId::22699",
+              "name": "NormalBuffer_1920x1080_R8G8B8A8_UNorm_Tex2DArray_Dynamic",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "id": "ResourceId::22738",
+              "name": "GBuffer2_1920x1080_R8G8B8A8_UNorm_Tex2DArray_Dynamic",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "id": "ResourceId::22744",
+              "name": "GBuffer3_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+              "format": "R11G11B10_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "id": "ResourceId::22750",
+              "name": "ShadowMasks_1920x1080_R8G8B8A8_UNorm_Tex2DArray_Dynamic",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ]
+        },
+        "pre-grade": {
+          "event": 11654,
+          "resources": [
+            {
+              "id": "ResourceId::22837",
+              "name": "CameraSSSDiffuseLighting_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+              "format": "R11G11B10_FLOAT",
+              "view_format": "",
+              "size": [
+                1920,
+                1080,
+                1
+              ]
+            }
+          ],
+          "evidence": "D:\\bistro-lut-study\\02-vespa-original-input.raw",
+          "sha256": "dc509f401790370c0b16cc3e8fe0d3a98526a6889489a6f8d4d7170b8faf8403"
+        },
+        "final": {
+          "event": 11700,
+          "resources": [
+            {
+              "id": "ResourceId::23938",
+              "name": "Bistro Final Color - 02-vespa",
+              "format": "R8G8B8A8_SRGB",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ]
+        }
+      },
+      "preExposure": {
+        "multiplier": 0.00038580273394472897,
+        "EV100": 11.076814651489258
+      },
+      "display-vs-reference-PNG": {
+        "changedPixels": 0,
+        "totalPixels": 2073600,
+        "maxChannel": 0,
+        "meanChannel": 0.0
+      },
+      "pregradeNativeFullFrameYMedian": 0.2309812
+    },
+    "forwardSampleRegions": {
+      "blue paint": {
+        "box": [
+          1666,
+          846,
+          1726,
+          889
+        ],
+        "forwardOpaque": {
+          "rgbMedian": [
+            0.006138,
+            0.032593,
+            0.110107
+          ],
+          "meanY": 0.0319824
+        },
+        "forwardAfterBlend": {
+          "rgbMedian": [
+            0.006138,
+            0.032593,
+            0.110107
+          ],
+          "meanY": 0.0319824
+        },
+        "forwardPreOutput": {
+          "rgbMedian": [
+            0.006138,
+            0.032593,
+            0.110107
+          ],
+          "meanY": 0.0319824
+        },
+        "displayMedianRGB8": [
+          44.0,
+          98.0,
+          153.0
+        ]
+      },
+      "shadow road": {
+        "box": [
+          1130,
+          815,
+          1195,
+          854
+        ],
+        "forwardOpaque": {
+          "rgbMedian": [
+            0.007046,
+            0.00975,
+            0.017761
+          ],
+          "meanY": 0.0095532
+        },
+        "forwardAfterBlend": {
+          "rgbMedian": [
+            0.007046,
+            0.00975,
+            0.017761
+          ],
+          "meanY": 0.0095532
+        },
+        "forwardPreOutput": {
+          "rgbMedian": [
+            0.007046,
+            0.00975,
+            0.017761
+          ],
+          "meanY": 0.0095532
+        },
+        "displayMedianRGB8": [
+          48.0,
+          56.0,
+          75.0
+        ]
+      },
+      "sunlit stone": {
+        "box": [
+          111,
+          742,
+          146,
+          755
+        ],
+        "forwardOpaque": {
+          "rgbMedian": [
+            0.345215,
+            0.30835,
+            0.267578
+          ],
+          "meanY": 0.3014856
+        },
+        "forwardAfterBlend": {
+          "rgbMedian": [
+            0.345215,
+            0.30835,
+            0.267578
+          ],
+          "meanY": 0.3014856
+        },
+        "forwardPreOutput": {
+          "rgbMedian": [
+            0.345215,
+            0.30835,
+            0.267578
+          ],
+          "meanY": 0.3014856
+        },
+        "displayMedianRGB8": [
+          203.0,
+          199.0,
+          193.0
+        ]
+      },
+      "menu face": {
+        "box": [
+          608,
+          600,
+          683,
+          721
+        ],
+        "forwardOpaque": {
+          "rgbMedian": [
+            0.004391,
+            0.0051,
+            0.007565
+          ],
+          "meanY": 0.0050364
+        },
+        "forwardAfterBlend": {
+          "rgbMedian": [
+            0.004391,
+            0.0051,
+            0.007565
+          ],
+          "meanY": 0.0050364
+        },
+        "forwardPreOutput": {
+          "rgbMedian": [
+            0.004391,
+            0.0051,
+            0.007565
+          ],
+          "meanY": 0.0050364
+        },
+        "displayMedianRGB8": [
+          37.0,
+          40.0,
+          50.0
+        ]
+      }
+    },
+    "materialAudit": {
+      "sceneMaterialBindings": 2916,
+      "unique": 260,
+      "byKindAlpha": {
+        "pbr_direct_lit opaque": 2411,
+        "pbr_direct_lit blend": 342,
+        "pbr_direct_lit mask": 163
+      },
+      "byProposedPath": {
+        "Deferred": 2574,
+        "Blend": 342
+      }
+    },
+    "unityReferenceFile": "D:\\BistroUnity\\Logs\\RenderDoc\\Bistro-DX11-NoDOF\\02-vespa.png",
+    "unityReferenceSha": "34760db33363f152c5578b4c335420aca70b4928a189f2075ee4675b9863383a"
+  },
+  "04": {
+    "forwardBaseline": {
+      "commit": "cbd57e05531f8e0ef4b4f8a539024bd3b572b1c7",
+      "camera": {
+        "worldMatrix": [
+          0.9304083928170915,
+          -0.0,
+          0.3665245183824905,
+          0.0,
+          0.07340272277844022,
+          0.9797413820188624,
+          -0.18632998859142522,
+          0.0,
+          -0.35909923818385925,
+          0.2002668828333062,
+          0.911559604620566,
+          0.0,
+          -1.3811182252500718,
+          2.385368117085849,
+          3.139901660733873,
+          1.0
+        ],
+        "fovYRadians": 0.8028514559173916,
+        "nearZ": 0.05,
+        "farZ": 100
+      },
+      "extent": {
+        "width": 1920,
+        "height": 1080
+      },
+      "captured_fov_deg": 46.0,
+      "hashes": {
+        "source": "0bba97bad79c1f28ab957c1ab1b708b8cc2411a54bcec2ea8349f7320b64d5f1",
+        "cooked": "91e0bd3c9e06b20345e8434446c37411437afb575a167fc46fd09ef18125699a",
+        "catalog": "d52baabcd3cff667984a2863fb2391137bf385ccb842c8ec15ee11f20b25261c",
+        "runtime": "5421884eda229097900fe418db06fbba68bec9b0f7027320c0a8ec0f519bd799"
+      },
+      "forwardRGB8": "34c70cfa6e254477cd1c14603b54d3e0e89f4e762d503ec7a67678435666847a",
+      "prior0174RGB8": "34c70cfa6e254477cd1c14603b54d3e0e89f4e762d503ec7a67678435666847a",
+      "priorExact": true,
+      "command": "atlantis_runtime --scene bistro --listen 0",
+      "route": "Authoring Apply, then Vulkan independent Runtime capture",
+      "image": "D:\\bistro-deferred-design\\04\\forward.png",
+      "retainedValidationLog": "D:\\bistro-deferred-design\\04\\04-forward.stderr.txt",
+      "realizedLights": {
+        "directional": [
+          {
+            "direction": [
+              0.38758916,
+              -0.841471,
+              -0.37643224
+            ],
+            "color": [
+              1,
+              0.91,
+              0.8
+            ],
+            "intensity": 0.055
+          }
+        ],
+        "point": [
+          {
+            "position": [
+              -2.202847,
+              2.9331872,
+              -2.8861094
+            ],
+            "color": [
+              1,
+              0.85,
+              0.71
+            ],
+            "intensity": 5.7,
+            "range": 8.217288
+          },
+          {
+            "position": [
+              -1.4495956,
+              2.967426,
+              1.4964441
+            ],
+            "color": [
+              1,
+              0.85,
+              0.71
+            ],
+            "intensity": 7.35,
+            "range": 8.902061
+          },
+          {
+            "position": [
+              1.4949325,
+              2.967426,
+              3.0714242
+            ],
+            "color": [
+              1,
+              0.85,
+              0.71
+            ],
+            "intensity": 7.95,
+            "range": 8.902061
+          },
+          {
+            "position": [
+              -0.35395724,
+              2.7962325,
+              -6.446934
+            ],
+            "color": [
+              1,
+              0.85,
+              0.71
+            ],
+            "intensity": 4.95,
+            "range": 6.8477397
+          }
+        ]
+      },
+      "exposure_compensation_ev": 0.2,
+      "draw_items": 2009
+    },
+    "forwardCapture": {
+      "file": "D:\\bistro-deferred-design\\04\\rdc\\forward_frame738.rdc",
+      "stages": {
+        "opaque": {
+          "event": 24544,
+          "resources": [
+            {
+              "id": "ResourceId::1342",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "raw": "forward-opaque-0.raw",
+              "sha256": "22265614dec73fa0f149723c54aabbb2db43eb9f22767504547a6782b6b47a5b"
+            }
+          ]
+        },
+        "scene-hdr": {
+          "event": 27082,
+          "resources": [
+            {
+              "id": "ResourceId::1342",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "raw": "forward-scene-hdr-0.raw",
+              "sha256": "b69886db813c5d2100bb645a594fdbe85b77833de1f0718eddbee3c7201a06dc"
+            }
+          ]
+        },
+        "output": {
+          "event": 27271,
+          "resources": [
+            {
+              "id": "ResourceId::1308",
+              "name": "Swapchain Image 1308",
+              "format": "B8G8R8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ],
+              "raw": "forward-output-0.raw",
+              "sha256": "acbaaabf8620ca44c4c9b0781e34874373ce0542a7f7c7b9e28f4724b1e5e967"
+            }
+          ]
+        },
+        "scene-depth": {
+          "event": 27082,
+          "resources": [
+            {
+              "id": "ResourceId::1338",
+              "name": "depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ],
+              "raw": "forward-scene-depth-0.raw",
+              "sha256": "ac89ca3cb342618c4a52ccd8e2ada81754bb19499615b22ec69ad968a5bccf47"
+            }
+          ]
+        },
+        "pre-output-hdr": {
+          "event": 27271,
+          "resources": [
+            {
+              "id": "ResourceId::1390",
+              "name": "bloom_composite",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "raw": "forward-pre-output-hdr-0.raw",
+              "sha256": "4422bf3aad06b83535a2470fd72b27154413d91cb4b4cb57f3ac48673b8fc7d3"
+            }
+          ]
+        }
+      },
+      "display-vs-live-PNG": {
+        "changedPixels": 0,
+        "totalPixels": 2073600,
+        "maxChannel": 0,
+        "meanChannel": 0.0
+      }
+    },
+    "unityCapture": {
+      "file": "D:\\BistroUnity\\Logs\\RenderDoc\\Bistro-DX11-NoDOF\\04-interior-bar.rdc",
+      "stages": {
+        "gbuffer": {
+          "event": 3647,
+          "resources": [
+            {
+              "id": "ResourceId::22731",
+              "name": "SSSBuffer_1920x1080_R8G8B8A8_SRGB_Tex2DArray_Dynamic",
+              "format": "R8G8B8A8_SRGB",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "id": "ResourceId::22699",
+              "name": "NormalBuffer_1920x1080_R8G8B8A8_UNorm_Tex2DArray_Dynamic",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "id": "ResourceId::22738",
+              "name": "GBuffer2_1920x1080_R8G8B8A8_UNorm_Tex2DArray_Dynamic",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "id": "ResourceId::22744",
+              "name": "GBuffer3_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+              "format": "R11G11B10_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "id": "ResourceId::22750",
+              "name": "ShadowMasks_1920x1080_R8G8B8A8_UNorm_Tex2DArray_Dynamic",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ]
+        },
+        "pre-grade": {
+          "event": 46315,
+          "resources": [
+            {
+              "id": "ResourceId::22837",
+              "name": "CameraSSSDiffuseLighting_1920x1080_B10G11R11_UFloatPack32_Tex2DArray_Dynamic",
+              "format": "R11G11B10_FLOAT",
+              "view_format": "",
+              "size": [
+                1920,
+                1080,
+                1
+              ]
+            }
+          ],
+          "evidence": "D:\\bistro-lut-study\\04-interior-bar-original-input.raw",
+          "sha256": "cdf3a6bc25b62d74b7c48da303cfe54dac3218ba29e3ad7a4a038e22373a6fe6"
+        },
+        "final": {
+          "event": 46361,
+          "resources": [
+            {
+              "id": "ResourceId::23993",
+              "name": "Bistro Final Color - 04-interior-bar",
+              "format": "R8G8B8A8_SRGB",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ]
+        }
+      },
+      "preExposure": {
+        "multiplier": 0.00038580273394472897,
+        "EV100": 11.076814651489258
+      },
+      "display-vs-reference-PNG": {
+        "changedPixels": 0,
+        "totalPixels": 2073600,
+        "maxChannel": 0,
+        "meanChannel": 0.0
+      },
+      "pregradeNativeFullFrameYMedian": 0.1070221
+    },
+    "forwardSampleRegions": {
+      "red wall": {
+        "box": [
+          235,
+          109,
+          328,
+          155
+        ],
+        "forwardOpaque": {
+          "rgbMedian": [
+            0.255127,
+            0.05925,
+            0.038925
+          ],
+          "meanY": 0.0987594
+        },
+        "forwardAfterBlend": {
+          "rgbMedian": [
+            0.255127,
+            0.05925,
+            0.038925
+          ],
+          "meanY": 0.0987594
+        },
+        "forwardPreOutput": {
+          "rgbMedian": [
+            0.255859,
+            0.059845,
+            0.039673
+          ],
+          "meanY": 0.0998321
+        },
+        "displayMedianRGB8": [
+          131.0,
+          72.0,
+          59.0
+        ]
+      },
+      "wood bar": {
+        "box": [
+          925,
+          585,
+          975,
+          714
+        ],
+        "forwardOpaque": {
+          "rgbMedian": [
+            0.077576,
+            0.054749,
+            0.037903
+          ],
+          "meanY": 0.0581684
+        },
+        "forwardAfterBlend": {
+          "rgbMedian": [
+            0.077576,
+            0.054749,
+            0.037903
+          ],
+          "meanY": 0.0581684
+        },
+        "forwardPreOutput": {
+          "rgbMedian": [
+            0.077576,
+            0.054749,
+            0.037903
+          ],
+          "meanY": 0.0581684
+        },
+        "displayMedianRGB8": [
+          81.0,
+          69.0,
+          58.0
+        ]
+      },
+      "white foreground plate": {
+        "box": [
+          430,
+          951,
+          478,
+          977
+        ],
+        "forwardOpaque": {
+          "rgbMedian": [
+            1.620117,
+            1.376953,
+            1.085938
+          ],
+          "meanY": 1.4059768
+        },
+        "forwardAfterBlend": {
+          "rgbMedian": [
+            1.619141,
+            1.375977,
+            1.084961
+          ],
+          "meanY": 1.3619065
+        },
+        "forwardPreOutput": {
+          "rgbMedian": [
+            1.619141,
+            1.375977,
+            1.084961
+          ],
+          "meanY": 1.3619065
+        },
+        "displayMedianRGB8": [
+          211.0,
+          205.0,
+          196.0
+        ]
+      },
+      "tile floor": {
+        "box": [
+          243,
+          702,
+          302,
+          753
+        ],
+        "forwardOpaque": {
+          "rgbMedian": [
+            0.189453,
+            0.16333,
+            0.142334
+          ],
+          "meanY": 0.1772061
+        },
+        "forwardAfterBlend": {
+          "rgbMedian": [
+            0.189453,
+            0.16333,
+            0.142334
+          ],
+          "meanY": 0.1772061
+        },
+        "forwardPreOutput": {
+          "rgbMedian": [
+            0.189453,
+            0.16333,
+            0.142334
+          ],
+          "meanY": 0.1772061
+        },
+        "displayMedianRGB8": [
+          117.0,
+          111.0,
+          105.0
+        ]
+      }
+    },
+    "materialAudit": {
+      "sceneMaterialBindings": 2009,
+      "unique": 84,
+      "byKindAlpha": {
+        "pbr_direct_lit opaque": 1723,
+        "pbr_direct_lit blend": 280,
+        "pbr_direct_lit mask": 6
+      },
+      "byProposedPath": {
+        "Deferred": 1729,
+        "Blend": 280
+      }
+    },
+    "unityReferenceFile": "D:\\BistroUnity\\Logs\\RenderDoc\\Bistro-DX11-NoDOF\\04-interior-bar.png",
+    "unityReferenceSha": "026c9eac8834598bb6d488775c684cca8b882ba7cfdc6db2957689ffdc69d6ac"
+  }
+}
