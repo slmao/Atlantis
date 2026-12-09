@@ -1,5 +1,5 @@
 #include "temporal_reprojection.h"
-#ifdef ATLANTIS_OPAQUE_PROBE
+#if defined(ATLANTIS_OPAQUE_PROBE) || defined(ATLANTIS_DEFERRED_FRAME)
 #include "deferred_opaque_probe.h"
 #include "deferred_probe_math.h"
 #endif
@@ -368,6 +368,11 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
     const BootstrapConfig& launch) {
   using InitResult = Result<std::monostate, RuntimeInitError>;
   BootstrapConfig config = launch;
+  renderPathRequest_ = config.renderPath;
+#ifdef ATLANTIS_DEFERRED_FRAME
+  if (renderPathRequest_ == RenderPath::Deferred)
+    deferredShaderDirectory_ = config.deferredShaderDirectory;
+#endif
 #ifdef ATLANTIS_OPAQUE_PROBE
   probeDeferred_ = config.probeDeferred;
   probeShaderDirectory_ = config.probeShaderDirectory;
@@ -1510,6 +1515,17 @@ void RuntimeApplication::performPendingSceneReload() {
     return;
   }
 
+#ifdef ATLANTIS_DEFERRED_FRAME
+  if (!restoreDeferredMaterials()) {
+    failed(connection::authoring::ReloadError::RuntimeStopped, "cannot restore the Forward material table");
+    lifecycle_.markFailed();
+    return;
+  }
+  deferredLive_ = {};
+  deferredKey_.reset();
+  deferredLiveBytes_ = 0;
+#endif
+
   // The swap: the World and its access together, every open connection
   // re-bound to the new access (ADR-0131 D4).
   if (endpoint_.endpoint) endpoint_.endpoint->detach();
@@ -1591,7 +1607,11 @@ bool RuntimeApplication::isPlanarReceiver(const RenderableExtractionInput& input
 }
 
 std::unique_ptr<rhi::Pipeline> RuntimeApplication::makeSceneVariantPipeline(const renderer::Material& material,
-    bool receiver, bool isolated, std::uint32_t& binding, const DiffuseGiMaterialVariant* gi) {
+    bool receiver, bool isolated, std::uint32_t& binding, const DiffuseGiMaterialVariant* gi
+#ifdef ATLANTIS_DEFERRED_FRAME
+    , bool deferred, bool pointReceiver, const std::vector<std::uint32_t>* preparedFragment
+#endif
+    ) {
   using Kind = asset_system::MaterialKind;
   using Layout = renderer::MaterialPushConstantLayout;
   using Words = std::vector<std::uint32_t>;
@@ -1690,6 +1710,20 @@ std::unique_ptr<rhi::Pipeline> RuntimeApplication::makeSceneVariantPipeline(cons
     fragment = &*receiverFragment;
     if (receiver) binding = ++count;
   }
+#ifdef ATLANTIS_DEFERRED_FRAME
+  if (deferred) {
+    if (kind == Kind::PbrDirectLit) count = 2U + normal + packed + occlusion;
+    if (kind == Kind::LitTextured && pointReceiver) ++count;
+    if (preparedFragment) {
+      fragment = preparedFragment;
+    } else {
+      const auto shader = deferredMaterialShader(material, pointReceiver);
+      receiverFragment = loadSpirvFile((deferredShaderDirectory_ / shader).string());
+      if (!receiverFragment) return {};
+      fragment = &*receiverFragment;
+    }
+  }
+#endif
   if (vertex->empty() || fragment->empty()) return {};
   auto pipeline = device_->createPipeline({
       .vertexShader = {vertex->data(), vertex->size()}, .fragmentShader = {fragment->data(), fragment->size()},
@@ -1698,6 +1732,9 @@ std::unique_ptr<rhi::Pipeline> RuntimeApplication::makeSceneVariantPipeline(cons
       .sampledTextureBindingCount = count, .depthWriteEnabled = !receiver,
       .colorBlendMode = receiver ? rhi::ColorBlendMode::AlphaBlend : rhi::ColorBlendMode::Disabled,
       .isolatedBindingsOnly = isolated, .hasDiffuseGiAttachments = gi != nullptr,
+#ifdef ATLANTIS_DEFERRED_FRAME
+      .colorAttachmentLayout = deferred ? rhi::ColorAttachmentLayout::ThreeHdr : rhi::ColorAttachmentLayout::Default,
+#endif
       .debugName = ATL_DEBUG_NAME(gi ? "pipeline:ssgi_material" : receiver ? "pipeline:planar_receiver" : "pipeline:planar_producer")});
   if (gi && pipeline.isErr())
     ATLANTIS_LOG_WARN("Screen-space diffuse GI material pipeline creation failed ({})", static_cast<int>(pipeline.error()));
@@ -1799,7 +1836,7 @@ std::optional<renderer::LocalShadowInput> RuntimeApplication::localShadowInput(
 }
 
 bool RuntimeApplication::prepareLocalShadowPipelines(std::span<DrawItem> items, const FrameLightingData& lighting,
-                                                       LocalShadowReceivers* isolatedReceivers) {
+                                                       LocalShadowReceivers* isolatedReceivers, bool isolatedCapture) {
   if (!localShadowCaster_) {
     const auto vertex = loadSpirvFile((localShadowShaderDirectory_ / "local_shadow_cast.vert.spv").string());
     const auto fragment = loadSpirvFile((localShadowShaderDirectory_ / "local_shadow_cast.frag.spv").string());
@@ -1817,7 +1854,7 @@ bool RuntimeApplication::prepareLocalShadowPipelines(std::span<DrawItem> items, 
   const auto& light = lighting.pointLights[lighting.localShadowPointSlot - 1];
   const std::array position{light.position[0], light.position[1], light.position[2]};
   const auto cacheFor = [&](const DrawItem& item) -> LocalShadowReceivers& {
-    return item.omitEnvironmentSpecular && isolatedReceivers ? *isolatedReceivers : localShadowReceivers_;
+    return (item.omitEnvironmentSpecular || isolatedCapture) && isolatedReceivers ? *isolatedReceivers : localShadowReceivers_;
   };
   for (const DrawItem& item : items) {
     const auto& material = *item.material;
@@ -2577,8 +2614,15 @@ void RuntimeApplication::runFrame() {
   // correctly retries BOTH next frame, not just the one that failed.
   const Extent2D currentExtent = overlay_ ? overlayViewportExtent() : target->extent();
   if (!lastSeenExtent_.has_value() || !(currentExtent == *lastSeenExtent_)) {
+#ifdef ATLANTIS_DEFERRED_FRAME
+    rhi::AllocationLimit ordinaryDepthLimit{UINT64_MAX};
+#endif
     auto newTextureResult = device_->createTexture(
-        {.extent = currentExtent, .format = DepthFormat::D32Sfloat, .debugName = ATL_DEBUG_NAME("depth")});
+        {.extent = currentExtent, .format = DepthFormat::D32Sfloat, .debugName = ATL_DEBUG_NAME("depth")
+#ifdef ATLANTIS_DEFERRED_FRAME
+         , .allocation = renderPathRequest_ == RenderPath::Deferred ? &ordinaryDepthLimit : nullptr
+#endif
+        });
     auto newHdrColorTargetResult = device_->createHdrColorTarget({.extent = currentExtent, .debugName = ATL_DEBUG_NAME("hdr_color")});
     // Plan 0044 P9: the bloom targets follow the HDR target's extent,
     // under the same all-or-nothing adoption -- only when the scene wants
@@ -2605,6 +2649,9 @@ void RuntimeApplication::runFrame() {
       // lastSeenExtent_ intentionally NOT updated -- retry both next frame.
     } else {
       depthTexture_ = std::move(newTextureResult.value());
+#ifdef ATLANTIS_DEFERRED_FRAME
+      ordinaryDepthBytes_ = ordinaryDepthLimit.committedBytes;
+#endif
       hdrColorTarget_ = std::move(newHdrColorTargetResult.value());
       if (newBloomTargetsResult.has_value()) {
         bloomTargets_.reset();  // BloomTargets is move-only and not default-constructible
@@ -3106,6 +3153,20 @@ void RuntimeApplication::runFrame() {
       logLocalShadowFallback();
     }
   }
+#ifdef ATLANTIS_DEFERRED_FRAME
+  bool deferredFrame = false;
+  if (renderPathRequest_ == RenderPath::Deferred) {
+    const unsigned lighting = ((environmentCandidate || environmentLightingResources_) ? 1U : 0U) |
+        (localShadow ? 2U : 0U);
+    deferredFrame = prepareDeferredLive(cameraComponent, currentExtent, drawItems, lighting,
+                                        !realizedCandidates.empty(), frameLighting.localShadowPointSlot && !localShadow);
+    if (lifecycle_.state() == RuntimeLifecycleState::Failed) return;
+  } else if (!deferredForwardReported_) {
+    reportRenderPath("live", currentExtent, RenderPath::Forward, false,
+        renderPathRequest_.has_value() ? "explicit-forward" : "default-forward", 0);
+    deferredForwardReported_ = true;
+  }
+#endif
   if (!localShadow) frameLighting.localShadowPointSlot = 0;
   *lightingData = frameLighting;
   ATL_PROFILE_VALUE("uniform_write_bytes", kCameraUniformBufferSizeBytes + 128);  // camera buffer + light-space buffer
@@ -3178,6 +3239,9 @@ void RuntimeApplication::runFrame() {
 #ifdef ATLANTIS_OPAQUE_PROBE
       && !probeDeferred_
 #endif
+#ifdef ATLANTIS_DEFERRED_FRAME
+      && !deferredFrame
+#endif
      ) {
     auto ordinary = device_->createTexture({.extent = currentExtent, .debugName = ATL_DEBUG_NAME("scene_depth")});
     if (ordinary.isOk()) depthTexture_ = std::move(ordinary.value());
@@ -3232,6 +3296,17 @@ void RuntimeApplication::runFrame() {
       overlay_ ? atlantis::rhi::ResourceState::ShaderRead : atlantis::rhi::ResourceState::PresentSource;
   const std::optional<atlantis::renderer::ViewportOverlayDrawList> viewportOverlayList =
       !gameView && viewportOverlay_.has_value() ? viewportOverlayDrawList(*viewportOverlay_, currentFormat, filteredViewportDraw()) : std::nullopt;
+#ifdef ATLANTIS_DEFERRED_FRAME
+  std::optional<renderer::OpaqueProbeInput> deferred;
+  if (deferredFrame) {
+    std::array<rhi::HdrColorTarget*, 3> records{};
+    std::ranges::transform(deferredLive_.records, records.begin(), [](const auto& ptr) { return ptr.get(); });
+    const renderer::OpaqueProbeConstants constants{inverseProbeRelativeProjection(beautyCamera),
+        {1.0f / currentExtent.width, 1.0f / currentExtent.height}};
+    deferred.emplace(renderer::OpaqueProbeInput{records, *deferredLive_.resolve, *deferredLive_.sampler,
+        constants, deferredLive_.blend.get(), deferredLive_.copy.get(), true});
+  }
+#endif
 #ifdef ATLANTIS_OPAQUE_PROBE
   std::optional<renderer::OpaqueProbeInput> opaqueProbe;
   if (probeDeferred_) {
@@ -3277,6 +3352,8 @@ void RuntimeApplication::runFrame() {
                        lookLut ? &*lookLut : nullptr, dof ? &*dof : nullptr
 #ifdef ATLANTIS_OPAQUE_PROBE
                        , opaqueProbe ? &*opaqueProbe : nullptr
+#elif defined(ATLANTIS_DEFERRED_FRAME)
+                       , deferred ? &*deferred : nullptr
 #endif
                        );
   if (viewportOverlayList) {
@@ -4412,6 +4489,10 @@ RuntimeExitReason RuntimeApplication::shutdown() {
   probeSampler_.reset();
 #endif
   skyPipeline_.reset();
+#ifdef ATLANTIS_DEFERRED_FRAME
+  deferredLiveMaterials_.clear();
+  deferredLive_ = {};
+#endif
   materialResourceMap_.clear();
   defaultEmissiveTexture_.reset();  // Plan 0046 Milestone 1: after the Materials borrowing it
   samplerResourceMap_.clear();

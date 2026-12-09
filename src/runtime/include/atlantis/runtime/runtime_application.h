@@ -404,7 +404,11 @@ class RuntimeApplication {
   [[nodiscard]] std::optional<connection::RenderLookCaptureError> captureNormalFrames(
       rhi::Extent2D extent, const CameraMatrices& camera, std::span<detail::CaptureVariant> variants,
       std::span<std::vector<std::uint8_t>> pngs, const BootstrapConfig& config,
-      std::unique_ptr<renderer::Material> substitutedMaterial = {});
+      std::unique_ptr<renderer::Material> substitutedMaterial = {}
+#ifdef ATLANTIS_DEFERRED_FRAME
+      , bool sceneScreenshot = false, const renderer::ViewportOverlayDrawList* screenshotOverlay = nullptr, std::string_view captureForwardReason = {}
+#endif
+      );
   [[nodiscard]] connection::MaterialBindingPickResult pickMaterialBindingWithAlphaMode(
       const connection::MaterialBindingPickRequest& request, const asset_system::AssetCatalog* catalog,
       asset_system::MaterialAlphaMode mode) const;
@@ -576,6 +580,44 @@ class RuntimeApplication {
   bool prepareOpaqueProbe(rhi::Extent2D extent, std::span<const renderer::DrawItem> items, unsigned resolveKey);
 #endif
 
+  std::optional<RenderPath> renderPathRequest_;
+#ifdef ATLANTIS_DEFERRED_FRAME
+  struct DeferredTargets {
+    std::array<std::unique_ptr<rhi::HdrColorTarget>, 3> records;
+    std::unique_ptr<rhi::Texture> depth;
+    std::unique_ptr<rhi::HdrColorTarget> blend;
+    std::unique_ptr<rhi::Pipeline> resolve;
+    std::unique_ptr<rhi::Pipeline> copy;
+    std::unique_ptr<rhi::Sampler> sampler;
+    std::uint64_t imageBytes = 0;
+    std::uint64_t depthBytes = 0;
+  };
+  struct DeferredKey {
+    rhi::Extent2D extent;
+    std::uint64_t scene;
+    bool blend;
+    unsigned lighting;
+    std::string_view refusal;
+    bool operator==(const DeferredKey&) const = default;
+  };
+  std::filesystem::path deferredShaderDirectory_;
+  std::optional<DeferredKey> deferredKey_;
+  DeferredTargets deferredLive_;
+  std::vector<renderer::Material*> deferredLiveMaterials_;
+  std::uint64_t ordinaryDepthBytes_ = 0;
+  std::uint64_t deferredLiveBytes_ = 0;
+  bool deferredForwardReported_ = false;
+  std::string_view deferredRefusal(const world::Camera& camera, rhi::Extent2D extent) const;
+  std::string_view buildDeferredTargets(DeferredTargets& target, rhi::Extent2D extent, bool blend,
+                                       unsigned lighting, std::uint64_t room, bool isolated);
+  bool prepareDeferredLive(const world::Camera& camera, rhi::Extent2D extent,
+      std::span<const renderer::DrawItem> items, unsigned lighting, bool materialsAdded,
+      bool missingLocalShadow);
+  bool restoreDeferredMaterials();
+  static void reportRenderPath(std::string_view view, rhi::Extent2D extent, RenderPath request,
+                               bool deferred, std::string_view reason, std::uint64_t bytes);
+#endif
+
   // Plan 0027 Milestone 8 (ADR-0072 D-1/P1/P4): the directional shadow
   // map's own fixed-resolution (1024x1024, P4) resources -- created once
   // at startup, unconditionally (shadow infrastructure has no
@@ -610,9 +652,16 @@ class RuntimeApplication {
       const CameraWorldPositionData& position, rhi::Extent2D extent, bool isolated, bool capture = false);
   [[nodiscard]] renderer::PlanarReflectionInput writePlanarReflection(
       PlanarResources& resources, const PlanarView& view, rhi::Buffer& mainCamera);
+#ifdef ATLANTIS_DEFERRED_FRAME
+  [[nodiscard]] static std::string deferredMaterialShader(const renderer::Material& material, bool pointReceiver);
+#endif
   struct DiffuseGiMaterialVariant;
   [[nodiscard]] std::unique_ptr<rhi::Pipeline> makeSceneVariantPipeline(const renderer::Material& material,
-      bool planarReceiver, bool isolated, std::uint32_t& binding, const DiffuseGiMaterialVariant* gi = nullptr);
+      bool planarReceiver, bool isolated, std::uint32_t& binding, const DiffuseGiMaterialVariant* gi = nullptr
+#ifdef ATLANTIS_DEFERRED_FRAME
+      , bool deferred = false, bool pointReceiver = false, const std::vector<std::uint32_t>* preparedFragment = nullptr
+#endif
+      );
   struct DiffuseGiMaterialVariant {
     bool localShadow;
     bool ambientOcclusion;
@@ -722,7 +771,7 @@ class RuntimeApplication {
   bool localShadowFailureLogged_ = false;
   void logLocalShadowFallback();
   [[nodiscard]] bool prepareLocalShadowPipelines(std::span<renderer::DrawItem> items, const FrameLightingData& lighting,
-      LocalShadowReceivers* isolatedReceivers = nullptr);
+      LocalShadowReceivers* isolatedReceivers = nullptr, bool isolatedCapture = false);
   [[nodiscard]] std::unique_ptr<rhi::ShadowMap> createLocalShadowAtlas(std::string_view name);
   [[nodiscard]] std::optional<renderer::LocalShadowInput> localShadowInput(
       const FrameLightingData& lighting, rhi::ShadowMap* atlas, std::span<const renderer::DrawItem> casters) const;

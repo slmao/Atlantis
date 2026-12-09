@@ -164,6 +164,8 @@ void logDiagnostics(const std::string& toolLabel, const std::string& diagnostics
 [[nodiscard]] bool validateDescriptorContractForStage(const ReflectionMetadata& metadata, ShaderStage stage,
                                                         std::string_view requestedContract) {
   if (requestedContract.starts_with("ssgi:")) requestedContract.remove_prefix(5);
+  constexpr std::string_view passthrough = "deferred-passthrough:";
+  if (requestedContract.starts_with(passthrough)) requestedContract.remove_prefix(passthrough.size());
   constexpr std::string_view screenAoPrefix = "screen-ao:";
   const bool screenAo = requestedContract.starts_with(screenAoPrefix);
   if (screenAo) requestedContract.remove_prefix(screenAoPrefix.size());
@@ -597,6 +599,8 @@ int compileAndValidate(const CompileAndValidateRequest& request) {
 
   std::string_view originalContract = request.expectedContract;
   if (originalContract.starts_with("ssgi:")) originalContract.remove_prefix(5);
+  constexpr std::string_view passthrough = "deferred-passthrough:";
+  if (originalContract.starts_with(passthrough)) originalContract.remove_prefix(passthrough.size());
   constexpr std::string_view screenAoPrefix = "screen-ao:";
   if (originalContract.starts_with(screenAoPrefix)) originalContract.remove_prefix(screenAoPrefix.size());
   constexpr std::string_view localShadowPrefix = "local-shadow:";

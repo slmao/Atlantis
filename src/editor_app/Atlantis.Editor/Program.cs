@@ -51,6 +51,7 @@ public static class Program
         string? outPath = null;
         string? sessionPath = null;
         string? assetBuildProfile = null, assetGeneration = null;
+        string? renderPath = null;
         string? savedCheckout = null, savedCMake = null;
         int measureFrames = 0;
         bool allowSceneSaveAs = false;
@@ -78,6 +79,11 @@ public static class Program
             {
                 case "--runtime": runtime = Next(); break;
                 case "--scene": scene = Next(); break;
+                case "--render-path":
+                    if (renderPath is not null || i + 1 >= args.Length) return Usage("--render-path accepts one value");
+                    renderPath = Next();
+                    if (renderPath is not ("forward" or "deferred")) return Usage("--render-path accepts forward or deferred");
+                    break;
                 case "--allow-scene-save-as": allowSceneSaveAs = true; break;
                 case "--project-assets": projectAssets = true; break;
                 case "--allow-prefab-registration": allowPrefabRegistration = true; break;
@@ -118,6 +124,8 @@ public static class Program
             }
         }
 
+        if (renderPath is not null && (attach is not null || smoke || measureEdit || measureFrames > 0))
+            return Usage("--render-path requires an Editor-owned Runtime");
         if (assetGeneration is not null && (assetBuildProfile is null ||
             !Atlantis.Gameplay.AssetGuid.TryParse(assetGeneration, out var generation) || generation.IsNil))
             return Usage("--asset-generation requires a canonical GUID and --asset-build-profile");
@@ -166,6 +174,7 @@ public static class Program
 
         var options = new EditorOptions(runtime, scene)
         {
+            RenderPath = renderPath,
             AssetBuildProfile = assetBuildProfile is null ? null : Path.GetFullPath(assetBuildProfile),
             AssetGeneration = assetGeneration,
             AllowSceneSaveAs = allowSceneSaveAs,
@@ -196,7 +205,7 @@ public static class Program
     {
         Console.Error.WriteLine("Atlantis.Editor: " + why);
         Console.Error.WriteLine(
-            "usage: Atlantis.Editor [--runtime <exe>] [--scene <name>] [--asset-build-profile <file> [--asset-generation <guid>]] [--allow-scene-save-as]\n" +
+            "usage: Atlantis.Editor [--runtime <exe>] [--scene <name>] [--render-path forward|deferred] [--asset-build-profile <file> [--asset-generation <guid>]] [--allow-scene-save-as]\n" +
             "                       [--saved-scene-checkout <absolute path> --saved-scene-cmake <absolute exe>]\n" +
             "       Atlantis.Editor --smoke [--runtime <exe>] [--scene <name>] [--out <file>]\n" +
             "       Atlantis.Editor --measure-edit [--runtime <exe>] [--scene <name>] [--out <file>]\n" +

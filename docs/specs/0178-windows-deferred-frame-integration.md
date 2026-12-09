@@ -1,11 +1,11 @@
 # Spec 0178 — Windows Deferred frame integration
 
-- **Status:** In Review
+- **Status:** Approved
 - **Author:** Codex
 - **Created:** 2026-12-09
 - **Parent:** [Plan 0175, Slice 2B](../plans/0175-optional-deferred-rendering.md)
 - **Related Plan:** [Plan 0178](../plans/0178-windows-deferred-frame-integration.md)
-- **Approval:** Pending joint human review
+- **Approval:** Maintainer joint review in [PR #520](https://github.com/slmao/Atlantis/pull/520).
 - **Related ADRs:** [0223](../adr/0223-windows-deferred-view-admission.md), [0224](../adr/0224-deferred-frame-continuation.md), [0225](../adr/0225-deferred-allocation-budget.md)
 
 ## Summary

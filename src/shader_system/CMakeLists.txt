@@ -97,6 +97,20 @@ function(atlantis_add_slang_shader_pair)
   endif()
   set(ATLANTIS_${ARG_NAME}_SHADER_OUTPUT_DIR "${ARG_OUTPUT_DIR}" PARENT_SCOPE)
 
+  if(WIN32 AND ARG_NAME MATCHES "^(minimal_mesh|textured_quad|lit_textured|local_shadow_lit_textured|pbr_(clearcoat|sheen|anisotropic)_ibl(_normal_map)?)$")
+    set(variant "deferred_passthrough_${ARG_NAME}")
+    set(wrapper "${CMAKE_BINARY_DIR}/generated/shaders/${variant}.slang")
+    file(GENERATE OUTPUT "${wrapper}"
+      CONTENT "#define ATLANTIS_DEFERRED_PASSTHROUGH 1\n#include \"${ARG_SOURCE}\"\n")
+    atlantis_add_slang_shader_pair(NAME "${variant}" SOURCE "${wrapper}"
+      VERTEX_ENTRY "${ARG_VERTEX_ENTRY}" FRAGMENT_ENTRY "${ARG_FRAGMENT_ENTRY}"
+      OUTPUT_DIR "${CMAKE_BINARY_DIR}/shaders/deferred_opaque_probe"
+      EXPECTED_CONTRACT "deferred-passthrough:${ARG_EXPECTED_CONTRACT}"
+      SOURCE_DEPENDENCY "${ARG_SOURCE}" ${ARG_SOURCE_DEPENDENCY}
+        "${CMAKE_SOURCE_DIR}/shaders/deferred_opaque_probe/records.slang")
+    set_property(GLOBAL APPEND PROPERTY ATLANTIS_DEFERRED_PASSTHROUGH_SHADERS "${variant}_shaders")
+  endif()
+
   if(ARG_EXPECTED_CONTRACT MATCHES "^(minimal-renderer|textured-material|sky|((screen-ao:)?(local-shadow:)?(lit-textured|pbr-.*)))$")
     set(variant "${ARG_NAME}")
     set(wrapper "${CMAKE_BINARY_DIR}/generated/shaders/ssgi_${variant}.slang")

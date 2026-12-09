@@ -9,34 +9,37 @@
 
 namespace atlantis::renderer {
 
+void recordOpaqueMaterial(rhi::CommandList& commands, rhi::Buffer& camera, const DrawItem& item) {
+  const auto& material = *item.material;
+  commands.bindPipeline(material.pipeline());
+  commands.bindUniformBuffer(camera);
+  commands.bindVertexBuffer(item.mesh->vertexBuffer());
+  commands.bindIndexBuffer(item.mesh->indexBuffer());
+
+  std::uint32_t binding = 1;
+  for (const auto* texture : {material.sampledTexture(), material.normalMapTexture(), material.metallicRoughnessMap(),
+                              material.occlusionMap(), material.emissiveTexture()}) {
+    if (texture) commands.bindTexture(binding++, *texture, *material.sampler());
+  }
+
+  PbrPushConstants constants{};
+  std::ranges::copy(item.objectToWorld, constants.objectToWorld);
+  std::ranges::copy(material.baseColorFactor(), constants.baseColorFactor);
+  constants.metallicFactor = material.metallicFactor();
+  constants.roughnessFactor = material.roughnessFactor();
+  constants._pad[0] = material.environmentBinding() == MaterialEnvironmentBinding::Ibl ? 2.0f : 1.0f;
+  std::ranges::copy(material.emissiveFactor(), constants.emissiveFactor);
+  constants.alphaCutoff = material.alphaCutoff();
+  commands.pushConstant(&constants, sizeof(constants));
+  commands.drawIndexed(item.mesh->indexCount());
+}
+
 void recordOpaqueMaterials(rhi::CommandList& commands, rhi::Buffer& camera, std::span<const DrawItem> items,
                            std::span<const std::uint32_t> drawOrder) {
   for (const auto index : drawOrder) {
     const auto& item = items[index];
-    const auto& material = *item.material;
-    if (material.alphaMode() == MaterialAlphaMode::Blend) break;
-
-    commands.bindPipeline(material.pipeline());
-    commands.bindUniformBuffer(camera);
-    commands.bindVertexBuffer(item.mesh->vertexBuffer());
-    commands.bindIndexBuffer(item.mesh->indexBuffer());
-
-    std::uint32_t binding = 1;
-    for (const auto* texture : {material.sampledTexture(), material.normalMapTexture(), material.metallicRoughnessMap(),
-                                material.occlusionMap(), material.emissiveTexture()}) {
-      if (texture) commands.bindTexture(binding++, *texture, *material.sampler());
-    }
-
-    PbrPushConstants constants{};
-    std::ranges::copy(item.objectToWorld, constants.objectToWorld);
-    std::ranges::copy(material.baseColorFactor(), constants.baseColorFactor);
-    constants.metallicFactor = material.metallicFactor();
-    constants.roughnessFactor = material.roughnessFactor();
-    constants._pad[0] = material.environmentBinding() == MaterialEnvironmentBinding::Ibl ? 2.0f : 1.0f;
-    std::ranges::copy(material.emissiveFactor(), constants.emissiveFactor);
-    constants.alphaCutoff = material.alphaCutoff();
-    commands.pushConstant(&constants, sizeof(constants));
-    commands.drawIndexed(item.mesh->indexCount());
+    if (item.material->alphaMode() == MaterialAlphaMode::Blend) break;
+    recordOpaqueMaterial(commands, camera, item);
   }
 }
 

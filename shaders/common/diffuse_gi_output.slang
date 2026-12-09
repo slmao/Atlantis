@@ -1,4 +1,12 @@
-#if defined(ATLANTIS_SSGI)
+#if defined(ATLANTIS_DEFERRED_PASSTHROUGH)
+#include "../deferred_opaque_probe/records.slang"
+#define ATLANTIS_GI_FRAGMENT OpaqueRecords
+#define ATLANTIS_GI_TARGET
+OpaqueRecords forwardOpaqueRecord(float4 color) {
+    return {float4(0.0), float4(0.0), float4(color.rgb, 3.0)};
+}
+#define ATLANTIS_GI_CLEAR(color) forwardOpaqueRecord(color)
+#elif defined(ATLANTIS_SSGI)
 struct DiffuseGiOutput {
     float4 color : SV_Target0;
     float4 response : SV_Target1;

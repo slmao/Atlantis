@@ -1,9 +1,9 @@
 # Plan 0178 — Windows Deferred frame integration
 
 - **Spec:** [Spec 0178](../specs/0178-windows-deferred-frame-integration.md)
-- **Status:** In Review
+- **Status:** Approved
 - **Author:** Codex
-- **Joint Human Review:** Pending
+- **Joint Human Review:** [PR #520](https://github.com/slmao/Atlantis/pull/520) approved Spec and Plan 0178 and authorized implementation after merge.
 - **Dependencies:** [Plan 0175](0175-optional-deferred-rendering.md), [Slice 1 #517](https://github.com/slmao/Atlantis/pull/517), and [Slice 2A #519](https://github.com/slmao/Atlantis/pull/519), merged into the design base `cde828cc4681c19514323ff9b2cd19edba861f60).
 
 ## Objective

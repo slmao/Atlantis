@@ -13,5 +13,9 @@ Varying vertexMain(VertexInput input) {
 
 [shader("fragment")]
 float4 fragmentMain(Varying input) : SV_Target {
+#if defined(ATLANTIS_DEFERRED_COPY)
+    return resolvedColor.Load(int3(int2(input.position.xy), 0));
+#else
     return float4(resolvedColor.SampleLevel(input.uv, 0).rgb, 1.0);
+#endif
 }

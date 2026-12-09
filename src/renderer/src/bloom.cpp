@@ -32,7 +32,8 @@ atlantis::rhi::HdrColorTarget& BloomTargets::upsampleTarget(std::size_t level) c
 }
 
 atlantis::Result<BloomTargets, CreateBloomTargetsError> createBloomTargets(atlantis::rhi::Device& device,
-                                                                          atlantis::rhi::Extent2D hdrExtent) {
+                                                                          atlantis::rhi::Extent2D hdrExtent,
+                                                                          std::uint64_t* remainingBytes) {
   using ResultT = atlantis::Result<BloomTargets, CreateBloomTargetsError>;
   if (hdrExtent.width == 0 || hdrExtent.height == 0) return ResultT::Err(CreateBloomTargetsError::ZeroExtent);
 
@@ -41,10 +42,13 @@ atlantis::Result<BloomTargets, CreateBloomTargetsError> createBloomTargets(atlan
   BloomTargets targets;
   targets.extent_ = hdrExtent;
   const auto levelExtents = bloomLevelExtents(hdrExtent);
-  const auto create = [&device](atlantis::rhi::Extent2D extent,
+  const auto create = [&device, remainingBytes](atlantis::rhi::Extent2D extent,
                                 std::string_view debugName) -> std::unique_ptr<atlantis::rhi::HdrColorTarget> {
-    auto result = device.createHdrColorTarget({.extent = extent, .debugName = debugName});
+    atlantis::rhi::AllocationLimit limit{remainingBytes ? *remainingBytes : 0};
+    auto result = device.createHdrColorTarget(
+        {.extent = extent, .debugName = debugName, .allocation = remainingBytes ? &limit : nullptr});
     if (result.isErr()) return nullptr;
+    if (remainingBytes) *remainingBytes -= limit.committedBytes;
     return std::move(result.value());
   };
   for (std::size_t level = 0; level < kBloomLevelCount; ++level) {

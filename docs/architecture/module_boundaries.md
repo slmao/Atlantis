@@ -1523,7 +1523,18 @@ ownership, with the record fragment stage selected for standard Opaque and Mask.
 The Runtime owns the three RGBA16F targets, sampleable D32 and fullscreen resolve.
 The private Renderer borrows those resources for the `OpaqueRecords` and
 `DeferredResolve` passes and reuses the ordinary shadow producers and output
-transform. The production Runtime, Editor and headless paths use Forward.
+transform. The production default is Forward. [Spec 0178](../specs/0178-windows-deferred-frame-integration.md)
+adds the explicit Windows `--render-path forward|deferred` launch request and
+effective-path log to Runtime and the Editor child launcher. Runtime owns the
+admitted resources and material pipeline exchange. Renderer adds the mixed
+opaque records, resolve and read-only-depth Forward Blend continuation, then
+uses the established Bloom and output chain. Renderer receives borrowed
+attachments and records work through RenderGraph. Capture admits independently
+with isolated bindings. Typed RHI factories can refuse an optional allocation
+ceiling and report padded committed bytes for Runtime's per-view accounting.
+See [ADR 0223](../adr/0223-windows-deferred-view-admission.md),
+[ADR 0224](../adr/0224-deferred-frame-continuation.md) and
+[ADR 0225](../adr/0225-deferred-allocation-budget.md).
 
 **Status: Approved, implemented** (Spec 0013, ADR-0046/ADR-0047, all
 `Accepted`; extended by Spec 0014, ADR-0048–ADR-0051, all `Accepted`) —

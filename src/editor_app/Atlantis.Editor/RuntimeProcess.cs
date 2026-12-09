@@ -14,6 +14,7 @@ namespace Atlantis.Editor;
 
 public sealed record RuntimeLaunch(string RuntimePath, string Scene, ulong? ParentWindow, string WorkDirectory)
 {
+    public string? RenderPath { get; init; }
     public string? AssetBuildProfile { get; init; }
     public string? AssetGeneration { get; init; }
     public bool AllowSceneSaveAs { get; init; }
@@ -66,6 +67,11 @@ public sealed class RuntimeProcess : IDisposable
         };
         start.ArgumentList.Add("--scene");
         start.ArgumentList.Add(launch.Scene);
+        if (launch.RenderPath is string renderPath)
+        {
+            start.ArgumentList.Add("--render-path");
+            start.ArgumentList.Add(renderPath);
+        }
         start.ArgumentList.Add("--listen");
         start.ArgumentList.Add("0");
         start.ArgumentList.Add("--session-file");

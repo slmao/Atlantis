@@ -1,9 +1,9 @@
 # ADR 0223 — Windows Deferred request and view admission
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-09
 - **Deciders:** Atlantis maintainers
-- **Acceptance:** Pending
+- **Acceptance:** Maintainer joint review in [PR #520](https://github.com/slmao/Atlantis/pull/520).
 - **Related Spec:** [Spec 0178](../specs/0178-windows-deferred-frame-integration.md)
 - **Related decisions:** [ADR 0219](0219-deferred-render-path-admission.md), [ADR 0222](0222-windows-opaque-deferred-probe.md), [ADR 0225](0225-deferred-allocation-budget.md)
 

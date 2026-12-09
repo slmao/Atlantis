@@ -33,8 +33,12 @@ struct OpaqueProbeInput {
   rhi::Pipeline& resolve;
   rhi::Sampler& recordSampler;
   OpaqueProbeConstants constants;
+  rhi::HdrColorTarget* blendTarget = nullptr;
+  rhi::Pipeline* blendCopy = nullptr;
+  bool mixedMaterials = false;
 };
 
+void recordOpaqueMaterial(rhi::CommandList& commands, rhi::Buffer& camera, const DrawItem& item);
 void recordOpaqueMaterials(rhi::CommandList& commands, rhi::Buffer& camera, std::span<const DrawItem> items,
                            std::span<const std::uint32_t> drawOrder);
 void resolveOpaqueMaterials(rhi::CommandList& commands, const OpaqueProbeInput& probe,

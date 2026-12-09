@@ -110,6 +110,15 @@ class Material {
   Material& operator=(Material&&) noexcept = default;
 
   [[nodiscard]] atlantis::rhi::Pipeline& pipeline() const noexcept { return *pipeline_; }
+#ifdef ATLANTIS_DEFERRED_FRAME
+  // The Runtime only replaces this owner at a settled frame boundary. The
+  // material cannot be recorded while the caller is rebuilding its pipeline.
+  void replacePipeline(std::unique_ptr<rhi::Pipeline> pipeline, bool deferred) {
+    pipeline_ = std::move(pipeline);
+    deferredPipeline_ = deferred;
+  }
+  [[nodiscard]] bool deferredPipeline() const noexcept { return deferredPipeline_; }
+#endif
   [[nodiscard]] bool isLitTextured() const noexcept { return litTextured_; }
   void setLitTextured() noexcept { litTextured_ = true; }
   [[nodiscard]] const atlantis::rhi::SampledTexture* sampledTexture() const noexcept { return sampledTexture_; }
@@ -163,6 +172,9 @@ class Material {
   }
 
  private:
+#ifdef ATLANTIS_DEFERRED_FRAME
+  bool deferredPipeline_ = false;
+#endif
   bool litTextured_ = false;
   std::unique_ptr<atlantis::rhi::Pipeline> pipeline_;
   const atlantis::rhi::SampledTexture* sampledTexture_ = nullptr;  // borrowed, never owned

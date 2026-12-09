@@ -88,7 +88,7 @@ class BloomTargets {
 
  private:
   friend atlantis::Result<BloomTargets, CreateBloomTargetsError> createBloomTargets(atlantis::rhi::Device&,
-                                                                                    atlantis::rhi::Extent2D);
+                                                                                    atlantis::rhi::Extent2D, std::uint64_t*);
   BloomTargets() = default;
 
   atlantis::rhi::Extent2D extent_;
@@ -102,7 +102,7 @@ class BloomTargets {
 // and nothing is returned -- the resize-branch "keep the old one and retry"
 // contract needs exactly that.
 [[nodiscard]] atlantis::Result<BloomTargets, CreateBloomTargetsError> createBloomTargets(
-    atlantis::rhi::Device& device, atlantis::rhi::Extent2D hdrExtent);
+    atlantis::rhi::Device& device, atlantis::rhi::Extent2D hdrExtent, std::uint64_t* remainingBytes = nullptr);
 
 // drawFrame()'s optional bloom input (Plan 0044 P5, ruling O1: a nullable
 // pointer to a struct of borrowed references -- the EnvironmentLighting
