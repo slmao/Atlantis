@@ -12,6 +12,7 @@
 #include <atlantis/render_graph/execution.h>
 #include <atlantis/render_graph/render_graph_builder.h>
 #include <atlantis/remote/remote_server.h>
+#include <atlantis/rhi/texture.h>
 #include <atlantis/runtime/bootstrap_config.h>
 #include <atlantis/runtime/exit_reason.h>
 #include <atlantis/runtime/runtime_application.h>
@@ -54,6 +55,10 @@
 #include "../../src/runtime/benchmark_run.h"
 #include "../../src/runtime/benchmark_variants.h"
 #include "../../src/runtime/src/mesh_preview.h"
+#ifdef ATLANTIS_DEFERRED_FRAME
+#include "../../src/renderer/src/deferred_opaque_probe.h"
+#include "../../src/runtime/src/deferred_probe_math.h"
+#endif
 
 // Plan 0013 Section D10: links Atlantis::RuntimeHost directly (never
 // atlantis_runtime, which this test does not invoke as a subprocess) and
@@ -266,9 +271,11 @@ struct RuntimeSmokeTestAccess {
     std::vector<std::uint8_t> pixels;
   };
   [[nodiscard]] static Readback readViewport(RuntimeApplication& app) {
+    return readTarget(app, *app.overlayViewportTarget_);
+  }
+  [[nodiscard]] static Readback readTarget(RuntimeApplication& app, rhi::RenderTarget& target) {
     using atlantis::rhi::ResourceState;
     REQUIRE(app.device_->waitIdle().isOk());
-    atlantis::rhi::RenderTarget& target = *app.overlayViewportTarget_;
     Readback out{target.extent(), target.format(), {}};
     const std::size_t bytes = static_cast<std::size_t>(out.extent.width) * out.extent.height * 4;
     auto buffer = app.device_->createBuffer({.purpose = atlantis::rhi::BufferPurpose::Readback, .sizeBytes = bytes});
@@ -297,6 +304,91 @@ struct RuntimeSmokeTestAccess {
     out.pixels.assign(pixels, pixels + bytes);
     return out;
   }
+
+#ifdef ATLANTIS_DEFERRED_FRAME
+  [[nodiscard]] static Readback drawHeadlessDeferredFixture(const BootstrapConfig& config,
+                                                            bool expectDeferred) {
+    constexpr rhi::Extent2D extent{320, 180};
+    constexpr auto format = rhi::Format::Rgba8Unorm;
+    // Keep the platform session inactive. Use the same Runtime initialization
+    // and Deferred preparation with an offscreen RenderGraph target.
+    RuntimeApplication app;
+    app.lifecycle_.beginInitializing();
+    REQUIRE(app.initializeSteps(config).isOk());
+    REQUIRE_FALSE(app.platformSession_.isActive());
+    const auto camera = collectActiveCamera(*app.scene_);
+    REQUIRE(camera);
+    const auto matrices = extractCameraMatrices(camera->worldMatrix, camera->camera.fovYRadians,
+                                                 camera->camera.nearZ, camera->camera.farZ, 320.0F / 180.0F);
+    REQUIRE(matrices.isOk());
+    auto renderables = collectRenderables(*app.scene_);
+    for (auto& renderable : renderables) renderable.renderable.materialAsset.reset();
+    const auto items = app.assembleCaptureDrawItems(renderables);
+    REQUIRE_FALSE(items.empty());
+
+    auto depth = app.device_->createTexture({.extent = extent});
+    auto hdr = app.device_->createHdrColorTarget({.extent = extent});
+    auto offscreen = app.device_->createOffscreenTarget({.extent = extent, .format = format, .sampled = true});
+    REQUIRE(depth.isOk());
+    REQUIRE(hdr.isOk());
+    REQUIRE(offscreen.isOk());
+    app.depthTexture_ = std::move(depth.value());
+    auto target = offscreen.value()->acquireTarget();
+    REQUIRE(target.isOk());
+    auto output = app.device_->createPipeline({
+        .vertexShader = {app.outputTransformUnormVertexSpirv_.data(), app.outputTransformUnormVertexSpirv_.size()},
+        .fragmentShader = {app.outputTransformUnormFragmentSpirv_.data(),
+                           app.outputTransformUnormFragmentSpirv_.size()},
+        .vertexInputLayout = app.outputTransformUnormVertexInputLayout_, .colorFormat = format,
+        .pushConstantSizeBytes = 4, .sampledTextureBindingCount = 1,
+        .hasCameraUniformBinding = false, .hasDepthAttachment = false});
+    REQUIRE(output.isOk());
+
+    const bool useDeferred = app.renderPathRequest_ == RenderPath::Deferred &&
+        app.prepareDeferredLive(camera->camera, extent, items, 0, false, false);
+    REQUIRE(useDeferred == expectDeferred);
+    REQUIRE_FALSE(app.deferredLive_.blend);
+    REQUIRE_FALSE(app.deferredLive_.copy);
+    std::optional<renderer::OpaqueProbeInput> deferred;
+    if (useDeferred) {
+      auto& view = app.deferredLive_;
+      deferred.emplace(renderer::OpaqueProbeInput{
+          {view.records[0].get(), view.records[1].get(), view.records[2].get()},
+          *view.resolve, *view.sampler,
+          {inverseProbeRelativeProjection(matrices.value()), {1.0F / 320.0F, 1.0F / 180.0F}},
+          nullptr, nullptr, true});
+    }
+
+    auto* uniforms = static_cast<float*>(app.cameraBuffer_->mappedData());
+    std::memset(uniforms, 0, kCameraUniformBufferSizeBytes);
+    std::copy(matrices.value().view.begin(), matrices.value().view.end(), uniforms);
+    std::copy(matrices.value().projection.begin(), matrices.value().projection.end(), uniforms + 16);
+    auto commands = app.device_->createCommandList();
+    REQUIRE(commands.isOk());
+    auto& color = *target.value();
+    app.renderer_.drawFrame(*commands.value(), color, *app.depthTexture_, *app.cameraBuffer_, items,
+        rhi::ResourceState::ShaderRead, *hdr.value(), *app.fullscreenTriangleVertexBuffer_,
+        *app.fullscreenTriangleIndexBuffer_, *output.value(), *app.outputTransformSampler_,
+        camera->camera.exposureCompensationEv, nullptr, nullptr, *app.shadowMap_, *app.shadowMapSampler_,
+        *app.shadowCastPipeline_, *app.shadowLightSpaceBuffer_, {}, std::nullopt, nullptr, nullptr, nullptr,
+        nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, deferred ? &*deferred : nullptr);
+    REQUIRE(app.device_->submit(std::move(commands.value()), color).isOk());
+    REQUIRE(app.device_->waitIdle().isOk());
+    CHECK_FALSE(app.windowHandle());
+    auto captured = readTarget(app, color);
+    if (useDeferred) {
+      auto temporalCamera = camera->camera;
+      temporalCamera.temporalAntialiasing = true;
+      app.temporal_.valid = true;
+      app.temporal_.sample = 7;
+      CHECK_FALSE(app.prepareDeferredLive(temporalCamera, extent, items, 0, false, false));
+      CHECK_FALSE(app.temporal_.valid);
+      CHECK(app.temporal_.sample == 0);
+      CHECK_FALSE(app.fallbackMaterial_->deferredPipeline());
+    }
+    return captured;
+  }
+#endif
 
   // Plan 0055 M3: the camera view and projection the frame wrote, the
   // uniform's first 32 floats.
@@ -453,6 +545,37 @@ namespace {
 }
 
 }  // namespace
+
+#ifdef ATLANTIS_DEFERRED_FRAME
+TEST_CASE("Runtime Bootstrap renders its Deferred fallback-material view without a platform window",
+          "[runtime][gpu][headless][deferred]") {
+  using atlantis::runtime::RenderPath;
+  auto config = buildSmokeConfig();
+  config.renderPath = RenderPath::Forward;
+  const auto forward = RuntimeSmokeTestAccess::drawHeadlessDeferredFixture(config, false);
+  config.renderPath = RenderPath::Deferred;
+  config.deferredShaderDirectory =
+      (std::filesystem::path(ATLANTIS_RUNTIME_SHADER_DIR).parent_path() / "deferred_opaque_probe").string();
+  const auto deferred = RuntimeSmokeTestAccess::drawHeadlessDeferredFixture(config, true);
+  REQUIRE(deferred.pixels.size() == forward.pixels.size());
+  bool drewSurface = false;
+  int maxRgbDifference = 0;
+  for (std::size_t index = 0; index < forward.pixels.size(); index += 4) {
+    for (std::size_t channel = 0; channel < 3; ++channel) {
+      drewSurface |= forward.pixels[index + channel] != forward.pixels[channel];
+      const int error = std::abs(int{forward.pixels[index + channel]} - int{deferred.pixels[index + channel]});
+      maxRgbDifference = std::max(maxRgbDifference, error);
+    }
+  }
+  CHECK(drewSurface);
+  CHECK(maxRgbDifference <= 1);
+
+  config.deferredShaderDirectory =
+      (std::filesystem::path(config.deferredShaderDirectory) / "withheld").string();
+  const auto refused = RuntimeSmokeTestAccess::drawHeadlessDeferredFixture(config, false);
+  CHECK(std::ranges::equal(refused.pixels, forward.pixels));
+}
+#endif
 
 TEST_CASE("Runtime constructs a window and completes real windowed acquire/draw/submit/present frames",
           "[runtime][gpu]") {

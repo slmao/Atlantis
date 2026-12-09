@@ -1,0 +1,1021 @@
+{
+  "runtime_sha": "d9c5209ff0b2bb231e036fec6ef61904fe6d3714988abc89736aff68a0d74722",
+  "materials": {
+    "standard": "1542b95d-74b5-48ba-82be-eddbe2843129",
+    "clearcoat": "b102bc2b-536d-49f5-9d4c-0e893f16768e",
+    "sheen": "2b89a85e-faeb-4482-a937-a98990ee406b",
+    "anisotropic": "09b1bb91-0148-4a8f-bf85-b34117ca69e8",
+    "lit": "240f8179-88aa-4b20-bd32-2a0c116abc30",
+    "unlit": "c7d07982-6005-4106-8c04-9aa5d48b40b4"
+  },
+  "cases": [
+    {
+      "arm": "standard-first",
+      "material": "clearcoat",
+      "case": "standard-front",
+      "pixel": [
+        101,
+        143
+      ],
+      "forward": [
+        59,
+        9,
+        12
+      ],
+      "deferred": [
+        59,
+        9,
+        12
+      ],
+      "expected": [
+        59,
+        9,
+        12
+      ],
+      "f_reference": 0,
+      "d_reference": 0,
+      "forward_deferred": 0
+    },
+    {
+      "arm": "standard-first",
+      "material": "sheen",
+      "case": "standard-front",
+      "pixel": [
+        241,
+        143
+      ],
+      "forward": [
+        58,
+        9,
+        11
+      ],
+      "deferred": [
+        58,
+        9,
+        11
+      ],
+      "expected": [
+        58,
+        9,
+        11
+      ],
+      "f_reference": 0,
+      "d_reference": 0,
+      "forward_deferred": 0
+    },
+    {
+      "arm": "standard-first",
+      "material": "anisotropic",
+      "case": "standard-front",
+      "pixel": [
+        380,
+        143
+      ],
+      "forward": [
+        57,
+        9,
+        11
+      ],
+      "deferred": [
+        57,
+        9,
+        11
+      ],
+      "expected": [
+        57,
+        9,
+        11
+      ],
+      "f_reference": 0,
+      "d_reference": 1,
+      "forward_deferred": 1
+    },
+    {
+      "arm": "standard-first",
+      "material": "lit",
+      "case": "standard-front",
+      "pixel": [
+        520,
+        143
+      ],
+      "forward": [
+        66,
+        70,
+        78
+      ],
+      "deferred": [
+        66,
+        70,
+        78
+      ],
+      "expected": [
+        66,
+        70,
+        78
+      ],
+      "f_reference": 0,
+      "d_reference": 0,
+      "forward_deferred": 0
+    },
+    {
+      "arm": "standard-first",
+      "material": "unlit",
+      "case": "standard-front",
+      "pixel": [
+        659,
+        143
+      ],
+      "forward": [
+        65,
+        69,
+        76
+      ],
+      "deferred": [
+        65,
+        69,
+        76
+      ],
+      "expected": [
+        65,
+        69,
+        76
+      ],
+      "f_reference": 0,
+      "d_reference": 0,
+      "forward_deferred": 0
+    },
+    {
+      "arm": "standard-first",
+      "material": "fallback",
+      "case": "standard-front",
+      "pixel": [
+        799,
+        143
+      ],
+      "forward": [
+        64,
+        67,
+        75
+      ],
+      "deferred": [
+        64,
+        67,
+        75
+      ],
+      "expected": [
+        64,
+        67,
+        75
+      ],
+      "f_reference": 0,
+      "d_reference": 0,
+      "forward_deferred": 0
+    },
+    {
+      "arm": "standard-first",
+      "material": "clearcoat",
+      "case": "coincident",
+      "pixel": [
+        117,
+        300
+      ],
+      "forward": [
+        60,
+        35,
+        41
+      ],
+      "deferred": [
+        60,
+        35,
+        41
+      ],
+      "expected": [
+        60,
+        35,
+        41
+      ],
+      "f_reference": 0,
+      "d_reference": 0,
+      "forward_deferred": 0
+    },
+    {
+      "arm": "standard-first",
+      "material": "sheen",
+      "case": "coincident",
+      "pixel": [
+        250,
+        300
+      ],
+      "forward": [
+        59,
+        34,
+        40
+      ],
+      "deferred": [
+        59,
+        34,
+        40
+      ],
+      "expected": [
+        59,
+        34,
+        40
+      ],
+      "f_reference": 0,
+      "d_reference": 1,
+      "forward_deferred": 1
+    },
+    {
+      "arm": "standard-first",
+      "material": "anisotropic",
+      "case": "coincident",
+      "pixel": [
+        383,
+        300
+      ],
+      "forward": [
+        58,
+        34,
+        39
+      ],
+      "deferred": [
+        58,
+        34,
+        39
+      ],
+      "expected": [
+        58,
+        34,
+        39
+      ],
+      "f_reference": 0,
+      "d_reference": 0,
+      "forward_deferred": 0
+    },
+    {
+      "arm": "standard-first",
+      "material": "lit",
+      "case": "coincident",
+      "pixel": [
+        517,
+        300
+      ],
+      "forward": [
+        62,
+        62,
+        70
+      ],
+      "deferred": [
+        62,
+        62,
+        70
+      ],
+      "expected": [
+        62,
+        62,
+        70
+      ],
+      "f_reference": 0,
+      "d_reference": 0,
+      "forward_deferred": 0
+    },
+    {
+      "arm": "standard-first",
+      "material": "unlit",
+      "case": "coincident",
+      "pixel": [
+        650,
+        300
+      ],
+      "forward": [
+        61,
+        60,
+        68
+      ],
+      "deferred": [
+        61,
+        60,
+        68
+      ],
+      "expected": [
+        61,
+        60,
+        68
+      ],
+      "f_reference": 0,
+      "d_reference": 1,
+      "forward_deferred": 1
+    },
+    {
+      "arm": "standard-first",
+      "material": "fallback",
+      "case": "coincident",
+      "pixel": [
+        783,
+        300
+      ],
+      "forward": [
+        59,
+        59,
+        66
+      ],
+      "deferred": [
+        59,
+        59,
+        66
+      ],
+      "expected": [
+        59,
+        59,
+        66
+      ],
+      "f_reference": 0,
+      "d_reference": 1,
+      "forward_deferred": 1
+    },
+    {
+      "arm": "standard-first",
+      "material": "clearcoat",
+      "case": "passthrough-front",
+      "pixel": [
+        101,
+        457
+      ],
+      "forward": [
+        13,
+        15,
+        21
+      ],
+      "deferred": [
+        13,
+        15,
+        21
+      ],
+      "expected": [
+        13,
+        15,
+        21
+      ],
+      "f_reference": 0,
+      "d_reference": 0,
+      "forward_deferred": 0
+    },
+    {
+      "arm": "standard-first",
+      "material": "sheen",
+      "case": "passthrough-front",
+      "pixel": [
+        241,
+        457
+      ],
+      "forward": [
+        51,
+        28,
+        39
+      ],
+      "deferred": [
+        51,
+        28,
+        39
+      ],
+      "expected": [
+        51,
+        28,
+        39
+      ],
+      "f_reference": 0,
+      "d_reference": 0,
+      "forward_deferred": 0
+    },
+    {
+      "arm": "standard-first",
+      "material": "anisotropic",
+      "case": "passthrough-front",
+      "pixel": [
+        380,
+        457
+      ],
+      "forward": [
+        33,
+        20,
+        12
+      ],
+      "deferred": [
+        33,
+        20,
+        12
+      ],
+      "expected": [
+        33,
+        20,
+        12
+      ],
+      "f_reference": 0,
+      "d_reference": 0,
+      "forward_deferred": 0
+    },
+    {
+      "arm": "standard-first",
+      "material": "lit",
+      "case": "passthrough-front",
+      "pixel": [
+        520,
+        457
+      ],
+      "forward": [
+        0,
+        0,
+        0
+      ],
+      "deferred": [
+        0,
+        0,
+        0
+      ],
+      "expected": [
+        0,
+        0,
+        0
+      ],
+      "f_reference": 0,
+      "d_reference": 0,
+      "forward_deferred": 0
+    },
+    {
+      "arm": "standard-first",
+      "material": "unlit",
+      "case": "passthrough-front",
+      "pixel": [
+        659,
+        457
+      ],
+      "forward": [
+        181,
+        103,
+        103
+      ],
+      "deferred": [
+        181,
+        103,
+        103
+      ],
+      "expected": [
+        181,
+        103,
+        103
+      ],
+      "f_reference": 0,
+      "d_reference": 0,
+      "forward_deferred": 0
+    },
+    {
+      "arm": "standard-first",
+      "material": "fallback",
+      "case": "passthrough-front",
+      "pixel": [
+        799,
+        457
+      ],
+      "forward": [
+        188,
+        188,
+        188
+      ],
+      "deferred": [
+        188,
+        188,
+        188
+      ],
+      "expected": [
+        188,
+        188,
+        188
+      ],
+      "f_reference": 0,
+      "d_reference": 0,
+      "forward_deferred": 0
+    },
+    {
+      "arm": "passthrough-first",
+      "material": "clearcoat",
+      "case": "standard-front",
+      "pixel": [
+        101,
+        143
+      ],
+      "forward": [
+        59,
+        9,
+        12
+      ],
+      "deferred": [
+        59,
+        9,
+        12
+      ],
+      "expected": [
+        59,
+        9,
+        12
+      ],
+      "f_reference": 0,
+      "d_reference": 0,
+      "forward_deferred": 0
+    },
+    {
+      "arm": "passthrough-first",
+      "material": "sheen",
+      "case": "standard-front",
+      "pixel": [
+        241,
+        143
+      ],
+      "forward": [
+        58,
+        9,
+        11
+      ],
+      "deferred": [
+        58,
+        9,
+        11
+      ],
+      "expected": [
+        58,
+        9,
+        11
+      ],
+      "f_reference": 0,
+      "d_reference": 0,
+      "forward_deferred": 0
+    },
+    {
+      "arm": "passthrough-first",
+      "material": "anisotropic",
+      "case": "standard-front",
+      "pixel": [
+        380,
+        143
+      ],
+      "forward": [
+        57,
+        9,
+        11
+      ],
+      "deferred": [
+        57,
+        9,
+        11
+      ],
+      "expected": [
+        57,
+        9,
+        11
+      ],
+      "f_reference": 0,
+      "d_reference": 1,
+      "forward_deferred": 1
+    },
+    {
+      "arm": "passthrough-first",
+      "material": "lit",
+      "case": "standard-front",
+      "pixel": [
+        520,
+        143
+      ],
+      "forward": [
+        66,
+        70,
+        78
+      ],
+      "deferred": [
+        66,
+        70,
+        78
+      ],
+      "expected": [
+        66,
+        70,
+        78
+      ],
+      "f_reference": 0,
+      "d_reference": 0,
+      "forward_deferred": 0
+    },
+    {
+      "arm": "passthrough-first",
+      "material": "unlit",
+      "case": "standard-front",
+      "pixel": [
+        659,
+        143
+      ],
+      "forward": [
+        65,
+        69,
+        76
+      ],
+      "deferred": [
+        65,
+        69,
+        76
+      ],
+      "expected": [
+        65,
+        69,
+        76
+      ],
+      "f_reference": 0,
+      "d_reference": 0,
+      "forward_deferred": 0
+    },
+    {
+      "arm": "passthrough-first",
+      "material": "fallback",
+      "case": "standard-front",
+      "pixel": [
+        799,
+        143
+      ],
+      "forward": [
+        64,
+        67,
+        75
+      ],
+      "deferred": [
+        64,
+        67,
+        75
+      ],
+      "expected": [
+        64,
+        67,
+        75
+      ],
+      "f_reference": 0,
+      "d_reference": 0,
+      "forward_deferred": 0
+    },
+    {
+      "arm": "passthrough-first",
+      "material": "clearcoat",
+      "case": "coincident",
+      "pixel": [
+        117,
+        300
+      ],
+      "forward": [
+        10,
+        13,
+        16
+      ],
+      "deferred": [
+        10,
+        13,
+        16
+      ],
+      "expected": [
+        10,
+        13,
+        16
+      ],
+      "f_reference": 0,
+      "d_reference": 0,
+      "forward_deferred": 0
+    },
+    {
+      "arm": "passthrough-first",
+      "material": "sheen",
+      "case": "coincident",
+      "pixel": [
+        250,
+        300
+      ],
+      "forward": [
+        46,
+        14,
+        20
+      ],
+      "deferred": [
+        46,
+        14,
+        20
+      ],
+      "expected": [
+        46,
+        14,
+        20
+      ],
+      "f_reference": 0,
+      "d_reference": 0,
+      "forward_deferred": 0
+    },
+    {
+      "arm": "passthrough-first",
+      "material": "anisotropic",
+      "case": "coincident",
+      "pixel": [
+        383,
+        300
+      ],
+      "forward": [
+        39,
+        29,
+        22
+      ],
+      "deferred": [
+        39,
+        29,
+        22
+      ],
+      "expected": [
+        39,
+        29,
+        22
+      ],
+      "f_reference": 0,
+      "d_reference": 0,
+      "forward_deferred": 0
+    },
+    {
+      "arm": "passthrough-first",
+      "material": "lit",
+      "case": "coincident",
+      "pixel": [
+        517,
+        300
+      ],
+      "forward": [
+        0,
+        0,
+        0
+      ],
+      "deferred": [
+        0,
+        0,
+        0
+      ],
+      "expected": [
+        0,
+        0,
+        0
+      ],
+      "f_reference": 0,
+      "d_reference": 0,
+      "forward_deferred": 0
+    },
+    {
+      "arm": "passthrough-first",
+      "material": "unlit",
+      "case": "coincident",
+      "pixel": [
+        650,
+        300
+      ],
+      "forward": [
+        186,
+        179,
+        179
+      ],
+      "deferred": [
+        186,
+        179,
+        179
+      ],
+      "expected": [
+        186,
+        179,
+        179
+      ],
+      "f_reference": 0,
+      "d_reference": 0,
+      "forward_deferred": 0
+    },
+    {
+      "arm": "passthrough-first",
+      "material": "fallback",
+      "case": "coincident",
+      "pixel": [
+        783,
+        300
+      ],
+      "forward": [
+        188,
+        188,
+        188
+      ],
+      "deferred": [
+        188,
+        188,
+        188
+      ],
+      "expected": [
+        188,
+        188,
+        188
+      ],
+      "f_reference": 0,
+      "d_reference": 0,
+      "forward_deferred": 0
+    },
+    {
+      "arm": "passthrough-first",
+      "material": "clearcoat",
+      "case": "passthrough-front",
+      "pixel": [
+        101,
+        457
+      ],
+      "forward": [
+        13,
+        15,
+        21
+      ],
+      "deferred": [
+        13,
+        15,
+        21
+      ],
+      "expected": [
+        13,
+        15,
+        21
+      ],
+      "f_reference": 0,
+      "d_reference": 0,
+      "forward_deferred": 0
+    },
+    {
+      "arm": "passthrough-first",
+      "material": "sheen",
+      "case": "passthrough-front",
+      "pixel": [
+        241,
+        457
+      ],
+      "forward": [
+        51,
+        28,
+        39
+      ],
+      "deferred": [
+        51,
+        28,
+        39
+      ],
+      "expected": [
+        51,
+        28,
+        39
+      ],
+      "f_reference": 0,
+      "d_reference": 0,
+      "forward_deferred": 0
+    },
+    {
+      "arm": "passthrough-first",
+      "material": "anisotropic",
+      "case": "passthrough-front",
+      "pixel": [
+        380,
+        457
+      ],
+      "forward": [
+        33,
+        20,
+        12
+      ],
+      "deferred": [
+        33,
+        20,
+        12
+      ],
+      "expected": [
+        33,
+        20,
+        12
+      ],
+      "f_reference": 0,
+      "d_reference": 0,
+      "forward_deferred": 0
+    },
+    {
+      "arm": "passthrough-first",
+      "material": "lit",
+      "case": "passthrough-front",
+      "pixel": [
+        520,
+        457
+      ],
+      "forward": [
+        0,
+        0,
+        0
+      ],
+      "deferred": [
+        0,
+        0,
+        0
+      ],
+      "expected": [
+        0,
+        0,
+        0
+      ],
+      "f_reference": 0,
+      "d_reference": 0,
+      "forward_deferred": 0
+    },
+    {
+      "arm": "passthrough-first",
+      "material": "unlit",
+      "case": "passthrough-front",
+      "pixel": [
+        659,
+        457
+      ],
+      "forward": [
+        181,
+        103,
+        103
+      ],
+      "deferred": [
+        181,
+        103,
+        103
+      ],
+      "expected": [
+        181,
+        103,
+        103
+      ],
+      "f_reference": 0,
+      "d_reference": 0,
+      "forward_deferred": 0
+    },
+    {
+      "arm": "passthrough-first",
+      "material": "fallback",
+      "case": "passthrough-front",
+      "pixel": [
+        799,
+        457
+      ],
+      "forward": [
+        188,
+        188,
+        188
+      ],
+      "deferred": [
+        188,
+        188,
+        188
+      ],
+      "expected": [
+        188,
+        188,
+        188
+      ],
+      "f_reference": 0,
+      "d_reference": 0,
+      "forward_deferred": 0
+    }
+  ],
+  "launch": {
+    "standard-first": {
+      "fixture_sha": "b4238532991b5b6d928749b21302b3b58e5847f505af2ed9ba51dda6b8de224c",
+      "forward": [
+        "view=live extent=1904x990 requested=forward effective=forward reason=explicit-forward extra_bytes=0"
+      ],
+      "deferred": [
+        "view=live extent=1904x990 requested=deferred effective=deferred reason=admitted extra_bytes=47382528",
+        "view=live extent=900x600 requested=deferred effective=deferred reason=admitted extra_bytes=15826944",
+        "view=capture extent=900x600 requested=deferred effective=deferred reason=admitted extra_bytes=44151984"
+      ]
+    },
+    "passthrough-first": {
+      "fixture_sha": "aa792e520c3d148bbb2d38e71393007cd055bd3902ce1124fbf66ea47b6a9dda",
+      "forward": [
+        "view=live extent=1904x990 requested=forward effective=forward reason=explicit-forward extra_bytes=0"
+      ],
+      "deferred": [
+        "view=live extent=1904x990 requested=deferred effective=deferred reason=admitted extra_bytes=47382528",
+        "view=live extent=900x600 requested=deferred effective=deferred reason=admitted extra_bytes=15826944",
+        "view=capture extent=900x600 requested=deferred effective=deferred reason=admitted extra_bytes=44151984"
+      ]
+    },
+    "expected-standard-first": {
+      "fixture_sha": "ba14322d2ce47942ccef6fcf3959d4015e2b8f84291d18d65a6195ff74ded110",
+      "forward": [
+        "view=live extent=1904x990 requested=forward effective=forward reason=explicit-forward extra_bytes=0"
+      ]
+    },
+    "expected-passthrough-first": {
+      "fixture_sha": "c90629fc48a07297d2e2aba56bb6ca7d6283d8457a20f3f027f7d37949ccd4f5",
+      "forward": [
+        "view=live extent=1904x990 requested=forward effective=forward reason=explicit-forward extra_bytes=0"
+      ]
+    }
+  }
+}

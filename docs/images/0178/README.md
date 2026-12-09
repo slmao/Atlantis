@@ -59,6 +59,20 @@ The independent default Forward Windows gate returned **FAIL**, exit 4, after it
 
 ## Review
 
-Pending maintainer image review and disposition of the Windows formal gate FAIL. The remaining verification items are listed in the implementation PR. Maintainers own the merge decision.
+The user confirmed the published 02, 04 and 48-light image comparisons on December 10, 2026. The implementation PR records the human image review as passed. Disposition of the Windows formal gate FAIL still requires a maintainer decision.
+
+## Continued Windows verification
+
+The Runtime GPU harness initializes the approved Bootstrap configuration without a Platform session, renders the same fallback-material geometry with Forward and Deferred on an offscreen target, and reads back RGB. The 320×180 check passed 78 assertions with Vulkan Validation Layers. It covers the admitted view, a missing resolve variant that reproduces the Forward bytes, and TAA history invalidation and material restoration on return to Forward. Its first run found a test-owned RenderTarget lifetime error. The fixture now keeps the target local and releases it before Device teardown. [Headless receipts](headless-supplement.json).
+
+In the 04 authoring fixture at 1280×720, minimize did not create another admitted view. Changing TAA in the active camera switched the effective path from Deferred to Forward and back. The Off image returned byte-for-byte. The TAA setting and its screenshot survived saving and reopening, then turning TAA Off reproduced the original again. [History and reopen receipt](history-and-reopen.json).
+
+The Windows Editor's **Open Here** kept the same top-level Editor window, launched a fresh child Runtime for the saved scene from its verified build, and passed `--render-path deferred`. Both the initial and replacement children admitted Deferred with Vulkan Validation Layers loaded and no validation errors. The switch used the retained build without running CMake again. [Editor switch receipt](editor-switch.json).
+
+The two-color Blend fixture puts the two surfaces at the same distance with alpha 0.70 and 0.45. Reversing order changes the shared witness from RGB8 (55, 64, 85) to (63, 93, 72); an opaque foreground object changes it to (173, 132, 132). Forward and Deferred agree at all three witnesses. [Equal-distance order and occlusion](blend-order.json).
+
+The depth ownership fixture places standard PBR and each passthrough family in each nearer position and at equal depth, in both submission orders. Clearcoat, sheen, anisotropy, lit, unlit and fallback agree at all 36 center witnesses. The maximum delta in the surrounding 5×5 areas is one RGB8 code. The separate Mask captures show matching D32 across the frame. Alpha 0.25 leaves clear depth and class 0, while alpha 0.50 and 0.75 write identical covered depth and class 1. [Depth ownership](material-order.json) · [Mask cutoff events and buffers](mask-cutoff.json).
+
+The follow-up work changes tests and evidence only. The shipped Runtime, shaders and gate policy inputs used for the 30 paired timings and the formal gate remain the same. Slice 2A's prior formal run reported 2.0841 ms CPU active, 1.3581 ms in RenderGraph and 1.4059 ms in Renderer against the same archived baseline. The 2B readings are 2.2356, 1.3810 and 1.4191 ms. RenderGraph and Renderer are nested scopes. Static inspection confirms the default launch does not enter Deferred view preparation or material exchange. The measurements do not isolate the additional CPU work to a single scope or change. [Slice 2A raw gate](../0177/windows-gate.json) · [Slice 2B raw gate](windows-gate.json).
 
 Raw Windows evidence is under `D:/bistro-deferred-frame`. The six principal `.rdc` paths and stage descriptors are in [captures.json](captures.json). Candidate builds and binaries are in `D:/a178b`.
