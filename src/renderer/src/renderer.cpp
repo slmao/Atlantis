@@ -2,7 +2,7 @@
 #include <atlantis/renderer/bloom.h>
 #include <atlantis/renderer/renderer.h>
 
-#ifdef ATLANTIS_OPAQUE_PROBE
+#if defined(ATLANTIS_OPAQUE_PROBE) || defined(ATLANTIS_DEFERRED_FRAME)
 #include "deferred_opaque_probe.h"
 #endif
 
@@ -219,7 +219,7 @@ constexpr atlantis::rhi::ClearColorValue kBackgroundClearColor{0.05f, 0.05f, 0.0
   return computeDrawOrder(sortInputs, cameraWorldPosition);
 }
 
-enum class DrawView { Main, MainWithPlanar, Reflected };
+enum class DrawView { Main, MainWithPlanar, Reflected, DeferredPassthrough };
 
 struct AmbientOcclusionDrawBinding {
   const AmbientOcclusionInput& input;
@@ -235,7 +235,8 @@ void drawOne(rhi::CommandList& cmd, const DrawItem& item, rhi::Buffer& cameraUni
   static_assert(sizeof...(AoBinding) <= 1);
   bool receivesPlanar = false;
   if constexpr (view == DrawView::MainWithPlanar) receivesPlanar = item.planarReceiver;
-  const bool receivesLocalShadow = localShadow && item.localShadowPipeline && !receivesPlanar;
+  const bool receivesLocalShadow = localShadow && !receivesPlanar &&
+      (view == DrawView::DeferredPassthrough ? item.material->isLitTextured() : item.localShadowPipeline != nullptr);
   if constexpr (view == DrawView::Reflected) {
     cmd.bindPipeline(item.planarProducerPipeline ? *item.planarProducerPipeline : item.material->pipeline());
   } else {
@@ -246,13 +247,15 @@ void drawOne(rhi::CommandList& cmd, const DrawItem& item, rhi::Buffer& cameraUni
       if (ao.receiver.pipeline && !receivesPlanar) pipeline = ao.receiver.pipeline;
     }
     if constexpr (diffuseGi) pipeline = giPipeline;
+    if constexpr (view == DrawView::DeferredPassthrough) pipeline = &item.material->pipeline();
     cmd.bindPipeline(*pipeline);
   }
   cmd.bindVertexBuffer(item.mesh->vertexBuffer());
   cmd.bindIndexBuffer(item.mesh->indexBuffer());
   cmd.bindUniformBuffer(receivesPlanar ? planar->receiverCamera : cameraUniformBuffer);
   if (receivesPlanar) cmd.bindTexture(planar->textureBinding, planar->color, planar->sampler);
-  if (receivesLocalShadow) cmd.bindTexture(item.localShadowBinding, localShadow->atlas, localShadow->sampler);
+  if (receivesLocalShadow)
+    cmd.bindTexture(view == DrawView::DeferredPassthrough ? 2U : item.localShadowBinding, localShadow->atlas, localShadow->sampler);
   if constexpr (sizeof...(AoBinding) != 0) {
     const auto& ao = (aoBinding, ...);
     if (ao.receiver.pipeline && !receivesPlanar) {
@@ -446,7 +449,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
                           const TemporalAntialiasingInput* temporal,
                           const ScreenSpaceDiffuseGiInput* diffuseGi, const LookLutOutput* lookLut,
                           const DepthOfFieldInput* depthOfField
-#ifdef ATLANTIS_OPAQUE_PROBE
+#if defined(ATLANTIS_OPAQUE_PROBE) || defined(ATLANTIS_DEFERRED_FRAME)
                           , const OpaqueProbeInput* opaqueProbe
 #endif
                           ) {
@@ -515,7 +518,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
     }
   });
 
-#ifdef ATLANTIS_OPAQUE_PROBE
+#if defined(ATLANTIS_OPAQUE_PROBE) || defined(ATLANTIS_DEFERRED_FRAME)
   const auto drawPass = builder.declarePass(opaqueProbe ? "OpaqueRecords" : "draw");
   if (!opaqueProbe)
 #else
@@ -525,12 +528,12 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
   builder.writes(drawPass, depthResource, atlantis::rhi::ResourceState::DepthAttachmentReadWrite);
   builder.reads(drawPass, shadowMapResource, atlantis::rhi::ResourceState::ShaderRead);
   std::size_t bloomResourceBase = 4;
-#ifdef ATLANTIS_OPAQUE_PROBE
+#if defined(ATLANTIS_OPAQUE_PROBE) || defined(ATLANTIS_DEFERRED_FRAME)
   std::optional<render_graph::ResourceHandle> opaqueProbeAtlas;
 #endif
   if (localShadow) {
     const auto atlas = builder.declareResource("point_shadow_atlas");
-#ifdef ATLANTIS_OPAQUE_PROBE
+#if defined(ATLANTIS_OPAQUE_PROBE) || defined(ATLANTIS_DEFERRED_FRAME)
     opaqueProbeAtlas = atlas;
 #endif
     const auto pass = builder.declarePass("point_shadow");
@@ -539,7 +542,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
     builder.setExecute(pass, [localShadow](rhi::CommandList& cmd) { drawLocalShadow(*localShadow, cmd); });
     ++bloomResourceBase;
   }
-#ifdef ATLANTIS_OPAQUE_PROBE
+#if defined(ATLANTIS_OPAQUE_PROBE) || defined(ATLANTIS_DEFERRED_FRAME)
   const std::size_t opaqueProbeResourceBase = bloomResourceBase;
   if (opaqueProbe) {
     const auto resolve = builder.declarePass("DeferredResolve");
@@ -683,14 +686,28 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
       else record.template operator()<DrawView::Main, false>(nullptr);
     }
   };
-#ifdef ATLANTIS_OPAQUE_PROBE
+#if defined(ATLANTIS_OPAQUE_PROBE) || defined(ATLANTIS_DEFERRED_FRAME)
   if (opaqueProbe) {
     builder.setExecute(drawPass, [&](rhi::CommandList& cmd) {
-      recordOpaqueMaterials(cmd, cameraUniformBuffer, drawItems, drawOrder);
+      if (!opaqueProbe->mixedMaterials) {
+        recordOpaqueMaterials(cmd, cameraUniformBuffer, drawItems, drawOrder);
+        return;
+      }
+      for (const auto index : drawOrder) {
+        const auto& item = drawItems[index];
+        if (isBlended(item)) break;
+        if (item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrDirectLit) {
+          recordOpaqueMaterial(cmd, cameraUniformBuffer, item);
+        } else {
+          drawOne<DrawView::DeferredPassthrough>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap,
+                                                shadowMapSampler, localShadow, nullptr, nullptr);
+        }
+      }
     });
-  } else {
-    builder.setExecute(drawPass, [recordScene](rhi::CommandList& cmd) { recordScene.template operator()<true>(cmd); });
-  }
+  } else
+#endif
+#ifdef ATLANTIS_OPAQUE_PROBE
+  builder.setExecute(drawPass, [recordScene](rhi::CommandList& cmd) { recordScene.template operator()<true>(cmd); });
 #else
   if (diffuseGi)
     builder.setExecute(drawPass, [recordScene](rhi::CommandList& cmd) { recordScene.template operator()<true, true>(cmd); });
@@ -715,6 +732,37 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
                                 shadowMapSampler, localShadow, nullptr, nullptr);
     }
   };
+#ifdef ATLANTIS_DEFERRED_FRAME
+  const auto deferredBlendResource = bloomResourceBase;
+  if (opaqueProbe && opaqueProbe->blendTarget) {
+    const auto afterBlend = builder.declareResource("deferred_blend_hdr");
+    const auto blend = builder.declarePass("DeferredBlend");
+    builder.reads(blend, hdrResource, rhi::ResourceState::ShaderRead);
+    builder.reads(blend, depthResource, rhi::ResourceState::DepthAttachmentReadOnly);
+    builder.reads(blend, shadowMapResource, rhi::ResourceState::ShaderRead);
+    if (opaqueProbeAtlas) builder.reads(blend, *opaqueProbeAtlas, rhi::ResourceState::ShaderRead);
+    builder.writes(blend, afterBlend, rhi::ResourceState::ColorAttachmentOutput);
+    builder.setExecute(blend, [&, drawBlends](rhi::CommandList& cmd) {
+      {
+#if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
+        ATL_PROFILE_GPU_SCOPE(cmd, "Deferred HDR copy");
+#endif
+        cmd.bindPipeline(*opaqueProbe->blendCopy);
+        cmd.bindTexture(0, hdrColorTarget, opaqueProbe->recordSampler);
+        cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
+        cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
+        cmd.drawIndexed(3);
+      }
+#if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
+      ATL_PROFILE_GPU_SCOPE(cmd, "Deferred transparent draws");
+#endif
+      drawBlends(cmd);
+    });
+    postResource = afterBlend;
+    postColor = opaqueProbe->blendTarget;
+    ++bloomResourceBase;
+  }
+#endif
   const auto diffuseGiResourceBase = bloomResourceBase;
   if (diffuseGi) {
     const auto diffuseResponse = builder.declareResource("ssgi_diffuse_response");
@@ -1020,7 +1068,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
     bindings.push_back({.resource = compileResult.value().resourceAt(4),
                         .depthClear = 1.0f, .shadowMap = &localShadow->atlas, .finalState = std::nullopt});
   }
-#ifdef ATLANTIS_OPAQUE_PROBE
+#if defined(ATLANTIS_OPAQUE_PROBE) || defined(ATLANTIS_DEFERRED_FRAME)
   if (opaqueProbe) {
     for (std::size_t i = 0; i < opaqueProbe->records.size(); ++i) {
       bindings.push_back({.resource = compileResult.value().resourceAt(opaqueProbeResourceBase + i),
@@ -1043,6 +1091,12 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
     bindings.push_back({.resource = compileResult.value().resourceAt(aoResourceBase + 2),
                         .target = &ambientOcclusion->visibility, .finalState = std::nullopt});
   }
+#ifdef ATLANTIS_DEFERRED_FRAME
+  if (opaqueProbe && opaqueProbe->blendTarget) {
+    bindings.push_back({.resource = compileResult.value().resourceAt(deferredBlendResource),
+                        .hdrColorTarget = opaqueProbe->blendTarget, .finalState = std::nullopt});
+  }
+#endif
   if (diffuseGi) {
     const std::array images{&diffuseGi->response, &diffuseGi->fallback, &diffuseGi->trace, &diffuseGi->composition};
     for (std::size_t i = 0; i < images.size(); ++i) {

@@ -454,3 +454,11 @@ if(WIN32 AND ATLANTIS_BUILD_TESTS AND ATLANTIS_bistro_scene_TARGET)
     ATLANTIS_OPAQUE_PROBE_SHADER_DIR="${CMAKE_BINARY_DIR}/shaders/deferred_opaque_probe")
   add_dependencies(atlantis_deferred_opaque_probe atlantis_runtime)
 endif()
+
+if(WIN32)
+  include(deferred_frame_shaders.cmake)
+  target_sources(atlantis_runtime_host PRIVATE src/deferred_frame.cpp)
+  target_include_directories(atlantis_runtime_host PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../renderer/src")
+  target_compile_definitions(atlantis_runtime PRIVATE
+    ATLANTIS_DEFERRED_SHADER_DIR="${CMAKE_BINARY_DIR}/shaders/deferred_opaque_probe")
+endif()

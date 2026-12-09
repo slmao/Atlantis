@@ -1,0 +1,108 @@
+{
+  "blue-green": {
+    "source_sha256": "358de14930e33d8d110cc8b7c80dcf9997da49fca7be12be953088ef08154470",
+    "route": {
+      "forward": [
+        "view=live extent=1904x990 requested=forward effective=forward reason=explicit-forward extra_bytes=0"
+      ],
+      "deferred": [
+        "view=live extent=1904x990 requested=deferred effective=deferred reason=admitted extra_bytes=63176704",
+        "view=live extent=640x360 requested=deferred effective=deferred reason=admitted extra_bytes=7929856",
+        "view=capture extent=640x360 requested=deferred effective=deferred reason=admitted extra_bytes=23491760"
+      ]
+    },
+    "p99": 0.0,
+    "max": 1,
+    "witness_xy": [
+      320,
+      186
+    ],
+    "witness_forward": [
+      55,
+      64,
+      85
+    ],
+    "witness_deferred": [
+      55,
+      64,
+      85
+    ]
+  },
+  "green-blue": {
+    "source_sha256": "4c8ab0167b35e6cdd80385039eb673956e45bfff16cf24f47eb69967f18f66bf",
+    "route": {
+      "forward": [
+        "view=live extent=1904x990 requested=forward effective=forward reason=explicit-forward extra_bytes=0"
+      ],
+      "deferred": [
+        "view=live extent=1904x990 requested=deferred effective=deferred reason=admitted extra_bytes=63176704",
+        "view=live extent=640x360 requested=deferred effective=deferred reason=admitted extra_bytes=7929856",
+        "view=capture extent=640x360 requested=deferred effective=deferred reason=admitted extra_bytes=23491760"
+      ]
+    },
+    "p99": 0.0,
+    "max": 1,
+    "witness_xy": [
+      320,
+      186
+    ],
+    "witness_forward": [
+      63,
+      93,
+      72
+    ],
+    "witness_deferred": [
+      63,
+      93,
+      72
+    ]
+  },
+  "opaque-in-front": {
+    "source_sha256": "5679fc5b19598195bb79fbc64dd5d36c624b6e83ebea93f2c07bf351e1f0e0cb",
+    "route": {
+      "forward": [
+        "view=live extent=1904x990 requested=forward effective=forward reason=explicit-forward extra_bytes=0"
+      ],
+      "deferred": [
+        "view=live extent=1904x990 requested=deferred effective=deferred reason=admitted extra_bytes=63176704",
+        "view=live extent=640x360 requested=deferred effective=deferred reason=admitted extra_bytes=7929856",
+        "view=capture extent=640x360 requested=deferred effective=deferred reason=admitted extra_bytes=23491760"
+      ]
+    },
+    "p99": 0.0,
+    "max": 3,
+    "witness_xy": [
+      320,
+      186
+    ],
+    "witness_forward": [
+      173,
+      132,
+      132
+    ],
+    "witness_deferred": [
+      173,
+      132,
+      132
+    ]
+  },
+  "controls": {
+    "order_changed_pixels": {
+      "forward": 11736,
+      "deferred": 11741
+    },
+    "occluder_changed_pixels": {
+      "forward": 5841,
+      "deferred": 5841
+    },
+    "runtime_sha256": "d9c5209ff0b2bb231e036fec6ef61904fe6d3714988abc89736aff68a0d74722",
+    "alpha": {
+      "blue": 0.7,
+      "green": 0.45
+    },
+    "extent": [
+      640,
+      360
+    ]
+  }
+}

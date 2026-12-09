@@ -1,0 +1,86 @@
+{
+  "exit": 0,
+  "checks": [
+    {
+      "Name": "native 100% DPI",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "Editor child preserves Deferred initial",
+      "Ok": true,
+      "Detail": "Runtime PID 5800, log C:\\Users\\Administrator\\AppData\\Local\\Temp\\atlantis_editor\\20261210-010713-be4892\\runtime.log"
+    },
+    {
+      "Name": "explicit Build available for workspace_a_0160",
+      "Ok": true,
+      "Detail": "No verified build for this scene in the current window. Build again."
+    },
+    {
+      "Name": "complete durable build receipt for workspace_a_0160",
+      "Ok": true,
+      "Detail": "Succeeded: Previous build verified\nScene: workspace_a_0160\nVisual Studio 18 2026 · x64 · Debug\nManaged root: (none)\nBuild directory: C:\\Users\\Administrator\\AppData\\Local\\AtlB\\a\\42DD42D00877C151\nLog: C:\\Users\\Administrator\\AppData\\Local\\AtlB\\a\\42DD42D00877C151\\build.log\nRuntime: C:\\Users\\Administrator\\AppData\\Local\\AtlB\\a\\42DD42D00877C151\\src\\runtime\\Debug\\atlantis_runtime.exe"
+    },
+    {
+      "Name": "valid retained build can open workspace_a_0160",
+      "Ok": true,
+      "Detail": "Ready to open here."
+    },
+    {
+      "Name": "same Editor and fresh expected Runtime Switch to saved A",
+      "Ok": true,
+      "Detail": "11717 ms, pid 9208, CMake +0/+0"
+    },
+    {
+      "Name": "Open Here launches no CMake commands Switch to saved A",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "active scene label follows the verified Runtime Switch to saved A",
+      "Ok": true,
+      "Detail": ""
+    },
+    {
+      "Name": "Editor child preserves Deferred replacement",
+      "Ok": true,
+      "Detail": "Runtime PID 9208, log C:\\Users\\Administrator\\AppData\\Local\\Temp\\atlantis_editor\\20261210-011511-a69d41\\runtime.log"
+    }
+  ],
+  "children": [
+    {
+      "label": "Editor child preserves Deferred initial",
+      "arguments": "# D:/bistro-deferred-frame/02-forward/opa177-02-forward.exe --scene integrated_showcase_demo --render-path deferred --listen 0 --session-file C:\\Users\\Administrator\\AppData\\Local\\Temp\\atlantis_editor\\20261210-010713-be4892\\runtime.session.json --parent-window 8260496",
+      "paths": [
+        "out D:\\a178i\\src\\runtime\\src\\deferred_frame.cpp:36 [INFO] Render path view=live extent=640x480 requested=deferred effective=deferred reason=admitted extra_bytes=7913472",
+        "out D:\\a178i\\src\\runtime\\src\\deferred_frame.cpp:36 [INFO] Render path view=live extent=802x648 requested=deferred effective=deferred reason=admitted extra_bytes=15237120"
+      ],
+      "validation_loaded": true,
+      "validation_messages": [],
+      "log": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\atlantis_editor\\20261210-010713-be4892\\runtime.log",
+      "log_sha256": "c638035c2002d27b0bc5189e44c6c9d955ed0fc9ca31fc42d0d30ab1defd283b"
+    },
+    {
+      "label": "Editor child preserves Deferred replacement",
+      "arguments": "# C:\\Users\\Administrator\\AppData\\Local\\AtlB\\a\\42DD42D00877C151\\src\\runtime\\Debug\\atlantis_runtime.exe --scene saved_scene --render-path deferred --listen 0 --session-file C:\\Users\\Administrator\\AppData\\Local\\Temp\\atlantis_editor\\20261210-011511-a69d41\\runtime.session.json --parent-window 2755824",
+      "paths": [
+        "out D:\\a178editor\\src\\runtime\\src\\deferred_frame.cpp:36 [INFO] Render path view=live extent=802x648 requested=deferred effective=deferred reason=admitted extra_bytes=15237120"
+      ],
+      "validation_loaded": true,
+      "validation_messages": [],
+      "log": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\atlantis_editor\\20261210-011511-a69d41\\runtime.log",
+      "log_sha256": "f3fca201b19de55d7403a277024b6e14a825c3ad52ff491b2aa59c8f0fb5313e"
+    }
+  ],
+  "timings": {
+    "label": "Switch to saved A",
+    "milliseconds": 11716.7289,
+    "promptMilliseconds": 0,
+    "editor": 93457390,
+    "runtime": 9208,
+    "scene": "16000000-1600-4600-8600-160000000001",
+    "sessionFile": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\atlantis_editor\\20261210-011511-a69d41\\runtime.session.json",
+    "configure": 0,
+    "build": 0
+  }
+}

@@ -12,6 +12,7 @@
 #include <atlantis/rhi/offscreen_target.h>
 #include <atlantis/rhi/pipeline.h>
 #include <atlantis/rhi/sampler.h>
+#include <atlantis/rhi/texture.h>
 #include <atlantis/rhi/types.h>
 #include <atlantis/shader_system/reflection_loader.h>
 #include <atlantis/shader_system/rhi_integration/vertex_input_mapping.h>
@@ -603,4 +604,33 @@ TEST_CASE("A cycle that calls waitIdle() immediately after submit(), before drop
   offscreenTarget.reset();
 
   REQUIRE(device->waitIdle().isOk());
+}
+
+TEST_CASE("A compatible headless allocation returns exact receipt and refuses a byte too small",
+          "[gpu][headless][deferred-budget]") {
+  namespace rhi = atlantis::rhi;
+  auto device = atlantis::vulkan_backend::createDevice(
+      {.applicationName = "Deferred allocation receipt", .enableValidationLayers = true});
+  REQUIRE(device.isOk());
+  rhi::AllocationLimit hdrLimit{64ULL * 1024 * 1024};
+  auto hdr = device.value()->createHdrColorTarget({.extent = {640, 480}, .allocation = &hdrLimit});
+  REQUIRE(hdr.isOk());
+  CHECK(hdrLimit.committedBytes >= 640ULL * 480 * 8);
+  --hdrLimit.committedBytes;
+  hdrLimit.maxBytes = hdrLimit.committedBytes;
+  auto refused = device.value()->createHdrColorTarget({.extent = {640, 480}, .allocation = &hdrLimit});
+  REQUIRE(refused.isErr());
+  CHECK(refused.error() == rhi::HdrColorTargetCreateError::BudgetExceeded);
+  CHECK(hdrLimit.committedBytes == 0);
+
+  rhi::AllocationLimit depthLimit{64ULL * 1024 * 1024};
+  auto depth = device.value()->createTexture({.extent = {640, 480}, .sampled = true, .allocation = &depthLimit});
+  REQUIRE(depth.isOk());
+  CHECK(depthLimit.committedBytes >= 640ULL * 480 * 4);
+  depthLimit.maxBytes = depthLimit.committedBytes - 1;
+  const auto refusedDepth = device.value()->createTexture(
+      {.extent = {640, 480}, .sampled = true, .allocation = &depthLimit});
+  REQUIRE(refusedDepth.isErr());
+  CHECK(refusedDepth.error() == rhi::TextureCreateError::BudgetExceeded);
+  CHECK(depthLimit.committedBytes == 0);
 }

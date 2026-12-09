@@ -54,6 +54,7 @@ public static partial class Program
                 SavedSceneCMake = SavedSceneWorkspace.CMakePath(cmake),
                 SavedSceneAppHost = Path.Combine(AppContext.BaseDirectory, "Atlantis.Editor.exe"),
                 WorkspaceSettings = new WorkspaceLayoutStore(evidence),
+                RenderPath = Environment.GetEnvironmentVariable("ATLANTIS_0178_DEFERRED_SWITCH") == "1" ? "deferred" : null,
             })
             {
                 Width = 1400, Height = 860, WindowStartupLocation = WindowStartupLocation.CenterScreen,
@@ -235,6 +236,24 @@ public static partial class Program
             await WaitForScene(scene, TimeSpan.FromTicks(started), label, before, previous);
         }
 
+        async Task VerifyDeferredLaunch(string label)
+        {
+            RuntimeProcess child = Runtime();
+            string ReadChildLog()
+            {
+                using var stream = new FileStream(child.LogPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                using var reader = new StreamReader(stream);
+                return reader.ReadToEnd();
+            }
+            await NameUiWait(() => ReadChildLog()
+                .Contains("requested=deferred effective=deferred reason=admitted", StringComparison.Ordinal),
+                "Deferred frame in " + label);
+            Verify("Editor child preserves Deferred " + label,
+                child.Launch.RenderPath == "deferred" &&
+                ReadChildLog().Split('\n', 2)[0].Contains("--render-path deferred", StringComparison.Ordinal),
+                "Runtime PID " + child.Pid + ", log " + child.LogPath);
+        }
+
         async Task EditName(string value)
         {
             string? currentName = await ReadName();
@@ -260,6 +279,14 @@ public static partial class Program
         shellLog = Path.Combine(Runtime().Launch.WorkDirectory, "editor.log");
         File.WriteAllText(Path.Combine(evidence, "editor-log-path.txt"), shellLog);
         Verify("native 100% DPI", window.RenderScaling == 1 && GetDpiForWindow(top) == 96);
+        if (Environment.GetEnvironmentVariable("ATLANTIS_0178_DEFERRED_SWITCH") == "1")
+        {
+            await VerifyDeferredLaunch("initial");
+            await Build(a);
+            await OpenClean(a, sceneA, "Switch to saved A");
+            await VerifyDeferredLaunch("replacement");
+            return;
+        }
         if (Environment.GetEnvironmentVariable("ATLANTIS_0160_BOUNDARIES") == "1")
         {
             await CheckFinalReadAndCancellation();

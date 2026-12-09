@@ -1,9 +1,9 @@
 # ADR 0224 — Deferred mixed opaque, Blend and post continuation
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-09
 - **Deciders:** Atlantis maintainers
-- **Acceptance:** Pending
+- **Acceptance:** Maintainer joint review in [PR #520](https://github.com/slmao/Atlantis/pull/520).
 - **Related Spec:** [Spec 0178](../specs/0178-windows-deferred-frame-integration.md)
 - **Related decisions:** [ADR 0218](0218-deferred-opaque-records-and-forward-continuation.md), [ADR 0220](0220-ordered-three-hdr-attachment-contract.md), [ADR 0221](0221-shared-standard-pbr-surface-evaluation.md), [ADR 0223](0223-windows-deferred-view-admission.md)
 

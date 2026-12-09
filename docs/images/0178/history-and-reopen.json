@@ -1,0 +1,34 @@
+{
+  "session": {
+    "minimized_without_attempt": true,
+    "routes": [
+      "view=live extent=1904x990 requested=deferred effective=deferred reason=admitted extra_bytes=63176704",
+      "view=live extent=1280x720 requested=deferred effective=deferred reason=admitted extra_bytes=31719424",
+      "view=live extent=1280x720 requested=deferred effective=deferred reason=admitted extra_bytes=31719424",
+      "view=capture extent=1280x720 requested=deferred effective=deferred reason=admitted extra_bytes=93346224",
+      "view=live extent=1280x720 requested=deferred effective=forward reason=effect-taa extra_bytes=0",
+      "view=capture extent=1280x720 requested=deferred effective=forward reason=effect-taa extra_bytes=29907376",
+      "view=live extent=1280x720 requested=deferred effective=deferred reason=admitted extra_bytes=31719424",
+      "view=capture extent=1280x720 requested=deferred effective=deferred reason=admitted extra_bytes=93346224",
+      "view=live extent=1280x720 requested=deferred effective=forward reason=effect-taa extra_bytes=0",
+      "view=capture extent=1280x720 requested=deferred effective=forward reason=effect-taa extra_bytes=29907376"
+    ],
+    "off_return_exact": true,
+    "taa_recapture_exact": true,
+    "taa_image_changed": true,
+    "shader_runtime": "d9c5209ff0b2bb231e036fec6ef61904fe6d3714988abc89736aff68a0d74722"
+  },
+  "reopened": {
+    "setting": "On",
+    "routes": [
+      "view=live extent=1904x990 requested=deferred effective=deferred reason=admitted extra_bytes=63176704",
+      "view=live extent=1280x720 requested=deferred effective=deferred reason=admitted extra_bytes=31719424",
+      "view=live extent=1280x720 requested=deferred effective=forward reason=effect-taa extra_bytes=0",
+      "view=capture extent=1280x720 requested=deferred effective=forward reason=effect-taa extra_bytes=29907376",
+      "view=live extent=1280x720 requested=deferred effective=deferred reason=admitted extra_bytes=31719424",
+      "view=capture extent=1280x720 requested=deferred effective=deferred reason=admitted extra_bytes=93346224"
+    ],
+    "taa_capture_exact": true,
+    "off_capture_exact": true
+  }
+}

@@ -140,7 +140,7 @@ public sealed partial class MainWindow
             viewport = _viewport.Stage();
             var handle = (ulong)viewport.Handle.ToInt64();
             launch = await Task.Run(() => workspace.StartHere(intent.Build, intent.Recent, handle,
-                _options.ProjectAssets, _options.AllowPrefabRegistration, cancellation.Token));
+                _options.ProjectAssets, _options.AllowPrefabRegistration, cancellation.Token, _options.RenderPath));
             _stagedRuntime = launch.Runtime;
             using var untilReady = CancellationTokenSource.CreateLinkedTokenSource(cancellation.Token);
             untilReady.CancelAfter(TimeSpan.FromSeconds(120));

@@ -1,0 +1,62 @@
+{
+  "ao": {
+    "fixture_sha256": "9dbbaf450b31813f34e8c58f979947492869c57f5c6ae7df69a20c2310e075e3",
+    "forward": [
+      "view=live extent=1904x990 requested=forward effective=forward reason=explicit-forward extra_bytes=0"
+    ],
+    "deferred": [
+      "view=live extent=1904x990 requested=deferred effective=forward reason=effect-ao extra_bytes=0",
+      "view=live extent=1280x720 requested=deferred effective=forward reason=effect-ao extra_bytes=0",
+      "view=capture extent=1280x720 requested=deferred effective=forward reason=effect-ao extra_bytes=29907376"
+    ],
+    "rgb8_equal": true
+  },
+  "ssgi": {
+    "fixture_sha256": "908db43f20bab8e5b236c39b16f18b98c0da0e226143a64bd9b63e47367a5b59",
+    "forward": [
+      "view=live extent=1904x990 requested=forward effective=forward reason=explicit-forward extra_bytes=0"
+    ],
+    "deferred": [
+      "view=live extent=1904x990 requested=deferred effective=forward reason=effect-ssgi extra_bytes=0",
+      "view=live extent=1280x720 requested=deferred effective=forward reason=effect-ssgi extra_bytes=0",
+      "view=capture extent=1280x720 requested=deferred effective=forward reason=effect-ssgi extra_bytes=29907376"
+    ],
+    "rgb8_equal": true
+  },
+  "taa": {
+    "fixture_sha256": "e687b6c1303d3328204dd2993dc38fb3486542073d60d9aecd46d3941930ced7",
+    "forward": [
+      "view=live extent=1904x990 requested=forward effective=forward reason=explicit-forward extra_bytes=0"
+    ],
+    "deferred": [
+      "view=live extent=1904x990 requested=deferred effective=forward reason=effect-taa extra_bytes=0",
+      "view=live extent=1280x720 requested=deferred effective=forward reason=effect-taa extra_bytes=0",
+      "view=capture extent=1280x720 requested=deferred effective=forward reason=effect-taa extra_bytes=29907376"
+    ],
+    "rgb8_equal": true
+  },
+  "dof": {
+    "fixture_sha256": "e5cbd989c1973fd0998bc58de1e7c36fb3565a476b8d7dea04208a894393068e",
+    "forward": [
+      "view=live extent=1904x990 requested=forward effective=forward reason=explicit-forward extra_bytes=0"
+    ],
+    "deferred": [
+      "view=live extent=1904x990 requested=deferred effective=forward reason=effect-dof extra_bytes=0",
+      "view=live extent=1280x720 requested=deferred effective=forward reason=effect-dof extra_bytes=0",
+      "view=capture extent=1280x720 requested=deferred effective=forward reason=effect-dof extra_bytes=25778592"
+    ],
+    "rgb8_equal": true
+  },
+  "ao-taa": {
+    "fixture_sha256": "8aa0ec9e7862ccfe22aa1c1f238278b050af1fc83172f3e3df69b6b6836734c5",
+    "forward": [
+      "view=live extent=1904x990 requested=forward effective=forward reason=explicit-forward extra_bytes=0"
+    ],
+    "deferred": [
+      "view=live extent=1904x990 requested=deferred effective=forward reason=effect-ao extra_bytes=0",
+      "view=live extent=1280x720 requested=deferred effective=forward reason=effect-ao extra_bytes=0",
+      "view=capture extent=1280x720 requested=deferred effective=forward reason=effect-ao extra_bytes=29907376"
+    ],
+    "rgb8_equal": true
+  }
+}

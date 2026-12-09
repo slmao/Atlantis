@@ -51,6 +51,7 @@ namespace Atlantis.Editor;
 
 public sealed record EditorOptions(string RuntimePath, string Scene)
 {
+    public string? RenderPath { get; init; }
     public string? AssetBuildProfile { get; init; }
     public string? AssetGeneration { get; init; }
     public bool AllowSceneSaveAs { get; init; }
@@ -1317,6 +1318,7 @@ public sealed partial class MainWindow : Window
         ulong parent = (ulong)window.Handle.ToInt64();
         var launch = new RuntimeLaunch(_options.RuntimePath, _options.Scene, parent, _workDirectory)
         {
+            RenderPath = _options.RenderPath,
             AssetBuildProfile = _options.AssetBuildProfile, AssetGeneration = _options.AssetGeneration,
             AllowSceneSaveAs = _options.AllowSceneSaveAs,
             AllowPrefabRegistration = _options.AllowPrefabRegistration,
@@ -4743,7 +4745,8 @@ public sealed partial class MainWindow : Window
         try
         {
             var opened = await Task.Run(() => workspace.Open(result, _options.SavedSceneAppHost!, recent,
-                allowPrefabRegistration: _options.AllowPrefabRegistration, projectAssets: _options.ProjectAssets));
+                allowPrefabRegistration: _options.AllowPrefabRegistration, projectAssets: _options.ProjectAssets,
+                renderPath: _options.RenderPath));
             child = opened.Child;
             if (opened.Refusal is { } refusal)
             {

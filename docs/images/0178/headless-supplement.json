@@ -1,0 +1,29 @@
+{
+  "test_filter": "[headless][deferred]",
+  "extent": [
+    320,
+    180
+  ],
+  "passed": 78,
+  "vulkan_validation_layer": "VK_LAYER_KHRONOS_validation",
+  "validation_messages": [],
+  "dispositions": [
+    "D:\\a178i\\src\\runtime\\src\\deferred_frame.cpp:36 [INFO] Render path view=live extent=320x180 requested=deferred effective=deferred reason=admitted extra_bytes=2408464",
+    "D:\\a178i\\src\\runtime\\src\\deferred_frame.cpp:36 [INFO] Render path view=live extent=320x180 requested=deferred effective=forward reason=effect-taa extra_bytes=0",
+    "D:\\a178i\\src\\runtime\\src\\deferred_frame.cpp:36 [INFO] Render path view=live extent=320x180 requested=deferred effective=forward reason=variant-resolve extra_bytes=0"
+  ],
+  "logs": [
+    {
+      "path": "D:/bistro-deferred-frame/continued/headless-test.log",
+      "sha256": "b2eefe67123b95dc9e5f553f3e8e9735a46646b94b6766031c7bff60fa8242c2"
+    },
+    {
+      "path": "D:/bistro-deferred-frame/continued/headless-retest.log",
+      "sha256": "05a4a832e66f451043dc44b37a75dbfd3fc930a562d7f1ea03144ab92ef6a7c7"
+    },
+    {
+      "path": "D:/bistro-deferred-frame/continued/headless-history.log",
+      "sha256": "a7ef35235f9d67ece64e64433dc1a9bc6e3d6195b0cd5ee8168567eb3da335b5"
+    }
+  ]
+}

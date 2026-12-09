@@ -1,0 +1,560 @@
+{
+  "witnesses": {
+    "below": {
+      "x": 679,
+      "y": 586,
+      "depth_forward": 1.0,
+      "depth_deferred": 1.0,
+      "material_class": 0.0,
+      "base_color": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "equal": {
+      "x": 960,
+      "y": 586,
+      "depth_forward": 0.9782609343528748,
+      "depth_deferred": 0.9782609343528748,
+      "material_class": 1.0,
+      "base_color": [
+        0.25,
+        0.5498046875,
+        0.94970703125
+      ]
+    },
+    "above": {
+      "x": 1241,
+      "y": 586,
+      "depth_forward": 0.9782609343528748,
+      "depth_deferred": 0.9782609343528748,
+      "material_class": 1.0,
+      "base_color": [
+        0.25,
+        0.5498046875,
+        0.94970703125
+      ]
+    },
+    "tie_a": {
+      "x": 679,
+      "y": 376,
+      "depth_forward": 0.9782609343528748,
+      "depth_deferred": 0.9782609343528748,
+      "material_class": 1.0,
+      "base_color": [
+        0.79296875,
+        0.26171875,
+        0.021240234375
+      ]
+    },
+    "tie_b": {
+      "x": 960,
+      "y": 376,
+      "depth_forward": 0.9782609343528748,
+      "depth_deferred": 0.9782609343528748,
+      "material_class": 1.0,
+      "base_color": [
+        0.85009765625,
+        0.486572265625,
+        0.486572265625
+      ]
+    }
+  },
+  "equal_D32": true,
+  "captures": {
+    "synthetic-forward": {
+      "receipt": {
+        "file": "D:\\bistro-deferred-frame\\continued\\mask-captures\\synthetic-forward\\frame_frame121.rdc",
+        "mode": "forward",
+        "tag": "synthetic",
+        "pid": 3204,
+        "command": [
+          "C:\\Program Files\\RenderDoc\\renderdoccmd.exe",
+          "capture",
+          "-w",
+          "-d",
+          "D:\\a178b",
+          "-c",
+          "D:\\bistro-deferred-frame\\continued\\mask-captures\\synthetic-forward\\frame",
+          "D:\\bistro-deferred-frame\\continued\\mask-captures\\synthetic-forward\\opa177-synthetic-forward.exe",
+          "--render-path",
+          "forward",
+          "--benchmark",
+          "bistro",
+          "--resolution",
+          "1920x1080",
+          "--gpu-timing=off",
+          "--pin-process",
+          "off",
+          "--warmup-seconds",
+          "12",
+          "--frames",
+          "1",
+          "--json",
+          "--output",
+          "D:\\bistro-deferred-frame\\continued\\mask-captures\\synthetic-forward\\benchmark.json"
+        ],
+        "sha": "d9c5209ff0b2bb231e036fec6ef61904fe6d3714988abc89736aff68a0d74722",
+        "fixture": {
+          "tag": "synthetic",
+          "camera": {
+            "near": 0.1,
+            "far": 30,
+            "fov": 60
+          },
+          "source_sha": "361499b7a217302cb7c788f7d9e7ff4c25423ce50e18ed73dd7655ce53757b89",
+          "cooked": "D:\\a177b\\opaque-fixtures\\synthetic\\fixture.ascene",
+          "cooked_sha": "1341b1e7f7d68eb0c0810944eed57fd680829360783fb64213ba92144322d462",
+          "catalog_sha": "508c635e61f8fffb21c02834dda745e49fb52bf28da0d322586413c53b4f9260"
+        },
+        "validation": false
+      },
+      "replay": {
+        "source": "D:\\bistro-deferred-frame\\continued\\mask-captures\\synthetic-forward\\frame_frame121.rdc",
+        "stages": {
+          "shadow": {
+            "event": 52,
+            "draws": 10,
+            "inputs": [],
+            "colors": [],
+            "depth": {
+              "id": "ResourceId::112",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            "depthWrite": true
+          },
+          "depthforward": {
+            "event": 223,
+            "draws": 10,
+            "inputs": [
+              {
+                "binding": 0,
+                "id": "ResourceId::278",
+                "name": "texture:25fa64373c0bf5c8",
+                "format": "R8G8B8A8_SRGB",
+                "size": [
+                  64,
+                  64
+                ]
+              },
+              {
+                "binding": 1,
+                "id": "ResourceId::112",
+                "name": "shadow_map",
+                "format": "D32",
+                "size": [
+                  1024,
+                  1024
+                ]
+              },
+              {
+                "binding": 2,
+                "id": "ResourceId::257",
+                "name": "default_emissive_texture",
+                "format": "R8G8B8A8_UNORM",
+                "size": [
+                  1,
+                  1
+                ]
+              },
+              {
+                "binding": 3,
+                "id": "ResourceId::327",
+                "name": "point-shadow-atlas",
+                "format": "D32",
+                "size": [
+                  1536,
+                  1024
+                ]
+              }
+            ],
+            "colors": [
+              {
+                "id": "ResourceId::250",
+                "name": "hdr_color",
+                "format": "R16G16B16A16_FLOAT",
+                "size": [
+                  1920,
+                  1080
+                ],
+                "file": "depthforward-0.raw",
+                "sha256": "ffaa2a406f884e1bade49308da424059265cecff1257b91823f82372a2ed8c28"
+              }
+            ],
+            "depth": {
+              "id": "ResourceId::246",
+              "name": "depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "depthforward-depth.raw",
+              "sha256": "b4f3c4030577788ff22e544c260661838c3fdce7414e5eb92c3a80e1e7a344ae"
+            },
+            "depthWrite": true
+          },
+          "blendforward": {
+            "event": 223,
+            "draws": 10,
+            "inputs": [
+              {
+                "binding": 0,
+                "id": "ResourceId::278",
+                "name": "texture:25fa64373c0bf5c8",
+                "format": "R8G8B8A8_SRGB",
+                "size": [
+                  64,
+                  64
+                ]
+              },
+              {
+                "binding": 1,
+                "id": "ResourceId::112",
+                "name": "shadow_map",
+                "format": "D32",
+                "size": [
+                  1024,
+                  1024
+                ]
+              },
+              {
+                "binding": 2,
+                "id": "ResourceId::257",
+                "name": "default_emissive_texture",
+                "format": "R8G8B8A8_UNORM",
+                "size": [
+                  1,
+                  1
+                ]
+              },
+              {
+                "binding": 3,
+                "id": "ResourceId::327",
+                "name": "point-shadow-atlas",
+                "format": "D32",
+                "size": [
+                  1536,
+                  1024
+                ]
+              }
+            ],
+            "colors": [
+              {
+                "id": "ResourceId::250",
+                "name": "hdr_color",
+                "format": "R16G16B16A16_FLOAT",
+                "size": [
+                  1920,
+                  1080
+                ],
+                "file": "blendforward-0.raw",
+                "sha256": "ffaa2a406f884e1bade49308da424059265cecff1257b91823f82372a2ed8c28"
+              }
+            ],
+            "depth": {
+              "id": "ResourceId::246",
+              "name": "depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "blendforward-depth.raw",
+              "sha256": "b4f3c4030577788ff22e544c260661838c3fdce7414e5eb92c3a80e1e7a344ae"
+            },
+            "depthWrite": true
+          },
+          "final": {
+            "event": 238,
+            "draws": 1,
+            "inputs": [
+              {
+                "binding": 0,
+                "id": "ResourceId::250",
+                "name": "hdr_color",
+                "format": "R16G16B16A16_FLOAT",
+                "size": [
+                  1920,
+                  1080
+                ]
+              }
+            ],
+            "colors": [
+              {
+                "id": "ResourceId::217",
+                "name": "Swapchain Image 217",
+                "format": "B8G8R8A8_UNORM",
+                "size": [
+                  1920,
+                  1080
+                ],
+                "file": "final-0.raw",
+                "sha256": "3a303b20a4ed295582dc5773f7902050b65df7c26e3f6b31c91f88fa3e407177"
+              }
+            ],
+            "depthWrite": false
+          }
+        }
+      }
+    },
+    "synthetic-deferred": {
+      "receipt": {
+        "file": "D:\\bistro-deferred-frame\\continued\\mask-captures\\synthetic-deferred\\frame_frame119.rdc",
+        "mode": "deferred",
+        "tag": "synthetic",
+        "pid": 14668,
+        "command": [
+          "C:\\Program Files\\RenderDoc\\renderdoccmd.exe",
+          "capture",
+          "-w",
+          "-d",
+          "D:\\a178b",
+          "-c",
+          "D:\\bistro-deferred-frame\\continued\\mask-captures\\synthetic-deferred\\frame",
+          "D:\\bistro-deferred-frame\\continued\\mask-captures\\synthetic-deferred\\opa177-synthetic-deferred.exe",
+          "--render-path",
+          "deferred",
+          "--benchmark",
+          "bistro",
+          "--resolution",
+          "1920x1080",
+          "--gpu-timing=off",
+          "--pin-process",
+          "off",
+          "--warmup-seconds",
+          "12",
+          "--frames",
+          "1",
+          "--json",
+          "--output",
+          "D:\\bistro-deferred-frame\\continued\\mask-captures\\synthetic-deferred\\benchmark.json"
+        ],
+        "sha": "d9c5209ff0b2bb231e036fec6ef61904fe6d3714988abc89736aff68a0d74722",
+        "fixture": {
+          "tag": "synthetic",
+          "camera": {
+            "near": 0.1,
+            "far": 30,
+            "fov": 60
+          },
+          "source_sha": "361499b7a217302cb7c788f7d9e7ff4c25423ce50e18ed73dd7655ce53757b89",
+          "cooked": "D:\\a177b\\opaque-fixtures\\synthetic\\fixture.ascene",
+          "cooked_sha": "1341b1e7f7d68eb0c0810944eed57fd680829360783fb64213ba92144322d462",
+          "catalog_sha": "508c635e61f8fffb21c02834dda745e49fb52bf28da0d322586413c53b4f9260"
+        },
+        "validation": false
+      },
+      "replay": {
+        "source": "D:\\bistro-deferred-frame\\continued\\mask-captures\\synthetic-deferred\\frame_frame119.rdc",
+        "stages": {
+          "shadow": {
+            "event": 51,
+            "draws": 10,
+            "inputs": [],
+            "colors": [],
+            "depth": {
+              "id": "ResourceId::112",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            "depthWrite": true
+          },
+          "records": {
+            "event": 208,
+            "draws": 10,
+            "inputs": [
+              {
+                "binding": 0,
+                "id": "ResourceId::278",
+                "name": "texture:25fa64373c0bf5c8",
+                "format": "R8G8B8A8_SRGB",
+                "size": [
+                  64,
+                  64
+                ]
+              },
+              {
+                "binding": 1,
+                "id": "ResourceId::257",
+                "name": "default_emissive_texture",
+                "format": "R8G8B8A8_UNORM",
+                "size": [
+                  1,
+                  1
+                ]
+              }
+            ],
+            "colors": [
+              {
+                "id": "ResourceId::353",
+                "name": "opaque_surface",
+                "format": "R16G16B16A16_FLOAT",
+                "size": [
+                  1920,
+                  1080
+                ],
+                "file": "records-0.raw",
+                "sha256": "133d4cc0e03bffbcc8a6af54eacbeb50464d27eeaf2ba3e514dd2aee6f16baa2"
+              },
+              {
+                "id": "ResourceId::357",
+                "name": "opaque_shading",
+                "format": "R16G16B16A16_FLOAT",
+                "size": [
+                  1920,
+                  1080
+                ],
+                "file": "records-1.raw",
+                "sha256": "f9f30119a8c4abe8a3abc770927be978e3645cb00e458c5517a185259b7884ed"
+              },
+              {
+                "id": "ResourceId::361",
+                "name": "opaque_payload",
+                "format": "R16G16B16A16_FLOAT",
+                "size": [
+                  1920,
+                  1080
+                ],
+                "file": "records-2.raw",
+                "sha256": "321b91aeda01f89eafb7040becbb5e2830b327737436c2a874f08015157c9fcf"
+              }
+            ],
+            "depth": {
+              "id": "ResourceId::349",
+              "name": "deferred_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "records-depth.raw",
+              "sha256": "b4f3c4030577788ff22e544c260661838c3fdce7414e5eb92c3a80e1e7a344ae"
+            },
+            "depthWrite": true
+          },
+          "opaque": {
+            "event": 231,
+            "draws": 1,
+            "inputs": [
+              {
+                "binding": 0,
+                "id": "ResourceId::353",
+                "name": "opaque_surface",
+                "format": "R16G16B16A16_FLOAT",
+                "size": [
+                  1920,
+                  1080
+                ]
+              },
+              {
+                "binding": 1,
+                "id": "ResourceId::357",
+                "name": "opaque_shading",
+                "format": "R16G16B16A16_FLOAT",
+                "size": [
+                  1920,
+                  1080
+                ]
+              },
+              {
+                "binding": 2,
+                "id": "ResourceId::361",
+                "name": "opaque_payload",
+                "format": "R16G16B16A16_FLOAT",
+                "size": [
+                  1920,
+                  1080
+                ]
+              },
+              {
+                "binding": 3,
+                "id": "ResourceId::349",
+                "name": "deferred_depth",
+                "format": "D32",
+                "size": [
+                  1920,
+                  1080
+                ]
+              },
+              {
+                "binding": 4,
+                "id": "ResourceId::112",
+                "name": "shadow_map",
+                "format": "D32",
+                "size": [
+                  1024,
+                  1024
+                ]
+              },
+              {
+                "binding": 5,
+                "id": "ResourceId::327",
+                "name": "point-shadow-atlas",
+                "format": "D32",
+                "size": [
+                  1536,
+                  1024
+                ]
+              }
+            ],
+            "colors": [
+              {
+                "id": "ResourceId::250",
+                "name": "hdr_color",
+                "format": "R16G16B16A16_FLOAT",
+                "size": [
+                  1920,
+                  1080
+                ],
+                "file": "opaque-0.raw",
+                "sha256": "9cc0bf6ad53ebd7d4e2ad17f94b9d23eed337a96cedacfcb84f755f98e3cda3a"
+              }
+            ],
+            "depthWrite": false
+          },
+          "final": {
+            "event": 245,
+            "draws": 1,
+            "inputs": [
+              {
+                "binding": 0,
+                "id": "ResourceId::250",
+                "name": "hdr_color",
+                "format": "R16G16B16A16_FLOAT",
+                "size": [
+                  1920,
+                  1080
+                ]
+              }
+            ],
+            "colors": [
+              {
+                "id": "ResourceId::218",
+                "name": "Swapchain Image 218",
+                "format": "B8G8R8A8_UNORM",
+                "size": [
+                  1920,
+                  1080
+                ],
+                "file": "final-0.raw",
+                "sha256": "e087b0b6dd55fd358e0652800a869497f85061e28a4690a20aad71fa4f8166fa"
+              }
+            ],
+            "depthWrite": false
+          }
+        }
+      }
+    }
+  }
+}

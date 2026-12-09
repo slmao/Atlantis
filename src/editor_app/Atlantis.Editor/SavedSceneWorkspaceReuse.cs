@@ -155,7 +155,7 @@ internal sealed partial class SavedSceneWorkspace
     }
 
     internal HereStart StartHere(SavedSceneBuild expected, SavedSceneIdentity? recent, ulong parent,
-        bool projectAssets, bool allowPrefabRegistration, CancellationToken cancellation)
+        bool projectAssets, bool allowPrefabRegistration, CancellationToken cancellation, string? renderPath = null)
     {
         using var held = _store.Lease();
         var slot = _store.Snapshot();
@@ -175,6 +175,7 @@ internal sealed partial class SavedSceneWorkspace
             Retain(receipt, identity);
             var runtime = RuntimeProcess.Start(new(expected.Executable, "saved_scene", parent, RuntimeProcess.NewWorkDirectory())
             {
+                RenderPath = renderPath,
                 ProjectAssets = projectAssets,
                 AllowPrefabRegistration = allowPrefabRegistration,
             });

@@ -1,0 +1,36 @@
+{
+  "pbr_materials_showcase": {
+    "source_sha256": "178b9fbc5c46e377dbc29d9460d63c2db758a51657bfbc20f3d1d7ef445da26f",
+    "paths": {
+      "forward": [
+        "view=live extent=1904x990 requested=forward effective=forward reason=explicit-forward extra_bytes=0"
+      ],
+      "deferred": [
+        "view=live extent=1904x990 requested=deferred effective=deferred reason=admitted extra_bytes=47382528",
+        "view=live extent=1280x720 requested=deferred effective=deferred reason=admitted extra_bytes=23789568",
+        "view=capture extent=1280x720 requested=deferred effective=deferred reason=admitted extra_bytes=64042160"
+      ]
+    },
+    "p99": 1.0,
+    "max": 5,
+    "pixelsChanged": 10401,
+    "nonBlackPixels": 921600
+  },
+  "transparency_demo": {
+    "source_sha256": "25ad06791306be83783086978679f237eae28627beac9df787ab0127ea419fba",
+    "paths": {
+      "forward": [
+        "view=live extent=1904x990 requested=forward effective=forward reason=explicit-forward extra_bytes=0"
+      ],
+      "deferred": [
+        "view=live extent=1904x990 requested=deferred effective=deferred reason=admitted extra_bytes=63176704",
+        "view=live extent=1280x720 requested=deferred effective=deferred reason=admitted extra_bytes=31719424",
+        "view=capture extent=1280x720 requested=deferred effective=deferred reason=admitted extra_bytes=79901872"
+      ]
+    },
+    "p99": 0.0,
+    "max": 1,
+    "pixelsChanged": 1248,
+    "nonBlackPixels": 921600
+  }
+}

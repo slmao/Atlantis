@@ -1,0 +1,86 @@
+{
+  "planar": {
+    "fixture_sha256": "e5b4041335e93188b964e97f36263a37ad0a72a66039c78327a7f5ea1f711868",
+    "authored": "",
+    "forward": [
+      "view=live extent=1904x990 requested=forward effective=forward reason=explicit-forward extra_bytes=0"
+    ],
+    "deferred": [
+      "view=live extent=1904x990 requested=deferred effective=forward reason=effect-planar extra_bytes=0",
+      "view=live extent=1280x720 requested=deferred effective=forward reason=effect-planar extra_bytes=0",
+      "view=capture extent=1280x720 requested=deferred effective=forward reason=effect-planar extra_bytes=16463024"
+    ],
+    "p99": 0.0,
+    "changed": 0,
+    "max": 0
+  },
+  "planar-off": {
+    "fixture_sha256": "ad881162889648cc0a1d36678d8c2919d35bf23df450cc3c0cef081d0f16ea6c",
+    "authored": "",
+    "forward": [
+      "view=live extent=1904x990 requested=forward effective=forward reason=explicit-forward extra_bytes=0"
+    ],
+    "reflection_pixels_changed": 139421,
+    "reflection_max": 126
+  },
+  "fog": {
+    "fixture_sha256": "de7c6c6cd10cb312f8fdfb75e40000878e27cdb280cf0e1f6cd768f607f24f1f",
+    "authored": "fog=0.034 1.5 0.25 0.85 fog_color=0.5 0.75 1",
+    "forward": [
+      "view=live extent=1904x990 requested=forward effective=forward reason=explicit-forward extra_bytes=0"
+    ],
+    "deferred": [
+      "view=live extent=1904x990 requested=deferred effective=deferred reason=admitted extra_bytes=63176704",
+      "view=live extent=1280x720 requested=deferred effective=deferred reason=admitted extra_bytes=31719424",
+      "view=capture extent=1280x720 requested=deferred effective=deferred reason=admitted extra_bytes=93346224"
+    ],
+    "p99": 1.0,
+    "changed": 41437,
+    "max": 11
+  },
+  "grade": {
+    "fixture_sha256": "235b3482df9288c3cc83f23306942d69506b63fcf6981313bb85116786e35ff3",
+    "authored": "shadow_grade=1 0.25 0.025 0.16",
+    "forward": [
+      "view=live extent=1904x990 requested=forward effective=forward reason=explicit-forward extra_bytes=0"
+    ],
+    "deferred": [
+      "view=live extent=1904x990 requested=deferred effective=deferred reason=admitted extra_bytes=63176704",
+      "view=live extent=1280x720 requested=deferred effective=deferred reason=admitted extra_bytes=31719424",
+      "view=capture extent=1280x720 requested=deferred effective=deferred reason=admitted extra_bytes=93346224"
+    ],
+    "p99": 1.0,
+    "changed": 81143,
+    "max": 15
+  },
+  "lut": {
+    "fixture_sha256": "23032568644a79f8e670d08dd62109fb1b3bcc053ae44eb7aced2f1e107b1bc4",
+    "authored": "look_lut=c9290172-1720-4533-8172-000000000004 0.75",
+    "forward": [
+      "view=live extent=1904x990 requested=forward effective=forward reason=explicit-forward extra_bytes=0"
+    ],
+    "deferred": [
+      "view=live extent=1904x990 requested=deferred effective=deferred reason=admitted extra_bytes=63176704",
+      "view=live extent=1280x720 requested=deferred effective=deferred reason=admitted extra_bytes=31719424",
+      "view=capture extent=1280x720 requested=deferred effective=deferred reason=admitted extra_bytes=93346224"
+    ],
+    "p99": 1.0,
+    "changed": 81768,
+    "max": 16
+  },
+  "stack": {
+    "fixture_sha256": "784ddd12f207784cdeca1afda1a1f5f4f37b41c3b668f11dc741dc4e80875d17",
+    "authored": "fog=0.034 1.5 0.25 0.85 fog_color=0.5 0.75 1 shadow_grade=1 0.25 0.025 0.16 look_lut=c9290172-1720-4533-8172-000000000004 0.75",
+    "forward": [
+      "view=live extent=1904x990 requested=forward effective=forward reason=explicit-forward extra_bytes=0"
+    ],
+    "deferred": [
+      "view=live extent=1904x990 requested=deferred effective=deferred reason=admitted extra_bytes=63176704",
+      "view=live extent=1280x720 requested=deferred effective=deferred reason=admitted extra_bytes=31719424",
+      "view=capture extent=1280x720 requested=deferred effective=deferred reason=admitted extra_bytes=93346224"
+    ],
+    "p99": 1.0,
+    "changed": 42606,
+    "max": 11
+  }
+}

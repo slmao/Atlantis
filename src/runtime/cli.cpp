@@ -19,6 +19,7 @@ constexpr std::string_view kUsageText =
     "                        [--allow-prefab-registration] [--project-assets]\n"
     "       atlantis_runtime --list-scenes\n"
     "       atlantis_runtime --help\n"
+    "       scene and benchmark modes accept --render-path forward|deferred\n"
     "       atlantis_runtime --benchmark <scene> [--warmup <n>] [--frames <n>] [--resolution <W>x<H>]\n"
     "                        [--variant <v>] [--json] [--output <path>] [--baseline <path>] [--series]\n"
     "                        [--gpu-timing=on|off] [--warmup-seconds <s>] [--pin-process on|off]\n"
@@ -125,6 +126,7 @@ CommandLineResult parseCommandLine(int argc, char** argv, std::span<const SceneW
   bool allowSceneSaveAs = false;
   bool allowPrefabRegistration = false;
   bool projectAssets = false;
+  std::optional<RenderPath> renderPath;
   // Spec 0059 / ADR-0117 D1: --benchmark and its options.
   int benchmarkCount = 0, warmupCount = 0, framesCount = 0, resolutionCount = 0, variantCount = 0;
   int jsonCount = 0, outputCount = 0, baselineCount = 0, seriesCount = 0, gpuTimingCount = 0;
@@ -183,6 +185,13 @@ CommandLineResult parseCommandLine(int argc, char** argv, std::span<const SceneW
       parentWindowText = argv[++i];
     } else if (arg == "--no-pick-geometry") {
       if (++noPickGeometryCount > 1) return makeError("--no-pick-geometry supplied more than once");
+    } else if (arg == "--render-path") {
+      if (renderPath) return makeError("--render-path supplied more than once");
+      if (i + 1 >= argc) return makeError("--render-path requires forward or deferred");
+      const std::string_view path = argv[++i];
+      if (path == "forward") renderPath = RenderPath::Forward;
+      else if (path == "deferred") renderPath = RenderPath::Deferred;
+      else return makeError(std::string("unrecognized --render-path value: ").append(path));
     } else if (arg == "--benchmark") {
       if (++benchmarkCount > 1) return makeError("--benchmark supplied more than once");
       if (i + 1 >= argc) return makeError("--benchmark requires a scene name");
@@ -323,6 +332,8 @@ CommandLineResult parseCommandLine(int argc, char** argv, std::span<const SceneW
   // Spec 0064 / ADR-0126 D2: the child window is a host's Viewport; the
   // in-process editor has its own window and layout.
   if (assetGeneration && !assetBuildProfile) return makeError("--asset-generation requires --asset-build-profile");
+  if (renderPath && (gateCount || canaryCount || helpCount || listScenesCount))
+    return makeError("--render-path requires scene or benchmark mode");
   if (assetBuildProfile && (benchmarkCount || gateCount || canaryCount || helpCount || listScenesCount))
     return makeError("--asset-build-profile is only available when running a scene");
   if (allowSceneSaveAs && (benchmarkCount || gateCount || canaryCount || helpCount || listScenesCount))
@@ -549,6 +560,7 @@ CommandLineResult parseCommandLine(int argc, char** argv, std::span<const SceneW
     }
     CommandLineResult result;
     result.outcome = CommandLineOutcome::RunScene;
+    result.renderPath = renderPath;
     result.benchmark = std::move(request);
     return result;
   }
@@ -606,6 +618,7 @@ CommandLineResult parseCommandLine(int argc, char** argv, std::span<const SceneW
 
   CommandLineResult result;
   result.outcome = CommandLineOutcome::RunScene;
+  result.renderPath = renderPath;
   result.selectedScene = matched->selection;
   if (execCount > 0) result.execScript = std::string(execScript);
   result.listenPort = port;

@@ -1,0 +1,9 @@
+{
+  "editor_window": 1116916,
+  "child_log": "C:\\Users\\ADMINI~1\\AppData\\Local\\Temp\\atlantis_editor\\20261210-003500-4d32d3\\runtime.log",
+  "child_arguments": "# D:\\a178b\\src\\runtime\\Release\\atlantis_runtime.exe --scene bistro --render-path deferred --listen 0 --session-file C:\\Users\\Administrator\\AppData\\Local\\Temp\\atlantis_editor\\20261210-003500-4d32d3\\runtime.session.json --parent-window 789196",
+  "render_paths": [
+    "view=live extent=802x648 requested=deferred effective=deferred reason=admitted extra_bytes=20316160"
+  ],
+  "runtime_sha256": "d9c5209ff0b2bb231e036fec6ef61904fe6d3714988abc89736aff68a0d74722"
+}

@@ -55,3 +55,8 @@ if(WIN32 AND ATLANTIS_BUILD_TESTS)
   target_compile_options(atlantis_renderer_opaque_probe PRIVATE ${renderer_options})
   target_link_libraries(atlantis_renderer_opaque_probe PUBLIC ${renderer_links})
 endif()
+
+if(WIN32)
+  target_sources(atlantis_renderer PRIVATE src/deferred_opaque_probe.cpp)
+  target_compile_definitions(atlantis_renderer PUBLIC ATLANTIS_DEFERRED_FRAME)
+endif()

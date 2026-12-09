@@ -14,7 +14,7 @@ foreach(key RANGE 0 7)
     EXPECTED_CONTRACT "deferred-records-${sampled}"
     SOURCE_DEPENDENCY "${probe_shader_src}/write.slang" "${probe_shader_src}/records.slang"
       "${probe_shader_src}/record_vertex.slang" "${CMAKE_SOURCE_DIR}/shaders/common/pbr_surface.slang")
-  add_dependencies(atlantis_deferred_opaque_probe "${name}_shaders")
+  add_dependencies(atlantis_runtime "${name}_shaders")
 endforeach()
 foreach(key RANGE 0 3)
   math(EXPR has_environment "${key} & 1")
@@ -30,5 +30,15 @@ foreach(key RANGE 0 3)
     SOURCE_DEPENDENCY "${probe_shader_src}/resolve.slang" "${probe_shader_src}/records.slang"
       "${probe_shader_src}/lighting.slang" "${probe_shader_src}/camera.slang"
       "${CMAKE_SOURCE_DIR}/shaders/common/pbr_surface.slang" "${CMAKE_SOURCE_DIR}/shaders/common/local_shadow.slang")
-  add_dependencies(atlantis_deferred_opaque_probe "${name}_shaders")
+  add_dependencies(atlantis_runtime "${name}_shaders")
 endforeach()
+get_property(passthrough GLOBAL PROPERTY ATLANTIS_DEFERRED_PASSTHROUGH_SHADERS)
+add_dependencies(atlantis_runtime ${passthrough})
+set(copy_source "${CMAKE_SOURCE_DIR}/shaders/temporal_antialiasing/taa_composite.slang")
+set(copy_wrapper "${CMAKE_BINARY_DIR}/generated/shaders/deferred_copy.slang")
+file(GENERATE OUTPUT "${copy_wrapper}"
+  CONTENT "#define ATLANTIS_DEFERRED_COPY 1\n#include \"${copy_source}\"\n")
+atlantis_add_slang_shader_pair(NAME deferred_copy SOURCE "${copy_wrapper}"
+  VERTEX_ENTRY vertexMain FRAGMENT_ENTRY fragmentMain OUTPUT_DIR "${probe_shader_out}"
+  EXPECTED_CONTRACT "taa_composite" SOURCE_DEPENDENCY "${copy_source}")
+add_dependencies(atlantis_runtime deferred_copy_shaders)

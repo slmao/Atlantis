@@ -1,4 +1,8 @@
 #include "frame_capture.h"
+#ifdef ATLANTIS_DEFERRED_FRAME
+#include "deferred_opaque_probe.h"
+#include "deferred_probe_math.h"
+#endif
 #include <atlantis/asset_system/asset_catalog.h>
 #include <atlantis/asset_system/mesh_artifact.h>
 
@@ -86,6 +90,15 @@ struct RenderLookResources {
   RuntimeApplication::AmbientOcclusionResources ao;
   RuntimeApplication::DepthOfFieldResources dof;
   std::unique_ptr<rhi::Texture> sampledDofDepth;
+#ifdef ATLANTIS_DEFERRED_FRAME
+  RuntimeApplication::DeferredTargets deferred;
+  std::unique_ptr<rhi::Buffer> overlayCamera;
+  std::unique_ptr<rhi::Buffer> overlayVertices;
+  std::unique_ptr<rhi::Buffer> overlayIndices;
+  std::unique_ptr<rhi::OffscreenTarget> overlayMask;
+  std::unique_ptr<rhi::RenderTarget> overlayMaskTarget;
+  std::unordered_map<const renderer::Material*, std::unique_ptr<renderer::Material>> captureMaterials;
+#endif
 };
 
 struct CaptureVariant {
@@ -97,6 +110,9 @@ struct CaptureVariant {
   std::span<const DrawItem> originalShadowCasters{};
   std::vector<DrawItem> beforePlanarCulling;
   float shadowDepthOffset = 0.0f;
+#ifdef ATLANTIS_DEFERRED_FRAME
+  std::vector<const renderer::Material*> originalMaterials;
+#endif
 };
 
 connection::FrameData toFrameData(const FrameLightingData& lighting, const CameraMatrices& camera,
@@ -296,7 +312,11 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::checkCaptu
 std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNormalFrames(
     rhi::Extent2D extent, const CameraMatrices& camera, std::span<detail::CaptureVariant> variants,
     std::span<std::vector<std::uint8_t>> pngs, const BootstrapConfig& config,
-    std::unique_ptr<renderer::Material> substitutedMaterial) {
+    std::unique_ptr<renderer::Material> substitutedMaterial
+#ifdef ATLANTIS_DEFERRED_FRAME
+    , bool sceneScreenshot, const renderer::ViewportOverlayDrawList* screenshotOverlay, std::string_view captureForwardReason
+#endif
+    ) {
   using E = connection::RenderLookCaptureError;
   const auto bytes = static_cast<std::size_t>(extent.width) * extent.height * 4;
   auto& output = isSrgbFormat(*lastSeenFormat_) ? outputTransformSrgbPipeline_ : outputTransformUnormPipeline_;
@@ -307,12 +327,26 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
   });
   auto scratch = std::make_shared<detail::RenderLookResources>();
   scratch->substitutedMaterial = std::move(substitutedMaterial);
+#ifdef ATLANTIS_DEFERRED_FRAME
+  constexpr std::uint64_t peakBudget = 144ULL * 1024 * 1024;
+  std::uint64_t remaining = peakBudget - deferredLiveBytes_;
+  rhi::AllocationLimit scratchLimit{remaining};
+  auto* const limit = sceneScreenshot ? &scratchLimit : nullptr;
+  const auto charge = [&] {
+    remaining -= limit->committedBytes;
+    limit->maxBytes = remaining;
+  };
+#endif
   if (std::ranges::any_of(variants, [](const auto& variant) { return variant.lighting.localShadowPointSlot != 0; })) {
     scratch->localShadow = createLocalShadowAtlas("point-shadow-capture-atlas");
     if (scratch->localShadow) {
       for (auto& variant : variants) {
         if (variant.lighting.localShadowPointSlot &&
-            !prepareLocalShadowPipelines(variant.items, variant.lighting, &scratch->localShadowReceivers)) {
+            !prepareLocalShadowPipelines(variant.items, variant.lighting, &scratch->localShadowReceivers
+#ifdef ATLANTIS_DEFERRED_FRAME
+                                         , sceneScreenshot
+#endif
+                                         )) {
           scratch->localShadow.reset();
           break;
         }
@@ -329,6 +363,122 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     scratch->bloomPipelines = std::move(*localPipelines);
   }
   const auto& bloomPipelines = scratch->bloomPipelines.front() ? scratch->bloomPipelines : bloomPipelines_;
+#ifdef ATLANTIS_DEFERRED_FRAME
+  std::string_view captureReason;
+  std::uint64_t peakObservedBytes = deferredLiveBytes_;
+  if (sceneScreenshot) {
+    ATLANTIS_CHECK(variants.size() == 1);
+    if (device_->waitIdle().isErr()) return E::CaptureFailed;
+    auto uniform = device_->createBuffer({.purpose = rhi::BufferPurpose::Uniform, .sizeBytes = kCameraUniformBufferSizeBytes,
+                                          .debugName = ATL_DEBUG_NAME("deferred_capture_camera"), .allocation = limit});
+    if (uniform.isErr()) return E::CaptureFailed;
+    charge();
+    auto shadowUniform = device_->createBuffer({.purpose = rhi::BufferPurpose::Uniform, .sizeBytes = sizeof(CameraMatrices),
+                                                .debugName = ATL_DEBUG_NAME("deferred_capture_shadow_uniform"), .allocation = limit});
+    if (shadowUniform.isErr()) return E::CaptureFailed;
+    charge();
+    auto shadow = device_->createShadowMap({.extent = {1024, 1024}, .debugName = ATL_DEBUG_NAME("deferred_capture_shadow"),
+                                            .allocation = limit});
+    if (shadow.isErr()) return E::CaptureFailed;
+    charge();
+    auto hdr = device_->createHdrColorTarget({.extent = extent, .debugName = ATL_DEBUG_NAME("deferred_capture_hdr"),
+                                              .allocation = limit});
+    if (hdr.isErr()) return E::CaptureFailed;
+    charge();
+    scratch->camera = std::move(uniform.value());
+    scratch->shadowSpace = std::move(shadowUniform.value());
+    scratch->shadow = std::move(shadow.value());
+    scratch->hdr = std::move(hdr.value());
+    if (wantsBloom) {
+      auto bloom = renderer::createBloomTargets(*device_, extent, &remaining);
+      if (bloom.isErr()) return E::CaptureFailed;
+      scratch->bloom.emplace(std::move(bloom.value()));
+      limit->maxBytes = remaining;
+    }
+    if (screenshotOverlay) {
+      const auto buffer = [&](rhi::BufferPurpose purpose, std::size_t size) -> std::unique_ptr<rhi::Buffer> {
+        auto result = device_->createBuffer({.purpose = purpose, .sizeBytes = std::max(size, std::size_t{64}),
+                                             .indexType = rhi::IndexType::Uint32, .allocation = limit});
+        if (result.isErr()) return {};
+        charge();
+        return std::move(result.value());
+      };
+      scratch->overlayCamera = buffer(rhi::BufferPurpose::Uniform, sizeof(CameraMatrices));
+      scratch->overlayVertices = buffer(rhi::BufferPurpose::Vertex, renderer::viewportOverlayVertexBytes(*screenshotOverlay));
+      scratch->overlayIndices = buffer(rhi::BufferPurpose::Index, renderer::viewportOverlayIndexBytes(*screenshotOverlay));
+      auto mask = device_->createOffscreenTarget({.extent = extent, .format = rhi::Format::Rgba8Unorm,
+          .sampled = true, .debugName = ATL_DEBUG_NAME("deferred_capture_selection_mask"), .allocation = limit});
+      if (mask.isErr() || !scratch->overlayCamera || !scratch->overlayVertices || !scratch->overlayIndices)
+        return E::CaptureFailed;
+      charge();
+      scratch->overlayMask = std::move(mask.value());
+      auto target = scratch->overlayMask->acquireTarget();
+      if (target.isErr()) return E::CaptureFailed;
+      scratch->overlayMaskTarget = std::move(target.value());
+    }
+    const auto& view = variants.front();
+    captureReason = captureForwardReason.empty() ? deferredRefusal(view.camera.camera, extent) : captureForwardReason;
+    if (captureReason.empty()) {
+      DeferredTargets candidate;
+      const bool blend = std::ranges::any_of(view.items, [](const auto& item) {
+        return item.material->alphaMode() == renderer::MaterialAlphaMode::Blend;
+      });
+      const unsigned key = (environmentLightingResources_ ? 1U : 0U) | (view.lighting.localShadowPointSlot ? 2U : 0U);
+      captureReason = buildDeferredTargets(candidate, extent, blend, key, remaining, true);
+      peakObservedBytes = peakBudget - remaining + candidate.imageBytes;
+      if (captureReason.empty()) scratch->deferred = std::move(candidate);
+    }
+  }
+  const auto restoreCaptureMaterials = [](detail::CaptureVariant& variant) {
+    if (variant.originalMaterials.empty()) return;
+    for (std::size_t i = 0; i < variant.items.size(); ++i)
+      variant.items[i].material = variant.originalMaterials[i];
+    variant.originalMaterials.clear();
+  };
+  const auto assignCaptureMaterials = [&](detail::CaptureVariant& variant, bool deferred) {
+    if (!deferred && deferredLiveMaterials_.empty()) return true;
+    variant.originalMaterials.reserve(variant.items.size());
+    for (const auto& item : variant.items) variant.originalMaterials.push_back(item.material);
+    for (auto& item : variant.items) {
+      const auto& material = *item.material;
+      const bool localShadow = variant.lighting.localShadowPointSlot != 0;
+      const bool compatibleLit = !deferred || !material.isLitTextured() ||
+          (deferredKey_ && ((deferredKey_->lighting & 2U) != 0) == localShadow);
+      if (material.alphaMode() == renderer::MaterialAlphaMode::Blend ||
+          (material.deferredPipeline() == deferred && compatibleLit)) continue;
+      auto [entry, inserted] = scratch->captureMaterials.try_emplace(&material);
+      if (inserted) {
+        std::uint32_t unused = 0;
+        auto pipeline = makeSceneVariantPipeline(material, false, true, unused, nullptr, deferred, localShadow);
+        if (!pipeline) return false;
+        entry->second = std::make_unique<renderer::Material>(std::move(pipeline), material.pushConstantLayout(),
+          material.sampledTexture(), material.sampler(), material.baseColorFactor(), material.metallicFactor(),
+          material.roughnessFactor(), material.environmentBinding(), material.normalMapTexture(),
+          material.clearcoatFactor(), material.clearcoatRoughness(), material.sheenColor(),
+          material.sheenRoughness(), material.anisotropyFactor(), material.anisotropyRotation(),
+          material.emissiveFactor(), material.alphaMode(), material.alphaCutoff(), material.emissiveTexture(),
+          material.metallicRoughnessMap(), material.occlusionMap());
+        if (material.isLitTextured()) entry->second->setLitTextured();
+      }
+      if (!entry->second) return false;
+      item.material = entry->second.get();
+    }
+    return true;
+  };
+  if (sceneScreenshot) {
+    auto& variant = variants.front();
+    if (scratch->deferred.resolve && !assignCaptureMaterials(variant, true)) {
+      restoreCaptureMaterials(variant);
+      scratch->captureMaterials.clear();
+      scratch->deferred = {};
+      captureReason = "variant-material";
+    }
+    if (!scratch->deferred.resolve && !assignCaptureMaterials(variant, false)) return E::CaptureFailed;
+  } else {
+    for (auto& variant : variants)
+      if (!assignCaptureMaterials(variant, false)) return E::CaptureFailed;
+  }
+#endif
   const auto planarView = !variants.empty() && planarReceiver_
       ? preparePlanarReflection(scratch->planar, variants.front().items, camera,
             extractCameraWorldPosition(variants.front().camera.worldMatrix), extent, true)
@@ -438,8 +588,15 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
         continue;
       }
       const auto receiver = ao ? ao->draws.receivers[index].pipeline : nullptr;
+      auto* material = &item.material->pipeline();
+#ifdef ATLANTIS_DEFERRED_FRAME
+      if (scratch->deferred.resolve && item.material->alphaMode() != renderer::MaterialAlphaMode::Blend) {
+        add(material);
+        continue;
+      }
+#endif
       add(receiver ? receiver : variant.lighting.localShadowPointSlot && item.localShadowPipeline
-          ? item.localShadowPipeline : &item.material->pipeline());
+          ? item.localShadowPipeline : material);
     }
     if (planarView) {
       if (std::ranges::any_of(variant.items, [](const auto& item) { return item.planarReceiver && !item.omitEnvironmentSpecular; }))
@@ -448,7 +605,26 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     }
     if (variant.camera.camera.bloom.strength > 0.0f)
       for (const auto& p : bloomPipelines) add(p.get());
+#ifdef ATLANTIS_DEFERRED_FRAME
+    add(scratch->deferred.resolve.get());
+    add(scratch->deferred.copy.get());
+    if (screenshotOverlay) {
+      add(viewportOverlayTestedPipeline_.get());
+      add(viewportOverlayOnTopPipeline_.get());
+      add(selectionMaskPipeline_.get());
+      add(selectionOutlinePipeline_.get());
+    }
+#endif
     const auto checked = device_->checkIsolatedBindings(variant.pipelines);
+#ifdef ATLANTIS_DEFERRED_FRAME
+    if (checked.isErr() && sceneScreenshot && scratch->deferred.resolve) {
+      variant.pipelines.clear();
+      restoreCaptureMaterials(variant);
+      scratch.reset();
+      return captureNormalFrames(extent, camera, variants, pngs, config, {}, true, screenshotOverlay,
+                                 "variant-capture-bindings");
+    }
+#endif
     if (checked.isErr())
       return checked.error() == rhi::CommandListCreateError::IsolatedBindingBudgetExceeded
                         ? E::BudgetExceeded : E::CaptureFailed;
@@ -457,30 +633,46 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     lifecycle_.markFailed();
     return E::CaptureFailed;
   }
-  auto uniform = device_->createBuffer({.purpose = rhi::BufferPurpose::Uniform, .sizeBytes = kCameraUniformBufferSizeBytes});
-  auto shadowUniform = device_->createBuffer({.purpose = rhi::BufferPurpose::Uniform, .sizeBytes = sizeof(CameraMatrices)});
-  auto shadow = device_->createShadowMap({.extent = {1024, 1024}});
   const bool hasDofDepth = std::ranges::any_of(preparedDof, [](const auto& input) { return input.has_value(); });
-  if (!hasDofDepth) {
-    auto depth = device_->createTexture({.extent = extent, .format = rhi::DepthFormat::D32Sfloat});
-    if (depth.isErr()) return E::CaptureFailed;
-    scratch->depth = std::move(depth.value());
-  }
-  auto hdr = device_->createHdrColorTarget({.extent = extent});
   auto readback = device_->createBuffer({.purpose = rhi::BufferPurpose::Readback, .sizeBytes = bytes});
   auto target = device_->createOffscreenTarget({.extent = extent, .format = *lastSeenFormat_});
-  if (uniform.isErr() || shadowUniform.isErr() || shadow.isErr() || hdr.isErr() ||
-      readback.isErr() || target.isErr()) return E::CaptureFailed;
-  scratch->camera = std::move(uniform.value());
-  scratch->shadowSpace = std::move(shadowUniform.value());
-  scratch->shadow = std::move(shadow.value());
-  scratch->hdr = std::move(hdr.value());
+  if (readback.isErr() || target.isErr()) return E::CaptureFailed;
   scratch->readback = std::move(readback.value());
   scratch->output = std::move(target.value());
-  if (wantsBloom) {
-    auto bloom = renderer::createBloomTargets(*device_, extent);
-    if (bloom.isErr()) return E::CaptureFailed;
-    scratch->bloom.emplace(std::move(bloom.value()));
+#ifdef ATLANTIS_DEFERRED_FRAME
+  if (sceneScreenshot) {
+    if (scratch->deferred.depth) {
+      remaining -= scratch->deferred.imageBytes;
+      scratch->depth = std::move(scratch->deferred.depth);
+    } else if (!hasDofDepth) {
+      auto depth = device_->createTexture({.extent = extent, .debugName = ATL_DEBUG_NAME("deferred_capture_forward_depth"),
+                                          .allocation = limit});
+      if (depth.isErr()) return E::CaptureFailed;
+      charge();
+      scratch->depth = std::move(depth.value());
+    }
+  } else
+#endif
+  {
+    auto uniform = device_->createBuffer({.purpose = rhi::BufferPurpose::Uniform, .sizeBytes = kCameraUniformBufferSizeBytes});
+    auto shadowUniform = device_->createBuffer({.purpose = rhi::BufferPurpose::Uniform, .sizeBytes = sizeof(CameraMatrices)});
+    auto shadow = device_->createShadowMap({.extent = {1024, 1024}});
+    if (!hasDofDepth) {
+      auto depth = device_->createTexture({.extent = extent, .format = rhi::DepthFormat::D32Sfloat});
+      if (depth.isErr()) return E::CaptureFailed;
+      scratch->depth = std::move(depth.value());
+    }
+    auto hdr = device_->createHdrColorTarget({.extent = extent});
+    if (uniform.isErr() || shadowUniform.isErr() || shadow.isErr() || hdr.isErr()) return E::CaptureFailed;
+    scratch->camera = std::move(uniform.value());
+    scratch->shadowSpace = std::move(shadowUniform.value());
+    scratch->shadow = std::move(shadow.value());
+    scratch->hdr = std::move(hdr.value());
+    if (wantsBloom) {
+      auto bloom = renderer::createBloomTargets(*device_, extent);
+      if (bloom.isErr()) return E::CaptureFailed;
+      scratch->bloom.emplace(std::move(bloom.value()));
+    }
   }
   auto borrow = scratch->output->acquireTarget();
   if (borrow.isErr()) return E::CaptureFailed;
@@ -497,6 +689,21 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     std::optional<renderer::PlanarReflectionInput> planar;
     if (planarView) planar.emplace(writePlanarReflection(scratch->planar, *planarView, *scratch->camera));
     auto commands = device_->createIsolatedCommandList(variant.pipelines);
+#ifdef ATLANTIS_DEFERRED_FRAME
+    if (commands.isErr() && sceneScreenshot && scratch->deferred.resolve) {
+      variants[i].pipelines.clear();
+      restoreCaptureMaterials(variants[i]);
+      scratch.reset();
+      return captureNormalFrames(extent, camera, variants, pngs, config, {}, true, screenshotOverlay,
+                                 "allocation-capture-bindings");
+    }
+    if (sceneScreenshot && commands.isOk()) {
+      reportRenderPath("capture", extent, RenderPath::Deferred, scratch->deferred.resolve != nullptr,
+                       captureReason.empty() ? "admitted" : captureReason, peakBudget - remaining);
+      ATLANTIS_LOG_INFO("Deferred capture allocations peak_bytes={} live_bytes={} composed_bytes={}",
+                        std::max(peakObservedBytes, peakBudget - remaining), deferredLiveBytes_, peakBudget - remaining);
+    }
+#endif
     if (commands.isErr()) return E::CaptureFailed;
     std::optional<renderer::BloomInput> bloom;
     if (active.camera.bloom.strength > 0.0f) {
@@ -526,16 +733,47 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     const auto lookLut = prepareLookLutOutput(*lastSeenFormat_, active.camera);
     const auto* gi = !preparedGi.empty() && preparedGi[i].input ? &*preparedGi[i].input : nullptr;
     const auto* dof = !preparedDof.empty() && preparedDof[i] ? &*preparedDof[i] : nullptr;
-    renderer_.drawFrame(*commands.value(), *scratch->target,
-        (hasDofDepth || temporal || gi) ? *captureTemporalDepth : *scratch->depth, *scratch->camera, variant.items,
-        rhi::ResourceState::TransferSource, *scratch->hdr, *fullscreenTriangleVertexBuffer_,
+#ifdef ATLANTIS_DEFERRED_FRAME
+    std::optional<renderer::OpaqueProbeInput> deferred;
+    if (scratch->deferred.resolve) {
+      auto& resources = scratch->deferred;
+      const renderer::OpaqueProbeConstants constants{inverseProbeRelativeProjection(camera),
+          {1.0f / extent.width, 1.0f / extent.height}};
+      deferred.emplace(renderer::OpaqueProbeInput{
+          {resources.records[0].get(), resources.records[1].get(), resources.records[2].get()},
+          *resources.resolve, *resources.sampler, constants, resources.blend.get(), resources.copy.get(), true});
+    }
+#endif
+    auto& captureDepth = (hasDofDepth || temporal || gi) ? *captureTemporalDepth : *scratch->depth;
+#ifdef ATLANTIS_DEFERRED_FRAME
+    const auto finalState = screenshotOverlay ? rhi::ResourceState::ColorAttachmentOutput : rhi::ResourceState::TransferSource;
+    const auto sceneEnd =
+#else
+    const auto finalState = rhi::ResourceState::TransferSource;
+#endif
+    renderer_.drawFrame(*commands.value(), *scratch->target, captureDepth, *scratch->camera, variant.items,
+        finalState, *scratch->hdr, *fullscreenTriangleVertexBuffer_,
         *fullscreenTriangleIndexBuffer_, *output, *outputTransformSampler_, active.camera.exposureCompensationEv,
         environment ? &*environment : nullptr, skyPipeline_.get(), *scratch->shadow,
         *shadowMapSampler_, *shadowCastPipeline_, *scratch->shadowSpace, casters,
         std::array{position.x, position.y, position.z}, bloom ? &*bloom : nullptr, localShadow ? &*localShadow : nullptr,
         planar ? &*planar : nullptr, shadowGrade ? &*shadowGrade : nullptr,
         !preparedAo.empty() && preparedAo[i].input ? &*preparedAo[i].input : nullptr, temporal ? &*temporal : nullptr, gi,
-        lookLut ? &*lookLut : nullptr, dof);
+        lookLut ? &*lookLut : nullptr, dof
+#ifdef ATLANTIS_DEFERRED_FRAME
+        , deferred ? &*deferred : nullptr
+#endif
+        );
+#ifdef ATLANTIS_DEFERRED_FRAME
+    if (screenshotOverlay) {
+      const renderer::ViewportOverlayResources resources{*viewportOverlayTestedPipeline_, *viewportOverlayOnTopPipeline_,
+          *selectionMaskPipeline_, *selectionOutlinePipeline_, *scratch->overlayCamera, *scratch->overlayVertices,
+          *scratch->overlayIndices, *fullscreenTriangleVertexBuffer_, *fullscreenTriangleIndexBuffer_,
+          *scratch->overlayMaskTarget, *selectionMaskSampler_, isSrgbFormat(scratch->target->format())};
+      static_cast<void>(renderer_.drawViewportOverlay(*commands.value(), *scratch->target, captureDepth,
+          sceneEnd, rhi::ResourceState::TransferSource, {camera.view, camera.projection}, *screenshotOverlay, resources));
+    }
+#endif
     if (!recordLookReadback(*commands.value(), *scratch->target, *scratch->readback))
       return E::CaptureFailed;
     const auto submitted = device_->submit(std::move(commands.value()), *scratch->target);
@@ -1225,6 +1463,27 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
   float shadowDepthOffset = 0.0f;
   auto lighting = extractFrameLightingData(collectLights(*scene_, localShadowLight_), &shadowDepthOffset);
   if (camera.isErr() || lighting.isErr()) return ResultT::Err(connection::ControlError::NotRendering);
+
+#ifdef ATLANTIS_DEFERRED_FRAME
+  if (renderPathRequest_ == RenderPath::Deferred) {
+    detail::CaptureVariant variant;
+    variant.camera = *activeCamera;
+    variant.lighting = lighting.value();
+    variant.shadowDepthOffset = shadowDepthOffset;
+    variant.items = assembleCaptureDrawItems(collectRenderables(*scene_));
+    const auto overlayList = overlay ? viewportOverlayDrawList(*overlay, *lastSeenFormat_) : std::nullopt;
+    std::vector<std::uint8_t> png;
+    const BootstrapConfig config;
+    if (captureNormalFrames(extent, camera.value(), std::span(&variant, 1), std::span(&png, 1), config, {}, true,
+                            overlayList ? &*overlayList : nullptr))
+      return ResultT::Err(connection::ControlError::CaptureFailed);
+    std::ofstream stream(std::filesystem::path(path), std::ios::binary);
+    stream.write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
+    stream.close();
+    if (!stream) return ResultT::Err(connection::ControlError::CaptureFailed);
+    return ResultT::Ok(connection::CapturedImage{path, extent.width, extent.height});
+  }
+#endif
 
   if (device_->waitIdle().isErr()) return ResultT::Err(connection::ControlError::CaptureFailed);
   auto drawItems = assembleCaptureDrawItems(collectRenderables(*scene_));

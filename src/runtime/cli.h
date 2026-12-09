@@ -10,6 +10,7 @@
 // targets, not a library, not a new CMake target.
 
 #include <atlantis/asset_system/asset_guid.h>
+#include <atlantis/runtime/bootstrap_config.h>
 
 #include <cstdint>
 #include <optional>
@@ -155,6 +156,7 @@ enum class CommandLineOutcome {
 struct CommandLineResult {
   CommandLineOutcome outcome;
   std::string message;                              // empty when outcome == RunScene
+  std::optional<RenderPath> renderPath;
   std::optional<SceneSelection> selectedScene;  // populated only when outcome == RunScene
   // Spec 0054 ruling Q3 (Plan 0054 P7): `--exec <path|->` -- a CLI script to
   // run against the scene (a file path, or "-" for stdin). Populated only

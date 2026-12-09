@@ -1,0 +1,23 @@
+{
+  "02": {
+    "gpu_span_ms": -0.24642000000000053,
+    "gpu_busy_ms": -0.0770900000000001,
+    "cpu_active_ms": -0.15070000000000228,
+    "saving_fraction": 0.019295822292383195,
+    "all_savings": true
+  },
+  "04": {
+    "gpu_span_ms": -0.2914399999999997,
+    "gpu_busy_ms": -0.08508000000000004,
+    "cpu_active_ms": -0.025299999999999656,
+    "saving_fraction": 0.07545880111023646,
+    "all_savings": true
+  },
+  "48": {
+    "gpu_span_ms": -3.3678799999999995,
+    "gpu_busy_ms": -2.5622800000000003,
+    "cpu_active_ms": -0.01709999999999745,
+    "saving_fraction": 0.4543428522091994,
+    "all_savings": true
+  }
+}

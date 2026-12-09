@@ -272,9 +272,9 @@ internal sealed partial class SavedSceneWorkspace(string checkout, string cmake,
     private static SavedSceneEligibility Unavailable(string reason) => new(null, reason + " Build again.");
 
     internal SavedSceneOpenResult Open(SavedSceneBuild result, string apphost, SavedSceneIdentity? recent = null,
-        Action? onBuildVerified = null, bool allowPrefabRegistration = false, bool projectAssets = false)
+        Action? onBuildVerified = null, bool allowPrefabRegistration = false, bool projectAssets = false, string? renderPath = null)
     {
-        var started = StartChecked(result, apphost, recent, onBuildVerified, allowPrefabRegistration, projectAssets, out var identity);
+        var started = StartChecked(result, apphost, recent, onBuildVerified, allowPrefabRegistration, projectAssets, renderPath, out var identity);
         if (started.Child is null || identity is null) return started;
         try { _recent.Record(identity); }
         catch (Exception e) when (IsLocalFailure(e))
@@ -283,7 +283,7 @@ internal sealed partial class SavedSceneWorkspace(string checkout, string cmake,
     }
 
     private SavedSceneOpenResult StartChecked(SavedSceneBuild result, string apphost, SavedSceneIdentity? recent, Action? onBuildVerified,
-        bool allowPrefabRegistration, bool projectAssets, out SavedSceneIdentity? identity)
+        bool allowPrefabRegistration, bool projectAssets, string? renderPath, out SavedSceneIdentity? identity)
     {
         identity = null;
         FileStream lease;
@@ -322,7 +322,7 @@ internal sealed partial class SavedSceneWorkspace(string checkout, string cmake,
         }
         catch (Exception e) when (IsLocalFailure(e))
         { return new(null, "Cannot record build protection before opening. " + e.Message); }
-        return new(Process.Start(ChildStart(apphost, result.Executable, allowPrefabRegistration, projectAssets)) ??
+        return new(Process.Start(ChildStart(apphost, result.Executable, allowPrefabRegistration, projectAssets, renderPath)) ??
             throw new IOException("The Editor process did not start."),
             null, warning);
     }
@@ -547,13 +547,18 @@ internal sealed partial class SavedSceneWorkspace(string checkout, string cmake,
         return executable;
     }
 
-    internal static ProcessStartInfo ChildStart(string editor, string runtime, bool allowPrefabRegistration = false, bool projectAssets = false)
+    internal static ProcessStartInfo ChildStart(string editor, string runtime, bool allowPrefabRegistration = false, bool projectAssets = false, string? renderPath = null)
     {
         var start = new ProcessStartInfo(editor) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(editor)! };
         start.ArgumentList.Add("--runtime");
         start.ArgumentList.Add(runtime);
         start.ArgumentList.Add("--scene");
         start.ArgumentList.Add("saved_scene");
+        if (renderPath is not null)
+        {
+            start.ArgumentList.Add("--render-path");
+            start.ArgumentList.Add(renderPath);
+        }
         if (projectAssets) start.ArgumentList.Add("--project-assets");
         if (allowPrefabRegistration) start.ArgumentList.Add("--allow-prefab-registration");
         return start;

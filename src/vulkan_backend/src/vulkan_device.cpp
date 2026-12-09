@@ -933,6 +933,7 @@ void nameImageObjects(const DebugUtils& debugUtils, VkDevice device, VkImage ima
 atlantis::Result<std::unique_ptr<atlantis::rhi::Buffer>, atlantis::rhi::BufferCreateError> VulkanDevice::createBuffer(
     const atlantis::rhi::BufferCreateParams& params) {
   using ResultT = atlantis::Result<std::unique_ptr<atlantis::rhi::Buffer>, atlantis::rhi::BufferCreateError>;
+  if (params.allocation) params.allocation->committedBytes = 0;
 
   VkBufferUsageFlags usage = 0;
   switch (params.purpose) {
@@ -967,6 +968,11 @@ atlantis::Result<std::unique_ptr<atlantis::rhi::Buffer>, atlantis::rhi::BufferCr
 
   VkMemoryRequirements requirements{};
   vkGetBufferMemoryRequirements(device_, buffer, &requirements);
+
+  if (params.allocation && requirements.size > params.allocation->maxBytes) {
+    vkDestroyBuffer(device_, buffer, nullptr);
+    return ResultT::Err(atlantis::rhi::BufferCreateError::BudgetExceeded);
+  }
 
   const std::optional<std::uint32_t> memoryTypeIndex = selectMemoryTypeIndexForDevice(
       physicalDevice_, requirements.memoryTypeBits,
@@ -1004,6 +1010,7 @@ atlantis::Result<std::unique_ptr<atlantis::rhi::Buffer>, atlantis::rhi::BufferCr
   }
 
   nameBufferObjects(debugUtils_, device_, buffer, memory, params.debugName);
+  if (params.allocation) params.allocation->committedBytes = requirements.size;
   return ResultT::Ok(
       std::make_unique<VulkanBuffer>(device_, buffer, memory, mappedData, params.purpose, params.sizeBytes,
                                       params.indexType));
@@ -1012,6 +1019,7 @@ atlantis::Result<std::unique_ptr<atlantis::rhi::Buffer>, atlantis::rhi::BufferCr
 atlantis::Result<std::unique_ptr<atlantis::rhi::Texture>, atlantis::rhi::TextureCreateError>
 VulkanDevice::createTexture(const atlantis::rhi::TextureCreateParams& params) {
   using ResultT = atlantis::Result<std::unique_ptr<atlantis::rhi::Texture>, atlantis::rhi::TextureCreateError>;
+  if (params.allocation) params.allocation->committedBytes = 0;
 
   const VkFormat vkFormat = toVkFormat(params.format);
 
@@ -1047,6 +1055,11 @@ VulkanDevice::createTexture(const atlantis::rhi::TextureCreateParams& params) {
 
   VkMemoryRequirements requirements{};
   vkGetImageMemoryRequirements(device_, image, &requirements);
+
+  if (params.allocation && requirements.size > params.allocation->maxBytes) {
+    vkDestroyImage(device_, image, nullptr);
+    return ResultT::Err(atlantis::rhi::TextureCreateError::BudgetExceeded);
+  }
 
   const std::optional<std::uint32_t> memoryTypeIndex = selectMemoryTypeIndexForDevice(
       physicalDevice_, requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
@@ -1094,6 +1107,7 @@ VulkanDevice::createTexture(const atlantis::rhi::TextureCreateParams& params) {
                       params.extent.height, allocInfo.allocationSize);
   }
   nameImageObjects(debugUtils_, device_, image, memory, imageView, params.debugName);
+  if (params.allocation) params.allocation->committedBytes = requirements.size;
   return ResultT::Ok(
       std::make_unique<VulkanTexture>(device_, image, memory, imageView, params.extent, params.format, params.sampled));
 }
@@ -1518,6 +1532,7 @@ atlantis::Result<std::unique_ptr<atlantis::rhi::OffscreenTarget>, atlantis::rhi:
 VulkanDevice::createOffscreenTarget(const atlantis::rhi::OffscreenTargetCreateParams& params) {
   using ResultT = atlantis::Result<std::unique_ptr<atlantis::rhi::OffscreenTarget>,
                                     atlantis::rhi::OffscreenTargetCreateError>;
+  if (params.allocation) params.allocation->committedBytes = 0;
 
   const VkFormat vkFormat = toVkFormat(params.format);
 
@@ -1549,6 +1564,11 @@ VulkanDevice::createOffscreenTarget(const atlantis::rhi::OffscreenTargetCreatePa
   // Device-local: an offscreen color target is GPU-written, GPU-read (by
   // the copy), never CPU-mapped directly -- only the separate readback
   // Buffer (createBuffer()'s BufferPurpose::Readback case) is host-visible.
+  if (params.allocation && requirements.size > params.allocation->maxBytes) {
+    vkDestroyImage(device_, image, nullptr);
+    return ResultT::Err(atlantis::rhi::OffscreenTargetCreateError::BudgetExceeded);
+  }
+
   const std::optional<std::uint32_t> memoryTypeIndex = selectMemoryTypeIndexForDevice(
       physicalDevice_, requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
   if (!memoryTypeIndex.has_value()) {
@@ -1591,6 +1611,7 @@ VulkanDevice::createOffscreenTarget(const atlantis::rhi::OffscreenTargetCreatePa
   }
 
   nameImageObjects(debugUtils_, device_, image, memory, imageView, params.debugName);
+  if (params.allocation) params.allocation->committedBytes = requirements.size;
   return ResultT::Ok(
       std::make_unique<VulkanOffscreenTarget>(device_, image, memory, imageView, params.extent, params.format,
                                               params.sampled));
@@ -1709,6 +1730,7 @@ atlantis::Result<std::unique_ptr<atlantis::rhi::HdrColorTarget>, atlantis::rhi::
 VulkanDevice::createHdrColorTarget(const atlantis::rhi::HdrColorTargetCreateParams& params) {
   using ResultT =
       atlantis::Result<std::unique_ptr<atlantis::rhi::HdrColorTarget>, atlantis::rhi::HdrColorTargetCreateError>;
+  if (params.allocation) params.allocation->committedBytes = 0;
 
   const VkFormat vkFormat = toVkFormat(params.format);
 
@@ -1741,6 +1763,11 @@ VulkanDevice::createHdrColorTarget(const atlantis::rhi::HdrColorTargetCreatePara
 
   VkMemoryRequirements requirements{};
   vkGetImageMemoryRequirements(device_, image, &requirements);
+
+  if (params.allocation && requirements.size > params.allocation->maxBytes) {
+    vkDestroyImage(device_, image, nullptr);
+    return ResultT::Err(atlantis::rhi::HdrColorTargetCreateError::BudgetExceeded);
+  }
 
   const std::optional<std::uint32_t> memoryTypeIndex = selectMemoryTypeIndexForDevice(
       physicalDevice_, requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
@@ -1788,6 +1815,7 @@ VulkanDevice::createHdrColorTarget(const atlantis::rhi::HdrColorTargetCreatePara
                       params.extent.height, allocInfo.allocationSize);
   }
   nameImageObjects(debugUtils_, device_, image, memory, imageView, params.debugName);
+  if (params.allocation) params.allocation->committedBytes = requirements.size;
   return ResultT::Ok(
       std::make_unique<VulkanHdrColorTarget>(device_, image, memory, imageView, params.extent, params.format));
 }
@@ -1805,6 +1833,7 @@ VulkanDevice::createHdrColorTarget(const atlantis::rhi::HdrColorTargetCreatePara
 atlantis::Result<std::unique_ptr<atlantis::rhi::ShadowMap>, atlantis::rhi::ShadowMapCreateError>
 VulkanDevice::createShadowMap(const atlantis::rhi::ShadowMapCreateParams& params) {
   using ResultT = atlantis::Result<std::unique_ptr<atlantis::rhi::ShadowMap>, atlantis::rhi::ShadowMapCreateError>;
+  if (params.allocation) params.allocation->committedBytes = 0;
 
   const VkFormat vkFormat = toVkFormat(params.format);
 
@@ -1846,6 +1875,11 @@ VulkanDevice::createShadowMap(const atlantis::rhi::ShadowMapCreateParams& params
 
   VkMemoryRequirements requirements{};
   vkGetImageMemoryRequirements(device_, image, &requirements);
+
+  if (params.allocation && requirements.size > params.allocation->maxBytes) {
+    vkDestroyImage(device_, image, nullptr);
+    return ResultT::Err(atlantis::rhi::ShadowMapCreateError::BudgetExceeded);
+  }
 
   const std::optional<std::uint32_t> memoryTypeIndex = selectMemoryTypeIndexForDevice(
       physicalDevice_, requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
@@ -1891,6 +1925,7 @@ VulkanDevice::createShadowMap(const atlantis::rhi::ShadowMapCreateParams& params
   nameImageObjects(debugUtils_, device_, image, memory, imageView, params.debugName);
   if (!params.debugName.empty())
     ATLANTIS_LOG_INFO("Shadow map allocation: {} {} bytes", params.debugName, allocInfo.allocationSize);
+  if (params.allocation) params.allocation->committedBytes = requirements.size;
   return ResultT::Ok(std::make_unique<VulkanShadowMap>(device_, image, memory, imageView, params.extent, params.format));
 }
 

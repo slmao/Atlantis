@@ -188,6 +188,14 @@ enum class AddressMode {
   ClampToEdge,
 };
 
+// Optional caller-thread receipt. The typed factory writes committedBytes on
+// success and clears it on failure. The factory never retains this pointer.
+// The limit applies to the padded allocation, before device memory is acquired.
+struct AllocationLimit {
+  std::uint64_t maxBytes;
+  std::uint64_t committedBytes = 0;
+};
+
 struct BufferCreateParams {
   BufferPurpose purpose = BufferPurpose::Vertex;
   std::size_t sizeBytes = 0;
@@ -199,9 +207,9 @@ struct BufferCreateParams {
   // Spec 0059 / ADR-0115 D5: a human-readable name for debuggers (RenderDoc) and
   // validation messages. Diagnostic only: copied by the backend at creation, ignored
   // when empty or when the backend has no debug naming, and not part of operator==
-  // (it is not identity). Always the LAST member, so designated initializers written
-  // before it existed still compile.
+  // (it is not identity).
   std::string_view debugName{};
+  AllocationLimit* allocation = nullptr;
 };
 
 [[nodiscard]] bool operator==(const BufferCreateParams& lhs, const BufferCreateParams& rhs);
@@ -213,9 +221,9 @@ struct TextureCreateParams {
   // Spec 0059 / ADR-0115 D5: a human-readable name for debuggers (RenderDoc) and
   // validation messages. Diagnostic only: copied by the backend at creation, ignored
   // when empty or when the backend has no debug naming, and not part of operator==
-  // (it is not identity). Always the LAST member, so designated initializers written
-  // before it existed still compile.
+  // (it is not identity).
   std::string_view debugName{};
+  AllocationLimit* allocation = nullptr;
 };
 
 [[nodiscard]] bool operator==(const TextureCreateParams& lhs, const TextureCreateParams& rhs);
@@ -272,6 +280,7 @@ struct OffscreenTargetCreateParams {
   // (it is not identity). Always the LAST member, so designated initializers written
   // before it existed still compile.
   std::string_view debugName{};
+  AllocationLimit* allocation = nullptr;
 };
 
 [[nodiscard]] bool operator==(const OffscreenTargetCreateParams& lhs, const OffscreenTargetCreateParams& rhs);
@@ -287,9 +296,9 @@ struct HdrColorTargetCreateParams {
   // Spec 0059 / ADR-0115 D5: a human-readable name for debuggers (RenderDoc) and
   // validation messages. Diagnostic only: copied by the backend at creation, ignored
   // when empty or when the backend has no debug naming, and not part of operator==
-  // (it is not identity). Always the LAST member, so designated initializers written
-  // before it existed still compile.
+  // (it is not identity).
   std::string_view debugName{};
+  AllocationLimit* allocation = nullptr;
 };
 
 [[nodiscard]] bool operator==(const HdrColorTargetCreateParams& lhs, const HdrColorTargetCreateParams& rhs);
@@ -305,9 +314,9 @@ struct ShadowMapCreateParams {
   // Spec 0059 / ADR-0115 D5: a human-readable name for debuggers (RenderDoc) and
   // validation messages. Diagnostic only: copied by the backend at creation, ignored
   // when empty or when the backend has no debug naming, and not part of operator==
-  // (it is not identity). Always the LAST member, so designated initializers written
-  // before it existed still compile.
+  // (it is not identity).
   std::string_view debugName{};
+  AllocationLimit* allocation = nullptr;
 };
 
 [[nodiscard]] bool operator==(const ShadowMapCreateParams& lhs, const ShadowMapCreateParams& rhs);
@@ -470,11 +479,13 @@ struct SampledTextureUploadRegion {
 // call.
 
 enum class BufferCreateError {
+  BudgetExceeded,
   AllocationFailed,
   BufferCreationFailed,
 };
 
 enum class TextureCreateError {
+  BudgetExceeded,
   AllocationFailed,
   ImageCreationFailed,
   ImageViewCreationFailed,
@@ -498,6 +509,7 @@ enum class SamplerCreateError {
 // OffscreenTarget's color image creation is structurally identical
 // (image + memory + view).
 enum class OffscreenTargetCreateError {
+  BudgetExceeded,
   AllocationFailed,
   ImageCreationFailed,
   ImageViewCreationFailed,
@@ -507,6 +519,7 @@ enum class OffscreenTargetCreateError {
 // OffscreenTargetCreateError's own identical shape, plus one new,
 // narrow enumerator this creation call alone needs.
 enum class HdrColorTargetCreateError {
+  BudgetExceeded,
   // A device's real, physical VkFormatFeatureFlags for HdrFormat's own
   // VkFormat lack a required bit -- a real runtime fact, discovered at
   // creation time, never a programmer error (never ATLANTIS_CHECK).
@@ -523,6 +536,7 @@ enum class HdrColorTargetCreateError {
 // combination of depth-attachment-plus-sampled feature bits is not
 // unconditionally guaranteed for D32_SFLOAT on every conformant device).
 enum class ShadowMapCreateError {
+  BudgetExceeded,
   FormatFeaturesUnsupported,
   AllocationFailed,
   ImageCreationFailed,

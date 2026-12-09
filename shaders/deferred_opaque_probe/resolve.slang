@@ -48,6 +48,8 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
 #endif
     }
 
+    if (payload.a == 3.0) return float4(payload.rgb, 1.0);
+
     float depth = depthImage.Load(address);
     float viewDistance = camera.projection[2][3] / (depth + camera.projection[2][2]);
     float3 relativePosition = mul(resolve.inverseRelativeProjection, float4(ndc, 0.0, 1.0)).xyz * viewDistance;

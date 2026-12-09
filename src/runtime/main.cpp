@@ -189,6 +189,11 @@ int main(int argc, char** argv) {
   ATLANTIS_LOG_INFO("Atlantis Runtime starting");
 
   BootstrapConfig config;
+  config.renderPath = cliResult.renderPath;
+#ifdef ATLANTIS_DEFERRED_SHADER_DIR
+  if (config.renderPath == atlantis::runtime::RenderPath::Deferred)
+    config.deferredShaderDirectory = ATLANTIS_DEFERRED_SHADER_DIR;
+#endif
 #ifdef ATLANTIS_OPAQUE_PROBE
   config.probeDeferred = probeMode == "--probe-deferred";
   config.probeShaderDirectory = ATLANTIS_OPAQUE_PROBE_SHADER_DIR;

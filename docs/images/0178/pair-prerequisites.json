@@ -1,0 +1,7 @@
+{
+  "locked_hdr_and_display": true,
+  "default_forward_exact": true,
+  "screenshot_fallback_exact": true,
+  "vulkan_runtime": true,
+  "stress_uploaded_and_contributing": true
+}

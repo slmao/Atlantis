@@ -334,7 +334,3 @@ add_test(NAME "scene reload: a reload of an edited document equals a fresh start
   WORKING_DIRECTORY "$<TARGET_FILE_DIR:atlantis_runtime_gpu_tests>")
 set_tests_properties("scene reload: a reload of an edited document equals a fresh start on it; applying back releases"
   PROPERTIES FIXTURES_REQUIRED scene_reload_fresh LABELS "gpu")
-
-if(TARGET atlantis_deferred_opaque_probe)
-  include(deferred_opaque_probe_shaders.cmake)
-endif()

@@ -1,0 +1,18 @@
+{
+  "command": [
+    "D:\\a178b\\src\\runtime\\Release\\atlantis_runtime.exe",
+    "--gate",
+    "--json"
+  ],
+  "source": "6fbab7910e6e79f358d60b01bb1bef0d1c235d71",
+  "comparison_source": "2e058c2e9a589a8ebe08677314c0489145b5f240",
+  "executable_sha256": "d9c5209ff0b2bb231e036fec6ef61904fe6d3714988abc89736aff68a0d74722",
+  "asset_catalog_sha256": "c5193daba9b6d4993edac4b60e82a742f78e14fc9ea4e8338bccbb4ecb831d51",
+  "policy_sha256": "6972121993bb09d699138b68f964f55fafcaf403ba2c3400270bf1922454b627",
+  "baseline_sha256": "7af171393cf4dce4c05f39dcfb2c592975cab2fa26f4ea0c57a345463c31d650",
+  "start_epoch": 1796832812.0981963,
+  "end_epoch": 1796832935.6192229,
+  "exit_code": 4,
+  "raw_sha256": "b08f5edd6f4a9407885743740fb97ff0bb69836b8713814b520be7a86d56ce29",
+  "verdict": "fail"
+}

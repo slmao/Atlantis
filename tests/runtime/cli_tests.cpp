@@ -987,3 +987,24 @@ TEST_CASE("parseCommandLine(): --parent-window and --no-pick-geometry", "[runtim
   requireError(parseCommandLine(benchmark.argc(), benchmark.argv(), whitelist),
                "--parent-window and --no-pick-geometry run a scene");
 }
+
+TEST_CASE("Render path is a scene or benchmark launch request", "[runtime][cli][deferred]") {
+  using atlantis::runtime::RenderPath;
+  const auto whitelist = makeFixtureWhitelist();
+  const auto parse = [&](std::initializer_list<std::string_view> args) {
+    FakeArgv argv(args);
+    return parseCommandLine(argv.argc(), argv.argv(), whitelist);
+  };
+
+  CHECK_FALSE(parse({}).renderPath.has_value());
+  CHECK(parse({"--render-path", "forward"}).renderPath == RenderPath::Forward);
+  CHECK(parse({"--render-path", "deferred", "--listen", "0"}).renderPath == RenderPath::Deferred);
+  const auto benchmark = parse({"--benchmark", "integrated_showcase_demo", "--render-path", "deferred"});
+  CHECK(benchmark.benchmark.has_value());
+  CHECK(benchmark.renderPath == RenderPath::Deferred);
+  requireError(parse({"--render-path"}), "requires forward or deferred");
+  requireError(parse({"--render-path", "auto"}), "unrecognized --render-path");
+  requireError(parse({"--render-path", "forward", "--render-path", "deferred"}), "more than once");
+  requireError(parse({"--gate", "--render-path", "forward"}), "requires scene or benchmark");
+  requireError(parse({"--canary", "--render-path", "deferred"}), "requires scene or benchmark");
+}

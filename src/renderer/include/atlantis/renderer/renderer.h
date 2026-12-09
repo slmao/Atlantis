@@ -21,7 +21,7 @@
 
 namespace atlantis::renderer {
 
-#ifdef ATLANTIS_OPAQUE_PROBE
+#if defined(ATLANTIS_OPAQUE_PROBE) || defined(ATLANTIS_DEFERRED_FRAME)
 struct OpaqueProbeInput;
 #endif
 
@@ -301,7 +301,7 @@ class Renderer {
                          const TemporalAntialiasingInput* temporal = nullptr,
                          const ScreenSpaceDiffuseGiInput* diffuseGi = nullptr, const LookLutOutput* lookLut = nullptr,
                          const DepthOfFieldInput* depthOfField = nullptr
-#ifdef ATLANTIS_OPAQUE_PROBE
+#if defined(ATLANTIS_OPAQUE_PROBE) || defined(ATLANTIS_DEFERRED_FRAME)
                  , const OpaqueProbeInput* opaqueProbe = nullptr
 #endif
                  );

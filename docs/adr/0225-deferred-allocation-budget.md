@@ -1,9 +1,9 @@
 # ADR 0225 — Deferred view allocation budget
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-09
 - **Deciders:** Atlantis maintainers
-- **Acceptance:** Pending
+- **Acceptance:** Maintainer joint review in [PR #520](https://github.com/slmao/Atlantis/pull/520).
 - **Related Spec:** [Spec 0178](../specs/0178-windows-deferred-frame-integration.md)
 - **Related decisions:** [ADR 0219](0219-deferred-render-path-admission.md), [ADR 0223](0223-windows-deferred-view-admission.md), [ADR 0224](0224-deferred-frame-continuation.md)
 

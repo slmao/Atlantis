@@ -23,7 +23,11 @@ namespace atlantis::runtime {
 // whole of Runtime's own configuration surface: no command-line
 // parsing, no config file, no environment variable is read by
 // Atlantis::RuntimeHost.
+enum class RenderPath { Forward, Deferred };
+
 struct BootstrapConfig {
+  std::optional<RenderPath> renderPath;
+  std::string deferredShaderDirectory;
 #ifdef ATLANTIS_OPAQUE_PROBE
   bool probeDeferred = false;
   std::string probeShaderDirectory;
