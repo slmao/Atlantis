@@ -1,0 +1,180 @@
+{
+  "02-forward": {
+    "camera": {
+      "worldMatrix": [
+        0.8927203059190825,
+        -0.0,
+        0.45061120203534644,
+        0.0,
+        0.0018608238862603977,
+        0.999991473350081,
+        -0.0036865378878743723,
+        0.0,
+        -0.4506073598313771,
+        0.00412955531920938,
+        0.8927126940055583,
+        0.0,
+        -2.8440254557730533,
+        1.1626518184598913,
+        1.915744212716372,
+        1.0
+      ],
+      "fovYRadians": 0.4537856055185257,
+      "nearZ": 0.045,
+      "farZ": 200.0
+    },
+    "displacements_m": [
+      0,
+      0.125,
+      0.25,
+      0
+    ],
+    "paths": [
+      "view=live extent=1904x990 requested=forward effective=forward reason=explicit-forward extra_bytes=0"
+    ]
+  },
+  "02-deferred": {
+    "camera": {
+      "worldMatrix": [
+        0.8927203059190825,
+        -0.0,
+        0.45061120203534644,
+        0.0,
+        0.0018608238862603977,
+        0.999991473350081,
+        -0.0036865378878743723,
+        0.0,
+        -0.4506073598313771,
+        0.00412955531920938,
+        0.8927126940055583,
+        0.0,
+        -2.8440254557730533,
+        1.1626518184598913,
+        1.915744212716372,
+        1.0
+      ],
+      "fovYRadians": 0.4537856055185257,
+      "nearZ": 0.045,
+      "farZ": 200.0
+    },
+    "displacements_m": [
+      0,
+      0.125,
+      0.25,
+      0
+    ],
+    "paths": [
+      "view=live extent=1904x990 requested=deferred effective=deferred reason=admitted extra_bytes=63176704",
+      "view=live extent=1280x720 requested=deferred effective=deferred reason=admitted extra_bytes=31719424",
+      "view=capture extent=1280x720 requested=deferred effective=deferred reason=admitted extra_bytes=79901872",
+      "view=capture extent=1280x720 requested=deferred effective=deferred reason=admitted extra_bytes=79901872",
+      "view=capture extent=1280x720 requested=deferred effective=deferred reason=admitted extra_bytes=79901872",
+      "view=capture extent=1280x720 requested=deferred effective=deferred reason=admitted extra_bytes=79901872"
+    ]
+  },
+  "04-forward": {
+    "camera": {
+      "worldMatrix": [
+        0.9304083928170915,
+        -0.0,
+        0.3665245183824905,
+        0.0,
+        0.07340272277844022,
+        0.9797413820188624,
+        -0.18632998859142522,
+        0.0,
+        -0.35909923818385925,
+        0.2002668828333062,
+        0.911559604620566,
+        0.0,
+        -1.3811182252500718,
+        2.385368117085849,
+        3.139901660733873,
+        1.0
+      ],
+      "fovYRadians": 0.8028514559173916,
+      "nearZ": 0.05,
+      "farZ": 100
+    },
+    "displacements_m": [
+      0,
+      0.125,
+      0.25,
+      0
+    ],
+    "paths": [
+      "view=live extent=1904x990 requested=forward effective=forward reason=explicit-forward extra_bytes=0"
+    ]
+  },
+  "04-deferred": {
+    "camera": {
+      "worldMatrix": [
+        0.9304083928170915,
+        -0.0,
+        0.3665245183824905,
+        0.0,
+        0.07340272277844022,
+        0.9797413820188624,
+        -0.18632998859142522,
+        0.0,
+        -0.35909923818385925,
+        0.2002668828333062,
+        0.911559604620566,
+        0.0,
+        -1.3811182252500718,
+        2.385368117085849,
+        3.139901660733873,
+        1.0
+      ],
+      "fovYRadians": 0.8028514559173916,
+      "nearZ": 0.05,
+      "farZ": 100
+    },
+    "displacements_m": [
+      0,
+      0.125,
+      0.25,
+      0
+    ],
+    "paths": [
+      "view=live extent=1904x990 requested=deferred effective=deferred reason=admitted extra_bytes=63176704",
+      "view=live extent=1280x720 requested=deferred effective=deferred reason=admitted extra_bytes=31719424",
+      "view=capture extent=1280x720 requested=deferred effective=deferred reason=admitted extra_bytes=93346224",
+      "view=capture extent=1280x720 requested=deferred effective=deferred reason=admitted extra_bytes=93346224",
+      "view=capture extent=1280x720 requested=deferred effective=deferred reason=admitted extra_bytes=93346224",
+      "view=capture extent=1280x720 requested=deferred effective=deferred reason=admitted extra_bytes=93346224"
+    ]
+  },
+  "02": {
+    "p99": [
+      2.0,
+      2.0,
+      2.0,
+      2.0
+    ],
+    "returnExact": {
+      "forward": true,
+      "deferred": true
+    },
+    "moved": {
+      "forward": 915630,
+      "deferred": 915475
+    }
+  },
+  "04": {
+    "p99": [
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "returnExact": {
+      "forward": true,
+      "deferred": true
+    },
+    "moved": {
+      "forward": 914059,
+      "deferred": 914070
+    }
+  }
+}

@@ -1,0 +1,4236 @@
+{
+  "02-forward": {
+    "receipt": {
+      "file": "D:\\bistro-deferred-frame\\02-forward\\frame_frame1.rdc",
+      "mode": "forward",
+      "tag": "02",
+      "pid": 2104,
+      "command": [
+        "C:\\Program Files\\RenderDoc\\renderdoccmd.exe",
+        "capture",
+        "-w",
+        "-d",
+        "D:\\a178b",
+        "-c",
+        "D:\\bistro-deferred-frame\\02-forward\\frame",
+        "D:\\bistro-deferred-frame\\02-forward\\opa177-02-forward.exe",
+        "--render-path",
+        "forward",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--gpu-timing=off",
+        "--pin-process",
+        "off",
+        "--warmup-seconds",
+        "19",
+        "--frames",
+        "1",
+        "--json",
+        "--output",
+        "D:\\bistro-deferred-frame\\02-forward\\benchmark.json"
+      ],
+      "sha": "d9c5209ff0b2bb231e036fec6ef61904fe6d3714988abc89736aff68a0d74722",
+      "fixture": {
+        "tag": "02",
+        "camera": {
+          "worldMatrix": [
+            0.8927203059190825,
+            -0.0,
+            0.45061120203534644,
+            0.0,
+            0.0018608238862603977,
+            0.999991473350081,
+            -0.0036865378878743723,
+            0.0,
+            -0.4506073598313771,
+            0.00412955531920938,
+            0.8927126940055583,
+            0.0,
+            -2.8440254557730533,
+            1.1626518184598913,
+            1.915744212716372,
+            1.0
+          ],
+          "fovYRadians": 0.4537856055185257,
+          "nearZ": 0.045,
+          "farZ": 200.0
+        },
+        "source_sha": "5163a4e1705d590ef4c6fc2534f9c4d2b298648d74100b10f1e6ecb1ef03322d",
+        "cooked": "D:\\a177b\\opaque-fixtures\\02\\fixture-day\\fixture.ascene",
+        "cooked_sha": "46a472105b1fe334def128492bde5fe9c4cb8073c1ece517afaab4374331a0d5",
+        "catalog_sha": "958bcab676aa28cf9618218bb6aa505aa8dcdc74b8c827bc8e0139a18bca0d54"
+      },
+      "validation": false
+    },
+    "replay": {
+      "source": "D:\\bistro-deferred-frame\\02-forward\\frame_frame1.rdc",
+      "stages": {
+        "shadow": {
+          "event": 2896,
+          "draws": 2574,
+          "inputs": [],
+          "colors": [],
+          "depth": {
+            "id": "ResourceId::118",
+            "name": "shadow_map",
+            "format": "D32",
+            "size": [
+              1024,
+              1024
+            ]
+          },
+          "depthWrite": true
+        },
+        "depthforward": {
+          "event": 43560,
+          "draws": 2574,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::3643",
+              "name": "texture:92ac2584848d1e11",
+              "format": "BC7_SRGB",
+              "size": [
+                4096,
+                4096
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::3512",
+              "name": "environment_prefiltered",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                256,
+                256
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3516",
+              "name": "environment_dfg_lut",
+              "format": "R16G16_FLOAT",
+              "size": [
+                128,
+                128
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::118",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 4,
+              "id": "ResourceId::3650",
+              "name": "texture:ac075fc0b08f256e",
+              "format": "BC7_UNORM",
+              "size": [
+                4096,
+                4096
+              ]
+            },
+            {
+              "binding": 5,
+              "id": "ResourceId::3580",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::3573",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "depthforward-0.raw",
+              "sha256": "6bb52fc5368f9c70d33cd3bc13b02566edb913c27f6b72e1c6b3a605d6591250"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::3569",
+            "name": "depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ],
+            "file": "depthforward-depth.raw",
+            "sha256": "69b41654da207b6d3b3bde017cefb325914dad6a0c7321c0f5b2884f7abb4831"
+          },
+          "depthWrite": true
+        },
+        "blendforward": {
+          "event": 47378,
+          "draws": 2917,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::3797",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::3512",
+              "name": "environment_prefiltered",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                256,
+                256
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3516",
+              "name": "environment_dfg_lut",
+              "format": "R16G16_FLOAT",
+              "size": [
+                128,
+                128
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::118",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 4,
+              "id": "ResourceId::5403",
+              "name": "texture:c34f35df7eb1cbec",
+              "format": "BC7_UNORM",
+              "size": [
+                4096,
+                4096
+              ]
+            },
+            {
+              "binding": 5,
+              "id": "ResourceId::3580",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::3573",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "blendforward-0.raw",
+              "sha256": "fc8b810510f9097e07166d1a6e3a5e19bf23facb23680e1de0b8587d439063d0"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::3569",
+            "name": "depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ],
+            "file": "blendforward-depth.raw",
+            "sha256": "69b41654da207b6d3b3bde017cefb325914dad6a0c7321c0f5b2884f7abb4831"
+          },
+          "depthWrite": false
+        },
+        "final": {
+          "event": 47393,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::3573",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::3540",
+              "name": "Swapchain Image 3540",
+              "format": "B8G8R8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "final-0.raw",
+              "sha256": "44eb36fd9f0e7651a7746f69c2c29e4b5904b67473e9669f8a9af98fc6e0fc6c"
+            }
+          ],
+          "depthWrite": false
+        }
+      }
+    }
+  },
+  "02-deferred": {
+    "receipt": {
+      "file": "D:\\bistro-deferred-frame\\02-deferred\\frame_frame1.rdc",
+      "mode": "deferred",
+      "tag": "02",
+      "pid": 16764,
+      "command": [
+        "C:\\Program Files\\RenderDoc\\renderdoccmd.exe",
+        "capture",
+        "-w",
+        "-d",
+        "D:\\a178b",
+        "-c",
+        "D:\\bistro-deferred-frame\\02-deferred\\frame",
+        "D:\\bistro-deferred-frame\\02-deferred\\opa177-02-deferred.exe",
+        "--render-path",
+        "deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--gpu-timing=off",
+        "--pin-process",
+        "off",
+        "--warmup-seconds",
+        "19",
+        "--frames",
+        "1",
+        "--json",
+        "--output",
+        "D:\\bistro-deferred-frame\\02-deferred\\benchmark.json"
+      ],
+      "sha": "d9c5209ff0b2bb231e036fec6ef61904fe6d3714988abc89736aff68a0d74722",
+      "fixture": {
+        "tag": "02",
+        "camera": {
+          "worldMatrix": [
+            0.8927203059190825,
+            -0.0,
+            0.45061120203534644,
+            0.0,
+            0.0018608238862603977,
+            0.999991473350081,
+            -0.0036865378878743723,
+            0.0,
+            -0.4506073598313771,
+            0.00412955531920938,
+            0.8927126940055583,
+            0.0,
+            -2.8440254557730533,
+            1.1626518184598913,
+            1.915744212716372,
+            1.0
+          ],
+          "fovYRadians": 0.4537856055185257,
+          "nearZ": 0.045,
+          "farZ": 200.0
+        },
+        "source_sha": "5163a4e1705d590ef4c6fc2534f9c4d2b298648d74100b10f1e6ecb1ef03322d",
+        "cooked": "D:\\a177b\\opaque-fixtures\\02\\fixture-day\\fixture.ascene",
+        "cooked_sha": "46a472105b1fe334def128492bde5fe9c4cb8073c1ece517afaab4374331a0d5",
+        "catalog_sha": "958bcab676aa28cf9618218bb6aa505aa8dcdc74b8c827bc8e0139a18bca0d54"
+      },
+      "validation": false
+    },
+    "replay": {
+      "source": "D:\\bistro-deferred-frame\\02-deferred\\frame_frame1.rdc",
+      "stages": {
+        "shadow": {
+          "event": 2186,
+          "draws": 2574,
+          "inputs": [],
+          "colors": [],
+          "depth": {
+            "id": "ResourceId::118",
+            "name": "shadow_map",
+            "format": "D32",
+            "size": [
+              1024,
+              1024
+            ]
+          },
+          "depthWrite": true
+        },
+        "blend": {
+          "event": 38978,
+          "draws": 343,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::3797",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::3512",
+              "name": "environment_prefiltered",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                256,
+                256
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3516",
+              "name": "environment_dfg_lut",
+              "format": "R16G16_FLOAT",
+              "size": [
+                128,
+                128
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::118",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 4,
+              "id": "ResourceId::5403",
+              "name": "texture:c34f35df7eb1cbec",
+              "format": "BC7_UNORM",
+              "size": [
+                4096,
+                4096
+              ]
+            },
+            {
+              "binding": 5,
+              "id": "ResourceId::3580",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::7310",
+              "name": "deferred_blend_hdr",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "blend-0.raw",
+              "sha256": "f4e7f04274ef579ac57b49c701befea7ca3333457f17a2e3768ebdaf37382b8f"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::7294",
+            "name": "deferred_depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ]
+          },
+          "depthWrite": false
+        },
+        "records": {
+          "event": 35121,
+          "draws": 2574,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::3643",
+              "name": "texture:92ac2584848d1e11",
+              "format": "BC7_SRGB",
+              "size": [
+                4096,
+                4096
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::3650",
+              "name": "texture:ac075fc0b08f256e",
+              "format": "BC7_UNORM",
+              "size": [
+                4096,
+                4096
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3580",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::7298",
+              "name": "opaque_surface",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "records-0.raw",
+              "sha256": "51f8ab1debe969336b7b06e2cde71f4534cbaeb1fe143e892ece8a5c6df3eec8"
+            },
+            {
+              "id": "ResourceId::7302",
+              "name": "opaque_shading",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "records-1.raw",
+              "sha256": "871f976f5488e99783f85f79f77393bd48efaa9c5d52ba08f6f7c366d8e5fa4c"
+            },
+            {
+              "id": "ResourceId::7306",
+              "name": "opaque_payload",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "records-2.raw",
+              "sha256": "63b6079735926f5b45334ff56cec9680a57c19ae1a242280b7e7a48c0ba37c26"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::7294",
+            "name": "deferred_depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ],
+            "file": "records-depth.raw",
+            "sha256": "69b41654da207b6d3b3bde017cefb325914dad6a0c7321c0f5b2884f7abb4831"
+          },
+          "depthWrite": true
+        },
+        "opaque": {
+          "event": 35145,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::7298",
+              "name": "opaque_surface",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::7302",
+              "name": "opaque_shading",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::7306",
+              "name": "opaque_payload",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::7294",
+              "name": "deferred_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 4,
+              "id": "ResourceId::118",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 5,
+              "id": "ResourceId::3512",
+              "name": "environment_prefiltered",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                256,
+                256
+              ]
+            },
+            {
+              "binding": 6,
+              "id": "ResourceId::3516",
+              "name": "environment_dfg_lut",
+              "format": "R16G16_FLOAT",
+              "size": [
+                128,
+                128
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::3573",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "opaque-0.raw",
+              "sha256": "7239c03d0fe6eea62c6a8513f6cc91e6b8efb1ae31a667d69a73cee85fdc89f9"
+            }
+          ],
+          "depthWrite": false
+        },
+        "final": {
+          "event": 38993,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::7310",
+              "name": "deferred_blend_hdr",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::3540",
+              "name": "Swapchain Image 3540",
+              "format": "B8G8R8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "final-0.raw",
+              "sha256": "e546d5249e82c51491711d44154e11332a7f96a68386751630289b571c497cc7"
+            }
+          ],
+          "depthWrite": false
+        }
+      }
+    }
+  },
+  "04-forward": {
+    "receipt": {
+      "file": "D:\\bistro-deferred-frame\\04-forward\\frame_frame152.rdc",
+      "mode": "forward",
+      "tag": "04",
+      "pid": 5988,
+      "command": [
+        "C:\\Program Files\\RenderDoc\\renderdoccmd.exe",
+        "capture",
+        "-w",
+        "-d",
+        "D:\\a178b",
+        "-c",
+        "D:\\bistro-deferred-frame\\04-forward\\frame",
+        "D:\\bistro-deferred-frame\\04-forward\\opa177-04-forward.exe",
+        "--render-path",
+        "forward",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--gpu-timing=off",
+        "--pin-process",
+        "off",
+        "--warmup-seconds",
+        "19",
+        "--frames",
+        "1",
+        "--json",
+        "--output",
+        "D:\\bistro-deferred-frame\\04-forward\\benchmark.json"
+      ],
+      "sha": "d9c5209ff0b2bb231e036fec6ef61904fe6d3714988abc89736aff68a0d74722",
+      "fixture": {
+        "tag": "04",
+        "camera": {
+          "worldMatrix": [
+            0.9304083928170915,
+            -0.0,
+            0.3665245183824905,
+            0.0,
+            0.07340272277844022,
+            0.9797413820188624,
+            -0.18632998859142522,
+            0.0,
+            -0.35909923818385925,
+            0.2002668828333062,
+            0.911559604620566,
+            0.0,
+            -1.3811182252500718,
+            2.385368117085849,
+            3.139901660733873,
+            1.0
+          ],
+          "fovYRadians": 0.8028514559173916,
+          "nearZ": 0.05,
+          "farZ": 100
+        },
+        "source_sha": "0bba97bad79c1f28ab957c1ab1b708b8cc2411a54bcec2ea8349f7320b64d5f1",
+        "cooked": "D:\\a177b\\opaque-fixtures\\04\\fixture-basic\\fixture.ascene",
+        "cooked_sha": "91e0bd3c9e06b20345e8434446c37411437afb575a167fc46fd09ef18125699a",
+        "catalog_sha": "4b57b07abc8297565ae6e655a7098b9e00c0d9ff0664815c5d9ce6fba0dde17d"
+      },
+      "validation": false
+    },
+    "replay": {
+      "source": "D:\\bistro-deferred-frame\\04-forward\\frame_frame152.rdc",
+      "stages": {
+        "shadow": {
+          "event": 807,
+          "draws": 1729,
+          "inputs": [],
+          "colors": [],
+          "depth": {
+            "id": "ResourceId::112",
+            "name": "shadow_map",
+            "format": "D32",
+            "size": [
+              1024,
+              1024
+            ]
+          },
+          "depthWrite": true
+        },
+        "depthforward": {
+          "event": 24544,
+          "draws": 1729,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::1545",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::112",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::1398",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::1342",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "depthforward-0.raw",
+              "sha256": "22265614dec73fa0f149723c54aabbb2db43eb9f22767504547a6782b6b47a5b"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::1338",
+            "name": "depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ],
+            "file": "depthforward-depth.raw",
+            "sha256": "ac89ca3cb342618c4a52ccd8e2ada81754bb19499615b22ec69ad968a5bccf47"
+          },
+          "depthWrite": true
+        },
+        "blendforward": {
+          "event": 27082,
+          "draws": 2009,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::1545",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::112",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::1398",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::1342",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "blendforward-0.raw",
+              "sha256": "b69886db813c5d2100bb645a594fdbe85b77833de1f0718eddbee3c7201a06dc"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::1338",
+            "name": "depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ],
+            "file": "blendforward-depth.raw",
+            "sha256": "ac89ca3cb342618c4a52ccd8e2ada81754bb19499615b22ec69ad968a5bccf47"
+          },
+          "depthWrite": false
+        },
+        "final": {
+          "event": 27271,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::1390",
+              "name": "bloom_composite",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::1310",
+              "name": "Swapchain Image 1310",
+              "format": "B8G8R8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "final-0.raw",
+              "sha256": "acbaaabf8620ca44c4c9b0781e34874373ce0542a7f7c7b9e28f4724b1e5e967"
+            }
+          ],
+          "depthWrite": false
+        }
+      }
+    }
+  },
+  "04-deferred": {
+    "receipt": {
+      "file": "D:\\bistro-deferred-frame\\04-deferred\\frame_frame121.rdc",
+      "mode": "deferred",
+      "tag": "04",
+      "pid": 2500,
+      "command": [
+        "C:\\Program Files\\RenderDoc\\renderdoccmd.exe",
+        "capture",
+        "-w",
+        "-d",
+        "D:\\a178b",
+        "-c",
+        "D:\\bistro-deferred-frame\\04-deferred\\frame",
+        "D:\\bistro-deferred-frame\\04-deferred\\opa177-04-deferred.exe",
+        "--render-path",
+        "deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--gpu-timing=off",
+        "--pin-process",
+        "off",
+        "--warmup-seconds",
+        "19",
+        "--frames",
+        "1",
+        "--json",
+        "--output",
+        "D:\\bistro-deferred-frame\\04-deferred\\benchmark.json"
+      ],
+      "sha": "d9c5209ff0b2bb231e036fec6ef61904fe6d3714988abc89736aff68a0d74722",
+      "fixture": {
+        "tag": "04",
+        "camera": {
+          "worldMatrix": [
+            0.9304083928170915,
+            -0.0,
+            0.3665245183824905,
+            0.0,
+            0.07340272277844022,
+            0.9797413820188624,
+            -0.18632998859142522,
+            0.0,
+            -0.35909923818385925,
+            0.2002668828333062,
+            0.911559604620566,
+            0.0,
+            -1.3811182252500718,
+            2.385368117085849,
+            3.139901660733873,
+            1.0
+          ],
+          "fovYRadians": 0.8028514559173916,
+          "nearZ": 0.05,
+          "farZ": 100
+        },
+        "source_sha": "0bba97bad79c1f28ab957c1ab1b708b8cc2411a54bcec2ea8349f7320b64d5f1",
+        "cooked": "D:\\a177b\\opaque-fixtures\\04\\fixture-basic\\fixture.ascene",
+        "cooked_sha": "91e0bd3c9e06b20345e8434446c37411437afb575a167fc46fd09ef18125699a",
+        "catalog_sha": "4b57b07abc8297565ae6e655a7098b9e00c0d9ff0664815c5d9ce6fba0dde17d"
+      },
+      "validation": false
+    },
+    "replay": {
+      "source": "D:\\bistro-deferred-frame\\04-deferred\\frame_frame121.rdc",
+      "stages": {
+        "shadow": {
+          "event": 738,
+          "draws": 1729,
+          "inputs": [],
+          "colors": [],
+          "depth": {
+            "id": "ResourceId::112",
+            "name": "shadow_map",
+            "format": "D32",
+            "size": [
+              1024,
+              1024
+            ]
+          },
+          "depthWrite": true
+        },
+        "blend": {
+          "event": 25322,
+          "draws": 281,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::1545",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::112",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::1398",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::2676",
+              "name": "deferred_blend_hdr",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "blend-0.raw",
+              "sha256": "8508c6da95362ff7999fd4b104ef4cc5aec073447db7912c94c75229c5446a9c"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::2660",
+            "name": "deferred_depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ]
+          },
+          "depthWrite": false
+        },
+        "records": {
+          "event": 22747,
+          "draws": 1729,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::1545",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::1398",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::2664",
+              "name": "opaque_surface",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "records-0.raw",
+              "sha256": "a0feb58070167c69fe7445be6078be01d12bda4998c60a317e69d3c1cdc7dbef"
+            },
+            {
+              "id": "ResourceId::2668",
+              "name": "opaque_shading",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "records-1.raw",
+              "sha256": "dd1bfa9b84be9a2c9d10905b916fbdbd552fd152950325cac039eb80b5f4eda5"
+            },
+            {
+              "id": "ResourceId::2672",
+              "name": "opaque_payload",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "records-2.raw",
+              "sha256": "841941206bcb6633775e3675499c9e91de995de005f3d7b85c30ccc46d93b5b0"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::2660",
+            "name": "deferred_depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ],
+            "file": "records-depth.raw",
+            "sha256": "ac89ca3cb342618c4a52ccd8e2ada81754bb19499615b22ec69ad968a5bccf47"
+          },
+          "depthWrite": true
+        },
+        "opaque": {
+          "event": 22769,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::2664",
+              "name": "opaque_surface",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::2668",
+              "name": "opaque_shading",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::2672",
+              "name": "opaque_payload",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::2660",
+              "name": "deferred_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 4,
+              "id": "ResourceId::112",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::1342",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "opaque-0.raw",
+              "sha256": "dcf595ff3b567221ac23069e467b898703d45f56811da2c84f8be58f9f02765b"
+            }
+          ],
+          "depthWrite": false
+        },
+        "final": {
+          "event": 25511,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::1390",
+              "name": "bloom_composite",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::1309",
+              "name": "Swapchain Image 1309",
+              "format": "B8G8R8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "final-0.raw",
+              "sha256": "06eb1e7a7db28d1e887077d40cab00422dd8be351c7b91453333fe5e22dd63eb"
+            }
+          ],
+          "depthWrite": false
+        }
+      }
+    }
+  },
+  "48-forward": {
+    "receipt": {
+      "file": "D:\\bistro-deferred-frame\\48-forward\\frame_frame59.rdc",
+      "mode": "forward",
+      "tag": "48",
+      "pid": 11444,
+      "command": [
+        "C:\\Program Files\\RenderDoc\\renderdoccmd.exe",
+        "capture",
+        "-w",
+        "-d",
+        "D:\\a178b",
+        "-c",
+        "D:\\bistro-deferred-frame\\48-forward\\frame",
+        "D:\\bistro-deferred-frame\\48-forward\\opa177-48-forward.exe",
+        "--render-path",
+        "forward",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--gpu-timing=off",
+        "--pin-process",
+        "off",
+        "--warmup-seconds",
+        "19",
+        "--frames",
+        "1",
+        "--json",
+        "--output",
+        "D:\\bistro-deferred-frame\\48-forward\\benchmark.json"
+      ],
+      "sha": "d9c5209ff0b2bb231e036fec6ef61904fe6d3714988abc89736aff68a0d74722",
+      "fixture": {
+        "tag": "48",
+        "camera": {
+          "worldMatrix": [
+            0.9304083928170915,
+            -0.0,
+            0.3665245183824905,
+            0.0,
+            0.07340272277844022,
+            0.9797413820188624,
+            -0.18632998859142522,
+            0.0,
+            -0.35909923818385925,
+            0.2002668828333062,
+            0.911559604620566,
+            0.0,
+            -1.3811182252500718,
+            2.385368117085849,
+            3.139901660733873,
+            1.0
+          ],
+          "fovYRadians": 0.8028514559173916,
+          "nearZ": 0.05,
+          "farZ": 100
+        },
+        "source_sha": "48249bb5d34ba23b7efb8dc8f7cdaf96016747d7eba9ec6c1c8ae2f0ebcd8ee7",
+        "cooked": "D:\\a177b\\opaque-fixtures\\48\\fixture-basic\\fixture.ascene",
+        "cooked_sha": "12093f8a4416c24f127dc70c454581968b927f2b43b02d970070a216a856ab9a",
+        "catalog_sha": "96d363edf3cc1b755c6a62eb69b70d8c6f58841907968329e1fae7c720ed1b89"
+      },
+      "validation": false
+    },
+    "replay": {
+      "source": "D:\\bistro-deferred-frame\\48-forward\\frame_frame59.rdc",
+      "stages": {
+        "shadow": {
+          "event": 807,
+          "draws": 1729,
+          "inputs": [],
+          "colors": [],
+          "depth": {
+            "id": "ResourceId::112",
+            "name": "shadow_map",
+            "format": "D32",
+            "size": [
+              1024,
+              1024
+            ]
+          },
+          "depthWrite": true
+        },
+        "depthforward": {
+          "event": 24544,
+          "draws": 1729,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::1545",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::112",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::1398",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::1342",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "depthforward-0.raw",
+              "sha256": "e2a0bec47cb281834543732296a9412ea87ad323032f4352c8a2642ca3882ccd"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::1338",
+            "name": "depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ],
+            "file": "depthforward-depth.raw",
+            "sha256": "ac89ca3cb342618c4a52ccd8e2ada81754bb19499615b22ec69ad968a5bccf47"
+          },
+          "depthWrite": true
+        },
+        "blendforward": {
+          "event": 27082,
+          "draws": 2009,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::1545",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::112",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::1398",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::1342",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "blendforward-0.raw",
+              "sha256": "4d5bfeb9e6e5695dc7f0a91abded117105fc7fc6694bd9cd9fabda7c1dc84fe5"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::1338",
+            "name": "depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ],
+            "file": "blendforward-depth.raw",
+            "sha256": "ac89ca3cb342618c4a52ccd8e2ada81754bb19499615b22ec69ad968a5bccf47"
+          },
+          "depthWrite": false
+        },
+        "final": {
+          "event": 27271,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::1390",
+              "name": "bloom_composite",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::1310",
+              "name": "Swapchain Image 1310",
+              "format": "B8G8R8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "final-0.raw",
+              "sha256": "4ddebadc67b9b2c6816f399a7586ed94b2af2860e63b219430d50eb265c9c367"
+            }
+          ],
+          "depthWrite": false
+        }
+      }
+    }
+  },
+  "48-deferred": {
+    "receipt": {
+      "file": "D:\\bistro-deferred-frame\\48-deferred\\frame_frame123.rdc",
+      "mode": "deferred",
+      "tag": "48",
+      "pid": 4684,
+      "command": [
+        "C:\\Program Files\\RenderDoc\\renderdoccmd.exe",
+        "capture",
+        "-w",
+        "-d",
+        "D:\\a178b",
+        "-c",
+        "D:\\bistro-deferred-frame\\48-deferred\\frame",
+        "D:\\bistro-deferred-frame\\48-deferred\\opa177-48-deferred.exe",
+        "--render-path",
+        "deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--gpu-timing=off",
+        "--pin-process",
+        "off",
+        "--warmup-seconds",
+        "19",
+        "--frames",
+        "1",
+        "--json",
+        "--output",
+        "D:\\bistro-deferred-frame\\48-deferred\\benchmark.json"
+      ],
+      "sha": "d9c5209ff0b2bb231e036fec6ef61904fe6d3714988abc89736aff68a0d74722",
+      "fixture": {
+        "tag": "48",
+        "camera": {
+          "worldMatrix": [
+            0.9304083928170915,
+            -0.0,
+            0.3665245183824905,
+            0.0,
+            0.07340272277844022,
+            0.9797413820188624,
+            -0.18632998859142522,
+            0.0,
+            -0.35909923818385925,
+            0.2002668828333062,
+            0.911559604620566,
+            0.0,
+            -1.3811182252500718,
+            2.385368117085849,
+            3.139901660733873,
+            1.0
+          ],
+          "fovYRadians": 0.8028514559173916,
+          "nearZ": 0.05,
+          "farZ": 100
+        },
+        "source_sha": "48249bb5d34ba23b7efb8dc8f7cdaf96016747d7eba9ec6c1c8ae2f0ebcd8ee7",
+        "cooked": "D:\\a177b\\opaque-fixtures\\48\\fixture-basic\\fixture.ascene",
+        "cooked_sha": "12093f8a4416c24f127dc70c454581968b927f2b43b02d970070a216a856ab9a",
+        "catalog_sha": "96d363edf3cc1b755c6a62eb69b70d8c6f58841907968329e1fae7c720ed1b89"
+      },
+      "validation": false
+    },
+    "replay": {
+      "source": "D:\\bistro-deferred-frame\\48-deferred\\frame_frame123.rdc",
+      "stages": {
+        "shadow": {
+          "event": 738,
+          "draws": 1729,
+          "inputs": [],
+          "colors": [],
+          "depth": {
+            "id": "ResourceId::112",
+            "name": "shadow_map",
+            "format": "D32",
+            "size": [
+              1024,
+              1024
+            ]
+          },
+          "depthWrite": true
+        },
+        "blend": {
+          "event": 25322,
+          "draws": 281,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::1545",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::112",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::1398",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::2676",
+              "name": "deferred_blend_hdr",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "blend-0.raw",
+              "sha256": "4b34ba147887432d70f751e2cd46c323ea584ceb827fba9d0ba91f198396067f"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::2660",
+            "name": "deferred_depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ]
+          },
+          "depthWrite": false
+        },
+        "records": {
+          "event": 22747,
+          "draws": 1729,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::1545",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::1398",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::2664",
+              "name": "opaque_surface",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "records-0.raw",
+              "sha256": "a0feb58070167c69fe7445be6078be01d12bda4998c60a317e69d3c1cdc7dbef"
+            },
+            {
+              "id": "ResourceId::2668",
+              "name": "opaque_shading",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "records-1.raw",
+              "sha256": "dd1bfa9b84be9a2c9d10905b916fbdbd552fd152950325cac039eb80b5f4eda5"
+            },
+            {
+              "id": "ResourceId::2672",
+              "name": "opaque_payload",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "records-2.raw",
+              "sha256": "841941206bcb6633775e3675499c9e91de995de005f3d7b85c30ccc46d93b5b0"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::2660",
+            "name": "deferred_depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ],
+            "file": "records-depth.raw",
+            "sha256": "ac89ca3cb342618c4a52ccd8e2ada81754bb19499615b22ec69ad968a5bccf47"
+          },
+          "depthWrite": true
+        },
+        "opaque": {
+          "event": 22769,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::2664",
+              "name": "opaque_surface",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::2668",
+              "name": "opaque_shading",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::2672",
+              "name": "opaque_payload",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::2660",
+              "name": "deferred_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 4,
+              "id": "ResourceId::112",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::1342",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "opaque-0.raw",
+              "sha256": "a99779f6442794ed37e34b7869ce1bb01253ba5480d2919a032a4f7503d466d3"
+            }
+          ],
+          "depthWrite": false
+        },
+        "final": {
+          "event": 25511,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::1390",
+              "name": "bloom_composite",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::1308",
+              "name": "Swapchain Image 1308",
+              "format": "B8G8R8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "final-0.raw",
+              "sha256": "3c834a241022f7677e689867a68950ac55ab6df1422d60ad1ea56b68d3e146e7"
+            }
+          ],
+          "depthWrite": false
+        }
+      }
+    }
+  },
+  "48-off-forward": {
+    "receipt": {
+      "file": "D:\\bistro-deferred-frame\\48-off-forward\\frame_frame107.rdc",
+      "mode": "forward",
+      "tag": "48-off",
+      "pid": 7560,
+      "command": [
+        "C:\\Program Files\\RenderDoc\\renderdoccmd.exe",
+        "capture",
+        "-w",
+        "-d",
+        "D:\\a178b",
+        "-c",
+        "D:\\bistro-deferred-frame\\48-off-forward\\frame",
+        "D:\\bistro-deferred-frame\\48-off-forward\\opa177-48-off-forward.exe",
+        "--render-path",
+        "forward",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--gpu-timing=off",
+        "--pin-process",
+        "off",
+        "--warmup-seconds",
+        "19",
+        "--frames",
+        "1",
+        "--json",
+        "--output",
+        "D:\\bistro-deferred-frame\\48-off-forward\\benchmark.json"
+      ],
+      "sha": "3294c25863eebcff696fc546890552e84f7f80a8f9c166ef8aee065ca45e1e44",
+      "fixture": {
+        "tag": "48-off",
+        "camera": {
+          "worldMatrix": [
+            0.9304083928170915,
+            -0.0,
+            0.3665245183824905,
+            0.0,
+            0.07340272277844022,
+            0.9797413820188624,
+            -0.18632998859142522,
+            0.0,
+            -0.35909923818385925,
+            0.2002668828333062,
+            0.911559604620566,
+            0.0,
+            -1.3811182252500718,
+            2.385368117085849,
+            3.139901660733873,
+            1.0
+          ],
+          "fovYRadians": 0.8028514559173916,
+          "nearZ": 0.05,
+          "farZ": 100
+        },
+        "source_sha": "1e713034f816bf90dc4de5c0ad8284748b8ca139cafbc9c6d86a5419f1bcaab2",
+        "cooked": "D:\\a177b\\opaque-fixtures\\48-off\\fixture-basic\\fixture.ascene",
+        "cooked_sha": "46d54521d33ec8fa1f5cd45776688316dd6d056c3131d28c5b85f3167591c0a8",
+        "catalog_sha": "5c50da01e28402f347f099d48fcfb5096dbcb0e3032c2c6fb8d50087da0f7b67"
+      },
+      "validation": false
+    },
+    "replay": {
+      "source": "D:\\bistro-deferred-frame\\48-off-forward\\frame_frame107.rdc",
+      "stages": {
+        "shadow": {
+          "event": 807,
+          "draws": 1729,
+          "inputs": [],
+          "colors": [],
+          "depth": {
+            "id": "ResourceId::112",
+            "name": "shadow_map",
+            "format": "D32",
+            "size": [
+              1024,
+              1024
+            ]
+          },
+          "depthWrite": true
+        },
+        "depthforward": {
+          "event": 24544,
+          "draws": 1729,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::1545",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::112",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::1398",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::1342",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "depthforward-0.raw",
+              "sha256": "dd8eb70b1b120591ccf1d3d30184c01377bc942487038e309844af1e0ea95c65"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::1338",
+            "name": "depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ],
+            "file": "depthforward-depth.raw",
+            "sha256": "ac89ca3cb342618c4a52ccd8e2ada81754bb19499615b22ec69ad968a5bccf47"
+          },
+          "depthWrite": true
+        },
+        "blendforward": {
+          "event": 27082,
+          "draws": 2009,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::1545",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::112",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::1398",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::1342",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "blendforward-0.raw",
+              "sha256": "80c62caa3dab68c6b8d08a66a42ad0b05c820ce0d279a356da4999deb6a6538f"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::1338",
+            "name": "depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ],
+            "file": "blendforward-depth.raw",
+            "sha256": "ac89ca3cb342618c4a52ccd8e2ada81754bb19499615b22ec69ad968a5bccf47"
+          },
+          "depthWrite": false
+        },
+        "final": {
+          "event": 27271,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::1390",
+              "name": "bloom_composite",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::1310",
+              "name": "Swapchain Image 1310",
+              "format": "B8G8R8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "final-0.raw",
+              "sha256": "d0af96640bf7ffb8cf8226396700f70d84945beb543cd2681ce503e9ec50fd45"
+            }
+          ],
+          "depthWrite": false
+        }
+      }
+    }
+  },
+  "48-off-deferred": {
+    "receipt": {
+      "file": "D:\\bistro-deferred-frame\\48-off-deferred\\frame_frame70.rdc",
+      "mode": "deferred",
+      "tag": "48-off",
+      "pid": 16380,
+      "command": [
+        "C:\\Program Files\\RenderDoc\\renderdoccmd.exe",
+        "capture",
+        "-w",
+        "-d",
+        "D:\\a178b",
+        "-c",
+        "D:\\bistro-deferred-frame\\48-off-deferred\\frame",
+        "D:\\bistro-deferred-frame\\48-off-deferred\\opa177-48-off-deferred.exe",
+        "--render-path",
+        "deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--gpu-timing=off",
+        "--pin-process",
+        "off",
+        "--warmup-seconds",
+        "19",
+        "--frames",
+        "1",
+        "--json",
+        "--output",
+        "D:\\bistro-deferred-frame\\48-off-deferred\\benchmark.json"
+      ],
+      "sha": "3294c25863eebcff696fc546890552e84f7f80a8f9c166ef8aee065ca45e1e44",
+      "fixture": {
+        "tag": "48-off",
+        "camera": {
+          "worldMatrix": [
+            0.9304083928170915,
+            -0.0,
+            0.3665245183824905,
+            0.0,
+            0.07340272277844022,
+            0.9797413820188624,
+            -0.18632998859142522,
+            0.0,
+            -0.35909923818385925,
+            0.2002668828333062,
+            0.911559604620566,
+            0.0,
+            -1.3811182252500718,
+            2.385368117085849,
+            3.139901660733873,
+            1.0
+          ],
+          "fovYRadians": 0.8028514559173916,
+          "nearZ": 0.05,
+          "farZ": 100
+        },
+        "source_sha": "1e713034f816bf90dc4de5c0ad8284748b8ca139cafbc9c6d86a5419f1bcaab2",
+        "cooked": "D:\\a177b\\opaque-fixtures\\48-off\\fixture-basic\\fixture.ascene",
+        "cooked_sha": "46d54521d33ec8fa1f5cd45776688316dd6d056c3131d28c5b85f3167591c0a8",
+        "catalog_sha": "5c50da01e28402f347f099d48fcfb5096dbcb0e3032c2c6fb8d50087da0f7b67"
+      },
+      "validation": false
+    },
+    "replay": {
+      "source": "D:\\bistro-deferred-frame\\48-off-deferred\\frame_frame70.rdc",
+      "stages": {
+        "shadow": {
+          "event": 738,
+          "draws": 1729,
+          "inputs": [],
+          "colors": [],
+          "depth": {
+            "id": "ResourceId::112",
+            "name": "shadow_map",
+            "format": "D32",
+            "size": [
+              1024,
+              1024
+            ]
+          },
+          "depthWrite": true
+        },
+        "blend": {
+          "event": 25322,
+          "draws": 281,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::1545",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::112",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::1398",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::2676",
+              "name": "deferred_blend_hdr",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "blend-0.raw",
+              "sha256": "841941206bcb6633775e3675499c9e91de995de005f3d7b85c30ccc46d93b5b0"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::2660",
+            "name": "deferred_depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ]
+          },
+          "depthWrite": false
+        },
+        "records": {
+          "event": 22747,
+          "draws": 1729,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::1545",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::1398",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::2664",
+              "name": "opaque_surface",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "records-0.raw",
+              "sha256": "a0feb58070167c69fe7445be6078be01d12bda4998c60a317e69d3c1cdc7dbef"
+            },
+            {
+              "id": "ResourceId::2668",
+              "name": "opaque_shading",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "records-1.raw",
+              "sha256": "dd1bfa9b84be9a2c9d10905b916fbdbd552fd152950325cac039eb80b5f4eda5"
+            },
+            {
+              "id": "ResourceId::2672",
+              "name": "opaque_payload",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "records-2.raw",
+              "sha256": "841941206bcb6633775e3675499c9e91de995de005f3d7b85c30ccc46d93b5b0"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::2660",
+            "name": "deferred_depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ],
+            "file": "records-depth.raw",
+            "sha256": "ac89ca3cb342618c4a52ccd8e2ada81754bb19499615b22ec69ad968a5bccf47"
+          },
+          "depthWrite": true
+        },
+        "opaque": {
+          "event": 22769,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::2664",
+              "name": "opaque_surface",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::2668",
+              "name": "opaque_shading",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::2672",
+              "name": "opaque_payload",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::2660",
+              "name": "deferred_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 4,
+              "id": "ResourceId::112",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::1342",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "opaque-0.raw",
+              "sha256": "841941206bcb6633775e3675499c9e91de995de005f3d7b85c30ccc46d93b5b0"
+            }
+          ],
+          "depthWrite": false
+        },
+        "final": {
+          "event": 25511,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::1390",
+              "name": "bloom_composite",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::1309",
+              "name": "Swapchain Image 1309",
+              "format": "B8G8R8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "final-0.raw",
+              "sha256": "34f12a7e558feb1f0b97fb904d75db6783fe94b4dcdfd9aa1959125176e4f6d9"
+            }
+          ],
+          "depthWrite": false
+        }
+      }
+    }
+  },
+  "unsupported-forward": {
+    "receipt": {
+      "file": "D:\\bistro-deferred-frame\\unsupported-forward\\frame_frame177.rdc",
+      "mode": "forward",
+      "tag": "unsupported",
+      "pid": 10276,
+      "command": [
+        "C:\\Program Files\\RenderDoc\\renderdoccmd.exe",
+        "capture",
+        "-w",
+        "-d",
+        "D:\\a178b",
+        "-c",
+        "D:\\bistro-deferred-frame\\unsupported-forward\\frame",
+        "D:\\bistro-deferred-frame\\unsupported-forward\\opa177-unsupported-forward.exe",
+        "--render-path",
+        "forward",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--gpu-timing=off",
+        "--pin-process",
+        "off",
+        "--warmup-seconds",
+        "19",
+        "--frames",
+        "1",
+        "--json",
+        "--output",
+        "D:\\bistro-deferred-frame\\unsupported-forward\\benchmark.json"
+      ],
+      "sha": "3294c25863eebcff696fc546890552e84f7f80a8f9c166ef8aee065ca45e1e44",
+      "fixture": {
+        "tag": "unsupported",
+        "camera": {
+          "near": 0.1,
+          "far": 30,
+          "fov": 60
+        },
+        "source_sha": "9b6660fd62974ce92e08096e7e1c99efa57671c84e8857dc24cb8b91445534ea",
+        "cooked": "D:\\a177b\\opaque-fixtures\\unsupported\\fixture.ascene",
+        "cooked_sha": "2b1ad2994942ff3534109c65e85aad1ebea544a80778efdeb59f23d220ef4561",
+        "catalog_sha": "85f61ea40e8cb708016abca803f4c1c0a89627d58d0301d055cab32274db7441"
+      },
+      "validation": false
+    },
+    "replay": {
+      "source": "D:\\bistro-deferred-frame\\unsupported-forward\\frame_frame177.rdc",
+      "stages": {
+        "shadow": {
+          "event": 52,
+          "draws": 10,
+          "inputs": [],
+          "colors": [],
+          "depth": {
+            "id": "ResourceId::112",
+            "name": "shadow_map",
+            "format": "D32",
+            "size": [
+              1024,
+              1024
+            ]
+          },
+          "depthWrite": true
+        },
+        "depthforward": {
+          "event": 187,
+          "draws": 10,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::278",
+              "name": "texture:25fa64373c0bf5c8",
+              "format": "R8G8B8A8_SRGB",
+              "size": [
+                64,
+                64
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::112",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::257",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::250",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "depthforward-0.raw",
+              "sha256": "f9a975d6d204f1b224908dc2a5587cc581d7b435ee4fb67cba6d282e0fcb2c26"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::246",
+            "name": "depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ],
+            "file": "depthforward-depth.raw",
+            "sha256": "b4f3c4030577788ff22e544c260661838c3fdce7414e5eb92c3a80e1e7a344ae"
+          },
+          "depthWrite": true
+        },
+        "blendforward": {
+          "event": 187,
+          "draws": 10,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::278",
+              "name": "texture:25fa64373c0bf5c8",
+              "format": "R8G8B8A8_SRGB",
+              "size": [
+                64,
+                64
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::112",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::257",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::250",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "blendforward-0.raw",
+              "sha256": "f9a975d6d204f1b224908dc2a5587cc581d7b435ee4fb67cba6d282e0fcb2c26"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::246",
+            "name": "depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ],
+            "file": "blendforward-depth.raw",
+            "sha256": "b4f3c4030577788ff22e544c260661838c3fdce7414e5eb92c3a80e1e7a344ae"
+          },
+          "depthWrite": true
+        },
+        "final": {
+          "event": 202,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::250",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::216",
+              "name": "Swapchain Image 216",
+              "format": "B8G8R8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "final-0.raw",
+              "sha256": "df2c7eddd339458d856bb8d7cdcc5f666df29dd9c91e8c248c149930f6cb7f4d"
+            }
+          ],
+          "depthWrite": false
+        }
+      }
+    }
+  },
+  "unsupported-deferred": {
+    "receipt": {
+      "file": "D:\\bistro-deferred-frame\\unsupported-deferred\\frame_frame174.rdc",
+      "mode": "deferred",
+      "tag": "unsupported",
+      "pid": 8348,
+      "command": [
+        "C:\\Program Files\\RenderDoc\\renderdoccmd.exe",
+        "capture",
+        "-w",
+        "-d",
+        "D:\\a178b",
+        "-c",
+        "D:\\bistro-deferred-frame\\unsupported-deferred\\frame",
+        "D:\\bistro-deferred-frame\\unsupported-deferred\\opa177-unsupported-deferred.exe",
+        "--render-path",
+        "deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--gpu-timing=off",
+        "--pin-process",
+        "off",
+        "--warmup-seconds",
+        "19",
+        "--frames",
+        "1",
+        "--json",
+        "--output",
+        "D:\\bistro-deferred-frame\\unsupported-deferred\\benchmark.json"
+      ],
+      "sha": "3294c25863eebcff696fc546890552e84f7f80a8f9c166ef8aee065ca45e1e44",
+      "fixture": {
+        "tag": "unsupported",
+        "camera": {
+          "near": 0.1,
+          "far": 30,
+          "fov": 60
+        },
+        "source_sha": "9b6660fd62974ce92e08096e7e1c99efa57671c84e8857dc24cb8b91445534ea",
+        "cooked": "D:\\a177b\\opaque-fixtures\\unsupported\\fixture.ascene",
+        "cooked_sha": "2b1ad2994942ff3534109c65e85aad1ebea544a80778efdeb59f23d220ef4561",
+        "catalog_sha": "85f61ea40e8cb708016abca803f4c1c0a89627d58d0301d055cab32274db7441"
+      },
+      "validation": false
+    },
+    "replay": {
+      "source": "D:\\bistro-deferred-frame\\unsupported-deferred\\frame_frame174.rdc",
+      "stages": {
+        "shadow": {
+          "event": 52,
+          "draws": 10,
+          "inputs": [],
+          "colors": [],
+          "depth": {
+            "id": "ResourceId::112",
+            "name": "shadow_map",
+            "format": "D32",
+            "size": [
+              1024,
+              1024
+            ]
+          },
+          "depthWrite": true
+        },
+        "records": {
+          "event": 179,
+          "draws": 10,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::278",
+              "name": "texture:25fa64373c0bf5c8",
+              "format": "R8G8B8A8_SRGB",
+              "size": [
+                64,
+                64
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::257",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::345",
+              "name": "opaque_surface",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "records-0.raw",
+              "sha256": "79404ff1a6e84f560efd8c9e839123ce575f8d96896bd5ecd62766993f0a6177"
+            },
+            {
+              "id": "ResourceId::349",
+              "name": "opaque_shading",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "records-1.raw",
+              "sha256": "04d0e5219b1390b9ed6293041fe665c528265ef4de2057536c1e61ee0ff9c72b"
+            },
+            {
+              "id": "ResourceId::353",
+              "name": "opaque_payload",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "records-2.raw",
+              "sha256": "3e1f794dc8a5ebe5eb3870fd16293d2eb1d88547512e75f68317e67d5afc1622"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::341",
+            "name": "deferred_depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ],
+            "file": "records-depth.raw",
+            "sha256": "b4f3c4030577788ff22e544c260661838c3fdce7414e5eb92c3a80e1e7a344ae"
+          },
+          "depthWrite": true
+        },
+        "opaque": {
+          "event": 201,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::345",
+              "name": "opaque_surface",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::349",
+              "name": "opaque_shading",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::353",
+              "name": "opaque_payload",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::341",
+              "name": "deferred_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 4,
+              "id": "ResourceId::112",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::250",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "opaque-0.raw",
+              "sha256": "ded5a61bae7ae4a86d812078e93abbbdeb981ba3455c93f169b455604be2b115"
+            }
+          ],
+          "depthWrite": false
+        },
+        "final": {
+          "event": 215,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::250",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::216",
+              "name": "Swapchain Image 216",
+              "format": "B8G8R8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "final-0.raw",
+              "sha256": "ccce1c05fe2e7419c1f677b7ebb3655d7c97fff04f0719bbfa911db35c620411"
+            }
+          ],
+          "depthWrite": false
+        }
+      }
+    }
+  },
+  "synthetic-forward": {
+    "receipt": {
+      "file": "D:\\bistro-deferred-frame\\synthetic-forward\\frame_frame144.rdc",
+      "mode": "forward",
+      "tag": "synthetic",
+      "pid": 7224,
+      "command": [
+        "C:\\Program Files\\RenderDoc\\renderdoccmd.exe",
+        "capture",
+        "-w",
+        "-d",
+        "D:\\a178b",
+        "-c",
+        "D:\\bistro-deferred-frame\\synthetic-forward\\frame",
+        "D:\\bistro-deferred-frame\\synthetic-forward\\opa177-synthetic-forward.exe",
+        "--render-path",
+        "forward",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--gpu-timing=off",
+        "--pin-process",
+        "off",
+        "--warmup-seconds",
+        "12",
+        "--frames",
+        "1",
+        "--json",
+        "--output",
+        "D:\\bistro-deferred-frame\\synthetic-forward\\benchmark.json"
+      ],
+      "sha": "3294c25863eebcff696fc546890552e84f7f80a8f9c166ef8aee065ca45e1e44",
+      "fixture": {
+        "tag": "synthetic",
+        "camera": {
+          "near": 0.1,
+          "far": 30,
+          "fov": 60
+        },
+        "source_sha": "361499b7a217302cb7c788f7d9e7ff4c25423ce50e18ed73dd7655ce53757b89",
+        "cooked": "D:\\a177b\\opaque-fixtures\\synthetic\\fixture.ascene",
+        "cooked_sha": "1341b1e7f7d68eb0c0810944eed57fd680829360783fb64213ba92144322d462",
+        "catalog_sha": "508c635e61f8fffb21c02834dda745e49fb52bf28da0d322586413c53b4f9260"
+      },
+      "validation": false
+    },
+    "replay": {
+      "source": "D:\\bistro-deferred-frame\\synthetic-forward\\frame_frame144.rdc",
+      "stages": {
+        "shadow": {
+          "event": 52,
+          "draws": 10,
+          "inputs": [],
+          "colors": [],
+          "depth": {
+            "id": "ResourceId::112",
+            "name": "shadow_map",
+            "format": "D32",
+            "size": [
+              1024,
+              1024
+            ]
+          },
+          "depthWrite": true
+        },
+        "depthforward": {
+          "event": 223,
+          "draws": 10,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::278",
+              "name": "texture:25fa64373c0bf5c8",
+              "format": "R8G8B8A8_SRGB",
+              "size": [
+                64,
+                64
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::112",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::257",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::327",
+              "name": "point-shadow-atlas",
+              "format": "D32",
+              "size": [
+                1536,
+                1024
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::250",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "depthforward-0.raw",
+              "sha256": "ffaa2a406f884e1bade49308da424059265cecff1257b91823f82372a2ed8c28"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::246",
+            "name": "depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ],
+            "file": "depthforward-depth.raw",
+            "sha256": "b4f3c4030577788ff22e544c260661838c3fdce7414e5eb92c3a80e1e7a344ae"
+          },
+          "depthWrite": true
+        },
+        "blendforward": {
+          "event": 223,
+          "draws": 10,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::278",
+              "name": "texture:25fa64373c0bf5c8",
+              "format": "R8G8B8A8_SRGB",
+              "size": [
+                64,
+                64
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::112",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::257",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::327",
+              "name": "point-shadow-atlas",
+              "format": "D32",
+              "size": [
+                1536,
+                1024
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::250",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "blendforward-0.raw",
+              "sha256": "ffaa2a406f884e1bade49308da424059265cecff1257b91823f82372a2ed8c28"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::246",
+            "name": "depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ],
+            "file": "blendforward-depth.raw",
+            "sha256": "b4f3c4030577788ff22e544c260661838c3fdce7414e5eb92c3a80e1e7a344ae"
+          },
+          "depthWrite": true
+        },
+        "final": {
+          "event": 238,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::250",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::216",
+              "name": "Swapchain Image 216",
+              "format": "B8G8R8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "final-0.raw",
+              "sha256": "3a303b20a4ed295582dc5773f7902050b65df7c26e3f6b31c91f88fa3e407177"
+            }
+          ],
+          "depthWrite": false
+        }
+      }
+    }
+  },
+  "synthetic-deferred": {
+    "receipt": {
+      "file": "D:\\bistro-deferred-frame\\synthetic-deferred\\frame_frame148.rdc",
+      "mode": "deferred",
+      "tag": "synthetic",
+      "pid": 2528,
+      "command": [
+        "C:\\Program Files\\RenderDoc\\renderdoccmd.exe",
+        "capture",
+        "-w",
+        "-d",
+        "D:\\a178b",
+        "-c",
+        "D:\\bistro-deferred-frame\\synthetic-deferred\\frame",
+        "D:\\bistro-deferred-frame\\synthetic-deferred\\opa177-synthetic-deferred.exe",
+        "--render-path",
+        "deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--gpu-timing=off",
+        "--pin-process",
+        "off",
+        "--warmup-seconds",
+        "12",
+        "--frames",
+        "1",
+        "--json",
+        "--output",
+        "D:\\bistro-deferred-frame\\synthetic-deferred\\benchmark.json"
+      ],
+      "sha": "3294c25863eebcff696fc546890552e84f7f80a8f9c166ef8aee065ca45e1e44",
+      "fixture": {
+        "tag": "synthetic",
+        "camera": {
+          "near": 0.1,
+          "far": 30,
+          "fov": 60
+        },
+        "source_sha": "361499b7a217302cb7c788f7d9e7ff4c25423ce50e18ed73dd7655ce53757b89",
+        "cooked": "D:\\a177b\\opaque-fixtures\\synthetic\\fixture.ascene",
+        "cooked_sha": "1341b1e7f7d68eb0c0810944eed57fd680829360783fb64213ba92144322d462",
+        "catalog_sha": "508c635e61f8fffb21c02834dda745e49fb52bf28da0d322586413c53b4f9260"
+      },
+      "validation": false
+    },
+    "replay": {
+      "source": "D:\\bistro-deferred-frame\\synthetic-deferred\\frame_frame148.rdc",
+      "stages": {
+        "shadow": {
+          "event": 51,
+          "draws": 10,
+          "inputs": [],
+          "colors": [],
+          "depth": {
+            "id": "ResourceId::112",
+            "name": "shadow_map",
+            "format": "D32",
+            "size": [
+              1024,
+              1024
+            ]
+          },
+          "depthWrite": true
+        },
+        "records": {
+          "event": 208,
+          "draws": 10,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::278",
+              "name": "texture:25fa64373c0bf5c8",
+              "format": "R8G8B8A8_SRGB",
+              "size": [
+                64,
+                64
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::257",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::353",
+              "name": "opaque_surface",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "records-0.raw",
+              "sha256": "133d4cc0e03bffbcc8a6af54eacbeb50464d27eeaf2ba3e514dd2aee6f16baa2"
+            },
+            {
+              "id": "ResourceId::357",
+              "name": "opaque_shading",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "records-1.raw",
+              "sha256": "f9f30119a8c4abe8a3abc770927be978e3645cb00e458c5517a185259b7884ed"
+            },
+            {
+              "id": "ResourceId::361",
+              "name": "opaque_payload",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "records-2.raw",
+              "sha256": "321b91aeda01f89eafb7040becbb5e2830b327737436c2a874f08015157c9fcf"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::349",
+            "name": "deferred_depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ],
+            "file": "records-depth.raw",
+            "sha256": "b4f3c4030577788ff22e544c260661838c3fdce7414e5eb92c3a80e1e7a344ae"
+          },
+          "depthWrite": true
+        },
+        "opaque": {
+          "event": 231,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::353",
+              "name": "opaque_surface",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::357",
+              "name": "opaque_shading",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::361",
+              "name": "opaque_payload",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::349",
+              "name": "deferred_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 4,
+              "id": "ResourceId::112",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 5,
+              "id": "ResourceId::327",
+              "name": "point-shadow-atlas",
+              "format": "D32",
+              "size": [
+                1536,
+                1024
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::250",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "opaque-0.raw",
+              "sha256": "9cc0bf6ad53ebd7d4e2ad17f94b9d23eed337a96cedacfcb84f755f98e3cda3a"
+            }
+          ],
+          "depthWrite": false
+        },
+        "final": {
+          "event": 245,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::250",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::217",
+              "name": "Swapchain Image 217",
+              "format": "B8G8R8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "final-0.raw",
+              "sha256": "e087b0b6dd55fd358e0652800a869497f85061e28a4690a20aad71fa4f8166fa"
+            }
+          ],
+          "depthWrite": false
+        }
+      }
+    }
+  },
+  "synthetic-point-forward": {
+    "receipt": {
+      "file": "D:\\bistro-deferred-frame\\synthetic-point-forward\\frame_frame186.rdc",
+      "mode": "forward",
+      "tag": "synthetic-point",
+      "pid": 4044,
+      "command": [
+        "C:\\Program Files\\RenderDoc\\renderdoccmd.exe",
+        "capture",
+        "-w",
+        "-d",
+        "D:\\a178b",
+        "-c",
+        "D:\\bistro-deferred-frame\\synthetic-point-forward\\frame",
+        "D:\\bistro-deferred-frame\\synthetic-point-forward\\opa177-synthetic-point-forward.exe",
+        "--render-path",
+        "forward",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--gpu-timing=off",
+        "--pin-process",
+        "off",
+        "--warmup-seconds",
+        "12",
+        "--frames",
+        "1",
+        "--json",
+        "--output",
+        "D:\\bistro-deferred-frame\\synthetic-point-forward\\benchmark.json"
+      ],
+      "sha": "3294c25863eebcff696fc546890552e84f7f80a8f9c166ef8aee065ca45e1e44",
+      "fixture": {
+        "tag": "synthetic-point",
+        "camera": {
+          "near": 0.1,
+          "far": 30,
+          "fov": 60
+        },
+        "source_sha": "8032e986fb54616cb3c0f6036eea38cb76e65a02cbf7eb1f59d156d03af3c196",
+        "cooked": "D:\\a177b\\opaque-fixtures\\synthetic-point\\fixture.ascene",
+        "cooked_sha": "58b4305de54a228b1975bbaa576f7d6f78717c877955788e6d4513d631bb6357",
+        "catalog_sha": "3541e36518ac1bf73039e1216dbcc523580a7256a937110896a3d5ede7c5588d"
+      },
+      "validation": false
+    },
+    "replay": {
+      "source": "D:\\bistro-deferred-frame\\synthetic-point-forward\\frame_frame186.rdc",
+      "stages": {
+        "shadow": {
+          "event": 50,
+          "draws": 10,
+          "inputs": [],
+          "colors": [],
+          "depth": {
+            "id": "ResourceId::112",
+            "name": "shadow_map",
+            "format": "D32",
+            "size": [
+              1024,
+              1024
+            ]
+          },
+          "depthWrite": true
+        },
+        "depthforward": {
+          "event": 187,
+          "draws": 10,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::278",
+              "name": "texture:25fa64373c0bf5c8",
+              "format": "R8G8B8A8_SRGB",
+              "size": [
+                64,
+                64
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::112",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::257",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::250",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "depthforward-0.raw",
+              "sha256": "7e862387e82a9ee06448bda55a7b9fb10871b368c4576f2b622402ace1009801"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::246",
+            "name": "depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ],
+            "file": "depthforward-depth.raw",
+            "sha256": "b4f3c4030577788ff22e544c260661838c3fdce7414e5eb92c3a80e1e7a344ae"
+          },
+          "depthWrite": true
+        },
+        "blendforward": {
+          "event": 187,
+          "draws": 10,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::278",
+              "name": "texture:25fa64373c0bf5c8",
+              "format": "R8G8B8A8_SRGB",
+              "size": [
+                64,
+                64
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::112",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::257",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::250",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "blendforward-0.raw",
+              "sha256": "7e862387e82a9ee06448bda55a7b9fb10871b368c4576f2b622402ace1009801"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::246",
+            "name": "depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ],
+            "file": "blendforward-depth.raw",
+            "sha256": "b4f3c4030577788ff22e544c260661838c3fdce7414e5eb92c3a80e1e7a344ae"
+          },
+          "depthWrite": true
+        },
+        "final": {
+          "event": 202,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::250",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::216",
+              "name": "Swapchain Image 216",
+              "format": "B8G8R8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "final-0.raw",
+              "sha256": "6d937634a08209f395f0805d957b1ef3bcab14a89639edcfd1f6b1e9d249f4da"
+            }
+          ],
+          "depthWrite": false
+        }
+      }
+    }
+  },
+  "synthetic-point-deferred": {
+    "receipt": {
+      "file": "D:\\bistro-deferred-frame\\synthetic-point-deferred\\frame_frame184.rdc",
+      "mode": "deferred",
+      "tag": "synthetic-point",
+      "pid": 7744,
+      "command": [
+        "C:\\Program Files\\RenderDoc\\renderdoccmd.exe",
+        "capture",
+        "-w",
+        "-d",
+        "D:\\a178b",
+        "-c",
+        "D:\\bistro-deferred-frame\\synthetic-point-deferred\\frame",
+        "D:\\bistro-deferred-frame\\synthetic-point-deferred\\opa177-synthetic-point-deferred.exe",
+        "--render-path",
+        "deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--gpu-timing=off",
+        "--pin-process",
+        "off",
+        "--warmup-seconds",
+        "12",
+        "--frames",
+        "1",
+        "--json",
+        "--output",
+        "D:\\bistro-deferred-frame\\synthetic-point-deferred\\benchmark.json"
+      ],
+      "sha": "3294c25863eebcff696fc546890552e84f7f80a8f9c166ef8aee065ca45e1e44",
+      "fixture": {
+        "tag": "synthetic-point",
+        "camera": {
+          "near": 0.1,
+          "far": 30,
+          "fov": 60
+        },
+        "source_sha": "8032e986fb54616cb3c0f6036eea38cb76e65a02cbf7eb1f59d156d03af3c196",
+        "cooked": "D:\\a177b\\opaque-fixtures\\synthetic-point\\fixture.ascene",
+        "cooked_sha": "58b4305de54a228b1975bbaa576f7d6f78717c877955788e6d4513d631bb6357",
+        "catalog_sha": "3541e36518ac1bf73039e1216dbcc523580a7256a937110896a3d5ede7c5588d"
+      },
+      "validation": false
+    },
+    "replay": {
+      "source": "D:\\bistro-deferred-frame\\synthetic-point-deferred\\frame_frame184.rdc",
+      "stages": {
+        "shadow": {
+          "event": 50,
+          "draws": 10,
+          "inputs": [],
+          "colors": [],
+          "depth": {
+            "id": "ResourceId::112",
+            "name": "shadow_map",
+            "format": "D32",
+            "size": [
+              1024,
+              1024
+            ]
+          },
+          "depthWrite": true
+        },
+        "records": {
+          "event": 178,
+          "draws": 10,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::278",
+              "name": "texture:25fa64373c0bf5c8",
+              "format": "R8G8B8A8_SRGB",
+              "size": [
+                64,
+                64
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::257",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::331",
+              "name": "opaque_surface",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "records-0.raw",
+              "sha256": "133d4cc0e03bffbcc8a6af54eacbeb50464d27eeaf2ba3e514dd2aee6f16baa2"
+            },
+            {
+              "id": "ResourceId::335",
+              "name": "opaque_shading",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "records-1.raw",
+              "sha256": "f9f30119a8c4abe8a3abc770927be978e3645cb00e458c5517a185259b7884ed"
+            },
+            {
+              "id": "ResourceId::339",
+              "name": "opaque_payload",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "records-2.raw",
+              "sha256": "321b91aeda01f89eafb7040becbb5e2830b327737436c2a874f08015157c9fcf"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::327",
+            "name": "deferred_depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ],
+            "file": "records-depth.raw",
+            "sha256": "b4f3c4030577788ff22e544c260661838c3fdce7414e5eb92c3a80e1e7a344ae"
+          },
+          "depthWrite": true
+        },
+        "opaque": {
+          "event": 200,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::331",
+              "name": "opaque_surface",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::335",
+              "name": "opaque_shading",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::339",
+              "name": "opaque_payload",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::327",
+              "name": "deferred_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 4,
+              "id": "ResourceId::112",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::250",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "opaque-0.raw",
+              "sha256": "56ad7879e77e3533d764b4a8f4f76794e6665f1ddb4321437c9cc00c74cb5b83"
+            }
+          ],
+          "depthWrite": false
+        },
+        "final": {
+          "event": 214,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::250",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::217",
+              "name": "Swapchain Image 217",
+              "format": "B8G8R8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "final-0.raw",
+              "sha256": "6aeb77bbb87604ce0bdb75dcd4216e7586f088b40f518cb2f87b3b04d118feac"
+            }
+          ],
+          "depthWrite": false
+        }
+      }
+    }
+  },
+  "synthetic-point-off-forward": {
+    "receipt": {
+      "file": "D:\\bistro-deferred-frame\\synthetic-point-off-forward\\frame_frame221.rdc",
+      "mode": "forward",
+      "tag": "synthetic-point-off",
+      "pid": 10104,
+      "command": [
+        "C:\\Program Files\\RenderDoc\\renderdoccmd.exe",
+        "capture",
+        "-w",
+        "-d",
+        "D:\\a178b",
+        "-c",
+        "D:\\bistro-deferred-frame\\synthetic-point-off-forward\\frame",
+        "D:\\bistro-deferred-frame\\synthetic-point-off-forward\\opa177-synthetic-point-off-forward.exe",
+        "--render-path",
+        "forward",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--gpu-timing=off",
+        "--pin-process",
+        "off",
+        "--warmup-seconds",
+        "12",
+        "--frames",
+        "1",
+        "--json",
+        "--output",
+        "D:\\bistro-deferred-frame\\synthetic-point-off-forward\\benchmark.json"
+      ],
+      "sha": "3294c25863eebcff696fc546890552e84f7f80a8f9c166ef8aee065ca45e1e44",
+      "fixture": {
+        "tag": "synthetic-point-off",
+        "camera": {
+          "near": 0.1,
+          "far": 30,
+          "fov": 60
+        },
+        "source_sha": "a660df97c6c815365ff7d41b85144883a37a4cb345087471b4a47976e7d5c7eb",
+        "cooked": "D:\\a177b\\opaque-fixtures\\synthetic-point-off\\fixture.ascene",
+        "cooked_sha": "2b272064e54dcda4a45990137026a920d61a4cf118385c3bf1aaaae1fba776f2",
+        "catalog_sha": "598b26ae1a650075f4b62d59ad491deac5c2f9b70bdbd3ee79d9212161682396"
+      },
+      "validation": false
+    },
+    "replay": {
+      "source": "D:\\bistro-deferred-frame\\synthetic-point-off-forward\\frame_frame221.rdc",
+      "stages": {
+        "shadow": {
+          "event": 50,
+          "draws": 10,
+          "inputs": [],
+          "colors": [],
+          "depth": {
+            "id": "ResourceId::112",
+            "name": "shadow_map",
+            "format": "D32",
+            "size": [
+              1024,
+              1024
+            ]
+          },
+          "depthWrite": true
+        },
+        "depthforward": {
+          "event": 187,
+          "draws": 10,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::278",
+              "name": "texture:25fa64373c0bf5c8",
+              "format": "R8G8B8A8_SRGB",
+              "size": [
+                64,
+                64
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::112",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::257",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::250",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "depthforward-0.raw",
+              "sha256": "ec218a8f0affc3e1e2a7b1e9288adce3cf55c2b0a9d3e409cb0fd74b5e29fd8d"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::246",
+            "name": "depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ],
+            "file": "depthforward-depth.raw",
+            "sha256": "b4f3c4030577788ff22e544c260661838c3fdce7414e5eb92c3a80e1e7a344ae"
+          },
+          "depthWrite": true
+        },
+        "blendforward": {
+          "event": 187,
+          "draws": 10,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::278",
+              "name": "texture:25fa64373c0bf5c8",
+              "format": "R8G8B8A8_SRGB",
+              "size": [
+                64,
+                64
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::112",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::257",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::250",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "blendforward-0.raw",
+              "sha256": "ec218a8f0affc3e1e2a7b1e9288adce3cf55c2b0a9d3e409cb0fd74b5e29fd8d"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::246",
+            "name": "depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ],
+            "file": "blendforward-depth.raw",
+            "sha256": "b4f3c4030577788ff22e544c260661838c3fdce7414e5eb92c3a80e1e7a344ae"
+          },
+          "depthWrite": true
+        },
+        "final": {
+          "event": 202,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::250",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::218",
+              "name": "Swapchain Image 218",
+              "format": "B8G8R8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "final-0.raw",
+              "sha256": "7f767fc2ead673a8a1365662890aa8e50eca9f9601234463ef5e20f0928aab7f"
+            }
+          ],
+          "depthWrite": false
+        }
+      }
+    }
+  },
+  "synthetic-point-off-deferred": {
+    "receipt": {
+      "file": "D:\\bistro-deferred-frame\\synthetic-point-off-deferred\\frame_frame194.rdc",
+      "mode": "deferred",
+      "tag": "synthetic-point-off",
+      "pid": 2708,
+      "command": [
+        "C:\\Program Files\\RenderDoc\\renderdoccmd.exe",
+        "capture",
+        "-w",
+        "-d",
+        "D:\\a178b",
+        "-c",
+        "D:\\bistro-deferred-frame\\synthetic-point-off-deferred\\frame",
+        "D:\\bistro-deferred-frame\\synthetic-point-off-deferred\\opa177-synthetic-point-off-deferred.exe",
+        "--render-path",
+        "deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--gpu-timing=off",
+        "--pin-process",
+        "off",
+        "--warmup-seconds",
+        "12",
+        "--frames",
+        "1",
+        "--json",
+        "--output",
+        "D:\\bistro-deferred-frame\\synthetic-point-off-deferred\\benchmark.json"
+      ],
+      "sha": "3294c25863eebcff696fc546890552e84f7f80a8f9c166ef8aee065ca45e1e44",
+      "fixture": {
+        "tag": "synthetic-point-off",
+        "camera": {
+          "near": 0.1,
+          "far": 30,
+          "fov": 60
+        },
+        "source_sha": "a660df97c6c815365ff7d41b85144883a37a4cb345087471b4a47976e7d5c7eb",
+        "cooked": "D:\\a177b\\opaque-fixtures\\synthetic-point-off\\fixture.ascene",
+        "cooked_sha": "2b272064e54dcda4a45990137026a920d61a4cf118385c3bf1aaaae1fba776f2",
+        "catalog_sha": "598b26ae1a650075f4b62d59ad491deac5c2f9b70bdbd3ee79d9212161682396"
+      },
+      "validation": false
+    },
+    "replay": {
+      "source": "D:\\bistro-deferred-frame\\synthetic-point-off-deferred\\frame_frame194.rdc",
+      "stages": {
+        "shadow": {
+          "event": 50,
+          "draws": 10,
+          "inputs": [],
+          "colors": [],
+          "depth": {
+            "id": "ResourceId::112",
+            "name": "shadow_map",
+            "format": "D32",
+            "size": [
+              1024,
+              1024
+            ]
+          },
+          "depthWrite": true
+        },
+        "records": {
+          "event": 178,
+          "draws": 10,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::278",
+              "name": "texture:25fa64373c0bf5c8",
+              "format": "R8G8B8A8_SRGB",
+              "size": [
+                64,
+                64
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::257",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::331",
+              "name": "opaque_surface",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "records-0.raw",
+              "sha256": "133d4cc0e03bffbcc8a6af54eacbeb50464d27eeaf2ba3e514dd2aee6f16baa2"
+            },
+            {
+              "id": "ResourceId::335",
+              "name": "opaque_shading",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "records-1.raw",
+              "sha256": "f9f30119a8c4abe8a3abc770927be978e3645cb00e458c5517a185259b7884ed"
+            },
+            {
+              "id": "ResourceId::339",
+              "name": "opaque_payload",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "records-2.raw",
+              "sha256": "321b91aeda01f89eafb7040becbb5e2830b327737436c2a874f08015157c9fcf"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::327",
+            "name": "deferred_depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ],
+            "file": "records-depth.raw",
+            "sha256": "b4f3c4030577788ff22e544c260661838c3fdce7414e5eb92c3a80e1e7a344ae"
+          },
+          "depthWrite": true
+        },
+        "opaque": {
+          "event": 200,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::331",
+              "name": "opaque_surface",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::335",
+              "name": "opaque_shading",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::339",
+              "name": "opaque_payload",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::327",
+              "name": "deferred_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 4,
+              "id": "ResourceId::112",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::250",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "opaque-0.raw",
+              "sha256": "cbb03b36470e1e70935d2bcaaeca6ee02f6f28d90218ef32b0fc78ae69dbca0e"
+            }
+          ],
+          "depthWrite": false
+        },
+        "final": {
+          "event": 214,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::250",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          "colors": [
+            {
+              "id": "ResourceId::218",
+              "name": "Swapchain Image 218",
+              "format": "B8G8R8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "final-0.raw",
+              "sha256": "ca81e4648054967975568c749b2fbbb93657307f9aba63830579a640fd529b0a"
+            }
+          ],
+          "depthWrite": false
+        }
+      }
+    }
+  }
+}

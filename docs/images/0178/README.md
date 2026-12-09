@@ -1,0 +1,61 @@
+# Windows Deferred frame integration (Slice 2B)
+
+## Reproduction
+
+Use the Release Windows/Vulkan Runtime. Start a scene with `atlantis_runtime --scene bistro --render-path deferred`. For the hosted viewport use `Atlantis.Editor --runtime <atlantis_runtime.exe> --scene bistro --render-path deferred`. The log records requested and effective route per view. Use the Runtime's ordinary frame capture for a second, independently admitted view. See [Spec 0178](../../specs/0178-windows-deferred-frame-integration.md) and [Plan 0178](../../plans/0178-windows-deferred-frame-integration.md).
+
+The capture and timing inputs are the frozen recipes from [Slice 2A](../0177/README.md), with authored Blend and Bloom available to the production path. 02 uses 1920×1080, 26° vertical, near/far 0.045/200 m, +2.1 EV, daytime sky and sun and 59 zero-intensity point slots. 04 uses 1920×1080, 46° vertical, near/far 0.05/100 m, +0.2 EV, four capture fills and authored Bloom strength/threshold 0.065/1.86. The stress fixture uses 04 with the approved 48-light grid and selected point shadow off. Camera matrices and fixture hashes appear in [the capture receipts](captures.json).
+
+## Picture comparison
+
+![Forward, Deferred, and opaque HDR differences](comparison.jpg)
+
+Left is final Forward, middle is final Deferred, right is the pre-Blend linear luminance absolute difference on a log scale. Frame rows are 02, 04 and 48. [Worst-pixel crops](outliers.png) show local differences at original pixel scale enlarged with nearest-neighbour sampling.
+
+| View | D32 and coverage | RGB8 max-channel P99 | Worst pixel | HDR sample limits |
+| --- | --- | ---: | --- | --- |
+| 02 | 0 D32 differences, 0 coverage differences | 2 | 156 codes at (763, 702) | Max ROI bright median 0.076%, bright P95 0.170%, dark P95 0.000016 |
+| 04 | 0 D32 differences, 0 coverage differences | 1 | 53 codes at (1182, 209) | Max ROI bright median 0.154%, bright P95 0.232%, dark P95 0.000000 |
+| 48 | 0 D32 differences, 0 coverage differences | 1 | 67 codes at (1022, 187) | Max ROI bright median 0.122%, bright P95 0.202%, dark P95 0.000045 |
+
+The side-by-side images and [quantitative parity](parity.json) use Windows RenderDoc Vulkan events. The 04 events include Forward pre-Blend E24544, post-Blend E27082, final E27271 and Deferred records E22747, resolve E22769, post-Blend E25322 and final E25511. The three RGBA16F records and D32 are available at the record event. HDR after Blend feeds the common Bloom chain in the 04 and 48 fixtures. The 48-light witness at (950, 649) reads all 48 positive point slots, whose mask is `0xffffffffffff`. The paired zero-intensity control retains depth at the witness and clears the contributing point mask.
+
+Decoded RGB matched byte for byte against prior-production captures on 02, 04, delivered street and delivered terrace. At 1080p the standalone screenshot from a running Deferred session fell back to Forward because of peak allocation limits on both 02 and 04. Both fallback PNGs matched explicit Forward exactly, and the live view stayed Deferred. At 1280×720 both independent captures admitted Deferred and recovered exactly after a resize to 1920×1082 and back. [Regression receipts](forward-and-capture-regression.json) contain decoded RGB SHA-256 digests and actual route logs.
+
+Windows Release build and Editor locked restore completed. Runtime unit (457), RenderGraph unit (136), Vulkan unit (120), focused Vulkan GPU (11) and golden/cutout/local-shadow image tests (15) passed. Vulkan Validation Layers loaded for ordinary screenshots, budget and extent fallback, and teardown. The reviewed logs contain zero VUIDs or validation errors. The three-color production package is guarded by the Windows build condition. Android verification is outside this implementation’s PC scope.
+
+A withheld writer exercised stock Forward restoration before recording. Its screenshot was RGB8-exact against explicit Forward. [Missing writer](forced-writer-fallback.json).
+
+The product Editor launched a hosted child with the selected option, and the live child admitted Deferred. [Hosted child receipt](editor-hosted.json).
+
+At 1280×720 the camera moved by 0, 0.125, 0.250 and 0 m in camera-local +X. 02: P99 [2.0, 2.0, 2.0, 2.0], exact return {'forward': True, 'deferred': True}; 04: P99 [1.0, 1.0, 1.0, 1.0], exact return {'forward': True, 'deferred': True}. [Motion](camera-motion.json).
+
+Scene effect requests tested against explicit Forward: ao (exact RGB8: True), ssgi (exact RGB8: True), taa (exact RGB8: True), dof (exact RGB8: True), ao-taa (exact RGB8: True). [Effect receipts](effect-fallbacks.json).
+
+## Windows performance and allocation
+
+| View | Forward GPU span P95 | Deferred GPU span P95 | Paired GPU delta | Paired GPU busy delta | Paired CPU-active delta |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 02 | 12.771 ms | 12.469 ms | -0.246 ms | -0.077 ms | -0.151 ms |
+| 04 | 3.805 ms | 3.507 ms | -0.291 ms | -0.085 ms | -0.025 ms |
+| 48 | 7.413 ms | 4.045 ms | -3.368 ms | -2.562 ms | -0.017 ms |
+
+Completed 30 of 30 runs. The stress median percentage saving was 45.43%. All five stress pairs favored Deferred: True. Approved per-view budget: 02 PASS, 04 PASS, 48 PASS. The paired column uses the median of within-pair deltas. Arm columns show the median of each arm’s run P95. Whole GPU span includes the shared shadows, Blend, common output and intervening gaps. GPU scopes below are separate P95 observations in ms.
+
+| View | Forward draw | Deferred records | Deferred resolve | Deferred copy + Blend | Bloom F / D | Output F / D | Shadow F / D |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 02 | 6.843 | 6.357 | 0.155 | 0.233 | — / — | 0.058 / 0.055 | 6.037 / 6.042 |
+| 04 | 2.351 | 1.591 | 0.197 | 0.323 | 0.471 / 0.481 | 0.115 / 0.114 | 1.278 / 1.411 |
+| 48 | 6.004 | 1.460 | 0.811 | 1.208 | 0.658 / 0.660 | 0.101 / 0.100 | 1.163 / 1.118 |
+
+[Per-run P95](paired-windows.json), [protocol](paired-windows-protocol.json) and [raw file index](paired-windows-raw-index.json).
+
+The app-managed live ledger increased by 67,239,936 bytes (64.125 MiB) at 1080p for each measured fixture. The two D32 allocations each requested 9,240,592 bytes and steady-state ownership is exclusive. The four extra HDR images requested 16,809,984 bytes each. The maximum recorded independent screenshot peak was 148,124,848 bytes (141.26 MiB) on 02; 04 peaked at 144,508,080 bytes (137.81 MiB). The 720p live-plus-Deferred capture consumed 79,901,872 bytes (76.20 MiB) on 02 and 93,346,224 bytes (89.02 MiB) on 04. The additional peak accounts include the partial reservation before 1080p fallback. The live opaque descriptor set counts were 239 for 02 and 76 for 04/48, with one writer pipeline per distinct live opaque material. Each live layout with Blend has one resolve pipeline, one copy pipeline and one Deferred sampler. Driver-private allocation sizes are unavailable. See [allocation and capture receipts](forward-and-capture-regression.json).
+
+The independent default Forward Windows gate returned **FAIL**, exit 4, after its committed protocol. Preserved the same reference baseline and tolerance. Failed metrics: cpu_active_ms 2.0407 → 2.2356 ms (allowed +0.1020 ms), passes.draw.cpu_record_ms 0.9313 → 1.0408 ms (allowed +0.1000 ms), zones.RenderGraph 1.2344 → 1.3810 ms (allowed +0.1000 ms), zones.Renderer 1.2730 → 1.4191 ms (allowed +0.1000 ms). CPU scopes can nest and their deltas are reported separately. [Raw gate JSON](windows-gate.json) and [invocation receipt](windows-gate-receipt.json).
+
+## Review
+
+Pending maintainer image review and disposition of the Windows formal gate FAIL. The remaining verification items are listed in the implementation PR. Maintainers own the merge decision.
+
+Raw Windows evidence is under `D:/bistro-deferred-frame`. The six principal `.rdc` paths and stage descriptors are in [captures.json](captures.json). Candidate builds and binaries are in `D:/a178b`.

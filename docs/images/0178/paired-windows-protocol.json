@@ -1,0 +1,119 @@
+{
+  "source": "6fbab7910e6e79f358d60b01bb1bef0d1c235d71",
+  "binary_sha256": "d9c5209ff0b2bb231e036fec6ef61904fe6d3714988abc89736aff68a0d74722",
+  "prerequisites": {
+    "locked_hdr_and_display": true,
+    "default_forward_exact": true,
+    "screenshot_fallback_exact": true,
+    "vulkan_runtime": true,
+    "stress_uploaded_and_contributing": true
+  },
+  "shader_digest_table_sha256": "319cc3ff2ca053c89ea424adc327783043e6ed616ece7b467b2716c4fe387d2b",
+  "quiet_cpu_pct": [
+    2.33,
+    2.15,
+    2.56
+  ],
+  "count_pairs_per_fixture": 5,
+  "warmup": 120,
+  "measured": 300,
+  "preheat_seconds": 60,
+  "extent": [
+    1920,
+    1080
+  ],
+  "processor": 7,
+  "fixtures": {
+    "02": {
+      "tag": "02",
+      "camera": {
+        "worldMatrix": [
+          0.8927203059190825,
+          -0.0,
+          0.45061120203534644,
+          0.0,
+          0.0018608238862603977,
+          0.999991473350081,
+          -0.0036865378878743723,
+          0.0,
+          -0.4506073598313771,
+          0.00412955531920938,
+          0.8927126940055583,
+          0.0,
+          -2.8440254557730533,
+          1.1626518184598913,
+          1.915744212716372,
+          1.0
+        ],
+        "fovYRadians": 0.4537856055185257,
+        "nearZ": 0.045,
+        "farZ": 200.0
+      },
+      "source_sha": "5163a4e1705d590ef4c6fc2534f9c4d2b298648d74100b10f1e6ecb1ef03322d",
+      "cooked": "D:\\a177b\\opaque-fixtures\\02\\fixture-day\\fixture.ascene",
+      "cooked_sha": "46a472105b1fe334def128492bde5fe9c4cb8073c1ece517afaab4374331a0d5",
+      "catalog_sha": "958bcab676aa28cf9618218bb6aa505aa8dcdc74b8c827bc8e0139a18bca0d54"
+    },
+    "04": {
+      "tag": "04",
+      "camera": {
+        "worldMatrix": [
+          0.9304083928170915,
+          -0.0,
+          0.3665245183824905,
+          0.0,
+          0.07340272277844022,
+          0.9797413820188624,
+          -0.18632998859142522,
+          0.0,
+          -0.35909923818385925,
+          0.2002668828333062,
+          0.911559604620566,
+          0.0,
+          -1.3811182252500718,
+          2.385368117085849,
+          3.139901660733873,
+          1.0
+        ],
+        "fovYRadians": 0.8028514559173916,
+        "nearZ": 0.05,
+        "farZ": 100
+      },
+      "source_sha": "0bba97bad79c1f28ab957c1ab1b708b8cc2411a54bcec2ea8349f7320b64d5f1",
+      "cooked": "D:\\a177b\\opaque-fixtures\\04\\fixture-basic\\fixture.ascene",
+      "cooked_sha": "91e0bd3c9e06b20345e8434446c37411437afb575a167fc46fd09ef18125699a",
+      "catalog_sha": "4b57b07abc8297565ae6e655a7098b9e00c0d9ff0664815c5d9ce6fba0dde17d"
+    },
+    "48": {
+      "tag": "48",
+      "camera": {
+        "worldMatrix": [
+          0.9304083928170915,
+          -0.0,
+          0.3665245183824905,
+          0.0,
+          0.07340272277844022,
+          0.9797413820188624,
+          -0.18632998859142522,
+          0.0,
+          -0.35909923818385925,
+          0.2002668828333062,
+          0.911559604620566,
+          0.0,
+          -1.3811182252500718,
+          2.385368117085849,
+          3.139901660733873,
+          1.0
+        ],
+        "fovYRadians": 0.8028514559173916,
+        "nearZ": 0.05,
+        "farZ": 100
+      },
+      "source_sha": "48249bb5d34ba23b7efb8dc8f7cdaf96016747d7eba9ec6c1c8ae2f0ebcd8ee7",
+      "cooked": "D:\\a177b\\opaque-fixtures\\48\\fixture-basic\\fixture.ascene",
+      "cooked_sha": "12093f8a4416c24f127dc70c454581968b927f2b43b02d970070a216a856ab9a",
+      "catalog_sha": "96d363edf3cc1b755c6a62eb69b70d8c6f58841907968329e1fae7c720ed1b89"
+    }
+  },
+  "stop": "first refused or invalid run or completion of 30 runs"
+}

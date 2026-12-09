@@ -1,0 +1,12 @@
+{
+  "requested": "deferred",
+  "effective": "forward",
+  "exact_rgb": true,
+  "shader": "deferred_records_0.frag.spv",
+  "paths": [
+    "view=live extent=1904x990 requested=deferred effective=forward reason=variant-material extra_bytes=0",
+    "view=live extent=1280x720 requested=deferred effective=forward reason=variant-material extra_bytes=0",
+    "view=capture extent=1280x720 requested=deferred effective=forward reason=variant-material extra_bytes=29907376"
+  ],
+  "runtime_sha256": "d9c5209ff0b2bb231e036fec6ef61904fe6d3714988abc89736aff68a0d74722"
+}

@@ -1,0 +1,132 @@
+{
+  "legacy": {
+    "02-off": {
+      "equal": true,
+      "pixelsChanged": 0,
+      "p99": 0.0,
+      "max": 0,
+      "reference_sha256": "ec628d375a563cfef1b574f9fd3c1406815a65204bb075d8cd1a6c0f83289a4f",
+      "candidate_sha256": "ec628d375a563cfef1b574f9fd3c1406815a65204bb075d8cd1a6c0f83289a4f"
+    },
+    "04-off": {
+      "equal": true,
+      "pixelsChanged": 0,
+      "p99": 0.0,
+      "max": 0,
+      "reference_sha256": "34c70cfa6e254477cd1c14603b54d3e0e89f4e762d503ec7a67678435666847a",
+      "candidate_sha256": "34c70cfa6e254477cd1c14603b54d3e0e89f4e762d503ec7a67678435666847a"
+    },
+    "delivered-street": {
+      "equal": true,
+      "pixelsChanged": 0,
+      "p99": 0.0,
+      "max": 0,
+      "reference_sha256": "660b55a6d89c33dc1e9dbae9f840b5a57c02a2ced22189828f3eeb7df6323303",
+      "candidate_sha256": "660b55a6d89c33dc1e9dbae9f840b5a57c02a2ced22189828f3eeb7df6323303"
+    },
+    "delivered-terrace": {
+      "equal": true,
+      "pixelsChanged": 0,
+      "p99": 0.0,
+      "max": 0,
+      "reference_sha256": "47aef9fc80d7b9be2ec4153d61bcf8066f8726d996da550be713de612617b9c5",
+      "candidate_sha256": "47aef9fc80d7b9be2ec4153d61bcf8066f8726d996da550be713de612617b9c5"
+    }
+  },
+  "02": {
+    "capture_fallback": {
+      "equal": true,
+      "pixelsChanged": 0,
+      "p99": 0.0,
+      "max": 0,
+      "reference_sha256": "ec628d375a563cfef1b574f9fd3c1406815a65204bb075d8cd1a6c0f83289a4f",
+      "candidate_sha256": "ec628d375a563cfef1b574f9fd3c1406815a65204bb075d8cd1a6c0f83289a4f"
+    },
+    "capture_deferred": {
+      "equal": false,
+      "pixelsChanged": 153540,
+      "p99": 2.0,
+      "max": 155,
+      "reference_sha256": "3fe77685a9e7c9ed33b69a38f6a776d073c83a619b1d5c967036ffb089285420",
+      "candidate_sha256": "3df93fb088c7c309408fae3c31849d0f560b01c05de7050a401f669778746217"
+    },
+    "capture_admitted_after_restore": {
+      "equal": true,
+      "pixelsChanged": 0,
+      "p99": 0.0,
+      "max": 0,
+      "reference_sha256": "3df93fb088c7c309408fae3c31849d0f560b01c05de7050a401f669778746217",
+      "candidate_sha256": "3df93fb088c7c309408fae3c31849d0f560b01c05de7050a401f669778746217"
+    },
+    "peak_receipts": [
+      "live allocations gross_bytes=71237648 peak_bytes=71237648 ordinary_depth_bytes=8060944 sampled_depth_bytes=8060944 opaque_sets=239",
+      "live allocations gross_bytes=35848208 peak_bytes=63176704 ordinary_depth_bytes=4128784 sampled_depth_bytes=4128784 opaque_sets=239",
+      "capture allocations peak_bytes=79901872 live_bytes=31719424 composed_bytes=79901872",
+      "live allocations gross_bytes=76480528 peak_bytes=76480528 ordinary_depth_bytes=9240592 sampled_depth_bytes=9240592 opaque_sets=239",
+      "capture allocations peak_bytes=148124848 live_bytes=67239936 composed_bytes=97694896",
+      "capture allocations peak_bytes=30454960 live_bytes=0 composed_bytes=30454960",
+      "live allocations gross_bytes=35848208 peak_bytes=35848208 ordinary_depth_bytes=4128784 sampled_depth_bytes=4128784 opaque_sets=239",
+      "capture allocations peak_bytes=79901872 live_bytes=31719424 composed_bytes=79901872"
+    ],
+    "paths": [
+      "view=live extent=1904x990 requested=deferred effective=deferred reason=admitted extra_bytes=63176704",
+      "view=live extent=1280x720 requested=deferred effective=deferred reason=admitted extra_bytes=31719424",
+      "view=capture extent=1280x720 requested=deferred effective=deferred reason=admitted extra_bytes=79901872",
+      "view=live extent=1920x1080 requested=deferred effective=deferred reason=admitted extra_bytes=67239936",
+      "view=capture extent=1920x1080 requested=deferred effective=forward reason=budget extra_bytes=97694896",
+      "view=live extent=1920x1082 requested=deferred effective=forward reason=extent extra_bytes=0",
+      "view=capture extent=1920x1082 requested=deferred effective=forward reason=extent extra_bytes=30454960",
+      "view=live extent=1280x720 requested=deferred effective=deferred reason=admitted extra_bytes=31719424",
+      "view=capture extent=1280x720 requested=deferred effective=deferred reason=admitted extra_bytes=79901872"
+    ],
+    "runtime_sha256": "d9c5209ff0b2bb231e036fec6ef61904fe6d3714988abc89736aff68a0d74722"
+  },
+  "04": {
+    "capture_fallback": {
+      "equal": true,
+      "pixelsChanged": 0,
+      "p99": 0.0,
+      "max": 0,
+      "reference_sha256": "34c70cfa6e254477cd1c14603b54d3e0e89f4e762d503ec7a67678435666847a",
+      "candidate_sha256": "34c70cfa6e254477cd1c14603b54d3e0e89f4e762d503ec7a67678435666847a"
+    },
+    "capture_deferred": {
+      "equal": false,
+      "pixelsChanged": 80327,
+      "p99": 1.0,
+      "max": 15,
+      "reference_sha256": "f3adf3b55ab2467ca51c094bd91964de95d0ee9fc721fb2c2c5e5c2cd6a49022",
+      "candidate_sha256": "be34237a4a42de0acf7c18f73a471fd64decfb2aedf093729ec3d4f4768026ec"
+    },
+    "capture_admitted_after_restore": {
+      "equal": true,
+      "pixelsChanged": 0,
+      "p99": 0.0,
+      "max": 0,
+      "reference_sha256": "be34237a4a42de0acf7c18f73a471fd64decfb2aedf093729ec3d4f4768026ec",
+      "candidate_sha256": "be34237a4a42de0acf7c18f73a471fd64decfb2aedf093729ec3d4f4768026ec"
+    },
+    "peak_receipts": [
+      "live allocations gross_bytes=71237648 peak_bytes=71237648 ordinary_depth_bytes=8060944 sampled_depth_bytes=8060944 opaque_sets=76",
+      "live allocations gross_bytes=35848208 peak_bytes=63176704 ordinary_depth_bytes=4128784 sampled_depth_bytes=4128784 opaque_sets=76",
+      "capture allocations peak_bytes=93346224 live_bytes=31719424 composed_bytes=93346224",
+      "live allocations gross_bytes=76480528 peak_bytes=76480528 ordinary_depth_bytes=9240592 sampled_depth_bytes=9240592 opaque_sets=76",
+      "capture allocations peak_bytes=144508080 live_bytes=67239936 composed_bytes=127698096",
+      "capture allocations peak_bytes=60458160 live_bytes=0 composed_bytes=60458160",
+      "live allocations gross_bytes=35848208 peak_bytes=35848208 ordinary_depth_bytes=4128784 sampled_depth_bytes=4128784 opaque_sets=76",
+      "capture allocations peak_bytes=93346224 live_bytes=31719424 composed_bytes=93346224"
+    ],
+    "paths": [
+      "view=live extent=1904x990 requested=deferred effective=deferred reason=admitted extra_bytes=63176704",
+      "view=live extent=1280x720 requested=deferred effective=deferred reason=admitted extra_bytes=31719424",
+      "view=capture extent=1280x720 requested=deferred effective=deferred reason=admitted extra_bytes=93346224",
+      "view=live extent=1920x1080 requested=deferred effective=deferred reason=admitted extra_bytes=67239936",
+      "view=capture extent=1920x1080 requested=deferred effective=forward reason=budget extra_bytes=127698096",
+      "view=live extent=1920x1082 requested=deferred effective=forward reason=extent extra_bytes=0",
+      "view=capture extent=1920x1082 requested=deferred effective=forward reason=extent extra_bytes=60458160",
+      "view=live extent=1280x720 requested=deferred effective=deferred reason=admitted extra_bytes=31719424",
+      "view=capture extent=1280x720 requested=deferred effective=deferred reason=admitted extra_bytes=93346224"
+    ],
+    "runtime_sha256": "d9c5209ff0b2bb231e036fec6ef61904fe6d3714988abc89736aff68a0d74722"
+  }
+}
