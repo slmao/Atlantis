@@ -32,6 +32,9 @@ At 1280×720 the camera moved by 0, 0.125, 0.250 and 0 m in camera-local +X. 02:
 
 Scene effect requests tested against explicit Forward: ao (exact RGB8: True), ssgi (exact RGB8: True), taa (exact RGB8: True), dof (exact RGB8: True), ao-taa (exact RGB8: True). [Effect receipts](effect-fallbacks.json).
 
+In the 720p 04 checks, fog, shadow grade, LUT and all three together with the authored Bloom kept Deferred admitted. Each final image has RGB8 maximum-channel P99 of 1 versus the matching Forward arm. The active terrace planar receiver switched the entire view to Forward. Its fallback screenshot is RGB8-exact against Forward with the same receiver. The On/Off control changes 139,421 pixels, and the Vulkan log records the actual viewport and capture reflection attachments. [Post and planar controls](post-and-planar.json).
+
+The stock material showcase exercises the existing clearcoat, sheen and anisotropic families at RGB8 P99 1 and maximum 5. The stock transparency scene has two differently colored Blend surfaces at different depths. It has P99 0 and maximum 1. The synthetic geometry tie and equal-distance Blend permutations remain separate checks. [Stock fixture receipts](stock-controls.json).
 ## Windows performance and allocation
 
 | View | Forward GPU span P95 | Deferred GPU span P95 | Paired GPU delta | Paired GPU busy delta | Paired CPU-active delta |
