@@ -16,6 +16,7 @@ class Texture;
 
 namespace atlantis::renderer {
 struct DrawItem;
+struct AmbientOcclusionInput;
 struct EnvironmentLighting;
 struct LocalShadowInput;
 
@@ -36,14 +37,16 @@ struct OpaqueProbeInput {
   rhi::HdrColorTarget* blendTarget = nullptr;
   rhi::Pipeline* blendCopy = nullptr;
   bool mixedMaterials = false;
+  std::span<const std::uint8_t> aoReceivers{};
 };
 
-void recordOpaqueMaterial(rhi::CommandList& commands, rhi::Buffer& camera, const DrawItem& item);
+void recordOpaqueMaterial(rhi::CommandList& commands, rhi::Buffer& camera, const DrawItem& item,
+                          bool excludesAmbientOcclusion = false);
 void recordOpaqueMaterials(rhi::CommandList& commands, rhi::Buffer& camera, std::span<const DrawItem> items,
                            std::span<const std::uint32_t> drawOrder);
 void resolveOpaqueMaterials(rhi::CommandList& commands, const OpaqueProbeInput& probe,
                             rhi::Buffer& camera, rhi::Texture& depth, rhi::ShadowMap& shadow,
                             rhi::Sampler& shadowSampler, const LocalShadowInput* local,
                             const EnvironmentLighting* environment, rhi::Buffer& triangleVertices,
-                            rhi::Buffer& triangleIndices);
+                            rhi::Buffer& triangleIndices, const AmbientOcclusionInput* ambientOcclusion);
 }

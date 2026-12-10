@@ -525,6 +525,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
   const auto drawPass = builder.declarePass("draw");
 #endif
     builder.writes(drawPass, hdrResource, atlantis::rhi::ResourceState::ColorAttachmentOutput);
+  auto aoConsumer = drawPass;
   builder.writes(drawPass, depthResource, atlantis::rhi::ResourceState::DepthAttachmentReadWrite);
   builder.reads(drawPass, shadowMapResource, atlantis::rhi::ResourceState::ShaderRead);
   std::size_t bloomResourceBase = 4;
@@ -546,6 +547,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
   const std::size_t opaqueProbeResourceBase = bloomResourceBase;
   if (opaqueProbe) {
     const auto resolve = builder.declarePass("DeferredResolve");
+    if (!opaqueProbe->aoReceivers.empty()) aoConsumer = resolve;
     const std::array names{"opaque_surface", "opaque_shading", "opaque_payload"};
     for (const char* name : names) {
       const auto resource = builder.declareResource(name);
@@ -559,7 +561,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
     builder.setExecute(resolve, [&](rhi::CommandList& cmd) {
       resolveOpaqueMaterials(cmd, *opaqueProbe, cameraUniformBuffer, depthTarget, shadowMap,
                              shadowMapSampler, localShadow, environmentLighting,
-                             fullscreenTriangleVertexBuffer, fullscreenTriangleIndexBuffer);
+                             fullscreenTriangleVertexBuffer, fullscreenTriangleIndexBuffer,
+                             opaqueProbe->aoReceivers.empty() ? nullptr : ambientOcclusion);
     });
     bloomResourceBase += names.size();
   }
@@ -584,22 +587,24 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
   const std::size_t aoResourceBase = bloomResourceBase;
   if (ambientOcclusion) {
     const auto& ao = *ambientOcclusion;
-    const auto aoDepth = builder.declareResource("ao_camera_depth");
+    const auto aoDepth = ao.depth ? builder.declareResource("ao_camera_depth") : depthResource;
     const auto aoHalf = builder.declareResource("ao_half_visibility");
     const auto aoVisibility = builder.declareResource("ao_visibility");
-    const auto prepass = builder.declarePass("ao_camera_depth");
-    builder.writes(prepass, aoDepth, rhi::ResourceState::DepthAttachmentReadWrite);
-    builder.setExecute(prepass, [&ao, &cameraUniformBuffer, drawItems](rhi::CommandList& cmd) {
-      cmd.bindPipeline(ao.cameraDepth);
-      cmd.bindUniformBuffer(cameraUniformBuffer);
-      for (const auto index : ao.depthCasters) {
-        const auto& item = drawItems[index];
-        cmd.bindVertexBuffer(item.mesh->vertexBuffer());
-        cmd.bindIndexBuffer(item.mesh->indexBuffer());
-        cmd.pushConstant(item.objectToWorld.data(), sizeof(item.objectToWorld));
-        cmd.drawIndexed(item.mesh->indexCount());
-      }
-    });
+    if (ao.depth) {
+      const auto prepass = builder.declarePass("ao_camera_depth");
+      builder.writes(prepass, aoDepth, rhi::ResourceState::DepthAttachmentReadWrite);
+      builder.setExecute(prepass, [&ao, &cameraUniformBuffer, drawItems](rhi::CommandList& cmd) {
+        cmd.bindPipeline(*ao.cameraDepth);
+        cmd.bindUniformBuffer(cameraUniformBuffer);
+        for (const auto index : ao.depthCasters) {
+          const auto& item = drawItems[index];
+          cmd.bindVertexBuffer(item.mesh->vertexBuffer());
+          cmd.bindIndexBuffer(item.mesh->indexBuffer());
+          cmd.pushConstant(item.objectToWorld.data(), sizeof(item.objectToWorld));
+          cmd.drawIndexed(item.mesh->indexCount());
+        }
+      });
+    }
 
     const auto evaluate = builder.declarePass("ao_evaluate");
     const auto resolve = builder.declarePass("ao_resolve");
@@ -608,20 +613,21 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
     builder.reads(resolve, aoDepth, rhi::ResourceState::ShaderRead);
     builder.reads(resolve, aoHalf, rhi::ResourceState::ShaderRead);
     builder.writes(resolve, aoVisibility, rhi::ResourceState::ColorAttachmentOutput);
-    builder.reads(drawPass, aoVisibility, rhi::ResourceState::ShaderRead);
-    const auto drawAo = [&ao, &fullscreenTriangleVertexBuffer, &fullscreenTriangleIndexBuffer]
+    builder.reads(aoConsumer, aoVisibility, rhi::ResourceState::ShaderRead);
+    const auto drawAo = [&ao, &depthTarget, &fullscreenTriangleVertexBuffer, &fullscreenTriangleIndexBuffer]
         (rhi::CommandList& cmd, bool resolving) {
       cmd.bindPipeline(resolving ? ao.resolve : ao.evaluate);
       cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
       cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
-      cmd.bindTexture(0, ao.depth, ao.sampler);
+      if (ao.depth) cmd.bindTexture(0, *ao.depth, ao.sampler);
+      else cmd.bindDepthTexture(0, depthTarget, ao.sampler);
       if (resolving) cmd.bindTexture(1, ao.halfVisibility, ao.sampler);
       cmd.pushConstant(&ao.constants, sizeof(ao.constants));
       cmd.drawIndexed(3);
     };
     builder.setExecute(evaluate, [drawAo](rhi::CommandList& cmd) { drawAo(cmd, false); });
     builder.setExecute(resolve, [drawAo](rhi::CommandList& cmd) { drawAo(cmd, true); });
-    bloomResourceBase += 3;
+    bloomResourceBase += ao.depth ? 3 : 2;
   }
   const auto recordScene = [&cameraUniformBuffer, drawItems, &drawOrder,
                                 environmentLighting, skyPipeline, &fullscreenTriangleVertexBuffer,
@@ -697,7 +703,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
         const auto& item = drawItems[index];
         if (isBlended(item)) break;
         if (item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrDirectLit) {
-          recordOpaqueMaterial(cmd, cameraUniformBuffer, item);
+          const bool excluded = !opaqueProbe->aoReceivers.empty() && !opaqueProbe->aoReceivers[index];
+          recordOpaqueMaterial(cmd, cameraUniformBuffer, item, excluded);
         } else {
           drawOne<DrawView::DeferredPassthrough>(cmd, item, cameraUniformBuffer, environmentLighting, shadowMap,
                                                 shadowMapSampler, localShadow, nullptr, nullptr);
@@ -1084,11 +1091,13 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
                         .depthTexture = &planar->depth, .depthClear = 1.0f, .finalState = std::nullopt});
   }
   if (ambientOcclusion) {
-    bindings.push_back({.resource = compileResult.value().resourceAt(aoResourceBase),
-                        .depthClear = 1.0f, .shadowMap = &ambientOcclusion->depth, .finalState = std::nullopt});
-    bindings.push_back({.resource = compileResult.value().resourceAt(aoResourceBase + 1),
+    auto resource = aoResourceBase;
+    if (ambientOcclusion->depth)
+      bindings.push_back({.resource = compileResult.value().resourceAt(resource++),
+                          .depthClear = 1.0f, .shadowMap = ambientOcclusion->depth, .finalState = std::nullopt});
+    bindings.push_back({.resource = compileResult.value().resourceAt(resource++),
                         .target = &ambientOcclusion->halfVisibility, .finalState = std::nullopt});
-    bindings.push_back({.resource = compileResult.value().resourceAt(aoResourceBase + 2),
+    bindings.push_back({.resource = compileResult.value().resourceAt(resource),
                         .target = &ambientOcclusion->visibility, .finalState = std::nullopt});
   }
 #ifdef ATLANTIS_DEFERRED_FRAME

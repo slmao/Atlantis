@@ -17,7 +17,6 @@
 namespace atlantis::runtime {
 namespace {
 constexpr std::uint64_t kSettledBudget = 72ULL * 1024 * 1024;
-constexpr std::uint64_t kPeakBudget = 144ULL * 1024 * 1024;
 
 std::vector<std::uint32_t> readShader(const std::filesystem::path& path) {
   std::ifstream stream(path, std::ios::binary | std::ios::ate);
@@ -40,7 +39,6 @@ void RuntimeApplication::reportRenderPath(std::string_view view, rhi::Extent2D e
 
 std::string_view RuntimeApplication::deferredRefusal(const world::Camera& camera, rhi::Extent2D extent) const {
   if (extent.isZero() || std::uint64_t{extent.width} * extent.height > 1920 * 1080) return "extent";
-  if (camera.ambientOcclusion) return "effect-ao";
   if (camera.screenSpaceDiffuseGi) return "effect-ssgi";
   if (camera.temporalAntialiasing) return "effect-taa";
   if (camera.depthOfField.active()) return "effect-dof";
@@ -49,8 +47,9 @@ std::string_view RuntimeApplication::deferredRefusal(const world::Camera& camera
 }
 
 std::string_view RuntimeApplication::buildDeferredTargets(DeferredTargets& target, rhi::Extent2D extent,
-    bool blend, unsigned lighting, std::uint64_t room, bool isolated) {
-  rhi::AllocationLimit budget{room};
+    bool blend, unsigned lighting, std::uint64_t room, bool isolated, DeferredAoDepth ao) {
+  const auto aoBudget = (ao == DeferredAoDepth::Filtered ? 22ULL : ao == DeferredAoDepth::Main ? 12ULL : 0ULL) * 1024 * 1024;
+  rhi::AllocationLimit budget{isolated ? room : std::min(room, kSettledBudget + ordinaryDepthBytes_)};
   const auto charge = [&]() {
     target.imageBytes += budget.committedBytes;
     budget.maxBytes -= budget.committedBytes;
@@ -83,6 +82,12 @@ std::string_view RuntimeApplication::buildDeferredTargets(DeferredTargets& targe
   if (sampler.isErr()) return "allocation";
   target.sampler = std::move(sampler.value());
 
+  if (ao != DeferredAoDepth::None) {
+    const auto aoRoom = std::min<std::uint64_t>(aoBudget, room - target.imageBytes);
+    const auto refusal = prepareAmbientOcclusionTargets(target.ao, extent, ao == DeferredAoDepth::Filtered, &aoRoom);
+    target.imageBytes += target.ao.allocationBytes;
+    if (!refusal.empty()) return refusal;
+  }
   const auto fullscreen = [&](std::string name, bool resolve) -> std::unique_ptr<rhi::Pipeline> {
     const auto stem = deferredShaderDirectory_ / name;
     const auto vertex = readShader(stem.string() + ".vert.spv");
@@ -93,14 +98,15 @@ std::string_view RuntimeApplication::buildDeferredTargets(DeferredTargets& targe
       .vertexInputLayout = {sizeof(float) * 2, {{0, 0, rhi::VertexAttributeFormat::Float2}}},
       .colorFormat = rhi::HdrFormat::Rgba16Float,
       .pushConstantSizeBytes = resolve ? sizeof(renderer::OpaqueProbeConstants) : 0U,
-      .sampledTextureBindingCount = resolve ? 5 + 2 * (lighting & 1U) + (lighting >> 1) : 1U,
+        .sampledTextureBindingCount = resolve ? 5 + 2 * (lighting & 1U) + (lighting >> 1) + (ao != DeferredAoDepth::None) : 1U,
       .hasCameraUniformBinding = resolve, .hasDepthAttachment = !resolve,
       .depthWriteEnabled = false, .depthTestEnabled = false,
       .isolatedBindingsOnly = isolated, .debugName = ATL_DEBUG_NAME(name)});
     return pipeline.isOk() ? std::move(pipeline.value()) : nullptr;
   };
-  target.resolve = fullscreen("deferred_resolve_" + std::to_string(lighting), true);
-  if (!target.resolve) return "variant-resolve";
+  const auto resolveKey = lighting | (ao != DeferredAoDepth::None ? 4U : 0U);
+  target.resolve = fullscreen("deferred_resolve_" + std::to_string(resolveKey), true);
+  if (!target.resolve) return ao == DeferredAoDepth::None ? "variant-resolve" : "ao-variant";
   if (blend) {
     target.copy = fullscreen("deferred_copy", false);
     if (!target.copy) return "variant-copy";
@@ -149,7 +155,8 @@ bool RuntimeApplication::restoreDeferredMaterials() {
 }
 
 bool RuntimeApplication::prepareDeferredLive(const world::Camera& camera, rhi::Extent2D extent,
-    std::span<const renderer::DrawItem> items, unsigned lighting, bool materialsAdded, bool missingLocalShadow) {
+    std::span<const renderer::DrawItem> items, unsigned lighting, bool materialsAdded, bool missingLocalShadow,
+    const CameraMatrices& matrices) {
   auto refusal = deferredRefusal(camera, extent);
   if (refusal.empty() && missingLocalShadow) refusal = "variant-point-shadow";
   if (refusal.empty() && deferredShaderDirectory_.empty()) refusal = "platform";
@@ -159,7 +166,12 @@ bool RuntimeApplication::prepareDeferredLive(const world::Camera& camera, rhi::E
     if (item.material->alphaMode() == renderer::MaterialAlphaMode::Blend) blend = true;
     else if (!item.material->deferredPipeline()) missingMaterial = true;
   }
-  const DeferredKey key{extent, sceneGeneration_, blend, lighting, refusal};
+  DeferredAoDepth ao = DeferredAoDepth::None;
+  if (refusal.empty() && camera.ambientOcclusion && (lighting & 1U)) {
+    classifyDeferredAo(deferredAoDraws_, items, matrices, (lighting & 2U) != 0);
+    ao = deferredAoDraws_.depthMode;
+  }
+  const DeferredKey key{extent, sceneGeneration_, blend, lighting, camera.ambientOcclusion, ao, refusal};
   const bool stateChanged = deferredKey_ != key;
   if (!stateChanged && !materialsAdded && (deferredLive_.resolve ? !missingMaterial : true))
     return deferredLive_.resolve != nullptr;
@@ -169,10 +181,12 @@ bool RuntimeApplication::prepareDeferredLive(const world::Camera& camera, rhi::E
   // Retire that view before reserving new record images for a changed key.
   const auto oldBytes = deferredLiveBytes_;
   const bool wasDeferred = deferredLive_.resolve != nullptr;
+  liveAoDisposition_ = {};
+  deferredLive_.ao.retire();
   deferredLive_ = {};
   deferredLiveBytes_ = 0;
   if (wasDeferred && depthTexture_->isSampleable()) {
-    rhi::AllocationLimit receipt{kPeakBudget - oldBytes};
+    rhi::AllocationLimit receipt{kDeferredPeakBudget - oldBytes};
     auto ordinary = device_->createTexture({.extent = extent, .debugName = ATL_DEBUG_NAME("depth"),
                                             .allocation = &receipt});
     if (ordinary.isOk()) {
@@ -192,9 +206,9 @@ bool RuntimeApplication::prepareDeferredLive(const world::Camera& camera, rhi::E
     diffuseGiDraws_.clear();
   }
   if (refusal.empty()) {
+    if (camera.ambientOcclusion) ambientOcclusion_.retire();
     DeferredTargets candidate;
-    const auto grossBudget = std::min(kPeakBudget, kSettledBudget + ordinaryDepthBytes_);
-    refusal = buildDeferredTargets(candidate, extent, blend, lighting, grossBudget, false);
+    refusal = buildDeferredTargets(candidate, extent, blend, lighting, kDeferredPeakBudget, false, ao);
     if (refusal.empty()) {
       const bool pointReceiver = (lighting & 2U) != 0;
       std::unordered_set<const renderer::Material*> distinct;
@@ -244,10 +258,20 @@ bool RuntimeApplication::prepareDeferredLive(const world::Camera& camera, rhi::E
         deferredLive_ = std::move(candidate);
       }
     }
+    if (!refusal.empty() && camera.ambientOcclusion) {
+      ATLANTIS_LOG_INFO("Deferred AO candidate declined reason={} peak_bytes={} ao_bytes={}",
+                        refusal, std::max(oldBytes, candidate.imageBytes), candidate.ao.allocationBytes);
+    }
   }
   reportRenderPath("live", extent, RenderPath::Deferred, refusal.empty(),
                    refusal.empty() ? "admitted" : refusal, deferredLiveBytes_);
   return refusal.empty();
+}
+
+std::string_view RuntimeApplication::describeAo(bool requested, const renderer::AmbientOcclusionInput* input) {
+  if (!requested) return "off";
+  if (!input) return "inactive";
+  return input->depth ? "filtered" : "main";
 }
 
 }  // namespace atlantis::runtime

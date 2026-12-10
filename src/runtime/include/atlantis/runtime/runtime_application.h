@@ -406,7 +406,8 @@ class RuntimeApplication {
       std::span<std::vector<std::uint8_t>> pngs, const BootstrapConfig& config,
       std::unique_ptr<renderer::Material> substitutedMaterial = {}
 #ifdef ATLANTIS_DEFERRED_FRAME
-      , bool sceneScreenshot = false, const renderer::ViewportOverlayDrawList* screenshotOverlay = nullptr, std::string_view captureForwardReason = {}
+      , bool sceneScreenshot = false, const renderer::ViewportOverlayDrawList* screenshotOverlay = nullptr,
+      std::string_view captureForwardReason = {}, std::uint64_t previousCapturePeak = 0
 #endif
       );
   [[nodiscard]] connection::MaterialBindingPickResult pickMaterialBindingWithAlphaMode(
@@ -580,8 +581,33 @@ class RuntimeApplication {
   bool prepareOpaqueProbe(rhi::Extent2D extent, std::span<const renderer::DrawItem> items, unsigned resolveKey);
 #endif
 
+  struct AmbientOcclusionResources {
+    rhi::Extent2D extent{};
+    std::unique_ptr<rhi::ShadowMap> depth;
+    std::unique_ptr<rhi::OffscreenTarget> halfImage;
+    std::unique_ptr<rhi::OffscreenTarget> fullImage;
+    std::unique_ptr<rhi::RenderTarget> halfTarget;
+    std::unique_ptr<rhi::RenderTarget> fullTarget;
+    std::array<std::unordered_map<const renderer::Material*, std::unique_ptr<rhi::Pipeline>>, 4> pipelines;
+    std::uint64_t allocationBytes = 0;
+    bool unavailable = false;
+
+    void retire() {
+      halfTarget.reset();
+      fullTarget.reset();
+      *this = {};
+    }
+  };
+
   std::optional<RenderPath> renderPathRequest_;
 #ifdef ATLANTIS_DEFERRED_FRAME
+  static constexpr std::uint64_t kDeferredPeakBudget = 144ULL * 1024 * 1024;
+  enum class DeferredAoDepth { None, Main, Filtered };
+  struct DeferredAoDraws {
+    std::vector<std::uint8_t> receivers;
+    std::vector<std::uint32_t> depthCasters;
+    DeferredAoDepth depthMode = DeferredAoDepth::None;
+  };
   struct DeferredTargets {
     std::array<std::unique_ptr<rhi::HdrColorTarget>, 3> records;
     std::unique_ptr<rhi::Texture> depth;
@@ -589,6 +615,7 @@ class RuntimeApplication {
     std::unique_ptr<rhi::Pipeline> resolve;
     std::unique_ptr<rhi::Pipeline> copy;
     std::unique_ptr<rhi::Sampler> sampler;
+    AmbientOcclusionResources ao;
     std::uint64_t imageBytes = 0;
     std::uint64_t depthBytes = 0;
   };
@@ -597,22 +624,29 @@ class RuntimeApplication {
     std::uint64_t scene;
     bool blend;
     unsigned lighting;
+    bool aoRequested;
+    DeferredAoDepth aoDepth;
     std::string_view refusal;
     bool operator==(const DeferredKey&) const = default;
   };
   std::filesystem::path deferredShaderDirectory_;
   std::optional<DeferredKey> deferredKey_;
   DeferredTargets deferredLive_;
+  DeferredAoDraws deferredAoDraws_;
   std::vector<renderer::Material*> deferredLiveMaterials_;
   std::uint64_t ordinaryDepthBytes_ = 0;
   std::uint64_t deferredLiveBytes_ = 0;
   bool deferredForwardReported_ = false;
+  std::string_view liveAoDisposition_;
   std::string_view deferredRefusal(const world::Camera& camera, rhi::Extent2D extent) const;
   std::string_view buildDeferredTargets(DeferredTargets& target, rhi::Extent2D extent, bool blend,
-                                       unsigned lighting, std::uint64_t room, bool isolated);
+                                       unsigned lighting, std::uint64_t room, bool isolated, DeferredAoDepth ao);
   bool prepareDeferredLive(const world::Camera& camera, rhi::Extent2D extent,
       std::span<const renderer::DrawItem> items, unsigned lighting, bool materialsAdded,
-      bool missingLocalShadow);
+      bool missingLocalShadow, const CameraMatrices& matrices);
+  void classifyDeferredAo(DeferredAoDraws& draws, std::span<const renderer::DrawItem> items,
+                          const CameraMatrices& camera, bool localShadow);
+  static std::string_view describeAo(bool requested, const renderer::AmbientOcclusionInput* input);
   bool restoreDeferredMaterials();
   static void reportRenderPath(std::string_view view, rhi::Extent2D extent, RenderPath request,
                                bool deferred, std::string_view reason, std::uint64_t bytes);
@@ -728,22 +762,6 @@ class RuntimeApplication {
       std::unique_ptr<rhi::Texture>& depth, rhi::Extent2D extent, bool blend);
   [[nodiscard]] renderer::TemporalAntialiasingInput temporalInput(TemporalResources& resources,
       const CameraMatrices& camera, const CameraWorldPositionData& position) const;
-  struct AmbientOcclusionResources {
-    rhi::Extent2D extent{};
-    std::unique_ptr<rhi::ShadowMap> depth;
-    std::unique_ptr<rhi::OffscreenTarget> halfImage;
-    std::unique_ptr<rhi::OffscreenTarget> fullImage;
-    std::unique_ptr<rhi::RenderTarget> halfTarget;
-    std::unique_ptr<rhi::RenderTarget> fullTarget;
-    std::array<std::unordered_map<const renderer::Material*, std::unique_ptr<rhi::Pipeline>>, 4> pipelines;
-    bool unavailable = false;
-
-    void retire() {
-      halfTarget.reset();
-      fullTarget.reset();
-      *this = {};
-    }
-  };
   AmbientOcclusionResources ambientOcclusion_;
   AmbientOcclusionResources captureAmbientOcclusion_;
   struct AmbientOcclusionDraws {
@@ -753,10 +771,15 @@ class RuntimeApplication {
   AmbientOcclusionDraws ambientOcclusionDraws_;
   std::unique_ptr<rhi::Pipeline> ambientOcclusionDepthPipeline_;
   std::array<std::unique_ptr<rhi::Pipeline>, 2> ambientOcclusionPipelines_;
+  std::string_view prepareAmbientOcclusionTargets(AmbientOcclusionResources& resources, rhi::Extent2D extent,
+                                                  bool filteredDepth, const std::uint64_t* room);
+  renderer::AmbientOcclusionInput ambientOcclusionInput(AmbientOcclusionResources& resources,
+      const CameraMatrices& camera, rhi::Extent2D extent, std::span<const renderer::AmbientOcclusionReceiver> receivers,
+      std::span<const std::uint32_t> casters);
   [[nodiscard]] std::optional<renderer::AmbientOcclusionInput> prepareAmbientOcclusion(
       AmbientOcclusionResources& resources, AmbientOcclusionDraws& draws,
       std::span<const renderer::DrawItem> items, const CameraMatrices& camera, rhi::Extent2D extent,
-      bool localShadow, bool isolated);
+      bool localShadow, bool isolated, const std::uint64_t* room = nullptr);
   std::filesystem::path localShadowShaderDirectory_;
   std::unique_ptr<rhi::ShadowMap> localShadowAtlas_;
   std::unique_ptr<rhi::Pipeline> localShadowCaster_;

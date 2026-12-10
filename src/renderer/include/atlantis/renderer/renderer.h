@@ -50,10 +50,11 @@ struct AmbientOcclusionConstants {
 static_assert(sizeof(AmbientOcclusionConstants) == 32);
 
 struct AmbientOcclusionInput {
-  rhi::ShadowMap& depth;
+  // A null filtered depth selects the frame's sampleable main depth.
+  rhi::ShadowMap* depth;
   rhi::RenderTarget& halfVisibility;
   rhi::RenderTarget& visibility;
-  rhi::Pipeline& cameraDepth;
+  rhi::Pipeline* cameraDepth;
   rhi::Pipeline& evaluate;
   rhi::Pipeline& resolve;
   rhi::Sampler& sampler;
