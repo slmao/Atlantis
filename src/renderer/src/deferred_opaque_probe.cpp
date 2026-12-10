@@ -9,7 +9,8 @@
 
 namespace atlantis::renderer {
 
-void recordOpaqueMaterial(rhi::CommandList& commands, rhi::Buffer& camera, const DrawItem& item) {
+void recordOpaqueMaterial(rhi::CommandList& commands, rhi::Buffer& camera, const DrawItem& item,
+                          bool excludesAmbientOcclusion) {
   const auto& material = *item.material;
   commands.bindPipeline(material.pipeline());
   commands.bindUniformBuffer(camera);
@@ -27,7 +28,9 @@ void recordOpaqueMaterial(rhi::CommandList& commands, rhi::Buffer& camera, const
   std::ranges::copy(material.baseColorFactor(), constants.baseColorFactor);
   constants.metallicFactor = material.metallicFactor();
   constants.roughnessFactor = material.roughnessFactor();
-  constants._pad[0] = material.environmentBinding() == MaterialEnvironmentBinding::Ibl ? 2.0f : 1.0f;
+  constants._pad[0] = 1.0f;
+  if (material.environmentBinding() == MaterialEnvironmentBinding::Ibl)
+    constants._pad[0] = excludesAmbientOcclusion ? 4.0f : 2.0f;
   std::ranges::copy(material.emissiveFactor(), constants.emissiveFactor);
   constants.alphaCutoff = material.alphaCutoff();
   commands.pushConstant(&constants, sizeof(constants));
@@ -47,7 +50,7 @@ void resolveOpaqueMaterials(rhi::CommandList& commands, const OpaqueProbeInput& 
                             rhi::Buffer& camera, rhi::Texture& depth, rhi::ShadowMap& shadow,
                             rhi::Sampler& shadowSampler, const LocalShadowInput* local,
                             const EnvironmentLighting* environment, rhi::Buffer& triangleVertices,
-                            rhi::Buffer& triangleIndices) {
+                            rhi::Buffer& triangleIndices, const AmbientOcclusionInput* ambientOcclusion) {
   commands.bindPipeline(probe.resolve);
   commands.bindUniformBuffer(camera);
   commands.bindVertexBuffer(triangleVertices);
@@ -61,8 +64,9 @@ void resolveOpaqueMaterials(rhi::CommandList& commands, const OpaqueProbeInput& 
   if (local) commands.bindTexture(next++, local->atlas, local->sampler);
   if (environment) {
     commands.bindTexture(next++, environment->prefilteredEnvironment, environment->environmentSampler);
-    commands.bindTexture(next, environment->dfgLut, environment->dfgSampler);
+    commands.bindTexture(next++, environment->dfgLut, environment->dfgSampler);
   }
+  if (ambientOcclusion) commands.bindTexture(next, ambientOcclusion->visibility, ambientOcclusion->sampler);
   commands.pushConstant(&probe.constants, sizeof(probe.constants));
   commands.drawIndexed(3);
 }

@@ -181,7 +181,7 @@ void logDiagnostics(const std::string& toolLabel, const std::string& diagnostics
   if (expectedContract.starts_with("deferred-records-") || expectedContract.starts_with("deferred-resolve-")) {
     const bool records = expectedContract.starts_with("deferred-records-");
     const auto count = expectedContract.back() - '0';
-    if (count < (records ? 2 : 5) || count > (records ? 5 : 8)) return false;
+    if (count < (records ? 2 : 5) || count > (records ? 5 : 9)) return false;
     fullContract.push_back({.set = 0, .binding = 0,
         .type = atlantis::shader_system::DescriptorType::UniformBuffer,
         .stage = records ? ShaderStage::Vertex : ShaderStage::Fragment});

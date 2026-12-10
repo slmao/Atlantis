@@ -1521,6 +1521,7 @@ void RuntimeApplication::performPendingSceneReload() {
     lifecycle_.markFailed();
     return;
   }
+  deferredLive_.ao.retire();
   deferredLive_ = {};
   deferredKey_.reset();
   deferredLiveBytes_ = 0;
@@ -2180,10 +2181,63 @@ std::optional<renderer::ScreenSpaceDiffuseGiInput> RuntimeApplication::prepareDi
        {-camera.view[4], -camera.view[5], -camera.view[6], 0.0f}}, compositionHasDepth};
 }
 
+namespace {
+bool receivesAmbientOcclusion(const renderer::DrawItem& item, bool localShadow) {
+  const auto& material = *item.material;
+  if (material.alphaMode() != renderer::MaterialAlphaMode::Opaque ||
+      material.environmentBinding() != renderer::MaterialEnvironmentBinding::Ibl ||
+      material.pushConstantLayout() != renderer::MaterialPushConstantLayout::PbrDirectLit) return false;
+  const bool packed = material.metallicRoughnessMap() != nullptr;
+  const bool materialAo = material.occlusionMap() != nullptr;
+  if (packed && !materialAo) return false;
+  // Forward retains its chosen local shadow when the combined material exceeds its sampler budget.
+  return !(localShadow && item.localShadowPipeline && packed && materialAo && material.normalMapTexture());
+}
+
+bool mayContributeCameraDepth(const renderer::DrawItem& item, const Mat4& clip) {
+  const auto& bounds = item.mesh->localBounds();
+  return !bounds || overlapsPlanarFrustum(clip, item.objectToWorld, bounds->minimum, bounds->maximum);
+}
+}  // namespace
+
+#ifdef ATLANTIS_DEFERRED_FRAME
+void RuntimeApplication::classifyDeferredAo(DeferredAoDraws& draws, std::span<const renderer::DrawItem> items,
+                                           const CameraMatrices& camera, bool localShadow) {
+  const auto clip = cameraViewProjection(camera);
+  draws.receivers.resize(items.size());
+  draws.depthCasters.clear();
+  bool anyReceiver = false;
+  bool filteredDepth = false;
+  for (std::size_t index = 0; index < items.size(); ++index) {
+    const auto& item = items[index];
+    const auto& material = *item.material;
+    const bool receives = receivesAmbientOcclusion(item, localShadow);
+    draws.receivers[index] = receives;
+    anyReceiver |= receives;
+    if (filteredDepth || material.alphaMode() == renderer::MaterialAlphaMode::Blend) continue;
+    // Stock opaque PBR writers and the AO prepass use the same clip transform,
+    // culling and depth state. Passthrough and Mask require the filtered depth.
+    if ((material.alphaMode() != renderer::MaterialAlphaMode::Opaque ||
+         material.pushConstantLayout() != renderer::MaterialPushConstantLayout::PbrDirectLit) &&
+        mayContributeCameraDepth(item, clip)) filteredDepth = true;
+  }
+  draws.depthMode = DeferredAoDepth::None;
+  if (!anyReceiver) return;
+  draws.depthMode = filteredDepth ? DeferredAoDepth::Filtered : DeferredAoDepth::Main;
+  if (filteredDepth) {
+    for (std::uint32_t index = 0; index < items.size(); ++index) {
+      const auto& item = items[index];
+      if (item.material->alphaMode() == renderer::MaterialAlphaMode::Opaque && mayContributeCameraDepth(item, clip))
+        draws.depthCasters.push_back(index);
+    }
+  }
+}
+#endif
+
 std::optional<renderer::AmbientOcclusionInput> RuntimeApplication::prepareAmbientOcclusion(
     AmbientOcclusionResources& resources, AmbientOcclusionDraws& draws,
     std::span<const DrawItem> items, const CameraMatrices& camera, rhi::Extent2D extent,
-    bool localShadow, bool isolated) {
+    bool localShadow, bool isolated, const std::uint64_t* room) {
   // Window acquisition and the independent capture preflight have already retired prior GPU work.
   if (resources.extent.width != extent.width || resources.extent.height != extent.height) {
     resources.halfTarget.reset();
@@ -2191,6 +2245,7 @@ std::optional<renderer::AmbientOcclusionInput> RuntimeApplication::prepareAmbien
     resources.halfImage.reset();
     resources.fullImage.reset();
     resources.depth.reset();
+    resources.allocationBytes = 0;
     resources.extent = extent;
     resources.unavailable = false;
   }
@@ -2211,21 +2266,12 @@ std::optional<renderer::AmbientOcclusionInput> RuntimeApplication::prepareAmbien
     const auto& item = items[i];
     const auto& material = *item.material;
     if (material.alphaMode() != renderer::MaterialAlphaMode::Opaque) continue;
-    const auto& bounds = item.mesh->localBounds();
-    // Keep unknown bounds and anything crossing a clip plane. This depth
-    // target never sees geometry wholly outside the actual draw camera.
-    if (!bounds || overlapsPlanarFrustum(clip, item.objectToWorld, bounds->minimum, bounds->maximum)) {
-      draws.depthCasters.push_back(i);
-    }
-    if (material.environmentBinding() != renderer::MaterialEnvironmentBinding::Ibl ||
-        material.pushConstantLayout() != renderer::MaterialPushConstantLayout::PbrDirectLit) continue;
+    if (mayContributeCameraDepth(item, clip)) draws.depthCasters.push_back(i);
+    if (!receivesAmbientOcclusion(item, localShadow)) continue;
     const bool normal = material.normalMapTexture() != nullptr;
     const bool packed = material.metallicRoughnessMap() != nullptr;
     const bool materialAo = material.occlusionMap() != nullptr;
     const bool withShadow = localShadow && item.localShadowPipeline != nullptr;
-    // This combination already occupies the existing descriptor budget. Preserve its local shadow.
-    if (withShadow && normal && packed && materialAo) continue;
-    if (packed && !materialAo) continue;  // There is no ordinary packed-only PBR IBL shader.
     auto& cache = resources.pipelines[(withShadow ? 1U : 0U) + (item.omitEnvironmentSpecular ? 2U : 0U)];
     const auto binding = sampledTextureBindingCountFor(asset_system::MaterialKind::PbrDirectLit, true, normal) +
                          (packed ? 1U : 0U) + (materialAo ? 1U : 0U) + (withShadow ? 1U : 0U) + 1U;
@@ -2252,19 +2298,28 @@ std::optional<renderer::AmbientOcclusionInput> RuntimeApplication::prepareAmbien
     anyReceiver = true;
   }
   if (!anyReceiver) return {};
+  if (const auto failure = prepareAmbientOcclusionTargets(resources, extent, true, room); !failure.empty()) {
+    if (room) ATLANTIS_LOG_INFO("Forward AO targets declined reason={} partial_bytes={}", failure, resources.allocationBytes);
+    return fallback();
+  }
+  return ambientOcclusionInput(resources, camera, extent, draws.receivers, draws.depthCasters);
+}
 
-  if (!ambientOcclusionDepthPipeline_) {
+std::string_view RuntimeApplication::prepareAmbientOcclusionTargets(AmbientOcclusionResources& resources,
+    rhi::Extent2D extent, bool filteredDepth, const std::uint64_t* room) {
+  const auto directory = localShadowShaderDirectory_.parent_path() / "ambient_occlusion";
+  if (filteredDepth && !ambientOcclusionDepthPipeline_) {
     // Separate descriptor set from the directional caster, even though the SPIR-V is identical.
     const auto base = directory.parent_path() / "shadow_cast" / "shadow_cast";
     const auto vertex = loadSpirvFile(base.string() + ".vert.spv");
     const auto fragment = loadSpirvFile(base.string() + ".frag.spv");
-    if (!vertex || !fragment) return fallback();
+    if (!vertex || !fragment) return "ao-variant";
     auto pipeline = device_->createPipeline({
         .vertexShader = {vertex->data(), vertex->size()}, .fragmentShader = {fragment->data(), fragment->size()},
         .vertexInputLayout = meshPositionVertexLayout_, .depthFormat = rhi::DepthFormat::D32Sfloat,
         .pushConstantSizeBytes = sizeof(Mat4), .hasColorAttachment = false,
         .debugName = ATL_DEBUG_NAME("pipeline:ao_camera_depth")});
-    if (pipeline.isErr()) return fallback();
+    if (pipeline.isErr()) return "ao-variant";
     ambientOcclusionDepthPipeline_ = std::move(pipeline.value());
   }
   if (!ambientOcclusionPipelines_[0]) {
@@ -2274,44 +2329,66 @@ std::optional<renderer::AmbientOcclusionInput> RuntimeApplication::prepareAmbien
       const auto path = directory / names[i];
       const auto vertex = loadSpirvFile(path.string() + ".vert.spv");
       const auto fragment = loadSpirvFile(path.string() + ".frag.spv");
-      if (!vertex || !fragment) return fallback();
+      if (!vertex || !fragment) return "ao-variant";
       auto pipeline = device_->createPipeline({
           .vertexShader = {vertex->data(), vertex->size()}, .fragmentShader = {fragment->data(), fragment->size()},
           .vertexInputLayout = {sizeof(float) * 2, {{0, 0, rhi::VertexAttributeFormat::Float2}}},
           .colorFormat = rhi::Format::Rgba8Unorm, .pushConstantSizeBytes = sizeof(renderer::AmbientOcclusionConstants),
           .sampledTextureBindingCount = static_cast<std::uint32_t>(i + 1), .hasCameraUniformBinding = false,
           .hasDepthAttachment = false, .debugName = ATL_DEBUG_NAME(names[i])});
-      if (pipeline.isErr()) return fallback();
+      if (pipeline.isErr()) return "ao-variant";
       pipelines[i] = std::move(pipeline.value());
     }
     ambientOcclusionPipelines_ = std::move(pipelines);
   }
 
-  if (!resources.depth) {
-    const rhi::Extent2D halfExtent{extent.width / 2 + extent.width % 2, extent.height / 2 + extent.height % 2};
-    auto depth = device_->createShadowMap({.extent = extent, .debugName = ATL_DEBUG_NAME("ao_camera_depth")});
-    auto half = device_->createOffscreenTarget({.extent = halfExtent, .format = rhi::Format::Rgba8Unorm,
-                                              .sampled = true, .debugName = ATL_DEBUG_NAME("ao_half_visibility")});
-    auto full = device_->createOffscreenTarget({.extent = extent, .format = rhi::Format::Rgba8Unorm,
-                                              .sampled = true, .debugName = ATL_DEBUG_NAME("ao_visibility")});
-    if (depth.isErr() || half.isErr() || full.isErr()) return fallback();
-    auto halfTarget = half.value()->acquireTarget();
-    auto fullTarget = full.value()->acquireTarget();
-    if (halfTarget.isErr() || fullTarget.isErr()) return fallback();
-    resources.depth = std::move(depth.value());
-    resources.halfImage = std::move(half.value());
-    resources.fullImage = std::move(full.value());
-    resources.halfTarget = std::move(halfTarget.value());
-    resources.fullTarget = std::move(fullTarget.value());
+  if (resources.halfImage) return {};
+  rhi::AllocationLimit limit{room ? *room : 0};
+  auto* const allocation = room ? &limit : nullptr;
+  const auto charge = [&] {
+    if (allocation) {
+      resources.allocationBytes += limit.committedBytes;
+      limit.maxBytes -= limit.committedBytes;
+    }
+  };
+  std::unique_ptr<rhi::ShadowMap> depth;
+  if (filteredDepth) {
+    auto created = device_->createShadowMap({.extent = extent, .debugName = ATL_DEBUG_NAME("ao_camera_depth"),
+                                            .allocation = allocation});
+    if (created.isErr()) return created.error() == rhi::ShadowMapCreateError::BudgetExceeded ? "ao-budget" : "ao-allocation";
+    charge();
+    depth = std::move(created.value());
   }
+  const rhi::Extent2D halfExtent{extent.width / 2 + extent.width % 2, extent.height / 2 + extent.height % 2};
+  auto half = device_->createOffscreenTarget({.extent = halfExtent, .format = rhi::Format::Rgba8Unorm,
+      .sampled = true, .debugName = ATL_DEBUG_NAME("ao_half_visibility"), .allocation = allocation});
+  if (half.isErr()) return half.error() == rhi::OffscreenTargetCreateError::BudgetExceeded ? "ao-budget" : "ao-allocation";
+  charge();
+  auto full = device_->createOffscreenTarget({.extent = extent, .format = rhi::Format::Rgba8Unorm,
+      .sampled = true, .debugName = ATL_DEBUG_NAME("ao_visibility"), .allocation = allocation});
+  if (full.isErr()) return full.error() == rhi::OffscreenTargetCreateError::BudgetExceeded ? "ao-budget" : "ao-allocation";
+  charge();
+  auto halfTarget = half.value()->acquireTarget();
+  auto fullTarget = full.value()->acquireTarget();
+  if (halfTarget.isErr() || fullTarget.isErr()) return "ao-allocation";
+  resources.depth = std::move(depth);
+  resources.halfImage = std::move(half.value());
+  resources.fullImage = std::move(full.value());
+  resources.halfTarget = std::move(halfTarget.value());
+  resources.fullTarget = std::move(fullTarget.value());
+  return {};
+}
 
+renderer::AmbientOcclusionInput RuntimeApplication::ambientOcclusionInput(AmbientOcclusionResources& resources,
+    const CameraMatrices& camera, rhi::Extent2D extent, std::span<const renderer::AmbientOcclusionReceiver> receivers,
+    std::span<const std::uint32_t> casters) {
   // Inverse of the main camera's Vulkan perspective projection in factored form.
   const auto& p = camera.projection;
   const renderer::AmbientOcclusionConstants constants{
       {1.0f / p[0], 1.0f / p[5], p[10], p[14]}, {extent.width, extent.height}, {p[8], p[9]}};
-  return renderer::AmbientOcclusionInput{*resources.depth, *resources.halfTarget, *resources.fullTarget,
-      *ambientOcclusionDepthPipeline_, *ambientOcclusionPipelines_[0], *ambientOcclusionPipelines_[1],
-      *shadowMapSampler_, constants, draws.receivers, draws.depthCasters};
+  return {resources.depth.get(), *resources.halfTarget, *resources.fullTarget,
+      resources.depth ? ambientOcclusionDepthPipeline_.get() : nullptr,
+      *ambientOcclusionPipelines_[0], *ambientOcclusionPipelines_[1], *shadowMapSampler_, constants, receivers, casters};
 }
 
 std::optional<renderer::ShadowGradeOutput> RuntimeApplication::prepareShadowGradeOutput(
@@ -3159,7 +3236,8 @@ void RuntimeApplication::runFrame() {
     const unsigned lighting = ((environmentCandidate || environmentLightingResources_) ? 1U : 0U) |
         (localShadow ? 2U : 0U);
     deferredFrame = prepareDeferredLive(cameraComponent, currentExtent, drawItems, lighting,
-                                        !realizedCandidates.empty(), frameLighting.localShadowPointSlot && !localShadow);
+                                        !realizedCandidates.empty(), frameLighting.localShadowPointSlot && !localShadow,
+                                        extractionResult.value());
     if (lifecycle_.state() == RuntimeLifecycleState::Failed) return;
   } else if (!deferredForwardReported_) {
     reportRenderPath("live", currentExtent, RenderPath::Forward, false,
@@ -3202,9 +3280,30 @@ void RuntimeApplication::runFrame() {
     temporal_ = {};
   }
   auto ao = cameraComponent.ambientOcclusion
+#ifdef ATLANTIS_DEFERRED_FRAME
+      && !deferredFrame
+#endif
       ? prepareAmbientOcclusion(ambientOcclusion_, ambientOcclusionDraws_, drawItems, beautyCamera,
-                                currentExtent, localShadow.has_value(), false)
+                                currentExtent, localShadow.has_value(), false
+#ifdef ATLANTIS_DEFERRED_FRAME
+                                , renderPathRequest_ == RenderPath::Deferred ? &kDeferredPeakBudget : nullptr
+#endif
+                                )
       : std::nullopt;
+#ifdef ATLANTIS_DEFERRED_FRAME
+  if (deferredFrame && deferredLive_.ao.halfImage) {
+    ao.emplace(ambientOcclusionInput(deferredLive_.ao, beautyCamera, currentExtent, {}, deferredAoDraws_.depthCasters));
+  }
+  if (renderPathRequest_ == RenderPath::Deferred) {
+    const auto disposition = describeAo(cameraComponent.ambientOcclusion, ao ? &*ao : nullptr);
+    if (liveAoDisposition_ != disposition) {
+      ATLANTIS_LOG_INFO("AO path view=live route={} requested={} depth={} ao_bytes={}",
+          deferredFrame ? "deferred" : "forward", cameraComponent.ambientOcclusion ? "on" : "off",
+          disposition, deferredFrame ? deferredLive_.ao.allocationBytes : ambientOcclusion_.allocationBytes);
+      liveAoDisposition_ = disposition;
+    }
+  }
+#endif
   if (!cameraComponent.ambientOcclusion && (ambientOcclusion_.depth || ambientOcclusion_.unavailable)) {
     ambientOcclusion_.retire();
     ambientOcclusionDraws_ = {};
@@ -3303,8 +3402,9 @@ void RuntimeApplication::runFrame() {
     std::ranges::transform(deferredLive_.records, records.begin(), [](const auto& ptr) { return ptr.get(); });
     const renderer::OpaqueProbeConstants constants{inverseProbeRelativeProjection(beautyCamera),
         {1.0f / currentExtent.width, 1.0f / currentExtent.height}};
+    const auto receivers = ao ? std::span<const std::uint8_t>(deferredAoDraws_.receivers) : std::span<const std::uint8_t>{};
     deferred.emplace(renderer::OpaqueProbeInput{records, *deferredLive_.resolve, *deferredLive_.sampler,
-        constants, deferredLive_.blend.get(), deferredLive_.copy.get(), true});
+        constants, deferredLive_.blend.get(), deferredLive_.copy.get(), true, receivers});
   }
 #endif
 #ifdef ATLANTIS_OPAQUE_PROBE
@@ -4491,6 +4591,7 @@ RuntimeExitReason RuntimeApplication::shutdown() {
   skyPipeline_.reset();
 #ifdef ATLANTIS_DEFERRED_FRAME
   deferredLiveMaterials_.clear();
+  deferredLive_.ao.retire();
   deferredLive_ = {};
 #endif
   materialResourceMap_.clear();

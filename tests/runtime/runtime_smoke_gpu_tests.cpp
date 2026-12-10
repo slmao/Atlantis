@@ -307,7 +307,7 @@ struct RuntimeSmokeTestAccess {
 
 #ifdef ATLANTIS_DEFERRED_FRAME
   [[nodiscard]] static Readback drawHeadlessDeferredFixture(const BootstrapConfig& config,
-                                                            bool expectDeferred) {
+                                                            bool expectDeferred, bool requestAo = false) {
     constexpr rhi::Extent2D extent{320, 180};
     constexpr auto format = rhi::Format::Rgba8Unorm;
     // Keep the platform session inactive. Use the same Runtime initialization
@@ -344,9 +344,12 @@ struct RuntimeSmokeTestAccess {
         .hasCameraUniformBinding = false, .hasDepthAttachment = false});
     REQUIRE(output.isOk());
 
+    auto cameraSettings = camera->camera;
+    cameraSettings.ambientOcclusion = requestAo;
     const bool useDeferred = app.renderPathRequest_ == RenderPath::Deferred &&
-        app.prepareDeferredLive(camera->camera, extent, items, 0, false, false);
+        app.prepareDeferredLive(cameraSettings, extent, items, 0, false, false, matrices.value());
     REQUIRE(useDeferred == expectDeferred);
+    CHECK_FALSE(app.deferredLive_.ao.halfImage);
     REQUIRE_FALSE(app.deferredLive_.blend);
     REQUIRE_FALSE(app.deferredLive_.copy);
     std::optional<renderer::OpaqueProbeInput> deferred;
@@ -381,7 +384,7 @@ struct RuntimeSmokeTestAccess {
       temporalCamera.temporalAntialiasing = true;
       app.temporal_.valid = true;
       app.temporal_.sample = 7;
-      CHECK_FALSE(app.prepareDeferredLive(temporalCamera, extent, items, 0, false, false));
+      CHECK_FALSE(app.prepareDeferredLive(temporalCamera, extent, items, 0, false, false, matrices.value()));
       CHECK_FALSE(app.temporal_.valid);
       CHECK(app.temporal_.sample == 0);
       CHECK_FALSE(app.fallbackMaterial_->deferredPipeline());
@@ -569,6 +572,9 @@ TEST_CASE("Runtime Bootstrap renders its Deferred fallback-material view without
   }
   CHECK(drewSurface);
   CHECK(maxRgbDifference <= 1);
+
+  const auto aoWithoutReceiver = RuntimeSmokeTestAccess::drawHeadlessDeferredFixture(config, true, true);
+  CHECK(std::ranges::equal(aoWithoutReceiver.pixels, deferred.pixels));
 
   config.deferredShaderDirectory =
       (std::filesystem::path(config.deferredShaderDirectory) / "withheld").string();

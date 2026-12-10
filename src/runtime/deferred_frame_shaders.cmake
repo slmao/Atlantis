@@ -16,14 +16,15 @@ foreach(key RANGE 0 7)
       "${probe_shader_src}/record_vertex.slang" "${CMAKE_SOURCE_DIR}/shaders/common/pbr_surface.slang")
   add_dependencies(atlantis_runtime "${name}_shaders")
 endforeach()
-foreach(key RANGE 0 3)
+foreach(key IN ITEMS 0 1 2 3 5 7)
   math(EXPR has_environment "${key} & 1")
   math(EXPR has_local_shadow "(${key} >> 1) & 1")
-  math(EXPR sampled "5 + 2 * ${has_environment} + ${has_local_shadow}")
+  math(EXPR has_screen_ao "(${key} >> 2) & 1")
+  math(EXPR sampled "5 + 2 * ${has_environment} + ${has_local_shadow} + ${has_screen_ao}")
   set(name deferred_resolve_${key})
   set(wrapper "${CMAKE_BINARY_DIR}/generated/shaders/${name}.slang")
   file(GENERATE OUTPUT "${wrapper}" CONTENT
-    "#define PROBE_ENVIRONMENT ${has_environment}\n#define PROBE_LOCAL_SHADOW ${has_local_shadow}\n#include \"${probe_shader_src}/resolve.slang\"\n")
+    "#define PROBE_ENVIRONMENT ${has_environment}\n#define PROBE_LOCAL_SHADOW ${has_local_shadow}\n#define PROBE_SCREEN_AO ${has_screen_ao}\n#define ATLANTIS_SCREEN_AO_STRENGTH 0.88\n#include \"${probe_shader_src}/resolve.slang\"\n")
   atlantis_add_slang_shader_pair(NAME "${name}" SOURCE "${wrapper}"
     VERTEX_ENTRY vertexMain FRAGMENT_ENTRY fragmentMain OUTPUT_DIR "${probe_shader_out}"
     EXPECTED_CONTRACT "deferred-resolve-${sampled}"

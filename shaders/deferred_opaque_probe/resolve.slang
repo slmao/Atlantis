@@ -22,6 +22,9 @@ struct ResolvePush {
 [[vk::binding(6 + PROBE_LOCAL_SHADOW, 0)]] SamplerCube environmentSampler;
 [[vk::binding(7 + PROBE_LOCAL_SHADOW, 0)]] Sampler2D dfgLutSampler;
 #endif
+#if PROBE_SCREEN_AO
+[[vk::binding(8 + PROBE_LOCAL_SHADOW, 0)]] Sampler2D visibilitySampler;
+#endif
 
 #include "lighting.slang"
 
@@ -107,7 +110,11 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
     }
 
 #if PROBE_ENVIRONMENT
-    if (payload.a == 2.0) {
+    if (payload.a == 2.0
+#if PROBE_SCREEN_AO
+        || payload.a == 4.0
+#endif
+        ) {
         float ndotv = max(dot(normal, view), kMinDot);
         float3 fresnel = f0 + (max(float3(1.0 - surface.roughness), f0) - f0) * pow(1.0 - ndotv, 5.0);
         float3 kd = (float3(1.0) - fresnel) * (1.0 - surface.metallic);
@@ -116,7 +123,18 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
         float lod = surface.roughness * 8.0;
         float3 prefiltered = environmentSampler.SampleLevel(reflect(-view, normal), lod).rgb;
         float2 dfg = dfgLutSampler.SampleLevel(float2(ndotv, surface.roughness), 0.0).rg;
-        accumulated += surface.materialVisibility * (diffuse + prefiltered * (f0 * dfg.x + dfg.y));
+        float3 indirect = surface.materialVisibility * (diffuse + prefiltered * (f0 * dfg.x + dfg.y));
+#if PROBE_SCREEN_AO
+        if (payload.a == 2.0) {
+            // Full-resolution visibility shares the GBuffer's pixel grid. Use its
+            // integer address so AO sampling does not change NDC rounding.
+            float visibility = visibilitySampler.Load(address).r;
+            float diffuseVisibility = min(surface.materialVisibility, lerp(1.0, visibility, ATLANTIS_SCREEN_AO_STRENGTH));
+            if (diffuseVisibility < surface.materialVisibility)
+                indirect += (diffuseVisibility - surface.materialVisibility) * diffuse;
+        }
+#endif
+        accumulated += indirect;
     }
 #endif
     float3 color = accumulated + surface.emissive;

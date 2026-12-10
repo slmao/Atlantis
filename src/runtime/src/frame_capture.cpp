@@ -314,7 +314,8 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     std::span<std::vector<std::uint8_t>> pngs, const BootstrapConfig& config,
     std::unique_ptr<renderer::Material> substitutedMaterial
 #ifdef ATLANTIS_DEFERRED_FRAME
-    , bool sceneScreenshot, const renderer::ViewportOverlayDrawList* screenshotOverlay, std::string_view captureForwardReason
+    , bool sceneScreenshot, const renderer::ViewportOverlayDrawList* screenshotOverlay,
+    std::string_view captureForwardReason, std::uint64_t previousCapturePeak
 #endif
     ) {
   using E = connection::RenderLookCaptureError;
@@ -328,8 +329,10 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
   auto scratch = std::make_shared<detail::RenderLookResources>();
   scratch->substitutedMaterial = std::move(substitutedMaterial);
 #ifdef ATLANTIS_DEFERRED_FRAME
-  constexpr std::uint64_t peakBudget = 144ULL * 1024 * 1024;
-  std::uint64_t remaining = peakBudget - deferredLiveBytes_;
+  constexpr auto peakBudget = kDeferredPeakBudget;
+  const auto liveAoBytes = ambientOcclusion_.halfImage ? ambientOcclusion_.allocationBytes : 0;
+  const auto liveBytes = deferredLiveBytes_ + liveAoBytes;
+  std::uint64_t remaining = peakBudget - liveBytes;
   rhi::AllocationLimit scratchLimit{remaining};
   auto* const limit = sceneScreenshot ? &scratchLimit : nullptr;
   const auto charge = [&] {
@@ -365,7 +368,8 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
   const auto& bloomPipelines = scratch->bloomPipelines.front() ? scratch->bloomPipelines : bloomPipelines_;
 #ifdef ATLANTIS_DEFERRED_FRAME
   std::string_view captureReason;
-  std::uint64_t peakObservedBytes = deferredLiveBytes_;
+  DeferredAoDraws deferredAoDraws;
+  std::uint64_t peakObservedBytes = std::max(liveBytes, previousCapturePeak);
   if (sceneScreenshot) {
     ATLANTIS_CHECK(variants.size() == 1);
     if (device_->waitIdle().isErr()) return E::CaptureFailed;
@@ -424,8 +428,10 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
         return item.material->alphaMode() == renderer::MaterialAlphaMode::Blend;
       });
       const unsigned key = (environmentLightingResources_ ? 1U : 0U) | (view.lighting.localShadowPointSlot ? 2U : 0U);
-      captureReason = buildDeferredTargets(candidate, extent, blend, key, remaining, true);
-      peakObservedBytes = peakBudget - remaining + candidate.imageBytes;
+      if (view.camera.camera.ambientOcclusion && (key & 1U))
+        classifyDeferredAo(deferredAoDraws, view.items, camera, (key & 2U) != 0);
+      captureReason = buildDeferredTargets(candidate, extent, blend, key, remaining, true, deferredAoDraws.depthMode);
+      peakObservedBytes = std::max(peakObservedBytes, peakBudget - remaining + candidate.imageBytes);
       if (captureReason.empty()) scratch->deferred = std::move(candidate);
     }
   }
@@ -470,10 +476,21 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     if (scratch->deferred.resolve && !assignCaptureMaterials(variant, true)) {
       restoreCaptureMaterials(variant);
       scratch->captureMaterials.clear();
+      scratch->deferred.ao.retire();
       scratch->deferred = {};
       captureReason = "variant-material";
     }
     if (!scratch->deferred.resolve && !assignCaptureMaterials(variant, false)) return E::CaptureFailed;
+    const auto& cameraSettings = variant.camera.camera;
+    if (!scratch->deferred.resolve && cameraSettings.ambientOcclusion && !cameraSettings.temporalAntialiasing &&
+        !cameraSettings.screenSpaceDiffuseGi && !cameraSettings.depthOfField.active()) {
+      // The Forward fallback needs its ordinary depth even if AO cannot fit.
+      auto depth = device_->createTexture({.extent = extent, .debugName = ATL_DEBUG_NAME("deferred_capture_forward_depth"),
+                                          .allocation = limit});
+      if (depth.isErr()) return E::CaptureFailed;
+      charge();
+      scratch->depth = std::move(depth.value());
+    }
   } else {
     for (auto& variant : variants)
       if (!assignCaptureMaterials(variant, false)) return E::CaptureFailed;
@@ -558,14 +575,30 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     PreparedAmbientOcclusion* ao = nullptr;
     if (variant.camera.camera.ambientOcclusion) {
       auto& prepared = preparedAo[static_cast<std::size_t>(&variant - variants.data())];
+#ifdef ATLANTIS_DEFERRED_FRAME
+      if (scratch->deferred.resolve) {
+        if (scratch->deferred.ao.halfImage)
+          prepared.input.emplace(ambientOcclusionInput(scratch->deferred.ao, camera, extent, {}, deferredAoDraws.depthCasters));
+      } else {
+        const auto input = prepareAmbientOcclusion(scratch->ao, prepared.draws, variant.items, camera, extent,
+            variant.lighting.localShadowPointSlot != 0, true, sceneScreenshot ? &remaining : nullptr);
+        if (input) prepared.input.emplace(*input);
+        if (sceneScreenshot) {
+          peakObservedBytes = std::max(peakObservedBytes, peakBudget - remaining + scratch->ao.allocationBytes);
+          if (prepared.input) remaining -= scratch->ao.allocationBytes;
+          limit->maxBytes = remaining;
+        }
+      }
+#else
       const auto input = prepareAmbientOcclusion(scratch->ao, prepared.draws, variant.items, camera, extent,
-                                                 variant.lighting.localShadowPointSlot != 0, true);
-      if (input) {
-        prepared.input.emplace(*input);
+                                                variant.lighting.localShadowPointSlot != 0, true);
+      if (input) prepared.input.emplace(*input);
+#endif
+      if (prepared.input) {
         ao = &prepared;
-        add(&input->cameraDepth);
-        add(&input->evaluate);
-        add(&input->resolve);
+        add(prepared.input->cameraDepth);
+        add(&prepared.input->evaluate);
+        add(&prepared.input->resolve);
       }
     }
     PreparedDiffuseGi* gi = nullptr;
@@ -587,7 +620,6 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
         add(gi->draws[index]);
         continue;
       }
-      const auto receiver = ao ? ao->draws.receivers[index].pipeline : nullptr;
       auto* material = &item.material->pipeline();
 #ifdef ATLANTIS_DEFERRED_FRAME
       if (scratch->deferred.resolve && item.material->alphaMode() != renderer::MaterialAlphaMode::Blend) {
@@ -595,6 +627,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
         continue;
       }
 #endif
+      const auto receiver = ao && !ao->draws.receivers.empty() ? ao->draws.receivers[index].pipeline : nullptr;
       add(receiver ? receiver : variant.lighting.localShadowPointSlot && item.localShadowPipeline
           ? item.localShadowPipeline : material);
     }
@@ -622,7 +655,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
       restoreCaptureMaterials(variant);
       scratch.reset();
       return captureNormalFrames(extent, camera, variants, pngs, config, {}, true, screenshotOverlay,
-                                 "variant-capture-bindings");
+                                 "variant-capture-bindings", peakObservedBytes);
     }
 #endif
     if (checked.isErr())
@@ -644,7 +677,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     if (scratch->deferred.depth) {
       remaining -= scratch->deferred.imageBytes;
       scratch->depth = std::move(scratch->deferred.depth);
-    } else if (!hasDofDepth) {
+    } else if (!hasDofDepth && !scratch->depth) {
       auto depth = device_->createTexture({.extent = extent, .debugName = ATL_DEBUG_NAME("deferred_capture_forward_depth"),
                                           .allocation = limit});
       if (depth.isErr()) return E::CaptureFailed;
@@ -695,13 +728,18 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
       restoreCaptureMaterials(variants[i]);
       scratch.reset();
       return captureNormalFrames(extent, camera, variants, pngs, config, {}, true, screenshotOverlay,
-                                 "allocation-capture-bindings");
+                                 "allocation-capture-bindings", std::max(peakObservedBytes, peakBudget - remaining));
     }
     if (sceneScreenshot && commands.isOk()) {
       reportRenderPath("capture", extent, RenderPath::Deferred, scratch->deferred.resolve != nullptr,
                        captureReason.empty() ? "admitted" : captureReason, peakBudget - remaining);
+      const auto* const ao = !preparedAo.empty() && preparedAo[i].input ? &*preparedAo[i].input : nullptr;
+      ATLANTIS_LOG_INFO("AO path view=capture route={} requested={} depth={} ao_bytes={}",
+          scratch->deferred.resolve ? "deferred" : "forward", variant.camera.camera.ambientOcclusion ? "on" : "off",
+          describeAo(variant.camera.camera.ambientOcclusion, ao),
+          scratch->deferred.resolve ? scratch->deferred.ao.allocationBytes : ao ? scratch->ao.allocationBytes : 0);
       ATLANTIS_LOG_INFO("Deferred capture allocations peak_bytes={} live_bytes={} composed_bytes={}",
-                        std::max(peakObservedBytes, peakBudget - remaining), deferredLiveBytes_, peakBudget - remaining);
+                        std::max(peakObservedBytes, peakBudget - remaining), liveBytes, peakBudget - remaining);
     }
 #endif
     if (commands.isErr()) return E::CaptureFailed;
@@ -739,9 +777,11 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
       auto& resources = scratch->deferred;
       const renderer::OpaqueProbeConstants constants{inverseProbeRelativeProjection(camera),
           {1.0f / extent.width, 1.0f / extent.height}};
+      const auto receivers = resources.ao.halfImage ? std::span<const std::uint8_t>(deferredAoDraws.receivers)
+                                                   : std::span<const std::uint8_t>{};
       deferred.emplace(renderer::OpaqueProbeInput{
           {resources.records[0].get(), resources.records[1].get(), resources.records[2].get()},
-          *resources.resolve, *resources.sampler, constants, resources.blend.get(), resources.copy.get(), true});
+          *resources.resolve, *resources.sampler, constants, resources.blend.get(), resources.copy.get(), true, receivers});
     }
 #endif
     auto& captureDepth = (hasDofDepth || temporal || gi) ? *captureTemporalDepth : *scratch->depth;

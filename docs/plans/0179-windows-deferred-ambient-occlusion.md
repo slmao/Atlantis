@@ -1,9 +1,9 @@
 # Plan 0179 — Windows Deferred ambient occlusion
 
 - **Spec:** [Spec 0179](../specs/0179-windows-deferred-ambient-occlusion.md)
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Codex
-- **Joint Human Review:** Pending approval of Spec 0179 and Plan 0179, acceptance of [ADR 0226](../adr/0226-deferred-ambient-occlusion-depth-and-composition.md), and merge of the design PR.
+- **Joint Human Review:** On 2026-12-10 the maintainer confirmed joint approval of Spec 0179 and Plan 0179, accepted [ADR 0226](../adr/0226-deferred-ambient-occlusion-depth-and-composition.md), and authorized Windows implementation following the merge of [PR #523](https://github.com/slmao/Atlantis/pull/523).
 
 ## Objective
 

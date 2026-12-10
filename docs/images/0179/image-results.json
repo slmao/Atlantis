@@ -1,0 +1,2559 @@
+{
+  "03": {
+    "samples": {
+      "03-forward-off": {
+        "planter": {
+          "mean_Y": 0.01148383958578477,
+          "visibility_mean": null
+        },
+        "second-planter": {
+          "mean_Y": 0.09339540063129705,
+          "visibility_mean": null
+        },
+        "sunlit-paving": {
+          "mean_Y": 0.25793501786665485,
+          "visibility_mean": null
+        }
+      },
+      "03-forward-on": {
+        "planter": {
+          "mean_Y": 0.008592252944981556,
+          "visibility_mean": 0.6519411462581951
+        },
+        "second-planter": {
+          "mean_Y": 0.09084794820745587,
+          "visibility_mean": 0.715043105976189
+        },
+        "sunlit-paving": {
+          "mean_Y": 0.25793501786665485,
+          "visibility_mean": 1.0
+        }
+      },
+      "03-deferred-off": {
+        "planter": {
+          "mean_Y": 0.011483161868667015,
+          "visibility_mean": null
+        },
+        "second-planter": {
+          "mean_Y": 0.09331194950343366,
+          "visibility_mean": null
+        },
+        "sunlit-paving": {
+          "mean_Y": 0.2576623564182628,
+          "visibility_mean": null
+        }
+      },
+      "03-deferred-on": {
+        "planter": {
+          "mean_Y": 0.008592059327053547,
+          "visibility_mean": 0.6519411462581951
+        },
+        "second-planter": {
+          "mean_Y": 0.09076574601413959,
+          "visibility_mean": 0.715043105976189
+        },
+        "sunlit-paving": {
+          "mean_Y": 0.2576624060231989,
+          "visibility_mean": 1.0
+        }
+      }
+    },
+    "routes": {
+      "03-forward-off": [
+        "D:\\a179d\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=live extent=1904x990 requested=forward effective=forward reason=explicit-forward extra_bytes=0"
+      ],
+      "03-forward-on": [
+        "D:\\a179d\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=live extent=1904x990 requested=forward effective=forward reason=explicit-forward extra_bytes=0"
+      ],
+      "03-deferred-off": [
+        "D:\\a179d\\src\\runtime\\src\\deferred_frame.cpp:254 [INFO] Deferred live allocations gross_bytes=71237648 peak_bytes=71237648 ordinary_depth_bytes=8060944 sampled_depth_bytes=8060944 opaque_sets=239",
+        "D:\\a179d\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=live extent=1904x990 requested=deferred effective=deferred reason=admitted extra_bytes=63176704",
+        "D:\\a179d\\src\\runtime\\src\\runtime_application.cpp:3300 [INFO] AO path view=live route=deferred requested=off depth=off ao_bytes=0",
+        "D:\\a179d\\src\\runtime\\src\\deferred_frame.cpp:254 [INFO] Deferred live allocations gross_bytes=76480528 peak_bytes=76480528 ordinary_depth_bytes=9240592 sampled_depth_bytes=9240592 opaque_sets=239",
+        "D:\\a179d\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=live extent=1920x1080 requested=deferred effective=deferred reason=admitted extra_bytes=67239936",
+        "D:\\a179d\\src\\runtime\\src\\runtime_application.cpp:3300 [INFO] AO path view=live route=deferred requested=off depth=off ao_bytes=0"
+      ],
+      "03-deferred-on": [
+        "D:\\a179d\\src\\runtime\\src\\deferred_frame.cpp:254 [INFO] Deferred live allocations gross_bytes=89309216 peak_bytes=89309216 ordinary_depth_bytes=8060944 sampled_depth_bytes=8060944 opaque_sets=239",
+        "D:\\a179d\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=live extent=1904x990 requested=deferred effective=deferred reason=admitted extra_bytes=81248272",
+        "D:\\a179d\\src\\runtime\\src\\runtime_application.cpp:3300 [INFO] AO path view=live route=deferred requested=on depth=filtered ao_bytes=18071568",
+        "D:\\a179d\\src\\runtime\\src\\deferred_frame.cpp:254 [INFO] Deferred live allocations gross_bytes=97271840 peak_bytes=97271840 ordinary_depth_bytes=9240592 sampled_depth_bytes=9240592 opaque_sets=239",
+        "D:\\a179d\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=live extent=1920x1080 requested=deferred effective=deferred reason=admitted extra_bytes=88031248",
+        "D:\\a179d\\src\\runtime\\src\\runtime_application.cpp:3300 [INFO] AO path view=live route=deferred requested=on depth=filtered ao_bytes=20791312"
+      ]
+    },
+    "events": {
+      "03-forward-off": {
+        "forward_opaque": {
+          "event": 43562,
+          "draws": 2574,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::3643",
+              "name": "texture:92ac2584848d1e11",
+              "format": "BC7_SRGB",
+              "size": [
+                4096,
+                4096
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::3512",
+              "name": "environment_prefiltered",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                256,
+                256
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3516",
+              "name": "environment_dfg_lut",
+              "format": "R16G16_FLOAT",
+              "size": [
+                128,
+                128
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::118",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 4,
+              "id": "ResourceId::3650",
+              "name": "texture:ac075fc0b08f256e",
+              "format": "BC7_UNORM",
+              "size": [
+                4096,
+                4096
+              ]
+            },
+            {
+              "binding": 5,
+              "id": "ResourceId::3580",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "id": "ResourceId::7321",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "forward_opaque-0.raw",
+              "sha256": "edeffe5b28dbb8d034b2217c35d5dafab7aa3108bd6ece18d343bacd7647fb9c"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::7317",
+            "name": "depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ],
+            "file": "forward_opaque-depth.raw",
+            "sha256": "f31bd055b053faac4ad7e5310fb7ab80bff0dede80d2497a40c2e0ce8562451d"
+          }
+        },
+        "forward_composed": {
+          "event": 47380,
+          "draws": 2917,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::3797",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::3512",
+              "name": "environment_prefiltered",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                256,
+                256
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3516",
+              "name": "environment_dfg_lut",
+              "format": "R16G16_FLOAT",
+              "size": [
+                128,
+                128
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::118",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 4,
+              "id": "ResourceId::6747",
+              "name": "texture:6488ac87517e8a3a",
+              "format": "BC7_UNORM",
+              "size": [
+                512,
+                256
+              ]
+            },
+            {
+              "binding": 5,
+              "id": "ResourceId::3580",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "id": "ResourceId::7321",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "forward_composed-0.raw",
+              "sha256": "9eaf999e97efb49036e492fe92b7cf0a40582e417ceba4d3f71c0d3f9866d535"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::7317",
+            "name": "depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ],
+            "file": "forward_composed-depth.raw",
+            "sha256": "f31bd055b053faac4ad7e5310fb7ab80bff0dede80d2497a40c2e0ce8562451d"
+          }
+        },
+        "output": {
+          "event": 47395,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::7321",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "id": "ResourceId::7296",
+              "name": "Swapchain Image 7296",
+              "format": "B8G8R8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "output-0.raw",
+              "sha256": "ae777880faf6bed6b58894f937fca377f148b62fd747a8fed59bc4cae6c8bbaf"
+            }
+          ],
+          "output_input_file": "output-input.raw"
+        }
+      },
+      "03-forward-on": {
+        "filtered_depth": {
+          "event": 17482,
+          "draws": 1015,
+          "inputs": [],
+          "outputs": [],
+          "depth": {
+            "id": "ResourceId::8678",
+            "name": "ao_camera_depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ],
+            "file": "filtered_depth-depth.raw",
+            "sha256": "ae1229e96fd3a51481e4429f5070216f7d680a3290f113f5b0cb90c949b85f3e"
+          }
+        },
+        "half_ao": {
+          "event": 17496,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::8678",
+              "name": "ao_camera_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "id": "ResourceId::8682",
+              "name": "ao_half_visibility",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                960,
+                540
+              ],
+              "file": "half_ao-0.raw",
+              "sha256": "9fb6a7880ac9e5debbfd03256ff7f401edd67618251efbf68c5a157c71e3ade6"
+            }
+          ]
+        },
+        "visibility": {
+          "event": 17511,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::8678",
+              "name": "ao_camera_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::8682",
+              "name": "ao_half_visibility",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                960,
+                540
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "id": "ResourceId::8686",
+              "name": "ao_visibility",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "visibility-0.raw",
+              "sha256": "f58f24661e9acf82aa5faf5844991145dd0cb8eb146f0cfc9eab926a995ec92a"
+            }
+          ]
+        },
+        "forward_opaque": {
+          "event": 50295,
+          "draws": 2574,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::3643",
+              "name": "texture:92ac2584848d1e11",
+              "format": "BC7_SRGB",
+              "size": [
+                4096,
+                4096
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::3512",
+              "name": "environment_prefiltered",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                256,
+                256
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3516",
+              "name": "environment_dfg_lut",
+              "format": "R16G16_FLOAT",
+              "size": [
+                128,
+                128
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::118",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 4,
+              "id": "ResourceId::3650",
+              "name": "texture:ac075fc0b08f256e",
+              "format": "BC7_UNORM",
+              "size": [
+                4096,
+                4096
+              ]
+            },
+            {
+              "binding": 5,
+              "id": "ResourceId::3580",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            },
+            {
+              "binding": 6,
+              "id": "ResourceId::8686",
+              "name": "ao_visibility",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "id": "ResourceId::8671",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "forward_opaque-0.raw",
+              "sha256": "71b43f47f7b2bc32cf3af78607cde18d154952f3274cc3e6c9ae6e96de9237d0"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::8667",
+            "name": "depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ],
+            "file": "forward_opaque-depth.raw",
+            "sha256": "f31bd055b053faac4ad7e5310fb7ab80bff0dede80d2497a40c2e0ce8562451d"
+          }
+        },
+        "forward_composed": {
+          "event": 54113,
+          "draws": 2917,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::3797",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::3512",
+              "name": "environment_prefiltered",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                256,
+                256
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3516",
+              "name": "environment_dfg_lut",
+              "format": "R16G16_FLOAT",
+              "size": [
+                128,
+                128
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::118",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 4,
+              "id": "ResourceId::6747",
+              "name": "texture:6488ac87517e8a3a",
+              "format": "BC7_UNORM",
+              "size": [
+                512,
+                256
+              ]
+            },
+            {
+              "binding": 5,
+              "id": "ResourceId::3580",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "id": "ResourceId::8671",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "forward_composed-0.raw",
+              "sha256": "0214faf186308e704691aaf5f83f5824bd56687f26046d693e2742f5ad2d794a"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::8667",
+            "name": "depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ],
+            "file": "forward_composed-depth.raw",
+            "sha256": "f31bd055b053faac4ad7e5310fb7ab80bff0dede80d2497a40c2e0ce8562451d"
+          }
+        },
+        "output": {
+          "event": 54128,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::8671",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "id": "ResourceId::8648",
+              "name": "Swapchain Image 8648",
+              "format": "B8G8R8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "output-0.raw",
+              "sha256": "a7e98fad58991be59b2ab9b7dd6d318c6d9c45d3812bcfe0ccdc00e9446e6b15"
+            }
+          ],
+          "output_input_file": "output-input.raw"
+        }
+      },
+      "03-deferred-off": {
+        "records": {
+          "event": 35123,
+          "draws": 2574,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::3643",
+              "name": "texture:92ac2584848d1e11",
+              "format": "BC7_SRGB",
+              "size": [
+                4096,
+                4096
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::3650",
+              "name": "texture:ac075fc0b08f256e",
+              "format": "BC7_UNORM",
+              "size": [
+                4096,
+                4096
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3580",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "id": "ResourceId::10239",
+              "name": "opaque_surface",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "records-0.raw",
+              "sha256": "39291c320a1f4f18f94a4d6a78f59ef9940a54291a29bc004f7a9732c77034b2"
+            },
+            {
+              "id": "ResourceId::10243",
+              "name": "opaque_shading",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "records-1.raw",
+              "sha256": "d63c350ccbe153493f7f179b3f1de32a5c58437c24641e0a61ec625c857dc54c"
+            },
+            {
+              "id": "ResourceId::10247",
+              "name": "opaque_payload",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "records-2.raw",
+              "sha256": "6b566815e6b744b6545635ac8ab518689e24c94c153c02fd4f509239efde6fa3"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::10235",
+            "name": "deferred_depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ],
+            "file": "records-depth.raw",
+            "sha256": "f31bd055b053faac4ad7e5310fb7ab80bff0dede80d2497a40c2e0ce8562451d"
+          }
+        },
+        "opaque": {
+          "event": 35147,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::10239",
+              "name": "opaque_surface",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::10243",
+              "name": "opaque_shading",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::10247",
+              "name": "opaque_payload",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::10235",
+              "name": "deferred_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 4,
+              "id": "ResourceId::118",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 5,
+              "id": "ResourceId::3512",
+              "name": "environment_prefiltered",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                256,
+                256
+              ]
+            },
+            {
+              "binding": 6,
+              "id": "ResourceId::3516",
+              "name": "environment_dfg_lut",
+              "format": "R16G16_FLOAT",
+              "size": [
+                128,
+                128
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "id": "ResourceId::8794",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "opaque-0.raw",
+              "sha256": "ada89abeb2252f87d4a4dcfbf4f57d27ed587e579fdd72f80897ebb4e54b3f21"
+            }
+          ]
+        },
+        "composed": {
+          "event": 38980,
+          "draws": 343,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::3797",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::3512",
+              "name": "environment_prefiltered",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                256,
+                256
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3516",
+              "name": "environment_dfg_lut",
+              "format": "R16G16_FLOAT",
+              "size": [
+                128,
+                128
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::118",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 4,
+              "id": "ResourceId::6747",
+              "name": "texture:6488ac87517e8a3a",
+              "format": "BC7_UNORM",
+              "size": [
+                512,
+                256
+              ]
+            },
+            {
+              "binding": 5,
+              "id": "ResourceId::3580",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "id": "ResourceId::10251",
+              "name": "deferred_blend_hdr",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "composed-0.raw",
+              "sha256": "b0316723a0c504acd1ac56c5d79587e26d98e75ef9d58bdada115b1fe43f655d"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::10235",
+            "name": "deferred_depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ]
+          }
+        },
+        "output": {
+          "event": 38995,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::10251",
+              "name": "deferred_blend_hdr",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "id": "ResourceId::8770",
+              "name": "Swapchain Image 8770",
+              "format": "B8G8R8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "output-0.raw",
+              "sha256": "4fbe0b815a10e6b8da2ed716c860c87672a3fe57afbfa271516276905c9ae33d"
+            }
+          ],
+          "output_input_file": "output-input.raw"
+        }
+      },
+      "03-deferred-on": {
+        "filtered_depth": {
+          "event": 39197,
+          "draws": 1015,
+          "inputs": [],
+          "outputs": [],
+          "depth": {
+            "id": "ResourceId::10286",
+            "name": "ao_camera_depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ],
+            "file": "filtered_depth-depth.raw",
+            "sha256": "ae1229e96fd3a51481e4429f5070216f7d680a3290f113f5b0cb90c949b85f3e"
+          }
+        },
+        "half_ao": {
+          "event": 39211,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::10286",
+              "name": "ao_camera_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "id": "ResourceId::10290",
+              "name": "ao_half_visibility",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                960,
+                540
+              ],
+              "file": "half_ao-0.raw",
+              "sha256": "9fb6a7880ac9e5debbfd03256ff7f401edd67618251efbf68c5a157c71e3ade6"
+            }
+          ]
+        },
+        "visibility": {
+          "event": 39226,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::10286",
+              "name": "ao_camera_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::10290",
+              "name": "ao_half_visibility",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                960,
+                540
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "id": "ResourceId::10294",
+              "name": "ao_visibility",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "visibility-0.raw",
+              "sha256": "f58f24661e9acf82aa5faf5844991145dd0cb8eb146f0cfc9eab926a995ec92a"
+            }
+          ]
+        },
+        "records": {
+          "event": 35128,
+          "draws": 2574,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::3643",
+              "name": "texture:92ac2584848d1e11",
+              "format": "BC7_SRGB",
+              "size": [
+                4096,
+                4096
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::3650",
+              "name": "texture:ac075fc0b08f256e",
+              "format": "BC7_UNORM",
+              "size": [
+                4096,
+                4096
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3580",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "id": "ResourceId::10269",
+              "name": "opaque_surface",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "records-0.raw",
+              "sha256": "39291c320a1f4f18f94a4d6a78f59ef9940a54291a29bc004f7a9732c77034b2"
+            },
+            {
+              "id": "ResourceId::10273",
+              "name": "opaque_shading",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "records-1.raw",
+              "sha256": "d63c350ccbe153493f7f179b3f1de32a5c58437c24641e0a61ec625c857dc54c"
+            },
+            {
+              "id": "ResourceId::10277",
+              "name": "opaque_payload",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "records-2.raw",
+              "sha256": "0fac3715c438fc651281b1dc02965f0eaca11acb3e93df4a390c2a3bf4c95549"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::10265",
+            "name": "deferred_depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ],
+            "file": "records-depth.raw",
+            "sha256": "f31bd055b053faac4ad7e5310fb7ab80bff0dede80d2497a40c2e0ce8562451d"
+          }
+        },
+        "opaque": {
+          "event": 39252,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::10269",
+              "name": "opaque_surface",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::10273",
+              "name": "opaque_shading",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::10277",
+              "name": "opaque_payload",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::10265",
+              "name": "deferred_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 4,
+              "id": "ResourceId::118",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 5,
+              "id": "ResourceId::3512",
+              "name": "environment_prefiltered",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                256,
+                256
+              ]
+            },
+            {
+              "binding": 6,
+              "id": "ResourceId::3516",
+              "name": "environment_dfg_lut",
+              "format": "R16G16_FLOAT",
+              "size": [
+                128,
+                128
+              ]
+            },
+            {
+              "binding": 7,
+              "id": "ResourceId::10294",
+              "name": "ao_visibility",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "id": "ResourceId::8824",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "opaque-0.raw",
+              "sha256": "6dab63d651f476154cd1b7c3e34788b0c12a81dc2b28b457158f6254692a6f28"
+            }
+          ]
+        },
+        "composed": {
+          "event": 43085,
+          "draws": 343,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::3797",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::3512",
+              "name": "environment_prefiltered",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                256,
+                256
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3516",
+              "name": "environment_dfg_lut",
+              "format": "R16G16_FLOAT",
+              "size": [
+                128,
+                128
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::118",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 4,
+              "id": "ResourceId::6747",
+              "name": "texture:6488ac87517e8a3a",
+              "format": "BC7_UNORM",
+              "size": [
+                512,
+                256
+              ]
+            },
+            {
+              "binding": 5,
+              "id": "ResourceId::3580",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "id": "ResourceId::10281",
+              "name": "deferred_blend_hdr",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "composed-0.raw",
+              "sha256": "d12f888c9b6f62c3f8fb085fdb0e488181e71fa0b75f2798c076c5c4c85c668a"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::10265",
+            "name": "deferred_depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ]
+          }
+        },
+        "output": {
+          "event": 43100,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::10281",
+              "name": "deferred_blend_hdr",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "id": "ResourceId::8800",
+              "name": "Swapchain Image 8800",
+              "format": "B8G8R8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "output-0.raw",
+              "sha256": "2810278295d773f914f5154cee73649f1d32f596b714d8a39100f761346be940"
+            }
+          ],
+          "output_input_file": "output-input.raw"
+        }
+      }
+    },
+    "comparisons": {
+      "03-forward-off versus base": {
+        "rgb_pixels": 0,
+        "d32_pixels": 0,
+        "opaque_values": 0
+      },
+      "03-forward-on versus base": {
+        "rgb_pixels": 0,
+        "d32_pixels": 0,
+        "opaque_values": 0
+      },
+      "03-deferred-off versus base": {
+        "rgb_pixels": 0,
+        "d32_pixels": 0,
+        "opaque_values": 0
+      },
+      "deferred_on_off_d32_pixels": 0,
+      "forward_deferred_AO_depth_pixels": 0,
+      "forward_deferred_visibility_pixels": 0
+    },
+    "mask_depth_candidates": 186045,
+    "mask_witness": {
+      "x": 9,
+      "y": 619,
+      "main": 0.9912538528442383,
+      "filtered": 0.9973258376121521,
+      "payload": 4.0
+    },
+    "contact_changes_pct": {
+      "forward": {
+        "planter": 25.17961539956161,
+        "second-planter": 2.7275994391821454,
+        "sunlit-paving": 0.0
+      },
+      "deferred": {
+        "planter": 25.176885727807587,
+        "second-planter": 2.7287003463585124,
+        "sunlit-paving": -1.9251914324128998e-05
+      }
+    }
+  },
+  "04": {
+    "samples": {
+      "04-forward-off": {
+        "center-stool": {
+          "mean_Y": 0.2792907676320945,
+          "visibility_mean": null
+        },
+        "left-stool": {
+          "mean_Y": 0.25811278601932275,
+          "visibility_mean": null
+        },
+        "open-floor": {
+          "mean_Y": 0.3163057324408558,
+          "visibility_mean": null
+        }
+      },
+      "04-forward-on": {
+        "center-stool": {
+          "mean_Y": 0.26744858350330974,
+          "visibility_mean": 0.8125808944267362
+        },
+        "left-stool": {
+          "mean_Y": 0.25009180375157364,
+          "visibility_mean": 0.8517657460862329
+        },
+        "open-floor": {
+          "mean_Y": 0.3163057324408558,
+          "visibility_mean": 1.0
+        }
+      },
+      "04-deferred-off": {
+        "center-stool": {
+          "mean_Y": 0.27927026408153216,
+          "visibility_mean": null
+        },
+        "left-stool": {
+          "mean_Y": 0.25812253422016174,
+          "visibility_mean": null
+        },
+        "open-floor": {
+          "mean_Y": 0.31624942122775446,
+          "visibility_mean": null
+        }
+      },
+      "04-deferred-on": {
+        "center-stool": {
+          "mean_Y": 0.26743546910027566,
+          "visibility_mean": 0.8125808944267362
+        },
+        "left-stool": {
+          "mean_Y": 0.25010580195824095,
+          "visibility_mean": 0.8517657460862329
+        },
+        "open-floor": {
+          "mean_Y": 0.31624942122775446,
+          "visibility_mean": 1.0
+        }
+      }
+    },
+    "routes": {
+      "04-forward-off": [
+        "D:\\a179d\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=live extent=1904x990 requested=forward effective=forward reason=explicit-forward extra_bytes=0"
+      ],
+      "04-forward-on": [
+        "D:\\a179d\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=live extent=1904x990 requested=forward effective=forward reason=explicit-forward extra_bytes=0"
+      ],
+      "04-deferred-off": [
+        "D:\\a179d\\src\\runtime\\src\\deferred_frame.cpp:254 [INFO] Deferred live allocations gross_bytes=71237648 peak_bytes=71237648 ordinary_depth_bytes=8060944 sampled_depth_bytes=8060944 opaque_sets=76",
+        "D:\\a179d\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=live extent=1904x990 requested=deferred effective=deferred reason=admitted extra_bytes=63176704",
+        "D:\\a179d\\src\\runtime\\src\\runtime_application.cpp:3300 [INFO] AO path view=live route=deferred requested=off depth=off ao_bytes=0",
+        "D:\\a179d\\src\\runtime\\src\\deferred_frame.cpp:254 [INFO] Deferred live allocations gross_bytes=76480528 peak_bytes=76480528 ordinary_depth_bytes=9240592 sampled_depth_bytes=9240592 opaque_sets=76",
+        "D:\\a179d\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=live extent=1920x1080 requested=deferred effective=deferred reason=admitted extra_bytes=67239936",
+        "D:\\a179d\\src\\runtime\\src\\runtime_application.cpp:3300 [INFO] AO path view=live route=deferred requested=off depth=off ao_bytes=0"
+      ],
+      "04-deferred-on": [
+        "D:\\a179d\\src\\runtime\\src\\deferred_frame.cpp:254 [INFO] Deferred live allocations gross_bytes=89309216 peak_bytes=89309216 ordinary_depth_bytes=8060944 sampled_depth_bytes=8060944 opaque_sets=76",
+        "D:\\a179d\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=live extent=1904x990 requested=deferred effective=deferred reason=admitted extra_bytes=81248272",
+        "D:\\a179d\\src\\runtime\\src\\runtime_application.cpp:3300 [INFO] AO path view=live route=deferred requested=on depth=filtered ao_bytes=18071568",
+        "D:\\a179d\\src\\runtime\\src\\deferred_frame.cpp:254 [INFO] Deferred live allocations gross_bytes=97271840 peak_bytes=97271840 ordinary_depth_bytes=9240592 sampled_depth_bytes=9240592 opaque_sets=76",
+        "D:\\a179d\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=live extent=1920x1080 requested=deferred effective=deferred reason=admitted extra_bytes=88031248",
+        "D:\\a179d\\src\\runtime\\src\\runtime_application.cpp:3300 [INFO] AO path view=live route=deferred requested=on depth=filtered ao_bytes=20791312"
+      ]
+    },
+    "events": {
+      "04-forward-off": {
+        "forward_opaque": {
+          "event": 28180,
+          "draws": 1729,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::1574",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::1310",
+              "name": "environment_prefiltered",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                256,
+                256
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::1314",
+              "name": "environment_dfg_lut",
+              "format": "R16G16_FLOAT",
+              "size": [
+                128,
+                128
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::118",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 4,
+              "id": "ResourceId::1427",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "id": "ResourceId::2722",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "forward_opaque-0.raw",
+              "sha256": "4fb663aa9636077c272c485aac8a0c1472bafd50ad732576f0e006eb053202c6"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::2718",
+            "name": "depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ],
+            "file": "forward_opaque-depth.raw",
+            "sha256": "ac89ca3cb342618c4a52ccd8e2ada81754bb19499615b22ec69ad968a5bccf47"
+          }
+        },
+        "forward_composed": {
+          "event": 31278,
+          "draws": 2010,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::1574",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::1310",
+              "name": "environment_prefiltered",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                256,
+                256
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::1314",
+              "name": "environment_dfg_lut",
+              "format": "R16G16_FLOAT",
+              "size": [
+                128,
+                128
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::118",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 4,
+              "id": "ResourceId::1427",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "id": "ResourceId::2722",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "forward_composed-0.raw",
+              "sha256": "52954c330e4c9d1f8a36b45547cb51aac68f17b0bc5f2cac60c017f6c9c3c1b6"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::2718",
+            "name": "depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ],
+            "file": "forward_composed-depth.raw",
+            "sha256": "ac89ca3cb342618c4a52ccd8e2ada81754bb19499615b22ec69ad968a5bccf47"
+          }
+        },
+        "output": {
+          "event": 31467,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::2770",
+              "name": "bloom_composite",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "id": "ResourceId::2697",
+              "name": "Swapchain Image 2697",
+              "format": "B8G8R8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "output-0.raw",
+              "sha256": "e4f3d0b91dc23bbc14382a091f5ca29dd9bef3b51d951cd43d9c3e2d62c1bce8"
+            }
+          ],
+          "output_input_file": "output-input.raw"
+        }
+      },
+      "04-forward-on": {
+        "filtered_depth": {
+          "event": 12292,
+          "draws": 1079,
+          "inputs": [],
+          "outputs": [],
+          "depth": {
+            "id": "ResourceId::3253",
+            "name": "ao_camera_depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ],
+            "file": "filtered_depth-depth.raw",
+            "sha256": "ac89ca3cb342618c4a52ccd8e2ada81754bb19499615b22ec69ad968a5bccf47"
+          }
+        },
+        "half_ao": {
+          "event": 12306,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::3253",
+              "name": "ao_camera_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "id": "ResourceId::3257",
+              "name": "ao_half_visibility",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                960,
+                540
+              ],
+              "file": "half_ao-0.raw",
+              "sha256": "f95ccd05b5655eae806d6e2cda122200526133b747427ad4396a2157c661fb29"
+            }
+          ]
+        },
+        "visibility": {
+          "event": 12321,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::3253",
+              "name": "ao_camera_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::3257",
+              "name": "ao_half_visibility",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                960,
+                540
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "id": "ResourceId::3261",
+              "name": "ao_visibility",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "visibility-0.raw",
+              "sha256": "64e9de9960b2b713a351994523500a332b3173393bc9fd5ce0dc0123969404ce"
+            }
+          ]
+        },
+        "forward_opaque": {
+          "event": 34336,
+          "draws": 1729,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::1574",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::1310",
+              "name": "environment_prefiltered",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                256,
+                256
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::1314",
+              "name": "environment_dfg_lut",
+              "format": "R16G16_FLOAT",
+              "size": [
+                128,
+                128
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::118",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 4,
+              "id": "ResourceId::1427",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            },
+            {
+              "binding": 5,
+              "id": "ResourceId::3261",
+              "name": "ao_visibility",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "id": "ResourceId::3197",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "forward_opaque-0.raw",
+              "sha256": "999102ef4297bc3b438eb76b6342c6d317120212b85687bf60d496c127fb43b3"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::3193",
+            "name": "depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ],
+            "file": "forward_opaque-depth.raw",
+            "sha256": "ac89ca3cb342618c4a52ccd8e2ada81754bb19499615b22ec69ad968a5bccf47"
+          }
+        },
+        "forward_composed": {
+          "event": 37434,
+          "draws": 2010,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::1574",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::1310",
+              "name": "environment_prefiltered",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                256,
+                256
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::1314",
+              "name": "environment_dfg_lut",
+              "format": "R16G16_FLOAT",
+              "size": [
+                128,
+                128
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::118",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 4,
+              "id": "ResourceId::1427",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "id": "ResourceId::3197",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "forward_composed-0.raw",
+              "sha256": "fb4b6dfae9fb900188d80eebcd8a4cc00b7fd97a1bcab51c9a766cf2d46faa12"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::3193",
+            "name": "depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ],
+            "file": "forward_composed-depth.raw",
+            "sha256": "ac89ca3cb342618c4a52ccd8e2ada81754bb19499615b22ec69ad968a5bccf47"
+          }
+        },
+        "output": {
+          "event": 37623,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::3245",
+              "name": "bloom_composite",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "id": "ResourceId::3174",
+              "name": "Swapchain Image 3174",
+              "format": "B8G8R8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "output-0.raw",
+              "sha256": "9ce5fb5818cfa729664d05042ac18b6e8695c4cb0874679c90bcbf222278663b"
+            }
+          ],
+          "output_input_file": "output-input.raw"
+        }
+      },
+      "04-deferred-off": {
+        "records": {
+          "event": 22765,
+          "draws": 1729,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::1574",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::1427",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "id": "ResourceId::3721",
+              "name": "opaque_surface",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "records-0.raw",
+              "sha256": "a0feb58070167c69fe7445be6078be01d12bda4998c60a317e69d3c1cdc7dbef"
+            },
+            {
+              "id": "ResourceId::3725",
+              "name": "opaque_shading",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "records-1.raw",
+              "sha256": "dd1bfa9b84be9a2c9d10905b916fbdbd552fd152950325cac039eb80b5f4eda5"
+            },
+            {
+              "id": "ResourceId::3729",
+              "name": "opaque_payload",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "records-2.raw",
+              "sha256": "2fa313e9097b454d2d5fb2b82d7092cecebcf4de5190afe90af49ec39646402b"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::3717",
+            "name": "deferred_depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ],
+            "file": "records-depth.raw",
+            "sha256": "ac89ca3cb342618c4a52ccd8e2ada81754bb19499615b22ec69ad968a5bccf47"
+          }
+        },
+        "opaque": {
+          "event": 22789,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::3721",
+              "name": "opaque_surface",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::3725",
+              "name": "opaque_shading",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3729",
+              "name": "opaque_payload",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::3717",
+              "name": "deferred_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 4,
+              "id": "ResourceId::118",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 5,
+              "id": "ResourceId::1310",
+              "name": "environment_prefiltered",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                256,
+                256
+              ]
+            },
+            {
+              "binding": 6,
+              "id": "ResourceId::1314",
+              "name": "environment_dfg_lut",
+              "format": "R16G16_FLOAT",
+              "size": [
+                128,
+                128
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "id": "ResourceId::3205",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "opaque-0.raw",
+              "sha256": "704058e54f1365a9a1effd558f933005c78c5f33c7bbd028924438d0f52c7271"
+            }
+          ]
+        },
+        "composed": {
+          "event": 25902,
+          "draws": 281,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::1574",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::1310",
+              "name": "environment_prefiltered",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                256,
+                256
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::1314",
+              "name": "environment_dfg_lut",
+              "format": "R16G16_FLOAT",
+              "size": [
+                128,
+                128
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::118",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 4,
+              "id": "ResourceId::1427",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "id": "ResourceId::3733",
+              "name": "deferred_blend_hdr",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "composed-0.raw",
+              "sha256": "ed7a7e1393be00c70c518f07ea52dd04a55a8463b365e4039f0d106fee41fe4c"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::3717",
+            "name": "deferred_depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ]
+          }
+        },
+        "output": {
+          "event": 26091,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::3253",
+              "name": "bloom_composite",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "id": "ResourceId::3180",
+              "name": "Swapchain Image 3180",
+              "format": "B8G8R8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "output-0.raw",
+              "sha256": "4ffb3b96f12b9506de43b806dd91bd5e9805f3ec876c8d1bf1d8ac98510dd3bf"
+            }
+          ],
+          "output_input_file": "output-input.raw"
+        }
+      },
+      "04-deferred-on": {
+        "filtered_depth": {
+          "event": 27095,
+          "draws": 1079,
+          "inputs": [],
+          "outputs": [],
+          "depth": {
+            "id": "ResourceId::3774",
+            "name": "ao_camera_depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ],
+            "file": "filtered_depth-depth.raw",
+            "sha256": "ac89ca3cb342618c4a52ccd8e2ada81754bb19499615b22ec69ad968a5bccf47"
+          }
+        },
+        "half_ao": {
+          "event": 27109,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::3774",
+              "name": "ao_camera_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "id": "ResourceId::3778",
+              "name": "ao_half_visibility",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                960,
+                540
+              ],
+              "file": "half_ao-0.raw",
+              "sha256": "f95ccd05b5655eae806d6e2cda122200526133b747427ad4396a2157c661fb29"
+            }
+          ]
+        },
+        "visibility": {
+          "event": 27124,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::3774",
+              "name": "ao_camera_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::3778",
+              "name": "ao_half_visibility",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                960,
+                540
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "id": "ResourceId::3782",
+              "name": "ao_visibility",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "visibility-0.raw",
+              "sha256": "64e9de9960b2b713a351994523500a332b3173393bc9fd5ce0dc0123969404ce"
+            }
+          ]
+        },
+        "records": {
+          "event": 22770,
+          "draws": 1729,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::1574",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::1427",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "id": "ResourceId::3757",
+              "name": "opaque_surface",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "records-0.raw",
+              "sha256": "a0feb58070167c69fe7445be6078be01d12bda4998c60a317e69d3c1cdc7dbef"
+            },
+            {
+              "id": "ResourceId::3761",
+              "name": "opaque_shading",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "records-1.raw",
+              "sha256": "dd1bfa9b84be9a2c9d10905b916fbdbd552fd152950325cac039eb80b5f4eda5"
+            },
+            {
+              "id": "ResourceId::3765",
+              "name": "opaque_payload",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "records-2.raw",
+              "sha256": "2fa313e9097b454d2d5fb2b82d7092cecebcf4de5190afe90af49ec39646402b"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::3753",
+            "name": "deferred_depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ],
+            "file": "records-depth.raw",
+            "sha256": "ac89ca3cb342618c4a52ccd8e2ada81754bb19499615b22ec69ad968a5bccf47"
+          }
+        },
+        "opaque": {
+          "event": 27150,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::3757",
+              "name": "opaque_surface",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::3761",
+              "name": "opaque_shading",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::3765",
+              "name": "opaque_payload",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::3753",
+              "name": "deferred_depth",
+              "format": "D32",
+              "size": [
+                1920,
+                1080
+              ]
+            },
+            {
+              "binding": 4,
+              "id": "ResourceId::118",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 5,
+              "id": "ResourceId::1310",
+              "name": "environment_prefiltered",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                256,
+                256
+              ]
+            },
+            {
+              "binding": 6,
+              "id": "ResourceId::1314",
+              "name": "environment_dfg_lut",
+              "format": "R16G16_FLOAT",
+              "size": [
+                128,
+                128
+              ]
+            },
+            {
+              "binding": 7,
+              "id": "ResourceId::3782",
+              "name": "ao_visibility",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "id": "ResourceId::3241",
+              "name": "hdr_color",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "opaque-0.raw",
+              "sha256": "7835f8f0fb4cf4eaa7920bb74e89f2b68dacdbd327f3af8685161b973845d666"
+            }
+          ]
+        },
+        "composed": {
+          "event": 30263,
+          "draws": 281,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::1574",
+              "name": "texture:e0f8c258c68584b1",
+              "format": "BC7_SRGB",
+              "size": [
+                4,
+                4
+              ]
+            },
+            {
+              "binding": 1,
+              "id": "ResourceId::1310",
+              "name": "environment_prefiltered",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                256,
+                256
+              ]
+            },
+            {
+              "binding": 2,
+              "id": "ResourceId::1314",
+              "name": "environment_dfg_lut",
+              "format": "R16G16_FLOAT",
+              "size": [
+                128,
+                128
+              ]
+            },
+            {
+              "binding": 3,
+              "id": "ResourceId::118",
+              "name": "shadow_map",
+              "format": "D32",
+              "size": [
+                1024,
+                1024
+              ]
+            },
+            {
+              "binding": 4,
+              "id": "ResourceId::1427",
+              "name": "default_emissive_texture",
+              "format": "R8G8B8A8_UNORM",
+              "size": [
+                1,
+                1
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "id": "ResourceId::3769",
+              "name": "deferred_blend_hdr",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "composed-0.raw",
+              "sha256": "94b7e8d8c2a6b6b5092ea05beba7a4ba6b4e599556366856c6ae4d70eace705d"
+            }
+          ],
+          "depth": {
+            "id": "ResourceId::3753",
+            "name": "deferred_depth",
+            "format": "D32",
+            "size": [
+              1920,
+              1080
+            ]
+          }
+        },
+        "output": {
+          "event": 30452,
+          "draws": 1,
+          "inputs": [
+            {
+              "binding": 0,
+              "id": "ResourceId::3289",
+              "name": "bloom_composite",
+              "format": "R16G16B16A16_FLOAT",
+              "size": [
+                1920,
+                1080
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "id": "ResourceId::3218",
+              "name": "Swapchain Image 3218",
+              "format": "B8G8R8A8_UNORM",
+              "size": [
+                1920,
+                1080
+              ],
+              "file": "output-0.raw",
+              "sha256": "a1c665a6da0875abb99e8f5211f31aefba7ed932f94e1d1f5ac8f86e31919446"
+            }
+          ],
+          "output_input_file": "output-input.raw"
+        }
+      }
+    },
+    "comparisons": {
+      "04-forward-off versus base": {
+        "rgb_pixels": 0,
+        "d32_pixels": 0,
+        "opaque_values": 0
+      },
+      "04-forward-on versus base": {
+        "rgb_pixels": 0,
+        "d32_pixels": 0,
+        "opaque_values": 0
+      },
+      "04-deferred-off versus base": {
+        "rgb_pixels": 0,
+        "d32_pixels": 0,
+        "opaque_values": 0
+      },
+      "deferred_on_off_d32_pixels": 0,
+      "forward_deferred_AO_depth_pixels": 0,
+      "forward_deferred_visibility_pixels": 0
+    },
+    "mask_depth_candidates": 0,
+    "contact_changes_pct": {
+      "forward": {
+        "center-stool": 4.240091510788595,
+        "left-stool": 3.107549374616663,
+        "open-floor": 0.0
+      },
+      "deferred": {
+        "center-stool": 4.237756934193813,
+        "left-stool": 3.105785508476001,
+        "open-floor": 0.0
+      }
+    }
+  }
+}
