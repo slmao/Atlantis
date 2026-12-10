@@ -1,0 +1,12 @@
+{
+  "budget_runs": 40,
+  "warmup_frames": 120,
+  "measured_frames": 300,
+  "preheat_seconds": 60,
+  "reference": "RX 7900 XT",
+  "core": 7,
+  "binary_sha256": "72327e81553078055a47907dfc3ce97b2b1f5af8b1389ab2fcd284dd77a3668f",
+  "source": "9a7146565030bb198bf4403c848e51658cdbff8d",
+  "gpu_p95_limit_ms": 1.25,
+  "preflight_sha256": "c159d2d7d012338353d1c0f20f270e1cb0ef6da8728798d998a4d9f05a4e65d6"
+}

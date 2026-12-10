@@ -4,6 +4,26 @@
 
 namespace atlantis::runtime::detail {
 
+inline constexpr float kTemporalJitterAmplitude = 0.22f;
+
+inline Mat4 temporalFrustumClip(Mat4 clip, float width, float height) {
+  // The centered sequence stays within half the amplitude in raster pixels.
+  const float xScale = width / (width + kTemporalJitterAmplitude);
+  const float yScale = height / (height + kTemporalJitterAmplitude);
+  for (std::size_t column = 0; column < 4; ++column) {
+    clip[column * 4] *= xScale;
+    clip[column * 4 + 1] *= yScale;
+  }
+  return clip;
+}
+
+inline Mat4 offsetRelativeProjection(Mat4 inverse, const Mat4& projection) {
+  for (std::size_t row = 0; row < 3; ++row) {
+    inverse[12 + row] += inverse[row] * projection[8] + inverse[4 + row] * projection[9];
+  }
+  return inverse;
+}
+
 inline float temporalHalton(unsigned sample, unsigned base) {
   float value = 0.0f;
   float fraction = 1.0f;

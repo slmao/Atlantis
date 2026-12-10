@@ -739,37 +739,6 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
                                 shadowMapSampler, localShadow, nullptr, nullptr);
     }
   };
-#ifdef ATLANTIS_DEFERRED_FRAME
-  const auto deferredBlendResource = bloomResourceBase;
-  if (opaqueProbe && opaqueProbe->blendTarget) {
-    const auto afterBlend = builder.declareResource("deferred_blend_hdr");
-    const auto blend = builder.declarePass("DeferredBlend");
-    builder.reads(blend, hdrResource, rhi::ResourceState::ShaderRead);
-    builder.reads(blend, depthResource, rhi::ResourceState::DepthAttachmentReadOnly);
-    builder.reads(blend, shadowMapResource, rhi::ResourceState::ShaderRead);
-    if (opaqueProbeAtlas) builder.reads(blend, *opaqueProbeAtlas, rhi::ResourceState::ShaderRead);
-    builder.writes(blend, afterBlend, rhi::ResourceState::ColorAttachmentOutput);
-    builder.setExecute(blend, [&, drawBlends](rhi::CommandList& cmd) {
-      {
-#if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
-        ATL_PROFILE_GPU_SCOPE(cmd, "Deferred HDR copy");
-#endif
-        cmd.bindPipeline(*opaqueProbe->blendCopy);
-        cmd.bindTexture(0, hdrColorTarget, opaqueProbe->recordSampler);
-        cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
-        cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
-        cmd.drawIndexed(3);
-      }
-#if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
-      ATL_PROFILE_GPU_SCOPE(cmd, "Deferred transparent draws");
-#endif
-      drawBlends(cmd);
-    });
-    postResource = afterBlend;
-    postColor = opaqueProbe->blendTarget;
-    ++bloomResourceBase;
-  }
-#endif
   const auto diffuseGiResourceBase = bloomResourceBase;
   if (diffuseGi) {
     const auto diffuseResponse = builder.declareResource("ssgi_diffuse_response");
@@ -852,6 +821,40 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
     postResource = next;
     postColor = &temporal->next;
   }
+
+#ifdef ATLANTIS_DEFERRED_FRAME
+  const auto deferredBlendResource = bloomResourceBase;
+  if (opaqueProbe && opaqueProbe->blendTarget) {
+    const auto afterBlend = builder.declareResource("deferred_blend_hdr");
+    const auto blend = builder.declarePass("DeferredBlend");
+    builder.reads(blend, postResource, rhi::ResourceState::ShaderRead);
+    builder.reads(blend, depthResource, rhi::ResourceState::DepthAttachmentReadOnly);
+    builder.reads(blend, shadowMapResource, rhi::ResourceState::ShaderRead);
+    if (opaqueProbeAtlas) builder.reads(blend, *opaqueProbeAtlas, rhi::ResourceState::ShaderRead);
+    builder.writes(blend, afterBlend, rhi::ResourceState::ColorAttachmentOutput);
+    auto& copy = temporal ? temporal->composite : *opaqueProbe->blendCopy;
+    auto& sampler = temporal ? temporal->point : opaqueProbe->recordSampler;
+    builder.setExecute(blend, [&, drawBlends, input = postColor, copy = &copy, sampler = &sampler](rhi::CommandList& cmd) {
+      {
+#if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
+        ATL_PROFILE_GPU_SCOPE(cmd, "Deferred HDR copy");
+#endif
+        cmd.bindPipeline(*copy);
+        cmd.bindTexture(0, *input, *sampler);
+        cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
+        cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
+        cmd.drawIndexed(3);
+      }
+#if defined(ATLANTIS_PROFILING) || defined(ATLANTIS_GPU_MARKERS)
+      ATL_PROFILE_GPU_SCOPE(cmd, "Deferred transparent draws");
+#endif
+      drawBlends(cmd);
+    });
+    postResource = afterBlend;
+    postColor = opaqueProbe->blendTarget;
+    ++bloomResourceBase;
+  }
+#endif
 
   const auto depthOfFieldResource = bloomResourceBase;
   if (depthOfField) {

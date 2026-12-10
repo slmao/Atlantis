@@ -2008,50 +2008,65 @@ std::optional<renderer::DepthOfFieldInput> RuntimeApplication::prepareDepthOfFie
 }
 
 bool RuntimeApplication::prepareTemporalResources(TemporalResources& resources,
-    std::unique_ptr<rhi::Texture>& depth, rhi::Extent2D extent, bool blend) {
+    std::unique_ptr<rhi::Texture>& depth, rhi::Extent2D extent, bool blend, rhi::AllocationLimit* allocation) {
   if (!(resources.extent == extent)) {
     resources = {};
     resources.extent = extent;
   }
   if (resources.unavailable) return false;
-  const auto fallback = [&] {
+  const auto fallback = [&](std::string_view refusal) {
     resources = {};
     resources.extent = extent;
     resources.unavailable = true;
-    ATLANTIS_LOG_WARN("Temporal antialiasing unavailable for {}x{}; using the existing forward path",
-                      extent.width, extent.height);
+    resources.refusal = refusal;
+    ATLANTIS_LOG_WARN("Temporal antialiasing unavailable for {}x{}: {}", extent.width, extent.height, refusal);
     return false;
+  };
+  const auto charge = [&] {
+    if (!allocation) return std::uint64_t{0};
+    allocation->maxBytes -= allocation->committedBytes;
+    return allocation->committedBytes;
   };
   if (!temporalResolve_) {
     const auto directory = localShadowShaderDirectory_.parent_path() / "temporal_antialiasing";
     auto resolve = createFullscreenHdrPipeline(directory / "taa_resolve", "taa_resolve", 3,
                                                 sizeof(renderer::TemporalResolveConstants), false);
     auto linear = device_->createSampler({.filter = rhi::Filter::Linear, .debugName = ATL_DEBUG_NAME("taa_linear")});
-    if (!resolve || linear.isErr()) return fallback();
+    if (!resolve || linear.isErr()) return fallback("taa-pipeline");
     if (!temporalComposite_) {
       temporalComposite_ = createFullscreenHdrPipeline(directory / "taa_composite", "taa_composite", 1, 0, true);
-      if (!temporalComposite_) return fallback();
+      if (!temporalComposite_) return fallback("taa-pipeline");
     }
     temporalResolve_ = std::move(resolve);
     temporalLinear_ = std::move(linear.value());
   }
   if (!resources.history[0]) {
-    auto a = device_->createHdrColorTarget({.extent = extent, .debugName = ATL_DEBUG_NAME("taa_history_0")});
-    auto b = device_->createHdrColorTarget({.extent = extent, .debugName = ATL_DEBUG_NAME("taa_history_1")});
-    if (a.isErr() || b.isErr()) return fallback();
-    resources.history[0] = std::move(a.value());
-    resources.history[1] = std::move(b.value());
+    const std::array names{ATL_DEBUG_NAME("taa_history_0"), ATL_DEBUG_NAME("taa_history_1")};
+    for (std::size_t index = 0; index < names.size(); ++index) {
+      auto image = device_->createHdrColorTarget({.extent = extent, .debugName = names[index], .allocation = allocation});
+      if (image.isErr())
+        return fallback(image.error() == rhi::HdrColorTargetCreateError::BudgetExceeded ? "taa-budget" : "taa-history");
+      resources.historyBytes += charge();
+      resources.history[index] = std::move(image.value());
+    }
   }
   if (blend && !resources.composition) {
-    auto composed = device_->createHdrColorTarget({.extent = extent, .debugName = ATL_DEBUG_NAME("taa_composition")});
-    if (composed.isErr()) return fallback();
+    auto composed = device_->createHdrColorTarget({.extent = extent, .debugName = ATL_DEBUG_NAME("taa_composition"),
+                                                 .allocation = allocation});
+    if (composed.isErr())
+      return fallback(composed.error() == rhi::HdrColorTargetCreateError::BudgetExceeded ? "taa-budget" : "taa-composition");
+    resources.compositionBytes = charge();
     resources.composition = std::move(composed.value());
   } else if (!blend) {
     resources.composition.reset();
+    resources.compositionBytes = 0;
   }
   if (!depth || !depth->isSampleable()) {
-    auto sampled = device_->createTexture({.extent = extent, .sampled = true, .debugName = ATL_DEBUG_NAME("taa_depth")});
-    if (sampled.isErr()) return fallback();
+    auto sampled = device_->createTexture({.extent = extent, .sampled = true, .debugName = ATL_DEBUG_NAME("taa_depth"),
+                                          .allocation = allocation});
+    if (sampled.isErr())
+      return fallback(sampled.error() == rhi::TextureCreateError::BudgetExceeded ? "taa-budget" : "taa-depth");
+    resources.depthBytes = charge();
     depth = std::move(sampled.value());
   }
   return true;
@@ -2202,8 +2217,10 @@ bool mayContributeCameraDepth(const renderer::DrawItem& item, const Mat4& clip) 
 
 #ifdef ATLANTIS_DEFERRED_FRAME
 void RuntimeApplication::classifyDeferredAo(DeferredAoDraws& draws, std::span<const renderer::DrawItem> items,
-                                           const CameraMatrices& camera, bool localShadow) {
-  const auto clip = cameraViewProjection(camera);
+                                           const CameraMatrices& camera, bool localShadow, rhi::Extent2D jitterExtent) {
+  const auto unjitteredClip = cameraViewProjection(camera);
+  const auto clip = jitterExtent.isZero() ? unjitteredClip : detail::temporalFrustumClip(unjitteredClip,
+      static_cast<float>(jitterExtent.width), static_cast<float>(jitterExtent.height));
   draws.receivers.resize(items.size());
   draws.depthCasters.clear();
   bool anyReceiver = false;
@@ -3253,10 +3270,30 @@ void RuntimeApplication::runFrame() {
   std::array<float, 2> jitter{};
   std::uint64_t content = 0;
   if (cameraComponent.temporalAntialiasing) {
-    const bool blend = std::ranges::any_of(drawItems, [](const auto& item) {
-      return item.material->alphaMode() == renderer::MaterialAlphaMode::Blend;
-    });
-    if (prepareTemporalResources(temporal_, depthTexture_, currentExtent, blend)) {
+    bool ready = false;
+#ifdef ATLANTIS_DEFERRED_FRAME
+    if (deferredFrame) {
+      ready = true;
+    } else
+#endif
+    {
+      const bool blend = std::ranges::any_of(drawItems, [](const auto& item) {
+        return item.material->alphaMode() == renderer::MaterialAlphaMode::Blend;
+      });
+      rhi::AllocationLimit* limit = nullptr;
+#ifdef ATLANTIS_DEFERRED_FRAME
+      rhi::AllocationLimit fallbackBudget{};
+      if (renderPathRequest_ == RenderPath::Deferred) {
+        const auto retained = temporal_.extent == currentExtent
+            ? temporal_.historyBytes + temporal_.compositionBytes + temporal_.depthBytes : 0;
+        const auto live = retained + ambientOcclusion_.allocationBytes;
+        fallbackBudget.maxBytes = kDeferredPeakBudget - std::min(live, kDeferredPeakBudget);
+        limit = &fallbackBudget;
+      }
+#endif
+      ready = prepareTemporalResources(temporal_, depthTexture_, currentExtent, blend, limit);
+    }
+    if (ready) {
       content = temporalContent(drawItems, frameLighting, shadowDepthOffset, *fogData);
       if (temporal_.scene != sceneGeneration_ || temporal_.entity != activeCameraEntity_ ||
           temporal_.source != temporalSource || temporal_.previousProjection != beautyCamera.projection ||
@@ -3266,8 +3303,8 @@ void RuntimeApplication::runFrame() {
       }
       if (temporal_.valid) {
         const unsigned index = temporal_.sample % 8 + 1;
-        jitter = {0.22f * (detail::temporalHalton(index, 2) - 0.4453125f),
-                  0.22f * (detail::temporalHalton(index, 3) - 0.5000000f)};
+        jitter = {detail::kTemporalJitterAmplitude * (detail::temporalHalton(index, 2) - 0.4453125f),
+                  detail::kTemporalJitterAmplitude * (detail::temporalHalton(index, 3) - 0.5000000f)};
         beautyCamera.projection[8] -= 2.0f * jitter[0] / currentExtent.width;
         beautyCamera.projection[9] -= 2.0f * jitter[1] / currentExtent.height;
         std::memcpy(cameraData + 16, beautyCamera.projection.data(), sizeof(Mat4));
@@ -3279,6 +3316,12 @@ void RuntimeApplication::runFrame() {
   } else if (temporal_.history[0] || temporal_.unavailable) {
     temporal_ = {};
   }
+#ifdef ATLANTIS_DEFERRED_FRAME
+  const auto fallbackAoRoom = cameraComponent.temporalAntialiasing && !deferredFrame
+      ? kDeferredPeakBudget - temporal_.historyBytes - temporal_.compositionBytes - temporal_.depthBytes
+      : kDeferredPeakBudget;
+  bool changedTemporalAo = false;
+#endif
   auto ao = cameraComponent.ambientOcclusion
 #ifdef ATLANTIS_DEFERRED_FRAME
       && !deferredFrame
@@ -3286,7 +3329,7 @@ void RuntimeApplication::runFrame() {
       ? prepareAmbientOcclusion(ambientOcclusion_, ambientOcclusionDraws_, drawItems, beautyCamera,
                                 currentExtent, localShadow.has_value(), false
 #ifdef ATLANTIS_DEFERRED_FRAME
-                                , renderPathRequest_ == RenderPath::Deferred ? &kDeferredPeakBudget : nullptr
+                                , renderPathRequest_ == RenderPath::Deferred ? &fallbackAoRoom : nullptr
 #endif
                                 )
       : std::nullopt;
@@ -3296,11 +3339,23 @@ void RuntimeApplication::runFrame() {
   }
   if (renderPathRequest_ == RenderPath::Deferred) {
     const auto disposition = describeAo(cameraComponent.ambientOcclusion, ao ? &*ao : nullptr);
+    if (cameraComponent.temporalAntialiasing) {
+      changedTemporalAo = temporal_.aoDisposition != disposition;
+      temporal_.aoDisposition = disposition;
+    }
     if (liveAoDisposition_ != disposition) {
       ATLANTIS_LOG_INFO("AO path view=live route={} requested={} depth={} ao_bytes={}",
           deferredFrame ? "deferred" : "forward", cameraComponent.ambientOcclusion ? "on" : "off",
           disposition, deferredFrame ? deferredLive_.ao.allocationBytes : ambientOcclusion_.allocationBytes);
       liveAoDisposition_ = disposition;
+    }
+    const auto temporalDisposition = temporal ? std::string_view{"active"} :
+        cameraComponent.temporalAntialiasing ? temporal_.refusal : std::string_view{"off"};
+    if (liveTemporalDisposition_ != temporalDisposition) {
+      ATLANTIS_LOG_INFO("TAA path view=live route={} requested={} effective={} reason={} history_bytes={}",
+          deferredFrame ? "deferred" : "forward", cameraComponent.temporalAntialiasing ? "on" : "off",
+          temporal ? "active" : "off", temporalDisposition, temporal_.historyBytes);
+      liveTemporalDisposition_ = temporalDisposition;
     }
   }
 #endif
@@ -3316,7 +3371,11 @@ void RuntimeApplication::runFrame() {
     diffuseGi_ = {};
     diffuseGiDraws_.clear();
   }
-  if (temporal && temporal_.diffuseGi != diffuseGi.has_value()) {
+  if (temporal && (temporal_.diffuseGi != diffuseGi.has_value()
+#ifdef ATLANTIS_DEFERRED_FRAME
+      || changedTemporalAo
+#endif
+      )) {
     temporal_.valid = false;
     temporal_.sample = 0;
     jitter = {};
@@ -3400,8 +3459,11 @@ void RuntimeApplication::runFrame() {
   if (deferredFrame) {
     std::array<rhi::HdrColorTarget*, 3> records{};
     std::ranges::transform(deferredLive_.records, records.begin(), [](const auto& ptr) { return ptr.get(); });
-    const renderer::OpaqueProbeConstants constants{inverseProbeRelativeProjection(beautyCamera),
-        {1.0f / currentExtent.width, 1.0f / currentExtent.height}};
+    auto inverseProjection = inverseProbeRelativeProjection(beautyCamera);
+    if (jitter != std::array<float, 2>{})
+      inverseProjection = detail::offsetRelativeProjection(inverseProjection, beautyCamera.projection);
+    const renderer::OpaqueProbeConstants constants{inverseProjection,
+                                                   {1.0f / currentExtent.width, 1.0f / currentExtent.height}};
     const auto receivers = ao ? std::span<const std::uint8_t>(deferredAoDraws_.receivers) : std::span<const std::uint8_t>{};
     deferred.emplace(renderer::OpaqueProbeInput{records, *deferredLive_.resolve, *deferredLive_.sampler,
         constants, deferredLive_.blend.get(), deferredLive_.copy.get(), true, receivers});

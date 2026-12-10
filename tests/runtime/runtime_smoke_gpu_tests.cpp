@@ -43,6 +43,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -306,8 +307,52 @@ struct RuntimeSmokeTestAccess {
   }
 
 #ifdef ATLANTIS_DEFERRED_FRAME
+  [[nodiscard]] static connection::ViewportCamera enableTemporalCamera(RuntimeApplication& app) {
+    const auto camera = collectActiveCamera(*app.scene_);
+    REQUIRE(camera);
+    REQUIRE(app.scene_->activeCamera);
+    auto settings = camera->camera;
+    settings.temporalAntialiasing = true;
+    REQUIRE(app.scene_->world.set(*app.scene_->activeCamera, settings).isOk());
+    return {camera->worldMatrix, settings.fovYRadians, settings.nearZ, settings.farZ};
+  }
+
+  static void disableTemporalCamera(RuntimeApplication& app) {
+    const auto camera = collectActiveCamera(*app.scene_);
+    REQUIRE(camera);
+    auto settings = camera->camera;
+    settings.temporalAntialiasing = false;
+    REQUIRE(app.scene_->world.set(*app.scene_->activeCamera, settings).isOk());
+  }
+
+  [[nodiscard]] static auto historyStamp(const RuntimeApplication& app) {
+    REQUIRE(app.deferredLive_.resolve);
+    REQUIRE(app.temporal_.valid);
+    return std::tuple{app.temporal_.history[0].get(), app.temporal_.history[1].get(),
+                      app.temporal_.previousClip, app.temporal_.sample, app.temporal_.next};
+  }
+
+  [[nodiscard]] static auto captureAtExtent(RuntimeApplication& app, const std::string& output, rhi::Extent2D extent) {
+    // Exercise the isolated transaction at a different size without resizing
+    // the live viewport or assigning a different temporal context.
+    const auto liveExtent = app.lastSeenExtent_;
+    app.lastSeenExtent_ = extent;
+    auto captured = app.captureImage(output);
+    app.lastSeenExtent_ = liveExtent;
+    return captured;
+  }
+
+  static void refuseIsolatedAllocation(RuntimeApplication& app, const std::string& output) {
+    const auto room = app.deferredLiveBytes_;
+    app.deferredLiveBytes_ = RuntimeApplication::kDeferredPeakBudget;
+    const auto result = app.captureImage(output);
+    app.deferredLiveBytes_ = room;
+    REQUIRE(result.isErr());
+  }
+
   [[nodiscard]] static Readback drawHeadlessDeferredFixture(const BootstrapConfig& config,
-                                                            bool expectDeferred, bool requestAo = false) {
+                                                            bool expectDeferred, bool requestAo = false,
+                                                            bool requestTaa = false) {
     constexpr rhi::Extent2D extent{320, 180};
     constexpr auto format = rhi::Format::Rgba8Unorm;
     // Keep the platform session inactive. Use the same Runtime initialization
@@ -346,12 +391,25 @@ struct RuntimeSmokeTestAccess {
 
     auto cameraSettings = camera->camera;
     cameraSettings.ambientOcclusion = requestAo;
+    cameraSettings.temporalAntialiasing = requestTaa;
     const bool useDeferred = app.renderPathRequest_ == RenderPath::Deferred &&
         app.prepareDeferredLive(cameraSettings, extent, items, 0, false, false, matrices.value());
     REQUIRE(useDeferred == expectDeferred);
     CHECK_FALSE(app.deferredLive_.ao.halfImage);
     REQUIRE_FALSE(app.deferredLive_.blend);
     REQUIRE_FALSE(app.deferredLive_.copy);
+    std::optional<renderer::TemporalAntialiasingInput> temporal;
+    if (requestTaa) {
+      REQUIRE(app.temporal_.history[0]);
+      REQUIRE(app.temporal_.history[1]);
+      CHECK_FALSE(app.temporal_.composition);
+      CHECK_FALSE(app.temporal_.valid);
+      CHECK(app.temporal_.sample == 0);
+      CHECK(app.temporal_.historyBytes > 0);
+      REQUIRE(app.depthTexture_->isSampleable());
+      temporal.emplace(app.temporalInput(app.temporal_, matrices.value(),
+          extractCameraWorldPosition(camera->worldMatrix)));
+    }
     std::optional<renderer::OpaqueProbeInput> deferred;
     if (useDeferred) {
       auto& view = app.deferredLive_;
@@ -374,20 +432,39 @@ struct RuntimeSmokeTestAccess {
         *app.fullscreenTriangleIndexBuffer_, *output.value(), *app.outputTransformSampler_,
         camera->camera.exposureCompensationEv, nullptr, nullptr, *app.shadowMap_, *app.shadowMapSampler_,
         *app.shadowCastPipeline_, *app.shadowLightSpaceBuffer_, {}, std::nullopt, nullptr, nullptr, nullptr,
-        nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, deferred ? &*deferred : nullptr);
+        nullptr, nullptr, temporal ? &*temporal : nullptr, nullptr, nullptr, nullptr, deferred ? &*deferred : nullptr);
     REQUIRE(app.device_->submit(std::move(commands.value()), color).isOk());
     REQUIRE(app.device_->waitIdle().isOk());
     CHECK_FALSE(app.windowHandle());
     auto captured = readTarget(app, color);
-    if (useDeferred) {
-      auto temporalCamera = camera->camera;
-      temporalCamera.temporalAntialiasing = true;
+    if (requestTaa) {
+      const auto candidateWithOneHistory = app.deferredLive_.imageBytes + app.temporal_.historyBytes / 2;
+      cameraSettings.screenSpaceDiffuseGi = true;
       app.temporal_.valid = true;
       app.temporal_.sample = 7;
-      CHECK_FALSE(app.prepareDeferredLive(temporalCamera, extent, items, 0, false, false, matrices.value()));
+      CHECK_FALSE(app.prepareDeferredLive(cameraSettings, extent, items, 0, false, false, matrices.value()));
       CHECK_FALSE(app.temporal_.valid);
       CHECK(app.temporal_.sample == 0);
+      CHECK_FALSE(app.temporal_.history[0]);
+      CHECK_FALSE(app.temporal_.history[1]);
       CHECK_FALSE(app.fallbackMaterial_->deferredPipeline());
+
+      // Leave enough room for the Deferred attachments and the first history.
+      const auto ordinaryDepth = app.ordinaryDepthBytes_;
+      app.ordinaryDepthBytes_ = RuntimeApplication::kDeferredPeakBudget - candidateWithOneHistory;
+      cameraSettings.screenSpaceDiffuseGi = false;
+      CHECK_FALSE(app.prepareDeferredLive(cameraSettings, extent, items, 0, false, false, matrices.value()));
+      CHECK_FALSE(app.deferredLive_.resolve);
+      CHECK_FALSE(app.temporal_.history[0]);
+      CHECK_FALSE(app.temporal_.history[1]);
+      CHECK_FALSE(app.fallbackMaterial_->deferredPipeline());
+
+      app.ordinaryDepthBytes_ = ordinaryDepth;
+      ++app.sceneGeneration_;
+      REQUIRE(app.prepareDeferredLive(cameraSettings, extent, items, 0, false, false, matrices.value()));
+      CHECK_FALSE(app.temporal_.valid);
+      CHECK(app.temporal_.sample == 0);
+      CHECK(app.fallbackMaterial_->deferredPipeline());
     }
     return captured;
   }
@@ -575,6 +652,15 @@ TEST_CASE("Runtime Bootstrap renders its Deferred fallback-material view without
 
   const auto aoWithoutReceiver = RuntimeSmokeTestAccess::drawHeadlessDeferredFixture(config, true, true);
   CHECK(std::ranges::equal(aoWithoutReceiver.pixels, deferred.pixels));
+  const auto taaCold = RuntimeSmokeTestAccess::drawHeadlessDeferredFixture(config, true, true, true);
+  // This compares the image's RGB. Capture and viewport presentation treat
+  // scene color as opaque, including when a temporal HDR history supplies it.
+  REQUIRE(taaCold.pixels.size() == deferred.pixels.size());
+  std::size_t changedRgb = 0;
+  for (std::size_t index = 0; index < taaCold.pixels.size(); ++index) {
+    if (index % 4 != 3 && taaCold.pixels[index] != deferred.pixels[index]) ++changedRgb;
+  }
+  CHECK(changedRgb == 0);
 
   config.deferredShaderDirectory =
       (std::filesystem::path(config.deferredShaderDirectory) / "withheld").string();
@@ -1477,6 +1563,56 @@ class FakeOverlay final : public atlantis::runtime::FrameOverlay {
 };
 
 }  // namespace
+
+#ifdef ATLANTIS_DEFERRED_FRAME
+TEST_CASE("Deferred TAA captures preserve live history and the next viewport frame", "[runtime][gpu][deferred][taa][capture]") {
+  namespace fs = std::filesystem;
+  auto config = buildSmokeConfig();
+  config.renderPath = atlantis::runtime::RenderPath::Deferred;
+  config.deferredShaderDirectory =
+      (fs::path(ATLANTIS_RUNTIME_SHADER_DIR).parent_path() / "deferred_opaque_probe").string();
+  const auto dir = fs::temp_directory_path() / "atlantis_deferred_taa" / std::to_string(std::random_device{}());
+  fs::create_directories(dir);
+  auto result = createRuntimeApplication(config);
+  REQUIRE(result.isOk());
+  auto app = std::move(result.value());
+  FakeOverlay overlay;
+  overlay.extent = {960, 540};
+  REQUIRE(app.attachOverlay(overlay, overlayShaders()).isOk());
+  const auto frameAfter = [&](bool capture) {
+    RuntimeSmokeTestAccess::disableTemporalCamera(app);
+    app.runFrame();
+    auto pose = RuntimeSmokeTestAccess::enableTemporalCamera(app);
+    app.setControlViewportCamera(pose);
+    for (int i = 0; i < 5; ++i) app.runFrame();
+    REQUIRE(app.shouldContinue());
+    for (unsigned axis = 0; axis < 3; ++axis) pose.worldMatrix[12 + axis] += pose.worldMatrix[axis] * 0.04F;
+    app.setControlViewportCamera(pose);
+    app.runFrame();
+    const auto stamp = RuntimeSmokeTestAccess::historyStamp(app);
+    if (capture) {
+      const auto isolated = RuntimeSmokeTestAccess::captureAtExtent(app, (dir / "cold.png").string(), {640, 360});
+      REQUIRE(isolated.isOk());
+      CHECK(isolated.value().width == 640);
+      CHECK(isolated.value().height == 360);
+      CHECK(RuntimeSmokeTestAccess::historyStamp(app) == stamp);
+      RuntimeSmokeTestAccess::refuseIsolatedAllocation(app, (dir / "refused.png").string());
+      CHECK(RuntimeSmokeTestAccess::historyStamp(app) == stamp);
+    }
+    app.runFrame();
+    REQUIRE(app.shouldContinue());
+    const auto next = RuntimeSmokeTestAccess::historyStamp(app);
+    CHECK(std::get<3>(next) > std::get<3>(stamp));
+    return RuntimeSmokeTestAccess::readViewport(app).pixels;
+  };
+  const auto uncaptured = frameAfter(false);
+  const auto captured = frameAfter(true);
+  CHECK(std::ranges::equal(uncaptured, captured));
+  REQUIRE(app.shutdown() == RuntimeExitReason::Success);
+  std::error_code ec;
+  fs::remove_all(dir, ec);
+}
+#endif
 
 TEST_CASE("Runtime with an editor attached: the Viewport target holds exactly what a capture of the frame shows",
           "[runtime][gpu][editor]") {

@@ -328,10 +328,19 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
   });
   auto scratch = std::make_shared<detail::RenderLookResources>();
   scratch->substitutedMaterial = std::move(substitutedMaterial);
+  const auto temporalResolveNeeded = [&](const world::Camera& settings) {
+#ifdef ATLANTIS_DEFERRED_FRAME
+    if (sceneScreenshot && !settings.screenSpaceDiffuseGi && !settings.depthOfField.active() && !planarReceiver_)
+      return false;
+#endif
+    return settings.temporalAntialiasing;
+  };
 #ifdef ATLANTIS_DEFERRED_FRAME
   constexpr auto peakBudget = kDeferredPeakBudget;
   const auto liveAoBytes = ambientOcclusion_.halfImage ? ambientOcclusion_.allocationBytes : 0;
-  const auto liveBytes = deferredLiveBytes_ + liveAoBytes;
+  const auto liveForwardTaaBytes = deferredLive_.resolve ? 0 :
+      temporal_.historyBytes + temporal_.compositionBytes + temporal_.depthBytes;
+  const auto liveBytes = deferredLiveBytes_ + liveAoBytes + liveForwardTaaBytes;
   std::uint64_t remaining = peakBudget - liveBytes;
   rhi::AllocationLimit scratchLimit{remaining};
   auto* const limit = sceneScreenshot ? &scratchLimit : nullptr;
@@ -387,7 +396,14 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     charge();
     auto hdr = device_->createHdrColorTarget({.extent = extent, .debugName = ATL_DEBUG_NAME("deferred_capture_hdr"),
                                               .allocation = limit});
-    if (hdr.isErr()) return E::CaptureFailed;
+    if (hdr.isErr()) {
+      if (variants.front().camera.camera.temporalAntialiasing) {
+        ATLANTIS_LOG_INFO("Deferred capture declined reason={} peak_bytes={} live_bytes={}",
+            hdr.error() == rhi::HdrColorTargetCreateError::BudgetExceeded ? "budget" : "allocation-hdr",
+            std::max(peakObservedBytes, peakBudget - remaining), liveBytes);
+      }
+      return E::CaptureFailed;
+    }
     charge();
     scratch->camera = std::move(uniform.value());
     scratch->shadowSpace = std::move(shadowUniform.value());
@@ -482,7 +498,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     }
     if (!scratch->deferred.resolve && !assignCaptureMaterials(variant, false)) return E::CaptureFailed;
     const auto& cameraSettings = variant.camera.camera;
-    if (!scratch->deferred.resolve && cameraSettings.ambientOcclusion && !cameraSettings.temporalAntialiasing &&
+    if (!scratch->deferred.resolve && cameraSettings.ambientOcclusion && !temporalResolveNeeded(cameraSettings) &&
         !cameraSettings.screenSpaceDiffuseGi && !cameraSettings.depthOfField.active()) {
       // The Forward fallback needs its ordinary depth even if AO cannot fit.
       auto depth = device_->createTexture({.extent = extent, .debugName = ATL_DEBUG_NAME("deferred_capture_forward_depth"),
@@ -549,7 +565,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     }
     add(shadowCastPipeline_.get());
     add(skyPipeline_.get());
-    const bool temporalReady = variant.camera.camera.temporalAntialiasing &&
+    const bool temporalReady = temporalResolveNeeded(variant.camera.camera) &&
         prepareTemporalResources(captureTemporal, captureTemporalDepth,
           extent, std::ranges::any_of(variant.items, [](const auto& item) {
             return item.material->alphaMode() == renderer::MaterialAlphaMode::Blend;
@@ -738,6 +754,12 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
           scratch->deferred.resolve ? "deferred" : "forward", variant.camera.camera.ambientOcclusion ? "on" : "off",
           describeAo(variant.camera.camera.ambientOcclusion, ao),
           scratch->deferred.resolve ? scratch->deferred.ao.allocationBytes : ao ? scratch->ao.allocationBytes : 0);
+      if (active.camera.temporalAntialiasing) {
+        ATLANTIS_LOG_INFO("TAA path view=capture route={} requested=on effective={} history_bytes={}",
+            scratch->deferred.resolve ? "deferred" : "forward",
+            !temporalResolveNeeded(active.camera) || captureTemporal.history[0] ? "cold" : "off",
+            captureTemporal.historyBytes);
+      }
       ATLANTIS_LOG_INFO("Deferred capture allocations peak_bytes={} live_bytes={} composed_bytes={}",
                         std::max(peakObservedBytes, peakBudget - remaining), liveBytes, peakBudget - remaining);
     }
@@ -762,7 +784,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
       if (!shadowGrade) return E::CaptureFailed;
     }
     std::optional<renderer::TemporalAntialiasingInput> temporal;
-    if (active.camera.temporalAntialiasing && prepareTemporalResources(captureTemporal, captureTemporalDepth, extent,
+    if (temporalResolveNeeded(active.camera) && prepareTemporalResources(captureTemporal, captureTemporalDepth, extent,
         std::ranges::any_of(variant.items, [](const auto& item) {
           return item.material->alphaMode() == renderer::MaterialAlphaMode::Blend;
         }))) {
