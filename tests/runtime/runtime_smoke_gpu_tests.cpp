@@ -307,7 +307,8 @@ struct RuntimeSmokeTestAccess {
 
 #ifdef ATLANTIS_DEFERRED_FRAME
   [[nodiscard]] static Readback drawHeadlessDeferredFixture(const BootstrapConfig& config,
-                                                            bool expectDeferred, bool requestAo = false) {
+                                                            bool expectDeferred, bool requestAo = false,
+                                                            bool requestTaa = false) {
     constexpr rhi::Extent2D extent{320, 180};
     constexpr auto format = rhi::Format::Rgba8Unorm;
     // Keep the platform session inactive. Use the same Runtime initialization
@@ -346,12 +347,25 @@ struct RuntimeSmokeTestAccess {
 
     auto cameraSettings = camera->camera;
     cameraSettings.ambientOcclusion = requestAo;
+    cameraSettings.temporalAntialiasing = requestTaa;
     const bool useDeferred = app.renderPathRequest_ == RenderPath::Deferred &&
         app.prepareDeferredLive(cameraSettings, extent, items, 0, false, false, matrices.value());
     REQUIRE(useDeferred == expectDeferred);
     CHECK_FALSE(app.deferredLive_.ao.halfImage);
     REQUIRE_FALSE(app.deferredLive_.blend);
     REQUIRE_FALSE(app.deferredLive_.copy);
+    std::optional<renderer::TemporalAntialiasingInput> temporal;
+    if (requestTaa) {
+      REQUIRE(app.temporal_.history[0]);
+      REQUIRE(app.temporal_.history[1]);
+      CHECK_FALSE(app.temporal_.composition);
+      CHECK_FALSE(app.temporal_.valid);
+      CHECK(app.temporal_.sample == 0);
+      CHECK(app.temporal_.historyBytes > 0);
+      REQUIRE(app.depthTexture_->isSampleable());
+      temporal.emplace(app.temporalInput(app.temporal_, matrices.value(),
+          extractCameraWorldPosition(camera->worldMatrix)));
+    }
     std::optional<renderer::OpaqueProbeInput> deferred;
     if (useDeferred) {
       auto& view = app.deferredLive_;
@@ -374,19 +388,20 @@ struct RuntimeSmokeTestAccess {
         *app.fullscreenTriangleIndexBuffer_, *output.value(), *app.outputTransformSampler_,
         camera->camera.exposureCompensationEv, nullptr, nullptr, *app.shadowMap_, *app.shadowMapSampler_,
         *app.shadowCastPipeline_, *app.shadowLightSpaceBuffer_, {}, std::nullopt, nullptr, nullptr, nullptr,
-        nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, deferred ? &*deferred : nullptr);
+        nullptr, nullptr, temporal ? &*temporal : nullptr, nullptr, nullptr, nullptr, deferred ? &*deferred : nullptr);
     REQUIRE(app.device_->submit(std::move(commands.value()), color).isOk());
     REQUIRE(app.device_->waitIdle().isOk());
     CHECK_FALSE(app.windowHandle());
     auto captured = readTarget(app, color);
-    if (useDeferred) {
-      auto temporalCamera = camera->camera;
-      temporalCamera.temporalAntialiasing = true;
+    if (requestTaa) {
+      cameraSettings.screenSpaceDiffuseGi = true;
       app.temporal_.valid = true;
       app.temporal_.sample = 7;
-      CHECK_FALSE(app.prepareDeferredLive(temporalCamera, extent, items, 0, false, false, matrices.value()));
+      CHECK_FALSE(app.prepareDeferredLive(cameraSettings, extent, items, 0, false, false, matrices.value()));
       CHECK_FALSE(app.temporal_.valid);
       CHECK(app.temporal_.sample == 0);
+      CHECK_FALSE(app.temporal_.history[0]);
+      CHECK_FALSE(app.temporal_.history[1]);
       CHECK_FALSE(app.fallbackMaterial_->deferredPipeline());
     }
     return captured;
@@ -575,6 +590,8 @@ TEST_CASE("Runtime Bootstrap renders its Deferred fallback-material view without
 
   const auto aoWithoutReceiver = RuntimeSmokeTestAccess::drawHeadlessDeferredFixture(config, true, true);
   CHECK(std::ranges::equal(aoWithoutReceiver.pixels, deferred.pixels));
+  const auto taaCold = RuntimeSmokeTestAccess::drawHeadlessDeferredFixture(config, true, true, true);
+  CHECK(std::ranges::equal(taaCold.pixels, deferred.pixels));
 
   config.deferredShaderDirectory =
       (std::filesystem::path(config.deferredShaderDirectory) / "withheld").string();
