@@ -1,0 +1,88 @@
+diff --git a/src/vulkan_backend/src/vulkan_device.cpp b/src/vulkan_backend/src/vulkan_device.cpp
+index 858697e3..32a178a7 100644
+--- a/src/vulkan_backend/src/vulkan_device.cpp
++++ b/src/vulkan_backend/src/vulkan_device.cpp
+@@ -10,0 +11 @@
++#include <fstream>
+@@ -60,0 +62,10 @@ namespace atlantis::vulkan_backend::detail {
++namespace {
++std::string deferredFixtureMode() {
++  std::ifstream selected("atl178-test-fault.txt");
++  std::string mode;
++  selected >> mode;
++  return mode;
++}
++}
++
++
+@@ -1040,0 +1052,4 @@ VulkanDevice::createTexture(const atlantis::rhi::TextureCreateParams& params) {
++    if (deferredFixtureMode() == "sampled-depth") {
++      formatProperties.optimalTilingFeatures &= ~VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
++      ATLANTIS_LOG_INFO("0178 fault sampled-depth: removed sampled feature on D32 query");
++    }
+@@ -1110,0 +1126,2 @@ VulkanDevice::createTexture(const atlantis::rhi::TextureCreateParams& params) {
++  if (params.sampled) ATLANTIS_LOG_INFO("0178 allocation depth image={} memory={} bytes={}",
++      handleValue(image), handleValue(memory), requirements.size);
+@@ -1205,0 +1223 @@ VulkanDevice::createPipeline(const atlantis::rhi::PipelineCreateParams& params)
++    if (deferredFixtureMode() == "attachments") properties.limits.maxColorAttachments = 2;
+@@ -1508 +1526,6 @@ VulkanDevice::createPipeline(const atlantis::rhi::PipelineCreateParams& params)
+-  const VkResult pipelineResult =
++  static unsigned writerAttempts = 0;
++  const bool partial = deferredFixtureMode() == "partial";
++  if (!partial) writerAttempts = 0;
++  const bool injectPartial = partial && threeColors && ++writerAttempts == 2;
++  if (injectPartial) ATLANTIS_LOG_INFO("0178 fault partial: second three-HDR writer, native descriptor already allocated");
++  const VkResult pipelineResult = injectPartial ? VK_ERROR_OUT_OF_DEVICE_MEMORY :
+@@ -1523,0 +1547 @@ VulkanDevice::createPipeline(const atlantis::rhi::PipelineCreateParams& params)
++    if (injectPartial) ATLANTIS_LOG_INFO("0178 fault partial: rejected writer shader modules, layout and descriptor released");
+@@ -1545,0 +1570,5 @@ VulkanDevice::createOffscreenTarget(const atlantis::rhi::OffscreenTargetCreatePa
++  if (deferredFixtureMode() == "capture-output" && !params.sampled) {
++    ATLANTIS_LOG_INFO("0178 fault capture-output");
++    return ResultT::Err(atlantis::rhi::OffscreenTargetCreateError::ImageCreationFailed);
++  }
++
+@@ -1827,0 +1857,2 @@ VulkanDevice::createHdrColorTarget(const atlantis::rhi::HdrColorTargetCreatePara
++  if (params.allocation) ATLANTIS_LOG_INFO("0178 allocation hdr label={} image={} memory={} bytes={}",
++      params.debugName, handleValue(image), handleValue(memory), requirements.size);
+diff --git a/src/vulkan_backend/src/vulkan_hdr_color_target.cpp b/src/vulkan_backend/src/vulkan_hdr_color_target.cpp
+index 132d35d5..45379a7f 100644
+--- a/src/vulkan_backend/src/vulkan_hdr_color_target.cpp
++++ b/src/vulkan_backend/src/vulkan_hdr_color_target.cpp
+@@ -2,0 +3,2 @@
++#include <atlantis/log.h>
++
+@@ -8 +10,3 @@ VulkanHdrColorTarget::VulkanHdrColorTarget(VkDevice device, VkImage image, VkDev
+-    : device_(device), image_(image), memory_(memory), imageView_(imageView), extent_(extent), format_(format) {}
++    : device_(device), image_(image), memory_(memory), imageView_(imageView), extent_(extent), format_(format) {
++  ATLANTIS_LOG_INFO("0178 ledger hdr create {},{}", reinterpret_cast<std::uintptr_t>(image_), reinterpret_cast<std::uintptr_t>(memory_));
++}
+@@ -10,0 +15 @@ VulkanHdrColorTarget::~VulkanHdrColorTarget() {
++  ATLANTIS_LOG_INFO("0178 ledger hdr destroy {},{}", reinterpret_cast<std::uintptr_t>(image_), reinterpret_cast<std::uintptr_t>(memory_));
+diff --git a/src/vulkan_backend/src/vulkan_pipeline.cpp b/src/vulkan_backend/src/vulkan_pipeline.cpp
+index c356abf2..adee82b2 100644
+--- a/src/vulkan_backend/src/vulkan_pipeline.cpp
++++ b/src/vulkan_backend/src/vulkan_pipeline.cpp
+@@ -2,0 +3,2 @@
++#include <atlantis/log.h>
++
+@@ -24 +26,3 @@ VulkanPipeline::VulkanPipeline(VkDevice device, VkDescriptorPool descriptorPool,
+-      hasThreeColorAttachments_(hasThreeColorAttachments) {}
++      hasThreeColorAttachments_(hasThreeColorAttachments) {
++  ATLANTIS_LOG_INFO("0178 ledger pipeline create {},{}", reinterpret_cast<std::uintptr_t>(pipeline_), hasThreeColorAttachments_);
++}
+@@ -26,0 +31 @@ VulkanPipeline::~VulkanPipeline() {
++  ATLANTIS_LOG_INFO("0178 ledger pipeline destroy {},{}", reinterpret_cast<std::uintptr_t>(pipeline_), hasThreeColorAttachments_);
+diff --git a/src/vulkan_backend/src/vulkan_texture.cpp b/src/vulkan_backend/src/vulkan_texture.cpp
+index 9fedf3b1..24f6b41f 100644
+--- a/src/vulkan_backend/src/vulkan_texture.cpp
++++ b/src/vulkan_backend/src/vulkan_texture.cpp
+@@ -2,0 +3,2 @@
++#include <atlantis/log.h>
++
+@@ -7 +9,3 @@ VulkanTexture::VulkanTexture(VkDevice device, VkImage image, VkDeviceMemory memo
+-    : device_(device), image_(image), memory_(memory), imageView_(imageView), extent_(extent), format_(format), sampled_(sampled) {}
++    : device_(device), image_(image), memory_(memory), imageView_(imageView), extent_(extent), format_(format), sampled_(sampled) {
++  ATLANTIS_LOG_INFO("0178 ledger depth create {},{}", reinterpret_cast<std::uintptr_t>(image_), reinterpret_cast<std::uintptr_t>(memory_));
++}
+@@ -9,0 +14 @@ VulkanTexture::~VulkanTexture() {
++  ATLANTIS_LOG_INFO("0178 ledger depth destroy {},{}", reinterpret_cast<std::uintptr_t>(image_), reinterpret_cast<std::uintptr_t>(memory_));

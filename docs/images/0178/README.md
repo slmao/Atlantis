@@ -63,6 +63,8 @@ The user confirmed the published 02, 04 and 48-light image comparisons on Decemb
 
 ## Continued Windows verification
 
+The [post-merge Windows fallback follow-up](windows-fallback.md) closes the sampled-depth capability, attachment-limit, partial material replacement and independent screenshot failure cases with Vulkan and live-frame evidence.
+
 The Runtime GPU harness initializes the approved Bootstrap configuration without a Platform session, renders the same fallback-material geometry with Forward and Deferred on an offscreen target, and reads back RGB. The 320×180 check passed 78 assertions with Vulkan Validation Layers. It covers the admitted view, a missing resolve variant that reproduces the Forward bytes, and TAA history invalidation and material restoration on return to Forward. Its first run found a test-owned RenderTarget lifetime error. The fixture now keeps the target local and releases it before Device teardown. [Headless receipts](headless-supplement.json).
 
 In the 04 authoring fixture at 1280×720, minimize did not create another admitted view. Changing TAA in the active camera switched the effective path from Deferred to Forward and back. The Off image returned byte-for-byte. The TAA setting and its screenshot survived saving and reopening, then turning TAA Off reproduced the original again. [History and reopen receipt](history-and-reopen.json).
