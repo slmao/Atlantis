@@ -48,4 +48,4 @@ Only the AO-enabled fragment modules `deferred_resolve_5` and `deferred_resolve_
 
 The proposed minimum fresh enabled-cost sample is 30 runs. Pair corrected Deferred Off/On five times at each of 03, 04 and the reduced main-depth fixture. Retain the RX 7900 XT, logical core 7, quiet window, 60-second discarded preheat, 120 warmup and 300 measured frames per run. Stop after the planned pairs or at the first invalid or refused run. Earlier Forward samples remain historical context. If a fresh formal result is required for this source candidate, use one unchanged formal gate invocation with the committed baseline, tolerances and stop conditions. Obtain the separate timing authorization before either run.
 
-The file-list approval for `src/tools/shader_compiler/compile_and_validate.cpp` and the maintainer's human image review remain open in [PR #524](https://github.com/slmao/Atlantis/pull/524).
+The maintainer confirmed the file-list adjustment for `src/tools/shader_compiler/compile_and_validate.cpp` and accepted the corrected visual comparison. The confirmation and current performance disposition are recorded in [PR #524](https://github.com/slmao/Atlantis/pull/524).
