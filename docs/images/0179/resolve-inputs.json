@@ -1,0 +1,68 @@
+{
+  "04-deferred-off": {
+    "event": 22789,
+    "images": {
+      "opaque_surface": "a0feb58070167c69fe7445be6078be01d12bda4998c60a317e69d3c1cdc7dbef",
+      "opaque_shading": "dd1bfa9b84be9a2c9d10905b916fbdbd552fd152950325cac039eb80b5f4eda5",
+      "opaque_payload": "2fa313e9097b454d2d5fb2b82d7092cecebcf4de5190afe90af49ec39646402b",
+      "deferred_depth": "ac89ca3cb342618c4a52ccd8e2ada81754bb19499615b22ec69ad968a5bccf47",
+      "shadow_map": "40d888f1a11340a51ba61b88940170d99e53cce4ba2533e65de0c593e01dc6bf",
+      "environment_prefiltered": "ef15ae4f91722bf120bf3c04dbf0c0aa5f3f0509338bfdbfc926966094186e5f",
+      "environment_dfg_lut": "272122f3932b954f7dc8e6ec6907876c7da0592c0a053bef04e5deabdd56f4d4"
+    },
+    "uniforms": {
+      "0": "706da23bc5705c535b177e3b02a69442f39fb7bf9503120d22f05683fd02c074",
+      "1": "4722567595fcf6806f9f124d76b5e1234928482130353e56efe459942d4f9810"
+    }
+  },
+  "04-deferred-on": {
+    "event": 27150,
+    "images": {
+      "opaque_surface": "a0feb58070167c69fe7445be6078be01d12bda4998c60a317e69d3c1cdc7dbef",
+      "opaque_shading": "dd1bfa9b84be9a2c9d10905b916fbdbd552fd152950325cac039eb80b5f4eda5",
+      "opaque_payload": "2fa313e9097b454d2d5fb2b82d7092cecebcf4de5190afe90af49ec39646402b",
+      "deferred_depth": "ac89ca3cb342618c4a52ccd8e2ada81754bb19499615b22ec69ad968a5bccf47",
+      "shadow_map": "40d888f1a11340a51ba61b88940170d99e53cce4ba2533e65de0c593e01dc6bf",
+      "environment_prefiltered": "ef15ae4f91722bf120bf3c04dbf0c0aa5f3f0509338bfdbfc926966094186e5f",
+      "environment_dfg_lut": "272122f3932b954f7dc8e6ec6907876c7da0592c0a053bef04e5deabdd56f4d4",
+      "ao_visibility": "64e9de9960b2b713a351994523500a332b3173393bc9fd5ce0dc0123969404ce"
+    },
+    "uniforms": {
+      "0": "706da23bc5705c535b177e3b02a69442f39fb7bf9503120d22f05683fd02c074",
+      "1": "4722567595fcf6806f9f124d76b5e1234928482130353e56efe459942d4f9810"
+    }
+  },
+  "terms-deferred-off": {
+    "event": 123,
+    "images": {
+      "opaque_surface": "847e3319765d7449d23523563125f60b5fc40b385466b12100f120a2b4e652de",
+      "opaque_shading": "d7aa4d16febb0164e5f91bf10f91193c605d8aadea45f030aa8482fbf523424e",
+      "opaque_payload": "530029b2257db8d6cf38515e6b27a41ef5792c98c00690e2ad3907ac871ea6b0",
+      "deferred_depth": "1214cbf8c4de493d1fedc91e54ee89da93dd5ed4b72ba4199cb52314180ea7f8",
+      "shadow_map": "e678838a4ec435fcfc028f3b3de044af1e44847e3b5d6e73ea19e21788531e2d",
+      "environment_prefiltered": "da3a7a09874bc322ec992fc730e1736d1a032f20154930a6f4210454a9ba4863",
+      "environment_dfg_lut": "272122f3932b954f7dc8e6ec6907876c7da0592c0a053bef04e5deabdd56f4d4"
+    },
+    "uniforms": {
+      "0": "45cdaf0b7143f24ffe3e81744f6e2bc06549a7453ef236d056355409c3bd83d1",
+      "1": "1c44b9e5f411047951b260827cb7d23694f6a9c03655626275f9d5967ee4bdbc"
+    }
+  },
+  "terms-deferred-on": {
+    "event": 184,
+    "images": {
+      "opaque_surface": "847e3319765d7449d23523563125f60b5fc40b385466b12100f120a2b4e652de",
+      "opaque_shading": "d7aa4d16febb0164e5f91bf10f91193c605d8aadea45f030aa8482fbf523424e",
+      "opaque_payload": "44bf3ab55c7b51f26d79e040341dd09c7febcebb0079b26fc1150af5be3b744d",
+      "deferred_depth": "1214cbf8c4de493d1fedc91e54ee89da93dd5ed4b72ba4199cb52314180ea7f8",
+      "shadow_map": "e678838a4ec435fcfc028f3b3de044af1e44847e3b5d6e73ea19e21788531e2d",
+      "environment_prefiltered": "da3a7a09874bc322ec992fc730e1736d1a032f20154930a6f4210454a9ba4863",
+      "environment_dfg_lut": "272122f3932b954f7dc8e6ec6907876c7da0592c0a053bef04e5deabdd56f4d4",
+      "ao_visibility": "09770f13d8260b19d1353e2b8623160d5537796202f0238b780a8ef67c3972c3"
+    },
+    "uniforms": {
+      "0": "45cdaf0b7143f24ffe3e81744f6e2bc06549a7453ef236d056355409c3bd83d1",
+      "1": "1c44b9e5f411047951b260827cb7d23694f6a9c03655626275f9d5967ee4bdbc"
+    }
+  }
+}

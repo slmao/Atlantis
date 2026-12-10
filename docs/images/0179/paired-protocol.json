@@ -1,0 +1,31 @@
+{
+  "source": "bdb44a018beb3e62116be1d646a52cb7a77d1714",
+  "binary_sha256": "cec7403e6f58540da26b10776b9303a30d79308a52c1c722cc5d843991b9ecc7",
+  "modes": {
+    "03": "filtered",
+    "04": "filtered",
+    "reuse": "main"
+  },
+  "quiet_cpu_pct": [
+    3.36,
+    2.54,
+    2.15,
+    1.37,
+    6.18,
+    2.15,
+    1.18,
+    1.16,
+    2.15,
+    1.57
+  ],
+  "warmup": 120,
+  "frames": 300,
+  "preheat_seconds": 60,
+  "core": 7,
+  "extent": [
+    1920,
+    1080
+  ],
+  "budget": 50,
+  "shader_digests_sha256": "377ed09cea450ba8cace5df64cbcc176a710a8b6e02315f396a990af60fd0599"
+}

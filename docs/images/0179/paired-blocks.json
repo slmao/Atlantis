@@ -1,0 +1,913 @@
+{
+  "03": [
+    {
+      "order": "F0 F1 D1 D0",
+      "runs": {
+        "F0": {
+          "p95": {
+            "gpu_span_ms": 12.41552,
+            "gpu_busy_ms": 12.50372,
+            "cpu_active_ms": 2.4162000000000017,
+            "draw": 6.61876,
+            "shadow": 5.90976,
+            "output_transform": 0.05424
+          },
+          "points": 59,
+          "draws": 5492
+        },
+        "F1": {
+          "p95": {
+            "gpu_span_ms": 14.81264,
+            "gpu_busy_ms": 15.311720000000001,
+            "cpu_active_ms": 2.8145000000000007,
+            "draw": 6.91032,
+            "ao_evaluate": 0.27308,
+            "ao_resolve": 0.21304,
+            "ao_camera_depth": 2.31344,
+            "shadow": 5.9216,
+            "output_transform": 0.05424
+          },
+          "points": 59,
+          "draws": 6509
+        },
+        "D1": {
+          "p95": {
+            "gpu_span_ms": 14.66504,
+            "gpu_busy_ms": 15.371120000000001,
+            "cpu_active_ms": 2.481300000000001,
+            "OpaqueRecords": 6.49008,
+            "DeferredResolve": 0.29044,
+            "ao_evaluate": 0.26664,
+            "ao_resolve": 0.21368,
+            "ao_camera_depth": 2.30744,
+            "shadow": 5.88444,
+            "output_transform": 0.05908,
+            "DeferredBlend": 0.31128,
+            "Deferred HDR copy": 0.04088,
+            "Deferred transparent draws": 0.1436
+          },
+          "points": 59,
+          "draws": 6510
+        },
+        "D0": {
+          "p95": {
+            "gpu_span_ms": 12.41264,
+            "gpu_busy_ms": 12.681600000000001,
+            "cpu_active_ms": 2.2841000000000022,
+            "OpaqueRecords": 6.32216,
+            "DeferredResolve": 0.16784,
+            "shadow": 5.98344,
+            "output_transform": 0.05784,
+            "DeferredBlend": 0.25272,
+            "Deferred HDR copy": 0.03944,
+            "Deferred transparent draws": 0.13304
+          },
+          "points": 59,
+          "draws": 5493
+        }
+      }
+    },
+    {
+      "order": "D0 D1 F1 F0",
+      "runs": {
+        "D0": {
+          "p95": {
+            "gpu_span_ms": 12.29712,
+            "gpu_busy_ms": 12.56492,
+            "cpu_active_ms": 2.2597999999999985,
+            "OpaqueRecords": 6.224,
+            "DeferredResolve": 0.17056,
+            "shadow": 5.97576,
+            "output_transform": 0.0594,
+            "DeferredBlend": 0.25948,
+            "Deferred HDR copy": 0.03924,
+            "Deferred transparent draws": 0.14052
+          },
+          "points": 59,
+          "draws": 5493
+        },
+        "D1": {
+          "p95": {
+            "gpu_span_ms": 14.69588,
+            "gpu_busy_ms": 15.40112,
+            "cpu_active_ms": 2.4589,
+            "OpaqueRecords": 6.4894,
+            "DeferredResolve": 0.293,
+            "ao_evaluate": 0.26716,
+            "ao_resolve": 0.21356,
+            "ao_camera_depth": 2.31148,
+            "shadow": 5.91584,
+            "output_transform": 0.05864,
+            "DeferredBlend": 0.30788,
+            "Deferred HDR copy": 0.04452,
+            "Deferred transparent draws": 0.14428
+          },
+          "points": 59,
+          "draws": 6510
+        },
+        "F1": {
+          "p95": {
+            "gpu_span_ms": 14.65432,
+            "gpu_busy_ms": 15.140680000000001,
+            "cpu_active_ms": 2.7438999999999982,
+            "draw": 6.83788,
+            "ao_evaluate": 0.26964,
+            "ao_resolve": 0.20392,
+            "ao_camera_depth": 2.345,
+            "shadow": 5.84016,
+            "output_transform": 0.053
+          },
+          "points": 59,
+          "draws": 6509
+        },
+        "F0": {
+          "p95": {
+            "gpu_span_ms": 12.42108,
+            "gpu_busy_ms": 12.512919999999998,
+            "cpu_active_ms": 2.389999999999999,
+            "draw": 6.62484,
+            "shadow": 5.94156,
+            "output_transform": 0.05492
+          },
+          "points": 59,
+          "draws": 5492
+        }
+      }
+    },
+    {
+      "order": "F1 F0 D0 D1",
+      "runs": {
+        "F1": {
+          "p95": {
+            "gpu_span_ms": 14.69848,
+            "gpu_busy_ms": 15.199440000000001,
+            "cpu_active_ms": 2.867800000000001,
+            "draw": 6.77708,
+            "ao_evaluate": 0.27052,
+            "ao_resolve": 0.20436,
+            "ao_camera_depth": 2.33832,
+            "shadow": 5.89568,
+            "output_transform": 0.0544
+          },
+          "points": 59,
+          "draws": 6509
+        },
+        "F0": {
+          "p95": {
+            "gpu_span_ms": 12.55156,
+            "gpu_busy_ms": 12.63972,
+            "cpu_active_ms": 2.379599999999998,
+            "draw": 6.66264,
+            "shadow": 5.98172,
+            "output_transform": 0.054
+          },
+          "points": 59,
+          "draws": 5492
+        },
+        "D0": {
+          "p95": {
+            "gpu_span_ms": 12.33436,
+            "gpu_busy_ms": 12.60892,
+            "cpu_active_ms": 2.2871000000000006,
+            "OpaqueRecords": 6.23548,
+            "DeferredResolve": 0.171,
+            "shadow": 6.00916,
+            "output_transform": 0.05872,
+            "DeferredBlend": 0.25436,
+            "Deferred HDR copy": 0.03928,
+            "Deferred transparent draws": 0.13192
+          },
+          "points": 59,
+          "draws": 5493
+        },
+        "D1": {
+          "p95": {
+            "gpu_span_ms": 14.64596,
+            "gpu_busy_ms": 15.359480000000001,
+            "cpu_active_ms": 2.467699999999999,
+            "OpaqueRecords": 6.46152,
+            "DeferredResolve": 0.29072,
+            "ao_evaluate": 0.27228,
+            "ao_resolve": 0.21384,
+            "ao_camera_depth": 2.32924,
+            "shadow": 5.85332,
+            "output_transform": 0.05892,
+            "DeferredBlend": 0.31728,
+            "Deferred HDR copy": 0.04104,
+            "Deferred transparent draws": 0.14672
+          },
+          "points": 59,
+          "draws": 6510
+        }
+      }
+    },
+    {
+      "order": "D1 D0 F0 F1",
+      "runs": {
+        "D1": {
+          "p95": {
+            "gpu_span_ms": 14.6988,
+            "gpu_busy_ms": 15.40768,
+            "cpu_active_ms": 2.4471000000000007,
+            "OpaqueRecords": 6.48676,
+            "DeferredResolve": 0.29364,
+            "ao_evaluate": 0.27216,
+            "ao_resolve": 0.214,
+            "ao_camera_depth": 2.30636,
+            "shadow": 5.91324,
+            "output_transform": 0.05836,
+            "DeferredBlend": 0.32492,
+            "Deferred HDR copy": 0.04368,
+            "Deferred transparent draws": 0.15156
+          },
+          "points": 59,
+          "draws": 6510
+        },
+        "D0": {
+          "p95": {
+            "gpu_span_ms": 12.31876,
+            "gpu_busy_ms": 12.596319999999999,
+            "cpu_active_ms": 2.265699999999999,
+            "OpaqueRecords": 6.24124,
+            "DeferredResolve": 0.17128,
+            "shadow": 5.96064,
+            "output_transform": 0.05776,
+            "DeferredBlend": 0.25656,
+            "Deferred HDR copy": 0.03944,
+            "Deferred transparent draws": 0.13404
+          },
+          "points": 59,
+          "draws": 5493
+        },
+        "F0": {
+          "p95": {
+            "gpu_span_ms": 12.40844,
+            "gpu_busy_ms": 12.500919999999999,
+            "cpu_active_ms": 2.385600000000002,
+            "draw": 6.6156,
+            "shadow": 5.93728,
+            "output_transform": 0.05372
+          },
+          "points": 59,
+          "draws": 5492
+        },
+        "F1": {
+          "p95": {
+            "gpu_span_ms": 14.85772,
+            "gpu_busy_ms": 15.356399999999999,
+            "cpu_active_ms": 2.771399999999998,
+            "draw": 6.96592,
+            "ao_evaluate": 0.26988,
+            "ao_resolve": 0.21296,
+            "ao_camera_depth": 2.47032,
+            "shadow": 5.9872,
+            "output_transform": 0.05672
+          },
+          "points": 59,
+          "draws": 6509
+        }
+      }
+    },
+    {
+      "order": "F0 F1 D1 D0",
+      "runs": {
+        "F0": {
+          "p95": {
+            "gpu_span_ms": 12.37872,
+            "gpu_busy_ms": 12.46616,
+            "cpu_active_ms": 2.3827999999999996,
+            "draw": 6.57792,
+            "shadow": 5.947,
+            "output_transform": 0.05544
+          },
+          "points": 59,
+          "draws": 5492
+        },
+        "F1": {
+          "p95": {
+            "gpu_span_ms": 14.6418,
+            "gpu_busy_ms": 15.14116,
+            "cpu_active_ms": 2.7814999999999994,
+            "draw": 6.814,
+            "ao_evaluate": 0.26868,
+            "ao_resolve": 0.21336,
+            "ao_camera_depth": 2.3338,
+            "shadow": 5.84956,
+            "output_transform": 0.0532
+          },
+          "points": 59,
+          "draws": 6509
+        },
+        "D1": {
+          "p95": {
+            "gpu_span_ms": 14.63692,
+            "gpu_busy_ms": 15.345799999999999,
+            "cpu_active_ms": 2.461400000000001,
+            "OpaqueRecords": 6.4538,
+            "DeferredResolve": 0.29732,
+            "ao_evaluate": 0.26884,
+            "ao_resolve": 0.21352,
+            "ao_camera_depth": 2.29844,
+            "shadow": 5.86572,
+            "output_transform": 0.05944,
+            "DeferredBlend": 0.31284,
+            "Deferred HDR copy": 0.04088,
+            "Deferred transparent draws": 0.1454
+          },
+          "points": 59,
+          "draws": 6510
+        },
+        "D0": {
+          "p95": {
+            "gpu_span_ms": 12.30564,
+            "gpu_busy_ms": 12.571599999999998,
+            "cpu_active_ms": 2.279099999999998,
+            "OpaqueRecords": 6.22196,
+            "DeferredResolve": 0.16804,
+            "shadow": 5.97048,
+            "output_transform": 0.05936,
+            "DeferredBlend": 0.25712,
+            "Deferred HDR copy": 0.0396,
+            "Deferred transparent draws": 0.13708
+          },
+          "points": 59,
+          "draws": 5493
+        }
+      }
+    }
+  ],
+  "04": [
+    {
+      "order": "F0 F1 D1 D0",
+      "runs": {
+        "F0": {
+          "p95": {
+            "gpu_span_ms": 3.85644,
+            "gpu_busy_ms": 4.12784,
+            "cpu_active_ms": 1.7891999999999992,
+            "draw": 2.47988,
+            "shadow": 1.17612,
+            "output_transform": 0.11872,
+            "bloom_composite": 0.09684,
+            "Bloom": 0.48044
+          },
+          "points": 4,
+          "draws": 3752
+        },
+        "F1": {
+          "p95": {
+            "gpu_span_ms": 4.71268,
+            "gpu_busy_ms": 5.363679999999999,
+            "cpu_active_ms": 2.0208999999999993,
+            "draw": 2.74256,
+            "ao_evaluate": 0.14808,
+            "ao_resolve": 0.3728,
+            "ao_camera_depth": 0.43316,
+            "shadow": 1.18324,
+            "output_transform": 0.11984,
+            "bloom_composite": 0.0982,
+            "Bloom": 0.48031999999999997
+          },
+          "points": 4,
+          "draws": 4833
+        },
+        "D1": {
+          "p95": {
+            "gpu_span_ms": 4.16604,
+            "gpu_busy_ms": 5.073800000000001,
+            "cpu_active_ms": 1.8643,
+            "OpaqueRecords": 1.63164,
+            "DeferredResolve": 0.4876,
+            "ao_evaluate": 0.14824,
+            "ao_resolve": 0.37272,
+            "ao_camera_depth": 0.43988,
+            "shadow": 1.1968,
+            "output_transform": 0.11324,
+            "DeferredBlend": 0.40388,
+            "bloom_composite": 0.09208,
+            "Bloom": 0.48328,
+            "Deferred HDR copy": 0.04512,
+            "Deferred transparent draws": 0.15816
+          },
+          "points": 4,
+          "draws": 4834
+        },
+        "D0": {
+          "p95": {
+            "gpu_span_ms": 3.28288,
+            "gpu_busy_ms": 3.9329600000000005,
+            "cpu_active_ms": 1.6597000000000008,
+            "OpaqueRecords": 1.59728,
+            "DeferredResolve": 0.2414,
+            "shadow": 0.9814,
+            "output_transform": 0.11376,
+            "DeferredBlend": 0.65852,
+            "bloom_composite": 0.09188,
+            "Bloom": 0.8700399999999999,
+            "Deferred HDR copy": 0.04468,
+            "Deferred transparent draws": 0.15692
+          },
+          "points": 4,
+          "draws": 3753
+        }
+      }
+    },
+    {
+      "order": "D0 D1 F1 F0",
+      "runs": {
+        "D0": {
+          "p95": {
+            "gpu_span_ms": 3.31728,
+            "gpu_busy_ms": 3.8529600000000004,
+            "cpu_active_ms": 1.6831999999999994,
+            "OpaqueRecords": 1.62148,
+            "DeferredResolve": 0.24148,
+            "shadow": 1.16248,
+            "output_transform": 0.11412,
+            "DeferredBlend": 0.52484,
+            "bloom_composite": 0.0918,
+            "Bloom": 0.7764,
+            "Deferred HDR copy": 0.0444,
+            "Deferred transparent draws": 0.1568
+          },
+          "points": 4,
+          "draws": 3753
+        },
+        "D1": {
+          "p95": {
+            "gpu_span_ms": 4.01656,
+            "gpu_busy_ms": 4.932480000000001,
+            "cpu_active_ms": 1.849199999999998,
+            "OpaqueRecords": 1.57624,
+            "DeferredResolve": 0.48768,
+            "ao_evaluate": 0.14912,
+            "ao_resolve": 0.37236,
+            "ao_camera_depth": 0.45336,
+            "shadow": 0.95544,
+            "output_transform": 0.11344,
+            "DeferredBlend": 0.40268,
+            "bloom_composite": 0.09256,
+            "Bloom": 0.48188000000000003,
+            "Deferred HDR copy": 0.04456,
+            "Deferred transparent draws": 0.15768
+          },
+          "points": 4,
+          "draws": 4834
+        },
+        "F1": {
+          "p95": {
+            "gpu_span_ms": 4.7004,
+            "gpu_busy_ms": 5.363560000000003,
+            "cpu_active_ms": 1.9926000000000013,
+            "draw": 2.76872,
+            "ao_evaluate": 0.1502,
+            "ao_resolve": 0.3726,
+            "ao_camera_depth": 0.56568,
+            "shadow": 1.15036,
+            "output_transform": 0.12084,
+            "bloom_composite": 0.09832,
+            "Bloom": 0.48032
+          },
+          "points": 4,
+          "draws": 4833
+        },
+        "F0": {
+          "p95": {
+            "gpu_span_ms": 3.86948,
+            "gpu_busy_ms": 4.13452,
+            "cpu_active_ms": 1.7653000000000016,
+            "draw": 2.53996,
+            "shadow": 1.18068,
+            "output_transform": 0.1168,
+            "bloom_composite": 0.09432,
+            "Bloom": 0.475
+          },
+          "points": 4,
+          "draws": 3752
+        }
+      }
+    },
+    {
+      "order": "F1 F0 D0 D1",
+      "runs": {
+        "F1": {
+          "p95": {
+            "gpu_span_ms": 4.78644,
+            "gpu_busy_ms": 5.43276,
+            "cpu_active_ms": 2.0085000000000015,
+            "draw": 2.75472,
+            "ao_evaluate": 0.149,
+            "ao_resolve": 0.37276,
+            "ao_camera_depth": 0.44292,
+            "shadow": 1.21576,
+            "output_transform": 0.119,
+            "bloom_composite": 0.09648,
+            "Bloom": 0.47936000000000006
+          },
+          "points": 4,
+          "draws": 4833
+        },
+        "F0": {
+          "p95": {
+            "gpu_span_ms": 3.9058,
+            "gpu_busy_ms": 4.1746799999999995,
+            "cpu_active_ms": 1.7420000000000009,
+            "draw": 2.50488,
+            "shadow": 1.21148,
+            "output_transform": 0.1178,
+            "bloom_composite": 0.09528,
+            "Bloom": 0.4774
+          },
+          "points": 4,
+          "draws": 3752
+        },
+        "D0": {
+          "p95": {
+            "gpu_span_ms": 3.32376,
+            "gpu_busy_ms": 3.9725599999999996,
+            "cpu_active_ms": 1.6348000000000003,
+            "OpaqueRecords": 1.57768,
+            "DeferredResolve": 0.24084,
+            "shadow": 1.15552,
+            "output_transform": 0.1138,
+            "DeferredBlend": 0.38236,
+            "bloom_composite": 0.09172,
+            "Bloom": 0.777,
+            "Deferred HDR copy": 0.04408,
+            "Deferred transparent draws": 0.15688
+          },
+          "points": 4,
+          "draws": 3753
+        },
+        "D1": {
+          "p95": {
+            "gpu_span_ms": 4.1628,
+            "gpu_busy_ms": 5.066559999999999,
+            "cpu_active_ms": 1.8402999999999992,
+            "OpaqueRecords": 1.5104,
+            "DeferredResolve": 0.48708,
+            "ao_evaluate": 0.14824,
+            "ao_resolve": 0.37268,
+            "ao_camera_depth": 0.44912,
+            "shadow": 1.21152,
+            "output_transform": 0.11324,
+            "DeferredBlend": 0.40344,
+            "bloom_composite": 0.09228,
+            "Bloom": 0.48119999999999996,
+            "Deferred HDR copy": 0.04476,
+            "Deferred transparent draws": 0.15912
+          },
+          "points": 4,
+          "draws": 4834
+        }
+      }
+    },
+    {
+      "order": "D1 D0 F0 F1",
+      "runs": {
+        "D1": {
+          "p95": {
+            "gpu_span_ms": 4.16576,
+            "gpu_busy_ms": 5.082120000000001,
+            "cpu_active_ms": 1.8754999999999988,
+            "OpaqueRecords": 1.57408,
+            "DeferredResolve": 0.48736,
+            "ao_evaluate": 0.14804,
+            "ao_resolve": 0.37232,
+            "ao_camera_depth": 0.45184,
+            "shadow": 1.21128,
+            "output_transform": 0.11304,
+            "DeferredBlend": 0.40212,
+            "bloom_composite": 0.09208,
+            "Bloom": 0.48191999999999996,
+            "Deferred HDR copy": 0.04476,
+            "Deferred transparent draws": 0.15672
+          },
+          "points": 4,
+          "draws": 4834
+        },
+        "D0": {
+          "p95": {
+            "gpu_span_ms": 3.31276,
+            "gpu_busy_ms": 3.8880000000000003,
+            "cpu_active_ms": 1.6658999999999988,
+            "OpaqueRecords": 1.61516,
+            "DeferredResolve": 0.24156,
+            "shadow": 1.18172,
+            "output_transform": 0.11508,
+            "DeferredBlend": 0.46952,
+            "bloom_composite": 0.09296,
+            "Bloom": 0.56708,
+            "Deferred HDR copy": 0.04408,
+            "Deferred transparent draws": 0.15968
+          },
+          "points": 4,
+          "draws": 3753
+        },
+        "F0": {
+          "p95": {
+            "gpu_span_ms": 3.85784,
+            "gpu_busy_ms": 4.128760000000001,
+            "cpu_active_ms": 1.7712000000000003,
+            "draw": 2.45692,
+            "shadow": 1.18996,
+            "output_transform": 0.11636,
+            "bloom_composite": 0.094,
+            "Bloom": 0.47831999999999997
+          },
+          "points": 4,
+          "draws": 3752
+        },
+        "F1": {
+          "p95": {
+            "gpu_span_ms": 4.62592,
+            "gpu_busy_ms": 5.284440000000001,
+            "cpu_active_ms": 2.013299999999999,
+            "draw": 2.78868,
+            "ao_evaluate": 0.1474,
+            "ao_resolve": 0.37284,
+            "ao_camera_depth": 0.527,
+            "shadow": 0.96728,
+            "output_transform": 0.11988,
+            "bloom_composite": 0.09776,
+            "Bloom": 0.48128
+          },
+          "points": 4,
+          "draws": 4833
+        }
+      }
+    },
+    {
+      "order": "F0 F1 D1 D0",
+      "runs": {
+        "F0": {
+          "p95": {
+            "gpu_span_ms": 3.82484,
+            "gpu_busy_ms": 4.09676,
+            "cpu_active_ms": 1.7533999999999992,
+            "draw": 2.4608,
+            "shadow": 1.18332,
+            "output_transform": 0.1188,
+            "bloom_composite": 0.09656,
+            "Bloom": 0.4764799999999999
+          },
+          "points": 4,
+          "draws": 3752
+        },
+        "F1": {
+          "p95": {
+            "gpu_span_ms": 4.70564,
+            "gpu_busy_ms": 5.361560000000002,
+            "cpu_active_ms": 2.0023999999999997,
+            "draw": 2.78204,
+            "ao_evaluate": 0.14924,
+            "ao_resolve": 0.37288,
+            "ao_camera_depth": 0.57488,
+            "shadow": 1.1808,
+            "output_transform": 0.12,
+            "bloom_composite": 0.09824,
+            "Bloom": 0.48172
+          },
+          "points": 4,
+          "draws": 4833
+        },
+        "D1": {
+          "p95": {
+            "gpu_span_ms": 4.036,
+            "gpu_busy_ms": 4.94432,
+            "cpu_active_ms": 1.8058000000000014,
+            "OpaqueRecords": 1.57428,
+            "DeferredResolve": 0.48684,
+            "ao_evaluate": 0.14988,
+            "ao_resolve": 0.37256,
+            "ao_camera_depth": 0.44672,
+            "shadow": 0.96608,
+            "output_transform": 0.11436,
+            "DeferredBlend": 0.40264,
+            "bloom_composite": 0.0932,
+            "Bloom": 0.48376000000000013,
+            "Deferred HDR copy": 0.04404,
+            "Deferred transparent draws": 0.15784
+          },
+          "points": 4,
+          "draws": 4834
+        },
+        "D0": {
+          "p95": {
+            "gpu_span_ms": 3.3184,
+            "gpu_busy_ms": 3.8938400000000004,
+            "cpu_active_ms": 1.7104,
+            "OpaqueRecords": 1.57116,
+            "DeferredResolve": 0.2418,
+            "shadow": 0.98708,
+            "output_transform": 0.11404,
+            "DeferredBlend": 0.49784,
+            "bloom_composite": 0.09176,
+            "Bloom": 0.77112,
+            "Deferred HDR copy": 0.04432,
+            "Deferred transparent draws": 0.16156
+          },
+          "points": 4,
+          "draws": 3753
+        }
+      }
+    }
+  ],
+  "reuse": [
+    {
+      "order": "D0 D1",
+      "runs": {
+        "D0": {
+          "p95": {
+            "gpu_span_ms": 10.70548,
+            "gpu_busy_ms": 10.98428,
+            "cpu_active_ms": 2.1866999999999983,
+            "OpaqueRecords": 5.47132,
+            "DeferredResolve": 0.17296,
+            "shadow": 5.16108,
+            "output_transform": 0.05848,
+            "DeferredBlend": 0.27364,
+            "Deferred HDR copy": 0.03904,
+            "Deferred transparent draws": 0.1482
+          },
+          "points": 59,
+          "draws": 5167
+        },
+        "D1": {
+          "p95": {
+            "gpu_span_ms": 10.78432,
+            "gpu_busy_ms": 11.251280000000001,
+            "cpu_active_ms": 2.145900000000001,
+            "OpaqueRecords": 5.36752,
+            "DeferredResolve": 0.24956,
+            "ao_evaluate": 0.12596,
+            "ao_resolve": 0.21052,
+            "shadow": 5.11896,
+            "output_transform": 0.05932,
+            "DeferredBlend": 0.2542,
+            "Deferred HDR copy": 0.03928,
+            "Deferred transparent draws": 0.13556
+          },
+          "points": 59,
+          "draws": 5169
+        }
+      }
+    },
+    {
+      "order": "D1 D0",
+      "runs": {
+        "D1": {
+          "p95": {
+            "gpu_span_ms": 10.77652,
+            "gpu_busy_ms": 11.24172,
+            "cpu_active_ms": 2.190800000000001,
+            "OpaqueRecords": 5.34452,
+            "DeferredResolve": 0.24588,
+            "ao_evaluate": 0.12676,
+            "ao_resolve": 0.21008,
+            "shadow": 5.14404,
+            "output_transform": 0.05736,
+            "DeferredBlend": 0.25764,
+            "Deferred HDR copy": 0.03932,
+            "Deferred transparent draws": 0.14248
+          },
+          "points": 59,
+          "draws": 5169
+        },
+        "D0": {
+          "p95": {
+            "gpu_span_ms": 10.71276,
+            "gpu_busy_ms": 10.98632,
+            "cpu_active_ms": 2.1545000000000005,
+            "OpaqueRecords": 5.52012,
+            "DeferredResolve": 0.17208,
+            "shadow": 5.14016,
+            "output_transform": 0.05848,
+            "DeferredBlend": 0.27656,
+            "Deferred HDR copy": 0.0394,
+            "Deferred transparent draws": 0.15184
+          },
+          "points": 59,
+          "draws": 5167
+        }
+      }
+    },
+    {
+      "order": "D0 D1",
+      "runs": {
+        "D0": {
+          "p95": {
+            "gpu_span_ms": 10.67288,
+            "gpu_busy_ms": 10.945240000000002,
+            "cpu_active_ms": 2.1842999999999986,
+            "OpaqueRecords": 5.48404,
+            "DeferredResolve": 0.17404,
+            "shadow": 5.1436,
+            "output_transform": 0.05944,
+            "DeferredBlend": 0.27512,
+            "Deferred HDR copy": 0.03928,
+            "Deferred transparent draws": 0.149
+          },
+          "points": 59,
+          "draws": 5167
+        },
+        "D1": {
+          "p95": {
+            "gpu_span_ms": 10.76376,
+            "gpu_busy_ms": 11.24004,
+            "cpu_active_ms": 2.1853000000000016,
+            "OpaqueRecords": 5.39368,
+            "DeferredResolve": 0.26624,
+            "ao_evaluate": 0.13132,
+            "ao_resolve": 0.23112,
+            "shadow": 5.09444,
+            "output_transform": 0.05868,
+            "DeferredBlend": 0.26024,
+            "Deferred HDR copy": 0.03924,
+            "Deferred transparent draws": 0.14272
+          },
+          "points": 59,
+          "draws": 5169
+        }
+      }
+    },
+    {
+      "order": "D1 D0",
+      "runs": {
+        "D1": {
+          "p95": {
+            "gpu_span_ms": 10.78668,
+            "gpu_busy_ms": 11.251919999999998,
+            "cpu_active_ms": 2.2326000000000015,
+            "OpaqueRecords": 5.37396,
+            "DeferredResolve": 0.26592,
+            "ao_evaluate": 0.1306,
+            "ao_resolve": 0.23164,
+            "shadow": 5.11084,
+            "output_transform": 0.05812,
+            "DeferredBlend": 0.25648,
+            "Deferred HDR copy": 0.0394,
+            "Deferred transparent draws": 0.14112
+          },
+          "points": 59,
+          "draws": 5169
+        },
+        "D0": {
+          "p95": {
+            "gpu_span_ms": 10.70796,
+            "gpu_busy_ms": 10.9924,
+            "cpu_active_ms": 2.153599999999999,
+            "OpaqueRecords": 5.54616,
+            "DeferredResolve": 0.17948,
+            "shadow": 5.10388,
+            "output_transform": 0.05888,
+            "DeferredBlend": 0.28812,
+            "Deferred HDR copy": 0.045,
+            "Deferred transparent draws": 0.1548
+          },
+          "points": 59,
+          "draws": 5167
+        }
+      }
+    },
+    {
+      "order": "D0 D1",
+      "runs": {
+        "D0": {
+          "p95": {
+            "gpu_span_ms": 10.6652,
+            "gpu_busy_ms": 10.938479999999998,
+            "cpu_active_ms": 2.1776999999999997,
+            "OpaqueRecords": 5.48684,
+            "DeferredResolve": 0.17112,
+            "shadow": 5.14088,
+            "output_transform": 0.05876,
+            "DeferredBlend": 0.27276,
+            "Deferred HDR copy": 0.03956,
+            "Deferred transparent draws": 0.15044
+          },
+          "points": 59,
+          "draws": 5167
+        },
+        "D1": {
+          "p95": {
+            "gpu_span_ms": 10.7892,
+            "gpu_busy_ms": 11.270799999999998,
+            "cpu_active_ms": 2.200199999999999,
+            "OpaqueRecords": 5.38868,
+            "DeferredResolve": 0.26808,
+            "ao_evaluate": 0.13228,
+            "ao_resolve": 0.23408,
+            "shadow": 5.05532,
+            "output_transform": 0.0586,
+            "DeferredBlend": 0.26488,
+            "Deferred HDR copy": 0.03904,
+            "Deferred transparent draws": 0.14448
+          },
+          "points": 59,
+          "draws": 5169
+        }
+      }
+    }
+  ]
+}

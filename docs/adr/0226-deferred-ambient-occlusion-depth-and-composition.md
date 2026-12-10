@@ -1,9 +1,9 @@
 # ADR 0226 — Deferred ambient occlusion depth and composition
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-10
 - **Deciders:** Atlantis maintainers
-- **Acceptance:** Pending joint human review
+- **Acceptance:** Maintainer acceptance confirmed 2026-12-10 for merged [PR #523](https://github.com/slmao/Atlantis/pull/523).
 - **Related Spec:** [Spec 0179](../specs/0179-windows-deferred-ambient-occlusion.md)
 
 ## Context

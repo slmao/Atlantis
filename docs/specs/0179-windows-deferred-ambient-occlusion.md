@@ -1,11 +1,11 @@
 # Spec 0179 — Windows Deferred ambient occlusion
 
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Codex
 - **Created:** 2026-12-10
 - **Parent:** [Plan 0175, Slice 3](../plans/0175-optional-deferred-rendering.md)
 - **Related Plan:** [Plan 0179](../plans/0179-windows-deferred-ambient-occlusion.md)
-- **Approval:** Pending joint human review
+- **Approval:** Maintainer approval confirmed 2026-12-10 for merged [PR #523](https://github.com/slmao/Atlantis/pull/523).
 - **Related ADR:** [ADR 0226](../adr/0226-deferred-ambient-occlusion-depth-and-composition.md)
 
 ## Summary
