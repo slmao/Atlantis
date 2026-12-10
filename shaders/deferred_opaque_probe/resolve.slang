@@ -126,7 +126,9 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
         float3 indirect = surface.materialVisibility * (diffuse + prefiltered * (f0 * dfg.x + dfg.y));
 #if PROBE_SCREEN_AO
         if (payload.a == 2.0) {
-            float visibility = visibilitySampler.SampleLevel(position.xy * resolve.inverseExtent, 0).r;
+            // Full-resolution visibility shares the GBuffer's pixel grid. Use its
+            // integer address so AO sampling does not change NDC rounding.
+            float visibility = visibilitySampler.Load(address).r;
             float diffuseVisibility = min(surface.materialVisibility, lerp(1.0, visibility, ATLANTIS_SCREEN_AO_STRENGTH));
             if (diffuseVisibility < surface.materialVisibility)
                 indirect += (diffuseVisibility - surface.materialVisibility) * diffuse;
