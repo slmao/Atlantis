@@ -1,5 +1,7 @@
 # Windows Deferred AO verification
 
+This is the archive for the original measured candidate. The subsequent [R3 precision correction](r3-precision.md) records the protected-term resolution and the current verification state.
+
 Code candidate `bdb44a018beb3e62116be1d646a52cb7a77d1714` against merged `80b0a8b6eeda6908efd1764dfc7880781eb2a066`. Windows Release Vulkan on the RX 7900 XT. [Spec 0179](../../specs/0179-windows-deferred-ambient-occlusion.md) · [Plan 0179](../../plans/0179-windows-deferred-ambient-occlusion.md) · [ADR 0226](../../adr/0226-deferred-ambient-occlusion-depth-and-composition.md).
 
 ## Locked images and depth

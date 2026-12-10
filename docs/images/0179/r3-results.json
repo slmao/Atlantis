@@ -1,0 +1,1526 @@
+{
+  "code_candidate": "fe02209677676a5e5fc606f9eddfefd32a61bb62",
+  "raw_capture_paths": "C:\\atl179-r3\\candidate",
+  "original_code_candidate": "bdb44a018beb3e62116be1d646a52cb7a77d1714",
+  "test_summaries": {
+    "headless_deferred": {
+      "path": "C:\\atl179-r3\\test-runtime-gpu.log",
+      "receipt": "110 assertions",
+      "exit_code": 0
+    },
+    "vulkan_three_color_and_budget": {
+      "path": "C:\\atl179-r3\\test-vulkan_backend-gpu.log",
+      "receipt": "128 assertions",
+      "exit_code": 0
+    },
+    "gpu_image_regression": {
+      "path": "C:\\atl179-r3\\test-image_regression-gpu.log",
+      "receipt": "159 passed",
+      "exit_code": 0
+    }
+  },
+  "protected_comparisons": {
+    "original": {
+      "terms": {
+        "sky": {
+          "pixels": 416187,
+          "different_hdr": 315,
+          "max_hdr": 0.00042724609375,
+          "different_rgb8": 19,
+          "max_rgb8": 1
+        },
+        "excluded": {
+          "pixels": 35094,
+          "different_hdr": 0,
+          "max_hdr": 0.0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "direct": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "passthrough": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "mirror": {
+          "pixels": 35214,
+          "different_hdr": 17,
+          "max_hdr": 0.0001220703125,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "emitter": {
+          "pixels": 33650,
+          "different_hdr": 2,
+          "max_hdr": 1.9073486328125e-06,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "main_d32_different": 0
+      },
+      "04": {
+        "sky": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "excluded": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "direct": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "passthrough": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "mirror": {
+          "pixels": 10607,
+          "different_hdr": 41,
+          "max_hdr": 3480.0,
+          "different_rgb8": 670,
+          "max_rgb8": 2
+        },
+        "emitter": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "main_d32_different": 0,
+        "04_highlight": {
+          "coordinate": [
+            1573,
+            189
+          ],
+          "off_hdr": [
+            19168.0,
+            3240.0,
+            164.25,
+            1.0
+          ],
+          "on_hdr": [
+            15688.0,
+            2652.0,
+            134.375,
+            1.0
+          ],
+          "off_rgb8": [
+            255,
+            255,
+            254
+          ],
+          "on_rgb8": [
+            255,
+            255,
+            254
+          ]
+        }
+      }
+    },
+    "terminal": {
+      "terms": {
+        "sky": {
+          "pixels": 416187,
+          "different_hdr": 315,
+          "max_hdr": 0.00042724609375,
+          "different_rgb8": 19,
+          "max_rgb8": 1
+        },
+        "excluded": {
+          "pixels": 35094,
+          "different_hdr": 0,
+          "max_hdr": 0.0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "direct": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "passthrough": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "mirror": {
+          "pixels": 35214,
+          "different_hdr": 17,
+          "max_hdr": 0.0001220703125,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "emitter": {
+          "pixels": 33650,
+          "different_hdr": 2,
+          "max_hdr": 1.9073486328125e-06,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "main_d32_different": 0
+      },
+      "04": {
+        "sky": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "excluded": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "direct": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "passthrough": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "mirror": {
+          "pixels": 10607,
+          "different_hdr": 41,
+          "max_hdr": 3480.0,
+          "different_rgb8": 670,
+          "max_rgb8": 2
+        },
+        "emitter": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "main_d32_different": 0,
+        "04_highlight": {
+          "coordinate": [
+            1573,
+            189
+          ],
+          "off_hdr": [
+            19168.0,
+            3240.0,
+            164.25,
+            1.0
+          ],
+          "on_hdr": [
+            15688.0,
+            2652.0,
+            134.375,
+            1.0
+          ],
+          "off_rgb8": [
+            255,
+            255,
+            254
+          ],
+          "on_rgb8": [
+            255,
+            255,
+            254
+          ]
+        }
+      }
+    },
+    "late": {
+      "terms": {
+        "sky": {
+          "pixels": 416187,
+          "different_hdr": 315,
+          "max_hdr": 0.00042724609375,
+          "different_rgb8": 19,
+          "max_rgb8": 1
+        },
+        "excluded": {
+          "pixels": 35094,
+          "different_hdr": 0,
+          "max_hdr": 0.0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "direct": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "passthrough": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "mirror": {
+          "pixels": 35214,
+          "different_hdr": 17,
+          "max_hdr": 0.0001220703125,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "emitter": {
+          "pixels": 33650,
+          "different_hdr": 2,
+          "max_hdr": 1.9073486328125e-06,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "main_d32_different": 0
+      },
+      "04": {
+        "sky": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "excluded": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "direct": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "passthrough": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "mirror": {
+          "pixels": 10607,
+          "different_hdr": 41,
+          "max_hdr": 3480.0,
+          "different_rgb8": 670,
+          "max_rgb8": 2
+        },
+        "emitter": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "main_d32_different": 0,
+        "04_highlight": {
+          "coordinate": [
+            1573,
+            189
+          ],
+          "off_hdr": [
+            19168.0,
+            3240.0,
+            164.25,
+            1.0
+          ],
+          "on_hdr": [
+            15688.0,
+            2652.0,
+            134.375,
+            1.0
+          ],
+          "off_rgb8": [
+            255,
+            255,
+            254
+          ],
+          "on_rgb8": [
+            255,
+            255,
+            254
+          ]
+        }
+      }
+    },
+    "split": {
+      "terms": {
+        "sky": {
+          "pixels": 416187,
+          "different_hdr": 315,
+          "max_hdr": 0.00042724609375,
+          "different_rgb8": 19,
+          "max_rgb8": 1
+        },
+        "excluded": {
+          "pixels": 35094,
+          "different_hdr": 0,
+          "max_hdr": 0.0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "direct": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "passthrough": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "mirror": {
+          "pixels": 35214,
+          "different_hdr": 17,
+          "max_hdr": 0.0001220703125,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "emitter": {
+          "pixels": 33650,
+          "different_hdr": 2,
+          "max_hdr": 1.9073486328125e-06,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "main_d32_different": 0
+      },
+      "04": {
+        "sky": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "excluded": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "direct": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "passthrough": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "mirror": {
+          "pixels": 10607,
+          "different_hdr": 41,
+          "max_hdr": 3480.0,
+          "different_rgb8": 670,
+          "max_rgb8": 2
+        },
+        "emitter": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "main_d32_different": 0,
+        "04_highlight": {
+          "coordinate": [
+            1573,
+            189
+          ],
+          "off_hdr": [
+            19168.0,
+            3240.0,
+            164.25,
+            1.0
+          ],
+          "on_hdr": [
+            15688.0,
+            2652.0,
+            134.375,
+            1.0
+          ],
+          "off_rgb8": [
+            255,
+            255,
+            254
+          ],
+          "on_rgb8": [
+            255,
+            255,
+            254
+          ]
+        }
+      }
+    },
+    "no-contraction": {
+      "terms": {
+        "sky": {
+          "pixels": 416187,
+          "different_hdr": 315,
+          "max_hdr": 0.00042724609375,
+          "different_rgb8": 19,
+          "max_rgb8": 1
+        },
+        "excluded": {
+          "pixels": 35094,
+          "different_hdr": 0,
+          "max_hdr": 0.0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "direct": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "passthrough": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "mirror": {
+          "pixels": 35214,
+          "different_hdr": 17,
+          "max_hdr": 0.0001220703125,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "emitter": {
+          "pixels": 33650,
+          "different_hdr": 2,
+          "max_hdr": 1.9073486328125e-06,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "main_d32_different": 0
+      },
+      "04": {
+        "sky": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "excluded": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "direct": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "passthrough": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "mirror": {
+          "pixels": 10607,
+          "different_hdr": 41,
+          "max_hdr": 3480.0,
+          "different_rgb8": 670,
+          "max_rgb8": 2
+        },
+        "emitter": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "main_d32_different": 0,
+        "04_highlight": {
+          "coordinate": [
+            1573,
+            189
+          ],
+          "off_hdr": [
+            19168.0,
+            3240.0,
+            164.25,
+            1.0
+          ],
+          "on_hdr": [
+            15688.0,
+            2652.0,
+            134.375,
+            1.0
+          ],
+          "off_rgb8": [
+            255,
+            255,
+            254
+          ],
+          "on_rgb8": [
+            255,
+            255,
+            254
+          ]
+        }
+      }
+    },
+    "texel": {
+      "terms": {
+        "sky": {
+          "pixels": 416187,
+          "different_hdr": 0,
+          "max_hdr": 0.0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "excluded": {
+          "pixels": 35094,
+          "different_hdr": 0,
+          "max_hdr": 0.0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "direct": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "passthrough": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "mirror": {
+          "pixels": 35214,
+          "different_hdr": 0,
+          "max_hdr": 0.0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "emitter": {
+          "pixels": 33650,
+          "different_hdr": 0,
+          "max_hdr": 0.0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "main_d32_different": 0
+      },
+      "04": {
+        "sky": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "excluded": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "direct": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "passthrough": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "mirror": {
+          "pixels": 10607,
+          "different_hdr": 0,
+          "max_hdr": 0.0,
+          "different_rgb8": 109,
+          "max_rgb8": 1
+        },
+        "emitter": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "main_d32_different": 0,
+        "04_highlight": {
+          "coordinate": [
+            1573,
+            189
+          ],
+          "off_hdr": [
+            19168.0,
+            3240.0,
+            164.25,
+            1.0
+          ],
+          "on_hdr": [
+            19168.0,
+            3240.0,
+            164.25,
+            1.0
+          ],
+          "off_rgb8": [
+            255,
+            255,
+            254
+          ],
+          "on_rgb8": [
+            255,
+            255,
+            254
+          ]
+        }
+      }
+    },
+    "fused": {
+      "terms": {
+        "sky": {
+          "pixels": 416187,
+          "different_hdr": 0,
+          "max_hdr": 0.0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "excluded": {
+          "pixels": 35094,
+          "different_hdr": 0,
+          "max_hdr": 0.0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "direct": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "passthrough": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "mirror": {
+          "pixels": 35214,
+          "different_hdr": 0,
+          "max_hdr": 0.0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "emitter": {
+          "pixels": 33650,
+          "different_hdr": 0,
+          "max_hdr": 0.0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "main_d32_different": 0
+      },
+      "04": {
+        "sky": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "excluded": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "direct": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "passthrough": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "mirror": {
+          "pixels": 10607,
+          "different_hdr": 0,
+          "max_hdr": 0.0,
+          "different_rgb8": 109,
+          "max_rgb8": 1
+        },
+        "emitter": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "main_d32_different": 0,
+        "04_highlight": {
+          "coordinate": [
+            1573,
+            189
+          ],
+          "off_hdr": [
+            19168.0,
+            3240.0,
+            164.25,
+            1.0
+          ],
+          "on_hdr": [
+            19168.0,
+            3240.0,
+            164.25,
+            1.0
+          ],
+          "off_rgb8": [
+            255,
+            255,
+            254
+          ],
+          "on_rgb8": [
+            255,
+            255,
+            254
+          ]
+        }
+      }
+    },
+    "candidate": {
+      "terms": {
+        "sky": {
+          "pixels": 416187,
+          "different_hdr": 0,
+          "max_hdr": 0.0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "excluded": {
+          "pixels": 35094,
+          "different_hdr": 0,
+          "max_hdr": 0.0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "direct": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "passthrough": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "mirror": {
+          "pixels": 35214,
+          "different_hdr": 0,
+          "max_hdr": 0.0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "emitter": {
+          "pixels": 33650,
+          "different_hdr": 0,
+          "max_hdr": 0.0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "main_d32_different": 0
+      },
+      "04": {
+        "sky": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "excluded": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "direct": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "passthrough": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "mirror": {
+          "pixels": 10607,
+          "different_hdr": 0,
+          "max_hdr": 0.0,
+          "different_rgb8": 109,
+          "max_rgb8": 1
+        },
+        "emitter": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "main_d32_different": 0,
+        "04_highlight": {
+          "coordinate": [
+            1573,
+            189
+          ],
+          "off_hdr": [
+            19168.0,
+            3240.0,
+            164.25,
+            1.0
+          ],
+          "on_hdr": [
+            19168.0,
+            3240.0,
+            164.25,
+            1.0
+          ],
+          "off_rgb8": [
+            255,
+            255,
+            254
+          ],
+          "on_rgb8": [
+            255,
+            255,
+            254
+          ]
+        }
+      },
+      "emission": {
+        "sky": {
+          "pixels": 416187,
+          "different_hdr": 0,
+          "max_hdr": 0.0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "excluded": {
+          "pixels": 35094,
+          "different_hdr": 0,
+          "max_hdr": 0.0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "direct": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "passthrough": {
+          "pixels": 0,
+          "different_hdr": 0,
+          "max_hdr": 0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "mirror": {
+          "pixels": 35214,
+          "different_hdr": 0,
+          "max_hdr": 0.0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "emitter": {
+          "pixels": 33650,
+          "different_hdr": 0,
+          "max_hdr": 0.0,
+          "different_rgb8": 0,
+          "max_rgb8": 0
+        },
+        "main_d32_different": 0
+      }
+    }
+  },
+  "locked": {
+    "03": {
+      "off_matches_rgb8": true,
+      "off_matches_hdr": true,
+      "hashes": {
+        "old_D32": "f31bd055b053faac4ad7e5310fb7ab80bff0dede80d2497a40c2e0ce8562451d",
+        "off_D32": "f31bd055b053faac4ad7e5310fb7ab80bff0dede80d2497a40c2e0ce8562451d",
+        "on_D32": "f31bd055b053faac4ad7e5310fb7ab80bff0dede80d2497a40c2e0ce8562451d",
+        "old_visibility": "f58f24661e9acf82aa5faf5844991145dd0cb8eb146f0cfc9eab926a995ec92a",
+        "new_visibility": "f58f24661e9acf82aa5faf5844991145dd0cb8eb146f0cfc9eab926a995ec92a"
+      },
+      "samples": {
+        "planter": {
+          "forward-off": 0.01148383958578477,
+          "forward-on": 0.008592252944981556,
+          "deferred-off": 0.011483161868667015,
+          "deferred-on": 0.008592059327053547,
+          "forward_drop_pct": 25.179615399561605,
+          "deferred_drop_pct": 25.176885727807587
+        },
+        "second-planter": {
+          "forward-off": 0.09339540063129705,
+          "forward-on": 0.09084794820745587,
+          "deferred-off": 0.09331194950343366,
+          "deferred-on": 0.09076574601413959,
+          "forward_drop_pct": 2.727599439182149,
+          "deferred_drop_pct": 2.7287003463585147
+        },
+        "sunlit-paving": {
+          "forward-off": 0.25793501786665485,
+          "forward-on": 0.25793501786665485,
+          "deferred-off": 0.2576623564182628,
+          "deferred-on": 0.2576623564182628,
+          "forward_drop_pct": 0.0,
+          "deferred_drop_pct": 0.0
+        }
+      }
+    },
+    "04": {
+      "off_matches_rgb8": true,
+      "off_matches_hdr": true,
+      "hashes": {
+        "old_D32": "ac89ca3cb342618c4a52ccd8e2ada81754bb19499615b22ec69ad968a5bccf47",
+        "off_D32": "ac89ca3cb342618c4a52ccd8e2ada81754bb19499615b22ec69ad968a5bccf47",
+        "on_D32": "ac89ca3cb342618c4a52ccd8e2ada81754bb19499615b22ec69ad968a5bccf47",
+        "old_visibility": "64e9de9960b2b713a351994523500a332b3173393bc9fd5ce0dc0123969404ce",
+        "new_visibility": "64e9de9960b2b713a351994523500a332b3173393bc9fd5ce0dc0123969404ce"
+      },
+      "samples": {
+        "center-stool": {
+          "forward-off": 0.2792907676320945,
+          "forward-on": 0.26744858350330974,
+          "deferred-off": 0.27927026408153216,
+          "deferred-on": 0.26743546910027566,
+          "forward_drop_pct": 4.240091510788591,
+          "deferred_drop_pct": 4.237756934193815
+        },
+        "left-stool": {
+          "forward-off": 0.25811278601932275,
+          "forward-on": 0.25009180375157364,
+          "deferred-off": 0.25812253422016174,
+          "deferred-on": 0.25010580195824095,
+          "forward_drop_pct": 3.1075493746166583,
+          "deferred_drop_pct": 3.105785508476
+        },
+        "open-floor": {
+          "forward-off": 0.3163057324408558,
+          "forward-on": 0.3163057324408558,
+          "deferred-off": 0.31624942122775446,
+          "deferred-on": 0.31624942122775446,
+          "forward_drop_pct": 0.0,
+          "deferred_drop_pct": 0.0
+        }
+      }
+    },
+    "isolated_capture_path": "C:\\atl179-r3\\candidate\\04-deferred-on-capture\\isolated.png",
+    "emission-isolated": {
+      "expected_pixel_count": 33650,
+      "hdr_matches_exactly": true,
+      "isolated_term_matches_payload": true
+    },
+    "point-resolve": {
+      "event": 33410,
+      "draws": 1,
+      "inputs": [
+        {
+          "binding": 0,
+          "id": "ResourceId::9615",
+          "name": "opaque_surface",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1280,
+            720
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::9619",
+          "name": "opaque_shading",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1280,
+            720
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::9623",
+          "name": "opaque_payload",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1280,
+            720
+          ]
+        },
+        {
+          "binding": 3,
+          "id": "ResourceId::9611",
+          "name": "deferred_depth",
+          "format": "D32",
+          "size": [
+            1280,
+            720
+          ]
+        },
+        {
+          "binding": 4,
+          "id": "ResourceId::118",
+          "name": "shadow_map",
+          "format": "D32",
+          "size": [
+            1024,
+            1024
+          ]
+        },
+        {
+          "binding": 5,
+          "id": "ResourceId::6706",
+          "name": "point-shadow-atlas",
+          "format": "D32",
+          "size": [
+            1536,
+            1024
+          ]
+        },
+        {
+          "binding": 6,
+          "id": "ResourceId::3260",
+          "name": "environment_prefiltered",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            256,
+            256
+          ]
+        },
+        {
+          "binding": 7,
+          "id": "ResourceId::3264",
+          "name": "environment_dfg_lut",
+          "format": "R16G16_FLOAT",
+          "size": [
+            128,
+            128
+          ]
+        },
+        {
+          "binding": 8,
+          "id": "ResourceId::9636",
+          "name": "ao_visibility",
+          "format": "R8G8B8A8_UNORM",
+          "size": [
+            1280,
+            720
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "id": "ResourceId::8290",
+          "name": "hdr_color",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1280,
+            720
+          ],
+          "file": "opaque-0.raw",
+          "sha256": "21d86d0e1176d22bb1b19a162cef5097f236422194dd31f300a35981e91688ab"
+        }
+      ],
+      "depth_write": false
+    }
+  },
+  "gpu_program": {
+    "atl179-evidence-04-deferred-off": {
+      "event": 22789,
+      "textures": {
+        "environment_prefiltered": {
+          "format": "R16G16B16A16_FLOAT",
+          "max_channels": [
+            464.25,
+            509.5,
+            524.5,
+            1.0
+          ]
+        },
+        "environment_dfg_lut": {
+          "format": "R16G16_FLOAT",
+          "max_channels": [
+            1.0,
+            0.8642578125
+          ]
+        }
+      },
+      "ndc_native": [
+        "\ts_wqm_b64 exec, exec                    ;  befe1d7e",
+        "\ts_getpc_b64 s[8:9]                      ;  be884700",
+        "\ts_mov_b32 s34, s19                      ;  bea20013",
+        "\ts_mov_b32 s35, s9                       ;  bea30009",
+        "\tv_cvt_i32_f32_e32 v0, v2                ;  7e001102",
+        "\ts_load_b256 s[20:27], s[34:35], 0x70    ;  f40c0511 f8000070",
+        "\tv_cvt_i32_f32_e32 v1, v3                ;  7e021103",
+        "\ts_load_b128 s[36:39], s[34:35], null    ;  f4080911 f8000000",
+        "\tv_add_f32_e64 v8, s17, s17              ;  d5030008 02002211",
+        "\tv_add_f32_e64 v9, s18, s18              ;  d5030009 02002412",
+        "\ts_mov_b64 s[8:9], exec                  ;  be88017e",
+        "\ts_delay_alu instid0(VALU_DEP_2) | instskip(NEXT) | instid1(VALU_DEP_2) ;  bf870112",
+        "\tv_fma_f32 v12, v8, v2, -1.0             ;  d613000c 03ce0508",
+        "\tv_fma_f32 v13, v9, v3, -1.0             ;  d613000d 03ce0709",
+        "\ts_waitcnt lgkmcnt(0)                    ;  bf89fc07",
+        "\timage_load v[4:7], v[0:1], s[20:27] dmask:0xf dim:SQ_RSRC_IMG_2D unorm ;  f0000f84 00050400"
+      ]
+    },
+    "atl179-evidence-04-deferred-on": {
+      "event": 27150,
+      "textures": {
+        "environment_prefiltered": {
+          "format": "R16G16B16A16_FLOAT",
+          "max_channels": [
+            464.25,
+            509.5,
+            524.5,
+            1.0
+          ]
+        },
+        "environment_dfg_lut": {
+          "format": "R16G16_FLOAT",
+          "max_channels": [
+            1.0,
+            0.8642578125
+          ]
+        }
+      },
+      "ndc_native": [
+        "\ts_wqm_b64 exec, exec                    ;  befe1d7e",
+        "\ts_getpc_b64 s[8:9]                      ;  be884700",
+        "\ts_mov_b32 s34, s19                      ;  bea20013",
+        "\ts_mov_b32 s35, s9                       ;  bea30009",
+        "\tv_cvt_i32_f32_e32 v0, v2                ;  7e001102",
+        "\ts_load_b256 s[20:27], s[34:35], 0x70    ;  f40c0511 f8000070",
+        "\tv_cvt_i32_f32_e32 v1, v3                ;  7e021103",
+        "\ts_load_b128 s[36:39], s[34:35], null    ;  f4080911 f8000000",
+        "\tv_mul_f32_e32 v15, s17, v2              ;  101e0411",
+        "\tv_mul_f32_e32 v16, s18, v3              ;  10200612",
+        "\ts_mov_b64 s[8:9], exec                  ;  be88017e",
+        "\ts_delay_alu instid0(VALU_DEP_2) | instskip(NEXT) | instid1(VALU_DEP_2) ;  bf870112",
+        "\tv_fma_f32 v12, v15, 2.0, -1.0           ;  d613000c 03cde90f",
+        "\tv_fma_f32 v13, v16, 2.0, -1.0           ;  d613000d 03cde910",
+        "\ts_waitcnt lgkmcnt(0)                    ;  bf89fc07",
+        "\timage_load v[4:7], v[0:1], s[20:27] dmask:0xf dim:SQ_RSRC_IMG_2D unorm ;  f0000f84 00050400"
+      ]
+    },
+    "candidate-04-deferred-on": {
+      "event": 27150,
+      "textures": {
+        "environment_prefiltered": {
+          "format": "R16G16B16A16_FLOAT",
+          "max_channels": [
+            464.25,
+            509.5,
+            524.5,
+            1.0
+          ]
+        },
+        "environment_dfg_lut": {
+          "format": "R16G16_FLOAT",
+          "max_channels": [
+            1.0,
+            0.8642578125
+          ]
+        }
+      },
+      "ndc_native": [
+        "\ts_wqm_b64 exec, exec                    ;  befe1d7e",
+        "\ts_getpc_b64 s[8:9]                      ;  be884700",
+        "\ts_mov_b32 s34, s19                      ;  bea20013",
+        "\ts_mov_b32 s35, s9                       ;  bea30009",
+        "\tv_cvt_i32_f32_e32 v15, v2               ;  7e1e1102",
+        "\ts_load_b256 s[20:27], s[34:35], 0x70    ;  f40c0511 f8000070",
+        "\tv_cvt_i32_f32_e32 v16, v3               ;  7e201103",
+        "\ts_load_b128 s[36:39], s[34:35], null    ;  f4080911 f8000000",
+        "\tv_add_f32_e64 v0, s17, s17              ;  d5030000 02002211",
+        "\tv_add_f32_e64 v1, s18, s18              ;  d5030001 02002412",
+        "\ts_mov_b64 s[8:9], exec                  ;  be88017e",
+        "\ts_delay_alu instid0(VALU_DEP_2) | instskip(NEXT) | instid1(VALU_DEP_2) ;  bf870112",
+        "\tv_fma_f32 v12, v0, v2, -1.0             ;  d613000c 03ce0500",
+        "\tv_fma_f32 v13, v1, v3, -1.0             ;  d613000d 03ce0701",
+        "\ts_waitcnt lgkmcnt(0)                    ;  bf89fc07",
+        "\timage_load v[4:7], v[15:16], s[20:27] dmask:0xf dim:SQ_RSRC_IMG_2D unorm ;  f0000f84 0005040f"
+      ]
+    },
+    "candidate-emission-deferred-on": {
+      "event": 184,
+      "textures": {
+        "environment_prefiltered": {
+          "format": "R16G16B16A16_FLOAT",
+          "max_channels": [
+            0,
+            0,
+            0,
+            1.0
+          ]
+        },
+        "environment_dfg_lut": {
+          "format": "R16G16_FLOAT",
+          "max_channels": [
+            1.0,
+            0.8642578125
+          ]
+        }
+      },
+      "ndc_native": [
+        "\ts_wqm_b64 exec, exec                    ;  befe1d7e",
+        "\ts_getpc_b64 s[8:9]                      ;  be884700",
+        "\ts_mov_b32 s34, s19                      ;  bea20013",
+        "\ts_mov_b32 s35, s9                       ;  bea30009",
+        "\tv_cvt_i32_f32_e32 v15, v2               ;  7e1e1102",
+        "\ts_load_b256 s[20:27], s[34:35], 0x70    ;  f40c0511 f8000070",
+        "\tv_cvt_i32_f32_e32 v16, v3               ;  7e201103",
+        "\ts_load_b128 s[36:39], s[34:35], null    ;  f4080911 f8000000",
+        "\tv_add_f32_e64 v0, s17, s17              ;  d5030000 02002211",
+        "\tv_add_f32_e64 v1, s18, s18              ;  d5030001 02002412",
+        "\ts_mov_b64 s[8:9], exec                  ;  be88017e",
+        "\ts_delay_alu instid0(VALU_DEP_2) | instskip(NEXT) | instid1(VALU_DEP_2) ;  bf870112",
+        "\tv_fma_f32 v12, v0, v2, -1.0             ;  d613000c 03ce0500",
+        "\tv_fma_f32 v13, v1, v3, -1.0             ;  d613000d 03ce0701",
+        "\ts_waitcnt lgkmcnt(0)                    ;  bf89fc07",
+        "\timage_load v[4:7], v[15:16], s[20:27] dmask:0xf dim:SQ_RSRC_IMG_2D unorm ;  f0000f84 0005040f"
+      ]
+    }
+  },
+  "shader_digests": [
+    {
+      "file": "deferred_resolve_0.frag.spv",
+      "before": "4DE46188E6B8D7154AFADD76F4FE9632E0789F4D31CFA8BAE212C99239836207",
+      "after": "4DE46188E6B8D7154AFADD76F4FE9632E0789F4D31CFA8BAE212C99239836207",
+      "equal": true
+    },
+    {
+      "file": "deferred_resolve_0.vert.spv",
+      "before": "EB7B459E7D6FA67EC060A6DEC353F9DE78B36E51517CD546B2A7E7816469C0E5",
+      "after": "EB7B459E7D6FA67EC060A6DEC353F9DE78B36E51517CD546B2A7E7816469C0E5",
+      "equal": true
+    },
+    {
+      "file": "deferred_resolve_1.frag.spv",
+      "before": "CA5DE86F9E7C91656E69F28703D807F4CD0C36A5174A60EC426A19D45ED24CAA",
+      "after": "CA5DE86F9E7C91656E69F28703D807F4CD0C36A5174A60EC426A19D45ED24CAA",
+      "equal": true
+    },
+    {
+      "file": "deferred_resolve_1.vert.spv",
+      "before": "EB7B459E7D6FA67EC060A6DEC353F9DE78B36E51517CD546B2A7E7816469C0E5",
+      "after": "EB7B459E7D6FA67EC060A6DEC353F9DE78B36E51517CD546B2A7E7816469C0E5",
+      "equal": true
+    },
+    {
+      "file": "deferred_resolve_2.frag.spv",
+      "before": "C9D2369200C12F230E7737CA61F05D0217DE95A9FCA67BD0506AB45C1DD08D1A",
+      "after": "C9D2369200C12F230E7737CA61F05D0217DE95A9FCA67BD0506AB45C1DD08D1A",
+      "equal": true
+    },
+    {
+      "file": "deferred_resolve_2.vert.spv",
+      "before": "EB7B459E7D6FA67EC060A6DEC353F9DE78B36E51517CD546B2A7E7816469C0E5",
+      "after": "EB7B459E7D6FA67EC060A6DEC353F9DE78B36E51517CD546B2A7E7816469C0E5",
+      "equal": true
+    },
+    {
+      "file": "deferred_resolve_3.frag.spv",
+      "before": "BD0CE600545144B93176D8EF36A735CF896B9C4B934B0C8E0425D921395EEE43",
+      "after": "BD0CE600545144B93176D8EF36A735CF896B9C4B934B0C8E0425D921395EEE43",
+      "equal": true
+    },
+    {
+      "file": "deferred_resolve_3.vert.spv",
+      "before": "EB7B459E7D6FA67EC060A6DEC353F9DE78B36E51517CD546B2A7E7816469C0E5",
+      "after": "EB7B459E7D6FA67EC060A6DEC353F9DE78B36E51517CD546B2A7E7816469C0E5",
+      "equal": true
+    },
+    {
+      "file": "deferred_resolve_5.frag.spv",
+      "before": "44B39CA15ACAE1CB4267525210E82A7120D687D0A11953E6EAEFBBBF1E70A102",
+      "after": "3D5415DCEC6C76E90AA4B739B8AB4EE8DB8790E65CF3B10058A80F0D9CAA6049",
+      "equal": false
+    },
+    {
+      "file": "deferred_resolve_5.vert.spv",
+      "before": "EB7B459E7D6FA67EC060A6DEC353F9DE78B36E51517CD546B2A7E7816469C0E5",
+      "after": "EB7B459E7D6FA67EC060A6DEC353F9DE78B36E51517CD546B2A7E7816469C0E5",
+      "equal": true
+    },
+    {
+      "file": "deferred_resolve_7.frag.spv",
+      "before": "51EFCB9336CC07346CFCCB1339E1E9B82AC3D657077C2339935393DC08E1D934",
+      "after": "8B9F13ABEE4CBD9D3340431D0A2D9EFDF2DCE552E49EB31BF1CB836379FCD06C",
+      "equal": false
+    },
+    {
+      "file": "deferred_resolve_7.vert.spv",
+      "before": "EB7B459E7D6FA67EC060A6DEC353F9DE78B36E51517CD546B2A7E7816469C0E5",
+      "after": "EB7B459E7D6FA67EC060A6DEC353F9DE78B36E51517CD546B2A7E7816469C0E5",
+      "equal": true
+    }
+  ],
+  "gate_applicability_only": {
+    "applies": true,
+    "matched": [
+      "shaders/deferred_opaque_probe/resolve.slang",
+      "src/renderer/include/atlantis/renderer/renderer.h",
+      "src/renderer/src/deferred_opaque_probe.cpp",
+      "src/renderer/src/deferred_opaque_probe.h",
+      "src/renderer/src/renderer.cpp",
+      "src/runtime/deferred_frame_shaders.cmake",
+      "src/runtime/include/atlantis/runtime/runtime_application.h",
+      "src/runtime/src/deferred_frame.cpp",
+      "src/runtime/src/frame_capture.cpp",
+      "src/runtime/src/runtime_application.cpp"
+    ]
+  },
+  "pure_emission_fixture": {
+    "on": {
+      "source": "C:\\atl179-build\\ao0179\\emission-on\\fixture.scene.txt",
+      "artifact": "C:\\atl179-build\\ao0179\\emission-on\\fixture.ascene",
+      "sha256": "a3623aeb0cddf1c2f5f3a5dff12cf1fcadc8eed4cc15ee119ea5790e87a505a6"
+    },
+    "off": {
+      "source": "C:\\atl179-build\\ao0179\\emission-off\\fixture.scene.txt",
+      "artifact": "C:\\atl179-build\\ao0179\\emission-off\\fixture.ascene",
+      "sha256": "d97bdf197f4eedf18baea09881cba5484e5d2793454f12a08068ebef50785e89"
+    }
+  },
+  "native_default_forward": {
+    "day-corner": {
+      "equal": true,
+      "files": [
+        "C:\\atl179-r3\\candidate\\native\\day-corner-baseline\\shot.png",
+        "C:\\atl179-r3\\candidate\\native\\day-corner-candidate\\shot.png"
+      ]
+    },
+    "day-terrace": {
+      "equal": true,
+      "files": [
+        "C:\\atl179-r3\\candidate\\native\\day-terrace-baseline\\shot.png",
+        "C:\\atl179-r3\\candidate\\native\\day-terrace-candidate\\shot.png"
+      ]
+    },
+    "direct-only": {
+      "equal": false,
+      "files": [
+        "C:\\atl179-r3\\candidate\\native\\direct-only-deferred-off\\shot.png",
+        "C:\\atl179-r3\\candidate\\native\\direct-only-deferred-on\\shot.png"
+      ]
+    }
+  },
+  "direct_only_retry": {
+    "initial_diff_pixel_xy": [
+      1157,
+      227
+    ],
+    "initial_off_rgba": [
+      78,
+      62,
+      43,
+      255
+    ],
+    "initial_on_rgba": [
+      72,
+      59,
+      44,
+      255
+    ],
+    "independent_repeat_matches_rgb8": true,
+    "live_hdr_opaque_and_output_input_exact": true,
+    "main_d32_exact": true,
+    "off_capture": "C:\\atl179-r3\\candidate\\direct-retry\\direct-deferred-off-capture\\frame.rdc",
+    "on_capture": "C:\\atl179-r3\\candidate\\direct-retry\\direct-deferred-on-capture\\frame.rdc"
+  }
+}
