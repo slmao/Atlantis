@@ -332,6 +332,16 @@ struct RuntimeSmokeTestAccess {
                       app.temporal_.previousClip, app.temporal_.sample, app.temporal_.next};
   }
 
+  [[nodiscard]] static auto captureAtExtent(RuntimeApplication& app, const std::string& output, rhi::Extent2D extent) {
+    // Exercise the isolated transaction at a different size without resizing
+    // the live viewport or assigning a different temporal context.
+    const auto liveExtent = app.lastSeenExtent_;
+    app.lastSeenExtent_ = extent;
+    auto captured = app.captureImage(output);
+    app.lastSeenExtent_ = liveExtent;
+    return captured;
+  }
+
   static void refuseIsolatedAllocation(RuntimeApplication& app, const std::string& output) {
     const auto room = app.deferredLiveBytes_;
     app.deferredLiveBytes_ = RuntimeApplication::kDeferredPeakBudget;
@@ -1567,7 +1577,7 @@ TEST_CASE("Deferred TAA captures preserve live history and the next viewport fra
   REQUIRE(result.isOk());
   auto app = std::move(result.value());
   FakeOverlay overlay;
-  overlay.extent = {640, 360};
+  overlay.extent = {960, 540};
   REQUIRE(app.attachOverlay(overlay, overlayShaders()).isOk());
   const auto frameAfter = [&](bool capture) {
     RuntimeSmokeTestAccess::disableTemporalCamera(app);
@@ -1581,7 +1591,10 @@ TEST_CASE("Deferred TAA captures preserve live history and the next viewport fra
     app.runFrame();
     const auto stamp = RuntimeSmokeTestAccess::historyStamp(app);
     if (capture) {
-      REQUIRE(app.captureImage((dir / "cold.png").string()).isOk());
+      const auto isolated = RuntimeSmokeTestAccess::captureAtExtent(app, (dir / "cold.png").string(), {640, 360});
+      REQUIRE(isolated.isOk());
+      CHECK(isolated.value().width == 640);
+      CHECK(isolated.value().height == 360);
       CHECK(RuntimeSmokeTestAccess::historyStamp(app) == stamp);
       RuntimeSmokeTestAccess::refuseIsolatedAllocation(app, (dir / "refused.png").string());
       CHECK(RuntimeSmokeTestAccess::historyStamp(app) == stamp);
