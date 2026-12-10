@@ -59,7 +59,7 @@ The independent default Forward Windows gate returned **FAIL**, exit 4, after it
 
 ## Review
 
-The user confirmed the published 02, 04 and 48-light image comparisons on December 10, 2026. The implementation PR records the human image review as passed. Disposition of the Windows formal gate FAIL still requires a maintainer decision.
+The user confirmed the published 02, 04 and 48-light image comparisons on December 10, 2026. The implementation PR records the human image review as passed. The project owner accepted the archived Windows formal gate overage for [#522](https://github.com/slmao/Atlantis/pull/522). The formal verdict remains FAIL, exit 4.
 
 ## Continued Windows verification
 
