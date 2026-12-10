@@ -394,6 +394,7 @@ struct RuntimeSmokeTestAccess {
     CHECK_FALSE(app.windowHandle());
     auto captured = readTarget(app, color);
     if (requestTaa) {
+      const auto candidateWithOneHistory = app.deferredLive_.imageBytes + app.temporal_.historyBytes / 2;
       cameraSettings.screenSpaceDiffuseGi = true;
       app.temporal_.valid = true;
       app.temporal_.sample = 7;
@@ -403,6 +404,23 @@ struct RuntimeSmokeTestAccess {
       CHECK_FALSE(app.temporal_.history[0]);
       CHECK_FALSE(app.temporal_.history[1]);
       CHECK_FALSE(app.fallbackMaterial_->deferredPipeline());
+
+      // Leave enough room for the Deferred attachments and the first history.
+      const auto ordinaryDepth = app.ordinaryDepthBytes_;
+      app.ordinaryDepthBytes_ = RuntimeApplication::kDeferredPeakBudget - candidateWithOneHistory;
+      cameraSettings.screenSpaceDiffuseGi = false;
+      CHECK_FALSE(app.prepareDeferredLive(cameraSettings, extent, items, 0, false, false, matrices.value()));
+      CHECK_FALSE(app.deferredLive_.resolve);
+      CHECK_FALSE(app.temporal_.history[0]);
+      CHECK_FALSE(app.temporal_.history[1]);
+      CHECK_FALSE(app.fallbackMaterial_->deferredPipeline());
+
+      app.ordinaryDepthBytes_ = ordinaryDepth;
+      ++app.sceneGeneration_;
+      REQUIRE(app.prepareDeferredLive(cameraSettings, extent, items, 0, false, false, matrices.value()));
+      CHECK_FALSE(app.temporal_.valid);
+      CHECK(app.temporal_.sample == 0);
+      CHECK(app.fallbackMaterial_->deferredPipeline());
     }
     return captured;
   }
