@@ -43,6 +43,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -306,6 +307,39 @@ struct RuntimeSmokeTestAccess {
   }
 
 #ifdef ATLANTIS_DEFERRED_FRAME
+  [[nodiscard]] static connection::ViewportCamera enableTemporalCamera(RuntimeApplication& app) {
+    const auto camera = collectActiveCamera(*app.scene_);
+    REQUIRE(camera);
+    REQUIRE(app.scene_->activeCamera);
+    auto settings = camera->camera;
+    settings.temporalAntialiasing = true;
+    REQUIRE(app.scene_->world.set(*app.scene_->activeCamera, settings).isOk());
+    return {camera->worldMatrix, settings.fovYRadians, settings.nearZ, settings.farZ};
+  }
+
+  static void disableTemporalCamera(RuntimeApplication& app) {
+    const auto camera = collectActiveCamera(*app.scene_);
+    REQUIRE(camera);
+    auto settings = camera->camera;
+    settings.temporalAntialiasing = false;
+    REQUIRE(app.scene_->world.set(*app.scene_->activeCamera, settings).isOk());
+  }
+
+  [[nodiscard]] static auto historyStamp(const RuntimeApplication& app) {
+    REQUIRE(app.deferredLive_.resolve);
+    REQUIRE(app.temporal_.valid);
+    return std::tuple{app.temporal_.history[0].get(), app.temporal_.history[1].get(),
+                      app.temporal_.previousClip, app.temporal_.sample, app.temporal_.next};
+  }
+
+  static void refuseIsolatedAllocation(RuntimeApplication& app, const std::string& output) {
+    const auto room = app.deferredLiveBytes_;
+    app.deferredLiveBytes_ = RuntimeApplication::kDeferredPeakBudget;
+    const auto result = app.captureImage(output);
+    app.deferredLiveBytes_ = room;
+    REQUIRE(result.isErr());
+  }
+
   [[nodiscard]] static Readback drawHeadlessDeferredFixture(const BootstrapConfig& config,
                                                             bool expectDeferred, bool requestAo = false,
                                                             bool requestTaa = false) {
@@ -609,7 +643,14 @@ TEST_CASE("Runtime Bootstrap renders its Deferred fallback-material view without
   const auto aoWithoutReceiver = RuntimeSmokeTestAccess::drawHeadlessDeferredFixture(config, true, true);
   CHECK(std::ranges::equal(aoWithoutReceiver.pixels, deferred.pixels));
   const auto taaCold = RuntimeSmokeTestAccess::drawHeadlessDeferredFixture(config, true, true, true);
-  CHECK(std::ranges::equal(taaCold.pixels, deferred.pixels));
+  // This compares the image's RGB. Capture and viewport presentation treat
+  // scene color as opaque, including when a temporal HDR history supplies it.
+  REQUIRE(taaCold.pixels.size() == deferred.pixels.size());
+  std::size_t changedRgb = 0;
+  for (std::size_t index = 0; index < taaCold.pixels.size(); ++index) {
+    if (index % 4 != 3 && taaCold.pixels[index] != deferred.pixels[index]) ++changedRgb;
+  }
+  CHECK(changedRgb == 0);
 
   config.deferredShaderDirectory =
       (std::filesystem::path(config.deferredShaderDirectory) / "withheld").string();
@@ -1512,6 +1553,53 @@ class FakeOverlay final : public atlantis::runtime::FrameOverlay {
 };
 
 }  // namespace
+
+#ifdef ATLANTIS_DEFERRED_FRAME
+TEST_CASE("Deferred TAA captures preserve live history and the next viewport frame", "[runtime][gpu][deferred][taa][capture]") {
+  namespace fs = std::filesystem;
+  auto config = buildSmokeConfig();
+  config.renderPath = atlantis::runtime::RenderPath::Deferred;
+  config.deferredShaderDirectory =
+      (fs::path(ATLANTIS_RUNTIME_SHADER_DIR).parent_path() / "deferred_opaque_probe").string();
+  const auto dir = fs::temp_directory_path() / "atlantis_deferred_taa" / std::to_string(std::random_device{}());
+  fs::create_directories(dir);
+  auto result = createRuntimeApplication(config);
+  REQUIRE(result.isOk());
+  auto app = std::move(result.value());
+  FakeOverlay overlay;
+  overlay.extent = {640, 360};
+  REQUIRE(app.attachOverlay(overlay, overlayShaders()).isOk());
+  const auto frameAfter = [&](bool capture) {
+    RuntimeSmokeTestAccess::disableTemporalCamera(app);
+    app.runFrame();
+    auto pose = RuntimeSmokeTestAccess::enableTemporalCamera(app);
+    app.setControlViewportCamera(pose);
+    for (int i = 0; i < 5; ++i) app.runFrame();
+    REQUIRE(app.shouldContinue());
+    for (unsigned axis = 0; axis < 3; ++axis) pose.worldMatrix[12 + axis] += pose.worldMatrix[axis] * 0.04F;
+    app.setControlViewportCamera(pose);
+    app.runFrame();
+    const auto stamp = RuntimeSmokeTestAccess::historyStamp(app);
+    if (capture) {
+      REQUIRE(app.captureImage((dir / "cold.png").string()).isOk());
+      CHECK(RuntimeSmokeTestAccess::historyStamp(app) == stamp);
+      RuntimeSmokeTestAccess::refuseIsolatedAllocation(app, (dir / "refused.png").string());
+      CHECK(RuntimeSmokeTestAccess::historyStamp(app) == stamp);
+    }
+    app.runFrame();
+    REQUIRE(app.shouldContinue());
+    const auto next = RuntimeSmokeTestAccess::historyStamp(app);
+    CHECK(std::get<3>(next) > std::get<3>(stamp));
+    return RuntimeSmokeTestAccess::readViewport(app).pixels;
+  };
+  const auto uncaptured = frameAfter(false);
+  const auto captured = frameAfter(true);
+  CHECK(std::ranges::equal(uncaptured, captured));
+  REQUIRE(app.shutdown() == RuntimeExitReason::Success);
+  std::error_code ec;
+  fs::remove_all(dir, ec);
+}
+#endif
 
 TEST_CASE("Runtime with an editor attached: the Viewport target holds exactly what a capture of the frame shows",
           "[runtime][gpu][editor]") {
