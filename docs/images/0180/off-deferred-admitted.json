@@ -1,0 +1,78 @@
+{
+  "02-ao0": {
+    "main": {
+      "rgb_sha256": "3df93fb088c7c309408fae3c31849d0f560b01c05de7050a401f669778746217",
+      "image": {
+        "path": "C:/atl180-evidence/production/main-admitted-deferred-a0/02.png",
+        "width": 1280,
+        "height": 720
+      }
+    },
+    "candidate": {
+      "rgb_sha256": "3df93fb088c7c309408fae3c31849d0f560b01c05de7050a401f669778746217",
+      "image": {
+        "path": "C:/atl180-evidence/production/candidate-admitted-deferred-a0/02.png",
+        "width": 1280,
+        "height": 720
+      }
+    },
+    "decoded_equal": true
+  },
+  "03-ao0": {
+    "main": {
+      "rgb_sha256": "43dc11f636d984cbf778a01465a11d43d7b1557ce850b7b09668461d212a820a",
+      "image": {
+        "path": "C:/atl180-evidence/production/main-admitted-deferred-a0/03.png",
+        "width": 1280,
+        "height": 720
+      }
+    },
+    "candidate": {
+      "rgb_sha256": "43dc11f636d984cbf778a01465a11d43d7b1557ce850b7b09668461d212a820a",
+      "image": {
+        "path": "C:/atl180-evidence/production/candidate-admitted-deferred-a0/03.png",
+        "width": 1280,
+        "height": 720
+      }
+    },
+    "decoded_equal": true
+  },
+  "02-ao1": {
+    "main": {
+      "rgb_sha256": "fab544db9ef6aebafb57d8a18b794646f66c9697097b6ac8d7a85ff2cd49a437",
+      "image": {
+        "path": "C:/atl180-evidence/production/main-admitted-deferred-a1/02.png",
+        "width": 1280,
+        "height": 720
+      }
+    },
+    "candidate": {
+      "rgb_sha256": "fab544db9ef6aebafb57d8a18b794646f66c9697097b6ac8d7a85ff2cd49a437",
+      "image": {
+        "path": "C:/atl180-evidence/production/candidate-admitted-deferred-a1/02.png",
+        "width": 1280,
+        "height": 720
+      }
+    },
+    "decoded_equal": true
+  },
+  "03-ao1": {
+    "main": {
+      "rgb_sha256": "b01b0bc9a52a86fc8c10f7b264216bcedea2969d18aad7a8aa1751af206543d5",
+      "image": {
+        "path": "C:/atl180-evidence/production/main-admitted-deferred-a1/03.png",
+        "width": 1280,
+        "height": 720
+      }
+    },
+    "candidate": {
+      "rgb_sha256": "b01b0bc9a52a86fc8c10f7b264216bcedea2969d18aad7a8aa1751af206543d5",
+      "image": {
+        "path": "C:/atl180-evidence/production/candidate-admitted-deferred-a1/03.png",
+        "width": 1280,
+        "height": 720
+      }
+    },
+    "decoded_equal": true
+  }
+}

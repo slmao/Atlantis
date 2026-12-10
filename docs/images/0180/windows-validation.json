@@ -1,0 +1,56 @@
+{
+  "raw_results": "C:\\atl180-evidence",
+  "source_candidate": "e934ffd2",
+  "actual_history_bytes_1920x1080": 33619968,
+  "actual_peak_live_bytes_1920x1080": 140132400,
+  "actual_peak_with_independent_capture_bytes_1280x720": 113947856,
+  "pressure_result": {
+    "full": {
+      "refusal": "{'id': 1, 'result': {'err': 'CaptureFailed'}}"
+    },
+    "reduced": {
+      "path": "C:/atl180-evidence/production/candidate-pressure/720p.png",
+      "width": 1280,
+      "height": 720
+    }
+  },
+  "runtime_route": [
+    "Render path view=live extent=1904x990 requested=deferred effective=deferred reason=admitted extra_bytes=112836624",
+    "Render path view=live extent=1920x1080 requested=deferred effective=deferred reason=admitted extra_bytes=121651216",
+    "Render path view=live extent=1920x1082 requested=deferred effective=forward reason=extent extra_bytes=0",
+    "Render path view=live extent=1280x720 requested=deferred effective=deferred reason=admitted extra_bytes=56672272",
+    "Render path view=capture extent=1280x720 requested=deferred effective=deferred reason=admitted extra_bytes=113947856"
+  ],
+  "runtime_temporal": [
+    "TAA path view=live route=deferred requested=on effective=active reason=active history_bytes=31588352",
+    "TAA path view=live route=deferred requested=on effective=active reason=active history_bytes=33619968",
+    "TAA path view=live route=forward requested=on effective=active reason=active history_bytes=33619968",
+    "TAA path view=live route=deferred requested=on effective=active reason=active history_bytes=15859712",
+    "TAA path view=capture route=deferred requested=on effective=cold history_bytes=0"
+  ],
+  "runtime_memory": [
+    "Deferred TAA preparation history_peak_bytes=31588352 reason=ready",
+    "Deferred live allocations gross_bytes=120897568 peak_bytes=128958512 ordinary_depth_bytes=8060944 sampled_depth_bytes=8060944 opaque_sets=239",
+    "Deferred TAA preparation history_peak_bytes=33619968 reason=ready",
+    "Deferred live allocations gross_bytes=130891808 peak_bytes=140132400 ordinary_depth_bytes=9240592 sampled_depth_bytes=9240592 opaque_sets=239",
+    "Deferred TAA preparation history_peak_bytes=15859712 reason=ready",
+    "Deferred live allocations gross_bytes=60801056 peak_bytes=70041648 ordinary_depth_bytes=4128784 sampled_depth_bytes=4128784 opaque_sets=239",
+    "Deferred capture allocations peak_bytes=113947856 live_bytes=56672272 composed_bytes=113947856"
+  ],
+  "unit_capture_route": [
+    "Render path view=capture extent=640x360 requested=deferred effective=deferred reason=admitted extra_bytes=37336240"
+  ],
+  "partial_history_fault": [
+    "Deferred TAA preparation history_peak_bytes=606208 reason=taa-budget"
+  ],
+  "validation_error_warning_counts": {
+    "deferred-final-tests.log": 0,
+    "image-regression-correct-cwd.log": 0,
+    "runtime.log": 0
+  },
+  "gpu_regression": {
+    "passed": 159,
+    "skipped": 1
+  },
+  "runtime_deferred_gpu_assertions": 201
+}

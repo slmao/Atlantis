@@ -1,0 +1,54 @@
+{
+  "filtered": {
+    "capture": "C:/atl180-evidence/production/rd-720-filtered/frame.rdc",
+    "events": {
+      "filtered_depth": 39200,
+      "half_ao": 39214,
+      "visibility": 39229,
+      "records": 35131,
+      "opaque": 39255,
+      "taa": 39271,
+      "blend_copy": 39286,
+      "composed": 43104,
+      "output": 43119
+    },
+    "main_depth": "ResourceId::10280",
+    "ao_depth": "ResourceId::10301",
+    "opaque_linear_hdr": "ResourceId::8839",
+    "previous_history": "ResourceId::10329",
+    "next_history": "ResourceId::10325",
+    "blend_target": "ResourceId::10296",
+    "blend_depth_read_only": true,
+    "output_input": "ResourceId::10296",
+    "mask_witness": {
+      "xy": [
+        110,
+        0
+      ],
+      "material_record_tag": 4,
+      "main_d32": 0.995136559009552,
+      "ao_d32": 0.9952667355537415
+    }
+  },
+  "main-depth": {
+    "capture": "C:/atl180-evidence/production/rd-720-main-depth/frame.rdc",
+    "events": {
+      "half_ao": 32887,
+      "visibility": 32902,
+      "records": 32873,
+      "opaque": 32927,
+      "taa": 32943,
+      "blend_copy": 32958,
+      "composed": 36776,
+      "output": 36791
+    },
+    "main_depth": "ResourceId::9445",
+    "ao_depth": "ResourceId::9445",
+    "opaque_linear_hdr": "ResourceId::8124",
+    "previous_history": "ResourceId::9490",
+    "next_history": "ResourceId::9486",
+    "blend_target": "ResourceId::9461",
+    "blend_depth_read_only": true,
+    "output_input": "ResourceId::9461"
+  }
+}
