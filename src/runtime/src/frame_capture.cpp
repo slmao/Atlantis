@@ -396,7 +396,14 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     charge();
     auto hdr = device_->createHdrColorTarget({.extent = extent, .debugName = ATL_DEBUG_NAME("deferred_capture_hdr"),
                                               .allocation = limit});
-    if (hdr.isErr()) return E::CaptureFailed;
+    if (hdr.isErr()) {
+      if (variants.front().camera.camera.temporalAntialiasing) {
+        ATLANTIS_LOG_INFO("Deferred capture declined reason={} peak_bytes={} live_bytes={}",
+            hdr.error() == rhi::HdrColorTargetCreateError::BudgetExceeded ? "budget" : "allocation-hdr",
+            std::max(peakObservedBytes, peakBudget - remaining), liveBytes);
+      }
+      return E::CaptureFailed;
+    }
     charge();
     scratch->camera = std::move(uniform.value());
     scratch->shadowSpace = std::move(shadowUniform.value());

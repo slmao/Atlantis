@@ -182,6 +182,8 @@ bool RuntimeApplication::prepareDeferredLive(const world::Camera& camera, rhi::E
   // Retire that view before reserving new record images for a changed key.
   const auto oldBytes = deferredLiveBytes_;
   const bool wasDeferred = deferredLive_.resolve != nullptr;
+  auto retainedDepthBytes = camera.temporalAntialiasing
+      ? std::max({ordinaryDepthBytes_, deferredLive_.depthBytes, temporal_.depthBytes}) : 0;
   liveAoDisposition_ = {};
   liveTemporalDisposition_ = {};
   deferredLive_.ao.retire();
@@ -194,6 +196,7 @@ bool RuntimeApplication::prepareDeferredLive(const world::Camera& camera, rhi::E
     if (ordinary.isOk()) {
       ordinaryDepthBytes_ = receipt.committedBytes;
       depthTexture_ = std::move(ordinary.value());
+      if (camera.temporalAntialiasing) retainedDepthBytes = ordinaryDepthBytes_;
     } else {
       refusal = "allocation-depth-restore";
     }
@@ -208,12 +211,13 @@ bool RuntimeApplication::prepareDeferredLive(const world::Camera& camera, rhi::E
     diffuseGiDraws_.clear();
   }
   if (refusal.empty()) {
-    if (camera.ambientOcclusion) ambientOcclusion_.retire();
+    if (camera.ambientOcclusion || camera.temporalAntialiasing) ambientOcclusion_.retire();
     DeferredTargets candidate;
-    refusal = buildDeferredTargets(candidate, extent, blend, lighting, kDeferredPeakBudget, false, ao);
+    const auto candidateRoom = kDeferredPeakBudget - std::min(retainedDepthBytes, kDeferredPeakBudget);
+    refusal = buildDeferredTargets(candidate, extent, blend, lighting, candidateRoom, false, ao);
     TemporalResources candidateTemporal;
     if (refusal.empty() && camera.temporalAntialiasing) {
-      const auto room = std::min(kDeferredTemporalBudget, kDeferredPeakBudget - candidate.imageBytes);
+      const auto room = std::min(kDeferredTemporalBudget, candidateRoom - candidate.imageBytes);
       rhi::AllocationLimit budget{room};
       if (!prepareTemporalResources(candidateTemporal, candidate.depth, extent, false, &budget))
         refusal = candidateTemporal.refusal;
@@ -264,7 +268,7 @@ bool RuntimeApplication::prepareDeferredLive(const world::Camera& camera, rhi::E
         const auto grossBytes = candidate.imageBytes + candidateTemporal.historyBytes;
         deferredLiveBytes_ = grossBytes - std::min(ordinaryDepthBytes_, candidate.depthBytes);
         ATLANTIS_LOG_INFO("Deferred live allocations gross_bytes={} peak_bytes={} ordinary_depth_bytes={} sampled_depth_bytes={} opaque_sets={}",
-            grossBytes, std::max(oldBytes, grossBytes), ordinaryDepthBytes_,
+            grossBytes, std::max(oldBytes, grossBytes + retainedDepthBytes), ordinaryDepthBytes_,
             candidate.depthBytes, deferredLiveMaterials_.size());
         depthTexture_ = std::move(candidate.depth);
         deferredLive_ = std::move(candidate);
