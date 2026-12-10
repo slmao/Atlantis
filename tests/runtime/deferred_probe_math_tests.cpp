@@ -1,4 +1,5 @@
 #include "../../src/runtime/src/deferred_probe_math.h"
+#include "../../src/runtime/src/temporal_reprojection.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -47,5 +48,37 @@ TEST_CASE("Opaque probe inverts the registered camera at pixel centers", "[runti
     const auto actual = std::bit_cast<std::int32_t>(projected[2] / projected[3]);
     const auto expected = std::bit_cast<std::int32_t>(sample[2]);
     CHECK(std::abs(actual - expected) <= 2);
+  }
+}
+
+TEST_CASE("Deferred reprojection and AO coverage enclose every TAA phase", "[runtime][opaque-probe][taa]") {
+  using namespace atlantis::runtime;
+  constexpr float width = 1920.0F;
+  constexpr float height = 1080.0F;
+  const Mat4 world{0.9304084F, 0.0F, 0.3665245F, 0.0F, 0.0734027F, 0.9797414F, -0.1863300F, 0.0F,
+                   -0.3590992F, 0.2002669F, 0.9115596F, 0.0F, -1.3811182F, 2.3853681F, 3.1399017F, 1.0F};
+  const auto camera = extractCameraMatrices(world, 0.80285146F, 0.05F, 100.0F, width / height);
+  REQUIRE(camera.isOk());
+  const auto padded = detail::temporalFrustumClip(camera.value().projection, width, height);
+
+  for (unsigned phase = 1; phase <= 8; ++phase) {
+    auto current = camera.value();
+    current.projection[8] -= 2.0F * detail::kTemporalJitterAmplitude *
+        (detail::temporalHalton(phase, 2) - 0.4453125F) / width;
+    current.projection[9] -= 2.0F * detail::kTemporalJitterAmplitude *
+        (detail::temporalHalton(phase, 3) - 0.5000000F) / height;
+    const auto inverse = detail::offsetRelativeProjection(inverseProbeRelativeProjection(current), current.projection);
+    for (float x : {-1.0F, 1.0F}) {
+      for (float y : {-1.0F, 1.0F}) {
+        auto eye = transform(current.view, transform(inverse, {x, y, 0.0F, 1.0F}));
+        eye[3] = 1.0F;
+        const auto pixel = transform(current.projection, eye);
+        CHECK(std::abs(pixel[0] / pixel[3] - x) * width * 0.5F < 0.003F);
+        CHECK(std::abs(pixel[1] / pixel[3] - y) * height * 0.5F < 0.003F);
+        const auto conservative = transform(padded, eye);
+        CHECK(std::abs(conservative[0]) <= conservative[3]);
+        CHECK(std::abs(conservative[1]) <= conservative[3]);
+      }
+    }
   }
 }

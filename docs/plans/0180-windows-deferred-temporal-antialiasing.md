@@ -2,9 +2,9 @@
 
 - **Spec:** [Spec 0180](../specs/0180-windows-deferred-temporal-antialiasing.md)
 - **ADR:** [ADR 0227](../adr/0227-deferred-camera-temporal-history.md)
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Codex
-- **Joint Human Review:** Pending approval of Spec 0180 and this Plan, with authorization to implement after the design PR merges.
+- **Joint Human Review:** Atlantis maintainer, 2026-12-11, explicitly approved Spec 0180 and Plan 0180, accepted ADR 0227 and authorized implementation and verification from the merged [design PR #525](https://github.com/slmao/Atlantis/pull/525). The same authorization confirms the Windows sampling budget and stop conditions below. The implementation PR records this approval.
 
 ## Objective
 
@@ -117,7 +117,7 @@ from [PR #524](https://github.com/slmao/Atlantis/pull/524) and the existing
 
 ## Windows sampling budget and stop conditions
 
-This is a proposed budget for the implementation candidate. Use the RX 7900 XT
+Use the approved budget for the implementation candidate on the RX 7900 XT
 reference desktop on mains, a fixed driver/display, Release Vulkan with GPU
 timestamps, 1920×1080, FIFO 60 Hz and logical processor 7 (mask 128). Use
 the repository quiet-window checks. Disable validation, Tracy, RenderDoc,

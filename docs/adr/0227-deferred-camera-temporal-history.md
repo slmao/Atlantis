@@ -1,9 +1,9 @@
 # ADR 0227 — Reuse camera temporal history on the Windows Deferred path
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-11
 - **Deciders:** Atlantis maintainers
-- **Acceptance:** Pending joint review
+- **Acceptance:** Atlantis maintainer, 2026-12-11, during the joint Spec/Plan 0180 authorization following [PR #525](https://github.com/slmao/Atlantis/pull/525).
 - **Related Spec:** [Spec 0180](../specs/0180-windows-deferred-temporal-antialiasing.md)
 
 ## Context

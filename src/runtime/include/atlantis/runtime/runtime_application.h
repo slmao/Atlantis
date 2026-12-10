@@ -602,6 +602,7 @@ class RuntimeApplication {
   std::optional<RenderPath> renderPathRequest_;
 #ifdef ATLANTIS_DEFERRED_FRAME
   static constexpr std::uint64_t kDeferredPeakBudget = 144ULL * 1024 * 1024;
+  static constexpr std::uint64_t kDeferredTemporalBudget = 34ULL * 1024 * 1024;
   enum class DeferredAoDepth { None, Main, Filtered };
   struct DeferredAoDraws {
     std::vector<std::uint8_t> receivers;
@@ -626,6 +627,7 @@ class RuntimeApplication {
     unsigned lighting;
     bool aoRequested;
     DeferredAoDepth aoDepth;
+    bool temporal;
     std::string_view refusal;
     bool operator==(const DeferredKey&) const = default;
   };
@@ -638,6 +640,7 @@ class RuntimeApplication {
   std::uint64_t deferredLiveBytes_ = 0;
   bool deferredForwardReported_ = false;
   std::string_view liveAoDisposition_;
+  std::string_view liveTemporalDisposition_;
   std::string_view deferredRefusal(const world::Camera& camera, rhi::Extent2D extent) const;
   std::string_view buildDeferredTargets(DeferredTargets& target, rhi::Extent2D extent, bool blend,
                                        unsigned lighting, std::uint64_t room, bool isolated, DeferredAoDepth ao);
@@ -645,7 +648,7 @@ class RuntimeApplication {
       std::span<const renderer::DrawItem> items, unsigned lighting, bool materialsAdded,
       bool missingLocalShadow, const CameraMatrices& matrices);
   void classifyDeferredAo(DeferredAoDraws& draws, std::span<const renderer::DrawItem> items,
-                          const CameraMatrices& camera, bool localShadow);
+                          const CameraMatrices& camera, bool localShadow, rhi::Extent2D jitterExtent = {});
   static std::string_view describeAo(bool requested, const renderer::AmbientOcclusionInput* input);
   bool restoreDeferredMaterials();
   static void reportRenderPath(std::string_view view, rhi::Extent2D extent, RenderPath request,
@@ -738,6 +741,11 @@ class RuntimeApplication {
     bool valid = false;
     bool unavailable = false;
     bool diffuseGi = false;
+    std::string_view refusal;
+    std::uint64_t historyBytes = 0;
+    std::uint64_t compositionBytes = 0;
+    std::uint64_t depthBytes = 0;
+    std::string_view aoDisposition;
   };
   struct DepthOfFieldResources {
     rhi::Extent2D extent{};
@@ -759,7 +767,8 @@ class RuntimeApplication {
   std::unique_ptr<rhi::Pipeline> temporalComposite_;
   std::unique_ptr<rhi::Sampler> temporalLinear_;
   [[nodiscard]] bool prepareTemporalResources(TemporalResources& resources,
-      std::unique_ptr<rhi::Texture>& depth, rhi::Extent2D extent, bool blend);
+      std::unique_ptr<rhi::Texture>& depth, rhi::Extent2D extent, bool blend,
+      rhi::AllocationLimit* allocation = nullptr);
   [[nodiscard]] renderer::TemporalAntialiasingInput temporalInput(TemporalResources& resources,
       const CameraMatrices& camera, const CameraWorldPositionData& position) const;
   AmbientOcclusionResources ambientOcclusion_;

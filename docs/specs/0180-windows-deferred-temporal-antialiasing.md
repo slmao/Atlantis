@@ -1,10 +1,10 @@
 # Spec 0180 — Windows Deferred with camera temporal antialiasing
 
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Codex
 - **Created:** 2026-12-11
 - **Related Plan:** [Plan 0180](../plans/0180-windows-deferred-temporal-antialiasing.md)
-- **Approval:** Pending joint human review
+- **Approval:** Atlantis maintainer, 2026-12-11, after design [PR #525](https://github.com/slmao/Atlantis/pull/525) merged. See Plan 0180 for the joint authorization.
 - **Related ADR:** [ADR 0227](../adr/0227-deferred-camera-temporal-history.md)
 
 ## Summary
@@ -62,7 +62,7 @@ and Android implementation or validation are outside this slice.
   state. Previous Forward increments were +0.129 ms and +0.269 ms on their
   recorded GPU-busy metric. Report the temporal resolve,
   the single transparent continuation and the whole-frame delta separately.
-  Use the proposed fixed sampling in [Plan 0180](../plans/0180-windows-deferred-temporal-antialiasing.md#windows-sampling-budget-and-stop-conditions).
+  Use the fixed sampling in [Plan 0180](../plans/0180-windows-deferred-temporal-antialiasing.md#windows-sampling-budget-and-stop-conditions).
   Run the separate applicable Windows default-Forward formal gate under its
   existing baseline and policy. [Forward TAA performance evidence](../images/0170/implementation/README.md#pc-timing).
 - **R7 · Allocation and Vulkan validation.** The actual incremental live
@@ -113,9 +113,9 @@ history resets, partial failure, images and allocation before timed runs.
 - An admitted live view near the combined cap can leave insufficient room for
   an independent full-size capture. Review the proposed cold-capture path and
   acceptance of the existing Forward fallback or capture-failure contract.
-- The 1.25 ms and allocation allowances are proposed acceptance limits for
-  review. Prior Forward timings and AO measurements inform them. Deferred TAA
-  still needs measurement on the implementation candidate.
+- Prior Forward timings and AO measurements informed the approved 1.25 ms
+  and allocation limits. Deferred TAA still needs measurement on the
+  implementation candidate.
 
 ## Out of Scope / Future Work
 

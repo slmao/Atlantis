@@ -40,7 +40,6 @@ void RuntimeApplication::reportRenderPath(std::string_view view, rhi::Extent2D e
 std::string_view RuntimeApplication::deferredRefusal(const world::Camera& camera, rhi::Extent2D extent) const {
   if (extent.isZero() || std::uint64_t{extent.width} * extent.height > 1920 * 1080) return "extent";
   if (camera.screenSpaceDiffuseGi) return "effect-ssgi";
-  if (camera.temporalAntialiasing) return "effect-taa";
   if (camera.depthOfField.active()) return "effect-dof";
   if (planarReceiver_) return "effect-planar";
   return "";
@@ -168,10 +167,12 @@ bool RuntimeApplication::prepareDeferredLive(const world::Camera& camera, rhi::E
   }
   DeferredAoDepth ao = DeferredAoDepth::None;
   if (refusal.empty() && camera.ambientOcclusion && (lighting & 1U)) {
-    classifyDeferredAo(deferredAoDraws_, items, matrices, (lighting & 2U) != 0);
+    classifyDeferredAo(deferredAoDraws_, items, matrices, (lighting & 2U) != 0,
+                       camera.temporalAntialiasing ? extent : rhi::Extent2D{});
     ao = deferredAoDraws_.depthMode;
   }
-  const DeferredKey key{extent, sceneGeneration_, blend, lighting, camera.ambientOcclusion, ao, refusal};
+  const DeferredKey key{extent, sceneGeneration_, blend, lighting, camera.ambientOcclusion, ao,
+                        camera.temporalAntialiasing, refusal};
   const bool stateChanged = deferredKey_ != key;
   if (!stateChanged && !materialsAdded && (deferredLive_.resolve ? !missingMaterial : true))
     return deferredLive_.resolve != nullptr;
@@ -182,6 +183,7 @@ bool RuntimeApplication::prepareDeferredLive(const world::Camera& camera, rhi::E
   const auto oldBytes = deferredLiveBytes_;
   const bool wasDeferred = deferredLive_.resolve != nullptr;
   liveAoDisposition_ = {};
+  liveTemporalDisposition_ = {};
   deferredLive_.ao.retire();
   deferredLive_ = {};
   deferredLiveBytes_ = 0;
@@ -209,6 +211,15 @@ bool RuntimeApplication::prepareDeferredLive(const world::Camera& camera, rhi::E
     if (camera.ambientOcclusion) ambientOcclusion_.retire();
     DeferredTargets candidate;
     refusal = buildDeferredTargets(candidate, extent, blend, lighting, kDeferredPeakBudget, false, ao);
+    TemporalResources candidateTemporal;
+    if (refusal.empty() && camera.temporalAntialiasing) {
+      const auto room = std::min(kDeferredTemporalBudget, kDeferredPeakBudget - candidate.imageBytes);
+      rhi::AllocationLimit budget{room};
+      if (!prepareTemporalResources(candidateTemporal, candidate.depth, extent, false, &budget))
+        refusal = candidateTemporal.refusal;
+      ATLANTIS_LOG_INFO("Deferred TAA preparation history_peak_bytes={} reason={}", room - budget.maxBytes,
+                        refusal.empty() ? "ready" : refusal);
+    }
     if (refusal.empty()) {
       const bool pointReceiver = (lighting & 2U) != 0;
       std::unordered_set<const renderer::Material*> distinct;
@@ -250,12 +261,14 @@ bool RuntimeApplication::prepareDeferredLive(const world::Camera& camera, rhi::E
         }
       }
       if (refusal.empty()) {
-        deferredLiveBytes_ = candidate.imageBytes - std::min(ordinaryDepthBytes_, candidate.depthBytes);
+        const auto grossBytes = candidate.imageBytes + candidateTemporal.historyBytes;
+        deferredLiveBytes_ = grossBytes - std::min(ordinaryDepthBytes_, candidate.depthBytes);
         ATLANTIS_LOG_INFO("Deferred live allocations gross_bytes={} peak_bytes={} ordinary_depth_bytes={} sampled_depth_bytes={} opaque_sets={}",
-            candidate.imageBytes, std::max(oldBytes, candidate.imageBytes), ordinaryDepthBytes_,
+            grossBytes, std::max(oldBytes, grossBytes), ordinaryDepthBytes_,
             candidate.depthBytes, deferredLiveMaterials_.size());
         depthTexture_ = std::move(candidate.depth);
         deferredLive_ = std::move(candidate);
+        if (camera.temporalAntialiasing) temporal_ = std::move(candidateTemporal);
       }
     }
     if (!refusal.empty() && camera.ambientOcclusion) {
