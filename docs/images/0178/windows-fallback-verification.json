@@ -1,0 +1,548 @@
+{
+  "checks": {
+    "sampled-depth": {
+      "rgba8_rgb_different_pixels": 0,
+      "rgb8_max": 0,
+      "rgb8_p99": 0.0,
+      "d32_different_pixels": 0,
+      "rgb8_sha256": "f3adf3b55ab2467ca51c094bd91964de95d0ee9fc721fb2c2c5e5c2cd6a49022",
+      "depth32_sha256": "ed39f3d5af3827f7d469fdc39db3a1d7e734f7192d0832b0a51e0363dbbd4a8c",
+      "expected": "explicit-forward",
+      "event_ids": {
+        "shadow": 807,
+        "depthforward": 24544,
+        "blendforward": 27082,
+        "final": 27271
+      },
+      "post_blend_hdr_half_values_different": 0,
+      "opaque_hdr_half_values_different": 0,
+      "screenshot_exact": true,
+      "format_fault_confirmed": true
+    },
+    "two-attachments": {
+      "rgba8_rgb_different_pixels": 0,
+      "rgb8_max": 0,
+      "rgb8_p99": 0.0,
+      "d32_different_pixels": 0,
+      "rgb8_sha256": "f3adf3b55ab2467ca51c094bd91964de95d0ee9fc721fb2c2c5e5c2cd6a49022",
+      "depth32_sha256": "ed39f3d5af3827f7d469fdc39db3a1d7e734f7192d0832b0a51e0363dbbd4a8c",
+      "expected": "explicit-forward",
+      "event_ids": {
+        "shadow": 807,
+        "depthforward": 24544,
+        "blendforward": 27082,
+        "final": 27271
+      },
+      "post_blend_hdr_half_values_different": 0,
+      "opaque_hdr_half_values_different": 0,
+      "screenshot_exact": true,
+      "released_allocations": [
+        {
+          "label": "sampled-d32",
+          "image": "3168120757488",
+          "memory": "3170799719312",
+          "bytes": 4128784,
+          "destroyed_before_receipt": true
+        },
+        {
+          "label": "opaque_surface",
+          "image": "3168120757200",
+          "memory": "3170799719336",
+          "bytes": 7929856,
+          "destroyed_before_receipt": true
+        },
+        {
+          "label": "opaque_shading",
+          "image": "3168120757224",
+          "memory": "3170799719360",
+          "bytes": 7929856,
+          "destroyed_before_receipt": true
+        },
+        {
+          "label": "opaque_payload",
+          "image": "3168120757248",
+          "memory": "3170799719384",
+          "bytes": 7929856,
+          "destroyed_before_receipt": true
+        },
+        {
+          "label": "deferred_blend_hdr",
+          "image": "3168120757416",
+          "memory": "3170799714560",
+          "bytes": 7929856,
+          "destroyed_before_receipt": true
+        }
+      ],
+      "freed_bytes": 35848208,
+      "route_diagnostic": [
+        "D:\\a178fallback\\src\\vulkan_backend\\src\\vulkan_device.cpp:1225 [INFO] Vulkan three-HDR pipeline unavailable: maxColorAttachments=2 requires 3"
+      ]
+    },
+    "partial-material": {
+      "rgba8_rgb_different_pixels": 0,
+      "rgb8_max": 0,
+      "rgb8_p99": 0.0,
+      "d32_different_pixels": 0,
+      "rgb8_sha256": "f3adf3b55ab2467ca51c094bd91964de95d0ee9fc721fb2c2c5e5c2cd6a49022",
+      "depth32_sha256": "ed39f3d5af3827f7d469fdc39db3a1d7e734f7192d0832b0a51e0363dbbd4a8c",
+      "expected": "explicit-forward",
+      "event_ids": {
+        "shadow": 807,
+        "depthforward": 24544,
+        "blendforward": 27082,
+        "final": 27271
+      },
+      "post_blend_hdr_half_values_different": 0,
+      "opaque_hdr_half_values_different": 0,
+      "released_allocations": [
+        {
+          "label": "sampled-d32",
+          "image": "3168120757320",
+          "memory": "3170799719480",
+          "bytes": 4128784,
+          "destroyed_before_receipt": true
+        },
+        {
+          "label": "opaque_surface",
+          "image": "3168120757344",
+          "memory": "3170799714608",
+          "bytes": 7929856,
+          "destroyed_before_receipt": true
+        },
+        {
+          "label": "opaque_shading",
+          "image": "3168120757512",
+          "memory": "3170799719528",
+          "bytes": 7929856,
+          "destroyed_before_receipt": true
+        },
+        {
+          "label": "opaque_payload",
+          "image": "3168120757296",
+          "memory": "3170799719240",
+          "bytes": 7929856,
+          "destroyed_before_receipt": true
+        },
+        {
+          "label": "deferred_blend_hdr",
+          "image": "3168120757248",
+          "memory": "3170799719384",
+          "bytes": 7929856,
+          "destroyed_before_receipt": true
+        }
+      ],
+      "freed_bytes": 35848208,
+      "route_diagnostic": [
+        "D:\\a178fallback\\src\\vulkan_backend\\src\\vulkan_device.cpp:1530 [INFO] 0178 fault partial: second three-HDR writer, native descriptor already allocated",
+        "D:\\a178fallback\\src\\vulkan_backend\\src\\vulkan_device.cpp:1547 [INFO] 0178 fault partial: rejected writer shader modules, layout and descriptor released"
+      ],
+      "first_writer": {
+        "created": "3168120782136",
+        "destroyed": true
+      }
+    },
+    "recovered": {
+      "rgba8_rgb_different_pixels": 0,
+      "rgb8_max": 0,
+      "rgb8_p99": 0.0,
+      "d32_different_pixels": 0,
+      "rgb8_sha256": "be34237a4a42de0acf7c18f73a471fd64decfb2aedf093729ec3d4f4768026ec",
+      "depth32_sha256": "ed39f3d5af3827f7d469fdc39db3a1d7e734f7192d0832b0a51e0363dbbd4a8c",
+      "expected": "healthy",
+      "event_ids": {
+        "shadow": 738,
+        "blend": 25322,
+        "records": 22747,
+        "opaque": 22769,
+        "final": 25511
+      }
+    },
+    "after-screenshot-fault": {
+      "rgba8_rgb_different_pixels": 0,
+      "rgb8_max": 0,
+      "rgb8_p99": 0.0,
+      "d32_different_pixels": 0,
+      "rgb8_sha256": "be34237a4a42de0acf7c18f73a471fd64decfb2aedf093729ec3d4f4768026ec",
+      "depth32_sha256": "ed39f3d5af3827f7d469fdc39db3a1d7e734f7192d0832b0a51e0363dbbd4a8c",
+      "expected": "recovered",
+      "event_ids": {
+        "shadow": 738,
+        "blend": 25322,
+        "records": 22747,
+        "opaque": 22769,
+        "final": 25511
+      },
+      "released_allocations": [
+        {
+          "label": "deferred_capture_hdr",
+          "image": "3168120757440",
+          "memory": "3170799719408",
+          "bytes": 7929856,
+          "destroyed_before_receipt": true
+        },
+        {
+          "label": "bloom_d1",
+          "image": "3168120757464",
+          "memory": "3170799715544",
+          "bytes": 1982464,
+          "destroyed_before_receipt": true
+        },
+        {
+          "label": "bloom_d2",
+          "image": "3168120757392",
+          "memory": "3170799719312",
+          "bytes": 606208,
+          "destroyed_before_receipt": true
+        },
+        {
+          "label": "bloom_d3",
+          "image": "3168120757272",
+          "memory": "3170799714560",
+          "bytes": 122880,
+          "destroyed_before_receipt": true
+        },
+        {
+          "label": "bloom_d4",
+          "image": "3168120757224",
+          "memory": "3170799715592",
+          "bytes": 36864,
+          "destroyed_before_receipt": true
+        },
+        {
+          "label": "bloom_d5",
+          "image": "3168120757368",
+          "memory": "3170799714536",
+          "bytes": 7680,
+          "destroyed_before_receipt": true
+        },
+        {
+          "label": "bloom_d6",
+          "image": "3168120757512",
+          "memory": "3170799714728",
+          "bytes": 2304,
+          "destroyed_before_receipt": true
+        },
+        {
+          "label": "bloom_u1",
+          "image": "3168120757200",
+          "memory": "3170799719192",
+          "bytes": 1982464,
+          "destroyed_before_receipt": true
+        },
+        {
+          "label": "bloom_u2",
+          "image": "3170900152264",
+          "memory": "3170799714920",
+          "bytes": 606208,
+          "destroyed_before_receipt": true
+        },
+        {
+          "label": "bloom_u3",
+          "image": "3170900152552",
+          "memory": "3170799714872",
+          "bytes": 122880,
+          "destroyed_before_receipt": true
+        },
+        {
+          "label": "bloom_u4",
+          "image": "3170900152528",
+          "memory": "3170799714608",
+          "bytes": 36864,
+          "destroyed_before_receipt": true
+        },
+        {
+          "label": "bloom_u5",
+          "image": "3170900152504",
+          "memory": "3170799719432",
+          "bytes": 7680,
+          "destroyed_before_receipt": true
+        },
+        {
+          "label": "bloom_composite",
+          "image": "3170900152480",
+          "memory": "3170799719456",
+          "bytes": 7929856,
+          "destroyed_before_receipt": true
+        },
+        {
+          "label": "sampled-d32",
+          "image": "3170900152288",
+          "memory": "3170799714632",
+          "bytes": 4128784,
+          "destroyed_before_receipt": true
+        },
+        {
+          "label": "opaque_surface",
+          "image": "3170900152000",
+          "memory": "3170799716120",
+          "bytes": 7929856,
+          "destroyed_before_receipt": true
+        },
+        {
+          "label": "opaque_shading",
+          "image": "3170900152096",
+          "memory": "3170799716408",
+          "bytes": 7929856,
+          "destroyed_before_receipt": true
+        },
+        {
+          "label": "opaque_payload",
+          "image": "3170900152072",
+          "memory": "3170799716072",
+          "bytes": 7929856,
+          "destroyed_before_receipt": true
+        },
+        {
+          "label": "deferred_blend_hdr",
+          "image": "3170900152048",
+          "memory": "3170799716024",
+          "bytes": 7929856,
+          "destroyed_before_receipt": true
+        }
+      ],
+      "freed_image_bytes": 57222416,
+      "capture_failed_exit": 4,
+      "next_screenshot_exact": true
+    }
+  },
+  "fixtures": {
+    "explicit-forward": {
+      "route": "explicit-forward",
+      "window": [
+        1280,
+        720
+      ],
+      "capture": {
+        "file": "D:\\bistro-deferred-fallback\\frames\\explicit-forward\\frame.rdc",
+        "sha": "72c73322af50e8b1c1450ce312a8af734ac0bdde91f795d1e7f40aa7223659ca"
+      },
+      "screenshot": {
+        "args": [
+          "runtime",
+          "step",
+          "--frames",
+          "1",
+          "--capture",
+          "D:\\bistro-deferred-fallback\\explicit-forward.png"
+        ],
+        "exit": 0,
+        "stdout": "frame 97\r\ndirectional direction 0.387589157 -0.841471016 -0.37643224 color 1 0.910000026 0.800000012 intensity 0.0549999997\r\npoint position -2.202847 2.93318725 -2.88610935 color 1 0.850000024 0.709999979 intensity 5.69999981 range 8.21728802\r\npoint position -1.44959557 2.96742606 1.49644411 color 1 0.850000024 0.709999979 intensity 7.3499999 range 8.90206146\r\npoint position 1.49493253 2.96742606 3.07142425 color 1 0.850000024 0.709999979 intensity 7.94999981 range 8.90206146\r\npoint position -0.353957236 2.79623246 -6.44693422 color 1 0.850000024 0.709999979 intensity 4.94999981 range 6.8477397\r\ndraw items 2009\r\nexposure EV 0.200000003\r\nimage D:\\bistro-deferred-fallback\\explicit-forward.png 1280x720\r\n",
+        "stderr": ""
+      }
+    },
+    "healthy": {
+      "mode": "off",
+      "route": "D:\\a178fallback\\src\\runtime\\src\\deferred_frame.cpp:36 [INFO] Render path view=live extent=1280x720 requested=deferred effective=deferred reason=admitted extra_bytes=31719424",
+      "window": [
+        1280,
+        720
+      ],
+      "log_from": 108052,
+      "log_through": 150483,
+      "capture": {
+        "file": "D:\\bistro-deferred-fallback\\frames\\healthy\\frame.rdc",
+        "sha": "f769044095aba8cb59add4f8e216ea9864bed77caa4823d69a304826c82b164b"
+      }
+    },
+    "sampled-depth": {
+      "mode": "sampled-depth",
+      "route": "D:\\a178fallback\\src\\runtime\\src\\deferred_frame.cpp:36 [INFO] Render path view=live extent=1280x720 requested=deferred effective=forward reason=sampled-depth extra_bytes=0",
+      "window": [
+        1280,
+        720
+      ],
+      "log_from": 192914,
+      "log_through": 215525,
+      "capture": {
+        "file": "D:\\bistro-deferred-fallback\\frames\\sampled-depth\\frame.rdc",
+        "sha": "77dae35b46115846994df3cae8152ae1b8faf166ca3e9f614c1db91079ec22cb"
+      },
+      "screenshot": {
+        "args": [
+          "runtime",
+          "step",
+          "--frames",
+          "1",
+          "--capture",
+          "D:\\bistro-deferred-fallback\\sampled-depth.png"
+        ],
+        "exit": 0,
+        "stdout": "frame 261\r\ndirectional direction 0.387589157 -0.841471016 -0.37643224 color 1 0.910000026 0.800000012 intensity 0.0549999997\r\npoint position -2.202847 2.93318725 -2.88610935 color 1 0.850000024 0.709999979 intensity 5.69999981 range 8.21728802\r\npoint position -1.44959557 2.96742606 1.49644411 color 1 0.850000024 0.709999979 intensity 7.3499999 range 8.90206146\r\npoint position 1.49493253 2.96742606 3.07142425 color 1 0.850000024 0.709999979 intensity 7.94999981 range 8.90206146\r\npoint position -0.353957236 2.79623246 -6.44693422 color 1 0.850000024 0.709999979 intensity 4.94999981 range 6.8477397\r\ndraw items 2009\r\nexposure EV 0.200000003\r\nimage D:\\bistro-deferred-fallback\\sampled-depth.png 1280x720\r\n",
+        "stderr": ""
+      }
+    },
+    "two-attachments": {
+      "mode": "attachments",
+      "route": "D:\\a178fallback\\src\\runtime\\src\\deferred_frame.cpp:36 [INFO] Render path view=live extent=1280x720 requested=deferred effective=forward reason=variant-material extra_bytes=0",
+      "window": [
+        1280,
+        720
+      ],
+      "log_from": 245550,
+      "log_through": 288755,
+      "capture": {
+        "file": "D:\\bistro-deferred-fallback\\frames\\two-attachments\\frame.rdc",
+        "sha": "e1d76db0597e94ad541eb517d95a4ca60ae48160848dd6651f29d5fa14f6fcea"
+      },
+      "screenshot": {
+        "args": [
+          "runtime",
+          "step",
+          "--frames",
+          "1",
+          "--capture",
+          "D:\\bistro-deferred-fallback\\two-attachments.png"
+        ],
+        "exit": 0,
+        "stdout": "frame 404\r\ndirectional direction 0.387589157 -0.841471016 -0.37643224 color 1 0.910000026 0.800000012 intensity 0.0549999997\r\npoint position -2.202847 2.93318725 -2.88610935 color 1 0.850000024 0.709999979 intensity 5.69999981 range 8.21728802\r\npoint position -1.44959557 2.96742606 1.49644411 color 1 0.850000024 0.709999979 intensity 7.3499999 range 8.90206146\r\npoint position 1.49493253 2.96742606 3.07142425 color 1 0.850000024 0.709999979 intensity 7.94999981 range 8.90206146\r\npoint position -0.353957236 2.79623246 -6.44693422 color 1 0.850000024 0.709999979 intensity 4.94999981 range 6.8477397\r\ndraw items 2009\r\nexposure EV 0.200000003\r\nimage D:\\bistro-deferred-fallback\\two-attachments.png 1280x720\r\n",
+        "stderr": ""
+      }
+    },
+    "partial-material": {
+      "mode": "partial",
+      "route": "D:\\a178fallback\\src\\runtime\\src\\deferred_frame.cpp:36 [INFO] Render path view=live extent=1280x720 requested=deferred effective=forward reason=variant-material extra_bytes=0",
+      "window": [
+        1280,
+        720
+      ],
+      "log_from": 321362,
+      "log_through": 364964,
+      "capture": {
+        "file": "D:\\bistro-deferred-fallback\\frames\\partial-material\\frame.rdc",
+        "sha": "4983f4f71fd57dfd2b4bc0ad4cb1d2492cbabd901d2ade1ccdd08d711e4314f9"
+      }
+    },
+    "recovered": {
+      "mode": "off",
+      "route": "D:\\a178fallback\\src\\runtime\\src\\deferred_frame.cpp:36 [INFO] Render path view=live extent=1280x720 requested=deferred effective=deferred reason=admitted extra_bytes=31719424",
+      "window": [
+        1280,
+        720
+      ],
+      "log_from": 388701,
+      "log_through": 431132,
+      "capture": {
+        "file": "D:\\bistro-deferred-fallback\\frames\\recovered\\frame.rdc",
+        "sha": "a6a4535fc4950a1b2d97896f5e83ad190d42258cbfb47847b6b854edbd0164d4"
+      },
+      "unchanged_key_stayed_forward": true
+    },
+    "after-screenshot-fault": {
+      "fault": {
+        "args": [
+          "runtime",
+          "step",
+          "--frames",
+          "1",
+          "--capture",
+          "D:\\bistro-deferred-fallback\\failed-screenshot.png"
+        ],
+        "exit": 4,
+        "stdout": "",
+        "stderr": "error: the Runtime could not complete the step: CaptureFailed\r\n"
+      },
+      "log_from": 439615,
+      "log_through": 447861,
+      "capture": {
+        "file": "D:\\bistro-deferred-fallback\\frames\\after-screenshot-fault\\frame.rdc",
+        "sha": "4281d7c81e0732f396e0d0c657caea30772e2c7ad5bb5b3173569c0a529aaaaf"
+      },
+      "new_capture": {
+        "args": [
+          "runtime",
+          "step",
+          "--frames",
+          "1",
+          "--capture",
+          "D:\\bistro-deferred-fallback\\after-screenshot-fault.png"
+        ],
+        "exit": 0,
+        "stdout": "frame 761\r\ndirectional direction 0.387589157 -0.841471016 -0.37643224 color 1 0.910000026 0.800000012 intensity 0.0549999997\r\npoint position -2.202847 2.93318725 -2.88610935 color 1 0.850000024 0.709999979 intensity 5.69999981 range 8.21728802\r\npoint position -1.44959557 2.96742606 1.49644411 color 1 0.850000024 0.709999979 intensity 7.3499999 range 8.90206146\r\npoint position 1.49493253 2.96742606 3.07142425 color 1 0.850000024 0.709999979 intensity 7.94999981 range 8.90206146\r\npoint position -0.353957236 2.79623246 -6.44693422 color 1 0.850000024 0.709999979 intensity 4.94999981 range 6.8477397\r\ndraw items 2009\r\nexposure EV 0.200000003\r\nimage D:\\bistro-deferred-fallback\\after-screenshot-fault.png 1280x720\r\n",
+        "stderr": ""
+      },
+      "same_screenshot_pixels": true
+    }
+  },
+  "base": "bf38b9efdbcc7773fc18f942065117abee2ce74b",
+  "capability_guard_commit": "454e2d5f2d9c510945d93ae1ae6df97c06bc1012",
+  "device": "AMD Radeon RX 7900 XT",
+  "vulkan_validation": "VK_LAYER_KHRONOS_validation via Windows SDK 1.4.357.0",
+  "scene": {
+    "tag": "04",
+    "camera": {
+      "worldMatrix": [
+        0.9304083928170915,
+        -0.0,
+        0.3665245183824905,
+        0.0,
+        0.07340272277844022,
+        0.9797413820188624,
+        -0.18632998859142522,
+        0.0,
+        -0.35909923818385925,
+        0.2002668828333062,
+        0.911559604620566,
+        0.0,
+        -1.3811182252500718,
+        2.385368117085849,
+        3.139901660733873,
+        1.0
+      ],
+      "fovYRadians": 0.8028514559173916,
+      "nearZ": 0.05,
+      "farZ": 100
+    },
+    "source_sha": "0bba97bad79c1f28ab957c1ab1b708b8cc2411a54bcec2ea8349f7320b64d5f1",
+    "cooked": "D:\\a177b\\opaque-fixtures\\04\\fixture-basic\\fixture.ascene",
+    "cooked_sha": "91e0bd3c9e06b20345e8434446c37411437afb575a167fc46fd09ef18125699a",
+    "catalog_sha": "4b57b07abc8297565ae6e655a7098b9e00c0d9ff0664815c5d9ce6fba0dde17d"
+  },
+  "fixture_runtime_sha256": "b9601a78f846a799a5d53920f35d8e98aa22060eddc392121d2a82f24cd66f67",
+  "clean_runtime_sha256": "8e4bed5d52650e087ae5e17885791f397b55f7ae83fe22773f7396f34edfdc90",
+  "legacy_gate_sha256": "b08f5edd6f4a9407885743740fb97ff0bb69836b8713814b520be7a86d56ce29",
+  "gate_applicability": {
+    "applies": true,
+    "matched": [
+      "src/vulkan_backend/src/vulkan_device.cpp"
+    ]
+  },
+  "clean_test_exits": {
+    "headless": 0,
+    "vulkan": 0,
+    "gateApplies": 0
+  },
+  "logs": [
+    {
+      "path": "D:/bistro-deferred-fallback/forward-live-preserved.log",
+      "sha256": "47ff09a02e3dd72beecff49d421d25bb5a6af7b528e85aa27d3c0a960c46bdc1"
+    },
+    {
+      "path": "D:/bistro-deferred-fallback/deferred-live-preserved.log",
+      "sha256": "1a350dd17b03fd0e47231d7782ae83a40f00eb5c38c463e3c7641024e094e429"
+    },
+    {
+      "path": "D:/bistro-deferred-fallback/teardown/live-forward/runtime.log",
+      "sha256": "7a60d7cf108816e68cc2cb254b51f3c6c3a7f288a86be813e0fcbae5178c1424"
+    },
+    {
+      "path": "D:/bistro-deferred-fallback/teardown/live-deferred/runtime.log",
+      "sha256": "1da6cf9616d8ef6459235f08bdc599a2700696a80a95975163eb6e704ce20428"
+    },
+    {
+      "path": "D:/bistro-deferred-fallback/final-headless-test.log",
+      "sha256": "3d7843738be2a6f035095b4f8ef59fea46a56afc051de427890236b6da0543fb"
+    },
+    {
+      "path": "D:/bistro-deferred-fallback/final-vulkan-unit.log",
+      "sha256": "9f5ccf198f8f5828c276250b27ce33bf14574bde9bfb8fbaa67523655b5144f4"
+    },
+    {
+      "sha256": "225fba532e8f18ed96707db122e6612b534839b9043ae9a93d453168f426930f",
+      "path": "D:/bistro-deferred-fallback/three-color-gpu.log"
+    }
+  ],
+  "teardown_exits": {
+    "live-forward": 0,
+    "live-deferred": 0
+  }
+}

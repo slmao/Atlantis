@@ -59,9 +59,11 @@ The independent default Forward Windows gate returned **FAIL**, exit 4, after it
 
 ## Review
 
-The user confirmed the published 02, 04 and 48-light image comparisons on December 10, 2026. The implementation PR records the human image review as passed. Disposition of the Windows formal gate FAIL still requires a maintainer decision.
+The user confirmed the published 02, 04 and 48-light image comparisons on December 10, 2026. The implementation PR records the human image review as passed. The project owner accepted the archived Windows formal gate overage for [#522](https://github.com/slmao/Atlantis/pull/522). The formal verdict remains FAIL, exit 4.
 
 ## Continued Windows verification
+
+The [post-merge Windows fallback follow-up](windows-fallback.md) closes the sampled-depth capability, attachment-limit, partial material replacement and independent screenshot failure cases with Vulkan and live-frame evidence.
 
 The Runtime GPU harness initializes the approved Bootstrap configuration without a Platform session, renders the same fallback-material geometry with Forward and Deferred on an offscreen target, and reads back RGB. The 320×180 check passed 78 assertions with Vulkan Validation Layers. It covers the admitted view, a missing resolve variant that reproduces the Forward bytes, and TAA history invalidation and material restoration on return to Forward. Its first run found a test-owned RenderTarget lifetime error. The fixture now keeps the target local and releases it before Device teardown. [Headless receipts](headless-supplement.json).
 

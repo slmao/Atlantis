@@ -1200,6 +1200,15 @@ VulkanDevice::createPipeline(const atlantis::rhi::PipelineCreateParams& params) 
       params.colorBlendMode != atlantis::rhi::ColorBlendMode::Disabled)) {
     return ResultT::Err(atlantis::rhi::PipelineCreateError::PipelineCreationFailed);
   }
+  if (threeColors) {
+    VkPhysicalDeviceProperties properties{};
+    vkGetPhysicalDeviceProperties(physicalDevice_, &properties);
+    if (properties.limits.maxColorAttachments < 3) {
+      ATLANTIS_LOG_INFO("Vulkan three-HDR pipeline unavailable: maxColorAttachments={} requires 3",
+                        properties.limits.maxColorAttachments);
+      return ResultT::Err(atlantis::rhi::PipelineCreateError::PipelineCreationFailed);
+    }
+  }
 
   auto createShaderModule = [this](const atlantis::rhi::ShaderStageBytecode& bytecode,
                                     VkShaderModule& outModule) -> VkResult {
