@@ -44,8 +44,16 @@ Both delivered default-Forward daytime views match the earlier baseline exactly.
 
 ## Performance and review disposition
 
-Only the AO-enabled fragment modules `deferred_resolve_5` and `deferred_resolve_7` changed. The archived 50 timed runs and PASS / exit 0 remain evidence for `bdb44a01`. The correction candidate has no new samples. `--gate --applies` still selects the feature branch. [Original timing and gate](README.md#gpu-performance-and-formal-gate).
+The maintainer approved 30 paired timing runs for `fe022096` on December 10, 2026. The RX 7900 XT ran on logical processor 7 at 1920×1080, FIFO 60 Hz. The session discarded one 60-second 03 Forward Off preheat. Each timed run discarded 120 frames and measured 300. The five pairs for each fixture retained the original relative Deferred order. All 30 timed runs exited 0 and the session stopped at the approved count. Forward timings remain historical context. [Run receipts, individual pairs and pass scopes](r3-retiming.json).
 
-The proposed minimum fresh enabled-cost sample is 30 runs. Pair corrected Deferred Off/On five times at each of 03, 04 and the reduced main-depth fixture. Retain the RX 7900 XT, logical core 7, quiet window, 60-second discarded preheat, 120 warmup and 300 measured frames per run. Stop after the planned pairs or at the first invalid or refused run. Earlier Forward samples remain historical context. If a fresh formal result is required for this source candidate, use one unchanged formal gate invocation with the committed baseline, tolerances and stop conditions. Obtain the separate timing authorization before either run.
+| Fixture | Deferred Off GPU P95 median | Deferred On GPU P95 median | Paired whole-frame increment | Budget |
+| --- | ---: | ---: | ---: | ---: |
+| 03 Terrace and arcade | 12.372 ms | 14.674 ms | +2.294 ms | 3.10 ms |
+| 04 Interior bar | 3.305 ms | 4.143 ms | +0.824 ms | 1.75 ms |
+| 03 reduced main-depth control | 10.689 ms | 10.774 ms | +0.078 ms | 0.90 ms |
+
+The increment is the median of the five paired differences in whole-frame `gpu_span_ms` P95. All three fixtures passed their R5 budgets. The raw series and process logs are under `C:/atl179-r3/retimed-pairs`. The original 50 timing runs remain attributed to `bdb44a01` in the [original verification archive](README.md#gpu-performance-and-formal-gate).
+
+The maintainer approved reusing the formal default-Forward Windows gate **PASS, exit 0** from `bdb44a018beb3e62116be1d646a52cb7a77d1714`. The shader manifest comparison found exactly two changed binaries, the AO-enabled Deferred fragment modules `deferred_resolve_5` and `deferred_resolve_7`. The default Forward route, the default asset catalog, the formal policy and baseline hashes match the tested inputs. The corrected default-Forward daytime recaptures also match exactly. `--gate --applies` still selects the branch. The recorded PASS is the original receipt and the correction did not invoke another formal gate. [Original formal receipt](windows-gate-receipt.json) · [Original formal JSON](windows-gate.json) · [Reuse and shader provenance](r3-retiming.json).
 
 The maintainer confirmed the file-list adjustment for `src/tools/shader_compiler/compile_and_validate.cpp` and accepted the corrected visual comparison. The confirmation and current performance disposition are recorded in [PR #524](https://github.com/slmao/Atlantis/pull/524).

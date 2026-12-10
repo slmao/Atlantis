@@ -1,0 +1,2104 @@
+{
+  "protocol": {
+    "source": "fe02209677676a5e5fc606f9eddfefd32a61bb62",
+    "binary_sha256": "beea95d866f11f232393295f24e0875c9532146be8bb40bfd461a73b98e5f0d2",
+    "modes": {
+      "03": "filtered",
+      "04": "filtered",
+      "reuse": "main"
+    },
+    "quiet_cpu_pct": [
+      1.76,
+      2.69,
+      1.39,
+      2.53,
+      1.74,
+      1.37,
+      0.99,
+      1.35,
+      2.37,
+      2.73
+    ],
+    "warmup": 120,
+    "frames": 300,
+    "preheat_seconds": 60,
+    "core": 7,
+    "extent": [
+      1920,
+      1080
+    ],
+    "budget": 30,
+    "branch_head": "7ced3f15f73653ccb1e681fadc3d12a624e7426a",
+    "preheat_fixture": "03 Forward Off",
+    "prior_formal": {
+      "command": [
+        "C:\\atl179-build\\src\\runtime\\Release\\atlantis_runtime.exe",
+        "--gate",
+        "--json"
+      ],
+      "source": "bdb44a018beb3e62116be1d646a52cb7a77d1714",
+      "comparison_source": "80b0a8b6eeda6908efd1764dfc7880781eb2a066",
+      "executable_sha256": "cec7403e6f58540da26b10776b9303a30d79308a52c1c722cc5d843991b9ecc7",
+      "asset_catalog_sha256": "c5193daba9b6d4993edac4b60e82a742f78e14fc9ea4e8338bccbb4ecb831d51",
+      "policy_sha256": "6972121993bb09d699138b68f964f55fafcaf403ba2c3400270bf1922454b627",
+      "baseline_sha256": "7af171393cf4dce4c05f39dcfb2c592975cab2fa26f4ea0c57a345463c31d650",
+      "quiet_cpu_pct": [
+        10.41,
+        2.33,
+        1.56
+      ],
+      "start_epoch": 1796913943.2859643,
+      "end_epoch": 1796914073.1145933,
+      "exit_code": 0,
+      "verdict": "pass",
+      "raw_sha256": "f6c13d24dac90614deb618615204e5e282e75c5f9802ad0e8c9766b43b68c8af"
+    },
+    "changed_shader_modules": [
+      "shaders/deferred_opaque_probe/deferred_resolve_5.frag.spv",
+      "shaders/deferred_opaque_probe/deferred_resolve_7.frag.spv"
+    ],
+    "fixture_digests": {
+      "03-off": {
+        "catalog_sha256": "951b8983708875e7b8dffbfa2bbd616c74af4becbc6f8b1f560defee91b69433",
+        "scene_sha256": "a0d3866cca65d7834c7c47a6c9ea5402be8bb548b3f6a8575ccb8a5c1652931b",
+        "scene": "C:\\atl179-build\\ao-fixtures\\fixture-day\\03-off.ascene",
+        "original": "03-1-D0"
+      },
+      "03-on": {
+        "catalog_sha256": "7964749196f8e3d96ecb188e00075b2f908bb13e175098c846dd23d1b257f04d",
+        "scene_sha256": "6781d01c142bc7320b0ba2381e0794d232d6b2ce5e2398da3b91800f604fc7b4",
+        "scene": "C:\\atl179-build\\ao-fixtures\\fixture-day\\03-on.ascene",
+        "original": "03-1-D1"
+      },
+      "04-off": {
+        "catalog_sha256": "8c40140731f61bea3ead763fa7eb6a8c4d4f9afe8a307831843451e176e3c2f5",
+        "scene_sha256": "f9e1aab14f8df59734ac282c6a2d9fc2603a519e0ad2df2a5f7bf7a202bd7779",
+        "scene": "C:\\atl179-build\\ao-fixtures\\fixture-day\\04-off.ascene",
+        "original": "04-1-D0"
+      },
+      "04-on": {
+        "catalog_sha256": "98be2c972a85400ec4d6706eee0325677c910137a2d23c6976bb656e85b5499c",
+        "scene_sha256": "45c9a01fe54801838f814e9af9e2e0613eb223cbcedf636531bfd5bc586aaa88",
+        "scene": "C:\\atl179-build\\ao-fixtures\\fixture-day\\04-on.ascene",
+        "original": "04-1-D1"
+      },
+      "reuse-off": {
+        "catalog_sha256": "7bf839f3fb231fa31ad7ffd4b2c33489a84109ff649c90146122853e8a247ef8",
+        "scene_sha256": "aedb261e3ea4385edc7c21e7f1a7753cc7a336dca9a82a803d2e166353410d37",
+        "scene": "C:\\atl179-build\\ao0179\\reuse-off\\fixture.ascene",
+        "original": "reuse-1-D0"
+      },
+      "reuse-on": {
+        "catalog_sha256": "4234325f9ebccd4d4fb32d0dc91fce866b0b9c24635a68ded03076f40c3003ca",
+        "scene_sha256": "dc464a6651467cdb715335ea1a305c2bc645b91c5c45783494714f61065d9f8e",
+        "scene": "C:\\atl179-build\\ao0179\\reuse-on\\fixture.ascene",
+        "original": "reuse-1-D1"
+      }
+    },
+    "shader_digests_sha256": "7c64440b2434d13dd4819ed7183c303d9529f32e37fcb6fc757632fb448bd7c5"
+  },
+  "stop": {
+    "reason": "completed approved sample",
+    "complete_blocks": {
+      "03": 5,
+      "04": 5,
+      "reuse": 5
+    }
+  },
+  "valid_timed_runs": 30,
+  "raw_root": "C:\\atl179-r3\\retimed-pairs",
+  "views": {
+    "03": {
+      "complete_pairs": 5,
+      "budget_ms": 3.1,
+      "paired_p95_deltas_ms": [
+        2.22616,
+        2.1669199999999993,
+        2.2942,
+        2.4085199999999993,
+        2.375440000000001
+      ],
+      "verdict": "pass",
+      "paired_p95_median_delta_ms": 2.2942,
+      "arm_p95_medians_ms": {
+        "D0": {
+          "gpu_span_ms": 12.37216,
+          "gpu_busy_ms": 12.64648,
+          "cpu_active_ms": 2.3275999999999986,
+          "OpaqueRecords": 6.28288,
+          "DeferredResolve": 0.16904,
+          "shadow": 5.97176,
+          "output_transform": 0.0592,
+          "DeferredBlend": 0.2584,
+          "Deferred HDR copy": 0.03968,
+          "Deferred transparent draws": 0.13756
+        },
+        "D1": {
+          "gpu_span_ms": 14.67356,
+          "gpu_busy_ms": 15.389719999999999,
+          "cpu_active_ms": 2.5449,
+          "OpaqueRecords": 6.45784,
+          "DeferredResolve": 0.29128,
+          "ao_evaluate": 0.26768,
+          "ao_resolve": 0.20228,
+          "ao_camera_depth": 2.30416,
+          "shadow": 5.9086,
+          "output_transform": 0.05912,
+          "DeferredBlend": 0.30748,
+          "Deferred HDR copy": 0.04296,
+          "Deferred transparent draws": 0.14692
+        }
+      }
+    },
+    "04": {
+      "complete_pairs": 5,
+      "budget_ms": 1.75,
+      "paired_p95_deltas_ms": [
+        0.8054799999999998,
+        0.8306000000000004,
+        0.8120800000000004,
+        0.8385199999999999,
+        0.8237600000000005
+      ],
+      "verdict": "pass",
+      "paired_p95_median_delta_ms": 0.8237600000000005,
+      "arm_p95_medians_ms": {
+        "D0": {
+          "gpu_span_ms": 3.30532,
+          "gpu_busy_ms": 3.8638799999999995,
+          "cpu_active_ms": 1.6967999999999996,
+          "OpaqueRecords": 1.58796,
+          "DeferredResolve": 0.24152,
+          "shadow": 1.15616,
+          "output_transform": 0.11544,
+          "DeferredBlend": 0.4938,
+          "bloom_composite": 0.09312,
+          "Bloom": 0.53508,
+          "Deferred HDR copy": 0.0442,
+          "Deferred transparent draws": 0.15796
+        },
+        "D1": {
+          "gpu_span_ms": 4.14348,
+          "gpu_busy_ms": 5.049439999999999,
+          "cpu_active_ms": 1.8842999999999996,
+          "OpaqueRecords": 1.56604,
+          "DeferredResolve": 0.48624,
+          "ao_evaluate": 0.14992,
+          "ao_resolve": 0.37236,
+          "ao_camera_depth": 0.44476,
+          "shadow": 1.18644,
+          "output_transform": 0.11468,
+          "DeferredBlend": 0.40368,
+          "bloom_composite": 0.09328,
+          "Bloom": 0.48172,
+          "Deferred HDR copy": 0.04472,
+          "Deferred transparent draws": 0.15908
+        }
+      }
+    },
+    "reuse": {
+      "complete_pairs": 5,
+      "budget_ms": 0.9,
+      "paired_p95_deltas_ms": [
+        0.09856000000000087,
+        0.04540000000000077,
+        0.040480000000000516,
+        0.07751999999999981,
+        0.10224000000000011
+      ],
+      "verdict": "pass",
+      "paired_p95_median_delta_ms": 0.07751999999999981,
+      "arm_p95_medians_ms": {
+        "D0": {
+          "gpu_span_ms": 10.68872,
+          "gpu_busy_ms": 10.96324,
+          "cpu_active_ms": 2.2098000000000013,
+          "OpaqueRecords": 5.51476,
+          "DeferredResolve": 0.16964,
+          "shadow": 5.1374,
+          "output_transform": 0.05916,
+          "DeferredBlend": 0.2716,
+          "Deferred HDR copy": 0.03932,
+          "Deferred transparent draws": 0.1466
+        },
+        "D1": {
+          "gpu_span_ms": 10.77364,
+          "gpu_busy_ms": 11.24712,
+          "cpu_active_ms": 2.232199999999999,
+          "OpaqueRecords": 5.38592,
+          "DeferredResolve": 0.26624,
+          "ao_evaluate": 0.13032,
+          "ao_resolve": 0.23392,
+          "shadow": 5.05104,
+          "output_transform": 0.05896,
+          "DeferredBlend": 0.2616,
+          "Deferred HDR copy": 0.03904,
+          "Deferred transparent draws": 0.14364
+        }
+      }
+    }
+  },
+  "blocks": {
+    "03": [
+      {
+        "order": "D1 D0",
+        "runs": {
+          "D1": {
+            "p95": {
+              "gpu_span_ms": 14.62768,
+              "gpu_busy_ms": 15.32088,
+              "cpu_active_ms": 2.5505000000000013,
+              "OpaqueRecords": 6.45784,
+              "DeferredResolve": 0.2894,
+              "ao_evaluate": 0.26708,
+              "ao_resolve": 0.20268,
+              "ao_camera_depth": 2.29776,
+              "shadow": 5.88252,
+              "output_transform": 0.05936,
+              "DeferredBlend": 0.31916,
+              "Deferred HDR copy": 0.0406,
+              "Deferred transparent draws": 0.15176
+            },
+            "points": 59,
+            "draws": 6510
+          },
+          "D0": {
+            "p95": {
+              "gpu_span_ms": 12.40152,
+              "gpu_busy_ms": 12.674040000000002,
+              "cpu_active_ms": 2.3034999999999997,
+              "OpaqueRecords": 6.28288,
+              "DeferredResolve": 0.16904,
+              "shadow": 6.02564,
+              "output_transform": 0.05884,
+              "DeferredBlend": 0.2584,
+              "Deferred HDR copy": 0.03964,
+              "Deferred transparent draws": 0.13756
+            },
+            "points": 59,
+            "draws": 5493
+          }
+        }
+      },
+      {
+        "order": "D0 D1",
+        "runs": {
+          "D0": {
+            "p95": {
+              "gpu_span_ms": 12.50664,
+              "gpu_busy_ms": 12.776599999999998,
+              "cpu_active_ms": 2.3346999999999998,
+              "OpaqueRecords": 6.32076,
+              "DeferredResolve": 0.17072,
+              "shadow": 6.07704,
+              "output_transform": 0.0592,
+              "DeferredBlend": 0.25588,
+              "Deferred HDR copy": 0.03968,
+              "Deferred transparent draws": 0.13448
+            },
+            "points": 59,
+            "draws": 5493
+          },
+          "D1": {
+            "p95": {
+              "gpu_span_ms": 14.67356,
+              "gpu_busy_ms": 15.389719999999999,
+              "cpu_active_ms": 2.5449,
+              "OpaqueRecords": 6.45264,
+              "DeferredResolve": 0.29224,
+              "ao_evaluate": 0.26624,
+              "ao_resolve": 0.20104,
+              "ao_camera_depth": 2.30416,
+              "shadow": 5.92504,
+              "output_transform": 0.05928,
+              "DeferredBlend": 0.30748,
+              "Deferred HDR copy": 0.04108,
+              "Deferred transparent draws": 0.14716
+            },
+            "points": 59,
+            "draws": 6510
+          }
+        }
+      },
+      {
+        "order": "D0 D1",
+        "runs": {
+          "D0": {
+            "p95": {
+              "gpu_span_ms": 12.37216,
+              "gpu_busy_ms": 12.64648,
+              "cpu_active_ms": 2.3275999999999986,
+              "OpaqueRecords": 6.29276,
+              "DeferredResolve": 0.16916,
+              "shadow": 5.9614,
+              "output_transform": 0.05912,
+              "DeferredBlend": 0.26308,
+              "Deferred HDR copy": 0.04612,
+              "Deferred transparent draws": 0.14188
+            },
+            "points": 59,
+            "draws": 5493
+          },
+          "D1": {
+            "p95": {
+              "gpu_span_ms": 14.66636,
+              "gpu_busy_ms": 15.3776,
+              "cpu_active_ms": 2.5147000000000013,
+              "OpaqueRecords": 6.44236,
+              "DeferredResolve": 0.29168,
+              "ao_evaluate": 0.26768,
+              "ao_resolve": 0.20228,
+              "ao_camera_depth": 2.30096,
+              "shadow": 5.91872,
+              "output_transform": 0.05852,
+              "DeferredBlend": 0.3048,
+              "Deferred HDR copy": 0.04444,
+              "Deferred transparent draws": 0.1456
+            },
+            "points": 59,
+            "draws": 6510
+          }
+        }
+      },
+      {
+        "order": "D1 D0",
+        "runs": {
+          "D1": {
+            "p95": {
+              "gpu_span_ms": 14.7168,
+              "gpu_busy_ms": 15.434759999999999,
+              "cpu_active_ms": 2.5233999999999988,
+              "OpaqueRecords": 6.52888,
+              "DeferredResolve": 0.29128,
+              "ao_evaluate": 0.26876,
+              "ao_resolve": 0.20224,
+              "ao_camera_depth": 2.31068,
+              "shadow": 5.90012,
+              "output_transform": 0.05868,
+              "DeferredBlend": 0.30424,
+              "Deferred HDR copy": 0.04296,
+              "Deferred transparent draws": 0.13748
+            },
+            "points": 59,
+            "draws": 6510
+          },
+          "D0": {
+            "p95": {
+              "gpu_span_ms": 12.30828,
+              "gpu_busy_ms": 12.57624,
+              "cpu_active_ms": 2.336199999999998,
+              "OpaqueRecords": 6.27288,
+              "DeferredResolve": 0.16856,
+              "shadow": 5.94552,
+              "output_transform": 0.0592,
+              "DeferredBlend": 0.25516,
+              "Deferred HDR copy": 0.03952,
+              "Deferred transparent draws": 0.1338
+            },
+            "points": 59,
+            "draws": 5493
+          }
+        }
+      },
+      {
+        "order": "D1 D0",
+        "runs": {
+          "D1": {
+            "p95": {
+              "gpu_span_ms": 14.71104,
+              "gpu_busy_ms": 15.42436,
+              "cpu_active_ms": 2.5862999999999996,
+              "OpaqueRecords": 6.51012,
+              "DeferredResolve": 0.28904,
+              "ao_evaluate": 0.26864,
+              "ao_resolve": 0.20288,
+              "ao_camera_depth": 2.307,
+              "shadow": 5.9086,
+              "output_transform": 0.05912,
+              "DeferredBlend": 0.3128,
+              "Deferred HDR copy": 0.04376,
+              "Deferred transparent draws": 0.14692
+            },
+            "points": 59,
+            "draws": 6510
+          },
+          "D0": {
+            "p95": {
+              "gpu_span_ms": 12.3356,
+              "gpu_busy_ms": 12.60456,
+              "cpu_active_ms": 2.3165999999999993,
+              "OpaqueRecords": 6.23812,
+              "DeferredResolve": 0.16748,
+              "shadow": 5.97176,
+              "output_transform": 0.05924,
+              "DeferredBlend": 0.26,
+              "Deferred HDR copy": 0.0462,
+              "Deferred transparent draws": 0.1388
+            },
+            "points": 59,
+            "draws": 5493
+          }
+        }
+      }
+    ],
+    "04": [
+      {
+        "order": "D1 D0",
+        "runs": {
+          "D1": {
+            "p95": {
+              "gpu_span_ms": 4.08116,
+              "gpu_busy_ms": 4.99244,
+              "cpu_active_ms": 1.9009000000000018,
+              "OpaqueRecords": 1.58208,
+              "DeferredResolve": 0.48672,
+              "ao_evaluate": 0.1502,
+              "ao_resolve": 0.37272,
+              "ao_camera_depth": 0.44528,
+              "shadow": 1.10004,
+              "output_transform": 0.1124,
+              "DeferredBlend": 0.40424,
+              "bloom_composite": 0.0906,
+              "Bloom": 0.47875999999999996,
+              "Deferred HDR copy": 0.04484,
+              "Deferred transparent draws": 0.15924
+            },
+            "points": 4,
+            "draws": 4834
+          },
+          "D0": {
+            "p95": {
+              "gpu_span_ms": 3.27568,
+              "gpu_busy_ms": 3.8846000000000003,
+              "cpu_active_ms": 1.6796999999999986,
+              "OpaqueRecords": 1.59136,
+              "DeferredResolve": 0.24096,
+              "shadow": 1.09156,
+              "output_transform": 0.11528,
+              "DeferredBlend": 0.65164,
+              "bloom_composite": 0.093,
+              "Bloom": 0.48444,
+              "Deferred HDR copy": 0.0444,
+              "Deferred transparent draws": 0.15796
+            },
+            "points": 4,
+            "draws": 3753
+          }
+        }
+      },
+      {
+        "order": "D0 D1",
+        "runs": {
+          "D0": {
+            "p95": {
+              "gpu_span_ms": 3.27304,
+              "gpu_busy_ms": 3.8515600000000005,
+              "cpu_active_ms": 1.7085000000000008,
+              "OpaqueRecords": 1.5928,
+              "DeferredResolve": 0.24116,
+              "shadow": 0.98704,
+              "output_transform": 0.11544,
+              "DeferredBlend": 0.45536,
+              "bloom_composite": 0.09308,
+              "Bloom": 0.77636,
+              "Deferred HDR copy": 0.0442,
+              "Deferred transparent draws": 0.15796
+            },
+            "points": 4,
+            "draws": 3753
+          },
+          "D1": {
+            "p95": {
+              "gpu_span_ms": 4.10364,
+              "gpu_busy_ms": 5.0095600000000005,
+              "cpu_active_ms": 1.9026999999999994,
+              "OpaqueRecords": 1.56604,
+              "DeferredResolve": 0.48624,
+              "ao_evaluate": 0.15052,
+              "ao_resolve": 0.37228,
+              "ao_camera_depth": 0.44444,
+              "shadow": 0.96808,
+              "output_transform": 0.11464,
+              "DeferredBlend": 0.40312,
+              "bloom_composite": 0.0932,
+              "Bloom": 0.48172,
+              "Deferred HDR copy": 0.04452,
+              "Deferred transparent draws": 0.15916
+            },
+            "points": 4,
+            "draws": 4834
+          }
+        }
+      },
+      {
+        "order": "D0 D1",
+        "runs": {
+          "D0": {
+            "p95": {
+              "gpu_span_ms": 3.35784,
+              "gpu_busy_ms": 4.005839999999999,
+              "cpu_active_ms": 1.6876999999999995,
+              "OpaqueRecords": 1.51992,
+              "DeferredResolve": 0.24176,
+              "shadow": 1.20096,
+              "output_transform": 0.11548,
+              "DeferredBlend": 0.4938,
+              "bloom_composite": 0.09316,
+              "Bloom": 0.48604,
+              "Deferred HDR copy": 0.0444,
+              "Deferred transparent draws": 0.16148
+            },
+            "points": 4,
+            "draws": 3753
+          },
+          "D1": {
+            "p95": {
+              "gpu_span_ms": 4.16992,
+              "gpu_busy_ms": 5.07584,
+              "cpu_active_ms": 1.8497999999999983,
+              "OpaqueRecords": 1.5676,
+              "DeferredResolve": 0.48624,
+              "ao_evaluate": 0.14992,
+              "ao_resolve": 0.37228,
+              "ao_camera_depth": 0.44332,
+              "shadow": 1.199,
+              "output_transform": 0.11472,
+              "DeferredBlend": 0.40368,
+              "bloom_composite": 0.09336,
+              "Bloom": 0.48184000000000005,
+              "Deferred HDR copy": 0.0448,
+              "Deferred transparent draws": 0.15908
+            },
+            "points": 4,
+            "draws": 4834
+          }
+        }
+      },
+      {
+        "order": "D1 D0",
+        "runs": {
+          "D1": {
+            "p95": {
+              "gpu_span_ms": 4.14384,
+              "gpu_busy_ms": 5.054400000000001,
+              "cpu_active_ms": 1.8842999999999996,
+              "OpaqueRecords": 1.48592,
+              "DeferredResolve": 0.4864,
+              "ao_evaluate": 0.14816,
+              "ao_resolve": 0.37236,
+              "ao_camera_depth": 0.44476,
+              "shadow": 1.1924,
+              "output_transform": 0.11468,
+              "DeferredBlend": 0.40552,
+              "bloom_composite": 0.0934,
+              "Bloom": 0.48248,
+              "Deferred HDR copy": 0.04472,
+              "Deferred transparent draws": 0.1588
+            },
+            "points": 4,
+            "draws": 4834
+          },
+          "D0": {
+            "p95": {
+              "gpu_span_ms": 3.30532,
+              "gpu_busy_ms": 3.8638799999999995,
+              "cpu_active_ms": 1.7227000000000015,
+              "OpaqueRecords": 1.55708,
+              "DeferredResolve": 0.2416,
+              "shadow": 1.15616,
+              "output_transform": 0.11544,
+              "DeferredBlend": 0.6574,
+              "bloom_composite": 0.09312,
+              "Bloom": 0.77804,
+              "Deferred HDR copy": 0.04416,
+              "Deferred transparent draws": 0.162
+            },
+            "points": 4,
+            "draws": 3753
+          }
+        }
+      },
+      {
+        "order": "D1 D0",
+        "runs": {
+          "D1": {
+            "p95": {
+              "gpu_span_ms": 4.14348,
+              "gpu_busy_ms": 5.049439999999999,
+              "cpu_active_ms": 1.870000000000001,
+              "OpaqueRecords": 1.48148,
+              "DeferredResolve": 0.48584,
+              "ao_evaluate": 0.14844,
+              "ao_resolve": 0.37244,
+              "ao_camera_depth": 0.45284,
+              "shadow": 1.18644,
+              "output_transform": 0.11468,
+              "DeferredBlend": 0.40016,
+              "bloom_composite": 0.09328,
+              "Bloom": 0.48144,
+              "Deferred HDR copy": 0.0446,
+              "Deferred transparent draws": 0.15616
+            },
+            "points": 4,
+            "draws": 4834
+          },
+          "D0": {
+            "p95": {
+              "gpu_span_ms": 3.31972,
+              "gpu_busy_ms": 3.8543600000000007,
+              "cpu_active_ms": 1.6967999999999996,
+              "OpaqueRecords": 1.58796,
+              "DeferredResolve": 0.24152,
+              "shadow": 1.1668,
+              "output_transform": 0.11572,
+              "DeferredBlend": 0.38196,
+              "bloom_composite": 0.09324,
+              "Bloom": 0.53508,
+              "Deferred HDR copy": 0.04404,
+              "Deferred transparent draws": 0.1566
+            },
+            "points": 4,
+            "draws": 3753
+          }
+        }
+      }
+    ],
+    "reuse": [
+      {
+        "order": "D0 D1",
+        "runs": {
+          "D0": {
+            "p95": {
+              "gpu_span_ms": 10.68872,
+              "gpu_busy_ms": 10.955079999999999,
+              "cpu_active_ms": 2.2444000000000006,
+              "OpaqueRecords": 5.52148,
+              "DeferredResolve": 0.17204,
+              "shadow": 5.10964,
+              "output_transform": 0.05916,
+              "DeferredBlend": 0.27792,
+              "Deferred HDR copy": 0.03892,
+              "Deferred transparent draws": 0.15104
+            },
+            "points": 59,
+            "draws": 5167
+          },
+          "D1": {
+            "p95": {
+              "gpu_span_ms": 10.78728,
+              "gpu_busy_ms": 11.280919999999998,
+              "cpu_active_ms": 2.2498000000000005,
+              "OpaqueRecords": 5.37756,
+              "DeferredResolve": 0.26624,
+              "ao_evaluate": 0.13216,
+              "ao_resolve": 0.23504,
+              "shadow": 5.0544,
+              "output_transform": 0.05896,
+              "DeferredBlend": 0.2616,
+              "Deferred HDR copy": 0.03904,
+              "Deferred transparent draws": 0.14364
+            },
+            "points": 59,
+            "draws": 5169
+          }
+        }
+      },
+      {
+        "order": "D1 D0",
+        "runs": {
+          "D1": {
+            "p95": {
+              "gpu_span_ms": 10.75464,
+              "gpu_busy_ms": 11.2258,
+              "cpu_active_ms": 2.232199999999999,
+              "OpaqueRecords": 5.38592,
+              "DeferredResolve": 0.2662,
+              "ao_evaluate": 0.12972,
+              "ao_resolve": 0.23268,
+              "shadow": 5.03936,
+              "output_transform": 0.05948,
+              "DeferredBlend": 0.25704,
+              "Deferred HDR copy": 0.03884,
+              "Deferred transparent draws": 0.14192
+            },
+            "points": 59,
+            "draws": 5169
+          },
+          "D0": {
+            "p95": {
+              "gpu_span_ms": 10.70924,
+              "gpu_busy_ms": 10.986120000000001,
+              "cpu_active_ms": 2.211499999999999,
+              "OpaqueRecords": 5.51772,
+              "DeferredResolve": 0.16964,
+              "shadow": 5.1442,
+              "output_transform": 0.05952,
+              "DeferredBlend": 0.2716,
+              "Deferred HDR copy": 0.0418,
+              "Deferred transparent draws": 0.1466
+            },
+            "points": 59,
+            "draws": 5167
+          }
+        }
+      },
+      {
+        "order": "D0 D1",
+        "runs": {
+          "D0": {
+            "p95": {
+              "gpu_span_ms": 10.73316,
+              "gpu_busy_ms": 11.018320000000001,
+              "cpu_active_ms": 2.2098000000000013,
+              "OpaqueRecords": 5.51476,
+              "DeferredResolve": 0.1752,
+              "shadow": 5.09756,
+              "output_transform": 0.059,
+              "DeferredBlend": 0.28096,
+              "Deferred HDR copy": 0.0456,
+              "Deferred transparent draws": 0.15516
+            },
+            "points": 59,
+            "draws": 5167
+          },
+          "D1": {
+            "p95": {
+              "gpu_span_ms": 10.77364,
+              "gpu_busy_ms": 11.246679999999998,
+              "cpu_active_ms": 2.2319000000000013,
+              "OpaqueRecords": 5.4022,
+              "DeferredResolve": 0.26184,
+              "ao_evaluate": 0.12888,
+              "ao_resolve": 0.2276,
+              "shadow": 5.05104,
+              "output_transform": 0.05756,
+              "DeferredBlend": 0.25692,
+              "Deferred HDR copy": 0.03884,
+              "Deferred transparent draws": 0.14228
+            },
+            "points": 59,
+            "draws": 5169
+          }
+        }
+      },
+      {
+        "order": "D1 D0",
+        "runs": {
+          "D1": {
+            "p95": {
+              "gpu_span_ms": 10.76528,
+              "gpu_busy_ms": 11.24712,
+              "cpu_active_ms": 2.2566000000000006,
+              "OpaqueRecords": 5.37848,
+              "DeferredResolve": 0.26676,
+              "ao_evaluate": 0.13032,
+              "ao_resolve": 0.23392,
+              "shadow": 5.02852,
+              "output_transform": 0.05896,
+              "DeferredBlend": 0.26676,
+              "Deferred HDR copy": 0.04576,
+              "Deferred transparent draws": 0.15148
+            },
+            "points": 59,
+            "draws": 5169
+          },
+          "D0": {
+            "p95": {
+              "gpu_span_ms": 10.68776,
+              "gpu_busy_ms": 10.96324,
+              "cpu_active_ms": 2.196300000000001,
+              "OpaqueRecords": 5.44552,
+              "DeferredResolve": 0.16848,
+              "shadow": 5.1374,
+              "output_transform": 0.05824,
+              "DeferredBlend": 0.26732,
+              "Deferred HDR copy": 0.03932,
+              "Deferred transparent draws": 0.14584
+            },
+            "points": 59,
+            "draws": 5167
+          }
+        }
+      },
+      {
+        "order": "D0 D1",
+        "runs": {
+          "D0": {
+            "p95": {
+              "gpu_span_ms": 10.68368,
+              "gpu_busy_ms": 10.94644,
+              "cpu_active_ms": 2.1738,
+              "OpaqueRecords": 5.4334,
+              "DeferredResolve": 0.16364,
+              "shadow": 5.14664,
+              "output_transform": 0.0592,
+              "DeferredBlend": 0.2646,
+              "Deferred HDR copy": 0.03896,
+              "Deferred transparent draws": 0.14644
+            },
+            "points": 59,
+            "draws": 5167
+          },
+          "D1": {
+            "p95": {
+              "gpu_span_ms": 10.78592,
+              "gpu_busy_ms": 11.271279999999999,
+              "cpu_active_ms": 2.2065,
+              "OpaqueRecords": 5.39336,
+              "DeferredResolve": 0.26844,
+              "ao_evaluate": 0.13208,
+              "ao_resolve": 0.23508,
+              "shadow": 5.10372,
+              "output_transform": 0.05932,
+              "DeferredBlend": 0.26296,
+              "Deferred HDR copy": 0.04576,
+              "Deferred transparent draws": 0.14552
+            },
+            "points": 59,
+            "draws": 5169
+          }
+        }
+      }
+    ]
+  },
+  "receipts": {
+    "03-1-D0": {
+      "command": [
+        "C:\\atl179-build\\src\\runtime\\Release\\atlantis_runtime.exe",
+        "--render-path",
+        "deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "C:\\atl179-r3\\retimed-pairs\\03-1-D0.json"
+      ],
+      "fixture": "03",
+      "kind": "D0",
+      "start_epoch": 1796917688.7988107,
+      "catalog_sha256": "951b8983708875e7b8dffbfa2bbd616c74af4becbc6f8b1f560defee91b69433",
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "ambient_occlusion": [
+        "off",
+        "off"
+      ],
+      "route": [
+        "deferred",
+        "deferred"
+      ],
+      "raw_sha256": "d86d70ddf0d214c30142473e8e8c5207f50bdc491e15ff033a8f5412cf2264b0",
+      "end_epoch": 1796917699.1816664,
+      "stdout_path": "C:\\atl179-r3\\retimed-pairs\\03-1-D0.log"
+    },
+    "03-1-D1": {
+      "command": [
+        "C:\\atl179-build\\src\\runtime\\Release\\atlantis_runtime.exe",
+        "--render-path",
+        "deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "C:\\atl179-r3\\retimed-pairs\\03-1-D1.json"
+      ],
+      "fixture": "03",
+      "kind": "D1",
+      "start_epoch": 1796917678.1367004,
+      "catalog_sha256": "7964749196f8e3d96ecb188e00075b2f908bb13e175098c846dd23d1b257f04d",
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "ambient_occlusion": [
+        "on",
+        "filtered"
+      ],
+      "route": [
+        "deferred",
+        "deferred"
+      ],
+      "raw_sha256": "835bce07d7088691a801e764dadc3050e7fbb1991e47c819050ec29865d6ad22",
+      "end_epoch": 1796917688.79781,
+      "stdout_path": "C:\\atl179-r3\\retimed-pairs\\03-1-D1.log"
+    },
+    "03-2-D0": {
+      "command": [
+        "C:\\atl179-build\\src\\runtime\\Release\\atlantis_runtime.exe",
+        "--render-path",
+        "deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "C:\\atl179-r3\\retimed-pairs\\03-2-D0.json"
+      ],
+      "fixture": "03",
+      "kind": "D0",
+      "start_epoch": 1796917699.1826663,
+      "catalog_sha256": "951b8983708875e7b8dffbfa2bbd616c74af4becbc6f8b1f560defee91b69433",
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "ambient_occlusion": [
+        "off",
+        "off"
+      ],
+      "route": [
+        "deferred",
+        "deferred"
+      ],
+      "raw_sha256": "65edc889b8824e2c3422346a97105ee91017dd191d29b0d5ff5010e8dd27fb35",
+      "end_epoch": 1796917709.5889254,
+      "stdout_path": "C:\\atl179-r3\\retimed-pairs\\03-2-D0.log"
+    },
+    "03-2-D1": {
+      "command": [
+        "C:\\atl179-build\\src\\runtime\\Release\\atlantis_runtime.exe",
+        "--render-path",
+        "deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "C:\\atl179-r3\\retimed-pairs\\03-2-D1.json"
+      ],
+      "fixture": "03",
+      "kind": "D1",
+      "start_epoch": 1796917709.5889254,
+      "catalog_sha256": "7964749196f8e3d96ecb188e00075b2f908bb13e175098c846dd23d1b257f04d",
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "ambient_occlusion": [
+        "on",
+        "filtered"
+      ],
+      "route": [
+        "deferred",
+        "deferred"
+      ],
+      "raw_sha256": "2ebf3110619a666b463a72942157943197bbcd273bdd5503ff1fe3d395045598",
+      "end_epoch": 1796917720.1765175,
+      "stdout_path": "C:\\atl179-r3\\retimed-pairs\\03-2-D1.log"
+    },
+    "03-3-D0": {
+      "command": [
+        "C:\\atl179-build\\src\\runtime\\Release\\atlantis_runtime.exe",
+        "--render-path",
+        "deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "C:\\atl179-r3\\retimed-pairs\\03-3-D0.json"
+      ],
+      "fixture": "03",
+      "kind": "D0",
+      "start_epoch": 1796917720.1775177,
+      "catalog_sha256": "951b8983708875e7b8dffbfa2bbd616c74af4becbc6f8b1f560defee91b69433",
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "ambient_occlusion": [
+        "off",
+        "off"
+      ],
+      "route": [
+        "deferred",
+        "deferred"
+      ],
+      "raw_sha256": "374959049bca897a01a8db3e27b6329963daed5b9cb3244d65d5bf7508b15194",
+      "end_epoch": 1796917730.5880594,
+      "stdout_path": "C:\\atl179-r3\\retimed-pairs\\03-3-D0.log"
+    },
+    "03-3-D1": {
+      "command": [
+        "C:\\atl179-build\\src\\runtime\\Release\\atlantis_runtime.exe",
+        "--render-path",
+        "deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "C:\\atl179-r3\\retimed-pairs\\03-3-D1.json"
+      ],
+      "fixture": "03",
+      "kind": "D1",
+      "start_epoch": 1796917730.5890596,
+      "catalog_sha256": "7964749196f8e3d96ecb188e00075b2f908bb13e175098c846dd23d1b257f04d",
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "ambient_occlusion": [
+        "on",
+        "filtered"
+      ],
+      "route": [
+        "deferred",
+        "deferred"
+      ],
+      "raw_sha256": "a99c08355584f4eaaa8aac22a09b71f8518777f852519976964cd314336690b9",
+      "end_epoch": 1796917741.2269602,
+      "stdout_path": "C:\\atl179-r3\\retimed-pairs\\03-3-D1.log"
+    },
+    "03-4-D0": {
+      "command": [
+        "C:\\atl179-build\\src\\runtime\\Release\\atlantis_runtime.exe",
+        "--render-path",
+        "deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "C:\\atl179-r3\\retimed-pairs\\03-4-D0.json"
+      ],
+      "fixture": "03",
+      "kind": "D0",
+      "start_epoch": 1796917751.8290622,
+      "catalog_sha256": "951b8983708875e7b8dffbfa2bbd616c74af4becbc6f8b1f560defee91b69433",
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "ambient_occlusion": [
+        "off",
+        "off"
+      ],
+      "route": [
+        "deferred",
+        "deferred"
+      ],
+      "raw_sha256": "23080cf431678131fad72a11ecad985f98aeef00e4503080e0076ce6a29709df",
+      "end_epoch": 1796917762.2349064,
+      "stdout_path": "C:\\atl179-r3\\retimed-pairs\\03-4-D0.log"
+    },
+    "03-4-D1": {
+      "command": [
+        "C:\\atl179-build\\src\\runtime\\Release\\atlantis_runtime.exe",
+        "--render-path",
+        "deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "C:\\atl179-r3\\retimed-pairs\\03-4-D1.json"
+      ],
+      "fixture": "03",
+      "kind": "D1",
+      "start_epoch": 1796917741.2279603,
+      "catalog_sha256": "7964749196f8e3d96ecb188e00075b2f908bb13e175098c846dd23d1b257f04d",
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "ambient_occlusion": [
+        "on",
+        "filtered"
+      ],
+      "route": [
+        "deferred",
+        "deferred"
+      ],
+      "raw_sha256": "531c973cebf9080c65bd77efd21eefa4c5bc818e3f9a44f8a57f4ecb35c8c90c",
+      "end_epoch": 1796917751.8280616,
+      "stdout_path": "C:\\atl179-r3\\retimed-pairs\\03-4-D1.log"
+    },
+    "03-5-D0": {
+      "command": [
+        "C:\\atl179-build\\src\\runtime\\Release\\atlantis_runtime.exe",
+        "--render-path",
+        "deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "C:\\atl179-r3\\retimed-pairs\\03-5-D0.json"
+      ],
+      "fixture": "03",
+      "kind": "D0",
+      "start_epoch": 1796917772.855439,
+      "catalog_sha256": "951b8983708875e7b8dffbfa2bbd616c74af4becbc6f8b1f560defee91b69433",
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "ambient_occlusion": [
+        "off",
+        "off"
+      ],
+      "route": [
+        "deferred",
+        "deferred"
+      ],
+      "raw_sha256": "ba92bc1235d01322209dc49f37865c1367790d46e04ad8f5da54889fada1c48f",
+      "end_epoch": 1796917783.2343483,
+      "stdout_path": "C:\\atl179-r3\\retimed-pairs\\03-5-D0.log"
+    },
+    "03-5-D1": {
+      "command": [
+        "C:\\atl179-build\\src\\runtime\\Release\\atlantis_runtime.exe",
+        "--render-path",
+        "deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "C:\\atl179-r3\\retimed-pairs\\03-5-D1.json"
+      ],
+      "fixture": "03",
+      "kind": "D1",
+      "start_epoch": 1796917762.2359226,
+      "catalog_sha256": "7964749196f8e3d96ecb188e00075b2f908bb13e175098c846dd23d1b257f04d",
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "ambient_occlusion": [
+        "on",
+        "filtered"
+      ],
+      "route": [
+        "deferred",
+        "deferred"
+      ],
+      "raw_sha256": "84fbc7de7c71ade3e02a5c2d197dd368a88862d0741576aa053ebecc5305a9c3",
+      "end_epoch": 1796917772.8549309,
+      "stdout_path": "C:\\atl179-r3\\retimed-pairs\\03-5-D1.log"
+    },
+    "04-1-D0": {
+      "command": [
+        "C:\\atl179-build\\src\\runtime\\Release\\atlantis_runtime.exe",
+        "--render-path",
+        "deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "C:\\atl179-r3\\retimed-pairs\\04-1-D0.json"
+      ],
+      "fixture": "04",
+      "kind": "D0",
+      "start_epoch": 1796917791.3672493,
+      "catalog_sha256": "8c40140731f61bea3ead763fa7eb6a8c4d4f9afe8a307831843451e176e3c2f5",
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "ambient_occlusion": [
+        "off",
+        "off"
+      ],
+      "route": [
+        "deferred",
+        "deferred"
+      ],
+      "raw_sha256": "99270f8c2065ddd6676a24cf34053f5d14c0329a24e6fdeef808e04f66c16de2",
+      "end_epoch": 1796917799.4152174,
+      "stdout_path": "C:\\atl179-r3\\retimed-pairs\\04-1-D0.log"
+    },
+    "04-1-D1": {
+      "command": [
+        "C:\\atl179-build\\src\\runtime\\Release\\atlantis_runtime.exe",
+        "--render-path",
+        "deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "C:\\atl179-r3\\retimed-pairs\\04-1-D1.json"
+      ],
+      "fixture": "04",
+      "kind": "D1",
+      "start_epoch": 1796917783.2353485,
+      "catalog_sha256": "98be2c972a85400ec4d6706eee0325677c910137a2d23c6976bb656e85b5499c",
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "ambient_occlusion": [
+        "on",
+        "filtered"
+      ],
+      "route": [
+        "deferred",
+        "deferred"
+      ],
+      "raw_sha256": "970e0553d823f0f447dc81b6458b9fba376dd1706335fbfab6b60cd67bce4b8c",
+      "end_epoch": 1796917791.3672493,
+      "stdout_path": "C:\\atl179-r3\\retimed-pairs\\04-1-D1.log"
+    },
+    "04-2-D0": {
+      "command": [
+        "C:\\atl179-build\\src\\runtime\\Release\\atlantis_runtime.exe",
+        "--render-path",
+        "deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "C:\\atl179-r3\\retimed-pairs\\04-2-D0.json"
+      ],
+      "fixture": "04",
+      "kind": "D0",
+      "start_epoch": 1796917799.4162176,
+      "catalog_sha256": "8c40140731f61bea3ead763fa7eb6a8c4d4f9afe8a307831843451e176e3c2f5",
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "ambient_occlusion": [
+        "off",
+        "off"
+      ],
+      "route": [
+        "deferred",
+        "deferred"
+      ],
+      "raw_sha256": "36d9b1dfebed3849f8c162a03fce46ace556644937211d1a4382c48ed88be412",
+      "end_epoch": 1796917807.470275,
+      "stdout_path": "C:\\atl179-r3\\retimed-pairs\\04-2-D0.log"
+    },
+    "04-2-D1": {
+      "command": [
+        "C:\\atl179-build\\src\\runtime\\Release\\atlantis_runtime.exe",
+        "--render-path",
+        "deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "C:\\atl179-r3\\retimed-pairs\\04-2-D1.json"
+      ],
+      "fixture": "04",
+      "kind": "D1",
+      "start_epoch": 1796917807.4712746,
+      "catalog_sha256": "98be2c972a85400ec4d6706eee0325677c910137a2d23c6976bb656e85b5499c",
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "ambient_occlusion": [
+        "on",
+        "filtered"
+      ],
+      "route": [
+        "deferred",
+        "deferred"
+      ],
+      "raw_sha256": "e94ecfd45dfa2d2c5a64683d75b991fdf37b297131f4910b4805d010b740f7b6",
+      "end_epoch": 1796917815.5440886,
+      "stdout_path": "C:\\atl179-r3\\retimed-pairs\\04-2-D1.log"
+    },
+    "04-3-D0": {
+      "command": [
+        "C:\\atl179-build\\src\\runtime\\Release\\atlantis_runtime.exe",
+        "--render-path",
+        "deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "C:\\atl179-r3\\retimed-pairs\\04-3-D0.json"
+      ],
+      "fixture": "04",
+      "kind": "D0",
+      "start_epoch": 1796917815.545089,
+      "catalog_sha256": "8c40140731f61bea3ead763fa7eb6a8c4d4f9afe8a307831843451e176e3c2f5",
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "ambient_occlusion": [
+        "off",
+        "off"
+      ],
+      "route": [
+        "deferred",
+        "deferred"
+      ],
+      "raw_sha256": "2e226ff15bd34b331ec30d4727aa99542a3a684d9dd5716764c1e5605a65910e",
+      "end_epoch": 1796917823.6047769,
+      "stdout_path": "C:\\atl179-r3\\retimed-pairs\\04-3-D0.log"
+    },
+    "04-3-D1": {
+      "command": [
+        "C:\\atl179-build\\src\\runtime\\Release\\atlantis_runtime.exe",
+        "--render-path",
+        "deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "C:\\atl179-r3\\retimed-pairs\\04-3-D1.json"
+      ],
+      "fixture": "04",
+      "kind": "D1",
+      "start_epoch": 1796917823.6057777,
+      "catalog_sha256": "98be2c972a85400ec4d6706eee0325677c910137a2d23c6976bb656e85b5499c",
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "ambient_occlusion": [
+        "on",
+        "filtered"
+      ],
+      "route": [
+        "deferred",
+        "deferred"
+      ],
+      "raw_sha256": "88f1da03ed2a55a86ccf1cce20185174b1b0650370342ba50495a56a7b39e8cc",
+      "end_epoch": 1796917831.675746,
+      "stdout_path": "C:\\atl179-r3\\retimed-pairs\\04-3-D1.log"
+    },
+    "04-4-D0": {
+      "command": [
+        "C:\\atl179-build\\src\\runtime\\Release\\atlantis_runtime.exe",
+        "--render-path",
+        "deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "C:\\atl179-r3\\retimed-pairs\\04-4-D0.json"
+      ],
+      "fixture": "04",
+      "kind": "D0",
+      "start_epoch": 1796917839.7325053,
+      "catalog_sha256": "8c40140731f61bea3ead763fa7eb6a8c4d4f9afe8a307831843451e176e3c2f5",
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "ambient_occlusion": [
+        "off",
+        "off"
+      ],
+      "route": [
+        "deferred",
+        "deferred"
+      ],
+      "raw_sha256": "74521b9e6e289bf0d79fdf505a998941558a1284ed7850cd4e1391748990e941",
+      "end_epoch": 1796917847.7912285,
+      "stdout_path": "C:\\atl179-r3\\retimed-pairs\\04-4-D0.log"
+    },
+    "04-4-D1": {
+      "command": [
+        "C:\\atl179-build\\src\\runtime\\Release\\atlantis_runtime.exe",
+        "--render-path",
+        "deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "C:\\atl179-r3\\retimed-pairs\\04-4-D1.json"
+      ],
+      "fixture": "04",
+      "kind": "D1",
+      "start_epoch": 1796917831.676831,
+      "catalog_sha256": "98be2c972a85400ec4d6706eee0325677c910137a2d23c6976bb656e85b5499c",
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "ambient_occlusion": [
+        "on",
+        "filtered"
+      ],
+      "route": [
+        "deferred",
+        "deferred"
+      ],
+      "raw_sha256": "6a7c4d072167bac96bb53e69385af451b8be90a762807fc06d42124a4ceb614b",
+      "end_epoch": 1796917839.731999,
+      "stdout_path": "C:\\atl179-r3\\retimed-pairs\\04-4-D1.log"
+    },
+    "04-5-D0": {
+      "command": [
+        "C:\\atl179-build\\src\\runtime\\Release\\atlantis_runtime.exe",
+        "--render-path",
+        "deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "C:\\atl179-r3\\retimed-pairs\\04-5-D0.json"
+      ],
+      "fixture": "04",
+      "kind": "D0",
+      "start_epoch": 1796917855.8448808,
+      "catalog_sha256": "8c40140731f61bea3ead763fa7eb6a8c4d4f9afe8a307831843451e176e3c2f5",
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "ambient_occlusion": [
+        "off",
+        "off"
+      ],
+      "route": [
+        "deferred",
+        "deferred"
+      ],
+      "raw_sha256": "22c4c8cc3037ff4e6d9028a73878193f0bf72d06e1d529956035f176eb0522d8",
+      "end_epoch": 1796917863.8973827,
+      "stdout_path": "C:\\atl179-r3\\retimed-pairs\\04-5-D0.log"
+    },
+    "04-5-D1": {
+      "command": [
+        "C:\\atl179-build\\src\\runtime\\Release\\atlantis_runtime.exe",
+        "--render-path",
+        "deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "C:\\atl179-r3\\retimed-pairs\\04-5-D1.json"
+      ],
+      "fixture": "04",
+      "kind": "D1",
+      "start_epoch": 1796917847.7922292,
+      "catalog_sha256": "98be2c972a85400ec4d6706eee0325677c910137a2d23c6976bb656e85b5499c",
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "ambient_occlusion": [
+        "on",
+        "filtered"
+      ],
+      "route": [
+        "deferred",
+        "deferred"
+      ],
+      "raw_sha256": "6fcfc23179af0b5310f967902a94c444ad7c3e150cfb5d231d47f6b67051a345",
+      "end_epoch": 1796917855.8448808,
+      "stdout_path": "C:\\atl179-r3\\retimed-pairs\\04-5-D1.log"
+    },
+    "preheat": {
+      "command": [
+        "C:\\atl179-build\\src\\runtime\\Release\\atlantis_runtime.exe",
+        "--render-path",
+        "forward",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "1",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "C:\\atl179-r3\\retimed-pairs\\preheat.json",
+        "--warmup-seconds",
+        "60"
+      ],
+      "fixture": "03",
+      "kind": "F0",
+      "start_epoch": 1796917615.2128248,
+      "catalog_sha256": "951b8983708875e7b8dffbfa2bbd616c74af4becbc6f8b1f560defee91b69433",
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "route": [
+        "forward",
+        "forward"
+      ],
+      "raw_sha256": "75411e9e8d4df588a45c93e0ac1cd1c43fb091931d2a509f56d6d61c90004352",
+      "end_epoch": 1796917678.1361897,
+      "stdout_path": "C:\\atl179-r3\\retimed-pairs\\preheat.log"
+    },
+    "reuse-1-D0": {
+      "command": [
+        "C:\\atl179-build\\src\\runtime\\Release\\atlantis_runtime.exe",
+        "--render-path",
+        "deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "C:\\atl179-r3\\retimed-pairs\\reuse-1-D0.json"
+      ],
+      "fixture": "reuse",
+      "kind": "D0",
+      "start_epoch": 1796917863.898383,
+      "catalog_sha256": "7bf839f3fb231fa31ad7ffd4b2c33489a84109ff649c90146122853e8a247ef8",
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "ambient_occlusion": [
+        "off",
+        "off"
+      ],
+      "route": [
+        "deferred",
+        "deferred"
+      ],
+      "raw_sha256": "7fb9c398279762d3d00eec76b757b5567c7c996b59eb4b3c738d28f7e1197cfb",
+      "end_epoch": 1796917873.9898798,
+      "stdout_path": "C:\\atl179-r3\\retimed-pairs\\reuse-1-D0.log"
+    },
+    "reuse-1-D1": {
+      "command": [
+        "C:\\atl179-build\\src\\runtime\\Release\\atlantis_runtime.exe",
+        "--render-path",
+        "deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "C:\\atl179-r3\\retimed-pairs\\reuse-1-D1.json"
+      ],
+      "fixture": "reuse",
+      "kind": "D1",
+      "start_epoch": 1796917873.9908772,
+      "catalog_sha256": "4234325f9ebccd4d4fb32d0dc91fce866b0b9c24635a68ded03076f40c3003ca",
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "ambient_occlusion": [
+        "on",
+        "main"
+      ],
+      "route": [
+        "deferred",
+        "deferred"
+      ],
+      "raw_sha256": "7a0b550b29b1f6e164332fd24fb8f5426b7b36ffcaff8fd659ee29dad71e969e",
+      "end_epoch": 1796917884.0760975,
+      "stdout_path": "C:\\atl179-r3\\retimed-pairs\\reuse-1-D1.log"
+    },
+    "reuse-2-D0": {
+      "command": [
+        "C:\\atl179-build\\src\\runtime\\Release\\atlantis_runtime.exe",
+        "--render-path",
+        "deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "C:\\atl179-r3\\retimed-pairs\\reuse-2-D0.json"
+      ],
+      "fixture": "reuse",
+      "kind": "D0",
+      "start_epoch": 1796917894.1605875,
+      "catalog_sha256": "7bf839f3fb231fa31ad7ffd4b2c33489a84109ff649c90146122853e8a247ef8",
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "ambient_occlusion": [
+        "off",
+        "off"
+      ],
+      "route": [
+        "deferred",
+        "deferred"
+      ],
+      "raw_sha256": "8bb523a2435280cfd841846d7bbcf498e00d35457e5ffb0aef52a6d3f7a8fe9e",
+      "end_epoch": 1796917904.2476459,
+      "stdout_path": "C:\\atl179-r3\\retimed-pairs\\reuse-2-D0.log"
+    },
+    "reuse-2-D1": {
+      "command": [
+        "C:\\atl179-build\\src\\runtime\\Release\\atlantis_runtime.exe",
+        "--render-path",
+        "deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "C:\\atl179-r3\\retimed-pairs\\reuse-2-D1.json"
+      ],
+      "fixture": "reuse",
+      "kind": "D1",
+      "start_epoch": 1796917884.078095,
+      "catalog_sha256": "4234325f9ebccd4d4fb32d0dc91fce866b0b9c24635a68ded03076f40c3003ca",
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "ambient_occlusion": [
+        "on",
+        "main"
+      ],
+      "route": [
+        "deferred",
+        "deferred"
+      ],
+      "raw_sha256": "262fabaac7a6b10d711c80a3ca6642ea7f6cd4fa4abdd058c77e5cf19019a08d",
+      "end_epoch": 1796917894.1595874,
+      "stdout_path": "C:\\atl179-r3\\retimed-pairs\\reuse-2-D1.log"
+    },
+    "reuse-3-D0": {
+      "command": [
+        "C:\\atl179-build\\src\\runtime\\Release\\atlantis_runtime.exe",
+        "--render-path",
+        "deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "C:\\atl179-r3\\retimed-pairs\\reuse-3-D0.json"
+      ],
+      "fixture": "reuse",
+      "kind": "D0",
+      "start_epoch": 1796917904.248666,
+      "catalog_sha256": "7bf839f3fb231fa31ad7ffd4b2c33489a84109ff649c90146122853e8a247ef8",
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "ambient_occlusion": [
+        "off",
+        "off"
+      ],
+      "route": [
+        "deferred",
+        "deferred"
+      ],
+      "raw_sha256": "2e2a7beed2dbd273a2bc8bd96f114cef833ebe5b565f13272f3881fff969a481",
+      "end_epoch": 1796917914.3281322,
+      "stdout_path": "C:\\atl179-r3\\retimed-pairs\\reuse-3-D0.log"
+    },
+    "reuse-3-D1": {
+      "command": [
+        "C:\\atl179-build\\src\\runtime\\Release\\atlantis_runtime.exe",
+        "--render-path",
+        "deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "C:\\atl179-r3\\retimed-pairs\\reuse-3-D1.json"
+      ],
+      "fixture": "reuse",
+      "kind": "D1",
+      "start_epoch": 1796917914.3281322,
+      "catalog_sha256": "4234325f9ebccd4d4fb32d0dc91fce866b0b9c24635a68ded03076f40c3003ca",
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "ambient_occlusion": [
+        "on",
+        "main"
+      ],
+      "route": [
+        "deferred",
+        "deferred"
+      ],
+      "raw_sha256": "bde106ac5dcc557fcc3673dd849e70b58ad46a97781e009d0d7f1afe1887d2a6",
+      "end_epoch": 1796917924.3996239,
+      "stdout_path": "C:\\atl179-r3\\retimed-pairs\\reuse-3-D1.log"
+    },
+    "reuse-4-D0": {
+      "command": [
+        "C:\\atl179-build\\src\\runtime\\Release\\atlantis_runtime.exe",
+        "--render-path",
+        "deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "C:\\atl179-r3\\retimed-pairs\\reuse-4-D0.json"
+      ],
+      "fixture": "reuse",
+      "kind": "D0",
+      "start_epoch": 1796917934.5005684,
+      "catalog_sha256": "7bf839f3fb231fa31ad7ffd4b2c33489a84109ff649c90146122853e8a247ef8",
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "ambient_occlusion": [
+        "off",
+        "off"
+      ],
+      "route": [
+        "deferred",
+        "deferred"
+      ],
+      "raw_sha256": "87ea99054e053c3dc898e0615c44d221b66777b1684ebe8fb2620f7dff0490a4",
+      "end_epoch": 1796917944.5619414,
+      "stdout_path": "C:\\atl179-r3\\retimed-pairs\\reuse-4-D0.log"
+    },
+    "reuse-4-D1": {
+      "command": [
+        "C:\\atl179-build\\src\\runtime\\Release\\atlantis_runtime.exe",
+        "--render-path",
+        "deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "C:\\atl179-r3\\retimed-pairs\\reuse-4-D1.json"
+      ],
+      "fixture": "reuse",
+      "kind": "D1",
+      "start_epoch": 1796917924.400624,
+      "catalog_sha256": "4234325f9ebccd4d4fb32d0dc91fce866b0b9c24635a68ded03076f40c3003ca",
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "ambient_occlusion": [
+        "on",
+        "main"
+      ],
+      "route": [
+        "deferred",
+        "deferred"
+      ],
+      "raw_sha256": "7bab8cdb27ccd6d1147372cc09285944f4f599014f4984c61ed76e4b54388d30",
+      "end_epoch": 1796917934.4995682,
+      "stdout_path": "C:\\atl179-r3\\retimed-pairs\\reuse-4-D1.log"
+    },
+    "reuse-5-D0": {
+      "command": [
+        "C:\\atl179-build\\src\\runtime\\Release\\atlantis_runtime.exe",
+        "--render-path",
+        "deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "C:\\atl179-r3\\retimed-pairs\\reuse-5-D0.json"
+      ],
+      "fixture": "reuse",
+      "kind": "D0",
+      "start_epoch": 1796917944.563942,
+      "catalog_sha256": "7bf839f3fb231fa31ad7ffd4b2c33489a84109ff649c90146122853e8a247ef8",
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "ambient_occlusion": [
+        "off",
+        "off"
+      ],
+      "route": [
+        "deferred",
+        "deferred"
+      ],
+      "raw_sha256": "9e774002dc2c33c023c35832bbe18e8e5c589a70c939f5d30edaf67939d65cdb",
+      "end_epoch": 1796917954.6469536,
+      "stdout_path": "C:\\atl179-r3\\retimed-pairs\\reuse-5-D0.log"
+    },
+    "reuse-5-D1": {
+      "command": [
+        "C:\\atl179-build\\src\\runtime\\Release\\atlantis_runtime.exe",
+        "--render-path",
+        "deferred",
+        "--benchmark",
+        "bistro",
+        "--resolution",
+        "1920x1080",
+        "--warmup",
+        "120",
+        "--frames",
+        "300",
+        "--pin-process",
+        "on",
+        "--gpu-timing=on",
+        "--json",
+        "--series",
+        "--output",
+        "C:\\atl179-r3\\retimed-pairs\\reuse-5-D1.json"
+      ],
+      "fixture": "reuse",
+      "kind": "D1",
+      "start_epoch": 1796917954.647954,
+      "catalog_sha256": "4234325f9ebccd4d4fb32d0dc91fce866b0b9c24635a68ded03076f40c3003ca",
+      "affinity_mask": 128,
+      "priority_class": 128,
+      "exit_code": 0,
+      "ambient_occlusion": [
+        "on",
+        "main"
+      ],
+      "route": [
+        "deferred",
+        "deferred"
+      ],
+      "raw_sha256": "2df73ea2a2d2a4e8f1a3add43f2b7d10ddbd06a415486d390dd15fd8defa10a4",
+      "end_epoch": 1796917964.717171,
+      "stdout_path": "C:\\atl179-r3\\retimed-pairs\\reuse-5-D1.log"
+    }
+  }
+}
