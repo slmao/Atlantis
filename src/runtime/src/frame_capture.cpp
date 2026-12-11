@@ -315,7 +315,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     std::unique_ptr<renderer::Material> substitutedMaterial
 #ifdef ATLANTIS_DEFERRED_FRAME
     , bool sceneScreenshot, const renderer::ViewportOverlayDrawList* screenshotOverlay,
-    std::string_view captureForwardReason, std::uint64_t previousCapturePeak, bool skipDeferredGi
+    std::string_view captureForwardReason, std::uint64_t previousCapturePeak, bool skipDeferredGi, bool skipPlanar
 #endif
     ) {
   using E = connection::RenderLookCaptureError;
@@ -330,18 +330,19 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
   scratch->substitutedMaterial = std::move(substitutedMaterial);
   const auto temporalResolveNeeded = [&](const world::Camera& settings) {
 #ifdef ATLANTIS_DEFERRED_FRAME
-    if (sceneScreenshot && (!planarReceiver_ || settings.screenSpaceDiffuseGi)) return false;
+    if (sceneScreenshot) return false;
 #endif
     return settings.temporalAntialiasing;
   };
 #ifdef ATLANTIS_DEFERRED_FRAME
-  const bool retainsLiveGi = deferredLive_.gi.bytes || diffuseGi_.imageBytes;
-  auto peakBudget = retainsLiveGi ? kDeferredGiPeakBudget : kDeferredPeakBudget;
+  const bool retainsExtendedPeak = deferredLive_.gi.bytes || diffuseGi_.imageBytes ||
+      planarResources_.allocationBytes();
+  auto peakBudget = retainsExtendedPeak ? kDeferredExtendedPeakBudget : kDeferredPeakBudget;
   const auto liveAoBytes = ambientOcclusion_.halfImage ? ambientOcclusion_.allocationBytes : 0;
   const auto liveForwardEffects = deferredLive_.resolve ? 0 :
       temporal_.historyBytes + temporal_.compositionBytes + deferredFallbackDepthBytes_ +
       depthOfField_.colorBytes + depthOfField_.continuationBytes + diffuseGi_.imageBytes;
-  const auto liveBytes = deferredLiveBytes_ + liveAoBytes + liveForwardEffects;
+  const auto liveBytes = deferredLiveBytes_ + liveAoBytes + liveForwardEffects + planarResources_.allocationBytes();
   std::uint64_t remaining = peakBudget - std::min(liveBytes, peakBudget);
   rhi::AllocationLimit scratchLimit{remaining};
   auto* const limit = sceneScreenshot ? &scratchLimit : nullptr;
@@ -349,9 +350,9 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     remaining -= limit->committedBytes;
     limit->maxBytes = remaining;
   };
-  const auto reserveGiPeak = [&] {
-    remaining += kDeferredGiPeakBudget - peakBudget;
-    peakBudget = kDeferredGiPeakBudget;
+  const auto reserveExtendedPeak = [&] {
+    remaining += kDeferredExtendedPeakBudget - peakBudget;
+    peakBudget = kDeferredExtendedPeakBudget;
     scratchLimit.maxBytes = remaining;
   };
 #endif
@@ -389,7 +390,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
   std::uint64_t peakObservedBytes = std::max(liveBytes, previousCapturePeak);
   const auto scratchFailure = [&](std::string_view reason) {
     if (sceneScreenshot && (variants.front().camera.camera.depthOfField.active() ||
-                            variants.front().camera.camera.screenSpaceDiffuseGi))
+                            variants.front().camera.camera.screenSpaceDiffuseGi || planarReceiver_))
       ATLANTIS_LOG_INFO("Deferred capture declined reason={} peak_bytes={} live_bytes={}",
                         reason, std::max(peakObservedBytes, peakBudget - remaining), liveBytes);
     return E::CaptureFailed;
@@ -484,11 +485,11 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
           candidate.gi.refusal = skipDeferredGi ? "ssgi-capture-bindings" : "ssgi-no-receiver";
         } else {
           const auto occupied = peakBudget - remaining + candidate.imageBytes;
-          const auto giPeak = prepareDeferredGi(candidate.gi, extent, kDeferredGiPeakBudget - occupied,
+          const auto giPeak = prepareDeferredGi(candidate.gi, extent, kDeferredExtendedPeakBudget - occupied,
                                                 deferredAoDraws.depthMode != DeferredAoDepth::None, true);
           peakObservedBytes = std::max(peakObservedBytes, occupied + giPeak);
           if (candidate.gi.trace) {
-            reserveGiPeak();
+            reserveExtendedPeak();
             candidate.imageBytes += candidate.gi.bytes;
           }
         }
@@ -541,17 +542,22 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
       scratch->dof = {};
       scratch->deferred.ao.retire();
       scratch->deferred = {};
-      if (!retainsLiveGi && peakBudget == kDeferredGiPeakBudget) {
+      if (!retainsExtendedPeak && peakBudget == kDeferredExtendedPeakBudget) {
         remaining -= peakBudget - kDeferredPeakBudget;
         peakBudget = kDeferredPeakBudget;
         scratchLimit.maxBytes = remaining;
       }
       captureReason = "variant-material";
     }
-    if (!scratch->deferred.resolve && !assignCaptureMaterials(variant, false)) return E::CaptureFailed;
+    if (scratch->deferred.resolve) {
+      remaining -= scratch->deferred.imageBytes;
+      limit->maxBytes = remaining;
+    } else if (!assignCaptureMaterials(variant, false)) {
+      return E::CaptureFailed;
+    }
     const auto& cameraSettings = variant.camera.camera;
     const bool coldForwardDof = !scratch->deferred.resolve && cameraSettings.depthOfField.active() &&
-        !cameraSettings.screenSpaceDiffuseGi && !planarReceiver_;
+        !cameraSettings.screenSpaceDiffuseGi;
     if (coldForwardDof) {
       auto depth = device_->createTexture({.extent = extent, .sampled = true,
           .debugName = ATL_DEBUG_NAME("deferred_capture_forward_dof_depth"), .allocation = limit});
@@ -576,10 +582,17 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
       if (!assignCaptureMaterials(variant, false)) return E::CaptureFailed;
   }
 #endif
-  const auto planarView = !variants.empty() && planarReceiver_
-      ? preparePlanarReflection(scratch->planar, variants.front().items, camera,
-            extractCameraWorldPosition(variants.front().camera.worldMatrix), extent, true)
-      : std::nullopt;
+  std::optional<PlanarView> planarView;
+  // Legacy Forward diagnostic captures keep their existing primary cull.
+  // The Deferred-requested screenshot uses the complete primary draw list.
+  if (!variants.empty() && planarReceiver_
+#ifdef ATLANTIS_DEFERRED_FRAME
+      && !sceneScreenshot
+#endif
+      ) {
+    planarView = preparePlanarReflection(scratch->planar, variants.front().items, camera,
+        extractCameraWorldPosition(variants.front().camera.worldMatrix), extent, true);
+  }
   struct PreparedAmbientOcclusion {
     AmbientOcclusionDraws draws;
     std::optional<renderer::AmbientOcclusionInput> input;
@@ -676,7 +689,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
         dof.emplace(*deferredDof);
       } else if (sceneScreenshot) {
         if (coldForwardDofRefusal.empty()) {
-          const bool cold = !variant.camera.camera.screenSpaceDiffuseGi && !planarReceiver_;
+          const bool cold = !variant.camera.camera.screenSpaceDiffuseGi;
           auto& depth = cold ? scratch->depth : captureTemporalDepth;
           rhi::AllocationLimit budget{remaining};
           const auto prepared = prepareDepthOfField(scratch->dof, depth, extent,
@@ -715,16 +728,16 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
       rhi::AllocationLimit* giLimit = nullptr;
 #ifdef ATLANTIS_DEFERRED_FRAME
       const auto withoutGi = peakBudget - remaining;
-      rhi::AllocationLimit giBudget{kDeferredGiPeakBudget - withoutGi};
+      rhi::AllocationLimit giBudget{kDeferredExtendedPeakBudget - withoutGi};
       if (sceneScreenshot) giLimit = &giBudget;
 #endif
       auto input = prepareDiffuseGi(prepared.resources, prepared.draws, captureTemporalDepth, variant.items,
           camera, extent, ao ? &*ao->input : nullptr, variant.lighting.localShadowPointSlot != 0, temporalReady, true, giLimit);
 #ifdef ATLANTIS_DEFERRED_FRAME
       if (giLimit) {
-        peakObservedBytes = std::max(peakObservedBytes, kDeferredGiPeakBudget - giBudget.maxBytes);
+        peakObservedBytes = std::max(peakObservedBytes, kDeferredExtendedPeakBudget - giBudget.maxBytes);
         if (input) {
-          reserveGiPeak();
+          reserveExtendedPeak();
           remaining = scratchLimit.maxBytes = giBudget.maxBytes;
         }
       }
@@ -754,6 +767,35 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
       add(receiver ? receiver : variant.lighting.localShadowPointSlot && item.localShadowPipeline
           ? item.localShadowPipeline : material);
     }
+#ifdef ATLANTIS_DEFERRED_FRAME
+    if (sceneScreenshot && planarReceiver_) {
+      // Keep mandatory depth and earlier admitted effects ahead of optional mirror scratch.
+      if (!scratch->deferred.resolve && !scratch->depth && !gi &&
+          !(captureTemporalDepth && !preparedDof.empty() && preparedDof.front())) {
+        auto depth = device_->createTexture({.extent = extent, .debugName = ATL_DEBUG_NAME("deferred_capture_forward_depth"),
+                                            .allocation = limit});
+        if (depth.isErr())
+          return scratchFailure(depth.error() == rhi::TextureCreateError::BudgetExceeded ? "budget" : "capture-depth");
+        charge();
+        scratch->depth = std::move(depth.value());
+      }
+      const auto occupied = peakBudget - remaining;
+      if (skipPlanar) {
+        scratch->planar.disposition = "variant-capture-bindings";
+      } else {
+        planarView = preparePlanarReflection(scratch->planar, variant.items, camera,
+            extractCameraWorldPosition(variant.camera.worldMatrix), extent, true, true,
+            kDeferredExtendedPeakBudget - occupied);
+        peakObservedBytes = std::max(peakObservedBytes, occupied + scratch->planar.preparationPeak);
+        if (planarView) {
+          reserveExtendedPeak();
+          remaining -= scratch->planar.allocationBytes();
+          limit->maxBytes = remaining;
+        }
+      }
+      reportPlanarPath("capture", scratch->deferred.resolve != nullptr, planarView.has_value(), scratch->planar, occupied);
+    }
+#endif
     if (planarView) {
       if (std::ranges::any_of(variant.items, [](const auto& item) { return item.planarReceiver && !item.omitEnvironmentSpecular; }))
         add(scratch->planar.receiverPipeline.get());
@@ -775,13 +817,15 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
 #endif
     const auto checked = device_->checkIsolatedBindings(variant.pipelines);
 #ifdef ATLANTIS_DEFERRED_FRAME
-    if (checked.isErr() && sceneScreenshot && scratch->deferred.resolve) {
+    if (checked.isErr() && sceneScreenshot && (planarView || scratch->deferred.resolve)) {
       variant.pipelines.clear();
       restoreCaptureMaterials(variant);
-      const bool retryWithoutGi = scratch->deferred.gi.trace != nullptr;
+      const bool retryWithoutPlanar = planarView.has_value();
+      const bool retryWithoutGi = !retryWithoutPlanar && scratch->deferred.gi.trace != nullptr;
       scratch.reset();
       return captureNormalFrames(extent, camera, variants, pngs, config, {}, true, screenshotOverlay,
-          retryWithoutGi ? std::string_view{} : "variant-capture-bindings", peakObservedBytes, retryWithoutGi);
+          retryWithoutPlanar ? captureForwardReason : retryWithoutGi ? std::string_view{} : "variant-capture-bindings",
+          peakObservedBytes, skipDeferredGi || retryWithoutGi, skipPlanar || retryWithoutPlanar);
     }
 #endif
     if (checked.isErr())
@@ -802,7 +846,6 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
 #ifdef ATLANTIS_DEFERRED_FRAME
   if (sceneScreenshot) {
     if (scratch->deferred.depth) {
-      remaining -= scratch->deferred.imageBytes;
       scratch->depth = std::move(scratch->deferred.depth);
     } else if (!hasDofDepth && !scratch->depth) {
       auto depth = device_->createTexture({.extent = extent, .debugName = ATL_DEBUG_NAME("deferred_capture_forward_depth"),
@@ -850,18 +893,25 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     if (planarView) planar.emplace(writePlanarReflection(scratch->planar, *planarView, *scratch->camera));
     auto commands = device_->createIsolatedCommandList(variant.pipelines);
 #ifdef ATLANTIS_DEFERRED_FRAME
-    if (commands.isErr() && sceneScreenshot && scratch->deferred.resolve) {
+    if (commands.isErr() && sceneScreenshot && (planarView || scratch->deferred.resolve)) {
       variants[i].pipelines.clear();
       restoreCaptureMaterials(variants[i]);
-      const bool retryWithoutGi = scratch->deferred.gi.trace != nullptr;
+      const bool retryWithoutPlanar = planarView.has_value();
+      const bool retryWithoutGi = !retryWithoutPlanar && scratch->deferred.gi.trace != nullptr;
       scratch.reset();
       return captureNormalFrames(extent, camera, variants, pngs, config, {}, true, screenshotOverlay,
-          retryWithoutGi ? std::string_view{} : "allocation-capture-bindings",
-          std::max(peakObservedBytes, peakBudget - remaining), retryWithoutGi);
+          retryWithoutPlanar ? captureForwardReason : retryWithoutGi ? std::string_view{} : "allocation-capture-bindings",
+          std::max(peakObservedBytes, peakBudget - remaining),
+          skipDeferredGi || retryWithoutGi, skipPlanar || retryWithoutPlanar);
     }
     if (sceneScreenshot && commands.isOk()) {
       reportRenderPath("capture", extent, RenderPath::Deferred, scratch->deferred.resolve != nullptr,
                        captureReason.empty() ? "admitted" : captureReason, peakBudget - remaining);
+      if (!planarReceiver_) {
+        scratch->planar.disposition = "unmarked";
+        reportPlanarPath("capture", scratch->deferred.resolve != nullptr, false, scratch->planar,
+                        peakBudget - remaining);
+      }
       const auto* const ao = !preparedAo.empty() && preparedAo[i].input ? &*preparedAo[i].input : nullptr;
       ATLANTIS_LOG_INFO("AO path view=capture route={} requested={} depth={} ao_bytes={}",
           scratch->deferred.resolve ? "deferred" : "forward", variant.camera.camera.ambientOcclusion ? "on" : "off",

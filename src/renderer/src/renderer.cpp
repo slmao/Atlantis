@@ -574,6 +574,9 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
   }
 #endif
   const std::size_t reflectionResourceBase = bloomResourceBase;
+#ifdef ATLANTIS_DEFERRED_FRAME
+  std::optional<render_graph::ResourceHandle> deferredBlendReflection;
+#endif
   if (planar) {
     const auto reflectionColor = builder.declareResource("planar_reflection_hdr");
     const auto reflectionDepth = builder.declareResource("planar_reflection_depth");
@@ -581,7 +584,13 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
     builder.reads(pass, shadowMapResource, rhi::ResourceState::ShaderRead);
     builder.writes(pass, reflectionColor, rhi::ResourceState::ColorAttachmentOutput);
     builder.writes(pass, reflectionDepth, rhi::ResourceState::DepthAttachmentReadWrite);
-    builder.reads(drawPass, reflectionColor, rhi::ResourceState::ShaderRead);
+#ifdef ATLANTIS_DEFERRED_FRAME
+    if (opaqueProbe) {
+      ATLANTIS_CHECK_MSG(opaqueProbe->blendTarget, "a planar pane needs a Deferred Blend continuation");
+      deferredBlendReflection = reflectionColor;
+    } else
+#endif
+      builder.reads(drawPass, reflectionColor, rhi::ResourceState::ShaderRead);
     builder.setExecute(pass, [planar, environmentLighting, &shadowMap, &shadowMapSampler](rhi::CommandList& cmd) {
       for (const auto& item : planar->reflectedItems) {
         drawOne<DrawView::Reflected>(cmd, item, planar->reflectedCamera, environmentLighting, shadowMap,
@@ -909,6 +918,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
     builder.reads(blend, depthResource, rhi::ResourceState::DepthAttachmentReadOnly);
     builder.reads(blend, shadowMapResource, rhi::ResourceState::ShaderRead);
     if (opaqueProbeAtlas) builder.reads(blend, *opaqueProbeAtlas, rhi::ResourceState::ShaderRead);
+    if (deferredBlendReflection) builder.reads(blend, *deferredBlendReflection, rhi::ResourceState::ShaderRead);
     builder.writes(blend, afterBlend, rhi::ResourceState::ColorAttachmentOutput);
     auto& copy = temporal ? temporal->composite : *opaqueProbe->blendCopy;
     auto& sampler = temporal ? temporal->point : opaqueProbe->recordSampler;
