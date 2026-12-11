@@ -62,7 +62,7 @@ foreach(pass IN ITEMS trace compose compose_ao)
   set(name "deferred_ssgi_${pass}")
   set(wrapper "${CMAKE_BINARY_DIR}/generated/shaders/${name}.slang")
   file(GENERATE OUTPUT "${wrapper}" CONTENT
-    "#define ATLANTIS_DEFERRED_SSGI 1\n#define DEFERRED_SSGI_AO ${ao}\n#include \"${gi_source}/${shader}.slang\"\n")
+    "#define ATLANTIS_DEFERRED_SSGI 1\n#define DEFERRED_SSGI_AO ${ao}\n#define ATLANTIS_SCREEN_AO_STRENGTH 0.88\n#include \"${gi_source}/${shader}.slang\"\n")
   atlantis_add_slang_shader_pair(NAME "${name}" SOURCE "${wrapper}"
     VERTEX_ENTRY vertexMain FRAGMENT_ENTRY fragmentMain OUTPUT_DIR "${probe_shader_out}"
     EXPECTED_CONTRACT "deferred-ssgi-${sampled}"

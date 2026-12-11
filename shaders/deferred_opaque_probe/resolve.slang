@@ -116,8 +116,7 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
 #endif
         ) {
         float ndotv = max(dot(normal, view), kMinDot);
-        float3 kd = diffuseIblWeight(f0, surface.roughness, surface.metallic, ndotv);
-        float3 diffuse = diffuseIblColor(kd, surface.baseColor, normal);
+        DEFERRED_DIFFUSE_IBL_TERMS(surface.roughness, surface.metallic, surface.baseColor, normal);
         float lod = surface.roughness * 8.0;
         float3 prefiltered = environmentSampler.SampleLevel(reflect(-view, normal), lod).rgb;
         float2 dfg = dfgLutSampler.SampleLevel(float2(ndotv, surface.roughness), 0.0).rg;
@@ -127,7 +126,7 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
             // Full-resolution visibility shares the GBuffer's pixel grid. Use its
             // integer address so AO sampling does not change NDC rounding.
             float visibility = visibilitySampler.Load(address).r;
-            float diffuseVisibility = screenDiffuseVisibility(surface.materialVisibility, visibility);
+            float diffuseVisibility = DEFERRED_DIFFUSE_VISIBILITY(surface.materialVisibility, visibility);
             if (diffuseVisibility < surface.materialVisibility)
                 indirect += (diffuseVisibility - surface.materialVisibility) * diffuse;
         }

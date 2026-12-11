@@ -38,16 +38,13 @@ float heightFogAmount(float3 worldPosition) {
     return f;
 }
 
-float3 diffuseIblWeight(float3 f0, float roughness, float metallic, float ndotv) {
-    float3 fresnel = f0 + (max(float3(1.0 - roughness), f0) - f0) * pow(1.0 - ndotv, 5.0);
-    return (float3(1.0) - fresnel) * (1.0 - metallic);
-}
+// Expand the same lighting expressions at both use sites to keep the
+// ordinary Deferred resolve's arithmetic and shader instructions intact.
+#define DEFERRED_DIFFUSE_IBL_TERMS(roughness, metallic, baseColor, normal) \
+    float3 fresnel = f0 + (max(float3(1.0 - (roughness)), f0) - f0) * pow(1.0 - ndotv, 5.0); \
+    float3 kd = (float3(1.0) - fresnel) * (1.0 - (metallic)); \
+    float3 irradiance = max(evaluateIrradianceSH(normal), float3(0.0)); \
+    float3 diffuse = kd * (baseColor) * irradiance / kPi
 
-float3 diffuseIblColor(float3 weight, float3 base, float3 normal) {
-    float3 irradiance = max(evaluateIrradianceSH(normal), float3(0.0));
-    return weight * base * irradiance / kPi;
-}
-
-float screenDiffuseVisibility(float materialVisibility, float visibility) {
-    return min(materialVisibility, lerp(1.0, visibility, 0.88));
-}
+#define DEFERRED_DIFFUSE_VISIBILITY(materialVisibility, visibility) \
+    min(materialVisibility, lerp(1.0, visibility, ATLANTIS_SCREEN_AO_STRENGTH))

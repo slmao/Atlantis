@@ -20,13 +20,13 @@ float3 deferredDiffuseDifference(int2 pixel, float3 here, float3 incoming) {
     float3 view = mul(transpose((float3x3)camera.view), normalize(-here));
     float ndotv = max(dot(normal, view), kMinDot);
     float3 f0 = lerp(float3(0.04), surface.rgb, shading.w);
-    float3 kd = diffuseIblWeight(f0, shading.z, shading.w, ndotv);
+    DEFERRED_DIFFUSE_IBL_TERMS(shading.z, shading.w, surface.rgb, normal);
     float visibility = surface.a;
 #if DEFERRED_SSGI_AO
-    if (materialClass == 2.0) visibility = screenDiffuseVisibility(visibility, sceneVisibility.Load(address).r);
+    if (materialClass == 2.0) visibility = DEFERRED_DIFFUSE_VISIBILITY(visibility, sceneVisibility.Load(address).r);
 #endif
     float3 response = visibility * kd * surface.rgb / kPi;
-    float3 fallback = visibility * diffuseIblColor(kd, surface.rgb, normal);
+    float3 fallback = visibility * diffuse;
     return incoming * (response * transmittance) - fallback * transmittance;
 }
 #else
