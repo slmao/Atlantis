@@ -1,0 +1,225 @@
+{
+  "candidate-default-locked": {
+    "validation_layer": true,
+    "errors": [],
+    "relevant": [
+      "C:\\a183i\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=live extent=1904x990 requested=forward effective=forward reason=default-forward extra_bytes=0"
+    ]
+  },
+  "candidate-default-street": {
+    "validation_layer": true,
+    "errors": [],
+    "relevant": [
+      "C:\\a183i\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=live extent=1904x990 requested=forward effective=forward reason=default-forward extra_bytes=0"
+    ]
+  },
+  "coexist-dof": {
+    "validation_layer": true,
+    "errors": [],
+    "relevant": [
+      "C:\\a183i\\src\\runtime\\src\\deferred_frame.cpp:363 [INFO] Deferred live allocations gross_bytes=136691744 peak_bytes=136691744 ordinary_depth_bytes=8060944 sampled_depth_bytes=8060944 opaque_sets=239",
+      "C:\\a183i\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=live extent=1904x990 requested=deferred effective=deferred reason=admitted extra_bytes=128630800",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:3492 [INFO] TAA path view=live route=deferred requested=on effective=active reason=active history_bytes=31588352",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:3528 [INFO] SSGI path view=live route=deferred requested=off effective=off reason=off gi_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:3580 [INFO] DoF path view=live route=deferred requested=on effective=active reason=active dof_bytes=15794176",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:1749 [INFO] Planar path view=live route=deferred effective=on reason=active color_bytes=1589248 depth_bytes=983056 mirror_camera_bytes=13328 receiver_camera_bytes=13344 peak_bytes=139290720 released_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:2814 [INFO] Planar resize retired_bytes=2598976",
+      "C:\\a183i\\src\\runtime\\src\\deferred_frame.cpp:363 [INFO] Deferred live allocations gross_bytes=147701792 peak_bytes=147701792 ordinary_depth_bytes=9240592 sampled_depth_bytes=9240592 opaque_sets=239",
+      "C:\\a183i\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=live extent=1920x1061 requested=deferred effective=deferred reason=admitted extra_bytes=138461200",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:3492 [INFO] TAA path view=live route=deferred requested=on effective=active reason=active history_bytes=33619968",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:3528 [INFO] SSGI path view=live route=deferred requested=off effective=off reason=off gi_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:3580 [INFO] DoF path view=live route=deferred requested=on effective=active reason=active dof_bytes=16809984",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:1749 [INFO] Planar path view=live route=deferred effective=on reason=active color_bytes=1802240 depth_bytes=1245200 mirror_camera_bytes=13328 receiver_camera_bytes=13344 peak_bytes=150775904 released_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\frame_capture.cpp:394 [INFO] Deferred capture declined reason=budget peak_bytes=145939696 live_bytes=141535312"
+    ]
+  },
+  "coexist-gi": {
+    "validation_layer": true,
+    "errors": [],
+    "relevant": [
+      "C:\\a183i\\src\\runtime\\src\\deferred_frame.cpp:363 [INFO] Deferred live allocations gross_bytes=140902432 peak_bytes=140902432 ordinary_depth_bytes=8060944 sampled_depth_bytes=8060944 opaque_sets=239",
+      "C:\\a183i\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=live extent=1904x990 requested=deferred effective=deferred reason=admitted extra_bytes=132841488",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:3492 [INFO] TAA path view=live route=deferred requested=on effective=active reason=active history_bytes=31588352",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:3528 [INFO] SSGI path view=live route=deferred requested=on effective=active reason=active gi_bytes=20004864",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:3580 [INFO] DoF path view=live route=deferred requested=off effective=off reason=off dof_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:1749 [INFO] Planar path view=live route=deferred effective=on reason=active color_bytes=1589248 depth_bytes=983056 mirror_camera_bytes=13328 receiver_camera_bytes=13344 peak_bytes=143501408 released_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:2814 [INFO] Planar resize retired_bytes=2598976",
+      "C:\\a183i\\src\\runtime\\src\\deferred_frame.cpp:363 [INFO] Deferred live allocations gross_bytes=152453152 peak_bytes=152453152 ordinary_depth_bytes=9240592 sampled_depth_bytes=9240592 opaque_sets=239",
+      "C:\\a183i\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=live extent=1920x1061 requested=deferred effective=deferred reason=admitted extra_bytes=143212560",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:3492 [INFO] TAA path view=live route=deferred requested=on effective=active reason=active history_bytes=33619968",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:3528 [INFO] SSGI path view=live route=deferred requested=on effective=active reason=active gi_bytes=21561344",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:3580 [INFO] DoF path view=live route=deferred requested=off effective=off reason=off dof_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:1749 [INFO] Planar path view=live route=deferred effective=on reason=active color_bytes=1802240 depth_bytes=1245200 mirror_camera_bytes=13328 receiver_camera_bytes=13344 peak_bytes=155527264 released_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\frame_capture.cpp:394 [INFO] Deferred capture declined reason=budget peak_bytes=150691056 live_bytes=146286672"
+    ]
+  },
+  "locked-deferred-r0": {
+    "validation_layer": true,
+    "errors": [],
+    "relevant": [
+      "C:\\a183i\\src\\runtime\\src\\deferred_frame.cpp:363 [INFO] Deferred live allocations gross_bytes=71237648 peak_bytes=71237648 ordinary_depth_bytes=8060944 sampled_depth_bytes=8060944 opaque_sets=239",
+      "C:\\a183i\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=live extent=1904x990 requested=deferred effective=deferred reason=admitted extra_bytes=63176704",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:3492 [INFO] TAA path view=live route=deferred requested=off effective=off reason=off history_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:3528 [INFO] SSGI path view=live route=deferred requested=off effective=off reason=off gi_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:3580 [INFO] DoF path view=live route=deferred requested=off effective=off reason=off dof_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\deferred_frame.cpp:363 [INFO] Deferred live allocations gross_bytes=76480528 peak_bytes=76480528 ordinary_depth_bytes=9240592 sampled_depth_bytes=9240592 opaque_sets=239",
+      "C:\\a183i\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=live extent=1920x1061 requested=deferred effective=deferred reason=admitted extra_bytes=67239936",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:3492 [INFO] TAA path view=live route=deferred requested=off effective=off reason=off history_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:3528 [INFO] SSGI path view=live route=deferred requested=off effective=off reason=off gi_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:3580 [INFO] DoF path view=live route=deferred requested=off effective=off reason=off dof_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=capture extent=1920x1061 requested=deferred effective=forward reason=budget extra_bytes=97694896",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:1749 [INFO] Planar path view=capture route=forward effective=off reason=unmarked color_bytes=0 depth_bytes=0 mirror_camera_bytes=0 receiver_camera_bytes=0 peak_bytes=97694896 released_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\frame_capture.cpp:942 [INFO] Deferred capture allocations peak_bytes=148124848 live_bytes=67239936 composed_bytes=97694896"
+    ]
+  },
+  "locked-deferred-r1": {
+    "validation_layer": true,
+    "errors": [],
+    "relevant": [
+      "C:\\a183i\\src\\runtime\\src\\deferred_frame.cpp:363 [INFO] Deferred live allocations gross_bytes=71237648 peak_bytes=71237648 ordinary_depth_bytes=8060944 sampled_depth_bytes=8060944 opaque_sets=239",
+      "C:\\a183i\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=live extent=1904x990 requested=deferred effective=deferred reason=admitted extra_bytes=63176704",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:3492 [INFO] TAA path view=live route=deferred requested=off effective=off reason=off history_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:3528 [INFO] SSGI path view=live route=deferred requested=off effective=off reason=off gi_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:3580 [INFO] DoF path view=live route=deferred requested=off effective=off reason=off dof_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:1749 [INFO] Planar path view=live route=deferred effective=on reason=active color_bytes=65536 depth_bytes=327696 mirror_camera_bytes=13328 receiver_camera_bytes=13344 peak_bytes=71657552 released_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:2814 [INFO] Planar resize retired_bytes=419904",
+      "C:\\a183i\\src\\runtime\\src\\deferred_frame.cpp:363 [INFO] Deferred live allocations gross_bytes=76480528 peak_bytes=76480528 ordinary_depth_bytes=9240592 sampled_depth_bytes=9240592 opaque_sets=239",
+      "C:\\a183i\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=live extent=1920x1061 requested=deferred effective=deferred reason=admitted extra_bytes=67239936",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:3492 [INFO] TAA path view=live route=deferred requested=off effective=off reason=off history_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:3528 [INFO] SSGI path view=live route=deferred requested=off effective=off reason=off gi_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:3580 [INFO] DoF path view=live route=deferred requested=off effective=off reason=off dof_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:1749 [INFO] Planar path view=live route=deferred effective=on reason=active color_bytes=65536 depth_bytes=327696 mirror_camera_bytes=13328 receiver_camera_bytes=13344 peak_bytes=76900432 released_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:1749 [INFO] Planar path view=live route=deferred effective=on reason=active color_bytes=1802240 depth_bytes=1245200 mirror_camera_bytes=13328 receiver_camera_bytes=13344 peak_bytes=79554640 released_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:1749 [INFO] Planar path view=capture route=forward effective=on reason=active color_bytes=1802240 depth_bytes=1245200 mirror_camera_bytes=13328 receiver_camera_bytes=13344 peak_bytes=103843120 released_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:1749 [INFO] Planar path view=capture route=forward effective=off reason=variant-capture-bindings color_bytes=0 depth_bytes=0 mirror_camera_bytes=0 receiver_camera_bytes=0 peak_bytes=100769008 released_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=capture extent=1920x1061 requested=deferred effective=forward reason=budget extra_bytes=100769008",
+      "C:\\a183i\\src\\runtime\\src\\frame_capture.cpp:942 [INFO] Deferred capture allocations peak_bytes=151198960 live_bytes=70314048 composed_bytes=100769008"
+    ]
+  },
+  "locked-forward-r0": {
+    "validation_layer": true,
+    "errors": [],
+    "relevant": [
+      "C:\\a183i\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=live extent=1904x990 requested=forward effective=forward reason=explicit-forward extra_bytes=0"
+    ]
+  },
+  "locked-forward-r1": {
+    "validation_layer": true,
+    "errors": [],
+    "relevant": [
+      "C:\\a183i\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=live extent=1904x990 requested=forward effective=forward reason=explicit-forward extra_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:1749 [INFO] Planar path view=live route=forward effective=on reason=active color_bytes=0 depth_bytes=0 mirror_camera_bytes=0 receiver_camera_bytes=0 peak_bytes=0 released_bytes=0"
+    ]
+  },
+  "main-default-locked": {
+    "validation_layer": true,
+    "errors": [],
+    "relevant": [
+      "D:\\a182i\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=live extent=1904x990 requested=forward effective=forward reason=default-forward extra_bytes=0"
+    ]
+  },
+  "main-default-street": {
+    "validation_layer": true,
+    "errors": [],
+    "relevant": [
+      "D:\\a182i\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=live extent=1904x990 requested=forward effective=forward reason=default-forward extra_bytes=0"
+    ]
+  },
+  "main-locked-deferred-r0": {
+    "validation_layer": true,
+    "errors": [],
+    "relevant": [
+      "D:\\a182i\\src\\runtime\\src\\deferred_frame.cpp:363 [INFO] Deferred live allocations gross_bytes=71237648 peak_bytes=71237648 ordinary_depth_bytes=8060944 sampled_depth_bytes=8060944 opaque_sets=239",
+      "D:\\a182i\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=live extent=1904x990 requested=deferred effective=deferred reason=admitted extra_bytes=63176704",
+      "D:\\a182i\\src\\runtime\\src\\runtime_application.cpp:3430 [INFO] TAA path view=live route=deferred requested=off effective=off reason=off history_bytes=0",
+      "D:\\a182i\\src\\runtime\\src\\runtime_application.cpp:3466 [INFO] SSGI path view=live route=deferred requested=off effective=off reason=off gi_bytes=0",
+      "D:\\a182i\\src\\runtime\\src\\runtime_application.cpp:3518 [INFO] DoF path view=live route=deferred requested=off effective=off reason=off dof_bytes=0",
+      "D:\\a182i\\src\\runtime\\src\\deferred_frame.cpp:363 [INFO] Deferred live allocations gross_bytes=76480528 peak_bytes=76480528 ordinary_depth_bytes=9240592 sampled_depth_bytes=9240592 opaque_sets=239",
+      "D:\\a182i\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=live extent=1920x1061 requested=deferred effective=deferred reason=admitted extra_bytes=67239936",
+      "D:\\a182i\\src\\runtime\\src\\runtime_application.cpp:3430 [INFO] TAA path view=live route=deferred requested=off effective=off reason=off history_bytes=0",
+      "D:\\a182i\\src\\runtime\\src\\runtime_application.cpp:3466 [INFO] SSGI path view=live route=deferred requested=off effective=off reason=off gi_bytes=0",
+      "D:\\a182i\\src\\runtime\\src\\runtime_application.cpp:3518 [INFO] DoF path view=live route=deferred requested=off effective=off reason=off dof_bytes=0"
+    ]
+  },
+  "main-locked-forward-r0": {
+    "validation_layer": true,
+    "errors": [],
+    "relevant": [
+      "D:\\a182i\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=live extent=1904x990 requested=forward effective=forward reason=explicit-forward extra_bytes=0"
+    ]
+  },
+  "main-side-deferred-r0": {
+    "validation_layer": true,
+    "errors": [],
+    "relevant": [
+      "D:\\a182i\\src\\runtime\\src\\deferred_frame.cpp:363 [INFO] Deferred live allocations gross_bytes=71237648 peak_bytes=71237648 ordinary_depth_bytes=8060944 sampled_depth_bytes=8060944 opaque_sets=239",
+      "D:\\a182i\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=live extent=1904x990 requested=deferred effective=deferred reason=admitted extra_bytes=63176704",
+      "D:\\a182i\\src\\runtime\\src\\runtime_application.cpp:3430 [INFO] TAA path view=live route=deferred requested=off effective=off reason=off history_bytes=0",
+      "D:\\a182i\\src\\runtime\\src\\runtime_application.cpp:3466 [INFO] SSGI path view=live route=deferred requested=off effective=off reason=off gi_bytes=0",
+      "D:\\a182i\\src\\runtime\\src\\runtime_application.cpp:3518 [INFO] DoF path view=live route=deferred requested=off effective=off reason=off dof_bytes=0",
+      "D:\\a182i\\src\\runtime\\src\\deferred_frame.cpp:363 [INFO] Deferred live allocations gross_bytes=76480528 peak_bytes=76480528 ordinary_depth_bytes=9240592 sampled_depth_bytes=9240592 opaque_sets=239",
+      "D:\\a182i\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=live extent=1920x1061 requested=deferred effective=deferred reason=admitted extra_bytes=67239936",
+      "D:\\a182i\\src\\runtime\\src\\runtime_application.cpp:3430 [INFO] TAA path view=live route=deferred requested=off effective=off reason=off history_bytes=0",
+      "D:\\a182i\\src\\runtime\\src\\runtime_application.cpp:3466 [INFO] SSGI path view=live route=deferred requested=off effective=off reason=off gi_bytes=0",
+      "D:\\a182i\\src\\runtime\\src\\runtime_application.cpp:3518 [INFO] DoF path view=live route=deferred requested=off effective=off reason=off dof_bytes=0"
+    ]
+  },
+  "main-side-forward-r0": {
+    "validation_layer": true,
+    "errors": [],
+    "relevant": [
+      "D:\\a182i\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=live extent=1904x990 requested=forward effective=forward reason=explicit-forward extra_bytes=0"
+    ]
+  },
+  "side-deferred-r0": {
+    "validation_layer": true,
+    "errors": [],
+    "relevant": [
+      "C:\\a183i\\src\\runtime\\src\\deferred_frame.cpp:363 [INFO] Deferred live allocations gross_bytes=71237648 peak_bytes=71237648 ordinary_depth_bytes=8060944 sampled_depth_bytes=8060944 opaque_sets=239",
+      "C:\\a183i\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=live extent=1904x990 requested=deferred effective=deferred reason=admitted extra_bytes=63176704",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:3492 [INFO] TAA path view=live route=deferred requested=off effective=off reason=off history_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:3528 [INFO] SSGI path view=live route=deferred requested=off effective=off reason=off gi_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:3580 [INFO] DoF path view=live route=deferred requested=off effective=off reason=off dof_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\deferred_frame.cpp:363 [INFO] Deferred live allocations gross_bytes=76480528 peak_bytes=76480528 ordinary_depth_bytes=9240592 sampled_depth_bytes=9240592 opaque_sets=239",
+      "C:\\a183i\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=live extent=1920x1061 requested=deferred effective=deferred reason=admitted extra_bytes=67239936",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:3492 [INFO] TAA path view=live route=deferred requested=off effective=off reason=off history_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:3528 [INFO] SSGI path view=live route=deferred requested=off effective=off reason=off gi_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:3580 [INFO] DoF path view=live route=deferred requested=off effective=off reason=off dof_bytes=0"
+    ]
+  },
+  "side-deferred-r1": {
+    "validation_layer": true,
+    "errors": [],
+    "relevant": [
+      "C:\\a183i\\src\\runtime\\src\\deferred_frame.cpp:363 [INFO] Deferred live allocations gross_bytes=71237648 peak_bytes=71237648 ordinary_depth_bytes=8060944 sampled_depth_bytes=8060944 opaque_sets=239",
+      "C:\\a183i\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=live extent=1904x990 requested=deferred effective=deferred reason=admitted extra_bytes=63176704",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:3492 [INFO] TAA path view=live route=deferred requested=off effective=off reason=off history_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:3528 [INFO] SSGI path view=live route=deferred requested=off effective=off reason=off gi_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:3580 [INFO] DoF path view=live route=deferred requested=off effective=off reason=off dof_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:1749 [INFO] Planar path view=live route=deferred effective=on reason=active color_bytes=65536 depth_bytes=327696 mirror_camera_bytes=13328 receiver_camera_bytes=13344 peak_bytes=71657552 released_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:2814 [INFO] Planar resize retired_bytes=419904",
+      "C:\\a183i\\src\\runtime\\src\\deferred_frame.cpp:363 [INFO] Deferred live allocations gross_bytes=76480528 peak_bytes=76480528 ordinary_depth_bytes=9240592 sampled_depth_bytes=9240592 opaque_sets=239",
+      "C:\\a183i\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=live extent=1920x1061 requested=deferred effective=deferred reason=admitted extra_bytes=67239936",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:3492 [INFO] TAA path view=live route=deferred requested=off effective=off reason=off history_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:3528 [INFO] SSGI path view=live route=deferred requested=off effective=off reason=off gi_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:3580 [INFO] DoF path view=live route=deferred requested=off effective=off reason=off dof_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:1749 [INFO] Planar path view=live route=deferred effective=on reason=active color_bytes=65536 depth_bytes=327696 mirror_camera_bytes=13328 receiver_camera_bytes=13344 peak_bytes=76900432 released_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:1749 [INFO] Planar path view=live route=deferred effective=on reason=active color_bytes=2392064 depth_bytes=1507344 mirror_camera_bytes=13328 receiver_camera_bytes=13344 peak_bytes=80406608 released_bytes=0"
+    ]
+  },
+  "side-forward-r0": {
+    "validation_layer": true,
+    "errors": [],
+    "relevant": [
+      "C:\\a183i\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=live extent=1904x990 requested=forward effective=forward reason=explicit-forward extra_bytes=0"
+    ]
+  },
+  "side-forward-r1": {
+    "validation_layer": true,
+    "errors": [],
+    "relevant": [
+      "C:\\a183i\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=live extent=1904x990 requested=forward effective=forward reason=explicit-forward extra_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:1749 [INFO] Planar path view=live route=forward effective=on reason=active color_bytes=0 depth_bytes=0 mirror_camera_bytes=0 receiver_camera_bytes=0 peak_bytes=0 released_bytes=0"
+    ]
+  }
+}

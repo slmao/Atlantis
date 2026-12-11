@@ -1,0 +1,11 @@
+{
+  "executable": "74C8B6840379C7757E159A0CAF56A50B65DE959E85667FE7602DA1C4E4D3AF1E",
+  "revision": "ed2f064143d94a4a99121b7d995826e532cffb72",
+  "validated": [
+    "receiver-coverage.json",
+    "cost-preflight.json",
+    "witness/summary.json",
+    "authoring-final/authoring-results.json",
+    "planar-headless.log"
+  ]
+}

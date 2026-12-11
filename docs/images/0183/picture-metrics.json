@@ -1,0 +1,132 @@
+{
+  "locked": {
+    "mirror_equal": true,
+    "deferred_receiver": {
+      "event": 39832,
+      "binding": [
+        {
+          "binding": 5,
+          "id": "ResourceId::12560",
+          "name": "planar:viewport",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            342,
+            531
+          ]
+        }
+      ],
+      "main_depth": {
+        "id": "ResourceId::10595",
+        "name": "deferred_depth",
+        "format": "D32",
+        "size": [
+          1920,
+          1061
+        ]
+      },
+      "writes_depth": false,
+      "depth_test": true
+    },
+    "route": {
+      "forward": {
+        "off_main_exact": true,
+        "off_opaque_exact": true,
+        "planar_preserves_opaque": true,
+        "effect": {
+          "count": 317856,
+          "bounds": [
+            1436,
+            0,
+            1919,
+            982
+          ]
+        }
+      },
+      "deferred": {
+        "off_main_exact": true,
+        "off_opaque_exact": true,
+        "planar_preserves_opaque": true,
+        "effect": {
+          "count": 317864,
+          "bounds": [
+            1436,
+            0,
+            1919,
+            982
+          ]
+        }
+      }
+    }
+  },
+  "side": {
+    "mirror_equal": true,
+    "deferred_receiver": {
+      "event": 39979,
+      "binding": [
+        {
+          "binding": 5,
+          "id": "ResourceId::12560",
+          "name": "planar:viewport",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            390,
+            531
+          ]
+        }
+      ],
+      "main_depth": {
+        "id": "ResourceId::10595",
+        "name": "deferred_depth",
+        "format": "D32",
+        "size": [
+          1920,
+          1061
+        ]
+      },
+      "writes_depth": false,
+      "depth_test": true
+    },
+    "route": {
+      "forward": {
+        "off_main_exact": true,
+        "off_opaque_exact": true,
+        "planar_preserves_opaque": true,
+        "effect": {
+          "count": 407470,
+          "bounds": [
+            1351,
+            0,
+            1919,
+            1019
+          ]
+        }
+      },
+      "deferred": {
+        "off_main_exact": true,
+        "off_opaque_exact": true,
+        "planar_preserves_opaque": true,
+        "effect": {
+          "count": 407469,
+          "bounds": [
+            1351,
+            0,
+            1919,
+            1019
+          ]
+        }
+      }
+    }
+  },
+  "day": {
+    "locked": {
+      "baseline": "47aef9fc80d7b9be2ec4153d61bcf8066f8726d996da550be713de612617b9c5",
+      "candidate": "47aef9fc80d7b9be2ec4153d61bcf8066f8726d996da550be713de612617b9c5",
+      "equal": true
+    },
+    "street": {
+      "baseline": "660b55a6d89c33dc1e9dbae9f840b5a57c02a2ced22189828f3eeb7df6323303",
+      "candidate": "660b55a6d89c33dc1e9dbae9f840b5a57c02a2ced22189828f3eeb7df6323303",
+      "equal": true
+    }
+  }
+}
