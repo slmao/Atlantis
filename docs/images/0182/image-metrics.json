@@ -1,0 +1,280 @@
+{
+  "02": {
+    "forward": {
+      "events": [
+        {
+          "forward_opaque": 43562,
+          "forward_composed": 47380,
+          "output": 47395
+        },
+        {
+          "forward_opaque": 18503,
+          "forward_composed": 18503,
+          "gi_trace": 18522,
+          "gi_compose": 18541,
+          "output": 22373
+        }
+      ],
+      "pre_gi_opaque_equal": false,
+      "trace_nonzero_confidence_pixels": 32610,
+      "samples": {
+        "menu face": {
+          "bounds": [
+            608,
+            600,
+            700,
+            744
+          ],
+          "off_rgb": [
+            0.0045691560953855515,
+            0.004931170959025621,
+            0.00695851119235158
+          ],
+          "on_rgb": [
+            0.004650229122489691,
+            0.00499770836904645,
+            0.006997271906584501
+          ],
+          "off_y": 0.005000583361834288,
+          "on_y": 0.005068204365670681,
+          "mean_y_delta_percent": 1.3522624969482422,
+          "correction_coverage_percent": 10.09963768115942
+        },
+        "sunlit stone": {
+          "bounds": [
+            45,
+            670,
+            135,
+            710
+          ],
+          "off_rgb": [
+            0.2652808725833893,
+            0.24726863205432892,
+            0.22127878665924072
+          ],
+          "on_rgb": [
+            0.265442818403244,
+            0.2473723292350769,
+            0.22128085792064667
+          ],
+          "off_y": 0.2492215633392334,
+          "on_y": 0.2493302971124649,
+          "mean_y_delta_percent": 0.04363059997558594,
+          "correction_coverage_percent": 1.3888888888888888
+        }
+      }
+    },
+    "deferred": {
+      "events": [
+        {
+          "records": 35123,
+          "opaque": 35147,
+          "blend_copy": 35162,
+          "composed": 38980,
+          "output": 38995
+        },
+        {
+          "records": 35135,
+          "opaque": 35159,
+          "gi_trace": 35177,
+          "gi_compose": 35197,
+          "blend_copy": 35212,
+          "composed": 39030,
+          "output": 39045
+        }
+      ],
+      "pre_gi_opaque_equal": false,
+      "trace_nonzero_confidence_pixels": 32610,
+      "samples": {
+        "menu face": {
+          "bounds": [
+            608,
+            600,
+            700,
+            744
+          ],
+          "off_rgb": [
+            0.0045679546892642975,
+            0.004928155802190304,
+            0.006949861068278551
+          ],
+          "on_rgb": [
+            0.004648992791771889,
+            0.004994676914066076,
+            0.00698863947764039
+          ],
+          "off_y": 0.004997549578547478,
+          "on_y": 0.005065153352916241,
+          "mean_y_delta_percent": 1.3527393341064453,
+          "correction_coverage_percent": 10.122282608695652
+        },
+        "sunlit stone": {
+          "bounds": [
+            45,
+            670,
+            135,
+            710
+          ],
+          "off_rgb": [
+            0.2650720179080963,
+            0.24707971513271332,
+            0.22111999988555908
+          ],
+          "on_rgb": [
+            0.26526182889938354,
+            0.2472042292356491,
+            0.22113072872161865
+          ],
+          "off_y": 0.24903056025505066,
+          "on_y": 0.2491607367992401,
+          "mean_y_delta_percent": 0.05227327346801758,
+          "correction_coverage_percent": 1.9166666666666665
+        }
+      },
+      "main_d32_equal": true,
+      "sky_changed": 0,
+      "passthrough_changed": 0
+    }
+  },
+  "04": {
+    "forward": {
+      "events": [
+        {
+          "forward_opaque": 24544,
+          "forward_composed": 27082,
+          "bloom": 27097,
+          "output": 27271
+        },
+        {
+          "forward_opaque": 18158,
+          "forward_composed": 18158,
+          "gi_trace": 18177,
+          "gi_compose": 18196,
+          "bloom": 20748,
+          "output": 20922
+        }
+      ],
+      "pre_gi_opaque_equal": true,
+      "trace_nonzero_confidence_pixels": 69903,
+      "samples": {
+        "dark bar fascia": {
+          "bounds": [
+            925,
+            585,
+            975,
+            714
+          ],
+          "off_rgb": [
+            0.07725381851196289,
+            0.05455987527966499,
+            0.037715423852205276
+          ],
+          "on_rgb": [
+            0.07825823873281479,
+            0.055221300572156906,
+            0.038138583302497864
+          ],
+          "off_y": 0.0581684336066246,
+          "on_y": 0.05888558179140091,
+          "mean_y_delta_percent": 1.2328863143920898,
+          "correction_coverage_percent": 53.95348837209303
+        },
+        "fill-lit red wall": {
+          "bounds": [
+            235,
+            109,
+            328,
+            155
+          ],
+          "off_rgb": [
+            0.25547587871551514,
+            0.05824711546301842,
+            0.038599416613578796
+          ],
+          "on_rgb": [
+            0.25547587871551514,
+            0.05824711546301842,
+            0.038599416613578796
+          ],
+          "off_y": 0.09875938296318054,
+          "on_y": 0.09875938296318054,
+          "mean_y_delta_percent": 0.0,
+          "correction_coverage_percent": 0.0
+        }
+      }
+    },
+    "deferred": {
+      "events": [
+        {
+          "records": 22747,
+          "opaque": 22769,
+          "bloom": 25337,
+          "blend_copy": 22784,
+          "composed": 25322,
+          "output": 25511
+        },
+        {
+          "records": 22759,
+          "opaque": 22781,
+          "gi_trace": 22799,
+          "gi_compose": 22819,
+          "bloom": 25387,
+          "blend_copy": 22834,
+          "composed": 25372,
+          "output": 25561
+        }
+      ],
+      "pre_gi_opaque_equal": false,
+      "trace_nonzero_confidence_pixels": 69903,
+      "samples": {
+        "dark bar fascia": {
+          "bounds": [
+            925,
+            585,
+            975,
+            714
+          ],
+          "off_rgb": [
+            0.07714236527681351,
+            0.05447402969002724,
+            0.03765055537223816
+          ],
+          "on_rgb": [
+            0.07814718037843704,
+            0.055135563015937805,
+            0.03807388246059418
+          ],
+          "off_y": 0.05807866156101227,
+          "on_y": 0.0587959811091423,
+          "mean_y_delta_percent": 1.2350797653198242,
+          "correction_coverage_percent": 54.15503875968992
+        },
+        "fill-lit red wall": {
+          "bounds": [
+            235,
+            109,
+            328,
+            155
+          ],
+          "off_rgb": [
+            0.2554369866847992,
+            0.05824841186404228,
+            0.03860161826014519
+          ],
+          "on_rgb": [
+            0.2554369866847992,
+            0.05824841186404228,
+            0.03860161826014519
+          ],
+          "off_y": 0.09875220060348511,
+          "on_y": 0.09875220060348511,
+          "mean_y_delta_percent": 0.0,
+          "correction_coverage_percent": 0.0
+        }
+      },
+      "main_d32_equal": true,
+      "sky_changed": 0,
+      "passthrough_changed": 0
+    }
+  }
+}
