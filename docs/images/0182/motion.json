@@ -1,14 +1,24 @@
 {
   "02": {
-    "held_frame8_percent": 0.9359903381642511,
+    "held_frame8_percent": 0.9435386473429952,
     "cut_identical": true,
-    "cut_gpu_viewport_sha256": "428cdb46f72b9dc42ef7ebbe87e743dcbb895bd63972c757988604806d5d12a9",
-    "cold_sha256": "428cdb46f72b9dc42ef7ebbe87e743dcbb895bd63972c757988604806d5d12a9"
+    "final_matches_earlier_indices": [
+      39,
+      95,
+      111,
+      112
+    ],
+    "raw_frame_root": "C:\\atl182-evidence\\viewport\\final-motion-02",
+    "cut_gpu_viewport_sha256": "428cdb46f72b9dc42ef7ebbe87e743dcbb895bd63972c757988604806d5d12a9"
   },
   "04-ibl": {
     "held_frame8_percent": 0.0,
     "cut_identical": true,
-    "cut_gpu_viewport_sha256": "659861beb0e80656d94902973d0990fefb3c20736779f053cf4801b263b14fb6",
-    "cold_sha256": "659861beb0e80656d94902973d0990fefb3c20736779f053cf4801b263b14fb6"
+    "final_matches_earlier_indices": [
+      111,
+      112
+    ],
+    "raw_frame_root": "C:\\atl182-evidence\\viewport\\final-motion-04-ibl",
+    "cut_gpu_viewport_sha256": "659861beb0e80656d94902973d0990fefb3c20736779f053cf4801b263b14fb6"
   }
 }
