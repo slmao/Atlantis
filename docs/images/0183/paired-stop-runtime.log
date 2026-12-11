@@ -1,0 +1,4 @@
+[INFO] C:\a183i\src\runtime\main.cpp:189 [INFO] Atlantis Runtime starting
+[INFO] C:\a183i\src\vulkan_backend\src\vulkan_device.cpp:1936 [INFO] Shadow map allocation: shadow_map 4390928 bytes
+[INFO] C:\a183i\src\runtime\src\runtime_application.cpp:2658 [INFO] Presentation created
+atlantis_runtime: --benchmark: no frame was presented for 15 seconds (is the window minimized or hidden?)
