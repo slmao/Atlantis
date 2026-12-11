@@ -2,9 +2,9 @@
 
 - **Spec:** [Spec 0181](../specs/0181-windows-deferred-depth-of-field.md)
 - **ADR:** [ADR 0228](../adr/0228-deferred-depth-of-field-composition-and-budget.md)
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Codex
-- **Joint Human Review:** Pending approval of Spec 0181 and this Plan, acceptance of ADR 0228, and authorization to implement after the design PR merges.
+- **Joint Human Review:** Atlantis maintainer, 2026-12-11, confirmed joint approval of Spec 0181 and Plan 0181 and acceptance of ADR 0228 after design [PR #527](https://github.com/slmao/Atlantis/pull/527) merged. The same instruction authorizes Windows implementation, verification, the 20-run sampling budget, and an implementation PR.
 
 ## Objective
 

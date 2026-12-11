@@ -1,0 +1,34 @@
+{
+  "off": {
+    "image": {
+      "path": "C:/atl181-evidence/production/author-original/off.png",
+      "width": 691,
+      "height": 343
+    },
+    "sha256": "15ba801606c51697e9238fee716db38d3783800e72122a11b626e144b0619a18"
+  },
+  "on": {
+    "image": {
+      "path": "C:/atl181-evidence/production/author-original/on-cold.png",
+      "width": 691,
+      "height": 343
+    },
+    "sha256": "4c97cd1452cdc6e51cbea293cc63a9feb970e301ac5ad9371a632210b9d7c4a7"
+  },
+  "reopen": {
+    "image": {
+      "path": "C:/atl181-evidence/production/author-reopen/reopen.png",
+      "width": 691,
+      "height": 343
+    },
+    "sha256": "4c97cd1452cdc6e51cbea293cc63a9feb970e301ac5ad9371a632210b9d7c4a7"
+  },
+  "restored": {
+    "image": {
+      "path": "C:/atl181-evidence/production/author-reopen/restored.png",
+      "width": 691,
+      "height": 343
+    },
+    "sha256": "15ba801606c51697e9238fee716db38d3783800e72122a11b626e144b0619a18"
+  }
+}

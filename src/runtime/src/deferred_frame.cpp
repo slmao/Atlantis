@@ -40,7 +40,6 @@ void RuntimeApplication::reportRenderPath(std::string_view view, rhi::Extent2D e
 std::string_view RuntimeApplication::deferredRefusal(const world::Camera& camera, rhi::Extent2D extent) const {
   if (extent.isZero() || std::uint64_t{extent.width} * extent.height > 1920 * 1080) return "extent";
   if (camera.screenSpaceDiffuseGi) return "effect-ssgi";
-  if (camera.depthOfField.active()) return "effect-dof";
   if (planarReceiver_) return "effect-planar";
   return "";
 }
@@ -171,8 +170,9 @@ bool RuntimeApplication::prepareDeferredLive(const world::Camera& camera, rhi::E
                        camera.temporalAntialiasing ? extent : rhi::Extent2D{});
     ao = deferredAoDraws_.depthMode;
   }
+  const bool wantsDof = camera.depthOfField.active();
   const DeferredKey key{extent, sceneGeneration_, blend, lighting, camera.ambientOcclusion, ao,
-                        camera.temporalAntialiasing, refusal};
+                        camera.temporalAntialiasing, wantsDof, refusal};
   const bool stateChanged = deferredKey_ != key;
   if (!stateChanged && !materialsAdded && (deferredLive_.resolve ? !missingMaterial : true))
     return deferredLive_.resolve != nullptr;
@@ -182,21 +182,26 @@ bool RuntimeApplication::prepareDeferredLive(const world::Camera& camera, rhi::E
   // Retire that view before reserving new record images for a changed key.
   const auto oldBytes = deferredLiveBytes_;
   const bool wasDeferred = deferredLive_.resolve != nullptr;
-  auto retainedDepthBytes = camera.temporalAntialiasing
-      ? std::max({ordinaryDepthBytes_, deferredLive_.depthBytes, temporal_.depthBytes}) : 0;
+  auto retainedDepthBytes = camera.temporalAntialiasing || wantsDof
+      ? depthTexture_ && depthTexture_->isSampleable()
+            ? std::max({ordinaryDepthBytes_, deferredLive_.depthBytes, deferredFallbackDepthBytes_})
+            : ordinaryDepthBytes_
+      : 0;
   liveAoDisposition_ = {};
   liveTemporalDisposition_ = {};
+  liveDofDisposition_ = {};
   deferredLive_.ao.retire();
   deferredLive_ = {};
   deferredLiveBytes_ = 0;
-  if (wasDeferred && depthTexture_->isSampleable()) {
+  if (wasDeferred && depthTexture_->isSampleable() && !(wantsDof && refusal.empty())) {
     rhi::AllocationLimit receipt{kDeferredPeakBudget - oldBytes};
     auto ordinary = device_->createTexture({.extent = extent, .debugName = ATL_DEBUG_NAME("depth"),
                                             .allocation = &receipt});
     if (ordinary.isOk()) {
       ordinaryDepthBytes_ = receipt.committedBytes;
       depthTexture_ = std::move(ordinary.value());
-      if (camera.temporalAntialiasing) retainedDepthBytes = ordinaryDepthBytes_;
+      deferredFallbackDepthBytes_ = 0;
+      if (camera.temporalAntialiasing || wantsDof) retainedDepthBytes = ordinaryDepthBytes_;
     } else {
       refusal = "allocation-depth-restore";
     }
@@ -210,8 +215,9 @@ bool RuntimeApplication::prepareDeferredLive(const world::Camera& camera, rhi::E
     diffuseGi_ = {};
     diffuseGiDraws_.clear();
   }
+  if (wasDeferred || wantsDof) depthOfField_ = {};
   if (refusal.empty()) {
-    if (camera.ambientOcclusion || camera.temporalAntialiasing) ambientOcclusion_.retire();
+    if (camera.ambientOcclusion || camera.temporalAntialiasing || wantsDof) ambientOcclusion_.retire();
     DeferredTargets candidate;
     const auto candidateRoom = kDeferredPeakBudget - std::min(retainedDepthBytes, kDeferredPeakBudget);
     refusal = buildDeferredTargets(candidate, extent, blend, lighting, candidateRoom, false, ao);
@@ -223,6 +229,23 @@ bool RuntimeApplication::prepareDeferredLive(const world::Camera& camera, rhi::E
         refusal = candidateTemporal.refusal;
       ATLANTIS_LOG_INFO("Deferred TAA preparation history_peak_bytes={} reason={}", room - budget.maxBytes,
                         refusal.empty() ? "ready" : refusal);
+    }
+    DepthOfFieldResources candidateDof;
+    const auto sharedBytes = candidate.imageBytes + candidateTemporal.historyBytes;
+    auto preparationPeak = std::max(oldBytes, sharedBytes + retainedDepthBytes);
+    if (refusal.empty() && wantsDof) {
+      // The sampled candidate can also serve Forward during rollback.
+      // Release the displaced depth before reserving the gather output.
+      depthTexture_.reset();
+      deferredFallbackDepthBytes_ = 0;
+      const auto room = std::min(kDeferredDofBudget, kDeferredPeakBudget - sharedBytes);
+      rhi::AllocationLimit budget{room};
+      if (!prepareDepthOfField(candidateDof, candidate.depth, extent, camera.depthOfField, matrices,
+                               items, true, false, &budget))
+        refusal = candidateDof.refusal;
+      preparationPeak = std::max(preparationPeak, sharedBytes + room - budget.maxBytes);
+      ATLANTIS_LOG_INFO("Deferred DoF preparation dof_bytes={} peak_bytes={} reason={}",
+                        room - budget.maxBytes, preparationPeak, refusal.empty() ? "ready" : refusal);
     }
     if (refusal.empty()) {
       const bool pointReceiver = (lighting & 2U) != 0;
@@ -265,15 +288,21 @@ bool RuntimeApplication::prepareDeferredLive(const world::Camera& camera, rhi::E
         }
       }
       if (refusal.empty()) {
-        const auto grossBytes = candidate.imageBytes + candidateTemporal.historyBytes;
+        const auto grossBytes = sharedBytes + candidateDof.colorBytes;
         deferredLiveBytes_ = grossBytes - std::min(ordinaryDepthBytes_, candidate.depthBytes);
         ATLANTIS_LOG_INFO("Deferred live allocations gross_bytes={} peak_bytes={} ordinary_depth_bytes={} sampled_depth_bytes={} opaque_sets={}",
-            grossBytes, std::max(oldBytes, grossBytes + retainedDepthBytes), ordinaryDepthBytes_,
+            grossBytes, preparationPeak, ordinaryDepthBytes_,
             candidate.depthBytes, deferredLiveMaterials_.size());
         depthTexture_ = std::move(candidate.depth);
+        deferredFallbackDepthBytes_ = 0;
         deferredLive_ = std::move(candidate);
         if (camera.temporalAntialiasing) temporal_ = std::move(candidateTemporal);
+        if (wantsDof) depthOfField_ = std::move(candidateDof);
       }
+    }
+    if (!refusal.empty() && !depthTexture_) {
+      deferredFallbackDepthBytes_ = candidate.depthBytes;
+      depthTexture_ = std::move(candidate.depth);
     }
     if (!refusal.empty() && camera.ambientOcclusion) {
       ATLANTIS_LOG_INFO("Deferred AO candidate declined reason={} peak_bytes={} ao_bytes={}",

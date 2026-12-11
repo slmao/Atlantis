@@ -1,0 +1,68 @@
+{
+  "held": {
+    "door": {
+      "changed_rgb_pixels": 3081,
+      "mean_absolute_rgb8": 5.2953610175832395,
+      "max": 117
+    },
+    "wall": {
+      "changed_rgb_pixels": 2380,
+      "mean_absolute_rgb8": 7.873758865248227,
+      "max": 166
+    },
+    "paint-core": {
+      "changed_rgb_pixels": 1,
+      "mean_absolute_rgb8": 0.006802721088435374,
+      "max": 1
+    },
+    "handlebar": {
+      "changed_rgb_pixels": 2816,
+      "mean_absolute_rgb8": 5.123274672187716,
+      "max": 172
+    }
+  },
+  "0.15 m slide": {
+    "door": {
+      "changed_rgb_pixels": 3151,
+      "mean_absolute_rgb8": 4.3960905349794235,
+      "max": 111
+    },
+    "wall": {
+      "changed_rgb_pixels": 2252,
+      "mean_absolute_rgb8": 5.7310874704491725,
+      "max": 155
+    },
+    "paint-core": {
+      "changed_rgb_pixels": 23,
+      "mean_absolute_rgb8": 0.2653061224489796,
+      "max": 2
+    },
+    "handlebar": {
+      "changed_rgb_pixels": 1809,
+      "mean_absolute_rgb8": 3.097912353347136,
+      "max": 168
+    }
+  },
+  "settled": {
+    "door": {
+      "changed_rgb_pixels": 2070,
+      "mean_absolute_rgb8": 2.8780396558174335,
+      "max": 89
+    },
+    "wall": {
+      "changed_rgb_pixels": 2212,
+      "mean_absolute_rgb8": 6.097517730496454,
+      "max": 184
+    },
+    "paint-core": {
+      "changed_rgb_pixels": 21,
+      "mean_absolute_rgb8": 1.6938775510204083,
+      "max": 15
+    },
+    "handlebar": {
+      "changed_rgb_pixels": 2063,
+      "mean_absolute_rgb8": 5.317546583850931,
+      "max": 184
+    }
+  }
+}

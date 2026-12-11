@@ -822,6 +822,27 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
     postColor = &temporal->next;
   }
 
+  const auto depthOfFieldResource = bloomResourceBase;
+  if (depthOfField) {
+    const auto blurred = builder.declareResource("dof_hdr");
+    const auto gather = builder.declarePass("depth_of_field");
+    builder.reads(gather, postResource, rhi::ResourceState::ShaderRead);
+    builder.reads(gather, depthResource, rhi::ResourceState::ShaderRead);
+    builder.writes(gather, blurred, rhi::ResourceState::ColorAttachmentOutput);
+    builder.setExecute(gather, [&, depthOfField, input = postColor](rhi::CommandList& cmd) {
+      cmd.bindPipeline(depthOfField->gather);
+      cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
+      cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
+      cmd.bindTexture(0, *input, depthOfField->point);
+      cmd.bindDepthTexture(1, depthTarget, depthOfField->point);
+      cmd.pushConstant(&depthOfField->constants, sizeof(depthOfField->constants));
+      cmd.drawIndexed(3);
+    });
+    ++bloomResourceBase;
+    postResource = blurred;
+    postColor = &depthOfField->color;
+  }
+
 #ifdef ATLANTIS_DEFERRED_FRAME
   const auto deferredBlendResource = bloomResourceBase;
   if (opaqueProbe && opaqueProbe->blendTarget) {
@@ -855,27 +876,6 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
     ++bloomResourceBase;
   }
 #endif
-
-  const auto depthOfFieldResource = bloomResourceBase;
-  if (depthOfField) {
-    const auto blurred = builder.declareResource("dof_hdr");
-    const auto gather = builder.declarePass("depth_of_field");
-    builder.reads(gather, postResource, rhi::ResourceState::ShaderRead);
-    builder.reads(gather, depthResource, rhi::ResourceState::ShaderRead);
-    builder.writes(gather, blurred, rhi::ResourceState::ColorAttachmentOutput);
-    builder.setExecute(gather, [&, depthOfField, input = postColor](rhi::CommandList& cmd) {
-      cmd.bindPipeline(depthOfField->gather);
-      cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
-      cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
-      cmd.bindTexture(0, *input, depthOfField->point);
-      cmd.bindDepthTexture(1, depthTarget, depthOfField->point);
-      cmd.pushConstant(&depthOfField->constants, sizeof(depthOfField->constants));
-      cmd.drawIndexed(3);
-    });
-    ++bloomResourceBase;
-    postResource = blurred;
-    postColor = &depthOfField->color;
-  }
 
   auto* blendTarget = temporal && temporal->composition ? temporal->composition
       : depthOfField ? depthOfField->continuation : nullptr;
