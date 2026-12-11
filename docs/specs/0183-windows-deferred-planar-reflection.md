@@ -1,10 +1,10 @@
 # Spec 0183 — Windows Deferred with single-pane planar reflection
 
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Codex
 - **Created:** 2026-12-11
 - **Related Plan:** [Plan 0183](../plans/0183-windows-deferred-planar-reflection.md)
-- **Approval:** Pending joint maintainer review
+- **Approval:** Maintainer joint approval and design merge confirmed in [PR #531](https://github.com/slmao/Atlantis/pull/531) on 2026-12-11.
 - **Related ADR:** [ADR 0230](../adr/0230-deferred-planar-reflection-continuation.md)
 
 ## Summary

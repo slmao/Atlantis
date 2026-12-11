@@ -1,0 +1,3987 @@
+{
+  "candidate-default-locked": {
+    "Opaque": {
+      "first": 13222,
+      "last": 43564,
+      "draws": 2574,
+      "colors": [
+        {
+          "id": "ResourceId::7336",
+          "name": "hdr_color",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "649c6283a1a4081b6b89717819bc773d333f56392a0262b14715c6dcf1d7ae85"
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::7332",
+        "name": "depth",
+        "format": "D32",
+        "size": [
+          1920,
+          1061
+        ],
+        "sha256": "dd8de3d2603a93842b6a979fb7a7fdea8ee027b1567484893ec2d63922c068d4"
+      },
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::3649",
+          "name": "texture:92ac2584848d1e11",
+          "format": "BC7_SRGB",
+          "size": [
+            4096,
+            4096
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::3518",
+          "name": "environment_prefiltered",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            256,
+            256
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::3522",
+          "name": "environment_dfg_lut",
+          "format": "R16G16_FLOAT",
+          "size": [
+            128,
+            128
+          ]
+        },
+        {
+          "binding": 3,
+          "id": "ResourceId::118",
+          "name": "shadow_map",
+          "format": "D32",
+          "size": [
+            1024,
+            1024
+          ]
+        },
+        {
+          "binding": 4,
+          "id": "ResourceId::3656",
+          "name": "texture:ac075fc0b08f256e",
+          "format": "BC7_UNORM",
+          "size": [
+            4096,
+            4096
+          ]
+        },
+        {
+          "binding": 5,
+          "id": "ResourceId::3586",
+          "name": "default_emissive_texture",
+          "format": "R8G8B8A8_UNORM",
+          "size": [
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    "Transparent": {
+      "first": 43577,
+      "last": 47393,
+      "draws": 343,
+      "colors": [
+        {
+          "id": "ResourceId::7336",
+          "name": "hdr_color",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::7332",
+        "name": "depth",
+        "format": "D32",
+        "size": [
+          1920,
+          1061
+        ]
+      },
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::3803",
+          "name": "texture:e0f8c258c68584b1",
+          "format": "BC7_SRGB",
+          "size": [
+            4,
+            4
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::3518",
+          "name": "environment_prefiltered",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            256,
+            256
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::3522",
+          "name": "environment_dfg_lut",
+          "format": "R16G16_FLOAT",
+          "size": [
+            128,
+            128
+          ]
+        },
+        {
+          "binding": 3,
+          "id": "ResourceId::118",
+          "name": "shadow_map",
+          "format": "D32",
+          "size": [
+            1024,
+            1024
+          ]
+        },
+        {
+          "binding": 4,
+          "id": "ResourceId::3586",
+          "name": "default_emissive_texture",
+          "format": "R8G8B8A8_UNORM",
+          "size": [
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    "output_transform": {
+      "first": 47408,
+      "last": 47408,
+      "draws": 1,
+      "colors": [
+        {
+          "id": "ResourceId::7312",
+          "name": "Swapchain Image 7312",
+          "format": "B8G8R8A8_UNORM",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "921bdf9c829e8482d33905be06a5fcb4fb80fa99b602dfe2a9cf2e9c365571b5"
+        }
+      ],
+      "depth": null,
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::7336",
+          "name": "hdr_color",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        }
+      ]
+    }
+  },
+  "candidate-default-street": {
+    "Opaque": {
+      "first": 13222,
+      "last": 43564,
+      "draws": 2574,
+      "colors": [
+        {
+          "id": "ResourceId::7336",
+          "name": "hdr_color",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "2e85d8864a880c46750ab8eba30061f2b71ff6b219092c2968f3c4c5755110ba"
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::7332",
+        "name": "depth",
+        "format": "D32",
+        "size": [
+          1920,
+          1061
+        ],
+        "sha256": "649a6c709900c80d021ed05e209d0f76bbe3ed1bab9e44f70dd9d08c6e9cca99"
+      },
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::3649",
+          "name": "texture:92ac2584848d1e11",
+          "format": "BC7_SRGB",
+          "size": [
+            4096,
+            4096
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::3518",
+          "name": "environment_prefiltered",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            256,
+            256
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::3522",
+          "name": "environment_dfg_lut",
+          "format": "R16G16_FLOAT",
+          "size": [
+            128,
+            128
+          ]
+        },
+        {
+          "binding": 3,
+          "id": "ResourceId::118",
+          "name": "shadow_map",
+          "format": "D32",
+          "size": [
+            1024,
+            1024
+          ]
+        },
+        {
+          "binding": 4,
+          "id": "ResourceId::3656",
+          "name": "texture:ac075fc0b08f256e",
+          "format": "BC7_UNORM",
+          "size": [
+            4096,
+            4096
+          ]
+        },
+        {
+          "binding": 5,
+          "id": "ResourceId::3586",
+          "name": "default_emissive_texture",
+          "format": "R8G8B8A8_UNORM",
+          "size": [
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    "Transparent": {
+      "first": 43577,
+      "last": 47393,
+      "draws": 343,
+      "colors": [
+        {
+          "id": "ResourceId::7336",
+          "name": "hdr_color",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::7332",
+        "name": "depth",
+        "format": "D32",
+        "size": [
+          1920,
+          1061
+        ]
+      },
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::3803",
+          "name": "texture:e0f8c258c68584b1",
+          "format": "BC7_SRGB",
+          "size": [
+            4,
+            4
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::3518",
+          "name": "environment_prefiltered",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            256,
+            256
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::3522",
+          "name": "environment_dfg_lut",
+          "format": "R16G16_FLOAT",
+          "size": [
+            128,
+            128
+          ]
+        },
+        {
+          "binding": 3,
+          "id": "ResourceId::118",
+          "name": "shadow_map",
+          "format": "D32",
+          "size": [
+            1024,
+            1024
+          ]
+        },
+        {
+          "binding": 4,
+          "id": "ResourceId::6753",
+          "name": "texture:6488ac87517e8a3a",
+          "format": "BC7_UNORM",
+          "size": [
+            512,
+            256
+          ]
+        },
+        {
+          "binding": 5,
+          "id": "ResourceId::3586",
+          "name": "default_emissive_texture",
+          "format": "R8G8B8A8_UNORM",
+          "size": [
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    "output_transform": {
+      "first": 47408,
+      "last": 47408,
+      "draws": 1,
+      "colors": [
+        {
+          "id": "ResourceId::7312",
+          "name": "Swapchain Image 7312",
+          "format": "B8G8R8A8_UNORM",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "da9ce195d293a6211806135b1b096b2b6abb7740b5c4f44e874521fed0c72d5a"
+        }
+      ],
+      "depth": null,
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::7336",
+          "name": "hdr_color",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        }
+      ]
+    }
+  },
+  "coexist-dof": {
+    "planar_reflection": {
+      "first": 35682,
+      "last": 36844,
+      "draws": 99,
+      "colors": [
+        {
+          "id": "ResourceId::12285",
+          "name": "planar:viewport",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            342,
+            531
+          ],
+          "sha256": "718deb3ba790733cb9a7d81bf5b618ab529777036ddbf5af45ef2e1a817786ba"
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::12289",
+        "name": "planar:viewport",
+        "format": "D32",
+        "size": [
+          342,
+          531
+        ],
+        "sha256": "5450a011f98488623f5270d0a70c82ace654478babe4feec737f179571c6d2df"
+      },
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::3649",
+          "name": "texture:92ac2584848d1e11",
+          "format": "BC7_SRGB",
+          "size": [
+            4096,
+            4096
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::3518",
+          "name": "environment_prefiltered",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            256,
+            256
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::3522",
+          "name": "environment_dfg_lut",
+          "format": "R16G16_FLOAT",
+          "size": [
+            128,
+            128
+          ]
+        },
+        {
+          "binding": 3,
+          "id": "ResourceId::118",
+          "name": "shadow_map",
+          "format": "D32",
+          "size": [
+            1024,
+            1024
+          ]
+        },
+        {
+          "binding": 4,
+          "id": "ResourceId::3656",
+          "name": "texture:ac075fc0b08f256e",
+          "format": "BC7_UNORM",
+          "size": [
+            4096,
+            4096
+          ]
+        },
+        {
+          "binding": 5,
+          "id": "ResourceId::3586",
+          "name": "default_emissive_texture",
+          "format": "R8G8B8A8_UNORM",
+          "size": [
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    "OpaqueRecords": {
+      "first": 13040,
+      "last": 35663,
+      "draws": 2574,
+      "colors": [
+        {
+          "id": "ResourceId::10792",
+          "name": "opaque_surface",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "7912404a20610121dc0a8756bc19b4d188321c60f0f86340ac7794e2abdd25d9"
+        },
+        {
+          "id": "ResourceId::10796",
+          "name": "opaque_shading",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "71de5f714a342ada3ba690dd236ea5c6adbdb8b076ad9cafd82a44d89ef6604b"
+        },
+        {
+          "id": "ResourceId::10800",
+          "name": "opaque_payload",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "da5fe871939333391a5fc369d1f357ea00ec1b2d95d5e91541d4c985b35a227b"
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::10788",
+        "name": "deferred_depth",
+        "format": "D32",
+        "size": [
+          1920,
+          1061
+        ],
+        "sha256": "86989cb4e0efd816ea9af7b8071f3d00ed4f96eb8657fe87e99a53bda26820fb"
+      },
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::3649",
+          "name": "texture:92ac2584848d1e11",
+          "format": "BC7_SRGB",
+          "size": [
+            4096,
+            4096
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::3656",
+          "name": "texture:ac075fc0b08f256e",
+          "format": "BC7_UNORM",
+          "size": [
+            4096,
+            4096
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::3586",
+          "name": "default_emissive_texture",
+          "format": "R8G8B8A8_UNORM",
+          "size": [
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    "DeferredResolve": {
+      "first": 38408,
+      "last": 38408,
+      "draws": 1,
+      "colors": [
+        {
+          "id": "ResourceId::9347",
+          "name": "hdr_color",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "4615a5431792eeefffe05210884082ed25361bafdb63077bf518a4ab5388a9db"
+        }
+      ],
+      "depth": null,
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::10792",
+          "name": "opaque_surface",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::10796",
+          "name": "opaque_shading",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::10800",
+          "name": "opaque_payload",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        },
+        {
+          "binding": 3,
+          "id": "ResourceId::10788",
+          "name": "deferred_depth",
+          "format": "D32",
+          "size": [
+            1920,
+            1061
+          ]
+        },
+        {
+          "binding": 4,
+          "id": "ResourceId::118",
+          "name": "shadow_map",
+          "format": "D32",
+          "size": [
+            1024,
+            1024
+          ]
+        },
+        {
+          "binding": 5,
+          "id": "ResourceId::3518",
+          "name": "environment_prefiltered",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            256,
+            256
+          ]
+        },
+        {
+          "binding": 6,
+          "id": "ResourceId::3522",
+          "name": "environment_dfg_lut",
+          "format": "R16G16_FLOAT",
+          "size": [
+            128,
+            128
+          ]
+        },
+        {
+          "binding": 7,
+          "id": "ResourceId::10817",
+          "name": "ao_visibility",
+          "format": "R8G8B8A8_UNORM",
+          "size": [
+            1920,
+            1061
+          ]
+        }
+      ]
+    },
+    "ao_camera_depth": {
+      "first": 36857,
+      "last": 38353,
+      "draws": 375,
+      "colors": [],
+      "depth": {
+        "id": "ResourceId::10809",
+        "name": "ao_camera_depth",
+        "format": "D32",
+        "size": [
+          1920,
+          1061
+        ]
+      },
+      "samples": []
+    },
+    "ao_resolve": {
+      "first": 38382,
+      "last": 38382,
+      "draws": 1,
+      "colors": [
+        {
+          "id": "ResourceId::10817",
+          "name": "ao_visibility",
+          "format": "R8G8B8A8_UNORM",
+          "size": [
+            1920,
+            1061
+          ]
+        }
+      ],
+      "depth": null,
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::10809",
+          "name": "ao_camera_depth",
+          "format": "D32",
+          "size": [
+            1920,
+            1061
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::10813",
+          "name": "ao_half_visibility",
+          "format": "R8G8B8A8_UNORM",
+          "size": [
+            960,
+            531
+          ]
+        }
+      ]
+    },
+    "taa_resolve": {
+      "first": 38424,
+      "last": 38424,
+      "draws": 1,
+      "colors": [
+        {
+          "id": "ResourceId::10833",
+          "name": "taa_history_0",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "6287f8820820e04a42b67f88452c606af045b6d69460e01c7aabac7a6b143b79"
+        }
+      ],
+      "depth": null,
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::9347",
+          "name": "hdr_color",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::10788",
+          "name": "deferred_depth",
+          "format": "D32",
+          "size": [
+            1920,
+            1061
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::10837",
+          "name": "taa_history_1",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        }
+      ]
+    },
+    "depth_of_field": {
+      "first": 38439,
+      "last": 38439,
+      "draws": 1,
+      "colors": [
+        {
+          "id": "ResourceId::10841",
+          "name": "dof_hdr",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        }
+      ],
+      "depth": null,
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::10833",
+          "name": "taa_history_0",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::10788",
+          "name": "deferred_depth",
+          "format": "D32",
+          "size": [
+            1920,
+            1061
+          ]
+        }
+      ]
+    },
+    "DeferredBlend": {
+      "first": 38455,
+      "last": 42285,
+      "draws": 344,
+      "colors": [
+        {
+          "id": "ResourceId::10804",
+          "name": "deferred_blend_hdr",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "dbe1dc61d106d19840d6c61340be50524e2e2ae6334371b942ec915fbe838e58"
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::10788",
+        "name": "deferred_depth",
+        "format": "D32",
+        "size": [
+          1920,
+          1061
+        ],
+        "sha256": "86989cb4e0efd816ea9af7b8071f3d00ed4f96eb8657fe87e99a53bda26820fb"
+      },
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::3803",
+          "name": "texture:e0f8c258c68584b1",
+          "format": "BC7_SRGB",
+          "size": [
+            4,
+            4
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::3518",
+          "name": "environment_prefiltered",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            256,
+            256
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::3522",
+          "name": "environment_dfg_lut",
+          "format": "R16G16_FLOAT",
+          "size": [
+            128,
+            128
+          ]
+        },
+        {
+          "binding": 3,
+          "id": "ResourceId::118",
+          "name": "shadow_map",
+          "format": "D32",
+          "size": [
+            1024,
+            1024
+          ]
+        },
+        {
+          "binding": 4,
+          "id": "ResourceId::3586",
+          "name": "default_emissive_texture",
+          "format": "R8G8B8A8_UNORM",
+          "size": [
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    "output_transform": {
+      "first": 42300,
+      "last": 42300,
+      "draws": 1,
+      "colors": [
+        {
+          "id": "ResourceId::9324",
+          "name": "Swapchain Image 9324",
+          "format": "B8G8R8A8_UNORM",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "bd9b7cacb6bde81769009802eff27a4b1969ff57877323e2ac7b1639f86b90ff"
+        }
+      ],
+      "depth": null,
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::10804",
+          "name": "deferred_blend_hdr",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        }
+      ]
+    },
+    "receiver": {
+      "event": 41413,
+      "binding": [
+        {
+          "binding": 5,
+          "id": "ResourceId::12285",
+          "name": "planar:viewport",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            342,
+            531
+          ]
+        }
+      ],
+      "main_depth": {
+        "id": "ResourceId::10788",
+        "name": "deferred_depth",
+        "format": "D32",
+        "size": [
+          1920,
+          1061
+        ]
+      },
+      "writes_depth": false,
+      "depth_test": true
+    }
+  },
+  "coexist-gi": {
+    "planar_reflection": {
+      "first": 35693,
+      "last": 36855,
+      "draws": 99,
+      "colors": [
+        {
+          "id": "ResourceId::12311",
+          "name": "planar:viewport",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            342,
+            531
+          ],
+          "sha256": "718deb3ba790733cb9a7d81bf5b618ab529777036ddbf5af45ef2e1a817786ba"
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::12315",
+        "name": "planar:viewport",
+        "format": "D32",
+        "size": [
+          342,
+          531
+        ],
+        "sha256": "5450a011f98488623f5270d0a70c82ace654478babe4feec737f179571c6d2df"
+      },
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::3649",
+          "name": "texture:92ac2584848d1e11",
+          "format": "BC7_SRGB",
+          "size": [
+            4096,
+            4096
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::3518",
+          "name": "environment_prefiltered",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            256,
+            256
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::3522",
+          "name": "environment_dfg_lut",
+          "format": "R16G16_FLOAT",
+          "size": [
+            128,
+            128
+          ]
+        },
+        {
+          "binding": 3,
+          "id": "ResourceId::118",
+          "name": "shadow_map",
+          "format": "D32",
+          "size": [
+            1024,
+            1024
+          ]
+        },
+        {
+          "binding": 4,
+          "id": "ResourceId::3656",
+          "name": "texture:ac075fc0b08f256e",
+          "format": "BC7_UNORM",
+          "size": [
+            4096,
+            4096
+          ]
+        },
+        {
+          "binding": 5,
+          "id": "ResourceId::3586",
+          "name": "default_emissive_texture",
+          "format": "R8G8B8A8_UNORM",
+          "size": [
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    "OpaqueRecords": {
+      "first": 13051,
+      "last": 35674,
+      "draws": 2574,
+      "colors": [
+        {
+          "id": "ResourceId::10802",
+          "name": "opaque_surface",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "d09278080f42d64dfd7c3face8512a8332d77522c51822d6ee907bdd40dd41bf"
+        },
+        {
+          "id": "ResourceId::10806",
+          "name": "opaque_shading",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "1e9487874df4e9f4f5b5736846200eec085468f81ab8c3782ced02d5cca1a252"
+        },
+        {
+          "id": "ResourceId::10810",
+          "name": "opaque_payload",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "8794863eb4070b2410cbb84572b96105bcc62962a979aa0324c874e4ab466302"
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::10798",
+        "name": "deferred_depth",
+        "format": "D32",
+        "size": [
+          1920,
+          1061
+        ],
+        "sha256": "4cb33094703603592320cae09ea7c1e2dd21eb912edb6d8c63e25a6c41a5cd2c"
+      },
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::3649",
+          "name": "texture:92ac2584848d1e11",
+          "format": "BC7_SRGB",
+          "size": [
+            4096,
+            4096
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::3656",
+          "name": "texture:ac075fc0b08f256e",
+          "format": "BC7_UNORM",
+          "size": [
+            4096,
+            4096
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::3586",
+          "name": "default_emissive_texture",
+          "format": "R8G8B8A8_UNORM",
+          "size": [
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    "DeferredResolve": {
+      "first": 38419,
+      "last": 38419,
+      "draws": 1,
+      "colors": [
+        {
+          "id": "ResourceId::9357",
+          "name": "hdr_color",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "18583e88e3b583bf6a4477a6d32b7a1c4a96b580330bbfb0418ed885558408ea"
+        }
+      ],
+      "depth": null,
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::10802",
+          "name": "opaque_surface",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::10806",
+          "name": "opaque_shading",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::10810",
+          "name": "opaque_payload",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        },
+        {
+          "binding": 3,
+          "id": "ResourceId::10798",
+          "name": "deferred_depth",
+          "format": "D32",
+          "size": [
+            1920,
+            1061
+          ]
+        },
+        {
+          "binding": 4,
+          "id": "ResourceId::118",
+          "name": "shadow_map",
+          "format": "D32",
+          "size": [
+            1024,
+            1024
+          ]
+        },
+        {
+          "binding": 5,
+          "id": "ResourceId::3518",
+          "name": "environment_prefiltered",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            256,
+            256
+          ]
+        },
+        {
+          "binding": 6,
+          "id": "ResourceId::3522",
+          "name": "environment_dfg_lut",
+          "format": "R16G16_FLOAT",
+          "size": [
+            128,
+            128
+          ]
+        },
+        {
+          "binding": 7,
+          "id": "ResourceId::10827",
+          "name": "ao_visibility",
+          "format": "R8G8B8A8_UNORM",
+          "size": [
+            1920,
+            1061
+          ]
+        }
+      ]
+    },
+    "ao_camera_depth": {
+      "first": 36868,
+      "last": 38364,
+      "draws": 375,
+      "colors": [],
+      "depth": {
+        "id": "ResourceId::10819",
+        "name": "ao_camera_depth",
+        "format": "D32",
+        "size": [
+          1920,
+          1061
+        ]
+      },
+      "samples": []
+    },
+    "ao_resolve": {
+      "first": 38393,
+      "last": 38393,
+      "draws": 1,
+      "colors": [
+        {
+          "id": "ResourceId::10827",
+          "name": "ao_visibility",
+          "format": "R8G8B8A8_UNORM",
+          "size": [
+            1920,
+            1061
+          ]
+        }
+      ],
+      "depth": null,
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::10819",
+          "name": "ao_camera_depth",
+          "format": "D32",
+          "size": [
+            1920,
+            1061
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::10823",
+          "name": "ao_half_visibility",
+          "format": "R8G8B8A8_UNORM",
+          "size": [
+            960,
+            531
+          ]
+        }
+      ]
+    },
+    "ssgi_trace": {
+      "first": 38437,
+      "last": 38437,
+      "draws": 1,
+      "colors": [
+        {
+          "id": "ResourceId::10863",
+          "name": "deferred_ssgi_half_radiance",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            960,
+            531
+          ]
+        }
+      ],
+      "depth": null,
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::10798",
+          "name": "deferred_depth",
+          "format": "D32",
+          "size": [
+            1920,
+            1061
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::9357",
+          "name": "hdr_color",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::10806",
+          "name": "opaque_shading",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        },
+        {
+          "binding": 3,
+          "id": "ResourceId::10810",
+          "name": "opaque_payload",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        }
+      ]
+    },
+    "ssgi_diffuse_composition": {
+      "first": 38458,
+      "last": 38458,
+      "draws": 1,
+      "colors": [
+        {
+          "id": "ResourceId::10867",
+          "name": "deferred_ssgi_composition",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        }
+      ],
+      "depth": null,
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::10798",
+          "name": "deferred_depth",
+          "format": "D32",
+          "size": [
+            1920,
+            1061
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::9357",
+          "name": "hdr_color",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::10806",
+          "name": "opaque_shading",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        },
+        {
+          "binding": 3,
+          "id": "ResourceId::10810",
+          "name": "opaque_payload",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        },
+        {
+          "binding": 4,
+          "id": "ResourceId::10802",
+          "name": "opaque_surface",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        },
+        {
+          "binding": 5,
+          "id": "ResourceId::10863",
+          "name": "deferred_ssgi_half_radiance",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            960,
+            531
+          ]
+        },
+        {
+          "binding": 6,
+          "id": "ResourceId::10827",
+          "name": "ao_visibility",
+          "format": "R8G8B8A8_UNORM",
+          "size": [
+            1920,
+            1061
+          ]
+        }
+      ]
+    },
+    "taa_resolve": {
+      "first": 38474,
+      "last": 38474,
+      "draws": 1,
+      "colors": [
+        {
+          "id": "ResourceId::10843",
+          "name": "taa_history_0",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "27f4fe6107ad02c3142196e24f5ef322bd13677970594846ec6c6dfb64867847"
+        }
+      ],
+      "depth": null,
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::10867",
+          "name": "deferred_ssgi_composition",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::10798",
+          "name": "deferred_depth",
+          "format": "D32",
+          "size": [
+            1920,
+            1061
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::10847",
+          "name": "taa_history_1",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        }
+      ]
+    },
+    "DeferredBlend": {
+      "first": 38490,
+      "last": 42320,
+      "draws": 344,
+      "colors": [
+        {
+          "id": "ResourceId::10814",
+          "name": "deferred_blend_hdr",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "7836a339128e69dea54d0fe549d121217ece86092facfe3d8fc5e9af046462a3"
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::10798",
+        "name": "deferred_depth",
+        "format": "D32",
+        "size": [
+          1920,
+          1061
+        ],
+        "sha256": "4cb33094703603592320cae09ea7c1e2dd21eb912edb6d8c63e25a6c41a5cd2c"
+      },
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::3803",
+          "name": "texture:e0f8c258c68584b1",
+          "format": "BC7_SRGB",
+          "size": [
+            4,
+            4
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::3518",
+          "name": "environment_prefiltered",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            256,
+            256
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::3522",
+          "name": "environment_dfg_lut",
+          "format": "R16G16_FLOAT",
+          "size": [
+            128,
+            128
+          ]
+        },
+        {
+          "binding": 3,
+          "id": "ResourceId::118",
+          "name": "shadow_map",
+          "format": "D32",
+          "size": [
+            1024,
+            1024
+          ]
+        },
+        {
+          "binding": 4,
+          "id": "ResourceId::3586",
+          "name": "default_emissive_texture",
+          "format": "R8G8B8A8_UNORM",
+          "size": [
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    "output_transform": {
+      "first": 42335,
+      "last": 42335,
+      "draws": 1,
+      "colors": [
+        {
+          "id": "ResourceId::9334",
+          "name": "Swapchain Image 9334",
+          "format": "B8G8R8A8_UNORM",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "8d55f32432df131cd4487fdd94dde676e74a4bca8bda942d46f6f89429903e11"
+        }
+      ],
+      "depth": null,
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::10814",
+          "name": "deferred_blend_hdr",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        }
+      ]
+    },
+    "receiver": {
+      "event": 41448,
+      "binding": [
+        {
+          "binding": 5,
+          "id": "ResourceId::12311",
+          "name": "planar:viewport",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            342,
+            531
+          ]
+        }
+      ],
+      "main_depth": {
+        "id": "ResourceId::10798",
+        "name": "deferred_depth",
+        "format": "D32",
+        "size": [
+          1920,
+          1061
+        ]
+      },
+      "writes_depth": false,
+      "depth_test": true
+    }
+  },
+  "locked-deferred-r0": {
+    "OpaqueRecords": {
+      "first": 12502,
+      "last": 35125,
+      "draws": 2574,
+      "colors": [
+        {
+          "id": "ResourceId::10248",
+          "name": "opaque_surface",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "f5b72c00c61caa39a3d263ec791e153f2abc6c7031d519b40570d0d0764dbc37"
+        },
+        {
+          "id": "ResourceId::10252",
+          "name": "opaque_shading",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "bb667ae4c763cd08ddba2ccd727ce7da68418289d3b08aaac9f63098c48f31ec"
+        },
+        {
+          "id": "ResourceId::10256",
+          "name": "opaque_payload",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "9055f3be31476e766ea15e760d90866ea746ebf85cf594651eac88b14d8060d4"
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::10244",
+        "name": "deferred_depth",
+        "format": "D32",
+        "size": [
+          1920,
+          1061
+        ],
+        "sha256": "dd8de3d2603a93842b6a979fb7a7fdea8ee027b1567484893ec2d63922c068d4"
+      },
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::3649",
+          "name": "texture:92ac2584848d1e11",
+          "format": "BC7_SRGB",
+          "size": [
+            4096,
+            4096
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::3656",
+          "name": "texture:ac075fc0b08f256e",
+          "format": "BC7_UNORM",
+          "size": [
+            4096,
+            4096
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::3586",
+          "name": "default_emissive_texture",
+          "format": "R8G8B8A8_UNORM",
+          "size": [
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    "DeferredResolve": {
+      "first": 35149,
+      "last": 35149,
+      "draws": 1,
+      "colors": [
+        {
+          "id": "ResourceId::8803",
+          "name": "hdr_color",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "810c556386e1baaa84a692434b15329dfd678710778088b9642f7c14d313c37f"
+        }
+      ],
+      "depth": null,
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::10248",
+          "name": "opaque_surface",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::10252",
+          "name": "opaque_shading",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::10256",
+          "name": "opaque_payload",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        },
+        {
+          "binding": 3,
+          "id": "ResourceId::10244",
+          "name": "deferred_depth",
+          "format": "D32",
+          "size": [
+            1920,
+            1061
+          ]
+        },
+        {
+          "binding": 4,
+          "id": "ResourceId::118",
+          "name": "shadow_map",
+          "format": "D32",
+          "size": [
+            1024,
+            1024
+          ]
+        },
+        {
+          "binding": 5,
+          "id": "ResourceId::3518",
+          "name": "environment_prefiltered",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            256,
+            256
+          ]
+        },
+        {
+          "binding": 6,
+          "id": "ResourceId::3522",
+          "name": "environment_dfg_lut",
+          "format": "R16G16_FLOAT",
+          "size": [
+            128,
+            128
+          ]
+        }
+      ]
+    },
+    "DeferredBlend": {
+      "first": 35164,
+      "last": 38993,
+      "draws": 344,
+      "colors": [
+        {
+          "id": "ResourceId::10260",
+          "name": "deferred_blend_hdr",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "0a6ad5d6469500585b0c31665f17b7240ed82ab2546f825a5b165a57cc455601"
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::10244",
+        "name": "deferred_depth",
+        "format": "D32",
+        "size": [
+          1920,
+          1061
+        ],
+        "sha256": "dd8de3d2603a93842b6a979fb7a7fdea8ee027b1567484893ec2d63922c068d4"
+      },
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::3803",
+          "name": "texture:e0f8c258c68584b1",
+          "format": "BC7_SRGB",
+          "size": [
+            4,
+            4
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::3518",
+          "name": "environment_prefiltered",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            256,
+            256
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::3522",
+          "name": "environment_dfg_lut",
+          "format": "R16G16_FLOAT",
+          "size": [
+            128,
+            128
+          ]
+        },
+        {
+          "binding": 3,
+          "id": "ResourceId::118",
+          "name": "shadow_map",
+          "format": "D32",
+          "size": [
+            1024,
+            1024
+          ]
+        },
+        {
+          "binding": 4,
+          "id": "ResourceId::3586",
+          "name": "default_emissive_texture",
+          "format": "R8G8B8A8_UNORM",
+          "size": [
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    "output_transform": {
+      "first": 39008,
+      "last": 39008,
+      "draws": 1,
+      "colors": [
+        {
+          "id": "ResourceId::8778",
+          "name": "Swapchain Image 8778",
+          "format": "B8G8R8A8_UNORM",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "bf6395eba3504a645e27b4c561ebcbb1764870c4b9a89fc82c95db001408e03e"
+        }
+      ],
+      "depth": null,
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::10260",
+          "name": "deferred_blend_hdr",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        }
+      ]
+    }
+  },
+  "locked-deferred-r1": {
+    "planar_reflection": {
+      "first": 35696,
+      "last": 36858,
+      "draws": 99,
+      "colors": [
+        {
+          "id": "ResourceId::12560",
+          "name": "planar:viewport",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            342,
+            531
+          ],
+          "sha256": "718deb3ba790733cb9a7d81bf5b618ab529777036ddbf5af45ef2e1a817786ba"
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::12564",
+        "name": "planar:viewport",
+        "format": "D32",
+        "size": [
+          342,
+          531
+        ],
+        "sha256": "5450a011f98488623f5270d0a70c82ace654478babe4feec737f179571c6d2df"
+      },
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::3649",
+          "name": "texture:92ac2584848d1e11",
+          "format": "BC7_SRGB",
+          "size": [
+            4096,
+            4096
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::3518",
+          "name": "environment_prefiltered",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            256,
+            256
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::3522",
+          "name": "environment_dfg_lut",
+          "format": "R16G16_FLOAT",
+          "size": [
+            128,
+            128
+          ]
+        },
+        {
+          "binding": 3,
+          "id": "ResourceId::118",
+          "name": "shadow_map",
+          "format": "D32",
+          "size": [
+            1024,
+            1024
+          ]
+        },
+        {
+          "binding": 4,
+          "id": "ResourceId::3656",
+          "name": "texture:ac075fc0b08f256e",
+          "format": "BC7_UNORM",
+          "size": [
+            4096,
+            4096
+          ]
+        },
+        {
+          "binding": 5,
+          "id": "ResourceId::3586",
+          "name": "default_emissive_texture",
+          "format": "R8G8B8A8_UNORM",
+          "size": [
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    "OpaqueRecords": {
+      "first": 13030,
+      "last": 35653,
+      "draws": 2574,
+      "colors": [
+        {
+          "id": "ResourceId::10599",
+          "name": "opaque_surface",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "f5b72c00c61caa39a3d263ec791e153f2abc6c7031d519b40570d0d0764dbc37"
+        },
+        {
+          "id": "ResourceId::10603",
+          "name": "opaque_shading",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "bb667ae4c763cd08ddba2ccd727ce7da68418289d3b08aaac9f63098c48f31ec"
+        },
+        {
+          "id": "ResourceId::10607",
+          "name": "opaque_payload",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "9055f3be31476e766ea15e760d90866ea746ebf85cf594651eac88b14d8060d4"
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::10595",
+        "name": "deferred_depth",
+        "format": "D32",
+        "size": [
+          1920,
+          1061
+        ],
+        "sha256": "dd8de3d2603a93842b6a979fb7a7fdea8ee027b1567484893ec2d63922c068d4"
+      },
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::3649",
+          "name": "texture:92ac2584848d1e11",
+          "format": "BC7_SRGB",
+          "size": [
+            4096,
+            4096
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::3656",
+          "name": "texture:ac075fc0b08f256e",
+          "format": "BC7_UNORM",
+          "size": [
+            4096,
+            4096
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::3586",
+          "name": "default_emissive_texture",
+          "format": "R8G8B8A8_UNORM",
+          "size": [
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    "DeferredResolve": {
+      "first": 35677,
+      "last": 35677,
+      "draws": 1,
+      "colors": [
+        {
+          "id": "ResourceId::9154",
+          "name": "hdr_color",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "810c556386e1baaa84a692434b15329dfd678710778088b9642f7c14d313c37f"
+        }
+      ],
+      "depth": null,
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::10599",
+          "name": "opaque_surface",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::10603",
+          "name": "opaque_shading",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::10607",
+          "name": "opaque_payload",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        },
+        {
+          "binding": 3,
+          "id": "ResourceId::10595",
+          "name": "deferred_depth",
+          "format": "D32",
+          "size": [
+            1920,
+            1061
+          ]
+        },
+        {
+          "binding": 4,
+          "id": "ResourceId::118",
+          "name": "shadow_map",
+          "format": "D32",
+          "size": [
+            1024,
+            1024
+          ]
+        },
+        {
+          "binding": 5,
+          "id": "ResourceId::3518",
+          "name": "environment_prefiltered",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            256,
+            256
+          ]
+        },
+        {
+          "binding": 6,
+          "id": "ResourceId::3522",
+          "name": "environment_dfg_lut",
+          "format": "R16G16_FLOAT",
+          "size": [
+            128,
+            128
+          ]
+        }
+      ]
+    },
+    "DeferredBlend": {
+      "first": 36874,
+      "last": 40704,
+      "draws": 344,
+      "colors": [
+        {
+          "id": "ResourceId::10611",
+          "name": "deferred_blend_hdr",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "f552de21a0d0e1ee221e58f47c0c0de7d4b7b338d10682a6630ca323ce280df2"
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::10595",
+        "name": "deferred_depth",
+        "format": "D32",
+        "size": [
+          1920,
+          1061
+        ],
+        "sha256": "dd8de3d2603a93842b6a979fb7a7fdea8ee027b1567484893ec2d63922c068d4"
+      },
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::3803",
+          "name": "texture:e0f8c258c68584b1",
+          "format": "BC7_SRGB",
+          "size": [
+            4,
+            4
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::3518",
+          "name": "environment_prefiltered",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            256,
+            256
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::3522",
+          "name": "environment_dfg_lut",
+          "format": "R16G16_FLOAT",
+          "size": [
+            128,
+            128
+          ]
+        },
+        {
+          "binding": 3,
+          "id": "ResourceId::118",
+          "name": "shadow_map",
+          "format": "D32",
+          "size": [
+            1024,
+            1024
+          ]
+        },
+        {
+          "binding": 4,
+          "id": "ResourceId::3586",
+          "name": "default_emissive_texture",
+          "format": "R8G8B8A8_UNORM",
+          "size": [
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    "output_transform": {
+      "first": 40719,
+      "last": 40719,
+      "draws": 1,
+      "colors": [
+        {
+          "id": "ResourceId::9130",
+          "name": "Swapchain Image 9130",
+          "format": "B8G8R8A8_UNORM",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "596083c0ecb32a5d08ea18a02eefdf2fe66adfc65c42e72dc98addcef5d5355a"
+        }
+      ],
+      "depth": null,
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::10611",
+          "name": "deferred_blend_hdr",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        }
+      ]
+    },
+    "receiver": {
+      "event": 39832,
+      "binding": [
+        {
+          "binding": 5,
+          "id": "ResourceId::12560",
+          "name": "planar:viewport",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            342,
+            531
+          ]
+        }
+      ],
+      "main_depth": {
+        "id": "ResourceId::10595",
+        "name": "deferred_depth",
+        "format": "D32",
+        "size": [
+          1920,
+          1061
+        ]
+      },
+      "writes_depth": false,
+      "depth_test": true
+    }
+  },
+  "locked-forward-r0": {
+    "Opaque": {
+      "first": 13222,
+      "last": 43564,
+      "draws": 2574,
+      "colors": [
+        {
+          "id": "ResourceId::7336",
+          "name": "hdr_color",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "649c6283a1a4081b6b89717819bc773d333f56392a0262b14715c6dcf1d7ae85"
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::7332",
+        "name": "depth",
+        "format": "D32",
+        "size": [
+          1920,
+          1061
+        ],
+        "sha256": "dd8de3d2603a93842b6a979fb7a7fdea8ee027b1567484893ec2d63922c068d4"
+      },
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::3649",
+          "name": "texture:92ac2584848d1e11",
+          "format": "BC7_SRGB",
+          "size": [
+            4096,
+            4096
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::3518",
+          "name": "environment_prefiltered",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            256,
+            256
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::3522",
+          "name": "environment_dfg_lut",
+          "format": "R16G16_FLOAT",
+          "size": [
+            128,
+            128
+          ]
+        },
+        {
+          "binding": 3,
+          "id": "ResourceId::118",
+          "name": "shadow_map",
+          "format": "D32",
+          "size": [
+            1024,
+            1024
+          ]
+        },
+        {
+          "binding": 4,
+          "id": "ResourceId::3656",
+          "name": "texture:ac075fc0b08f256e",
+          "format": "BC7_UNORM",
+          "size": [
+            4096,
+            4096
+          ]
+        },
+        {
+          "binding": 5,
+          "id": "ResourceId::3586",
+          "name": "default_emissive_texture",
+          "format": "R8G8B8A8_UNORM",
+          "size": [
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    "Transparent": {
+      "first": 43577,
+      "last": 47393,
+      "draws": 343,
+      "colors": [
+        {
+          "id": "ResourceId::7336",
+          "name": "hdr_color",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::7332",
+        "name": "depth",
+        "format": "D32",
+        "size": [
+          1920,
+          1061
+        ]
+      },
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::3803",
+          "name": "texture:e0f8c258c68584b1",
+          "format": "BC7_SRGB",
+          "size": [
+            4,
+            4
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::3518",
+          "name": "environment_prefiltered",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            256,
+            256
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::3522",
+          "name": "environment_dfg_lut",
+          "format": "R16G16_FLOAT",
+          "size": [
+            128,
+            128
+          ]
+        },
+        {
+          "binding": 3,
+          "id": "ResourceId::118",
+          "name": "shadow_map",
+          "format": "D32",
+          "size": [
+            1024,
+            1024
+          ]
+        },
+        {
+          "binding": 4,
+          "id": "ResourceId::3586",
+          "name": "default_emissive_texture",
+          "format": "R8G8B8A8_UNORM",
+          "size": [
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    "output_transform": {
+      "first": 47408,
+      "last": 47408,
+      "draws": 1,
+      "colors": [
+        {
+          "id": "ResourceId::7312",
+          "name": "Swapchain Image 7312",
+          "format": "B8G8R8A8_UNORM",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "921bdf9c829e8482d33905be06a5fcb4fb80fa99b602dfe2a9cf2e9c365571b5"
+        }
+      ],
+      "depth": null,
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::7336",
+          "name": "hdr_color",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        }
+      ]
+    }
+  },
+  "locked-forward-r1": {
+    "planar_reflection": {
+      "first": 13740,
+      "last": 14902,
+      "draws": 99,
+      "colors": [
+        {
+          "id": "ResourceId::7834",
+          "name": "planar:viewport",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            342,
+            531
+          ],
+          "sha256": "718deb3ba790733cb9a7d81bf5b618ab529777036ddbf5af45ef2e1a817786ba"
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::7838",
+        "name": "planar:viewport",
+        "format": "D32",
+        "size": [
+          342,
+          531
+        ],
+        "sha256": "5450a011f98488623f5270d0a70c82ace654478babe4feec737f179571c6d2df"
+      },
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::3649",
+          "name": "texture:92ac2584848d1e11",
+          "format": "BC7_SRGB",
+          "size": [
+            4096,
+            4096
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::3518",
+          "name": "environment_prefiltered",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            256,
+            256
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::3522",
+          "name": "environment_dfg_lut",
+          "format": "R16G16_FLOAT",
+          "size": [
+            128,
+            128
+          ]
+        },
+        {
+          "binding": 3,
+          "id": "ResourceId::118",
+          "name": "shadow_map",
+          "format": "D32",
+          "size": [
+            1024,
+            1024
+          ]
+        },
+        {
+          "binding": 4,
+          "id": "ResourceId::3656",
+          "name": "texture:ac075fc0b08f256e",
+          "format": "BC7_UNORM",
+          "size": [
+            4096,
+            4096
+          ]
+        },
+        {
+          "binding": 5,
+          "id": "ResourceId::3586",
+          "name": "default_emissive_texture",
+          "format": "R8G8B8A8_UNORM",
+          "size": [
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    "Opaque": {
+      "first": 14932,
+      "last": 45274,
+      "draws": 2574,
+      "colors": [
+        {
+          "id": "ResourceId::7687",
+          "name": "hdr_color",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "649c6283a1a4081b6b89717819bc773d333f56392a0262b14715c6dcf1d7ae85"
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::7683",
+        "name": "depth",
+        "format": "D32",
+        "size": [
+          1920,
+          1061
+        ],
+        "sha256": "dd8de3d2603a93842b6a979fb7a7fdea8ee027b1567484893ec2d63922c068d4"
+      },
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::3649",
+          "name": "texture:92ac2584848d1e11",
+          "format": "BC7_SRGB",
+          "size": [
+            4096,
+            4096
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::3518",
+          "name": "environment_prefiltered",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            256,
+            256
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::3522",
+          "name": "environment_dfg_lut",
+          "format": "R16G16_FLOAT",
+          "size": [
+            128,
+            128
+          ]
+        },
+        {
+          "binding": 3,
+          "id": "ResourceId::118",
+          "name": "shadow_map",
+          "format": "D32",
+          "size": [
+            1024,
+            1024
+          ]
+        },
+        {
+          "binding": 4,
+          "id": "ResourceId::3656",
+          "name": "texture:ac075fc0b08f256e",
+          "format": "BC7_UNORM",
+          "size": [
+            4096,
+            4096
+          ]
+        },
+        {
+          "binding": 5,
+          "id": "ResourceId::3586",
+          "name": "default_emissive_texture",
+          "format": "R8G8B8A8_UNORM",
+          "size": [
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    "Transparent": {
+      "first": 45287,
+      "last": 49104,
+      "draws": 343,
+      "colors": [
+        {
+          "id": "ResourceId::7687",
+          "name": "hdr_color",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::7683",
+        "name": "depth",
+        "format": "D32",
+        "size": [
+          1920,
+          1061
+        ]
+      },
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::3803",
+          "name": "texture:e0f8c258c68584b1",
+          "format": "BC7_SRGB",
+          "size": [
+            4,
+            4
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::3518",
+          "name": "environment_prefiltered",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            256,
+            256
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::3522",
+          "name": "environment_dfg_lut",
+          "format": "R16G16_FLOAT",
+          "size": [
+            128,
+            128
+          ]
+        },
+        {
+          "binding": 3,
+          "id": "ResourceId::118",
+          "name": "shadow_map",
+          "format": "D32",
+          "size": [
+            1024,
+            1024
+          ]
+        },
+        {
+          "binding": 4,
+          "id": "ResourceId::3586",
+          "name": "default_emissive_texture",
+          "format": "R8G8B8A8_UNORM",
+          "size": [
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    "output_transform": {
+      "first": 49119,
+      "last": 49119,
+      "draws": 1,
+      "colors": [
+        {
+          "id": "ResourceId::7662",
+          "name": "Swapchain Image 7662",
+          "format": "B8G8R8A8_UNORM",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "ded336bfc5a93fee96e0413d3f3b91c2dbfcb5e9cae5848fb4062efeb516ce70"
+        }
+      ],
+      "depth": null,
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::7687",
+          "name": "hdr_color",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        }
+      ]
+    },
+    "receiver": {
+      "event": 48232,
+      "binding": [
+        {
+          "binding": 5,
+          "id": "ResourceId::7834",
+          "name": "planar:viewport",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            342,
+            531
+          ]
+        }
+      ],
+      "main_depth": {
+        "id": "ResourceId::7683",
+        "name": "depth",
+        "format": "D32",
+        "size": [
+          1920,
+          1061
+        ]
+      },
+      "writes_depth": false,
+      "depth_test": true
+    }
+  },
+  "side-deferred-r0": {
+    "OpaqueRecords": {
+      "first": 12502,
+      "last": 35125,
+      "draws": 2574,
+      "colors": [
+        {
+          "id": "ResourceId::10248",
+          "name": "opaque_surface",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "208cc41d1215256feb92c7999db5bd1b22c1fbe208ae47c0e0c76f62e73a49b0"
+        },
+        {
+          "id": "ResourceId::10252",
+          "name": "opaque_shading",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "202a8757da6831bbe8afbd2bf1d0f0dd05b4ab9f048e1c6be00b4932f6c6388d"
+        },
+        {
+          "id": "ResourceId::10256",
+          "name": "opaque_payload",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "349b60897abfa7c9e2d5edfe2dcbe569bba1f7a791b51922dedf3ce9bae02ba3"
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::10244",
+        "name": "deferred_depth",
+        "format": "D32",
+        "size": [
+          1920,
+          1061
+        ],
+        "sha256": "b1276942612059bd2716813ccb5b10dcfc955f9dce2e4fecac5b2884f36ccf40"
+      },
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::3649",
+          "name": "texture:92ac2584848d1e11",
+          "format": "BC7_SRGB",
+          "size": [
+            4096,
+            4096
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::3656",
+          "name": "texture:ac075fc0b08f256e",
+          "format": "BC7_UNORM",
+          "size": [
+            4096,
+            4096
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::3586",
+          "name": "default_emissive_texture",
+          "format": "R8G8B8A8_UNORM",
+          "size": [
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    "DeferredResolve": {
+      "first": 35149,
+      "last": 35149,
+      "draws": 1,
+      "colors": [
+        {
+          "id": "ResourceId::8803",
+          "name": "hdr_color",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "3d04fe480685216a6992285bfb1406b86b8c4bf360b3772d542d1f39f9e6fe3e"
+        }
+      ],
+      "depth": null,
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::10248",
+          "name": "opaque_surface",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::10252",
+          "name": "opaque_shading",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::10256",
+          "name": "opaque_payload",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        },
+        {
+          "binding": 3,
+          "id": "ResourceId::10244",
+          "name": "deferred_depth",
+          "format": "D32",
+          "size": [
+            1920,
+            1061
+          ]
+        },
+        {
+          "binding": 4,
+          "id": "ResourceId::118",
+          "name": "shadow_map",
+          "format": "D32",
+          "size": [
+            1024,
+            1024
+          ]
+        },
+        {
+          "binding": 5,
+          "id": "ResourceId::3518",
+          "name": "environment_prefiltered",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            256,
+            256
+          ]
+        },
+        {
+          "binding": 6,
+          "id": "ResourceId::3522",
+          "name": "environment_dfg_lut",
+          "format": "R16G16_FLOAT",
+          "size": [
+            128,
+            128
+          ]
+        }
+      ]
+    },
+    "DeferredBlend": {
+      "first": 35164,
+      "last": 38993,
+      "draws": 344,
+      "colors": [
+        {
+          "id": "ResourceId::10260",
+          "name": "deferred_blend_hdr",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "a82e9c538e808505a49494bfc8ca2ee082d06bda4b40a740c36b9a97ebea8f89"
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::10244",
+        "name": "deferred_depth",
+        "format": "D32",
+        "size": [
+          1920,
+          1061
+        ],
+        "sha256": "b1276942612059bd2716813ccb5b10dcfc955f9dce2e4fecac5b2884f36ccf40"
+      },
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::3803",
+          "name": "texture:e0f8c258c68584b1",
+          "format": "BC7_SRGB",
+          "size": [
+            4,
+            4
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::3518",
+          "name": "environment_prefiltered",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            256,
+            256
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::3522",
+          "name": "environment_dfg_lut",
+          "format": "R16G16_FLOAT",
+          "size": [
+            128,
+            128
+          ]
+        },
+        {
+          "binding": 3,
+          "id": "ResourceId::118",
+          "name": "shadow_map",
+          "format": "D32",
+          "size": [
+            1024,
+            1024
+          ]
+        },
+        {
+          "binding": 4,
+          "id": "ResourceId::3586",
+          "name": "default_emissive_texture",
+          "format": "R8G8B8A8_UNORM",
+          "size": [
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    "output_transform": {
+      "first": 39008,
+      "last": 39008,
+      "draws": 1,
+      "colors": [
+        {
+          "id": "ResourceId::8778",
+          "name": "Swapchain Image 8778",
+          "format": "B8G8R8A8_UNORM",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "2107963204638b21b4774f4293d65ba0b3d013820cbafd30b2ff132bbb22c86e"
+        }
+      ],
+      "depth": null,
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::10260",
+          "name": "deferred_blend_hdr",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        }
+      ]
+    }
+  },
+  "side-deferred-r1": {
+    "planar_reflection": {
+      "first": 35737,
+      "last": 37005,
+      "draws": 108,
+      "colors": [
+        {
+          "id": "ResourceId::12560",
+          "name": "planar:viewport",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            390,
+            531
+          ],
+          "sha256": "0997349ce11fd25b80da4d3ed1997cc7ccb624c28c592d43518fe54c4b55ff36"
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::12564",
+        "name": "planar:viewport",
+        "format": "D32",
+        "size": [
+          390,
+          531
+        ],
+        "sha256": "03c85c8b29c6064155b77c4c3918ee0d632f53969c10f280e47d4416eb297b9a"
+      },
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::3649",
+          "name": "texture:92ac2584848d1e11",
+          "format": "BC7_SRGB",
+          "size": [
+            4096,
+            4096
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::3518",
+          "name": "environment_prefiltered",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            256,
+            256
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::3522",
+          "name": "environment_dfg_lut",
+          "format": "R16G16_FLOAT",
+          "size": [
+            128,
+            128
+          ]
+        },
+        {
+          "binding": 3,
+          "id": "ResourceId::118",
+          "name": "shadow_map",
+          "format": "D32",
+          "size": [
+            1024,
+            1024
+          ]
+        },
+        {
+          "binding": 4,
+          "id": "ResourceId::3656",
+          "name": "texture:ac075fc0b08f256e",
+          "format": "BC7_UNORM",
+          "size": [
+            4096,
+            4096
+          ]
+        },
+        {
+          "binding": 5,
+          "id": "ResourceId::3586",
+          "name": "default_emissive_texture",
+          "format": "R8G8B8A8_UNORM",
+          "size": [
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    "OpaqueRecords": {
+      "first": 13071,
+      "last": 35694,
+      "draws": 2574,
+      "colors": [
+        {
+          "id": "ResourceId::10599",
+          "name": "opaque_surface",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "208cc41d1215256feb92c7999db5bd1b22c1fbe208ae47c0e0c76f62e73a49b0"
+        },
+        {
+          "id": "ResourceId::10603",
+          "name": "opaque_shading",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "202a8757da6831bbe8afbd2bf1d0f0dd05b4ab9f048e1c6be00b4932f6c6388d"
+        },
+        {
+          "id": "ResourceId::10607",
+          "name": "opaque_payload",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "349b60897abfa7c9e2d5edfe2dcbe569bba1f7a791b51922dedf3ce9bae02ba3"
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::10595",
+        "name": "deferred_depth",
+        "format": "D32",
+        "size": [
+          1920,
+          1061
+        ],
+        "sha256": "b1276942612059bd2716813ccb5b10dcfc955f9dce2e4fecac5b2884f36ccf40"
+      },
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::3649",
+          "name": "texture:92ac2584848d1e11",
+          "format": "BC7_SRGB",
+          "size": [
+            4096,
+            4096
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::3656",
+          "name": "texture:ac075fc0b08f256e",
+          "format": "BC7_UNORM",
+          "size": [
+            4096,
+            4096
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::3586",
+          "name": "default_emissive_texture",
+          "format": "R8G8B8A8_UNORM",
+          "size": [
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    "DeferredResolve": {
+      "first": 35718,
+      "last": 35718,
+      "draws": 1,
+      "colors": [
+        {
+          "id": "ResourceId::9154",
+          "name": "hdr_color",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "3d04fe480685216a6992285bfb1406b86b8c4bf360b3772d542d1f39f9e6fe3e"
+        }
+      ],
+      "depth": null,
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::10599",
+          "name": "opaque_surface",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::10603",
+          "name": "opaque_shading",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::10607",
+          "name": "opaque_payload",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        },
+        {
+          "binding": 3,
+          "id": "ResourceId::10595",
+          "name": "deferred_depth",
+          "format": "D32",
+          "size": [
+            1920,
+            1061
+          ]
+        },
+        {
+          "binding": 4,
+          "id": "ResourceId::118",
+          "name": "shadow_map",
+          "format": "D32",
+          "size": [
+            1024,
+            1024
+          ]
+        },
+        {
+          "binding": 5,
+          "id": "ResourceId::3518",
+          "name": "environment_prefiltered",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            256,
+            256
+          ]
+        },
+        {
+          "binding": 6,
+          "id": "ResourceId::3522",
+          "name": "environment_dfg_lut",
+          "format": "R16G16_FLOAT",
+          "size": [
+            128,
+            128
+          ]
+        }
+      ]
+    },
+    "DeferredBlend": {
+      "first": 37021,
+      "last": 40851,
+      "draws": 344,
+      "colors": [
+        {
+          "id": "ResourceId::10611",
+          "name": "deferred_blend_hdr",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "82f7dcee0d6aa2bb1b7ea9a6d6dfff8cdb91f50cc7cae4d6ff458b9e63fbb757"
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::10595",
+        "name": "deferred_depth",
+        "format": "D32",
+        "size": [
+          1920,
+          1061
+        ],
+        "sha256": "b1276942612059bd2716813ccb5b10dcfc955f9dce2e4fecac5b2884f36ccf40"
+      },
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::3803",
+          "name": "texture:e0f8c258c68584b1",
+          "format": "BC7_SRGB",
+          "size": [
+            4,
+            4
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::3518",
+          "name": "environment_prefiltered",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            256,
+            256
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::3522",
+          "name": "environment_dfg_lut",
+          "format": "R16G16_FLOAT",
+          "size": [
+            128,
+            128
+          ]
+        },
+        {
+          "binding": 3,
+          "id": "ResourceId::118",
+          "name": "shadow_map",
+          "format": "D32",
+          "size": [
+            1024,
+            1024
+          ]
+        },
+        {
+          "binding": 4,
+          "id": "ResourceId::3586",
+          "name": "default_emissive_texture",
+          "format": "R8G8B8A8_UNORM",
+          "size": [
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    "output_transform": {
+      "first": 40866,
+      "last": 40866,
+      "draws": 1,
+      "colors": [
+        {
+          "id": "ResourceId::9130",
+          "name": "Swapchain Image 9130",
+          "format": "B8G8R8A8_UNORM",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "88bc2729bc047781188720c5531331537e713bddd7287092b33dee58847e9d80"
+        }
+      ],
+      "depth": null,
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::10611",
+          "name": "deferred_blend_hdr",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        }
+      ]
+    },
+    "receiver": {
+      "event": 39979,
+      "binding": [
+        {
+          "binding": 5,
+          "id": "ResourceId::12560",
+          "name": "planar:viewport",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            390,
+            531
+          ]
+        }
+      ],
+      "main_depth": {
+        "id": "ResourceId::10595",
+        "name": "deferred_depth",
+        "format": "D32",
+        "size": [
+          1920,
+          1061
+        ]
+      },
+      "writes_depth": false,
+      "depth_test": true
+    }
+  },
+  "side-forward-r0": {
+    "Opaque": {
+      "first": 13222,
+      "last": 43564,
+      "draws": 2574,
+      "colors": [
+        {
+          "id": "ResourceId::7330",
+          "name": "hdr_color",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "17c8386f4b67788719fcba8fd35d07c70f34055cb7fca9d8963ba1bda8529a24"
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::7326",
+        "name": "depth",
+        "format": "D32",
+        "size": [
+          1920,
+          1061
+        ],
+        "sha256": "b1276942612059bd2716813ccb5b10dcfc955f9dce2e4fecac5b2884f36ccf40"
+      },
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::3649",
+          "name": "texture:92ac2584848d1e11",
+          "format": "BC7_SRGB",
+          "size": [
+            4096,
+            4096
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::3518",
+          "name": "environment_prefiltered",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            256,
+            256
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::3522",
+          "name": "environment_dfg_lut",
+          "format": "R16G16_FLOAT",
+          "size": [
+            128,
+            128
+          ]
+        },
+        {
+          "binding": 3,
+          "id": "ResourceId::118",
+          "name": "shadow_map",
+          "format": "D32",
+          "size": [
+            1024,
+            1024
+          ]
+        },
+        {
+          "binding": 4,
+          "id": "ResourceId::3656",
+          "name": "texture:ac075fc0b08f256e",
+          "format": "BC7_UNORM",
+          "size": [
+            4096,
+            4096
+          ]
+        },
+        {
+          "binding": 5,
+          "id": "ResourceId::3586",
+          "name": "default_emissive_texture",
+          "format": "R8G8B8A8_UNORM",
+          "size": [
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    "Transparent": {
+      "first": 43577,
+      "last": 47393,
+      "draws": 343,
+      "colors": [
+        {
+          "id": "ResourceId::7330",
+          "name": "hdr_color",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::7326",
+        "name": "depth",
+        "format": "D32",
+        "size": [
+          1920,
+          1061
+        ]
+      },
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::3803",
+          "name": "texture:e0f8c258c68584b1",
+          "format": "BC7_SRGB",
+          "size": [
+            4,
+            4
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::3518",
+          "name": "environment_prefiltered",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            256,
+            256
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::3522",
+          "name": "environment_dfg_lut",
+          "format": "R16G16_FLOAT",
+          "size": [
+            128,
+            128
+          ]
+        },
+        {
+          "binding": 3,
+          "id": "ResourceId::118",
+          "name": "shadow_map",
+          "format": "D32",
+          "size": [
+            1024,
+            1024
+          ]
+        },
+        {
+          "binding": 4,
+          "id": "ResourceId::3586",
+          "name": "default_emissive_texture",
+          "format": "R8G8B8A8_UNORM",
+          "size": [
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    "output_transform": {
+      "first": 47408,
+      "last": 47408,
+      "draws": 1,
+      "colors": [
+        {
+          "id": "ResourceId::7305",
+          "name": "Swapchain Image 7305",
+          "format": "B8G8R8A8_UNORM",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "dd9eb6315406e2ff79f921d86329f273f5e89c9970285e3677fb6ac398e91b2e"
+        }
+      ],
+      "depth": null,
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::7330",
+          "name": "hdr_color",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        }
+      ]
+    }
+  },
+  "side-forward-r1": {
+    "planar_reflection": {
+      "first": 13781,
+      "last": 15049,
+      "draws": 108,
+      "colors": [
+        {
+          "id": "ResourceId::7834",
+          "name": "planar:viewport",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            390,
+            531
+          ],
+          "sha256": "0997349ce11fd25b80da4d3ed1997cc7ccb624c28c592d43518fe54c4b55ff36"
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::7838",
+        "name": "planar:viewport",
+        "format": "D32",
+        "size": [
+          390,
+          531
+        ],
+        "sha256": "03c85c8b29c6064155b77c4c3918ee0d632f53969c10f280e47d4416eb297b9a"
+      },
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::3649",
+          "name": "texture:92ac2584848d1e11",
+          "format": "BC7_SRGB",
+          "size": [
+            4096,
+            4096
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::3518",
+          "name": "environment_prefiltered",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            256,
+            256
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::3522",
+          "name": "environment_dfg_lut",
+          "format": "R16G16_FLOAT",
+          "size": [
+            128,
+            128
+          ]
+        },
+        {
+          "binding": 3,
+          "id": "ResourceId::118",
+          "name": "shadow_map",
+          "format": "D32",
+          "size": [
+            1024,
+            1024
+          ]
+        },
+        {
+          "binding": 4,
+          "id": "ResourceId::3656",
+          "name": "texture:ac075fc0b08f256e",
+          "format": "BC7_UNORM",
+          "size": [
+            4096,
+            4096
+          ]
+        },
+        {
+          "binding": 5,
+          "id": "ResourceId::3586",
+          "name": "default_emissive_texture",
+          "format": "R8G8B8A8_UNORM",
+          "size": [
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    "Opaque": {
+      "first": 15079,
+      "last": 45421,
+      "draws": 2574,
+      "colors": [
+        {
+          "id": "ResourceId::7687",
+          "name": "hdr_color",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "17c8386f4b67788719fcba8fd35d07c70f34055cb7fca9d8963ba1bda8529a24"
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::7683",
+        "name": "depth",
+        "format": "D32",
+        "size": [
+          1920,
+          1061
+        ],
+        "sha256": "b1276942612059bd2716813ccb5b10dcfc955f9dce2e4fecac5b2884f36ccf40"
+      },
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::3649",
+          "name": "texture:92ac2584848d1e11",
+          "format": "BC7_SRGB",
+          "size": [
+            4096,
+            4096
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::3518",
+          "name": "environment_prefiltered",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            256,
+            256
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::3522",
+          "name": "environment_dfg_lut",
+          "format": "R16G16_FLOAT",
+          "size": [
+            128,
+            128
+          ]
+        },
+        {
+          "binding": 3,
+          "id": "ResourceId::118",
+          "name": "shadow_map",
+          "format": "D32",
+          "size": [
+            1024,
+            1024
+          ]
+        },
+        {
+          "binding": 4,
+          "id": "ResourceId::3656",
+          "name": "texture:ac075fc0b08f256e",
+          "format": "BC7_UNORM",
+          "size": [
+            4096,
+            4096
+          ]
+        },
+        {
+          "binding": 5,
+          "id": "ResourceId::3586",
+          "name": "default_emissive_texture",
+          "format": "R8G8B8A8_UNORM",
+          "size": [
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    "Transparent": {
+      "first": 45434,
+      "last": 49251,
+      "draws": 343,
+      "colors": [
+        {
+          "id": "ResourceId::7687",
+          "name": "hdr_color",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        }
+      ],
+      "depth": {
+        "id": "ResourceId::7683",
+        "name": "depth",
+        "format": "D32",
+        "size": [
+          1920,
+          1061
+        ]
+      },
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::3803",
+          "name": "texture:e0f8c258c68584b1",
+          "format": "BC7_SRGB",
+          "size": [
+            4,
+            4
+          ]
+        },
+        {
+          "binding": 1,
+          "id": "ResourceId::3518",
+          "name": "environment_prefiltered",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            256,
+            256
+          ]
+        },
+        {
+          "binding": 2,
+          "id": "ResourceId::3522",
+          "name": "environment_dfg_lut",
+          "format": "R16G16_FLOAT",
+          "size": [
+            128,
+            128
+          ]
+        },
+        {
+          "binding": 3,
+          "id": "ResourceId::118",
+          "name": "shadow_map",
+          "format": "D32",
+          "size": [
+            1024,
+            1024
+          ]
+        },
+        {
+          "binding": 4,
+          "id": "ResourceId::3586",
+          "name": "default_emissive_texture",
+          "format": "R8G8B8A8_UNORM",
+          "size": [
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    "output_transform": {
+      "first": 49266,
+      "last": 49266,
+      "draws": 1,
+      "colors": [
+        {
+          "id": "ResourceId::7662",
+          "name": "Swapchain Image 7662",
+          "format": "B8G8R8A8_UNORM",
+          "size": [
+            1920,
+            1061
+          ],
+          "sha256": "54fc7f1c44b5f53d14cff265be008600595882a6a071707be85cd979f7621f3b"
+        }
+      ],
+      "depth": null,
+      "samples": [
+        {
+          "binding": 0,
+          "id": "ResourceId::7687",
+          "name": "hdr_color",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            1920,
+            1061
+          ]
+        }
+      ]
+    },
+    "receiver": {
+      "event": 48379,
+      "binding": [
+        {
+          "binding": 5,
+          "id": "ResourceId::7834",
+          "name": "planar:viewport",
+          "format": "R16G16B16A16_FLOAT",
+          "size": [
+            390,
+            531
+          ]
+        }
+      ],
+      "main_depth": {
+        "id": "ResourceId::7683",
+        "name": "depth",
+        "format": "D32",
+        "size": [
+          1920,
+          1061
+        ]
+      },
+      "writes_depth": false,
+      "depth_test": true
+    }
+  }
+}

@@ -1,0 +1,3 @@
+analytic projector expected=206 measured=205.5
+analytic projector expected=181 measured=181
+All tests passed (75 assertions in 1 test case)

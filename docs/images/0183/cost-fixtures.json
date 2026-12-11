@@ -1,0 +1,50 @@
+{
+  "cost-locked-r0-none": {
+    "scene": "C:\\atl183-evidence\\fixtures\\cost-locked-r0-none\\fixture.ascene",
+    "sha256": "61e14f1cc84d00e648df6547dc8f33d09d29fba003d7e5e4636242651bb019f6",
+    "source_sha256": "d53f0b2520682706b54e36115829965ee5eeee6bc60264a334c945a0565916d3",
+    "catalog_sha256": "88f930d21beba95fce03beb19773dee93c6dd159460e3144d2ed78e01e441ba3"
+  },
+  "cost-locked-r1-none": {
+    "scene": "C:\\atl183-evidence\\fixtures\\cost-locked-r1-none\\fixture.ascene",
+    "sha256": "6e7990bf1deff44f03030bd165dec32b33ce2dc0fa43906503275322b01594df",
+    "source_sha256": "a8a3265201ebb745979842ec47bb9ab23356a505c00171c663df7b788a20c3a9",
+    "catalog_sha256": "f894d578fd6a2b2341008c21282776498f7920d84f219c2b09cc243552b6ad6f"
+  },
+  "cost-side-r0-none": {
+    "scene": "C:\\atl183-evidence\\fixtures\\cost-side-r0-none\\fixture.ascene",
+    "sha256": "1e572576e81d004d462c64a92d55f7526e9dc6055a4eb7891f28a7c9afbe0b51",
+    "source_sha256": "66aa622fa4cfd75f6468a7aab650a09875373e5258e0ac8edc8adc28e937f888",
+    "catalog_sha256": "a5ecd8f487b476cbcdc86f77bdd0575349e22adf9a6afad2af70a768769935a8"
+  },
+  "cost-side-r1-none": {
+    "scene": "C:\\atl183-evidence\\fixtures\\cost-side-r1-none\\fixture.ascene",
+    "sha256": "81e4d58d6b35768c3ef327847a8d866f39e1bc66865053b752a9482733632608",
+    "source_sha256": "1974db4465d28a7f8f1654fc36cc280a81b18ae41574256348cc9398d9beaebc",
+    "catalog_sha256": "d5320dab72e2d01155e5981ddcc4158a5f4be435c05a3afdab206cf98b1b0f70"
+  },
+  "cost-locked-r0-gi": {
+    "scene": "C:\\atl183-evidence\\fixtures\\cost-locked-r0-gi\\fixture.ascene",
+    "sha256": "0070782875782bf31c171a687e4fe106c28dfcf5895fc469a3b783a40cfcdfb9",
+    "source_sha256": "60e91058521c22ac1780dc14de437065173cfaa7547920a4cfaa33081f490536",
+    "catalog_sha256": "4c84715a6cab3a1fbc48ecec1bc0a31edb8b083034f65a11eabbf94e8368e670"
+  },
+  "cost-locked-r1-gi": {
+    "scene": "C:\\atl183-evidence\\fixtures\\cost-locked-r1-gi\\fixture.ascene",
+    "sha256": "4ec325e7469597697d9d0d1235e414aeda26a8b111c19a1bd197dfdeb0cdb2e8",
+    "source_sha256": "998b5ff2fe3edd0ea949a93646cad664d6f7ea1a3d18b99da2e5aac234bdfc82",
+    "catalog_sha256": "66bebe880f5f730bdcd5eca51756394186ab6f21454cd65cf360ce6b500f460d"
+  },
+  "cost-side-r0-gi": {
+    "scene": "C:\\atl183-evidence\\fixtures\\cost-side-r0-gi\\fixture.ascene",
+    "sha256": "f6cc414030f1fd46fc31a7fec3284c8a78f7177bbdb5cd73628fc7e7d34a4fd0",
+    "source_sha256": "2964985e78da2ad84b07b615fe24661c3002e7a269d2786aae02425858aeb9be",
+    "catalog_sha256": "14b082e68c672fba80731319419afdf1ae5e57d8f9c84fad6c56955d4501cc79"
+  },
+  "cost-side-r1-gi": {
+    "scene": "C:\\atl183-evidence\\fixtures\\cost-side-r1-gi\\fixture.ascene",
+    "sha256": "72649cd4ad776fd66240e393c6562f598e1edd6b489354ba9fe2f0b44107de19",
+    "source_sha256": "59374a47bd06a6964b59466e5c4e3eb32a5800efebdf5c99ad10baa23dc97fe9",
+    "catalog_sha256": "8a0fad67da5e519873b20ade352a08bea1b905abc720fa52c32717e3e5ba1d1b"
+  }
+}

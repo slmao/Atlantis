@@ -1,0 +1,34 @@
+{
+  "off": {
+    "image": {
+      "path": "C:/atl183-evidence/authoring-final/author/off.png",
+      "width": 960,
+      "height": 532
+    },
+    "sha": "52085332ce8e0dc3ed41bd3490321bfa58d21dca509f28c5931fcd139e0fb76c"
+  },
+  "on": {
+    "image": {
+      "path": "C:/atl183-evidence/authoring-final/author/on.png",
+      "width": 960,
+      "height": 532
+    },
+    "sha": "a1f867f1fbf4930ed322f8113ca4021dec788e53da6d365edbb5449e9cd27995"
+  },
+  "reopened": {
+    "image": {
+      "path": "C:/atl183-evidence/authoring-final/reopen/reopen.png",
+      "width": 960,
+      "height": 532
+    },
+    "sha": "a1f867f1fbf4930ed322f8113ca4021dec788e53da6d365edbb5449e9cd27995"
+  },
+  "restored": {
+    "image": {
+      "path": "C:/atl183-evidence/authoring-final/reopen/restored.png",
+      "width": 960,
+      "height": 532
+    },
+    "sha": "52085332ce8e0dc3ed41bd3490321bfa58d21dca509f28c5931fcd139e0fb76c"
+  }
+}

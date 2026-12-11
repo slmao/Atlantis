@@ -40,7 +40,6 @@ void RuntimeApplication::reportRenderPath(std::string_view view, rhi::Extent2D e
 std::string_view RuntimeApplication::deferredRefusal(const world::Camera& camera, rhi::Extent2D extent) const {
   if (extent.isZero() || std::uint64_t{extent.width} * extent.height > 1920 * 1080) return "extent";
   if (camera.screenSpaceDiffuseGi && camera.depthOfField.active()) return "effect-ssgi-dof";
-  if (planarReceiver_) return "effect-planar";
   return "";
 }
 
@@ -234,6 +233,7 @@ bool RuntimeApplication::prepareDeferredLive(const world::Camera& camera, rhi::E
   deferredKey_ = key;
   // Presentation acquisition has settled work using the old frame resources.
   // Retire that view before reserving new record images for a changed key.
+  if (planarReceiver_) planarResources_ = {};
   const auto oldBytes = deferredLiveBytes_;
   const bool wasDeferred = deferredLive_.resolve != nullptr;
   auto retainedDepthBytes = camera.temporalAntialiasing || wantsDof || wantsGi
@@ -308,7 +308,7 @@ bool RuntimeApplication::prepareDeferredLive(const world::Camera& camera, rhi::E
         // candidate keeps its main D32 even if only GI must be downgraded.
         depthTexture_.reset();
         deferredFallbackDepthBytes_ = 0;
-        const auto giPeak = prepareDeferredGi(candidate.gi, extent, kDeferredGiPeakBudget - sharedBytes,
+        const auto giPeak = prepareDeferredGi(candidate.gi, extent, kDeferredExtendedPeakBudget - sharedBytes,
                                               ao != DeferredAoDepth::None, false);
         preparationPeak = std::max(preparationPeak, sharedBytes + giPeak);
         ATLANTIS_LOG_INFO("Deferred SSGI preparation gi_bytes={} peak_bytes={} reason={}", candidate.gi.bytes,

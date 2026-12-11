@@ -1,0 +1,55 @@
+{
+  "0": {
+    "exit": 0,
+    "viewport_sha256": "0f1a780a3419a0808d90b7db08deee260a208d4a72addebe34f9e7334d5fbba4",
+    "planar_receipts": [
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:1749 [INFO] Planar path view=live route=deferred effective=on reason=active color_bytes=417792 depth_bytes=589840 mirror_camera_bytes=13328 receiver_camera_bytes=13344 peak_bytes=32360528 released_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:1749 [INFO] Planar path view=live route=deferred effective=on reason=active color_bytes=671744 depth_bytes=589840 mirror_camera_bytes=13328 receiver_camera_bytes=13344 peak_bytes=32614480 released_bytes=0"
+    ]
+  },
+  "1": {
+    "exit": 0,
+    "viewport_sha256": "0f1a780a3419a0808d90b7db08deee260a208d4a72addebe34f9e7334d5fbba4",
+    "planar_receipts": [
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:1749 [INFO] Planar path view=live route=deferred effective=on reason=active color_bytes=417792 depth_bytes=589840 mirror_camera_bytes=13328 receiver_camera_bytes=13344 peak_bytes=32360528 released_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:1749 [INFO] Planar path view=live route=deferred effective=on reason=active color_bytes=671744 depth_bytes=589840 mirror_camera_bytes=13328 receiver_camera_bytes=13344 peak_bytes=32614480 released_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:1749 [INFO] Planar path view=capture route=deferred effective=on reason=active color_bytes=225280 depth_bytes=458768 mirror_camera_bytes=13328 receiver_camera_bytes=13344 peak_bytes=48166192 released_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\frame_capture.cpp:403 [INFO] Deferred capture declined reason=capture-camera peak_bytes=160671808 live_bytes=160671808"
+    ]
+  },
+  "2": {
+    "exit": 0,
+    "viewport_sha256": "8c9134091e4bbacc501dc25483d085d26288df96c812a8d9f0f7092dbb2a132f",
+    "planar_receipts": [
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:1749 [INFO] Planar path view=live route=deferred effective=on reason=active color_bytes=417792 depth_bytes=589840 mirror_camera_bytes=13328 receiver_camera_bytes=13344 peak_bytes=32360528 released_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:1749 [INFO] Planar path view=live route=deferred effective=on reason=active color_bytes=671744 depth_bytes=589840 mirror_camera_bytes=13328 receiver_camera_bytes=13344 peak_bytes=32614480 released_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:1749 [INFO] Planar path view=live route=deferred effective=off reason=budget-depth color_bytes=0 depth_bytes=0 mirror_camera_bytes=0 receiver_camera_bytes=0 peak_bytes=159383552 released_bytes=671744",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:1749 [INFO] Planar path view=live route=deferred effective=on reason=active color_bytes=671744 depth_bytes=589840 mirror_camera_bytes=13328 receiver_camera_bytes=13344 peak_bytes=32614480 released_bytes=0"
+    ]
+  },
+  "3": {
+    "exit": 0,
+    "viewport_sha256": "92db03a664804c9dc7329032d00636d96c06914d4175dd8475d02e254a17972b",
+    "planar_receipts": [
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:1749 [INFO] Planar path view=live route=deferred effective=on reason=active color_bytes=417792 depth_bytes=589840 mirror_camera_bytes=13328 receiver_camera_bytes=13344 peak_bytes=32360528 released_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:1749 [INFO] Planar path view=live route=deferred effective=on reason=active color_bytes=671744 depth_bytes=589840 mirror_camera_bytes=13328 receiver_camera_bytes=13344 peak_bytes=32614480 released_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:1749 [INFO] Planar path view=live route=deferred effective=off reason=variant-receiver color_bytes=0 depth_bytes=0 mirror_camera_bytes=0 receiver_camera_bytes=0 peak_bytes=31326224 released_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:1749 [INFO] Planar path view=live route=deferred effective=on reason=active color_bytes=417792 depth_bytes=589840 mirror_camera_bytes=13328 receiver_camera_bytes=13344 peak_bytes=32360528 released_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:1749 [INFO] Planar path view=live route=deferred effective=on reason=active color_bytes=348160 depth_bytes=589840 mirror_camera_bytes=13328 receiver_camera_bytes=13344 peak_bytes=32360528 released_bytes=69632",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:1749 [INFO] Planar path view=live route=deferred effective=on reason=active color_bytes=344064 depth_bytes=458768 mirror_camera_bytes=13328 receiver_camera_bytes=13344 peak_bytes=32290896 released_bytes=135168",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:1749 [INFO] Planar path view=live route=deferred effective=on reason=active color_bytes=208896 depth_bytes=458768 mirror_camera_bytes=13328 receiver_camera_bytes=13344 peak_bytes=32155728 released_bytes=135168",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:1749 [INFO] Planar path view=live route=deferred effective=on reason=active color_bytes=139264 depth_bytes=458768 mirror_camera_bytes=13328 receiver_camera_bytes=13344 peak_bytes=32020560 released_bytes=69632",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:1749 [INFO] Planar path view=live route=deferred effective=on reason=active color_bytes=69632 depth_bytes=458768 mirror_camera_bytes=13328 receiver_camera_bytes=13344 peak_bytes=31950928 released_bytes=69632",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:1749 [INFO] Planar path view=live route=deferred effective=on reason=active color_bytes=17152 depth_bytes=458768 mirror_camera_bytes=13328 receiver_camera_bytes=13344 peak_bytes=31881296 released_bytes=52480",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:1749 [INFO] Planar path view=live route=deferred effective=off reason=aperture-ineligible color_bytes=0 depth_bytes=0 mirror_camera_bytes=0 receiver_camera_bytes=0 peak_bytes=31828816 released_bytes=502592",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:1749 [INFO] Planar path view=live route=deferred effective=on reason=active color_bytes=17152 depth_bytes=458768 mirror_camera_bytes=13328 receiver_camera_bytes=13344 peak_bytes=31828816 released_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:1749 [INFO] Planar path view=live route=deferred effective=on reason=active color_bytes=69632 depth_bytes=458768 mirror_camera_bytes=13328 receiver_camera_bytes=13344 peak_bytes=31881296 released_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:1749 [INFO] Planar path view=live route=deferred effective=on reason=active color_bytes=139264 depth_bytes=458768 mirror_camera_bytes=13328 receiver_camera_bytes=13344 peak_bytes=31950928 released_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:1749 [INFO] Planar path view=live route=deferred effective=on reason=active color_bytes=208896 depth_bytes=458768 mirror_camera_bytes=13328 receiver_camera_bytes=13344 peak_bytes=32020560 released_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:1749 [INFO] Planar path view=live route=deferred effective=on reason=active color_bytes=344064 depth_bytes=458768 mirror_camera_bytes=13328 receiver_camera_bytes=13344 peak_bytes=32155728 released_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:1749 [INFO] Planar path view=live route=deferred effective=on reason=active color_bytes=348160 depth_bytes=589840 mirror_camera_bytes=13328 receiver_camera_bytes=13344 peak_bytes=32290896 released_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:1749 [INFO] Planar path view=live route=deferred effective=on reason=active color_bytes=417792 depth_bytes=589840 mirror_camera_bytes=13328 receiver_camera_bytes=13344 peak_bytes=32360528 released_bytes=0",
+      "C:\\a183i\\src\\runtime\\src\\runtime_application.cpp:1749 [INFO] Planar path view=live route=deferred effective=on reason=active color_bytes=671744 depth_bytes=589840 mirror_camera_bytes=13328 receiver_camera_bytes=13344 peak_bytes=32614480 released_bytes=0"
+    ]
+  }
+}

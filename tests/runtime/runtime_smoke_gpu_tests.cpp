@@ -410,7 +410,7 @@ struct RuntimeSmokeTestAccess {
 
   static void refuseIsolatedAllocation(RuntimeApplication& app, const std::string& output) {
     const auto room = app.deferredLiveBytes_;
-    app.deferredLiveBytes_ = app.deferredLive_.gi.trace ? RuntimeApplication::kDeferredGiPeakBudget
+    app.deferredLiveBytes_ = (app.deferredLive_.gi.trace || app.planarResources_.allocationBytes()) ? RuntimeApplication::kDeferredExtendedPeakBudget
                                                       : RuntimeApplication::kDeferredPeakBudget;
     const auto result = app.captureImage(output);
     app.deferredLiveBytes_ = room;

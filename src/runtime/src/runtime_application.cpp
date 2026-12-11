@@ -1744,44 +1744,99 @@ std::unique_ptr<rhi::Pipeline> RuntimeApplication::makeSceneVariantPipeline(cons
   return pipeline.isOk() ? std::move(pipeline.value()) : nullptr;
 }
 
+void RuntimeApplication::reportPlanarPath(std::string_view view, bool deferred, bool active,
+    const PlanarResources& resources, std::uint64_t occupied) {
+  ATLANTIS_LOG_INFO(
+      "Planar path view={} route={} effective={} reason={} color_bytes={} depth_bytes={} mirror_camera_bytes={} "
+      "receiver_camera_bytes={} peak_bytes={} released_bytes={}",
+      view, deferred ? "deferred" : "forward", active ? "on" : "off", resources.disposition,
+      resources.colorBytes, resources.depthBytes, resources.cameraBytes, resources.receiverCameraBytes,
+      occupied + resources.preparationPeak, resources.preparationPeak - resources.allocationBytes());
+}
+
 std::optional<PlanarView> RuntimeApplication::preparePlanarReflection(PlanarResources& resources,
     std::span<const renderer::DrawItem> items, const CameraMatrices& camera,
-    const CameraWorldPositionData& position, rhi::Extent2D extent, bool isolated, bool capture) {
+    const CameraWorldPositionData& position, rhi::Extent2D extent, bool isolated, bool capture,
+    std::optional<std::uint64_t> allocationRoom) {
   if (!planarReceiver_) return {};
+  resources.preparationPeak = resources.allocationBytes();
   const auto receiver = std::ranges::find_if(items, [](const auto& item) { return item.planarReceiver; });
-  if (receiver == items.end() || receiver->omitEnvironmentSpecular) {
-    resources = {};
-    return {};
-  }
-  const auto view = makePlanarView(planarReceiver_->surface, receiver->objectToWorld, camera, position,
-                                   extent.width, extent.height);
+  const auto view = receiver != items.end() && !receiver->omitEnvironmentSpecular
+      ? makePlanarView(planarReceiver_->surface, receiver->objectToWorld, camera, position, extent.width, extent.height)
+      : std::nullopt;
   if (!view) {
+    const auto releasedBytes = resources.allocationBytes();
     resources = {};
+    resources.preparationPeak = releasedBytes;
+    resources.disposition = receiver == items.end() ? "receiver-ineligible" : "aperture-ineligible";
     return {};
-  }
-  if (!resources.receiverPipeline || resources.receiverMaterial != receiver->material) {
-    resources.receiverPipeline = makeSceneVariantPipeline(*receiver->material, true, isolated, resources.binding);
-    if (!resources.receiverPipeline) return {};
-    resources.receiverMaterial = receiver->material;
   }
 
   const rhi::Extent2D target{view->extent[0], view->extent[1]};
-  if (!resources.color || resources.color->extent().width != target.width ||
-      resources.color->extent().height != target.height) {
-    const auto name = isolated || capture ? "planar:capture" : "planar:viewport";
-    auto color = device_->createHdrColorTarget({.extent = target, .debugName = name});
-    auto depth = device_->createTexture({.extent = target, .debugName = name});
-    if (color.isErr() || depth.isErr()) return {};
+  const auto room = allocationRoom ? std::min(*allocationRoom, kPlanarContextBudget) : UINT64_MAX;
+  if (allocationRoom && resources.refusedExtent == target && resources.refusedRoom == room &&
+      resources.receiverMaterial == receiver->material)
+    return {};
+  const auto decline = [&](std::string_view reason) -> std::optional<PlanarView> {
+    const auto peak = resources.preparationPeak;
+    resources = {};
+    resources.disposition = reason;
+    resources.preparationPeak = peak;
+    resources.refusedExtent = target;
+    resources.refusedRoom = room;
+    resources.receiverMaterial = receiver->material;
+    return {};
+  };
+  if (!resources.receiverPipeline || resources.receiverMaterial != receiver->material) {
+    resources.receiverPipeline = makeSceneVariantPipeline(*receiver->material, true, isolated, resources.binding);
+    if (!resources.receiverPipeline) return decline("variant-receiver");
+    resources.receiverMaterial = receiver->material;
+  }
+
+  // The caller has settled uses of the old aperture. Keep its uniform and
+  // pipeline owners on a resize, and retire its images before allocating new ones.
+  const bool replaceImages = !resources.color || resources.color->extent() != target;
+  if (replaceImages) {
+    resources.color.reset();
+    resources.depth.reset();
+    resources.colorBytes = resources.depthBytes = 0;
+  }
+  const auto retained = resources.allocationBytes();
+  if (allocationRoom && retained > room) return decline("budget");
+  rhi::AllocationLimit limit{room - retained};
+  const auto charge = [&](std::uint64_t& bytes) {
+    bytes = limit.committedBytes;
+    limit.maxBytes -= bytes;
+    resources.preparationPeak = std::max(resources.preparationPeak, resources.allocationBytes());
+  };
+  const auto name = isolated || capture ? "planar:capture" : "planar:viewport";
+  if (replaceImages) {
+    auto color = device_->createHdrColorTarget({.extent = target, .debugName = name, .allocation = &limit});
+    if (color.isErr())
+      return decline(color.error() == rhi::HdrColorTargetCreateError::BudgetExceeded ? "budget-color" : "allocation-color");
+    charge(resources.colorBytes);
+    auto depth = device_->createTexture({.extent = target, .debugName = name, .allocation = &limit});
+    if (depth.isErr())
+      return decline(depth.error() == rhi::TextureCreateError::BudgetExceeded ? "budget-depth" : "allocation-depth");
+    charge(resources.depthBytes);
     resources.color = std::move(color.value());
     resources.depth = std::move(depth.value());
   }
   if (!resources.receiverCamera) {
     auto reflected = device_->createBuffer({.purpose = rhi::BufferPurpose::Uniform,
-                                           .sizeBytes = kCameraUniformBufferSizeBytes});
+        .sizeBytes = kCameraUniformBufferSizeBytes, .debugName = ATL_DEBUG_NAME("planar_mirror_camera"),
+        .allocation = &limit});
+    if (reflected.isErr())
+      return decline(reflected.error() == rhi::BufferCreateError::BudgetExceeded ? "budget-mirror-camera" : "allocation-mirror-camera");
+    charge(resources.cameraBytes);
     auto receiverBuffer = device_->createBuffer({.purpose = rhi::BufferPurpose::Uniform,
-        .sizeBytes = kCameraUniformBufferSizeBytes + sizeof(view->screenToUv)});
+        .sizeBytes = kCameraUniformBufferSizeBytes + sizeof(view->screenToUv),
+        .debugName = ATL_DEBUG_NAME("planar_receiver_camera"), .allocation = &limit});
+    if (receiverBuffer.isErr())
+      return decline(receiverBuffer.error() == rhi::BufferCreateError::BudgetExceeded ? "budget-receiver-camera" : "allocation-receiver-camera");
+    charge(resources.receiverCameraBytes);
     auto sampler = device_->createSampler({.filter = rhi::Filter::Linear});
-    if (reflected.isErr() || receiverBuffer.isErr() || sampler.isErr()) return {};
+    if (sampler.isErr()) return decline("allocation-sampler");
     resources.reflectedCamera = std::move(reflected.value());
     resources.receiverCamera = std::move(receiverBuffer.value());
     resources.sampler = std::move(sampler.value());
@@ -1795,11 +1850,13 @@ std::optional<PlanarView> RuntimeApplication::preparePlanarReflection(PlanarReso
     if (!pipeline) {
       std::uint32_t unused = 0;
       pipeline = makeSceneVariantPipeline(*item.material, false, isolated, unused);
+      if (!pipeline) return decline("variant-producer");
     }
-    if (!pipeline) return {};
     auto& reflected = resources.reflectedItems.emplace_back(item);
     reflected.planarProducerPipeline = pipeline.get();
   }
+  resources.refusedExtent = {};
+  resources.disposition = "active";
   return view;
 }
 
@@ -2752,6 +2809,11 @@ void RuntimeApplication::runFrame() {
   if (!lastSeenExtent_.has_value() || !(currentExtent == *lastSeenExtent_)) {
 #ifdef ATLANTIS_DEFERRED_FRAME
     rhi::AllocationLimit ordinaryDepthLimit{UINT64_MAX};
+    const auto retiringPlanarBytes = planarResources_.allocationBytes();
+    if (renderPathRequest_ == RenderPath::Deferred && retiringPlanarBytes) {
+      ATLANTIS_LOG_INFO("Planar resize retired_bytes={}", retiringPlanarBytes);
+      planarResources_ = {};
+    }
     const auto retiringGiBytes = deferredLive_.gi.bytes;
     const auto retiringDeferredBytes = (deferredLive_.resolve ? depthOfField_.colorBytes : 0) + retiringGiBytes;
     if (diffuseGi_.imageBytes) {
@@ -3357,7 +3419,7 @@ void RuntimeApplication::runFrame() {
             ? temporal_.historyBytes + temporal_.compositionBytes : 0;
         const auto live = retained + ambientOcclusion_.allocationBytes + deferredFallbackDepthBytes_ +
             depthOfField_.colorBytes + depthOfField_.continuationBytes + diffuseGi_.imageBytes;
-        const auto peak = diffuseGi_.imageBytes ? kDeferredGiPeakBudget : kDeferredPeakBudget;
+        const auto peak = diffuseGi_.imageBytes ? kDeferredExtendedPeakBudget : kDeferredPeakBudget;
         fallbackBudget.maxBytes = peak - std::min(live, peak);
         limit = &fallbackBudget;
       }
@@ -3393,7 +3455,7 @@ void RuntimeApplication::runFrame() {
 #ifdef ATLANTIS_DEFERRED_FRAME
   const auto retainedEffects = !deferredFrame ? temporal_.historyBytes + temporal_.compositionBytes +
       deferredFallbackDepthBytes_ + depthOfField_.colorBytes + depthOfField_.continuationBytes : 0;
-  const auto fallbackPeak = diffuseGi_.imageBytes ? kDeferredGiPeakBudget : kDeferredPeakBudget;
+  const auto fallbackPeak = diffuseGi_.imageBytes ? kDeferredExtendedPeakBudget : kDeferredPeakBudget;
   const auto fallbackAoRoom = fallbackPeak - std::min(retainedEffects + diffuseGi_.imageBytes, fallbackPeak);
   bool changedTemporalAo = false;
 #endif
@@ -3443,7 +3505,7 @@ void RuntimeApplication::runFrame() {
   rhi::AllocationLimit fallbackGiBudget{};
   if (!deferredFrame && cameraComponent.screenSpaceDiffuseGi && renderPathRequest_ == RenderPath::Deferred) {
     const auto retained = retainedEffects + ambientOcclusion_.allocationBytes + diffuseGi_.imageBytes;
-    fallbackGiBudget.maxBytes = kDeferredGiPeakBudget - std::min(retained, kDeferredGiPeakBudget);
+    fallbackGiBudget.maxBytes = kDeferredExtendedPeakBudget - std::min(retained, kDeferredExtendedPeakBudget);
     giLimit = &fallbackGiBudget;
   }
 #endif
@@ -3499,7 +3561,7 @@ void RuntimeApplication::runFrame() {
       existingBlendTarget = true;
     } else {
       const auto live = retainedEffects + ambientOcclusion_.allocationBytes + diffuseGi_.imageBytes;
-      const auto peak = diffuseGi_.imageBytes ? kDeferredGiPeakBudget : kDeferredPeakBudget;
+      const auto peak = diffuseGi_.imageBytes ? kDeferredExtendedPeakBudget : kDeferredPeakBudget;
       fallbackDofBudget.maxBytes = peak - std::min(live, peak);
       dofLimit = &fallbackDofBudget;
     }
@@ -3544,8 +3606,28 @@ void RuntimeApplication::runFrame() {
   std::optional<renderer::PlanarReflectionInput> planar;
 #ifndef ATLANTIS_OPAQUE_PROBE
   if (planarReceiver_) {
+    std::optional<std::uint64_t> planarRoom;
+    std::uint64_t planarOccupied = 0;
+    bool planarDeferred = false;
+#ifdef ATLANTIS_DEFERRED_FRAME
+    planarDeferred = deferredFrame;
+    if (renderPathRequest_ == RenderPath::Deferred) {
+      planarOccupied = deferredFrame
+          ? deferredLiveBytes_ + std::min(ordinaryDepthBytes_, deferredLive_.depthBytes)
+          : ambientOcclusion_.allocationBytes + temporal_.historyBytes + temporal_.compositionBytes +
+                deferredFallbackDepthBytes_ + depthOfField_.colorBytes + depthOfField_.continuationBytes +
+                diffuseGi_.imageBytes;
+      planarRoom = kDeferredExtendedPeakBudget - std::min(planarOccupied, kDeferredExtendedPeakBudget);
+    }
+#endif
+    const auto previousPlanarBytes = planarResources_.allocationBytes();
     auto view = preparePlanarReflection(planarResources_, drawItems, extractionResult.value(),
-        extractCameraWorldPosition(cameraWorldMatrix), currentExtent, false);
+        extractCameraWorldPosition(cameraWorldMatrix), currentExtent, false, false, planarRoom);
+    if (livePlanarDisposition_ != planarResources_.disposition ||
+        previousPlanarBytes != planarResources_.allocationBytes()) {
+      reportPlanarPath("live", planarDeferred, view.has_value(), planarResources_, planarOccupied);
+      livePlanarDisposition_ = planarResources_.disposition;
+    }
     if (view) {
       view->screenToUv[2] -= jitter[0] * view->screenToUv[0];
       view->screenToUv[3] -= jitter[1] * view->screenToUv[1];

@@ -1,9 +1,9 @@
 # ADR 0230 — Forward planar producer with Deferred Blend continuation
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-11
 - **Deciders:** Atlantis maintainers
-- **Acceptance:** Pending
+- **Acceptance:** Maintainer acceptance confirmed on 2026-12-11 after [PR #531](https://github.com/slmao/Atlantis/pull/531) merged.
 - **Related Spec:** [Spec 0183](../specs/0183-windows-deferred-planar-reflection.md)
 
 ## Context

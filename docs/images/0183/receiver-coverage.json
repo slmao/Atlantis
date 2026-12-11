@@ -1,0 +1,31 @@
+{
+  "locked-forward": {
+    "before_receiver_pass_difference": 318013,
+    "after_receiver_pass_difference": 318013,
+    "final_rgb_differences_outside_receiver_draw_union": 0
+  },
+  "locked-deferred": {
+    "before_receiver_pass_difference": 318013,
+    "after_receiver_pass_difference": 318013,
+    "final_rgb_differences_outside_receiver_draw_union": 0
+  },
+  "side-forward": {
+    "before_receiver_pass_difference": 407653,
+    "after_receiver_pass_difference": 407653,
+    "final_rgb_differences_outside_receiver_draw_union": 0
+  },
+  "side-deferred": {
+    "before_receiver_pass_difference": 407653,
+    "after_receiver_pass_difference": 407653,
+    "final_rgb_differences_outside_receiver_draw_union": 0
+  },
+  "terrace-0165-delivery": {
+    "different_display_pixels": 0
+  },
+  "street-0165-delivery": {
+    "different_display_pixels": 0
+  },
+  "side-0165-delivery": {
+    "different_display_pixels": 0
+  }
+}

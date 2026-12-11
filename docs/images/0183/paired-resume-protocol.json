@@ -1,0 +1,39 @@
+{
+  "warmup_frames": 120,
+  "measured_frames": 300,
+  "preheat_seconds": 60,
+  "budget": 14,
+  "gpu_p95_limit_ms": 2.0,
+  "reference": "AMD Radeon RX 7900 XT",
+  "revision": "ed2f064143d94a4a99121b7d995826e532cffb72",
+  "core": 7,
+  "binary": "74c8b6840379c7757e159a0caf56a50b65de959e85667fe7602da1c4e4d3af1e",
+  "preflight": "636491c402658171fa7f1b12a79872626dbc5641f7876f605134638a4b9d52b7",
+  "groups": [
+    [
+      "locked",
+      "gi",
+      [
+        4,
+        5
+      ]
+    ],
+    [
+      "side",
+      "gi",
+      [
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    ]
+  ],
+  "authorization": "PR #532 follow-up on 2026-12-12, seven additional pairs",
+  "pr_head_before_evidence": "728c78b6d1ece94a306d5c7fbb8dabbd3228e7bd",
+  "previous_attempts": 27,
+  "previous_valid": 26,
+  "previous_receipts_sha256": "c544bdc012e0810de70bcb01da08583df38c41476fe4e330a2f0052ed32a4af5",
+  "previous_stop_sha256": "dd164ca7f764cd1334f4e9011d861040d1053735eb24c2233a7d138e7e7bf786"
+}

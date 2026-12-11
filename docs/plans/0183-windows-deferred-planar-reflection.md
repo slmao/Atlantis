@@ -2,9 +2,9 @@
 
 - **Spec:** [Spec 0183](../specs/0183-windows-deferred-planar-reflection.md)
 - **ADR:** [ADR 0230](../adr/0230-deferred-planar-reflection-continuation.md)
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Codex
-- **Joint Human Review:** Pending explicit approval of Spec and Plan, acceptance of ADR 0230 and merge of the design before implementation or candidate timing.
+- **Joint Human Review:** Maintainer approval of Spec 0183 and Plan 0183, acceptance of ADR 0230 and merge of [PR #531](https://github.com/slmao/Atlantis/pull/531) were confirmed on 2026-12-11. The instruction authorizes Windows implementation and verification, a 40-run paired budget under this plan, and an implementation PR.
 
 ## Objective
 

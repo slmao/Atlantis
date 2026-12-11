@@ -408,7 +408,7 @@ class RuntimeApplication {
 #ifdef ATLANTIS_DEFERRED_FRAME
       , bool sceneScreenshot = false, const renderer::ViewportOverlayDrawList* screenshotOverlay = nullptr,
       std::string_view captureForwardReason = {}, std::uint64_t previousCapturePeak = 0,
-      bool skipDeferredGi = false
+      bool skipDeferredGi = false, bool skipPlanar = false
 #endif
       );
   [[nodiscard]] connection::MaterialBindingPickResult pickMaterialBindingWithAlphaMode(
@@ -606,7 +606,7 @@ class RuntimeApplication {
   static constexpr std::uint64_t kDeferredTemporalBudget = 34ULL * 1024 * 1024;
   static constexpr std::uint64_t kDeferredDofBudget = 17ULL * 1024 * 1024;
   static constexpr std::uint64_t kDeferredGiBudget = 22ULL * 1024 * 1024;
-  static constexpr std::uint64_t kDeferredGiPeakBudget = 152ULL * 1024 * 1024;
+  static constexpr std::uint64_t kDeferredExtendedPeakBudget = 152ULL * 1024 * 1024;
   struct DeferredGiResources {
     std::unique_ptr<rhi::HdrColorTarget> trace;
     std::unique_ptr<rhi::HdrColorTarget> composition;
@@ -690,6 +690,7 @@ class RuntimeApplication {
   std::unique_ptr<atlantis::rhi::Sampler> shadowMapSampler_;
   std::unique_ptr<atlantis::rhi::Pipeline> shadowCastPipeline_;
   std::unique_ptr<atlantis::rhi::Buffer> shadowLightSpaceBuffer_;
+  static constexpr std::uint64_t kPlanarContextBudget = 8ULL * 1024 * 1024;
   struct PlanarResources {
     std::unique_ptr<rhi::HdrColorTarget> color;
     std::unique_ptr<rhi::Texture> depth;
@@ -701,13 +702,28 @@ class RuntimeApplication {
     std::vector<renderer::DrawItem> reflectedItems;
     const renderer::Material* receiverMaterial = nullptr;
     std::uint32_t binding = 0;
+    std::uint64_t colorBytes = 0;
+    std::uint64_t depthBytes = 0;
+    std::uint64_t cameraBytes = 0;
+    std::uint64_t receiverCameraBytes = 0;
+    std::uint64_t preparationPeak = 0;
+    rhi::Extent2D refusedExtent{};
+    std::uint64_t refusedRoom = 0;
+    std::string_view disposition;
+    [[nodiscard]] std::uint64_t allocationBytes() const {
+      return colorBytes + depthBytes + cameraBytes + receiverCameraBytes;
+    }
   };
   PlanarResources planarResources_;
   std::optional<PlanarReceiver> planarReceiver_;
+  std::string_view livePlanarDisposition_;
+  static void reportPlanarPath(std::string_view view, bool deferred, bool active,
+                               const PlanarResources& resources, std::uint64_t occupied);
   [[nodiscard]] bool isPlanarReceiver(const RenderableExtractionInput& input) const;
   [[nodiscard]] std::optional<PlanarView> preparePlanarReflection(PlanarResources& resources,
       std::span<const renderer::DrawItem> items, const CameraMatrices& camera,
-      const CameraWorldPositionData& position, rhi::Extent2D extent, bool isolated, bool capture = false);
+      const CameraWorldPositionData& position, rhi::Extent2D extent, bool isolated, bool capture = false,
+      std::optional<std::uint64_t> allocationRoom = {});
   [[nodiscard]] renderer::PlanarReflectionInput writePlanarReflection(
       PlanarResources& resources, const PlanarView& view, rhi::Buffer& mainCamera);
 #ifdef ATLANTIS_DEFERRED_FRAME
