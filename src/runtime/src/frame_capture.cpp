@@ -648,11 +648,14 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
 #ifdef ATLANTIS_DEFERRED_FRAME
       if (deferredDof) {
         dof.emplace(*deferredDof);
-      } else if (sceneScreenshot && !variant.camera.camera.screenSpaceDiffuseGi && !planarReceiver_) {
+      } else if (sceneScreenshot) {
         if (coldForwardDofRefusal.empty()) {
+          const bool cold = !variant.camera.camera.screenSpaceDiffuseGi && !planarReceiver_;
+          auto& depth = cold ? scratch->depth : captureTemporalDepth;
           rhi::AllocationLimit budget{remaining};
-          const auto prepared = prepareDepthOfField(scratch->dof, scratch->depth, extent,
-              variant.camera.camera.depthOfField, camera, variant.items, false, false, &budget);
+          const auto prepared = prepareDepthOfField(scratch->dof, depth, extent,
+              variant.camera.camera.depthOfField, camera, variant.items,
+              temporalReady && captureTemporal.composition, false, &budget);
           peakObservedBytes = std::max(peakObservedBytes, peakBudget - budget.maxBytes);
           if (prepared) {
             remaining = budget.maxBytes;
@@ -822,10 +825,10 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
       }
       if (active.camera.depthOfField.active()) {
         const bool activeDof = !preparedDof.empty() && preparedDof[i].has_value();
-        ATLANTIS_LOG_INFO("DoF path view=capture route={} requested=on effective={} reason={} dof_bytes={}",
+        ATLANTIS_LOG_INFO("DoF path view=capture route={} requested=on effective={} reason={} dof_bytes={} dof_depth_bytes={}",
             scratch->deferred.resolve ? "deferred" : "forward", activeDof ? "active" : "off",
             activeDof ? std::string_view{"active"} : coldForwardDofRefusal.empty() ? scratch->dof.refusal : coldForwardDofRefusal,
-            scratch->dof.colorBytes + scratch->dof.continuationBytes);
+            scratch->dof.colorBytes + scratch->dof.continuationBytes, scratch->dof.depthBytes);
       }
       ATLANTIS_LOG_INFO("Deferred capture allocations peak_bytes={} live_bytes={} composed_bytes={}",
                         std::max(peakObservedBytes, peakBudget - remaining), liveBytes, peakBudget - remaining);
