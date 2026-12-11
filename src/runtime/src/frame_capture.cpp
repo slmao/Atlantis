@@ -382,6 +382,15 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     scratch->bloomPipelines = std::move(*localPipelines);
   }
   const auto& bloomPipelines = scratch->bloomPipelines.front() ? scratch->bloomPipelines : bloomPipelines_;
+  const auto cullPrimaryForPlanar = [&](detail::CaptureVariant& variant) {
+    variant.beforePlanarCulling = variant.items;
+    const auto clip = cameraViewProjection(camera);
+    std::erase_if(variant.items, [&](const auto& item) {
+      const auto& bounds = item.mesh->localBounds();
+      return !item.planarReceiver && bounds &&
+          !overlapsPlanarFrustum(clip, item.objectToWorld, bounds->minimum, bounds->maximum);
+    });
+  };
 #ifdef ATLANTIS_DEFERRED_FRAME
   std::string_view captureReason;
   DeferredAoDraws deferredAoDraws;
@@ -454,7 +463,10 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
       if (target.isErr()) return E::CaptureFailed;
       scratch->overlayMaskTarget = std::move(target.value());
     }
-    const auto& view = variants.front();
+    auto& view = variants.front();
+    // Keep all potential donors and shadow casters. Only camera draws need
+    // isolated material bindings for this primary frustum.
+    if (planarReceiver_ && !skipPlanar) cullPrimaryForPlanar(view);
     captureReason = captureForwardReason.empty() ? deferredRefusal(view.camera.camera, extent) : captureForwardReason;
     if (captureReason.empty()) {
       DeferredTargets candidate;
@@ -502,6 +514,11 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     for (std::size_t i = 0; i < variant.items.size(); ++i)
       variant.items[i].material = variant.originalMaterials[i];
     variant.originalMaterials.clear();
+  };
+  const auto restoreCaptureItems = [&](detail::CaptureVariant& variant) {
+    restoreCaptureMaterials(variant);
+    if (!variant.beforePlanarCulling.empty())
+      variant.items = std::exchange(variant.beforePlanarCulling, {});
   };
   const auto assignCaptureMaterials = [&](detail::CaptureVariant& variant, bool deferred) {
     if (!deferred && deferredLiveMaterials_.empty()) return true;
@@ -583,8 +600,8 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
   }
 #endif
   std::optional<PlanarView> planarView;
-  // Legacy Forward diagnostic captures keep their existing primary cull.
-  // The Deferred-requested screenshot uses the complete primary draw list.
+  // Legacy Forward diagnostic captures select donors before applying the
+  // same conservative primary cull.
   if (!variants.empty() && planarReceiver_
 #ifdef ATLANTIS_DEFERRED_FRAME
       && !sceneScreenshot
@@ -616,16 +633,8 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     if (device_->waitIdle().isErr()) return E::CaptureFailed;
     preparedAo.resize(variants.size());
   }
-  const auto primaryClip = planarView ? cameraViewProjection(camera) : Mat4{};
   for (auto& variant : variants) {
-    if (planarView) {
-      variant.beforePlanarCulling = variant.items;
-      std::erase_if(variant.items, [&](const auto& item) {
-        const auto& bounds = item.mesh->localBounds();
-        return !item.planarReceiver && bounds &&
-            !overlapsPlanarFrustum(primaryClip, item.objectToWorld, bounds->minimum, bounds->maximum);
-      });
-    }
+    if (planarView) cullPrimaryForPlanar(variant);
     std::unordered_set<rhi::Pipeline*> distinct;
     const auto add = [&](rhi::Pipeline* p) {
       if (p && distinct.insert(p).second) variant.pipelines.push_back(p);
@@ -783,7 +792,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
       if (skipPlanar) {
         scratch->planar.disposition = "variant-capture-bindings";
       } else {
-        planarView = preparePlanarReflection(scratch->planar, variant.items, camera,
+        planarView = preparePlanarReflection(scratch->planar, variant.beforePlanarCulling, camera,
             extractCameraWorldPosition(variant.camera.worldMatrix), extent, true, true,
             kDeferredExtendedPeakBudget - occupied);
         peakObservedBytes = std::max(peakObservedBytes, occupied + scratch->planar.preparationPeak);
@@ -819,7 +828,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
 #ifdef ATLANTIS_DEFERRED_FRAME
     if (checked.isErr() && sceneScreenshot && (planarView || scratch->deferred.resolve)) {
       variant.pipelines.clear();
-      restoreCaptureMaterials(variant);
+      restoreCaptureItems(variant);
       const bool retryWithoutPlanar = planarView.has_value();
       const bool retryWithoutGi = !retryWithoutPlanar && scratch->deferred.gi.trace != nullptr;
       scratch.reset();
@@ -895,7 +904,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
 #ifdef ATLANTIS_DEFERRED_FRAME
     if (commands.isErr() && sceneScreenshot && (planarView || scratch->deferred.resolve)) {
       variants[i].pipelines.clear();
-      restoreCaptureMaterials(variants[i]);
+      restoreCaptureItems(variants[i]);
       const bool retryWithoutPlanar = planarView.has_value();
       const bool retryWithoutGi = !retryWithoutPlanar && scratch->deferred.gi.trace != nullptr;
       scratch.reset();
