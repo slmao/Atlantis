@@ -1,0 +1,101 @@
+{
+  "pressure": {
+    "raw": "C:/atl182-evidence/production/03-pressure-a1-g1/runtime.log",
+    "validation_layer_enabled": true,
+    "vulkan_messages": [],
+    "receipts": [
+      "Deferred SSGI preparation gi_bytes=20004864 peak_bytes=140902432 reason=ready",
+      "Deferred live allocations gross_bytes=140902432 peak_bytes=140902432 ordinary_depth_bytes=8060944 sampled_depth_bytes=8060944 opaque_sets=239",
+      "Deferred SSGI resize peak_bytes=140902432 retained_bytes=120897568 new_depth_bytes=9240592",
+      "Deferred SSGI preparation gi_bytes=21561344 peak_bytes=152453152 reason=ready",
+      "Deferred live allocations gross_bytes=152453152 peak_bytes=152453152 ordinary_depth_bytes=9240592 sampled_depth_bytes=9240592 opaque_sets=239",
+      "Deferred capture declined reason=budget peak_bytes=147616944 live_bytes=143212560",
+      "Deferred capture declined reason=budget peak_bytes=147616944 live_bytes=143212560",
+      "Deferred SSGI resize peak_bytes=152453152 retained_bytes=130891808 new_depth_bytes=9240592",
+      "Deferred SSGI preparation gi_bytes=2981888 peak_bytes=21594144 reason=ready",
+      "Deferred live allocations gross_bytes=21594144 peak_bytes=21594144 ordinary_depth_bytes=1376272 sampled_depth_bytes=1376272 opaque_sets=239",
+      "Deferred capture allocations peak_bytes=43840720 live_bytes=20217872 composed_bytes=43840720"
+    ]
+  },
+  "filtered_capture": {
+    "raw": "C:/atl182-evidence/production/04-ibl-a1-g1/runtime.log",
+    "validation_layer_enabled": true,
+    "vulkan_messages": [],
+    "receipts": [
+      "Deferred SSGI preparation gi_bytes=20004864 peak_bytes=140902432 reason=ready",
+      "Deferred live allocations gross_bytes=140902432 peak_bytes=140902432 ordinary_depth_bytes=8060944 sampled_depth_bytes=8060944 opaque_sets=76",
+      "Deferred SSGI resize peak_bytes=140902432 retained_bytes=120897568 new_depth_bytes=4128784",
+      "Deferred SSGI preparation gi_bytes=9912320 peak_bytes=112836624 reason=ready",
+      "Deferred live allocations gross_bytes=70713376 peak_bytes=112836624 ordinary_depth_bytes=4128784 sampled_depth_bytes=4128784 opaque_sets=76",
+      "Deferred capture allocations peak_bytes=147216848 live_bytes=66584592 composed_bytes=147216848"
+    ]
+  },
+  "main_depth_capture": {
+    "raw": "C:/atl182-evidence/production/03-reuse-a1-g1/runtime.log",
+    "validation_layer_enabled": true,
+    "vulkan_messages": [],
+    "receipts": [
+      "Deferred SSGI preparation gi_bytes=20004864 peak_bytes=132841488 reason=ready",
+      "Deferred live allocations gross_bytes=132841488 peak_bytes=132841488 ordinary_depth_bytes=8060944 sampled_depth_bytes=8060944 opaque_sets=219",
+      "Deferred SSGI resize peak_bytes=132841488 retained_bytes=112836624 new_depth_bytes=2818064",
+      "Deferred SSGI preparation gi_bytes=6078464 peak_bytes=104775680 reason=ready",
+      "Deferred live allocations gross_bytes=40845328 peak_bytes=104775680 ordinary_depth_bytes=2818064 sampled_depth_bytes=2818064 opaque_sets=219",
+      "Deferred capture allocations peak_bytes=78525616 live_bytes=38027264 composed_bytes=78525616"
+    ]
+  },
+  "native_headless": {
+    "raw": "C:/atl182-evidence/headless-final.log",
+    "validation_layer_enabled": true,
+    "vulkan_messages": [],
+    "receipts": [
+      "Deferred live allocations gross_bytes=2408464 peak_bytes=2408464 ordinary_depth_bytes=0 sampled_depth_bytes=589840 opaque_sets=1",
+      "Deferred live allocations gross_bytes=2408464 peak_bytes=2408464 ordinary_depth_bytes=0 sampled_depth_bytes=589840 opaque_sets=1",
+      "Deferred live allocations gross_bytes=3620880 peak_bytes=3620880 ordinary_depth_bytes=0 sampled_depth_bytes=589840 opaque_sets=1",
+      "Deferred live allocations gross_bytes=3620880 peak_bytes=4210720 ordinary_depth_bytes=589840 sampled_depth_bytes=589840 opaque_sets=1",
+      "Deferred live allocations gross_bytes=4227088 peak_bytes=4227088 ordinary_depth_bytes=0 sampled_depth_bytes=589840 opaque_sets=1",
+      "Deferred live allocations gross_bytes=4227088 peak_bytes=4227088 ordinary_depth_bytes=0 sampled_depth_bytes=589840 opaque_sets=1",
+      "All tests passed (213 assertions in 1 test case)"
+    ]
+  },
+  "native_isolation": {
+    "raw": "C:/atl182-evidence/isolation-final.log",
+    "validation_layer_enabled": true,
+    "vulkan_messages": [],
+    "receipts": [
+      "Deferred SSGI preparation gi_bytes=0 peak_bytes=34144288 reason=ssgi-pipeline",
+      "Deferred live allocations gross_bytes=31326224 peak_bytes=34144288 ordinary_depth_bytes=2818064 sampled_depth_bytes=2818064 opaque_sets=233",
+      "SSGI path view=live route=deferred requested=on effective=off reason=ssgi-pipeline gi_bytes=0",
+      "Deferred SSGI preparation gi_bytes=6078464 peak_bytes=37404688 reason=ready",
+      "Deferred live allocations gross_bytes=37404688 peak_bytes=37404688 ordinary_depth_bytes=2818064 sampled_depth_bytes=2818064 opaque_sets=233",
+      "Deferred live allocations gross_bytes=21823504 peak_bytes=34586624 ordinary_depth_bytes=2818064 sampled_depth_bytes=2818064 opaque_sets=233",
+      "Deferred SSGI preparation gi_bytes=6078464 peak_bytes=37404688 reason=ready",
+      "Deferred live allocations gross_bytes=37404688 peak_bytes=37404688 ordinary_depth_bytes=2818064 sampled_depth_bytes=2818064 opaque_sets=233",
+      "Deferred live allocations gross_bytes=21823504 peak_bytes=34586624 ordinary_depth_bytes=2818064 sampled_depth_bytes=2818064 opaque_sets=233",
+      "Deferred SSGI preparation gi_bytes=6078464 peak_bytes=37404688 reason=ready",
+      "Deferred live allocations gross_bytes=37404688 peak_bytes=37404688 ordinary_depth_bytes=2818064 sampled_depth_bytes=2818064 opaque_sets=233",
+      "Deferred capture allocations peak_bytes=59208368 live_bytes=34586624 composed_bytes=59208368",
+      "Deferred capture declined reason=capture-camera peak_bytes=159383552 live_bytes=159383552",
+      "All tests passed (98 assertions in 1 test case)"
+    ]
+  },
+  "image_regression": {
+    "raw": "C:/atl182-evidence/image-final.log",
+    "validation_layer_enabled": true,
+    "vulkan_messages": [],
+    "receipts": [
+      "test cases:    160 |    159 passed | 1 skipped",
+      "assertions: 219285 | 219285 passed"
+    ]
+  },
+  "exits": {
+    "headless": 0,
+    "isolation": 0,
+    "image": 0,
+    "renderer": 42
+  },
+  "renderer_existing_failure": {
+    "baseline": "C:/atl181-evidence/renderer.log",
+    "candidate": "C:/atl182-evidence/renderer-final.log",
+    "result": "Same six source-text assertions in cofactor_normal_tests.cpp failed in both builds. Forward shader inputs to that test are unchanged."
+  }
+}

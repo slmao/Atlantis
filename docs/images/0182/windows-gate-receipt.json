@@ -1,0 +1,18 @@
+{
+  "command": [
+    "C:\\atl182-build\\src\\runtime\\Release\\atlantis_runtime.exe",
+    "--gate",
+    "--json"
+  ],
+  "binary_sha256": "90ca2d27e69ea69f1c138e311f4cc35eebdbcd79c4a04fb77cbec8a29f09da2f",
+  "policy_sha256": "6972121993bb09d699138b68f964f55fafcaf403ba2c3400270bf1922454b627",
+  "asset_catalog_sha256": "c5193daba9b6d4993edac4b60e82a742f78e14fc9ea4e8338bccbb4ecb831d51",
+  "tested_revision": "bc2b3844f58387ac39910e85d8861f46803cd230",
+  "baselines": {
+    "bistro_baseline_1920x1080.baseline.json": "7af171393cf4dce4c05f39dcfb2c592975cab2fa26f4ea0c57a345463c31d650"
+  },
+  "start": "2026-12-11T22:28:33+0800",
+  "exit_code": 0,
+  "raw_sha256": "d71d534f695497c67119df936addf586b82def4e4a51e9ed725df4f5a08de7a8",
+  "finish": "2026-12-11T22:30:37+0800"
+}

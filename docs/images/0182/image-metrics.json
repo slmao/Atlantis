@@ -16,6 +16,7 @@
         }
       ],
       "pre_gi_opaque_equal": false,
+      "pre_gi_changed_pixels": 156,
       "trace_nonzero_confidence_pixels": 32610,
       "samples": {
         "menu face": {
@@ -83,7 +84,8 @@
           "output": 39045
         }
       ],
-      "pre_gi_opaque_equal": false,
+      "pre_gi_opaque_equal": true,
+      "pre_gi_changed_pixels": 0,
       "trace_nonzero_confidence_pixels": 32610,
       "samples": {
         "menu face": {
@@ -155,6 +157,7 @@
         }
       ],
       "pre_gi_opaque_equal": true,
+      "pre_gi_changed_pixels": 0,
       "trace_nonzero_confidence_pixels": 69903,
       "samples": {
         "dark bar fascia": {
@@ -224,7 +227,8 @@
           "output": 25561
         }
       ],
-      "pre_gi_opaque_equal": false,
+      "pre_gi_opaque_equal": true,
+      "pre_gi_changed_pixels": 0,
       "trace_nonzero_confidence_pixels": 69903,
       "samples": {
         "dark bar fascia": {

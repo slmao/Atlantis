@@ -1,0 +1,206 @@
+{
+  "02-ao0-taa0": {
+    "pairs": 5,
+    "median_paired_gpu_p95_ms": 0.27552999999999983,
+    "pass": true,
+    "median_of_per_run_p95_ms": {
+      "gpu_span_ms": {
+        "off": 12.47482,
+        "on": 12.72674
+      },
+      "OpaqueRecords": {
+        "off": 6.37276,
+        "on": 6.3098
+      },
+      "DeferredResolve": {
+        "off": 0.1556,
+        "on": 0.13948
+      },
+      "ssgi_trace": {
+        "off": null,
+        "on": 0.25356
+      },
+      "ssgi_diffuse_composition": {
+        "off": null,
+        "on": 0.40384
+      },
+      "ao_camera_depth": {
+        "off": null,
+        "on": null
+      },
+      "ao_evaluate": {
+        "off": null,
+        "on": null
+      },
+      "ao_resolve": {
+        "off": null,
+        "on": null
+      },
+      "taa_resolve": {
+        "off": null,
+        "on": null
+      },
+      "DeferredBlend": {
+        "off": 0.23228,
+        "on": 0.34888
+      },
+      "output_transform": {
+        "off": 0.05476,
+        "on": 0.03432
+      }
+    }
+  },
+  "02-ao1-taa1": {
+    "pairs": 5,
+    "median_paired_gpu_p95_ms": 0.3373399999999993,
+    "pass": true,
+    "median_of_per_run_p95_ms": {
+      "gpu_span_ms": {
+        "off": 14.73852,
+        "on": 15.08119
+      },
+      "OpaqueRecords": {
+        "off": 6.70316,
+        "on": 6.66711
+      },
+      "DeferredResolve": {
+        "off": 0.22704,
+        "on": 0.22724
+      },
+      "ssgi_trace": {
+        "off": null,
+        "on": 0.25668
+      },
+      "ssgi_diffuse_composition": {
+        "off": null,
+        "on": 0.40764
+      },
+      "ao_camera_depth": {
+        "off": 2.3086,
+        "on": 2.30633
+      },
+      "ao_evaluate": {
+        "off": 0.27028,
+        "on": 0.27352
+      },
+      "ao_resolve": {
+        "off": 0.20332,
+        "on": 0.20436
+      },
+      "taa_resolve": {
+        "off": 0.1818,
+        "on": 0.33568
+      },
+      "DeferredBlend": {
+        "off": 0.18356,
+        "on": 0.18724
+      },
+      "output_transform": {
+        "off": 0.03432,
+        "on": 0.0344
+      }
+    }
+  },
+  "04-ao0-taa0": {
+    "pairs": 5,
+    "median_paired_gpu_p95_ms": 0.6228799999999999,
+    "pass": true,
+    "median_of_per_run_p95_ms": {
+      "gpu_span_ms": {
+        "off": 3.27996,
+        "on": 3.90516
+      },
+      "OpaqueRecords": {
+        "off": 1.59948,
+        "on": 1.50408
+      },
+      "DeferredResolve": {
+        "off": 0.19,
+        "on": 0.1834
+      },
+      "ssgi_trace": {
+        "off": null,
+        "on": 0.46804
+      },
+      "ssgi_diffuse_composition": {
+        "off": null,
+        "on": 0.844
+      },
+      "ao_camera_depth": {
+        "off": null,
+        "on": null
+      },
+      "ao_evaluate": {
+        "off": null,
+        "on": null
+      },
+      "ao_resolve": {
+        "off": null,
+        "on": null
+      },
+      "taa_resolve": {
+        "off": null,
+        "on": null
+      },
+      "DeferredBlend": {
+        "off": 0.31072,
+        "on": 0.68616
+      },
+      "output_transform": {
+        "off": 0.1022,
+        "on": 0.09228
+      }
+    }
+  },
+  "04-ibl-ao1-taa1": {
+    "pairs": 5,
+    "median_paired_gpu_p95_ms": 0.7884799999999998,
+    "pass": true,
+    "median_of_per_run_p95_ms": {
+      "gpu_span_ms": {
+        "off": 4.05952,
+        "on": 4.8428
+      },
+      "OpaqueRecords": {
+        "off": 1.45032,
+        "on": 1.44364
+      },
+      "DeferredResolve": {
+        "off": 0.45048,
+        "on": 0.45048
+      },
+      "ssgi_trace": {
+        "off": null,
+        "on": 0.49216
+      },
+      "ssgi_diffuse_composition": {
+        "off": null,
+        "on": 0.80348
+      },
+      "ao_camera_depth": {
+        "off": 0.44436,
+        "on": 0.44232
+      },
+      "ao_evaluate": {
+        "off": 0.14832,
+        "on": 0.14748
+      },
+      "ao_resolve": {
+        "off": 0.37452,
+        "on": 0.37444
+      },
+      "taa_resolve": {
+        "off": 0.31124,
+        "on": 0.62872
+      },
+      "DeferredBlend": {
+        "off": 0.25808,
+        "on": 0.26432
+      },
+      "output_transform": {
+        "off": 0.09116,
+        "on": 0.09188
+      }
+    }
+  }
+}
