@@ -359,6 +359,38 @@ struct RuntimeSmokeTestAccess {
     CHECK_FALSE(app.diffuseGi_.images[0]);
   }
 
+  static void checkGiPipelineFallback(RuntimeApplication& app, const std::filesystem::path& temporary) {
+    namespace fs = std::filesystem;
+    const auto original = app.deferredShaderDirectory_;
+    fs::create_directories(temporary);
+    for (const auto& file : fs::directory_iterator(original)) {
+      const auto name = file.path().filename();
+      if (file.path().extension() == ".spv" && !name.string().starts_with("deferred_ssgi_"))
+        fs::copy_file(file.path(), temporary / name);
+    }
+    app.deferredShaderDirectory_ = temporary;
+    setDiffuseGiCamera(app, true);
+    const auto pose = enableTemporalCamera(app);
+    app.setControlViewportCamera(pose);
+    app.runFrame();
+    REQUIRE(app.shouldContinue());
+    REQUIRE(app.deferredLive_.resolve);
+    CHECK(app.deferredLive_.gi.refusal == "ssgi-pipeline");
+    CHECK_FALSE(app.deferredLive_.gi.trace);
+    CHECK(app.deferredLive_.gi.bytes == 0);
+    CHECK_FALSE(app.diffuseGi_.images[0]);
+    CHECK(app.temporal_.valid);
+    CHECK_FALSE(app.temporal_.diffuseGi);
+    app.deferredShaderDirectory_ = original;
+    ++app.sceneGeneration_;
+    app.runFrame();
+    REQUIRE(app.shouldContinue());
+    checkDeferredDiffuseGi(app);
+    CHECK(app.temporal_.valid);
+    CHECK(app.temporal_.diffuseGi);
+    CHECK(app.temporal_.sample == 0);
+  }
+
   [[nodiscard]] static auto historyStamp(const RuntimeApplication& app) {
     REQUIRE(app.deferredLive_.resolve);
     REQUIRE(app.temporal_.valid);
@@ -1705,7 +1737,8 @@ TEST_CASE("Deferred TAA and DoF captures preserve live history and the next view
 TEST_CASE("Deferred SSGI cold captures preserve live temporal history", "[runtime][gpu][deferred][ssgi][capture]") {
   namespace fs = std::filesystem;
   auto config = buildSmokeConfig();
-  config.sceneAsset = sceneGuidFromDefinition(ATLANTIS_RUNTIME_BISTRO_IMPORT_GUID);
+  config.sceneAsset = atlantis::asset_system::deriveAssetGuid(
+      sceneGuidFromDefinition(ATLANTIS_RUNTIME_BISTRO_IMPORT_GUID), "scene");
   config.renderPath = atlantis::runtime::RenderPath::Deferred;
   config.deferredShaderDirectory =
       (fs::path(ATLANTIS_RUNTIME_SHADER_DIR).parent_path() / "deferred_opaque_probe").string();
@@ -1717,6 +1750,7 @@ TEST_CASE("Deferred SSGI cold captures preserve live temporal history", "[runtim
   FakeOverlay overlay;
   overlay.extent = {960, 540};
   REQUIRE(app.attachOverlay(overlay, overlayShaders()).isOk());
+  RuntimeSmokeTestAccess::checkGiPipelineFallback(app, dir / "withheld-gi");
   const auto viewport = [&](bool capture) {
     RuntimeSmokeTestAccess::setDiffuseGiCamera(app, false);
     RuntimeSmokeTestAccess::disableTemporalCamera(app);
