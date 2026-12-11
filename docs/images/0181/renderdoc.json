@@ -1,0 +1,2118 @@
+{
+  "current_depth": {
+    "equal": true,
+    "off_event": 35137,
+    "on_event": 35139,
+    "hashes": [
+      "6e4ca96b6ead9a58fdab923d81fb8265f05a7ae9f9dbb2a647b892db99ad674f",
+      "6e4ca96b6ead9a58fdab923d81fb8265f05a7ae9f9dbb2a647b892db99ad674f"
+    ]
+  },
+  "taa_history": {
+    "equal": false,
+    "off_event": 36621,
+    "on_event": 36623,
+    "hashes": [
+      "850147e07a50653e0294b8969bd97f99d391659373a704db84cce048245ee877",
+      "2254e6f3130644db9b9ee4eb1f1d37fb6349e317357978667ca2872124d784cf"
+    ]
+  },
+  "opaque_hdr": {
+    "equal": true,
+    "off_event": 36605,
+    "on_event": 36607,
+    "hashes": [
+      "799970fc64cc850351307405c5aabf1c11864fe2638f11491565bc9cdee2e069",
+      "799970fc64cc850351307405c5aabf1c11864fe2638f11491565bc9cdee2e069"
+    ]
+  },
+  "ao_filtered": {
+    "equal": true,
+    "off_event": 36550,
+    "on_event": 36552,
+    "hashes": [
+      "45aef8ef82e120324618f98c6384711251c6d2d7aff8f41dee2b06140e3327ff",
+      "45aef8ef82e120324618f98c6384711251c6d2d7aff8f41dee2b06140e3327ff"
+    ]
+  },
+  "ao_visibility": {
+    "equal": true,
+    "off_event": 36579,
+    "on_event": 36581,
+    "hashes": [
+      "2f12f8a519da570aee658fda1509865d47d4146b5e1332d1521a9c346777c342",
+      "2f12f8a519da570aee658fda1509865d47d4146b5e1332d1521a9c346777c342"
+    ]
+  },
+  "prior_history_difference": {
+    "changed_channels": 2,
+    "max_abs": 3.814697265625e-06,
+    "pixels_yx": [
+      [
+        190,
+        519
+      ],
+      [
+        190,
+        520
+      ]
+    ]
+  },
+  "resolved_history_difference": {
+    "changed_channels": 3,
+    "max_abs": 3.814697265625e-06,
+    "pixels_yx": [
+      [
+        190,
+        519
+      ],
+      [
+        190,
+        520
+      ]
+    ]
+  },
+  "history_unchanged_through_post_off": true,
+  "history_unchanged_through_post_on": true,
+  "mask_witness": {
+    "x": 572,
+    "y": 188,
+    "main_d32": 0.9836462736129761,
+    "filtered_d32": 0.9908512234687805,
+    "pixels": 26494
+  },
+  "frames": {
+    "close-forward-d0": {
+      "forward_opaque": {
+        "event": 43541,
+        "draws": 2574,
+        "outputs": [
+          {
+            "id": "ResourceId::7253",
+            "name": "hdr_color",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "forward_opaque-0.raw",
+            "sha256": "ccd511e1a705888eeab26056cc2475da4073f1a6c89d76209a8c4db29ff968b3"
+          }
+        ],
+        "depth_write": true,
+        "depth": {
+          "id": "ResourceId::7249",
+          "name": "depth",
+          "format": "D32",
+          "size": [
+            691,
+            343
+          ],
+          "file": "forward_opaque-depth.raw",
+          "sha256": "846813f0cad3c06e941b8eb5fe19b3c0863d26f74a8d2af68dd669cb64bf3b44"
+        },
+        "inputs": []
+      },
+      "output": {
+        "event": 47374,
+        "draws": 1,
+        "outputs": [
+          {
+            "id": "ResourceId::7228",
+            "name": "Swapchain Image 7228",
+            "format": "B8G8R8A8_UNORM",
+            "size": [
+              691,
+              343
+            ],
+            "file": "output-0.raw",
+            "sha256": "270284a748afe8ba6cd353eb0a4e294e9af5ce5d0c8c119db039571211bdefbc"
+          }
+        ],
+        "depth_write": false,
+        "inputs": [
+          {
+            "binding": 0,
+            "id": "ResourceId::7253",
+            "name": "hdr_color",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "output-input-0.raw",
+            "sha256": "e3732c0104900ac22c0b7e0d95a597d9a022afe2beb0b3e6b941968fdd8a94f6"
+          }
+        ]
+      }
+    },
+    "close-forward-d1": {
+      "forward_opaque": {
+        "event": 43544,
+        "draws": 2574,
+        "outputs": [
+          {
+            "id": "ResourceId::7277",
+            "name": "hdr_color",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "forward_opaque-0.raw",
+            "sha256": "ccd511e1a705888eeab26056cc2475da4073f1a6c89d76209a8c4db29ff968b3"
+          }
+        ],
+        "depth_write": true,
+        "depth": {
+          "id": "ResourceId::7292",
+          "name": "dof_depth",
+          "format": "D32",
+          "size": [
+            691,
+            343
+          ],
+          "file": "forward_opaque-depth.raw",
+          "sha256": "846813f0cad3c06e941b8eb5fe19b3c0863d26f74a8d2af68dd669cb64bf3b44"
+        },
+        "inputs": []
+      },
+      "dof": {
+        "event": 43561,
+        "draws": 1,
+        "outputs": [
+          {
+            "id": "ResourceId::7284",
+            "name": "dof_hdr",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "dof-0.raw",
+            "sha256": "715f0fa15dfc1be40e11cda94fe61ce9bbf4e001006e752cbc3ee579f218f9e7"
+          }
+        ],
+        "depth_write": false,
+        "inputs": [
+          {
+            "binding": 0,
+            "id": "ResourceId::7277",
+            "name": "hdr_color",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "dof-input-0.raw",
+            "sha256": "ccd511e1a705888eeab26056cc2475da4073f1a6c89d76209a8c4db29ff968b3"
+          },
+          {
+            "binding": 1,
+            "id": "ResourceId::7292",
+            "name": "dof_depth",
+            "format": "D32",
+            "size": [
+              691,
+              343
+            ],
+            "file": "dof-input-1.raw",
+            "sha256": "846813f0cad3c06e941b8eb5fe19b3c0863d26f74a8d2af68dd669cb64bf3b44"
+          }
+        ]
+      },
+      "forward_dof_copy": {
+        "event": 47391,
+        "draws": 343,
+        "outputs": [
+          {
+            "id": "ResourceId::7288",
+            "name": "dof_composition",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "forward_dof_copy-0.raw",
+            "sha256": "0fe0bee26280a043d28d6d44688b6b871be249f1fb4b57e602da553808928cbd"
+          }
+        ],
+        "depth_write": false,
+        "depth": {
+          "id": "ResourceId::7292",
+          "name": "dof_depth",
+          "format": "D32",
+          "size": [
+            691,
+            343
+          ]
+        },
+        "inputs": [
+          {
+            "binding": 0,
+            "id": "ResourceId::3797",
+            "name": "texture:e0f8c258c68584b1",
+            "format": "BC7_SRGB",
+            "size": [
+              4,
+              4
+            ]
+          },
+          {
+            "binding": 1,
+            "id": "ResourceId::3512",
+            "name": "environment_prefiltered",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              256,
+              256
+            ]
+          },
+          {
+            "binding": 2,
+            "id": "ResourceId::3516",
+            "name": "environment_dfg_lut",
+            "format": "R16G16_FLOAT",
+            "size": [
+              128,
+              128
+            ]
+          },
+          {
+            "binding": 3,
+            "id": "ResourceId::118",
+            "name": "shadow_map",
+            "format": "D32",
+            "size": [
+              1024,
+              1024
+            ]
+          },
+          {
+            "binding": 4,
+            "id": "ResourceId::5403",
+            "name": "texture:c34f35df7eb1cbec",
+            "format": "BC7_UNORM",
+            "size": [
+              4096,
+              4096
+            ]
+          },
+          {
+            "binding": 5,
+            "id": "ResourceId::3580",
+            "name": "default_emissive_texture",
+            "format": "R8G8B8A8_UNORM",
+            "size": [
+              1,
+              1
+            ]
+          }
+        ]
+      },
+      "output": {
+        "event": 47405,
+        "draws": 1,
+        "outputs": [
+          {
+            "id": "ResourceId::7254",
+            "name": "Swapchain Image 7254",
+            "format": "B8G8R8A8_UNORM",
+            "size": [
+              691,
+              343
+            ],
+            "file": "output-0.raw",
+            "sha256": "f27e5342ff1d47f1c049d2a75eaffc79c7687f870cde76bdcd12f8c38173fa74"
+          }
+        ],
+        "depth_write": false,
+        "inputs": [
+          {
+            "binding": 0,
+            "id": "ResourceId::7288",
+            "name": "dof_composition",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "output-input-0.raw",
+            "sha256": "0fe0bee26280a043d28d6d44688b6b871be249f1fb4b57e602da553808928cbd"
+          }
+        ]
+      }
+    },
+    "close-deferred-d0": {
+      "records": {
+        "event": 35111,
+        "draws": 2574,
+        "outputs": [
+          {
+            "id": "ResourceId::10129",
+            "name": "opaque_surface",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "records-0.raw",
+            "sha256": "de058871279ac7dfcf95e3d0259b4ba4dfab3db40077d4370e98d8a5215fd547"
+          },
+          {
+            "id": "ResourceId::10133",
+            "name": "opaque_shading",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "records-1.raw",
+            "sha256": "6ad40333d1bf0f2e2b69a7db84cbaf966e86655fea597b4dcd35ade2b9202d95"
+          },
+          {
+            "id": "ResourceId::10137",
+            "name": "opaque_payload",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "records-2.raw",
+            "sha256": "f2eeb3b7095b009224f91417fe1e50720fa70a49927cc3f0c56429ff5bf18e86"
+          }
+        ],
+        "depth_write": true,
+        "depth": {
+          "id": "ResourceId::10125",
+          "name": "deferred_depth",
+          "format": "D32",
+          "size": [
+            691,
+            343
+          ],
+          "file": "records-depth.raw",
+          "sha256": "846813f0cad3c06e941b8eb5fe19b3c0863d26f74a8d2af68dd669cb64bf3b44"
+        },
+        "inputs": []
+      },
+      "opaque": {
+        "event": 35135,
+        "draws": 1,
+        "outputs": [
+          {
+            "id": "ResourceId::8702",
+            "name": "hdr_color",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "opaque-0.raw",
+            "sha256": "e2066348a14af5afd96e60f0ef52518904603c4301b22f1c473fa56384857a26"
+          }
+        ],
+        "depth_write": false,
+        "inputs": [
+          {
+            "binding": 0,
+            "id": "ResourceId::10129",
+            "name": "opaque_surface",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ]
+          },
+          {
+            "binding": 1,
+            "id": "ResourceId::10133",
+            "name": "opaque_shading",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ]
+          },
+          {
+            "binding": 2,
+            "id": "ResourceId::10137",
+            "name": "opaque_payload",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ]
+          },
+          {
+            "binding": 3,
+            "id": "ResourceId::10125",
+            "name": "deferred_depth",
+            "format": "D32",
+            "size": [
+              691,
+              343
+            ]
+          },
+          {
+            "binding": 4,
+            "id": "ResourceId::118",
+            "name": "shadow_map",
+            "format": "D32",
+            "size": [
+              1024,
+              1024
+            ]
+          },
+          {
+            "binding": 5,
+            "id": "ResourceId::3512",
+            "name": "environment_prefiltered",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              256,
+              256
+            ]
+          },
+          {
+            "binding": 6,
+            "id": "ResourceId::3516",
+            "name": "environment_dfg_lut",
+            "format": "R16G16_FLOAT",
+            "size": [
+              128,
+              128
+            ]
+          }
+        ]
+      },
+      "blend_copy": {
+        "event": 35150,
+        "draws": 1,
+        "outputs": [
+          {
+            "id": "ResourceId::10141",
+            "name": "deferred_blend_hdr",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "blend_copy-0.raw",
+            "sha256": "e2066348a14af5afd96e60f0ef52518904603c4301b22f1c473fa56384857a26"
+          }
+        ],
+        "depth_write": false,
+        "depth": {
+          "id": "ResourceId::10125",
+          "name": "deferred_depth",
+          "format": "D32",
+          "size": [
+            691,
+            343
+          ]
+        },
+        "inputs": [
+          {
+            "binding": 0,
+            "id": "ResourceId::8702",
+            "name": "hdr_color",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ]
+          }
+        ]
+      },
+      "composed": {
+        "event": 38968,
+        "draws": 343,
+        "outputs": [
+          {
+            "id": "ResourceId::10141",
+            "name": "deferred_blend_hdr",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "composed-0.raw",
+            "sha256": "8fdb804eb2bff6e57af4de7c48502df5ca44f246429e09bd31fb30fc5a8d669f"
+          }
+        ],
+        "depth_write": false,
+        "depth": {
+          "id": "ResourceId::10125",
+          "name": "deferred_depth",
+          "format": "D32",
+          "size": [
+            691,
+            343
+          ],
+          "file": "composed-depth.raw",
+          "sha256": "846813f0cad3c06e941b8eb5fe19b3c0863d26f74a8d2af68dd669cb64bf3b44"
+        },
+        "inputs": []
+      },
+      "output": {
+        "event": 38983,
+        "draws": 1,
+        "outputs": [
+          {
+            "id": "ResourceId::8678",
+            "name": "Swapchain Image 8678",
+            "format": "B8G8R8A8_UNORM",
+            "size": [
+              691,
+              343
+            ],
+            "file": "output-0.raw",
+            "sha256": "5f73345a4c93aeb2c8895e3623f0b1ed97bd5e65be336ba51a605daf26367743"
+          }
+        ],
+        "depth_write": false,
+        "inputs": [
+          {
+            "binding": 0,
+            "id": "ResourceId::10141",
+            "name": "deferred_blend_hdr",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "output-input-0.raw",
+            "sha256": "8fdb804eb2bff6e57af4de7c48502df5ca44f246429e09bd31fb30fc5a8d669f"
+          }
+        ]
+      }
+    },
+    "close-deferred-d1": {
+      "records": {
+        "event": 35113,
+        "draws": 2574,
+        "outputs": [
+          {
+            "id": "ResourceId::10139",
+            "name": "opaque_surface",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "records-0.raw",
+            "sha256": "de058871279ac7dfcf95e3d0259b4ba4dfab3db40077d4370e98d8a5215fd547"
+          },
+          {
+            "id": "ResourceId::10143",
+            "name": "opaque_shading",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "records-1.raw",
+            "sha256": "6ad40333d1bf0f2e2b69a7db84cbaf966e86655fea597b4dcd35ade2b9202d95"
+          },
+          {
+            "id": "ResourceId::10147",
+            "name": "opaque_payload",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "records-2.raw",
+            "sha256": "f2eeb3b7095b009224f91417fe1e50720fa70a49927cc3f0c56429ff5bf18e86"
+          }
+        ],
+        "depth_write": true,
+        "depth": {
+          "id": "ResourceId::10135",
+          "name": "deferred_depth",
+          "format": "D32",
+          "size": [
+            691,
+            343
+          ],
+          "file": "records-depth.raw",
+          "sha256": "846813f0cad3c06e941b8eb5fe19b3c0863d26f74a8d2af68dd669cb64bf3b44"
+        },
+        "inputs": []
+      },
+      "opaque": {
+        "event": 35137,
+        "draws": 1,
+        "outputs": [
+          {
+            "id": "ResourceId::8712",
+            "name": "hdr_color",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "opaque-0.raw",
+            "sha256": "e2066348a14af5afd96e60f0ef52518904603c4301b22f1c473fa56384857a26"
+          }
+        ],
+        "depth_write": false,
+        "inputs": [
+          {
+            "binding": 0,
+            "id": "ResourceId::10139",
+            "name": "opaque_surface",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ]
+          },
+          {
+            "binding": 1,
+            "id": "ResourceId::10143",
+            "name": "opaque_shading",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ]
+          },
+          {
+            "binding": 2,
+            "id": "ResourceId::10147",
+            "name": "opaque_payload",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ]
+          },
+          {
+            "binding": 3,
+            "id": "ResourceId::10135",
+            "name": "deferred_depth",
+            "format": "D32",
+            "size": [
+              691,
+              343
+            ]
+          },
+          {
+            "binding": 4,
+            "id": "ResourceId::118",
+            "name": "shadow_map",
+            "format": "D32",
+            "size": [
+              1024,
+              1024
+            ]
+          },
+          {
+            "binding": 5,
+            "id": "ResourceId::3512",
+            "name": "environment_prefiltered",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              256,
+              256
+            ]
+          },
+          {
+            "binding": 6,
+            "id": "ResourceId::3516",
+            "name": "environment_dfg_lut",
+            "format": "R16G16_FLOAT",
+            "size": [
+              128,
+              128
+            ]
+          }
+        ]
+      },
+      "dof": {
+        "event": 35152,
+        "draws": 1,
+        "outputs": [
+          {
+            "id": "ResourceId::10168",
+            "name": "dof_hdr",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "dof-0.raw",
+            "sha256": "dcb65d30b469703d86fc6eff0be5e7a3e761888fde382f7cf2b9ca383b3febbd"
+          }
+        ],
+        "depth_write": false,
+        "inputs": [
+          {
+            "binding": 0,
+            "id": "ResourceId::8712",
+            "name": "hdr_color",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "dof-input-0.raw",
+            "sha256": "e2066348a14af5afd96e60f0ef52518904603c4301b22f1c473fa56384857a26"
+          },
+          {
+            "binding": 1,
+            "id": "ResourceId::10135",
+            "name": "deferred_depth",
+            "format": "D32",
+            "size": [
+              691,
+              343
+            ],
+            "file": "dof-input-1.raw",
+            "sha256": "846813f0cad3c06e941b8eb5fe19b3c0863d26f74a8d2af68dd669cb64bf3b44"
+          }
+        ]
+      },
+      "blend_copy": {
+        "event": 35167,
+        "draws": 1,
+        "outputs": [
+          {
+            "id": "ResourceId::10151",
+            "name": "deferred_blend_hdr",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "blend_copy-0.raw",
+            "sha256": "dcb65d30b469703d86fc6eff0be5e7a3e761888fde382f7cf2b9ca383b3febbd"
+          }
+        ],
+        "depth_write": false,
+        "depth": {
+          "id": "ResourceId::10135",
+          "name": "deferred_depth",
+          "format": "D32",
+          "size": [
+            691,
+            343
+          ]
+        },
+        "inputs": [
+          {
+            "binding": 0,
+            "id": "ResourceId::10168",
+            "name": "dof_hdr",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ]
+          }
+        ]
+      },
+      "composed": {
+        "event": 38985,
+        "draws": 343,
+        "outputs": [
+          {
+            "id": "ResourceId::10151",
+            "name": "deferred_blend_hdr",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "composed-0.raw",
+            "sha256": "245db20e5167f5bd07b7315a7a2fd41ec68d3faeffad91a66f9e7a2c899e834a"
+          }
+        ],
+        "depth_write": false,
+        "depth": {
+          "id": "ResourceId::10135",
+          "name": "deferred_depth",
+          "format": "D32",
+          "size": [
+            691,
+            343
+          ],
+          "file": "composed-depth.raw",
+          "sha256": "846813f0cad3c06e941b8eb5fe19b3c0863d26f74a8d2af68dd669cb64bf3b44"
+        },
+        "inputs": []
+      },
+      "output": {
+        "event": 39000,
+        "draws": 1,
+        "outputs": [
+          {
+            "id": "ResourceId::8688",
+            "name": "Swapchain Image 8688",
+            "format": "B8G8R8A8_UNORM",
+            "size": [
+              691,
+              343
+            ],
+            "file": "output-0.raw",
+            "sha256": "4448c5a24b9770af801666ee0d9a6aff55d4e03e1220112fe0cd27b2a730d6e7"
+          }
+        ],
+        "depth_write": false,
+        "inputs": [
+          {
+            "binding": 0,
+            "id": "ResourceId::10151",
+            "name": "deferred_blend_hdr",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "output-input-0.raw",
+            "sha256": "245db20e5167f5bd07b7315a7a2fd41ec68d3faeffad91a66f9e7a2c899e834a"
+          }
+        ]
+      }
+    },
+    "phase-d0": {
+      "filtered_depth": {
+        "event": 36550,
+        "draws": 351,
+        "outputs": [],
+        "depth_write": true,
+        "depth": {
+          "id": "ResourceId::7331",
+          "name": "ao_camera_depth",
+          "format": "D32",
+          "size": [
+            691,
+            343
+          ],
+          "file": "filtered_depth-depth.raw",
+          "sha256": "45aef8ef82e120324618f98c6384711251c6d2d7aff8f41dee2b06140e3327ff"
+        },
+        "inputs": []
+      },
+      "visibility": {
+        "event": 36579,
+        "draws": 1,
+        "outputs": [
+          {
+            "id": "ResourceId::7339",
+            "name": "ao_visibility",
+            "format": "R8G8B8A8_UNORM",
+            "size": [
+              691,
+              343
+            ],
+            "file": "visibility-0.raw",
+            "sha256": "2f12f8a519da570aee658fda1509865d47d4146b5e1332d1521a9c346777c342"
+          }
+        ],
+        "depth_write": false,
+        "inputs": [
+          {
+            "binding": 0,
+            "id": "ResourceId::7331",
+            "name": "ao_camera_depth",
+            "format": "D32",
+            "size": [
+              691,
+              343
+            ]
+          },
+          {
+            "binding": 1,
+            "id": "ResourceId::7335",
+            "name": "ao_half_visibility",
+            "format": "R8G8B8A8_UNORM",
+            "size": [
+              346,
+              172
+            ]
+          }
+        ]
+      },
+      "records": {
+        "event": 35137,
+        "draws": 2574,
+        "outputs": [
+          {
+            "id": "ResourceId::7296",
+            "name": "opaque_surface",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "records-0.raw",
+            "sha256": "b27f96fd7f7cb53f1b804efc84a2d27790fc53c4332ecee8f5f9c5aac91e4c3f"
+          },
+          {
+            "id": "ResourceId::7300",
+            "name": "opaque_shading",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "records-1.raw",
+            "sha256": "91ab19ce48e2354fd09b0b63bea022072d1eb7447211839627cc2b5d646bb3f3"
+          },
+          {
+            "id": "ResourceId::7304",
+            "name": "opaque_payload",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "records-2.raw",
+            "sha256": "9e4dc16ef3087b9067d6db906f57a64622334141dc5bed65c9d5bf25852ee926"
+          }
+        ],
+        "depth_write": true,
+        "depth": {
+          "id": "ResourceId::7292",
+          "name": "deferred_depth",
+          "format": "D32",
+          "size": [
+            691,
+            343
+          ],
+          "file": "records-depth.raw",
+          "sha256": "6e4ca96b6ead9a58fdab923d81fb8265f05a7ae9f9dbb2a647b892db99ad674f"
+        },
+        "inputs": []
+      },
+      "opaque": {
+        "event": 36605,
+        "draws": 1,
+        "outputs": [
+          {
+            "id": "ResourceId::3599",
+            "name": "hdr_color",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "opaque-0.raw",
+            "sha256": "799970fc64cc850351307405c5aabf1c11864fe2638f11491565bc9cdee2e069"
+          }
+        ],
+        "depth_write": false,
+        "inputs": [
+          {
+            "binding": 0,
+            "id": "ResourceId::7296",
+            "name": "opaque_surface",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ]
+          },
+          {
+            "binding": 1,
+            "id": "ResourceId::7300",
+            "name": "opaque_shading",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ]
+          },
+          {
+            "binding": 2,
+            "id": "ResourceId::7304",
+            "name": "opaque_payload",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ]
+          },
+          {
+            "binding": 3,
+            "id": "ResourceId::7292",
+            "name": "deferred_depth",
+            "format": "D32",
+            "size": [
+              691,
+              343
+            ]
+          },
+          {
+            "binding": 4,
+            "id": "ResourceId::118",
+            "name": "shadow_map",
+            "format": "D32",
+            "size": [
+              1024,
+              1024
+            ]
+          },
+          {
+            "binding": 5,
+            "id": "ResourceId::3512",
+            "name": "environment_prefiltered",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              256,
+              256
+            ]
+          },
+          {
+            "binding": 6,
+            "id": "ResourceId::3516",
+            "name": "environment_dfg_lut",
+            "format": "R16G16_FLOAT",
+            "size": [
+              128,
+              128
+            ]
+          },
+          {
+            "binding": 7,
+            "id": "ResourceId::7339",
+            "name": "ao_visibility",
+            "format": "R8G8B8A8_UNORM",
+            "size": [
+              691,
+              343
+            ]
+          }
+        ]
+      },
+      "taa": {
+        "event": 36621,
+        "draws": 1,
+        "outputs": [
+          {
+            "id": "ResourceId::7368",
+            "name": "taa_history_0",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "taa-0.raw",
+            "sha256": "850147e07a50653e0294b8969bd97f99d391659373a704db84cce048245ee877"
+          }
+        ],
+        "depth_write": false,
+        "inputs": [
+          {
+            "binding": 0,
+            "id": "ResourceId::3599",
+            "name": "hdr_color",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "taa-input-0.raw",
+            "sha256": "799970fc64cc850351307405c5aabf1c11864fe2638f11491565bc9cdee2e069"
+          },
+          {
+            "binding": 1,
+            "id": "ResourceId::7292",
+            "name": "deferred_depth",
+            "format": "D32",
+            "size": [
+              691,
+              343
+            ],
+            "file": "taa-input-1.raw",
+            "sha256": "6e4ca96b6ead9a58fdab923d81fb8265f05a7ae9f9dbb2a647b892db99ad674f"
+          },
+          {
+            "binding": 2,
+            "id": "ResourceId::7372",
+            "name": "taa_history_1",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "taa-input-2.raw",
+            "sha256": "10e3e38ee1f7272ecbf57b65dee38f8439b160164d1ec885a1ac7ed4952a07b9"
+          }
+        ]
+      },
+      "bloom": {
+        "event": 40469,
+        "draws": 1,
+        "outputs": [
+          {
+            "id": "ResourceId::3603",
+            "name": "bloom_d1",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              345,
+              171
+            ],
+            "file": "bloom-0.raw",
+            "sha256": "0bb58a22e78d9603bb6c869c77d6939b57564636176ffca0f4667ccebaaa6689"
+          }
+        ],
+        "depth_write": false,
+        "inputs": [
+          {
+            "binding": 0,
+            "id": "ResourceId::7308",
+            "name": "deferred_blend_hdr",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "bloom-input-0.raw",
+            "sha256": "743c684c8efcd66268b8c83ef01dcbc9cf4b0db0ace63ccb935c99a0eff2d62f"
+          }
+        ]
+      },
+      "blend_copy": {
+        "event": 36636,
+        "draws": 1,
+        "outputs": [
+          {
+            "id": "ResourceId::7308",
+            "name": "deferred_blend_hdr",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "blend_copy-0.raw",
+            "sha256": "91d2dc392ed125d1b09b40e43ea3135422adb4bd44d13b68a781f5da03d04b83"
+          }
+        ],
+        "depth_write": false,
+        "depth": {
+          "id": "ResourceId::7292",
+          "name": "deferred_depth",
+          "format": "D32",
+          "size": [
+            691,
+            343
+          ]
+        },
+        "inputs": [
+          {
+            "binding": 0,
+            "id": "ResourceId::7368",
+            "name": "taa_history_0",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ]
+          }
+        ]
+      },
+      "composed": {
+        "event": 40454,
+        "draws": 343,
+        "outputs": [
+          {
+            "id": "ResourceId::7308",
+            "name": "deferred_blend_hdr",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "composed-0.raw",
+            "sha256": "743c684c8efcd66268b8c83ef01dcbc9cf4b0db0ace63ccb935c99a0eff2d62f"
+          }
+        ],
+        "depth_write": false,
+        "depth": {
+          "id": "ResourceId::7292",
+          "name": "deferred_depth",
+          "format": "D32",
+          "size": [
+            691,
+            343
+          ],
+          "file": "composed-depth.raw",
+          "sha256": "6e4ca96b6ead9a58fdab923d81fb8265f05a7ae9f9dbb2a647b892db99ad674f"
+        },
+        "inputs": []
+      },
+      "output": {
+        "event": 40643,
+        "draws": 1,
+        "outputs": [
+          {
+            "id": "ResourceId::3585",
+            "name": "ui_viewport",
+            "format": "B8G8R8A8_UNORM",
+            "size": [
+              691,
+              343
+            ],
+            "file": "output-0.raw",
+            "sha256": "928a0eeba6c7f9c19f83e02da4a56b641885b6ac989387ba3cbbb54f50ef3d3f"
+          }
+        ],
+        "depth_write": false,
+        "taa_history_after_post_sha256": "850147e07a50653e0294b8969bd97f99d391659373a704db84cce048245ee877",
+        "inputs": [
+          {
+            "binding": 0,
+            "id": "ResourceId::3647",
+            "name": "bloom_composite",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "output-input-0.raw",
+            "sha256": "444268cbc00826e7e0a12cead8043150efeb10efb3199fd66c4d8e6e9bfab9a2"
+          }
+        ]
+      }
+    },
+    "phase-d1": {
+      "filtered_depth": {
+        "event": 36552,
+        "draws": 351,
+        "outputs": [],
+        "depth_write": true,
+        "depth": {
+          "id": "ResourceId::7331",
+          "name": "ao_camera_depth",
+          "format": "D32",
+          "size": [
+            691,
+            343
+          ],
+          "file": "filtered_depth-depth.raw",
+          "sha256": "45aef8ef82e120324618f98c6384711251c6d2d7aff8f41dee2b06140e3327ff"
+        },
+        "inputs": []
+      },
+      "visibility": {
+        "event": 36581,
+        "draws": 1,
+        "outputs": [
+          {
+            "id": "ResourceId::7339",
+            "name": "ao_visibility",
+            "format": "R8G8B8A8_UNORM",
+            "size": [
+              691,
+              343
+            ],
+            "file": "visibility-0.raw",
+            "sha256": "2f12f8a519da570aee658fda1509865d47d4146b5e1332d1521a9c346777c342"
+          }
+        ],
+        "depth_write": false,
+        "inputs": [
+          {
+            "binding": 0,
+            "id": "ResourceId::7331",
+            "name": "ao_camera_depth",
+            "format": "D32",
+            "size": [
+              691,
+              343
+            ]
+          },
+          {
+            "binding": 1,
+            "id": "ResourceId::7335",
+            "name": "ao_half_visibility",
+            "format": "R8G8B8A8_UNORM",
+            "size": [
+              346,
+              172
+            ]
+          }
+        ]
+      },
+      "records": {
+        "event": 35139,
+        "draws": 2574,
+        "outputs": [
+          {
+            "id": "ResourceId::7296",
+            "name": "opaque_surface",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "records-0.raw",
+            "sha256": "b27f96fd7f7cb53f1b804efc84a2d27790fc53c4332ecee8f5f9c5aac91e4c3f"
+          },
+          {
+            "id": "ResourceId::7300",
+            "name": "opaque_shading",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "records-1.raw",
+            "sha256": "91ab19ce48e2354fd09b0b63bea022072d1eb7447211839627cc2b5d646bb3f3"
+          },
+          {
+            "id": "ResourceId::7304",
+            "name": "opaque_payload",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "records-2.raw",
+            "sha256": "9e4dc16ef3087b9067d6db906f57a64622334141dc5bed65c9d5bf25852ee926"
+          }
+        ],
+        "depth_write": true,
+        "depth": {
+          "id": "ResourceId::7292",
+          "name": "deferred_depth",
+          "format": "D32",
+          "size": [
+            691,
+            343
+          ],
+          "file": "records-depth.raw",
+          "sha256": "6e4ca96b6ead9a58fdab923d81fb8265f05a7ae9f9dbb2a647b892db99ad674f"
+        },
+        "inputs": []
+      },
+      "opaque": {
+        "event": 36607,
+        "draws": 1,
+        "outputs": [
+          {
+            "id": "ResourceId::3599",
+            "name": "hdr_color",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "opaque-0.raw",
+            "sha256": "799970fc64cc850351307405c5aabf1c11864fe2638f11491565bc9cdee2e069"
+          }
+        ],
+        "depth_write": false,
+        "inputs": [
+          {
+            "binding": 0,
+            "id": "ResourceId::7296",
+            "name": "opaque_surface",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ]
+          },
+          {
+            "binding": 1,
+            "id": "ResourceId::7300",
+            "name": "opaque_shading",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ]
+          },
+          {
+            "binding": 2,
+            "id": "ResourceId::7304",
+            "name": "opaque_payload",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ]
+          },
+          {
+            "binding": 3,
+            "id": "ResourceId::7292",
+            "name": "deferred_depth",
+            "format": "D32",
+            "size": [
+              691,
+              343
+            ]
+          },
+          {
+            "binding": 4,
+            "id": "ResourceId::118",
+            "name": "shadow_map",
+            "format": "D32",
+            "size": [
+              1024,
+              1024
+            ]
+          },
+          {
+            "binding": 5,
+            "id": "ResourceId::3512",
+            "name": "environment_prefiltered",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              256,
+              256
+            ]
+          },
+          {
+            "binding": 6,
+            "id": "ResourceId::3516",
+            "name": "environment_dfg_lut",
+            "format": "R16G16_FLOAT",
+            "size": [
+              128,
+              128
+            ]
+          },
+          {
+            "binding": 7,
+            "id": "ResourceId::7339",
+            "name": "ao_visibility",
+            "format": "R8G8B8A8_UNORM",
+            "size": [
+              691,
+              343
+            ]
+          }
+        ]
+      },
+      "taa": {
+        "event": 36623,
+        "draws": 1,
+        "outputs": [
+          {
+            "id": "ResourceId::7368",
+            "name": "taa_history_0",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "taa-0.raw",
+            "sha256": "2254e6f3130644db9b9ee4eb1f1d37fb6349e317357978667ca2872124d784cf"
+          }
+        ],
+        "depth_write": false,
+        "inputs": [
+          {
+            "binding": 0,
+            "id": "ResourceId::3599",
+            "name": "hdr_color",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "taa-input-0.raw",
+            "sha256": "799970fc64cc850351307405c5aabf1c11864fe2638f11491565bc9cdee2e069"
+          },
+          {
+            "binding": 1,
+            "id": "ResourceId::7292",
+            "name": "deferred_depth",
+            "format": "D32",
+            "size": [
+              691,
+              343
+            ],
+            "file": "taa-input-1.raw",
+            "sha256": "6e4ca96b6ead9a58fdab923d81fb8265f05a7ae9f9dbb2a647b892db99ad674f"
+          },
+          {
+            "binding": 2,
+            "id": "ResourceId::7372",
+            "name": "taa_history_1",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "taa-input-2.raw",
+            "sha256": "085cb1fc878eebd7cadabf4186b195412656b8380493c5900a81e6b3e85f99e3"
+          }
+        ]
+      },
+      "dof": {
+        "event": 36638,
+        "draws": 1,
+        "outputs": [
+          {
+            "id": "ResourceId::7382",
+            "name": "dof_hdr",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "dof-0.raw",
+            "sha256": "161c66aeb3bbd54ac9437d2a6171793956a6711ae64b4a2478f80abea589a343"
+          }
+        ],
+        "depth_write": false,
+        "inputs": [
+          {
+            "binding": 0,
+            "id": "ResourceId::7368",
+            "name": "taa_history_0",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "dof-input-0.raw",
+            "sha256": "2254e6f3130644db9b9ee4eb1f1d37fb6349e317357978667ca2872124d784cf"
+          },
+          {
+            "binding": 1,
+            "id": "ResourceId::7292",
+            "name": "deferred_depth",
+            "format": "D32",
+            "size": [
+              691,
+              343
+            ],
+            "file": "dof-input-1.raw",
+            "sha256": "6e4ca96b6ead9a58fdab923d81fb8265f05a7ae9f9dbb2a647b892db99ad674f"
+          }
+        ]
+      },
+      "bloom": {
+        "event": 40486,
+        "draws": 1,
+        "outputs": [
+          {
+            "id": "ResourceId::3603",
+            "name": "bloom_d1",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              345,
+              171
+            ],
+            "file": "bloom-0.raw",
+            "sha256": "db2daf825bb6e695f5fb91a6eb56fba8ca7f1e74eba93394ce5f43ddc73c9b0b"
+          }
+        ],
+        "depth_write": false,
+        "inputs": [
+          {
+            "binding": 0,
+            "id": "ResourceId::7308",
+            "name": "deferred_blend_hdr",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "bloom-input-0.raw",
+            "sha256": "1541261a680f3bef6facc4f52f4df42cbd86f90812de96127ab89a49bf3b4a6e"
+          }
+        ]
+      },
+      "blend_copy": {
+        "event": 36653,
+        "draws": 1,
+        "outputs": [
+          {
+            "id": "ResourceId::7308",
+            "name": "deferred_blend_hdr",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "blend_copy-0.raw",
+            "sha256": "4a101538d37ca7bf66e929b23682cdb60361ee3694f883a74c80245291d69a13"
+          }
+        ],
+        "depth_write": false,
+        "depth": {
+          "id": "ResourceId::7292",
+          "name": "deferred_depth",
+          "format": "D32",
+          "size": [
+            691,
+            343
+          ]
+        },
+        "inputs": [
+          {
+            "binding": 0,
+            "id": "ResourceId::7382",
+            "name": "dof_hdr",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ]
+          }
+        ]
+      },
+      "composed": {
+        "event": 40471,
+        "draws": 343,
+        "outputs": [
+          {
+            "id": "ResourceId::7308",
+            "name": "deferred_blend_hdr",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "composed-0.raw",
+            "sha256": "1541261a680f3bef6facc4f52f4df42cbd86f90812de96127ab89a49bf3b4a6e"
+          }
+        ],
+        "depth_write": false,
+        "depth": {
+          "id": "ResourceId::7292",
+          "name": "deferred_depth",
+          "format": "D32",
+          "size": [
+            691,
+            343
+          ],
+          "file": "composed-depth.raw",
+          "sha256": "6e4ca96b6ead9a58fdab923d81fb8265f05a7ae9f9dbb2a647b892db99ad674f"
+        },
+        "inputs": []
+      },
+      "output": {
+        "event": 40660,
+        "draws": 1,
+        "outputs": [
+          {
+            "id": "ResourceId::3585",
+            "name": "ui_viewport",
+            "format": "B8G8R8A8_UNORM",
+            "size": [
+              691,
+              343
+            ],
+            "file": "output-0.raw",
+            "sha256": "ef269bf8f7d9b14b0e388328105b558f182bb311c3b36a3387c4464317ad4194"
+          }
+        ],
+        "depth_write": false,
+        "taa_history_after_post_sha256": "2254e6f3130644db9b9ee4eb1f1d37fb6349e317357978667ca2872124d784cf",
+        "inputs": [
+          {
+            "binding": 0,
+            "id": "ResourceId::3647",
+            "name": "bloom_composite",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              691,
+              343
+            ],
+            "file": "output-input-0.raw",
+            "sha256": "669fab7f13d4820e3ff5f910a9412f00e7cc98613edabefaeed828693feabc83"
+          }
+        ]
+      }
+    },
+    "coexist-reuse": {
+      "visibility": {
+        "event": 32904,
+        "draws": 1,
+        "outputs": [
+          {
+            "id": "ResourceId::9486",
+            "name": "ao_visibility",
+            "format": "R8G8B8A8_UNORM",
+            "size": [
+              960,
+              540
+            ],
+            "file": "visibility-0.raw",
+            "sha256": "f63fcf447baebf96d93968c453f2eab5baf457d51b5dca36dfcb13569cf422da"
+          }
+        ],
+        "depth_write": false,
+        "inputs": [
+          {
+            "binding": 0,
+            "id": "ResourceId::9461",
+            "name": "deferred_depth",
+            "format": "D32",
+            "size": [
+              960,
+              540
+            ]
+          },
+          {
+            "binding": 1,
+            "id": "ResourceId::9482",
+            "name": "ao_half_visibility",
+            "format": "R8G8B8A8_UNORM",
+            "size": [
+              480,
+              270
+            ]
+          }
+        ]
+      },
+      "records": {
+        "event": 32875,
+        "draws": 2411,
+        "outputs": [
+          {
+            "id": "ResourceId::9465",
+            "name": "opaque_surface",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              960,
+              540
+            ],
+            "file": "records-0.raw",
+            "sha256": "562b037e77102a10db9e7494a4305fb10dab88823db9b058a09a730309cb8f5b"
+          },
+          {
+            "id": "ResourceId::9469",
+            "name": "opaque_shading",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              960,
+              540
+            ],
+            "file": "records-1.raw",
+            "sha256": "2a62666627dafc46dbb0515312a57d1f25df9e9bc54ce17353934029c7d7c585"
+          },
+          {
+            "id": "ResourceId::9473",
+            "name": "opaque_payload",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              960,
+              540
+            ],
+            "file": "records-2.raw",
+            "sha256": "ab57f60230cc6d5162a980f1774512f905f0b098e467ce02078445dee2d9274f"
+          }
+        ],
+        "depth_write": true,
+        "depth": {
+          "id": "ResourceId::9461",
+          "name": "deferred_depth",
+          "format": "D32",
+          "size": [
+            960,
+            540
+          ],
+          "file": "records-depth.raw",
+          "sha256": "56c3f3536999f96735c00c89521dda70ec5316a999588a3db9c6e00d052b3a4a"
+        },
+        "inputs": []
+      },
+      "opaque": {
+        "event": 32929,
+        "draws": 1,
+        "outputs": [
+          {
+            "id": "ResourceId::8140",
+            "name": "hdr_color",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              960,
+              540
+            ],
+            "file": "opaque-0.raw",
+            "sha256": "973a8d66791a5e1638a512c93ff660637ece9ce36e2914af97c2a62fdbb35c8d"
+          }
+        ],
+        "depth_write": false,
+        "inputs": [
+          {
+            "binding": 0,
+            "id": "ResourceId::9465",
+            "name": "opaque_surface",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              960,
+              540
+            ]
+          },
+          {
+            "binding": 1,
+            "id": "ResourceId::9469",
+            "name": "opaque_shading",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              960,
+              540
+            ]
+          },
+          {
+            "binding": 2,
+            "id": "ResourceId::9473",
+            "name": "opaque_payload",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              960,
+              540
+            ]
+          },
+          {
+            "binding": 3,
+            "id": "ResourceId::9461",
+            "name": "deferred_depth",
+            "format": "D32",
+            "size": [
+              960,
+              540
+            ]
+          },
+          {
+            "binding": 4,
+            "id": "ResourceId::118",
+            "name": "shadow_map",
+            "format": "D32",
+            "size": [
+              1024,
+              1024
+            ]
+          },
+          {
+            "binding": 5,
+            "id": "ResourceId::3260",
+            "name": "environment_prefiltered",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              256,
+              256
+            ]
+          },
+          {
+            "binding": 6,
+            "id": "ResourceId::3264",
+            "name": "environment_dfg_lut",
+            "format": "R16G16_FLOAT",
+            "size": [
+              128,
+              128
+            ]
+          },
+          {
+            "binding": 7,
+            "id": "ResourceId::9486",
+            "name": "ao_visibility",
+            "format": "R8G8B8A8_UNORM",
+            "size": [
+              960,
+              540
+            ]
+          }
+        ]
+      },
+      "taa": {
+        "event": 32945,
+        "draws": 1,
+        "outputs": [
+          {
+            "id": "ResourceId::9506",
+            "name": "taa_history_1",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              960,
+              540
+            ],
+            "file": "taa-0.raw",
+            "sha256": "55994fee9dfd4f3359c9c92c70af87481f3ce8fd2df065724df7b196734dc6ff"
+          }
+        ],
+        "depth_write": false,
+        "inputs": [
+          {
+            "binding": 0,
+            "id": "ResourceId::8140",
+            "name": "hdr_color",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              960,
+              540
+            ]
+          },
+          {
+            "binding": 1,
+            "id": "ResourceId::9461",
+            "name": "deferred_depth",
+            "format": "D32",
+            "size": [
+              960,
+              540
+            ]
+          },
+          {
+            "binding": 2,
+            "id": "ResourceId::9502",
+            "name": "taa_history_0",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              960,
+              540
+            ]
+          }
+        ]
+      },
+      "dof": {
+        "event": 32960,
+        "draws": 1,
+        "outputs": [
+          {
+            "id": "ResourceId::9510",
+            "name": "dof_hdr",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              960,
+              540
+            ],
+            "file": "dof-0.raw",
+            "sha256": "d365669778f23d4b601fae287ba969cb32a995606c4705b7388405c6c60e8f83"
+          }
+        ],
+        "depth_write": false,
+        "inputs": [
+          {
+            "binding": 0,
+            "id": "ResourceId::9506",
+            "name": "taa_history_1",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              960,
+              540
+            ],
+            "file": "dof-input-0.raw",
+            "sha256": "55994fee9dfd4f3359c9c92c70af87481f3ce8fd2df065724df7b196734dc6ff"
+          },
+          {
+            "binding": 1,
+            "id": "ResourceId::9461",
+            "name": "deferred_depth",
+            "format": "D32",
+            "size": [
+              960,
+              540
+            ],
+            "file": "dof-input-1.raw",
+            "sha256": "56c3f3536999f96735c00c89521dda70ec5316a999588a3db9c6e00d052b3a4a"
+          }
+        ]
+      },
+      "blend_copy": {
+        "event": 32975,
+        "draws": 1,
+        "outputs": [
+          {
+            "id": "ResourceId::9477",
+            "name": "deferred_blend_hdr",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              960,
+              540
+            ],
+            "file": "blend_copy-0.raw",
+            "sha256": "996af4d800ca5cd4071c8e13d17f647205a5d8e23e827526175a479f7a76cd71"
+          }
+        ],
+        "depth_write": false,
+        "depth": {
+          "id": "ResourceId::9461",
+          "name": "deferred_depth",
+          "format": "D32",
+          "size": [
+            960,
+            540
+          ]
+        },
+        "inputs": [
+          {
+            "binding": 0,
+            "id": "ResourceId::9510",
+            "name": "dof_hdr",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              960,
+              540
+            ]
+          }
+        ]
+      },
+      "composed": {
+        "event": 36793,
+        "draws": 343,
+        "outputs": [
+          {
+            "id": "ResourceId::9477",
+            "name": "deferred_blend_hdr",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              960,
+              540
+            ],
+            "file": "composed-0.raw",
+            "sha256": "d6d85fc39abd7cb02d26bfae28abba43bb1ded18507628df6b44f154d8f3b23e"
+          }
+        ],
+        "depth_write": false,
+        "depth": {
+          "id": "ResourceId::9461",
+          "name": "deferred_depth",
+          "format": "D32",
+          "size": [
+            960,
+            540
+          ],
+          "file": "composed-depth.raw",
+          "sha256": "56c3f3536999f96735c00c89521dda70ec5316a999588a3db9c6e00d052b3a4a"
+        },
+        "inputs": []
+      },
+      "output": {
+        "event": 36808,
+        "draws": 1,
+        "outputs": [
+          {
+            "id": "ResourceId::8116",
+            "name": "Swapchain Image 8116",
+            "format": "B8G8R8A8_UNORM",
+            "size": [
+              960,
+              540
+            ],
+            "file": "output-0.raw",
+            "sha256": "7df864bf851ffce7b8f8fb7e768e4adae845bbd99daeeed3c2d88645bdca5fdc"
+          }
+        ],
+        "depth_write": false,
+        "inputs": [
+          {
+            "binding": 0,
+            "id": "ResourceId::9477",
+            "name": "deferred_blend_hdr",
+            "format": "R16G16B16A16_FLOAT",
+            "size": [
+              960,
+              540
+            ],
+            "file": "output-input-0.raw",
+            "sha256": "d6d85fc39abd7cb02d26bfae28abba43bb1ded18507628df6b44f154d8f3b23e"
+          }
+        ]
+      }
+    }
+  }
+}

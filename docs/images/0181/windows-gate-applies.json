@@ -1,0 +1,1 @@
+{"applies":true,"matched":["src/renderer/src/renderer.cpp","src/runtime/include/atlantis/runtime/runtime_application.h","src/runtime/src/deferred_frame.cpp","src/runtime/src/frame_capture.cpp","src/runtime/src/runtime_application.cpp"]}

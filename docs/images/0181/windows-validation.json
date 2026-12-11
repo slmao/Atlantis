@@ -1,0 +1,106 @@
+{
+  "1080p_pressure": {
+    "log": "C:/atl181-evidence/production/coexist-packed/runtime.log",
+    "validation_layer_present": true,
+    "validation_messages": [],
+    "detail": [
+      "Deferred DoF preparation dof_bytes=15794176 peak_bytes=136691744 reason=ready",
+      "Deferred live allocations gross_bytes=136691744 peak_bytes=136691744 ordinary_depth_bytes=8060944 sampled_depth_bytes=8060944 opaque_sets=239",
+      "DoF path view=live route=deferred requested=on effective=active reason=active dof_bytes=15794176",
+      "Deferred DoF resize peak_bytes=136691744 retained_bytes=120897568 new_depth_bytes=9240592",
+      "Deferred DoF preparation dof_bytes=16809984 peak_bytes=147701792 reason=ready",
+      "Deferred live allocations gross_bytes=147701792 peak_bytes=147701792 ordinary_depth_bytes=9240592 sampled_depth_bytes=9240592 opaque_sets=239",
+      "Render path view=live extent=1920x1080 requested=deferred effective=deferred reason=admitted extra_bytes=138461200",
+      "DoF path view=live route=deferred requested=on effective=active reason=active dof_bytes=16809984",
+      "Deferred capture declined reason=budget peak_bytes=142865584 live_bytes=138461200",
+      "Deferred DoF resize peak_bytes=147701792 retained_bytes=130891808 new_depth_bytes=9240592",
+      "DoF path view=live route=forward requested=on effective=active reason=active dof_bytes=16809984",
+      "Deferred DoF preparation dof_bytes=2375680 peak_bytes=20987936 reason=ready",
+      "Deferred live allocations gross_bytes=20987936 peak_bytes=20987936 ordinary_depth_bytes=1376272 sampled_depth_bytes=1376272 opaque_sets=239",
+      "DoF path view=live route=deferred requested=on effective=active reason=active dof_bytes=2375680",
+      "DoF path view=capture route=deferred requested=on effective=active reason=active dof_bytes=2375680",
+      "Deferred capture allocations peak_bytes=42628304 live_bytes=19611664 composed_bytes=42628304"
+    ]
+  },
+  "filtered_cold_capture": {
+    "log": "C:/atl181-evidence/production/coexist-motion-d1/runtime.log",
+    "validation_layer_present": true,
+    "validation_messages": [],
+    "detail": [
+      "Deferred DoF preparation dof_bytes=15794176 peak_bytes=136691744 reason=ready",
+      "Deferred live allocations gross_bytes=136691744 peak_bytes=136691744 ordinary_depth_bytes=8060944 sampled_depth_bytes=8060944 opaque_sets=236",
+      "DoF path view=live route=deferred requested=on effective=active reason=active dof_bytes=15794176",
+      "Deferred DoF resize peak_bytes=136691744 retained_bytes=120897568 new_depth_bytes=1376272",
+      "Deferred DoF preparation dof_bytes=2375680 peak_bytes=112836624 reason=ready",
+      "Deferred live allocations gross_bytes=20987936 peak_bytes=112836624 ordinary_depth_bytes=1376272 sampled_depth_bytes=1376272 opaque_sets=236",
+      "DoF path view=live route=deferred requested=on effective=active reason=active dof_bytes=2375680",
+      "DoF path view=capture route=deferred requested=on effective=active reason=active dof_bytes=2375680",
+      "Deferred capture allocations peak_bytes=46609104 live_bytes=19611664 composed_bytes=46609104"
+    ]
+  },
+  "main_depth_cold_capture": {
+    "log": "C:/atl181-evidence/production/coexist-reuse/runtime.log",
+    "validation_layer_present": true,
+    "validation_messages": [],
+    "detail": [
+      "Deferred DoF preparation dof_bytes=15794176 peak_bytes=128630800 reason=ready",
+      "Deferred live allocations gross_bytes=128630800 peak_bytes=128630800 ordinary_depth_bytes=8060944 sampled_depth_bytes=8060944 opaque_sets=219",
+      "DoF path view=live route=deferred requested=on effective=active reason=active dof_bytes=15794176",
+      "Deferred DoF resize peak_bytes=128630800 retained_bytes=112836624 new_depth_bytes=2818064",
+      "Deferred DoF preparation dof_bytes=4751360 peak_bytes=104775680 reason=ready",
+      "Deferred live allocations gross_bytes=39518224 peak_bytes=104775680 ordinary_depth_bytes=2818064 sampled_depth_bytes=2818064 opaque_sets=219",
+      "DoF path view=live route=deferred requested=on effective=active reason=active dof_bytes=4751360",
+      "DoF path view=capture route=deferred requested=on effective=active reason=active dof_bytes=4751360",
+      "Deferred capture allocations peak_bytes=75871408 live_bytes=36700160 composed_bytes=75871408"
+    ]
+  },
+  "injected_gather_failure": {
+    "log": "C:/atl181-evidence/headless-final.log",
+    "validation_layer_present": true,
+    "validation_messages": [],
+    "detail": [
+      "Deferred live allocations gross_bytes=2408464 peak_bytes=2408464 ordinary_depth_bytes=0 sampled_depth_bytes=589840 opaque_sets=1",
+      "Deferred live allocations gross_bytes=2408464 peak_bytes=2408464 ordinary_depth_bytes=0 sampled_depth_bytes=589840 opaque_sets=1",
+      "Deferred live allocations gross_bytes=3620880 peak_bytes=3620880 ordinary_depth_bytes=0 sampled_depth_bytes=589840 opaque_sets=1",
+      "Deferred live allocations gross_bytes=3620880 peak_bytes=4210720 ordinary_depth_bytes=589840 sampled_depth_bytes=589840 opaque_sets=1",
+      "Deferred DoF preparation dof_bytes=606208 peak_bytes=4227088 reason=ready",
+      "Deferred live allocations gross_bytes=4227088 peak_bytes=4227088 ordinary_depth_bytes=0 sampled_depth_bytes=589840 opaque_sets=1",
+      "Deferred DoF preparation dof_bytes=0 peak_bytes=4227088 reason=dof-pipeline",
+      "Deferred DoF preparation dof_bytes=606208 peak_bytes=4227088 reason=ready",
+      "Deferred live allocations gross_bytes=4227088 peak_bytes=4227088 ordinary_depth_bytes=0 sampled_depth_bytes=589840 opaque_sets=1"
+    ]
+  },
+  "isolated_success_and_forced_refusal": {
+    "log": "C:/atl181-evidence/isolation-final.log",
+    "validation_layer_present": true,
+    "validation_messages": [],
+    "detail": [
+      "Deferred DoF preparation dof_bytes=4751360 peak_bytes=21823504 reason=ready",
+      "Deferred live allocations gross_bytes=21823504 peak_bytes=21823504 ordinary_depth_bytes=2818064 sampled_depth_bytes=2818064 opaque_sets=4",
+      "DoF path view=live route=deferred requested=on effective=active reason=active dof_bytes=4751360",
+      "Deferred DoF preparation dof_bytes=4751360 peak_bytes=31326224 reason=ready",
+      "Deferred live allocations gross_bytes=31326224 peak_bytes=31326224 ordinary_depth_bytes=2818064 sampled_depth_bytes=2818064 opaque_sets=4",
+      "DoF path view=live route=deferred requested=on effective=active reason=active dof_bytes=4751360",
+      "Deferred DoF preparation dof_bytes=4751360 peak_bytes=28508160 reason=ready",
+      "Deferred live allocations gross_bytes=21823504 peak_bytes=28508160 ordinary_depth_bytes=2818064 sampled_depth_bytes=2818064 opaque_sets=4",
+      "DoF path view=live route=deferred requested=on effective=active reason=active dof_bytes=4751360",
+      "Deferred DoF preparation dof_bytes=4751360 peak_bytes=31326224 reason=ready",
+      "Deferred live allocations gross_bytes=31326224 peak_bytes=31326224 ordinary_depth_bytes=2818064 sampled_depth_bytes=2818064 opaque_sets=4",
+      "DoF path view=live route=deferred requested=on effective=active reason=active dof_bytes=4751360",
+      "DoF path view=capture route=deferred requested=on effective=active reason=active dof_bytes=2375680 dof_depth_bytes=0",
+      "Deferred capture allocations peak_bytes=46167216 live_bytes=28508160 composed_bytes=46167216",
+      "Deferred capture declined reason=capture-camera peak_bytes=150994944 live_bytes=150994944"
+    ]
+  },
+  "baseline_unchanged_shader_text_test": {
+    "candidate": "C:/atl181-evidence/renderer.log",
+    "baseline": "C:/atl180-evidence/atlantis_renderer_tests.log",
+    "matching": "49 of 50 suites, six cofactor shader-source spelling assertions fail on both commits. The source inputs to those assertions are unchanged by 0181."
+  },
+  "result_counts": {
+    "headless_refusal_reentry": 204,
+    "isolated_history_and_viewport": 65,
+    "image_regression_passed": 159,
+    "image_regression_skipped": 1
+  }
+}

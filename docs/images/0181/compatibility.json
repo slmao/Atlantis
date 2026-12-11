@@ -1,0 +1,52 @@
+{
+  "fallback-ssgi": {
+    "hash": "8711d6da6bd592ac233f4afd0c7e49845f831d240713e5486f7758af320bda7c",
+    "capture": "C:\\atl181-evidence\\production\\retest-fallback-ssgi\\still.png",
+    "log": "C:\\atl181-evidence\\production\\retest-fallback-ssgi\\runtime.log",
+    "before_compatibility_receipt_fix": "8711d6da6bd592ac233f4afd0c7e49845f831d240713e5486f7758af320bda7c",
+    "same_pixels_before_fix": true,
+    "matches_absent_off": false,
+    "relevant_routes": [
+      "Render path view=capture extent=691x343 requested=deferred effective=forward reason=effect-ssgi extra_bytes=17659056",
+      "DoF path view=capture route=forward requested=on effective=active reason=active dof_bytes=4751360 dof_depth_bytes=1376272",
+      "Deferred capture allocations peak_bytes=17659056 live_bytes=4751360 composed_bytes=17659056"
+    ]
+  },
+  "fallback-planar": {
+    "hash": "aadd7e2b54deb3e06f63447c1182b68bf9bc570373b6731f9706242811bfb8b8",
+    "capture": "C:\\atl181-evidence\\production\\retest-fallback-planar\\still.png",
+    "log": "C:\\atl181-evidence\\production\\retest-fallback-planar\\runtime.log",
+    "before_compatibility_receipt_fix": "aadd7e2b54deb3e06f63447c1182b68bf9bc570373b6731f9706242811bfb8b8",
+    "same_pixels_before_fix": true,
+    "matches_absent_off": false,
+    "relevant_routes": [
+      "Render path view=capture extent=691x343 requested=deferred effective=forward reason=effect-planar extra_bytes=19035328",
+      "DoF path view=capture route=forward requested=on effective=active reason=active dof_bytes=4751360 dof_depth_bytes=1376272",
+      "Deferred capture allocations peak_bytes=19035328 live_bytes=6127632 composed_bytes=19035328"
+    ]
+  },
+  "zero-radius": {
+    "hash": "15ba801606c51697e9238fee716db38d3783800e72122a11b626e144b0619a18",
+    "capture": "C:\\atl181-evidence\\production\\retest-zero-radius\\still.png",
+    "log": "C:\\atl181-evidence\\production\\retest-zero-radius\\runtime.log",
+    "before_compatibility_receipt_fix": "15ba801606c51697e9238fee716db38d3783800e72122a11b626e144b0619a18",
+    "same_pixels_before_fix": true,
+    "matches_absent_off": true,
+    "relevant_routes": [
+      "Render path view=capture extent=691x343 requested=deferred effective=deferred reason=admitted extra_bytes=27161776",
+      "Deferred capture allocations peak_bytes=27161776 live_bytes=9502720 composed_bytes=27161776"
+    ]
+  },
+  "explicit-off": {
+    "hash": "15ba801606c51697e9238fee716db38d3783800e72122a11b626e144b0619a18",
+    "capture": "C:\\atl181-evidence\\production\\retest-explicit-off\\still.png",
+    "log": "C:\\atl181-evidence\\production\\retest-explicit-off\\runtime.log",
+    "before_compatibility_receipt_fix": "15ba801606c51697e9238fee716db38d3783800e72122a11b626e144b0619a18",
+    "same_pixels_before_fix": true,
+    "matches_absent_off": true,
+    "relevant_routes": [
+      "Render path view=capture extent=691x343 requested=deferred effective=deferred reason=admitted extra_bytes=27161776",
+      "Deferred capture allocations peak_bytes=27161776 live_bytes=9502720 composed_bytes=27161776"
+    ]
+  }
+}
