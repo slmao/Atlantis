@@ -1521,10 +1521,12 @@ void RuntimeApplication::performPendingSceneReload() {
     lifecycle_.markFailed();
     return;
   }
+  deferredFallbackDepthBytes_ = std::max(deferredFallbackDepthBytes_, deferredLive_.depthBytes);
   deferredLive_.ao.retire();
   deferredLive_ = {};
   deferredKey_.reset();
   deferredLiveBytes_ = 0;
+  depthOfField_ = {};
 #endif
 
   // The swap: the World and its access together, every open connection
@@ -1954,26 +1956,35 @@ std::unique_ptr<rhi::Pipeline> RuntimeApplication::createFullscreenHdrPipeline(
 std::optional<renderer::DepthOfFieldInput> RuntimeApplication::prepareDepthOfField(
     DepthOfFieldResources& resources, std::unique_ptr<rhi::Texture>& depth, rhi::Extent2D extent,
     const world::CameraDepthOfField& lens, const CameraMatrices& camera,
-    std::span<const renderer::DrawItem> items, bool existingBlendTarget, bool retainPreparedTargets) {
+    std::span<const renderer::DrawItem> items, bool existingBlendTarget, bool retainPreparedTargets,
+    rhi::AllocationLimit* allocation) {
   if (resources.extent != extent) {
     resources = {};
     resources.extent = extent;
   }
   if (resources.unavailable) return std::nullopt;
-  const auto fallback = [&]() -> std::optional<renderer::DepthOfFieldInput> {
+  const auto fallback = [&](std::string_view refusal) -> std::optional<renderer::DepthOfFieldInput> {
     // Independent capture preflights several serial submissions. Earlier
     // views may already borrow these targets even if a later one is refused.
-    if (!retainPreparedTargets) resources = {.extent = extent};
+    if (!retainPreparedTargets) {
+      resources = {};
+      resources.extent = extent;
+    }
     resources.unavailable = true;
-    ATLANTIS_LOG_WARN("Depth of field unavailable for {}x{}; preserving the current camera render path",
-                      extent.width, extent.height);
+    resources.refusal = refusal;
+    ATLANTIS_LOG_WARN("Depth of field unavailable for {}x{}: {}", extent.width, extent.height, refusal);
     return std::nullopt;
+  };
+  const auto charge = [&] {
+    if (!allocation) return std::uint64_t{0};
+    allocation->maxBytes -= allocation->committedBytes;
+    return allocation->committedBytes;
   };
   const auto parent = localShadowShaderDirectory_.parent_path();
   if (!depthOfFieldGather_) {
     depthOfFieldGather_ = createFullscreenHdrPipeline(parent / "depth_of_field/depth_of_field",
         "depth_of_field", 2, sizeof(renderer::DepthOfFieldConstants), false);
-    if (!depthOfFieldGather_) return fallback();
+    if (!depthOfFieldGather_) return fallback("dof-pipeline");
   }
   const bool needsBlendTarget = !existingBlendTarget && std::ranges::any_of(items, [](const auto& item) {
     return item.material->alphaMode() == renderer::MaterialAlphaMode::Blend;
@@ -1981,23 +1992,35 @@ std::optional<renderer::DepthOfFieldInput> RuntimeApplication::prepareDepthOfFie
   if (needsBlendTarget && !temporalComposite_) {
     temporalComposite_ = createFullscreenHdrPipeline(parent / "temporal_antialiasing/taa_composite",
                                                       "taa_composite", 1, 0, true);
-    if (!temporalComposite_) return fallback();
+    if (!temporalComposite_) return fallback("dof-copy-pipeline");
   }
   if (!resources.color) {
-    auto result = device_->createHdrColorTarget({.extent = extent, .debugName = ATL_DEBUG_NAME("dof_hdr")});
-    if (result.isErr()) return fallback();
+    auto result = device_->createHdrColorTarget({.extent = extent, .debugName = ATL_DEBUG_NAME("dof_hdr"),
+                                                .allocation = allocation});
+    if (result.isErr())
+      return fallback(result.error() == rhi::HdrColorTargetCreateError::BudgetExceeded ? "dof-budget" : "dof-hdr");
+    resources.colorBytes = charge();
     resources.color = std::move(result.value());
   }
   if (!needsBlendTarget) {
-    if (!retainPreparedTargets) resources.continuation.reset();
+    if (!retainPreparedTargets) {
+      resources.continuation.reset();
+      resources.continuationBytes = 0;
+    }
   } else if (!resources.continuation) {
-    auto result = device_->createHdrColorTarget({.extent = extent, .debugName = ATL_DEBUG_NAME("dof_composition")});
-    if (result.isErr()) return fallback();
+    auto result = device_->createHdrColorTarget({.extent = extent, .debugName = ATL_DEBUG_NAME("dof_composition"),
+                                                .allocation = allocation});
+    if (result.isErr())
+      return fallback(result.error() == rhi::HdrColorTargetCreateError::BudgetExceeded ? "dof-budget" : "dof-composition");
+    resources.continuationBytes = charge();
     resources.continuation = std::move(result.value());
   }
   if (!depth || !depth->isSampleable()) {
-    auto sampled = device_->createTexture({.extent = extent, .sampled = true, .debugName = ATL_DEBUG_NAME("dof_depth")});
-    if (sampled.isErr()) return fallback();
+    auto sampled = device_->createTexture({.extent = extent, .sampled = true, .debugName = ATL_DEBUG_NAME("dof_depth"),
+                                           .allocation = allocation});
+    if (sampled.isErr())
+      return fallback(sampled.error() == rhi::TextureCreateError::BudgetExceeded ? "dof-budget" : "dof-depth");
+    resources.depthBytes = charge();
     depth = std::move(sampled.value());
   }
   return renderer::DepthOfFieldInput{*resources.color, *depthOfFieldGather_, *shadowMapSampler_,
@@ -2710,6 +2733,17 @@ void RuntimeApplication::runFrame() {
   if (!lastSeenExtent_.has_value() || !(currentExtent == *lastSeenExtent_)) {
 #ifdef ATLANTIS_DEFERRED_FRAME
     rhi::AllocationLimit ordinaryDepthLimit{UINT64_MAX};
+    const bool retiresDeferredDof = deferredLive_.resolve && depthOfField_.colorBytes != 0;
+    std::uint64_t beforeResizeBytes = 0;
+    std::uint64_t retainedResizeBytes = 0;
+    if (retiresDeferredDof) {
+      beforeResizeBytes = deferredLiveBytes_ + std::min(ordinaryDepthBytes_, deferredLive_.depthBytes);
+      // Presentation acquisition settled work using the old gather output.
+      deferredLiveBytes_ -= depthOfField_.colorBytes;
+      retainedResizeBytes = beforeResizeBytes - depthOfField_.colorBytes;
+      depthOfField_ = {};
+      ordinaryDepthLimit.maxBytes = kDeferredPeakBudget - retainedResizeBytes;
+    }
 #endif
     auto newTextureResult = device_->createTexture(
         {.extent = currentExtent, .format = DepthFormat::D32Sfloat, .debugName = ATL_DEBUG_NAME("depth")
@@ -2717,6 +2751,13 @@ void RuntimeApplication::runFrame() {
          , .allocation = renderPathRequest_ == RenderPath::Deferred ? &ordinaryDepthLimit : nullptr
 #endif
         });
+#ifdef ATLANTIS_DEFERRED_FRAME
+    if (retiresDeferredDof) {
+      const auto peak = std::max(beforeResizeBytes, retainedResizeBytes + ordinaryDepthLimit.committedBytes);
+      ATLANTIS_LOG_INFO("Deferred DoF resize peak_bytes={} retained_bytes={} new_depth_bytes={}",
+                        peak, retainedResizeBytes, ordinaryDepthLimit.committedBytes);
+    }
+#endif
     auto newHdrColorTargetResult = device_->createHdrColorTarget({.extent = currentExtent, .debugName = ATL_DEBUG_NAME("hdr_color")});
     // Plan 0044 P9: the bloom targets follow the HDR target's extent,
     // under the same all-or-nothing adoption -- only when the scene wants
@@ -2745,6 +2786,7 @@ void RuntimeApplication::runFrame() {
       depthTexture_ = std::move(newTextureResult.value());
 #ifdef ATLANTIS_DEFERRED_FRAME
       ordinaryDepthBytes_ = ordinaryDepthLimit.committedBytes;
+      deferredFallbackDepthBytes_ = 0;
 #endif
       hdrColorTarget_ = std::move(newHdrColorTargetResult.value());
       if (newBloomTargetsResult.has_value()) {
@@ -3269,6 +3311,7 @@ void RuntimeApplication::runFrame() {
   std::optional<renderer::TemporalAntialiasingInput> temporal;
   std::array<float, 2> jitter{};
   std::uint64_t content = 0;
+  const bool wantsDof = cameraComponent.depthOfField.active();
   if (cameraComponent.temporalAntialiasing) {
     bool ready = false;
 #ifdef ATLANTIS_DEFERRED_FRAME
@@ -3285,13 +3328,17 @@ void RuntimeApplication::runFrame() {
       rhi::AllocationLimit fallbackBudget{};
       if (renderPathRequest_ == RenderPath::Deferred) {
         const auto retained = temporal_.extent == currentExtent
-            ? temporal_.historyBytes + temporal_.compositionBytes + temporal_.depthBytes : 0;
-        const auto live = retained + ambientOcclusion_.allocationBytes;
+            ? temporal_.historyBytes + temporal_.compositionBytes : 0;
+        const auto live = retained + ambientOcclusion_.allocationBytes + deferredFallbackDepthBytes_ +
+            depthOfField_.colorBytes + depthOfField_.continuationBytes;
         fallbackBudget.maxBytes = kDeferredPeakBudget - std::min(live, kDeferredPeakBudget);
         limit = &fallbackBudget;
       }
 #endif
       ready = prepareTemporalResources(temporal_, depthTexture_, currentExtent, blend, limit);
+#ifdef ATLANTIS_DEFERRED_FRAME
+      if (limit) deferredFallbackDepthBytes_ = std::max(deferredFallbackDepthBytes_, temporal_.depthBytes);
+#endif
     }
     if (ready) {
       content = temporalContent(drawItems, frameLighting, shadowDepthOffset, *fogData);
@@ -3317,9 +3364,9 @@ void RuntimeApplication::runFrame() {
     temporal_ = {};
   }
 #ifdef ATLANTIS_DEFERRED_FRAME
-  const auto fallbackAoRoom = cameraComponent.temporalAntialiasing && !deferredFrame
-      ? kDeferredPeakBudget - temporal_.historyBytes - temporal_.compositionBytes - temporal_.depthBytes
-      : kDeferredPeakBudget;
+  const auto retainedEffects = !deferredFrame ? temporal_.historyBytes + temporal_.compositionBytes +
+      deferredFallbackDepthBytes_ + depthOfField_.colorBytes + depthOfField_.continuationBytes : 0;
+  const auto fallbackAoRoom = kDeferredPeakBudget - std::min(retainedEffects, kDeferredPeakBudget);
   bool changedTemporalAo = false;
 #endif
   auto ao = cameraComponent.ambientOcclusion
@@ -3386,11 +3433,37 @@ void RuntimeApplication::runFrame() {
     if (ao) ao->constants.projectionOffset = offset;
     if (diffuseGi) diffuseGi->constants.projection.projectionOffset = offset;
   }
-  const bool wantsDof = cameraComponent.depthOfField.active();
+  bool existingBlendTarget = temporal && temporal->composition;
+  rhi::AllocationLimit* dofLimit = nullptr;
+#ifdef ATLANTIS_DEFERRED_FRAME
+  rhi::AllocationLimit fallbackDofBudget{};
+  if (wantsDof && renderPathRequest_ == RenderPath::Deferred) {
+    if (deferredFrame) {
+      existingBlendTarget = true;
+    } else {
+      const auto live = retainedEffects + ambientOcclusion_.allocationBytes;
+      fallbackDofBudget.maxBytes = kDeferredPeakBudget - std::min(live, kDeferredPeakBudget);
+      dofLimit = &fallbackDofBudget;
+    }
+  }
+#endif
   const auto dof = wantsDof
       ? prepareDepthOfField(depthOfField_, depthTexture_, currentExtent, cameraComponent.depthOfField,
-                            beautyCamera, drawItems, temporal && temporal->composition)
+                            beautyCamera, drawItems, existingBlendTarget, false, dofLimit)
       : std::nullopt;
+#ifdef ATLANTIS_DEFERRED_FRAME
+  if (dofLimit) deferredFallbackDepthBytes_ = std::max(deferredFallbackDepthBytes_, depthOfField_.depthBytes);
+  if (renderPathRequest_ == RenderPath::Deferred) {
+    const auto disposition = dof ? std::string_view{"active"} :
+        wantsDof ? depthOfField_.refusal : std::string_view{"off"};
+    if (liveDofDisposition_ != disposition) {
+      ATLANTIS_LOG_INFO("DoF path view=live route={} requested={} effective={} reason={} dof_bytes={}",
+          deferredFrame ? "deferred" : "forward", wantsDof ? "on" : "off", dof ? "active" : "off",
+          disposition, depthOfField_.colorBytes + depthOfField_.continuationBytes);
+      liveDofDisposition_ = disposition;
+    }
+  }
+#endif
   if (!wantsDof && (depthOfField_.color || depthOfField_.unavailable))
     depthOfField_ = {};
   if (!temporal && !diffuseGi && !dof && depthTexture_->isSampleable()
@@ -3402,7 +3475,12 @@ void RuntimeApplication::runFrame() {
 #endif
      ) {
     auto ordinary = device_->createTexture({.extent = currentExtent, .debugName = ATL_DEBUG_NAME("scene_depth")});
-    if (ordinary.isOk()) depthTexture_ = std::move(ordinary.value());
+    if (ordinary.isOk()) {
+      depthTexture_ = std::move(ordinary.value());
+#ifdef ATLANTIS_DEFERRED_FRAME
+      deferredFallbackDepthBytes_ = 0;
+#endif
+    }
   }
 
   std::optional<renderer::PlanarReflectionInput> planar;

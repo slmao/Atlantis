@@ -330,7 +330,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
   scratch->substitutedMaterial = std::move(substitutedMaterial);
   const auto temporalResolveNeeded = [&](const world::Camera& settings) {
 #ifdef ATLANTIS_DEFERRED_FRAME
-    if (sceneScreenshot && !settings.screenSpaceDiffuseGi && !settings.depthOfField.active() && !planarReceiver_)
+    if (sceneScreenshot && !settings.screenSpaceDiffuseGi && !planarReceiver_)
       return false;
 #endif
     return settings.temporalAntialiasing;
@@ -338,10 +338,11 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
 #ifdef ATLANTIS_DEFERRED_FRAME
   constexpr auto peakBudget = kDeferredPeakBudget;
   const auto liveAoBytes = ambientOcclusion_.halfImage ? ambientOcclusion_.allocationBytes : 0;
-  const auto liveForwardTaaBytes = deferredLive_.resolve ? 0 :
-      temporal_.historyBytes + temporal_.compositionBytes + temporal_.depthBytes;
-  const auto liveBytes = deferredLiveBytes_ + liveAoBytes + liveForwardTaaBytes;
-  std::uint64_t remaining = peakBudget - liveBytes;
+  const auto liveForwardEffects = deferredLive_.resolve ? 0 :
+      temporal_.historyBytes + temporal_.compositionBytes + deferredFallbackDepthBytes_ +
+      depthOfField_.colorBytes + depthOfField_.continuationBytes;
+  const auto liveBytes = deferredLiveBytes_ + liveAoBytes + liveForwardEffects;
+  std::uint64_t remaining = peakBudget - std::min(liveBytes, peakBudget);
   rhi::AllocationLimit scratchLimit{remaining};
   auto* const limit = sceneScreenshot ? &scratchLimit : nullptr;
   const auto charge = [&] {
@@ -378,31 +379,40 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
 #ifdef ATLANTIS_DEFERRED_FRAME
   std::string_view captureReason;
   DeferredAoDraws deferredAoDraws;
+  std::optional<renderer::DepthOfFieldInput> deferredDof;
+  std::string_view coldForwardDofRefusal;
   std::uint64_t peakObservedBytes = std::max(liveBytes, previousCapturePeak);
+  const auto scratchFailure = [&](std::string_view reason) {
+    if (sceneScreenshot && variants.front().camera.camera.depthOfField.active())
+      ATLANTIS_LOG_INFO("Deferred capture declined reason={} peak_bytes={} live_bytes={}",
+                        reason, std::max(peakObservedBytes, peakBudget - remaining), liveBytes);
+    return E::CaptureFailed;
+  };
   if (sceneScreenshot) {
     ATLANTIS_CHECK(variants.size() == 1);
     if (device_->waitIdle().isErr()) return E::CaptureFailed;
     auto uniform = device_->createBuffer({.purpose = rhi::BufferPurpose::Uniform, .sizeBytes = kCameraUniformBufferSizeBytes,
                                           .debugName = ATL_DEBUG_NAME("deferred_capture_camera"), .allocation = limit});
-    if (uniform.isErr()) return E::CaptureFailed;
+    if (uniform.isErr()) return scratchFailure("capture-camera");
     charge();
     auto shadowUniform = device_->createBuffer({.purpose = rhi::BufferPurpose::Uniform, .sizeBytes = sizeof(CameraMatrices),
                                                 .debugName = ATL_DEBUG_NAME("deferred_capture_shadow_uniform"), .allocation = limit});
-    if (shadowUniform.isErr()) return E::CaptureFailed;
+    if (shadowUniform.isErr()) return scratchFailure("capture-shadow-uniform");
     charge();
     auto shadow = device_->createShadowMap({.extent = {1024, 1024}, .debugName = ATL_DEBUG_NAME("deferred_capture_shadow"),
                                             .allocation = limit});
-    if (shadow.isErr()) return E::CaptureFailed;
+    if (shadow.isErr()) return scratchFailure("capture-shadow");
     charge();
     auto hdr = device_->createHdrColorTarget({.extent = extent, .debugName = ATL_DEBUG_NAME("deferred_capture_hdr"),
                                               .allocation = limit});
     if (hdr.isErr()) {
-      if (variants.front().camera.camera.temporalAntialiasing) {
+      if (variants.front().camera.camera.temporalAntialiasing &&
+          !variants.front().camera.camera.depthOfField.active()) {
         ATLANTIS_LOG_INFO("Deferred capture declined reason={} peak_bytes={} live_bytes={}",
             hdr.error() == rhi::HdrColorTargetCreateError::BudgetExceeded ? "budget" : "allocation-hdr",
             std::max(peakObservedBytes, peakBudget - remaining), liveBytes);
       }
-      return E::CaptureFailed;
+      return scratchFailure(hdr.error() == rhi::HdrColorTargetCreateError::BudgetExceeded ? "budget" : "allocation-hdr");
     }
     charge();
     scratch->camera = std::move(uniform.value());
@@ -448,6 +458,20 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
         classifyDeferredAo(deferredAoDraws, view.items, camera, (key & 2U) != 0);
       captureReason = buildDeferredTargets(candidate, extent, blend, key, remaining, true, deferredAoDraws.depthMode);
       peakObservedBytes = std::max(peakObservedBytes, peakBudget - remaining + candidate.imageBytes);
+      if (captureReason.empty() && view.camera.camera.depthOfField.active()) {
+        const auto room = std::min(kDeferredDofBudget, remaining - candidate.imageBytes);
+        rhi::AllocationLimit budget{room};
+        const auto prepared = prepareDepthOfField(scratch->dof, candidate.depth, extent, view.camera.camera.depthOfField,
+                                                  camera, view.items, true, false, &budget);
+        peakObservedBytes = std::max(peakObservedBytes, peakBudget - remaining + candidate.imageBytes + room - budget.maxBytes);
+        if (prepared) {
+          deferredDof.emplace(*prepared);
+          candidate.imageBytes += scratch->dof.colorBytes;
+        } else {
+          captureReason = scratch->dof.refusal;
+          scratch->dof = {};
+        }
+      }
       if (captureReason.empty()) scratch->deferred = std::move(candidate);
     }
   }
@@ -492,18 +516,32 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     if (scratch->deferred.resolve && !assignCaptureMaterials(variant, true)) {
       restoreCaptureMaterials(variant);
       scratch->captureMaterials.clear();
+      deferredDof.reset();
+      scratch->dof = {};
       scratch->deferred.ao.retire();
       scratch->deferred = {};
       captureReason = "variant-material";
     }
     if (!scratch->deferred.resolve && !assignCaptureMaterials(variant, false)) return E::CaptureFailed;
     const auto& cameraSettings = variant.camera.camera;
-    if (!scratch->deferred.resolve && cameraSettings.ambientOcclusion && !temporalResolveNeeded(cameraSettings) &&
-        !cameraSettings.screenSpaceDiffuseGi && !cameraSettings.depthOfField.active()) {
-      // The Forward fallback needs its ordinary depth even if AO cannot fit.
+    const bool coldForwardDof = !scratch->deferred.resolve && cameraSettings.depthOfField.active() &&
+        !cameraSettings.screenSpaceDiffuseGi && !planarReceiver_;
+    if (coldForwardDof) {
+      auto depth = device_->createTexture({.extent = extent, .sampled = true,
+          .debugName = ATL_DEBUG_NAME("deferred_capture_forward_dof_depth"), .allocation = limit});
+      if (depth.isOk()) {
+        charge();
+        scratch->depth = std::move(depth.value());
+      } else {
+        coldForwardDofRefusal = depth.error() == rhi::TextureCreateError::BudgetExceeded ? "dof-budget" : "dof-depth";
+      }
+    }
+    if (!scratch->deferred.resolve && !scratch->depth &&
+        (coldForwardDof || (cameraSettings.ambientOcclusion && !temporalResolveNeeded(cameraSettings) &&
+                           !cameraSettings.screenSpaceDiffuseGi && !cameraSettings.depthOfField.active()))) {
       auto depth = device_->createTexture({.extent = extent, .debugName = ATL_DEBUG_NAME("deferred_capture_forward_depth"),
                                           .allocation = limit});
-      if (depth.isErr()) return E::CaptureFailed;
+      if (depth.isErr()) return scratchFailure(depth.error() == rhi::TextureCreateError::BudgetExceeded ? "budget" : "capture-depth");
       charge();
       scratch->depth = std::move(depth.value());
     }
@@ -574,19 +612,6 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
       add(temporalResolve_.get());
       if (captureTemporal.composition) add(temporalComposite_.get());
     }
-    if (variant.camera.camera.depthOfField.active()) {
-      const auto index = static_cast<std::size_t>(&variant - variants.data());
-      // Capture variants submit serially and wait before the next write.
-      // Share targets so adding a comparison view does not duplicate HDR storage.
-      auto dof = prepareDepthOfField(scratch->dof, captureTemporalDepth, extent,
-          variant.camera.camera.depthOfField, camera, variant.items,
-          temporalReady && captureTemporal.composition, true);
-      if (dof) {
-        preparedDof[index].emplace(*dof);
-        add(&dof->gather);
-        add(dof->copy);
-      }
-    }
     if (variant.lighting.localShadowPointSlot) add(localShadowCaster_.get());
     PreparedAmbientOcclusion* ao = nullptr;
     if (variant.camera.camera.ambientOcclusion) {
@@ -615,6 +640,40 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
         add(prepared.input->cameraDepth);
         add(&prepared.input->evaluate);
         add(&prepared.input->resolve);
+      }
+    }
+    if (variant.camera.camera.depthOfField.active()) {
+      const auto index = static_cast<std::size_t>(&variant - variants.data());
+      auto& dof = preparedDof[index];
+#ifdef ATLANTIS_DEFERRED_FRAME
+      if (deferredDof) {
+        dof.emplace(*deferredDof);
+      } else if (sceneScreenshot && !variant.camera.camera.screenSpaceDiffuseGi && !planarReceiver_) {
+        if (coldForwardDofRefusal.empty()) {
+          rhi::AllocationLimit budget{remaining};
+          const auto prepared = prepareDepthOfField(scratch->dof, scratch->depth, extent,
+              variant.camera.camera.depthOfField, camera, variant.items, false, false, &budget);
+          peakObservedBytes = std::max(peakObservedBytes, peakBudget - budget.maxBytes);
+          if (prepared) {
+            remaining = budget.maxBytes;
+            limit->maxBytes = remaining;
+            dof.emplace(*prepared);
+          } else {
+            coldForwardDofRefusal = scratch->dof.refusal;
+          }
+        }
+      } else
+#endif
+      {
+        // Serial diagnostic variants share their prepared targets.
+        const auto prepared = prepareDepthOfField(scratch->dof, captureTemporalDepth, extent,
+            variant.camera.camera.depthOfField, camera, variant.items,
+            temporalReady && captureTemporal.composition, true);
+        if (prepared) dof.emplace(*prepared);
+      }
+      if (dof) {
+        add(&dof->gather);
+        add(dof->copy);
       }
     }
     PreparedDiffuseGi* gi = nullptr;
@@ -682,7 +741,8 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     lifecycle_.markFailed();
     return E::CaptureFailed;
   }
-  const bool hasDofDepth = std::ranges::any_of(preparedDof, [](const auto& input) { return input.has_value(); });
+  const bool hasDofDepth = captureTemporalDepth &&
+      std::ranges::any_of(preparedDof, [](const auto& input) { return input.has_value(); });
   auto readback = device_->createBuffer({.purpose = rhi::BufferPurpose::Readback, .sizeBytes = bytes});
   auto target = device_->createOffscreenTarget({.extent = extent, .format = *lastSeenFormat_});
   if (readback.isErr() || target.isErr()) return E::CaptureFailed;
@@ -696,7 +756,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     } else if (!hasDofDepth && !scratch->depth) {
       auto depth = device_->createTexture({.extent = extent, .debugName = ATL_DEBUG_NAME("deferred_capture_forward_depth"),
                                           .allocation = limit});
-      if (depth.isErr()) return E::CaptureFailed;
+      if (depth.isErr()) return scratchFailure(depth.error() == rhi::TextureCreateError::BudgetExceeded ? "budget" : "capture-depth");
       charge();
       scratch->depth = std::move(depth.value());
     }
@@ -759,6 +819,13 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
             scratch->deferred.resolve ? "deferred" : "forward",
             !temporalResolveNeeded(active.camera) || captureTemporal.history[0] ? "cold" : "off",
             captureTemporal.historyBytes);
+      }
+      if (active.camera.depthOfField.active()) {
+        const bool activeDof = !preparedDof.empty() && preparedDof[i].has_value();
+        ATLANTIS_LOG_INFO("DoF path view=capture route={} requested=on effective={} reason={} dof_bytes={}",
+            scratch->deferred.resolve ? "deferred" : "forward", activeDof ? "active" : "off",
+            activeDof ? std::string_view{"active"} : coldForwardDofRefusal.empty() ? scratch->dof.refusal : coldForwardDofRefusal,
+            scratch->dof.colorBytes + scratch->dof.continuationBytes);
       }
       ATLANTIS_LOG_INFO("Deferred capture allocations peak_bytes={} live_bytes={} composed_bytes={}",
                         std::max(peakObservedBytes, peakBudget - remaining), liveBytes, peakBudget - remaining);

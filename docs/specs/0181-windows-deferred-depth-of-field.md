@@ -1,10 +1,10 @@
 # Spec 0181 — Windows Deferred with camera depth of field
 
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Codex
 - **Created:** 2026-12-11
 - **Related Plan:** [Plan 0181](../plans/0181-windows-deferred-depth-of-field.md)
-- **Approval:** Pending joint human review
+- **Approval:** Atlantis maintainer, 2026-12-11, after design [PR #527](https://github.com/slmao/Atlantis/pull/527) merged. See Plan 0181 for the joint authorization.
 - **Related ADR:** [ADR 0228](../adr/0228-deferred-depth-of-field-composition-and-budget.md)
 
 ## Summary

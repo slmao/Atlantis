@@ -1,0 +1,70 @@
+{
+  "forward": {
+    "samples": {
+      "door": {
+        "opaque_edge_pct": -18.966500727752578,
+        "opaque_y_pct": -0.09511232980567996,
+        "composed_edge_pct": -18.966500727752578,
+        "composed_y_pct": -0.09511232980567996
+      },
+      "wall": {
+        "opaque_edge_pct": -23.145149888245086,
+        "opaque_y_pct": 0.020259145162304648,
+        "composed_edge_pct": -22.831501102440367,
+        "composed_y_pct": 0.01825488888280713
+      },
+      "paint": {
+        "opaque_edge_pct": -0.20137730780518392,
+        "opaque_y_pct": 0.029482463752272814,
+        "composed_edge_pct": -0.20137730780518392,
+        "composed_y_pct": 0.029482463752272814
+      },
+      "handlebar": {
+        "opaque_edge_pct": -16.09426574963635,
+        "opaque_y_pct": -0.11245886832529361,
+        "composed_edge_pct": -15.79191734830645,
+        "composed_y_pct": -0.1492802128193249
+      }
+    },
+    "focus_count": 1590,
+    "focus_changed": 0,
+    "highlight_equal": true,
+    "opaque_equal": true,
+    "depth_equal": true,
+    "sky_changed": 0
+  },
+  "deferred": {
+    "samples": {
+      "door": {
+        "opaque_edge_pct": -18.954083414769407,
+        "opaque_y_pct": -0.09588514754881317,
+        "composed_edge_pct": -18.954083414769407,
+        "composed_y_pct": -0.09588514754881317
+      },
+      "wall": {
+        "opaque_edge_pct": -23.133072099613027,
+        "opaque_y_pct": 0.02365915098945237,
+        "composed_edge_pct": -22.817292969827065,
+        "composed_y_pct": 0.02169144383996624
+      },
+      "paint": {
+        "opaque_edge_pct": -0.1977599688755327,
+        "opaque_y_pct": 0.02899743325266435,
+        "composed_edge_pct": -0.1977599688755327,
+        "composed_y_pct": 0.02899743325266435
+      },
+      "handlebar": {
+        "opaque_edge_pct": -16.09257674255251,
+        "opaque_y_pct": -0.11215289383682547,
+        "composed_edge_pct": -15.797774930796349,
+        "composed_y_pct": -0.1491981582717017
+      }
+    },
+    "focus_count": 1590,
+    "focus_changed": 0,
+    "highlight_equal": true,
+    "opaque_equal": true,
+    "depth_equal": true,
+    "sky_changed": 0
+  }
+}

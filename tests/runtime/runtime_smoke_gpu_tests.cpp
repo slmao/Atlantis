@@ -325,6 +325,23 @@ struct RuntimeSmokeTestAccess {
     REQUIRE(app.scene_->world.set(*app.scene_->activeCamera, settings).isOk());
   }
 
+  static void enableDepthOfField(RuntimeApplication& app) {
+    const auto camera = collectActiveCamera(*app.scene_);
+    REQUIRE(camera);
+    auto settings = camera->camera;
+    settings.depthOfField.mode = world::DepthOfFieldSwitch::On;
+    REQUIRE(app.scene_->world.set(*app.scene_->activeCamera, settings).isOk());
+  }
+
+  static void checkDeferredDepthOfField(const RuntimeApplication& app) {
+    REQUIRE(app.depthOfField_.color);
+    REQUIRE(app.depthTexture_->isSampleable());
+    CHECK(app.depthOfField_.colorBytes > 0);
+    CHECK(app.depthOfField_.depthBytes == 0);
+    CHECK_FALSE(app.depthOfField_.continuation);
+    CHECK(app.deferredLiveBytes_ <= RuntimeApplication::kDeferredPeakBudget);
+  }
+
   [[nodiscard]] static auto historyStamp(const RuntimeApplication& app) {
     REQUIRE(app.deferredLive_.resolve);
     REQUIRE(app.temporal_.valid);
@@ -352,7 +369,7 @@ struct RuntimeSmokeTestAccess {
 
   [[nodiscard]] static Readback drawHeadlessDeferredFixture(const BootstrapConfig& config,
                                                             bool expectDeferred, bool requestAo = false,
-                                                            bool requestTaa = false) {
+                                                            bool requestTaa = false, bool requestDof = false) {
     constexpr rhi::Extent2D extent{320, 180};
     constexpr auto format = rhi::Format::Rgba8Unorm;
     // Keep the platform session inactive. Use the same Runtime initialization
@@ -392,6 +409,10 @@ struct RuntimeSmokeTestAccess {
     auto cameraSettings = camera->camera;
     cameraSettings.ambientOcclusion = requestAo;
     cameraSettings.temporalAntialiasing = requestTaa;
+    if (requestDof) {
+      cameraSettings.depthOfField.mode = world::DepthOfFieldSwitch::On;
+      cameraSettings.depthOfField.focusDistance = 1000.0F;
+    }
     const bool useDeferred = app.renderPathRequest_ == RenderPath::Deferred &&
         app.prepareDeferredLive(cameraSettings, extent, items, 0, false, false, matrices.value());
     REQUIRE(useDeferred == expectDeferred);
@@ -409,6 +430,14 @@ struct RuntimeSmokeTestAccess {
       REQUIRE(app.depthTexture_->isSampleable());
       temporal.emplace(app.temporalInput(app.temporal_, matrices.value(),
           extractCameraWorldPosition(camera->worldMatrix)));
+    }
+    std::optional<renderer::DepthOfFieldInput> dof;
+    if (requestDof) {
+      checkDeferredDepthOfField(app);
+      const auto prepared = app.prepareDepthOfField(app.depthOfField_, app.depthTexture_, extent,
+                                                     cameraSettings.depthOfField, matrices.value(), items, true);
+      REQUIRE(prepared);
+      dof.emplace(*prepared);
     }
     std::optional<renderer::OpaqueProbeInput> deferred;
     if (useDeferred) {
@@ -432,12 +461,32 @@ struct RuntimeSmokeTestAccess {
         *app.fullscreenTriangleIndexBuffer_, *output.value(), *app.outputTransformSampler_,
         camera->camera.exposureCompensationEv, nullptr, nullptr, *app.shadowMap_, *app.shadowMapSampler_,
         *app.shadowCastPipeline_, *app.shadowLightSpaceBuffer_, {}, std::nullopt, nullptr, nullptr, nullptr,
-        nullptr, nullptr, temporal ? &*temporal : nullptr, nullptr, nullptr, nullptr, deferred ? &*deferred : nullptr);
+        nullptr, nullptr, temporal ? &*temporal : nullptr, nullptr, nullptr, dof ? &*dof : nullptr,
+        deferred ? &*deferred : nullptr);
     REQUIRE(app.device_->submit(std::move(commands.value()), color).isOk());
     REQUIRE(app.device_->waitIdle().isOk());
     CHECK_FALSE(app.windowHandle());
     auto captured = readTarget(app, color);
-    if (requestTaa) {
+    if (requestDof) {
+      auto gather = std::move(app.depthOfFieldGather_);
+      const auto shaderDirectory = app.localShadowShaderDirectory_;
+      app.localShadowShaderDirectory_ = shaderDirectory / "withheld" / "local_shadow";
+      ++app.sceneGeneration_;
+      CHECK_FALSE(app.prepareDeferredLive(cameraSettings, extent, items, 0, false, false, matrices.value()));
+      CHECK_FALSE(app.depthOfField_.color);
+      CHECK_FALSE(app.deferredLive_.records[0]);
+      CHECK_FALSE(app.temporal_.history[0]);
+      CHECK_FALSE(app.fallbackMaterial_->deferredPipeline());
+      REQUIRE(app.depthTexture_->isSampleable());
+      CHECK(app.deferredFallbackDepthBytes_ > 0);
+      app.localShadowShaderDirectory_ = shaderDirectory;
+      app.depthOfFieldGather_ = std::move(gather);
+      ++app.sceneGeneration_;
+      REQUIRE(app.prepareDeferredLive(cameraSettings, extent, items, 0, false, false, matrices.value()));
+      checkDeferredDepthOfField(app);
+      CHECK_FALSE(app.temporal_.valid);
+    }
+    if (requestTaa && !requestDof) {
       const auto candidateWithOneHistory = app.deferredLive_.imageBytes + app.temporal_.historyBytes / 2;
       cameraSettings.screenSpaceDiffuseGi = true;
       app.temporal_.valid = true;
@@ -661,6 +710,8 @@ TEST_CASE("Runtime Bootstrap renders its Deferred fallback-material view without
     if (index % 4 != 3 && taaCold.pixels[index] != deferred.pixels[index]) ++changedRgb;
   }
   CHECK(changedRgb == 0);
+  const auto dofCold = RuntimeSmokeTestAccess::drawHeadlessDeferredFixture(config, true, true, true, true);
+  CHECK(std::ranges::equal(dofCold.pixels, taaCold.pixels));
 
   config.deferredShaderDirectory =
       (std::filesystem::path(config.deferredShaderDirectory) / "withheld").string();
@@ -1565,7 +1616,7 @@ class FakeOverlay final : public atlantis::runtime::FrameOverlay {
 }  // namespace
 
 #ifdef ATLANTIS_DEFERRED_FRAME
-TEST_CASE("Deferred TAA captures preserve live history and the next viewport frame", "[runtime][gpu][deferred][taa][capture]") {
+TEST_CASE("Deferred TAA and DoF captures preserve live history and the next viewport frame", "[runtime][gpu][deferred][taa][dof][capture]") {
   namespace fs = std::filesystem;
   auto config = buildSmokeConfig();
   config.renderPath = atlantis::runtime::RenderPath::Deferred;
@@ -1579,6 +1630,7 @@ TEST_CASE("Deferred TAA captures preserve live history and the next viewport fra
   FakeOverlay overlay;
   overlay.extent = {960, 540};
   REQUIRE(app.attachOverlay(overlay, overlayShaders()).isOk());
+  RuntimeSmokeTestAccess::enableDepthOfField(app);
   const auto frameAfter = [&](bool capture) {
     RuntimeSmokeTestAccess::disableTemporalCamera(app);
     app.runFrame();
@@ -1590,11 +1642,12 @@ TEST_CASE("Deferred TAA captures preserve live history and the next viewport fra
     app.setControlViewportCamera(pose);
     app.runFrame();
     const auto stamp = RuntimeSmokeTestAccess::historyStamp(app);
+    RuntimeSmokeTestAccess::checkDeferredDepthOfField(app);
     if (capture) {
-      const auto isolated = RuntimeSmokeTestAccess::captureAtExtent(app, (dir / "cold.png").string(), {640, 360});
+      const auto isolated = RuntimeSmokeTestAccess::captureAtExtent(app, (dir / "cold.png").string(), {691, 343});
       REQUIRE(isolated.isOk());
-      CHECK(isolated.value().width == 640);
-      CHECK(isolated.value().height == 360);
+      CHECK(isolated.value().width == 691);
+      CHECK(isolated.value().height == 343);
       CHECK(RuntimeSmokeTestAccess::historyStamp(app) == stamp);
       RuntimeSmokeTestAccess::refuseIsolatedAllocation(app, (dir / "refused.png").string());
       CHECK(RuntimeSmokeTestAccess::historyStamp(app) == stamp);

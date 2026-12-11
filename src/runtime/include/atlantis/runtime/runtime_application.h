@@ -603,6 +603,7 @@ class RuntimeApplication {
 #ifdef ATLANTIS_DEFERRED_FRAME
   static constexpr std::uint64_t kDeferredPeakBudget = 144ULL * 1024 * 1024;
   static constexpr std::uint64_t kDeferredTemporalBudget = 34ULL * 1024 * 1024;
+  static constexpr std::uint64_t kDeferredDofBudget = 17ULL * 1024 * 1024;
   enum class DeferredAoDepth { None, Main, Filtered };
   struct DeferredAoDraws {
     std::vector<std::uint8_t> receivers;
@@ -628,6 +629,7 @@ class RuntimeApplication {
     bool aoRequested;
     DeferredAoDepth aoDepth;
     bool temporal;
+    bool dof;
     std::string_view refusal;
     bool operator==(const DeferredKey&) const = default;
   };
@@ -638,9 +640,11 @@ class RuntimeApplication {
   std::vector<renderer::Material*> deferredLiveMaterials_;
   std::uint64_t ordinaryDepthBytes_ = 0;
   std::uint64_t deferredLiveBytes_ = 0;
+  std::uint64_t deferredFallbackDepthBytes_ = 0;
   bool deferredForwardReported_ = false;
   std::string_view liveAoDisposition_;
   std::string_view liveTemporalDisposition_;
+  std::string_view liveDofDisposition_;
   std::string_view deferredRefusal(const world::Camera& camera, rhi::Extent2D extent) const;
   std::string_view buildDeferredTargets(DeferredTargets& target, rhi::Extent2D extent, bool blend,
                                        unsigned lighting, std::uint64_t room, bool isolated, DeferredAoDepth ao);
@@ -752,13 +756,18 @@ class RuntimeApplication {
     std::unique_ptr<rhi::HdrColorTarget> color;
     std::unique_ptr<rhi::HdrColorTarget> continuation;
     bool unavailable = false;
+    std::string_view refusal;
+    std::uint64_t colorBytes = 0;
+    std::uint64_t continuationBytes = 0;
+    std::uint64_t depthBytes = 0;
   };
   DepthOfFieldResources depthOfField_;
   std::unique_ptr<rhi::Pipeline> depthOfFieldGather_;
   [[nodiscard]] std::optional<renderer::DepthOfFieldInput> prepareDepthOfField(
       DepthOfFieldResources& resources, std::unique_ptr<rhi::Texture>& depth, rhi::Extent2D extent,
       const world::CameraDepthOfField& lens, const CameraMatrices& camera,
-      std::span<const renderer::DrawItem> items, bool existingBlendTarget, bool retainPreparedTargets = false);
+      std::span<const renderer::DrawItem> items, bool existingBlendTarget, bool retainPreparedTargets = false,
+      rhi::AllocationLimit* allocation = nullptr);
   [[nodiscard]] std::unique_ptr<rhi::Pipeline> createFullscreenHdrPipeline(
       const std::filesystem::path& base, std::string_view name, std::uint32_t textureCount,
       std::uint32_t pushBytes, bool depthAttachment);

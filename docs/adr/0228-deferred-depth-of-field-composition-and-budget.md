@@ -1,9 +1,9 @@
 # ADR 0228 — Deferred far depth of field, shared continuation and staged allocation
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-11
 - **Deciders:** Atlantis maintainers
-- **Acceptance:** Pending joint review
+- **Acceptance:** Atlantis maintainer, 2026-12-11, confirmed acceptance after [PR #527](https://github.com/slmao/Atlantis/pull/527) merged.
 - **Related Spec:** [Spec 0181](../specs/0181-windows-deferred-depth-of-field.md)
 
 ## Context
