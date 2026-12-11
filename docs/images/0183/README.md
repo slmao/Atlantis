@@ -90,14 +90,14 @@ receipts include the deliberate budget injection and show the releases.
 
 ## Windows performance
 
-RX 7900 XT, 1920 × 1061, Release Vulkan, logical processor 7. The approved measurements produced 26 valid timed runs out of 27 attempts. The fourth locked AO/TAA/SSGI pair stopped on its On run when the Runtime presented no frame for 15 seconds and returned 2. The pose-shifted AO/TAA/SSGI group was unreached. The invalid run and the first 26 runs were retained.
+RX 7900 XT, 1920 × 1061, Release Vulkan, logical processor 7. The initial session retained 26 valid timed runs and the 27th attempt, which exited 2 after 15 seconds without a presented frame. On 2026-12-12 the maintainer approved two replacement or remaining pairs in the locked effect group and five pairs in the shifted effect group. The resumed session used the same `ed2f0641` binary, fixtures and protocol. All 14 newly authorized timed runs were valid. The combined result contains 40 valid runs across the four groups.
 
 | Group | Valid pairs | Median paired whole-frame GPU p95 increase | Mirror pass p95 | Deferred Blend p95 Off/On |
 | --- | ---: | ---: | ---: | ---: |
 | Locked, other effects Off | 5/5 | +1.262 ms | 1.449 ms | 0.282 / 0.296 ms |
 | +25 cm, other effects Off | 5/5 | +1.376 ms | 1.922 ms | 0.296 / 0.293 ms |
-| Locked, filtered AO/TAA/SSGI active | 3/5 | +1.374 ms (partial) | 2.001 ms (partial) | 0.512 / 0.475 ms (partial) |
-| +25 cm, filtered AO/TAA/SSGI active | 0/5 | — | — | — |
+| Locked, filtered AO/TAA/SSGI active | 5/5 | +1.347 ms | 1.979 ms | 0.399 / 0.475 ms |
+| +25 cm, filtered AO/TAA/SSGI active | 5/5 | +1.431 ms | 2.157 ms | 0.384 / 0.399 ms |
 
 The pass is an individually timed interval. The frame increase is the median
 of whole-frame p95 differences inside the adjacent pairs. Acceptance applies
@@ -105,7 +105,7 @@ to five valid pairs per group and a 2.00 ms frame-increase ceiling. The
 locked mirror added 99 draws and 565,371 triangles. The shifted mirror added
 108 draws and 660,500 triangles. The pass costs are kept separate from the
 paired frame delta.
-[Paired raw receipts](paired-receipts.json) · [Stop record](paired-stop.json).
+[Initial receipts](paired-receipts.json) · [Initial stop](paired-stop.json) · [Approved follow-up protocol](paired-resume-protocol.json) · [Follow-up receipts](paired-resume-receipts.json) · [Follow-up stop](paired-resume-stop.json) · [Combined statistics](paired-combined-summary.json).
 
 The formal default-Forward Windows gate reported **FAIL** with exit 4, using the existing baseline `10556ff22496`.
 `cpu_active_ms` was 2.15170 against 2.04070, a +0.11100 change with tolerance 0.10204.
@@ -114,9 +114,10 @@ The formal default-Forward Windows gate reported **FAIL** with exit 4, using the
 The RenderGraph interval is included in Renderer. These three gate metrics
 are reported separately. [Official JSON](windows-gate.json) · [Exit receipt](windows-gate-receipt.json).
 The first invocation could not satisfy the idle check and exited 3 before collecting samples. The second used the unchanged formal protocol. [Initial exit receipt](windows-gate-initial-receipt.json) · [Initial stderr](windows-gate-initial-stderr.log).
-The complete raw measurement archive is `C:/atl183-evidence/windows-raw.tar.gz` on the reference desktop.
+The original raw measurement archive is `C:/atl183-evidence/windows-raw.tar.gz`. Follow-up raw logs and samples are in `C:/atl183-evidence/windows-paired-resume-532.tar.gz`.
+
+The maintainer accepted the recorded Windows overrun on 2026-12-12. The official result remains FAIL with exit 4. The gate was not rerun for the follow-up.
 
 ## Human visual review
 
-Pending. Review parallax between poses, awning occlusion above the
-arch, and interior visibility in the two right-pane comparisons.
+The maintainer accepted the two-pose picture comparison on 2026-12-12. [Implementation PR #532](https://github.com/slmao/Atlantis/pull/532).
