@@ -342,6 +342,55 @@ struct RuntimeSmokeTestAccess {
     CHECK(app.deferredLiveBytes_ <= RuntimeApplication::kDeferredPeakBudget);
   }
 
+  static void setDiffuseGiCamera(RuntimeApplication& app, bool enable) {
+    auto settings = collectActiveCamera(*app.scene_)->camera;
+    settings.screenSpaceDiffuseGi = enable;
+    REQUIRE(app.scene_->activeCamera);
+    REQUIRE(app.scene_->world.set(*app.scene_->activeCamera, settings).isOk());
+  }
+
+  static void checkDeferredDiffuseGi(const RuntimeApplication& app) {
+    REQUIRE(app.deferredLive_.resolve);
+    REQUIRE(app.deferredLive_.gi.trace);
+    REQUIRE(app.deferredLive_.gi.composition);
+    REQUIRE(app.depthTexture_->isSampleable());
+    CHECK(app.deferredLive_.gi.bytes > 0);
+    CHECK(app.deferredLive_.gi.bytes <= RuntimeApplication::kDeferredGiBudget);
+    CHECK_FALSE(app.diffuseGi_.images[0]);
+  }
+
+  static void checkGiPipelineFallback(RuntimeApplication& app, const std::filesystem::path& temporary) {
+    namespace fs = std::filesystem;
+    const auto original = app.deferredShaderDirectory_;
+    fs::create_directories(temporary);
+    for (const auto& file : fs::directory_iterator(original)) {
+      const auto name = file.path().filename();
+      if (file.path().extension() == ".spv" && !name.string().starts_with("deferred_ssgi_"))
+        fs::copy_file(file.path(), temporary / name);
+    }
+    app.deferredShaderDirectory_ = temporary;
+    setDiffuseGiCamera(app, true);
+    const auto pose = enableTemporalCamera(app);
+    app.setControlViewportCamera(pose);
+    app.runFrame();
+    REQUIRE(app.shouldContinue());
+    REQUIRE(app.deferredLive_.resolve);
+    CHECK(app.deferredLive_.gi.refusal == "ssgi-pipeline");
+    CHECK_FALSE(app.deferredLive_.gi.trace);
+    CHECK(app.deferredLive_.gi.bytes == 0);
+    CHECK_FALSE(app.diffuseGi_.images[0]);
+    CHECK(app.temporal_.valid);
+    CHECK_FALSE(app.temporal_.diffuseGi);
+    app.deferredShaderDirectory_ = original;
+    ++app.sceneGeneration_;
+    app.runFrame();
+    REQUIRE(app.shouldContinue());
+    checkDeferredDiffuseGi(app);
+    CHECK(app.temporal_.valid);
+    CHECK(app.temporal_.diffuseGi);
+    CHECK(app.temporal_.sample == 0);
+  }
+
   [[nodiscard]] static auto historyStamp(const RuntimeApplication& app) {
     REQUIRE(app.deferredLive_.resolve);
     REQUIRE(app.temporal_.valid);
@@ -361,7 +410,8 @@ struct RuntimeSmokeTestAccess {
 
   static void refuseIsolatedAllocation(RuntimeApplication& app, const std::string& output) {
     const auto room = app.deferredLiveBytes_;
-    app.deferredLiveBytes_ = RuntimeApplication::kDeferredPeakBudget;
+    app.deferredLiveBytes_ = app.deferredLive_.gi.trace ? RuntimeApplication::kDeferredGiPeakBudget
+                                                      : RuntimeApplication::kDeferredPeakBudget;
     const auto result = app.captureImage(output);
     app.deferredLiveBytes_ = room;
     REQUIRE(result.isErr());
@@ -467,6 +517,22 @@ struct RuntimeSmokeTestAccess {
     REQUIRE(app.device_->waitIdle().isOk());
     CHECK_FALSE(app.windowHandle());
     auto captured = readTarget(app, color);
+    if (useDeferred && !requestAo && !requestTaa && !requestDof) {
+      RuntimeApplication::DeferredGiResources gi;
+      constexpr rhi::Extent2D giExtent{320, 180};
+      const auto full = app.prepareDeferredGi(gi, giExtent, RuntimeApplication::kDeferredGiBudget, false, false);
+      REQUIRE(gi.trace);
+      CHECK(full == gi.bytes);
+      gi = {};
+      const auto partial = app.prepareDeferredGi(gi, giExtent, full - 1, false, false);
+      CHECK(partial > 0);
+      CHECK(partial < full);
+      CHECK(gi.refusal == "ssgi-budget");
+      CHECK(gi.bytes == 0);
+      CHECK_FALSE(gi.trace);
+      CHECK_FALSE(gi.composition);
+      CHECK_FALSE(gi.tracePipeline);
+    }
     if (requestDof) {
       auto gather = std::move(app.depthOfFieldGather_);
       const auto shaderDirectory = app.localShadowShaderDirectory_;
@@ -489,6 +555,7 @@ struct RuntimeSmokeTestAccess {
     if (requestTaa && !requestDof) {
       const auto candidateWithOneHistory = app.deferredLive_.imageBytes + app.temporal_.historyBytes / 2;
       cameraSettings.screenSpaceDiffuseGi = true;
+      cameraSettings.depthOfField.mode = world::DepthOfFieldSwitch::On;
       app.temporal_.valid = true;
       app.temporal_.sample = 7;
       CHECK_FALSE(app.prepareDeferredLive(cameraSettings, extent, items, 0, false, false, matrices.value()));
@@ -502,6 +569,7 @@ struct RuntimeSmokeTestAccess {
       const auto ordinaryDepth = app.ordinaryDepthBytes_;
       app.ordinaryDepthBytes_ = RuntimeApplication::kDeferredPeakBudget - candidateWithOneHistory;
       cameraSettings.screenSpaceDiffuseGi = false;
+      cameraSettings.depthOfField.mode = world::DepthOfFieldSwitch::Off;
       CHECK_FALSE(app.prepareDeferredLive(cameraSettings, extent, items, 0, false, false, matrices.value()));
       CHECK_FALSE(app.deferredLive_.resolve);
       CHECK_FALSE(app.temporal_.history[0]);
@@ -1665,6 +1733,57 @@ TEST_CASE("Deferred TAA and DoF captures preserve live history and the next view
   std::error_code ec;
   fs::remove_all(dir, ec);
 }
+#if defined(ATLANTIS_RUNTIME_BISTRO_IMPORT_GUID)
+TEST_CASE("Deferred SSGI cold captures preserve live temporal history", "[runtime][gpu][deferred][ssgi][capture]") {
+  namespace fs = std::filesystem;
+  auto config = buildSmokeConfig();
+  config.sceneAsset = atlantis::asset_system::deriveAssetGuid(
+      sceneGuidFromDefinition(ATLANTIS_RUNTIME_BISTRO_IMPORT_GUID), "scene");
+  config.renderPath = atlantis::runtime::RenderPath::Deferred;
+  config.deferredShaderDirectory =
+      (fs::path(ATLANTIS_RUNTIME_SHADER_DIR).parent_path() / "deferred_opaque_probe").string();
+  const auto dir = fs::temp_directory_path() / "atlantis_deferred_ssgi" / std::to_string(std::random_device{}());
+  fs::create_directories(dir);
+  auto result = createRuntimeApplication(config);
+  REQUIRE(result.isOk());
+  auto app = std::move(result.value());
+  FakeOverlay overlay;
+  overlay.extent = {960, 540};
+  REQUIRE(app.attachOverlay(overlay, overlayShaders()).isOk());
+  RuntimeSmokeTestAccess::checkGiPipelineFallback(app, dir / "withheld-gi");
+  const auto viewport = [&](bool capture) {
+    RuntimeSmokeTestAccess::setDiffuseGiCamera(app, false);
+    RuntimeSmokeTestAccess::disableTemporalCamera(app);
+    app.runFrame();
+    RuntimeSmokeTestAccess::setDiffuseGiCamera(app, true);
+    auto pose = RuntimeSmokeTestAccess::enableTemporalCamera(app);
+    app.setControlViewportCamera(pose);
+    for (int i = 0; i < 5; ++i) app.runFrame();
+    REQUIRE(app.shouldContinue());
+    RuntimeSmokeTestAccess::checkDeferredDiffuseGi(app);
+    const auto stamp = RuntimeSmokeTestAccess::historyStamp(app);
+    if (capture) {
+      const auto result = RuntimeSmokeTestAccess::captureAtExtent(app, (dir / "cold.png").string(), {691, 343});
+      REQUIRE(result.isOk());
+      CHECK(result.value().width == 691);
+      CHECK(result.value().height == 343);
+      CHECK(RuntimeSmokeTestAccess::historyStamp(app) == stamp);
+      RuntimeSmokeTestAccess::refuseIsolatedAllocation(app, (dir / "refused.png").string());
+      CHECK(RuntimeSmokeTestAccess::historyStamp(app) == stamp);
+    }
+    app.runFrame();
+    REQUIRE(app.shouldContinue());
+    CHECK(std::get<3>(RuntimeSmokeTestAccess::historyStamp(app)) > std::get<3>(stamp));
+    return RuntimeSmokeTestAccess::readViewport(app).pixels;
+  };
+  const auto without = viewport(false);
+  const auto with = viewport(true);
+  CHECK(std::ranges::equal(without, with));
+  REQUIRE(app.shutdown() == RuntimeExitReason::Success);
+  std::error_code cleanup;
+  fs::remove_all(dir, cleanup);
+}
+#endif
 #endif
 
 TEST_CASE("Runtime with an editor attached: the Viewport target holds exactly what a capture of the frame shows",

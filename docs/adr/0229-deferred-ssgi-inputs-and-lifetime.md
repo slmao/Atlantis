@@ -1,9 +1,9 @@
 # ADR 0229 — Deferred SSGI inputs and allocation lifetime
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-11
 - **Deciders:** Atlantis maintainers
-- **Acceptance:** Pending
+- **Acceptance:** Maintainer acceptance confirmed on 2026-12-11 after [PR #529](https://github.com/slmao/Atlantis/pull/529) merged.
 - **Related Spec:** [Spec 0182](../specs/0182-windows-deferred-ssgi.md)
 
 ## Context

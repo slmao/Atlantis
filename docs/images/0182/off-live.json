@@ -1,0 +1,80 @@
+{
+  "02-a0-g0": {
+    "phase": {
+      "0": {
+        "hashes": {
+          "baseline": "e546d5249e82c51491711d44154e11332a7f96a68386751630289b571c497cc7",
+          "candidate": "e546d5249e82c51491711d44154e11332a7f96a68386751630289b571c497cc7"
+        },
+        "exact": true
+      },
+      "11": {
+        "hashes": {
+          "baseline": "e546d5249e82c51491711d44154e11332a7f96a68386751630289b571c497cc7",
+          "candidate": "e546d5249e82c51491711d44154e11332a7f96a68386751630289b571c497cc7"
+        },
+        "exact": true
+      }
+    }
+  },
+  "02-a1-g0": {
+    "phase": {
+      "0": {
+        "hashes": {
+          "baseline": "274e8785396ecd17a3d58d75d8e16cc118696125944678795538130c8853056c",
+          "candidate": "274e8785396ecd17a3d58d75d8e16cc118696125944678795538130c8853056c",
+          "baseline_repeat": "274e8785396ecd17a3d58d75d8e16cc118696125944678795538130c8853056c"
+        },
+        "exact": true
+      },
+      "11": {
+        "hashes": {
+          "baseline": "1b5163d145cce30798f6a84d44f74189e4f185e4ac05949ab154504a3f856ddd",
+          "candidate": "1b5163d145cce30798f6a84d44f74189e4f185e4ac05949ab154504a3f856ddd",
+          "baseline_repeat": "27bd3f57eca814776666925acccd6b503fab06065fca75cdfcd849333f89a4ea"
+        },
+        "exact": true
+      }
+    }
+  },
+  "04-a0-g0": {
+    "phase": {
+      "0": {
+        "hashes": {
+          "baseline": "f980c3ab25254c10628c4887a23349dabd8f2bf054220a2d5843ecf54c62bfc3",
+          "candidate": "f980c3ab25254c10628c4887a23349dabd8f2bf054220a2d5843ecf54c62bfc3",
+          "baseline_repeat": "f980c3ab25254c10628c4887a23349dabd8f2bf054220a2d5843ecf54c62bfc3"
+        },
+        "exact": true
+      },
+      "11": {
+        "hashes": {
+          "baseline": "c58b0c0a748f6b0cde3dc265ba98b0e60c27850c55f478d99fae4e79c438bd36",
+          "candidate": "f980c3ab25254c10628c4887a23349dabd8f2bf054220a2d5843ecf54c62bfc3",
+          "baseline_repeat": "f980c3ab25254c10628c4887a23349dabd8f2bf054220a2d5843ecf54c62bfc3"
+        },
+        "exact": true
+      }
+    }
+  },
+  "04-ibl-a1-g0": {
+    "phase": {
+      "0": {
+        "hashes": {
+          "baseline": "51b980df9a9b77cb28f66b4a4d15bf5050240719a8894c19a1f7b3a0fb15865a",
+          "candidate": "51b980df9a9b77cb28f66b4a4d15bf5050240719a8894c19a1f7b3a0fb15865a",
+          "baseline_repeat": "51b980df9a9b77cb28f66b4a4d15bf5050240719a8894c19a1f7b3a0fb15865a"
+        },
+        "exact": true
+      },
+      "11": {
+        "hashes": {
+          "baseline": "a11e664bc69e999b78f7691541e736eb3b3f12b957e2ca0746c22d063f419ff0",
+          "candidate": "a11e664bc69e999b78f7691541e736eb3b3f12b957e2ca0746c22d063f419ff0",
+          "baseline_repeat": "a11e664bc69e999b78f7691541e736eb3b3f12b957e2ca0746c22d063f419ff0"
+        },
+        "exact": true
+      }
+    }
+  }
+}

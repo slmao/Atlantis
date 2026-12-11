@@ -1,0 +1,20 @@
+{
+  "02-a1-g0": {
+    "baseline_repeat_changed": 4,
+    "baseline_repeat_max": 1,
+    "initial_candidate_changed": 4,
+    "repeated_baseline_matches_candidate": true
+  },
+  "04-a0-g0": {
+    "baseline_repeat_changed": 1,
+    "baseline_repeat_max": 2,
+    "initial_candidate_changed": 1,
+    "repeated_baseline_matches_candidate": true
+  },
+  "04-ibl-a1-g0": {
+    "baseline_repeat_changed": 0,
+    "baseline_repeat_max": 0,
+    "initial_candidate_changed": 3,
+    "repeated_baseline_matches_candidate": false
+  }
+}

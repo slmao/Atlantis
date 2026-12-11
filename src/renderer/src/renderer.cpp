@@ -545,14 +545,20 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
   }
 #if defined(ATLANTIS_OPAQUE_PROBE) || defined(ATLANTIS_DEFERRED_FRAME)
   const std::size_t opaqueProbeResourceBase = bloomResourceBase;
+#ifdef ATLANTIS_DEFERRED_FRAME
+  std::array<render_graph::ResourceHandle, 3> deferredRecords{};
+#endif
   if (opaqueProbe) {
     const auto resolve = builder.declarePass("DeferredResolve");
     if (!opaqueProbe->aoReceivers.empty()) aoConsumer = resolve;
     const std::array names{"opaque_surface", "opaque_shading", "opaque_payload"};
-    for (const char* name : names) {
-      const auto resource = builder.declareResource(name);
+    for (std::size_t index = 0; index < names.size(); ++index) {
+      const auto resource = builder.declareResource(names[index]);
       builder.writes(drawPass, resource, rhi::ResourceState::ColorAttachmentOutput);
       builder.reads(resolve, resource, rhi::ResourceState::ShaderRead);
+#ifdef ATLANTIS_DEFERRED_FRAME
+      deferredRecords[index] = resource;
+#endif
     }
     builder.reads(resolve, depthResource, rhi::ResourceState::ShaderRead);
     builder.reads(resolve, shadowMapResource, rhi::ResourceState::ShaderRead);
@@ -585,11 +591,17 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
     bloomResourceBase += 2;
   }
   const std::size_t aoResourceBase = bloomResourceBase;
+#ifdef ATLANTIS_DEFERRED_FRAME
+  std::optional<render_graph::ResourceHandle> deferredGiVisibility;
+#endif
   if (ambientOcclusion) {
     const auto& ao = *ambientOcclusion;
     const auto aoDepth = ao.depth ? builder.declareResource("ao_camera_depth") : depthResource;
     const auto aoHalf = builder.declareResource("ao_half_visibility");
     const auto aoVisibility = builder.declareResource("ao_visibility");
+#ifdef ATLANTIS_DEFERRED_FRAME
+    if (opaqueProbe && opaqueProbe->diffuseGi) deferredGiVisibility = aoVisibility;
+#endif
     if (ao.depth) {
       const auto prepass = builder.declarePass("ao_camera_depth");
       builder.writes(prepass, aoDepth, rhi::ResourceState::DepthAttachmentReadWrite);
@@ -796,6 +808,51 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
     postColor = &diffuseGi->composition;
     bloomResourceBase += 4;
   }
+#ifdef ATLANTIS_DEFERRED_FRAME
+  const auto deferredGiResourceBase = bloomResourceBase;
+  if (opaqueProbe && opaqueProbe->diffuseGi) {
+    const auto& gi = *opaqueProbe->diffuseGi;
+    const auto traceTarget = builder.declareResource("deferred_ssgi_half_radiance");
+    const auto composeTarget = builder.declareResource("deferred_ssgi_composition");
+    const auto tracePass = builder.declarePass("ssgi_trace");
+    const auto compose = builder.declarePass("ssgi_diffuse_composition");
+    for (auto pass : {tracePass, compose}) {
+      builder.reads(pass, depthResource, rhi::ResourceState::ShaderRead);
+      builder.reads(pass, hdrResource, rhi::ResourceState::ShaderRead);
+      builder.reads(pass, deferredRecords[1], rhi::ResourceState::ShaderRead);
+      builder.reads(pass, deferredRecords[2], rhi::ResourceState::ShaderRead);
+    }
+    builder.reads(compose, deferredRecords[0], rhi::ResourceState::ShaderRead);
+    if (deferredGiVisibility) builder.reads(compose, *deferredGiVisibility, rhi::ResourceState::ShaderRead);
+    builder.writes(tracePass, traceTarget, rhi::ResourceState::ColorAttachmentOutput);
+    builder.reads(compose, traceTarget, rhi::ResourceState::ShaderRead);
+    builder.writes(compose, composeTarget, rhi::ResourceState::ColorAttachmentOutput);
+    const auto drawGi = [&, opaqueProbe, ambientOcclusion](rhi::CommandList& cmd, bool composing) {
+      const auto& input = *opaqueProbe->diffuseGi;
+      auto& sampler = opaqueProbe->recordSampler;
+      cmd.bindPipeline(composing ? input.compositionPipeline : input.tracePipeline);
+      cmd.bindUniformBuffer(cameraUniformBuffer);
+      cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
+      cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
+      cmd.bindDepthTexture(1, depthTarget, sampler);
+      cmd.bindTexture(2, hdrColorTarget, sampler);
+      cmd.bindTexture(3, *opaqueProbe->records[1], sampler);
+      cmd.bindTexture(4, *opaqueProbe->records[2], sampler);
+      if (composing) {
+        cmd.bindTexture(5, *opaqueProbe->records[0], sampler);
+        cmd.bindTexture(6, input.trace, sampler);
+        if (ambientOcclusion) cmd.bindTexture(7, ambientOcclusion->visibility, sampler);
+      }
+      cmd.pushConstant(&input.constants, sizeof(input.constants));
+      cmd.drawIndexed(3);
+    };
+    builder.setExecute(tracePass, [drawGi](rhi::CommandList& cmd) { drawGi(cmd, false); });
+    builder.setExecute(compose, [drawGi](rhi::CommandList& cmd) { drawGi(cmd, true); });
+    postResource = composeTarget;
+    postColor = &gi.composition;
+    bloomResourceBase += 2;
+  }
+#endif
   const auto temporalResourceBase = bloomResourceBase;
   if (temporal) {
     const auto next = builder.declareResource("taa_history_next");
@@ -1116,6 +1173,15 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
                           .colorClear = {0, 0, 0, 0}, .hdrColorTarget = images[i], .finalState = std::nullopt});
     }
   }
+#ifdef ATLANTIS_DEFERRED_FRAME
+  if (opaqueProbe && opaqueProbe->diffuseGi) {
+    const auto& gi = *opaqueProbe->diffuseGi;
+    bindings.push_back({.resource = compileResult.value().resourceAt(deferredGiResourceBase),
+                        .hdrColorTarget = &gi.trace, .finalState = std::nullopt});
+    bindings.push_back({.resource = compileResult.value().resourceAt(deferredGiResourceBase + 1),
+                        .hdrColorTarget = &gi.composition, .finalState = std::nullopt});
+  }
+#endif
   if (temporal) {
     auto resource = temporalResourceBase;
     bindings.push_back({.resource = compileResult.value().resourceAt(resource++),

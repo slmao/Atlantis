@@ -178,10 +178,13 @@ void logDiagnostics(const std::string& toolLabel, const std::string& diagnostics
   const auto base = specularDiagnosticBaseContract(requestedContract);
   const auto expectedContract = base.empty() ? requestedContract : base;
   std::vector<DescriptorBinding> fullContract;
-  if (expectedContract.starts_with("deferred-records-") || expectedContract.starts_with("deferred-resolve-")) {
+  if (expectedContract.starts_with("deferred-records-") || expectedContract.starts_with("deferred-resolve-") ||
+      expectedContract.starts_with("deferred-ssgi-")) {
     const bool records = expectedContract.starts_with("deferred-records-");
     const auto count = expectedContract.back() - '0';
-    if (count < (records ? 2 : 5) || count > (records ? 5 : 9)) return false;
+    const bool ssgi = expectedContract.starts_with("deferred-ssgi-");
+    if (ssgi ? (count != 4 && count != 6 && count != 7)
+             : (count < (records ? 2 : 5) || count > (records ? 5 : 9))) return false;
     fullContract.push_back({.set = 0, .binding = 0,
         .type = atlantis::shader_system::DescriptorType::UniformBuffer,
         .stage = records ? ShaderStage::Vertex : ShaderStage::Fragment});
@@ -352,8 +355,10 @@ void logDiagnostics(const std::string& toolLabel, const std::string& diagnostics
 [[nodiscard]] bool validatePushConstantsForVertexStage(const ReflectionMetadata& vertexMetadata,
                                                         const std::string& expectedContract) {
   std::vector<PushConstantRange> expected;
-  if (expectedContract.starts_with("deferred-records-") || expectedContract.starts_with("deferred-resolve-")) {
-    const auto size = expectedContract.starts_with("deferred-records-") ? 112U : 80U;
+  if (expectedContract.starts_with("deferred-records-") || expectedContract.starts_with("deferred-resolve-") ||
+      expectedContract.starts_with("deferred-ssgi-")) {
+    const auto size = expectedContract.starts_with("deferred-ssgi-") ? 48U :
+        expectedContract.starts_with("deferred-records-") ? 112U : 80U;
     expected = {PushConstantRange{.offsetBytes = 0, .sizeBytes = size, .stage = ShaderStage::Vertex}};
   } else if (expectedContract == "sky" || expectedContract == "taa_composite") {
     // expected stays empty -- the sky's own fullscreen triangle needs no
@@ -615,8 +620,10 @@ int compileAndValidate(const CompileAndValidateRequest& request) {
       validatePushConstantsForVertexStage(vertexResult->metadata, layoutContract) &&
       validateUniqueVertexInputLocations(vertexResult->metadata) &&
       validateCrossStageInterface(vertexResult->metadata, fragmentResult->metadata);
-  if (validationOk && (layoutContract.starts_with("deferred-records-") || layoutContract.starts_with("deferred-resolve-"))) {
-    const auto size = layoutContract.starts_with("deferred-records-") ? 112U : 80U;
+  if (validationOk && (layoutContract.starts_with("deferred-records-") || layoutContract.starts_with("deferred-resolve-") ||
+                        layoutContract.starts_with("deferred-ssgi-"))) {
+    const auto size = layoutContract.starts_with("deferred-ssgi-") ? 48U :
+        layoutContract.starts_with("deferred-records-") ? 112U : 80U;
     validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, size);
   } else if (validationOk && (!specularBase.empty() || layoutContract == "pbr-direct-lit" || layoutContract == "pbr-ibl" ||
                        layoutContract == "pbr-ibl-occlusion" ||

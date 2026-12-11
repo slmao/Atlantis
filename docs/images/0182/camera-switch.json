@@ -1,0 +1,26 @@
+{
+  "on-initial": {
+    "image": {
+      "path": "C:/atl182-evidence/production/author-camera-switch/on-initial.png",
+      "width": 691,
+      "height": 343
+    },
+    "sha256": "f6cc0d78edba93a35f7202c29ad715d194624515b9fc70ae2ba8bf04d9ea1bef"
+  },
+  "off-result": {
+    "image": {
+      "path": "C:/atl182-evidence/production/author-camera-switch/off-result.png",
+      "width": 691,
+      "height": 343
+    },
+    "sha256": "b6c149905410e744d26c6ff1a3906c718b9ad62ec8a08d566c04de19ad7954d7"
+  },
+  "on-restored": {
+    "image": {
+      "path": "C:/atl182-evidence/production/author-camera-switch/on-restored.png",
+      "width": 691,
+      "height": 343
+    },
+    "sha256": "f6cc0d78edba93a35f7202c29ad715d194624515b9fc70ae2ba8bf04d9ea1bef"
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "planar": {
+    "path": "forward",
+    "image": {
+      "path": "C:/atl182-evidence/production/compat-planar/still.png",
+      "width": 691,
+      "height": 343
+    },
+    "receipts": [
+      "D:\\a182i\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=live extent=1904x990 requested=deferred effective=forward reason=effect-planar extra_bytes=0",
+      "D:\\a182i\\src\\runtime\\src\\runtime_application.cpp:3466 [INFO] SSGI path view=live route=forward requested=on effective=active reason=active gi_bytes=51593216",
+      "D:\\a182i\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=live extent=691x343 requested=deferred effective=forward reason=effect-planar extra_bytes=0",
+      "D:\\a182i\\src\\runtime\\src\\runtime_application.cpp:3466 [INFO] SSGI path view=live route=forward requested=on effective=active reason=active gi_bytes=7733248",
+      "D:\\a182i\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=capture extent=691x343 requested=deferred effective=forward reason=effect-planar extra_bytes=26375376",
+      "D:\\a182i\\src\\runtime\\src\\frame_capture.cpp:887 [INFO] SSGI path view=capture route=forward requested=on effective=active reason=active gi_bytes=9109520"
+    ]
+  },
+  "ssgi-dof": {
+    "path": "forward",
+    "image": {
+      "path": "C:/atl182-evidence/production/compat-ssgi-dof/still.png",
+      "width": 691,
+      "height": 343
+    },
+    "receipts": [
+      "D:\\a182i\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=live extent=1904x990 requested=deferred effective=forward reason=effect-ssgi-dof extra_bytes=0",
+      "D:\\a182i\\src\\runtime\\src\\runtime_application.cpp:3466 [INFO] SSGI path view=live route=forward requested=on effective=active reason=active gi_bytes=51593216",
+      "D:\\a182i\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=live extent=691x343 requested=deferred effective=forward reason=effect-ssgi-dof extra_bytes=0",
+      "D:\\a182i\\src\\runtime\\src\\runtime_application.cpp:3466 [INFO] SSGI path view=live route=forward requested=on effective=active reason=active gi_bytes=7733248",
+      "D:\\a182i\\src\\runtime\\src\\deferred_frame.cpp:35 [INFO] Render path view=capture extent=691x343 requested=deferred effective=forward reason=effect-ssgi-dof extra_bytes=34501824",
+      "D:\\a182i\\src\\runtime\\src\\frame_capture.cpp:887 [INFO] SSGI path view=capture route=forward requested=on effective=active reason=active gi_bytes=7733248"
+    ]
+  }
+}

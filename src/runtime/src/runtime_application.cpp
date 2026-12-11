@@ -2108,10 +2108,18 @@ renderer::TemporalAntialiasingInput RuntimeApplication::temporalInput(TemporalRe
            {1.0f / resources.extent.width, 1.0f / resources.extent.height}, resources.valid ? 1U : 0U}};
 }
 
+renderer::ScreenSpaceDiffuseGiConstants RuntimeApplication::diffuseGiConstants(
+    const CameraMatrices& camera, rhi::Extent2D extent) {
+  const auto& p = camera.projection;
+  return {{{1.0f / p[0], 1.0f / p[5], p[10], p[14]}, {extent.width, extent.height}, {p[8], p[9]}},
+          {-camera.view[4], -camera.view[5], -camera.view[6], 0.0f}};
+}
+
 std::optional<renderer::ScreenSpaceDiffuseGiInput> RuntimeApplication::prepareDiffuseGi(
     DiffuseGiResources& resources, std::vector<rhi::Pipeline*>& draws, std::unique_ptr<rhi::Texture>& depth,
     std::span<const DrawItem> items, const CameraMatrices& camera, rhi::Extent2D extent,
-    const renderer::AmbientOcclusionInput* ao, bool localShadow, bool temporal, bool isolated) {
+    const renderer::AmbientOcclusionInput* ao, bool localShadow, bool temporal, bool isolated,
+    rhi::AllocationLimit* allocation) {
   // The acquired window or the capture's idle preflight has retired work using the previous extent.
   if (resources.extent != extent) {
     resources = {};
@@ -2123,6 +2131,7 @@ std::optional<renderer::ScreenSpaceDiffuseGiInput> RuntimeApplication::prepareDi
     resources.extent = extent;
     resources.unavailable = true;
     draws.clear();
+    resources.refusal = reason;
     ATLANTIS_LOG_WARN("Screen-space diffuse GI unavailable for {}x{} ({}); using existing lighting",
                       extent.width, extent.height, reason);
     return {};
@@ -2202,21 +2211,31 @@ std::optional<renderer::ScreenSpaceDiffuseGiInput> RuntimeApplication::prepareDi
         "ssgi_diffuse_response", "ssgi_diffuse_fallback", "ssgi_half_radiance", "ssgi_composition"};
     for (std::size_t i = 0; i < names.size(); ++i) {
       const rhi::Extent2D size = i == 2 ? rhi::Extent2D{(extent.width + 1) / 2, (extent.height + 1) / 2} : extent;
-      auto image = device_->createHdrColorTarget({.extent = size, .debugName = ATL_DEBUG_NAME(names[i])});
-      if (image.isErr()) return fallback(names[i]);
+      auto image = device_->createHdrColorTarget({.extent = size, .debugName = ATL_DEBUG_NAME(names[i]),
+                                                  .allocation = allocation});
+      if (image.isErr())
+        return fallback(image.error() == rhi::HdrColorTargetCreateError::BudgetExceeded ? "ssgi-budget" : names[i]);
+      if (allocation) {
+        resources.imageBytes += allocation->committedBytes;
+        allocation->maxBytes -= allocation->committedBytes;
+      }
       resources.images[i] = std::move(image.value());
     }
   }
   if (!depth || !depth->isSampleable()) {
-    auto created = device_->createTexture({.extent = extent, .sampled = true, .debugName = ATL_DEBUG_NAME("ssgi_depth")});
-    if (created.isErr()) return fallback("sampled depth");
+    auto created = device_->createTexture({.extent = extent, .sampled = true,
+        .debugName = ATL_DEBUG_NAME("ssgi_depth"), .allocation = allocation});
+    if (created.isErr())
+      return fallback(created.error() == rhi::TextureCreateError::BudgetExceeded ? "ssgi-budget" : "sampled depth");
+    if (allocation) {
+      resources.depthBytes = allocation->committedBytes;
+      allocation->maxBytes -= allocation->committedBytes;
+    }
     depth = std::move(created.value());
   }
-  const auto& p = camera.projection;
   return renderer::ScreenSpaceDiffuseGiInput{*resources.images[0], *resources.images[1], *resources.images[2],
       *resources.images[3], *diffuseGiTrace_, *composition, diffuseGiSky_.get(), *shadowMapSampler_, draws,
-      {{{1.0f / p[0], 1.0f / p[5], p[10], p[14]}, {extent.width, extent.height}, {p[8], p[9]}},
-       {-camera.view[4], -camera.view[5], -camera.view[6], 0.0f}}, compositionHasDepth};
+      diffuseGiConstants(camera, extent), compositionHasDepth};
 }
 
 namespace {
@@ -2733,15 +2752,22 @@ void RuntimeApplication::runFrame() {
   if (!lastSeenExtent_.has_value() || !(currentExtent == *lastSeenExtent_)) {
 #ifdef ATLANTIS_DEFERRED_FRAME
     rhi::AllocationLimit ordinaryDepthLimit{UINT64_MAX};
-    const bool retiresDeferredDof = deferredLive_.resolve && depthOfField_.colorBytes != 0;
+    const auto retiringGiBytes = deferredLive_.gi.bytes;
+    const auto retiringDeferredBytes = (deferredLive_.resolve ? depthOfField_.colorBytes : 0) + retiringGiBytes;
+    if (diffuseGi_.imageBytes) {
+      diffuseGi_ = {};
+      diffuseGiDraws_.clear();
+    }
     std::uint64_t beforeResizeBytes = 0;
     std::uint64_t retainedResizeBytes = 0;
-    if (retiresDeferredDof) {
+    if (retiringDeferredBytes) {
       beforeResizeBytes = deferredLiveBytes_ + std::min(ordinaryDepthBytes_, deferredLive_.depthBytes);
-      // Presentation acquisition settled work using the old gather output.
-      deferredLiveBytes_ -= depthOfField_.colorBytes;
-      retainedResizeBytes = beforeResizeBytes - depthOfField_.colorBytes;
+      // Presentation acquisition settled work using the old effect targets.
+      deferredLiveBytes_ -= retiringDeferredBytes;
+      retainedResizeBytes = beforeResizeBytes - retiringDeferredBytes;
       depthOfField_ = {};
+      deferredLive_.gi = {};
+      deferredKey_.reset();
       ordinaryDepthLimit.maxBytes = kDeferredPeakBudget - retainedResizeBytes;
     }
 #endif
@@ -2752,10 +2778,10 @@ void RuntimeApplication::runFrame() {
 #endif
         });
 #ifdef ATLANTIS_DEFERRED_FRAME
-    if (retiresDeferredDof) {
+    if (retiringDeferredBytes) {
       const auto peak = std::max(beforeResizeBytes, retainedResizeBytes + ordinaryDepthLimit.committedBytes);
-      ATLANTIS_LOG_INFO("Deferred DoF resize peak_bytes={} retained_bytes={} new_depth_bytes={}",
-                        peak, retainedResizeBytes, ordinaryDepthLimit.committedBytes);
+      ATLANTIS_LOG_INFO("Deferred {} resize peak_bytes={} retained_bytes={} new_depth_bytes={}",
+                        retiringGiBytes ? "SSGI" : "DoF", peak, retainedResizeBytes, ordinaryDepthLimit.committedBytes);
     }
 #endif
     auto newHdrColorTargetResult = device_->createHdrColorTarget({.extent = currentExtent, .debugName = ATL_DEBUG_NAME("hdr_color")});
@@ -3330,8 +3356,9 @@ void RuntimeApplication::runFrame() {
         const auto retained = temporal_.extent == currentExtent
             ? temporal_.historyBytes + temporal_.compositionBytes : 0;
         const auto live = retained + ambientOcclusion_.allocationBytes + deferredFallbackDepthBytes_ +
-            depthOfField_.colorBytes + depthOfField_.continuationBytes;
-        fallbackBudget.maxBytes = kDeferredPeakBudget - std::min(live, kDeferredPeakBudget);
+            depthOfField_.colorBytes + depthOfField_.continuationBytes + diffuseGi_.imageBytes;
+        const auto peak = diffuseGi_.imageBytes ? kDeferredGiPeakBudget : kDeferredPeakBudget;
+        fallbackBudget.maxBytes = peak - std::min(live, peak);
         limit = &fallbackBudget;
       }
 #endif
@@ -3366,7 +3393,8 @@ void RuntimeApplication::runFrame() {
 #ifdef ATLANTIS_DEFERRED_FRAME
   const auto retainedEffects = !deferredFrame ? temporal_.historyBytes + temporal_.compositionBytes +
       deferredFallbackDepthBytes_ + depthOfField_.colorBytes + depthOfField_.continuationBytes : 0;
-  const auto fallbackAoRoom = kDeferredPeakBudget - std::min(retainedEffects, kDeferredPeakBudget);
+  const auto fallbackPeak = diffuseGi_.imageBytes ? kDeferredGiPeakBudget : kDeferredPeakBudget;
+  const auto fallbackAoRoom = fallbackPeak - std::min(retainedEffects + diffuseGi_.imageBytes, fallbackPeak);
   bool changedTemporalAo = false;
 #endif
   auto ao = cameraComponent.ambientOcclusion
@@ -3410,15 +3438,44 @@ void RuntimeApplication::runFrame() {
     ambientOcclusion_.retire();
     ambientOcclusionDraws_ = {};
   }
+  rhi::AllocationLimit* giLimit = nullptr;
+#ifdef ATLANTIS_DEFERRED_FRAME
+  rhi::AllocationLimit fallbackGiBudget{};
+  if (!deferredFrame && cameraComponent.screenSpaceDiffuseGi && renderPathRequest_ == RenderPath::Deferred) {
+    const auto retained = retainedEffects + ambientOcclusion_.allocationBytes + diffuseGi_.imageBytes;
+    fallbackGiBudget.maxBytes = kDeferredGiPeakBudget - std::min(retained, kDeferredGiPeakBudget);
+    giLimit = &fallbackGiBudget;
+  }
+#endif
   auto diffuseGi = cameraComponent.screenSpaceDiffuseGi
+#ifdef ATLANTIS_DEFERRED_FRAME
+      && !deferredFrame
+#endif
       ? prepareDiffuseGi(diffuseGi_, diffuseGiDraws_, depthTexture_, drawItems, beautyCamera, currentExtent,
-                         ao ? &*ao : nullptr, localShadow.has_value(), temporal.has_value(), false)
+                         ao ? &*ao : nullptr, localShadow.has_value(), temporal.has_value(), false, giLimit)
       : std::nullopt;
+  bool effectiveGi = diffuseGi.has_value();
+#ifdef ATLANTIS_DEFERRED_FRAME
+  if (giLimit) deferredFallbackDepthBytes_ = std::max(deferredFallbackDepthBytes_, diffuseGi_.depthBytes);
+  effectiveGi |= deferredFrame && deferredLive_.gi.trace != nullptr;
+  if (renderPathRequest_ == RenderPath::Deferred) {
+    const auto disposition = effectiveGi ? std::string_view{"active"} :
+        !cameraComponent.screenSpaceDiffuseGi ? std::string_view{"off"} :
+        deferredFrame ? deferredLive_.gi.refusal : diffuseGi_.refusal;
+    if (liveGiDisposition_ != disposition) {
+      ATLANTIS_LOG_INFO("SSGI path view=live route={} requested={} effective={} reason={} gi_bytes={}",
+          deferredFrame ? "deferred" : "forward", cameraComponent.screenSpaceDiffuseGi ? "on" : "off",
+          effectiveGi ? "active" : "off", disposition,
+          deferredFrame ? deferredLive_.gi.bytes : diffuseGi_.imageBytes);
+      liveGiDisposition_ = disposition;
+    }
+  }
+#endif
   if (!cameraComponent.screenSpaceDiffuseGi && (diffuseGi_.images[0] || diffuseGi_.unavailable)) {
     diffuseGi_ = {};
     diffuseGiDraws_.clear();
   }
-  if (temporal && (temporal_.diffuseGi != diffuseGi.has_value()
+  if (temporal && (temporal_.diffuseGi != effectiveGi
 #ifdef ATLANTIS_DEFERRED_FRAME
       || changedTemporalAo
 #endif
@@ -3441,8 +3498,9 @@ void RuntimeApplication::runFrame() {
     if (deferredFrame) {
       existingBlendTarget = true;
     } else {
-      const auto live = retainedEffects + ambientOcclusion_.allocationBytes;
-      fallbackDofBudget.maxBytes = kDeferredPeakBudget - std::min(live, kDeferredPeakBudget);
+      const auto live = retainedEffects + ambientOcclusion_.allocationBytes + diffuseGi_.imageBytes;
+      const auto peak = diffuseGi_.imageBytes ? kDeferredGiPeakBudget : kDeferredPeakBudget;
+      fallbackDofBudget.maxBytes = peak - std::min(live, peak);
       dofLimit = &fallbackDofBudget;
     }
   }
@@ -3534,7 +3592,15 @@ void RuntimeApplication::runFrame() {
       !gameView && viewportOverlay_.has_value() ? viewportOverlayDrawList(*viewportOverlay_, currentFormat, filteredViewportDraw()) : std::nullopt;
 #ifdef ATLANTIS_DEFERRED_FRAME
   std::optional<renderer::OpaqueProbeInput> deferred;
+  std::optional<renderer::DeferredDiffuseGiInput> deferredGi;
+  renderer::ScreenSpaceDiffuseGiConstants deferredGiConstants{};
   if (deferredFrame) {
+    if (deferredLive_.gi.trace) {
+      deferredGiConstants = diffuseGiConstants(beautyCamera, currentExtent);
+      auto& gi = deferredLive_.gi;
+      deferredGi.emplace(renderer::DeferredDiffuseGiInput{*gi.trace, *gi.composition, *gi.tracePipeline,
+          *gi.compositionPipeline, deferredGiConstants});
+    }
     std::array<rhi::HdrColorTarget*, 3> records{};
     std::ranges::transform(deferredLive_.records, records.begin(), [](const auto& ptr) { return ptr.get(); });
     auto inverseProjection = inverseProbeRelativeProjection(beautyCamera);
@@ -3544,7 +3610,8 @@ void RuntimeApplication::runFrame() {
                                                    {1.0f / currentExtent.width, 1.0f / currentExtent.height}};
     const auto receivers = ao ? std::span<const std::uint8_t>(deferredAoDraws_.receivers) : std::span<const std::uint8_t>{};
     deferred.emplace(renderer::OpaqueProbeInput{records, *deferredLive_.resolve, *deferredLive_.sampler,
-        constants, deferredLive_.blend.get(), deferredLive_.copy.get(), true, receivers});
+        constants, deferredLive_.blend.get(), deferredLive_.copy.get(), true, receivers,
+        deferredGi ? &*deferredGi : nullptr});
   }
 #endif
 #ifdef ATLANTIS_OPAQUE_PROBE
@@ -3633,7 +3700,7 @@ void RuntimeApplication::runFrame() {
     temporal_.entity = activeCameraEntity_;
     temporal_.source = temporalSource;
     temporal_.content = content;
-    temporal_.diffuseGi = diffuseGi.has_value();
+    temporal_.diffuseGi = effectiveGi;
     temporal_.valid = true;
   }
   ATL_PROFILE_SCOPE_NAMED(runtimeZone3, "Runtime");

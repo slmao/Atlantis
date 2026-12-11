@@ -30,6 +30,7 @@ foreach(key IN ITEMS 0 1 2 3 5 7)
     EXPECTED_CONTRACT "deferred-resolve-${sampled}"
     SOURCE_DEPENDENCY "${probe_shader_src}/resolve.slang" "${probe_shader_src}/records.slang"
       "${probe_shader_src}/lighting.slang" "${probe_shader_src}/camera.slang"
+      "${probe_shader_src}/diffuse_lighting.slang"
       "${CMAKE_SOURCE_DIR}/shaders/common/pbr_surface.slang" "${CMAKE_SOURCE_DIR}/shaders/common/local_shadow.slang")
   add_dependencies(atlantis_runtime "${name}_shaders")
 endforeach()
@@ -43,3 +44,31 @@ atlantis_add_slang_shader_pair(NAME deferred_copy SOURCE "${copy_wrapper}"
   VERTEX_ENTRY vertexMain FRAGMENT_ENTRY fragmentMain OUTPUT_DIR "${probe_shader_out}"
   EXPECTED_CONTRACT "taa_composite" SOURCE_DEPENDENCY "${copy_source}")
 add_dependencies(atlantis_runtime deferred_copy_shaders)
+
+set(gi_source "${CMAKE_SOURCE_DIR}/shaders/screen_space_diffuse_gi")
+foreach(pass IN ITEMS trace compose compose_ao)
+  set(ao 0)
+  if(pass STREQUAL "trace")
+    set(shader ssgi_trace)
+    set(sampled 4)
+  else()
+    set(shader ssgi_compose)
+    set(sampled 6)
+    if(pass STREQUAL "compose_ao")
+      set(ao 1)
+      set(sampled 7)
+    endif()
+  endif()
+  set(name "deferred_ssgi_${pass}")
+  set(wrapper "${CMAKE_BINARY_DIR}/generated/shaders/${name}.slang")
+  file(GENERATE OUTPUT "${wrapper}" CONTENT
+    "#define ATLANTIS_DEFERRED_SSGI 1\n#define DEFERRED_SSGI_AO ${ao}\n#define ATLANTIS_SCREEN_AO_STRENGTH 0.88\n#include \"${gi_source}/${shader}.slang\"\n")
+  atlantis_add_slang_shader_pair(NAME "${name}" SOURCE "${wrapper}"
+    VERTEX_ENTRY vertexMain FRAGMENT_ENTRY fragmentMain OUTPUT_DIR "${probe_shader_out}"
+    EXPECTED_CONTRACT "deferred-ssgi-${sampled}"
+    SOURCE_DEPENDENCY "${gi_source}/${shader}.slang" "${gi_source}/ssgi_common.slang"
+      "${gi_source}/ssgi_deferred_inputs.slang" "${probe_shader_src}/records.slang"
+      "${probe_shader_src}/camera.slang" "${probe_shader_src}/diffuse_lighting.slang"
+      "${CMAKE_SOURCE_DIR}/shaders/common/pbr_surface.slang")
+  add_dependencies(atlantis_runtime "${name}_shaders")
+endforeach()

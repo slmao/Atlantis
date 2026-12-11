@@ -19,6 +19,7 @@ struct DrawItem;
 struct AmbientOcclusionInput;
 struct EnvironmentLighting;
 struct LocalShadowInput;
+struct ScreenSpaceDiffuseGiConstants;
 
 struct OpaqueProbeConstants {
   std::array<float, 16> inverseRelativeProjection;
@@ -26,6 +27,14 @@ struct OpaqueProbeConstants {
   std::array<float, 2> padding{};
 };
 static_assert(sizeof(OpaqueProbeConstants) == 80);
+
+struct DeferredDiffuseGiInput {
+  rhi::HdrColorTarget& trace;
+  rhi::HdrColorTarget& composition;
+  rhi::Pipeline& tracePipeline;
+  rhi::Pipeline& compositionPipeline;
+  const ScreenSpaceDiffuseGiConstants& constants;
+};
 
 // Runtime owns this fixed view's resources and pipelines. Renderer borrows
 // them only during graph recording on the frame thread.
@@ -38,6 +47,7 @@ struct OpaqueProbeInput {
   rhi::Pipeline* blendCopy = nullptr;
   bool mixedMaterials = false;
   std::span<const std::uint8_t> aoReceivers{};
+  const DeferredDiffuseGiInput* diffuseGi = nullptr;
 };
 
 void recordOpaqueMaterial(rhi::CommandList& commands, rhi::Buffer& camera, const DrawItem& item,

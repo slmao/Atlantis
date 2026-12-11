@@ -1,0 +1,85 @@
+{
+  "donor-in": {
+    "same_opaque_input": true,
+    "wall_mean_linear_rgb_delta": [
+      0.0005817803903482854,
+      1.6245090591837652e-05,
+      6.877447049191687e-06
+    ],
+    "wall_pixels_changed": 30824,
+    "rdc": [
+      "C:/atl182-evidence/production/control-donor-in-g0/frame.rdc",
+      "C:/atl182-evidence/production/control-donor-in-g1/frame.rdc"
+    ]
+  },
+  "blocker": {
+    "same_opaque_input": true,
+    "wall_mean_linear_rgb_delta": [
+      0.00026444587274454534,
+      7.086839559633518e-06,
+      2.838009095285088e-06
+    ],
+    "wall_pixels_changed": 11128,
+    "rdc": [
+      "C:/atl182-evidence/production/control-blocker-g0/frame.rdc",
+      "C:/atl182-evidence/production/control-blocker-g1/frame.rdc"
+    ]
+  },
+  "ibl": {
+    "same_opaque_input": true,
+    "wall_mean_linear_rgb_delta": [
+      0.0008868278237059712,
+      -0.0008162645972333848,
+      -0.0009698469657450914
+    ],
+    "wall_pixels_changed": 30824,
+    "rdc": [
+      "C:/atl182-evidence/production/control-ibl-g0/frame.rdc",
+      "C:/atl182-evidence/production/control-ibl-g1/frame.rdc"
+    ]
+  },
+  "protected": {
+    "same_opaque_input": true,
+    "wall_mean_linear_rgb_delta": [
+      0.0016693796496838331,
+      -0.0005475317593663931,
+      -0.0008713508723303676
+    ],
+    "wall_pixels_changed": 25812,
+    "rdc": [
+      "C:/atl182-evidence/production/control-protected-g0/frame.rdc",
+      "C:/atl182-evidence/production/control-protected-g1/frame.rdc"
+    ],
+    "protected": {
+      "pure_mirror": {
+        "pixels": 35214,
+        "changed": 0
+      },
+      "black_base_emitter": {
+        "pixels": 33650,
+        "changed": 0
+      },
+      "sky": {
+        "pixels": 416187,
+        "changed": 0
+      },
+      "passthrough": {
+        "pixels": 0,
+        "changed": 0
+      }
+    }
+  },
+  "mask": {
+    "pixels": 81316,
+    "sample": [
+      8,
+      411
+    ],
+    "main_d32": 0.991248369216919,
+    "ao_filtered_d32": 0.997322142124176,
+    "rdc": "C:\\atl182-evidence\\production\\mask-filtered-sample\\frame.rdc",
+    "records_event": 35144,
+    "ao_filtered_event": 39213,
+    "trace_event": 39286
+  }
+}

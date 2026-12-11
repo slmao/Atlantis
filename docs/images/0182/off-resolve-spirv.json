@@ -1,0 +1,38 @@
+[
+  {
+    "shader": "deferred_resolve_0",
+    "equal": true,
+    "baseline": "e157c6ea660d970bc0fbb05d05e60f91ef64dd4f3a1b5dd09372909a74feca15",
+    "candidate": "e157c6ea660d970bc0fbb05d05e60f91ef64dd4f3a1b5dd09372909a74feca15"
+  },
+  {
+    "shader": "deferred_resolve_1",
+    "equal": true,
+    "baseline": "013271b8a333c362ee0534c91fb7e9b692d4e2b0e254482789731a8bd36c6011",
+    "candidate": "013271b8a333c362ee0534c91fb7e9b692d4e2b0e254482789731a8bd36c6011"
+  },
+  {
+    "shader": "deferred_resolve_2",
+    "equal": true,
+    "baseline": "1dc7aef18bf4bbadcdae6c8dbd4438f76a741f4154c74f5bff732d3de9375d2d",
+    "candidate": "1dc7aef18bf4bbadcdae6c8dbd4438f76a741f4154c74f5bff732d3de9375d2d"
+  },
+  {
+    "shader": "deferred_resolve_3",
+    "equal": true,
+    "baseline": "1c488e29aa297ba723313564db2f80c6ee67b4e9a61ef630797373b6cf0764b2",
+    "candidate": "1c488e29aa297ba723313564db2f80c6ee67b4e9a61ef630797373b6cf0764b2"
+  },
+  {
+    "shader": "deferred_resolve_5",
+    "equal": true,
+    "baseline": "42db2ff14f1b62ac62d18927dd67cf1fde53b91938eb65f66eb8bfff348327c2",
+    "candidate": "42db2ff14f1b62ac62d18927dd67cf1fde53b91938eb65f66eb8bfff348327c2"
+  },
+  {
+    "shader": "deferred_resolve_7",
+    "equal": true,
+    "baseline": "6f68f5765a53dd2dba3a175ada65e27afa9ba74098df7654fdcdc27638749d8e",
+    "candidate": "6f68f5765a53dd2dba3a175ada65e27afa9ba74098df7654fdcdc27638749d8e"
+  }
+]

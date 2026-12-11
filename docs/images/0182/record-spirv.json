@@ -1,0 +1,34 @@
+[
+  {
+    "shader": "deferred_records_0",
+    "equal": true
+  },
+  {
+    "shader": "deferred_records_1",
+    "equal": true
+  },
+  {
+    "shader": "deferred_records_2",
+    "equal": true
+  },
+  {
+    "shader": "deferred_records_3",
+    "equal": true
+  },
+  {
+    "shader": "deferred_records_4",
+    "equal": true
+  },
+  {
+    "shader": "deferred_records_5",
+    "equal": true
+  },
+  {
+    "shader": "deferred_records_6",
+    "equal": true
+  },
+  {
+    "shader": "deferred_records_7",
+    "equal": true
+  }
+]

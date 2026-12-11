@@ -2,9 +2,9 @@
 
 - **Spec:** [Spec 0182](../specs/0182-windows-deferred-ssgi.md)
 - **ADR:** [ADR 0229](../adr/0229-deferred-ssgi-inputs-and-lifetime.md)
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Codex
-- **Joint Human Review:** Pending explicit authorization and design merge
+- **Joint Human Review:** The maintainer confirmed joint approval of Spec 0182 and Plan 0182 and acceptance of ADR 0229 after [PR #529](https://github.com/slmao/Atlantis/pull/529) merged. The 2026-12-11 instruction authorizes Windows implementation, verification, one implementation PR, and the 40-run budget with the stated stop conditions.
 
 ## Objective
 
