@@ -39,7 +39,7 @@ void RuntimeApplication::reportRenderPath(std::string_view view, rhi::Extent2D e
 
 std::string_view RuntimeApplication::deferredRefusal(const world::Camera& camera, rhi::Extent2D extent) const {
   if (extent.isZero() || std::uint64_t{extent.width} * extent.height > 1920 * 1080) return "extent";
-  if (camera.screenSpaceDiffuseGi) return "effect-ssgi";
+  if (camera.screenSpaceDiffuseGi && camera.depthOfField.active()) return "effect-ssgi-dof";
   if (planarReceiver_) return "effect-planar";
   return "";
 }
@@ -152,6 +152,59 @@ bool RuntimeApplication::restoreDeferredMaterials() {
   return true;
 }
 
+bool RuntimeApplication::supportsDeferredGi(std::span<const renderer::DrawItem> items) {
+  return std::ranges::any_of(items, [](const auto& item) {
+    return item.material->alphaMode() != renderer::MaterialAlphaMode::Blend &&
+           item.material->pushConstantLayout() == renderer::MaterialPushConstantLayout::PbrDirectLit;
+  });
+}
+
+std::uint64_t RuntimeApplication::prepareDeferredGi(DeferredGiResources& target, rhi::Extent2D extent,
+                                                    std::uint64_t room, bool ao, bool isolated) {
+  const auto fullscreen = [&](std::string_view name, std::uint32_t bindings) -> std::unique_ptr<rhi::Pipeline> {
+    const auto stem = deferredShaderDirectory_ / name;
+    const auto vertex = readShader(stem.string() + ".vert.spv");
+    const auto fragment = readShader(stem.string() + ".frag.spv");
+    if (vertex.empty() || fragment.empty()) return {};
+    auto pipeline = device_->createPipeline({
+        .vertexShader = {vertex.data(), vertex.size()}, .fragmentShader = {fragment.data(), fragment.size()},
+        .vertexInputLayout = {sizeof(float) * 2, {{0, 0, rhi::VertexAttributeFormat::Float2}}},
+        .colorFormat = rhi::HdrFormat::Rgba16Float,
+        .pushConstantSizeBytes = sizeof(renderer::ScreenSpaceDiffuseGiConstants),
+        .sampledTextureBindingCount = bindings, .hasCameraUniformBinding = true,
+        .hasDepthAttachment = false, .depthWriteEnabled = false, .depthTestEnabled = false,
+        .isolatedBindingsOnly = isolated, .debugName = ATL_DEBUG_NAME(name)});
+    return pipeline.isOk() ? std::move(pipeline.value()) : nullptr;
+  };
+  target.tracePipeline = fullscreen("deferred_ssgi_trace", 4);
+  target.compositionPipeline = fullscreen(ao ? "deferred_ssgi_compose_ao" : "deferred_ssgi_compose", ao ? 7 : 6);
+  if (!target.tracePipeline || !target.compositionPipeline) {
+    target = {};
+    target.refusal = "ssgi-pipeline";
+    return 0;
+  }
+  rhi::AllocationLimit budget{std::min(kDeferredGiBudget, room)};
+  const auto create = [&](std::unique_ptr<rhi::HdrColorTarget>& owner,
+                          rhi::Extent2D size, std::string_view name) -> std::string_view {
+    auto result = device_->createHdrColorTarget({.extent = size, .debugName = ATL_DEBUG_NAME(name), .allocation = &budget});
+    if (result.isErr())
+      return result.error() == rhi::HdrColorTargetCreateError::BudgetExceeded ? "ssgi-budget" : "ssgi-allocation";
+    budget.maxBytes -= budget.committedBytes;
+    target.bytes += budget.committedBytes;
+    owner = std::move(result.value());
+    return {};
+  };
+  auto refused = create(target.trace, {(extent.width + 1) / 2, (extent.height + 1) / 2},
+                        "deferred_ssgi_half_radiance");
+  if (refused.empty()) refused = create(target.composition, extent, "deferred_ssgi_composition");
+  const auto peak = target.bytes;
+  if (!refused.empty()) {
+    target = {};
+    target.refusal = refused;
+  }
+  return peak;
+}
+
 bool RuntimeApplication::prepareDeferredLive(const world::Camera& camera, rhi::Extent2D extent,
     std::span<const renderer::DrawItem> items, unsigned lighting, bool materialsAdded, bool missingLocalShadow,
     const CameraMatrices& matrices) {
@@ -171,8 +224,9 @@ bool RuntimeApplication::prepareDeferredLive(const world::Camera& camera, rhi::E
     ao = deferredAoDraws_.depthMode;
   }
   const bool wantsDof = camera.depthOfField.active();
+  const bool wantsGi = camera.screenSpaceDiffuseGi;
   const DeferredKey key{extent, sceneGeneration_, blend, lighting, camera.ambientOcclusion, ao,
-                        camera.temporalAntialiasing, wantsDof, refusal};
+                        camera.temporalAntialiasing, wantsDof, wantsGi, refusal};
   const bool stateChanged = deferredKey_ != key;
   if (!stateChanged && !materialsAdded && (deferredLive_.resolve ? !missingMaterial : true))
     return deferredLive_.resolve != nullptr;
@@ -182,7 +236,7 @@ bool RuntimeApplication::prepareDeferredLive(const world::Camera& camera, rhi::E
   // Retire that view before reserving new record images for a changed key.
   const auto oldBytes = deferredLiveBytes_;
   const bool wasDeferred = deferredLive_.resolve != nullptr;
-  auto retainedDepthBytes = camera.temporalAntialiasing || wantsDof
+  auto retainedDepthBytes = camera.temporalAntialiasing || wantsDof || wantsGi
       ? depthTexture_ && depthTexture_->isSampleable()
             ? std::max({ordinaryDepthBytes_, deferredLive_.depthBytes, deferredFallbackDepthBytes_})
             : ordinaryDepthBytes_
@@ -190,10 +244,11 @@ bool RuntimeApplication::prepareDeferredLive(const world::Camera& camera, rhi::E
   liveAoDisposition_ = {};
   liveTemporalDisposition_ = {};
   liveDofDisposition_ = {};
+  liveGiDisposition_ = {};
   deferredLive_.ao.retire();
   deferredLive_ = {};
   deferredLiveBytes_ = 0;
-  if (wasDeferred && depthTexture_->isSampleable() && !(wantsDof && refusal.empty())) {
+  if (wasDeferred && depthTexture_->isSampleable() && !((wantsDof || wantsGi) && refusal.empty())) {
     rhi::AllocationLimit receipt{kDeferredPeakBudget - oldBytes};
     auto ordinary = device_->createTexture({.extent = extent, .debugName = ATL_DEBUG_NAME("depth"),
                                             .allocation = &receipt});
@@ -201,7 +256,7 @@ bool RuntimeApplication::prepareDeferredLive(const world::Camera& camera, rhi::E
       ordinaryDepthBytes_ = receipt.committedBytes;
       depthTexture_ = std::move(ordinary.value());
       deferredFallbackDepthBytes_ = 0;
-      if (camera.temporalAntialiasing || wantsDof) retainedDepthBytes = ordinaryDepthBytes_;
+      if (camera.temporalAntialiasing || wantsDof || wantsGi) retainedDepthBytes = ordinaryDepthBytes_;
     } else {
       refusal = "allocation-depth-restore";
     }
@@ -217,7 +272,7 @@ bool RuntimeApplication::prepareDeferredLive(const world::Camera& camera, rhi::E
   }
   if (wasDeferred || wantsDof) depthOfField_ = {};
   if (refusal.empty()) {
-    if (camera.ambientOcclusion || camera.temporalAntialiasing || wantsDof) ambientOcclusion_.retire();
+    if (camera.ambientOcclusion || camera.temporalAntialiasing || wantsDof || wantsGi) ambientOcclusion_.retire();
     DeferredTargets candidate;
     const auto candidateRoom = kDeferredPeakBudget - std::min(retainedDepthBytes, kDeferredPeakBudget);
     refusal = buildDeferredTargets(candidate, extent, blend, lighting, candidateRoom, false, ao);
@@ -246,6 +301,21 @@ bool RuntimeApplication::prepareDeferredLive(const world::Camera& camera, rhi::E
       preparationPeak = std::max(preparationPeak, sharedBytes + room - budget.maxBytes);
       ATLANTIS_LOG_INFO("Deferred DoF preparation dof_bytes={} peak_bytes={} reason={}",
                         room - budget.maxBytes, preparationPeak, refusal.empty() ? "ready" : refusal);
+    }
+    if (refusal.empty() && wantsGi) {
+      if (supportsDeferredGi(items)) {
+        // Drop the displaced D32 before reserving the two GI images. The
+        // candidate keeps its main D32 even if only GI must be downgraded.
+        depthTexture_.reset();
+        deferredFallbackDepthBytes_ = 0;
+        const auto giPeak = prepareDeferredGi(candidate.gi, extent, kDeferredGiPeakBudget - sharedBytes,
+                                              ao != DeferredAoDepth::None, false);
+        preparationPeak = std::max(preparationPeak, sharedBytes + giPeak);
+        ATLANTIS_LOG_INFO("Deferred SSGI preparation gi_bytes={} peak_bytes={} reason={}", candidate.gi.bytes,
+            preparationPeak, candidate.gi.refusal.empty() ? "ready" : candidate.gi.refusal);
+      } else {
+        candidate.gi.refusal = "ssgi-no-receiver";
+      }
     }
     if (refusal.empty()) {
       const bool pointReceiver = (lighting & 2U) != 0;
@@ -288,7 +358,7 @@ bool RuntimeApplication::prepareDeferredLive(const world::Camera& camera, rhi::E
         }
       }
       if (refusal.empty()) {
-        const auto grossBytes = sharedBytes + candidateDof.colorBytes;
+        const auto grossBytes = sharedBytes + candidateDof.colorBytes + candidate.gi.bytes;
         deferredLiveBytes_ = grossBytes - std::min(ordinaryDepthBytes_, candidate.depthBytes);
         ATLANTIS_LOG_INFO("Deferred live allocations gross_bytes={} peak_bytes={} ordinary_depth_bytes={} sampled_depth_bytes={} opaque_sets={}",
             grossBytes, preparationPeak, ordinaryDepthBytes_,

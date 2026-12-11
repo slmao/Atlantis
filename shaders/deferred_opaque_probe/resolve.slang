@@ -116,10 +116,8 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
 #endif
         ) {
         float ndotv = max(dot(normal, view), kMinDot);
-        float3 fresnel = f0 + (max(float3(1.0 - surface.roughness), f0) - f0) * pow(1.0 - ndotv, 5.0);
-        float3 kd = (float3(1.0) - fresnel) * (1.0 - surface.metallic);
-        float3 irradiance = max(evaluateIrradianceSH(normal), float3(0.0));
-        float3 diffuse = kd * surface.baseColor * irradiance / kPi;
+        float3 kd = diffuseIblWeight(f0, surface.roughness, surface.metallic, ndotv);
+        float3 diffuse = diffuseIblColor(kd, surface.baseColor, normal);
         float lod = surface.roughness * 8.0;
         float3 prefiltered = environmentSampler.SampleLevel(reflect(-view, normal), lod).rgb;
         float2 dfg = dfgLutSampler.SampleLevel(float2(ndotv, surface.roughness), 0.0).rg;
@@ -129,7 +127,7 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
             // Full-resolution visibility shares the GBuffer's pixel grid. Use its
             // integer address so AO sampling does not change NDC rounding.
             float visibility = visibilitySampler.Load(address).r;
-            float diffuseVisibility = min(surface.materialVisibility, lerp(1.0, visibility, ATLANTIS_SCREEN_AO_STRENGTH));
+            float diffuseVisibility = screenDiffuseVisibility(surface.materialVisibility, visibility);
             if (diffuseVisibility < surface.materialVisibility)
                 indirect += (diffuseVisibility - surface.materialVisibility) * diffuse;
         }

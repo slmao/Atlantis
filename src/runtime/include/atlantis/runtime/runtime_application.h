@@ -407,7 +407,8 @@ class RuntimeApplication {
       std::unique_ptr<renderer::Material> substitutedMaterial = {}
 #ifdef ATLANTIS_DEFERRED_FRAME
       , bool sceneScreenshot = false, const renderer::ViewportOverlayDrawList* screenshotOverlay = nullptr,
-      std::string_view captureForwardReason = {}, std::uint64_t previousCapturePeak = 0
+      std::string_view captureForwardReason = {}, std::uint64_t previousCapturePeak = 0,
+      bool skipDeferredGi = false
 #endif
       );
   [[nodiscard]] connection::MaterialBindingPickResult pickMaterialBindingWithAlphaMode(
@@ -604,6 +605,16 @@ class RuntimeApplication {
   static constexpr std::uint64_t kDeferredPeakBudget = 144ULL * 1024 * 1024;
   static constexpr std::uint64_t kDeferredTemporalBudget = 34ULL * 1024 * 1024;
   static constexpr std::uint64_t kDeferredDofBudget = 17ULL * 1024 * 1024;
+  static constexpr std::uint64_t kDeferredGiBudget = 22ULL * 1024 * 1024;
+  static constexpr std::uint64_t kDeferredGiPeakBudget = 152ULL * 1024 * 1024;
+  struct DeferredGiResources {
+    std::unique_ptr<rhi::HdrColorTarget> trace;
+    std::unique_ptr<rhi::HdrColorTarget> composition;
+    std::unique_ptr<rhi::Pipeline> tracePipeline;
+    std::unique_ptr<rhi::Pipeline> compositionPipeline;
+    std::uint64_t bytes = 0;
+    std::string_view refusal;
+  };
   enum class DeferredAoDepth { None, Main, Filtered };
   struct DeferredAoDraws {
     std::vector<std::uint8_t> receivers;
@@ -618,6 +629,7 @@ class RuntimeApplication {
     std::unique_ptr<rhi::Pipeline> copy;
     std::unique_ptr<rhi::Sampler> sampler;
     AmbientOcclusionResources ao;
+    DeferredGiResources gi;
     std::uint64_t imageBytes = 0;
     std::uint64_t depthBytes = 0;
   };
@@ -630,6 +642,7 @@ class RuntimeApplication {
     DeferredAoDepth aoDepth;
     bool temporal;
     bool dof;
+    bool gi;
     std::string_view refusal;
     bool operator==(const DeferredKey&) const = default;
   };
@@ -645,6 +658,10 @@ class RuntimeApplication {
   std::string_view liveAoDisposition_;
   std::string_view liveTemporalDisposition_;
   std::string_view liveDofDisposition_;
+  std::string_view liveGiDisposition_;
+  static bool supportsDeferredGi(std::span<const renderer::DrawItem> items);
+  std::uint64_t prepareDeferredGi(DeferredGiResources& target, rhi::Extent2D extent,
+                                  std::uint64_t room, bool ao, bool isolated);
   std::string_view deferredRefusal(const world::Camera& camera, rhi::Extent2D extent) const;
   std::string_view buildDeferredTargets(DeferredTargets& target, rhi::Extent2D extent, bool blend,
                                        unsigned lighting, std::uint64_t room, bool isolated, DeferredAoDepth ao);
@@ -717,16 +734,22 @@ class RuntimeApplication {
     std::array<std::unique_ptr<rhi::HdrColorTarget>, 4> images;
     std::unordered_map<const renderer::Material*, MaterialPipelines> materialPipelines;
     bool unavailable = false;
+    std::uint64_t imageBytes = 0;
+    std::uint64_t depthBytes = 0;
+    std::string_view refusal;
   };
   DiffuseGiResources diffuseGi_;
   std::vector<rhi::Pipeline*> diffuseGiDraws_;
   std::unique_ptr<rhi::Pipeline> diffuseGiTrace_;
   std::array<std::unique_ptr<rhi::Pipeline>, 2> diffuseGiComposition_;
   std::unique_ptr<rhi::Pipeline> diffuseGiSky_;
+  [[nodiscard]] static renderer::ScreenSpaceDiffuseGiConstants diffuseGiConstants(
+      const CameraMatrices& camera, rhi::Extent2D extent);
   [[nodiscard]] std::optional<renderer::ScreenSpaceDiffuseGiInput> prepareDiffuseGi(
       DiffuseGiResources& resources, std::vector<rhi::Pipeline*>& draws, std::unique_ptr<rhi::Texture>& depth,
       std::span<const renderer::DrawItem> items, const CameraMatrices& camera, rhi::Extent2D extent,
-      const renderer::AmbientOcclusionInput* ao, bool localShadow, bool temporal, bool isolated);
+      const renderer::AmbientOcclusionInput* ao, bool localShadow, bool temporal, bool isolated,
+      rhi::AllocationLimit* allocation = nullptr);
   struct TemporalResources {
     rhi::Extent2D extent{};
     std::array<std::unique_ptr<rhi::HdrColorTarget>, 2> history;

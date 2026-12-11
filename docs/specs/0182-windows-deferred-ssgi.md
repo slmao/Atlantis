@@ -1,10 +1,10 @@
 # Spec 0182 — Windows Deferred with screen-space diffuse indirect lighting
 
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Codex
 - **Created:** 2026-12-11
 - **Related Plan:** [Plan 0182](../plans/0182-windows-deferred-ssgi.md)
-- **Approval:** Pending joint human review
+- **Approval:** Maintainer joint approval and design merge confirmed on 2026-12-11 in [PR #529](https://github.com/slmao/Atlantis/pull/529).
 - **Related ADR:** [ADR 0229](../adr/0229-deferred-ssgi-inputs-and-lifetime.md)
 
 ## Summary

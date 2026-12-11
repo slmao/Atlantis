@@ -1,8 +1,12 @@
 #include "ssgi_common.slang"
 
+#ifdef ATLANTIS_DEFERRED_SSGI
+#include "ssgi_deferred_inputs.slang"
+#else
 [[vk::binding(0, 0)]] Sampler2D<float> sceneDepth;
 [[vk::binding(1, 0)]] Sampler2D<float4> sceneColor;
 [[vk::binding(2, 0)]] Sampler2D<float4> diffuseRecord;
+#endif
 
 float depthAt(int2 pixel) {
     return sceneDepth.Load(int3(pixel, 0));
@@ -56,7 +60,11 @@ float4 traceRay(int2 receiver, float3 center, float3 surfaceNormal, float3 direc
             continue;
         }
         if (gap > thickness || previousGap >= 0.0) break;
+#ifdef ATLANTIS_DEFERRED_SSGI
+        if (!deferredDonor(pixel, linearDepth)) break;
+#else
         if (diffuseRecord.Load(int3(pixel, 0)).a <= 0.0) break;
+#endif
         float3 donor = viewPosition(pixel, linearDepth);
         float3 separation = donor - center;
         float hitDistance = length(separation);
@@ -78,7 +86,11 @@ float4 traceRay(int2 receiver, float3 center, float3 surfaceNormal, float3 direc
 [shader("fragment")]
 float4 fragmentMain(float4 position : SV_Position) : SV_Target {
     int2 pixel = min(int2(position.xy) * 2 + 1, int2(settings.extent) - 1);
+#ifdef ATLANTIS_DEFERRED_SSGI
+    if (deferredReceiverDepth(pixel) == 0.0) return 0.0;
+#else
     if (diffuseRecord.Load(int3(pixel, 0)).a == 0.0) return 0.0;
+#endif
     float d = depthAt(pixel);
     if (d >= 1.0) return 0.0;
     float distance = viewDepth(d);
