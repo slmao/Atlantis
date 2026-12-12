@@ -89,6 +89,7 @@ constexpr std::array kDomains{
     finite(kLight, "range"),  // and LightRangeMatchesKind
     of(kLight, "castLocalShadow", DomainKind::Enumerated),
     closed(kLight, "shadowDepthOffset", 0.0f, kMaxDirectionalShadowDepthOffset),
+    closed(kLight, "shadowWidth", kDefaultDirectionalShadowWidth, kMaxDirectionalShadowWidth),
     of(kRenderable, "meshAsset", DomainKind::NonNilGuid),
     of(kRenderable, "materialAsset", DomainKind::NonNilGuid),
     of(kRenderable, "planarReflection", DomainKind::Enumerated),
@@ -113,6 +114,7 @@ constexpr std::array kConstraints{
     ConstraintRule{Constraint::PlanarReflectionSelection},
     ConstraintRule{Constraint::InvalidNodeName, kMaxNodeNameBytes},
     ConstraintRule{Constraint::DirectionalShadowDepthOffset},
+    ConstraintRule{Constraint::DirectionalShadowWidth},
 };
 
 constexpr SceneSchema kSceneSchema{kSemanticVersion, kComponents, kDomains, kConstraints};
@@ -265,6 +267,7 @@ std::string_view toString(Constraint constraint) noexcept {
     case Constraint::MaxPointLights: return "MaxPointLights";
     case Constraint::PlanarReflectionSelection: return "PlanarReflectionSelection";
     case Constraint::ShadowGradeRange: return "ShadowGradeRange";
+    case Constraint::DirectionalShadowWidth: return "DirectionalShadowWidth";
     case Constraint::DirectionalShadowDepthOffset: return "DirectionalShadowDepthOffset";
     case Constraint::LocalShadowSelection: return "LocalShadowSelection";
     case Constraint::InvalidNodeName: return "InvalidNodeName";

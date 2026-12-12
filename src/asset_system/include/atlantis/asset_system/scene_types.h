@@ -162,7 +162,15 @@ struct DecodedRenderable {
 // not a nested Vec3-shaped field.
 enum class DecodedLightKind { Directional, Point };
 
-inline constexpr float kMaxDirectionalShadowDepthOffset = 1.5f;
+inline constexpr float kLegacyMaxDirectionalShadowDepthOffset = 1.5f;
+inline constexpr float kMaxDirectionalShadowDepthOffset = 8.0f;
+inline constexpr float kDefaultDirectionalShadowWidth = 16.0f;
+inline constexpr float kMaxDirectionalShadowWidth = 32.0f;
+
+[[nodiscard]] constexpr bool isValidDirectionalShadowWidth(float width, bool directional) noexcept {
+  return width >= kDefaultDirectionalShadowWidth && width <= kMaxDirectionalShadowWidth &&
+         (directional || width == kDefaultDirectionalShadowWidth);
+}
 
 [[nodiscard]] constexpr bool isValidDirectionalShadowDepthOffset(float offset, bool directional) noexcept {
   return offset >= 0.0f && offset <= kMaxDirectionalShadowDepthOffset && (directional || offset == 0.0f);
@@ -175,6 +183,11 @@ struct DecodedLight {
   float range = 0.0f;  // Point only; 0.0f for Directional
   bool castLocalShadow = false;
   float shadowDepthOffset = 0.0f;
+  float shadowWidth = kDefaultDirectionalShadowWidth;
+
+  [[nodiscard]] constexpr bool needsShadowCoverageVersion() const noexcept {
+    return shadowWidth != kDefaultDirectionalShadowWidth || shadowDepthOffset > kLegacyMaxDirectionalShadowDepthOffset;
+  }
 };
 
 }  // namespace atlantis::asset_system

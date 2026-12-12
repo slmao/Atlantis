@@ -45,6 +45,8 @@ inline constexpr std::uint32_t kSceneTemporalAntialiasingArtifactSchemaVersion =
 inline constexpr std::uint32_t kSceneScreenSpaceDiffuseGiArtifactSchemaVersion = 15;
 inline constexpr std::uint32_t kSceneLookLutArtifactSchemaVersion = 16;
 inline constexpr std::uint32_t kSceneDepthOfFieldArtifactSchemaVersion = 17;
+// v18 uses bit 512 for the optional DoF group and appends the light width to each record.
+inline constexpr std::uint32_t kSceneShadowCoverageArtifactSchemaVersion = 18;
 [[nodiscard]] constexpr std::uint32_t sceneArtifactSchema(bool hasEnvironment, bool hasLocalShadow,
                                                             bool hasPlanarReflection = false,
                                                             bool hasShadowGrade = false,
@@ -52,7 +54,9 @@ inline constexpr std::uint32_t kSceneDepthOfFieldArtifactSchemaVersion = 17;
                                                             bool hasAmbientOcclusion = false,
                                                             bool hasTemporalAntialiasing = false,
                                                             bool hasScreenSpaceDiffuseGi = false, bool hasLookLut = false,
-                                                            bool hasDepthOfField = false) noexcept {
+                                                            bool hasDepthOfField = false,
+                                                            bool hasShadowCoverage = false) noexcept {
+  if (hasShadowCoverage) return kSceneShadowCoverageArtifactSchemaVersion;
   if (hasDepthOfField) return kSceneDepthOfFieldArtifactSchemaVersion;
   if (hasLookLut) return kSceneLookLutArtifactSchemaVersion;
   if (hasScreenSpaceDiffuseGi) return kSceneScreenSpaceDiffuseGiArtifactSchemaVersion;
@@ -68,7 +72,7 @@ inline constexpr std::uint32_t kSceneDepthOfFieldArtifactSchemaVersion = 17;
 // artifact format projects -- see scene::kSemanticVersion. Independent of
 // the format version above: a layout-only change leaves it alone.
 // Spec 0069: semantic2 projects authoring names away; format7 bytes are unchanged.
-inline constexpr std::uint32_t kSceneArtifactSemanticVersion = 9;
+inline constexpr std::uint32_t kSceneArtifactSemanticVersion = 10;
 inline constexpr std::size_t kSceneArtifactHeaderSizeBytes = 24;
 // position(12) + rotation(12) + scale(12) + has_camera(4) +
 // fov_y/near_z/far_z(12) + exposure_compensation_ev(4) +

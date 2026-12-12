@@ -110,6 +110,7 @@ struct CaptureVariant {
   std::span<const DrawItem> originalShadowCasters{};
   std::vector<DrawItem> beforePlanarCulling;
   float shadowDepthOffset = 0.0f;
+  float shadowWidth = 16.0f;
 #ifdef ATLANTIS_DEFERRED_FRAME
   std::vector<const renderer::Material*> originalMaterials;
 #endif
@@ -264,7 +265,7 @@ bool saveDiagnosticOutputs(const std::array<std::string, Count>& paths,
 
 void writeLookUniforms(detail::RenderLookResources& scratch, const CameraMatrices& camera,
                        const FrameLightingData& lights, const ActiveCameraInput& input,
-                       const std::array<float, 36>* irradiance, float shadowDepthOffset) {
+                       const std::array<float, 36>* irradiance, float shadowDepthOffset, float shadowWidth) {
   auto* data = static_cast<std::byte*>(scratch.camera->mappedData());
   const auto position = extractCameraWorldPosition(input.worldMatrix);
   std::memcpy(data, &camera, sizeof(camera));
@@ -275,7 +276,7 @@ void writeLookUniforms(detail::RenderLookResources& scratch, const CameraMatrice
   CameraMatrices shadow{identityMatrix(), identityMatrix()};
   if (lights.directionalLightCount != 0) {
     const auto& dir = lights.directionalLights[0].direction;
-    shadow = computeShadowLightSpaceMatrices(Vec3{dir[0], dir[1], dir[2]}, shadowDepthOffset);
+    shadow = computeShadowLightSpaceMatrices(Vec3{dir[0], dir[1], dir[2]}, shadowDepthOffset, shadowWidth);
   }
   std::memcpy(data + kCameraUniformLightSpaceOffsetBytes, &shadow, sizeof(shadow));
   std::memcpy(scratch.shadowSpace->mappedData(), &shadow, sizeof(shadow));
@@ -897,7 +898,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     const auto& active = variant.camera;
     writeLookUniforms(*scratch, camera, variant.lighting, active,
         environmentLightingResources_ ? &environmentLightingResources_->irradianceSh : nullptr,
-        variant.shadowDepthOffset);
+        variant.shadowDepthOffset, variant.shadowWidth);
     std::optional<renderer::PlanarReflectionInput> planar;
     if (planarView) planar.emplace(writePlanarReflection(scratch->planar, *planarView, *scratch->camera));
     auto commands = device_->createIsolatedCommandList(variant.pipelines);
@@ -1073,8 +1074,9 @@ connection::RenderLookCaptureResult RuntimeApplication::captureRenderLook(
     auto baked = world::bakeScene(looks[i]);
     const auto active = collectActiveCamera(baked);
     float shadowDepthOffset = 0.0f;
+    float shadowWidth = 16.0f;
     const auto lighting = extractFrameLightingData(collectLights(baked, resolveLocalShadowLight(looks[i], baked)),
-                                                   &shadowDepthOffset);
+                                                   &shadowDepthOffset, &shadowWidth);
     if (!active || lighting.isErr()) return R::Err(E::InvalidRequest);
     const auto renderables = collectRenderables(baked);
     for (const auto& item : renderables) {
@@ -1087,6 +1089,7 @@ connection::RenderLookCaptureResult RuntimeApplication::captureRenderLook(
     variant.camera.worldMatrix = request.camera.worldMatrix;
     variant.lighting = lighting.value();
     variant.shadowDepthOffset = shadowDepthOffset;
+    variant.shadowWidth = shadowWidth;
     variant.items = assembleCaptureDrawItems(renderables);
   }
 
@@ -1187,7 +1190,8 @@ connection::DirectionalShadowDiagnosticResult RuntimeApplication::captureDirecti
   auto active = collectActiveCamera(*scene_);
   if (!active || scene_->entities.find(activeCamera) != scene_->activeCamera) return R::Err(E::StaleProjection);
   float shadowDepthOffset = 0.0f;
-  const auto lighting = extractFrameLightingData(collectLights(*scene_, localShadowLight_), &shadowDepthOffset);
+  float shadowWidth = 16.0f;
+  const auto lighting = extractFrameLightingData(collectLights(*scene_, localShadowLight_), &shadowDepthOffset, &shadowWidth);
   if (lighting.isErr() || lighting.value().directionalLightCount != 1) return R::Err(E::Unavailable);
   const auto& sun = lighting.value().directionalLights[0];
   if (sun.intensity <= 0 || std::ranges::none_of(sun.color, [](float channel) { return channel > 0; }))
@@ -1205,6 +1209,7 @@ connection::DirectionalShadowDiagnosticResult RuntimeApplication::captureDirecti
   active->worldMatrix = request.camera.worldMatrix;
   detail::CaptureVariant normal{*active, lighting.value(), assembleCaptureDrawItems(renderables), {}};
   normal.shadowDepthOffset = shadowDepthOffset;
+  normal.shadowWidth = shadowWidth;
   std::array variants{normal, normal};
   variants[1].omitDirectionalShadowCasters = true;
   std::array<std::vector<std::uint8_t>, 2> pngs;
@@ -1253,7 +1258,8 @@ Result<detail::MaterialDiagnosticBasis, connection::RenderLookCaptureError> Runt
       !target.front().material->sampledTexture() || !target.front().material->sampler()) return R::Err(E::Unavailable);
   const auto active = collectActiveCamera(*scene_);
   float shadowDepthOffset = 0.0f;
-  const auto lighting = extractFrameLightingData(collectLights(*scene_, localShadowLight_), &shadowDepthOffset);
+  float shadowWidth = 16.0f;
+  const auto lighting = extractFrameLightingData(collectLights(*scene_, localShadowLight_), &shadowDepthOffset, &shadowWidth);
   if (!active || lighting.isErr()) return R::Err(E::Unavailable);
   const auto camera = extractCameraMatrices(observation.worldMatrix, observation.fovYRadians,
       observation.nearZ, observation.farZ, static_cast<float>(extent.width) / static_cast<float>(extent.height));
@@ -1285,6 +1291,7 @@ Result<detail::MaterialDiagnosticBasis, connection::RenderLookCaptureError> Runt
   if (locateDrawOrdinal && !drawOrdinal) return R::Err(E::TargetChanged);
   detail::CaptureVariant variant{view, lighting.value(), std::move(draws), {}};
   variant.shadowDepthOffset = shadowDepthOffset;
+  variant.shadowWidth = shadowWidth;
   return R::Ok({target.front(), &recipe->second, camera.value(), std::move(variant), drawOrdinal});
 }
 
@@ -1719,7 +1726,8 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
   const auto camera = extractCameraMatrices(activeCamera->worldMatrix, activeCamera->camera.fovYRadians,
                                             activeCamera->camera.nearZ, activeCamera->camera.farZ, aspect);
   float shadowDepthOffset = 0.0f;
-  auto lighting = extractFrameLightingData(collectLights(*scene_, localShadowLight_), &shadowDepthOffset);
+  float shadowWidth = 16.0f;
+  auto lighting = extractFrameLightingData(collectLights(*scene_, localShadowLight_), &shadowDepthOffset, &shadowWidth);
   if (camera.isErr() || lighting.isErr()) return ResultT::Err(connection::ControlError::NotRendering);
 
 #ifdef ATLANTIS_DEFERRED_FRAME
@@ -1728,6 +1736,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
     variant.camera = *activeCamera;
     variant.lighting = lighting.value();
     variant.shadowDepthOffset = shadowDepthOffset;
+    variant.shadowWidth = shadowWidth;
     variant.items = assembleCaptureDrawItems(collectRenderables(*scene_));
     const auto overlayList = overlay ? viewportOverlayDrawList(*overlay, *lastSeenFormat_) : std::nullopt;
     std::vector<std::uint8_t> png;
@@ -1772,7 +1781,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
   if (hasDirectionalLight) {
     const auto& gpuDirection = lighting.value().directionalLights[0].direction;
     const CameraMatrices lightSpace =
-        computeShadowLightSpaceMatrices(Vec3{gpuDirection[0], gpuDirection[1], gpuDirection[2]}, shadowDepthOffset);
+        computeShadowLightSpaceMatrices(Vec3{gpuDirection[0], gpuDirection[1], gpuDirection[2]}, shadowDepthOffset, shadowWidth);
     lightSpaceView = lightSpace.view;
     lightSpaceProjection = lightSpace.projection;
   }

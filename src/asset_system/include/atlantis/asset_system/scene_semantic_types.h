@@ -89,6 +89,7 @@ struct Light {
   float range = 0.0f;  // > 0 for Point, 0 for Directional (scene schema)
   LocalShadowSwitch castLocalShadow = LocalShadowSwitch::Off;
   float shadowDepthOffset = 0.0f;
+  float shadowWidth = 16.0f;
   friend bool operator==(const Light&, const Light&) = default;
 };
 

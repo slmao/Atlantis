@@ -67,7 +67,14 @@ TEST_CASE("authoring: directional shadow offset persists and can clear with a ki
   const auto point = set("kind", wa::EnumValue{static_cast<std::int64_t>(scene::LightKind::Point)});
   const auto range = set("range", 4.0f);
   CHECK(refusalOf(*client, {point, range}) == ac::Error::FieldOutOfDomain);
-  REQUIRE_FALSE(refusalOf(*client, {point, range, set("shadowDepthOffset", 0.0f)}));
+  REQUIRE_FALSE(refusalOf(*client, {set("shadowDepthOffset", 8.0f), set("shadowWidth", 32.0f)}));
+  REQUIRE(client->save().isOk());
+  CHECK(readText(f.source).starts_with("atlantis_scene_source_version: 21"));
+  CHECK(refusalOf(*client, {point, range, set("shadowDepthOffset", 0.0f)}) == ac::Error::FieldOutOfDomain);
+  CHECK(reopened.document()->nodes[2].light->shadowWidth == 32.0f);
+  CHECK(reopened.document()->nodes[2].light->shadowDepthOffset == 8.0f);
+  REQUIRE_FALSE(refusalOf(*client, {point, range, set("shadowDepthOffset", 0.0f), set("shadowWidth", 16.0f)}));
+  CHECK(reopened.document()->nodes[2].light->shadowWidth == 16.0f);
   CHECK(reopened.document()->nodes[2].light->shadowDepthOffset == 0.0f);
 }
 
@@ -168,6 +175,9 @@ struct ConstraintCase {
                        ac::SetProperty{address(3, kRenderable, field("Renderable", "planarReflection")),
                                        wa::EnumValue{1}}};
                  }, ac::Error::FieldOutOfDomain});
+  out.push_back({Constraint::DirectionalShadowWidth,
+                 [] { return std::vector<ac::Command>{setLight(3, "shadowWidth", 24.0f)}; },
+                 ac::Error::FieldOutOfDomain});
   out.push_back({Constraint::DirectionalShadowDepthOffset,
                  [] { return std::vector<ac::Command>{setLight(3, "shadowDepthOffset", 1.0f)}; },
                  ac::Error::FieldOutOfDomain});
@@ -250,7 +260,8 @@ struct DomainCase {
       light("color", std::array<float, 3>{1.5f, 0.0f, 0.0f}),
       light("intensity", -2.0f),
       light("range", nan),
-      light("shadowDepthOffset", 1.51f),
+      light("shadowDepthOffset", 8.01f),
+      light("shadowWidth", 32.1f),
       DomainCase{field("Renderable", "planarReflection"),
                  address(kMeshNode, kRenderable, field("Renderable", "planarReflection")),
                  wa::EnumValue{2}, ac::Error::EnumValueOutOfRange},

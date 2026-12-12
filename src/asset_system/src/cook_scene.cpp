@@ -221,7 +221,11 @@ namespace fs = std::filesystem;
     if (parsedNode.light.has_value()) {
       if (!std::isfinite(parsedNode.light->colorR) || !std::isfinite(parsedNode.light->colorG) ||
           !std::isfinite(parsedNode.light->colorB) || !std::isfinite(parsedNode.light->intensity) ||
-          !std::isfinite(parsedNode.light->range)) {
+          !std::isfinite(parsedNode.light->range) ||
+          !isValidDirectionalShadowWidth(parsedNode.light->shadowWidth,
+                                         parsedNode.light->kind == DecodedLightKind::Directional) ||
+          !isValidDirectionalShadowDepthOffset(parsedNode.light->shadowDepthOffset,
+                                               parsedNode.light->kind == DecodedLightKind::Directional)) {
         return ResultT::Err(SceneCookError::NonFiniteValue);
       }
       node.light = parsedNode.light;
@@ -277,11 +281,14 @@ namespace fs = std::filesystem;
   const bool screenSpaceDiffuseGi = std::ranges::any_of(parsed.nodes, [](const auto& node) {
     return node.camera && node.camera->screenSpaceDiffuseGi;
   });
+  const bool shadowCoverage = std::ranges::any_of(nodes, [](const auto& node) {
+    return node.light && node.light->needsShadowCoverageVersion();
+  });
   const bool shadowDepthOffset = std::ranges::any_of(nodes, [](const auto& node) {
     return node.light && node.light->shadowDepthOffset != 0.0f;
   });
   metadata.schemaVersion = sceneArtifactSchema(parsed.environment.has_value(), localShadow, planarReflection,
-                                               shadowGrade, shadowDepthOffset, ambientOcclusion, temporalAntialiasing, screenSpaceDiffuseGi, lookLut, depthOfField);
+                                               shadowGrade, shadowDepthOffset, ambientOcclusion, temporalAntialiasing, screenSpaceDiffuseGi, lookLut, depthOfField, shadowCoverage);
   metadata.nodeCount = static_cast<std::uint32_t>(nodes.size());
   cooked.metadataText = serializeSceneMetadata(metadata);
 

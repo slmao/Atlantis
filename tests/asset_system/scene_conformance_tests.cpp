@@ -184,7 +184,7 @@ struct Cooked {
       v.light = as::DecodedLight{l.kind == scene::LightKind::Point ? as::DecodedLightKind::Point
                                                                    : as::DecodedLightKind::Directional,
                                  l.color[0], l.color[1], l.color[2], l.intensity, l.range,
-                                 l.castLocalShadow == scene::LocalShadowSwitch::On, l.shadowDepthOffset};
+                                 l.castLocalShadow == scene::LocalShadowSwitch::On, l.shadowDepthOffset, l.shadowWidth};
       if (v.light->castLocalShadow) out.localShadowLightIndex = out.nodes.size();
     }
     out.nodes.push_back(v);
@@ -229,7 +229,7 @@ struct Cooked {
 [[nodiscard]] bool same(const as::DecodedLight& a, const as::DecodedLight& b) {
   return a.kind == b.kind && same(a.colorR, b.colorR) && same(a.colorG, b.colorG) && same(a.colorB, b.colorB) &&
          same(a.intensity, b.intensity) && same(a.range, b.range) && a.castLocalShadow == b.castLocalShadow &&
-         same(a.shadowDepthOffset, b.shadowDepthOffset);
+         same(a.shadowDepthOffset, b.shadowDepthOffset) && same(a.shadowWidth, b.shadowWidth);
 }
 
 template <typename T>
@@ -470,6 +470,14 @@ struct FieldCase {
             light.range = 0.0f;
             light.shadowDepthOffset = 1.5f;
           }, lightGroup},
+      FieldCase{kL, "shadowWidth", kLightNode, as::kSceneArtifactNodeRecordSizeBytes + 4, 1,
+          [](scene::AuthoringScene& s, std::size_t, float v) { s.nodes[kLightNode].light->shadowWidth = v; },
+          [](scene::AuthoringScene& s) {
+            auto& light = *s.nodes[kLightNode].light;
+            light.kind = scene::LightKind::Directional;
+            light.range = 0.0f;
+            light.shadowWidth = 32.0f;
+          }, lightGroup},
       // Non-float fields: their domain cases are written out below.
       FieldCase{kL, "kind", kLightNode, kLightKind, 0, nullptr,
           [](scene::AuthoringScene& s) {
@@ -665,6 +673,121 @@ TEST_CASE("conformance: directional shadow offset composes with existing lightin
   CHECK(decoded.value().environment == document.environment);
   CHECK(decoded.value().localShadowLightIndex == document.nodes.size() - 1);
   CHECK(decoded.value().planarReflectionIndex == kMeshNode);
+
+  // The added point light is last. Its width is required to remain 16,
+  // even when a different node selects the extended record format.
+  document.nodes[kLightNode].light->shadowWidth = 22.0f;
+  auto extended = textOf(document);
+  CHECK(authoringOf(extended) == document);
+  auto bytes = cook(extended).artifact;
+  REQUIRE(as::decodeSceneArtifact(bytes).isOk());
+  putF32(bytes, bytes.size() - 4, 17.0f);
+  CHECK(as::decodeSceneArtifact(bytes).isErr());
+  const auto range = extended.find(" range=");
+  REQUIRE(range != std::string::npos);
+  extended.insert(extended.find(' ', range + 1), " shadow_width=17");
+  CHECK(as::parseSceneSource(extended).isErr());
+}
+
+TEST_CASE("conformance: coverage selects the minimum schema and preserves old bounds",
+          "[asset_system][scene][conformance]") {
+  auto document = baseScene();
+  auto& light = *document.nodes[kLightNode].light;
+  light.kind = scene::LightKind::Directional;
+  light.range = 0.0f;
+  const auto original = textOf(document);
+  light.shadowDepthOffset = 1.5f;
+  const auto legacy = textOf(document);
+  REQUIRE(legacy.starts_with("atlantis_scene_source_version: 15\n"));
+  auto bytes = cook(legacy).artifact;
+  REQUIRE(bytes.size() > as::kSceneArtifactHeaderSizeBytes);
+  CHECK(bytes[4] == std::byte{12});
+  REQUIRE(as::decodeSceneArtifact(bytes).isOk());
+  putF32(bytes, bytes.size() - 4, 1.51f);
+  CHECK(as::decodeSceneArtifact(bytes).isErr());
+
+  for (const bool widthOnly : {true, false}) {
+    light.shadowWidth = widthOnly ? 32.0f : 16.0f;
+    light.shadowDepthOffset = widthOnly ? 0.0f : 8.0f;
+    auto text = textOf(document);
+    REQUIRE(text.starts_with("atlantis_scene_source_version: 21\n"));
+    CHECK(authoringOf(text) == document);
+    bytes = cook(text).artifact;
+    REQUIRE(bytes.size() > as::kSceneArtifactHeaderSizeBytes);
+    CHECK(bytes[4] == std::byte{18});
+    const auto decoded = as::decodeSceneArtifact(bytes);
+    REQUIRE(decoded.isOk());
+    CHECK(decoded.value().nodes[kLightNode].light->shadowWidth == light.shadowWidth);
+    CHECK(decoded.value().nodes[kLightNode].light->shadowDepthOffset == light.shadowDepthOffset);
+    text.replace(text.find("21"), 2, "20");
+    CHECK(as::parseSceneSource(text).isErr());
+    auto invalid = bytes;
+    putU32(invalid, 20, 1024);
+    CHECK(as::decodeSceneArtifact(invalid).isErr());
+    invalid = bytes;
+    putF32(invalid, bytes.size() - 4, std::numeric_limits<float>::quiet_NaN());
+    CHECK(as::decodeSceneArtifact(invalid).isErr());
+    bytes.pop_back();
+    CHECK(as::decodeSceneArtifact(bytes).isErr());
+  }
+  light.shadowWidth = 16.0f;
+  light.shadowDepthOffset = 0.0f;
+  CHECK(textOf(document) == original);
+}
+
+TEST_CASE("conformance: coverage composes with the v17 lens, LUT and optional camera groups",
+          "[asset_system][scene][conformance]") {
+  auto document = baseScene();
+  auto& camera = *document.nodes[kCameraNode].camera;
+  camera.depthOfField.mode = scene::DepthOfFieldSwitch::On;
+  camera.lookLutAsset = asset(6);
+  camera.lookLutStrength = 0.5f;
+  camera.temporalAntialiasing = scene::TemporalAntialiasingSwitch::On;
+  camera.ambientOcclusion = scene::AmbientOcclusionSwitch::On;
+  camera.screenSpaceDiffuseGi = scene::ScreenSpaceDiffuseGiSwitch::On;
+  camera.shadowGrade.mode = scene::ShadowGradeSwitch::On;
+  auto& light = *document.nodes[kLightNode].light;
+  light.kind = scene::LightKind::Directional;
+  light.range = 0.0f;
+  light.shadowDepthOffset = 1.5f;
+  const auto legacy = textOf(document);
+  REQUIRE(legacy.starts_with("atlantis_scene_source_version: 20\n"));
+  auto bytes = cook(legacy).artifact;
+  REQUIRE(bytes.size() > 74);
+  CHECK(bytes[4] == std::byte{17});
+  REQUIRE(as::decodeSceneArtifact(bytes).isOk());
+  // The offset precedes AO, TAA, SSGI, LUT and DoF in the last record.
+  putF32(bytes, bytes.size() - (4 + 12 + 20 + 13), 8.0f);
+  CHECK(as::decodeSceneArtifact(bytes).isErr());
+
+  light.shadowDepthOffset = 8.0f;
+  light.shadowWidth = 32.0f;
+  const auto text = textOf(document);
+  CHECK(authoringOf(text) == document);
+  const std::string suffix = "shadow_depth_offset=8 shadow_width=32";
+  const auto pos = text.find(suffix);
+  REQUIRE(pos != std::string::npos);
+  for (const auto* bad : {"shadow_width=32 shadow_depth_offset=8", "shadow_width=20 shadow_width=22",
+                           "shadow_depth_offset=8 shadow_depth_offset=1", "shadow_width=nan"}) {
+    auto edited = text;
+    edited.replace(pos, suffix.size(), bad);
+    CHECK(as::parseSceneSource(edited).isErr());
+  }
+  bytes = cook(text).artifact;
+  const auto decoded = as::decodeSceneArtifact(bytes);
+  REQUIRE(decoded.isOk());
+  const auto& c = *decoded.value().nodes[kCameraNode].camera;
+  CHECK(c.depthOfField.enabled);
+  CHECK(c.lookLutAsset == camera.lookLutAsset);
+  CHECK(c.lookLutStrength == 0.5f);
+  CHECK(c.temporalAntialiasing);
+  CHECK(c.ambientOcclusion);
+  CHECK(c.screenSpaceDiffuseGi);
+  CHECK(c.shadowGrade.enabled);
+  CHECK(decoded.value().nodes[kLightNode].light->shadowWidth == 32.0f);
+  CHECK(decoded.value().nodes[kLightNode].light->shadowDepthOffset == 8.0f);
+  bytes[21] ^= std::byte{2};  // No DoF flag, but the lens bytes are present.
+  CHECK(as::decodeSceneArtifact(bytes).isErr());
 }
 
 // ================================================ R4/R8: domain coverage
@@ -705,15 +828,20 @@ TEST_CASE("conformance: every field domain has a case, and violations are reject
       case scene::DomainKind::Enumerated: break;  // written out below
     }
     const bool gradeField = c.owner == "asset_system::scene::CameraShadowGrade";
-    const bool offsetField = c.field == "shadowDepthOffset";
+    const bool coverageField = c.field == "shadowDepthOffset" || c.field == "shadowWidth";
     const bool lookStrength = c.field == "lookLutStrength";
     const bool dofField = c.owner == "asset_system::scene::CameraDepthOfField";
     auto prepared = base;
     if (gradeField) prepared.nodes[kCameraNode].camera->shadowGrade.mode = scene::ShadowGradeSwitch::On;
-    if (offsetField) c.perturb(prepared);
+    if (coverageField) {
+      // Keep v18 necessary even when a probe resets one field to its default.
+      c.perturb(prepared);
+      prepared.nodes[kLightNode].light->shadowDepthOffset = 8.0f;
+      prepared.nodes[kLightNode].light->shadowWidth = 32.0f;
+    }
     if (lookStrength) prepared.nodes[kCameraNode].camera->lookLutAsset = asset(6);
     if (dofField) prepared.nodes[kCameraNode].camera->depthOfField.mode = scene::DepthOfFieldSwitch::On;
-    const bool extended = gradeField || offsetField || lookStrength || dofField;
+    const bool extended = gradeField || coverageField || lookStrength || dofField;
     const auto extendedArtifact = extended ? cook(textOf(prepared)).artifact : std::vector<std::byte>{};
     for (const Probe& p : probes) {
       const bool accepted = p.accepted && !(gradeField && ((c.field == "lower" && p.value == 1.0f) ||
@@ -732,7 +860,7 @@ TEST_CASE("conformance: every field domain has a case, and violations are reject
       }
       // Decode side: the same value patched into a valid artifact.
       auto bytes = extended ? extendedArtifact : baseCooked.artifact;
-      const std::size_t recordExtension = gradeField ? 16 : offsetField ? 4 : lookStrength ? 20 : dofField ? 13 : 0;
+      const std::size_t recordExtension = gradeField ? 16 : coverageField ? 8 : lookStrength ? 20 : dofField ? 13 : 0;
       const auto offset = recordOffset(c.node, c.artifactOffset + 4 * p.component) + recordExtension * c.node;
       putF32(bytes, offset, p.value);
       const auto decoded = as::decodeSceneArtifact(bytes);
@@ -967,12 +1095,13 @@ struct ConstraintCase {
     out.push_back({Constraint::ShadowGradeRange, textOf(graded), cookFails(as::SceneCookError::NonFiniteValue),
                    std::move(bytes), SceneArtifactDecodeError::NonFiniteValue});
   }
-  {
+  for (const bool width : {false, true}) {
     auto shifted = base;
     auto& light = *shifted.nodes[kLightNode].light;
     light.kind = scene::LightKind::Directional;
     light.range = 0.0f;
-    light.shadowDepthOffset = 1.5f;
+    if (width) light.shadowWidth = 32.0f;
+    else light.shadowDepthOffset = 1.5f;
     auto bytes = cook(textOf(shifted)).artifact;
     REQUIRE_FALSE(bytes.empty());
     const auto offset = 4 * kLightNode;
@@ -980,7 +1109,7 @@ struct ConstraintCase {
     putF32(bytes, recordOffset(kLightNode, kLightRange) + offset, 1.0f);
     light.kind = scene::LightKind::Point;
     light.range = 1.0f;
-    out.push_back({Constraint::DirectionalShadowDepthOffset, textOf(shifted),
+    out.push_back({width ? Constraint::DirectionalShadowWidth : Constraint::DirectionalShadowDepthOffset, textOf(shifted),
                    parseFails(SceneSourceParseError::InvalidLocalShadowSelection), std::move(bytes),
                    SceneArtifactDecodeError::NonFiniteValue});
   }
