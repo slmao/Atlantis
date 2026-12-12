@@ -11,10 +11,10 @@ Atlantis is a C++20 real-time rendering engine for Windows and Android. Its Wind
 To read the illustrated manual offline, open `docs/editor/index.html` in a browser after cloning the repository.
 
 <p align="center">
-  <img src="docs/images/editor_bistro.png" alt="Atlantis Editor design preview showing the Bistro scene" width="1000"/>
+  <img src="docs/images/editor_workspace.png" alt="Atlantis Windows Editor showing the Amazon Bistro scene with the blue Vespa selected" width="1000"/>
 </p>
 
-<p align="center"><em>Editor design preview featuring the <a href="https://developer.nvidia.com/orca/amazon-lumberyard-bistro">Amazon Bistro</a> reference scene.</em></p>
+<p align="center"><em>Windows Editor featuring the <a href="https://developer.nvidia.com/orca/amazon-lumberyard-bistro">Amazon Bistro</a> reference scene rendered with Vulkan Deferred.</em></p>
 
 ## What you can do
 
