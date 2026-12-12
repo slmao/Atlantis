@@ -6,7 +6,7 @@
 
 Atlantis is a C++20 real-time rendering engine for Windows and Android. Its Windows scene editor lets you import textured glTF assets, assemble scenes, adjust lighting and materials, and playtest the result.
 
-**[Editor V1 使用手册（中文）](docs/editor/index.html)** · [Build on Windows](#build-on-windows) · [Documentation](docs/README.md)
+**[Editor V1 User Guide](docs/editor/index.html)** · [Build on Windows](#build-on-windows) · [Documentation](docs/README.md)
 
 To read the illustrated manual offline, open `docs/editor/index.html` in a browser after cloning the repository.
 
