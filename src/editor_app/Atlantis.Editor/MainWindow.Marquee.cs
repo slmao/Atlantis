@@ -11,6 +11,7 @@ namespace Atlantis.Editor;
 public sealed partial class MainWindow
 {
     private readonly Button _boxSelect = new() { Content = "Box Select" };
+    private readonly Button _marqueeCancel = new() { Content = "Cancel", IsVisible = false };
     private bool _marqueeArmed;
     private bool _marqueeSuppressLeft;
     private (int X, int Y)? _marqueeAnchor;
@@ -24,6 +25,13 @@ public sealed partial class MainWindow
         _boxSelect.Classes.Add("workspace-command");
         AutomationProperties.SetName(_boxSelect, "Box Select");
         ToolTip.SetTip(_boxSelect, "Box Select · mesh centers · includes occluded objects");
+        _marqueeCancel.Classes.Add("workspace-command");
+        _marqueeCancel.MinHeight = 22;
+        _marqueeCancel.Height = 22;
+        _marqueeCancel.Padding = new Avalonia.Thickness(8, 0);
+        _marqueeCancel.Background = EditorVisuals.Raised;
+        AutomationProperties.SetName(_marqueeCancel, "Cancel box select");
+        _marqueeCancel.Click += (_, _) => CancelMarquee("Box selection canceled.");
         _boxSelect.Click += (_, _) =>
         {
             CloseWorkspaceMenus();
@@ -42,6 +50,7 @@ public sealed partial class MainWindow
             _marqueeArmed = true;
             _boxSelect.Classes.Set("workspace-menu-open", true);
             ShowNavigationMessage("Drag a box around mesh centers. Occluded meshes can match.");
+            UpdateViewportContextStrip();
         };
     }
 
@@ -83,6 +92,7 @@ public sealed partial class MainWindow
         _marqueePreview?.Dispose();
         _marqueePreview = null;
         _boxSelect.Classes.Set("workspace-menu-open", false);
+        UpdateViewportContextStrip();
     }
 
     private bool MarqueePointer(ViewportPointerEvent input)

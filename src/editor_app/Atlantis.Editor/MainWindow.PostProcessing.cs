@@ -52,10 +52,32 @@ public sealed partial class MainWindow
         pane.Children.Add(header);
         pane.Children.Add(EditorVisuals.Scroll(_postProcessingRows));
         _postProcessingInspector = pane;
+        EditorVisuals.WorkspaceGlyph(_postProcessingMode, EditorVisuals.Light, "");
+        _postProcessingMode.Focusable = true;
+        _postProcessingMode.MinHeight = 26;
+        _postProcessingMode.MinWidth = 26;
+        _postProcessingMode.Width = 28;
+        _postProcessingMode.Height = 28;
+        _postProcessingMode.Padding = new Thickness(4);
+        _postProcessingMode.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right;
+        _postProcessingMode.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Top;
+        _postProcessingMode.Margin = new Thickness(0, 4, 6, 0);
+        _postProcessingMode.ZIndex = 2;
+        AutomationProperties.SetName(_postProcessingMode, "Post Processing");
+        ToolTip.SetTip(_postProcessingMode, "Post Processing");
+        _postProcessingMode.AddHandler(PointerPressedEvent, (_, e) =>
+        {
+            if (CurrentSceneInput() is not null || _pendingInspectorBlur is not null ||
+                _pendingSceneFieldEdits != 0 || _postProcessingPending is not null)
+            {
+                var notice = "Finish or cancel the current field edit before switching Inspector modes.";
+                if (_postProcessingVisible) _postProcessingNotice.Text = notice;
+                else _editLine.Text = notice;
+                e.Handled = true;
+            }
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         _postProcessingMode.Click += (_, _) => TogglePostProcessing();
-        _postProcessingMode.Margin = new Thickness(12, 8, 12, 0);
-        DockPanel.SetDock(_postProcessingMode, Dock.Top);
-        return new DockPanel { Children = { _postProcessingMode, new Grid { Children = { _selectionInspector, pane } } } };
+        return new Grid { Children = { _selectionInspector, pane } };
     }
 
     private void TogglePostProcessing()
@@ -72,7 +94,11 @@ public sealed partial class MainWindow
         _postProcessingVisible = !_postProcessingVisible;
         _selectionInspector!.IsVisible = !_postProcessingVisible;
         _postProcessingInspector!.IsVisible = _postProcessingVisible;
-        _postProcessingMode.Content = _postProcessingVisible ? "Selection Inspector" : "Post Processing";
+        string modeLabel = _postProcessingVisible ? "Selection Inspector" : "Post Processing";
+        _postProcessingMode.Content = modeLabel;
+        AutomationProperties.SetName(_postProcessingMode, modeLabel);
+        ToolTip.SetTip(_postProcessingMode, modeLabel);
+        _postProcessingMode.Classes.Set("workspace-toggle-active", _postProcessingVisible);
         _worker?.ShowPostProcessing(_postProcessingVisible);
         ShowPostProcessing(null, _worker is null ? "No authoring session." : "Reading the active scene camera…");
     }

@@ -18,21 +18,28 @@ public sealed partial class MainWindow
     private bool _selectionHistoryPending;
     private long _selectionHistoryRequest;
 
-    private Control BuildSelectionHistoryControls()
+    private Control BuildSelectionHistoryButtons()
     {
-        foreach (var (button, label, forward) in new[]
+        foreach (var (button, icon, label, forward) in new[]
         {
-            (_selectionBack, "Previous selection", false), (_selectionForward, "Next selection", true),
+            (_selectionBack, EditorVisuals.Back, "Previous selection", false),
+            (_selectionForward, EditorVisuals.Forward, "Next selection", true),
         })
         {
-            button.Classes.Add("workspace-command");
+            EditorVisuals.WorkspaceGlyph(button, icon, "");
+            button.MinHeight = 22;
+            button.MinWidth = 22;
+            button.Width = 22;
+            button.Height = 22;
+            button.Padding = new Thickness(2);
             AutomationProperties.SetName(button, label);
             ToolTip.SetShowOnDisabled(button, true);
             button.Click += (_, _) => NavigateSelectionHistory(forward);
         }
         _selectionHistoryStatus.TextWrapping = TextWrapping.Wrap;
         _selectionHistoryStatus.IsVisible = false;
-        return EditorVisuals.Stack(3, WorkspaceRow(_selectionBack, _selectionForward), _selectionHistoryStatus);
+        _selectionHistoryStatus.Margin = new Thickness(8, 0, 8, 4);
+        return WorkspaceRow(_selectionBack, _selectionForward);
     }
 
     private SelectionVisit? ActiveSelectionVisit() =>

@@ -1,10 +1,10 @@
 # Spec 0184 — Windows Editor Visual Redesign
 
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Antigravity, at the maintainer's direction (2026-12-12)
 - **Created:** 2026-12-12
 - **Related Plan:** [Plan 0184](../plans/0184-editor-visual-redesign.md)
-- **Approval:** Pending joint review.
+- **Approval:** Maintainer joint approval of J1–J6 and S2–S5 (2026-12-12); [design PR #533](https://github.com/slmao/Atlantis/pull/533) merged to `main` as `03388845`.
 - **Related ADR:** None. See Architectural Impact.
 - **Design study:** [Editor redesign study and renders](../images/0184-editor-visual-redesign/README.md)
 - **Baseline:** `99254053` (main). The current workspace follows [0154](0154-editor-bistro-visual-refinement.md), [0155](0155-editor-menu-and-toolbar.md) and [0156](0156-hierarchy-duplicate-name-navigation.md); native captures are in [0155's images](../images/0155-editor-menu-and-toolbar/README.md).

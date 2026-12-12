@@ -16,6 +16,7 @@ public sealed partial class MainWindow
     private readonly Button _alignCancel = new() { Content = "Cancel" };
     private readonly TextBox _alignGap = new() { Text = "0", Width = 86 };
     private readonly TextBlock _alignStatus = EditorVisuals.Secondary("");
+    private Border? _alignContainer;
     private Control? _alignInputs;
     private long? _alignmentId;
     private ulong _alignmentSelection;
@@ -52,7 +53,22 @@ public sealed partial class MainWindow
         _alignInputs = EditorVisuals.Actions(EditorVisuals.Secondary("Gap · world units"),_alignGap,_alignConfirm,_alignCancel);
         _alignInputs.IsVisible = false;
         _alignStatus.IsVisible = false;
-        return EditorVisuals.Stack(3,_alignInputs,_alignStatus);
+        _alignContainer = new Border
+        {
+            Background = EditorVisuals.Header,
+            BorderBrush = EditorVisuals.Line,
+            BorderThickness = new Avalonia.Thickness(0, 0, 0, 1),
+            Padding = new Avalonia.Thickness(10, 4),
+            IsVisible = false,
+            Child = EditorVisuals.Stack(3, _alignInputs, _alignStatus),
+        };
+        return _alignContainer;
+    }
+
+    private void UpdateAlignmentVisibility()
+    {
+        if (_alignContainer is not null)
+            _alignContainer.IsVisible = _alignmentId is not null || (_alignStatus.Text?.Length ?? 0) != 0;
     }
 
     private bool AlignmentContextAllows()
@@ -75,6 +91,7 @@ public sealed partial class MainWindow
         if (_alignInputs is not null) _alignInputs.IsVisible = _alignmentId is not null;
         _alignGap.IsEnabled = _alignmentId is not null && !_alignmentConfirming;
         if (_alignmentId is null || _alignmentBusy) _alignConfirm.IsEnabled = false;
+        UpdateAlignmentVisibility();
     }
 
     private void SubmitAlignmentGap()
@@ -93,6 +110,7 @@ public sealed partial class MainWindow
     {
         _alignStatus.Text = text;
         _alignStatus.IsVisible = text.Length != 0;
+        UpdateAlignmentVisibility();
     }
 
     private void StartAlignment()
