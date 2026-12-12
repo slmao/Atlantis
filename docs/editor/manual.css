@@ -2,7 +2,7 @@
   color-scheme: light;
   --paper: #fff; --rail: #f4f6f7; --ink: #172a32; --muted: #4b626b;
   --accent: #00655c; --line: #d6dfe1;
-  font: 16px/1.75 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  font: 16px/1.75 "Segoe UI", system-ui, sans-serif;
   color: var(--ink); background: var(--paper);
 }
 * { box-sizing: border-box }
@@ -34,7 +34,7 @@ li { margin: .35rem 0 }
 figure { margin: 1.15rem 0 }
 figure img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: .35rem }
 figcaption { font-size: .86rem; margin-top: .3rem }
-kbd, code, pre { font-family: Consolas, "Microsoft YaHei", monospace }
+kbd, code, pre { font-family: Consolas, ui-monospace, monospace }
 kbd, code { font-size: .91em; padding: .05em .28em; background: #eef2f3; border-radius: .2em; overflow-wrap: anywhere }
 kbd { border: 1px solid #c9d3d6 }
 pre { background: #20343c; color: #edf8f6; padding: .85rem 1rem; border-radius: .35rem; overflow: auto; font-size: .84rem; line-height: 1.6 }
