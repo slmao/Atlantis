@@ -1,10 +1,10 @@
 # Spec 0185 — Directional shadow coverage
 
-- **Status:** Draft
+- **Status:** Approved (effective on merge)
 - **Author:** Codex
 - **Created:** 2026-12-12
 - **Related Plan:** [Plan 0185](../plans/0185-directional-shadow-coverage.md)
-- **Approval:** Pending
+- **Approval:** Atlantis maintainer, 2026-12-12, [PR #534](https://github.com/slmao/Atlantis/pull/534).
 - **Related ADR:** [ADR 0231](../adr/0231-authored-directional-shadow-coverage.md)
 
 ## Summary

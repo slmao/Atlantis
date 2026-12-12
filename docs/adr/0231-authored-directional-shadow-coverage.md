@@ -1,9 +1,9 @@
 # ADR 0231 — Authored directional shadow coverage
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-12
 - **Deciders:** Atlantis maintainer
-- **Acceptance:** Pending
+- **Acceptance:** Atlantis maintainer, 2026-12-12, [PR #534](https://github.com/slmao/Atlantis/pull/534).
 - **Related Spec:** [Spec 0185](../specs/0185-directional-shadow-coverage.md)
 
 ## Context
