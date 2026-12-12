@@ -43,14 +43,21 @@ public sealed partial class MainWindow
     {
         if (PlaytestActive || _worker is not { } worker || SelectedPlaytestCamera() is not { } row) return;
         _playtestStartCamera = new(row.Node, row.Incarnation, worker.MeshDocumentLifetime, row.Name);
-        _viewportNavFeedback.Text = "Play start · " + _playtestStartCamera.Label;
+        SetPlaytestFeedback("Play start · " + _playtestStartCamera.Label);
     }
 
     private void UseActivePlaytestCamera()
     {
         if (PlaytestActive) return;
         _playtestStartCamera = null;
-        _viewportNavFeedback.Text = "Play start · active scene camera";
+        SetPlaytestFeedback("Play start · active scene camera");
+    }
+
+    private void SetPlaytestFeedback(string text, string? tip = null)
+    {
+        _viewportNavFeedback.Text = text;
+        if (tip is not null) ToolTip.SetTip(_viewportNavFeedback, tip);
+        UpdateViewportContextStrip();
     }
     private Action? _playtestAfterStop;
 
@@ -88,7 +95,7 @@ public sealed partial class MainWindow
             _assetDrag is not null || _hierarchyDrag is not null || _assetDropPending || _alignmentId is not null ||
             _pendingSceneFieldEdits != 0 || _materialWindow is not null || _referenceWindow is not null)
         {
-            _viewportNavFeedback.Text = "Play needs a hosted scene. Finish any active edit or gesture first.";
+            SetPlaytestFeedback("Play needs a hosted scene. Finish any active edit or gesture first.");
             return;
         }
         _playtestDraft = CurrentSceneInput();
@@ -100,7 +107,7 @@ public sealed partial class MainWindow
         _playtestExitedAt = 0;
         _playtestSequence = 0;
         _playtestSentAt = 0;
-        _viewportNavFeedback.Text = "Starting Play…";
+        SetPlaytestFeedback("Starting Play…");
         UpdatePlaytestControls();
         worker.BeginPlaytest(_playtestIntent, _playtestStartCamera);
     }
@@ -113,7 +120,7 @@ public sealed partial class MainWindow
         ReleasePlaytestInput();
         _playtestPhase = PlaytestPhase.Stopping;
         _playtestExitedAt = Stopwatch.GetTimestamp();
-        _viewportNavFeedback.Text = "Returning to the edit view…";
+        SetPlaytestFeedback("Returning to the edit view…");
         UpdatePlaytestControls();
         _worker?.StopPlaytest(_playtestIntent);
     }
@@ -144,12 +151,9 @@ public sealed partial class MainWindow
             }
             _playtestGeneration = status.Generation;
             _playtestPhase = PlaytestPhase.Playing;
-            _viewportNavFeedback.Text = "Game view · click the viewport to move.";
-            if (message is not null)
-            {
-                ToolTip.SetTip(_viewportNavFeedback, "Play start · " + message);
-                _log.Write("playtest start " + message);
-            }
+            SetPlaytestFeedback("Game view · click the viewport to move.",
+                message is not null ? "Play start · " + message : null);
+            if (message is not null) _log.Write("playtest start " + message);
             LogPlaytestBoundary("Play", _playtestEnteredAt, intent, status.Generation, marker);
             UpdatePlaytestControls();
         }
@@ -162,7 +166,7 @@ public sealed partial class MainWindow
         _playtestPhase = PlaytestPhase.Idle;
         _playtestNavigation = null;
         _playtestPoseInFlight = false;
-        _viewportNavFeedback.Text = message;
+        SetPlaytestFeedback(message);
         UpdatePlaytestControls();
         if (restore && _playtestDraft is { } draft && TopLevel.GetTopLevel(draft.Box) == this &&
             draft.Box.Text == draft.Draft.Text)
@@ -185,17 +189,16 @@ public sealed partial class MainWindow
     private void UpdatePlaytestControls()
     {
         string action = PlaytestActive ? "Stop" : "Play";
-        if (!Equals(_play.Content, action))
-        {
-            _play.Content = action;
-            if (PlaytestActive) _play.ContentTemplate = null;
-            else EditorVisuals.WorkspaceGlyph(_play, EditorVisuals.Play, "");
-        }
+        if (!Equals(_play.Content, action)) _play.Content = action;
+        _play.Classes.Set("workspace-play-active", PlaytestActive);
+        UpdateTransportPresentation();
         AutomationProperties.SetName(_play, action);
         ToolTip.SetTip(_play, action);
         _play.IsEnabled = _playtestPhase != PlaytestPhase.Stopping && (PlaytestActive || _runtime is not null);
         _pause.IsEnabled = !PlaytestActive && _lastTransportRunning;
         _step.IsEnabled = !PlaytestActive && !_lastTransportRunning;
+        _viewportPlayFrame.BorderThickness = new Avalonia.Thickness(PlaytestActive ? 2 : 0);
+        UpdateViewportContextStrip();
     }
 
     private bool _lastTransportRunning = true;
@@ -255,7 +258,7 @@ public sealed partial class MainWindow
         _playtestCaptured = true;
         _playtestInputEpoch = _worker?.SetPlaytestInput(true) ?? 0;
         _playtestSampleAt = Stopwatch.GetTimestamp();
-        _viewportNavFeedback.Text = "Game view · W/A/S/D to move · Esc to release input.";
+        SetPlaytestFeedback("Game view · W/A/S/D to move · Esc to release input.");
         _log.Write("playtest input captured");
         _playtestTick.Start();
     }
@@ -288,7 +291,7 @@ public sealed partial class MainWindow
         _viewport.Window?.ReleasePlaytestCapture();
         _log.Write("playtest input released");
         if (_playtestPhase == PlaytestPhase.Playing)
-            _viewportNavFeedback.Text = "Game view · click the viewport to recapture input.";
+            SetPlaytestFeedback("Game view · click the viewport to recapture input.");
     }
 
     private void TickPlaytest()

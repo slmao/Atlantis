@@ -99,6 +99,7 @@ public sealed record HierarchyRow(EntityGuid Node, EntityGuid? Parent, int Depth
     public object Incarnation { get; init; } = new();
     public HierarchyLightKind? LightKind { get; init; }
     public bool LightKindUnknown { get; init; }
+    public string ComponentKinds { get; init; } = "";
 }
 
 public static class SceneMarkers
@@ -148,6 +149,8 @@ public static class SceneMarkers
             var (node, depth) = stack.Pop();
             var components = tree.ComponentsOf(node).ToArray();
             var kind = lightKinds?.GetValueOrDefault(node);
+            var kinds = string.Join(" ", components.Select(c => SceneSchema.NameOf(schema, c))
+                .OrderBy(k => k == "Transform" ? 0 : 1).ThenBy(k => k, StringComparer.Ordinal));
             rows.Add(new HierarchyRow(node, tree.ParentOf(node), depth, tree.Label(node, schema))
             {
                 Name = tree.NameOf(node),
@@ -155,7 +158,8 @@ public static class SceneMarkers
                 ComponentTypes = components,
                 Incarnation = tree.IncarnationOf(node)!,
                 LightKind = kind,
-                LightKindUnknown = light is TypeId type && components.Contains(type) && kind is null
+                LightKindUnknown = light is TypeId type && components.Contains(type) && kind is null,
+                ComponentKinds = kinds
             });
             foreach (EntityGuid child in tree.ChildrenOf(node).Reverse()) stack.Push((child, depth + 1));
         }

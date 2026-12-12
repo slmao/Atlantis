@@ -3,10 +3,13 @@ using System.Linq;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Chrome;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Shapes;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
+using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Atlantis.Editor.Model;
@@ -23,6 +26,7 @@ public sealed partial class MainWindow
     private bool _menuSwitching;
     private Flyout? _activeWorkspaceMenu;
     private readonly TextBlock _workspaceSceneLabel = EditorVisuals.Ellipsis("");
+    private readonly Ellipse _titleDirtyDot = EditorVisuals.StatusDot(EditorVisuals.Warning, 7);
 
     private Control BuildMainMenuBar(Expander sceneFiles, ToggleButton tasks, ToggleButton diagnostics)
     {
@@ -160,17 +164,60 @@ public sealed partial class MainWindow
         _mainMenuTriggers = [CreateWorkspaceMenu("File", file, main: true), CreateWorkspaceMenu("Edit", edit, main: true),
             CreateWorkspaceMenu("Scene", scene, main: true), CreateWorkspaceMenu("View", view, main: true),
             CreateWorkspaceMenu("Window", window, main: true)];
-        var brand = EditorVisuals.Heading("Atlantis");
-        brand.Margin = new Thickness(6, 0, 14, 0);
-        brand.VerticalAlignment = VerticalAlignment.Center;
-        var row = WorkspaceRow([brand, .. _mainMenuTriggers]);
-        var sceneName = _workspaceSceneLabel;
+        foreach (Button trigger in _mainMenuTriggers)
+        {
+            trigger.MinHeight = 26;
+            trigger.Padding = new Thickness(8, 2);
+            WindowDecorationProperties.SetElementRole(trigger, WindowDecorationsElementRole.User);
+        }
+        var brandMark = EditorVisuals.FilledIcon(EditorVisuals.AtlantisMark, EditorVisuals.BrandBlue, 16);
+        var brandText = EditorVisuals.Heading("Atlantis");
+        brandText.Margin = new Thickness(6, 0, 10, 0);
+        var brand = WorkspaceRow(brandMark, brandText);
+        WindowDecorationProperties.SetElementRole(brand, WindowDecorationsElementRole.TitleBar);
+        var leftRow = WorkspaceRow([brand, .. _mainMenuTriggers]);
+        leftRow.HorizontalAlignment = HorizontalAlignment.Left;
+        leftRow.Margin = new Thickness(10, 0, 0, 0);
+
         ShowWorkspaceSceneName(_options.Scene == "bistro" ? "Bistro" : _options.Scene);
-        sceneName.HorizontalAlignment = HorizontalAlignment.Right;
-        sceneName.Margin = new Thickness(6, 0);
-        var bar = EditorVisuals.Bar(EditorVisuals.Columns("Auto,*", row, sceneName));
-        bar.Height = 36;
-        bar.Background = EditorVisuals.Pane;
+        _workspaceSceneLabel.FontWeight = FontWeight.SemiBold;
+        _workspaceSceneLabel.FontSize = 12.5;
+        _workspaceSceneLabel.Foreground = EditorVisuals.Ink;
+        _workspaceSceneLabel.Margin = new Thickness(5, 0, 0, 0);
+        _titleDirtyDot.IsVisible = false;
+        _titleDirtyDot.Margin = new Thickness(6, 0, 0, 0);
+        ToolTip.SetTip(_titleDirtyDot, "Unsaved changes");
+        AutomationProperties.SetName(_titleDirtyDot, "Unsaved changes");
+        var pillContent = EditorVisuals.Columns("Auto,*,Auto",
+            EditorVisuals.WorkspaceIcon(EditorVisuals.File, EditorVisuals.Subtle, 13),
+            _workspaceSceneLabel, _titleDirtyDot);
+        var pill = new Border
+        {
+            Background = EditorVisuals.Pane,
+            BorderBrush = EditorVisuals.Line,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(10, 3),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = pillContent,
+        };
+        WindowDecorationProperties.SetElementRole(pill, WindowDecorationsElementRole.TitleBar);
+
+        var dragSurface = new Border { Background = Brushes.Transparent };
+        WindowDecorationProperties.SetElementRole(dragSurface, WindowDecorationsElementRole.TitleBar);
+        var bar = new Grid { Height = 36, Background = EditorVisuals.Canvas };
+        bar.Children.Add(dragSurface);
+        bar.Children.Add(leftRow);
+        bar.Children.Add(pill);
+        bar.SizeChanged += (_, e) =>
+        {
+            double leftReserve = (leftRow.Bounds.Width > 0 ? leftRow.Bounds.Width : 340) + 24;
+            double sideMax = Math.Max(leftReserve, 152);
+            double pillBudget = Math.Max(0, e.NewSize.Width - 2 * sideMax);
+            pill.IsVisible = pillBudget >= 72;
+            if (pillBudget >= 72) pill.MaxWidth = pillBudget;
+        };
         return bar;
     }
 
@@ -178,7 +225,10 @@ public sealed partial class MainWindow
     {
         _workspaceSceneLabel.Text = scene;
         ToolTip.SetTip(_workspaceSceneLabel, scene);
+        AutomationProperties.SetName(_workspaceSceneLabel, scene);
     }
+
+    private void UpdateTitleDirtyIndicator(bool dirty) => _titleDirtyDot.IsVisible = dirty;
 
     private void CommitWorkspaceTab(TabItem tab)
     {

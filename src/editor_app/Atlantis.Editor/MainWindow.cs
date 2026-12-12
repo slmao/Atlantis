@@ -88,6 +88,9 @@ public sealed partial class MainWindow : Window
     private readonly EditorLog _log;
     private readonly WorkspaceLayoutStore? _workspaceStore;
     private readonly Button _resetWorkspaceLayout = new() { Content = "Reset Workspace Layout" };
+    private readonly Button _toolbarResetLayout = new() { Content = "Reset Workspace Layout" };
+    private readonly Button _toolbarStats = new() { Content = "Scene statistics" };
+    private Action? _resetWorkspaceAction;
     private readonly TextBlock _workspaceLayoutFeedback = EditorVisuals.Secondary("");
     private WorkspaceLayout _workspaceLayout;
     private long _workspaceIntentEpoch;
@@ -119,7 +122,7 @@ public sealed partial class MainWindow : Window
     private readonly ListBox _entities = new();
     private HashSet<EntityGuid> _hierarchyBranches = new();
     private Dictionary<EntityGuid, HierarchyRow> _hierarchyPathRows = new();
-    private readonly TextBox _hierarchySearch = new() { PlaceholderText = "Search by name" };
+    private readonly TextBox _hierarchySearch = new() { PlaceholderText = "Search hierarchy" };
     private readonly ComboBox _hierarchyComponent = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly ComboBox _hierarchyLight = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly Button _selectMatchingLights = new() { Content = "Select matching lights", Focusable = false };
@@ -127,6 +130,18 @@ public sealed partial class MainWindow : Window
     private readonly Button _clearHierarchyFilter = new() { Content = "Clear filters" };
     private readonly Button _locateHierarchySelection = new() { Content = "Locate selection" };
     private readonly TextBlock _hierarchyFilterStatus = EditorVisuals.Secondary("");
+    private readonly TextBlock _hierarchyHeaderCount = new()
+    {
+        FontSize = 10.5, Foreground = EditorVisuals.Subtle, VerticalAlignment = VerticalAlignment.Center,
+        TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(4, 0, 2, 0),
+    };
+    private Border? _hierarchyHeader;
+    private Border? _statusApplyDivider;
+    private readonly Avalonia.Controls.Shapes.Ellipse _hierarchyFilterDot = EditorVisuals.StatusDot(EditorVisuals.AccentFill, 6);
+    private Button? _hierarchyFilterButton;
+    private readonly WrapPanel _hierarchyChips = new() { Margin = new Thickness(8, 0, 8, 6), IsVisible = false };
+    private Border? _rootDropZone;
+    private readonly HashSet<string> _collapsedComponents = new(StringComparer.Ordinal);
     private readonly TextBlock _hiddenBatchStatus = EditorVisuals.Secondary("Selected nodes are hidden. Locate selection to edit them.");
     private readonly List<Action> _batchButtons = new();
     private readonly List<Button> _inspectorStructureButtons = new();
@@ -203,15 +218,25 @@ public sealed partial class MainWindow : Window
     private TaskIssuesPanel? _tasksPanel;
     private long _importTask, _rebuildTask, _materialTask;
     private readonly Button _retryApply = new() { Content = "Apply current document / Retry", IsEnabled = false };
+    private readonly Button _statusRetryApply = new() { Content = "Retry Apply", IsEnabled = false, IsVisible = false };
+    private readonly Button _statusDetailsInline = new() { Content = "Details", IsVisible = false };
+    private ApplyStatus _lastApplyStatus = ApplyStatus.Idle;
     private bool _allowGizmoPreview;
     private readonly Button _play = new() { Content = "Play", IsEnabled = false };
     private readonly Button _pause = new() { Content = "Pause" };
     private readonly Button _step = new() { Content = "Step", IsEnabled = false };
     private readonly TextBlock _applyLine = EditorVisuals.Ellipsis("authoring: connecting...");
-    private readonly TextBlock _applySummary = EditorVisuals.Secondary("Connecting");
+    private readonly TextBlock _applySummary = EditorVisuals.Ellipsis("Connecting");
     private readonly Border _applyBand = new() { CornerRadius = new CornerRadius(4) };
-    private readonly PathIcon _applyWarning = EditorVisuals.WorkspaceIcon(EditorVisuals.WarningMark);
+    private readonly PathIcon _applyWarning = EditorVisuals.WorkspaceIcon(EditorVisuals.WarningMark, EditorVisuals.Error, 14);
+    private readonly PathIcon _applyOkIcon = EditorVisuals.WorkspaceIcon(EditorVisuals.Check, EditorVisuals.Success, 14);
     private readonly TextBlock _transportState = EditorVisuals.Secondary("Connecting");
+    private readonly Avalonia.Controls.Shapes.Ellipse _transportDot = EditorVisuals.StatusDot(EditorVisuals.Subtle, 7);
+    private bool _transportCompact;
+    private readonly Avalonia.Controls.Shapes.Ellipse _connectionDot = EditorVisuals.StatusDot(EditorVisuals.Warning, 7);
+    private readonly TextBlock _connectionShort = EditorVisuals.Secondary("Connecting");
+    private readonly Avalonia.Controls.Shapes.Ellipse _statusDirtyDot = EditorVisuals.StatusDot(EditorVisuals.Warning, 7);
+    private Button? _connectionBadge;
     private readonly List<(Button Trigger, Flyout Popup)> _workspaceMenus = new();
     private readonly TextBlock _editLine = EditorVisuals.Ellipsis("");
     private readonly TextBlock _connectionLine = EditorVisuals.Ellipsis("");
@@ -243,6 +268,24 @@ public sealed partial class MainWindow : Window
     private readonly ComboBox _gizmoMode = new() { ItemsSource = new[] { "Move", "Rotate", "Scale" }, SelectedIndex = 0, MinWidth = 80 };
     private readonly ComboBox _gizmoSpace = new() { ItemsSource = new[] { "World", "Local" }, SelectedIndex = 0, MinWidth = 80 };
     private readonly CheckBox _gizmoSnap = new() { Content = "Snap" };
+    private readonly Button _modeMove = new() { Content = "Move" };
+    private readonly Button _modeRotate = new() { Content = "Rotate" };
+    private readonly Button _modeScale = new() { Content = "Scale" };
+    private readonly Button _spaceWorld = new() { Content = "World" };
+    private readonly Button _spaceLocal = new() { Content = "Local" };
+    private readonly ToggleButton _snapToggle = new() { Content = "Snap" };
+    private bool _viewportBarCompact;
+    private readonly Border _viewportContextStrip = new()
+    {
+        Background = EditorVisuals.Header,
+        BorderBrush = EditorVisuals.Line,
+        BorderThickness = new Thickness(0, 0, 0, 1),
+        Padding = new Thickness(10, 0),
+        Height = 30,
+        IsVisible = false,
+    };
+    private readonly Border _viewportContextIconHost = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+    private readonly Border _viewportPlayFrame = new() { BorderBrush = EditorVisuals.Success, BorderThickness = new Thickness(0) };
     private GizmoSnapshot? _gizmoShown;
     private GizmoGrab? _gizmoGrab;
     private GizmoMode _gizmoGrabMode;
@@ -250,7 +293,7 @@ public sealed partial class MainWindow : Window
     private (int Mode, int Space, bool? Snap)? _singleGizmoSettings;
     private bool _syncingGizmoSettings;
     // Plan 0068 M3: the Inspector panel, rebuilt from the worker's snapshots (not while a field is being typed in).
-    private readonly StackPanel _inspectorPanel = new() { Spacing = 10, Margin = new Thickness(12) };
+    private readonly StackPanel _inspectorPanel = new() { Spacing = 8, Margin = new Thickness(10, 10, 10, 16) };
     private InspectorSnapshot? _inspectorShown;
     private InspectorSnapshot? _inspectorDeferred;
     private BatchInspectorSnapshot? _leaveBatchDeferred;
@@ -485,6 +528,8 @@ public sealed partial class MainWindow : Window
         _log = new EditorLog(Path.Combine(_workDirectory, "editor.log"));
         _log.Write("editor: runtime " + options.RuntimePath + ", scene " + options.Scene);
         Title = "Atlantis Editor · " + options.Scene;
+        ExtendClientAreaToDecorationsHint = true;
+        ExtendClientAreaTitleBarHeightHint = 36;
         if (options.MeasureDrag)
         {
             _recorder = new DragRecorder();
@@ -508,7 +553,7 @@ public sealed partial class MainWindow : Window
             _log.Write("measure drag: " + (options.AttachSession is null ? "embedded" : "attached to " + options.AttachSession));
         }
         Width = 1400;
-        Height = 860;
+        Height = 890;
 
         _status.IsReadOnly = true;
         _status.AcceptsReturn = true;
@@ -518,12 +563,15 @@ public sealed partial class MainWindow : Window
         _entities.SelectionMode = SelectionMode.Multiple;
         _entities.AddHandler(KeyDownEvent, OnHierarchyKeyDown, RoutingStrategies.Tunnel);
         _entities.BorderThickness = new Thickness(0);
+        _entities.Background = EditorVisuals.Pane;
         _entities.ContainerPrepared += (_, e) =>
         {
             var item = e.Container;
             item.Classes.Add("workspace-hierarchy-row");
             var row = (HierarchyRow)_entities.Items[e.Index]!;
-            AutomationProperties.SetName(item, ViewportHierarchyLabel(row));
+            var display = FormatHierarchyRowDisplay(row);
+            AutomationProperties.SetName(item, display.VisibleText);
+            AutomationProperties.SetHelpText(item, display.HelpText);
         };
         _entities.ItemTemplate = new FuncDataTemplate<HierarchyRow>((row, _) => BuildHierarchyRow(row));
         _entities.SelectionChanged += (_, _) => OnHierarchySelected();
@@ -586,9 +634,9 @@ public sealed partial class MainWindow : Window
             NavigateViewport(direction: (ViewDirection)(selected - 1));
         };
         UpdateViewportNavigationActions();
-        _gizmoMode.SelectionChanged += (_, _) => SendGizmoSettings();
-        _gizmoSpace.SelectionChanged += (_, _) => SendGizmoSettings();
-        _gizmoSnap.IsCheckedChanged += (_, _) => SendGizmoSettings();
+        _gizmoMode.SelectionChanged += (_, _) => { SyncGizmoSegments(); SendGizmoSettings(); };
+        _gizmoSpace.SelectionChanged += (_, _) => { SyncGizmoSegments(); SendGizmoSettings(); };
+        _gizmoSnap.IsCheckedChanged += (_, _) => { SyncGizmoSegments(); SendGizmoSettings(); };
         SetupSceneObjectMenu();
         _duplicate.Click += (_, _) => DuplicateSelectedSubtree();
         _prefabName.TextChanged += (_, _) => UpdateSavePrefab();
@@ -618,12 +666,8 @@ public sealed partial class MainWindow : Window
         _saveAs.Click += (_, _) => SaveSceneCopy();
         _newSceneName.TextChanged += (_, _) => UpdateNewSceneButton();
         _newScene.Click += (_, _) => CreateScene();
-        _retryApply.Click += (_, _) =>
-        {
-            if (!_retryApply.IsEnabled || _worker is not EditorWorker worker) return;
-            _retryApply.IsEnabled = false;
-            worker.RetryApply();
-        };
+        _retryApply.Click += (_, _) => TriggerRetryApply();
+        _statusRetryApply.Click += (_, _) => TriggerRetryApply();
         WirePlaytest();
         _pause.Click += (_, _) => _worker?.Pause();
         _step.Click += (_, _) => _worker?.StepFrame();
@@ -643,7 +687,7 @@ public sealed partial class MainWindow : Window
                 !_workspaceMenus.Any(menu => ReferenceEquals(menu.Trigger, next)))
                 _menuFocus = null;
             if (!ReferenceEquals(next, _boxSelect) && !ReferenceEquals(next, _reopen) && !ReferenceEquals(next, _resetWorkspaceLayout) &&
-                !ReferenceEquals(next, _selectionBack) && !ReferenceEquals(next, _selectionForward) &&
+                !ReferenceEquals(next, _toolbarResetLayout) && !ReferenceEquals(next, _selectionBack) && !ReferenceEquals(next, _selectionForward) &&
                 !ReferenceEquals(next, _savedOpenHere) && !ReferenceEquals(next, _play))
                 SettleInspectorBlur();
         }, RoutingStrategies.Bubble);
@@ -739,7 +783,14 @@ public sealed partial class MainWindow : Window
     private Control BuildWorkspace()
     {
         bool diagnosticMode = _options.MeasureDrag || _options.MeasureOverlay;
-        EditorVisuals.WorkspaceGlyph(_create, EditorVisuals.Plus);
+        EditorVisuals.WorkspaceGlyph(_create, EditorVisuals.Plus, "");
+        _create.MinHeight = 22;
+        _create.MinWidth = 22;
+        _create.Width = 22;
+        _create.Height = 22;
+        _create.Padding = new Thickness(2);
+        AutomationProperties.SetName(_create, "Create node");
+        ToolTip.SetTip(_create, "Create node");
         var commands = BuildWorkspaceCommandBar();
 
         var sceneFiles = EditorVisuals.Scroll(EditorVisuals.Stack(4,
@@ -749,54 +800,108 @@ public sealed partial class MainWindow : Window
         sceneFiles.MaxHeight = 164;
         _newSceneState.Text = NewSceneHint();
         var sceneSection = EditorVisuals.Disclosure("Scene files", sceneFiles);
+        sceneSection.Classes.Add("inspector-disclosure");
+        sceneSection.Resources["ExpanderMinHeight"] = 32.0;
+        sceneSection.Resources["ExpanderHeaderBackground"] = EditorVisuals.Pane;
+        sceneSection.Resources["ExpanderHeaderBackgroundPointerOver"] = EditorVisuals.Header;
+        sceneSection.Resources["ExpanderHeaderBorderThickness"] = new Thickness(0);
+        sceneSection.Padding = new Thickness(6, 0);
+        var sceneFooter = new Border
+        {
+            BorderBrush = EditorVisuals.Line,
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            Background = EditorVisuals.Pane,
+            Child = sceneSection,
+        };
         _duplicateState.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
         _duplicateState.IsVisible = false;
         var structuralButtons = EditorVisuals.Scroll(EditorVisuals.Actions(
             _duplicate, _destroy, _toRoot, _pickUp, _moveHere, _moveUp, _moveDown));
         structuralButtons.MaxHeight = 130;
         _batchRename.Click += (_, _) => OpenBatchRename();
-        var structural = EditorVisuals.Stack(4, BuildNamedSelectionAction(), structuralButtons, _batchRename,
-            BuildVisibilityHierarchyActions(),
-            EditorVisuals.Actions(_prefabName, _savePrefab), _duplicateState);
-        var actions = _hierarchyActions;
-        structural.IsVisible = false;
-        actions.IsCheckedChanged += (_, _) => structural.IsVisible = actions.IsChecked == true;
-        var hierarchy = new DockPanel { Background = EditorVisuals.Pane };
-        AddDocked(hierarchy, EditorVisuals.Bar(EditorVisuals.Heading("Hierarchy")), Avalonia.Controls.Dock.Top);
-        AddDocked(hierarchy, BuildHierarchyFilters(), Dock.Top);
-        var hierarchyCommands = EditorVisuals.Columns("Auto,Auto", _create, actions);
-        hierarchyCommands.Margin = new Thickness(4);
-        actions.Margin = new Thickness(4, 0, 0, 0);
-        AddDocked(hierarchy, hierarchyCommands, Avalonia.Controls.Dock.Top);
-        AddDocked(hierarchy, structural, Avalonia.Controls.Dock.Top);
-        var assetDropZone = new Border
+        var structural = new Border
         {
-            Background = EditorVisuals.Inset, BorderBrush = EditorVisuals.Line, BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(4), Child = _rootDropLabel, Padding = new Thickness(4, 2),
+            Background = EditorVisuals.Header,
+            BorderBrush = EditorVisuals.Line,
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Padding = new Thickness(8, 6),
+            IsVisible = false,
+            Child = EditorVisuals.Stack(4, BuildNamedSelectionAction(), structuralButtons, _batchRename,
+                BuildVisibilityHierarchyActions(),
+                EditorVisuals.Actions(_prefabName, _savePrefab), _duplicateState),
+        };
+        var actions = _hierarchyActions;
+        EditorVisuals.WorkspaceGlyph(actions, EditorVisuals.More, "");
+        actions.MinHeight = 22;
+        actions.MinWidth = 22;
+        actions.Width = 22;
+        actions.Height = 22;
+        actions.Padding = new Thickness(2);
+        AutomationProperties.SetName(actions, "Hierarchy actions");
+        ToolTip.SetTip(actions, "Actions");
+        actions.IsCheckedChanged += (_, _) => structural.IsVisible = actions.IsChecked == true;
+
+        var historyButtons = BuildSelectionHistoryButtons();
+        var headerRight = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 0,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Children = { historyButtons, _create, actions },
+        };
+        _hierarchyHeader = new Border
+        {
+            Height = 36,
+            Background = EditorVisuals.Pane,
+            BorderBrush = EditorVisuals.Line,
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Padding = new Thickness(8, 0, 4, 0),
+            Child = EditorVisuals.Columns("Auto,*,Auto", EditorVisuals.SectionTitle("Hierarchy"), _hierarchyHeaderCount, headerRight),
+        };
+        var hierarchy = new DockPanel { Background = EditorVisuals.Pane };
+        hierarchy.SizeChanged += (_, e) => _hierarchyHeaderCount.IsVisible = e.NewSize.Width >= 220;
+        AddDocked(hierarchy, _hierarchyHeader, Avalonia.Controls.Dock.Top);
+        AddDocked(hierarchy, structural, Avalonia.Controls.Dock.Top);
+        AddDocked(hierarchy, BuildHierarchyFilters(), Dock.Top);
+
+        _rootDropZone = new Border
+        {
+            Background = EditorVisuals.AccentSoft,
+            BorderBrush = EditorVisuals.AccentLine,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(7),
+            Margin = new Thickness(8, 0, 8, 6),
+            Padding = new Thickness(8, 8),
+            IsVisible = false,
+            Child = WorkspaceRow(EditorVisuals.WorkspaceIcon(EditorVisuals.Plus, EditorVisuals.Accent, 14), _rootDropLabel),
         };
         _rootDropLabel.TextWrapping = TextWrapping.NoWrap;
         _rootDropLabel.TextTrimming = TextTrimming.CharacterEllipsis;
-        ConfigureAssetDropTarget(assetDropZone, assetDropZone, null);
-        AddDocked(hierarchy, assetDropZone, Dock.Top);
+        _rootDropLabel.Foreground = EditorVisuals.Accent;
+        _rootDropLabel.Margin = new Thickness(6, 0, 0, 0);
+        ConfigureAssetDropTarget(_rootDropZone, _rootDropZone, null);
+        AddDocked(hierarchy, _rootDropZone, Dock.Top);
 
         _reparentState.TextWrapping = TextWrapping.Wrap;
+        _reparentState.Margin = new Thickness(8, 0, 8, 4);
         ShowReparentState("");
         AddDocked(hierarchy, _reparentState, Avalonia.Controls.Dock.Top);
-        AddDocked(hierarchy, sceneSection, Avalonia.Controls.Dock.Bottom);
+        AddDocked(hierarchy, sceneFooter, Avalonia.Controls.Dock.Bottom);
         _hierarchyDropFeedback.Children.Add(_hierarchyDropLine);
         _hierarchyDropFeedback.Children.Add(_hierarchyDropLabel);
         hierarchy.Children.Add(new Grid { Children = { _entities, _hierarchyDropFeedback } });
         AutomationProperties.SetName(_entities, "Scene hierarchy");
 
+        ConfigureVisibilityControls();
         var viewHeader = BuildViewportCommandBar();
         var view = new DockPanel { Background = EditorVisuals.Inset };
         AddDocked(view, viewHeader, Avalonia.Controls.Dock.Top);
-        AddDocked(view, new Grid { Height = 18, Children = { _viewportNavFeedback, _viewportPlacementFeedback } },
-            Avalonia.Controls.Dock.Top);
+        AddDocked(view, BuildViewportContextStrip(), Avalonia.Controls.Dock.Top);
         AddDocked(view, BuildAlignmentControls(), Dock.Top);
-        AddDocked(view, BuildVisibilityToolbar(), Dock.Top);
         _bistroViewportArea.Children.Add(_viewport);
-        view.Children.Add(_bistroViewportArea);
+        _viewportPlayFrame.Child = _bistroViewportArea;
+        view.Children.Add(_viewportPlayFrame);
         AutomationProperties.SetName(_gizmoMode, "Transform mode");
         AutomationProperties.SetName(_gizmoSpace, "Coordinate space");
         AutomationProperties.SetName(_resetCamera, "Reset to scene camera");
@@ -827,11 +932,13 @@ public sealed partial class MainWindow : Window
             tabs.Add(new TabItem { Header = "Saved Scenes", Tag = WorkspaceTab.SavedScenes, HeaderTemplate = EditorVisuals.LabelTemplate(EditorVisuals.File),
                 Content = BuildSavedScenePanel() });
         _assetTabs.Background = EditorVisuals.Pane;
+        _assetTabs.Classes.Add("workspace-tabs");
         _assetTabs.ItemsSource = tabs;
         _assetTabs.SelectionChanged += (_, e) =>
         {
             // Lists and the type filters also raise SelectionChanged.
             if (!ReferenceEquals(e.Source, _assetTabs)) return;
+            _postProcessingMode.IsVisible = _assetTabs.SelectedIndex == 0;
             SyncPreviewSelection();
             if (_assetTabs.SelectedIndex == 1)
             {
@@ -853,11 +960,31 @@ public sealed partial class MainWindow : Window
             else if (_projectVisible && _projectScan is null) RefreshProject();
             if (_assetTabs.SelectedIndex == 2) RefreshSavedScenes();
         };
+        var tabDivider = new Border
+        {
+            Height = 1,
+            Background = EditorVisuals.Line,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, 35, 0, 0),
+            IsHitTestVisible = false,
+            ZIndex = 1,
+        };
+        var rightPane = new Grid { Background = EditorVisuals.Pane, Children = { _assetTabs, tabDivider, _postProcessingMode } };
+        bool compactTabs = false;
+        rightPane.SizeChanged += (_, e) =>
+        {
+            bool next = e.NewSize.Width < 330;
+            if (next == compactTabs) return;
+            compactTabs = next;
+            tabs[0].HeaderTemplate = EditorVisuals.LabelTemplate(EditorVisuals.Sliders, showIcon: !next);
+            tabs[1].HeaderTemplate = EditorVisuals.LabelTemplate(EditorVisuals.Catalog, showIcon: !next);
+            if (tabs.Count > 2) tabs[2].HeaderTemplate = EditorVisuals.LabelTemplate(EditorVisuals.File, showIcon: !next);
+        };
 
         var grid = EditorVisuals.Columns("220,5,*,5,368", hierarchy,
-            new GridSplitter { ResizeDirection = GridResizeDirection.Columns, Background = EditorVisuals.Line },
+            new GridSplitter { ResizeDirection = GridResizeDirection.Columns, Background = EditorVisuals.Canvas },
             view,
-            new GridSplitter { ResizeDirection = GridResizeDirection.Columns, Background = EditorVisuals.Line }, _assetTabs);
+            new GridSplitter { ResizeDirection = GridResizeDirection.Columns, Background = EditorVisuals.Canvas }, rightPane);
         if (!diagnosticMode)
         {
             MinWidth = 960;
@@ -867,6 +994,7 @@ public sealed partial class MainWindow : Window
             grid.ColumnDefinitions[4].MinWidth = WorkspaceLayout.MinimumRight;
             SetupWorkspaceLayout(grid, tabs);
         }
+        _postProcessingMode.IsVisible = _assetTabs.SelectedIndex == 0;
 
         _retryApply.Content = "Apply";
         AutomationProperties.SetName(_retryApply, "Apply current document or retry");
@@ -912,30 +1040,130 @@ public sealed partial class MainWindow : Window
         EditorVisuals.WorkspaceGlyph(_save, EditorVisuals.Save);
         EditorVisuals.WorkspaceGlyph(_undo, EditorVisuals.Undo, "");
         EditorVisuals.WorkspaceGlyph(_redo, EditorVisuals.Redo, "");
-        EditorVisuals.WorkspaceGlyph(_play, EditorVisuals.Play, "");
-        EditorVisuals.WorkspaceGlyph(_pause, EditorVisuals.Pause, "");
-        EditorVisuals.WorkspaceGlyph(_step, EditorVisuals.Step, "");
+        EditorVisuals.WorkspaceGlyph(_toolbarStats, EditorVisuals.Chart, "");
+        EditorVisuals.WorkspaceGlyph(_toolbarResetLayout, EditorVisuals.Layout, "");
+        _toolbarStats.Click += (_, _) => OpenSceneStatistics();
+        _toolbarResetLayout.IsVisible = _workspaceStore is not null;
+        _toolbarResetLayout.AddHandler(PointerPressedEvent, (_, e) =>
+        {
+            if (!CanResetWorkspace())
+            {
+                UpdateWorkspaceReset();
+                e.Handled = true;
+            }
+        }, RoutingStrategies.Tunnel);
+        _toolbarResetLayout.Click += (_, _) => _resetWorkspaceAction?.Invoke();
+        ToolTip.SetShowOnDisabled(_toolbarResetLayout, true);
+        AutomationProperties.SetName(_toolbarStats, "Scene statistics");
+        ToolTip.SetTip(_toolbarStats, "Scene statistics");
+        AutomationProperties.SetName(_toolbarResetLayout, "Reset Workspace Layout");
+
+        _retryApply.Content = "Apply";
+        _retryApply.ContentTemplate = new FuncDataTemplate<string>((text, _) =>
+            EditorVisuals.WorkspaceLabel(EditorVisuals.Upload, text ?? "Apply"));
+        _retryApply.Padding = new Thickness(11, 4);
+        AutomationProperties.SetName(_retryApply, "Apply current document or retry");
+        ToolTip.SetTip(_retryApply, "Apply current document to Runtime");
+        ToolTip.SetShowOnDisabled(_retryApply, true);
+
         foreach (Button button in new[] { _save, _undo, _redo, _play, _pause, _step })
         {
             AutomationProperties.SetName(button, button.Content?.ToString());
             ToolTip.SetTip(button, button.Content);
             ToolTip.SetShowOnDisabled(button, true);
+            button.Classes.Add("workspace-command");
         }
-        foreach (Button button in new[] { _play, _pause, _step }) button.MinWidth = 36;
+        foreach (Button button in new[] { _play, _pause, _step }) button.MinHeight = 26;
+        UpdateTransportPresentation();
+
         var transport = new Border
         {
-            Background = EditorVisuals.Inset, CornerRadius = new CornerRadius(6), Padding = new Thickness(3),
+            Background = EditorVisuals.Pane,
+            BorderBrush = EditorVisuals.Line,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(3, 2),
+            VerticalAlignment = VerticalAlignment.Center,
             Child = WorkspaceRow(_play, _pause, _step)
         };
         var center = new Grid { Children = { transport } };
-        _transportState.Margin = new Thickness(10, 0, 0, 0);
+
+        _transportState.FontSize = 12;
         _transportState.VerticalAlignment = VerticalAlignment.Center;
-        var utilities = WorkspaceRow(_transportState);
-        utilities.HorizontalAlignment = HorizontalAlignment.Right;
-        var left = WorkspaceRow(_save, _undo, _redo);
-        var bar = EditorVisuals.Bar(EditorVisuals.Columns("*,Auto,*", left, center, utilities));
-        bar.Height = 42;
+        _transportState.Margin = new Thickness(6, 0, 0, 0);
+        var transportPill = new Border
+        {
+            Background = EditorVisuals.Pane,
+            BorderBrush = EditorVisuals.Line,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(9, 3),
+            Margin = new Thickness(10, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = WorkspaceRow(_transportDot, _transportState),
+        };
+
+        var rightUtilities = WorkspaceRow(_toolbarStats, _toolbarResetLayout, EditorVisuals.Divider(20), _retryApply);
+        rightUtilities.HorizontalAlignment = HorizontalAlignment.Right;
+        var right = EditorVisuals.Columns("Auto,*,Auto", transportPill, new Border(), rightUtilities);
+        var left = WorkspaceRow(_save, EditorVisuals.Divider(20), _undo, _redo);
+        var bar = new Border
+        {
+            Background = EditorVisuals.Canvas,
+            BorderBrush = EditorVisuals.Line,
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Padding = new Thickness(10, 0),
+            Height = 42,
+            Child = EditorVisuals.Columns("*,Auto,*", left, center, right),
+        };
+        bar.SizeChanged += (_, e) =>
+        {
+            bool compact = e.NewSize.Width < 1140;
+            if (compact == _transportCompact) return;
+            _transportCompact = compact;
+            UpdateTransportPresentation();
+        };
         return bar;
+    }
+
+    private void UpdateTransportPresentation()
+    {
+        bool labels = !_transportCompact;
+        _play.ContentTemplate = new FuncDataTemplate<string>((text, _) =>
+            EditorVisuals.WorkspaceLabel(PlaytestActive ? EditorVisuals.StopSquare : EditorVisuals.Play,
+                PlaytestActive ? "Stop" : (labels ? "Play" : "")));
+        _pause.ContentTemplate = new FuncDataTemplate<string>((_, _) =>
+            EditorVisuals.WorkspaceLabel(EditorVisuals.Pause, labels ? "Pause" : ""));
+        _step.ContentTemplate = new FuncDataTemplate<string>((_, _) =>
+            EditorVisuals.WorkspaceLabel(EditorVisuals.Step, labels ? "Step" : ""));
+        foreach (Button button in new[] { _play, _pause, _step })
+        {
+            button.MinWidth = labels ? 36 : 30;
+            button.Padding = labels ? new Thickness(10, 3) : new Thickness(6, 3);
+        }
+        UpdateTransportIndicator();
+    }
+
+    private void UpdateTransportIndicator()
+    {
+        if (PlaytestActive)
+        {
+            _transportState.Text = "Playing";
+            _transportState.Foreground = EditorVisuals.Success;
+            _transportDot.Fill = EditorVisuals.Success;
+            return;
+        }
+        string state = _transportState.Text ?? "";
+        if (state == "Playing") state = _lastTransportRunning ? "Running" : "Paused";
+        _transportState.Text = state;
+        _transportState.Foreground = EditorVisuals.Muted;
+        _transportDot.Fill = state switch
+        {
+            "Running" => EditorVisuals.Success,
+            "Paused" => EditorVisuals.Warning,
+            "Disconnected" => EditorVisuals.Error,
+            _ => EditorVisuals.Subtle,
+        };
     }
 
     private static StackPanel WorkspaceRow(params Control[] controls)
@@ -955,7 +1183,9 @@ public sealed partial class MainWindow : Window
         };
         var trigger = new Button
         {
-            Content = main ? title : EditorVisuals.WorkspaceLabel(EditorVisuals.Branch, title),
+            Content = main ? title : EditorVisuals.Columns("Auto,Auto",
+                new TextBlock { Text = title, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) },
+                EditorVisuals.WorkspaceIcon(EditorVisuals.Branch, null, 13)),
             Flyout = popup,
         };
         trigger.Classes.Add("workspace-command");
@@ -974,12 +1204,59 @@ public sealed partial class MainWindow : Window
 
     private Border BuildViewportCommandBar()
     {
-        var heading = EditorVisuals.WorkspaceLabel(EditorVisuals.Screen, "Viewport");
-        _gizmoMode.Background = EditorVisuals.Selected;
-        _gizmoMode.MinWidth = 74;
-        _gizmoSpace.MinWidth = 73;
-        _gizmoSnap.MinHeight = 28;
-        EditorVisuals.WorkspaceGlyph(_focusSelection, EditorVisuals.FocusSelection);
+        foreach (Button button in new[] { _modeMove, _modeRotate, _modeScale, _spaceWorld, _spaceLocal })
+        {
+            button.Classes.Add("seg-button");
+            ToolTip.SetShowOnDisabled(button, true);
+        }
+        AutomationProperties.SetName(_modeMove, "Move");
+        AutomationProperties.SetName(_modeRotate, "Rotate");
+        AutomationProperties.SetName(_modeScale, "Scale");
+        AutomationProperties.SetName(_spaceWorld, "World");
+        AutomationProperties.SetName(_spaceLocal, "Local");
+        _modeMove.Click += (_, _) => _gizmoMode.SelectedIndex = 0;
+        _modeRotate.Click += (_, _) => _gizmoMode.SelectedIndex = 1;
+        _modeScale.Click += (_, _) => _gizmoMode.SelectedIndex = 2;
+        _spaceWorld.Click += (_, _) => _gizmoSpace.SelectedIndex = 0;
+        _spaceLocal.Click += (_, _) => _gizmoSpace.SelectedIndex = 1;
+
+        var modeSegment = new Border
+        {
+            Background = EditorVisuals.Inset,
+            BorderBrush = EditorVisuals.Line,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(2),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = WorkspaceRow(_modeMove, _modeRotate, _modeScale),
+        };
+        AutomationProperties.SetName(modeSegment, "Transform mode");
+
+        var spaceSegment = new Border
+        {
+            Background = EditorVisuals.Inset,
+            BorderBrush = EditorVisuals.Line,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(2),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = WorkspaceRow(_spaceWorld, _spaceLocal),
+        };
+        AutomationProperties.SetName(spaceSegment, "Coordinate space");
+
+        _snapToggle.Classes.Add("workspace-command");
+        _snapToggle.MinWidth = 28;
+        AutomationProperties.SetName(_snapToggle, "Snap");
+        ToolTip.SetTip(_snapToggle, "Snap");
+        ToolTip.SetShowOnDisabled(_snapToggle, true);
+        _snapToggle.IsCheckedChanged += (_, _) =>
+        {
+            if (_syncingGizmoSettings) return;
+            _gizmoSnap.IsChecked = _snapToggle.IsChecked;
+        };
+
+        EditorVisuals.WorkspaceGlyph(_focusSelection, EditorVisuals.FocusSelection, "");
+        _focusSelection.MinWidth = 28;
         EditorVisuals.WorkspaceGlyph(_resetCamera, EditorVisuals.Camera);
         var viewActions = EditorVisuals.Stack(3);
         var surfaceActions = EditorVisuals.Stack(3);
@@ -991,24 +1268,59 @@ public sealed partial class MainWindow : Window
         var viewTools = new Control[] { _viewDirection, _viewportGuides, _navigationSpeed, _bistroViews, _viewBookmarks };
         _alignSurfaces.Focusable = true;
         ToolTip.SetTip(_navigationSpeed, "Navigation speed");
-        moreActions.MinWidth = 184;
+        moreActions.MinWidth = 192;
         var surfaceTools = new Control[] { _alignSurfaces, _locateSurfaceMaterial, _locateGlass };
         _viewportGuides.Content = "Viewport guides";
+        _viewDirection.HorizontalAlignment = HorizontalAlignment.Stretch;
+        _navigationSpeed.HorizontalAlignment = HorizontalAlignment.Stretch;
+        foreach (Control item in viewTools.Concat(surfaceTools))
+        {
+            if (item is Button menuAction)
+            {
+                menuAction.Classes.Add("workspace-command");
+                menuAction.Classes.Add("workspace-menu-item");
+                menuAction.HorizontalAlignment = HorizontalAlignment.Stretch;
+                menuAction.HorizontalContentAlignment = HorizontalAlignment.Left;
+                menuAction.MinHeight = 28;
+                menuAction.Padding = new Thickness(8, 3);
+            }
+            else if (item is ToggleButton toggleAction)
+            {
+                toggleAction.Classes.Add("workspace-command");
+                toggleAction.Classes.Add("workspace-menu-item");
+                toggleAction.HorizontalAlignment = HorizontalAlignment.Stretch;
+                toggleAction.HorizontalContentAlignment = HorizontalAlignment.Left;
+                toggleAction.MinHeight = 28;
+                toggleAction.Padding = new Thickness(8, 3);
+            }
+        }
         BindMarquee();
-        var tools = new WrapPanel { Children = { _gizmoMode, _gizmoSpace, _gizmoSnap, _focusSelection } };
-        var views = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Children = { _resetCamera } };
-        var bar = EditorVisuals.Bar(EditorVisuals.Columns("*,Auto", tools, views));
+
+        var divider = EditorVisuals.Divider(18);
+        var tools = new WrapPanel { VerticalAlignment = VerticalAlignment.Center,
+            Children = { modeSegment, spaceSegment, _snapToggle, divider, _focusSelection, _isolateViewport } };
+        var views = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
+            Children = { _resetCamera } };
+        var bar = new Border
+        {
+            Background = EditorVisuals.Pane,
+            BorderBrush = EditorVisuals.Line,
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Padding = new Thickness(8, 4),
+            MinHeight = 38,
+            Child = EditorVisuals.Columns("*,Auto", tools, views),
+        };
         int layout = -1;
         void Reflow(double width)
         {
-            int next = width >= 720 ? 0 : width >= 524 ? 1 : 2;
+            int next = width >= 660 ? 0 : 1;
             if (next == layout) return;
             bool restoreMenuFocus = new[] { viewMenu, surfaceMenu, moreMenu }.Any(button =>
                 button.IsKeyboardFocusWithin || button.Flyout is Flyout { IsOpen: true }) || _viewDirection.IsKeyboardFocusWithin;
             bool hadMenuOrigin = _menuFocus is not null;
             CloseWorkspaceMenus();
             layout = next;
-            tools.Children.Remove(heading);
+            _viewportBarCompact = next != 0;
             tools.Children.Remove(_boxSelect);
             views.Children.Remove(viewMenu);
             views.Children.Remove(surfaceMenu);
@@ -1016,16 +1328,20 @@ public sealed partial class MainWindow : Window
             viewActions.Children.Clear();
             surfaceActions.Children.Clear();
             moreActions.Children.Clear();
-            _focusSelection.ContentTemplate = new FuncDataTemplate<string>((_, _) =>
-                EditorVisuals.WorkspaceLabel(EditorVisuals.FocusSelection, next == 0 ? "Focus" : ""));
+
             _resetCamera.ContentTemplate = new FuncDataTemplate<string>((_, _) =>
                 EditorVisuals.WorkspaceLabel(EditorVisuals.Camera, next == 0 ? "Scene camera" : ""));
             ToolTip.SetTip(_focusSelection, "Focus selection");
             ToolTip.SetTip(_resetCamera, "Reset to scene camera");
-            if (next != 2) tools.Children.Insert(0, heading);
             if (next == 0)
             {
-                tools.Children.Add(_boxSelect);
+                _boxSelect.ContentTemplate = new FuncDataTemplate<string>((_, _) =>
+                    EditorVisuals.WorkspaceIcon(EditorVisuals.BoxSelect));
+                _boxSelect.MinWidth = 28;
+                _boxSelect.HorizontalAlignment = HorizontalAlignment.Left;
+                _boxSelect.HorizontalContentAlignment = HorizontalAlignment.Center;
+                int isolateIndex = tools.Children.IndexOf(_isolateViewport);
+                tools.Children.Insert(isolateIndex >= 0 ? isolateIndex : tools.Children.Count, _boxSelect);
                 foreach (Control control in viewTools) viewActions.Children.Add(control);
                 foreach (Control control in surfaceTools) surfaceActions.Children.Add(control);
                 views.Children.Add(viewMenu);
@@ -1033,14 +1349,20 @@ public sealed partial class MainWindow : Window
             }
             else
             {
+                _boxSelect.ContentTemplate = new FuncDataTemplate<string>((_, _) =>
+                    EditorVisuals.WorkspaceLabel(EditorVisuals.BoxSelect, "Box Select"));
+                _boxSelect.HorizontalAlignment = HorizontalAlignment.Stretch;
+                _boxSelect.HorizontalContentAlignment = HorizontalAlignment.Left;
                 foreach (Control control in viewTools) moreActions.Children.Add(control);
                 moreActions.Children.Add(new Separator());
                 foreach (Control control in surfaceTools) moreActions.Children.Add(control);
+                moreActions.Children.Add(new Separator());
                 moreActions.Children.Add(_boxSelect);
                 views.Children.Add(moreMenu);
             }
             foreach (Control control in tools.Children.Concat(views.Children))
-                control.Margin = new Thickness(0, 0, 4, 2);
+                control.Margin = new Thickness(0, 0, 4, 0);
+            SyncGizmoSegments();
             if (restoreMenuFocus && !hadMenuOrigin)
             {
                 Dispatcher.UIThread.Post(() =>
@@ -1061,57 +1383,301 @@ public sealed partial class MainWindow : Window
         return bar;
     }
 
-    private Border BuildWorkspaceStatus(params Control[] detailsActions)
+    private void SyncGizmoSegments()
     {
-        _applySummary.TextWrapping = TextWrapping.Wrap;
+        int mode = _gizmoMode.SelectedIndex;
+        int space = _gizmoSpace.SelectedIndex;
+        bool compact = _viewportBarCompact;
+        bool group = _singleGizmoSettings.HasValue;
+        string scaleLabel = group ? "Uniform scale" : "Scale";
+        _modeMove.Classes.Set("seg-active", mode == 0);
+        _modeRotate.Classes.Set("seg-active", mode == 1);
+        _modeScale.Classes.Set("seg-active", mode == 2);
+        _modeMove.ContentTemplate = new FuncDataTemplate<string>((_, _) =>
+            EditorVisuals.WorkspaceLabel(EditorVisuals.Move, !compact && mode == 0 ? "Move" : ""));
+        _modeRotate.ContentTemplate = new FuncDataTemplate<string>((_, _) =>
+            EditorVisuals.WorkspaceLabel(EditorVisuals.Rotate, !compact && mode == 1 ? "Rotate" : ""));
+        _modeScale.ContentTemplate = new FuncDataTemplate<string>((_, _) =>
+            EditorVisuals.WorkspaceLabel(EditorVisuals.Scale, !compact && mode == 2 ? scaleLabel : ""));
+
+        _spaceWorld.Classes.Set("seg-active", space == 0);
+        _spaceLocal.Classes.Set("seg-active", space == 1);
+        _spaceWorld.ContentTemplate = new FuncDataTemplate<string>((_, _) =>
+            EditorVisuals.WorkspaceLabel(EditorVisuals.Globe, !compact ? "World" : ""));
+        _spaceLocal.ContentTemplate = new FuncDataTemplate<string>((_, _) =>
+            EditorVisuals.WorkspaceLabel(EditorVisuals.LocalAxes, !compact ? "Local" : ""));
+
+        _snapToggle.ContentTemplate = new FuncDataTemplate<string>((_, _) =>
+            EditorVisuals.WorkspaceLabel(EditorVisuals.Magnet, !compact ? "Snap" : ""));
+        if (_snapToggle.IsChecked != _gizmoSnap.IsChecked)
+        {
+            bool prior = _syncingGizmoSettings;
+            _syncingGizmoSettings = true;
+            try { _snapToggle.IsChecked = _gizmoSnap.IsChecked; }
+            finally { _syncingGizmoSettings = prior; }
+        }
+
+        string? modeTip = ToolTip.GetTip(_gizmoMode)?.ToString();
+        _modeMove.IsEnabled = _modeRotate.IsEnabled = _modeScale.IsEnabled = _gizmoMode.IsEnabled;
+        ToolTip.SetTip(_modeMove, modeTip ?? "Move");
+        ToolTip.SetTip(_modeRotate, modeTip ?? "Rotate");
+        ToolTip.SetTip(_modeScale, modeTip ?? scaleLabel);
+        AutomationProperties.SetName(_modeScale, scaleLabel);
+        _spaceWorld.IsEnabled = _spaceLocal.IsEnabled = _gizmoSpace.IsEnabled;
+        ToolTip.SetTip(_spaceWorld, "World space");
+        ToolTip.SetTip(_spaceLocal, "Local space");
+        _snapToggle.IsEnabled = _gizmoSnap.IsEnabled;
+        ToolTip.SetTip(_snapToggle, ToolTip.GetTip(_gizmoSnap) ?? "Snap");
+    }
+
+    private Border BuildViewportContextStrip()
+    {
+        _viewportNavFeedback.FontSize = 12;
+        _viewportNavFeedback.Foreground = EditorVisuals.Muted;
+        _viewportNavFeedback.VerticalAlignment = VerticalAlignment.Center;
+        _viewportNavFeedback.Height = double.NaN;
+        _viewportPlacementFeedback.FontSize = 12;
+        _viewportPlacementFeedback.Foreground = EditorVisuals.Accent;
+        _viewportPlacementFeedback.VerticalAlignment = VerticalAlignment.Center;
+        _visibilityNotice.FontSize = 12;
+        _visibilityNotice.Foreground = EditorVisuals.Muted;
+        _visibilityNotice.TextWrapping = TextWrapping.NoWrap;
+        _visibilityNotice.TextTrimming = TextTrimming.CharacterEllipsis;
+        _visibilityNotice.VerticalAlignment = VerticalAlignment.Center;
+        var textLayer = new Grid { Children = { _viewportNavFeedback, _viewportPlacementFeedback, _visibilityNotice } };
+        var actions = WorkspaceRow(_marqueeCancel, _restoreViewport);
+        actions.Margin = new Thickness(8, 0, 0, 0);
+        _viewportContextStrip.Child = EditorVisuals.Columns("Auto,*,Auto", _viewportContextIconHost, textLayer, actions);
+        UpdateViewportContextStrip();
+        return _viewportContextStrip;
+    }
+
+    private void UpdateViewportContextStrip()
+    {
+        bool placement = _viewportPlacementFeedback.IsVisible && !string.IsNullOrWhiteSpace(_viewportPlacementFeedback.Text);
+        bool playing = PlaytestActive;
+        bool marquee = _marqueeArmed;
+        bool visibilityActive = _viewportVisibility?.Policy is not null || _visibilityUnknown ||
+            !string.IsNullOrWhiteSpace(_visibilityNotice.Text);
+        bool navFeedback = !string.IsNullOrWhiteSpace(_viewportNavFeedback.Text);
+        bool show = placement || playing || marquee || visibilityActive || navFeedback;
+
+        _viewportContextStrip.IsVisible = show;
+        if (!show) return;
+
+        bool showVisibility = !placement && !playing && !marquee && visibilityActive;
+        _viewportPlacementFeedback.IsVisible = placement;
+        _visibilityNotice.IsVisible = showVisibility;
+        _viewportNavFeedback.IsVisible = !placement && !showVisibility;
+        _marqueeCancel.IsVisible = marquee && !placement && !playing;
+        _restoreViewport.IsVisible = (_viewportVisibility?.Policy is not null || _visibilityUnknown) && !playing;
+
+        if (playing)
+            _viewportContextIconHost.Child = EditorVisuals.WorkspaceIcon(EditorVisuals.Play, EditorVisuals.Success, 13);
+        else if (marquee || placement)
+            _viewportContextIconHost.Child = EditorVisuals.WorkspaceIcon(EditorVisuals.Info, EditorVisuals.Accent, 14);
+        else if (visibilityActive)
+            _viewportContextIconHost.Child = EditorVisuals.WorkspaceIcon(EditorVisuals.Isolate, EditorVisuals.Warning, 14);
+        else
+            _viewportContextIconHost.Child = EditorVisuals.WorkspaceIcon(EditorVisuals.Info, EditorVisuals.Subtle, 14);
+    }
+
+    private void TriggerRetryApply()
+    {
+        if (!_retryApply.IsEnabled || _worker is not EditorWorker worker) return;
+        SetApplyEnabled(false);
+        worker.RetryApply();
+    }
+
+    private void SetApplyEnabled(bool enabled)
+    {
+        _retryApply.IsEnabled = enabled;
+        _statusRetryApply.IsEnabled = enabled;
+        UpdateApplyEmphasis();
+    }
+
+    private void UpdateApplyEmphasis()
+    {
+        bool emphasized = WorkspacePresentation.ShouldEmphasizeApply(_lastApplyStatus, _retryApply.IsEnabled);
+        _retryApply.Classes.Set("editor-primary", emphasized);
+    }
+
+    private Border BuildWorkspaceStatus(ToggleButton tasksToggle, ToggleButton statusToggle, ToggleButton diagnosticsToggle)
+    {
+        _connectionShort.FontSize = 12;
+        _connectionShort.VerticalAlignment = VerticalAlignment.Center;
+        _connectionShort.Margin = new Thickness(6, 0, 0, 0);
+        _connectionBadge = new Button
+        {
+            Content = WorkspaceRow(_connectionDot, _connectionShort),
+            MinHeight = 22, Height = 22, Padding = new Thickness(6, 0),
+        };
+        _connectionBadge.Classes.Add("workspace-command");
+        AutomationProperties.SetName(_connectionBadge, "Connection status and details");
+        _connectionBadge.Click += (_, _) => statusToggle.IsChecked = statusToggle.IsChecked != true;
+
+        _statusDirtyDot.IsVisible = false;
+        _statusDirtyDot.Margin = new Thickness(0, 0, 6, 0);
+        _documentLine.FontSize = 12;
+        _documentLine.TextWrapping = TextWrapping.NoWrap;
+        _documentLine.TextTrimming = TextTrimming.CharacterEllipsis;
+        _documentLine.VerticalAlignment = VerticalAlignment.Center;
+        var docGroup = WorkspaceRow(_statusDirtyDot, _documentLine);
+
+        _applySummary.FontSize = 12;
         _applySummary.VerticalAlignment = VerticalAlignment.Center;
+        _applySummary.Margin = new Thickness(5, 0);
         _applyWarning.IsVisible = false;
-        _applyWarning.Foreground = EditorVisuals.Error;
-        _retryApply.Classes.Add("workspace-command");
-        _applyBand.Child = EditorVisuals.Columns("Auto,*,Auto", _applyWarning, _applySummary, _retryApply);
-        _applySummary.Margin = new Thickness(6, 0);
-        var document = EditorVisuals.Columns("*,*,2*", _connectionLine, _editLine, _documentLine);
-        var actions = WorkspaceRow(detailsActions);
-        var rail = EditorVisuals.Columns("*,Auto,Auto", document, _applyBand, actions);
-        var status = EditorVisuals.Bar(rail);
+        _applyOkIcon.IsVisible = false;
+        _statusRetryApply.Classes.Add("status-error-action");
+        AutomationProperties.SetName(_statusRetryApply, "Retry apply");
+        _statusDetailsInline.Classes.Add("status-error-action");
+        _statusDetailsInline.Margin = new Thickness(4, 0, 0, 0);
+        AutomationProperties.SetName(_statusDetailsInline, "Status details");
+        _statusDetailsInline.Click += (_, _) => statusToggle.IsChecked = statusToggle.IsChecked != true;
+
+        _applyBand.Height = 22;
+        _applyBand.Padding = new Thickness(6, 0);
+        _applyBand.VerticalAlignment = VerticalAlignment.Center;
+        var applyIcons = new Grid { Children = { _applyWarning, _applyOkIcon } };
+        _applyBand.Child = EditorVisuals.Columns("Auto,*,Auto,Auto", applyIcons, _applySummary, _statusRetryApply, _statusDetailsInline);
+
+        foreach (ToggleButton toggle in new[] { tasksToggle, diagnosticsToggle })
+        {
+            toggle.Classes.Add("workspace-command");
+            toggle.MinHeight = 22;
+            toggle.Height = 22;
+            toggle.Padding = new Thickness(7, 0);
+            AutomationProperties.SetName(toggle, toggle.Content?.ToString());
+            ToolTip.SetTip(toggle, toggle.Content);
+        }
+        bool compactStatus = false;
+        void UpdateStatusActions(bool compact)
+        {
+            tasksToggle.ContentTemplate = new FuncDataTemplate<string>((_, _) =>
+                EditorVisuals.WorkspaceLabel(EditorVisuals.Tasks, compact ? "" : "Tasks & Issues", null, 14));
+            diagnosticsToggle.ContentTemplate = new FuncDataTemplate<string>((_, _) =>
+                EditorVisuals.WorkspaceLabel(EditorVisuals.Terminal, compact ? "" : "Diagnostics", null, 14));
+        }
+        UpdateStatusActions(false);
+
+        _statusApplyDivider = EditorVisuals.Divider(14);
+        var left = EditorVisuals.Columns("Auto,Auto,Auto,Auto,*",
+            _connectionBadge, EditorVisuals.Divider(14), docGroup, _statusApplyDivider, _applyBand);
+        var right = WorkspaceRow(tasksToggle, diagnosticsToggle);
+        right.Margin = new Thickness(8, 0, 0, 0);
+        var rail = EditorVisuals.Columns("*,Auto", left, right);
+        var status = new Border
+        {
+            Background = EditorVisuals.Canvas,
+            BorderBrush = EditorVisuals.Line,
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            Padding = new Thickness(6, 0),
+            Height = 28,
+            Child = rail,
+        };
         status.SizeChanged += (_, e) =>
-            _applyBand.MaxWidth = Math.Max(160, e.NewSize.Width - actions.Bounds.Width - 265);
+        {
+            bool next = e.NewSize.Width < 1160;
+            if (next != compactStatus)
+            {
+                compactStatus = next;
+                UpdateStatusActions(next);
+            }
+            _documentLine.MaxWidth = next ? 170 : 280;
+            _applyBand.MaxWidth = Math.Max(160, e.NewSize.Width - right.Bounds.Width - (next ? 290 : 410));
+        };
         return status;
     }
 
     private void PresentApply(ApplyStatus status, string text)
     {
+        _lastApplyStatus = status;
         _marqueeApplyUnsettled = status is not (ApplyStatus.Idle or ApplyStatus.Applied);
         if (_marqueeApplyUnsettled) CancelMarquee();
         bool failed = status == ApplyStatus.Failed;
+        bool applied = status == ApplyStatus.Applied;
         _applyWarning.IsVisible = failed;
-        _applyBand.Background = failed ? EditorVisuals.ApplyFailure : null;
-        _applySummary.Foreground = _applyLine.Foreground;
-        string reason = text.Split(';', 2)[0];
-        _applySummary.Text = failed ? "Apply failed · " + (reason.StartsWith("failed: ", StringComparison.Ordinal)
-            ? reason[8..] : reason) : reason;
+        _applyOkIcon.IsVisible = applied;
+        _statusRetryApply.IsVisible = failed;
+        _statusDetailsInline.IsVisible = failed;
+        _applyBand.Background = failed ? EditorVisuals.ApplyFailure : Brushes.Transparent;
+        _applyBand.BorderBrush = failed ? EditorVisuals.ApplyFailureBorder : Brushes.Transparent;
+        _applyBand.BorderThickness = new Thickness(failed ? 1 : 0);
+        _applyBand.Padding = failed ? new Thickness(8, 0, 4, 0) : new Thickness(4, 0);
+        _applySummary.Foreground = failed ? EditorVisuals.ErrorText : (applied ? EditorVisuals.Muted : _applyLine.Foreground);
+        string cleaned = text.Trim();
+        if (cleaned.StartsWith("apply: ", StringComparison.Ordinal)) cleaned = cleaned[7..];
+        string firstClause = cleaned.Split(';', 2)[0].Split('·', 2)[0].Trim();
+        _applySummary.Text = status switch
+        {
+            ApplyStatus.Failed => "Apply failed · " + (firstClause.StartsWith("failed: ", StringComparison.Ordinal)
+                ? firstClause[8..] : firstClause),
+            ApplyStatus.Applied => "Applied",
+            ApplyStatus.Applying => "Applying…",
+            ApplyStatus.PendingPaused => "Pending (paused)",
+            ApplyStatus.NeedsApply => string.IsNullOrEmpty(firstClause) ? "Needs apply" : firstClause,
+            ApplyStatus.Superseded => "Apply superseded",
+            ApplyStatus.Unknown => "Apply status unknown",
+            _ => "",
+        };
+        bool showApplyBand = failed || applied || !string.IsNullOrEmpty(_applySummary.Text);
+        _applyBand.IsVisible = showApplyBand;
+        if (_statusApplyDivider is not null) _statusApplyDivider.IsVisible = showApplyBand;
         ToolTip.SetTip(_applyBand, text);
         _retryApply.Content = failed ? "Retry Apply" : "Apply";
+        UpdateApplyEmphasis();
+    }
+
+    private (string Icon, IBrush Tint) NodeTypeGlyph(EntityGuid node, HierarchyRow? row = null)
+    {
+        row ??= _hierarchyPathRows.GetValueOrDefault(node);
+        if (row?.LightKind is not null) return (EditorVisuals.Light, EditorVisuals.TypeLight);
+        if (_markers.Any(marker => marker.Entity == node && marker.Kind == MarkerKind.Camera))
+            return (EditorVisuals.Camera, EditorVisuals.TypeCamera);
+        if (_hierarchyBranches.Contains(node)) return (EditorVisuals.Folder, EditorVisuals.TypeFolder);
+        return (EditorVisuals.Cube, EditorVisuals.TypeMesh);
     }
 
     private Control BuildHierarchyRow(HierarchyRow? row)
     {
         if (row is null) return new Border();
-        string text = ViewportHierarchyLabel(row);
-        var label = EditorVisuals.Ellipsis(text);
-        var branch = EditorVisuals.WorkspaceIcon(EditorVisuals.Branch);
+        var display = FormatHierarchyRowDisplay(row);
+        var label = EditorVisuals.Ellipsis(display.VisibleText);
+        label.Classes.Add("hierarchy-row-name");
+        if (display.IsUnnamed)
+        {
+            label.Foreground = EditorVisuals.Muted;
+            label.FontStyle = FontStyle.Italic;
+        }
+        bool hidden = _viewportMembership is { } m && !m.Visible(row.Node);
+        if (hidden) label.Opacity = 0.55;
+
+        var branch = EditorVisuals.WorkspaceIcon(EditorVisuals.Branch, EditorVisuals.Subtle, 12);
         branch.Opacity = _hierarchyBranches.Contains(row.Node) ? 1 : 0;
-        string icon = row.LightKind is not null ? EditorVisuals.Light :
-            _markers.Any(marker => marker.Entity == row.Node && marker.Kind == MarkerKind.Camera) ? EditorVisuals.Camera :
-            _hierarchyBranches.Contains(row.Node) ? EditorVisuals.Folder : EditorVisuals.Cube;
-        var body = EditorVisuals.Columns("17,20,*", branch, EditorVisuals.WorkspaceIcon(icon), label);
-        body.Margin = new Thickness(Math.Min(row.Depth, 5) * 12, 0, 0, 0);
-        var path = new List<string>();
-        for (HierarchyRow? current = row; current is not null; current = current.Parent is EntityGuid parent
-            ? _hierarchyPathRows.GetValueOrDefault(parent) : null)
-            path.Add(current.Name);
-        path.Reverse();
-        ToolTip.SetTip(body, string.Join(" / ", path) + "\n" + text);
+        var (iconPath, tint) = NodeTypeGlyph(row.Node, row);
+        var typeIcon = EditorVisuals.WorkspaceIcon(iconPath, tint, 15);
+        if (hidden) typeIcon.Opacity = 0.55;
+
+        int visualDepth = Math.Min(row.Depth, 5);
+        var rowCols = EditorVisuals.Columns("16,20,*", branch, typeIcon, label);
+        rowCols.Margin = new Thickness(visualDepth * 12, 0, 0, 0);
+
+        var body = new Grid();
+        for (int level = 0; level < visualDepth; ++level)
+        {
+            body.Children.Add(new Border
+            {
+                Width = 1,
+                Background = EditorVisuals.Line,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Stretch,
+                Margin = new Thickness(level * 12 + 8, -2, 0, -2),
+                IsHitTestVisible = false,
+            });
+        }
+        body.Children.Add(rowCols);
+        ToolTip.SetTip(body, display.Tooltip);
         return BuildSearchResult(row, body);
     }
 
@@ -1204,7 +1770,7 @@ public sealed partial class MainWindow : Window
                 e.Handled = true;
             }
         }, RoutingStrategies.Tunnel);
-        _resetWorkspaceLayout.Click += (_, _) =>
+        _resetWorkspaceAction = () =>
         {
             if (!CanResetWorkspace()) { UpdateWorkspaceReset(); return; }
             ++_workspaceIntentEpoch;
@@ -1213,6 +1779,7 @@ public sealed partial class MainWindow : Window
             _assetTabs.SelectedItem = tabs[0];
             WriteWorkspaceLayout(store => store.Reset(), "Layout reset for this window. Settings could not be saved.");
         };
+        _resetWorkspaceLayout.Click += (_, _) => _resetWorkspaceAction();
         UpdateWorkspaceReset();
     }
 
@@ -1235,9 +1802,13 @@ public sealed partial class MainWindow : Window
     private void UpdateWorkspaceReset()
     {
         if (_workspaceStore is null) return;
-        _resetWorkspaceLayout.IsEnabled = CanResetWorkspace();
-        ToolTip.SetTip(_resetWorkspaceLayout, _resetWorkspaceLayout.IsEnabled ?
-            "Restore the default pane widths and Inspector tab." : "Finish the current edit or gesture before resetting the layout.");
+        bool canReset = CanResetWorkspace();
+        string tip = canReset ?
+            "Restore the default pane widths and Inspector tab." : "Finish the current edit or gesture before resetting the layout.";
+        _resetWorkspaceLayout.IsEnabled = canReset;
+        ToolTip.SetTip(_resetWorkspaceLayout, tip);
+        _toolbarResetLayout.IsEnabled = canReset;
+        ToolTip.SetTip(_toolbarResetLayout, tip);
     }
 
     private void WriteWorkspaceLayout(Action<WorkspaceLayoutStore> write, string failure)
@@ -1575,7 +2146,7 @@ public sealed partial class MainWindow : Window
             _rebuildPending = _rebuildRunning = false;
             _assetBrowser.CancelRemoval();
             UpdateRebuildButtons();
-            _retryApply.IsEnabled = false; _allowGizmoPreview = false; _gizmoGrab = null;
+            SetApplyEnabled(false); _allowGizmoPreview = false; _gizmoGrab = null;
             _groupGrab = null;
             _gizmoShown = null;
             SetGroupControls(false);
@@ -1590,6 +2161,7 @@ public sealed partial class MainWindow : Window
             ResetProjectScan();
             RenderAssets();
             _transportState.Text = "Disconnected";
+            UpdateTransportIndicator();
             _runtimeLine = "session failed: " + message;
             UpdateStatus();
         };
@@ -1667,7 +2239,7 @@ public sealed partial class MainWindow : Window
         worker.ApplyControlsChanged += (canApply, canPreview) =>
         {
             if (!ReferenceEquals(_worker, worker)) return;
-            _retryApply.IsEnabled = canApply; _allowGizmoPreview = canPreview;
+            SetApplyEnabled(canApply); _allowGizmoPreview = canPreview;
             if (!canPreview)
             {
                 _gizmoGrab = null;
@@ -1683,6 +2255,7 @@ public sealed partial class MainWindow : Window
             _transportState.Text = playing ? "Running" : "Paused";
             _lastTransportRunning = playing;
             UpdatePlaytestControls();
+            UpdateTransportIndicator();
             UpdateViewportNavigationActions();
         };
         worker.EditNotice += text => _editLine.Text = text;
@@ -1784,6 +2357,7 @@ public sealed partial class MainWindow : Window
     {
         _scene = scene;
         _transportState.Text = _pause.IsEnabled ? "Running" : "Paused";
+        UpdateTransportIndicator();
         if (scene.ScenePose is CameraPose pose) _camera.Reset(pose);
         else _camera.Reset(new CameraPose(new float[] { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 2, 10, 1 }, CameraLens.Default));
         _cameraInitialized = true;
@@ -1963,6 +2537,7 @@ public sealed partial class MainWindow : Window
             ? guide ?? _navigationFeedback : guide + " · " + _navigationFeedback;
         _viewportNavFeedback.Text = text;
         ToolTip.SetTip(_viewportNavFeedback, text);
+        UpdateViewportContextStrip();
     }
 
     private bool MovingFocusToNavigation()
@@ -1974,7 +2549,9 @@ public sealed partial class MainWindow : Window
         if (_hierarchyResultPopup?.IsOpen == true || HierarchyResultButton(focused) is not null ||
             _entities.GetVisualDescendants().OfType<Button>().Any(button => button.IsPointerOver && IsHierarchyResultButton(button)))
             return true;
-        return IsNavigationTarget(_boxSelect) || IsNavigationTarget(_selectionBack) || IsNavigationTarget(_selectionForward) ||
+        return IsNavigationTarget(_boxSelect) || IsNavigationTarget(_isolateViewport) ||
+            IsNavigationTarget(_restoreViewport) || IsNavigationTarget(_marqueeCancel) ||
+            IsNavigationTarget(_selectionBack) || IsNavigationTarget(_selectionForward) ||
             IsNavigationTarget(_resetCamera) || IsNavigationTarget(_focusSelection) ||
             IsNavigationTarget(_viewDirection) || IsNavigationTarget(_navigationSpeed) || IsNavigationTarget(_viewportGuides) ||
             IsNavigationTarget(_bistroViews) || IsNavigationTarget(_viewBookmarks) || IsNavigationTarget(_locateSurfaceMaterial) ||
@@ -2037,6 +2614,7 @@ public sealed partial class MainWindow : Window
             _gizmoSnap.IsChecked = settings.Snap;
         }
         finally { _syncingGizmoSettings = false; }
+        SyncGizmoSegments();
         SendGizmoSettings();
     }
 
@@ -2637,6 +3215,7 @@ public sealed partial class MainWindow : Window
         foreach (Control control in new Control[] { _gizmoMode, _gizmoSnap })
             ToolTip.SetTip(control, multiple && !groupTools ? HasHiddenSelection() ? HiddenBatchReason :
                 "Group placement requires a current editable selection and guarded Transform support." : null);
+        SyncGizmoSegments();
         ToolTip.SetTip(_duplicate, reason);
         bool canCapture = CanCaptureReparent(drag: false) && SelectedReparentRow() is not null;
         _pickUp.IsEnabled = canCapture;
@@ -3260,7 +3839,9 @@ public sealed partial class MainWindow : Window
         {
             SettleInspectorBlur();
             _assetDrag = drag;
-            if (AssetDropRefusal(drag, null) is null && _viewport.Window is { } view &&
+            bool compatibleRoot = AssetDropRefusal(drag, null) is null;
+            if (_rootDropZone is not null) _rootDropZone.IsVisible = compatibleRoot;
+            if (compatibleRoot && _viewport.Window is { } view &&
                 ViewportProjection(view) is not null && _groupGrab is null)
             {
                 _viewportPlacement = new MeshPlacementGesture(drag);
@@ -3289,6 +3870,7 @@ public sealed partial class MainWindow : Window
             RetireViewportOleTarget();
             drag.Cancel(onlyUndropped: true);
             ClearAssetDropFeedback();
+            if (_rootDropZone is not null) _rootDropZone.IsVisible = false;
             _assetDropFields.Clear();
             if (!_assetDropPending && ReferenceEquals(_assetDrag, drag)) _assetDrag = null;
             _assetDragSourceRunning = false;
@@ -3310,6 +3892,7 @@ public sealed partial class MainWindow : Window
         _pendingSceneFieldEdits = 0;
         ++_assetDropRequest;
         ClearAssetDropFeedback();
+        if (_rootDropZone is not null) _rootDropZone.IsVisible = false;
     }
 
     private void RetireViewportOleTarget(bool expireRelease = false)
@@ -3341,6 +3924,7 @@ public sealed partial class MainWindow : Window
         _viewportPlacementFeedback.IsVisible = message is not null;
         _viewportNavFeedback.IsVisible = message is null;
         ToolTip.SetTip(_viewportPlacementFeedback, message);
+        UpdateViewportContextStrip();
     }
 
     private bool HandleViewportOleDrop(string operation, nint target, int x, int y)
@@ -3422,11 +4006,12 @@ public sealed partial class MainWindow : Window
 
     private void ClearAssetDropFeedback()
     {
-        if (_assetDropHighlight is { } border) border.BorderBrush = EditorVisuals.Line;
+        if (_assetDropHighlight is { } border)
+            border.BorderBrush = ReferenceEquals(border, _rootDropZone) ? EditorVisuals.AccentLine : EditorVisuals.Line;
         _assetDropHighlight = null;
         _advertisedAssetDrop = null;
         _rootDropLabel.Text = "Drop mesh to add at scene root";
-        _rootDropLabel.Foreground = EditorVisuals.Muted;
+        _rootDropLabel.Foreground = EditorVisuals.Accent;
     }
 
     private string? AssetDropRefusal(AssetDragIntent drag, AssetDropField? field)
@@ -5818,21 +6403,55 @@ public sealed partial class MainWindow : Window
             _inspectorPanel.Children.Add(new TextBlock { Text = "Select a node in the Hierarchy.", Opacity = 0.6 });
             return;
         }
-        var title = EditorVisuals.Heading(string.IsNullOrEmpty(snapshot.Name) ? "Unnamed node" : snapshot.Name, 18);
+        var title = EditorVisuals.Heading(string.IsNullOrEmpty(snapshot.Name) ? "Unnamed node" : snapshot.Name, 15);
         title.TextTrimming = TextTrimming.CharacterEllipsis;
         ToolTip.SetTip(title, title.Text);
         var context = _inspectorParentSummary = EditorVisuals.Ellipsis("");
-        context.Foreground = EditorVisuals.Muted;
+        context.Foreground = EditorVisuals.Subtle;
         context.FontSize = 12;
-        var badge = new Border { Background = EditorVisuals.Selected, CornerRadius = new CornerRadius(5),
-            Padding = new Thickness(7), Margin = new Thickness(0, 0, 8, 0),
-            VerticalAlignment = VerticalAlignment.Center, Child = EditorVisuals.WorkspaceIcon(EditorVisuals.Cube) };
-        _inspectorPanel.Children.Add(EditorVisuals.Columns("Auto,*", badge, EditorVisuals.Stack(1, title, context)));
+        var (headerIcon, headerTint) = NodeTypeGlyph(subject);
+        var badge = new Border
+        {
+            Width = 38, Height = 38,
+            Background = EditorVisuals.Raised,
+            BorderBrush = EditorVisuals.LineStrong,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Margin = new Thickness(0, 0, 10, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = EditorVisuals.WorkspaceIcon(headerIcon, headerTint, 18),
+        };
+        var headerText = EditorVisuals.Stack(1, title, context);
+        headerText.VerticalAlignment = VerticalAlignment.Center;
+        _inspectorPanel.Children.Add(EditorVisuals.Columns("Auto,*", badge, headerText));
         _inspectorParentPath = EditorVisuals.Details("");
         AutomationProperties.SetName(_inspectorParentPath, "Parent path");
         RefreshInspectorParentPath();
-        _inspectorPanel.Children.Add(EditorVisuals.Disclosure("Node details",
-            EditorVisuals.Stack(3, _inspectorParentPath, EditorVisuals.Details(subject.ToString()))));
+        var nodeCopyPath = ReferenceCopyButton("Copy path", "node", () => _inspectorParentPath?.Text ?? "");
+        var nodeCopyGuid = ReferenceCopyButton("Copy GUID", "node", () => subject.ToString());
+        var nodeDetailsCard = new Border
+        {
+            Background = EditorVisuals.Inset,
+            BorderBrush = EditorVisuals.Line,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(5),
+            Padding = new Thickness(8, 6),
+            Margin = new Thickness(0, 4, 0, 2),
+            Child = EditorVisuals.Stack(4,
+                EditorVisuals.Columns("*,Auto", _inspectorParentPath, nodeCopyPath),
+                EditorVisuals.Columns("*,Auto", EditorVisuals.Details(subject.ToString()), nodeCopyGuid)),
+        };
+        var nodeDetails = EditorVisuals.Disclosure("Node details", nodeDetailsCard);
+        nodeDetails.Classes.Add("inspector-disclosure");
+        nodeDetails.Resources["ExpanderMinHeight"] = 30.0;
+        nodeDetails.Resources["ExpanderHeaderPadding"] = new Thickness(8, 2, 8, 2);
+        nodeDetails.Resources["ExpanderHeaderBackground"] = EditorVisuals.Header;
+        nodeDetails.Resources["ExpanderHeaderBackgroundPointerOver"] = EditorVisuals.Raised;
+        nodeDetails.Resources["ExpanderHeaderBorderBrush"] = EditorVisuals.Line;
+        nodeDetails.Resources["ExpanderHeaderBorderThickness"] = new Thickness(1);
+        nodeDetails.Resources["ExpanderContentBackground"] = Brushes.Transparent;
+        nodeDetails.Resources["ExpanderContentBorderThickness"] = new Thickness(0);
+        _inspectorPanel.Children.Add(nodeDetails);
         if (_locatedMaterial is { } located && located.Hit.Entity == subject &&
             _worker?.MaterialBindingCurrent(located) == true)
             _inspectorPanel.Children.Add(BuildLocatedMaterial(located));
@@ -5863,8 +6482,10 @@ public sealed partial class MainWindow : Window
             RefreshSource();
             if (_assetBrowser.State is "Not loaded" or "Disconnected") LoadAssets();
         }
-        var nameRow = new Grid { ColumnDefinitions = new ColumnDefinitions("92,*"), Margin = new Thickness(0, 2) };
-        nameRow.Children.Add(new TextBlock { Text = "Name", VerticalAlignment = VerticalAlignment.Center });
+        var nameRow = new Grid { ColumnDefinitions = new ColumnDefinitions("78,*"), Margin = new Thickness(0, 2) };
+        var nameLabel = EditorVisuals.Secondary("Name");
+        nameLabel.VerticalAlignment = VerticalAlignment.Center;
+        nameRow.Children.Add(nameLabel);
         var nameBox = new TextBox { Text = snapshot.Name, PlaceholderText = "Unnamed", MinWidth = 80 };
         nameBox.Classes.Add("workspace-input");
         _nameBox = nameBox;
@@ -5903,38 +6524,79 @@ public sealed partial class MainWindow : Window
         };
         foreach (var (component, name) in snapshot.Components)
         {
-            var header = new DockPanel();
-            if (name != "Transform")
+            string componentName = name;
+            bool collapsed = _collapsedComponents.Contains(componentName);
+            string componentIcon = componentName switch
             {
-                var remove = new Button { Content = "Remove" };
-                AutomationProperties.SetName(remove, "Remove " + name + " component");
-                TypeId id = component;
-                AddInspectorStructureButton(remove);
-                remove.Click += (_, _) =>
-                {
-                    if (!_hierarchyFilter.Active && SelectedReparentRow() is { } row && row.Node == subject)
-                        _worker?.RemoveComponent(id, row);
-                };
-                AddDocked(header, remove, Dock.Right);
-            }
-            string componentIcon = name switch
-            {
-                "Transform" => EditorVisuals.FocusSelection,
+                "Transform" => EditorVisuals.Move,
                 "Camera" => EditorVisuals.Camera,
                 "Light" => EditorVisuals.Light,
                 _ => EditorVisuals.Cube,
             };
-            header.Children.Add(WorkspaceRow(EditorVisuals.WorkspaceIcon(componentIcon), EditorVisuals.Heading(name)));
-            var body = new StackPanel { Spacing = 5 };
+            var chevronHost = new Border
+            {
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 4, 0),
+                Child = EditorVisuals.WorkspaceIcon(collapsed ? EditorVisuals.ChevronRight : EditorVisuals.Branch, EditorVisuals.Subtle, 12),
+            };
+            var collapseButton = new Button
+            {
+                Content = WorkspaceRow(chevronHost, EditorVisuals.WorkspaceIcon(componentIcon, EditorVisuals.Muted, 15),
+                    EditorVisuals.Heading(componentName)),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+                MinHeight = 32,
+                Padding = new Thickness(6, 4),
+            };
+            collapseButton.Classes.Add("workspace-command");
+            AutomationProperties.SetName(collapseButton, componentName + " component");
+
+            var header = new DockPanel { Height = 34, Background = EditorVisuals.Header };
+            if (componentName != "Transform")
+            {
+                var remove = new Button { Content = "Remove" };
+                StyleMenuItem(remove);
+                AutomationProperties.SetName(remove, "Remove " + componentName + " component");
+                TypeId id = component;
+                AddInspectorStructureButton(remove);
+                var menuPanel = EditorVisuals.Stack(2, remove);
+                menuPanel.MinWidth = 140;
+                var menuFlyout = new Flyout { Content = menuPanel, Placement = PlacementMode.BottomEdgeAlignedRight };
+                remove.Click += (_, _) =>
+                {
+                    menuFlyout.Hide();
+                    if (!_hierarchyFilter.Active && SelectedReparentRow() is { } row && row.Node == subject)
+                        _worker?.RemoveComponent(id, row);
+                };
+                var more = new Button
+                {
+                    Content = "⋯",
+                    Flyout = menuFlyout,
+                    MinHeight = 24, MinWidth = 24, Width = 26, Height = 26,
+                    Padding = new Thickness(2),
+                    Margin = new Thickness(0, 0, 4, 0),
+                };
+                EditorVisuals.WorkspaceGlyph(more, EditorVisuals.More, "");
+                AutomationProperties.SetName(more, componentName + " component actions");
+                ToolTip.SetTip(more, componentName + " actions");
+                AddDocked(header, more, Dock.Right);
+            }
+            header.Children.Add(collapseButton);
+
+            var body = new StackPanel { Spacing = 6 };
             var fields = snapshot.Fields.Where(f => f.Component == component).ToArray();
             ToggleButton? referenceDetails = fields.Any(InspectorModel.CanChooseAsset)
                 ? new ToggleButton { Content = "Reference details" }
                 : null;
-            if (name == "Transform" && fields.Any(IsTransformVector))
+            if (referenceDetails is not null)
             {
-                var headings = EditorVisuals.Columns("*,*,*", AxisHeading("X"), AxisHeading("Y"), AxisHeading("Z"));
-                headings.ColumnSpacing = 4;
-                body.Children.Add(EditorVisuals.Columns("92,*", new TextBlock(), headings));
+                referenceDetails.Classes.Add("inspector-link");
+                referenceDetails.Margin = new Thickness(0, 2, 0, 0);
+                void SyncRefToggle() => referenceDetails.ContentTemplate = new FuncDataTemplate<string>((_, _) =>
+                    EditorVisuals.WorkspaceLabel(referenceDetails.IsChecked == true ? EditorVisuals.Branch : EditorVisuals.ChevronRight,
+                        "Reference details", EditorVisuals.Subtle, 12));
+                referenceDetails.IsCheckedChanged += (_, _) => SyncRefToggle();
+                SyncRefToggle();
             }
             bool pointLight = fields.Any(f => f.Path == "Light.kind" && f.Text == "Point");
             foreach (InspectorField field in fields)
@@ -5945,24 +6607,67 @@ public sealed partial class MainWindow : Window
                 body.Children.Add(FieldRow(field, referenceDetails));
             }
             if (referenceDetails is not null) body.Children.Add(referenceDetails);
-            _inspectorPanel.Children.Add(EditorVisuals.Group(header, body));
+
+            var bodyWrap = new Border
+            {
+                Background = EditorVisuals.Pane,
+                BorderBrush = EditorVisuals.Line,
+                BorderThickness = new Thickness(0, 1, 0, 0),
+                Padding = new Thickness(10, 6, 10, 10),
+                IsVisible = !collapsed,
+                Child = body,
+            };
+            collapseButton.Click += (_, _) =>
+            {
+                bool nowCollapsed = _collapsedComponents.Add(componentName);
+                if (!nowCollapsed) _collapsedComponents.Remove(componentName);
+                bodyWrap.IsVisible = !nowCollapsed;
+                chevronHost.Child = EditorVisuals.WorkspaceIcon(nowCollapsed ? EditorVisuals.ChevronRight : EditorVisuals.Branch,
+                    EditorVisuals.Subtle, 12);
+            };
+            var card = new Border
+            {
+                Background = EditorVisuals.Header,
+                BorderBrush = EditorVisuals.Line,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(7),
+                ClipToBounds = true,
+                Child = EditorVisuals.Stack(0, header, bodyWrap),
+            };
+            _inspectorPanel.Children.Add(card);
         }
         if (snapshot.Addable.Count > 0)
         {
-            var choice = new ComboBox
+            var menuItems = EditorVisuals.Stack(2);
+            menuItems.MinWidth = 180;
+            var addFlyout = new Flyout { Content = menuItems, Placement = PlacementMode.BottomEdgeAlignedLeft };
+            foreach (var addable in snapshot.Addable)
             {
-                ItemsSource = snapshot.Addable.Select(a => a.Name).ToList(), SelectedIndex = 0, MinWidth = 115,
-            };
-            AutomationProperties.SetName(choice, "Component type");
-            var button = new Button { Content = "Add component" };
-            AddInspectorStructureButton(button);
-            button.Click += (_, _) =>
+                TypeId addId = addable.Id;
+                var item = new Button { Content = addable.Name };
+                StyleMenuItem(item);
+                AutomationProperties.SetName(item, "Add " + addable.Name + " component");
+                item.Click += (_, _) =>
+                {
+                    addFlyout.Hide();
+                    if (!_hierarchyFilter.Active && SelectedReparentRow() is { } row && row.Node == subject)
+                        _worker?.AddComponent(addId, row);
+                };
+                menuItems.Children.Add(item);
+            }
+            var addButton = new Button
             {
-                if (!_hierarchyFilter.Active && choice.SelectedIndex >= 0 && SelectedReparentRow() is { } row &&
-                    row.Node == subject)
-                    _worker?.AddComponent(snapshot.Addable[choice.SelectedIndex].Id, row);
+                Content = "Add component",
+                Flyout = addFlyout,
+                ContentTemplate = new FuncDataTemplate<string>((_, _) => WorkspaceRow(
+                    EditorVisuals.WorkspaceIcon(EditorVisuals.Plus, null, 14),
+                    new TextBlock { Text = "Add component", FontSize = 12.5, Margin = new Thickness(6, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center },
+                    EditorVisuals.WorkspaceIcon(EditorVisuals.Branch, EditorVisuals.Subtle, 12))),
             };
-            _inspectorPanel.Children.Add(EditorVisuals.Actions(choice, button));
+            addButton.Classes.Add("inspector-add-component");
+            AutomationProperties.SetName(addButton, "Add component");
+            AddInspectorStructureButton(addButton);
+            _inspectorPanel.Children.Add(addButton);
         }
         if (_locateMaterialFocus is SceneAddress locatedField && locatedField.Node == subject)
         {
@@ -6112,8 +6817,19 @@ public sealed partial class MainWindow : Window
         label.VerticalAlignment = VerticalAlignment.Center;
         if (field.Path == "Camera.depthOfField.farTransition")
             ToolTip.SetTip(label, "Larger values spread the onset of far blur over a broader range.");
-        var row = EditorVisuals.Columns(vector ? "92,*" : "92,*,Auto,Auto", label);
+        bool isAssetRef = InspectorModel.CanChooseAsset(field) && referenceDetails is not null;
+        var row = isAssetRef
+            ? new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto") }
+            : EditorVisuals.Columns(vector ? "78,*" : "78,*,Auto,Auto", label);
         row.Tag = field.Path;
+        if (isAssetRef)
+        {
+            label.FontSize = 11.5;
+            label.Foreground = EditorVisuals.Subtle;
+            label.Margin = new Thickness(0, 2, 0, 3);
+            Grid.SetColumnSpan(label, 2);
+            row.Children.Add(label);
+        }
         Control editor;
         if (field.Path is "Light.castLocalShadow" or "Renderable.planarReflection" or "Camera.shadowGrade.mode" or "Camera.ambientOcclusion" or "Camera.temporalAntialiasing" or "Camera.screenSpaceDiffuseGi" or "Camera.depthOfField.mode")
         {
@@ -6141,10 +6857,17 @@ public sealed partial class MainWindow : Window
             string original = field.Text;
             if (field.Editable) TrackSceneInput(box, field.Path, field.Component, field.Field.Id, () => original);
             void ReplaceDraft() { box.Text = field.Text; original = field.Text; }
-            if (InspectorModel.CanChooseAsset(field) && referenceDetails is not null)
+            if (isAssetRef)
             {
-                var choose = new Button { Content = "Choose…", Tag = "asset chooser", IsEnabled = !_referenceBusy && !_referenceSessionFailed };
+                var choose = new Button
+                {
+                    Content = "Choose…", Tag = "asset chooser",
+                    IsEnabled = !_referenceBusy && !_referenceSessionFailed,
+                    MinHeight = 24, MinWidth = 24, Width = 24, Height = 24, Padding = new Thickness(2),
+                };
+                EditorVisuals.WorkspaceGlyph(choose, EditorVisuals.FolderOpen, "");
                 AutomationProperties.SetName(choose, "Choose " + name);
+                ToolTip.SetTip(choose, "Choose " + name);
                 if (sourceSubject is EntityGuid subject)
                     choose.DataContext = new SceneAddress(subject, field.Component, field.Field.Id);
                 // The ancestor tunnel runs before Button's class focus handler.
@@ -6157,31 +6880,57 @@ public sealed partial class MainWindow : Window
                 box.KeyDown += (_, e) =>
                 { if (e.Key == Key.F4 && e.KeyModifiers == KeyModifiers.None) { e.Handled = true; ReplaceDraft(); BeginAssetReference(field, choose, sourceSubject); } };
 
-                row.RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto");
+                Button? inlineClear = null;
+                if (field.Optional && field.Present && field.Editable)
+                {
+                    inlineClear = new Button
+                    {
+                        Content = "Clear", Tag = "clear field",
+                        MinHeight = 24, MinWidth = 24, Width = 24, Height = 24, Padding = new Thickness(2),
+                    };
+                    EditorVisuals.WorkspaceGlyph(inlineClear, EditorVisuals.Clear, "");
+                    AutomationProperties.SetName(inlineClear, "Clear " + name);
+                    ToolTip.SetTip(inlineClear, "Clear " + name);
+                    inlineClear.Click += (_, _) => _worker?.ClearField(field.Path);
+                }
+
                 var value = EditorVisuals.Ellipsis("");
+                value.Margin = new Thickness(6, 0, 4, 0);
                 var sourcePath = EditorVisuals.Details("");
                 var copyPath = ReferenceCopyButton("Copy path", name, () => sourcePath.Text ?? "");
                 var copyGuid = ReferenceCopyButton("Copy GUID", name, () => field.Present ? field.Text : "");
                 copyGuid.IsEnabled = field.Present;
                 var pathDetails = EditorVisuals.Columns("*,Auto", sourcePath, copyPath);
+                pathDetails.Margin = new Thickness(0, 4, 0, 2);
+
+                string refIcon = name == "Mesh" ? EditorVisuals.Cube :
+                    name == "Material" ? EditorVisuals.Material : EditorVisuals.File;
+                var wellCols = inlineClear is not null
+                    ? EditorVisuals.Columns("Auto,*,Auto,Auto", EditorVisuals.WorkspaceIcon(refIcon, EditorVisuals.Muted, 14), value, choose, inlineClear)
+                    : EditorVisuals.Columns("Auto,*,Auto", EditorVisuals.WorkspaceIcon(refIcon, EditorVisuals.Muted, 14), value, choose);
                 var valueWell = new Border
                 {
-                    Child = EditorVisuals.Columns("21,*", EditorVisuals.WorkspaceIcon(name == "Mesh" ? EditorVisuals.Cube : EditorVisuals.File), value),
-                    Padding = new Thickness(6, 4), Background = EditorVisuals.Inset,
-                    CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 0, 4, 0),
+                    Height = 30,
+                    Background = EditorVisuals.Inset,
+                    BorderBrush = EditorVisuals.Line,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(4),
+                    Padding = new Thickness(7, 0, 3, 0),
+                    Child = wellCols,
                 };
-                Grid.SetColumn(valueWell, 1);
+                Grid.SetRow(valueWell, 1);
+                Grid.SetColumnSpan(valueWell, 2);
                 row.Children.Add(valueWell);
-                Grid.SetColumn(pathDetails, 1);
-                Grid.SetColumnSpan(pathDetails, 3);
+
                 Grid.SetRow(pathDetails, 2);
+                Grid.SetColumnSpan(pathDetails, 2);
                 row.Children.Add(pathDetails);
-                Grid.SetColumn(choose, 2);
-                row.Children.Add(choose);
+
                 Grid.SetRow(box, 3);
-                Grid.SetColumnSpan(box, 2);
+                Grid.SetColumn(box, 0);
+                box.Margin = new Thickness(0, 2, 0, 0);
                 Grid.SetRow(copyGuid, 3);
-                Grid.SetColumn(copyGuid, 3);
+                Grid.SetColumn(copyGuid, 1);
                 row.Children.Add(copyGuid);
 
                 void ReferenceLabel()
@@ -6191,30 +6940,22 @@ public sealed partial class MainWindow : Window
                         : null;
                     value.Text = asset is not null ? EditorVisuals.AssetName(asset) :
                         field.Present ? "Asset " + field.Text.Split('-')[0] : "(absent)";
-                    ToolTip.SetTip(value, asset is not null ? asset.Source + "\n" + field.Text : field.Text);
+                    ToolTip.SetTip(valueWell, asset is not null ? asset.Source + "\n" + field.Text : field.Text);
                     sourcePath.Text = asset?.Source ?? "";
-                    pathDetails.IsVisible = referenceDetails.IsChecked == true && asset is not null;
+                    pathDetails.IsVisible = referenceDetails!.IsChecked == true && asset is not null;
                     copyPath.IsEnabled = asset is not null;
                 }
 
                 _refreshReferenceLabels.Add(ReferenceLabel);
                 void DetailsChanged()
                 {
-                    box.IsVisible = copyGuid.IsVisible = referenceDetails.IsChecked == true;
+                    box.IsVisible = copyGuid.IsVisible = referenceDetails!.IsChecked == true;
                     ReferenceLabel();
                 }
 
-                referenceDetails.IsCheckedChanged += (_, _) => DetailsChanged();
+                referenceDetails!.IsCheckedChanged += (_, _) => DetailsChanged();
                 DetailsChanged();
                 AutomationProperties.SetName(box, name + " GUID");
-                row.SizeChanged += (_, e) =>
-                {
-                    bool compact = e.NewSize.Width < 315;
-                    Grid.SetColumnSpan(valueWell, compact ? 3 : 1);
-                    Grid.SetRow(choose, compact ? 1 : 0);
-                    if (row.Children.OfType<Button>().FirstOrDefault(b => b.Tag as string == "clear field") is { } clear)
-                        Grid.SetRow(clear, compact ? 1 : 0);
-                };
             }
             void Commit()
             {
@@ -6250,21 +6991,79 @@ public sealed partial class MainWindow : Window
             };
             if (vector)
             {
-                var axes = new[] { AxisHeading(""), AxisHeading(""), AxisHeading("") };
-                var summary = EditorVisuals.Columns("*,*,*", axes.Select(axis => (Control)new Border
+                var axisColors = new[] { EditorVisuals.AxisX, EditorVisuals.AxisY, EditorVisuals.AxisZ };
+                var axisLetters = new[] { "X", "Y", "Z" };
+                var valueLabels = new TextBlock[3];
+                var axisCells = new Border[3];
+                for (int i = 0; i < 3; ++i)
                 {
-                    CornerRadius = new CornerRadius(4), Background = EditorVisuals.Inset,
-                    Child = axis, Padding = new Thickness(0, 4), MinHeight = 28,
-                }).ToArray());
+                    var barStrip = new Border
+                    {
+                        Width = 2,
+                        Background = axisColors[i],
+                        HorizontalAlignment = HorizontalAlignment.Left,
+                        VerticalAlignment = VerticalAlignment.Stretch,
+                    };
+                    var letter = new TextBlock
+                    {
+                        Text = axisLetters[i],
+                        FontSize = 10,
+                        FontWeight = FontWeight.Bold,
+                        Foreground = axisColors[i],
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Margin = new Thickness(2, 0, 0, 0),
+                    };
+                    var tag = new Border
+                    {
+                        Width = 16,
+                        BorderBrush = EditorVisuals.Line,
+                        BorderThickness = new Thickness(0, 0, 1, 0),
+                        Child = new Grid { Children = { barStrip, letter } },
+                    };
+                    var valText = new TextBlock
+                    {
+                        FontSize = 12.5,
+                        Foreground = EditorVisuals.Ink,
+                        TextAlignment = TextAlignment.Right,
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Padding = new Thickness(2, 0, 6, 0),
+                    };
+                    valueLabels[i] = valText;
+                    var cell = new Border
+                    {
+                        Height = 26,
+                        Background = EditorVisuals.Inset,
+                        BorderBrush = EditorVisuals.Line,
+                        BorderThickness = new Thickness(1),
+                        CornerRadius = new CornerRadius(4),
+                        ClipToBounds = true,
+                        Cursor = new Cursor(StandardCursorType.Ibeam),
+                        Child = EditorVisuals.Columns("Auto,*", tag, valText),
+                    };
+                    cell.PointerPressed += (_, e) =>
+                    {
+                        if (!e.GetCurrentPoint(cell).Properties.IsLeftButtonPressed) return;
+                        box.Focus();
+                        box.SelectAll();
+                        e.Handled = true;
+                    };
+                    axisCells[i] = cell;
+                }
+                var summary = EditorVisuals.Columns("*,*,*", axisCells);
                 summary.ColumnSpacing = 4;
-                summary.IsHitTestVisible = false;
                 void ShowVector()
                 {
                     string text = InspectorModel.TryParse(field, box.Text ?? "", out PropertyValue value, out _)
                         ? InspectorModel.Format(field, value) : field.Text;
-                    string[] values = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                    for (int axis = 0; axis < axes.Length; ++axis)
-                        axes[axis].Text = axis < values.Length ? values[axis] : "";
+                    var axes = WorkspacePresentation.FormatVectorAxes(text);
+                    for (int axis = 0; axis < 3; ++axis)
+                    {
+                        valueLabels[axis].Text = axes[axis].Display;
+                        ToolTip.SetTip(axisCells[axis], $"{axisLetters[axis]}: {axes[axis].Full}");
+                    }
+                    ToolTip.SetTip(box, text);
                     summary.IsVisible = !box.IsFocused;
                     box.Opacity = box.IsFocused ? 1 : 0;
                 }
@@ -6279,15 +7078,23 @@ public sealed partial class MainWindow : Window
         }
         if (!vector && AutomationProperties.GetName(editor) is null)
             AutomationProperties.SetName(editor, name);
-        Grid.SetColumn(editor, 1);
-        row.Children.Add(editor);
-        if (field.Optional && field.Present && field.Editable)
+        if (isAssetRef)
         {
-            var clear = new Button { Content = "Clear", Tag = "clear field" };
-            AutomationProperties.SetName(clear, "Clear " + name);
-            clear.Click += (_, _) => _worker?.ClearField(field.Path);
-            Grid.SetColumn(clear, InspectorModel.CanChooseAsset(field) ? 3 : 2);
-            row.Children.Add(clear);
+            Grid.SetColumn(editor, 0);
+            row.Children.Add(editor);
+        }
+        else
+        {
+            Grid.SetColumn(editor, 1);
+            row.Children.Add(editor);
+            if (field.Optional && field.Present && field.Editable)
+            {
+                var clear = new Button { Content = "Clear", Tag = "clear field" };
+                AutomationProperties.SetName(clear, "Clear " + name);
+                clear.Click += (_, _) => _worker?.ClearField(field.Path);
+                Grid.SetColumn(clear, 2);
+                row.Children.Add(clear);
+            }
         }
         var drop = _inspectorShown?.AssetDropFields.FirstOrDefault(target =>
             target.Field.Address.Component == field.Component && target.Field.Address.Field == field.Field.Id);
@@ -6326,11 +7133,10 @@ public sealed partial class MainWindow : Window
 
     private Control BuildHierarchyFilters()
     {
-        _hierarchySearch.Classes.Add("workspace-input");
+        _hierarchySearch.Classes.Add("workspace-search-inner");
         AutomationProperties.SetName(_hierarchySearch, "Search by name");
         AutomationProperties.SetName(_clearHierarchyFilter, "Clear filters");
         ToolTip.SetTip(_clearHierarchyFilter, "Clear filters");
-        _locateHierarchySelection.Classes.Add("workspace-command");
         AutomationProperties.SetName(_hierarchyComponent, "Filter by component");
         AutomationProperties.SetName(_hierarchyLight, "Filter by light type");
         _hierarchyComponent.ItemTemplate = new FuncDataTemplate<HierarchyComponent>((item, _) =>
@@ -6360,28 +7166,126 @@ public sealed partial class MainWindow : Window
             ClearHierarchyFilters();
             _hierarchySearch.Focus();
         };
-        _locateHierarchySelection.Click += (_, _) => LocateHierarchySelection();
+        _locateHierarchySelection.Click += (_, _) =>
+        {
+            CloseWorkspaceMenus();
+            LocateHierarchySelection();
+        };
         _hierarchyFilterStatus.TextWrapping = TextWrapping.Wrap;
+        _hierarchyFilterStatus.Margin = new Thickness(8, 0, 8, 4);
         _hiddenBatchStatus.TextWrapping = TextWrapping.Wrap;
         foreach (Control control in new Control[] { _gizmoMode, _gizmoSnap, _destroy, _pickUp, _moveHere, _toRoot, _moveUp, _moveDown })
             ToolTip.SetShowOnDisabled(control, true);
-        var filterBar = EditorVisuals.Stack(4, BuildSelectionHistoryControls(), _hierarchySearch, _hierarchyComponent, _hierarchyLight,
+
+        var filterPanel = EditorVisuals.Stack(6,
+            EditorVisuals.Secondary("Component"), _hierarchyComponent,
+            EditorVisuals.Secondary("Lights"), _hierarchyLight,
             _selectMatchingLights, _hierarchyLightNote,
-            WorkspaceRow(_locateHierarchySelection, _clearHierarchyFilter), _hierarchyFilterStatus);
-        filterBar.Margin = new Thickness(8, 4);
-        filterBar.SizeChanged += (_, e) =>
+            EditorVisuals.Columns("*,Auto", _locateHierarchySelection, _clearHierarchyFilter));
+        filterPanel.MinWidth = 236;
+        filterPanel.MaxWidth = 260;
+        _locateHierarchySelection.HorizontalAlignment = HorizontalAlignment.Stretch;
+        _locateHierarchySelection.Margin = new Thickness(0, 0, 6, 0);
+
+        var filterPopup = new Flyout { Content = filterPanel, Placement = PlacementMode.BottomEdgeAlignedRight };
+        _hierarchyFilterDot.HorizontalAlignment = HorizontalAlignment.Right;
+        _hierarchyFilterDot.VerticalAlignment = VerticalAlignment.Top;
+        _hierarchyFilterDot.Margin = new Thickness(0, 2, 2, 0);
+        _hierarchyFilterDot.IsVisible = false;
+        var filterIconGrid = new Grid
         {
-            bool compact = e.NewSize.Width < 185;
-            _clearHierarchyFilter.ContentTemplate = compact ? new FuncDataTemplate<string>((_, _) =>
-                EditorVisuals.WorkspaceIcon(EditorVisuals.Clear)) : null;
-            _clearHierarchyFilter.Classes.Set("workspace-command", compact);
+            Width = 20, Height = 20,
+            Children = { EditorVisuals.WorkspaceIcon(EditorVisuals.Filter, null, 14), _hierarchyFilterDot },
         };
+        _hierarchyFilterButton = new Button
+        {
+            Content = filterIconGrid,
+            Flyout = filterPopup,
+            MinHeight = 24, MinWidth = 24, Width = 24, Height = 24,
+            Padding = new Thickness(0),
+        };
+        _hierarchyFilterButton.Classes.Add("workspace-command");
+        AutomationProperties.SetName(_hierarchyFilterButton, "Filters");
+        ToolTip.SetTip(_hierarchyFilterButton, "Filters");
+        _workspaceMenus.Add((_hierarchyFilterButton, filterPopup));
+        WireWorkspaceMenu(_hierarchyFilterButton, filterPopup, filterPanel);
+
+        var searchIcon = EditorVisuals.WorkspaceIcon(EditorVisuals.Search, EditorVisuals.Subtle, 14);
+        searchIcon.Margin = new Thickness(0, 0, 4, 0);
+        var searchShell = new Border
+        {
+            Height = 30,
+            Margin = new Thickness(8, 8, 8, 6),
+            Padding = new Thickness(8, 0, 3, 0),
+            Background = EditorVisuals.Inset,
+            BorderBrush = EditorVisuals.Line,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(5),
+            Child = EditorVisuals.Columns("Auto,*,Auto", searchIcon, _hierarchySearch, _hierarchyFilterButton),
+        };
+        _hierarchySearch.GotFocus += (_, _) => searchShell.BorderBrush = EditorVisuals.AccentFill;
+        _hierarchySearch.LostFocus += (_, _) => searchShell.BorderBrush = EditorVisuals.Line;
         UpdateHierarchyFilterStatus();
-        return filterBar;
+        return EditorVisuals.Stack(0, searchShell, _hierarchyChips, _hierarchyFilterStatus, _selectionHistoryStatus);
     }
 
     private bool HasHiddenSelection() =>
         _hierarchyFilter.Active && _selection.Nodes.Any(node => !_hierarchyProjection.Visible(node));
+
+    private Border MakeFilterChip(string label, string removeName, Action onRemove)
+    {
+        var remove = new Button
+        {
+            Content = "×",
+            MinHeight = 16, MinWidth = 16, Width = 16, Height = 16,
+            Padding = new Thickness(0),
+            FontSize = 11,
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            Foreground = EditorVisuals.Accent,
+            CornerRadius = new CornerRadius(8),
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(4, 0, 0, 0),
+        };
+        AutomationProperties.SetName(remove, removeName);
+        ToolTip.SetTip(remove, removeName);
+        remove.Click += (_, _) => onRemove();
+        var text = new TextBlock
+        {
+            Text = label, FontSize = 11.5, Foreground = EditorVisuals.Accent,
+            VerticalAlignment = VerticalAlignment.Center,
+            MaxWidth = 140, TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        return new Border
+        {
+            Height = 22,
+            Background = EditorVisuals.AccentSoft,
+            CornerRadius = new CornerRadius(11),
+            Padding = new Thickness(8, 0, 4, 0),
+            Margin = new Thickness(0, 0, 6, 4),
+            Child = WorkspaceRow(text, remove),
+        };
+    }
+
+    private void RebuildHierarchyChips()
+    {
+        _hierarchyChips.Children.Clear();
+        if (_hierarchyFilter.Name.Length > 0)
+            _hierarchyChips.Children.Add(MakeFilterChip($"Name: {_hierarchyFilter.Name}", "Remove name filter",
+                () => _hierarchySearch.Text = ""));
+        if (_hierarchyFilter.Component is not null && _hierarchyComponent.SelectedItem is HierarchyComponent comp)
+            _hierarchyChips.Children.Add(MakeFilterChip(comp.Label, "Remove component filter",
+                () => _hierarchyComponent.SelectedIndex = 0));
+        if (_hierarchyFilter.Light is not null && _hierarchyLight.SelectedItem is LightFilterChoice light)
+            _hierarchyChips.Children.Add(MakeFilterChip(light.Label, "Remove light filter",
+                () => _hierarchyLight.SelectedIndex = 0));
+        bool any = _hierarchyChips.Children.Count > 0;
+        _hierarchyChips.IsVisible = any;
+        _hierarchyFilterDot.IsVisible = _hierarchyFilter.Component is not null || _hierarchyFilter.Light is not null;
+        _hierarchyFilterButton?.Classes.Set("workspace-toggle-active", _hierarchyFilterDot.IsVisible);
+    }
 
     private void UpdateHierarchyFilterStatus()
     {
@@ -6389,7 +7293,10 @@ public sealed partial class MainWindow : Window
         int hidden = _hierarchyFilter.Active ? _selection.Nodes.Count(node => !_hierarchyProjection.Visible(node)) : 0;
         bool filteringLights = _hierarchyFilter.Light is not null;
         bool incompleteLights = filteringLights && (!_hierarchyHasLightMetadata || !_hierarchyProjection.LightKindsComplete);
-        _hierarchyFilterStatus.Text = (total == 0 ? "No selection" : $"{total} selected") + (hidden > 0 ? $" · {hidden} hidden" : "");
+        string selText = (total == 0 ? "No selection" : $"{total} selected") + (hidden > 0 ? $" · {hidden} hidden" : "");
+        _hierarchyHeaderCount.Text = selText;
+        if (_hierarchyHeader is not null) AutomationProperties.SetName(_hierarchyHeader, "Hierarchy, " + selText);
+        _hierarchyFilterStatus.Text = selText;
         if (_hierarchyFilter.Active)
         {
             string matches = incompleteLights ? $"Light types incomplete · {_hierarchyProjection.MatchCount} known matches" :
@@ -6403,6 +7310,8 @@ public sealed partial class MainWindow : Window
         }
         if (_hierarchyRevealFeedback is { } feedback)
             _hierarchyFilterStatus.Text += "\n" + feedback;
+        _hierarchyFilterStatus.IsVisible = _hierarchyFilter.Active || _hierarchyRevealFeedback is not null || hidden > 0;
+        RebuildHierarchyChips();
         _clearHierarchyFilter.IsEnabled = _hierarchyFilter.Active || !string.IsNullOrEmpty(_hierarchySearch.Text);
         _locateHierarchySelection.IsEnabled = !_referenceSessionFailed &&
             _hierarchyRows.Any(row => _selection.Nodes.Contains(row.Node));
@@ -6729,6 +7638,9 @@ public sealed partial class MainWindow : Window
         UpdateViewportNavigationActions();
         bool draft = _sceneInput is not null || _batchDraft is not null || _postProcessingDraft is not null ||
             _leaveInput is not null && !_leaveInputStale;
+        bool dirty = state.State?.Dirty == true;
+        UpdateTitleDirtyIndicator(dirty);
+        _statusDirtyDot.IsVisible = dirty || draft || _draftProtection.Stale is not null || _postProcessingStale is not null;
         _documentLine.Text = state.Title + (draft ? " · Unsubmitted input" : "") +
             (_draftProtection.Stale is not null || _postProcessingStale is not null ? " · Stale input" : "");
         ToolTip.SetTip(_documentLine, state.State?.Source ?? state.Diagnostic);
@@ -6780,6 +7692,7 @@ public sealed partial class MainWindow : Window
         {
             if (PlaytestActive || _leaveArmed || _leaveInProgress || _recoveryDecision || _shuttingDown || !IsActive ||
                 (_reopen.IsFocused || _reviewRecovery.IsFocused || _resetWorkspaceLayout.IsFocused ||
+                    _toolbarResetLayout.IsFocused ||
                     _selectionBack.IsFocused || _selectionForward.IsFocused || _boxSelect.IsFocused ||
                     _namedSelectionsAction.IsFocused || _savedOpenHere.IsFocused || _play.IsFocused) && _sceneInput?.Box == box) return;
             if (TopLevel.GetTopLevel(box) != this) return;
@@ -7059,6 +7972,13 @@ public sealed partial class MainWindow : Window
         UpdateWorkspaceReset();
         string size = _viewport.Window is { } w ? "viewport " + w.Width + "x" + w.Height + " px   " : "";
         _connectionLine.Text = _runtimeLine;
+        bool failed = _referenceSessionFailed || _runtimeLine.StartsWith("session failed", StringComparison.OrdinalIgnoreCase);
+        bool connected = !failed && _worker is not null &&
+            (_runtimeLine.StartsWith("Runtime ", StringComparison.OrdinalIgnoreCase) ||
+             _runtimeLine.StartsWith("Attached ", StringComparison.OrdinalIgnoreCase));
+        _connectionShort.Text = failed ? "Disconnected" : connected ? "Connected" : "Connecting";
+        _connectionDot.Fill = failed ? EditorVisuals.Error : connected ? EditorVisuals.Success : EditorVisuals.Warning;
+        if (_connectionBadge is not null) ToolTip.SetTip(_connectionBadge, _runtimeLine);
         _status.Text = string.Join("\n", new[] { _runtimeLine, _pickLine + "   " + _cameraLine, size + _inputLine + "   " + _uiLine, _measureLine }
                                          .Where(line => !string.IsNullOrWhiteSpace(line)));
     }

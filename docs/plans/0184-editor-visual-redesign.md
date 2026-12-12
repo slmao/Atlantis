@@ -1,9 +1,9 @@
 # Plan 0184 — Windows Editor Visual Redesign
 
 - **Spec:** [Spec 0184](../specs/0184-editor-visual-redesign.md)
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Antigravity, at the maintainer's direction
-- **Joint Human Review:** Pending. One decision on J1–J6 below approves Spec 0184 and this Plan and authorizes S2–S5 after a maintainer merges the design PR.
+- **Joint Human Review:** Approved (J1–J6 and S2–S5 authorized by maintainer on 2026-12-12 after merging [design PR #533](https://github.com/slmao/Atlantis/pull/533) at `03388845`).
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 Describe ordered changes, file scope, and verification. Keep complete source

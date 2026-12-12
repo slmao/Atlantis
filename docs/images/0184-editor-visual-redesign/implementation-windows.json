@@ -1,0 +1,565 @@
+﻿{
+    "buildBase":  "03388845014454648358d15db73520b472a803bb",
+    "designPr":  "https://github.com/slmao/Atlantis/pull/533",
+    "osBuild":  19045,
+    "snapLayouts":  "N/A (Windows 10)",
+    "monitors":  [
+                     {
+                         "dpi":  96,
+                         "primary":  true,
+                         "name":  "\\\\.\\DISPLAY1",
+                         "bounds":  "2560x1440",
+                         "workArea":  "2560x1400"
+                     },
+                     {
+                         "dpi":  96,
+                         "primary":  false,
+                         "name":  "\\\\.\\DISPLAY2",
+                         "bounds":  "1080x1920",
+                         "workArea":  "1080x1920"
+                     }
+                 ],
+    "dpi144Status":  "Waived for this implementation PR by maintainer decision (2026-12-12, chat); both connected monitors on this Windows 10 host were configured at 96 DPI and no resampled captures were produced.",
+    "profiles":  {
+                     "value":  [
+                                   {
+                                       "profile":  "standard",
+                                       "dpi":  96,
+                                       "scale":  1,
+                                       "osBuild":  19045,
+                                       "snapLayouts":  "N/A (Windows 10)",
+                                       "outerWindowDwm":  {
+                                                              "width":  1402,
+                                                              "height":  891
+                                                          },
+                                       "outerWindowRect":  {
+                                                               "width":  1416,
+                                                               "height":  898
+                                                           },
+                                       "clientDip":  {
+                                                         "width":  1400,
+                                                         "height":  890
+                                                     },
+                                       "usableViewportDip":  {
+                                                                 "Width":  802,
+                                                                 "Height":  715
+                                                             },
+                                       "viewportScreen":  {
+                                                              "Left":  830,
+                                                              "Top":  544,
+                                                              "Width":  768,
+                                                              "Height":  432
+                                                          },
+                                       "topRowsDip":  78,
+                                       "selected":  "3fe35ed7-7733-8bdf-8475-c9c83397143f",
+                                       "positionFocused":  true,
+                                       "positionBounds":  {
+                                                              "left":  1731,
+                                                              "top":  547,
+                                                              "right":  1955,
+                                                              "bottom":  573
+                                                          },
+                                       "popupBounds":  {
+                                                           "left":  876,
+                                                           "top":  292,
+                                                           "right":  1072,
+                                                           "bottom":  529
+                                                       },
+                                       "captures":  {
+                                                        "closed":  {
+                                                                       "file":  "standard-96-closed.png",
+                                                                       "width":  1402,
+                                                                       "height":  891
+                                                                   },
+                                                        "open":  {
+                                                                     "file":  "standard-96-open.png",
+                                                                     "width":  1402,
+                                                                     "height":  891
+                                                                 }
+                                                    },
+                                       "secondaryMonitorMaximize":  {
+                                                                        "workArea":  "2560, -232, 1080, 1920",
+                                                                        "client":  "1080x1920",
+                                                                        "viewport":  "(2738, -85, 589, 1745)"
+                                                                    }
+                                   },
+                                   {
+                                       "profile":  "compact",
+                                       "dpi":  96,
+                                       "scale":  1,
+                                       "osBuild":  19045,
+                                       "snapLayouts":  "N/A (Windows 10)",
+                                       "outerWindowDwm":  {
+                                                              "width":  1062,
+                                                              "height":  731
+                                                          },
+                                       "outerWindowRect":  {
+                                                               "width":  1076,
+                                                               "height":  738
+                                                           },
+                                       "clientDip":  {
+                                                         "width":  1060,
+                                                         "height":  730
+                                                     },
+                                       "usableViewportDip":  {
+                                                                 "Width":  569,
+                                                                 "Height":  555
+                                                             },
+                                       "viewportScreen":  {
+                                                              "Left":  948,
+                                                              "Top":  606,
+                                                              "Width":  544,
+                                                              "Height":  306
+                                                          },
+                                       "topRowsDip":  78,
+                                       "selected":  "3fe35ed7-7733-8bdf-8475-c9c83397143f",
+                                       "positionFocused":  true,
+                                       "positionBounds":  {
+                                                              "left":  1621,
+                                                              "top":  627,
+                                                              "right":  1785,
+                                                              "bottom":  653
+                                                          },
+                                       "popupBounds":  {
+                                                           "left":  1293,
+                                                           "top":  452,
+                                                           "right":  1485,
+                                                           "bottom":  760
+                                                       },
+                                       "captures":  {
+                                                        "closed":  {
+                                                                       "file":  "compact-96-closed.png",
+                                                                       "width":  1062,
+                                                                       "height":  731
+                                                                   },
+                                                        "open":  {
+                                                                     "file":  "compact-96-open.png",
+                                                                     "width":  1062,
+                                                                     "height":  731
+                                                                 }
+                                                    },
+                                       "secondaryMonitorMaximize":  {
+                                                                        "workArea":  "2560, -232, 1080, 1920",
+                                                                        "client":  "1080x1920",
+                                                                        "viewport":  "(2738, -85, 589, 1745)"
+                                                                    }
+                                   }
+                               ],
+                     "Count":  2
+                 },
+    "applyFailureCapture":  {
+                                "statusSummary":  "Apply failed · ScenePreparationFailed",
+                                "error":  "ScenePreparationFailed",
+                                "toolbarLabel":  "Retry Apply",
+                                "dpi":  96,
+                                "scene":  "integrated_showcase_demo",
+                                "file":  "apply-failed-96.png"
+                            },
+    "bistroNativeChecks":  {
+                               "checks":  [
+                                              {
+                                                  "Name":  "R1 extended client area active with 36 DIP title margin",
+                                                  "Ok":  true,
+                                                  "Detail":  "margin=0,36,0,0, dpi=96, scaling=1"
+                                              },
+                                              {
+                                                  "Name":  "R1 window Title retained for taskbar and Alt+Tab",
+                                                  "Ok":  true,
+                                                  "Detail":  "Atlantis Editor · bistro"
+                                              },
+                                              {
+                                                  "Name":  "R1 global top rows (title + toolbar) fit within 80 DIP",
+                                                  "Ok":  true,
+                                                  "Detail":  "78.0 DIP"
+                                              },
+                                              {
+                                                  "Name":  "R1 five 0155 main menus preserved in order",
+                                                  "Ok":  true,
+                                                  "Detail":  ""
+                                              },
+                                              {
+                                                  "Name":  "R1 WM_NCHITTEST distinguishes drag, menu, caption buttons and resize edges/corners",
+                                                  "Ok":  true,
+                                                  "Detail":  "drag=2 menu=1 pill=2 min=8 max=9 close=20 edges=10/11/12/15/13/17"
+                                              },
+                                              {
+                                                  "Name":  "R2 transport group centered on full client width",
+                                                  "Ok":  true,
+                                                  "Detail":  "mid=700.5 half=700.0"
+                                              },
+                                              {
+                                                  "Name":  "R2 Apply moved to toolbar and not emphasized while Applied/Idle",
+                                                  "Ok":  true,
+                                                  "Detail":  "content=Apply enabled=True"
+                                              },
+                                              {
+                                                  "Name":  "R2 toolbar Scene statistics and Reset layout routes present",
+                                                  "Ok":  true,
+                                                  "Detail":  ""
+                                              },
+                                              {
+                                                  "Name":  "R3 Hierarchy row omits GUID prefix and component kinds while help text keeps full GUID and kinds",
+                                                  "Ok":  true,
+                                                  "Detail":  "visible=\u0027subset_0\u0027 help=\u0027RootNode / Level / Awnings_Building_01 / paris_bistroawning_2 / Paris_BistroAwning_02_Fabric_mesh / subset_0 · 3fe35ed7-7733-8bdf-8475-c9c83397143f · Transform Renderable\u0027"
+                                              },
+                                              {
+                                                  "Name":  "R3 root drop target hidden at rest when not dragging",
+                                                  "Ok":  true,
+                                                  "Detail":  ""
+                                              },
+                                              {
+                                                  "Name":  "R3 Filters flyout and removable chip work cleanly",
+                                                  "Ok":  true,
+                                                  "Detail":  ""
+                                              },
+                                              {
+                                                  "Name":  "R4 Viewport caption removed from viewport command bar",
+                                                  "Ok":  true,
+                                                  "Detail":  ""
+                                              },
+                                              {
+                                                  "Name":  "R4 Rotate segmented button updates gizmo mode",
+                                                  "Ok":  true,
+                                                  "Detail":  ""
+                                              },
+                                              {
+                                                  "Name":  "R4 Move segmented button restores gizmo mode",
+                                                  "Ok":  true,
+                                                  "Detail":  ""
+                                              },
+                                              {
+                                                  "Name":  "R4 Local segmented button updates gizmo space",
+                                                  "Ok":  true,
+                                                  "Detail":  ""
+                                              },
+                                              {
+                                                  "Name":  "R4 World segmented button restores gizmo space",
+                                                  "Ok":  true,
+                                                  "Detail":  ""
+                                              },
+                                              {
+                                                  "Name":  "R4 Snap toggle syncs gizmo snap state",
+                                                  "Ok":  true,
+                                                  "Detail":  ""
+                                              },
+                                              {
+                                                  "Name":  "R4 Box Select contextual strip and Cancel work",
+                                                  "Ok":  true,
+                                                  "Detail":  ""
+                                              },
+                                              {
+                                                  "Name":  "R5 resting vector row shows three axis-tagged cells (X/Y/Z)",
+                                                  "Ok":  true,
+                                                  "Detail":  ""
+                                              },
+                                              {
+                                                  "Name":  "R5 focusing vector cell opens whole-vector draft spanning all lanes",
+                                                  "Ok":  true,
+                                                  "Detail":  ""
+                                              },
+                                              {
+                                                  "Name":  "R5 Transform card collapses on header click",
+                                                  "Ok":  true,
+                                                  "Detail":  ""
+                                              },
+                                              {
+                                                  "Name":  "R5 Transform card re-expands on header click",
+                                                  "Ok":  true,
+                                                  "Detail":  ""
+                                              },
+                                              {
+                                                  "Name":  "R5 Post Processing icon toggle sits in right-pane tab row",
+                                                  "Ok":  true,
+                                                  "Detail":  ""
+                                              },
+                                              {
+                                                  "Name":  "R3 duplicate subset_0 search retains 0156 parent path context and Reveal in tree",
+                                                  "Ok":  true,
+                                                  "Detail":  ""
+                                              },
+                                              {
+                                                  "Name":  "R7 status bar shows concise Connected state while keeping full connection line in tooltip/details",
+                                                  "Ok":  true,
+                                                  "Detail":  ""
+                                              },
+                                              {
+                                                  "Name":  "R1/R8 maximized primary window preserves hosted child and full work-area client",
+                                                  "Ok":  true,
+                                                  "Detail":  "maxWin=-8,-8,2568,1408 maxClient=2560x1400 vp=(225, 147, 1962, 1225)"
+                                              },
+                                              {
+                                                  "Name":  "R1/R8 maximized secondary monitor preserves hosted child",
+                                                  "Ok":  true,
+                                                  "Detail":  "secClient=1080x1920 vp=(2738, -85, 589, 1745)"
+                                              },
+                                              {
+                                                  "Name":  "R8 Assets tab operational and hides Inspector-only Post Processing toggle",
+                                                  "Ok":  true,
+                                                  "Detail":  ""
+                                              },
+                                              {
+                                                  "Name":  "standard Terrace observation admitted",
+                                                  "Ok":  true,
+                                                  "Detail":  ""
+                                              },
+                                              {
+                                                  "Name":  "standard transport centered \u0026 top rows \u003c= 80 DIP",
+                                                  "Ok":  true,
+                                                  "Detail":  "top=78.0 mid=700.5/700.0"
+                                              },
+                                              {
+                                                  "Name":  "standard uses a distinct native popup above Runtime child",
+                                                  "Ok":  true,
+                                                  "Detail":  ""
+                                              },
+                                              {
+                                                  "Name":  "standard leaves Position visible while menu open",
+                                                  "Ok":  true,
+                                                  "Detail":  ""
+                                              },
+                                              {
+                                                  "Name":  "standard WindowFromPoint over popup hits popup HWND (not Runtime child)",
+                                                  "Ok":  true,
+                                                  "Detail":  "hit=0x41634 popup=0x41634 child=0xE162E"
+                                              },
+                                              {
+                                                  "Name":  "standard Esc preserves Position text, caret and selection",
+                                                  "Ok":  true,
+                                                  "Detail":  ""
+                                              },
+                                              {
+                                                  "Name":  "compact Terrace observation admitted",
+                                                  "Ok":  true,
+                                                  "Detail":  ""
+                                              },
+                                              {
+                                                  "Name":  "R3 Hierarchy selection count responds to 220 DIP threshold while accessible name keeps count",
+                                                  "Ok":  true,
+                                                  "Detail":  "width=173.0 visible=False name=\u0027Hierarchy, 1 selected\u0027"
+                                              },
+                                              {
+                                                  "Name":  "R4 compact More holds 0155 R2 items + Box Select in order",
+                                                  "Ok":  true,
+                                                  "Detail":  ""
+                                              },
+                                              {
+                                                  "Name":  "compact transport centered \u0026 top rows \u003c= 80 DIP",
+                                                  "Ok":  true,
+                                                  "Detail":  "top=78.0 mid=530.0/530.0"
+                                              },
+                                              {
+                                                  "Name":  "compact uses a distinct native popup above Runtime child",
+                                                  "Ok":  true,
+                                                  "Detail":  ""
+                                              },
+                                              {
+                                                  "Name":  "compact leaves Position visible while menu open",
+                                                  "Ok":  true,
+                                                  "Detail":  ""
+                                              },
+                                              {
+                                                  "Name":  "compact WindowFromPoint over popup hits popup HWND (not Runtime child)",
+                                                  "Ok":  true,
+                                                  "Detail":  "hit=0x61634 popup=0x61634 child=0xE162E"
+                                              },
+                                              {
+                                                  "Name":  "compact Esc preserves Position text, caret and selection",
+                                                  "Ok":  true,
+                                                  "Detail":  ""
+                                              },
+                                              {
+                                                  "Name":  "R8 width reflow did not overwrite saved workspace preferences",
+                                                  "Ok":  true,
+                                                  "Detail":  ""
+                                              }
+                                          ],
+                               "failed":  0,
+                               "passed":  43
+                           },
+    "writableSceneNativeChecks":  {
+                                      "checks":  [
+                                                     {
+                                                         "Name":  "R1 extended client area active with 36 DIP title margin",
+                                                         "Ok":  true,
+                                                         "Detail":  "margin=0,36,0,0, dpi=96, scaling=1"
+                                                     },
+                                                     {
+                                                         "Name":  "R1 window Title retained for taskbar and Alt+Tab",
+                                                         "Ok":  true,
+                                                         "Detail":  "Atlantis Editor · integrated_showcase_demo"
+                                                     },
+                                                     {
+                                                         "Name":  "R1 global top rows (title + toolbar) fit within 80 DIP",
+                                                         "Ok":  true,
+                                                         "Detail":  "78.0 DIP"
+                                                     },
+                                                     {
+                                                         "Name":  "R1 five 0155 main menus preserved in order",
+                                                         "Ok":  true,
+                                                         "Detail":  ""
+                                                     },
+                                                     {
+                                                         "Name":  "R1 WM_NCHITTEST distinguishes drag, menu, caption buttons and resize edges/corners",
+                                                         "Ok":  true,
+                                                         "Detail":  "drag=2 menu=1 pill=2 min=8 max=9 close=20 edges=10/11/12/15/13/17"
+                                                     },
+                                                     {
+                                                         "Name":  "R2 transport group centered on full client width",
+                                                         "Ok":  true,
+                                                         "Detail":  "mid=700.5 half=700.0"
+                                                     },
+                                                     {
+                                                         "Name":  "R2 Apply moved to toolbar and not emphasized while Applied/Idle",
+                                                         "Ok":  true,
+                                                         "Detail":  "content=Apply enabled=True"
+                                                     },
+                                                     {
+                                                         "Name":  "R2 toolbar Scene statistics and Reset layout routes present",
+                                                         "Ok":  true,
+                                                         "Detail":  ""
+                                                     },
+                                                     {
+                                                         "Name":  "R3 Hierarchy row omits GUID prefix and component kinds while help text keeps full GUID and kinds",
+                                                         "Ok":  true,
+                                                         "Detail":  "visible=\u0027Unnamed node\u0027 help=\u0027Unnamed node · 627b2d92-1854-4e38-9e92-537136c50c88 · Transform Renderable\u0027"
+                                                     },
+                                                     {
+                                                         "Name":  "R3 root drop target hidden at rest when not dragging",
+                                                         "Ok":  true,
+                                                         "Detail":  ""
+                                                     },
+                                                     {
+                                                         "Name":  "R3 Filters flyout and removable chip work cleanly",
+                                                         "Ok":  true,
+                                                         "Detail":  ""
+                                                     },
+                                                     {
+                                                         "Name":  "R4 Viewport caption removed from viewport command bar",
+                                                         "Ok":  true,
+                                                         "Detail":  ""
+                                                     },
+                                                     {
+                                                         "Name":  "R4 Rotate segmented button updates gizmo mode",
+                                                         "Ok":  true,
+                                                         "Detail":  ""
+                                                     },
+                                                     {
+                                                         "Name":  "R4 Move segmented button restores gizmo mode",
+                                                         "Ok":  true,
+                                                         "Detail":  ""
+                                                     },
+                                                     {
+                                                         "Name":  "R4 Local segmented button updates gizmo space",
+                                                         "Ok":  true,
+                                                         "Detail":  ""
+                                                     },
+                                                     {
+                                                         "Name":  "R4 World segmented button restores gizmo space",
+                                                         "Ok":  true,
+                                                         "Detail":  ""
+                                                     },
+                                                     {
+                                                         "Name":  "R4 Snap toggle syncs gizmo snap state",
+                                                         "Ok":  true,
+                                                         "Detail":  ""
+                                                     },
+                                                     {
+                                                         "Name":  "R4 Box Select contextual strip and Cancel work",
+                                                         "Ok":  true,
+                                                         "Detail":  ""
+                                                     },
+                                                     {
+                                                         "Name":  "R5 resting vector row shows three axis-tagged cells (X/Y/Z)",
+                                                         "Ok":  true,
+                                                         "Detail":  ""
+                                                     },
+                                                     {
+                                                         "Name":  "R5 focusing vector cell opens whole-vector draft spanning all lanes",
+                                                         "Ok":  true,
+                                                         "Detail":  ""
+                                                     },
+                                                     {
+                                                         "Name":  "R5 Transform card collapses on header click",
+                                                         "Ok":  true,
+                                                         "Detail":  ""
+                                                     },
+                                                     {
+                                                         "Name":  "R5 Transform card re-expands on header click",
+                                                         "Ok":  true,
+                                                         "Detail":  ""
+                                                     },
+                                                     {
+                                                         "Name":  "R5 Post Processing icon toggle sits in right-pane tab row",
+                                                         "Ok":  true,
+                                                         "Detail":  ""
+                                                     },
+                                                     {
+                                                         "Name":  "R4 Isolate toggle and contextual strip Restore all route cleanly",
+                                                         "Ok":  true,
+                                                         "Detail":  ""
+                                                     },
+                                                     {
+                                                         "Name":  "R7 status bar shows concise Connected state while keeping full connection line in tooltip/details",
+                                                         "Ok":  true,
+                                                         "Detail":  ""
+                                                     },
+                                                     {
+                                                         "Name":  "R1/R8 maximized primary window preserves hosted child and full work-area client",
+                                                         "Ok":  true,
+                                                         "Detail":  "maxWin=-8,-8,2568,1408 maxClient=2560x1400 vp=(225, 117, 1962, 1255)"
+                                                     },
+                                                     {
+                                                         "Name":  "R1/R8 maximized secondary monitor preserves hosted child",
+                                                         "Ok":  true,
+                                                         "Detail":  "secClient=1080x1920 vp=(2738, -115, 589, 1775)"
+                                                     },
+                                                     {
+                                                         "Name":  "R8 Assets tab operational and hides Inspector-only Post Processing toggle",
+                                                         "Ok":  true,
+                                                         "Detail":  ""
+                                                     },
+                                                     {
+                                                         "Name":  "R2 failure shows reason, inline Retry and Details in status bar AND accented Retry Apply in toolbar",
+                                                         "Ok":  true,
+                                                         "Detail":  "summary=\u0027Apply failed · ScenePreparationFailed\u0027 toolbar=\u0027Retry Apply\u0027"
+                                                     },
+                                                     {
+                                                         "Name":  "R2 explicit retry clears failure pill and removes toolbar accent",
+                                                         "Ok":  true,
+                                                         "Detail":  "summary=\u0027Applied\u0027 toolbar=\u0027Apply\u0027"
+                                                     },
+                                                     {
+                                                         "Name":  "R4 playing frame encloses viewport child without overlapping child pixels",
+                                                         "Ok":  true,
+                                                         "Detail":  "frame=(813,402)-(1615,1117) child=(815,404,798x711)"
+                                                     },
+                                                     {
+                                                         "Name":  "R4 Stop returns to edit mode cleanly",
+                                                         "Ok":  true,
+                                                         "Detail":  ""
+                                                     },
+                                                     {
+                                                         "Name":  "R5 whole-vector Enter commit and single Undo work cleanly",
+                                                         "Ok":  true,
+                                                         "Detail":  ""
+                                                     },
+                                                     {
+                                                         "Name":  "R5 component ⋯ menu exposes guarded Remove",
+                                                         "Ok":  true,
+                                                         "Detail":  ""
+                                                     },
+                                                     {
+                                                         "Name":  "R5 component ⋯ menu Remove and Add component menu both commit once and Undo cleanly",
+                                                         "Ok":  true,
+                                                         "Detail":  ""
+                                                     },
+                                                     {
+                                                         "Name":  "R3 unnamed node displays italic Muted \u0027Unnamed node\u0027",
+                                                         "Ok":  true,
+                                                         "Detail":  ""
+                                                     }
+                                                 ],
+                                      "failed":  0,
+                                      "passed":  36
+                                  }
+}

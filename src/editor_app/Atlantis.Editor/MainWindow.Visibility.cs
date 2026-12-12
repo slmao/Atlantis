@@ -34,10 +34,17 @@ public sealed partial class MainWindow
         return EditorVisuals.Actions(_hideViewportNode, _hideViewportSubtree, _lockViewportPick);
     }
 
-    private Control BuildVisibilityToolbar()
+    private void ConfigureVisibilityControls()
     {
+        EditorVisuals.WorkspaceGlyph(_isolateViewport, EditorVisuals.Isolate, "");
+        _isolateViewport.MinWidth = 28;
         _isolateViewport.Click += (_, _) => ChangeVisibility(_viewportVisibility?.Policy?.Isolated is null
             ? VisibilityAction.Isolate : VisibilityAction.ExitIsolation);
+        _restoreViewport.Classes.Add("workspace-command");
+        _restoreViewport.MinHeight = 22;
+        _restoreViewport.Height = 22;
+        _restoreViewport.Padding = new Avalonia.Thickness(8, 0);
+        _restoreViewport.Background = EditorVisuals.Raised;
         _restoreViewport.Click += (_, _) =>
         {
             if (_visibilityUnknown) CheckViewportVisibility();
@@ -45,7 +52,6 @@ public sealed partial class MainWindow
         };
         AutomationProperties.SetName(_restoreViewport, "Restore all viewport visibility and picking");
         UpdateVisibilityActions();
-        return EditorVisuals.Actions(_isolateViewport, _restoreViewport, _visibilityNotice);
     }
 
     private void UpdateVisibilityActions()
@@ -56,10 +62,14 @@ public sealed partial class MainWindow
             !_leaveInProgress && !_recoveryDecision;
         bool selected = _selection.Nodes.Count > 0 && !HasHiddenSelection();
         _hideViewportNode.IsEnabled = _hideViewportSubtree.IsEnabled = _lockViewportPick.IsEnabled = canChange && selected;
-        _isolateViewport.Content = policy?.Isolated is null ? "Isolate selection" : "Exit isolation";
+        string isolateLabel = policy?.Isolated is null ? "Isolate selection" : "Exit isolation";
+        AutomationProperties.SetName(_isolateViewport, isolateLabel);
+        ToolTip.SetTip(_isolateViewport, isolateLabel);
+        _isolateViewport.Classes.Set("workspace-toggle-active", policy?.Isolated is not null);
         _isolateViewport.IsEnabled = canChange && (selected || policy?.Isolated is not null);
         _restoreViewport.Content = _visibilityUnknown ? "Check viewport state" : "Restore all";
         _restoreViewport.IsEnabled = (canChange && policy is not null) || (_visibilityUnknown && !_visibilityRefreshing);
+        UpdateViewportContextStrip();
     }
 
     private void ChangeVisibility(VisibilityAction action)
@@ -73,12 +83,14 @@ public sealed partial class MainWindow
             (rows.Length != _selection.Nodes.Count || rows.Length == 0 || HasHiddenSelection()))
         {
             _visibilityNotice.Text = "Select current Hierarchy rows first.";
+            UpdateViewportContextStrip();
             return;
         }
         if (CurrentSceneInput() is not null || _batchDraft is not null || _pendingInspectorBlur is not null ||
             _pendingSceneFieldEdits != 0)
         {
             _visibilityNotice.Text = "Finish the current draft before changing the viewport.";
+            UpdateViewportContextStrip();
             return;
         }
         _visibilityBusy = true;
@@ -121,11 +133,14 @@ public sealed partial class MainWindow
         {
             RetireVisibilityInteractions();
             _viewportMembership = view?.Policy is { } policy ? new ViewportMembership(policy) : null;
-            foreach (var label in _entities.GetVisualDescendants().OfType<TextBlock>())
+            foreach (var label in _entities.GetVisualDescendants().OfType<TextBlock>()
+                .Where(text => text.Classes.Contains("hierarchy-row-name")))
             {
                 if (label.DataContext is not HierarchyRow row) continue;
-                label.Text = ViewportHierarchyLabel(row);
-                ToolTip.SetTip(label, label.Text);
+                var display = FormatHierarchyRowDisplay(row);
+                label.Text = display.VisibleText;
+                label.Opacity = _viewportMembership is { } m && !m.Visible(row.Node) ? 0.55 : 1.0;
+                if (label.Parent is Control container) ToolTip.SetTip(container, display.Tooltip);
             }
         }
         _visibilityNotice.Text = notice ??
@@ -137,14 +152,14 @@ public sealed partial class MainWindow
         UpdateViewportNavigationActions();
     }
 
-    private string ViewportHierarchyLabel(HierarchyRow? row)
+    private HierarchyRowDisplay FormatHierarchyRowDisplay(HierarchyRow row)
     {
-        if (row is null) return "";
-        string text = _hierarchyFilter.Active && !_hierarchyProjection.Matches(row.Node)
-            ? "Path · " + row.Label : row.Label;
-        if (_viewportMembership is not { } membership) return text;
-        if (!membership.Visible(row.Node)) text = "Hidden · " + text;
-        if (membership.Locked(row.Node)) text = "Pick locked · " + text;
-        return text;
+        bool pathOnly = _hierarchyFilter.Active && !_hierarchyProjection.Matches(row.Node);
+        bool hidden = _viewportMembership is { } m && !m.Visible(row.Node);
+        bool locked = _viewportMembership is { } m2 && m2.Locked(row.Node);
+        return WorkspacePresentation.FormatHierarchyRow(row, _hierarchyPathRows, pathOnly, hidden, locked);
     }
+
+    private string ViewportHierarchyLabel(HierarchyRow? row) =>
+        row is null ? "" : FormatHierarchyRowDisplay(row).VisibleText;
 }
