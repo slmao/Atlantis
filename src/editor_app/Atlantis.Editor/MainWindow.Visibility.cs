@@ -111,7 +111,7 @@ public sealed partial class MainWindow
     private void RetireVisibilityInteractions()
     {
         ++_pickRequest;
-        _pressed = null;
+        CancelViewportNavigation();
         if (_gizmoGrab is not null)
         {
             _worker?.CancelGizmoForLeave();

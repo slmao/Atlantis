@@ -169,6 +169,8 @@ public sealed record SavedSceneReceipt(string Name, AssetGuid Scene, string Sour
 public sealed record PickResult(RaycastResult Result, PickRay Ray, double InputToAnswerMs)
 {
     public ulong Request { get; init; }
+    public bool Toggle { get; init; }
+    public ulong SelectionGeneration { get; init; }
 }
 
 /// <summary>
@@ -2510,7 +2512,8 @@ public sealed partial class EditorWorker : IDisposable
         return new(null, new(AlignmentFaceError.InvalidRequest));
     }
 
-    public void Raycast(PickRay ray, long inputTicks, ulong request = 0, long? cameraIntent = null) => Enqueue(session =>
+    public void Raycast(PickRay ray, long inputTicks, ulong request = 0, long? cameraIntent = null,
+                        bool toggle = false, ulong selectionGeneration = 0) => Enqueue(session =>
     {
         lock (_lock)
             if (cameraIntent is long intent && _cameraIntent != intent) return;
@@ -2532,7 +2535,12 @@ public sealed partial class EditorWorker : IDisposable
                                  "  same ray: atlantis --session \"{0}\" runtime raycast --origin {1:G9} {2:G9} {3:G9} --direction {4:G9} {5:G9} {6:G9}",
                                  SessionPath ?? "<session file>", ray.Origin.X, ray.Origin.Y, ray.Origin.Z, ray.Direction.X,
                                  ray.Direction.Y, ray.Direction.Z));
-        var answer = new PickResult(result, ray, ms) { Request = request };
+        var answer = new PickResult(result, ray, ms)
+        {
+            Request = request,
+            Toggle = toggle,
+            SelectionGeneration = selectionGeneration,
+        };
         _post(() => { if (lifetime == MeshDocumentLifetime && visibility == VisibilityIntent) Picked?.Invoke(answer); });
     });
 

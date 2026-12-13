@@ -121,7 +121,7 @@ public sealed partial class MainWindow
             AlignmentStatus("Select one visible object and finish the active edit or navigation first.");
             return;
         }
-        _pressed = null;
+        CancelViewportNavigation();
         ++_pickRequest;
         _alignGap.Text = "0";
         _alignmentSelection = _selection.Generation;
@@ -165,7 +165,7 @@ public sealed partial class MainWindow
         if (_alignmentId is not long id) return false;
         _alignmentId = null;
         _alignmentBusy = _alignmentConfirming = _alignmentGapDirty = false;
-        _pressed = null;
+        CancelViewportNavigation();
         _worker?.CancelAlignment(id);
         AlignmentStatus(notice);
         UpdateAlignmentControls();

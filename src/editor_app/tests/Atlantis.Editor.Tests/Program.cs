@@ -60,7 +60,7 @@ public static partial class Program
         bool staticGroupReceipt = false, batchRenameReceipts = false;
         string? bistroReferenceReport = null, sceneStatisticsReport = null, batchRenameReport = null;
         string? namedSelectionReport = null, hierarchyNavigationReport = null, selectionHistoryReport = null, viewportMarqueeReport = null;
-        string? meshThumbnailReport = null, bookmarkProjectionReport = null, visualRefinementReport = null, visualRedesignReport = null, menuReport = null;
+        string? meshThumbnailReport = null, bookmarkProjectionReport = null, visualRefinementReport = null, visualRedesignReport = null, menuReport = null, sceneEditing0186Report = null;
         string? assetDropReceipt = null, tasksReport = null, recoveryReport = null, layoutReport = null, placementReport = null,
             staticGroupReport = null, bistroTuningReport = null, bistroLocatorReport = null, materialBindingReport = null;
         for (int i = 0; i < args.Length; ++i)
@@ -84,6 +84,7 @@ public static partial class Program
             else if (args[i] == "--menu-ui" && i + 1 < args.Length) menuReport = args[++i];
             else if (args[i] == "--visual-refinement-ui" && i + 1 < args.Length) visualRefinementReport = args[++i];
             else if (args[i] == "--visual-redesign-ui" && i + 1 < args.Length) visualRedesignReport = args[++i];
+            else if (args[i] == "--scene-editing-0186-ui" && i + 1 < args.Length) sceneEditing0186Report = args[++i];
             else if (args[i] == "--workspace-layout-ui" && i + 1 < args.Length) layoutReport = args[++i];
             else if (args[i] == "--viewport-placement" && i + 1 < args.Length) placementReport = args[++i];
             else if (args[i] == "--static-group-ui" && i + 1 < args.Length) staticGroupReport = args[++i];
@@ -119,6 +120,8 @@ public static partial class Program
             return runtime is null ? Usage() : RunVisualRefinementUi(runtime, scene, visualRefinementReport);
         if (visualRedesignReport is not null)
             return runtime is null ? Usage() : RunVisualRedesignUi(runtime, scene, visualRedesignReport);
+        if (sceneEditing0186Report is not null)
+            return runtime is null ? Usage() : RunSceneEditing0186Ui(runtime, scene, sceneEditing0186Report);
         if (layoutReport is not null)
             return runtime is null ? Usage() : RunNameUiSmoke(runtime, layoutReport, "--workspace-layout-ui");
         if (placementReport is not null)
@@ -173,6 +176,7 @@ public static partial class Program
         {
             Run(Path.Combine(repo, "tests", "csharp", "conformance", "camera_vectors.jsonl"));
             ViewportNavigationChecks();
+            EditorShortcutsChecks();
             PlaytestNavigationChecks();
             BistroReferenceChecks();
             SceneStatisticsChecks();
