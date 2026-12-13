@@ -4600,6 +4600,16 @@ public sealed partial class EditorWorker : IDisposable
     public void DestroySubtree(EntityGuid node, HierarchyRow? row = null) =>
         Edit(document => (HierarchyCommands.DestroySubtree(document, _tree, node), null), protectStructure: true, row: row);
 
+    /// <summary>Spec 0187 R3: one or more selected subtrees in a single transaction, one Undo/Redo step.</summary>
+    public void DestroySubtrees(IReadOnlyList<HierarchyRow> rows)
+    {
+        var snapshot = rows.ToArray();
+        if (snapshot.Length == 0) return;
+        EntityGuid[] ids = snapshot.Select(r => r.Node).ToArray();
+        Edit(document => (HierarchyCommands.DestroySubtrees(document, _tree, ids), null),
+            protectStructure: true, rows: snapshot);
+    }
+
     public ReparentSource? CaptureReparent(HierarchyRow row, long lifetime)
     {
         lock (_lock)
@@ -5441,23 +5451,29 @@ public sealed partial class EditorWorker : IDisposable
         selection == _requestedSelectionGeneration && _selected == row.Node &&
         ReferenceEquals(row.Incarnation, _tree.IncarnationOf(row.Node));
 
+    private bool RowsCurrent(IReadOnlyList<HierarchyRow> rows, ulong selection) =>
+        rows.Count > 0 && selection == _requestedSelectionGeneration &&
+        rows.Count == _selectedNodes.Count &&
+        rows.All(row => _selectedNodes.Contains(row.Node) && ReferenceEquals(row.Incarnation, _tree.IncarnationOf(row.Node)));
+
     private void Edit(Func<IAuthoringDocument, (EditPlan Plan, EntityGuid? Created)> plan, Action? settled = null,
-        bool protectStructure = false, HierarchyRow? row = null)
+        bool protectStructure = false, HierarchyRow? row = null, IReadOnlyList<HierarchyRow>? rows = null)
     {
         lock (_lock)
         {
             HierarchyFilter? filter = protectStructure ? _hierarchyFilter : null;
             long lifetime = MeshDocumentLifetime;
             ulong selection = _requestedSelectionGeneration;
-            Enqueue(session => SettleEdit(session, plan, settled, filter, row, lifetime, selection));
+            Enqueue(session => SettleEdit(session, plan, settled, filter, row, rows, lifetime, selection));
         }
     }
 
     private void SettleEdit(RemoteSession session, Func<IAuthoringDocument, (EditPlan Plan, EntityGuid? Created)> plan,
-        Action? settled, HierarchyFilter? filter, HierarchyRow? row, long lifetime, ulong selection)
+        Action? settled, HierarchyFilter? filter, HierarchyRow? row, IReadOnlyList<HierarchyRow>? rows, long lifetime, ulong selection)
     {
         bool CanSubmit() => !_stopping && lifetime == MeshDocumentLifetime && StructureAllowed(filter) &&
-            (row is null || RowCurrent(row, selection));
+            (row is null || RowCurrent(row, selection)) &&
+            (rows is null || RowsCurrent(rows, selection));
         void RefuseStructure() => _post(() => EditNotice?.Invoke("Structure edit refused: clear filters or refresh the selection."));
 
         try

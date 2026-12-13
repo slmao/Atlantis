@@ -1,9 +1,9 @@
 # Plan 0187 — Windows Editor Hierarchy Context Menu, Double-Click Focus, Multi-Selection Delete, and Shift Range Selection
 
 - **Spec:** [Spec 0187](../specs/0187-editor-hierarchy-workflow-and-batch-delete.md)
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Antigravity, at the maintainer's direction (2026-12-13)
-- **Joint Human Review:** Pending (J1–J5 proposed below; implementation starts after design PR merge).
+- **Joint Human Review:** Approved (J1–J5 and M1–M4 authorized by maintainer on 2026-12-13 after merging [design PR #542](https://github.com/slmao/Atlantis/pull/542) at `1b3c936a`).
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 Describe ordered changes, file scope, and verification. Keep complete source
