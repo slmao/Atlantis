@@ -60,7 +60,7 @@ public static partial class Program
         bool staticGroupReceipt = false, batchRenameReceipts = false;
         string? bistroReferenceReport = null, sceneStatisticsReport = null, batchRenameReport = null;
         string? namedSelectionReport = null, hierarchyNavigationReport = null, selectionHistoryReport = null, viewportMarqueeReport = null;
-        string? meshThumbnailReport = null, bookmarkProjectionReport = null, visualRefinementReport = null, visualRedesignReport = null, menuReport = null, sceneEditing0186Report = null, hierarchyWorkflow0187Report = null;
+        string? meshThumbnailReport = null, bookmarkProjectionReport = null, visualRefinementReport = null, visualRedesignReport = null, menuReport = null, sceneEditing0186Report = null, hierarchyWorkflow0187Report = null, inspectorErgonomics0188Report = null;
         string? assetDropReceipt = null, tasksReport = null, recoveryReport = null, layoutReport = null, placementReport = null,
             staticGroupReport = null, bistroTuningReport = null, bistroLocatorReport = null, materialBindingReport = null;
         for (int i = 0; i < args.Length; ++i)
@@ -86,6 +86,7 @@ public static partial class Program
             else if (args[i] == "--visual-redesign-ui" && i + 1 < args.Length) visualRedesignReport = args[++i];
             else if (args[i] == "--scene-editing-0186-ui" && i + 1 < args.Length) sceneEditing0186Report = args[++i];
             else if (args[i] == "--hierarchy-workflow-0187-ui" && i + 1 < args.Length) hierarchyWorkflow0187Report = args[++i];
+            else if (args[i] == "--inspector-ergonomics-0188-ui" && i + 1 < args.Length) inspectorErgonomics0188Report = args[++i];
             else if (args[i] == "--workspace-layout-ui" && i + 1 < args.Length) layoutReport = args[++i];
             else if (args[i] == "--viewport-placement" && i + 1 < args.Length) placementReport = args[++i];
             else if (args[i] == "--static-group-ui" && i + 1 < args.Length) staticGroupReport = args[++i];
@@ -125,6 +126,8 @@ public static partial class Program
             return runtime is null ? Usage() : RunSceneEditing0186Ui(runtime, scene, sceneEditing0186Report);
         if (hierarchyWorkflow0187Report is not null)
             return runtime is null ? Usage() : RunHierarchyWorkflow0187Ui(runtime, scene, hierarchyWorkflow0187Report);
+        if (inspectorErgonomics0188Report is not null)
+            return runtime is null ? Usage() : RunInspectorErgonomics0188Ui(runtime, scene, inspectorErgonomics0188Report);
         if (layoutReport is not null)
             return runtime is null ? Usage() : RunNameUiSmoke(runtime, layoutReport, "--workspace-layout-ui");
         if (placementReport is not null)
@@ -208,6 +211,7 @@ public static partial class Program
             TaskIssuesChecks();
             // Plan 0068 M3: the Inspector's model.
             InspectorChecks();
+            TransformEditingChecks();
             PostProcessingChecks();
             AssetBrowserChecks();
             MeshThumbnailChecks();

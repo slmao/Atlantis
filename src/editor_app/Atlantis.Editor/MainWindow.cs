@@ -298,6 +298,16 @@ public sealed partial class MainWindow : Window
     private readonly StackPanel _inspectorPanel = new() { Spacing = 8, Margin = new Thickness(10, 10, 10, 16) };
     private InspectorSnapshot? _inspectorShown;
     private InspectorSnapshot? _inspectorDeferred;
+    private LocalTransform? _copiedTransform;
+    private sealed record ActiveAxisScrub(
+        EntityGuid Subject,
+        TransformAxisScrub Scrub,
+        Control TagControl,
+        IPointer? Pointer,
+        Action<Vector3> Display,
+        Action CommitText);
+    private ActiveAxisScrub? _axisScrub;
+    private Flyout? _activeInspectorFlyout;
     private BatchInspectorSnapshot? _leaveBatchDeferred;
     private readonly List<Action> _refreshReferenceLabels = new();
     private readonly AssetBrowser _assetBrowser = new();
@@ -674,6 +684,7 @@ public sealed partial class MainWindow : Window
         WirePlaytest();
         _pause.Click += (_, _) => _worker?.Pause();
         _step.Click += (_, _) => _worker?.StepFrame();
+        Deactivated += (_, _) => CancelAxisScrub();
         Deactivated += (_, _) => CancelMarquee();
         Deactivated += (_, _) => CancelGroupGesture();
         Deactivated += (_, _) => CancelAlignment();
@@ -1208,6 +1219,8 @@ public sealed partial class MainWindow : Window
     {
         foreach (var (_, popup) in _workspaceMenus)
             if (popup.IsOpen) popup.Hide();
+        if (_activeInspectorFlyout?.IsOpen == true) _activeInspectorFlyout.Hide();
+        _activeInspectorFlyout = null;
         CloseHierarchyContextMenu();
     }
 
@@ -1945,6 +1958,7 @@ public sealed partial class MainWindow : Window
     {
         if (_shuttingDown) return;
         _recoveryWindow?.Close();
+        CancelAxisScrub(restorePreview: false);
         CloseWorkspaceMenus();
         _recoveryView = null;
         _offeredRecovery = null;
@@ -2649,10 +2663,12 @@ public sealed partial class MainWindow : Window
         ModalOrLeaveActive: _leaveInProgress || _recoveryDecision || _recoveryWindow is not null ||
                             _leaveDialog is not null || _materialWindow is not null || _referenceWindow is not null,
         MenuOpen: _activeWorkspaceMenu is not null || _hierarchyContextMenuOpen ||
+                  _activeInspectorFlyout?.IsOpen == true ||
                   _workspaceMenus.Any(menu => menu.Popup.IsOpen),
         TextInputFocused: FocusManager?.GetFocusedElement() is TextBox,
         ActiveEditGesture: _gizmoGrab is not null || _groupGrab is not null || _marqueeAnchor is not null ||
-                           _alignmentId is not null || _assetDrag is not null || _hierarchyDrag is not null,
+                           _alignmentId is not null || _assetDrag is not null || _hierarchyDrag is not null ||
+                           _axisScrub is { Scrub.IsDragging: true },
         FlyNavigationActive: _viewportNav.IsFlyActive);
 
     private bool ExecuteEditorShortcut(EditorShortcutCommand command)
@@ -2717,7 +2733,7 @@ public sealed partial class MainWindow : Window
                 _worker?.Redo();
                 return true;
             case EditorShortcutCommand.Cancel:
-                return CancelMarquee() || CancelAlignment() || CancelGroupGesture() || CancelViewportNavigation();
+                return CancelAxisScrub() || CancelMarquee() || CancelAlignment() || CancelGroupGesture() || CancelViewportNavigation();
             default:
                 return false;
         }
@@ -3207,6 +3223,7 @@ public sealed partial class MainWindow : Window
 
     private void PublishSelection(bool scroll)
     {
+        CancelAxisScrub();
         CloseWorkspaceMenus();
         ObserveSceneStatistics();
         if (_locatedMaterial is { } located && _selection.Node != located.Hit.Entity) _locatedMaterial = null;
@@ -6646,10 +6663,44 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private bool CancelAxisScrub(bool restorePreview = true)
+    {
+        if (_axisScrub is not { } active) return false;
+        _axisScrub = null;
+        bool wasDragging = active.Scrub.IsDragging;
+        active.Scrub.Cancel();
+        active.Pointer?.Capture(null);
+        active.Display(active.Scrub.StartVector);
+        if (wasDragging) _worker?.CancelLocalTransformPreview(restore: restorePreview);
+        if (_inspectorDeferred is InspectorSnapshot waiting) BuildInspector(waiting);
+        return wasDragging;
+    }
+
+    private static LocalTransform? CurrentInspectorTransform(InspectorSnapshot? snapshot)
+    {
+        if (snapshot is null) return null;
+        Vector3? Read(string path) => snapshot.Fields.FirstOrDefault(f => f.Path == path)?.Value is PropertyValue v &&
+            v.TryGetVec3(out Vector3 vec) && float.IsFinite(vec.X) && float.IsFinite(vec.Y) && float.IsFinite(vec.Z)
+            ? vec : null;
+        return Read(TransformAxisScrub.PositionPath) is Vector3 pos &&
+               Read(TransformAxisScrub.RotationPath) is Vector3 rot &&
+               Read(TransformAxisScrub.ScalePath) is Vector3 scale
+            ? new LocalTransform(pos, rot, scale) : null;
+    }
+
     private void OnInspectorChanged(InspectorSnapshot snapshot)
     {
         if (_selection.Nodes.Count > 1 || snapshot.Subject != _selection.Node) return;
         if (_referenceBusy) return; // the worker owns the captured target; refresh after settlement/cancel
+        if (_axisScrub is { Scrub.IsDragging: true } scrub)
+        {
+            if (snapshot.Subject == scrub.Subject)
+            {
+                _inspectorDeferred = snapshot;
+                return;
+            }
+            CancelAxisScrub();
+        }
         if (_leaveInProgress && _leaveInput is not null && !_leaveInputStale)
         {
             _inspectorDeferred = snapshot;
@@ -6677,6 +6728,9 @@ public sealed partial class MainWindow : Window
 
     private void BuildInspector(InspectorSnapshot snapshot)
     {
+        if (_axisScrub is not null) CancelAxisScrub(restorePreview: false);
+        if (_activeInspectorFlyout?.IsOpen == true) _activeInspectorFlyout.Hide();
+        _activeInspectorFlyout = null;
         if (!_leaveInProgress) _sceneInput = null;
         var focused = TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement();
         var focusedAddress = focused is Button { Tag: "asset chooser", DataContext: SceneAddress address }
@@ -6841,8 +6895,95 @@ public sealed partial class MainWindow : Window
             collapseButton.Classes.Add("workspace-command");
             AutomationProperties.SetName(collapseButton, componentName + " component");
 
+            var fields = snapshot.Fields.Where(f => f.Component == component).ToArray();
             var header = new DockPanel { Height = 34, Background = EditorVisuals.Header };
-            if (componentName != "Transform")
+            if (componentName == "Transform")
+            {
+                var resetAll = new Button { Content = "Reset Transform" };
+                var resetPos = new Button { Content = "Reset Position" };
+                var resetRot = new Button { Content = "Reset Rotation" };
+                var resetScale = new Button { Content = "Reset Scale" };
+                var copyBtn = new Button { Content = "Copy Transform" };
+                var pasteBtn = new Button { Content = "Paste Transform" };
+                foreach (Button actionBtn in new[] { resetAll, resetPos, resetRot, resetScale, copyBtn, pasteBtn })
+                {
+                    StyleMenuItem(actionBtn);
+                    AutomationProperties.SetName(actionBtn, actionBtn.Content?.ToString() ?? "");
+                }
+                var menuPanel = EditorVisuals.Stack(2, resetAll, resetPos, resetRot, resetScale, new Separator(), copyBtn, pasteBtn);
+                menuPanel.MinWidth = 164;
+                var transformFlyout = new Flyout { Content = menuPanel, Placement = PlacementMode.BottomEdgeAlignedRight };
+                void RefreshTransformMenu()
+                {
+                    LocalTransform? cur = CurrentInspectorTransform(snapshot);
+                    bool canEdit = cur is not null && !PlaytestActive && !_leaveInProgress && !_recoveryDecision &&
+                        CurrentSceneInput() is null && _axisScrub is null && _gizmoGrab is null && _groupGrab is null &&
+                        fields.All(f => f.Editable);
+                    resetAll.IsEnabled = canEdit && cur!.Value != LocalTransform.Identity;
+                    resetPos.IsEnabled = canEdit && cur!.Value.Position != Vector3.Zero;
+                    resetRot.IsEnabled = canEdit && cur!.Value.EulerRadians != Vector3.Zero;
+                    resetScale.IsEnabled = canEdit && cur!.Value.Scale != Vector3.One;
+                    copyBtn.IsEnabled = cur is not null;
+                    pasteBtn.IsEnabled = canEdit && _copiedTransform is LocalTransform copied && copied != cur!.Value;
+                }
+                transformFlyout.Opening += (_, _) =>
+                {
+                    _activeInspectorFlyout = transformFlyout;
+                    RefreshTransformMenu();
+                };
+                transformFlyout.Closed += (_, _) =>
+                {
+                    if (ReferenceEquals(_activeInspectorFlyout, transformFlyout)) _activeInspectorFlyout = null;
+                };
+                resetAll.Click += (_, _) =>
+                {
+                    transformFlyout.Hide();
+                    _worker?.CommitTransform(subject, LocalTransform.Identity, "reset Transform");
+                };
+                resetPos.Click += (_, _) =>
+                {
+                    transformFlyout.Hide();
+                    _worker?.CommitField(TransformAxisScrub.PositionPath, "0 0 0");
+                };
+                resetRot.Click += (_, _) =>
+                {
+                    transformFlyout.Hide();
+                    _worker?.CommitField(TransformAxisScrub.RotationPath, "0 0 0");
+                };
+                resetScale.Click += (_, _) =>
+                {
+                    transformFlyout.Hide();
+                    _worker?.CommitField(TransformAxisScrub.ScalePath, "1 1 1");
+                };
+                copyBtn.Click += (_, _) =>
+                {
+                    transformFlyout.Hide();
+                    if (CurrentInspectorTransform(snapshot) is LocalTransform current)
+                    {
+                        _copiedTransform = current;
+                        _editLine.Text = "Copied Transform.";
+                    }
+                };
+                pasteBtn.Click += (_, _) =>
+                {
+                    transformFlyout.Hide();
+                    if (_copiedTransform is LocalTransform copied)
+                        _worker?.CommitTransform(subject, copied, "paste Transform");
+                };
+                var more = new Button
+                {
+                    Content = "⋯",
+                    Flyout = transformFlyout,
+                    MinHeight = 24, MinWidth = 24, Width = 26, Height = 26,
+                    Padding = new Thickness(2),
+                    Margin = new Thickness(0, 0, 4, 0),
+                };
+                EditorVisuals.WorkspaceGlyph(more, EditorVisuals.More, "");
+                AutomationProperties.SetName(more, "Transform component actions");
+                ToolTip.SetTip(more, "Transform actions");
+                AddDocked(header, more, Dock.Right);
+            }
+            else
             {
                 var remove = new Button { Content = "Remove" };
                 StyleMenuItem(remove);
@@ -6874,7 +7015,6 @@ public sealed partial class MainWindow : Window
             header.Children.Add(collapseButton);
 
             var body = new StackPanel { Spacing = 6 };
-            var fields = snapshot.Fields.Where(f => f.Component == component).ToArray();
             ToggleButton? referenceDetails = fields.Any(InspectorModel.CanChooseAsset)
                 ? new ToggleButton { Content = "Reference details" }
                 : null;
@@ -7308,10 +7448,14 @@ public sealed partial class MainWindow : Window
                     var tag = new Border
                     {
                         Width = 16,
+                        Background = Brushes.Transparent,
                         BorderBrush = EditorVisuals.Line,
                         BorderThickness = new Thickness(0, 0, 1, 0),
+                        Cursor = field.Editable ? new Cursor(StandardCursorType.SizeWestEast) : new Cursor(StandardCursorType.Arrow),
                         Child = new Grid { Children = { barStrip, letter } },
                     };
+                    AutomationProperties.SetName(tag, $"{name} {axisLetters[i]} scrub");
+                    ToolTip.SetTip(tag, field.Editable ? $"Drag to scrub {axisLetters[i]} (Shift: fine, Ctrl: snap)" : axisLetters[i]);
                     var valText = new TextBlock
                     {
                         FontSize = 12.5,
@@ -7332,6 +7476,97 @@ public sealed partial class MainWindow : Window
                         ClipToBounds = true,
                         Cursor = new Cursor(StandardCursorType.Ibeam),
                         Child = EditorVisuals.Columns("Auto,*", tag, valText),
+                    };
+                    int axisIndex = i;
+                    tag.PointerPressed += (_, e) =>
+                    {
+                        var props = e.GetCurrentPoint(tag).Properties;
+                        if (props.IsRightButtonPressed && _axisScrub is { Scrub.IsDragging: true })
+                        {
+                            CancelAxisScrub();
+                            e.Handled = true;
+                            return;
+                        }
+                        if (!props.IsLeftButtonPressed) return;
+                        if (!field.Editable || PlaytestActive || _leaveInProgress || _recoveryDecision ||
+                            CurrentSceneInput() is not null || _gizmoGrab is not null || _groupGrab is not null ||
+                            sourceSubject is not EntityGuid subject ||
+                            CurrentInspectorTransform(_inspectorShown) is not LocalTransform startLocal)
+                        {
+                            box.Focus();
+                            box.SelectAll();
+                            e.Handled = true;
+                            return;
+                        }
+                        var scrub = new TransformAxisScrub(field.Path, axisIndex, startLocal, e.GetPosition(this).X);
+                        e.Pointer.Capture(tag);
+                        void DisplayVec(Vector3 vec)
+                        {
+                            string formatted = InspectorModel.FormatVec3(vec);
+                            var formattedAxes = WorkspacePresentation.FormatVectorAxes(formatted);
+                            for (int k = 0; k < 3; ++k)
+                            {
+                                valueLabels[k].Text = formattedAxes[k].Display;
+                                ToolTip.SetTip(axisCells[k], $"{axisLetters[k]}: {formattedAxes[k].Full}");
+                            }
+                            ToolTip.SetTip(box, formatted);
+                        }
+                        void CommitScrub()
+                        {
+                            box.Text = InspectorModel.FormatVec3(scrub.CurrentVector);
+                            Commit();
+                        }
+                        _axisScrub = new ActiveAxisScrub(subject, scrub, tag, e.Pointer, DisplayVec, CommitScrub);
+                        e.Handled = true;
+                    };
+                    tag.PointerMoved += (_, e) =>
+                    {
+                        if (_axisScrub is not { } active || !ReferenceEquals(active.TagControl, tag)) return;
+                        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+                        {
+                            CancelAxisScrub();
+                            e.Handled = true;
+                            return;
+                        }
+                        bool fine = (e.KeyModifiers & KeyModifiers.Shift) != 0;
+                        bool snap = (e.KeyModifiers & KeyModifiers.Control) != 0;
+                        var update = active.Scrub.Update(e.GetPosition(this).X, fine, snap);
+                        if (active.Scrub.IsDragging)
+                        {
+                            active.Display(update.Vector);
+                            if (update.Activated || update.Changed)
+                                _worker?.PreviewLocalTransform(active.Subject, update.Local, _meshDocumentLifetime);
+                        }
+                        e.Handled = true;
+                    };
+                    tag.PointerReleased += (_, e) =>
+                    {
+                        if (_axisScrub is not { } active || !ReferenceEquals(active.TagControl, tag)) return;
+                        e.Handled = true;
+                        _axisScrub = null;
+                        active.Pointer?.Capture(null);
+                        if (!active.Scrub.IsDragging)
+                        {
+                            box.Focus();
+                            box.SelectAll();
+                            if (_inspectorDeferred is InspectorSnapshot pendingClick) BuildInspector(pendingClick);
+                            return;
+                        }
+                        if (active.Scrub.HasChangedFromStart)
+                        {
+                            _worker?.CancelLocalTransformPreview(restore: false);
+                            active.CommitText();
+                        }
+                        else
+                        {
+                            active.Display(active.Scrub.StartVector);
+                            _worker?.CancelLocalTransformPreview(restore: true);
+                        }
+                        if (_inspectorDeferred is InspectorSnapshot deferred) BuildInspector(deferred);
+                    };
+                    tag.PointerCaptureLost += (_, _) =>
+                    {
+                        if (_axisScrub is { } active && ReferenceEquals(active.TagControl, tag)) CancelAxisScrub();
                     };
                     cell.PointerPressed += (_, e) =>
                     {
@@ -7364,6 +7599,205 @@ public sealed partial class MainWindow : Window
                 ShowVector();
                 var layer = new Grid { Children = { box, summary } };
                 editor = layer;
+            }
+            else if (InspectorColor.IsColorField(field))
+            {
+                AutomationProperties.SetName(box, name);
+                Vector3 ReadColor() => InspectorModel.TryParse(field, box.Text ?? "", out PropertyValue pv, out _) &&
+                    pv.TryGetVec3(out Vector3 vec)
+                    ? vec
+                    : field.Value is PropertyValue fv && fv.TryGetVec3(out Vector3 fallback) ? fallback : Vector3.One;
+
+                var swatch = new Button
+                {
+                    MinWidth = 24, Width = 24, MinHeight = 24, Height = 24,
+                    Padding = new Thickness(0),
+                    CornerRadius = new CornerRadius(4),
+                    BorderThickness = new Thickness(1),
+                    BorderBrush = EditorVisuals.LineStrong,
+                    IsEnabled = field.Editable,
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                AutomationProperties.SetName(swatch, name + " color swatch");
+                void SyncSwatch()
+                {
+                    Vector3 lin = ReadColor();
+                    var (r, g, b) = InspectorColor.ToPreviewSrgb(lin);
+                    swatch.Background = new SolidColorBrush(Color.FromRgb(r, g, b));
+                    ToolTip.SetTip(swatch, $"{name}: {InspectorColor.ToHex(lin)} (click to edit)");
+                }
+                SyncSwatch();
+                box.PropertyChanged += (_, e) => { if (e.Property == TextBox.TextProperty) SyncSwatch(); };
+
+                var previewBar = new Border
+                {
+                    Height = 28,
+                    CornerRadius = new CornerRadius(5),
+                    BorderThickness = new Thickness(1),
+                    BorderBrush = EditorVisuals.LineStrong,
+                };
+                var hdrNote = EditorVisuals.Secondary("HDR (>1.0) values shown clamped in sliders");
+                hdrNote.FontSize = 11;
+                hdrNote.IsVisible = false;
+
+                Slider MakeSlider(string channel) => new()
+                {
+                    Minimum = 0.0, Maximum = 1.0, SmallChange = 0.01, LargeChange = 0.1,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    [AutomationProperties.NameProperty] = $"{name} {channel} slider",
+                };
+                var sliderR = MakeSlider("R");
+                var sliderG = MakeSlider("G");
+                var sliderB = MakeSlider("B");
+                var readR = EditorVisuals.Details("1.000");
+                var readG = EditorVisuals.Details("1.000");
+                var readB = EditorVisuals.Details("1.000");
+                readR.Width = readG.Width = readB.Width = 42;
+                readR.TextAlignment = readG.TextAlignment = readB.TextAlignment = TextAlignment.Right;
+
+                var hexBox = new TextBox { MaxLength = 7, MinWidth = 90 };
+                hexBox.Classes.Add("workspace-input");
+                AutomationProperties.SetName(hexBox, name + " hex");
+                var hexError = EditorVisuals.Secondary("");
+                hexError.Foreground = EditorVisuals.Error;
+                hexError.FontSize = 11;
+                hexError.IsVisible = false;
+
+                var cancelBtn = new Button { Content = "Cancel" };
+                cancelBtn.Classes.Add("workspace-command");
+                var applyBtn = new Button { Content = "Apply" };
+                applyBtn.Classes.Add("workspace-command");
+                applyBtn.Classes.Add("workspace-primary");
+                AutomationProperties.SetName(applyBtn, "Apply " + name + " color");
+
+                Grid SliderRow(string ch, IBrush accent, Slider slider, TextBlock readout)
+                {
+                    var lbl = new TextBlock
+                    {
+                        Text = ch, FontWeight = FontWeight.SemiBold, Foreground = accent,
+                        Width = 14, VerticalAlignment = VerticalAlignment.Center,
+                    };
+                    var g = EditorVisuals.Columns("Auto,*,Auto", lbl, slider, readout);
+                    g.ColumnSpacing = 6;
+                    return g;
+                }
+
+                var hexRow = EditorVisuals.Columns("36,*", EditorVisuals.Secondary("Hex"), hexBox);
+                hexRow.ColumnSpacing = 6;
+                var buttons = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    Spacing = 6,
+                    Children = { cancelBtn, applyBtn },
+                };
+                var pickerBody = EditorVisuals.Stack(6,
+                    previewBar,
+                    hdrNote,
+                    SliderRow("R", EditorVisuals.AxisX, sliderR, readR),
+                    SliderRow("G", EditorVisuals.AxisY, sliderG, readG),
+                    SliderRow("B", EditorVisuals.AxisZ, sliderB, readB),
+                    hexRow,
+                    hexError,
+                    buttons);
+                pickerBody.Width = 232;
+
+                var colorFlyout = new Flyout { Content = pickerBody, Placement = PlacementMode.BottomEdgeAlignedRight };
+                Vector3 draftColor = Vector3.One;
+                bool syncingPicker = false;
+
+                void RefreshPreviewAndHex(bool updateHex)
+                {
+                    var (r, g, b) = InspectorColor.ToPreviewSrgb(draftColor);
+                    previewBar.Background = new SolidColorBrush(Color.FromRgb(r, g, b));
+                    readR.Text = draftColor.X.ToString("0.000", CultureInfo.InvariantCulture);
+                    readG.Text = draftColor.Y.ToString("0.000", CultureInfo.InvariantCulture);
+                    readB.Text = draftColor.Z.ToString("0.000", CultureInfo.InvariantCulture);
+                    if (updateHex) hexBox.Text = InspectorColor.ToHex(draftColor);
+                    hexError.IsVisible = false;
+                    applyBtn.IsEnabled = field.Editable;
+                }
+
+                void OnSliderChanged()
+                {
+                    if (syncingPicker) return;
+                    syncingPicker = true;
+                    try
+                    {
+                        draftColor = new Vector3((float)sliderR.Value, (float)sliderG.Value, (float)sliderB.Value);
+                        RefreshPreviewAndHex(updateHex: true);
+                    }
+                    finally { syncingPicker = false; }
+                }
+
+                sliderR.PropertyChanged += (_, e) => { if (e.Property == Avalonia.Controls.Primitives.RangeBase.ValueProperty) OnSliderChanged(); };
+                sliderG.PropertyChanged += (_, e) => { if (e.Property == Avalonia.Controls.Primitives.RangeBase.ValueProperty) OnSliderChanged(); };
+                sliderB.PropertyChanged += (_, e) => { if (e.Property == Avalonia.Controls.Primitives.RangeBase.ValueProperty) OnSliderChanged(); };
+                hexBox.PropertyChanged += (_, e) =>
+                {
+                    if (e.Property != TextBox.TextProperty || syncingPicker) return;
+                    syncingPicker = true;
+                    try
+                    {
+                        if (InspectorColor.TryParseHex(hexBox.Text, out Vector3 parsed))
+                        {
+                            draftColor = parsed;
+                            sliderR.Value = Math.Clamp(parsed.X, 0.0, 1.0);
+                            sliderG.Value = Math.Clamp(parsed.Y, 0.0, 1.0);
+                            sliderB.Value = Math.Clamp(parsed.Z, 0.0, 1.0);
+                            RefreshPreviewAndHex(updateHex: false);
+                        }
+                        else
+                        {
+                            hexError.Text = "Enter #RRGGBB";
+                            hexError.IsVisible = true;
+                            applyBtn.IsEnabled = false;
+                        }
+                    }
+                    finally { syncingPicker = false; }
+                };
+
+                colorFlyout.Opening += (_, _) =>
+                {
+                    if (!field.Editable || PlaytestActive || _leaveInProgress || _recoveryDecision ||
+                        CurrentSceneInput() is not null || _axisScrub is not null)
+                    {
+                        Dispatcher.UIThread.Post(colorFlyout.Hide);
+                        return;
+                    }
+                    _activeInspectorFlyout = colorFlyout;
+                    syncingPicker = true;
+                    try
+                    {
+                        Vector3 current = ReadColor();
+                        hdrNote.IsVisible = InspectorColor.HasHdrComponents(current);
+                        draftColor = new Vector3(
+                            Math.Clamp(current.X, 0.0f, 1.0f),
+                            Math.Clamp(current.Y, 0.0f, 1.0f),
+                            Math.Clamp(current.Z, 0.0f, 1.0f));
+                        sliderR.Value = draftColor.X;
+                        sliderG.Value = draftColor.Y;
+                        sliderB.Value = draftColor.Z;
+                        RefreshPreviewAndHex(updateHex: true);
+                    }
+                    finally { syncingPicker = false; }
+                };
+                colorFlyout.Closed += (_, _) =>
+                {
+                    if (ReferenceEquals(_activeInspectorFlyout, colorFlyout)) _activeInspectorFlyout = null;
+                };
+                cancelBtn.Click += (_, _) => colorFlyout.Hide();
+                applyBtn.Click += (_, _) =>
+                {
+                    colorFlyout.Hide();
+                    box.Text = InspectorColor.FormatLinearVec3(draftColor);
+                    Commit();
+                };
+                swatch.Flyout = colorFlyout;
+
+                var colorGrid = EditorVisuals.Columns("*,Auto", box, swatch);
+                colorGrid.ColumnSpacing = 6;
+                editor = colorGrid;
             }
             else editor = box;
         }

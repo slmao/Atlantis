@@ -185,6 +185,39 @@ public sealed class InspectorModel
         return new EditPlan(label, new Command[] { new SetProperty(new SceneAddress(node, field.Component, field.Field.Id), value) });
     }
 
+    /// <summary>
+    /// Spec 0188 R1: writes only the Transform fields that differ from <paramref name="target"/> in one atomic
+    /// authoring transaction (one Undo/Redo step), refusing unchanged, read-only, or non-finite inputs.
+    /// </summary>
+    public EditPlan CommitTransform(LocalTransform target, string label)
+    {
+        if (_subject is not EntityGuid node)
+            return EditPlan.Refused(label, "nothing is selected");
+        static bool IsFinite(Vector3 v) => float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z);
+        if (!IsFinite(target.Position) || !IsFinite(target.EulerRadians) || !IsFinite(target.Scale))
+            return EditPlan.Refused(label, "Transform contains non-finite values");
+        var writes = new List<Command>(3);
+        (string Path, Vector3 Value)[] pairs =
+        [
+            ("Transform.localPosition", target.Position),
+            ("Transform.localEulerAnglesRadians", target.EulerRadians),
+            ("Transform.localScale", target.Scale),
+        ];
+        foreach (var (path, desired) in pairs)
+        {
+            if (Find(path) is not InspectorField field)
+                return EditPlan.Refused(label, $"missing field {path}");
+            if (!field.Editable)
+                return EditPlan.Refused(label, "the field is read-only");
+            PropertyValue next = PropertyValue.FromVec3(desired);
+            if (field.Value is PropertyValue current && current.Equals(next)) continue;
+            writes.Add(new SetProperty(new SceneAddress(node, field.Component, field.Field.Id), next));
+        }
+        if (writes.Count == 0)
+            return EditPlan.Refused(label, "unchanged");
+        return new EditPlan(label, writes);
+    }
+
     /// <summary>An optional field's absent state: one SetProperty of Absent, or its refusal.</summary>
     public EditPlan Clear(string path)
     {
@@ -305,6 +338,8 @@ public sealed class InspectorModel
                 return false;
         }
     }
+
+    public static string FormatVec3(Vector3 v) => string.Join(" ", Float(v.X), Float(v.Y), Float(v.Z));
 
     private static string Float(float f) => f.ToString("R", CultureInfo.InvariantCulture);
 }
