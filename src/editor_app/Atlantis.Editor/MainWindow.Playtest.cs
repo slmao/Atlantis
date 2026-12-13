@@ -91,7 +91,7 @@ public sealed partial class MainWindow
         if (_worker is not { } worker || _runtime is null || _options.AttachSession is not null ||
             _viewport.Window is not { } host || !host.RuntimeChildIsHosted() ||
             _leaveInProgress || _recoveryDecision || _sceneSwitchCancellation is not null || _savedAttempts.Busy ||
-            _gizmoGrab is not null || _groupGrab is not null || _marqueeAnchor is not null ||
+            HasActiveSingleGizmo || _groupGrab is not null || _marqueeAnchor is not null ||
             _assetDrag is not null || _hierarchyDrag is not null || _assetDropPending || _alignmentId is not null ||
             _pendingSceneFieldEdits != 0 || _materialWindow is not null || _referenceWindow is not null)
         {

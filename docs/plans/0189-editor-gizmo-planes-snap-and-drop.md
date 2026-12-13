@@ -1,9 +1,9 @@
 # Plan 0189 — Windows Editor Move Gizmo Planar Handles, Configurable Snap Presets, and Drop to Surface
 
 - **Spec:** [Spec 0189](../specs/0189-editor-gizmo-planes-snap-and-drop.md)
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Antigravity, at the maintainer's direction (2026-12-13)
-- **Joint Human Review:** Pending (J1–J5)
+- **Joint Human Review:** Approved (J1–J5 and M1–M4 authorized by maintainer on 2026-12-13 after merging [design PR #546](https://github.com/slmao/Atlantis/pull/546) at `fb7ceaae`).
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 Describe ordered changes, file scope, and verification. Keep complete source

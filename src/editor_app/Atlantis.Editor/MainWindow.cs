@@ -276,6 +276,10 @@ public sealed partial class MainWindow : Window
     private readonly Button _spaceWorld = new() { Content = "World" };
     private readonly Button _spaceLocal = new() { Content = "Local" };
     private readonly ToggleButton _snapToggle = new() { Content = "Snap" };
+    private readonly Button _snapSettingsButton = new();
+    private Flyout? _snapSettingsFlyout;
+    private Action? _refreshSnapSettingsUi;
+    private GizmoSnapSettings _snapSettings = GizmoSnapSettings.Default;
     private bool _viewportBarCompact;
     private readonly Border _viewportContextStrip = new()
     {
@@ -290,8 +294,10 @@ public sealed partial class MainWindow : Window
     private readonly Border _viewportPlayFrame = new() { BorderBrush = EditorVisuals.Success, BorderThickness = new Thickness(0) };
     private GizmoSnapshot? _gizmoShown;
     private GizmoGrab? _gizmoGrab;
+    private GizmoPlaneGrab? _gizmoPlaneGrab;
+    private bool HasActiveSingleGizmo => _gizmoGrab is not null || _gizmoPlaneGrab is not null;
     private GizmoMode _gizmoGrabMode;
-    private (long Id, GizmoMode Mode, GizmoGrab Handle)? _groupGrab;
+    private (long Id, GizmoMode Mode, GizmoGrab? Handle, GizmoPlaneGrab? Plane)? _groupGrab;
     private (int Mode, int Space, bool? Snap)? _singleGizmoSettings;
     private bool _syncingGizmoSettings;
     // Plan 0068 M3: the Inspector panel, rebuilt from the worker's snapshots (not while a field is being typed in).
@@ -685,6 +691,7 @@ public sealed partial class MainWindow : Window
         _pause.Click += (_, _) => _worker?.Pause();
         _step.Click += (_, _) => _worker?.StepFrame();
         Deactivated += (_, _) => CancelAxisScrub();
+        Deactivated += (_, _) => CancelGizmoGesture();
         Deactivated += (_, _) => CancelMarquee();
         Deactivated += (_, _) => CancelGroupGesture();
         Deactivated += (_, _) => CancelAlignment();
@@ -1219,6 +1226,7 @@ public sealed partial class MainWindow : Window
     {
         foreach (var (_, popup) in _workspaceMenus)
             if (popup.IsOpen) popup.Hide();
+        if (_snapSettingsFlyout?.IsOpen == true) _snapSettingsFlyout.Hide();
         if (_activeInspectorFlyout?.IsOpen == true) _activeInspectorFlyout.Hide();
         _activeInspectorFlyout = null;
         CloseHierarchyContextMenu();
@@ -1269,13 +1277,88 @@ public sealed partial class MainWindow : Window
         _snapToggle.Classes.Add("workspace-command");
         _snapToggle.MinWidth = 28;
         AutomationProperties.SetName(_snapToggle, "Snap");
-        ToolTip.SetTip(_snapToggle, "Snap (V)");
+        ToolTip.SetTip(_snapToggle, "Snap (V) · " + _snapSettings.FormatSummary());
         ToolTip.SetShowOnDisabled(_snapToggle, true);
         _snapToggle.IsCheckedChanged += (_, _) =>
         {
             if (_syncingGizmoSettings) return;
             _gizmoSnap.IsChecked = _snapToggle.IsChecked;
         };
+
+        var snapPanel = EditorVisuals.Stack(8);
+        snapPanel.MinWidth = 248;
+        var snapHeader = EditorVisuals.SectionTitle("Snap increments");
+        snapPanel.Children.Add(snapHeader);
+        var snapRefreshers = new List<Action>();
+        void AddSnapPresetRow(string heading, string prefix, float[] presets, Func<float, string> format,
+            Func<float> read, Action<float> write)
+        {
+            var row = EditorVisuals.Stack(4);
+            row.Children.Add(EditorVisuals.Secondary(heading));
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3 };
+            foreach (float preset in presets)
+            {
+                string label = format(preset);
+                var btn = new Button { Content = label, MinWidth = 38, Padding = new Thickness(6, 3) };
+                btn.Classes.Add("seg-button");
+                AutomationProperties.SetName(btn, $"{prefix} snap {label}");
+                btn.Click += (_, _) =>
+                {
+                    write(preset);
+                    _refreshSnapSettingsUi?.Invoke();
+                    SyncGizmoSegments();
+                    SendGizmoSettings();
+                };
+                snapRefreshers.Add(() => btn.Classes.Set("seg-active", MathF.Abs(read() - preset) < 1e-5f));
+                buttons.Children.Add(btn);
+            }
+            row.Children.Add(new Border
+            {
+                Background = EditorVisuals.Inset,
+                BorderBrush = EditorVisuals.Line,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(2),
+                Child = buttons,
+            });
+            snapPanel.Children.Add(row);
+        }
+        AddSnapPresetRow("Move (m)", "Move", GizmoSnapSettings.TranslatePresets,
+            v => string.Create(CultureInfo.InvariantCulture, $"{v:0.##} m"),
+            () => _snapSettings.Translate, v => _snapSettings = _snapSettings with { Translate = v });
+        AddSnapPresetRow("Rotate (deg)", "Rotate", GizmoSnapSettings.RotateDegreesPresets,
+            v => string.Create(CultureInfo.InvariantCulture, $"{v:0.##}°"),
+            () => _snapSettings.RotateDegrees, v => _snapSettings = _snapSettings with { RotateDegrees = v });
+        AddSnapPresetRow("Scale", "Scale", GizmoSnapSettings.ScalePresets,
+            v => string.Create(CultureInfo.InvariantCulture, $"{v:0.##}"),
+            () => _snapSettings.Scale, v => _snapSettings = _snapSettings with { Scale = v });
+        var snapHint = EditorVisuals.Secondary("Hold Ctrl while dragging a gizmo to temporarily invert Snap.");
+        snapHint.TextWrapping = TextWrapping.Wrap;
+        snapHint.MaxWidth = 248;
+        snapPanel.Children.Add(snapHint);
+        _refreshSnapSettingsUi = () => { foreach (Action refresh in snapRefreshers) refresh(); };
+        _refreshSnapSettingsUi();
+
+        _snapSettingsFlyout = new Flyout
+        {
+            Content = snapPanel,
+            Placement = PlacementMode.BottomEdgeAlignedLeft,
+        };
+        _snapSettingsFlyout.Opening += (_, _) => _refreshSnapSettingsUi?.Invoke();
+        snapPanel.AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.Key == Key.Escape)
+            {
+                _snapSettingsFlyout.Hide();
+                e.Handled = true;
+            }
+        }, RoutingStrategies.Tunnel);
+
+        _snapSettingsButton.Flyout = _snapSettingsFlyout;
+        _snapSettingsButton.Classes.Add("workspace-command");
+        AutomationProperties.SetName(_snapSettingsButton, "Snap settings");
+        ToolTip.SetTip(_snapSettingsButton, "Snap increments · " + _snapSettings.FormatSummary());
+        ToolTip.SetShowOnDisabled(_snapSettingsButton, true);
 
         EditorVisuals.WorkspaceGlyph(_focusSelection, EditorVisuals.FocusSelection, "");
         _focusSelection.MinWidth = 28;
@@ -1344,6 +1427,7 @@ public sealed partial class MainWindow : Window
             layout = next;
             _viewportBarCompact = next != 0;
             tools.Children.Remove(_boxSelect);
+            tools.Children.Remove(_snapSettingsButton);
             views.Children.Remove(viewMenu);
             views.Children.Remove(surfaceMenu);
             views.Children.Remove(moreMenu);
@@ -1357,6 +1441,17 @@ public sealed partial class MainWindow : Window
             ToolTip.SetTip(_resetCamera, "Reset to scene camera");
             if (next == 0)
             {
+                _snapSettingsButton.Classes.Set("workspace-menu-item", false);
+                _snapSettingsButton.Content = EditorVisuals.WorkspaceIcon(EditorVisuals.Branch, null, 12);
+                _snapSettingsButton.MinWidth = 22;
+                _snapSettingsButton.MinHeight = 28;
+                _snapSettingsButton.Padding = new Thickness(4, 2);
+                _snapSettingsButton.HorizontalAlignment = HorizontalAlignment.Left;
+                _snapSettingsButton.HorizontalContentAlignment = HorizontalAlignment.Center;
+                if (_snapSettingsFlyout is not null) _snapSettingsFlyout.Placement = PlacementMode.BottomEdgeAlignedLeft;
+                int snapIndex = tools.Children.IndexOf(_snapToggle);
+                tools.Children.Insert(snapIndex >= 0 ? snapIndex + 1 : tools.Children.Count, _snapSettingsButton);
+
                 _boxSelect.ContentTemplate = new FuncDataTemplate<string>((_, _) =>
                     EditorVisuals.WorkspaceIcon(EditorVisuals.BoxSelect));
                 _boxSelect.MinWidth = 28;
@@ -1371,6 +1466,15 @@ public sealed partial class MainWindow : Window
             }
             else
             {
+                _snapSettingsButton.Classes.Set("workspace-menu-item", true);
+                _snapSettingsButton.Content = "Snap settings  ›";
+                _snapSettingsButton.MinWidth = 0;
+                _snapSettingsButton.MinHeight = 28;
+                _snapSettingsButton.Padding = new Thickness(8, 3);
+                _snapSettingsButton.HorizontalAlignment = HorizontalAlignment.Stretch;
+                _snapSettingsButton.HorizontalContentAlignment = HorizontalAlignment.Left;
+                if (_snapSettingsFlyout is not null) _snapSettingsFlyout.Placement = PlacementMode.RightEdgeAlignedTop;
+
                 _boxSelect.ContentTemplate = new FuncDataTemplate<string>((_, _) =>
                     EditorVisuals.WorkspaceLabel(EditorVisuals.BoxSelect, "Box Select"));
                 _boxSelect.HorizontalAlignment = HorizontalAlignment.Stretch;
@@ -1379,6 +1483,7 @@ public sealed partial class MainWindow : Window
                 moreActions.Children.Add(new Separator());
                 foreach (Control control in surfaceTools) moreActions.Children.Add(control);
                 moreActions.Children.Add(new Separator());
+                moreActions.Children.Add(_snapSettingsButton);
                 moreActions.Children.Add(_boxSelect);
                 views.Children.Add(moreMenu);
             }
@@ -1449,7 +1554,10 @@ public sealed partial class MainWindow : Window
         ToolTip.SetTip(_spaceWorld, "World space (X)");
         ToolTip.SetTip(_spaceLocal, "Local space (X)");
         _snapToggle.IsEnabled = _gizmoSnap.IsEnabled;
-        ToolTip.SetTip(_snapToggle, ToolTip.GetTip(_gizmoSnap) ?? "Snap (V)");
+        string snapSummary = _snapSettings.FormatSummary();
+        ToolTip.SetTip(_snapToggle, ToolTip.GetTip(_gizmoSnap) ?? "Snap (V) · " + snapSummary);
+        _snapSettingsButton.IsEnabled = _gizmoSnap.IsEnabled;
+        ToolTip.SetTip(_snapSettingsButton, "Snap increments · " + snapSummary);
     }
 
     private Border BuildViewportContextStrip()
@@ -1817,7 +1925,7 @@ public sealed partial class MainWindow : Window
     private bool CanResetWorkspace() => !_shuttingDown && !_workspaceSplitterDragging && _targetSize is null &&
         !_leaveArmed && !_leaveInProgress && !_recoveryDecision && !_savedAttempts.Busy &&
         _pendingInspectorBlur is null && _pendingSceneFieldEdits == 0 && CurrentSceneInput() is null &&
-        _gizmoGrab is null && _groupGrab is null && _hierarchyDrag is null && _assetDrag is null && !_assetDropPending &&
+        !HasActiveSingleGizmo && _groupGrab is null && _hierarchyDrag is null && _assetDrag is null && !_assetDropPending &&
         _referenceWindow is null && _materialWindow is null &&
         _assetBrowser.RenameIntent is null && _assetBrowser.MoveIntent is null && _assetBrowser.RemovalIntent is null;
 
@@ -1866,6 +1974,7 @@ public sealed partial class MainWindow : Window
             ReleasePlaytestInput();
             OnBistroDrawableChanged();
             ++_pickRequest;
+            CancelGizmoGesture();
             CancelGroupGesture();
             _log.Write("viewport resized " + w + "x" + h);
             CorrectViewportSize();
@@ -1883,6 +1992,7 @@ public sealed partial class MainWindow : Window
             if (PlaytestActive) { OnPlaytestCaptureChanged(window); return; }
             CancelViewportNavigation();
             if (_marqueeAnchor is not null) CancelMarquee("Box selection canceled.");
+            if (HasActiveSingleGizmo) CancelGizmoGesture();
             if (_groupGrab is not null) CancelGroupGesture();
         };
         window.Wheel += (delta, ticks) =>
@@ -2179,7 +2289,7 @@ public sealed partial class MainWindow : Window
             _rebuildPending = _rebuildRunning = false;
             _assetBrowser.CancelRemoval();
             UpdateRebuildButtons();
-            SetApplyEnabled(false); _allowGizmoPreview = false; _gizmoGrab = null;
+            SetApplyEnabled(false); _allowGizmoPreview = false; _gizmoGrab = null; _gizmoPlaneGrab = null;
             _groupGrab = null;
             _gizmoShown = null;
             SetGroupControls(false);
@@ -2276,6 +2386,7 @@ public sealed partial class MainWindow : Window
             if (!canPreview)
             {
                 _gizmoGrab = null;
+                _gizmoPlaneGrab = null;
                 if (_selection.Nodes.Count < 2) _gizmoShown = null;
             }
             UpdateAddMeshButton();
@@ -2517,7 +2628,7 @@ public sealed partial class MainWindow : Window
 
     private void NavigateViewport(IReadOnlyList<EntityGuid>? focus = null, ViewDirection? direction = null)
     {
-        if (_worker is not { } worker || !_cameraInitialized || _gizmoGrab is not null || _groupGrab is not null) return;
+        if (_worker is not { } worker || !_cameraInitialized || HasActiveSingleGizmo || _groupGrab is not null) return;
         LeaveBistroView();
         RetireViewportOleTarget(expireRelease: true);
         _navigationPending = true;
@@ -2536,7 +2647,7 @@ public sealed partial class MainWindow : Window
 
     private void UpdateViewportNavigationActions()
     {
-        bool camera = _cameraInitialized && _worker is not null && _gizmoGrab is null && _groupGrab is null;
+        bool camera = _cameraInitialized && _worker is not null && !HasActiveSingleGizmo && _groupGrab is null;
         _resetCamera.IsEnabled = camera;
         _navigationSpeed.IsEnabled = camera;
         _focusSelection.IsEnabled = camera && _navigationSupported &&
@@ -2644,6 +2755,7 @@ public sealed partial class MainWindow : Window
         Key.Y => EditorShortcutKey.Y,
         Key.Delete => EditorShortcutKey.Delete,
         Key.F2 => EditorShortcutKey.F2,
+        Key.End => EditorShortcutKey.End,
         Key.Escape => EditorShortcutKey.Escape,
         Key.LeftShift or Key.RightShift => EditorShortcutKey.Shift,
         _ => EditorShortcutKey.None,
@@ -2663,10 +2775,11 @@ public sealed partial class MainWindow : Window
         ModalOrLeaveActive: _leaveInProgress || _recoveryDecision || _recoveryWindow is not null ||
                             _leaveDialog is not null || _materialWindow is not null || _referenceWindow is not null,
         MenuOpen: _activeWorkspaceMenu is not null || _hierarchyContextMenuOpen ||
+                  _snapSettingsFlyout?.IsOpen == true ||
                   _activeInspectorFlyout?.IsOpen == true ||
                   _workspaceMenus.Any(menu => menu.Popup.IsOpen),
         TextInputFocused: FocusManager?.GetFocusedElement() is TextBox,
-        ActiveEditGesture: _gizmoGrab is not null || _groupGrab is not null || _marqueeAnchor is not null ||
+        ActiveEditGesture: HasActiveSingleGizmo || _groupGrab is not null || _marqueeAnchor is not null ||
                            _alignmentId is not null || _assetDrag is not null || _hierarchyDrag is not null ||
                            _axisScrub is { Scrub.IsDragging: true },
         FlyNavigationActive: _viewportNav.IsFlyActive);
@@ -2710,6 +2823,8 @@ public sealed partial class MainWindow : Window
                 return true;
             case EditorShortcutCommand.Delete:
                 return DestroySelectedSubtrees();
+            case EditorShortcutCommand.DropToSurface:
+                return DropSelectedToSurface();
             case EditorShortcutCommand.Rename:
                 if (_selection.Nodes.Count == 1 && _nameBox is { IsReadOnly: false } nameBox)
                 {
@@ -2733,7 +2848,7 @@ public sealed partial class MainWindow : Window
                 _worker?.Redo();
                 return true;
             case EditorShortcutCommand.Cancel:
-                return CancelAxisScrub() || CancelMarquee() || CancelAlignment() || CancelGroupGesture() || CancelViewportNavigation();
+                return CancelAxisScrub() || CancelGizmoGesture() || CancelMarquee() || CancelAlignment() || CancelGroupGesture() || CancelViewportNavigation();
             default:
                 return false;
         }
@@ -2747,7 +2862,7 @@ public sealed partial class MainWindow : Window
     {
         if (_syncingGizmoSettings) return;
         if (_selection.Nodes.Count > 1) CancelGroupGesture();
-        _worker?.SetGizmo(ModeUi, SpaceUi, _gizmoSnap.IsChecked == true);
+        _worker?.SetGizmo(ModeUi, SpaceUi, _gizmoSnap.IsChecked == true, _snapSettings);
     }
 
     private void SetGroupControls(bool group)
@@ -2768,6 +2883,19 @@ public sealed partial class MainWindow : Window
         SendGizmoSettings();
     }
 
+    private bool CancelGizmoGesture()
+    {
+        if (!HasActiveSingleGizmo) return false;
+        _gizmoGrab = null;
+        _gizmoPlaneGrab = null;
+        _worker?.CancelGizmoDrag();
+        UpdateAddMeshButton();
+        UpdateHierarchyActions();
+        CancelViewportNavigation();
+        _editLine.Text = "Gizmo canceled.";
+        return true;
+    }
+
     private bool CancelGroupGesture()
     {
         bool wasGrabbed = _groupGrab is not null;
@@ -2784,18 +2912,42 @@ public sealed partial class MainWindow : Window
     {
         if (_groupGrab is { } active)
         {
+            if (e.Kind == ViewportPointer.RightDown)
+            {
+                CancelGroupGesture();
+                return true;
+            }
             if (e.Kind is ViewportPointer.Move or ViewportPointer.LeftUp)
             {
                 var point = new Vector2(e.X, e.Y);
-                float amount = Gizmo.DragAmount(active.Mode, active.Handle, point);
-                if (e.Kind == ViewportPointer.Move) _worker?.MoveGroupGizmo(active.Id, amount);
-                else
+                bool effectiveSnap = GizmoSnapSettings.EffectiveSnap(_gizmoSnap.IsChecked == true, e.Control);
+                bool inside = _viewport.Window is { } w && e.X >= 0 && e.X < w.Width && e.Y >= 0 && e.Y < w.Height;
+                if (active.Plane is GizmoPlaneGrab planeGrab)
                 {
-                    if (_viewport.Window is { } w && e.X >= 0 && e.X < w.Width && e.Y >= 0 && e.Y < w.Height)
-                        _worker?.EndGroupGizmo(active.Id, amount);
-                    else _worker?.CancelGroupGizmo(active.Id);
-                    _groupGrab = null;
-                    UpdateViewportNavigationActions();
+                    Vector2? delta = GizmoPlanar.DragDelta(planeGrab, point);
+                    if (e.Kind == ViewportPointer.Move)
+                    {
+                        if (delta is Vector2 uv) _worker?.MoveGroupPlaneGizmo(active.Id, uv, effectiveSnap);
+                    }
+                    else
+                    {
+                        if (inside && delta is Vector2 uv) _worker?.EndGroupPlaneGizmo(active.Id, uv, effectiveSnap);
+                        else _worker?.CancelGroupGizmo(active.Id);
+                        _groupGrab = null;
+                        UpdateViewportNavigationActions();
+                    }
+                }
+                else if (active.Handle is GizmoGrab handle)
+                {
+                    float amount = Gizmo.DragAmount(active.Mode, handle, point);
+                    if (e.Kind == ViewportPointer.Move) _worker?.MoveGroupGizmo(active.Id, amount, effectiveSnap);
+                    else
+                    {
+                        if (inside) _worker?.EndGroupGizmo(active.Id, amount, effectiveSnap);
+                        else _worker?.CancelGroupGizmo(active.Id);
+                        _groupGrab = null;
+                        UpdateViewportNavigationActions();
+                    }
                 }
             }
             return true;
@@ -2808,38 +2960,62 @@ public sealed partial class MainWindow : Window
         var rect = new Atlantis.Editor.Model.PixelRect(0, 0, window.Width, window.Height);
         var pointer = new Vector2(e.X, e.Y);
         Vector3 pivot = shown.Placement.Pivot;
-        GizmoGrab handle;
         if (shown.Mode == GizmoMode.Scale)
         {
             if (Picking.PixelOf(camera, rect, pivot) is not Vector2 center ||
                 Vector2.Distance(center, pointer) > Gizmo.PickPixels) return false;
-            handle = new GizmoGrab(GizmoAxis.X, pointer,
+            var handle = new GizmoGrab(GizmoAxis.X, pointer,
                 new GizmoHandle(center, Vector2.UnitX, center, 1), 0, false);
+            CancelViewportNavigation();
+            if (worker.BeginGroupGizmo(shown, handle.Axis) is long scaleId)
+            {
+                _groupGrab = (scaleId, shown.Mode, handle, null);
+                UpdateViewportNavigationActions();
+                _editLine.Text = "Group Gizmo · World · Uniform scale";
+            }
+            return true;
         }
-        else
+        Vector3[] axes = [Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ];
+        GizmoHandle?[]? handles = Gizmo.Handles(camera, rect, pivot, axes);
+        if (handles is not null && Gizmo.Grab(handles, axes, camera, shown.Mode, pointer) is GizmoGrab grabbed)
         {
-            Vector3[] axes = [Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ];
-            if (Gizmo.Handles(camera, rect, pivot, axes) is not { } handles ||
-                Gizmo.Grab(handles, axes, camera, shown.Mode, pointer) is not GizmoGrab grabbed) return false;
-            handle = grabbed;
+            CancelViewportNavigation();
+            if (worker.BeginGroupGizmo(shown, grabbed.Axis) is long axisId)
+            {
+                _groupGrab = (axisId, shown.Mode, grabbed, null);
+                UpdateViewportNavigationActions();
+                _editLine.Text = "Group Gizmo · World · " + shown.Mode;
+            }
+            return true;
         }
-        CancelViewportNavigation();
-        if (worker.BeginGroupGizmo(shown, handle.Axis) is long id)
+        if (shown.Mode == GizmoMode.Translate &&
+            GizmoPlanar.Grab(camera, rect, pivot, axes, pointer) is GizmoPlaneGrab plane)
         {
-            _groupGrab = (id, shown.Mode, handle);
-            UpdateViewportNavigationActions();
-            _editLine.Text = "Group Gizmo · World · " + (shown.Mode == GizmoMode.Scale ? "Uniform scale" : shown.Mode.ToString());
+            CancelViewportNavigation();
+            if (worker.BeginGroupPlaneGizmo(shown, plane.Plane) is long planeId)
+            {
+                _groupGrab = (planeId, shown.Mode, null, plane);
+                UpdateViewportNavigationActions();
+                _editLine.Text = "Group Gizmo · World · Move " + plane.Plane;
+            }
+            return true;
         }
-        return true;
+        return false;
     }
 
     // Plan 0068 M4 (Spec 0068 R5): a press on a handle of the selected node's Gizmo grabs it -- E1's handle layout and its
     // 8-pixel pick (gizmo.h's math, ported and held by vectors) -- a move drags it (previews on the Runtime World, one
-    // coalesced batch per worker turn), the release commits. Returns whether it took the event.
+    // coalesced batch per worker turn), the release commits. Spec 0189 extends Move with XY/XZ/YZ planar handles, live
+    // Ctrl snap inversion, and right-click/Esc cancellation. Returns whether it took the event.
     private bool GizmoPointer(ViewportPointerEvent e)
     {
         if (!_allowGizmoPreview) return false;
         ViewportWindow? window = _viewport.Window;
+        if (e.Kind == ViewportPointer.RightDown && HasActiveSingleGizmo)
+        {
+            CancelGizmoGesture();
+            return true;
+        }
         switch (e.Kind)
         {
             case ViewportPointer.LeftDown when _gizmoShown is { World: { } world, Availability: { } availability } && _worker is not null &&
@@ -2850,27 +3026,68 @@ public sealed partial class MainWindow : Window
                 GizmoMode mode = GizmoLayout.EffectiveMode(availability, ModeUi);
                 GizmoSpace space = GizmoLayout.EffectiveSpace(world, SpaceUi);
                 Vector3[] directions = GizmoLayout.Directions(world, mode, space);
+                var origin = new Vector3(world[12], world[13], world[14]);
                 var rect = new Atlantis.Editor.Model.PixelRect(0, 0, window.Width, window.Height);
-                GizmoHandle?[]? handles = Gizmo.Handles(camera, rect, new Vector3(world[12], world[13], world[14]), directions);
-                if (handles is null || Gizmo.Grab(handles, directions, camera, mode, new Vector2(e.X, e.Y)) is not GizmoGrab grab) return false;
-                _gizmoGrab = grab;
+                var pointer = new Vector2(e.X, e.Y);
+                GizmoHandle?[]? handles = Gizmo.Handles(camera, rect, origin, directions);
+                if (handles is not null && Gizmo.Grab(handles, directions, camera, mode, pointer) is GizmoGrab grab)
+                {
+                    _gizmoGrab = grab;
+                    _gizmoPlaneGrab = null;
+                    UpdateAddMeshButton();
+                    UpdateHierarchyActions();
+                    _gizmoGrabMode = mode;
+                    CancelViewportNavigation();
+                    _worker.BeginGizmoDrag(grab.Axis);
+                    _inputLine = "gizmo " + mode + " " + grab.Axis;
+                    return true;
+                }
+                if (mode == GizmoMode.Translate &&
+                    GizmoPlanar.Grab(camera, rect, origin, directions, pointer) is GizmoPlaneGrab planeGrab)
+                {
+                    _gizmoGrab = null;
+                    _gizmoPlaneGrab = planeGrab;
+                    UpdateAddMeshButton();
+                    UpdateHierarchyActions();
+                    _gizmoGrabMode = GizmoMode.Translate;
+                    CancelViewportNavigation();
+                    _worker.BeginGizmoPlaneDrag(planeGrab.Plane);
+                    _inputLine = "gizmo Translate " + planeGrab.Plane;
+                    return true;
+                }
+                return false;
+            }
+            case ViewportPointer.Move when _gizmoPlaneGrab is { } planeGrab:
+            {
+                bool effectiveSnap = GizmoSnapSettings.EffectiveSnap(_gizmoSnap.IsChecked == true, e.Control);
+                if (GizmoPlanar.DragDelta(planeGrab, new Vector2(e.X, e.Y)) is Vector2 uv)
+                    _worker?.GizmoPlaneDragTo(uv, effectiveSnap, e.ArrivalTicks);
+                return true;
+            }
+            case ViewportPointer.LeftUp when _gizmoPlaneGrab is { } planeGrab:
+            {
+                bool effectiveSnap = GizmoSnapSettings.EffectiveSnap(_gizmoSnap.IsChecked == true, e.Control);
+                _worker?.EndGizmoPlaneDrag(GizmoPlanar.DragDelta(planeGrab, new Vector2(e.X, e.Y)), effectiveSnap, e.ArrivalTicks);
+                _gizmoPlaneGrab = null;
                 UpdateAddMeshButton();
                 UpdateHierarchyActions();
-                _gizmoGrabMode = mode;
-                CancelViewportNavigation();
-                _worker.BeginGizmoDrag(grab.Axis);
-                _inputLine = "gizmo " + mode + " " + grab.Axis;
                 return true;
             }
             case ViewportPointer.Move when _gizmoGrab is { } grab:
-                _worker?.GizmoDragTo(Gizmo.DragAmount(_gizmoGrabMode, grab, new Vector2(e.X, e.Y)), e.ArrivalTicks);
+            {
+                bool effectiveSnap = GizmoSnapSettings.EffectiveSnap(_gizmoSnap.IsChecked == true, e.Control);
+                _worker?.GizmoDragTo(Gizmo.DragAmount(_gizmoGrabMode, grab, new Vector2(e.X, e.Y)), e.ArrivalTicks, effectiveSnap);
                 return true;
+            }
             case ViewportPointer.LeftUp when _gizmoGrab is { } grab:
-                _worker?.EndGizmoDrag(Gizmo.DragAmount(_gizmoGrabMode, grab, new Vector2(e.X, e.Y)), e.ArrivalTicks);
+            {
+                bool effectiveSnap = GizmoSnapSettings.EffectiveSnap(_gizmoSnap.IsChecked == true, e.Control);
+                _worker?.EndGizmoDrag(Gizmo.DragAmount(_gizmoGrabMode, grab, new Vector2(e.X, e.Y)), e.ArrivalTicks, effectiveSnap);
                 _gizmoGrab = null;
                 UpdateAddMeshButton();
                 UpdateHierarchyActions();
                 return true;
+            }
             default:
                 return false;
         }
@@ -2968,7 +3185,7 @@ public sealed partial class MainWindow : Window
         if (_marqueeArmed && CancelMarquee("Box selection canceled.")) return;
         CancelMarquee();
         if (_leaveInProgress || _recoveryDecision) return;
-        if (_groupGrab is not null || _gizmoGrab is not null || !(_navigationReady || _navigationPending)) return;
+        if (_groupGrab is not null || HasActiveSingleGizmo || !(_navigationReady || _navigationPending)) return;
         ViewportWheelResult wheel = _viewportNav.Wheel(delta / 120.0f, NavigationSpeed);
         MoveViewport(wheel.Motion, arrivalTicks, keepFeedback: wheel.IsFlySpeed);
         if (wheel.IsFlySpeed)
@@ -3238,6 +3455,7 @@ public sealed partial class MainWindow : Window
         if (_selection.Nodes.Count > 1)
         {
             _gizmoGrab = null;
+            _gizmoPlaneGrab = null;
             _gizmoShown = null;
             _dragPress = null;
             if (_pickedUp is not null || _hierarchyDrag is not null) ResetReparent(null);
@@ -3360,7 +3578,7 @@ public sealed partial class MainWindow : Window
     private string? SceneObjectMenuUnavailable() => _worker is null || _referenceSessionFailed || !_reparentDocumentOpen
         ? "Open an authoring document."
         : _creatingObject ? "Creation is settling."
-        : _gizmoGrab is not null || _groupGrab is not null ? "Finish the Gizmo gesture first."
+        : HasActiveSingleGizmo || _groupGrab is not null ? "Finish the Gizmo gesture first."
         : _reparentPending || _siblingMovePending || _duplicating || _addingMesh || _hierarchyDrag is not null
             ? "Finish the current scene edit first." : null;
 
@@ -3434,7 +3652,7 @@ public sealed partial class MainWindow : Window
             : _hierarchyFilter.Active ? FilteredStructureReason
             : !_canAddMeshToDocument ? "Open a hand-authored scene to duplicate nodes."
             : _duplicating ? "A duplicate is settling."
-            : _gizmoGrab is not null || _groupGrab is not null ? "Finish the active Gizmo gesture."
+            : HasActiveSingleGizmo || _groupGrab is not null ? "Finish the active Gizmo gesture."
             : multiple && _worker.DuplicateBatchAvailable != true ? "The open document does not support guarded duplicate."
             : _selection.Nodes.Count == 0 || _selection.Nodes.Any(node => !_hierarchyRows.Any(row => row.Node == node))
                 ? "Select live nodes in the Hierarchy."
@@ -3597,18 +3815,40 @@ public sealed partial class MainWindow : Window
     {
         if (_worker is null || _referenceSessionFailed || !_reparentDocumentOpen ||
             _hierarchyFilter.Active || _selection.Nodes.Count == 0 || HasHiddenSelection() ||
-            _gizmoGrab is not null || _groupGrab is not null || _hierarchyDrag is not null ||
+            HasActiveSingleGizmo || _groupGrab is not null || _hierarchyDrag is not null ||
             _duplicating || _reparentPending || _siblingMovePending)
             return null;
         var rows = _hierarchyRows.Where(row => _selection.Nodes.Contains(row.Node)).ToArray();
         return rows.Length == _selection.Nodes.Count ? rows : null;
     }
 
+    private HierarchyRow[]? SelectedDropRows()
+    {
+        if (_worker is null || _referenceSessionFailed || !_reparentDocumentOpen || !_allowGizmoPreview ||
+            PlaytestActive || _leaveInProgress || _recoveryDecision ||
+            CurrentSceneInput() is not null || _batchDraft is not null || _axisScrub is not null ||
+            HasActiveSingleGizmo || _groupGrab is not null || _hierarchyDrag is not null ||
+            _assetDrag is not null || _marqueeAnchor is not null || _alignmentId is not null ||
+            _duplicating || _reparentPending || _siblingMovePending ||
+            _selection.Nodes.Count == 0 || _selection.Nodes.Count > Doc.RequireTransformBatchRevision.MaxNodes ||
+            HasHiddenSelection())
+            return null;
+        var rows = _hierarchyRows.Where(row => _selection.Nodes.Contains(row.Node)).ToArray();
+        return rows.Length == _selection.Nodes.Count ? rows : null;
+    }
+
+    private bool DropSelectedToSurface(Action<string>? settled = null)
+    {
+        if (_worker is not { } worker || SelectedDropRows() is not { } rows) return false;
+        worker.DropSelectionToSurface(rows, _selection.Generation, _meshDocumentLifetime, settled);
+        return true;
+    }
+
     private string? DestroyUnavailableReason() => _worker is null || _referenceSessionFailed || !_reparentDocumentOpen
         ? "Connect to an authoring session."
         : _hierarchyFilter.Active ? FilteredStructureReason
         : _duplicating || _reparentPending || _siblingMovePending ? "Finish the current scene edit first."
-        : _gizmoGrab is not null || _groupGrab is not null || _hierarchyDrag is not null ? "Finish the active gesture first."
+        : HasActiveSingleGizmo || _groupGrab is not null || _hierarchyDrag is not null ? "Finish the active gesture first."
         : _selection.Nodes.Count == 0 || HasHiddenSelection() ||
           _selection.Nodes.Any(node => !_hierarchyRows.Any(row => row.Node == node))
             ? "Select live visible nodes in the Hierarchy."
@@ -3624,7 +3864,7 @@ public sealed partial class MainWindow : Window
 
     private bool CanCaptureReparent(bool drag) =>
         !_hierarchyFilter.Active && _worker is not null && !_referenceSessionFailed && _reparentDocumentOpen && _selection.Nodes.Count == 1 &&
-        (!drag || _canAddMeshToDocument) && !_reparentPending && !_siblingMovePending && _gizmoGrab is null;
+        (!drag || _canAddMeshToDocument) && !_reparentPending && !_siblingMovePending && !HasActiveSingleGizmo;
 
     private HierarchyRow? SelectedReparentRow() =>
         _entities.SelectedItem is HierarchyRow row && row.Node == _selection.Node ? row : null;
@@ -4329,7 +4569,7 @@ public sealed partial class MainWindow : Window
         if (_pendingInspectorBlur is not null || _pendingSceneFieldEdits != 0 || CurrentSceneInput() is not null)
             return "Finish or cancel the field edit first.";
         if (_assetDropPending || _leaveInProgress || _referenceBusy || _materialWindow is not null ||
-            _gizmoGrab is not null || _hierarchyDrag is not null) return "Finish the current action first.";
+            HasActiveSingleGizmo || _hierarchyDrag is not null) return "Finish the current action first.";
         if (field is null)
         {
             if (!_canAddMeshToDocument) return "Open a hand-authored scene.";
@@ -5739,7 +5979,7 @@ public sealed partial class MainWindow : Window
         UpdateWorkspaceReset();
         bool meshSelected = SelectedMesh() is not null;
         _addMesh.IsEnabled = meshSelected && _worker is not null && _canAddMeshToDocument &&
-            !_referenceSessionFailed && !_addingMesh && _gizmoGrab is null;
+            !_referenceSessionFailed && !_addingMesh && !HasActiveSingleGizmo;
         ToolTip.SetTip(_addMesh, meshSelected && !_canAddMeshToDocument
             ? "Open a hand-authored scene to add a mesh." : null);
         RefreshGroupAsset();
@@ -5760,7 +6000,7 @@ public sealed partial class MainWindow : Window
         _pendingInspectorBlur is not null || _pendingSceneFieldEdits != 0 || CurrentSceneInput() is not null || _batchDraft is not null ||
         _draftProtection.Stale is not null ? "Finish or cancel the field edit first." :
         _assetDropPending || _assetDrag is not null || _leaveInProgress || _referenceBusy || _materialWindow is not null ||
-        _gizmoGrab is not null || _groupGrab is not null || _hierarchyDrag is not null || _addingMesh
+        HasActiveSingleGizmo || _groupGrab is not null || _hierarchyDrag is not null || _addingMesh
             ? "Finish the current action first." : null;
 
     private void RefreshGroupAsset()
@@ -6917,7 +7157,7 @@ public sealed partial class MainWindow : Window
                 {
                     LocalTransform? cur = CurrentInspectorTransform(snapshot);
                     bool canEdit = cur is not null && !PlaytestActive && !_leaveInProgress && !_recoveryDecision &&
-                        CurrentSceneInput() is null && _axisScrub is null && _gizmoGrab is null && _groupGrab is null &&
+                        CurrentSceneInput() is null && _axisScrub is null && !HasActiveSingleGizmo && _groupGrab is null &&
                         fields.All(f => f.Editable);
                     resetAll.IsEnabled = canEdit && cur!.Value != LocalTransform.Identity;
                     resetPos.IsEnabled = canEdit && cur!.Value.Position != Vector3.Zero;
@@ -7489,7 +7729,7 @@ public sealed partial class MainWindow : Window
                         }
                         if (!props.IsLeftButtonPressed) return;
                         if (!field.Editable || PlaytestActive || _leaveInProgress || _recoveryDecision ||
-                            CurrentSceneInput() is not null || _gizmoGrab is not null || _groupGrab is not null ||
+                            CurrentSceneInput() is not null || HasActiveSingleGizmo || _groupGrab is not null ||
                             sourceSubject is not EntityGuid subject ||
                             CurrentInspectorTransform(_inspectorShown) is not LocalTransform startLocal)
                         {
@@ -7530,7 +7770,7 @@ public sealed partial class MainWindow : Window
                         }
                         bool fine = (e.KeyModifiers & KeyModifiers.Shift) != 0;
                         bool snap = (e.KeyModifiers & KeyModifiers.Control) != 0;
-                        var update = active.Scrub.Update(e.GetPosition(this).X, fine, snap);
+                        var update = active.Scrub.Update(e.GetPosition(this).X, fine, snap, _snapSettings);
                         if (active.Scrub.IsDragging)
                         {
                             active.Display(update.Vector);
@@ -8301,7 +8541,7 @@ public sealed partial class MainWindow : Window
             _materialWindow is not null || _worker is not { LeaveEditingAvailable: true } worker ||
             _recoveryView is not { Document: { } document, Status.Copy: { Pending: true } copy } ||
             document.Token != _documentState.State?.Token) return;
-        if (CurrentSceneInput() is not null || _batchDraft is not null || _gizmoGrab is not null || _groupGrab is not null)
+        if (CurrentSceneInput() is not null || _batchDraft is not null || HasActiveSingleGizmo || _groupGrab is not null)
         {
             if (!automatic) _recoveryLine.Text = "Finish or cancel the active scene edit before reviewing recovery.";
             return;
@@ -8500,10 +8740,11 @@ public sealed partial class MainWindow : Window
             _leaveInput = input with { Caret = input.Box.CaretIndex, Start = input.Box.SelectionStart, End = input.Box.SelectionEnd };
         _leaveInputStale = false;
         if (_groupGrab is not null) CancelGroupGesture();
-        if (_gizmoGrab is not null)
+        if (HasActiveSingleGizmo)
         {
             worker?.CancelGizmoForLeave();
             _gizmoGrab = null;
+            _gizmoPlaneGrab = null;
         }
         CancelViewportNavigation();
         var content = Content as Control;

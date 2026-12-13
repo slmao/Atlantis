@@ -70,7 +70,9 @@ public sealed class GizmoDragController
     private GizmoMode _mode;
     private GizmoSpace _space;
     private GizmoAxis _axis;
+    private GizmoPlane? _plane;
     private bool _snap;
+    private GizmoSnapSettings _snapSettings = GizmoSnapSettings.Default;
     private float[] _startWorld = WorldMatrices.Identity();
     private float[]? _startInverse;
     private List<(EntityGuid Node, float[] World)> _descendants = new();
@@ -86,8 +88,11 @@ public sealed class GizmoDragController
 
     public bool Dragging => _node is not null;
 
-    /// <summary>The axis of the drag in progress.</summary>
-    public GizmoAxis? Axis => _node is null ? null : _axis;
+    /// <summary>The axis of the drag in progress (null during planar drags or when idle).</summary>
+    public GizmoAxis? Axis => _node is null || _plane is not null ? null : _axis;
+
+    /// <summary>The plane of the drag in progress (Spec 0189 R1).</summary>
+    public GizmoPlane? Plane => _node is null ? null : _plane;
 
     /// <summary>The number of descendants previewed with the node in the drag in progress (0 when capped or none).</summary>
     public int PreviewedDescendants => _descendants.Count;
@@ -117,7 +122,11 @@ public sealed class GizmoDragController
     }
 
     /// <summary>Starts a drag; false (nothing started) when the Gizmo cannot edit the node in this mode.</summary>
-    public bool Begin(EntityGuid node, GizmoMode mode, GizmoSpace space, GizmoAxis axis, bool snap)
+    public bool Begin(EntityGuid node, GizmoMode mode, GizmoSpace space, GizmoAxis axis, bool snap) =>
+        Begin(node, mode, space, axis, snap, GizmoSnapSettings.Default);
+
+    /// <summary>Spec 0189 R2: starts an axis drag using configurable <paramref name="snapSettings"/>.</summary>
+    public bool Begin(EntityGuid node, GizmoMode mode, GizmoSpace space, GizmoAxis axis, bool snap, GizmoSnapSettings snapSettings)
     {
         if (Dragging || !_tree.Contains(node)) return false;
         float[] world = _transforms.WorldOf(_document, _tree, node);
@@ -127,7 +136,34 @@ public sealed class GizmoDragController
         _mode = mode;
         _space = space;
         _axis = axis;
+        _plane = null;
         _snap = snap;
+        _snapSettings = snapSettings;
+        _startWorld = world;
+        _startInverse = TransformMath.InverseAffine(world);
+        _latest = world;
+        _descendants = new List<(EntityGuid, float[])>();
+        IReadOnlyList<EntityGuid> below = _tree.DescendantsOf(node);
+        if (below.Count <= MaxPreviewDescendants && _startInverse is not null)
+        {
+            foreach (EntityGuid d in below) _descendants.Add((d, _transforms.WorldOf(_document, _tree, d)));
+        }
+        return true;
+    }
+
+    /// <summary>Spec 0189 R1: starts a Move planar drag in World or Local space.</summary>
+    public bool BeginPlanar(EntityGuid node, GizmoSpace space, GizmoPlane plane, bool snap, GizmoSnapSettings? snapSettings = null)
+    {
+        if (Dragging || !_tree.Contains(node)) return false;
+        float[] world = _transforms.WorldOf(_document, _tree, node);
+        GizmoSpace effectiveSpace = GizmoLayout.EffectiveSpace(world, space);
+        _node = node;
+        _mode = GizmoMode.Translate;
+        _space = effectiveSpace;
+        _axis = GizmoPlanar.AxesOf(plane).AxisU;
+        _plane = plane;
+        _snap = snap;
+        _snapSettings = snapSettings ?? GizmoSnapSettings.Default;
         _startWorld = world;
         _startInverse = TransformMath.InverseAffine(world);
         _latest = world;
@@ -141,10 +177,28 @@ public sealed class GizmoDragController
     }
 
     /// <summary>One pointer batch: the node's matrix for the drag amount (and its descendants'), written to the Runtime World.</summary>
-    public float[]? Preview(float amount)
+    public float[]? Preview(float amount) => Preview(amount, _snap);
+
+    /// <summary>Spec 0189 R2: one pointer batch with dynamic per-sample snap (for live Ctrl snap inversion).</summary>
+    public float[]? Preview(float amount, bool snap)
     {
-        if (_node is not EntityGuid node || !float.IsFinite(amount)) return null;
-        float[] world = NewWorld(amount);
+        if (_node is not EntityGuid node || _plane is not null || !float.IsFinite(amount)) return null;
+        return WritePreview(node, NewWorld(amount, snap));
+    }
+
+    /// <summary>Spec 0189 R1/R2: one planar Move batch along the grabbed plane's (U, V) axes.</summary>
+    public float[]? PreviewPlanar(Vector2 deltaUV, bool? snap = null)
+    {
+        if (_node is not EntityGuid node || _plane is not GizmoPlane plane ||
+            !float.IsFinite(deltaUV.X) || !float.IsFinite(deltaUV.Y))
+            return null;
+        bool useSnap = snap ?? _snap;
+        float[] world = GizmoPlanar.PlanarDragMatrix(_startWorld, _space, plane, deltaUV, useSnap, _snapSettings);
+        return WritePreview(node, world);
+    }
+
+    private float[] WritePreview(EntityGuid node, float[] world)
+    {
         _latest = world;
         var writes = new List<(EntityGuid, float[])>(1 + _descendants.Count) { (node, world) };
         if (_descendants.Count > 0 && _startInverse is not null)
@@ -186,13 +240,14 @@ public sealed class GizmoDragController
         }
         var commands = new Command[] { new SetProperty(address, PropertyValue.FromVec3(value)) };
         _node = null;
+        _plane = null;
         return new EditPlan(label, commands);
     }
 
     /// <summary>Recovery invalidation: abandon uncommitted input without writing a stale World snapshot.</summary>
     public void Abandon()
     {
-        _node = null; _latest = null; _descendants = new List<(EntityGuid, float[])>();
+        _node = null; _plane = null; _latest = null; _descendants = new List<(EntityGuid, float[])>();
     }
 
     /// <summary>Writes the start matrices back (a refused release, or a cancelled drag) and ends the drag.</summary>
@@ -205,6 +260,7 @@ public sealed class GizmoDragController
             _preview.Write(writes);
         }
         _node = null;
+        _plane = null;
         _latest = null;
         _descendants = new List<(EntityGuid, float[])>();
     }
@@ -218,12 +274,12 @@ public sealed class GizmoDragController
         _preview.Write(writes);
     }
 
-    private float[] NewWorld(float amount)
+    private float[] NewWorld(float amount, bool snap)
     {
-        if (Gizmo.Decompose(_startWorld) is not null) return Gizmo.DragMatrix(_startWorld, _mode, _space, _axis, amount, _snap);
+        if (Gizmo.Decompose(_startWorld) is not null) return Gizmo.DragMatrix(_startWorld, _mode, _space, _axis, amount, snap, _snapSettings);
         // No TRS form (a sheared world): only a world-axis translate is offered, and it needs no decomposition.
         float[] moved = (float[])_startWorld.Clone();
-        if (_snap) amount = Gizmo.SnapAmount(GizmoMode.Translate, amount);
+        if (snap) amount = _snapSettings.SnapAmount(GizmoMode.Translate, amount);
         moved[12 + (int)_axis] = _startWorld[12 + (int)_axis] + amount;
         return moved;
     }

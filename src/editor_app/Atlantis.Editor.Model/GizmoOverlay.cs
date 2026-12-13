@@ -47,19 +47,28 @@ public static class GizmoOverlay
 
     /// <summary>
     /// Plan 0068 M4 (Spec 0068 R5): a Gizmo for <paramref name="mode"/> along <paramref name="directions"/> (the axes' world
-    /// directions), screen-constant at <paramref name="position"/>: Translate, a segment and a cone tip per axis; Scale, a
+    /// directions), screen-constant at <paramref name="position"/>: Translate, a segment and a cone tip per axis (plus optional
+    /// translucent XY/XZ/YZ corner plane handles when <paramref name="showPlanes"/> is true, Spec 0189 R1); Scale, a
     /// segment and a square marker at its end (E1's 5-pixel half square); Rotate, a thin segment and a marker where E1's
-    /// 9-pixel ring is hit-tested. The active axis, while dragged, is E1's yellow.
+    /// 9-pixel ring is hit-tested. The active axis or plane, while dragged, is E1's yellow.
     /// </summary>
-    public static OverlayGroup ModeGizmo(Vector3 position, GizmoMode mode, Vector3[] directions, int? activeAxis)
+    public static OverlayGroup ModeGizmo(Vector3 position, GizmoMode mode, Vector3[] directions, int? activeAxis) =>
+        ModeGizmo(position, mode, directions, activeAxis, activePlane: null, showPlanes: false);
+
+    public static OverlayGroup ModeGizmo(Vector3 position, GizmoMode mode, Vector3[] directions, int? activeAxis,
+        GizmoPlane? activePlane, bool showPlanes)
     {
-        var segments = new List<OverlaySegment>(3);
+        var segments = new List<OverlaySegment>(showPlanes && mode == GizmoMode.Translate ? 9 : 3);
         var triangles = new List<OverlayTriangle>();
         var points = new List<OverlayPoint>();
+        (int? activePlaneU, int? activePlaneV) = activePlane is GizmoPlane p
+            ? ((int?)GizmoPlanar.AxesOf(p).AxisU, (int?)GizmoPlanar.AxesOf(p).AxisV)
+            : ((int?)null, (int?)null);
         for (int axis = 0; axis < 3; ++axis)
         {
             Vector3 along = directions[axis];
-            OverlayColor color = activeAxis == axis ? ActiveColor : AxisColors[axis];
+            bool highlighted = activeAxis == axis || activePlaneU == axis || activePlaneV == axis;
+            OverlayColor color = highlighted ? ActiveColor : AxisColors[axis];
             segments.Add(new OverlaySegment(Vector3.Zero, along, color, OverlayDepth.OnTop, mode == GizmoMode.Rotate ? 1.0f : LineWidthPixels));
             switch (mode)
             {
@@ -85,6 +94,26 @@ public static class GizmoOverlay
                 default:
                     points.Add(new OverlayPoint(along, color, OverlayDepth.OnTop, 14.0f));
                     break;
+            }
+        }
+        if (showPlanes && mode == GizmoMode.Translate)
+        {
+            foreach (GizmoPlane plane in GizmoPlanar.AllPlanes)
+            {
+                var (uAxis, vAxis, normalAxis) = GizmoPlanar.AxesOf(plane);
+                Vector3 u = directions[(int)uAxis];
+                Vector3 v = directions[(int)vAxis];
+                Vector3 p00 = u * GizmoPlanar.PlaneHandleMin + v * GizmoPlanar.PlaneHandleMin;
+                Vector3 p10 = u * GizmoPlanar.PlaneHandleMax + v * GizmoPlanar.PlaneHandleMin;
+                Vector3 p11 = u * GizmoPlanar.PlaneHandleMax + v * GizmoPlanar.PlaneHandleMax;
+                Vector3 p01 = u * GizmoPlanar.PlaneHandleMin + v * GizmoPlanar.PlaneHandleMax;
+                bool active = activePlane == plane;
+                OverlayColor baseColor = active ? ActiveColor : AxisColors[(int)normalAxis];
+                OverlayColor fillColor = new(baseColor.R, baseColor.G, baseColor.B, active ? 0.55f : 0.32f);
+                triangles.Add(new OverlayTriangle(p00, p10, p11, fillColor, OverlayDepth.OnTop));
+                triangles.Add(new OverlayTriangle(p00, p11, p01, fillColor, OverlayDepth.OnTop));
+                segments.Add(new OverlaySegment(p10, p11, baseColor, OverlayDepth.OnTop, 1.5f));
+                segments.Add(new OverlaySegment(p01, p11, baseColor, OverlayDepth.OnTop, 1.5f));
             }
         }
         return new OverlayGroup(new OverlayAnchor(position, HandlePixels), segments, triangles, points);
@@ -139,10 +168,14 @@ public static class GizmoOverlay
     }
 
     public static OverlayGroup GroupHandle(Vector3 pivot, GizmoMode mode, GizmoAxis? active) =>
+        GroupHandle(pivot, mode, active, activePlane: null, showPlanes: false);
+
+    public static OverlayGroup GroupHandle(Vector3 pivot, GizmoMode mode, GizmoAxis? active,
+        GizmoPlane? activePlane, bool showPlanes) =>
         mode == GizmoMode.Scale
             ? OverlayGroup.World(points: new[] { new OverlayPoint(pivot, active is null ? MarkerColor : ActiveColor,
                 OverlayDepth.OnTop, 14) })
-            : ModeGizmo(pivot, mode, Axes, active is GizmoAxis axis ? (int)axis : null);
+            : ModeGizmo(pivot, mode, Axes, active is GizmoAxis axis ? (int)axis : null, activePlane, showPlanes);
 
     private static readonly OverlayColor SelectedMarkerColor = new(0.32f, 0.66f, 1f, 1f);
 

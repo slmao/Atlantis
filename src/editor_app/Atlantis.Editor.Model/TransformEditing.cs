@@ -60,15 +60,20 @@ public sealed class TransformAxisScrub
 
     public static float FineSensitivity(string path) => BaseSensitivity(path) * 0.1f;
 
-    public static float SnapStep(string path) => path switch
+    public static float SnapStep(string path) => SnapStep(path, GizmoSnapSettings.Default);
+
+    public static float SnapStep(string path, GizmoSnapSettings settings) => path switch
     {
-        PositionPath => Gizmo.TranslateSnap,
-        RotationPath => Gizmo.RotateSnapRadians,
-        ScalePath => Gizmo.ScaleSnap,
+        PositionPath => settings.StepFor(GizmoMode.Translate),
+        RotationPath => settings.StepFor(GizmoMode.Rotate),
+        ScalePath => settings.StepFor(GizmoMode.Scale),
         _ => 0.1f,
     };
 
-    public AxisScrubUpdate Update(double pointerX, bool fine, bool snap)
+    public AxisScrubUpdate Update(double pointerX, bool fine, bool snap) =>
+        Update(pointerX, fine, snap, GizmoSnapSettings.Default);
+
+    public AxisScrubUpdate Update(double pointerX, bool fine, bool snap, GizmoSnapSettings snapSettings)
     {
         if (!double.IsFinite(pointerX))
             return new(false, false, CurrentVector, CurrentLocal);
@@ -87,7 +92,7 @@ public sealed class TransformAxisScrub
         float value = startAxis + (float)(dx * sensitivity);
         if (snap)
         {
-            float step = SnapStep(FieldPath);
+            float step = SnapStep(FieldPath, snapSettings);
             value = MathF.Round(value / step) * step;
             if (FieldPath == ScalePath && MathF.Abs(value) < step * 0.5f)
                 value = startAxis < 0.0f ? -step : step;
