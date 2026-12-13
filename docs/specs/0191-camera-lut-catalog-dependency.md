@@ -1,10 +1,10 @@
 # Spec 0191 — Camera LUT dependencies in cooked catalogs
 
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Codex, at the maintainer's request
 - **Created:** 2026-12-13
 - **Related Plan:** [Plan 0191](../plans/0191-camera-lut-catalog-dependency.md)
-- **Approval:** Pending joint review
+- **Approval:** 2026-12-13, [joint review](../plans/0191-camera-lut-catalog-dependency.md)
 - **Related ADR:** [ADR 0232](../adr/0232-camera-lut-catalog-dependency.md)
 
 ## Summary

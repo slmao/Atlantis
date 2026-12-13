@@ -187,6 +187,9 @@ struct AssembledAssetCatalog {
 
 // Reads every fragment and each record's metadata sidecar, checks the whole
 // set, and returns the catalog and closure texts for the caller to write.
+// Direct scene-to-texture edges also require a matching cooked camera
+// reference and a validated standalone LUT (ADR-0232). Only those candidate
+// edges require reading artifacts.
 // A closure is the scene's record plus its transitive dependencies, located
 // relative to the closure file's own directory.
 [[nodiscard]] atlantis::Result<AssembledAssetCatalog, AssetCatalogAssemblyFailure> assembleAssetCatalog(

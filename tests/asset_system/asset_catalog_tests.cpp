@@ -1,10 +1,14 @@
 #include <atlantis/asset_system/asset_catalog.h>
 
 #include <atlantis/asset_system/asset_metadata.h>
+#include <atlantis/asset_system/cook_scene.h>
+#include <atlantis/asset_system/cook_texture.h>
 #include <atlantis/asset_system/material_metadata.h>
 #include <atlantis/asset_system/mesh_artifact.h>
 #include <atlantis/asset_system/scene_artifact.h>
 #include <atlantis/asset_system/scene_metadata.h>
+#include <atlantis/asset_system/scene_source.h>
+#include <atlantis/asset_system/texture_artifact.h>
 #include <atlantis/asset_system/texture_metadata.h>
 
 #include <catch2/catch_test_macros.hpp>
@@ -175,6 +179,39 @@ struct Build {
     return assemble(source);
   }
 };
+
+void addTable(Build& build, const std::string& key) {
+  auto record = makeRecord(build.dir, CatalogAssetType::Texture, key);
+  record.artifactSchema = kLookLutTextureArtifactSchemaVersion;
+  std::string cube = "LUT_3D_SIZE 33\n";
+  for (std::size_t i = 0; i < kLookLutSize * kLookLutSize * kLookLutSize; ++i) cube += "0 0 0\n";
+  REQUIRE(cookLookLut(cube, key, record.guid, record.artifact, record.metadata).isOk());
+  build.sourceEntries.push_back({record.guid, record.type, CatalogRoot::Assets, key});
+  build.declarations.push_back({record.type, CatalogRoot::Assets, key});
+  build.records.push_back(record);
+}
+
+void cookCamera(AssetCatalogRecord& scene, const std::string& reference, bool dof = false, bool coverage = false) {
+  scene.artifactSchema = coverage ? kSceneShadowCoverageArtifactSchemaVersion
+                                 : dof ? kSceneDepthOfFieldArtifactSchemaVersion : kSceneLookLutArtifactSchemaVersion;
+  scene.sourceSchema = coverage ? kSceneShadowCoverageSourceVersion
+                               : dof ? kSceneDepthOfFieldSourceVersion : kSceneLookLutSourceVersion;
+  std::string text = "atlantis_scene_source_version: " + std::to_string(*scene.sourceSchema) +
+                     "\nnode_count: " + (coverage ? "2" : "1") +
+                     "\nactive_camera: 1\n"
+                     "node: node_id=1 guid=00470047-0000-4000-8000-000000000001 parent=none position=0 0 0 "
+                     "rotation=0 0 0 scale=1 1 1 camera_fov_y=1 camera_near_z=0.1 camera_far_z=100 "
+                     "camera_exposure_ev=0" + reference;
+  if (dof) text += " depth_of_field=on 6 0.15 1.32";
+  text += "\n";
+  if (coverage) {
+    text += "node: node_id=2 guid=00470047-0000-4000-8000-000000000002 parent=none position=0 0 0 "
+            "rotation=0 0 0 scale=1 1 1 light=directional color=1 1 1 intensity=1 shadow_width=32\n";
+  }
+  const auto cooked = cookSceneSource(text, scene.guid);
+  REQUIRE(cooked.isOk());
+  REQUIRE(writeCookedScene(cooked.value(), scene.artifact, scene.metadata).isOk());
+}
 
 void requireFailure(const atlantis::Result<AssembledAssetCatalog, AssetCatalogAssemblyFailure>& result,
                     AssetCatalogAssemblyError expected) {
@@ -618,4 +655,84 @@ TEST_CASE("parseAssetCatalog fails with AssetIdMismatch when asset_id is not the
   AssetCatalogRecord record = relativeRecord("a");
   record.assetId ^= 1;
   requireCatalogError(parseAssetCatalog(catalogTextOf({record}), "dir"), AssetCatalogError::AssetIdMismatch);
+}
+
+TEST_CASE("A camera LUT survives assembly in each supported scene schema", "[asset_system][asset_catalog][camera_lut]") {
+  const TempDirGuard dir("camera_lut");
+  Build build(dir.path);
+  addTable(build, "look.cube");
+  auto& scene = build.byKey("scene");
+  const auto table = guidOf("look.cube");
+  scene.dependencies = {table};
+  const std::string reference = " look_lut=" + toString(table) + " 0";
+  SECTION("LUT only") { cookCamera(scene, reference); }
+  SECTION("with depth of field") { cookCamera(scene, reference, true); }
+  SECTION("with depth of field and shadow coverage") { cookCamera(scene, reference, true, true); }
+  REQUIRE(build.assemble().isOk());
+}
+
+TEST_CASE("A scene texture edge requires a matching cooked camera and LUT", "[asset_system][asset_catalog][camera_lut]") {
+  const TempDirGuard dir("invalid_camera_lut");
+  Build build(dir.path);
+  addTable(build, "look.cube");
+  auto& scene = build.byKey("scene");
+  auto& table = build.byKey("look.cube");
+  scene.dependencies = {table.guid};
+  cookCamera(scene, " look_lut=" + toString(table.guid) + " 1");
+
+  SECTION("another LUT is referenced") { cookCamera(scene, " look_lut=" + toString(guidOf("other.cube")) + " 1"); }
+  SECTION("LUT settings without an asset") { cookCamera(scene, " look_lut=none 1"); }
+  SECTION("no reference in a later scene schema") { cookCamera(scene, "", true); }
+  SECTION("unsupported source and artifact pair") { scene.sourceSchema = kSceneDepthOfFieldSourceVersion; }
+  SECTION("supported pair disagrees with the payload") {
+    scene.sourceSchema = kSceneDepthOfFieldSourceVersion;
+    scene.artifactSchema = kSceneDepthOfFieldArtifactSchemaVersion;
+  }
+  SECTION("texture has a source schema") { table.sourceSchema = 1; }
+  SECTION("texture record has a different schema") { table.artifactSchema = 1; }
+  SECTION("derived texture") { table.source.subKey = "image"; }
+  SECTION("wrong registered type") { build.sourceEntries.back().type = CatalogAssetType::Mesh; }
+  SECTION("wrong registered GUID") { build.sourceEntries.back().guid = guidOf("other.cube"); }
+  SECTION("wrong registered path") { build.sourceEntries.back().path = "unrelated.cube"; }
+  SECTION("wrong registered root") { build.sourceEntries.back().root = CatalogRoot::Content; }
+  SECTION("non-cube source") {
+    table.source.path = build.sourceEntries.back().path = build.declarations.back().path = "ordinary.png";
+  }
+  SECTION("ordinary RGBA payload with a LUT record") {
+    const std::uint8_t pixel[] = {0, 0, 0, 255};
+    REQUIRE(cookTexture(pixel, 1, 1, 4, TextureColorSpace::Unorm, table.source.path, table.guid,
+                        table.artifact, table.metadata).isOk());
+  }
+  SECTION("corrupt scene") { writeText(scene.artifact, "short"); }
+  SECTION("corrupt table") { writeText(table.artifact, "short"); }
+
+  const auto result = build.assemble();
+  requireFailure(result, AssetCatalogAssemblyError::DependencyTypeMismatch);
+  CHECK(result.error().subject == toString(scene.guid) + " -> " + toString(table.guid));
+}
+
+TEST_CASE("Shared LUT validation never substitutes for camera ownership", "[asset_system][asset_catalog][camera_lut]") {
+  const TempDirGuard dir("shared_camera_lut");
+  Build build(dir.path);
+  addTable(build, "look.cube");
+  const auto table = guidOf("look.cube");
+  build.records.push_back(makeRecord(dir.path, CatalogAssetType::Scene, "second", {table}));
+  build.sourceEntries.push_back({guidOf("second"), CatalogAssetType::Scene, CatalogRoot::Assets, "second"});
+  build.declarations.push_back({CatalogAssetType::Scene, CatalogRoot::Assets, "second"});
+  auto& first = build.byKey("scene");
+  auto& second = build.byKey("second");
+  first.dependencies = {table};
+  const std::string reference = " look_lut=" + toString(table) + " 1";
+  cookCamera(first, reference);
+  cookCamera(second, reference);
+  REQUIRE(build.assemble().isOk());
+
+  auto& later = first.guid < second.guid ? second : first;
+  cookCamera(later, "", true);
+  const auto result = build.assemble();
+  requireFailure(result, AssetCatalogAssemblyError::DependencyTypeMismatch);
+  CHECK(result.error().subject == toString(later.guid) + " -> " + toString(table));
+
+  writeText(build.byKey("look.cube").metadata, sidecarText(CatalogAssetType::Texture, guidOf("wrong")));
+  requireFailure(build.assemble(), AssetCatalogAssemblyError::SidecarGuidMismatch);
 }
