@@ -41,6 +41,8 @@ constexpr std::string_view kDepthOfFieldVersionLine = "atlantis_scene_source_ver
 constexpr std::string_view kDepthOfFieldPrefix = "depth_of_field=";
 constexpr std::string_view kLookLutPrefix = "look_lut=";
 constexpr std::string_view kScreenSpaceDiffuseGiPrefix = "screen_space_diffuse_gi=";
+constexpr std::string_view kShadowCoverageVersionLine = "atlantis_scene_source_version: 21";
+constexpr std::string_view kShadowWidthPrefix = "shadow_width=";
 constexpr std::string_view kShadowDepthOffsetVersionLine = "atlantis_scene_source_version: 15";
 constexpr std::string_view kShadowDepthOffsetPrefix = "shadow_depth_offset=";
 constexpr std::string_view kShadowGradeVersionLine = "atlantis_scene_source_version: 14";
@@ -213,12 +215,14 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
                                   lines[lineIndex] != kTemporalAntialiasingVersionLine &&
                                   lines[lineIndex] != kScreenSpaceDiffuseGiVersionLine &&
                                   lines[lineIndex] != kLookLutVersionLine &&
-                                  lines[lineIndex] != kDepthOfFieldVersionLine)) {
+                                  lines[lineIndex] != kDepthOfFieldVersionLine &&
+                                  lines[lineIndex] != kShadowCoverageVersionLine)) {
     return ResultT::Err(SceneSourceParseError::UnknownSourceVersion);
   }
   const bool legacy = lines[lineIndex] == kLegacyVersionLine;
   const bool hasEnvironment = lines[lineIndex] == kEnvironmentVersionLine;
-  const bool supportsDepthOfField = lines[lineIndex] == kDepthOfFieldVersionLine;
+  const bool supportsShadowCoverage = lines[lineIndex] == kShadowCoverageVersionLine;
+  const bool supportsDepthOfField = supportsShadowCoverage || lines[lineIndex] == kDepthOfFieldVersionLine;
   const bool supportsLookLut = supportsDepthOfField || lines[lineIndex] == kLookLutVersionLine;
   const bool supportsScreenSpaceDiffuseGi = supportsLookLut || lines[lineIndex] == kScreenSpaceDiffuseGiVersionLine;
   const bool supportsTemporalAntialiasing = supportsScreenSpaceDiffuseGi || lines[lineIndex] == kTemporalAntialiasingVersionLine;
@@ -584,18 +588,26 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
       } else {
         return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
       }
-      // Point lights require range, followed by the optional v12 mark.
-      if (kindToken == kDirectionalToken && tokens.size() != 16) {
-        if (!supportsShadowDepthOffset || tokens.size() != 17 ||
-            !consumePrefixedFloat(tokens[16], kShadowDepthOffsetPrefix, light.shadowDepthOffset) ||
-            !isValidDirectionalShadowDepthOffset(light.shadowDepthOffset, true)) {
-          return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
+      if (light.kind == DecodedLightKind::Directional) {
+        std::size_t next = 16;
+        if (supportsShadowDepthOffset && next < tokens.size() && tokens[next].starts_with(kShadowDepthOffsetPrefix)) {
+          if (!consumePrefixedFloat(tokens[next++], kShadowDepthOffsetPrefix, light.shadowDepthOffset) ||
+              !isValidDirectionalShadowDepthOffset(light.shadowDepthOffset, true) ||
+              (!supportsShadowCoverage && light.shadowDepthOffset > kLegacyMaxDirectionalShadowDepthOffset))
+            return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
         }
+        if (supportsShadowCoverage && next < tokens.size()) {
+          if (!consumePrefixedFloat(tokens[next++], kShadowWidthPrefix, light.shadowWidth) ||
+              !isValidDirectionalShadowWidth(light.shadowWidth, true))
+            return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
+        }
+        if (next != tokens.size()) return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
       }
+      // Point lights require range, followed by the optional v12 mark.
       if (kindToken == kPointToken && tokens.size() < 17) {
         return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
       }
-      if (tokens.size() == 18) {
+      if (kindToken == kPointToken && tokens.size() == 18) {
         if (tokens[17] != kLocalShadowToken) return ResultT::Err(SceneSourceParseError::InvalidLocalShadowSelection);
         light.castLocalShadow = true;
       }
@@ -735,7 +747,9 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
 
 std::string serializeSceneSource(const ParsedSceneSource& source) {
   std::string out;
-  if (std::ranges::any_of(source.nodes, [](const auto& node) { return node.camera && !node.camera->depthOfField.isDefault(); }))
+  if (std::ranges::any_of(source.nodes, [](const auto& node) { return node.light && node.light->needsShadowCoverageVersion(); }))
+    out += kShadowCoverageVersionLine;
+  else if (std::ranges::any_of(source.nodes, [](const auto& node) { return node.camera && !node.camera->depthOfField.isDefault(); }))
     out += kDepthOfFieldVersionLine;
   else if (std::ranges::any_of(source.nodes, [](const auto& node) { return node.camera && node.camera->hasLookLutSettings(); }))
     out += kLookLutVersionLine;
@@ -879,6 +893,10 @@ std::string serializeSceneSource(const ParsedSceneSource& source) {
       if (node.light->shadowDepthOffset != 0.0f) {
         out += ' ';
         out += std::string(kShadowDepthOffsetPrefix) + formatFloat(node.light->shadowDepthOffset);
+      }
+      if (node.light->shadowWidth != kDefaultDirectionalShadowWidth) {
+        out += ' ';
+        out += std::string(kShadowWidthPrefix) + formatFloat(node.light->shadowWidth);
       }
       if (node.light->castLocalShadow) {
         out += ' ';

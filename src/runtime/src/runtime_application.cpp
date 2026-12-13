@@ -1979,7 +1979,7 @@ bool RuntimeApplication::prepareLocalShadowPipelines(std::span<DrawItem> items, 
 
 namespace {
 std::uint64_t temporalContent(std::span<const renderer::DrawItem> draws, const FrameLightingData& lights,
-                              float shadowOffset, const FogData& fog) {
+                              float shadowOffset, float shadowWidth, const FogData& fog) {
   std::uint64_t digest = 14695981039346656037ULL;
   const auto mix = [&](std::uint64_t value) { digest = (digest ^ value) * 1099511628211ULL; };
   for (const auto& draw : draws) {
@@ -1990,6 +1990,7 @@ std::uint64_t temporalContent(std::span<const renderer::DrawItem> draws, const F
   for (const auto byte : std::as_bytes(std::span(&lights, 1))) mix(std::to_integer<unsigned>(byte));
   for (const auto byte : std::as_bytes(std::span(&fog, 1))) mix(std::to_integer<unsigned>(byte));
   mix(std::bit_cast<std::uint32_t>(shadowOffset));
+  mix(std::bit_cast<std::uint32_t>(shadowWidth));
   return digest;
 }
 } // namespace
@@ -3009,7 +3010,8 @@ void RuntimeApplication::runFrame() {
   // world has no hierarchy).
   const std::vector<LightExtractionInput> lightInputs = collectLights(*scene_, localShadowLight_);
   float shadowDepthOffset = 0.0f;
-  const auto lightingResult = extractFrameLightingData(lightInputs, &shadowDepthOffset);
+  float shadowWidth = 16.0f;
+  const auto lightingResult = extractFrameLightingData(lightInputs, &shadowDepthOffset, &shadowWidth);
   if (lightingResult.isErr()) {
     // extractFrameLightingData()'s own two real failure modes are not
     // the same kind of thing, precisely: (1) Err(DegenerateLightDirection)
@@ -3098,7 +3100,7 @@ void RuntimeApplication::runFrame() {
   if (hasDirectionalLight) {
     const auto& gpuDirection = lightingResult.value().directionalLights[0].direction;
     const CameraMatrices lightSpaceMatrices =
-        computeShadowLightSpaceMatrices(Vec3{gpuDirection[0], gpuDirection[1], gpuDirection[2]}, shadowDepthOffset);
+        computeShadowLightSpaceMatrices(Vec3{gpuDirection[0], gpuDirection[1], gpuDirection[2]}, shadowDepthOffset, shadowWidth);
     lightSpaceView = lightSpaceMatrices.view;
     lightSpaceProjection = lightSpaceMatrices.projection;
   }
@@ -3430,7 +3432,7 @@ void RuntimeApplication::runFrame() {
 #endif
     }
     if (ready) {
-      content = temporalContent(drawItems, frameLighting, shadowDepthOffset, *fogData);
+      content = temporalContent(drawItems, frameLighting, shadowDepthOffset, shadowWidth, *fogData);
       if (temporal_.scene != sceneGeneration_ || temporal_.entity != activeCameraEntity_ ||
           temporal_.source != temporalSource || temporal_.previousProjection != beautyCamera.projection ||
           temporal_.content != content || environmentCandidate.has_value() ||

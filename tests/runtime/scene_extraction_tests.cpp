@@ -347,6 +347,47 @@ TEST_CASE("light extraction reads the selected directional offset with a zero de
   CHECK(offset == 0.0f);
   REQUIRE(extractFrameLightingData({point, sun}, &offset).isOk());
   CHECK(offset == 1.5f);
+  const LightExtractionInput wide{Light{.shadowDepthOffset = 8.0f, .shadowWidth = 32.0f}, identityMatrix()};
+  float width = -1.0f;
+  REQUIRE(extractFrameLightingData({point, wide}, &offset, &width).isOk());
+  CHECK(offset == 8.0f);
+  CHECK(width == 32.0f);
+  REQUIRE(extractFrameLightingData({point}, &offset, &width).isOk());
+  CHECK(offset == 0.0f);
+  CHECK(width == 16.0f);
+}
+
+TEST_CASE("legacy directional projections keep the original float representation",
+          "[runtime][scene_extraction][shadow]") {
+  for (const float offset : {0.0f, 0.625f, 1.5f}) {
+    const auto actual = computeShadowLightSpaceMatrices(p10CheckOneDirection(), offset, 16.0f);
+    Mat4 previous{};
+    previous[0] = 1.0f / 8.0f;
+    previous[5] = -1.0f / 8.0f;
+    previous[10] = -1.0f / (30.0f - 0.1f);
+    previous[14] = (offset - 0.1f) / (30.0f - 0.1f);
+    previous[15] = 1.0f;
+    CHECK(std::memcmp(&actual.projection, &previous, sizeof(previous)) == 0);
+  }
+}
+
+TEST_CASE("directional shadow width and sunward reach are independent", "[runtime][scene_extraction][shadow]") {
+  const auto dir = p10CheckOneDirection();
+  const auto original = computeShadowLightSpaceMatrices(dir);
+  const auto wide = computeShadowLightSpaceMatrices(dir, 0.0f, 32.0f);
+  const auto shifted = computeShadowLightSpaceMatrices(dir, 8.0f, 32.0f);
+  CHECK(wide.view == original.view);
+  CHECK(shifted.view == original.view);
+  CHECK(wide.projection[0] == 0.0625f);
+  CHECK(wide.projection[5] == -0.0625f);
+  for (std::size_t i = 0; i < original.projection.size(); ++i) {
+    if (i != 0 && i != 5) CHECK(wide.projection[i] == original.projection[i]);
+    if (i != 14) CHECK(shifted.projection[i] == wide.projection[i]);
+  }
+  const float delta = shifted.projection[14] - wide.projection[14];
+  CHECK(std::abs(delta - 8.0f / 29.9f) < kEpsilon);
+  CHECK(-4.087f / 29.9f + delta > 0.0f);
+  CHECK(1.0f - 7.0f / 29.9f + delta > 1.0f);
 }
 
 // P10's own hand-computed key output values for its own fixed check-1
@@ -554,11 +595,16 @@ TEST_CASE("extractFrameLightingData(): a second Directional light fails fast via
   Light first;
   first.kind = LightKind::Directional;
   first.intensity = 1.0f;
+  first.shadowWidth = 23.0f;
+  first.shadowDepthOffset = 2.5f;
   Light second;
   second.kind = LightKind::Directional;
   second.intensity = 99.0f;
 
-  const auto result = extractFrameLightingData({LightExtractionInput{first, identity}, LightExtractionInput{second, identity}});
+  float offset = 0.0f;
+  float width = 0.0f;
+  const auto result = extractFrameLightingData(
+      {LightExtractionInput{first, identity}, LightExtractionInput{second, identity}}, &offset, &width);
 
   atlantis::assertions::setFailureHandler(std::move(previous));
 
@@ -566,6 +612,8 @@ TEST_CASE("extractFrameLightingData(): a second Directional light fails fast via
   REQUIRE(result.isOk());
   // The first, valid Directional light's own values are unmodified by
   // the rejected second entry.
+  CHECK(width == 23.0f);
+  CHECK(offset == 2.5f);
   REQUIRE(result.value().directionalLightCount == 1);
   REQUIRE(std::abs(result.value().directionalLights[0].intensity - 1.0f) < kEpsilon);
 }

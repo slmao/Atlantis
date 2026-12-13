@@ -91,6 +91,8 @@ atlantis::Result<ValidatedSceneData, SceneArtifactDecodeError> decodeScene(const
         return node.camera && node.camera->hasLookLutSettings();
       }), std::ranges::any_of(decodedArtifact.nodes, [](const auto& node) {
         return node.camera && !node.camera->depthOfField.isDefault();
+      }), std::ranges::any_of(decodedArtifact.nodes, [](const auto& node) {
+        return node.light && node.light->needsShadowCoverageVersion();
       }));
   if (metadata.schemaVersion != schema ||
       metadata.nodeCount != decodedArtifact.nodes.size()) {

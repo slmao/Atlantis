@@ -6602,7 +6602,7 @@ public sealed partial class MainWindow : Window
             foreach (InspectorField field in fields)
             {
                 if (field.Path == "Light.castLocalShadow" && !pointLight ||
-                    field.Path == "Light.shadowDepthOffset" && pointLight)
+                    pointLight && field.Path is ("Light.shadowDepthOffset" or "Light.shadowWidth"))
                     continue;
                 body.Children.Add(FieldRow(field, referenceDetails));
             }
@@ -6797,6 +6797,7 @@ public sealed partial class MainWindow : Window
             "Renderable.materialAsset" => "Material",
             "Light.castLocalShadow" => "Cast Local Shadow",
             "Light.shadowDepthOffset" => "Shadow Depth Offset (m)",
+            "Light.shadowWidth" => "Shadow Width (m)",
             "Renderable.planarReflection" => "Planar Reflection",
             "Camera.ambientOcclusion" => "Ambient Occlusion",
             "Camera.temporalAntialiasing" => "Temporal Antialiasing",

@@ -97,6 +97,8 @@ public static class SceneObjectPresets
             }
             if (lightType?.Fields.Any(f => f.Name == "shadowDepthOffset") == true)
                 Float("Light.shadowDepthOffset", 0);
+            if (lightType?.Fields.Any(f => f.Name == "shadowWidth") == true)
+                Float("Light.shadowWidth", 16);
         }
         else if (Mesh(preset) is AssetGuid mesh)
         {

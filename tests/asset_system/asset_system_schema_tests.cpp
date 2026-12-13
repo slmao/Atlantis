@@ -196,7 +196,8 @@ TEST_CASE("asset system schema: listing order and table check", "[asset_system][
     CHECK(schema[i].name == kExpected[i]);
     const auto name = schema[i].name;
     const auto version = name == "asset_system::scene::Camera" ? 5U :
-        (name == "asset_system::scene::Renderable" || name == "asset_system::scene::Light") ? 2U : 1U;
+        name == "asset_system::scene::Light" ? 3U :
+        name == "asset_system::scene::Renderable" ? 2U : 1U;
     CHECK(schema[i].schemaVersion == version);
   }
   CHECK(atlantis::schema::isWellFormed(schema));

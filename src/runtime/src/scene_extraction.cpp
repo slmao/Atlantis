@@ -157,16 +157,15 @@ atlantis::Result<CameraMatrices, SceneExtractionError> extractCameraMatrices(con
 
 namespace {
 
-// P4's own fixed orthographic shadow volume: center (0,0,0), half-extent
-// 8.0 world units, near 0.1, far 30.0 -- applied uniformly, never
-// scene-fitted.
-constexpr float kShadowOrthographicHalfExtent = 8.0f;
+// The directional light sets the width of the origin-centered square.
+// The sunward offset shifts both depth planes together, preserving the
+// original span and the default 0.1 to 30.0 interval.
 constexpr float kShadowNearZ = 0.1f;
 constexpr float kShadowFarZ = 30.0f;
 
 }  // namespace
 
-CameraMatrices computeShadowLightSpaceMatrices(const Vec3& direction, float depthOffset) {
+CameraMatrices computeShadowLightSpaceMatrices(const Vec3& direction, float depthOffset, float width) {
   // P11: a deliberate, disclosed new choice, not a reuse of
   // lookAtMatrix()'s own hardcoded world-up -- fail-fast (as
   // extractCameraMatrices() above does for a degenerate camera basis)
@@ -208,8 +207,8 @@ CameraMatrices computeShadowLightSpaceMatrices(const Vec3& direction, float dept
   // applied to a fixed, symmetric orthographic volume instead of a
   // perspective frustum.
   result.projection = Mat4{};
-  result.projection[0] = 1.0f / kShadowOrthographicHalfExtent;
-  result.projection[5] = -1.0f / kShadowOrthographicHalfExtent;
+  result.projection[0] = 2.0f / width;
+  result.projection[5] = -2.0f / width;
   result.projection[10] = -1.0f / (kShadowFarZ - kShadowNearZ);
   result.projection[14] = (depthOffset - kShadowNearZ) / (kShadowFarZ - kShadowNearZ);
   result.projection[15] = 1.0f;
@@ -273,9 +272,10 @@ atlantis::Result<std::monostate, SceneExtractionError> resolveMaterialAsset(
 // both Debug and Release, before either fixed-size array could ever be
 // written past.
 atlantis::Result<FrameLightingData, SceneExtractionError> extractFrameLightingData(
-    const std::vector<LightExtractionInput>& lights, float* directionalShadowDepthOffset) {
+    const std::vector<LightExtractionInput>& lights, float* directionalShadowDepthOffset, float* directionalShadowWidth) {
   FrameLightingData data{};
   if (directionalShadowDepthOffset) *directionalShadowDepthOffset = 0.0f;
+  if (directionalShadowWidth) *directionalShadowWidth = 16.0f;
 
   for (const LightExtractionInput& input : lights) {
     if (input.light.kind == atlantis::world::LightKind::Directional) {
@@ -315,6 +315,7 @@ atlantis::Result<FrameLightingData, SceneExtractionError> extractFrameLightingDa
       gpu.color[2] = input.light.color.z;
       gpu.intensity = input.light.intensity;
       if (directionalShadowDepthOffset) *directionalShadowDepthOffset = input.light.shadowDepthOffset;
+      if (directionalShadowWidth) *directionalShadowWidth = input.light.shadowWidth;
       data.directionalLightCount = 1;
     } else {
       if (data.pointLightCount >= kMaxPointLights) {

@@ -216,7 +216,7 @@ TEST_CASE("world schema: Camera", "[world][schema]") {
 }
 
 TEST_CASE("world schema: Light and LightKind", "[world][schema]") {
-  [[maybe_unused]] const auto& [kind, color, intensity, range, shadowDepthOffset] = Light{};
+  [[maybe_unused]] const auto& [kind, color, intensity, range, shadowDepthOffset, shadowWidth] = Light{};
   const TypeDescriptor& type = requireType("world::Light");
   CHECK(type.fields.size() == 4);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Light, kind), kComponent);
