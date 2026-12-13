@@ -452,6 +452,13 @@ module, still the one minting code (ADR-0097 D1), called by the cooker and by
 the authoring session's `CreateNode` — and this module still depends on Core
 only.
 
+[Spec 0191](../specs/0191-camera-lut-catalog-dependency.md) and
+[ADR 0232](../adr/0232-camera-lut-catalog-dependency.md) allow a scene to
+depend directly on a registered standalone `.cube` texture. Assembly checks
+the cooked camera reference and LUT payload before building closures.
+Inactive cameras and zero-strength references retain their tables.
+Other scene-to-texture dependencies remain invalid.
+
 Since Spec 0049 it also owns the scene's semantic layer
 (`atlantis::asset_system::scene`, [ADR-0100](../adr/0100-scene-semantic-schema-layering-model-and-versioning.md)):
 the semantic component types, the authoring scene document, `sceneSchema()`
