@@ -167,6 +167,9 @@ public sealed partial class MainWindow
             ShowViewBookmarks, source: _viewBookmarks);
         view.Children.Add(new Separator());
         AddToggle(view, "Viewport guides", _viewportGuides);
+        view.Children.Add(new Separator());
+        AddMenuAction(view, "Capture RenderDoc Frame", CanTriggerRenderDocCapture, TriggerRenderDocCapture,
+            preserveFocus: true, source: _renderDocCapture);
 
         var window = MenuBody();
         AddMenuAction(window, "Hierarchy", () => _entities.IsEffectivelyEnabled, () => _entities.Focus());

@@ -274,6 +274,21 @@ TEST_CASE("atlantis: runtime pause, resume and step, with the frame data and ima
   CHECK(json.out.str() == envelope("runtime pause", R"({"paused":true})"));
 }
 
+TEST_CASE("atlantis: runtime capture-renderdoc reports NotAttached and settled capture path", "[cli][tree][runtime]") {
+  Cli json(true);
+  CHECK(json.run("runtime capture-renderdoc") == 4);
+  CHECK(json.out.str().find(R"("code":"NotAttached")") != std::string::npos);
+
+  json.runtime.renderDocAttached = true;
+  CHECK(json.run("runtime capture-renderdoc --output rdc-shot --title Bistro --with-overlay") == 0);
+  CHECK(json.out.str().find(R"("command":"runtime capture-renderdoc","ok":true)") != std::string::npos);
+  CHECK(json.out.str().find("_frame1.rdc") != std::string::npos);
+  REQUIRE(json.runtime.renderDocRequests.size() == 2);
+  CHECK(json.runtime.renderDocRequests.back().title == std::optional<std::string>{"Bistro"});
+  CHECK(json.runtime.renderDocRequests.back().withOverlay);
+  CHECK(json.run("runtime capture-renderdoc --bogus") == 2);
+}
+
 TEST_CASE("atlantis: errors -- the shape, --diagnostics=json on stderr, and exit codes", "[cli][tree][errors]") {
   Cli json(true, true);
   const std::string point(kPoint);

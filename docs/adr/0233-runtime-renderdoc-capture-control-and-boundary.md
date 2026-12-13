@@ -1,10 +1,10 @@
 # ADR 0233: Runtime RenderDoc Frame Capture Control & Zero-Link Boundary
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-13
 - **Deciders:** slmao
-- **Acceptance:** Pending (joint review of Spec 0192 + ADR 0233 + Plan 0192)
-- **Related Spec:** [Spec 0192](../specs/0192-editor-renderdoc-frame-capture.md) (`Draft`)
+- **Acceptance:** Accepted via joint design review [PR #551](https://github.com/slmao/Atlantis/pull/551) (`12556aa7`)
+- **Related Spec:** [Spec 0192](../specs/0192-editor-renderdoc-frame-capture.md) (`Approved`)
 - **Related ADR(s):**
   - Extends [ADR-0106](0106-attachable-runtime-transport-and-control.md) D3 (`RuntimeControl` surface)
   - Preserves [ADR-0001](0001-rhi-backend-independence.md) (backend-agnostic RHI),

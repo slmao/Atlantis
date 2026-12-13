@@ -15,6 +15,7 @@
 #include "asset_rebuild_host.h"
 #include "cli.h"
 #include "editor_attachment.h"
+#include "renderdoc_capture.h"
 #include "scene_save_as.h"
 
 #include <atlantis/cli/script_runner.h>
@@ -516,6 +517,9 @@ int main(int argc, char** argv) {
   // with the server: it decides before each frame whether the frame applies
   // commands, and completes steps after it. Declared after `app` (control,
   // then server) so the server goes first, then the control, then the app.
+  atlantis::runtime::RenderDocBridge renderDoc;
+  renderDoc.initializeAfterVulkanInit();
+
   std::unique_ptr<atlantis::runtime::RuntimeControlHost> control;
   std::unique_ptr<atlantis::remote::RemoteServer> server;
   std::filesystem::path sessionPath;
@@ -524,6 +528,15 @@ int main(int argc, char** argv) {
   // given.
   if (cliResult.listenPort.has_value() || cliResult.editor) {
     auto target = atlantis::runtime::RuntimeControlHost::forApplication(app);
+    target.renderDocAttached = [&renderDoc] { return renderDoc.available(); };
+    target.beginRenderDocCapture = [&renderDoc, &app](const atlantis::connection::RenderDocCaptureRequest& request) {
+      using E = atlantis::connection::RenderDocCaptureError;
+      using R = atlantis::Result<std::monostate, E>;
+      if (!app.windowHandle().has_value()) return R::Err(E::NotRendering);
+      return renderDoc.beginFrameCapture(request);
+    };
+    target.endRenderDocCapture = [&renderDoc] { return renderDoc.endFrameCapture(); };
+    target.discardRenderDocCapture = [&renderDoc] { renderDoc.discardFrameCapture(); };
     target.playtestView = [&app, &authoring](const atlantis::connection::PlaytestRequest& request,
                                            std::uint64_t owner) {
       namespace ac = atlantis::connection::authoring;

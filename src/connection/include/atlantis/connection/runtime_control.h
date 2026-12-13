@@ -46,6 +46,7 @@ struct RuntimeStatus {
   bool supportsGlassDiagnosticCapture = false;
   bool supportsMetallicEnvironmentDiagnosticCapture = false;
   bool supportsViewportRectanglePick = false;
+  bool renderDocAttached = false;
   friend bool operator==(const RuntimeStatus&, const RuntimeStatus&) = default;
 };
 
@@ -107,6 +108,46 @@ struct FrameReport {
   FrameData data;  // always (C1)
   std::optional<CapturedImage> image;  // when the request named a path (C2)
 };
+
+// Spec 0192 / ADR-0233 D1: single-frame RenderDoc capture request, report, and error vocabulary.
+struct RenderDocCaptureRequest {
+  std::optional<std::string> outputPathPrefix;
+  std::optional<std::string> title;
+  bool withOverlay = false;
+  friend bool operator==(const RenderDocCaptureRequest&, const RenderDocCaptureRequest&) = default;
+};
+
+struct RenderDocCaptureReport {
+  std::string path;
+  std::uint64_t frame = 0;
+  std::uint64_t sceneGeneration = 0;
+  friend bool operator==(const RenderDocCaptureReport&, const RenderDocCaptureReport&) = default;
+};
+
+enum class RenderDocCaptureError {
+  Unsupported,
+  NotAttached,
+  Busy,
+  InvalidRequest,
+  NotRendering,
+  CaptureFailed,
+  Stopped,
+};
+
+[[nodiscard]] constexpr std::string_view toString(RenderDocCaptureError error) noexcept {
+  switch (error) {
+    case RenderDocCaptureError::Unsupported: return "Unsupported";
+    case RenderDocCaptureError::NotAttached: return "NotAttached";
+    case RenderDocCaptureError::Busy: return "Busy";
+    case RenderDocCaptureError::InvalidRequest: return "InvalidRequest";
+    case RenderDocCaptureError::NotRendering: return "NotRendering";
+    case RenderDocCaptureError::CaptureFailed: return "CaptureFailed";
+    case RenderDocCaptureError::Stopped: return "Stopped";
+  }
+  return "(unrecognized RenderDocCaptureError)";
+}
+
+using RenderDocCaptureResult = atlantis::Result<RenderDocCaptureReport, RenderDocCaptureError>;
 
 // Spec 0064 / ADR-0128 D1: a camera to draw the Viewport from instead of the
 // scene's active camera -- the eye is column 3 of `worldMatrix` (column-major)
@@ -686,6 +727,14 @@ class RuntimeControl {
   // last of them, with its report (or why there is none). `done` runs on the
   // frame thread, between frames.
   virtual void step(StepRequest request, std::function<void(atlantis::Result<FrameReport, ControlError>)> done) = 0;
+  // Spec 0192 / ADR-0233 D1: captures one exact rendered frame into a RenderDoc
+  // .rdc file when RenderDoc is attached to the Runtime, calling `done` once on
+  // the frame thread between frames.
+  virtual void captureRenderDoc(RenderDocCaptureRequest request,
+                                std::function<void(RenderDocCaptureResult)> done) {
+    (void)request;
+    done(RenderDocCaptureResult::Err(RenderDocCaptureError::Unsupported));
+  }
   // Records with a sequence after `afterSequence`, at most `max` of them.
   [[nodiscard]] virtual DiagnosticBatch diagnostics(std::uint64_t afterSequence, std::size_t max) = 0;
 

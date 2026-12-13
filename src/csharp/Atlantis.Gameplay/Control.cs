@@ -20,6 +20,7 @@ public sealed record RuntimeStatus(bool Paused, ulong Frame, AssetGuid Scene, ul
     public bool SupportsGlassDiagnosticCapture { get; init; }
     public bool SupportsMetallicEnvironmentDiagnosticCapture { get; init; }
     public bool SupportsViewportRectanglePick { get; init; }
+    public bool RenderDocAttached { get; init; }
     public EffectiveSceneEnvironment? SceneEnvironment { get; init; }
 }
 
@@ -61,6 +62,27 @@ public enum ControlError
 
 /// <summary>A step's outcome: a report, or why there is none.</summary>
 public sealed record StepResult(FrameReport? Report, ControlError? Error)
+{
+    public bool IsOk => Report is not null;
+}
+
+/// <summary>Spec 0192 / ADR-0233 D1: single-frame RenderDoc capture request, report, and error vocabulary.</summary>
+public sealed record RenderDocCaptureRequest(string? OutputPathPrefix = null, string? Title = null, bool WithOverlay = false);
+
+public sealed record RenderDocCaptureReport(string Path, ulong Frame, ulong SceneGeneration);
+
+public enum RenderDocCaptureError
+{
+    Unsupported,
+    NotAttached,
+    Busy,
+    InvalidRequest,
+    NotRendering,
+    CaptureFailed,
+    Stopped,
+}
+
+public sealed record RenderDocCaptureResult(RenderDocCaptureReport? Report, RenderDocCaptureError? Error)
 {
     public bool IsOk => Report is not null;
 }

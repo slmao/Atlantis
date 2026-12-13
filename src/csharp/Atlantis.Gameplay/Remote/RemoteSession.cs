@@ -571,6 +571,28 @@ public sealed class RemoteControl
         return outcome.IsOk ? new StepResult(outcome.Value, null) : new StepResult(null, outcome.Error);
     }
 
+    /// <summary>Spec 0192 / ADR-0233 D1: captures one exact rendered frame into a RenderDoc .rdc file.</summary>
+    public RenderDocCaptureResult CaptureRenderDoc(RenderDocCaptureRequest? request = null)
+    {
+        const string method = "control.captureRenderDoc";
+        var response = _session.AwaitResponse(_session.Send(method,
+            JsonValue.NewObject().Set("request", Codec.Encode(request ?? new RenderDocCaptureRequest()))));
+        if (response.Find("error") is JsonValue error && response.Find("result") is null)
+        {
+            if (error.Find("code") is { IsString: true, AsString: "BadRequest" } &&
+                error.Find("message") is { IsString: true } msg &&
+                msg.AsString == "unknown method " + method)
+                return new RenderDocCaptureResult(null, RenderDocCaptureError.Unsupported);
+            return new RenderDocCaptureResult(null, RenderDocCaptureError.InvalidRequest);
+        }
+        if (response.Find("result") is not JsonValue result)
+            throw _session.Malformed(method);
+        Outcome<RenderDocCaptureReport, RenderDocCaptureError> outcome =
+            _session.InBand<RenderDocCaptureReport, RenderDocCaptureError>(
+                result, method, Codec.DecodeRenderDocCaptureReport, Codec.DecodeRenderDocCaptureError);
+        return outcome.IsOk ? new RenderDocCaptureResult(outcome.Value, null) : new RenderDocCaptureResult(null, outcome.Error);
+    }
+
     /// <summary>Diagnostics with a sequence after <paramref name="afterSequence"/>, at most <paramref name="max"/>.</summary>
     public DiagnosticBatch Diagnostics(ulong afterSequence, ulong max) =>
         Codec.DecodeDiagnosticBatch(_session.Call("control.diagnostics",

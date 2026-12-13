@@ -356,11 +356,18 @@ one per client within fixed limits (`InvalidRequest` over them, nothing
 changed). The Runtime draws the union of every client's overlay, and a client's
 overlay goes when it disconnects (Remote's server forms the union). A capture
 shows no overlay unless its step request asks (`withOverlay`), and then only the
-requester's own. See
+requester's own. Since Spec 0192 ([ADR-0233](docs/adr/0233-runtime-renderdoc-capture-control-and-boundary.md))
+`RuntimeStatus` carries `renderDocAttached` (omitted when `false`) and
+`RuntimeControl` carries frame-parked `captureRenderDoc` (`control.captureRenderDoc`,
+CLI `runtime capture-renderdoc`, C# SDK `ControlSession.CaptureRenderDoc`), backed
+by an executable-private zero-link Windows RenderDoc In-Application API bridge
+(`src/runtime/renderdoc_capture.*`, never linked into `atlantis_runtime_host`,
+zero RHI/Vulkan Backend coupling). See
 [ADR-0106](docs/adr/0106-attachable-runtime-transport-and-control.md),
 [ADR-0128](docs/adr/0128-remote-viewport-camera-and-raycast.md),
-[ADR-0130](docs/adr/0130-authoring-access-interface-and-module-boundary.md) and
-[ADR-0132](docs/adr/0132-viewport-overlay-surface.md).
+[ADR-0130](docs/adr/0130-authoring-access-interface-and-module-boundary.md),
+[ADR-0132](docs/adr/0132-viewport-overlay-surface.md) and
+[ADR-0233](docs/adr/0233-runtime-renderdoc-capture-control-and-boundary.md).
 
 Atlantis Editor (Spec 0056, `Approved`) is one more ordinary client of a
 running Runtime: Hierarchy, a schema-generated Inspector, a Viewport and a

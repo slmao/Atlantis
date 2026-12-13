@@ -1129,6 +1129,56 @@ public sealed partial class EditorWorker : IDisposable
 
     private volatile bool _supportsMarquee;
     internal bool SupportsMarquee => _supportsMarquee;
+    private volatile bool _renderDocAttached;
+    public bool RenderDocAttached => _renderDocAttached;
+    private bool _renderDocCaptureQueued;
+
+    internal Task<bool> WaitRenderDocReady() => DocumentWork(session =>
+    {
+        bool attached = session.Control.Status().RenderDocAttached;
+        _renderDocAttached = attached;
+        return attached;
+    }, false);
+
+    internal bool CaptureRenderDoc(string? outputPathPrefix, string? title, bool withOverlay,
+        EditorCamera? restoreCamera,
+        Action<RenderDocCaptureResult?, string?> completed)
+    {
+        lock (_lock)
+        {
+            if (_stopping || _renderDocCaptureQueued) return false;
+            _renderDocCaptureQueued = true;
+            _work.Enqueue(session =>
+            {
+                RenderDocCaptureResult? outcome = null;
+                string? transportError = null;
+                try
+                {
+                    if (restoreCamera is not null)
+                    {
+                        session.Control.SetViewportCamera(SceneReader.ToViewportCamera(restoreCamera.Pose()));
+                        _confirmedEditorCamera = restoreCamera;
+                        _navigationUncertain = false;
+                        // Wait for one frame boundary so the Runtime renders with the restored camera before capture.
+                        _ = session.Control.Status();
+                    }
+                    outcome = session.Control.CaptureRenderDoc(
+                        new RenderDocCaptureRequest(outputPathPrefix, title, withOverlay));
+                }
+                catch (Exception e) when (e is GameplayException or IOException)
+                {
+                    transportError = e.Message;
+                }
+                finally
+                {
+                    lock (_lock) _renderDocCaptureQueued = false;
+                }
+                _post(() => completed(outcome, transportError));
+            });
+            Monitor.Pulse(_lock);
+            return true;
+        }
+    }
 
     internal MarqueeIntent? CaptureMarqueeIntent(ViewportRectangleRequest view, long camera, ulong selection)
     {
@@ -7312,7 +7362,9 @@ public sealed partial class EditorWorker : IDisposable
             _world = world;
             SceneSnapshot snapshot = SceneReader.Read(world);
             _navigationSceneCamera = snapshot.ScenePose;
-            _supportsMarquee = session.Control.Status().SupportsViewportRectanglePick;
+            var initialStatus = session.Control.Status();
+            _supportsMarquee = initialStatus.SupportsViewportRectanglePick;
+            _renderDocAttached = initialStatus.RenderDocAttached;
             _log.Write("connected: port " + _info.Port + ", " + snapshot.Entities.Count + " entities");
             _post(() => Connected?.Invoke(snapshot));
             ReadSceneNavigation(session, 0);

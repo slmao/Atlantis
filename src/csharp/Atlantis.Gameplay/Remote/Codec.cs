@@ -537,6 +537,7 @@ public static partial class Codec
         if (status.SupportsGlassDiagnosticCapture) value.Set("supportsGlassDiagnosticCapture", JsonValue.Bool(true));
         if (status.SupportsViewportRectanglePick) value.Set("supportsViewportRectanglePick", JsonValue.Bool(true));
         if (status.SupportsMetallicEnvironmentDiagnosticCapture) value.Set("supportsMetallicEnvironmentDiagnosticCapture", JsonValue.Bool(true));
+        if (status.RenderDocAttached) value.Set("renderDocAttached", JsonValue.Bool(true));
         return value;
     }
 
@@ -572,6 +573,7 @@ public static partial class Codec
             SupportsGlassDiagnosticCapture = value.Find("supportsGlassDiagnosticCapture") is { IsBool: true, AsBool: true },
             SupportsViewportRectanglePick = value.Find("supportsViewportRectanglePick") is { IsBool: true, AsBool: true },
             SupportsMetallicEnvironmentDiagnosticCapture = value.Find("supportsMetallicEnvironmentDiagnosticCapture") is { IsBool: true, AsBool: true },
+            RenderDocAttached = value.Find("renderDocAttached") is { IsBool: true, AsBool: true },
             SceneEnvironment = environment
         };
     }
@@ -968,6 +970,57 @@ public static partial class Codec
         JsonValue? withOverlay = value.Find("withOverlay");
         if (withOverlay is not null && !withOverlay.IsBool) return null;
         return new StepRequest((uint)n, image.IsString ? image.AsString : null, withOverlay?.AsBool ?? false);
+    }
+
+    public static JsonValue EncodeRenderDocCaptureError(RenderDocCaptureError error) =>
+        JsonValue.String(error.ToString());
+
+    public static RenderDocCaptureError? DecodeRenderDocCaptureError(JsonValue value) =>
+        DecodeName<RenderDocCaptureError>(value);
+
+    public static JsonValue Encode(RenderDocCaptureRequest request) =>
+        JsonValue.NewObject()
+            .Set("outputPathPrefix", request.OutputPathPrefix is string prefix ? JsonValue.String(prefix) : JsonValue.Null())
+            .Set("title", request.Title is string title ? JsonValue.String(title) : JsonValue.Null())
+            .Set("withOverlay", JsonValue.Bool(request.WithOverlay));
+
+    public static RenderDocCaptureRequest? DecodeRenderDocCaptureRequest(JsonValue value)
+    {
+        if (!value.IsObject) return null;
+        string? prefix = null;
+        if (value.Find("outputPathPrefix") is JsonValue p)
+        {
+            if (p.IsString) prefix = p.AsString;
+            else if (!p.IsNull) return null;
+        }
+        string? title = null;
+        if (value.Find("title") is JsonValue t)
+        {
+            if (t.IsString) title = t.AsString;
+            else if (!t.IsNull) return null;
+        }
+        bool withOverlay = false;
+        if (value.Find("withOverlay") is JsonValue o)
+        {
+            if (!o.IsBool) return null;
+            withOverlay = o.AsBool;
+        }
+        return new RenderDocCaptureRequest(prefix, title, withOverlay);
+    }
+
+    public static JsonValue Encode(RenderDocCaptureReport report) =>
+        JsonValue.NewObject()
+            .Set("path", JsonValue.String(report.Path))
+            .Set("frame", JsonValue.Number(report.Frame))
+            .Set("sceneGeneration", JsonValue.Number(report.SceneGeneration));
+
+    public static RenderDocCaptureReport? DecodeRenderDocCaptureReport(JsonValue value)
+    {
+        if (value.Find("path") is not { IsString: true } path || string.IsNullOrEmpty(path.AsString) ||
+            value.Find("frame") is not JsonValue f || DecodeUInt64(f) is not ulong frame ||
+            value.Find("sceneGeneration") is not JsonValue g || DecodeUInt64(g) is not ulong generation)
+            return null;
+        return new RenderDocCaptureReport(path.AsString, frame, generation);
     }
 
     public static JsonValue Encode(FrameData data)

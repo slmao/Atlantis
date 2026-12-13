@@ -114,10 +114,45 @@ void RuntimeControlHost::beforeFrame() {
   }
   const bool stepping = stepStarted_ && steps_.front().remaining > 0;
   target_.setCommandsHeld(paused_ && !stepping);
+
+  if (pendingRenderDoc_.has_value() && !renderDocStarted_) {
+    if (!pendingRenderDoc_->request.withOverlay && overlay_.has_value() && target_.setViewportOverlay) {
+      target_.setViewportOverlay(std::nullopt);
+      renderDocSuppressedOverlay_ = true;
+    }
+    auto started = target_.beginRenderDocCapture(pendingRenderDoc_->request);
+    if (started.isErr()) {
+      if (renderDocSuppressedOverlay_) {
+        if (target_.setViewportOverlay) target_.setViewportOverlay(overlay_);
+        renderDocSuppressedOverlay_ = false;
+      }
+      PendingRenderDoc failed = std::move(*pendingRenderDoc_);
+      pendingRenderDoc_.reset();
+      failed.done(connection::RenderDocCaptureResult::Err(started.error()));
+    } else {
+      renderDocStarted_ = true;
+    }
+  }
 }
 
 void RuntimeControlHost::afterFrame() {
   ++frame_;
+  if (renderDocStarted_ && pendingRenderDoc_.has_value()) {
+    renderDocStarted_ = false;
+    if (renderDocSuppressedOverlay_) {
+      if (target_.setViewportOverlay) target_.setViewportOverlay(overlay_);
+      renderDocSuppressedOverlay_ = false;
+    }
+    PendingRenderDoc finished = std::move(*pendingRenderDoc_);
+    pendingRenderDoc_.reset();
+    auto ended = target_.endRenderDocCapture();
+    if (ended.isErr()) {
+      finished.done(connection::RenderDocCaptureResult::Err(ended.error()));
+    } else {
+      finished.done(connection::RenderDocCaptureResult::Ok(connection::RenderDocCaptureReport{
+          std::move(ended.value()), frame_, target_.sceneGeneration ? target_.sceneGeneration() : 0}));
+    }
+  }
   if (!stepStarted_) return;
   PendingStep& current = steps_.front();
   if (--current.remaining > 0) return;
@@ -152,6 +187,20 @@ void RuntimeControlHost::stop() {
   steps_.clear();
   stepStarted_ = false;
   for (PendingStep& pending : waiting) pending.done(ResultT::Err(connection::ControlError::Stopped));
+
+  if (pendingRenderDoc_.has_value()) {
+    if (renderDocStarted_) {
+      renderDocStarted_ = false;
+      if (target_.discardRenderDocCapture) target_.discardRenderDocCapture();
+    }
+    if (renderDocSuppressedOverlay_) {
+      if (target_.setViewportOverlay) target_.setViewportOverlay(overlay_);
+      renderDocSuppressedOverlay_ = false;
+    }
+    PendingRenderDoc cancelled = std::move(*pendingRenderDoc_);
+    pendingRenderDoc_.reset();
+    cancelled.done(connection::RenderDocCaptureResult::Err(connection::RenderDocCaptureError::Stopped));
+  }
 }
 
 connection::RuntimeStatus RuntimeControlHost::status() {
@@ -166,7 +215,8 @@ connection::RuntimeStatus RuntimeControlHost::status() {
                                    static_cast<bool>(target_.pickGlassMaterialBinding) &&
                                        static_cast<bool>(target_.captureGlassDiagnostic),
                                    static_cast<bool>(target_.captureMetallicEnvironmentDiagnostic),
-                                   static_cast<bool>(target_.pickViewportRectangle)};
+                                   static_cast<bool>(target_.pickViewportRectangle),
+                                   target_.renderDocAttached ? target_.renderDocAttached() : false};
 }
 
 connection::DirectionalShadowDiagnosticResult RuntimeControlHost::captureDirectionalShadowDiagnostic(
@@ -223,6 +273,38 @@ void RuntimeControlHost::step(
     return;
   }
   steps_.push_back(PendingStep{std::move(request), std::move(done), 0});
+}
+
+void RuntimeControlHost::captureRenderDoc(connection::RenderDocCaptureRequest request,
+                                          std::function<void(connection::RenderDocCaptureResult)> done) {
+  using E = connection::RenderDocCaptureError;
+  using R = connection::RenderDocCaptureResult;
+  if (!target_.renderDocAttached || !target_.beginRenderDocCapture || !target_.endRenderDocCapture) {
+    done(R::Err(E::Unsupported));
+    return;
+  }
+  if (!target_.renderDocAttached()) {
+    done(R::Err(E::NotAttached));
+    return;
+  }
+  const auto validText = [](const std::optional<std::string>& text, bool allowEmpty) {
+    if (!text.has_value()) return true;
+    if (!allowEmpty && text->empty()) return false;
+    if (text->size() > 2048) return false;
+    for (const unsigned char ch : *text) {
+      if (ch < 0x20u || ch == 0x7Fu) return false;
+    }
+    return true;
+  };
+  if (!validText(request.outputPathPrefix, false) || !validText(request.title, true)) {
+    done(R::Err(E::InvalidRequest));
+    return;
+  }
+  if (pendingRenderDoc_.has_value()) {
+    done(R::Err(E::Busy));
+    return;
+  }
+  pendingRenderDoc_ = PendingRenderDoc{std::move(request), std::move(done)};
 }
 
 connection::DiagnosticBatch RuntimeControlHost::diagnostics(std::uint64_t afterSequence, std::size_t max) {
