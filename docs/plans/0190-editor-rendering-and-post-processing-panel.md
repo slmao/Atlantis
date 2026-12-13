@@ -1,9 +1,9 @@
 # Plan 0190 — Windows Editor Scene Rendering & Post Processing Settings Panel
 
 - **Spec:** [Spec 0190](../specs/0190-editor-rendering-and-post-processing-panel.md)
-- **Status:** Draft
+- **Status:** Approved (Design [PR #548](https://github.com/slmao/Atlantis/pull/548) merged as `1a15e09e`)
 - **Author:** Antigravity, at the maintainer's direction (2026-12-13)
-- **Joint Human Review:** Pending (J1–J5)
+- **Joint Human Review:** Approved (J1–J5, Design [PR #548](https://github.com/slmao/Atlantis/pull/548) merged as `1a15e09e`)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 Describe ordered changes, file scope, and verification. Keep complete source

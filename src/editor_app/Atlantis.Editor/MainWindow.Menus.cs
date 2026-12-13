@@ -102,6 +102,10 @@ public sealed partial class MainWindow
         ToolTip.SetTip(dropItem, "Drop selection onto surface below (End)");
 
         var scene = MenuBody();
+        AddMenuAction(scene, "Rendering & Post Processing",
+            () => Connected() && !PlaytestActive,
+            OpenRenderingAndPostProcessing, preserveFocus: true);
+        scene.Children.Add(new Separator());
         AddMenuAction(scene, "Use selected Camera as Play Start",
             () => Connected() && !PlaytestActive && SelectedPlaytestCamera() is not null,
             ChoosePlaytestStart, preserveFocus: true);
