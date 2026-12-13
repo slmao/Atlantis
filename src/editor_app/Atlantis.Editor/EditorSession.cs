@@ -391,13 +391,14 @@ public sealed partial class EditorWorker : IDisposable
     private bool _sceneObjectQueued;
     private int _queuedGizmoBegins;
     public bool DuplicateBatchAvailable => _duplicateBatchWritable;
-    private sealed record GroupGrab(long Id, GroupGizmoSnapshot View, GizmoAxis Axis, ulong Visibility);
+    private sealed record GroupGrab(long Id, GroupGizmoSnapshot View, GizmoAxis? Axis, GizmoPlane? Plane, ulong Visibility);
+    private readonly record struct PendingGizmoSample(float Amount, Vector2? PlanarDelta, bool Snap, long Epoch, long Ticks, int Count);
     private ulong _gizmoVisibility;
     private long _nextGroupGrab;
     private GroupGrab? _requestedGroup;
     private GroupGrab? _groupGrab;
     private bool _groupSettling;
-    private (GroupGrab Grab, float Amount)? _pendingGroup;
+    private (GroupGrab Grab, float Amount, Vector2? PlanarDelta, bool Snap)? _pendingGroup;
     private GroupGizmoSample? _groupPreview;
     private bool _batchSettling;
     private InspectorModel? _inspector;
@@ -409,11 +410,13 @@ public sealed partial class EditorWorker : IDisposable
     private GizmoMode _gizmoMode = GizmoMode.Translate;
     private GizmoSpace _gizmoSpace = GizmoSpace.World;
     private bool _gizmoSnap;
-    private (float Amount, long Ticks, int Count)? _pendingGizmo;
+    private GizmoSnapSettings _snapSettings = GizmoSnapSettings.Default;
+    private PendingGizmoSample? _pendingGizmo;
     private (EntityGuid Node, LocalTransform Local, long Lifetime)? _pendingTransformPreview;
     private (EntityGuid Node, long Lifetime, List<(EntityGuid Node, float[] CommittedWorld)> Baseline)? _activeTransformPreview;
     private bool _gizmoBlocked;
     private long _gizmoRecoveryEpoch;
+    private long _activeGizmoEpoch;
     private (bool Apply, bool Preview)? _applyControls;
     private bool _gizmoActive;  // set and cleared by the worker, read under _lock
     // One drag, pickup, or settling move per worker. State is protected by _lock.
@@ -2914,11 +2917,15 @@ public sealed partial class EditorWorker : IDisposable
     }
 
     /// <summary>Plan 0068 M4 (Spec 0068 R5): the Gizmo's mode, space and snapping (Ctrl held while dragging in E1).</summary>
-    public void SetGizmo(GizmoMode mode, GizmoSpace space, bool snap) => Enqueue(session =>
+    public void SetGizmo(GizmoMode mode, GizmoSpace space, bool snap) => SetGizmo(mode, space, snap, _snapSettings);
+
+    /// <summary>Spec 0189 R2: updates Gizmo mode, space, snap toggle, and configurable snap increment presets.</summary>
+    public void SetGizmo(GizmoMode mode, GizmoSpace space, bool snap, GizmoSnapSettings snapSettings) => Enqueue(session =>
     {
         _gizmoMode = mode;
         _gizmoSpace = space;
         _gizmoSnap = snap;
+        _snapSettings = snapSettings;
         SendOverlay(session);
     });
 
@@ -2928,6 +2935,8 @@ public sealed partial class EditorWorker : IDisposable
         lock (_lock)
         {
             if (_stopping) return;
+            long epoch = ++_gizmoRecoveryEpoch;
+            _pendingGizmo = null;
             ++_queuedGizmoBegins;
             ulong visibility = _visibilityIntent;
             InvalidateGuidesLocked();
@@ -2935,7 +2944,9 @@ public sealed partial class EditorWorker : IDisposable
             {
                 try
                 {
+                    lock (_lock) { if (epoch != _gizmoRecoveryEpoch) return; }
                     PollDocument(session);
+                    lock (_lock) { if (epoch != _gizmoRecoveryEpoch) return; }
                     if (_apply?.CanPreview != true) return;
                     if (_gizmo is null || _selected is not EntityGuid node ||
                         !ConfirmHostedPicking(session, visibility) || _hostedMembership?.Pickable(node) == false) return;
@@ -2943,9 +2954,14 @@ public sealed partial class EditorWorker : IDisposable
                     GizmoAvailability availability = _gizmo.Availability(node, _gizmoSpace);
                     GizmoMode mode = GizmoLayout.EffectiveMode(availability, _gizmoMode);
                     GizmoSpace space = GizmoLayout.EffectiveSpace(_transforms.WorldOf(_document!, _tree, node), _gizmoSpace);
-                    if (!_gizmo.Begin(node, mode, space, axis, _gizmoSnap)) return;
+                    if (!_gizmo.Begin(node, mode, space, axis, _gizmoSnap, _snapSettings)) return;
                     _previewBatches = 0;
-                    lock (_lock) _gizmoActive = true;
+                    lock (_lock)
+                    {
+                        if (epoch != _gizmoRecoveryEpoch) { _gizmo.Revert(); return; }
+                        _gizmoActive = true;
+                        _activeGizmoEpoch = epoch;
+                    }
                     _log.Write("gizmo begin " + mode + " " + space + " " + axis + " on " + node + " (" + _gizmo.PreviewedDescendants + " descendants previewed)");
                 }
                 finally
@@ -2960,40 +2976,128 @@ public sealed partial class EditorWorker : IDisposable
         }
     }
 
+    /// <summary>Spec 0189 R1: the press grabbed planar Move handle <paramref name="plane"/> of the selected node's Gizmo.</summary>
+    public void BeginGizmoPlaneDrag(GizmoPlane plane)
+    {
+        lock (_lock)
+        {
+            if (_stopping) return;
+            long epoch = ++_gizmoRecoveryEpoch;
+            _pendingGizmo = null;
+            ++_queuedGizmoBegins;
+            ulong visibility = _visibilityIntent;
+            InvalidateGuidesLocked();
+            Enqueue(session =>
+            {
+                try
+                {
+                    lock (_lock) { if (epoch != _gizmoRecoveryEpoch) return; }
+                    PollDocument(session);
+                    lock (_lock) { if (epoch != _gizmoRecoveryEpoch) return; }
+                    if (_apply?.CanPreview != true) return;
+                    if (_gizmo is null || _selected is not EntityGuid node ||
+                        !ConfirmHostedPicking(session, visibility) || _hostedMembership?.Pickable(node) == false) return;
+                    _gizmoVisibility = visibility;
+                    GizmoAvailability availability = _gizmo.Availability(node, _gizmoSpace);
+                    GizmoMode mode = GizmoLayout.EffectiveMode(availability, _gizmoMode);
+                    if (mode != GizmoMode.Translate) return;
+                    GizmoSpace space = GizmoLayout.EffectiveSpace(_transforms.WorldOf(_document!, _tree, node), _gizmoSpace);
+                    if (!_gizmo.BeginPlanar(node, space, plane, _gizmoSnap, _snapSettings)) return;
+                    _previewBatches = 0;
+                    lock (_lock)
+                    {
+                        if (epoch != _gizmoRecoveryEpoch) { _gizmo.Revert(); return; }
+                        _gizmoActive = true;
+                        _activeGizmoEpoch = epoch;
+                    }
+                    SendOverlay(session);
+                    _log.Write("gizmo begin planar " + space + " " + plane + " on " + node + " (" + _gizmo.PreviewedDescendants + " descendants previewed)");
+                }
+                finally
+                {
+                    lock (_lock)
+                    {
+                        --_queuedGizmoBegins;
+                        if (!_gizmoActive) InvalidateGuidesLocked();
+                    }
+                }
+            });
+        }
+    }
+
     /// <summary>Plan 0068 M4: the drag amount from the press (units, a factor or radians); batches coalesce like the camera's.</summary>
-    public void GizmoDragTo(float amount, long inputTicks)
+    public void GizmoDragTo(float amount, long inputTicks, bool? effectiveSnap = null)
     {
         lock (_lock)
         {
             if (_gizmoBlocked) return;
-            int count = _pendingGizmo is { } pending ? pending.Count + 1 : 1;
-            long first = _pendingGizmo is { } p ? p.Ticks : inputTicks;
-            _pendingGizmo = (amount, first, count);
+            long epoch = _gizmoRecoveryEpoch;
+            int count = _pendingGizmo is { } pending && pending.Epoch == epoch ? pending.Count + 1 : 1;
+            long first = _pendingGizmo is { } p && p.Epoch == epoch ? p.Ticks : inputTicks;
+            _pendingGizmo = new PendingGizmoSample(amount, null, effectiveSnap ?? _gizmoSnap, epoch, first, count);
+            Monitor.Pulse(_lock);
+        }
+    }
+
+    /// <summary>Spec 0189 R1/R2: coalesced planar Move drag sample along the active plane's (U, V) axes.</summary>
+    public void GizmoPlaneDragTo(Vector2 deltaUV, bool effectiveSnap, long inputTicks)
+    {
+        lock (_lock)
+        {
+            if (_gizmoBlocked) return;
+            long epoch = _gizmoRecoveryEpoch;
+            int count = _pendingGizmo is { } pending && pending.Epoch == epoch ? pending.Count + 1 : 1;
+            long first = _pendingGizmo is { } p && p.Epoch == epoch ? p.Ticks : inputTicks;
+            _pendingGizmo = new PendingGizmoSample(0.0f, deltaUV, effectiveSnap, epoch, first, count);
             Monitor.Pulse(_lock);
         }
     }
 
     /// <summary>Plan 0068 M4: the release -- the last batch is written, then the final matrix commits as one authoring transaction.</summary>
-    public void EndGizmoDrag(float amount, long inputTicks)
+    public void EndGizmoDrag(float amount, long inputTicks, bool? effectiveSnap = null)
     {
         long epoch;
         lock (_lock) epoch = _gizmoRecoveryEpoch;
-        GizmoDragTo(amount, inputTicks);
+        GizmoDragTo(amount, inputTicks, effectiveSnap);
         Enqueue(session =>
         {
-            lock (_lock) { if (epoch != _gizmoRecoveryEpoch) return; _gizmoActive = false; }
+            lock (_lock) { if (epoch != _gizmoRecoveryEpoch || epoch != _activeGizmoEpoch) return; _gizmoActive = false; }
             ReleaseGizmo(session);
             lock (_lock) InvalidateGuidesLocked();
         });
     }
 
-    public long? BeginGroupGizmo(GroupGizmoSnapshot shown, GizmoAxis axis)
+    /// <summary>Spec 0189 R1/R2: commits a planar Move drag as one Transform.localPosition authoring transaction.</summary>
+    public void EndGizmoPlaneDrag(Vector2? deltaUV, bool effectiveSnap, long inputTicks)
+    {
+        long epoch;
+        lock (_lock) epoch = _gizmoRecoveryEpoch;
+        if (deltaUV is Vector2 uv) GizmoPlaneDragTo(uv, effectiveSnap, inputTicks);
+        Enqueue(session =>
+        {
+            lock (_lock) { if (epoch != _gizmoRecoveryEpoch || epoch != _activeGizmoEpoch) return; _gizmoActive = false; }
+            ReleaseGizmo(session);
+            lock (_lock) InvalidateGuidesLocked();
+        });
+    }
+
+    /// <summary>Spec 0189 R1: cancels an active single-object axis or planar Gizmo drag, reverting Runtime preview with zero commit.</summary>
+    public void CancelGizmoDrag() => CancelGizmoForLeave();
+
+    public long? BeginGroupGizmo(GroupGizmoSnapshot shown, GizmoAxis axis) =>
+        BeginGroupGizmoCore(shown, axis, plane: null);
+
+    /// <summary>Spec 0189 R1: starts a multi-selection World planar Move drag.</summary>
+    public long? BeginGroupPlaneGizmo(GroupGizmoSnapshot shown, GizmoPlane plane) =>
+        shown.Mode == GizmoMode.Translate ? BeginGroupGizmoCore(shown, axis: null, plane) : null;
+
+    private long? BeginGroupGizmoCore(GroupGizmoSnapshot shown, GizmoAxis? axis, GizmoPlane? plane)
     {
         lock (_lock)
         {
             if (_stopping || _gizmoActive || _batchSettling || _duplicateBatchQueued || _groupSettling || _requestedGroup is not null ||
                 shown.Lifetime != MeshDocumentLifetime || shown.Selection != _requestedSelectionGeneration) return null;
-            var grab = new GroupGrab(++_nextGroupGrab, shown, axis, _visibilityIntent);
+            var grab = new GroupGrab(++_nextGroupGrab, shown, axis, plane, _visibilityIntent);
             _requestedGroup = grab;
             InvalidateGuidesLocked();
             Enqueue(session =>
@@ -3016,12 +3120,23 @@ public sealed partial class EditorWorker : IDisposable
         }
     }
 
-    public void MoveGroupGizmo(long id, float amount)
+    public void MoveGroupGizmo(long id, float amount, bool? effectiveSnap = null)
     {
         lock (_lock)
         {
             if (_groupSettling || _requestedGroup is not { } grab || grab.Id != id) return;
-            _pendingGroup = (grab, amount);
+            _pendingGroup = (grab, amount, null, effectiveSnap ?? grab.View.Snap);
+            Monitor.Pulse(_lock);
+        }
+    }
+
+    /// <summary>Spec 0189 R1/R2: previews a multi-selection planar Move drag sample.</summary>
+    public void MoveGroupPlaneGizmo(long id, Vector2 deltaUV, bool effectiveSnap)
+    {
+        lock (_lock)
+        {
+            if (_groupSettling || _requestedGroup is not { } grab || grab.Id != id) return;
+            _pendingGroup = (grab, 0.0f, deltaUV, effectiveSnap);
             Monitor.Pulse(_lock);
         }
     }
@@ -3044,7 +3159,7 @@ public sealed partial class EditorWorker : IDisposable
         }
     }
 
-    public void EndGroupGizmo(long id, float amount)
+    public void EndGroupGizmo(long id, float amount, bool? effectiveSnap = null)
     {
         lock (_lock)
         {
@@ -3052,9 +3167,10 @@ public sealed partial class EditorWorker : IDisposable
             _groupSettling = true;
             _pendingGroup = null;
             HierarchyFilter filter = _hierarchyFilter;
+            bool snap = effectiveSnap ?? grab.View.Snap;
             Enqueue(session =>
             {
-                try { ReleaseGroup(session, grab, amount, filter); }
+                try { ReleaseGroup(session, grab, amount, planarDelta: null, snap, filter); }
                 finally
                 {
                     lock (_lock)
@@ -3067,6 +3183,191 @@ public sealed partial class EditorWorker : IDisposable
                 }
             });
         }
+    }
+
+    /// <summary>Spec 0189 R1/R2: commits a multi-selection planar Move drag as one atomic BatchPropertyEdit.</summary>
+    public void EndGroupPlaneGizmo(long id, Vector2 deltaUV, bool effectiveSnap)
+    {
+        lock (_lock)
+        {
+            if (_groupSettling || _requestedGroup is not { } grab || grab.Id != id) return;
+            _groupSettling = true;
+            _pendingGroup = null;
+            HierarchyFilter filter = _hierarchyFilter;
+            Enqueue(session =>
+            {
+                try { ReleaseGroup(session, grab, 0.0f, deltaUV, effectiveSnap, filter); }
+                finally
+                {
+                    lock (_lock)
+                    {
+                        if (ReferenceEquals(_requestedGroup, grab)) _requestedGroup = null;
+                        _groupSettling = false;
+                        InvalidateGuidesLocked();
+                    }
+                    _post(() => GroupGrabEnded?.Invoke(grab.Id));
+                }
+            });
+        }
+    }
+
+    /// <summary>
+    /// Spec 0189 R3: drops 1–64 selected topmost roots onto the nearest non-self pickable surface below each subtree's
+    /// mesh AABB bottom (or world origin for non-renderables) in ONE atomic transaction and ONE Undo/Redo step.
+    /// </summary>
+    public void DropSelectionToSurface(IReadOnlyList<HierarchyRow> rows, ulong selection, long lifetime, Action<string>? settled = null)
+    {
+        IReadOnlyList<HierarchyRow> snapshotRows = rows.ToArray();
+        ulong visibility;
+        lock (_lock)
+        {
+            if (_stopping || lifetime != MeshDocumentLifetime || selection != _requestedSelectionGeneration)
+            {
+                if (settled is not null) _post(() => settled("Drop to Surface canceled: selection or document changed."));
+                return;
+            }
+            visibility = _visibilityIntent;
+        }
+        Enqueue(session =>
+        {
+            string report = "Drop to Surface refused.";
+            try
+            {
+                bool Current()
+                {
+                    lock (_lock)
+                    {
+                        return !_stopping && lifetime == MeshDocumentLifetime &&
+                               selection == _requestedSelectionGeneration &&
+                               RowsCurrent(snapshotRows, selection) &&
+                               !_gizmoActive && _requestedGroup is null && !_batchSettling && !_groupSettling;
+                    }
+                }
+                if (!Current() || _document is null || _apply is null)
+                {
+                    report = "Drop to Surface refused: finish the active gesture or refresh selection.";
+                    _post(() => EditNotice?.Invoke(report));
+                    return;
+                }
+                PollDocument(session, pollApply: false);
+                if (!Current())
+                {
+                    report = "Drop to Surface refused: selection or document changed.";
+                    _post(() => EditNotice?.Invoke(report));
+                    return;
+                }
+                if (!_apply.CanPreview)
+                {
+                    report = "Drop to Surface: apply the current document before dropping to surface.";
+                    _post(() => EditNotice?.Invoke(report));
+                    return;
+                }
+                if (!GroupFilterAllows())
+                {
+                    report = "Selected nodes are hidden. Locate selection to edit them.";
+                    _post(() => EditNotice?.Invoke(report));
+                    return;
+                }
+                if (!ConfirmHostedPicking(session, visibility))
+                {
+                    report = "Drop to Surface refused: viewport visibility changed.";
+                    _post(() => EditNotice?.Invoke(report));
+                    return;
+                }
+
+                // Collect topmost roots + their subtrees and query Runtime world bounds in <= 64-entity batches.
+                IReadOnlyList<EntityGuid> topmost = DropToSurface.TopmostRoots(_tree, _selectedNodes);
+                var queryEntities = new List<EntityGuid>();
+                var seen = new HashSet<EntityGuid>();
+                foreach (EntityGuid root in topmost)
+                {
+                    if (seen.Add(root)) queryEntities.Add(root);
+                    foreach (EntityGuid d in _tree.DescendantsOf(root))
+                        if (seen.Add(d)) queryEntities.Add(d);
+                }
+                var boundsByEntity = new Dictionary<EntityGuid, ViewportBounds>(queryEntities.Count);
+                const int maxBatch = 64;
+                for (int offset = 0; offset < queryEntities.Count; offset += maxBatch)
+                {
+                    EntityGuid[] chunk = queryEntities.Skip(offset).Take(maxBatch).ToArray();
+                    ViewportNavigationResult nav = session.Control.ViewportNavigation(chunk);
+                    if (nav.Value is ViewportNavigation value)
+                    {
+                        foreach (ViewportBounds bound in value.Bounds)
+                            boundsByEntity[bound.Entity] = bound;
+                    }
+                    else if (nav.Error?.Code == ViewportNavigationError.TargetUnavailable && chunk.Length > 1)
+                    {
+                        // Retry individually if one descendant is absent from the Runtime projection.
+                        foreach (EntityGuid single in chunk)
+                        {
+                            ViewportNavigationResult singleNav = session.Control.ViewportNavigation([single]);
+                            if (singleNav.Value is ViewportNavigation sv)
+                            {
+                                foreach (ViewportBounds bound in sv.Bounds)
+                                    boundsByEntity[bound.Entity] = bound;
+                            }
+                        }
+                    }
+                }
+
+                DropPlanResult planned = DropToSurface.Plan(
+                    _document,
+                    _tree,
+                    _transforms,
+                    _selectedNodes,
+                    boundsByEntity,
+                    (origin, direction) =>
+                    {
+                        RaycastResult ray = ViewportRaycast(session, new Ray(origin, direction));
+                        return ray.Hit is RayHit h ? new DropSurfaceHit(h.Entity, h.Distance) : null;
+                    });
+
+                report = planned.Summary;
+                if (planned.Plan.Refusal is not null)
+                {
+                    _log.Write("drop to surface: " + report);
+                    _post(() => EditNotice?.Invoke(report));
+                    return;
+                }
+                if (!Current() || !ConfirmHostedPicking(session, visibility))
+                {
+                    report = "Drop to Surface canceled: scene context changed before commit.";
+                    _post(() => EditNotice?.Invoke(report));
+                    return;
+                }
+
+                long start = Stopwatch.GetTimestamp();
+                EditRecorder? recorder = EditRecorder.Begin(_document, _tree, planned.Plan);
+                IReadOnlyList<CommandFailure> failures = _apply.Commit(planned.Plan.Commands);
+                double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                if (failures.Count > 0)
+                {
+                    report = "Drop to Surface refused by the document: " + failures[0].Error;
+                    _log.Write("drop to surface: " + report);
+                    _post(() => EditNotice?.Invoke(report));
+                    PollDocument(session);
+                    PostInspector();
+                    return;
+                }
+                _commitTicks = start;
+                _log.Write(string.Format(CultureInfo.InvariantCulture,
+                    "drop to surface: {0} ({1} command(s) in {2:F1} ms)", report, planned.Plan.Commands.Count, ms));
+                RecordEdit(recorder, failures);
+                PollDocument(session);
+                SendOverlay(session);
+                PostInspector();
+                _post(() => EditNotice?.Invoke(report));
+            }
+            finally
+            {
+                if (settled is not null)
+                {
+                    string finalReport = report;
+                    _post(() => settled(finalReport));
+                }
+            }
+        });
     }
 
     private bool GroupCurrent(GroupGrab grab)
@@ -3108,11 +3409,13 @@ public sealed partial class EditorWorker : IDisposable
             basis.Targets.All(target => target.IsCurrent(_tree, checkStamp: true)) ? basis : null;
     }
 
-    private void PreviewGroup(RemoteSession session, GroupGrab grab, float amount)
+    private void PreviewGroup(RemoteSession session, GroupGrab grab, float amount, Vector2? planarDelta, bool snap)
     {
         if (!ReferenceEquals(_groupGrab, grab) || !GroupCurrent(grab)) return;
         var view = grab.View;
-        _groupPreview = view.Placement.Solve(view.Mode, grab.Axis, amount, view.Snap);
+        _groupPreview = grab.Plane is GizmoPlane plane
+            ? view.Placement.SolvePlanar(plane, planarDelta ?? Vector2.Zero, snap, _snapSettings)
+            : view.Placement.Solve(view.Mode, grab.Axis!.Value, amount, snap, _snapSettings);
         string notice = _groupPreview.Refusal ?? "Group Gizmo preview · Apply updates scene geometry.";
         _post(() =>
         {
@@ -3121,14 +3424,16 @@ public sealed partial class EditorWorker : IDisposable
         SendOverlay(session);
     }
 
-    private void ReleaseGroup(RemoteSession session, GroupGrab grab, float amount, HierarchyFilter filter)
+    private void ReleaseGroup(RemoteSession session, GroupGrab grab, float amount, Vector2? planarDelta, bool snap, HierarchyFilter filter)
     {
         if (!ReferenceEquals(_groupGrab, grab) || !GroupCurrent(grab)) return;
         RetireGroup(grab);
         SendOverlay(session, retiring: grab);
         if (!GroupCurrent(grab) || !ConfirmHostedPicking(session, grab.Visibility)) return;
         var view = grab.View;
-        GroupGizmoSample result = view.Placement.Solve(view.Mode, grab.Axis, amount, view.Snap);
+        GroupGizmoSample result = grab.Plane is GizmoPlane plane
+            ? view.Placement.SolvePlanar(plane, planarDelta ?? Vector2.Zero, snap, _snapSettings)
+            : view.Placement.Solve(view.Mode, grab.Axis!.Value, amount, snap, _snapSettings);
         if (result.Refusal is string refusal)
         {
             GroupNotice(view.Lifetime, refusal);
@@ -5507,14 +5812,15 @@ public sealed partial class EditorWorker : IDisposable
     }
 
     // One batch of the drag: the node (and its descendants) previewed on the Runtime World, the overlay following.
-    private void PreviewGizmo(RemoteSession session, float amount, long inputTicks, int coalesced)
+    private void PreviewGizmo(RemoteSession session, PendingGizmoSample batch)
     {
         if (_gizmo is null || _apply?.CanPreview != true) return;
-        _gizmo.Preview(amount);
+        if (batch.PlanarDelta is Vector2 uv) _gizmo.PreviewPlanar(uv, batch.Snap);
+        else _gizmo.Preview(batch.Amount, batch.Snap);
         ++_previewBatches;
         SendOverlay(session);
-        _log.Write(string.Format(CultureInfo.InvariantCulture, "gizmo batch coalesced {0} input->write {1:F1} ms", coalesced,
-                                 Stopwatch.GetElapsedTime(inputTicks).TotalMilliseconds));
+        _log.Write(string.Format(CultureInfo.InvariantCulture, "gizmo batch coalesced {0} input->write {1:F1} ms", batch.Count,
+                                 Stopwatch.GetElapsedTime(batch.Ticks).TotalMilliseconds));
     }
 
     // One edit: planned on this thread against the tree as of now, submitted as one transaction, then an apply.
@@ -6766,7 +7072,8 @@ public sealed partial class EditorWorker : IDisposable
             GizmoSpace space = GizmoLayout.EffectiveSpace(world, _gizmoSpace);
             // While dragging, the axes stay where the drag began (the overlay's handles do not swing with the previewed rotation).
             Vector3[] directions = GizmoLayout.Directions(_gizmo.Dragging ? _transforms.WorldOf(_document, _tree, node) : world, mode, space);
-            gizmo = GizmoOverlay.ModeGizmo(new Vector3(world[12], world[13], world[14]), mode, directions, _gizmo.Axis is GizmoAxis axis ? (int)axis : null);
+            gizmo = GizmoOverlay.ModeGizmo(new Vector3(world[12], world[13], world[14]), mode, directions,
+                _gizmo.Axis is GizmoAxis axis ? (int)axis : null, _gizmo.Plane, showPlanes: true);
             snapshot = new GizmoSnapshot(node, world, availability);
         }
         GroupGizmoSample? preview = null;
@@ -6777,7 +7084,7 @@ public sealed partial class EditorWorker : IDisposable
             if (placement is not null && lifetime == MeshDocumentLifetime)
             {
                 var shown = grab?.View ?? new GroupGizmoSnapshot(lifetime, selection, _gizmoMode, _gizmoSnap, placement);
-                gizmo = GizmoOverlay.GroupHandle(placement.Pivot, shown.Mode, grab?.Axis);
+                gizmo = GizmoOverlay.GroupHandle(placement.Pivot, shown.Mode, grab?.Axis, grab?.Plane, showPlanes: true);
                 preview = grab is not null ? _groupPreview : null;
                 snapshot = new GizmoSnapshot(null, null, null, shown);
             }
@@ -6950,21 +7257,24 @@ public sealed partial class EditorWorker : IDisposable
             Action<RemoteSession>? work = null;
             (EditorCamera Camera, long InputTicks, int Count, long Intent)? camera = null;
             (float Dx, float Dy, long InputTicks, int Count)? drag = null;
-            (float Amount, long Ticks, int Count)? gizmoBatch = null;
+            PendingGizmoSample? gizmoBatch = null;
             (EntityGuid Node, LocalTransform Local, long Lifetime)? transformPreview = null;
-            (GroupGrab Grab, float Amount)? groupSample = null;
+            (GroupGrab Grab, float Amount, Vector2? PlanarDelta, bool Snap)? groupSample = null;
             bool interacting;  // a pointer interaction is using the wire: its latency wins over the status poll
             lock (_lock)
             {
                 // A pending drag offset waits for its BeginDrag (queued work) to have run.
                 while (!_stopping && _work.Count == 0 && _pendingCamera is null && _pendingCameraMotion.Count == 0 &&
                        !(_pendingDrag is not null && _dragActive) &&
-                       !(_pendingGizmo is not null && _gizmoActive) && _pendingTransformPreview is null && _pendingGroup is null)
+                       !(_pendingGizmo is { } gp && _gizmoActive && gp.Epoch == _activeGizmoEpoch) &&
+                       _pendingTransformPreview is null && _pendingGroup is null)
                 {
                     if (!Monitor.Wait(_lock, TimeSpan.FromMilliseconds(PollMilliseconds))) break;  // Plan 0068 M2: time to poll
                 }
                 interacting = _dragActive || _gizmoActive || _requestedGroup is not null || _pendingTransformPreview is not null;
                 if (_stopping) return;
+                if (_pendingGizmo is { } staleGizmo && staleGizmo.Epoch < _activeGizmoEpoch)
+                    _pendingGizmo = null;
                 if (_pendingCameraMotion.Count != 0)
                     work = SettleCameraMotion;
                 else if (_pendingCamera is not null)
@@ -6977,9 +7287,9 @@ public sealed partial class EditorWorker : IDisposable
                     drag = _pendingDrag;
                     _pendingDrag = null;
                 }
-                else if (_pendingGizmo is not null && _gizmoActive)
+                else if (_pendingGizmo is { } readyGizmo && _gizmoActive && readyGizmo.Epoch == _activeGizmoEpoch)
                 {
-                    gizmoBatch = _pendingGizmo;
+                    gizmoBatch = readyGizmo;
                     _pendingGizmo = null;
                 }
                 else if (_pendingTransformPreview is not null)
@@ -6997,8 +7307,8 @@ public sealed partial class EditorWorker : IDisposable
                     _pendingGroup = null;
                 }
             }
-            if (groupSample is { } sample) PreviewGroup(session, sample.Grab, sample.Amount);
-            if (gizmoBatch is { } batch) PreviewGizmo(session, batch.Amount, batch.Ticks, batch.Count);
+            if (groupSample is { } sample) PreviewGroup(session, sample.Grab, sample.Amount, sample.PlanarDelta, sample.Snap);
+            if (gizmoBatch is { } batch) PreviewGizmo(session, batch);
             if (transformPreview is { } tPreview) ApplyLocalTransformPreview(session, tPreview.Node, tPreview.Local, tPreview.Lifetime);
             if (drag is { } offset)
             {

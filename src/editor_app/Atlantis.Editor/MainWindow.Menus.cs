@@ -95,6 +95,11 @@ public sealed partial class MainWindow
             () => DestroySelectedSubtrees(), preserveFocus: true, source: _destroy);
         ToolTip.SetTip(duplicateItem, "Ctrl+D");
         ToolTip.SetTip(deleteItem, "Delete");
+        edit.Children.Add(new Separator());
+        var dropItem = AddMenuAction(edit, "Drop to Surface",
+            () => SelectedDropRows() is not null,
+            () => DropSelectedToSurface(), preserveFocus: true);
+        ToolTip.SetTip(dropItem, "Drop selection onto surface below (End)");
 
         var scene = MenuBody();
         AddMenuAction(scene, "Use selected Camera as Play Start",
@@ -503,6 +508,11 @@ public sealed partial class MainWindow
                   (_selection.Nodes.Count >= 2 && _batchRename.IsEffectivelyEnabled),
             () => _selection.Nodes.Count >= 2 ? "Batch rename (F2)" : "Rename node (F2)",
             () => ExecuteEditorShortcut(EditorShortcutCommand.Rename));
+        AddItem(
+            () => "Drop to Surface",
+            () => SelectedDropRows() is not null,
+            () => "Drop selection onto surface below (End)",
+            () => DropSelectedToSurface());
         menu.Items.Add(new Separator());
         AddItem(
             () => _duplicate.Content?.ToString() ?? "Duplicate subtree",

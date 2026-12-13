@@ -136,10 +136,13 @@ public sealed class GroupGizmo
         Pivot == other.Pivot && Roots.SequenceEqual(other.Roots) &&
         Targets.SequenceEqual(other.Targets) && _paths.SequenceEqual(other._paths);
 
-    public GroupGizmoSample Solve(GizmoMode mode, GizmoAxis axis, float amount, bool snap)
+    public GroupGizmoSample Solve(GizmoMode mode, GizmoAxis axis, float amount, bool snap) =>
+        Solve(mode, axis, amount, snap, GizmoSnapSettings.Default);
+
+    public GroupGizmoSample Solve(GizmoMode mode, GizmoAxis axis, float amount, bool snap, GizmoSnapSettings snapSettings)
     {
         if (!float.IsFinite(amount)) return new GroupGizmoSample([], [], "The drag amount is not finite.");
-        if (snap) amount = Gizmo.SnapAmount(mode, amount);
+        if (snap) amount = snapSettings.SnapAmount(mode, amount);
         if (mode == GizmoMode.Rotate) amount = MathF.IEEERemainder(amount, 2 * MathF.PI);
         if (mode == GizmoMode.Scale) amount = MathF.Max(amount, 1e-4f);
         if (amount == (mode == GizmoMode.Scale ? 1 : 0))
@@ -151,6 +154,26 @@ public sealed class GroupGizmo
             GizmoMode.Rotate => AroundPivot(LocalTransform.Identity with { EulerRadians = amount * direction }),
             _ => AroundPivot(LocalTransform.Identity with { Scale = new Vector3(amount) })
         };
+        return SolveDelta(delta, mode, amount);
+    }
+
+    /// <summary>Spec 0189 R1/R2: translates all selected topmost roots along a World Move plane.</summary>
+    public GroupGizmoSample SolvePlanar(GizmoPlane plane, Vector2 deltaUV, bool snap, GizmoSnapSettings? snapSettings = null)
+    {
+        if (!float.IsFinite(deltaUV.X) || !float.IsFinite(deltaUV.Y))
+            return new GroupGizmoSample([], [], "The drag amount is not finite.");
+        GizmoSnapSettings settings = snapSettings ?? GizmoSnapSettings.Default;
+        Vector2 d = snap ? settings.SnapPlanar(deltaUV) : deltaUV;
+        if (d.X == 0.0f && d.Y == 0.0f)
+            return new GroupGizmoSample([], _roots.Select(root => root.World).ToArray(), null);
+        var (uAxis, vAxis, _) = GizmoPlanar.AxesOf(plane);
+        Vector3 offset = GizmoPlanar.WorldAxis(uAxis) * d.X + GizmoPlanar.WorldAxis(vAxis) * d.Y;
+        var delta = WorldMatrices.ComposeLocal(LocalTransform.Identity with { Position = offset });
+        return SolveDelta(delta, GizmoMode.Translate, 0.0f);
+    }
+
+    private GroupGizmoSample SolveDelta(float[] delta, GizmoMode mode, float amount)
+    {
         var writes = new List<PropertyWrite>();
         var worlds = new List<float[]>();
         foreach (Root root in _roots)

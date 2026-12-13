@@ -132,6 +132,21 @@ public static class Gizmo
         Trs startTrs = Decompose(start) ?? throw new ArgumentException("the start matrix has no TRS form", nameof(start));
         int k = (int)axis;
         if (snap) amount = SnapAmount(mode, amount);
+        return ApplyAxisDrag(start, startTrs, mode, space, axis, amount);
+    }
+
+    /// <summary>Spec 0189 R2: overload applying configurable <paramref name="snapSettings"/> while keeping the conformance overload unchanged.</summary>
+    public static float[] DragMatrix(float[] start, GizmoMode mode, GizmoSpace space, GizmoAxis axis, float amount, bool snap,
+        GizmoSnapSettings snapSettings)
+    {
+        Trs startTrs = Decompose(start) ?? throw new ArgumentException("the start matrix has no TRS form", nameof(start));
+        if (snap) amount = snapSettings.SnapAmount(mode, amount);
+        return ApplyAxisDrag(start, startTrs, mode, space, axis, amount);
+    }
+
+    private static float[] ApplyAxisDrag(float[] start, Trs startTrs, GizmoMode mode, GizmoSpace space, GizmoAxis axis, float amount)
+    {
+        int k = (int)axis;
         switch (mode)
         {
             case GizmoMode.Translate:

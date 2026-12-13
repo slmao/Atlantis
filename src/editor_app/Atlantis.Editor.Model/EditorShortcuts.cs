@@ -19,6 +19,7 @@ public enum EditorShortcutKey
     Y,
     Delete,
     F2,
+    End,
     Escape,
     Shift,
 }
@@ -44,6 +45,7 @@ public enum EditorShortcutCommand
     Save,
     Duplicate,
     Delete,
+    DropToSurface,
     Rename,
     Undo,
     Redo,
@@ -80,6 +82,7 @@ public static class EditorShortcuts
         0x59 => EditorShortcutKey.Y,
         0x2E => EditorShortcutKey.Delete,
         0x71 => EditorShortcutKey.F2,
+        0x23 => EditorShortcutKey.End,
         0x1B => EditorShortcutKey.Escape,
         0x10 or 0xA0 or 0xA1 => EditorShortcutKey.Shift,
         _ => EditorShortcutKey.None,
@@ -143,6 +146,7 @@ public static class EditorShortcuts
             EditorShortcutKey.F => EditorShortcutCommand.FocusSelection,
             EditorShortcutKey.Delete => EditorShortcutCommand.Delete,
             EditorShortcutKey.F2 => EditorShortcutCommand.Rename,
+            EditorShortcutKey.End => EditorShortcutCommand.DropToSurface,
             _ => EditorShortcutCommand.None,
         };
     }
