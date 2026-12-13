@@ -599,6 +599,7 @@ struct RemoteServer::State {
     std::optional<Value> response;  // set when the control completes the step
   };
   std::deque<Parked> parked;
+  std::deque<Parked> parkedRenderDoc;
   std::uint64_t nextParked = 1;
   std::weak_ptr<State> self;  // what a parked step's completion holds
   // Spec 0064 / ADR-0128 D1 (Plan 0064 J2): the client whose camera the
@@ -658,17 +659,31 @@ struct RemoteServer::State {
     }
   }
 
-  // Queues every completed step at the head of the FIFO to its client.
-  void releaseParked() {
-    while (!parked.empty() && parked.front().response.has_value()) {
-      const auto client = clients.find(parked.front().client);
+  void resolveRenderDoc(std::uint64_t key, const atlantis::connection::RenderDocCaptureResult& result) {
+    for (Parked& entry : parkedRenderDoc) {
+      if (entry.key != key) continue;
+      entry.response = response(entry.id, result.isOk() ? codec::ok(codec::encode(result.value()))
+                                                        : codec::err(codec::encodeRenderDocCaptureError(result.error())));
+      return;
+    }
+  }
+
+  // Queues every completed step (and RenderDoc capture) at the head of its FIFO to its client.
+  void releaseParkedQueue(std::deque<Parked>& queue) {
+    while (!queue.empty() && queue.front().response.has_value()) {
+      const auto client = clients.find(queue.front().client);
       if (client != clients.end() && !client->second.closing &&
-          !client->second.channel.queue(json::write(*parked.front().response))) {
+          !client->second.channel.queue(json::write(*queue.front().response))) {
         client->second.closing = true;  // over its write limit: dropped below
         client->second.overran = true;
       }
-      parked.pop_front();
+      queue.pop_front();
     }
+  }
+
+  void releaseParked() {
+    releaseParkedQueue(parked);
+    releaseParkedQueue(parkedRenderDoc);
   }
 
   void accept() {
@@ -829,6 +844,22 @@ struct RemoteServer::State {
         control->step(*step, [weak = self, key](const auto& result) {
           if (const auto state = weak.lock()) state->resolve(key, result);
         });
+        return std::nullopt;
+      }
+      if (name == "control.captureRenderDoc") {
+        auto captureReq = decodeParam(p, "request", &codec::decodeRenderDocCaptureRequest);
+        if (!captureReq) return errorResponse(requestId, "BadRequest", "malformed or missing request");
+        const std::uint64_t key = nextParked++;
+        parkedRenderDoc.push_back(Parked{key, clientKey, requestId, std::nullopt});
+        control->captureRenderDoc(*captureReq, [weak = self, key](const auto& result) {
+          if (const auto state = weak.lock()) state->resolveRenderDoc(key, result);
+        });
+        if (!parkedRenderDoc.empty() && parkedRenderDoc.back().key == key &&
+            parkedRenderDoc.back().response.has_value()) {
+          Value immediate = std::move(*parkedRenderDoc.back().response);
+          parkedRenderDoc.pop_back();
+          return immediate;
+        }
         return std::nullopt;
       }
       Outcome outcome = callControl(*control, name, p);

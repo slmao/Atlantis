@@ -50,11 +50,42 @@ public static class CodecSuite
         MetallicEnvironmentEdges(t);
         GlassEdges(t);
         ViewportRectangleEdges(t);
+        RenderDocEdges(t);
         PlaytestEdges(t);
         SourceWitnessEdges(t);
         AssetCodecSuite.Run(t);
         OverlayEdges(t, wires);
         Refusals(t);
+    }
+
+    private static void RenderDocEdges(TestContext t)
+    {
+        var asset = AssetGuid.Parse("52052052-0002-4052-8052-000000000002");
+        var legacy = new RuntimeStatus(false, 0, asset, 4);
+        t.Check(Codec.DecodeStatus(Codec.Encode(legacy))?.RenderDocAttached == false,
+            "old Runtime status decodes RenderDocAttached as false");
+        t.Check(Codec.DecodeStatus(Codec.Encode(legacy with { RenderDocAttached = true }))?.RenderDocAttached == true,
+            "Runtime status round-trips RenderDocAttached");
+        t.Check(Codec.DecodeRenderDocCaptureReport(Json.Parse("""{"path":"","frame":1,"sceneGeneration":0}""")) is null,
+            "RenderDoc report refuses empty path");
+        var req = new RenderDocCaptureRequest("C:/temp/shot", "Bistro", false);
+        var reqParams = JsonValue.NewObject().Set("request", Codec.Encode(req));
+        LiveAssetSuite.WithPeer(t, asset, _ => JsonValue.NewObject().Set("error", JsonValue.NewObject()
+            .Set("code", JsonValue.String("BadRequest"))
+            .Set("message", JsonValue.String("unknown method control.captureRenderDoc"))),
+            client => t.Check(client.Control.CaptureRenderDoc(req).Error == RenderDocCaptureError.Unsupported,
+                "legacy Runtime without control.captureRenderDoc maps cleanly to Unsupported"),
+            exact: ("control.captureRenderDoc", reqParams));
+        LiveAssetSuite.WithPeer(t, asset, _ => JsonValue.NewObject().Set("result",
+            JsonValue.NewObject().Set("err", JsonValue.String("NotAttached"))),
+            client => t.Check(client.Control.CaptureRenderDoc(req).Error == RenderDocCaptureError.NotAttached,
+                "unattached Runtime refusal maps cleanly to NotAttached"),
+            exact: ("control.captureRenderDoc", reqParams));
+        LiveAssetSuite.WithPeer(t, asset, _ => JsonValue.NewObject().Set("result",
+            JsonValue.NewObject().Set("ok", Codec.Encode(new RenderDocCaptureReport("C:/temp/shot_frame9.rdc", 9, 2)))),
+            client => t.Check(client.Control.CaptureRenderDoc(req).Report is { Path: "C:/temp/shot_frame9.rdc", Frame: 9, SceneGeneration: 2 },
+                "attached Runtime capture reply decodes exact path, frame, and scene generation"),
+            exact: ("control.captureRenderDoc", reqParams));
     }
 
     private static void PlaytestEdges(TestContext t)
@@ -381,6 +412,12 @@ public static class CodecSuite
                 ? W(Codec.Encode(metallic)) : null;
             case "StepRequest": return Codec.DecodeStepRequest(wire) is StepRequest r ? W(Codec.Encode(r)) : null;
             case "FrameReport": return Codec.DecodeFrameReport(wire) is FrameReport fr ? W(Codec.Encode(fr)) : null;
+            case "RenderDocCaptureRequest":
+                return Codec.DecodeRenderDocCaptureRequest(wire) is RenderDocCaptureRequest rdcReq ? W(Codec.Encode(rdcReq)) : null;
+            case "RenderDocCaptureReport":
+                return Codec.DecodeRenderDocCaptureReport(wire) is RenderDocCaptureReport rdcRep ? W(Codec.Encode(rdcRep)) : null;
+            case "RenderDocCaptureError":
+                return Codec.DecodeRenderDocCaptureError(wire) is RenderDocCaptureError rdcErr ? W(Codec.EncodeRenderDocCaptureError(rdcErr)) : null;
             case "DiagnosticBatch":
                 return Codec.DecodeDiagnosticBatch(wire) is DiagnosticBatch d ? W(Codec.Encode(d)) : null;
             case "Schema": return Codec.DecodeSchema(wire) is List<SchemaType> schema ? W(Codec.EncodeSchema(schema)) : null;

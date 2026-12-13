@@ -105,6 +105,12 @@ class RuntimeControlHost final : public atlantis::connection::RuntimeControl {
         const atlantis::connection::MaterialDiagnosticRequest&)> captureMaterialDiagnostic{};
     std::function<atlantis::connection::DirectionalShadowDiagnosticResult(
         const atlantis::connection::DirectionalShadowDiagnosticRequest&)> captureDirectionalShadowDiagnostic{};
+    // Spec 0192 / ADR-0233 D2: executable-private RenderDoc capture hooks.
+    std::function<bool()> renderDocAttached{};
+    std::function<atlantis::Result<std::monostate, atlantis::connection::RenderDocCaptureError>(
+        const atlantis::connection::RenderDocCaptureRequest&)> beginRenderDocCapture{};
+    std::function<atlantis::Result<std::string, atlantis::connection::RenderDocCaptureError>()> endRenderDocCapture{};
+    std::function<void()> discardRenderDocCapture{};
   };
   [[nodiscard]] static Target forApplication(RuntimeApplication& application);
 
@@ -132,6 +138,8 @@ class RuntimeControlHost final : public atlantis::connection::RuntimeControl {
   void step(atlantis::connection::StepRequest request,
             std::function<void(atlantis::Result<atlantis::connection::FrameReport, atlantis::connection::ControlError>)>
                 done) override;
+  void captureRenderDoc(atlantis::connection::RenderDocCaptureRequest request,
+                        std::function<void(atlantis::connection::RenderDocCaptureResult)> done) override;
   atlantis::connection::DiagnosticBatch diagnostics(std::uint64_t afterSequence, std::size_t max) override;
   void setViewportCamera(std::optional<atlantis::connection::ViewportCamera> camera) override;
   [[nodiscard]] atlantis::connection::NormalRoughnessDiagnosticResult captureNormalRoughnessDiagnostic(
@@ -181,6 +189,10 @@ class RuntimeControlHost final : public atlantis::connection::RuntimeControl {
     std::function<void(atlantis::Result<atlantis::connection::FrameReport, atlantis::connection::ControlError>)> done;
     std::uint32_t remaining = 0;
   };
+  struct PendingRenderDoc {
+    atlantis::connection::RenderDocCaptureRequest request;
+    std::function<void(atlantis::connection::RenderDocCaptureResult)> done;
+  };
 
   Target target_;
   std::shared_ptr<DiagnosticsRing> ring_;  // null unless recording
@@ -188,6 +200,9 @@ class RuntimeControlHost final : public atlantis::connection::RuntimeControl {
   std::uint64_t frame_ = 0;
   std::deque<PendingStep> steps_;  // front: the step in progress (once started)
   bool stepStarted_ = false;
+  std::optional<PendingRenderDoc> pendingRenderDoc_;
+  bool renderDocStarted_ = false;
+  bool renderDocSuppressedOverlay_ = false;
   std::optional<atlantis::connection::ViewportOverlay> overlay_;
 };
 

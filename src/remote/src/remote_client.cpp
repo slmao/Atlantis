@@ -514,6 +514,41 @@ class RemoteControl final : public atlantis::connection::RuntimeControl {
     }
     done(*decoded);
   }
+  void captureRenderDoc(atlantis::connection::RenderDocCaptureRequest request,
+                        std::function<void(atlantis::connection::RenderDocCaptureResult)> done) override {
+    using ResultT = atlantis::connection::RenderDocCaptureResult;
+    using E = atlantis::connection::RenderDocCaptureError;
+    Value params = Value::object();
+    params.set("request", codec::encode(request));
+    const auto envelope = state_->awaitResponse(state_->send("control.captureRenderDoc", std::move(params)));
+    if (!envelope) {
+      done(ResultT::Err(E::Stopped));
+      return;
+    }
+    const auto* result = envelope->find("result");
+    const auto* error = envelope->find("error");
+    if (error && !result && error->isObject() && error->asObject().size() == 2) {
+      const auto* code = error->find("code");
+      const auto* message = error->find("message");
+      if (code && code->isString() && message && message->isString() &&
+          code->asString() == "BadRequest" && message->asString() == "unknown method control.captureRenderDoc") {
+        done(ResultT::Err(E::Unsupported));
+        return;
+      }
+      done(ResultT::Err(E::InvalidRequest));
+      return;
+    }
+    const auto decoded = result
+        ? decodeInBand<atlantis::connection::RenderDocCaptureReport, E>(
+              *result, &codec::decodeRenderDocCaptureReport, &codec::decodeRenderDocCaptureError)
+        : std::nullopt;
+    if (!decoded) {
+      state_->fail(RemoteError::ProtocolError);
+      done(ResultT::Err(E::Stopped));
+      return;
+    }
+    done(*decoded);
+  }
   atlantis::connection::DiagnosticBatch diagnostics(std::uint64_t afterSequence, std::size_t max) override {
     Value params = Value::object();
     params.set("after", Value::number(afterSequence));

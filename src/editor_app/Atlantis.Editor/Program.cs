@@ -57,6 +57,7 @@ public static class Program
         bool allowSceneSaveAs = false;
         bool allowPrefabRegistration = false;
         bool projectAssets = false;
+        bool enableRenderDoc = false;
         bool smoke = false;
         bool measureEdit = false;
         bool measureDrag = false;
@@ -87,6 +88,7 @@ public static class Program
                 case "--allow-scene-save-as": allowSceneSaveAs = true; break;
                 case "--project-assets": projectAssets = true; break;
                 case "--allow-prefab-registration": allowPrefabRegistration = true; break;
+                case "--renderdoc": enableRenderDoc = true; break;
                 case "--saved-scene-checkout": savedCheckout = Next(); break;
                 case "--saved-scene-cmake": savedCMake = Next(); break;
                 case "--asset-build-profile": assetBuildProfile = Next(); break;
@@ -140,6 +142,8 @@ public static class Program
         }
         if (allowPrefabRegistration && (attach is not null || smoke || measureEdit || measureDrag || measureOverlay || measureFrames > 0))
             return Usage("--allow-prefab-registration requires an ordinary owned Runtime launch");
+        if (enableRenderDoc && (attach is not null || smoke || measureEdit || measureDrag || measureOverlay || measureFrames > 0))
+            return Usage("--renderdoc requires an ordinary Editor-owned Runtime launch");
         if (savedCheckout is not null || savedCMake is not null)
         {
             if (savedCheckout is null || savedCMake is null)
@@ -180,6 +184,7 @@ public static class Program
             AllowSceneSaveAs = allowSceneSaveAs,
             AllowPrefabRegistration = allowPrefabRegistration,
             ProjectAssets = projectAssets,
+            EnableRenderDoc = enableRenderDoc,
             SavedSceneCheckout = savedCheckout,
             SavedSceneCMake = savedCMake,
             SavedSceneAppHost = savedCheckout is null ? null : Environment.ProcessPath,
@@ -205,7 +210,7 @@ public static class Program
     {
         Console.Error.WriteLine("Atlantis.Editor: " + why);
         Console.Error.WriteLine(
-            "usage: Atlantis.Editor [--runtime <exe>] [--scene <name>] [--render-path forward|deferred] [--asset-build-profile <file> [--asset-generation <guid>]] [--allow-scene-save-as]\n" +
+            "usage: Atlantis.Editor [--runtime <exe>] [--scene <name>] [--render-path forward|deferred] [--renderdoc] [--asset-build-profile <file> [--asset-generation <guid>]] [--allow-scene-save-as]\n" +
             "                       [--saved-scene-checkout <absolute path> --saved-scene-cmake <absolute exe>]\n" +
             "       Atlantis.Editor --smoke [--runtime <exe>] [--scene <name>] [--out <file>]\n" +
             "       Atlantis.Editor --measure-edit [--runtime <exe>] [--scene <name>] [--out <file>]\n" +

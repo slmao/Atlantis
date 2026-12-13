@@ -20,6 +20,7 @@ public sealed record RuntimeLaunch(string RuntimePath, string Scene, ulong? Pare
     public bool AllowSceneSaveAs { get; init; }
     public bool AllowPrefabRegistration { get; init; }
     public bool ProjectAssets { get; init; }
+    public bool EnableRenderDoc { get; init; }
 }
 
 public sealed class RuntimeProcess : IDisposable
@@ -93,6 +94,10 @@ public sealed class RuntimeProcess : IDisposable
         {
             start.ArgumentList.Add("--parent-window");
             start.ArgumentList.Add(parent.ToString(CultureInfo.InvariantCulture));
+        }
+        if (launch.EnableRenderDoc)
+        {
+            start.Environment["ENABLE_VULKAN_RENDERDOC_CAPTURE"] = "1";
         }
         var log = new StreamWriter(Path.Combine(launch.WorkDirectory, "runtime.log"), append: false) { AutoFlush = true };
         log.WriteLine("# " + launch.RuntimePath + " " + string.Join(' ', start.ArgumentList));

@@ -57,6 +57,7 @@ public sealed record EditorOptions(string RuntimePath, string Scene)
     public bool AllowSceneSaveAs { get; init; }
     public bool AllowPrefabRegistration { get; init; }
     public bool ProjectAssets { get; init; }
+    public bool EnableRenderDoc { get; init; }
     public string? SavedSceneCheckout { get; init; }
     public string? SavedSceneCMake { get; init; }
     public string? SavedSceneAppHost { get; init; }
@@ -535,6 +536,7 @@ public sealed partial class MainWindow : Window
     public MainWindow(EditorOptions options)
     {
         _options = options;
+        _renderDocEnabled = options.EnableRenderDoc;
         if (!options.DisableWorkspaceSettings && !options.MeasureDrag && !options.MeasureOverlay && options.ViewportSize is null)
             _workspaceStore = options.WorkspaceSettings ?? WorkspaceLayoutStore.CurrentUser();
         if (options.SavedSceneCheckout is { } checkout && options.SavedSceneCMake is { } cmake &&
@@ -1363,6 +1365,7 @@ public sealed partial class MainWindow : Window
         EditorVisuals.WorkspaceGlyph(_focusSelection, EditorVisuals.FocusSelection, "");
         _focusSelection.MinWidth = 28;
         EditorVisuals.WorkspaceGlyph(_resetCamera, EditorVisuals.Camera);
+        ConfigureRenderDocButton();
         var viewActions = EditorVisuals.Stack(3);
         var surfaceActions = EditorVisuals.Stack(3);
         var moreActions = EditorVisuals.Stack(3);
@@ -1428,6 +1431,7 @@ public sealed partial class MainWindow : Window
             _viewportBarCompact = next != 0;
             tools.Children.Remove(_boxSelect);
             tools.Children.Remove(_snapSettingsButton);
+            views.Children.Remove(_renderDocCapture);
             views.Children.Remove(viewMenu);
             views.Children.Remove(surfaceMenu);
             views.Children.Remove(moreMenu);
@@ -1459,8 +1463,16 @@ public sealed partial class MainWindow : Window
                 _boxSelect.HorizontalContentAlignment = HorizontalAlignment.Center;
                 int isolateIndex = tools.Children.IndexOf(_isolateViewport);
                 tools.Children.Insert(isolateIndex >= 0 ? isolateIndex : tools.Children.Count, _boxSelect);
+
+                _renderDocCapture.Classes.Set("workspace-menu-item", false);
+                _renderDocCapture.MinWidth = 28;
+                _renderDocCapture.MinHeight = 28;
+                _renderDocCapture.Padding = new Thickness(6, 3);
+                _renderDocCapture.HorizontalAlignment = HorizontalAlignment.Left;
+                _renderDocCapture.HorizontalContentAlignment = HorizontalAlignment.Center;
                 foreach (Control control in viewTools) viewActions.Children.Add(control);
                 foreach (Control control in surfaceTools) surfaceActions.Children.Add(control);
+                views.Children.Add(_renderDocCapture);
                 views.Children.Add(viewMenu);
                 views.Children.Add(surfaceMenu);
             }
@@ -1479,17 +1491,26 @@ public sealed partial class MainWindow : Window
                     EditorVisuals.WorkspaceLabel(EditorVisuals.BoxSelect, "Box Select"));
                 _boxSelect.HorizontalAlignment = HorizontalAlignment.Stretch;
                 _boxSelect.HorizontalContentAlignment = HorizontalAlignment.Left;
+
+                _renderDocCapture.Classes.Set("workspace-menu-item", true);
+                _renderDocCapture.MinWidth = 0;
+                _renderDocCapture.MinHeight = 28;
+                _renderDocCapture.Padding = new Thickness(8, 3);
+                _renderDocCapture.HorizontalAlignment = HorizontalAlignment.Stretch;
+                _renderDocCapture.HorizontalContentAlignment = HorizontalAlignment.Left;
                 foreach (Control control in viewTools) moreActions.Children.Add(control);
                 moreActions.Children.Add(new Separator());
                 foreach (Control control in surfaceTools) moreActions.Children.Add(control);
                 moreActions.Children.Add(new Separator());
                 moreActions.Children.Add(_snapSettingsButton);
                 moreActions.Children.Add(_boxSelect);
+                moreActions.Children.Add(_renderDocCapture);
                 views.Children.Add(moreMenu);
             }
             foreach (Control control in tools.Children.Concat(views.Children))
                 control.Margin = new Thickness(0, 0, 4, 0);
             SyncGizmoSegments();
+            UpdateRenderDocButton();
             if (restoreMenuFocus && !hadMenuOrigin)
             {
                 Dispatcher.UIThread.Post(() =>
@@ -2035,6 +2056,7 @@ public sealed partial class MainWindow : Window
             AllowSceneSaveAs = _options.AllowSceneSaveAs,
             AllowPrefabRegistration = _options.AllowPrefabRegistration,
             ProjectAssets = _options.ProjectAssets,
+            EnableRenderDoc = _renderDocEnabled,
         };
         Task.Run(() =>
         {
@@ -2093,6 +2115,10 @@ public sealed partial class MainWindow : Window
         _worker?.Stop();
         _postProcessingPending = null;
         ShowPostProcessing(null, "Authoring session changed.");
+        _renderDocAttached = false;
+        _renderDocBusy = false;
+        _renderDocRestarting = false;
+        UpdateRenderDocButton();
         _viewportCameraIntent = 0;
         _cameraInitialized = _navigationSupported = _navigationReady = _navigationPending = false;
         _sceneProjection = null;
@@ -2207,8 +2233,10 @@ public sealed partial class MainWindow : Window
             if (!ReferenceEquals(_worker, worker)) return;
             _previewSession = session;
             _bistroBuiltIn = session.Scene.ToString() == BistroReferenceView.BistroScene;
+            _renderDocAttached = worker.RenderDocAttached;
             OnConnected(snapshot);
             UpdatePlaytestControls();
+            UpdateRenderDocButton();
             SyncPreviewSelection();
             _newSceneSessionReady = true;
             UpdateNewSceneButton();
@@ -2231,6 +2259,10 @@ public sealed partial class MainWindow : Window
             if (PlaytestActive) FinishPlaytest("Playtest connection lost. Verify the current session.", false);
             _postProcessingPending = null;
             ShowPostProcessing(null, "Authoring session unavailable.");
+            _renderDocAttached = false;
+            _renderDocBusy = false;
+            _renderDocRestarting = false;
+            UpdateRenderDocButton();
             LeaveBistroView();
             ShowDocumentState(new(DocumentAvailability.Unavailable, Diagnostic: message));
             _cameraInitialized = _navigationReady = _navigationPending = false;
@@ -2660,6 +2692,7 @@ public sealed partial class MainWindow : Window
         if (!_locateSurfaceMaterial.IsEnabled) _materialPickArmed = false;
         UpdateGlassDiagnosticAction(camera);
         UpdateAlignmentControls();
+        UpdateRenderDocButton();
         string? tip = camera && !_navigationSupported ? "Focus and direction views require an updated Runtime." : null;
         ToolTip.SetTip(_focusSelection, tip ?? (_selection.Nodes.Count > ViewportNavigation.MaxTargets
             ? "Focus supports up to 64 selected nodes." : "Focus selection (F)"));
@@ -8726,7 +8759,8 @@ public sealed partial class MainWindow : Window
         return stale is null ? current : stale + "\n\n" + current;
     }
 
-    private async Task AskToLeave(bool reopen, SceneSwitchIntent? transfer = null)
+    private async Task AskToLeave(bool reopen, SceneSwitchIntent? transfer = null,
+        Func<EditorWorker, Task<bool>>? onRenderDocRestart = null)
     {
         if (_leaveInProgress || _recoveryDecision || _shuttingDown || (_savedAttempts.Busy && transfer is null)) return;
         _leaveArmed = false;
@@ -8787,12 +8821,14 @@ public sealed partial class MainWindow : Window
                     bool canWrite = live && (!unknown || checkedUnknown);
                     bool canContinue = !unavailable && (reopen ? reviewed.State is not null && canWrite : !unknown || checkedUnknown);
                     if (transfer is not null) canContinue &= live && reviewed.Diagnostic is null;
-                    bool anyway = transfer is null && !reopen && (unavailable || unknown && !live && !checkedUnknown);
+                    bool anyway = transfer is null && onRenderDocRestart is null && !reopen && (unavailable || unknown && !live && !checkedUnknown);
                     string consequence = transfer is not null
                         ? "The current scene stays open until " + transfer.Identity.Name + " is ready."
-                        : reopen ? "Reopen replaces the current document and clears its undo history."
-                        : _options.AttachSession is null ? "Closing stops this Editor’s Runtime."
-                        : "Closing leaves the attached Runtime and shared document running.";
+                        : onRenderDocRestart is not null
+                            ? "Restarting the Runtime with RenderDoc enabled replaces the running session."
+                            : reopen ? "Reopen replaces the current document and clears its undo history."
+                            : _options.AttachSession is null ? "Closing stops this Editor’s Runtime."
+                            : "Closing leaves the attached Runtime and shared document running.";
                     string summary = (reviewed.State?.Source is string source ? source + "\n" : "") + reviewed.Title + "\n" + consequence;
                     choice = await dialog.Ask(summary, notice ?? reviewed.Diagnostic, LeaveDraftSummary(),
                         canWrite && reviewed.Writable && reviewed.State?.Dirty == true, canContinue,
@@ -8874,6 +8910,19 @@ public sealed partial class MainWindow : Window
                         dialogExit = dialog.ShowDialog(this);
                     }
                     switched = await SwitchAfterLeave(transfer, worker, reviewed, dialog, savedForSwitch);
+                    break;
+                }
+                if (onRenderDocRestart is not null)
+                {
+                    if (worker is null) break;
+                    dialog?.Finish();
+                    if (dialogExit is not null)
+                    {
+                        await dialogExit;
+                        dialogExit = null;
+                        dialog = null;
+                    }
+                    switched = await onRenderDocRestart(worker);
                     break;
                 }
                 if (!reopen)

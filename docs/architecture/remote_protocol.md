@@ -151,6 +151,7 @@ error     {"id":<id>,"error":{"code":"<name>","message":"<text>"}}
 | `control.pickAlignmentFaces` | `rays: [<Ray>, …]` (one or two unit rays) | `{"ok":{"sceneGeneration":<n>,"faces":[…]}}\|{"err":{"code":<name>,"rayIndex"?:<zero-based index>}}` |
 | `control.raycast` | `ray: <Ray>` | `{"ok":<RayHit>\|null}` or `{"err":"<ControlError>"}` |
 | `control.setViewportOverlay` | `overlay: <ViewportOverlay>\|null` | `{"ok":null}` or `{"err":"InvalidRequest"}` |
+| `control.captureRenderDoc` (parked) | `request: {"outputPathPrefix"?:string\|null,"title"?:string\|null,"withOverlay"?:bool}` | `{"ok":{"path":"<abs .rdc>","frame":<n>,"sceneGeneration":<n>}}` or `{"err":"<RenderDocCaptureError>"}` |
 
 **Semantics** are `RuntimeConnection`'s and `RuntimeControl`'s (Specs
 0052–0055):
@@ -1427,3 +1428,27 @@ A dirty document still reports its last saved basis. The original request,
 `withEnvironment` and write receipts keep their existing shapes. The two
 options are mutually exclusive. The CLI exposes the read as
 `scene document-state --with-source-fingerprint`. See [ADR-0201](../adr/0201-named-selection-source-identity.md).
+
+
+### RenderDoc frame capture (Spec 0192)
+
+A host whose process has `renderdoc.dll` loaded (for example, launched with
+`ENABLE_VULKAN_RENDERDOC_CAPTURE=1` on Windows) advertises
+`renderDocAttached: true` in `control.status` (omitted when `false` for
+backward compatibility).
+
+`control.captureRenderDoc` is a frame-parked control call taking
+`request: {"outputPathPrefix"?: string|null, "title"?: string|null, "withOverlay"?: bool}`
+(omitted `outputPathPrefix`/`title` default to null; omitted `withOverlay`
+defaults to `false`). When accepted, the Runtime brackets the next single
+`runFrame()` (whether frames are running or paused) with RenderDoc's
+In-Application API, temporarily suppressing the Viewport overlay for that one
+frame when `withOverlay` is `false`, and resolves with
+`{"ok": {"path": "<UTF-8 absolute .rdc path>", "frame": <n>, "sceneGeneration": <n>}}`.
+
+Typed error strings (`{"err": "<RenderDocCaptureError>"}`): `Unsupported`,
+`NotAttached`, `Busy`, `InvalidRequest`, `NotRendering`, `CaptureFailed`,
+`Stopped`. Older hosts return their normal unknown-method refusal and newer
+clients surface `Unsupported`. The CLI exposes the same operation as
+`atlantis runtime capture-renderdoc [--output <prefix>] [--title <text>] [--with-overlay]`.
+See [ADR-0233](../adr/0233-runtime-renderdoc-capture-control-and-boundary.md).

@@ -1,9 +1,9 @@
 # Plan 0192 — Windows Editor One-Click RenderDoc Frame Capture & Auto-Open
 
 - **Spec:** [Spec 0192](../specs/0192-editor-renderdoc-frame-capture.md)
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Antigravity, at the maintainer's direction (2026-12-13)
-- **Joint Human Review:** Pending (J1–J5; paired with [ADR 0233](../adr/0233-runtime-renderdoc-capture-control-and-boundary.md))
+- **Joint Human Review:** Approved via [PR #551](https://github.com/slmao/Atlantis/pull/551) (`12556aa7`, J1–J5; paired with [ADR 0233](../adr/0233-runtime-renderdoc-capture-control-and-boundary.md))
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 Describe ordered changes, file scope, and verification. Keep complete source

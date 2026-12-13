@@ -456,3 +456,132 @@ TEST_CASE("Stop waits for the first accepted matching ordinary frame after out-o
   transition.invalidate();
   CHECK_FALSE(transition.record({3, 6, 7, false}, PresentOutcome::Accepted));
 }
+
+// Plan 0192 M2 (Spec 0192 R2; ADR-0233 D1/D2/D4): RenderDoc capture status,
+// synchronous refusal paths (Unsupported, NotAttached, InvalidRequest, Busy),
+// single-frame capture bracketing with temporary overlay suppression when
+// withOverlay == false, overlay preservation when withOverlay == true, and
+// stop() cancellation via discardRenderDocCapture().
+TEST_CASE("control: RenderDoc capture status, refusals, single-frame overlay hygiene, and stop cancellation",
+          "[runtime][control][renderdoc]") {
+  using E = connection::RenderDocCaptureError;
+  using R = connection::RenderDocCaptureResult;
+
+  {
+    Fake fake;
+    RuntimeControlHost host(fake.target(), noDiagnostics());
+    CHECK_FALSE(host.status().renderDocAttached);
+    std::optional<R> res;
+    host.captureRenderDoc(connection::RenderDocCaptureRequest{}, [&](R r) { res = std::move(r); });
+    REQUIRE(res.has_value());
+    REQUIRE(res->isErr());
+    CHECK(res->error() == E::Unsupported);
+  }
+
+  {
+    Fake fake;
+    auto target = fake.target();
+    bool attached = false;
+    std::uint64_t sceneGen = 3;
+    std::vector<std::optional<connection::ViewportOverlay>> overlayHistory;
+    std::vector<std::string> events;
+    int discards = 0;
+    target.sceneGeneration = [&] { return sceneGen; };
+    target.setViewportOverlay = [&](const std::optional<connection::ViewportOverlay>& o) {
+      overlayHistory.push_back(o);
+      events.push_back(o.has_value() ? "overlay:on" : "overlay:off");
+    };
+    target.renderDocAttached = [&] { return attached; };
+    target.beginRenderDocCapture = [&](const connection::RenderDocCaptureRequest& req) {
+      events.push_back("begin:" + req.outputPathPrefix.value_or(""));
+      return atlantis::Result<std::monostate, E>::Ok(std::monostate{});
+    };
+    target.endRenderDocCapture = [&] {
+      events.push_back("end");
+      return atlantis::Result<std::string, E>::Ok(std::string("C:/tmp/capture_0.rdc"));
+    };
+    target.discardRenderDocCapture = [&] {
+      ++discards;
+      events.push_back("discard");
+    };
+
+    RuntimeControlHost host(std::move(target), noDiagnostics());
+    CHECK_FALSE(host.status().renderDocAttached);
+
+    std::optional<R> notAttached;
+    host.captureRenderDoc(connection::RenderDocCaptureRequest{}, [&](R r) { notAttached = std::move(r); });
+    REQUIRE(notAttached.has_value());
+    REQUIRE(notAttached->isErr());
+    CHECK(notAttached->error() == E::NotAttached);
+
+    attached = true;
+    CHECK(host.status().renderDocAttached);
+
+    // Invalid prefix containing control characters is refused synchronously.
+    std::optional<R> invalid;
+    host.captureRenderDoc(connection::RenderDocCaptureRequest{"bad\npath", std::nullopt, false},
+                          [&](R r) { invalid = std::move(r); });
+    REQUIRE(invalid.has_value());
+    REQUIRE(invalid->isErr());
+    CHECK(invalid->error() == E::InvalidRequest);
+
+    // Set an active overlay and capture with withOverlay == false: overlay must be suppressed before begin
+    // and restored after the frame completes.
+    connection::ViewportOverlay overlay;
+    overlay.selection = {atlantis::asset_system::parseEntityGuid("52052052-0001-4052-8052-000000000001").value()};
+    REQUIRE(host.setViewportOverlay(overlay).isOk());
+    events.clear();
+    overlayHistory.clear();
+
+    std::optional<R> captured;
+    host.captureRenderDoc(connection::RenderDocCaptureRequest{"C:/tmp/clean", std::string("Clean"), false},
+                          [&](R r) { captured = std::move(r); });
+    CHECK_FALSE(captured.has_value());
+
+    // Second concurrent capture while one is pending is synchronously refused with Busy.
+    std::optional<R> busy;
+    host.captureRenderDoc(connection::RenderDocCaptureRequest{"C:/tmp/second", std::nullopt, false},
+                          [&](R r) { busy = std::move(r); });
+    REQUIRE(busy.has_value());
+    REQUIRE(busy->isErr());
+    CHECK(busy->error() == E::Busy);
+
+    frame(host);
+    REQUIRE(captured.has_value());
+    REQUIRE(captured->isOk());
+    CHECK(captured->value().path == "C:/tmp/capture_0.rdc");
+    CHECK(captured->value().frame == 1);
+    CHECK(captured->value().sceneGeneration == 3);
+    CHECK(events == std::vector<std::string>{"overlay:off", "begin:C:/tmp/clean", "overlay:on", "end"});
+    REQUIRE(overlayHistory.size() == 2);
+    CHECK_FALSE(overlayHistory[0].has_value());
+    CHECK(overlayHistory[1] == std::optional<connection::ViewportOverlay>{overlay});
+
+    // Capture with withOverlay == true leaves the overlay untouched, and works while paused.
+    host.pause();
+    events.clear();
+    overlayHistory.clear();
+    std::optional<R> pausedCapture;
+    host.captureRenderDoc(connection::RenderDocCaptureRequest{"C:/tmp/paused", std::nullopt, true},
+                          [&](R r) { pausedCapture = std::move(r); });
+    frame(host);
+    REQUIRE(pausedCapture.has_value());
+    REQUIRE(pausedCapture->isOk());
+    CHECK(pausedCapture->value().frame == 2);
+    CHECK(events == std::vector<std::string>{"begin:C:/tmp/paused", "end"});
+    CHECK(overlayHistory.empty());
+
+    // stop() mid-frame discards the active capture, restores suppressed overlay, and reports Stopped.
+    events.clear();
+    std::optional<R> stopped;
+    host.captureRenderDoc(connection::RenderDocCaptureRequest{"C:/tmp/mid", std::nullopt, false},
+                          [&](R r) { stopped = std::move(r); });
+    host.beforeFrame();
+    host.stop();
+    REQUIRE(stopped.has_value());
+    REQUIRE(stopped->isErr());
+    CHECK(stopped->error() == E::Stopped);
+    CHECK(discards == 1);
+    CHECK(events == std::vector<std::string>{"overlay:off", "begin:C:/tmp/mid", "discard", "overlay:on"});
+  }
+}

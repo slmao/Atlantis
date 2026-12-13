@@ -536,7 +536,7 @@ class SequentialQueries final : public QueryBatch {
 // --- The pending write or step --------------------------------------------------
 
 struct CommandLayer::Pending {
-  enum class Kind { Write, Transaction, Step, Apply };  // Plan 0065: Apply awaits Applied{generation}
+  enum class Kind { Write, Transaction, Step, Apply, RenderDoc };  // Plan 0065: Apply awaits Applied{generation}
   Kind kind = Kind::Write;
   std::string command;  // tree path
   // Writes
@@ -546,6 +546,7 @@ struct CommandLayer::Pending {
   std::vector<access::Event> seen;
   // Steps: filled by the control's completion
   std::shared_ptr<std::optional<atlantis::Result<connection::FrameReport, connection::ControlError>>> step;
+  std::shared_ptr<std::optional<connection::RenderDocCaptureResult>> renderDoc;
   bool capture = false;
   std::optional<ac::ApplyReceipt> receipt;
 };
@@ -2129,6 +2130,43 @@ Reply CommandLayer::run(std::span<const std::string_view> t, std::string_view li
     return reply;
   }
 
+  // Spec 0192 / ADR-0233 D1: runtime capture-renderdoc [--output <prefix>] [--title <text>] [--with-overlay]
+  if (t.size() >= 2 && t[0] == "runtime" && t[1] == "capture-renderdoc") {
+    const std::string command = "runtime capture-renderdoc";
+    constexpr std::string_view kUsage = "runtime capture-renderdoc [--output <prefix>] [--title <text>] [--with-overlay]";
+    if (control_ == nullptr) {
+      return failed(command, plainError("NoRuntimeControl", ErrorCategory::Runtime,
+                                        "this connection carries no Runtime control"));
+    }
+    connection::RenderDocCaptureRequest request;
+    for (std::size_t i = 2; i < t.size(); ++i) {
+      if (t[i] == "--output" && i + 1 < t.size()) {
+        std::error_code ec;
+        std::filesystem::path path = std::filesystem::absolute(std::filesystem::path(t[++i]), ec);
+        request.outputPathPrefix = path.lexically_normal().string();
+      } else if (t[i] == "--title" && i + 1 < t.size()) {
+        request.title = std::string(t[++i]);
+      } else if (t[i] == "--with-overlay") {
+        request.withOverlay = true;
+      } else {
+        return failed(command, usageError(kUsage));
+      }
+    }
+    auto pending = std::make_unique<Pending>();
+    pending->kind = Pending::Kind::RenderDoc;
+    pending->command = command;
+    pending->renderDoc = std::make_shared<std::optional<connection::RenderDocCaptureResult>>();
+    control_->captureRenderDoc(request, [slot = pending->renderDoc](connection::RenderDocCaptureResult r) {
+      *slot = std::move(r);
+    });
+    pending_ = std::move(pending);
+    if (pending_->renderDoc->has_value()) return poll();
+    Reply reply;
+    reply.command = command;
+    reply.outcome = Outcome::Submitted;
+    return reply;
+  }
+
   // Plan 0066 P2 (Spec 0066 R2, R6; ADR-0132 D2): this client's Viewport overlay.
   //   runtime overlay select <guid>...   (a selection-only overlay, outlined by the Runtime)
   //   runtime overlay clear
@@ -2667,6 +2705,28 @@ Reply CommandLayer::poll() {
     pending_.reset();
     if (result.isErr()) return failed(command, controlError(result.error()));
     return done(command, stepText(result.value(), capture), stepJson(result.value(), capture));
+  }
+
+  if (pending.kind == Pending::Kind::RenderDoc) {
+    if (!pending.renderDoc->has_value()) {
+      Reply reply;
+      reply.command = pending.command;
+      reply.outcome = Outcome::Submitted;
+      return reply;
+    }
+    const auto result = std::move(**pending.renderDoc);
+    const std::string command = pending.command;
+    pending_.reset();
+    if (result.isErr()) {
+      return failed(command, plainError(std::string(connection::toString(result.error())), ErrorCategory::Runtime,
+                                        "RenderDoc capture failed: " + std::string(connection::toString(result.error()))));
+    }
+    const auto& report = result.value();
+    Value data = Value::object();
+    data.set("path", Value::string(report.path));
+    data.set("frame", Value::number(report.frame));
+    data.set("sceneGeneration", Value::number(report.sceneGeneration));
+    return done(command, "renderdoc " + report.path + " frame " + std::to_string(report.frame) + "\n", std::move(data));
   }
 
   // A transaction is empty when it has no commands; it then has no outcome.
