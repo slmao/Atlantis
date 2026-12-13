@@ -1,0 +1,199 @@
+{
+  "QA05": {
+    "events": 3790,
+    "sky": 78012,
+    "full": [
+      32.542952,
+      27.606219
+    ],
+    "covered": [
+      28.193524,
+      28.197533
+    ],
+    "coveredBeyondEdge": [
+      0.000321,
+      14,
+      477
+    ],
+    "edge": [
+      2.567192,
+      56,
+      8579
+    ],
+    "restored": [
+      0.0,
+      0,
+      0
+    ],
+    "restoredPassMismatch": [],
+    "count": 75128,
+    "mask": "cef1cb2ff71d50d5fd2ffeecc0273cfaceb418defd66e89a29ba7f8125b2d3b5",
+    "background": [
+      145.578014,
+      11.408157
+    ],
+    "gain": 92.1635
+  },
+  "QA04": {
+    "events": 3790,
+    "sky": 0,
+    "full": [
+      23.867162,
+      23.867162
+    ],
+    "covered": [
+      23.867162,
+      23.867162
+    ],
+    "coveredBeyondEdge": [
+      0.0,
+      0,
+      0
+    ],
+    "restored": [
+      0.0,
+      0,
+      0
+    ],
+    "restoredPassMismatch": [
+      "taa",
+      "pre"
+    ]
+  },
+  "QAWarm05": {
+    "events": 3790,
+    "sky": 77848,
+    "full": [
+      32.528916,
+      27.590941
+    ],
+    "covered": [
+      28.183024,
+      28.186248
+    ],
+    "coveredBeyondEdge": [
+      0.000546,
+      15,
+      667
+    ],
+    "edge": [
+      2.346634,
+      56,
+      8275
+    ],
+    "count": 75076,
+    "mask": "559560e74f8d95def7a33cdfad583942a99d1bad516aaa136d3b45d4e661f887",
+    "background": [
+      145.599601,
+      11.388007
+    ],
+    "gain": 92.1785
+  },
+  "QAWarm04": {
+    "events": 3790,
+    "sky": 0,
+    "full": [
+      23.881377,
+      23.881377
+    ],
+    "covered": [
+      23.881377,
+      23.881377
+    ],
+    "coveredBeyondEdge": [
+      0.0,
+      0,
+      0
+    ]
+  },
+  "QARaw05": {
+    "events": 3785,
+    "sky": 77986,
+    "full": [
+      32.93973,
+      27.996526
+    ],
+    "covered": [
+      28.605182,
+      28.605182
+    ],
+    "coveredBeyondEdge": [
+      0.0,
+      0,
+      0
+    ],
+    "edge": [
+      0.0,
+      0,
+      0
+    ],
+    "restored": [
+      0.0,
+      0,
+      0
+    ],
+    "restoredPassMismatch": [
+      "pre"
+    ],
+    "count": 75246,
+    "mask": "ea561214c0d0d716af16ca15145d7e2246dbca34db5ddf1bc0dc7797d960411a",
+    "background": [
+      145.562785,
+      11.424178
+    ],
+    "gain": 92.1517
+  },
+  "Base01": {
+    "delta": [
+      0.0,
+      0,
+      0
+    ],
+    "passDelta": [
+      "taa"
+    ]
+  },
+  "Base02": {
+    "delta": [
+      0.0,
+      0,
+      0
+    ],
+    "passDelta": [
+      "taa"
+    ]
+  },
+  "Base03": {
+    "delta": [
+      0.0,
+      0,
+      0
+    ],
+    "passDelta": []
+  },
+  "Base04": {
+    "delta": [
+      0.0,
+      0,
+      0
+    ],
+    "passDelta": [
+      "taa",
+      "pre",
+      "blend"
+    ]
+  },
+  "Base05": {
+    "delta": [
+      0.0,
+      1,
+      3
+    ],
+    "passDelta": [
+      "taa",
+      "pre",
+      "blend",
+      "final"
+    ]
+  }
+}
