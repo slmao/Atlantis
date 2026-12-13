@@ -90,6 +90,13 @@ class FakeRuntime final : public connection::RuntimeControl {
     const bool stepping = !steps_.empty();
     if (!paused_ || stepping) (void)boundary_.applyPending();
     ++frame_;
+    if (pendingRenderDoc_.has_value()) {
+      auto pending = std::move(*pendingRenderDoc_);
+      pendingRenderDoc_.reset();
+      const std::string prefix = pending.request.outputPathPrefix.value_or("C:/captures/frame");
+      pending.done(connection::RenderDocCaptureResult::Ok(
+          connection::RenderDocCaptureReport{prefix + "_frame" + std::to_string(frame_) + ".rdc", frame_, 0}));
+    }
     if (!stepping) return;
     if (++steps_.front().ran < steps_.front().request.frames) return;
     Pending finished = std::move(steps_.front());
@@ -110,7 +117,19 @@ class FakeRuntime final : public connection::RuntimeControl {
     connection::RuntimeStatus result{paused_, frame_, atlantis::asset_system::parseAssetGuid(kScene).value()};
     result.supportsDirectionalShadowDiagnosticCapture = static_cast<bool>(shadowDiagnostic);
     result.supportsMaterialDiagnosticCapture = static_cast<bool>(materialDiagnostic);
+    result.renderDocAttached = renderDocAttached;
     return result;
+  }
+  bool renderDocAttached = false;
+  std::vector<connection::RenderDocCaptureRequest> renderDocRequests;
+  void captureRenderDoc(connection::RenderDocCaptureRequest request,
+                        std::function<void(connection::RenderDocCaptureResult)> done) override {
+    renderDocRequests.push_back(request);
+    if (!renderDocAttached) {
+      done(connection::RenderDocCaptureResult::Err(connection::RenderDocCaptureError::NotAttached));
+      return;
+    }
+    pendingRenderDoc_ = PendingRenderDoc{std::move(request), std::move(done)};
   }
   std::function<connection::DirectionalShadowDiagnosticResult(const connection::DirectionalShadowDiagnosticRequest&)> shadowDiagnostic;
   connection::DirectionalShadowDiagnosticResult captureDirectionalShadowDiagnostic(
@@ -194,6 +213,11 @@ class FakeRuntime final : public connection::RuntimeControl {
   bool paused_ = false;
   std::uint64_t frame_ = 0;
   std::deque<Pending> steps_;
+  struct PendingRenderDoc {
+    connection::RenderDocCaptureRequest request;
+    std::function<void(connection::RenderDocCaptureResult)> done;
+  };
+  std::optional<PendingRenderDoc> pendingRenderDoc_;
   std::vector<connection::Diagnostic> diagnostics_;
 };
 

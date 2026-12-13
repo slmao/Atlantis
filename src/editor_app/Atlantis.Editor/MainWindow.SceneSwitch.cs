@@ -78,6 +78,7 @@ public sealed partial class MainWindow
         !_addingMesh && !_creatingObject && !_duplicating && !_savingPrefab && !_reparentPending &&
         !_assetDropPending && !_assetDragSourceRunning && !_saveAsPending && _newScenePendingName is null &&
         !_importPending && !_importRunning && !_rebuildPending && !_rebuildRunning &&
+        !_renderDocBusy && !_renderDocRestarting &&
         !_textureImports.Any(item => item.BlocksOtherWrites) && _materialWindow is null &&
         _staticGroupReviewWindow is null;
 
@@ -140,7 +141,8 @@ public sealed partial class MainWindow
             viewport = _viewport.Stage();
             var handle = (ulong)viewport.Handle.ToInt64();
             launch = await Task.Run(() => workspace.StartHere(intent.Build, intent.Recent, handle,
-                _options.ProjectAssets, _options.AllowPrefabRegistration, cancellation.Token, _options.RenderPath));
+                _options.ProjectAssets, _options.AllowPrefabRegistration, cancellation.Token, _options.RenderPath,
+                _renderDocEnabled));
             _stagedRuntime = launch.Runtime;
             using var untilReady = CancellationTokenSource.CreateLinkedTokenSource(cancellation.Token);
             untilReady.CancelAfter(TimeSpan.FromSeconds(120));

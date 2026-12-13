@@ -1122,6 +1122,7 @@ Value encode(const connection::RuntimeStatus& status) {
   if (status.supportsViewportRectanglePick) out.set("supportsViewportRectanglePick", Value::boolean(true));
   if (status.supportsMetallicEnvironmentDiagnosticCapture)
     out.set("supportsMetallicEnvironmentDiagnosticCapture", Value::boolean(true));
+  if (status.renderDocAttached) out.set("renderDocAttached", Value::boolean(true));
   return out;
 }
 
@@ -1157,6 +1158,7 @@ std::optional<connection::RuntimeStatus> decodeStatus(const Value& value) {
   const auto* glass = value.find("supportsGlassDiagnosticCapture");
   const auto* metallicEnvironment = value.find("supportsMetallicEnvironmentDiagnosticCapture");
   const auto* rectangle = value.find("supportsViewportRectanglePick");
+  const auto* renderDoc = value.find("renderDocAttached");
   return connection::RuntimeStatus{paused->asBool(), *f, *s, generation,
                                    renderLook && renderLook->isBool() && renderLook->asBool(),
                                    extent && extent->isBool() && extent->asBool(),
@@ -1165,7 +1167,8 @@ std::optional<connection::RuntimeStatus> decodeStatus(const Value& value) {
                                    normalRoughness && normalRoughness->isBool() && normalRoughness->asBool(),
                                    glass && glass->isBool() && glass->asBool(),
                                    metallicEnvironment && metallicEnvironment->isBool() && metallicEnvironment->asBool(),
-                                   rectangle && rectangle->isBool() && rectangle->asBool()};
+                                   rectangle && rectangle->isBool() && rectangle->asBool(),
+                                   renderDoc && renderDoc->isBool() && renderDoc->asBool()};
 }
 
 namespace {
@@ -1876,6 +1879,73 @@ std::optional<connection::StepRequest> decodeStepRequest(const Value& value) {
     request.withOverlay = withOverlay->asBool();
   }
   return request;
+}
+
+Value encodeRenderDocCaptureError(connection::RenderDocCaptureError error) {
+  return Value::string(std::string(connection::toString(error)));
+}
+
+std::optional<connection::RenderDocCaptureError> decodeRenderDocCaptureError(const Value& value) {
+  if (!value.isString()) return std::nullopt;
+  constexpr std::array<connection::RenderDocCaptureError, 7> errors{
+      connection::RenderDocCaptureError::Unsupported,
+      connection::RenderDocCaptureError::NotAttached,
+      connection::RenderDocCaptureError::Busy,
+      connection::RenderDocCaptureError::InvalidRequest,
+      connection::RenderDocCaptureError::NotRendering,
+      connection::RenderDocCaptureError::CaptureFailed,
+      connection::RenderDocCaptureError::Stopped,
+  };
+  for (auto error : errors) {
+    if (connection::toString(error) == value.asString()) return error;
+  }
+  return std::nullopt;
+}
+
+Value encode(const connection::RenderDocCaptureRequest& request) {
+  Value out = Value::object();
+  out.set("outputPathPrefix", request.outputPathPrefix ? Value::string(*request.outputPathPrefix) : Value());
+  out.set("title", request.title ? Value::string(*request.title) : Value());
+  out.set("withOverlay", Value::boolean(request.withOverlay));
+  return out;
+}
+
+std::optional<connection::RenderDocCaptureRequest> decodeRenderDocCaptureRequest(const Value& value) {
+  if (!value.isObject()) return std::nullopt;
+  connection::RenderDocCaptureRequest request;
+  if (const Value* prefix = member(value, "outputPathPrefix"); prefix != nullptr) {
+    if (prefix->isString()) request.outputPathPrefix = prefix->asString();
+    else if (!prefix->isNull()) return std::nullopt;
+  }
+  if (const Value* title = member(value, "title"); title != nullptr) {
+    if (title->isString()) request.title = title->asString();
+    else if (!title->isNull()) return std::nullopt;
+  }
+  if (const Value* withOverlay = member(value, "withOverlay"); withOverlay != nullptr) {
+    if (!withOverlay->isBool()) return std::nullopt;
+    request.withOverlay = withOverlay->asBool();
+  }
+  return request;
+}
+
+Value encode(const connection::RenderDocCaptureReport& report) {
+  Value out = Value::object();
+  out.set("path", Value::string(report.path));
+  out.set("frame", Value::number(report.frame));
+  out.set("sceneGeneration", Value::number(report.sceneGeneration));
+  return out;
+}
+
+std::optional<connection::RenderDocCaptureReport> decodeRenderDocCaptureReport(const Value& value) {
+  const Value* path = member(value, "path");
+  const Value* frame = member(value, "frame");
+  const Value* sceneGeneration = member(value, "sceneGeneration");
+  if (path == nullptr || !path->isString() || path->asString().empty() || frame == nullptr || sceneGeneration == nullptr)
+    return std::nullopt;
+  const auto f = decodeUInt64(*frame);
+  const auto g = decodeUInt64(*sceneGeneration);
+  if (!f || !g) return std::nullopt;
+  return connection::RenderDocCaptureReport{path->asString(), *f, *g};
 }
 
 Value encode(const connection::ViewportOverlay& overlay) { return connection::overlayToJson(overlay); }

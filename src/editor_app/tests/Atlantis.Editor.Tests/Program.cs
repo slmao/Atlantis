@@ -60,7 +60,7 @@ public static partial class Program
         bool staticGroupReceipt = false, batchRenameReceipts = false;
         string? bistroReferenceReport = null, sceneStatisticsReport = null, batchRenameReport = null;
         string? namedSelectionReport = null, hierarchyNavigationReport = null, selectionHistoryReport = null, viewportMarqueeReport = null;
-        string? meshThumbnailReport = null, bookmarkProjectionReport = null, visualRefinementReport = null, visualRedesignReport = null, menuReport = null, sceneEditing0186Report = null, hierarchyWorkflow0187Report = null, inspectorErgonomics0188Report = null, gizmoPlacement0189Report = null, renderingPanel0190Report = null;
+        string? meshThumbnailReport = null, bookmarkProjectionReport = null, visualRefinementReport = null, visualRedesignReport = null, menuReport = null, sceneEditing0186Report = null, hierarchyWorkflow0187Report = null, inspectorErgonomics0188Report = null, gizmoPlacement0189Report = null, renderingPanel0190Report = null, renderDoc0192Report = null;
         string? assetDropReceipt = null, tasksReport = null, recoveryReport = null, layoutReport = null, placementReport = null,
             staticGroupReport = null, bistroTuningReport = null, bistroLocatorReport = null, materialBindingReport = null;
         for (int i = 0; i < args.Length; ++i)
@@ -89,6 +89,7 @@ public static partial class Program
             else if (args[i] == "--inspector-ergonomics-0188-ui" && i + 1 < args.Length) inspectorErgonomics0188Report = args[++i];
             else if (args[i] == "--gizmo-placement-0189-ui" && i + 1 < args.Length) gizmoPlacement0189Report = args[++i];
             else if (args[i] == "--rendering-panel-0190-ui" && i + 1 < args.Length) renderingPanel0190Report = args[++i];
+            else if (args[i] == "--renderdoc-0192-ui" && i + 1 < args.Length) renderDoc0192Report = args[++i];
             else if (args[i] == "--workspace-layout-ui" && i + 1 < args.Length) layoutReport = args[++i];
             else if (args[i] == "--viewport-placement" && i + 1 < args.Length) placementReport = args[++i];
             else if (args[i] == "--static-group-ui" && i + 1 < args.Length) staticGroupReport = args[++i];
@@ -134,6 +135,8 @@ public static partial class Program
             return runtime is null ? Usage() : RunGizmoPlacement0189Ui(runtime, scene, gizmoPlacement0189Report);
         if (renderingPanel0190Report is not null)
             return runtime is null ? Usage() : RunRenderingPanel0190Ui(runtime, scene, renderingPanel0190Report);
+        if (renderDoc0192Report is not null)
+            return runtime is null ? Usage() : RunRenderDoc0192Ui(runtime, scene, renderDoc0192Report);
         if (layoutReport is not null)
             return runtime is null ? Usage() : RunNameUiSmoke(runtime, layoutReport, "--workspace-layout-ui");
         if (placementReport is not null)
@@ -219,6 +222,7 @@ public static partial class Program
             InspectorChecks();
             TransformEditingChecks();
             PostProcessingChecks();
+            RenderDocLocatorChecks();
             AssetBrowserChecks();
             MeshThumbnailChecks();
             AssetReferencePickerChecks();

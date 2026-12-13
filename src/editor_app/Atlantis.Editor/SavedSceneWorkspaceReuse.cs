@@ -155,7 +155,8 @@ internal sealed partial class SavedSceneWorkspace
     }
 
     internal HereStart StartHere(SavedSceneBuild expected, SavedSceneIdentity? recent, ulong parent,
-        bool projectAssets, bool allowPrefabRegistration, CancellationToken cancellation, string? renderPath = null)
+        bool projectAssets, bool allowPrefabRegistration, CancellationToken cancellation, string? renderPath = null,
+        bool enableRenderDoc = false)
     {
         using var held = _store.Lease();
         var slot = _store.Snapshot();
@@ -178,6 +179,7 @@ internal sealed partial class SavedSceneWorkspace
                 RenderPath = renderPath,
                 ProjectAssets = projectAssets,
                 AllowPrefabRegistration = allowPrefabRegistration,
+                EnableRenderDoc = enableRenderDoc,
             });
             return new(runtime, receipt, identity, source, slot, pin);
         }

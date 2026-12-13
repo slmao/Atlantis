@@ -665,6 +665,7 @@ internal static class EditorVisuals
     internal const string Folder = "M2,5 H6 L8,7 H14 V13 H2 Z";
     internal const string FolderOpen = "M2,4.5 H6 L7.5,6 H13 V7.5 M2,13 L3.8,7.5 H14.5 L12.7,13 Z";
     internal const string Camera = "M2,5 H10 V12 H2 Z M10,7 L14,5 V12 L10,10";
+    internal const string RenderDocCapture = "M2.5,5.5 V3.5 H5.5 M10.5,3.5 H13.5 V5.5 M13.5,10.5 V12.5 H10.5 M5.5,12.5 H2.5 V10.5 M8,5.2 A2.8,2.8 0 1,0 8,10.8 A2.8,2.8 0 1,0 8,5.2";
     internal const string FocusSelection = "M2,6 V2 H6 M10,2 H14 V6 M14,10 V14 H10 M6,14 H2 V10 M6,8 H10 M8,6 V10";
     internal const string Screen = "M1,3 H15 V12 H1 Z M5,14 H11";
     internal const string Clear = "M4,4 L12,12 M12,4 L4,12";

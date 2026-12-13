@@ -27,7 +27,32 @@ using StepResult = atlantis::Result<connection::FrameReport, connection::Control
 
 class FakeControl final : public connection::RuntimeControl {
  public:
-  connection::RuntimeStatus status() override { return {paused_, frame_, {}}; }
+  bool renderDocAttached = false;
+  struct PendingRenderDoc {
+    connection::RenderDocCaptureRequest request;
+    std::function<void(connection::RenderDocCaptureResult)> done;
+  };
+  std::optional<PendingRenderDoc> pendingRenderDoc;
+  std::vector<connection::RenderDocCaptureRequest> renderDocRequests;
+
+  connection::RuntimeStatus status() override {
+    connection::RuntimeStatus s{paused_, frame_, {}};
+    s.renderDocAttached = renderDocAttached;
+    return s;
+  }
+  void captureRenderDoc(connection::RenderDocCaptureRequest request,
+                        std::function<void(connection::RenderDocCaptureResult)> done) override {
+    renderDocRequests.push_back(request);
+    if (!renderDocAttached) {
+      done(connection::RenderDocCaptureResult::Err(connection::RenderDocCaptureError::NotAttached));
+      return;
+    }
+    if (pendingRenderDoc.has_value()) {
+      done(connection::RenderDocCaptureResult::Err(connection::RenderDocCaptureError::Busy));
+      return;
+    }
+    pendingRenderDoc = PendingRenderDoc{std::move(request), std::move(done)};
+  }
   void pause() override { paused_ = true; }
   void resume() override { paused_ = false; }
   void step(connection::StepRequest request, std::function<void(StepResult)> done) override {
@@ -122,6 +147,13 @@ class FakeControl final : public connection::RuntimeControl {
 
   void runFrame() {
     ++frame_;
+    if (pendingRenderDoc.has_value()) {
+      auto pending = std::move(*pendingRenderDoc);
+      pendingRenderDoc.reset();
+      const std::string prefix = pending.request.outputPathPrefix.value_or("C:/temp/capture");
+      pending.done(connection::RenderDocCaptureResult::Ok(
+          connection::RenderDocCaptureReport{prefix + "_frame" + std::to_string(frame_) + ".rdc", frame_, 2}));
+    }
     if (steps_.empty()) return;
     Pending& current = steps_.front();
     if (++current.ran < current.request.frames) return;
@@ -485,4 +517,44 @@ TEST_CASE("viewport visibility wire bounds and presented stamps are exact", "[re
   const auto malformed = json::parse(R"({"sceneGeneration":5,"revision":8,"hit":{"entity":"01360136-0136-4136-8136-013600000001","distance":-1}})");
   REQUIRE(malformed.isOk());
   CHECK_FALSE(codec::decodeViewportPick(malformed.value(), stamp, connection::ViewportPickKind::Selection, rays));
+}
+
+TEST_CASE("RenderDoc capture status, immediate refusal, and parked single-frame settlement", "[remote][renderdoc]") {
+  const auto scene = cookAndDecodeScene(kSceneSource);
+  FakeControl control;
+  ServedWorld world(scene, {}, &control);
+  atlantis::remote::RemoteOptions options;
+  options.whileWaiting = [&] {
+    control.runFrame();
+    world.server->poll();
+  };
+  auto connected = atlantis::remote::connectRemote(world.server->session(), options);
+  REQUIRE(connected.isOk());
+  const auto& session = connected.value();
+
+  // Unattached Runtime advertises renderDocAttached == false and immediately refuses with NotAttached.
+  CHECK_FALSE(session->control().status().renderDocAttached);
+  std::optional<connection::RenderDocCaptureResult> refused;
+  session->control().captureRenderDoc({}, [&](connection::RenderDocCaptureResult r) { refused = std::move(r); });
+  REQUIRE(refused.has_value());
+  REQUIRE(refused->isErr());
+  CHECK(refused->error() == connection::RenderDocCaptureError::NotAttached);
+  CHECK_FALSE(session->failure().has_value());
+
+  // Attached Runtime advertises renderDocAttached == true and parks until the captured frame completes.
+  control.renderDocAttached = true;
+  CHECK(session->control().status().renderDocAttached);
+  const connection::RenderDocCaptureRequest req{
+      std::string("C:/temp/bistro_shot"), std::string("Bistro Deferred"), false};
+  std::optional<connection::RenderDocCaptureResult> captured;
+  session->control().captureRenderDoc(req, [&](connection::RenderDocCaptureResult r) { captured = std::move(r); });
+  REQUIRE(captured.has_value());
+  REQUIRE(captured->isOk());
+  CHECK(captured->value().path.starts_with("C:/temp/bistro_shot_frame"));
+  CHECK(captured->value().path.ends_with(".rdc"));
+  CHECK(captured->value().frame >= 1);
+  CHECK(captured->value().sceneGeneration == 2);
+  REQUIRE_FALSE(control.renderDocRequests.empty());
+  CHECK(control.renderDocRequests.back() == req);
+  CHECK_FALSE(session->failure().has_value());
 }

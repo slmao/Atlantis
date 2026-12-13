@@ -980,6 +980,11 @@ implementation receives the union, which may exceed one client's limits, so it
 checks well-formedness only.
 `StepRequest` gains `withOverlay` (what a client asks for its capture) and
 `captureOverlay` (the overlay a transport resolved for it; never on the wire).
+Since Spec 0192 ([ADR-0233](../adr/0233-runtime-renderdoc-capture-control-and-boundary.md) D1)
+`RuntimeStatus` adds `renderDocAttached` and `RuntimeControl` adds frame-parked
+`captureRenderDoc(RenderDocCaptureRequest, callback)` returning a
+`RenderDocCaptureReport` (absolute `.rdc` path, frame, sceneGeneration) or typed
+`RenderDocCaptureError`.
 
 **Depends on:** Atlantis Core and Atlantis World's public access
 (`world/access/*`) and schema (`world/world_schema.h`) headers only, and, since
@@ -1135,7 +1140,11 @@ no session), the client half exposes it as `RemoteSession::authoring()`, and
 overlay per client and hands the control their union, in client order, on every
 change and when a client disconnects. It resolves `control.step`'s `withOverlay`
 (absent reads `false`) to the requester's own overlay, so a capture never shows
-another client's.
+another client's. Since Spec 0192 ([ADR-0233](../adr/0233-runtime-renderdoc-capture-control-and-boundary.md)
+D1) `control.status` advertises `renderDocAttached: true` when RenderDoc is
+loaded in the Runtime process and `control.captureRenderDoc` parks one frame
+capture (backed by executable-private `src/runtime/renderdoc_capture.*`, never
+`atlantis_runtime_host`, zero RHI/Vulkan Backend changes).
 
 **Depends on:** Atlantis Connection only — no Runtime, ECS, Platform, RHI or
 Renderer include. Its OS socket code (Winsock / BSD sockets) is private to the

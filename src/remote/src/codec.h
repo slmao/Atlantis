@@ -141,6 +141,12 @@ class OwnedSchema {
 [[nodiscard]] std::optional<connection::FrameData> decodeFrameData(const Value& value);
 [[nodiscard]] Value encode(const connection::FrameReport& report);
 [[nodiscard]] std::optional<connection::FrameReport> decodeFrameReport(const Value& value);
+[[nodiscard]] Value encodeRenderDocCaptureError(connection::RenderDocCaptureError error);
+[[nodiscard]] std::optional<connection::RenderDocCaptureError> decodeRenderDocCaptureError(const Value& value);
+[[nodiscard]] Value encode(const connection::RenderDocCaptureRequest& request);
+[[nodiscard]] std::optional<connection::RenderDocCaptureRequest> decodeRenderDocCaptureRequest(const Value& value);
+[[nodiscard]] Value encode(const connection::RenderDocCaptureReport& report);
+[[nodiscard]] std::optional<connection::RenderDocCaptureReport> decodeRenderDocCaptureReport(const Value& value);
 [[nodiscard]] Value encode(const connection::DirectionalShadowDiagnosticRequest& request);
 [[nodiscard]] std::optional<connection::DirectionalShadowDiagnosticRequest> decodeDirectionalShadowDiagnosticRequest(const Value& value);
 [[nodiscard]] Value encode(const connection::DirectionalShadowDiagnosticPair& pair);

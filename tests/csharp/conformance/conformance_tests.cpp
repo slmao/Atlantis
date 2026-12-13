@@ -445,6 +445,19 @@ void authoringVectors(std::vector<Vector>& out) {
       glass, {kEntity, kAsset, kAsset}, {"D:/normal.png", "D:/alpha.png"}})});
   diagnosticStatus.supportsMetallicEnvironmentDiagnosticCapture = true;
   out.push_back({"status.metallic_environment", "RuntimeStatus", codec::encode(diagnosticStatus)});
+  auto renderDocStatus = connection::RuntimeStatus{false, 45, kAsset, 4};
+  renderDocStatus.renderDocAttached = true;
+  out.push_back({"status.renderdoc", "RuntimeStatus", codec::encode(renderDocStatus)});
+  out.push_back({"renderdoc.default", "RenderDocCaptureRequest",
+                 codec::encode(connection::RenderDocCaptureRequest{})});
+  out.push_back({"renderdoc.full", "RenderDocCaptureRequest",
+                 codec::encode(connection::RenderDocCaptureRequest{
+                     std::string("C:\\captures\\bistro"), std::string("Bistro Deferred"), true})});
+  out.push_back({"renderdoc.report", "RenderDocCaptureReport",
+                 codec::encode(connection::RenderDocCaptureReport{
+                     "C:\\captures\\bistro_frame45.rdc", 45, 4})});
+  out.push_back({"renderdoc.error", "RenderDocCaptureError",
+                 codec::encodeRenderDocCaptureError(connection::RenderDocCaptureError::NotAttached)});
   const connection::MetallicEnvironmentDiagnosticRequest metallic{
       {kEntity, 7}, {kEntity.bytes}, 4, observation, {960, 540}, {kEntity, kAsset, kAsset},
       {"D:/normal.png", "D:/control.png", "D:/metallic.png"}, {}};
