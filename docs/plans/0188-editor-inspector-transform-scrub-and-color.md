@@ -1,9 +1,9 @@
 # Plan 0188 — Windows Editor Inspector Transform Actions, Axis Drag-Scrubbing, and Color Swatch Picker
 
 - **Spec:** [Spec 0188](../specs/0188-editor-inspector-transform-scrub-and-color.md)
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Antigravity, at the maintainer's direction (2026-12-13)
-- **Joint Human Review:** Pending (J1–J5 proposed below; implementation starts after design PR merge).
+- **Joint Human Review:** Approved (J1–J5 and M1–M4 authorized by maintainer on 2026-12-13 after merging [design PR #544](https://github.com/slmao/Atlantis/pull/544) at `080132eb`).
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 Describe ordered changes, file scope, and verification. Keep complete source

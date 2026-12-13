@@ -410,6 +410,8 @@ public sealed partial class EditorWorker : IDisposable
     private GizmoSpace _gizmoSpace = GizmoSpace.World;
     private bool _gizmoSnap;
     private (float Amount, long Ticks, int Count)? _pendingGizmo;
+    private (EntityGuid Node, LocalTransform Local, long Lifetime)? _pendingTransformPreview;
+    private (EntityGuid Node, long Lifetime, List<(EntityGuid Node, float[] CommittedWorld)> Baseline)? _activeTransformPreview;
     private bool _gizmoBlocked;
     private long _gizmoRecoveryEpoch;
     private (bool Apply, bool Preview)? _applyControls;
@@ -3202,6 +3204,75 @@ public sealed partial class EditorWorker : IDisposable
     /// <summary>Plan 0068 M3 (Spec 0068 R4): a field's text committed as one transaction (then an apply), or its refusal shown.</summary>
     public void CommitField(string path, string text, Action? settled = null) =>
         Edit(document => (_inspector!.Commit(path, text), null), settled is null ? null : () => _post(settled));
+
+    /// <summary>Spec 0188 R1: writes all changed Transform fields in one atomic transaction and Undo/Redo step.</summary>
+    public void CommitTransform(EntityGuid node, LocalTransform target, string label, Action? settled = null) =>
+        Edit(document => (_selected == node && _inspector is not null
+            ? _inspector.CommitTransform(target, label)
+            : EditPlan.Refused(label, "the selection changed"), null),
+            settled is null ? null : () => _post(settled));
+
+    /// <summary>Spec 0188 R2: live coalesced Runtime World preview during Inspector axis drag-scrubbing.</summary>
+    public void PreviewLocalTransform(EntityGuid node, LocalTransform local, long lifetime)
+    {
+        lock (_lock)
+        {
+            if (_stopping || _gizmoBlocked || lifetime != MeshDocumentLifetime) return;
+            _pendingTransformPreview = (node, local, lifetime);
+            Monitor.Pulse(_lock);
+        }
+    }
+
+    /// <summary>Spec 0188 R2: clears an active Inspector axis scrub preview, optionally reverting Runtime World matrices.</summary>
+    public void CancelLocalTransformPreview(bool restore = true)
+    {
+        lock (_lock) _pendingTransformPreview = null;
+        Enqueue(session =>
+        {
+            if (_activeTransformPreview is not { } active) return;
+            _activeTransformPreview = null;
+            if (restore && _apply?.CanPreview == true && active.Lifetime == MeshDocumentLifetime &&
+                _previewSession is not null)
+            {
+                new RuntimeWorldPreview(() => _previewSession).Write(active.Baseline);
+                SendOverlay(session);
+            }
+        });
+    }
+
+    private void ApplyLocalTransformPreview(RemoteSession session, EntityGuid node, LocalTransform previewLocal, long lifetime)
+    {
+        if (_document is null || _apply?.CanPreview != true || lifetime != MeshDocumentLifetime ||
+            _selected != node || !_tree.Contains(node) || _previewSession is null)
+            return;
+        if (_activeTransformPreview is not { } active || active.Node != node || active.Lifetime != lifetime)
+        {
+            float[] startWorld = _transforms.WorldOf(_document, _tree, node);
+            var baseline = new List<(EntityGuid Node, float[] CommittedWorld)> { (node, startWorld) };
+            IReadOnlyList<EntityGuid> descendants = _tree.DescendantsOf(node);
+            if (descendants.Count <= GizmoDragController.MaxPreviewDescendants &&
+                TransformMath.InverseAffine(startWorld) is not null)
+            {
+                foreach (EntityGuid d in descendants)
+                    baseline.Add((d, _transforms.WorldOf(_document, _tree, d)));
+            }
+            active = (node, lifetime, baseline);
+            _activeTransformPreview = active;
+        }
+        float[] parentWorld = _tree.ParentOf(node) is EntityGuid parent
+            ? _transforms.WorldOf(_document, _tree, parent)
+            : WorldMatrices.Identity();
+        float[] newWorld = WorldMatrices.Multiply(parentWorld, WorldMatrices.ComposeLocal(previewLocal));
+        var writes = new List<(EntityGuid Node, float[] World)>(active.Baseline.Count) { (node, newWorld) };
+        if (active.Baseline.Count > 1 && TransformMath.InverseAffine(active.Baseline[0].CommittedWorld) is float[] startInverse)
+        {
+            float[] delta = WorldMatrices.Multiply(newWorld, startInverse);
+            for (int i = 1; i < active.Baseline.Count; ++i)
+                writes.Add((active.Baseline[i].Node, WorldMatrices.Multiply(delta, active.Baseline[i].CommittedWorld)));
+        }
+        new RuntimeWorldPreview(() => _previewSession).Write(writes);
+        SendOverlay(session);
+    }
 
     /// <summary>A name draft commits only while its selection and last observed value are current.</summary>
     public void CommitName(EntityGuid node, string before, string name) =>
@@ -6501,7 +6572,7 @@ public sealed partial class EditorWorker : IDisposable
                 if (!canPreview && !_gizmoBlocked)
                 {
                     if (_gizmoActive) InvalidateGuidesLocked();
-                    ++_gizmoRecoveryEpoch; _pendingGizmo = null; _gizmoActive = false; _gizmo?.Abandon();
+                    ++_gizmoRecoveryEpoch; _pendingGizmo = null; _pendingTransformPreview = null; _activeTransformPreview = null; _gizmoActive = false; _gizmo?.Abandon();
                 }
                 _gizmoBlocked = !canPreview;
             }
@@ -6880,6 +6951,7 @@ public sealed partial class EditorWorker : IDisposable
             (EditorCamera Camera, long InputTicks, int Count, long Intent)? camera = null;
             (float Dx, float Dy, long InputTicks, int Count)? drag = null;
             (float Amount, long Ticks, int Count)? gizmoBatch = null;
+            (EntityGuid Node, LocalTransform Local, long Lifetime)? transformPreview = null;
             (GroupGrab Grab, float Amount)? groupSample = null;
             bool interacting;  // a pointer interaction is using the wire: its latency wins over the status poll
             lock (_lock)
@@ -6887,11 +6959,11 @@ public sealed partial class EditorWorker : IDisposable
                 // A pending drag offset waits for its BeginDrag (queued work) to have run.
                 while (!_stopping && _work.Count == 0 && _pendingCamera is null && _pendingCameraMotion.Count == 0 &&
                        !(_pendingDrag is not null && _dragActive) &&
-                       !(_pendingGizmo is not null && _gizmoActive) && _pendingGroup is null)
+                       !(_pendingGizmo is not null && _gizmoActive) && _pendingTransformPreview is null && _pendingGroup is null)
                 {
                     if (!Monitor.Wait(_lock, TimeSpan.FromMilliseconds(PollMilliseconds))) break;  // Plan 0068 M2: time to poll
                 }
-                interacting = _dragActive || _gizmoActive || _requestedGroup is not null;
+                interacting = _dragActive || _gizmoActive || _requestedGroup is not null || _pendingTransformPreview is not null;
                 if (_stopping) return;
                 if (_pendingCameraMotion.Count != 0)
                     work = SettleCameraMotion;
@@ -6910,6 +6982,11 @@ public sealed partial class EditorWorker : IDisposable
                     gizmoBatch = _pendingGizmo;
                     _pendingGizmo = null;
                 }
+                else if (_pendingTransformPreview is not null)
+                {
+                    transformPreview = _pendingTransformPreview;
+                    _pendingTransformPreview = null;
+                }
                 else if (_work.Count > 0)
                 {
                     work = _work.Dequeue();
@@ -6922,6 +6999,7 @@ public sealed partial class EditorWorker : IDisposable
             }
             if (groupSample is { } sample) PreviewGroup(session, sample.Grab, sample.Amount);
             if (gizmoBatch is { } batch) PreviewGizmo(session, batch.Amount, batch.Ticks, batch.Count);
+            if (transformPreview is { } tPreview) ApplyLocalTransformPreview(session, tPreview.Node, tPreview.Local, tPreview.Lifetime);
             if (drag is { } offset)
             {
                 WriteDrag(session, offset.Dx, offset.Dy, offset.InputTicks, offset.Count);
