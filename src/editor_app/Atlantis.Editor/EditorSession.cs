@@ -636,6 +636,7 @@ public sealed partial class EditorWorker : IDisposable
             }
 
             var fields = PostProcessingPanel.Read(document, _tree, camera);
+            var planarReflection = PostProcessingPanel.FindActivePlanarReflection(document, _tree);
             if (!document.ObserveActiveCamera(out EntityGuid? current) || document.ObserveEvents() is not { } closing)
             {
                 PublishPostProcessing(epoch, null, "Camera fields could not be verified. Refresh to retry.");
@@ -643,13 +644,15 @@ public sealed partial class EditorWorker : IDisposable
             }
             PollDocument(session, closing, pollApply: false, refreshInspector: false);
             if (current != camera || !ReadPersistence(session).Matches(before) || fields.Count == 0 ||
-                fields.Any(field => !field.Target.IsCurrent(_tree, checkStamp: true)))
+                fields.Any(field => !field.Target.IsCurrent(_tree, checkStamp: true)) ||
+                (planarReflection is { } activeReflection && !activeReflection.Target.IsCurrent(_tree, checkStamp: true)))
             {
                 PublishPostProcessing(epoch, null, "The active scene camera changed or its fields are unavailable. Refresh to retry.");
                 return;
             }
             bool writable = before.Writable && _batchWritable;
-            var view = new PostProcessingView(epoch, lifetime, before.State?.Token, camera, _tree.NameOf(camera), writable, fields);
+            var view = new PostProcessingView(epoch, lifetime, before.State?.Token, camera, _tree.NameOf(camera),
+                writable, fields, planarReflection);
             lock (_lock)
             {
                 if (!_postProcessingOpen || lifetime != MeshDocumentLifetime || epoch != _postProcessingEpoch) return;
@@ -672,8 +675,10 @@ public sealed partial class EditorWorker : IDisposable
             draft.CanSubmit(_postProcessingView);
         lock (_lock)
         {
+            PropertyValue? resolvedOriginal = target.Value ?? (draft.Input.Field.Optional ? PropertyValue.Absent : null);
             if (_postProcessingWriting || _batchSettling || !Current() || view.Document is not DocumentToken token ||
-                target.Value is not PropertyValue original || original == value) return false;
+                resolvedOriginal is not PropertyValue original || original == value) return false;
+            var pinnedTarget = target.Value is null ? target with { Value = PropertyValue.Absent } : target;
             _postProcessingWriting = true;
             Enqueue(session =>
             {
@@ -682,8 +687,8 @@ public sealed partial class EditorWorker : IDisposable
                 try
                 {
                     var label = $"{view.Label} · {draft.Input.Field.Path}";
-                    var write = new PropertyWrite(target.Address, original, value);
-                    var edit = new BatchPropertyEdit(label, [target], [write]);
+                    var write = new PropertyWrite(pinnedTarget.Address, original, value);
+                    var edit = new BatchPropertyEdit(label, [pinnedTarget], [write]);
                     if (_document is RemoteAuthoringDocument document && document.ObserveEvents() is { } events)
                     {
                         PollDocument(session, events, pollApply: false, refreshInspector: false);
@@ -691,7 +696,7 @@ public sealed partial class EditorWorker : IDisposable
                             camera == view.Camera && ReadPersistence(session).State?.Token == token)
                         {
                             result = SettlePropertyBatch(session, edit, true, view.Lifetime, expectedRevision: token.DocumentRevision,
-                                sendGuard: () => Current() && target.IsCurrent(_tree, checkStamp: true), directEdit: true);
+                                sendGuard: () => Current() && pinnedTarget.IsCurrent(_tree, checkStamp: true), directEdit: true);
                             if (result.State == BatchReplayState.Committed && view.Lifetime == MeshDocumentLifetime &&
                                 _history is { } history && _historyTarget is { } historyTarget)
                             {
@@ -709,6 +714,90 @@ public sealed partial class EditorWorker : IDisposable
                     if (result.State == BatchReplayState.Committed)
                         result = result with { Notice = $"{view.Label} ({view.Camera}) was edited. Check Apply before retrying. {error.Message}" };
                     else result = new(BatchReplayState.Retry, $"Could not verify {view.Label} ({view.Camera}). {error.Message}");
+                }
+                finally
+                {
+                    lock (_lock) _postProcessingWriting = false;
+                }
+                _post(() => completed(result));
+                PostApplyState(view.Lifetime);
+                PollDocument(session, pollApply: false, refreshInspector: false);
+                PostInspector();
+            });
+            return true;
+        }
+    }
+
+    internal bool CommitPlanarReflection(PostProcessingView view, EntityGuid targetNode, bool enable,
+        Action<BatchReplayResult> completed)
+    {
+        bool Current() => !_stopping && _postProcessingOpen && view.Lifetime == MeshDocumentLifetime &&
+            !_dragActive && !_gizmoActive && _queuedGizmoBegins == 0 && _requestedGroup is null && !_groupSettling &&
+            ReferenceEquals(view, _postProcessingView) && view.Writable && view.Document is not null;
+        lock (_lock)
+        {
+            if (_postProcessingWriting || _batchSettling || !Current() || view.Document is not DocumentToken token)
+                return false;
+            _postProcessingWriting = true;
+            Enqueue(session =>
+            {
+                var result = new BatchReplayResult(BatchReplayState.Retry,
+                    $"Planar reflection on {targetNode} changed. Refresh before editing.");
+                try
+                {
+                    if (_document is RemoteAuthoringDocument document &&
+                        PostProcessingPanel.TryFindPlanarReflectionSchema(document.Schema, out TypeId component,
+                            out FieldId field, out long offValue, out long onValue) &&
+                        document.ObserveEvents() is { } events)
+                    {
+                        PollDocument(session, events, pollApply: false, refreshInspector: false);
+                        if (ReadPersistence(session).State?.Token == token &&
+                            _tree.Contains(targetNode) && _tree.ComponentsOf(targetNode).Contains(component))
+                        {
+                            var address = new SceneAddress(targetNode, component, field);
+                            PropertyValue wanted = PropertyValue.FromEnum(enable ? onValue : offValue);
+                            BatchPropertyTarget? pinned = !enable && view.PlanarReflection is { } active && active.Node == targetNode
+                                ? active.Target : null;
+                            PropertyValue? prior = pinned?.Value ?? document.GetProperty(address);
+                            if (prior is PropertyValue original && original != wanted)
+                            {
+                                var target = pinned ?? new BatchPropertyTarget(address, original,
+                                    _tree.IncarnationOf(targetNode), _tree.ComponentIncarnationOf(address),
+                                    _tree.PropertyStamp(address));
+                                string nodeName = _tree.NameOf(targetNode);
+                                string displayName = string.IsNullOrEmpty(nodeName) ? targetNode.Value.ToString("N")[..8] : nodeName;
+                                string label = $"{displayName} · Renderable.planarReflection";
+                                var write = new PropertyWrite(address, original, wanted);
+                                var edit = new BatchPropertyEdit(label, [target], [write]);
+                                if (ReadPersistence(session).State?.Token == token)
+                                {
+                                    result = SettlePropertyBatch(session, edit, true, view.Lifetime,
+                                        expectedRevision: token.DocumentRevision,
+                                        sendGuard: () => Current() && target.IsCurrent(_tree, checkStamp: true),
+                                        directEdit: true);
+                                    if (result.State == BatchReplayState.Committed && view.Lifetime == MeshDocumentLifetime &&
+                                        _history is { } history && _historyTarget is { } historyTarget)
+                                    {
+                                        history.Record(new EditTransaction(label, [write], [edit]), historyTarget.Committed([]));
+                                        history.Update();
+                                        PostHistory(view.Lifetime);
+                                        result = result with { Notice = ApplyVerifiedEdit(view.Lifetime, result.Notice, publishStatus: false) };
+                                    }
+                                    else PostHistory(view.Lifetime);
+                                }
+                            }
+                            else if (prior is PropertyValue unchanged && unchanged == wanted)
+                            {
+                                result = new BatchReplayResult(BatchReplayState.Committed, "Planar reflection is already in the requested state.");
+                            }
+                        }
+                    }
+                }
+                catch (Exception error) when (error is GameplayException or IOException)
+                {
+                    if (result.State == BatchReplayState.Committed)
+                        result = result with { Notice = $"Planar reflection on {targetNode} was edited. Check Apply before retrying. {error.Message}" };
+                    else result = new(BatchReplayState.Retry, $"Could not verify planar reflection on {targetNode}. {error.Message}");
                 }
                 finally
                 {
