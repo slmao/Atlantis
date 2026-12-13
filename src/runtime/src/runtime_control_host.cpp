@@ -82,6 +82,7 @@ RuntimeControlHost::Target RuntimeControlHost::forApplication(RuntimeApplication
   }
   target.forgetPlaytestView = [&application](std::uint64_t owner) { application.forgetPlaytestView(owner); };
   target.sceneGeneration = [&application] { return application.sceneGeneration(); };
+  target.blackSkyBackground = [&application] { return application.blackSkyBackground(); };
   target.sceneEnvironment = [&application] { return application.sceneEnvironment(); };
   return target;
 }
@@ -216,7 +217,8 @@ connection::RuntimeStatus RuntimeControlHost::status() {
                                        static_cast<bool>(target_.captureGlassDiagnostic),
                                    static_cast<bool>(target_.captureMetallicEnvironmentDiagnostic),
                                    static_cast<bool>(target_.pickViewportRectangle),
-                                   target_.renderDocAttached ? target_.renderDocAttached() : false};
+                                   target_.renderDocAttached ? target_.renderDocAttached() : false,
+                                   target_.blackSkyBackground ? std::optional{target_.blackSkyBackground()} : std::nullopt};
 }
 
 connection::DirectionalShadowDiagnosticResult RuntimeControlHost::captureDirectionalShadowDiagnostic(

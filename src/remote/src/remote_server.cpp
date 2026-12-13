@@ -229,10 +229,11 @@ namespace ac = atlantis::connection::authoring;
     if (!p.isObject()) return bad("expected document state parameters");
     const auto* environment = p.find("withEnvironment");
     const auto* fingerprint = p.find("withSourceFingerprint");
-    const auto* option = environment ? environment : fingerprint;
+    const auto* sky = p.find("withSkyBackground");
+    const auto* option = sky ? sky : environment ? environment : fingerprint;
     if (p.asObject().size() != (option ? 1u : 0u) || (option && (!option->isBool() || !option->asBool())))
-      return bad("expected empty parameters, withEnvironment or withSourceFingerprint");
-    const auto state = environment ? authoring.documentStateWithEnvironment() :
+      return bad("expected empty parameters, withEnvironment, withSkyBackground or withSourceFingerprint");
+    const auto state = sky ? authoring.documentStateWithSkyBackground() : environment ? authoring.documentStateWithEnvironment() :
         fingerprint ? authoring.documentStateWithSourceFingerprint() : authoring.documentState();
     if (state.isErr()) return Outcome::Err("unknown method " + std::string(method));
     Value reply = Value::object();

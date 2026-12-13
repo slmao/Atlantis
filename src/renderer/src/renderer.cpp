@@ -452,7 +452,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
 #if defined(ATLANTIS_OPAQUE_PROBE) || defined(ATLANTIS_DEFERRED_FRAME)
                           , const OpaqueProbeInput* opaqueProbe
 #endif
-                          ) {
+                          , bool blackSkyBackground) {
   ATL_PROFILE_SCOPE("Renderer");
   // Plan 0031 (Spec 0031 Requirement 7): the one real gate for direct/
   // non-asset callers, which bypass cook/decode's own independent
@@ -568,7 +568,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
       resolveOpaqueMaterials(cmd, *opaqueProbe, cameraUniformBuffer, depthTarget, shadowMap,
                              shadowMapSampler, localShadow, environmentLighting,
                              fullscreenTriangleVertexBuffer, fullscreenTriangleIndexBuffer,
-                             opaqueProbe->aoReceivers.empty() ? nullptr : ambientOcclusion);
+                             opaqueProbe->aoReceivers.empty() ? nullptr : ambientOcclusion, blackSkyBackground);
     });
     bloomResourceBase += names.size();
   }
@@ -651,7 +651,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
     bloomResourceBase += ao.depth ? 3 : 2;
   }
   const auto recordScene = [&cameraUniformBuffer, drawItems, &drawOrder,
-                                environmentLighting, skyPipeline, &fullscreenTriangleVertexBuffer,
+                                environmentLighting, skyPipeline, blackSkyBackground, &fullscreenTriangleVertexBuffer,
                                 &fullscreenTriangleIndexBuffer, &shadowMap,
                                 &shadowMapSampler, localShadow, planar, ambientOcclusion, diffuseGi]
       <bool opaqueOnly, bool withGi = false>(atlantis::rhi::CommandList& cmd) {
@@ -662,7 +662,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
     // geometry the output-transform pass below already uses, and
     // environmentLighting's own already-realized cubemap/sampler --
     // no new caller-owned resource.
-    if (skyPipeline != nullptr) {
+    if (!blackSkyBackground && skyPipeline != nullptr) {
       ATL_PROFILE_GPU_SCOPE(cmd, "Sky");
       if (environmentLighting == nullptr) {
         ATLANTIS_CHECK_MSG(false, "a non-null skyPipeline requires frame-scoped EnvironmentLighting");
@@ -1125,7 +1125,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
   // reads as "not occluded."
   std::vector<atlantis::render_graph::ResourceBinding> bindings{
       {.resource = compileResult.value().resourceAt(0),
-       .colorClear = kBackgroundClearColor,
+       .colorClear = blackSkyBackground ? rhi::ClearColorValue{0, 0, 0, 1} : kBackgroundClearColor,
        .hdrColorTarget = &hdrColorTarget,
        .finalState = std::nullopt},
       {.resource = compileResult.value().resourceAt(1),

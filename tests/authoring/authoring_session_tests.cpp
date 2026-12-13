@@ -1570,6 +1570,61 @@ TEST_CASE("authoring: guarded name batches admit 64 distinct writes and reject 6
   CHECK(writer.documentState().value()->token.documentRevision == before.documentRevision + 1);
 }
 
+TEST_CASE("Save As and recovery preserve Black after another client edits a node", "[authoring][sky][recovery]") {
+  Fixture fixture(baseScene(), false);
+  RecoveryFixture copy(fixture.source);
+  fixture.session.setRecoveryStore(copy);
+  fixture.session.setSceneEnvironmentLookup([](const auto&) { return true; });
+  auto& session = *fixture.connection;
+  auto legacy = fixture.session.connect();
+  REQUIRE(session.open().isOk());
+  const auto opened = session.documentState().value()->token;
+  REQUIRE_FALSE(refusalOf(session, {ac::SetSceneSkyBackground{opened, true}}));
+  REQUIRE_FALSE(refusalOf(*legacy, {ac::SetNodeName{entity(2), "kept"}}));
+  const auto dirty = session.documentState().value()->token;
+  fixture.session.setSaveAsSink([&](std::string_view name, std::string text, std::uint64_t revision) {
+    CHECK(documentOf(text).blackSkyBackground);
+    CHECK(documentOf(text) == fixture.document());
+    return atlantis::Result<ac::SavedScene, ac::SaveAsError>::Ok({asset(71), ac::saveAsSource(name), revision});
+  });
+  REQUIRE(session.saveAs("copy").isOk());
+  const auto id = session.recoveryStatus().value().copy->id;
+  REQUIRE(session.reopenIfCurrent(dirty).isOk());
+  const auto reopened = session.documentStateWithSkyBackground().value().value();
+  CHECK(reopened.blackSkyBackground == false);
+  REQUIRE(session.restoreRecovery(reopened.token, id).isOk());
+  CHECK(session.documentStateWithSkyBackground().value()->blackSkyBackground == true);
+  CHECK(session.listNodes().value()[1].name == "kept");
+}
+
+TEST_CASE("sky background has independent guarded edits and survives legacy transactions", "[authoring][sky]") {
+  Fixture fixture;
+  auto& session = *fixture.connection;
+  CHECK(session.documentStateWithSkyBackground().isErr());
+  fixture.session.setSceneEnvironmentLookup([](const auto&) { return true; });
+  auto token = session.documentState().value()->token;
+  CHECK(session.documentStateWithSkyBackground().value()->blackSkyBackground == false);
+  CHECK_FALSE(session.documentStateWithEnvironment().value()->blackSkyBackground);
+  const ac::SetSceneSkyBackground black{token, true};
+  CHECK(refusalOf(session, {black, black}) == ac::Error::InvalidSceneEnvironment);
+  REQUIRE_FALSE(refusalOf(session, {black}));
+  CHECK(refusalOf(session, {black}) == ac::Error::SceneEnvironmentStaleDocument);
+  auto current = session.documentStateWithSkyBackground().value().value();
+  CHECK(current.blackSkyBackground == true);
+  CHECK(current.token.documentRevision == token.documentRevision + 1);
+  REQUIRE_FALSE(refusalOf(session, {ac::SetSceneSkyBackground{current.token, true}}));
+  CHECK(session.documentStateWithSkyBackground().value() == current);
+  const auto env = atlantis::asset_system::deriveAssetGuid(sceneGuid(), "environment");
+  REQUIRE_FALSE(refusalOf(session, {ac::SetSceneEnvironment{current.token, {env}}}));
+  token = session.documentState().value()->token;
+  REQUIRE(session.saveIfCurrent(token).isOk());
+  REQUIRE(session.reopenIfCurrent(token).isOk());
+  REQUIRE(session.documentStateWithSkyBackground().value()->blackSkyBackground == true);
+  token = session.documentState().value()->token;
+  REQUIRE_FALSE(refusalOf(session, {ac::SetSceneSkyBackground{token, false}}));
+  CHECK(session.documentStateWithEnvironment().value()->environment == ac::SceneEnvironmentChoice{env});
+}
+
 TEST_CASE("scene environment commits one guarded revision and preserves legacy readback", "[authoring][environment]") {
   Fixture fixture;
   auto& connection = *fixture.connection;

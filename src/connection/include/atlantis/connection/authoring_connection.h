@@ -160,6 +160,11 @@ struct SceneEnvironmentChoice {
   std::optional<AssetGuid> asset;
   friend bool operator==(const SceneEnvironmentChoice&, const SceneEnvironmentChoice&) = default;
 };
+// ADR 0234. Lone guarded transaction. False restores the inherited background.
+struct SetSceneSkyBackground {
+  DocumentToken expectedDocument;
+  bool black;
+};
 struct SetSceneEnvironment {
   DocumentToken expectedDocument;
   SceneEnvironmentChoice choice;
@@ -189,7 +194,7 @@ using Command =
     std::variant<SetProperty, CreateNode, DestroyNode, AddComponent, RemoveComponent, SetParent, SetActiveCamera,
                  SetNodeName, SwapAdjacentSiblings, MoveSiblingRelative, RequireDocumentRevision,
                  RequireTransformBatchRevision, RequireDuplicateBatchRevision, SetPrefabOrigin, RequireNameBatchDocument,
-                 RequireRenderLookDocument, SetSceneEnvironment>;
+                 RequireRenderLookDocument, SetSceneEnvironment, SetSceneSkyBackground>;
 
 // ---------------------------------------------------------------- events
 
@@ -401,6 +406,7 @@ struct DocumentState {
   bool dirty = false;
   std::optional<SceneEnvironmentChoice> environment{};  // present only in opted-in readback
   std::optional<std::string> sourceFingerprint{};  // last successful Open or Save, opted-in read only
+  std::optional<bool> blackSkyBackground{};  // only withSkyBackground
   friend bool operator==(const DocumentState&, const DocumentState&) = default;
 };
 enum class DocumentError : std::uint8_t {
@@ -640,6 +646,10 @@ class AuthoringConnection {
   // first open only; neither mutation applies the document to the Runtime.
   [[nodiscard]] virtual Result<std::optional<authoring::DocumentState>, authoring::DocumentFailure>
   documentState() const {
+    return decltype(documentState())::Err({authoring::DocumentError::Unsupported});
+  }
+  [[nodiscard]] virtual Result<std::optional<authoring::DocumentState>, authoring::DocumentFailure>
+  documentStateWithSkyBackground() const {
     return decltype(documentState())::Err({authoring::DocumentError::Unsupported});
   }
   [[nodiscard]] virtual Result<std::optional<authoring::DocumentState>, authoring::DocumentFailure>

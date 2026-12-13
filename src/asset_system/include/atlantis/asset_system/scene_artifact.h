@@ -47,6 +47,7 @@ inline constexpr std::uint32_t kSceneLookLutArtifactSchemaVersion = 16;
 inline constexpr std::uint32_t kSceneDepthOfFieldArtifactSchemaVersion = 17;
 // v18 uses bit 512 for the optional DoF group and appends the light width to each record.
 inline constexpr std::uint32_t kSceneShadowCoverageArtifactSchemaVersion = 18;
+inline constexpr std::uint32_t kSceneBlackSkyArtifactSchemaVersion = 19;
 [[nodiscard]] constexpr std::uint32_t sceneArtifactSchema(bool hasEnvironment, bool hasLocalShadow,
                                                             bool hasPlanarReflection = false,
                                                             bool hasShadowGrade = false,
@@ -55,7 +56,9 @@ inline constexpr std::uint32_t kSceneShadowCoverageArtifactSchemaVersion = 18;
                                                             bool hasTemporalAntialiasing = false,
                                                             bool hasScreenSpaceDiffuseGi = false, bool hasLookLut = false,
                                                             bool hasDepthOfField = false,
-                                                            bool hasShadowCoverage = false) noexcept {
+                                                            bool hasShadowCoverage = false,
+                                                            bool blackSkyBackground = false) noexcept {
+  if (blackSkyBackground) return kSceneBlackSkyArtifactSchemaVersion;
   if (hasShadowCoverage) return kSceneShadowCoverageArtifactSchemaVersion;
   if (hasDepthOfField) return kSceneDepthOfFieldArtifactSchemaVersion;
   if (hasLookLut) return kSceneLookLutArtifactSchemaVersion;
@@ -72,7 +75,7 @@ inline constexpr std::uint32_t kSceneShadowCoverageArtifactSchemaVersion = 18;
 // artifact format projects -- see scene::kSemanticVersion. Independent of
 // the format version above: a layout-only change leaves it alone.
 // Spec 0069: semantic2 projects authoring names away; format7 bytes are unchanged.
-inline constexpr std::uint32_t kSceneArtifactSemanticVersion = 10;
+inline constexpr std::uint32_t kSceneArtifactSemanticVersion = 11;
 inline constexpr std::size_t kSceneArtifactHeaderSizeBytes = 24;
 // position(12) + rotation(12) + scale(12) + has_camera(4) +
 // fov_y/near_z/far_z(12) + exposure_compensation_ev(4) +
@@ -105,7 +108,8 @@ inline constexpr std::uint32_t kMaxSceneArtifactNodeCount = 65536;
                                                            const std::vector<std::optional<std::size_t>>& parents,
                                                            std::optional<std::size_t> activeCameraIndex,
                                                            const std::vector<EntityGuid>& entityGuids,
-                                                           std::optional<AssetGuid> environment = {});
+                                                           std::optional<AssetGuid> environment = {},
+                                                           bool blackSkyBackground = false);
 
 struct DecodedSceneArtifact {
   std::vector<ValidatedSceneNode> nodes;
@@ -113,6 +117,7 @@ struct DecodedSceneArtifact {
   std::optional<std::size_t> activeCameraIndex;
   std::vector<EntityGuid> entityGuids;  // Plan 0047 P9: one per node, non-nil and unique
   std::optional<AssetGuid> environment;
+  bool blackSkyBackground{false};
   std::optional<std::size_t> localShadowLightIndex;
   std::optional<std::size_t> planarReflectionIndex;
 };

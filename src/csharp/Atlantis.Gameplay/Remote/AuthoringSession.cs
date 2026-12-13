@@ -85,6 +85,9 @@ public sealed class AuthoringSession
     /// <summary>Reads persistence independently of the Runtime's Apply projection.</summary>
     public Outcome<A.DocumentState?, A.DocumentError> DocumentState() => ReadDocumentState(null);
 
+    /// <summary>Reads the authored scene background independently of the settled control status.</summary>
+    public Outcome<A.DocumentState?, A.DocumentError> DocumentStateWithSkyBackground() => ReadDocumentState("withSkyBackground");
+
     /// <summary>Opts in to the environment field on a supporting Runtime.</summary>
     public Outcome<A.DocumentState?, A.DocumentError> DocumentStateWithEnvironment() => ReadDocumentState("withEnvironment");
 
@@ -102,7 +105,8 @@ public sealed class AuthoringSession
             return Outcome<A.DocumentState?, A.DocumentError>.Err(refusal);
         if (Codec.DocumentResult(reply)?.Find("ok") is not { } ok) throw _session.Malformed(method);
         if (ok.IsNull) return Outcome<A.DocumentState?, A.DocumentError>.Ok(null);
-        if (Codec.DecodeDocumentState(ok, withFingerprint) is not { } state || state.Environment.HasValue != (option == "withEnvironment"))
+        if (Codec.DecodeDocumentState(ok, withFingerprint) is not { } state || state.Environment.HasValue != (option == "withEnvironment") ||
+            state.BlackSkyBackground.HasValue != (option == "withSkyBackground"))
             throw _session.Malformed(method);
         return Outcome<A.DocumentState?, A.DocumentError>.Ok(state);
     }
@@ -417,7 +421,7 @@ public sealed class AuthoringSession
     {
         if (command is A.SwapAdjacentSiblings or A.MoveSiblingRelative or A.RequireDocumentRevision or A.RequireTransformBatchRevision
             or A.RequireDuplicateBatchRevision or A.RequireNameBatchDocument or A.RequireRenderLookDocument or A.SetPrefabOrigin
-            or A.SetSceneEnvironment)
+            or A.SetSceneEnvironment or A.SetSceneSkyBackground)
             return SubmitTransaction(new[] { command }).First;
         JsonValue result = _session.Call("authoring.submit", JsonValue.NewObject().Set("command", Codec.Encode(command)));
         return Codec.DecodeUInt64(result) is ulong ticket ? new CommandTicket(ticket) : throw _session.Malformed("authoring.submit");
@@ -432,6 +436,13 @@ public sealed class AuthoringSession
         bool prefab = commands.Any(command => command is A.SetPrefabOrigin);
         bool names = commands.Any(command => command is A.RequireNameBatchDocument);
         bool looks = commands.Any(command => command is A.RequireRenderLookDocument);
+        if (commands.OfType<A.SetSceneSkyBackground>().FirstOrDefault() is { } sky)
+        {
+            if (commands.Count != 1 || sky.ExpectedDocument.DocumentId.IsNil || sky.ExpectedDocument.DocumentRevision == 0)
+                throw new ArgumentException("Submit a single sky background edit with a valid document token.", nameof(commands));
+            if (_session.Control.Status().SceneBlackSkyBackground is null)
+                throw new NotSupportedException("This Runtime does not support sky background editing.");
+        }
         A.SetSceneEnvironment? environment = commands.OfType<A.SetSceneEnvironment>().FirstOrDefault();
         if (environment is not null && (commands.Count != 1 || environment.ExpectedDocument.DocumentId.IsNil ||
             environment.ExpectedDocument.DocumentRevision == 0 || environment.Choice.Asset is { IsNil: true }))

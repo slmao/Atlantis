@@ -5,7 +5,8 @@
 struct ResolvePush {
     float4x4 inverseRelativeProjection;
     float2 inverseExtent;
-    float2 padding;
+    uint blackSkyBackground;
+    uint padding;
 };
 [[vk::push_constant]] ConstantBuffer<ResolvePush> resolve;
 
@@ -42,6 +43,7 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
     float2 ndc = position.xy * resolve.inverseExtent * 2.0 - 1.0;
     float4 payload = payloadImage.Load(address);
     if (payload.a == 0.0) {
+        if (resolve.blackSkyBackground != 0) return float4(0.0, 0.0, 0.0, 1.0);
 #if PROBE_ENVIRONMENT
         float3 viewRay = normalize(float3(ndc.x / camera.projection[0][0], ndc.y / camera.projection[1][1], -1.0));
         float3 direction = normalize(mul(transpose((float3x3)camera.view), viewRay));

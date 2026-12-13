@@ -47,6 +47,7 @@ struct RuntimeStatus {
   bool supportsMetallicEnvironmentDiagnosticCapture = false;
   bool supportsViewportRectanglePick = false;
   bool renderDocAttached = false;
+  std::optional<bool> sceneBlackSkyBackground{};  // presence advertises the settled scene choice
   friend bool operator==(const RuntimeStatus&, const RuntimeStatus&) = default;
 };
 

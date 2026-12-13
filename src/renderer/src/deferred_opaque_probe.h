@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <span>
 
@@ -24,9 +25,11 @@ struct ScreenSpaceDiffuseGiConstants;
 struct OpaqueProbeConstants {
   std::array<float, 16> inverseRelativeProjection;
   std::array<float, 2> inverseExtent;
-  std::array<float, 2> padding{};
+  std::uint32_t blackSkyBackground{};
+  std::uint32_t padding{};
 };
 static_assert(sizeof(OpaqueProbeConstants) == 80);
+static_assert(offsetof(OpaqueProbeConstants, blackSkyBackground) == 72);
 
 struct DeferredDiffuseGiInput {
   rhi::HdrColorTarget& trace;
@@ -58,5 +61,6 @@ void resolveOpaqueMaterials(rhi::CommandList& commands, const OpaqueProbeInput& 
                             rhi::Buffer& camera, rhi::Texture& depth, rhi::ShadowMap& shadow,
                             rhi::Sampler& shadowSampler, const LocalShadowInput* local,
                             const EnvironmentLighting* environment, rhi::Buffer& triangleVertices,
-                            rhi::Buffer& triangleIndices, const AmbientOcclusionInput* ambientOcclusion);
+                            rhi::Buffer& triangleIndices, const AmbientOcclusionInput* ambientOcclusion,
+                            bool blackSkyBackground);
 }

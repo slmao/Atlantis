@@ -33,6 +33,9 @@ public sealed partial class MainWindow
 
         var authored = new TextBlock { TextWrapping = TextWrapping.Wrap };
         var effective = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        var skyText = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        var sky = new ComboBox { ItemsSource = new[] { "Default", "Black" }, MinWidth = 160 };
+        var setSky = new Button { Content = "Set Sky Background", IsEnabled = false };
         var choice = new ComboBox { MinWidth = 280 };
         var confirm = new Button { Content = "Set Environment", IsEnabled = false };
         var refresh = new Button { Content = "Refresh" };
@@ -42,6 +45,10 @@ public sealed partial class MainWindow
         panel.Children.Add(effective);
         panel.Children.Add(choice);
         panel.Children.Add(EditorVisuals.Actions(confirm, refresh));
+        panel.Children.Add(new TextBlock { Text = "Sky background", FontWeight = FontWeight.SemiBold });
+        panel.Children.Add(skyText);
+        panel.Children.Add(new TextBlock { Text = "Black keeps environment lighting and reflections.", TextWrapping = TextWrapping.Wrap });
+        panel.Children.Add(EditorVisuals.Actions(sky, setSky));
         panel.Children.Add(notice);
         var window = new Window { Title = "Scene Environment", Width = 600, MinWidth = 360, SizeToContent = SizeToContent.Height,
             WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = panel };
@@ -66,6 +73,9 @@ public sealed partial class MainWindow
             choice.IsEnabled = !stale && !waiting && review?.Document.Provenance == Provenance.HandAuthored;
             confirm.IsEnabled = choice.IsEnabled && choice.SelectedIndex >= 0 && choice.SelectedIndex < identities.Length &&
                 review?.Document.Environment?.Asset != identities[choice.SelectedIndex];
+            sky.IsEnabled = choice.IsEnabled && review?.Document.BlackSkyBackground is not null;
+            setSky.IsEnabled = sky.IsEnabled && sky.SelectedIndex >= 0 &&
+                review?.Document.BlackSkyBackground != (sky.SelectedIndex == 1);
             refresh.IsEnabled = !waiting;
         }
         void Read()
@@ -86,6 +96,10 @@ public sealed partial class MainWindow
                     "Document environment · " + Name(result.Document.Environment?.Asset);
                 effective.Text = result is null ? "" : "Effective Runtime environment · " +
                     (result.Effective.Enabled ? result.Effective.Asset is { } id ? Name(id) : "Startup default" : "None");
+                static string SkyName(bool black) => black ? "Black" : "Default";
+                sky.SelectedIndex = result?.Document.BlackSkyBackground switch { true => 1, false => 0, _ => -1 };
+                skyText.Text = result?.Document.BlackSkyBackground is bool authoredSky && result.EffectiveBlack is bool settled
+                    ? $"Document · {SkyName(authoredSky)}    Runtime · {SkyName(settled)}" : "Sky background unavailable";
                 choice.ItemsSource = identities.Select(Name).ToArray();
                 choice.SelectedIndex = Array.IndexOf(identities, result?.Document.Environment?.Asset);
                 notice.Text = string.Join(" ", new[] { lastAction, message }.Where(value => value.Length > 0));
@@ -116,21 +130,26 @@ public sealed partial class MainWindow
         };
         choice.SelectionChanged += (_, _) => Controls();
         refresh.Click += (_, _) => { lastAction = ""; Read(); };
-        confirm.Click += (_, _) =>
+        sky.SelectionChanged += (_, _) => Controls();
+        confirm.Click += (_, _) => Commit(false);
+        setSky.Click += (_, _) => Commit(true);
+        void Commit(bool background)
         {
-            if (!confirm.IsEnabled || review is not { } selected || BistroLocatorProtected()) return;
+            if (!(background ? setSky : confirm).IsEnabled || review is not { } selected || BistroLocatorProtected()) return;
             long request = Interlocked.Increment(ref epoch);
-            var next = new SceneEnvironmentChoice(identities[choice.SelectedIndex]);
             waiting = true;
             Controls();
-            notice.Text = "Committing scene environment…";
-            worker.ChooseSceneEnvironment(selected, next, () => request == Interlocked.Read(ref epoch), message =>
+            notice.Text = background ? "Committing sky background…" : "Committing scene environment…";
+            bool Current() => request == Interlocked.Read(ref epoch);
+            void Finished(string message)
             {
                 if (request != Interlocked.Read(ref epoch) || !ReferenceEquals(_worker, worker)) return;
                 lastAction = message;
                 Read();
-            });
-        };
+            }
+            if (background) worker.ChooseSkyBackground(selected, sky.SelectedIndex == 1, Current, Finished);
+            else worker.ChooseSceneEnvironment(selected, new SceneEnvironmentChoice(identities[choice.SelectedIndex]), Current, Finished);
+        }
         _ = window.ShowDialog(this);
         Read();
     }

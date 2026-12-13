@@ -1462,7 +1462,8 @@ class RemoteAuthoring final : public atlantis::connection::AuthoringConnection {
   }
 
   access::CommandTicket submit(ac::Command command) override {
-    if (std::holds_alternative<ac::SwapAdjacentSiblings>(command) || std::holds_alternative<ac::MoveSiblingRelative>(command) ||
+    if (std::holds_alternative<ac::SetSceneSkyBackground>(command) ||
+        std::holds_alternative<ac::SwapAdjacentSiblings>(command) || std::holds_alternative<ac::MoveSiblingRelative>(command) ||
         std::holds_alternative<ac::RequireDocumentRevision>(command) ||
         std::holds_alternative<ac::RequireTransformBatchRevision>(command) ||
         std::holds_alternative<ac::RequireDuplicateBatchRevision>(command) ||
@@ -1477,6 +1478,12 @@ class RemoteAuthoring final : public atlantis::connection::AuthoringConnection {
     return access::CommandTicket{*ticket};
   }
   access::TransactionTicket submitTransaction(std::vector<ac::Command> commands) override {
+    if (std::ranges::any_of(commands, [](const auto& c) { return std::holds_alternative<ac::SetSceneSkyBackground>(c); })) {
+      if (commands.size() != 1) return {};
+      const auto reply = state_->call("control.status");
+      const auto status = reply ? codec::decodeStatus(*reply) : std::nullopt;
+      if (!status || !status->sceneBlackSkyBackground) return {};
+    }
     const bool property = std::ranges::any_of(commands, [](const ac::Command& command) {
       return std::holds_alternative<ac::RequireDocumentRevision>(command);
     });
@@ -1650,6 +1657,9 @@ class RemoteAuthoring final : public atlantis::connection::AuthoringConnection {
   Result<std::optional<ac::DocumentState>, ac::DocumentFailure> documentStateWithEnvironment() const override {
     return readDocumentState("withEnvironment");
   }
+  Result<std::optional<ac::DocumentState>, ac::DocumentFailure> documentStateWithSkyBackground() const override {
+    return readDocumentState("withSkyBackground");
+  }
   Result<std::optional<ac::DocumentState>, ac::DocumentFailure> documentStateWithSourceFingerprint() const override {
     return readDocumentState("withSourceFingerprint");
   }
@@ -1662,7 +1672,8 @@ class RemoteAuthoring final : public atlantis::connection::AuthoringConnection {
     const auto* ok = response.value().find("ok");
     if (ok && ok->isNull()) return R::Ok(std::nullopt);
     if (ok) if (auto view = codec::decodeDocumentState(*ok, option == "withSourceFingerprint");
-                view && (option == "withEnvironment") == view->environment.has_value())
+                view && (option == "withEnvironment") == view->environment.has_value() &&
+                (option == "withSkyBackground") == view->blackSkyBackground.has_value())
       return R::Ok(std::move(view));
     return failed(R::Err({ac::DocumentError::ProtocolFailure}));
   }

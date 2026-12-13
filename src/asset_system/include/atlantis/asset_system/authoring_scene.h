@@ -35,6 +35,7 @@ struct AuthoringScene {
   std::vector<AuthoringNode> nodes;
   std::optional<EntityGuid> activeCamera;
   std::optional<AssetGuid> environment{};
+  bool blackSkyBackground{false};
   friend bool operator==(const AuthoringScene&, const AuthoringScene&) = default;
 };
 
