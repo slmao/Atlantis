@@ -443,14 +443,42 @@ public static class HierarchyCommands
     }
 
     /// <summary>The node and its whole subtree, in one transaction; the active camera cleared first if it is among them.</summary>
-    public static EditPlan DestroySubtree(IAuthoringDocument document, DocumentTree tree, EntityGuid node)
+    public static EditPlan DestroySubtree(IAuthoringDocument document, DocumentTree tree, EntityGuid node) =>
+        DestroySubtrees(document, tree, new[] { node });
+
+    /// <summary>
+    /// One or more selected subtrees in one transaction (Spec 0187 R3): collapses selected descendants under selected
+    /// ancestors, refuses linked Prefab roots, and clears the active camera first when included in the union.
+    /// </summary>
+    public static EditPlan DestroySubtrees(IAuthoringDocument document, DocumentTree tree, IReadOnlyList<EntityGuid> selection)
     {
-        var nodes = new List<EntityGuid> { node };
-        nodes.AddRange(tree.DescendantsOf(node));
+        string label = selection.Count == 1 ? "destroy subtree" : "destroy subtrees";
+        if (selection.Count == 0)
+            return EditPlan.Refused(label, "select one or more live Hierarchy nodes");
+        var selected = selection.ToHashSet();
+        if (selected.Count != selection.Count || selected.Any(id => !tree.Contains(id)))
+            return EditPlan.Refused(label, "a selected node is no longer present");
+        var roots = selected
+            .Where(node => !selected.Any(ancestor => ancestor != node && tree.IsSelfOrAncestor(ancestor, node)))
+            .OrderBy(tree.PositionOf)
+            .ToList();
+        if (roots.Count == 0)
+            return EditPlan.Refused(label, "invalid source hierarchy");
+        var nodes = new List<EntityGuid>();
+        var seen = new HashSet<EntityGuid>();
+        foreach (EntityGuid root in roots)
+        {
+            if (seen.Add(root)) nodes.Add(root);
+            foreach (EntityGuid descendant in tree.DescendantsOf(root))
+            {
+                if (seen.Add(descendant)) nodes.Add(descendant);
+            }
+        }
         if (nodes.Any(id => tree.PrefabOriginOf(id) is not null))
-            return EditPlan.Refused("destroy subtree", "linked Prefab roots require provenance-aware replay");
+            return EditPlan.Refused(label, "linked Prefab roots require provenance-aware replay");
         var commands = new List<Command>();
-        if (document.ActiveCamera() is EntityGuid camera && nodes.Contains(camera)) commands.Add(new SetActiveCamera(null));
+        if (document.ActiveCamera() is EntityGuid camera && seen.Contains(camera))
+            commands.Add(new SetActiveCamera(null));
         foreach (EntityGuid n in nodes) commands.Add(new DestroyNode(n));
         return new EditPlan(nodes.Count == 1 ? "destroy node" : $"destroy {nodes.Count} nodes", commands);
     }

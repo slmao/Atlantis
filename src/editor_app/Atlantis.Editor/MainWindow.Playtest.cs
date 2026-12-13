@@ -98,6 +98,7 @@ public sealed partial class MainWindow
             SetPlaytestFeedback("Play needs a hosted scene. Finish any active edit or gesture first.");
             return;
         }
+        CloseWorkspaceMenus();
         CancelViewportNavigation();
         _playtestDraft = CurrentSceneInput();
         _pendingInspectorBlur = null;

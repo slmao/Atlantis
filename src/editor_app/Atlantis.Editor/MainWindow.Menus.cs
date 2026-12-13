@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Avalonia;
 using Avalonia.Automation;
@@ -13,6 +14,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Atlantis.Editor.Model;
+using Atlantis.Gameplay.Authoring;
 
 namespace Atlantis.Editor;
 
@@ -25,6 +27,11 @@ public sealed partial class MainWindow
     private bool _menuAltPressed;
     private bool _menuSwitching;
     private Flyout? _activeWorkspaceMenu;
+    private MenuFlyout? _hierarchyRowMenu;
+    private MenuFlyout? _hierarchyEmptyMenu;
+    private Action? _refreshHierarchyRowMenu;
+    private Action? _refreshHierarchyEmptyMenu;
+    private bool _hierarchyContextMenuOpen;
     private readonly TextBlock _workspaceSceneLabel = EditorVisuals.Ellipsis("");
     private readonly Ellipse _titleDirtyDot = EditorVisuals.StatusDot(EditorVisuals.Warning, 7);
 
@@ -84,11 +91,8 @@ public sealed partial class MainWindow
         var duplicateItem = AddMenuAction(edit, "Duplicate", () => _duplicate.IsEffectivelyEnabled,
             DuplicateSelectedSubtree, preserveFocus: true, source: _duplicate);
         var deleteItem = AddMenuAction(edit, "Delete",
-            () => _destroy.IsEffectivelyEnabled && !_hierarchyFilter.Active && SelectedReparentRow() is not null,
-            () =>
-            {
-                if (!_hierarchyFilter.Active && SelectedReparentRow() is { } row) _worker?.DestroySubtree(row.Node, row);
-            }, preserveFocus: true, source: _destroy);
+            () => _destroy.IsEffectivelyEnabled && SelectedDestroyRows() is not null,
+            () => DestroySelectedSubtrees(), preserveFocus: true, source: _destroy);
         ToolTip.SetTip(duplicateItem, "Ctrl+D");
         ToolTip.SetTip(deleteItem, "Delete");
 
@@ -455,6 +459,218 @@ public sealed partial class MainWindow
         else if (e.Key is Key.Left or Key.Right && e.KeyModifiers == KeyModifiers.None)
             e.Handled = MoveMainMenu(trigger, e.Key, open: false);
         return e.Handled;
+    }
+
+    private void CloseHierarchyContextMenu()
+    {
+        if (_hierarchyRowMenu?.IsOpen == true) _hierarchyRowMenu.Hide();
+        if (_hierarchyEmptyMenu?.IsOpen == true) _hierarchyEmptyMenu.Hide();
+        _hierarchyContextMenuOpen = false;
+    }
+
+    private void EnsureHierarchyRowMenu()
+    {
+        if (_hierarchyRowMenu is not null) return;
+        var menu = new MenuFlyout { Placement = PlacementMode.Pointer };
+        var refreshers = new List<Action>();
+
+        void AddItem(Func<string> header, Func<bool> enabled, Func<string?> tip, Action run)
+        {
+            var item = new MenuItem { Header = header() };
+            ToolTip.SetShowOnDisabled(item, true);
+            item.Click += (_, _) =>
+            {
+                CloseHierarchyContextMenu();
+                if (enabled()) run();
+            };
+            menu.Items.Add(item);
+            refreshers.Add(() =>
+            {
+                item.Header = header();
+                item.IsEnabled = enabled();
+                ToolTip.SetTip(item, tip());
+            });
+        }
+
+        AddItem(
+            () => "Focus selection",
+            () => _focusSelection.IsEffectivelyEnabled,
+            () => ToolTip.GetTip(_focusSelection)?.ToString() ?? "Focus selection (F)",
+            () => NavigateViewport(_selection.Nodes));
+        AddItem(
+            () => _selection.Nodes.Count >= 2 ? "Batch Rename…" : "Rename…",
+            () => (_selection.Nodes.Count == 1 && _nameBox is { IsReadOnly: false }) ||
+                  (_selection.Nodes.Count >= 2 && _batchRename.IsEffectivelyEnabled),
+            () => _selection.Nodes.Count >= 2 ? "Batch rename (F2)" : "Rename node (F2)",
+            () => ExecuteEditorShortcut(EditorShortcutCommand.Rename));
+        menu.Items.Add(new Separator());
+        AddItem(
+            () => _duplicate.Content?.ToString() ?? "Duplicate subtree",
+            () => _duplicate.IsEffectivelyEnabled,
+            () => ToolTip.GetTip(_duplicate)?.ToString() ?? "Duplicate (Ctrl+D)",
+            DuplicateSelectedSubtree);
+        AddItem(
+            () => _selection.Nodes.Count > 1 ? "Delete subtrees" : "Delete subtree",
+            () => _destroy.IsEffectivelyEnabled && SelectedDestroyRows() is not null,
+            () => ToolTip.GetTip(_destroy)?.ToString() ?? "Delete (Delete)",
+            () => DestroySelectedSubtrees());
+        menu.Items.Add(new Separator());
+        AddItem(
+            () => "Create Empty Child",
+            () => _createItems.TryGetValue(SceneObjectPreset.EmptyChild, out var child) && child.IsEnabled,
+            () => _createItems.TryGetValue(SceneObjectPreset.EmptyChild, out var child) ? ToolTip.GetTip(child)?.ToString() : null,
+            () => CreateSceneObject(SceneObjectPreset.EmptyChild));
+        AddItem(
+            () => "Move to Root",
+            () => _toRoot.IsEffectivelyEnabled,
+            () => ToolTip.GetTip(_toRoot)?.ToString(),
+            () => { if (CaptureSelectedReparent() is { } source) SubmitReparent(source, null, drag: false); });
+        AddItem(
+            () => "Move Up",
+            () => _moveUp.IsEffectivelyEnabled,
+            () => ToolTip.GetTip(_moveUp)?.ToString(),
+            () => MoveSelectedSibling(SiblingDirection.Up));
+        AddItem(
+            () => "Move Down",
+            () => _moveDown.IsEffectivelyEnabled,
+            () => ToolTip.GetTip(_moveDown)?.ToString(),
+            () => MoveSelectedSibling(SiblingDirection.Down));
+        AddItem(
+            () => "Pick Up for Reparent",
+            () => _pickUp.IsEffectivelyEnabled,
+            () => ToolTip.GetTip(_pickUp)?.ToString(),
+            () =>
+            {
+                _pickedUp = CaptureSelectedReparent();
+                if (_pickedUp is { } source) ShowReparentState($"Picked up {source.Node}. Select its new parent.");
+                UpdateHierarchyActions();
+            });
+        AddItem(
+            () => "Move Picked Node Here",
+            () => _moveHere.IsEffectivelyEnabled,
+            () => ToolTip.GetTip(_moveHere)?.ToString(),
+            () =>
+            {
+                if (_pickedUp is { } source && SelectedReparentRow() is { } target)
+                {
+                    _pickedUp = null;
+                    SubmitReparent(source, target, drag: false);
+                }
+            });
+        menu.Items.Add(new Separator());
+        AddItem(
+            () => "Hide node",
+            () => _hideViewportNode.IsEffectivelyEnabled,
+            () => null,
+            () => ChangeVisibility(VisibilityAction.HideNode));
+        AddItem(
+            () => "Hide subtree",
+            () => _hideViewportSubtree.IsEffectivelyEnabled,
+            () => null,
+            () => ChangeVisibility(VisibilityAction.HideSubtree));
+        AddItem(
+            () => "Lock viewport pick",
+            () => _lockViewportPick.IsEffectivelyEnabled,
+            () => null,
+            () => ChangeVisibility(VisibilityAction.LockPick));
+        AddItem(
+            () => _viewportVisibility?.Policy?.Isolated is null ? "Isolate selection" : "Exit isolation",
+            () => _isolateViewport.IsEffectivelyEnabled,
+            () => ToolTip.GetTip(_isolateViewport)?.ToString(),
+            () => ChangeVisibility(_viewportVisibility?.Policy?.Isolated is null
+                ? VisibilityAction.Isolate : VisibilityAction.ExitIsolation));
+        AddItem(
+            () => "Restore all visibility",
+            () => _restoreViewport.IsEffectivelyEnabled,
+            () => null,
+            () => { if (_visibilityUnknown) CheckViewportVisibility(); else ChangeVisibility(VisibilityAction.Restore); });
+
+        _refreshHierarchyRowMenu = () =>
+        {
+            UpdateHierarchyActions();
+            UpdateSceneObjectMenu();
+            foreach (Action refresh in refreshers) refresh();
+        };
+        menu.Opening += (_, _) => _refreshHierarchyRowMenu();
+        menu.Opened += (_, _) => _hierarchyContextMenuOpen = true;
+        menu.Closed += (_, _) => _hierarchyContextMenuOpen = false;
+        _hierarchyRowMenu = menu;
+    }
+
+    private void EnsureHierarchyEmptyMenu()
+    {
+        if (_hierarchyEmptyMenu is not null) return;
+        var menu = new MenuFlyout { Placement = PlacementMode.Pointer };
+        var refreshers = new List<Action>();
+
+        void AddPresetGroup(params SceneObjectPreset[] presets)
+        {
+            if (menu.Items.Count != 0) menu.Items.Add(new Separator());
+            foreach (SceneObjectPreset preset in presets)
+            {
+                var item = new MenuItem { Header = SceneObjectPresets.Label(preset) };
+                ToolTip.SetShowOnDisabled(item, true);
+                item.Click += (_, _) =>
+                {
+                    CloseHierarchyContextMenu();
+                    CreateSceneObject(preset);
+                };
+                menu.Items.Add(item);
+                refreshers.Add(() =>
+                {
+                    bool enabled = _createItems.TryGetValue(preset, out var source) && source.IsEnabled;
+                    item.IsEnabled = enabled;
+                    ToolTip.SetTip(item, source is not null ? ToolTip.GetTip(source)?.ToString() : null);
+                });
+            }
+        }
+
+        AddPresetGroup(SceneObjectPreset.Empty, SceneObjectPreset.Camera);
+        AddPresetGroup(SceneObjectPreset.DirectionalLight, SceneObjectPreset.PointLight);
+        AddPresetGroup(SceneObjectPreset.Cube, SceneObjectPreset.Sphere, SceneObjectPreset.Plane);
+        menu.Items.Add(new Separator());
+        var restoreItem = new MenuItem { Header = "Restore all visibility" };
+        ToolTip.SetShowOnDisabled(restoreItem, true);
+        restoreItem.Click += (_, _) =>
+        {
+            CloseHierarchyContextMenu();
+            if (_visibilityUnknown) CheckViewportVisibility();
+            else ChangeVisibility(VisibilityAction.Restore);
+        };
+        menu.Items.Add(restoreItem);
+        refreshers.Add(() => restoreItem.IsEnabled = _restoreViewport.IsEffectivelyEnabled);
+
+        _refreshHierarchyEmptyMenu = () =>
+        {
+            UpdateHierarchyActions();
+            UpdateSceneObjectMenu();
+            foreach (Action refresh in refreshers) refresh();
+        };
+        menu.Opening += (_, _) => _refreshHierarchyEmptyMenu();
+        menu.Opened += (_, _) => _hierarchyContextMenuOpen = true;
+        menu.Closed += (_, _) => _hierarchyContextMenuOpen = false;
+        _hierarchyEmptyMenu = menu;
+    }
+
+    private void ShowHierarchyContextMenu(Control anchor, HierarchyRow? row)
+    {
+        if (PlaytestActive || _leaveInProgress || _recoveryDecision ||
+            _recoveryWindow is not null || _leaveDialog is not null ||
+            _hierarchyDrag is not null || _assetDrag is not null)
+            return;
+        CloseWorkspaceMenus();
+        if (row is not null)
+        {
+            EnsureHierarchyRowMenu();
+            _refreshHierarchyRowMenu?.Invoke();
+            _hierarchyRowMenu!.ShowAt(anchor, showAtPointer: true);
+        }
+        else
+        {
+            EnsureHierarchyEmptyMenu();
+            _refreshHierarchyEmptyMenu?.Invoke();
+            _hierarchyEmptyMenu!.ShowAt(anchor, showAtPointer: true);
+        }
     }
 
     private void EnterMainMenuFromAlt(KeyEventArgs e)

@@ -242,6 +242,8 @@ public sealed partial class MainWindow : Window
     private readonly TextBlock _connectionLine = EditorVisuals.Ellipsis("");
     private readonly TextBlock _assetTitle = EditorVisuals.Ellipsis("Selected asset");
     private IReadOnlyList<HierarchyRow> _hierarchyRows = Array.Empty<HierarchyRow>();
+    private EntityGuid? _hierarchyAnchor;
+    private EntityGuid? _hierarchyFocusNode;
     private IReadOnlyList<Marker> _markers = Array.Empty<Marker>();
     private ReparentSource? _pickedUp;
     private bool _reparentDocumentOpen;
@@ -726,10 +728,7 @@ public sealed partial class MainWindow : Window
             if (flyKey != ViewportFlyKeys.None) _viewportNav.SetFlyKey(flyKey, down: false);
             if (!PlaytestActive) EnterMainMenuFromAlt(e);
         }, RoutingStrategies.Tunnel);
-        _destroy.Click += (_, _) =>
-        {
-            if (!_hierarchyFilter.Active && SelectedReparentRow() is { } row) _worker?.DestroySubtree(row.Node, row);
-        };
+        _destroy.Click += (_, _) => DestroySelectedSubtrees();
         _toRoot.Click += (_, _) =>
         {
             if (CaptureSelectedReparent() is { } source) SubmitReparent(source, null, drag: false);
@@ -1209,6 +1208,7 @@ public sealed partial class MainWindow : Window
     {
         foreach (var (_, popup) in _workspaceMenus)
             if (popup.IsOpen) popup.Hide();
+        CloseHierarchyContextMenu();
     }
 
     private Border BuildViewportCommandBar()
@@ -1945,6 +1945,7 @@ public sealed partial class MainWindow : Window
     {
         if (_shuttingDown) return;
         _recoveryWindow?.Close();
+        CloseWorkspaceMenus();
         _recoveryView = null;
         _offeredRecovery = null;
         _recoveryUnknown = false;
@@ -2647,7 +2648,8 @@ public sealed partial class MainWindow : Window
         PlaytestActive: PlaytestActive,
         ModalOrLeaveActive: _leaveInProgress || _recoveryDecision || _recoveryWindow is not null ||
                             _leaveDialog is not null || _materialWindow is not null || _referenceWindow is not null,
-        MenuOpen: _activeWorkspaceMenu is not null || _workspaceMenus.Any(menu => menu.Popup.IsOpen),
+        MenuOpen: _activeWorkspaceMenu is not null || _hierarchyContextMenuOpen ||
+                  _workspaceMenus.Any(menu => menu.Popup.IsOpen),
         TextInputFocused: FocusManager?.GetFocusedElement() is TextBox,
         ActiveEditGesture: _gizmoGrab is not null || _groupGrab is not null || _marqueeAnchor is not null ||
                            _alignmentId is not null || _assetDrag is not null || _hierarchyDrag is not null,
@@ -2691,10 +2693,7 @@ public sealed partial class MainWindow : Window
                 DuplicateSelectedSubtree();
                 return true;
             case EditorShortcutCommand.Delete:
-                if (!_destroy.IsEffectivelyEnabled || _hierarchyFilter.Active || SelectedReparentRow() is not { } row)
-                    return false;
-                _worker?.DestroySubtree(row.Node, row);
-                return true;
+                return DestroySelectedSubtrees();
             case EditorShortcutCommand.Rename:
                 if (_selection.Nodes.Count == 1 && _nameBox is { IsReadOnly: false } nameBox)
                 {
@@ -3185,6 +3184,8 @@ public sealed partial class MainWindow : Window
     {
         ++_pickRequest;
         _selection.Select(node);
+        _hierarchyAnchor = node;
+        _hierarchyFocusNode = node;
         if (explicitVisit) RecordExplicitSelection();
         PublishSelection(scroll);
     }
@@ -3241,6 +3242,11 @@ public sealed partial class MainWindow : Window
         ++_pickRequest;
         if (_selection.Set(nodes))
         {
+            if (nodes.Length == 1)
+            {
+                _hierarchyAnchor = nodes[0];
+                _hierarchyFocusNode = nodes[0];
+            }
             RecordExplicitSelection();
             PublishSelection(scroll: false);
         }
@@ -3257,10 +3263,39 @@ public sealed partial class MainWindow : Window
         ++_pickRequest;
         if (_selection.Toggle(row.Node))
         {
+            _hierarchyAnchor = row.Node;
+            _hierarchyFocusNode = row.Node;
             RecordExplicitSelection();
             PublishSelection(scroll: false);
         }
         else _editLine.Text = $"Select up to {Atlantis.Gameplay.Authoring.RequireDocumentRevision.MaxWrites} nodes.";
+    }
+
+    private void ApplyHierarchyRangeResult(RangeSelectionResult result, bool scrollFocus)
+    {
+        if (result.Outcome == RangeSelectionOutcome.LimitReached)
+        {
+            _editLine.Text = $"Select up to {Atlantis.Gameplay.Authoring.RequireDocumentRevision.MaxWrites} nodes.";
+            return;
+        }
+        if (result.Outcome == RangeSelectionOutcome.NotVisible) return;
+        _hierarchyAnchor = result.Anchor;
+        _hierarchyFocusNode = result.Focus;
+        if (result.Outcome == RangeSelectionOutcome.Applied)
+        {
+            ++_pickRequest;
+            if (_selection.Set(result.Nodes))
+            {
+                if (result.Nodes.Count == 1) RecordExplicitSelection();
+                PublishSelection(scroll: false);
+            }
+        }
+        if (scrollFocus && result.Focus is EntityGuid focusId &&
+            _hierarchyProjection.Rows.FirstOrDefault(r => r.Node == focusId) is { } focusRow)
+        {
+            _entities.ScrollIntoView(focusRow);
+            if (_entities.ContainerFromItem(focusRow) is ListBoxItem focusItem) focusItem.Focus();
+        }
     }
 
     private void OnHierarchyKeyDown(object? sender, KeyEventArgs e)
@@ -3273,6 +3308,11 @@ public sealed partial class MainWindow : Window
         }
         else if ((e.KeyModifiers & KeyModifiers.Shift) != 0 && e.Key is Key.Up or Key.Down)
         {
+            var displayed = _hierarchyProjection.Rows.Select(r => r.Node).ToArray();
+            int delta = e.Key == Key.Up ? -1 : 1;
+            var result = HierarchyRangeSelection.StepFocus(
+                displayed, _selection.Nodes, _hierarchyAnchor, _hierarchyFocusNode, delta);
+            ApplyHierarchyRangeResult(result, scrollFocus: true);
             e.Handled = true;
         }
     }
@@ -3384,7 +3424,9 @@ public sealed partial class MainWindow : Window
                 : null;
         _duplicate.IsEnabled = reason is null;
         UpdateSceneObjectMenu();
-        _destroy.IsEnabled = !_hierarchyFilter.Active && _selection.Node is not null;
+        _destroy.Content = multiple ? "Destroy subtrees" : "Destroy subtree";
+        string? destroyReason = DestroyUnavailableReason();
+        _destroy.IsEnabled = destroyReason is null;
         bool gizmoTools = _allowGizmoPreview && _selection.Nodes.Count < 2;
         bool groupTools = _selection.Nodes.Count > 1 && !HasHiddenSelection() && _gizmoShown?.Group is { } group &&
             group.Selection == _selection.Generation;
@@ -3406,8 +3448,9 @@ public sealed partial class MainWindow : Window
         foreach (Button button in new[] { _destroy, _pickUp, _moveHere, _toRoot, _moveUp, _moveDown }.Concat(_inspectorStructureButtons))
         {
             if (_inspectorStructureButtons.Contains(button)) button.IsEnabled = !_hierarchyFilter.Active;
-            ToolTip.SetTip(button, _hierarchyFilter.Active ? FilteredStructureReason
-                : ReferenceEquals(button, _destroy) ? "Destroy subtree (Delete)" : null);
+            ToolTip.SetTip(button, ReferenceEquals(button, _destroy)
+                ? (destroyReason ?? (multiple ? "Destroy subtrees (Delete)" : "Destroy subtree (Delete)"))
+                : _hierarchyFilter.Active ? FilteredStructureReason : null);
         }
         foreach (Action update in _batchButtons) update();
         _hiddenBatchStatus.IsVisible = multiple && HasHiddenSelection();
@@ -3533,6 +3576,35 @@ public sealed partial class MainWindow : Window
         UpdateHierarchyActions();
     }
 
+    private HierarchyRow[]? SelectedDestroyRows()
+    {
+        if (_worker is null || _referenceSessionFailed || !_reparentDocumentOpen ||
+            _hierarchyFilter.Active || _selection.Nodes.Count == 0 || HasHiddenSelection() ||
+            _gizmoGrab is not null || _groupGrab is not null || _hierarchyDrag is not null ||
+            _duplicating || _reparentPending || _siblingMovePending)
+            return null;
+        var rows = _hierarchyRows.Where(row => _selection.Nodes.Contains(row.Node)).ToArray();
+        return rows.Length == _selection.Nodes.Count ? rows : null;
+    }
+
+    private string? DestroyUnavailableReason() => _worker is null || _referenceSessionFailed || !_reparentDocumentOpen
+        ? "Connect to an authoring session."
+        : _hierarchyFilter.Active ? FilteredStructureReason
+        : _duplicating || _reparentPending || _siblingMovePending ? "Finish the current scene edit first."
+        : _gizmoGrab is not null || _groupGrab is not null || _hierarchyDrag is not null ? "Finish the active gesture first."
+        : _selection.Nodes.Count == 0 || HasHiddenSelection() ||
+          _selection.Nodes.Any(node => !_hierarchyRows.Any(row => row.Node == node))
+            ? "Select live visible nodes in the Hierarchy."
+            : null;
+
+    private bool DestroySelectedSubtrees()
+    {
+        if (!_destroy.IsEffectivelyEnabled || _worker is not { } worker || SelectedDestroyRows() is not { } rows)
+            return false;
+        worker.DestroySubtrees(rows);
+        return true;
+    }
+
     private bool CanCaptureReparent(bool drag) =>
         !_hierarchyFilter.Active && _worker is not null && !_referenceSessionFailed && _reparentDocumentOpen && _selection.Nodes.Count == 1 &&
         (!drag || _canAddMeshToDocument) && !_reparentPending && !_siblingMovePending && _gizmoGrab is null;
@@ -3553,14 +3625,53 @@ public sealed partial class MainWindow : Window
     private void OnHierarchyPointerPressed(object? sender, PointerPressedEventArgs e)
     {
         _hierarchyPress = null;
-        if (!e.GetCurrentPoint(_entities).Properties.IsLeftButtonPressed ||
+        var props = e.GetCurrentPoint(_entities).Properties;
+        if (props.IsRightButtonPressed)
+        {
+            if (HierarchyResultButton(e.Source) is not null) return;
+            if (PlaytestActive || _leaveInProgress || _recoveryDecision ||
+                _hierarchyDrag is not null || _assetDrag is not null)
+                return;
+            if (HierarchyItem(e.Source) is { DataContext: HierarchyRow rightRow } rightItem)
+            {
+                if (!_selection.Nodes.Contains(rightRow.Node))
+                    ApplySelection(rightRow.Node, scroll: false, explicitVisit: true);
+                rightItem.Focus();
+                ShowHierarchyContextMenu(rightItem, rightRow);
+            }
+            else
+            {
+                ShowHierarchyContextMenu(_entities, null);
+            }
+            e.Handled = true;
+            return;
+        }
+        if (!props.IsLeftButtonPressed ||
             HierarchyItem(e.Source) is not { DataContext: HierarchyRow row } item) return;
         if (HierarchyResultButton(e.Source) is not null) return;
-        if ((e.KeyModifiers & KeyModifiers.Control) != 0) ToggleHierarchyRow(row);
+        if ((e.KeyModifiers & KeyModifiers.Shift) != 0)
+        {
+            bool additive = (e.KeyModifiers & KeyModifiers.Control) != 0;
+            var displayed = _hierarchyProjection.Rows.Select(r => r.Node).ToArray();
+            var result = HierarchyRangeSelection.ApplyRange(displayed, _selection.Nodes, _hierarchyAnchor, row.Node, additive);
+            ApplyHierarchyRangeResult(result, scrollFocus: false);
+        }
+        else if ((e.KeyModifiers & KeyModifiers.Control) != 0)
+        {
+            ToggleHierarchyRow(row);
+        }
         else
         {
             ApplySelection(row.Node, scroll: false, explicitVisit: true);
-            if (CanCaptureReparent(drag: true)) _hierarchyPress = (row, e, e.GetPosition(_entities));
+            if (e.ClickCount == 2 && (e.KeyModifiers & KeyModifiers.Alt) == 0)
+            {
+                if (!PlaytestActive && !_leaveInProgress && !_recoveryDecision && _focusSelection.IsEffectivelyEnabled)
+                    NavigateViewport(_selection.Nodes);
+            }
+            else if (e.ClickCount == 1 && CanCaptureReparent(drag: true))
+            {
+                _hierarchyPress = (row, e, e.GetPosition(_entities));
+            }
         }
         item.Focus();
         e.Handled = true;
@@ -7668,6 +7779,8 @@ public sealed partial class MainWindow : Window
         _hierarchyHasLightMetadata = false;
         ++_lightSelectionRequest;
         _hierarchyRows = Array.Empty<HierarchyRow>();
+        _hierarchyAnchor = null;
+        _hierarchyFocusNode = null;
         _updatingHierarchyControls = true;
         try { _hierarchyComponent.ItemsSource = new[] { AllHierarchyComponents }; }
         finally { _updatingHierarchyControls = false; }
