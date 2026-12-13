@@ -689,6 +689,80 @@ TEST_CASE("conformance: directional shadow offset composes with existing lightin
   CHECK(as::parseSceneSource(extended).isErr());
 }
 
+TEST_CASE("conformance: Black is a reversible scene value with independent extension flags",
+          "[asset_system][scene][conformance][sky]") {
+  auto document = baseScene();
+  auto& camera = *document.nodes[kCameraNode].camera;
+  SECTION("no optional groups") {}
+  SECTION("with a lens but no coverage") { camera.depthOfField.mode = scene::DepthOfFieldSwitch::On; }
+  SECTION("all groups") {
+    document.environment = asset(9);
+    auto point = document.nodes[kLightNode];
+    point.guid = entity(60);
+    point.light->castLocalShadow = scene::LocalShadowSwitch::On;
+    auto& light = *document.nodes[kLightNode].light;
+    light.kind = scene::LightKind::Directional;
+    light.range = 0.0f;
+    light.shadowWidth = 32.0f;
+    light.shadowDepthOffset = 8.0f;
+    camera.depthOfField.mode = scene::DepthOfFieldSwitch::On;
+    camera.lookLutAsset = asset(6);
+    camera.temporalAntialiasing = scene::TemporalAntialiasingSwitch::On;
+    camera.ambientOcclusion = scene::AmbientOcclusionSwitch::On;
+    camera.screenSpaceDiffuseGi = scene::ScreenSpaceDiffuseGiSwitch::On;
+    camera.shadowGrade.mode = scene::ShadowGradeSwitch::On;
+    document.nodes[kMeshNode].renderable->planarReflection = scene::PlanarReflectionSwitch::On;
+    document.nodes.push_back(point);
+  }
+  const auto original = textOf(document);
+  const auto originalBytes = cook(original).artifact;
+  document.blackSkyBackground = true;
+  const auto text = textOf(document);
+  REQUIRE(text.starts_with("atlantis_scene_source_version: 22\n"));
+  REQUIRE(text.find("\nsky_background: black\nnode:") != std::string::npos);
+  auto restored = authoringOf(text);
+  CHECK(restored == document);
+  restored.blackSkyBackground = false;
+  CHECK(textOf(restored) == original);
+  CHECK(cook(textOf(restored)).artifact == originalBytes);
+  for (const auto* bad : {"", "sky_background: default\n", "sky_background: Black\n",
+                          "sky_background: black\nsky_background: black\n"}) {
+    auto edited = text;
+    replaceOnce(edited, "sky_background: black\n", bad);
+    CHECK(as::parseSceneSource(edited).isErr());
+  }
+  auto prior = text;
+  replaceOnce(prior, "version: 22", "version: 21");
+  CHECK(as::parseSceneSource(prior).isErr());
+  auto reordered = text;
+  replaceOnce(reordered, "sky_background: black\n", "");
+  reordered.insert(reordered.find("active_camera:"), "sky_background: black\n");
+  CHECK(as::parseSceneSource(reordered).isErr());
+
+  auto bytes = cook(text).artifact;
+  REQUIRE(bytes[4] == std::byte{19});
+  const auto decoded = as::decodeSceneArtifact(bytes);
+  REQUIRE(decoded.isOk());
+  CHECK(decoded.value().blackSkyBackground);
+  CHECK(decoded.value().environment == document.environment);
+  CHECK(decoded.value().nodes[kCameraNode].camera->depthOfField.enabled ==
+        (document.nodes[kCameraNode].camera->depthOfField.mode == scene::DepthOfFieldSwitch::On));
+  if (document.environment) {
+    CHECK(bytes[20] == std::byte{255});
+    CHECK(bytes[21] == std::byte{7});
+    auto altered = bytes;
+    putF32(altered, altered.size() - 4, 17.0f);
+    CHECK(as::decodeSceneArtifact(altered).isErr());
+  }
+  for (unsigned flag : {2U, 4U, 8U}) {
+    auto altered = bytes;
+    altered[21] ^= static_cast<std::byte>(flag);
+    CHECK(as::decodeSceneArtifact(altered).isErr());
+  }
+  bytes.pop_back();
+  CHECK(as::decodeSceneArtifact(bytes).isErr());
+}
+
 TEST_CASE("conformance: coverage selects the minimum schema and preserves old bounds",
           "[asset_system][scene][conformance]") {
   auto document = baseScene();

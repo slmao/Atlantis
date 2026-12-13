@@ -1086,6 +1086,18 @@ std::optional<connection::ControlError> decodeControlError(const Value& value) {
 
 namespace {
 
+static Value encodeSky(bool black) {
+  return Value::string(black ? "black" : "default");
+}
+
+static std::optional<bool> decodeSky(const Value* field) {
+  if (field && field->isString()) {
+    if (field->asString() == "black") return true;
+    if (field->asString() == "default") return false;
+  }
+  return std::nullopt;
+}
+
 Value encodeEnvironmentChoice(const authoring::SceneEnvironmentChoice& choice) {
   return choice.asset ? encodeAsset(*choice.asset) : Value();
 }
@@ -1110,6 +1122,7 @@ Value encode(const connection::RuntimeStatus& status) {
   if (status.supportsMaterialDiagnosticCapture) out.set("supportsMaterialDiagnosticCapture", Value::boolean(true));
   if (status.supportsDirectionalShadowDiagnosticCapture)
     out.set("supportsDirectionalShadowDiagnosticCapture", Value::boolean(true));
+  if (status.sceneBlackSkyBackground) out.set("sceneSkyBackground", encodeSky(*status.sceneBlackSkyBackground));
   if (status.sceneEnvironment) {
     auto environment = Value::object();
     environment.set("enabled", Value::boolean(status.sceneEnvironment->enabled));
@@ -1158,6 +1171,8 @@ std::optional<connection::RuntimeStatus> decodeStatus(const Value& value) {
   const auto* glass = value.find("supportsGlassDiagnosticCapture");
   const auto* metallicEnvironment = value.find("supportsMetallicEnvironmentDiagnosticCapture");
   const auto* rectangle = value.find("supportsViewportRectanglePick");
+  const auto* sky = value.find("sceneSkyBackground");
+  if (sky && !decodeSky(sky)) return std::nullopt;
   const auto* renderDoc = value.find("renderDocAttached");
   return connection::RuntimeStatus{paused->asBool(), *f, *s, generation,
                                    renderLook && renderLook->isBool() && renderLook->asBool(),
@@ -1168,7 +1183,7 @@ std::optional<connection::RuntimeStatus> decodeStatus(const Value& value) {
                                    glass && glass->isBool() && glass->asBool(),
                                    metallicEnvironment && metallicEnvironment->isBool() && metallicEnvironment->asBool(),
                                    rectangle && rectangle->isBool() && rectangle->asBool(),
-                                   renderDoc && renderDoc->isBool() && renderDoc->asBool()};
+                                   renderDoc && renderDoc->isBool() && renderDoc->asBool(), decodeSky(sky)};
 }
 
 namespace {
@@ -3045,6 +3060,10 @@ Value encode(const authoring::Command& command) {
         } else if constexpr (std::is_same_v<C, authoring::RequireDocumentRevision>) {
           out.set("kind", Value::string("RequireDocumentRevision"));
           out.set("expectedRevision", Value::number(c.expectedRevision));
+        } else if constexpr (std::is_same_v<C, authoring::SetSceneSkyBackground>) {
+          out.set("kind", Value::string("SetSceneSkyBackground"));
+          out.set("expectedDocument", encode(c.expectedDocument));
+          out.set("skyBackground", encodeSky(c.black));
         } else if constexpr (std::is_same_v<C, authoring::SetSceneEnvironment>) {
           out.set("kind", Value::string("SetSceneEnvironment"));
           out.set("expectedDocument", encode(c.expectedDocument));
@@ -3187,6 +3206,14 @@ std::optional<authoring::Command> decodeAuthoringCommand(const Value& value) {
     const auto expected = revision ? decodeUInt64(*revision) : std::nullopt;
     if (!expected) return std::nullopt;
     return authoring::Command(authoring::RequireDocumentRevision{*expected});
+  }
+  if (*kind == "SetSceneSkyBackground") {
+    const auto* token = value.find("expectedDocument");
+    const auto expected = token ? decodeDocumentToken(*token) : std::nullopt;
+    const auto black = decodeSky(value.find("skyBackground"));
+    if (value.asObject().size() != 3 || !expected || token->asObject().size() != 2 || !black)
+      return std::nullopt;
+    return authoring::Command(authoring::SetSceneSkyBackground{*expected, *black});
   }
   if (*kind == "SetSceneEnvironment") {
     const auto* token = value.find("expectedDocument");
@@ -3497,6 +3524,7 @@ Value encode(const authoring::DocumentState& state, bool withSourceFingerprint) 
   out.set("provenance", Value::string(state.provenance == authoring::Provenance::Imported ? "Imported" : "HandAuthored"));
   out.set("lastPersistedRevision", Value::number(state.lastPersistedRevision));
   out.set("dirty", Value::boolean(state.dirty));
+  if (state.blackSkyBackground) out.set("skyBackground", encodeSky(*state.blackSkyBackground));
   if (state.environment) out.set("environment", encodeEnvironmentChoice(*state.environment));
   if (withSourceFingerprint) out.set("sourceFingerprint", state.sourceFingerprint ? Value::string(*state.sourceFingerprint) : Value{});
   return out;
@@ -3505,7 +3533,9 @@ Value encode(const authoring::DocumentState& state, bool withSourceFingerprint) 
 std::optional<authoring::DocumentState> decodeDocumentState(const Value& value, bool withSourceFingerprint) {
   const auto* environment = value.find("environment");
   const auto* fingerprint = value.find("sourceFingerprint");
-  if (!value.isObject() || value.asObject().size() != (environment || withSourceFingerprint ? 8u : 7u) ||
+  const auto* sky = value.find("skyBackground");
+  if (sky && (!decodeSky(sky) || environment || withSourceFingerprint)) return std::nullopt;
+  if (!value.isObject() || value.asObject().size() != (environment || sky || withSourceFingerprint ? 8u : 7u) ||
       (fingerprint != nullptr) != withSourceFingerprint || (environment && withSourceFingerprint)) return std::nullopt;
   const auto choice = environment ? decodeEnvironmentChoice(*environment) : std::nullopt;
   if (environment && !choice) return std::nullopt;
@@ -3534,7 +3564,7 @@ std::optional<authoring::DocumentState> decodeDocumentState(const Value& value, 
   }
   return authoring::DocumentState{*token, *guid, source->asString(),
       type == "Imported" ? authoring::Provenance::Imported : authoring::Provenance::HandAuthored, *revision,
-      dirty->asBool(), choice, std::move(digest)};
+      dirty->asBool(), choice, std::move(digest), decodeSky(sky)};
 }
 
 std::optional<authoring::DocumentError> decodeDocumentError(const Value& value, bool saving) {

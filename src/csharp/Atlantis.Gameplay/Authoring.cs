@@ -336,11 +336,13 @@ public enum PrefabEditError
 }
 public readonly record struct DocumentToken(EntityGuid DocumentId, ulong DocumentRevision);
 public readonly record struct SceneEnvironmentChoice(AssetGuid? Asset);
+public sealed record SetSceneSkyBackground(DocumentToken ExpectedDocument, bool Black) : Command;
 public sealed record SetSceneEnvironment(DocumentToken ExpectedDocument, SceneEnvironmentChoice Choice) : Command;
 public sealed record DocumentState(DocumentToken Token, AssetGuid Scene, string Source, Provenance Provenance,
     ulong LastPersistedRevision, bool Dirty)
 {
     public SceneEnvironmentChoice? Environment { get; init; }
+    public bool? BlackSkyBackground { get; init; }
     public string? SourceFingerprint { get; init; }
 }
 public enum DocumentError

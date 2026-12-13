@@ -361,6 +361,12 @@ struct AuthoringSession::State {
     return std::nullopt;
   }
 
+  std::optional<ac::Error> apply(scene::AuthoringScene& d, const ac::SetSceneSkyBackground& c,
+                                 std::vector<ac::Event>&) {
+    d.blackSkyBackground = c.black;
+    return std::nullopt;
+  }
+
   std::optional<ac::Error> apply(scene::AuthoringScene& d, const ac::SetSceneEnvironment& c,
                                  std::vector<ac::Event>&) {
     d.environment = c.choice.asset;
@@ -649,13 +655,18 @@ struct AuthoringSession::State {
     if (!document.has_value()) return ac::CommandFailure{first, ac::Error::NoDocument};
     for (std::size_t i = 0; i < commands.size(); ++i) {
       const auto* environment = std::get_if<ac::SetSceneEnvironment>(&commands[i]);
-      if (!environment) continue;
+      const auto* sky = std::get_if<ac::SetSceneSkyBackground>(&commands[i]);
+      if (!environment && !sky) continue;
       const CommandTicket ticket{first.value + i};
       if (commands.size() != 1 || !sceneEnvironmentLookup ||
           !std::holds_alternative<HandAuthored>(source.provenance))
         return ac::CommandFailure{ticket, ac::Error::InvalidSceneEnvironment};
-      if (environment->expectedDocument != ac::DocumentToken{documentId, documentRevision})
+      if ((sky ? sky->expectedDocument : environment->expectedDocument) != ac::DocumentToken{documentId, documentRevision})
         return ac::CommandFailure{ticket, ac::Error::SceneEnvironmentStaleDocument};
+      if (sky) {
+        if (sky->black == document->blackSkyBackground) return std::nullopt;
+        continue;
+      }
       if (environment->choice.asset &&
           (*environment->choice.asset == AssetGuid{} || !sceneEnvironmentLookup(*environment->choice.asset)))
         return ac::CommandFailure{ticket, ac::Error::SceneEnvironmentUnavailable};
@@ -1100,6 +1111,13 @@ class InProcessAuthoringConnection final : public connection::AuthoringConnectio
   Result<std::optional<ac::DocumentState>, ac::DocumentFailure> documentState() const override {
     return Result<std::optional<ac::DocumentState>, ac::DocumentFailure>::Ok(state_.documentState());
   }
+  Result<std::optional<ac::DocumentState>, ac::DocumentFailure> documentStateWithSkyBackground() const override {
+    using R = Result<std::optional<ac::DocumentState>, ac::DocumentFailure>;
+    if (!state_.sceneEnvironmentLookup) return R::Err({ac::DocumentError::Unsupported});
+    auto view = state_.documentState();
+    if (view) view->blackSkyBackground = state_.document->blackSkyBackground;
+    return R::Ok(std::move(view));
+  }
   Result<std::optional<ac::DocumentState>, ac::DocumentFailure> documentStateWithEnvironment() const override {
     using R = Result<std::optional<ac::DocumentState>, ac::DocumentFailure>;
     if (!state_.sceneEnvironmentLookup) return R::Err({ac::DocumentError::Unsupported});
@@ -1174,7 +1192,8 @@ class InProcessAuthoringConnection final : public connection::AuthoringConnectio
     camera.name = "Camera";
     camera.transform.positionZ = 5.0f;
     camera.camera = asset_system::DecodedCamera{.fovYRadians = std::numbers::pi_v<float> / 3.0f,
-                                               .nearZ = 0.1f, .farZ = 100.0f, .fog = {}, .bloom = {}};
+                                               .nearZ = 0.1f, .farZ = 100.0f, .fog = {}, .bloom = {},
+                                               .shadowGrade = {}, .lookLutAsset = {}, .depthOfField = {}};
     starter.activeCameraNodeId = camera.nodeId;
     auto source = asset_system::serializeSceneSource(starter);
     if (asset_system::cookSceneSource(source, sceneGuid).isErr()) return R::Err(E::WriteFailed);

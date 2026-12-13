@@ -52,6 +52,8 @@ internal static class ToolSchemas
         Command("RequireNameBatchDocument", ("expectedDocument", Object(("documentId", String), ("documentRevision", Integer)))),
         RenderLookGuard,
         Command("SetActiveCamera", ("camera", Nullable(String))),
+        Command("SetSceneSkyBackground", ("expectedDocument", Object(("documentId", String), ("documentRevision", Integer))),
+            ("skyBackground", Enum("default", "black"))),
         Command("SetSceneEnvironment", ("expectedDocument", Object(("documentId", String), ("documentRevision", Integer))),
             ("environment", Nullable(String))),
         Command("SetNodeName", ("node", String), ("name", String)),
@@ -155,6 +157,7 @@ internal static class ToolSchemas
     internal static JsonElement DocumentStateParameters()
     {
         JsonObject shape = Object(("withEnvironment", new JsonObject { ["const"] = true }),
+            ("withSkyBackground", new JsonObject { ["const"] = true }),
             ("withSourceFingerprint", new JsonObject { ["const"] = true }));
         shape["required"] = new JsonArray();
         return JsonSerializer.SerializeToElement(shape);

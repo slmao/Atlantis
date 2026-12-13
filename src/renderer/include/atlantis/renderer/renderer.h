@@ -305,7 +305,8 @@ class Renderer {
 #if defined(ATLANTIS_OPAQUE_PROBE) || defined(ATLANTIS_DEFERRED_FRAME)
                  , const OpaqueProbeInput* opaqueProbe = nullptr
 #endif
-                 );
+                 // ADR 0234. Only the primary clear/sky changes. Preserve lighting and secondary views.
+                 , bool blackSkyBackground = false);
 
   // Records a capture-only color and depth pass, leaving color ready for readback.
   // The caller owns and settles the command list and its bindings (ADR-0194).

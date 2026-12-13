@@ -321,6 +321,7 @@ class RuntimeApplication {
     Result<std::uint64_t, connection::authoring::ReloadError> second;
     std::optional<connection::authoring::SceneEnvironmentApplyDetail> environmentDetail{};
   };
+  [[nodiscard]] bool blackSkyBackground() const noexcept { return blackSkyBackground_; }
   [[nodiscard]] connection::EffectiveSceneEnvironment sceneEnvironment() const noexcept;
   [[nodiscard]] bool hasLookLut(const asset_system::AssetGuid& asset) const;
   [[nodiscard]] bool hasSceneEnvironment(const asset_system::AssetGuid& asset) const;
@@ -967,6 +968,7 @@ class RuntimeApplication {
   std::optional<atlantis::asset_system::EnvironmentAssetData> environmentData_;
   std::optional<SceneEnvironmentSource> startupEnvironment_;
   std::optional<SceneEnvironmentSource> activeEnvironment_;
+  bool blackSkyBackground_ = false;
   std::shared_ptr<const asset_system::AssetCatalog> sceneEnvironmentCatalog_;
 
   atlantis::renderer::Renderer renderer_;  // stateless, default-constructed

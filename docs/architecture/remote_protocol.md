@@ -242,7 +242,7 @@ hosts (ADR-0129). `<N>` is a node's entity GUID, `<SA>` a scene address
 |---|---|---|
 | `authoring.open` | — | `{"ok":null}` or `{"err":"<OpenError>"}` |
 | `authoring.document` | — | `<Document>` or `null` before a successful open |
-| `authoring.documentState` | `{}`, `{"withEnvironment":true}` or `{"withSourceFingerprint":true}` | `{"ok":<DocumentState>}` with the selected optional field, or `{"ok":null}` before open |
+| `authoring.documentState` | `{}`, `{"withEnvironment":true}`, `{"withSkyBackground":true}` or `{"withSourceFingerprint":true}` | `{"ok":<DocumentState>}` with the selected optional field, or `{"ok":null}` before open |
 | `authoring.saveIfCurrent` | `{"expected":{"documentId":<GUID>,"documentRevision":<u64>}}` | `{"ok":<DocumentState>}` or `{"err":"<DocumentError>"}` |
 | `authoring.reopenIfCurrent` | Same token, or `{"expected":null}` for first open only | `{"ok":<DocumentState>}` or `{"err":"<DocumentError>"}` |
 | `authoring.recoveryStatus` | `{}` for status, or `{"copyId":<GUID>}` for preview | `{"ok":<RecoveryStatus>}` or `{"err":"<RecoveryError>"}` |
@@ -1391,6 +1391,26 @@ A failed tracked Apply can additionally include `environmentDetail:
 are preserved. Check the document and exact Apply receipt after a transport loss.
 
 
+### Scene sky background (Spec 0193)
+
+`control.status.sceneSkyBackground` is the published generation's primary
+background. Presence advertises support. The two strings are `"default"`
+and `"black"`. Omission on older hosts disables this edit. Black retains
+the existing environment lighting and reflections.
+
+Request `authoring.documentState` with exactly `{"withSkyBackground":true}`
+to read the authored `skyBackground` on an open document. Closed documents
+still return null. Read environment and background separately. Refresh on
+mismatched document tokens or a change in the published generation.
+
+Send `{"kind":"SetSceneSkyBackground","expectedDocument":<DocumentToken>,
+"skyBackground":"default"|"black"}` alone in `authoring.submitTransaction`.
+The guarded edit uses the environment command's stale and invalid refusals.
+An unchanged choice retains its revision. Drain failures, verify the revision
+and request tracked Apply before treating the value as published. A failed
+Apply preserves both settled values. Save separately for persistence.
+See [ADR 0234](../adr/0234-scene-sky-background.md).
+
 ### Hosted viewport rectangle selection (Spec 0158)
 
 A host with a hosted drawable and retained pick geometry advertises
@@ -1425,7 +1445,7 @@ SHA-256 of the exact bytes accepted by the last successful Open or written
 by the last successful Save. A null fingerprint indicates unavailable proof,
 including imported documents or input above the 16 MiB recovery bound.
 A dirty document still reports its last saved basis. The original request,
-`withEnvironment` and write receipts keep their existing shapes. The two
+`withEnvironment` and write receipts keep their existing shapes. All document state
 options are mutually exclusive. The CLI exposes the read as
 `scene document-state --with-source-fingerprint`. See [ADR-0201](../adr/0201-named-selection-source-identity.md).
 

@@ -41,6 +41,8 @@ constexpr std::string_view kDepthOfFieldVersionLine = "atlantis_scene_source_ver
 constexpr std::string_view kDepthOfFieldPrefix = "depth_of_field=";
 constexpr std::string_view kLookLutPrefix = "look_lut=";
 constexpr std::string_view kScreenSpaceDiffuseGiPrefix = "screen_space_diffuse_gi=";
+constexpr std::string_view kBlackSkyVersionLine = "atlantis_scene_source_version: 22";
+constexpr std::string_view kBlackSkyLine = "sky_background: black";
 constexpr std::string_view kShadowCoverageVersionLine = "atlantis_scene_source_version: 21";
 constexpr std::string_view kShadowWidthPrefix = "shadow_width=";
 constexpr std::string_view kShadowDepthOffsetVersionLine = "atlantis_scene_source_version: 15";
@@ -216,12 +218,13 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
                                   lines[lineIndex] != kScreenSpaceDiffuseGiVersionLine &&
                                   lines[lineIndex] != kLookLutVersionLine &&
                                   lines[lineIndex] != kDepthOfFieldVersionLine &&
-                                  lines[lineIndex] != kShadowCoverageVersionLine)) {
+                                  lines[lineIndex] != kShadowCoverageVersionLine && lines[lineIndex] != kBlackSkyVersionLine)) {
     return ResultT::Err(SceneSourceParseError::UnknownSourceVersion);
   }
   const bool legacy = lines[lineIndex] == kLegacyVersionLine;
   const bool hasEnvironment = lines[lineIndex] == kEnvironmentVersionLine;
-  const bool supportsShadowCoverage = lines[lineIndex] == kShadowCoverageVersionLine;
+  const bool blackSky = lines[lineIndex] == kBlackSkyVersionLine;
+  const bool supportsShadowCoverage = blackSky || lines[lineIndex] == kShadowCoverageVersionLine;
   const bool supportsDepthOfField = supportsShadowCoverage || lines[lineIndex] == kDepthOfFieldVersionLine;
   const bool supportsLookLut = supportsDepthOfField || lines[lineIndex] == kLookLutVersionLine;
   const bool supportsScreenSpaceDiffuseGi = supportsLookLut || lines[lineIndex] == kScreenSpaceDiffuseGiVersionLine;
@@ -270,6 +273,11 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
     environment = guid.value();
   }
 
+  if (blackSky) {
+    if (lineIndex == lines.size()) return ResultT::Err(SceneSourceParseError::MissingField);
+    if (lines[lineIndex++] != kBlackSkyLine) return ResultT::Err(SceneSourceParseError::FieldOrderMismatch);
+  }
+
   // Bound before allocating -- mirrors parseMeshSource()'s own
   // index_count guard (itself fixed in Plan 0012's own post-merge
   // review, D3's own note above): a declared node_count with no
@@ -282,6 +290,7 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
   ParsedSceneSource parsed;
   parsed.activeCameraNodeId = activeCameraNodeId;
   parsed.environment = environment;
+  parsed.blackSkyBackground = blackSky;
   parsed.nodes.reserve(nodeCount);
 
   for (std::uint32_t i = 0; i < nodeCount; ++i) {
@@ -747,7 +756,9 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
 
 std::string serializeSceneSource(const ParsedSceneSource& source) {
   std::string out;
-  if (std::ranges::any_of(source.nodes, [](const auto& node) { return node.light && node.light->needsShadowCoverageVersion(); }))
+  if (source.blackSkyBackground)
+    out += kBlackSkyVersionLine;
+  else if (std::ranges::any_of(source.nodes, [](const auto& node) { return node.light && node.light->needsShadowCoverageVersion(); }))
     out += kShadowCoverageVersionLine;
   else if (std::ranges::any_of(source.nodes, [](const auto& node) { return node.camera && !node.camera->depthOfField.isDefault(); }))
     out += kDepthOfFieldVersionLine;
@@ -786,6 +797,10 @@ std::string serializeSceneSource(const ParsedSceneSource& source) {
   if (source.environment) {
     out += kEnvironmentPrefix;
     out += toString(*source.environment);
+    out += '\n';
+  }
+  if (source.blackSkyBackground) {
+    out += kBlackSkyLine;
     out += '\n';
   }
 

@@ -108,7 +108,7 @@ struct CaptureVariant {
   std::vector<rhi::Pipeline*> pipelines;
   bool omitDirectionalShadowCasters = false;
   std::span<const DrawItem> originalShadowCasters{};
-  std::vector<DrawItem> beforePlanarCulling;
+  std::vector<DrawItem> beforePlanarCulling{};
   float shadowDepthOffset = 0.0f;
   float shadowWidth = 16.0f;
 #ifdef ATLANTIS_DEFERRED_FRAME
@@ -1021,8 +1021,10 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
         lookLut ? &*lookLut : nullptr, dof
 #ifdef ATLANTIS_DEFERRED_FRAME
         , deferred ? &*deferred : nullptr
+#elif defined(ATLANTIS_OPAQUE_PROBE)
+        , nullptr
 #endif
-        );
+        , blackSkyBackground_);
 #ifdef ATLANTIS_DEFERRED_FRAME
     if (screenshotOverlay) {
       const renderer::ViewportOverlayResources resources{*viewportOverlayTestedPipeline_, *viewportOverlayOnTopPipeline_,
@@ -1875,7 +1877,11 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
                       cameraWorldPosition, bloomInput.has_value() ? &*bloomInput : nullptr,
                       localShadow ? &*localShadow : nullptr, planar ? &*planar : nullptr,
                       shadowGrade ? &*shadowGrade : nullptr, ao ? &*ao : nullptr, temporal ? &*temporal : nullptr, gi ? &*gi : nullptr,
-                      lookLut ? &*lookLut : nullptr, dof ? &*dof : nullptr);
+                      lookLut ? &*lookLut : nullptr, dof ? &*dof : nullptr
+#if defined(ATLANTIS_OPAQUE_PROBE) || defined(ATLANTIS_DEFERRED_FRAME)
+                      , nullptr
+#endif
+                      , blackSkyBackground_);
   if (overlayList) {
     static_cast<void>(drawViewportOverlayInto(*commandList.value(), *target, sceneEnd, ResourceState::TransferSource,
                                               camera.value(), *overlayList, &captureDepth));

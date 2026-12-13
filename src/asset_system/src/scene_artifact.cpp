@@ -87,7 +87,7 @@ std::vector<std::byte> encodeSceneArtifact(const std::vector<ValidatedSceneNode>
                                             const std::vector<std::optional<std::size_t>>& parents,
                                             std::optional<std::size_t> activeCameraIndex,
                                             const std::vector<EntityGuid>& entityGuids,
-                                            std::optional<AssetGuid> environment) {
+                                            std::optional<AssetGuid> environment, bool blackSkyBackground) {
   std::vector<std::byte> out;
   const auto selected = std::find_if(nodes.begin(), nodes.end(), [](const auto& node) {
     return node.light && node.light->castLocalShadow;
@@ -130,7 +130,7 @@ std::vector<std::byte> encodeSceneArtifact(const std::vector<ValidatedSceneNode>
 
   for (char c : kMagic) out.push_back(static_cast<std::byte>(c));
   const auto schemaVersion = sceneArtifactSchema(environment.has_value(), hasLocalShadow, hasPlanarReflection, hasShadowGrade,
-                                                 hasShadowDepthOffset, hasAmbientOcclusion, hasTemporalAntialiasing, hasScreenSpaceDiffuseGi, hasLookLut, hasDepthOfField, hasShadowCoverage);
+                                                 hasShadowDepthOffset, hasAmbientOcclusion, hasTemporalAntialiasing, hasScreenSpaceDiffuseGi, hasLookLut, hasDepthOfField, hasShadowCoverage, blackSkyBackground);
   appendU32LE(out, schemaVersion);
   appendU32LE(out, static_cast<std::uint32_t>(nodes.size()));
   appendU32LE(out, activeCameraIndex.has_value() ? 1U : 0U);
@@ -138,13 +138,14 @@ std::vector<std::byte> encodeSceneArtifact(const std::vector<ValidatedSceneNode>
   // In v9 the header extension word holds the environment-present flag;
   // the required selected node index follows any environment GUID.
   const std::uint32_t flags = (environment ? 1U : 0U) | (hasLocalShadow ? 2U : 0U);
-  const bool lensOrLater = hasDepthOfField || hasShadowCoverage;
+  const bool lensOrLater = hasDepthOfField || hasShadowCoverage || blackSkyBackground;
   appendU32LE(out, hasAmbientOcclusion || hasTemporalAntialiasing || hasScreenSpaceDiffuseGi || hasLookLut || lensOrLater
       ? flags | (hasPlanarReflection ? 4U : 0U) | (hasShadowGrade ? 8U : 0U) | (hasShadowDepthOffset ? 16U : 0U) |
         ((hasTemporalAntialiasing || hasScreenSpaceDiffuseGi || hasLookLut || lensOrLater) && hasAmbientOcclusion ? 32U : 0U) |
         ((hasScreenSpaceDiffuseGi || hasLookLut || lensOrLater) && hasTemporalAntialiasing ? 64U : 0U) |
         ((hasLookLut || lensOrLater) && hasScreenSpaceDiffuseGi ? 128U : 0U) |
-        (lensOrLater && hasLookLut ? 256U : 0U) | (hasShadowCoverage && hasDepthOfField ? 512U : 0U)
+        (lensOrLater && hasLookLut ? 256U : 0U) | ((hasShadowCoverage || blackSkyBackground) && hasDepthOfField ? 512U : 0U) |
+        (blackSkyBackground && hasShadowCoverage ? 1024U : 0U)
       : hasShadowDepthOffset ? flags | (hasPlanarReflection ? 4U : 0U) | (hasShadowGrade ? 8U : 0U)
       : hasShadowGrade ? flags | (hasPlanarReflection ? 4U : 0U)
       : hasPlanarReflection ? flags
@@ -248,10 +249,13 @@ atlantis::Result<DecodedSceneArtifact, SceneArtifactDecodeError> decodeSceneArti
 
   const std::uint32_t schemaVersion = readU32LE(bytes.data() + 4);
   const std::uint32_t extension = readU32LE(bytes.data() + 20);
-  const bool hasShadowCoverage = schemaVersion == kSceneShadowCoverageArtifactSchemaVersion;
+  // ADR 0234 D1. Only v18 implies a width field in every node record.
+  const bool blackSky = schemaVersion == kSceneBlackSkyArtifactSchemaVersion;
+  const bool coverageVersion = schemaVersion == kSceneShadowCoverageArtifactSchemaVersion;
+  const bool hasShadowCoverage = coverageVersion || (blackSky && (extension & 1024U) != 0);
   const bool lensVersion = schemaVersion == kSceneDepthOfFieldArtifactSchemaVersion;
-  const bool lensOrLater = lensVersion || hasShadowCoverage;
-  const bool hasDepthOfField = lensVersion || (hasShadowCoverage && (extension & 512U) != 0);
+  const bool lensOrLater = lensVersion || coverageVersion || blackSky;
+  const bool hasDepthOfField = lensVersion || ((coverageVersion || blackSky) && (extension & 512U) != 0);
   const bool lutVersion = schemaVersion == kSceneLookLutArtifactSchemaVersion;
   const bool hasLookLut = lutVersion || (lensOrLater && (extension & 256U) != 0);
   const bool giVersion = schemaVersion == kSceneScreenSpaceDiffuseGiArtifactSchemaVersion;
@@ -276,7 +280,7 @@ atlantis::Result<DecodedSceneArtifact, SceneArtifactDecodeError> decodeSceneArti
       (localShadowVersion && extension > 1U) || (planarVersion && extension > 3U) || (shadowGradeVersion && extension > 7U) ||
       (depthOffsetVersion && extension > 15U) || (aoVersion && extension > 31U) ||
       (temporalVersion && extension > 63U) || (giVersion && extension > 127U) || (lutVersion && extension > 255U) ||
-      (lensVersion && extension > 511U) || (hasShadowCoverage && extension > 1023U)) {
+      (lensVersion && extension > 511U) || (coverageVersion && extension > 1023U) || (blackSky && extension > 2047U)) {
     return ResultT::Err(SceneArtifactDecodeError::UnknownSchemaVersion);
   }
 
@@ -307,6 +311,7 @@ atlantis::Result<DecodedSceneArtifact, SceneArtifactDecodeError> decodeSceneArti
   }
 
   DecodedSceneArtifact decoded;
+  decoded.blackSkyBackground = blackSky;
   if (hasEnvironment) {
     GuidBytes bytesFromHeader{};
     std::copy_n(bytes.data() + kSceneArtifactHeaderSizeBytes, bytesFromHeader.size(), bytesFromHeader.begin());

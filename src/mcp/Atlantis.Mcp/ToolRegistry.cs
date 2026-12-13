@@ -377,13 +377,21 @@ internal sealed partial class ToolRegistry(IAtlantisSession session)
             if (mapping.Method == "authoring.submitTransaction")
             {
                 var commands = wireParameters.Find("commands")!.Items;
+                var background = commands.FirstOrDefault(c => c.Find("kind")?.AsString == "SetSceneSkyBackground");
+                if (background is not null)
+                {
+                    if (commands.Count != 1 || Codec.DecodeAuthoringCommand(background) is not Atlantis.Gameplay.Authoring.SetSceneSkyBackground sky)
+                        return Error("InvalidArguments: submit one guarded sky background choice");
+                    if (!SupportsSkyBackground()) return Error("Unsupported: scene sky background");
+                    return SetSceneEnvironment(wireParameters, sky.Black ? "black sky" : "default sky");
+                }
                 var environment = commands.FirstOrDefault(c => c.Find("kind")?.AsString == "SetSceneEnvironment");
                 if (environment is not null)
                 {
                     if (commands.Count != 1 || Codec.DecodeAuthoringCommand(environment) is not SceneEnvironmentCommand choice)
                         return Error("InvalidArguments: submit one guarded environment choice");
                     if (!SupportsSceneEnvironment()) return Error("Unsupported: scene environment");
-                    return SetSceneEnvironment(wireParameters, choice);
+                    return SetSceneEnvironment(wireParameters, choice.Choice.Asset?.ToString() ?? "Inherit");
                 }
                 bool property = commands.Any(c => c.Find("kind")?.AsString == "RequireDocumentRevision");
                 bool transform = commands.Any(c => c.Find("kind")?.AsString == "RequireTransformBatchRevision");
@@ -1061,15 +1069,21 @@ internal sealed partial class ToolRegistry(IAtlantisSession session)
         return ToolSchemas.Parameters(("expected", allowAbsent ? ToolSchemas.Nullable(token) : token));
     }
 
+    private bool SupportsSkyBackground()
+    {
+        var reply = session.Request("control.status", JsonValue.NewObject());
+        return reply.Find("result") is { } status && Codec.DecodeStatus(status)?.SceneBlackSkyBackground is not null;
+    }
+
     private bool SupportsSceneEnvironment()
     {
         var reply = session.Request("control.status", JsonValue.NewObject());
         return reply.Find("result") is { } status && Codec.DecodeStatus(status)?.SceneEnvironment is not null;
     }
 
-    private CallToolResult SetSceneEnvironment(JsonValue parameters, SceneEnvironmentCommand choice)
+    private CallToolResult SetSceneEnvironment(JsonValue parameters, string choice)
     {
-        string unknown = $" Scene environment outcome unknown for {choice.Choice.Asset?.ToString() ?? "Inherit"}. " +
+        string unknown = $" Scene environment outcome unknown for {choice}. " +
             "Check the original Runtime's document and Apply status before retrying.";
         bool mayHaveSent = true;
         try
@@ -1091,7 +1105,9 @@ internal sealed partial class ToolRegistry(IAtlantisSession session)
         bool reading = method == "authoring.documentState", saving = method == "authoring.saveIfCurrent";
         bool withEnvironment = reading && parameters.Find("withEnvironment") is { IsBool: true, AsBool: true };
         bool withFingerprint = reading && parameters.Find("withSourceFingerprint") is { IsBool: true, AsBool: true };
-        if (withEnvironment && withFingerprint) return Error("InvalidArguments: choose one document-state option");
+        bool withSky = reading && parameters.Find("withSkyBackground") is { IsBool: true, AsBool: true };
+        if (withSky && (withEnvironment || withFingerprint) || withEnvironment && withFingerprint) return Error("InvalidArguments: choose one document-state option");
+        if (withSky && !SupportsSkyBackground()) return Error("Unsupported: scene sky background");
         if (withEnvironment && !SupportsSceneEnvironment()) return Error("Unsupported: scene environment");
         var expected = parameters.Find("expected");
         var token = expected is null ? null : Codec.DecodeDocumentToken(expected);
@@ -1113,7 +1129,7 @@ internal sealed partial class ToolRegistry(IAtlantisSession session)
         {
             if (result.Find("ok") is { } ok &&
                 (reading && ok.IsNull || Codec.DecodeDocumentState(ok, withFingerprint) is { } state &&
-                    (reading ? state.Environment.HasValue == withEnvironment : Codec.ValidDocumentReceipt(state, token, saving))))
+                    (reading ? state.Environment.HasValue == withEnvironment && state.BlackSkyBackground.HasValue == withSky : Codec.ValidDocumentReceipt(state, token, saving))))
                 return Forward(result, false);
             if (!reading && result.Find("err") is { } err && Codec.DecodeDocumentError(err, saving) is not null)
                 return Forward(result, true);

@@ -260,7 +260,8 @@ void writeCameraDirect(IblMaterialDemoFixture& fixture, float fx, float fy, floa
 // selects fixture.skyPipeline.get() or nullptr; drawItems is caller-
 // supplied (empty for the direction/visibility/translation cases, one
 // fullscreen quad for the occlusion case).
-PixelBuffer renderOnce(IblMaterialDemoFixture& fixture, std::span<const DrawItem> drawItems, bool skyOn) {
+PixelBuffer renderOnce(IblMaterialDemoFixture& fixture, std::span<const DrawItem> drawItems, bool skyOn,
+                       bool blackSky = false, bool ibl = true) {
   namespace rhi = atlantis::rhi;
   namespace render_graph = atlantis::render_graph;
 
@@ -277,9 +278,14 @@ PixelBuffer renderOnce(IblMaterialDemoFixture& fixture, std::span<const DrawItem
   renderer.drawFrame(*commandList, *target, *fixture.depthTexture, *fixture.cameraBuffer, drawItems,
                       rhi::ResourceState::TransferSource, *fixture.hdrColorTarget,
                       *fixture.fullscreenTriangleVertexBuffer, *fixture.fullscreenTriangleIndexBuffer,
-                      *fixture.outputTransformPipeline, *fixture.outputTransformSampler, 0.0f, &lightingView,
+                      *fixture.outputTransformPipeline, *fixture.outputTransformSampler, 0.0f, ibl ? &lightingView : nullptr,
                       skyOn ? fixture.skyPipeline.get() : nullptr, *fixture.shadowMap, *fixture.shadowMapSampler,
-                      *fixture.shadowCastPipeline, *fixture.shadowLightSpaceBuffer, {});
+                      *fixture.shadowCastPipeline, *fixture.shadowLightSpaceBuffer, {}, std::nullopt,
+                      nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr
+#if defined(ATLANTIS_OPAQUE_PROBE) || defined(ATLANTIS_DEFERRED_FRAME)
+                      , nullptr
+#endif
+                      , blackSky);
 
   render_graph::RenderGraphBuilder copyBuilder;
   const auto copyResource = copyBuilder.declareResource("color-copy");
@@ -386,6 +392,14 @@ TEST_CASE("Visible sky background: visibility, occlusion, direction, and transla
     const PixelBuffer withSky = renderOnce(fixture, {}, /*skyOn=*/true);
     const PixelBuffer withoutSky = renderOnce(fixture, {}, /*skyOn=*/false);
     CHECK(centerPixel(withSky) != centerPixel(withoutSky));
+    const auto black = renderOnce(fixture, {}, true, true);
+    const auto unlitBlack = renderOnce(fixture, {}, false, true, false);
+    REQUIRE(black.rgba8.size() == withSky.rgba8.size());
+    CHECK(firstDifferingByte(black, unlitBlack) == black.rgba8.size());
+    CHECK(centerPixel(black) != centerPixel(withoutSky));
+    const std::array<std::uint8_t, 4> opaqueBlack{0, 0, 0, 255};
+    CHECK(centerPixel(black) == opaqueBlack);
+    CHECK(firstDifferingByte(renderOnce(fixture, {}, true), withSky) == withSky.rgba8.size());
   }
 
   SECTION("A fullscreen opaque DrawItem fully occludes the sky") {
@@ -439,6 +453,7 @@ TEST_CASE("Visible sky background: visibility, occlusion, direction, and transla
     const std::size_t firstDiff = firstDifferingByte(withSky, withoutSky);
     INFO("first differing byte index (rgba8.size() = " << withSky.rgba8.size() << ") = " << firstDiff);
     CHECK(firstDiff == withSky.rgba8.size());
+    CHECK(firstDifferingByte(renderOnce(fixture, drawItems, true, true), withSky) == withSky.rgba8.size());
   }
 
   SECTION("Camera rotation changes the sky's sampled direction as predicted by the environment's own key light") {

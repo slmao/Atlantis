@@ -50,7 +50,8 @@ void resolveOpaqueMaterials(rhi::CommandList& commands, const OpaqueProbeInput& 
                             rhi::Buffer& camera, rhi::Texture& depth, rhi::ShadowMap& shadow,
                             rhi::Sampler& shadowSampler, const LocalShadowInput* local,
                             const EnvironmentLighting* environment, rhi::Buffer& triangleVertices,
-                            rhi::Buffer& triangleIndices, const AmbientOcclusionInput* ambientOcclusion) {
+                            rhi::Buffer& triangleIndices, const AmbientOcclusionInput* ambientOcclusion,
+                            bool blackSkyBackground) {
   commands.bindPipeline(probe.resolve);
   commands.bindUniformBuffer(camera);
   commands.bindVertexBuffer(triangleVertices);
@@ -67,7 +68,9 @@ void resolveOpaqueMaterials(rhi::CommandList& commands, const OpaqueProbeInput& 
     commands.bindTexture(next++, environment->dfgLut, environment->dfgSampler);
   }
   if (ambientOcclusion) commands.bindTexture(next, ambientOcclusion->visibility, ambientOcclusion->sampler);
-  commands.pushConstant(&probe.constants, sizeof(probe.constants));
+  auto constants = probe.constants;
+  constants.blackSkyBackground = blackSkyBackground ? 1U : 0U;
+  commands.pushConstant(&constants, sizeof(constants));
   commands.drawIndexed(3);
 }
 }

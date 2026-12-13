@@ -80,7 +80,7 @@ TEST_CASE("scene semantic schema: version and fingerprint pin", "[asset_system][
   // Ruling Q2: change only together. A semantic change alters the
   // fingerprint; bump kSemanticVersion, re-pin, and have both serializers
   // declare the new version in the same PR.
-  STATIC_REQUIRE(scene::kSemanticVersion == 10);
+  STATIC_REQUIRE(scene::kSemanticVersion == 11);
   CHECK(scene::sceneSchema().semanticVersion == scene::kSemanticVersion);
   CHECK(scene::sceneSemanticFingerprint() == 0x3987e5dfe6fe4a43ULL);
 }

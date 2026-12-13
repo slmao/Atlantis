@@ -423,6 +423,7 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
   }
   if (!launch.environmentArtifactPath.empty())
     startupEnvironment_ = SceneEnvironmentSource{{}, launch.environmentArtifactPath, launch.environmentMetadataPath};
+  blackSkyBackground_ = decodedScene.value().blackSkyBackground();
   const auto selected = decodedScene.value().environment();
   activeEnvironment_ = selected ? selectSceneEnvironment(*sceneEnvironmentCatalog_, *selected) : startupEnvironment_;
   if (selected && !activeEnvironment_) {
@@ -1583,6 +1584,7 @@ void RuntimeApplication::performPendingSceneReload() {
     bloomTargets_.reset();  // a fresh start on a scene without bloom builds none
   }
   clearViewportVisibility();
+  blackSkyBackground_ = scene.blackSkyBackground();
   ++sceneGeneration_;
   if (applyId) {
     reloadResult_.emplace(*applyId, Result<std::uint64_t, connection::authoring::ReloadError>::Ok(sceneGeneration_));
@@ -1996,7 +1998,7 @@ std::uint64_t temporalContent(std::span<const renderer::DrawItem> draws, const F
 } // namespace
 
 std::unique_ptr<rhi::Pipeline> RuntimeApplication::createFullscreenHdrPipeline(
-    const std::filesystem::path& base, std::string_view name, std::uint32_t textureCount,
+    const std::filesystem::path& base, [[maybe_unused]] std::string_view name, std::uint32_t textureCount,
     std::uint32_t pushBytes, bool depthAttachment) {
   const auto vertex = loadSpirvFile(base.string() + ".vert.spv");
   const auto fragment = loadSpirvFile(base.string() + ".frag.spv");
@@ -3746,7 +3748,7 @@ void RuntimeApplication::runFrame() {
 #elif defined(ATLANTIS_DEFERRED_FRAME)
                        , deferred ? &*deferred : nullptr
 #endif
-                       );
+                       , blackSkyBackground_);
   if (viewportOverlayList) {
     static_cast<void>(drawViewportOverlayInto(*commandList, overlay_ ? overlayViewportTarget() : *target, sceneEnd,
                                               sceneFinalState, extractionResult.value(), *viewportOverlayList));

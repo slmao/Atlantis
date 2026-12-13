@@ -530,6 +530,8 @@ public static partial class Codec
         if (status.SupportsDirectionalShadowDiagnosticCapture)
             value.Set("supportsDirectionalShadowDiagnosticCapture", JsonValue.Bool(true));
         if (status.SupportsMaterialDiagnosticCapture) value.Set("supportsMaterialDiagnosticCapture", JsonValue.Bool(true));
+        if (status.SceneBlackSkyBackground is bool black)
+            value.Set("sceneSkyBackground", JsonValue.String(black ? "black" : "default"));
         if (status.SceneEnvironment is { } environment)
             value.Set("sceneEnvironment", JsonValue.NewObject().Set("enabled", JsonValue.Bool(environment.Enabled))
                 .Set("asset", EncodeEnvironmentChoice(new A.SceneEnvironmentChoice(environment.Asset))));
@@ -555,6 +557,9 @@ public static partial class Codec
             if (DecodeUInt64(g) is not ulong decoded) return null;
             generation = decoded;
         }
+        var sky = value.Find("sceneSkyBackground");
+        bool? black = DecodeSky(sky);
+        if (sky is not null && black is null) return null;
         EffectiveSceneEnvironment? environment = null;
         if (value.Find("sceneEnvironment") is { } field)
         {
@@ -574,6 +579,7 @@ public static partial class Codec
             SupportsViewportRectanglePick = value.Find("supportsViewportRectanglePick") is { IsBool: true, AsBool: true },
             SupportsMetallicEnvironmentDiagnosticCapture = value.Find("supportsMetallicEnvironmentDiagnosticCapture") is { IsBool: true, AsBool: true },
             RenderDocAttached = value.Find("renderDocAttached") is { IsBool: true, AsBool: true },
+            SceneBlackSkyBackground = black,
             SceneEnvironment = environment
         };
     }

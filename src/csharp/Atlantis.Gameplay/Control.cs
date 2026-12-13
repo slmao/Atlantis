@@ -21,6 +21,8 @@ public sealed record RuntimeStatus(bool Paused, ulong Frame, AssetGuid Scene, ul
     public bool SupportsMetallicEnvironmentDiagnosticCapture { get; init; }
     public bool SupportsViewportRectanglePick { get; init; }
     public bool RenderDocAttached { get; init; }
+    /// <summary>Settled primary sky mode. Null on hosts without this capability.</summary>
+    public bool? SceneBlackSkyBackground { get; init; }
     public EffectiveSceneEnvironment? SceneEnvironment { get; init; }
 }
 

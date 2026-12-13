@@ -113,6 +113,29 @@ public static partial class Program
     private static void HistoryChecks()
     {
         SiblingHistoryChecks();
+        {
+            var h = Document5();
+            var token = new DocumentToken(FakeDocument.Guid(12), 1);
+            var document = new DocumentState(token, new AssetGuid(Guid.NewGuid()), "scene.scene.txt",
+                Provenance.HandAuthored, 1, false) { BlackSkyBackground = true, Environment = new(null) };
+            var edit = new SceneSkyBackgroundEdit(token.DocumentId, false, true);
+            h.History.Record(new EditTransaction("Sky background", [], [edit]), h.Target.Committed([]));
+            h.History.Update();
+            BatchReplayResult Replay(SceneLightingEdit entry, bool forward)
+            {
+                if (!entry.Matches(document, !forward)) return new(BatchReplayState.Drop, "changed");
+                var command = (SetSceneSkyBackground)entry.CommandFor(document.Token, forward);
+                document = document with { BlackSkyBackground = command.Black };
+                return new(BatchReplayState.Committed, "applied");
+            }
+            Check(h.History.Undo(environment: Replay) == HistoryResult.Submitted &&
+                  document.BlackSkyBackground == false && document.Environment == new SceneEnvironmentChoice(null),
+                  "undo restores Default and retains environment");
+            Check(h.History.Redo(environment: Replay) == HistoryResult.Submitted &&
+                  document.BlackSkyBackground == true, "redo restores Black");
+            document = document with { BlackSkyBackground = false };
+            Check(h.History.Undo(environment: Replay) == HistoryResult.ChangedElsewhere, "stale sky history discarded");
+        }
         EntityGuid r = FakeDocument.Guid(1), a = FakeDocument.Guid(2), a1 = FakeDocument.Guid(3), b = FakeDocument.Guid(4), f = FakeDocument.Guid(5);
 
         {
