@@ -93,7 +93,7 @@ atlantis::Result<ValidatedSceneData, SceneArtifactDecodeError> decodeScene(const
         return node.camera && !node.camera->depthOfField.isDefault();
       }), std::ranges::any_of(decodedArtifact.nodes, [](const auto& node) {
         return node.light && node.light->needsShadowCoverageVersion();
-      }));
+      }), decodedArtifact.blackSkyBackground);
   if (metadata.schemaVersion != schema ||
       metadata.nodeCount != decodedArtifact.nodes.size()) {
     return ResultT::Err(SceneArtifactDecodeError::MetadataArtifactMismatch);
@@ -106,7 +106,7 @@ atlantis::Result<ValidatedSceneData, SceneArtifactDecodeError> decodeScene(const
   return ResultT::Ok(ValidatedSceneData(std::move(decodedArtifact.nodes), std::move(decodedArtifact.parents),
                                          decodedArtifact.activeCameraIndex, std::move(decodedArtifact.entityGuids),
                                          decodedArtifact.environment, decodedArtifact.localShadowLightIndex,
-                                         decodedArtifact.planarReflectionIndex));
+                                         decodedArtifact.planarReflectionIndex, decodedArtifact.blackSkyBackground));
 }
 
 }  // namespace atlantis::asset_system

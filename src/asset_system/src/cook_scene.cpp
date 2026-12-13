@@ -257,7 +257,7 @@ namespace fs = std::filesystem;
 
   // Step 10: encode (cookScene() then writes both atomically).
   CookedScene cooked;
-  cooked.artifactBytes = encodeSceneArtifact(nodes, parents, activeCameraIndex, entityGuids, parsed.environment);
+  cooked.artifactBytes = encodeSceneArtifact(nodes, parents, activeCameraIndex, entityGuids, parsed.environment, parsed.blackSkyBackground);
 
   SceneMetadata metadata;
   metadata.assetGuid = assetGuid;
@@ -288,7 +288,7 @@ namespace fs = std::filesystem;
     return node.light && node.light->shadowDepthOffset != 0.0f;
   });
   metadata.schemaVersion = sceneArtifactSchema(parsed.environment.has_value(), localShadow, planarReflection,
-                                               shadowGrade, shadowDepthOffset, ambientOcclusion, temporalAntialiasing, screenSpaceDiffuseGi, lookLut, depthOfField, shadowCoverage);
+                                               shadowGrade, shadowDepthOffset, ambientOcclusion, temporalAntialiasing, screenSpaceDiffuseGi, lookLut, depthOfField, shadowCoverage, parsed.blackSkyBackground);
   metadata.nodeCount = static_cast<std::uint32_t>(nodes.size());
   cooked.metadataText = serializeSceneMetadata(metadata);
 

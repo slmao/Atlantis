@@ -63,6 +63,7 @@ class ValidatedSceneData {
   [[nodiscard]] const ValidatedSceneNode& node(std::size_t index) const noexcept { return nodes_[index]; }
   [[nodiscard]] std::optional<std::size_t> parentOf(std::size_t index) const noexcept { return parents_[index]; }
   [[nodiscard]] std::optional<std::size_t> activeCameraIndex() const noexcept { return activeCameraIndex_; }
+  [[nodiscard]] bool blackSkyBackground() const noexcept { return blackSkyBackground_; }
   [[nodiscard]] std::optional<AssetGuid> environment() const noexcept { return environment_; }
   [[nodiscard]] std::optional<std::size_t> localShadowLightIndex() const noexcept { return localShadowLightIndex_; }
   [[nodiscard]] std::optional<std::size_t> planarReflectionIndex() const noexcept { return planarReflectionIndex_; }
@@ -116,17 +117,18 @@ class ValidatedSceneData {
   ValidatedSceneData(std::vector<ValidatedSceneNode> nodes, std::vector<std::optional<std::size_t>> parents,
                       std::optional<std::size_t> activeCameraIndex, std::vector<EntityGuid> entityGuids,
                       std::optional<AssetGuid> environment = {}, std::optional<std::size_t> localShadowLightIndex = {},
-                      std::optional<std::size_t> planarReflectionIndex = {})
+                      std::optional<std::size_t> planarReflectionIndex = {}, bool blackSkyBackground = false)
       : nodes_(std::move(nodes)),
         parents_(std::move(parents)),
         activeCameraIndex_(activeCameraIndex),
-        environment_(environment),
+        environment_(environment), blackSkyBackground_(blackSkyBackground),
         localShadowLightIndex_(localShadowLightIndex), planarReflectionIndex_(planarReflectionIndex), entityGuids_(std::move(entityGuids)) {}
 
   std::vector<ValidatedSceneNode> nodes_;
   std::vector<std::optional<std::size_t>> parents_;
   std::optional<std::size_t> activeCameraIndex_;
   std::optional<AssetGuid> environment_;
+  bool blackSkyBackground_;
   std::optional<std::size_t> localShadowLightIndex_;
   std::optional<std::size_t> planarReflectionIndex_;
   std::vector<EntityGuid> entityGuids_;

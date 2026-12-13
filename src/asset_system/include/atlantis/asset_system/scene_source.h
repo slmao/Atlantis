@@ -51,6 +51,7 @@ struct ParsedSceneSource {
   std::vector<ParsedSceneNode> nodes;               // declaration order
   std::optional<std::uint32_t> activeCameraNodeId;  // std::nullopt for "active_camera: none"
   std::optional<AssetGuid> environment{};  // source v11; absent inherits startup
+  bool blackSkyBackground{false};
 };
 
 // Plan 0015 Section D3: parse/decode-error conditions specific to the
@@ -98,7 +99,7 @@ enum class SceneSourceParseError {
 // serializer (source v8, bounded legacy-v7 reader) encodes -- see scene::kSemanticVersion in
 // scene_semantic_schema.h. A semantic bump fails the conformance build until
 // this declaration (and the format, per ADR-0045) follows.
-inline constexpr std::uint32_t kSceneSourceSemanticVersion = 10;
+inline constexpr std::uint32_t kSceneSourceSemanticVersion = 11;
 inline constexpr std::uint32_t kSceneEnvironmentSemanticVersion = 3;
 inline constexpr std::uint32_t kSceneEnvironmentSourceVersion = 11;
 inline constexpr std::uint32_t kSceneLocalShadowSourceVersion = 12;
@@ -111,6 +112,7 @@ inline constexpr std::uint32_t kSceneScreenSpaceDiffuseGiSourceVersion = 18;
 inline constexpr std::uint32_t kSceneLookLutSourceVersion = 19;
 inline constexpr std::uint32_t kSceneDepthOfFieldSourceVersion = 20;
 inline constexpr std::uint32_t kSceneShadowCoverageSourceVersion = 21;
+inline constexpr std::uint32_t kSceneBlackSkySourceVersion = 22;
 
 // Serializes back to the exact grammar parseSceneSource() accepts. Lossless
 // since Plan 0065 P1 (Spec 0065 Correction 2026-10-22; fixes Plan 0049 F5):

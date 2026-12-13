@@ -164,6 +164,7 @@ atlantis::Result<AuthoringScene, SceneMappingError> toAuthoringScene(const Parse
     scene.activeCamera = source.nodes[camera->second].entityGuid;
   }
   scene.environment = source.environment;
+  scene.blackSkyBackground = source.blackSkyBackground;
   return ResultT::Ok(std::move(scene));
 }
 
@@ -209,6 +210,7 @@ atlantis::Result<ParsedSceneSource, SceneMappingError> toParsedSceneSource(const
     source.activeCameraNodeId = camera->second;
   }
   source.environment = scene.environment;
+  source.blackSkyBackground = scene.blackSkyBackground;
   return ResultT::Ok(std::move(source));
 }
 
