@@ -67,18 +67,30 @@ public sealed partial class MainWindow
         AddTab(file, "Saved Scenes", WorkspaceTab.SavedScenes);
         AddMenuAction(file, "Open Here", CanOpenSelectedHere, () => _ = OpenHere(), preserveFocus: true);
         file.Children.Add(new Separator());
-        AddMenuAction(file, "Save", () => _save.IsEffectivelyEnabled,
+        var saveItem = AddMenuAction(file, "Save", () => _save.IsEffectivelyEnabled,
             () => { _save.Focus(); SaveWorkspaceDocument(); }, source: _save);
+        ToolTip.SetTip(saveItem, "Ctrl+S");
         AddMenuAction(file, "Save As…", () => Connected() && _canAddMeshToDocument && !_saveAsPending,
             () => SceneForm(_saveAsName));
 
         var edit = MenuBody();
-        AddMenuAction(edit, "Undo", () => _undo.IsEffectivelyEnabled,
+        var undoItem = AddMenuAction(edit, "Undo", () => _undo.IsEffectivelyEnabled,
             () => { _undo.Focus(); _worker?.Undo(); }, source: _undo);
-        AddMenuAction(edit, "Redo", () => _redo.IsEffectivelyEnabled,
+        var redoItem = AddMenuAction(edit, "Redo", () => _redo.IsEffectivelyEnabled,
             () => { _redo.Focus(); _worker?.Redo(); }, source: _redo);
-        ToolTip.SetTip(edit.Children[0], "Ctrl+Z");
-        ToolTip.SetTip(edit.Children[1], "Ctrl+Y / Ctrl+Shift+Z");
+        ToolTip.SetTip(undoItem, "Ctrl+Z");
+        ToolTip.SetTip(redoItem, "Ctrl+Y / Ctrl+Shift+Z");
+        edit.Children.Add(new Separator());
+        var duplicateItem = AddMenuAction(edit, "Duplicate", () => _duplicate.IsEffectivelyEnabled,
+            DuplicateSelectedSubtree, preserveFocus: true, source: _duplicate);
+        var deleteItem = AddMenuAction(edit, "Delete",
+            () => _destroy.IsEffectivelyEnabled && !_hierarchyFilter.Active && SelectedReparentRow() is not null,
+            () =>
+            {
+                if (!_hierarchyFilter.Active && SelectedReparentRow() is { } row) _worker?.DestroySubtree(row.Node, row);
+            }, preserveFocus: true, source: _destroy);
+        ToolTip.SetTip(duplicateItem, "Ctrl+D");
+        ToolTip.SetTip(deleteItem, "Delete");
 
         var scene = MenuBody();
         AddMenuAction(scene, "Use selected Camera as Play Start",
@@ -114,8 +126,9 @@ public sealed partial class MainWindow
         scene.Children.Add(_sceneStatisticsButton);
 
         var view = MenuBody();
-        AddMenuAction(view, "Focus selection", () => _focusSelection.IsEffectivelyEnabled, () =>
+        var focusItem = AddMenuAction(view, "Focus selection", () => _focusSelection.IsEffectivelyEnabled, () =>
             NavigateViewport(_selection.Nodes), preserveFocus: true, source: _focusSelection);
+        ToolTip.SetTip(focusItem, "F");
         AddMenuAction(view, "Scene camera", () => _resetCamera.IsEffectivelyEnabled, ResetToSceneCamera,
             preserveFocus: true, source: _resetCamera);
         var direction = new Button { Content = "View direction  ›" };

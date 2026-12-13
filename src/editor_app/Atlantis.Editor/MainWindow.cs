@@ -81,7 +81,7 @@ public sealed record EditorOptions(string RuntimePath, string Scene)
 
 public sealed partial class MainWindow : Window
 {
-    private const float DragThresholdPixels = 3.0f;
+    private const float DragThresholdPixels = ViewportNavigationSession.DragThresholdPixels;
 
     private readonly EditorOptions _options;
     private readonly string _workDirectory = RuntimeProcess.NewWorkDirectory();
@@ -501,9 +501,8 @@ public sealed partial class MainWindow : Window
     private bool _navigationSupported, _navigationReady, _navigationPending, _navigationToolbarPointer;
     private long _viewportCameraIntent;
     private CameraPose? _sceneProjection;
-    private (int X, int Y)? _pressed;
-    private (int X, int Y) _last;
-    private bool _dragging;
+    private readonly ViewportNavigationSession _viewportNav = new();
+    private long _lastFlyTick;
     private string _runtimeLine = "starting the Runtime...";
     private string _pickLine = "";
     private string _cameraLine = "";
@@ -589,11 +588,13 @@ public sealed partial class MainWindow : Window
         _viewport.WindowCreated += OnViewportWindow;
         _viewport.WindowDestroyed += () =>
         {
+            CancelViewportNavigation();
             RetireViewportOleTarget(expireRelease: true);
             _worker?.SetViewportExtent(0, 0);
             ++_pickRequest;
             _log.Write("viewport host window destroyed");
         };
+        Deactivated += (_, _) => CancelViewportNavigation();
         _measureFrames.Click += (_, _) =>
         {
             _measureLine = "measuring 600 frames...";
@@ -706,17 +707,25 @@ public sealed partial class MainWindow : Window
                 _ = AskToLeave(reopen: true);
                 return;
             }
-            if (e.Key == Key.Escape && (CancelMarquee() || CancelAlignment() || CancelGroupGesture())) e.Handled = true;
+            EditorShortcutKey shortcutKey = ToShortcutKey(e.Key);
+            if (_viewportNav.IsFlyActive &&
+                EditorShortcuts.ToFlyKey(shortcutKey) is var flyKey && flyKey != ViewportFlyKeys.None)
+            {
+                _viewportNav.SetFlyKey(flyKey, down: true);
+                e.Handled = true;
+                return;
+            }
+            EditorShortcutCommand command = EditorShortcuts.Resolve(
+                shortcutKey, ToShortcutModifiers(e.KeyModifiers), CurrentShortcutContext());
+            if (command != EditorShortcutCommand.None && ExecuteEditorShortcut(command))
+                e.Handled = true;
         }, RoutingStrategies.Tunnel);
-        AddHandler(KeyUpEvent, (_, e) => { if (!PlaytestActive) EnterMainMenuFromAlt(e); }, RoutingStrategies.Tunnel);
-        KeyDown += (_, e) =>
+        AddHandler(KeyUpEvent, (_, e) =>
         {
-            if (PlaytestActive || _leaveInProgress || _recoveryDecision) return;
-            // Ctrl+Z / Ctrl+Y (Ctrl+Shift+Z): not while a text box is being edited, which has its own.
-            if ((e.KeyModifiers & KeyModifiers.Control) == 0 || FocusManager?.GetFocusedElement() is TextBox) return;
-            if (e.Key == Key.Z && (e.KeyModifiers & KeyModifiers.Shift) == 0) { _worker?.Undo(); e.Handled = true; }
-            else if (e.Key == Key.Y || e.Key == Key.Z) { _worker?.Redo(); e.Handled = true; }
-        };
+            ViewportFlyKeys flyKey = EditorShortcuts.ToFlyKey(ToShortcutKey(e.Key));
+            if (flyKey != ViewportFlyKeys.None) _viewportNav.SetFlyKey(flyKey, down: false);
+            if (!PlaytestActive) EnterMainMenuFromAlt(e);
+        }, RoutingStrategies.Tunnel);
         _destroy.Click += (_, _) =>
         {
             if (!_hierarchyFilter.Active && SelectedReparentRow() is { } row) _worker?.DestroySubtree(row.Node, row);
@@ -1069,7 +1078,7 @@ public sealed partial class MainWindow : Window
         foreach (Button button in new[] { _save, _undo, _redo, _play, _pause, _step })
         {
             AutomationProperties.SetName(button, button.Content?.ToString());
-            ToolTip.SetTip(button, button.Content);
+            ToolTip.SetTip(button, ReferenceEquals(button, _save) ? "Save (Ctrl+S)" : button.Content);
             ToolTip.SetShowOnDisabled(button, true);
             button.Classes.Add("workspace-command");
         }
@@ -1247,7 +1256,7 @@ public sealed partial class MainWindow : Window
         _snapToggle.Classes.Add("workspace-command");
         _snapToggle.MinWidth = 28;
         AutomationProperties.SetName(_snapToggle, "Snap");
-        ToolTip.SetTip(_snapToggle, "Snap");
+        ToolTip.SetTip(_snapToggle, "Snap (V)");
         ToolTip.SetShowOnDisabled(_snapToggle, true);
         _snapToggle.IsCheckedChanged += (_, _) =>
         {
@@ -1331,7 +1340,7 @@ public sealed partial class MainWindow : Window
 
             _resetCamera.ContentTemplate = new FuncDataTemplate<string>((_, _) =>
                 EditorVisuals.WorkspaceLabel(EditorVisuals.Camera, next == 0 ? "Scene camera" : ""));
-            ToolTip.SetTip(_focusSelection, "Focus selection");
+            ToolTip.SetTip(_focusSelection, "Focus selection (F)");
             ToolTip.SetTip(_resetCamera, "Reset to scene camera");
             if (next == 0)
             {
@@ -1419,15 +1428,15 @@ public sealed partial class MainWindow : Window
 
         string? modeTip = ToolTip.GetTip(_gizmoMode)?.ToString();
         _modeMove.IsEnabled = _modeRotate.IsEnabled = _modeScale.IsEnabled = _gizmoMode.IsEnabled;
-        ToolTip.SetTip(_modeMove, modeTip ?? "Move");
-        ToolTip.SetTip(_modeRotate, modeTip ?? "Rotate");
-        ToolTip.SetTip(_modeScale, modeTip ?? scaleLabel);
+        ToolTip.SetTip(_modeMove, modeTip ?? "Move (W)");
+        ToolTip.SetTip(_modeRotate, modeTip ?? "Rotate (E)");
+        ToolTip.SetTip(_modeScale, modeTip ?? scaleLabel + " (R)");
         AutomationProperties.SetName(_modeScale, scaleLabel);
         _spaceWorld.IsEnabled = _spaceLocal.IsEnabled = _gizmoSpace.IsEnabled;
-        ToolTip.SetTip(_spaceWorld, "World space");
-        ToolTip.SetTip(_spaceLocal, "Local space");
+        ToolTip.SetTip(_spaceWorld, "World space (X)");
+        ToolTip.SetTip(_spaceLocal, "Local space (X)");
         _snapToggle.IsEnabled = _gizmoSnap.IsEnabled;
-        ToolTip.SetTip(_snapToggle, ToolTip.GetTip(_gizmoSnap) ?? "Snap");
+        ToolTip.SetTip(_snapToggle, ToolTip.GetTip(_gizmoSnap) ?? "Snap (V)");
     }
 
     private Border BuildViewportContextStrip()
@@ -1859,6 +1868,7 @@ public sealed partial class MainWindow : Window
         {
             if (_leaveInProgress || !ReferenceEquals(_viewport.Window, window)) return;
             if (PlaytestActive) { OnPlaytestCaptureChanged(window); return; }
+            CancelViewportNavigation();
             if (_marqueeAnchor is not null) CancelMarquee("Box selection canceled.");
             if (_groupGrab is not null) CancelGroupGesture();
         };
@@ -1870,7 +1880,15 @@ public sealed partial class MainWindow : Window
         {
             if (_leaveInProgress || !ReferenceEquals(_viewport.Window, window)) return;
             if (PlaytestActive) { OnPlaytestNativeKey(key, down); return; }
-            if (key == 0x1b && down && (CancelMarquee() || CancelAlignment() || CancelGroupGesture())) return;
+            EditorShortcutKey shortcutKey = EditorShortcuts.FromWin32VirtualKey(key);
+            ViewportFlyKeys flyKey = EditorShortcuts.ToFlyKey(shortcutKey);
+            if (flyKey != ViewportFlyKeys.None && _viewportNav.SetFlyKey(flyKey, down)) return;
+            if (down)
+            {
+                EditorShortcutCommand command = EditorShortcuts.Resolve(
+                    shortcutKey, ViewportWindow.CurrentModifiers(), CurrentShortcutContext());
+                if (command != EditorShortcutCommand.None && ExecuteEditorShortcut(command)) return;
+            }
             _inputLine = "forwarded key 0x" + key.ToString("x2", CultureInfo.InvariantCulture) + (down ? " down" : " up");
             UpdateStatus();
         };
@@ -2209,7 +2227,7 @@ public sealed partial class MainWindow : Window
         {
             if (!ReferenceEquals(_worker, worker) || _groupGrab is not { } grab || grab.Id != id) return;
             _groupGrab = null;
-            _pressed = null;
+            CancelViewportNavigation();
         };
         worker.CommitApplied += (ms, state) => _editLine.Text = string.Format(CultureInfo.InvariantCulture, "{0} -- committed, applied in {1:F0} ms", _editLine.Text, ms);
         worker.ApplyTaskObserved += (lifetime, target, update) =>
@@ -2518,7 +2536,7 @@ public sealed partial class MainWindow : Window
         UpdateAlignmentControls();
         string? tip = camera && !_navigationSupported ? "Focus and direction views require an updated Runtime." : null;
         ToolTip.SetTip(_focusSelection, tip ?? (_selection.Nodes.Count > ViewportNavigation.MaxTargets
-            ? "Focus supports up to 64 selected nodes." : null));
+            ? "Focus supports up to 64 selected nodes." : "Focus selection (F)"));
         ToolTip.SetTip(_viewDirection, tip);
     }
 
@@ -2568,7 +2586,7 @@ public sealed partial class MainWindow : Window
 
     private float NavigationSpeed => _navigationSpeed.SelectedIndex switch { 0 => 0.5f, 2 => 2f, _ => 1f };
 
-    private void MoveViewport(ViewportMotion motion, long arrivalTicks)
+    private void MoveViewport(ViewportMotion motion, long arrivalTicks, bool keepFeedback = false)
     {
         if (_worker is not { } worker || _viewport.Window is not { } window) return;
         LeaveBistroView();
@@ -2586,7 +2604,124 @@ public sealed partial class MainWindow : Window
         _sceneProjection = null;
         ++_pickRequest;
         _viewportCameraIntent = worker.SetCamera(camera, arrivalTicks);
-        ShowNavigationMessage(null);
+        if (!keepFeedback) ShowNavigationMessage(null);
+    }
+
+    private bool CancelViewportNavigation()
+    {
+        _viewport.Window?.EndNavigationCapture();
+        return _viewportNav.Cancel();
+    }
+
+    private static EditorShortcutKey ToShortcutKey(Key key) => key switch
+    {
+        Key.W => EditorShortcutKey.W,
+        Key.A => EditorShortcutKey.A,
+        Key.S => EditorShortcutKey.S,
+        Key.D => EditorShortcutKey.D,
+        Key.Q => EditorShortcutKey.Q,
+        Key.E => EditorShortcutKey.E,
+        Key.R => EditorShortcutKey.R,
+        Key.X => EditorShortcutKey.X,
+        Key.V => EditorShortcutKey.V,
+        Key.F => EditorShortcutKey.F,
+        Key.Z => EditorShortcutKey.Z,
+        Key.Y => EditorShortcutKey.Y,
+        Key.Delete => EditorShortcutKey.Delete,
+        Key.F2 => EditorShortcutKey.F2,
+        Key.Escape => EditorShortcutKey.Escape,
+        Key.LeftShift or Key.RightShift => EditorShortcutKey.Shift,
+        _ => EditorShortcutKey.None,
+    };
+
+    private static EditorShortcutModifiers ToShortcutModifiers(KeyModifiers modifiers)
+    {
+        var result = EditorShortcutModifiers.None;
+        if ((modifiers & KeyModifiers.Control) != 0) result |= EditorShortcutModifiers.Control;
+        if ((modifiers & KeyModifiers.Shift) != 0) result |= EditorShortcutModifiers.Shift;
+        if ((modifiers & KeyModifiers.Alt) != 0) result |= EditorShortcutModifiers.Alt;
+        return result;
+    }
+
+    private EditorShortcutContext CurrentShortcutContext() => new(
+        PlaytestActive: PlaytestActive,
+        ModalOrLeaveActive: _leaveInProgress || _recoveryDecision || _recoveryWindow is not null ||
+                            _leaveDialog is not null || _materialWindow is not null || _referenceWindow is not null,
+        MenuOpen: _activeWorkspaceMenu is not null || _workspaceMenus.Any(menu => menu.Popup.IsOpen),
+        TextInputFocused: FocusManager?.GetFocusedElement() is TextBox,
+        ActiveEditGesture: _gizmoGrab is not null || _groupGrab is not null || _marqueeAnchor is not null ||
+                           _alignmentId is not null || _assetDrag is not null || _hierarchyDrag is not null,
+        FlyNavigationActive: _viewportNav.IsFlyActive);
+
+    private bool ExecuteEditorShortcut(EditorShortcutCommand command)
+    {
+        switch (command)
+        {
+            case EditorShortcutCommand.GizmoMove:
+                if (!_gizmoMode.IsEnabled) return false;
+                _gizmoMode.SelectedIndex = 0;
+                return true;
+            case EditorShortcutCommand.GizmoRotate:
+                if (!_gizmoMode.IsEnabled) return false;
+                _gizmoMode.SelectedIndex = 1;
+                return true;
+            case EditorShortcutCommand.GizmoScale:
+                if (!_gizmoMode.IsEnabled) return false;
+                _gizmoMode.SelectedIndex = 2;
+                return true;
+            case EditorShortcutCommand.ToggleGizmoSpace:
+                if (!_gizmoSpace.IsEnabled) return false;
+                _gizmoSpace.SelectedIndex = _gizmoSpace.SelectedIndex == 1 ? 0 : 1;
+                return true;
+            case EditorShortcutCommand.ToggleGizmoSnap:
+                if (!_gizmoSnap.IsEnabled) return false;
+                _gizmoSnap.IsChecked = _gizmoSnap.IsChecked != true;
+                return true;
+            case EditorShortcutCommand.FocusSelection:
+                if (!_focusSelection.IsEffectivelyEnabled) return false;
+                NavigateViewport(_selection.Nodes);
+                return true;
+            case EditorShortcutCommand.Save:
+                if (!_save.IsEffectivelyEnabled) return false;
+                _save.Focus();
+                SaveWorkspaceDocument();
+                return true;
+            case EditorShortcutCommand.Duplicate:
+                if (!_duplicate.IsEffectivelyEnabled) return false;
+                DuplicateSelectedSubtree();
+                return true;
+            case EditorShortcutCommand.Delete:
+                if (!_destroy.IsEffectivelyEnabled || _hierarchyFilter.Active || SelectedReparentRow() is not { } row)
+                    return false;
+                _worker?.DestroySubtree(row.Node, row);
+                return true;
+            case EditorShortcutCommand.Rename:
+                if (_selection.Nodes.Count == 1 && _nameBox is { IsReadOnly: false } nameBox)
+                {
+                    if (_assetTabs.SelectedIndex != 0) _assetTabs.SelectedIndex = 0;
+                    nameBox.Focus();
+                    nameBox.SelectAll();
+                    return true;
+                }
+                if (_selection.Nodes.Count >= 2 && _batchRename.IsEffectivelyEnabled)
+                {
+                    OpenBatchRename();
+                    return true;
+                }
+                return false;
+            case EditorShortcutCommand.Undo:
+                if (!_undo.IsEffectivelyEnabled) return false;
+                _worker?.Undo();
+                return true;
+            case EditorShortcutCommand.Redo:
+                if (!_redo.IsEffectivelyEnabled) return false;
+                _worker?.Redo();
+                return true;
+            case EditorShortcutCommand.Cancel:
+                return CancelMarquee() || CancelAlignment() || CancelGroupGesture() || CancelViewportNavigation();
+            default:
+                return false;
+        }
     }
 
     private GizmoMode ModeUi => _gizmoMode.SelectedIndex switch { 1 => GizmoMode.Rotate, 2 => GizmoMode.Scale, _ => GizmoMode.Translate };
@@ -2624,7 +2759,7 @@ public sealed partial class MainWindow : Window
         bool canceled = _worker?.CancelGroupGizmo() == true;
         _groupGrab = null;
         if (wasGrabbed) UpdateViewportNavigationActions();
-        if (wasGrabbed || canceled) _pressed = null;
+        if (wasGrabbed || canceled) CancelViewportNavigation();
         if (wasGrabbed && _editLine.Text?.StartsWith("Group Gizmo", StringComparison.Ordinal) == true)
             _editLine.Text = "Group Gizmo canceled.";
         return wasGrabbed || canceled;
@@ -2673,7 +2808,7 @@ public sealed partial class MainWindow : Window
                 Gizmo.Grab(handles, axes, camera, shown.Mode, pointer) is not GizmoGrab grabbed) return false;
             handle = grabbed;
         }
-        _pressed = null;
+        CancelViewportNavigation();
         if (worker.BeginGroupGizmo(shown, handle.Axis) is long id)
         {
             _groupGrab = (id, shown.Mode, handle);
@@ -2707,7 +2842,7 @@ public sealed partial class MainWindow : Window
                 UpdateAddMeshButton();
                 UpdateHierarchyActions();
                 _gizmoGrabMode = mode;
-                _pressed = null;
+                CancelViewportNavigation();
                 _worker.BeginGizmoDrag(grab.Axis);
                 _inputLine = "gizmo " + mode + " " + grab.Axis;
                 return true;
@@ -2740,25 +2875,47 @@ public sealed partial class MainWindow : Window
         switch (e.Kind)
         {
             case ViewportPointer.LeftDown:
+            case ViewportPointer.MiddleDown:
             case ViewportPointer.RightDown:
-                _pressed = (e.X, e.Y);
-                _last = (e.X, e.Y);
-                _dragging = false;
+            {
+                if (FocusManager?.GetFocusedElement() is TextBox && CurrentSceneInput() is null && _batchDraft is null)
+                    FocusManager.Focus(null);
+                ViewportButton button = e.Kind switch
+                {
+                    ViewportPointer.MiddleDown => ViewportButton.Middle,
+                    ViewportPointer.RightDown => ViewportButton.Right,
+                    _ => ViewportButton.Left,
+                };
+                ViewportGestureStart start = _viewportNav.BeginPointer(button, e.X, e.Y, e.Alt, e.Control, e.Shift);
+                if (start.CancelAltMenu) _menuAltPressed = false;
+                if (start.Capture) _viewport.Window?.BeginNavigationCapture();
+                if (_viewportNav.IsFlyActive) _lastFlyTick = e.ArrivalTicks;
                 break;
-            case ViewportPointer.Move when _pressed is { } start:
-                if (!_dragging && MathF.Max(MathF.Abs(e.X - start.X), MathF.Abs(e.Y - start.Y)) > DragThresholdPixels) _dragging = true;
-                if (_dragging && (_navigationReady || _navigationPending))
-                    MoveViewport(ViewportMotion.Orbit((e.X - _last.X) * NavigationSpeed, (e.Y - _last.Y) * NavigationSpeed),
-                        e.ArrivalTicks);
-                _last = (e.X, e.Y);
+            }
+            case ViewportPointer.Move when _viewportNav.IsActive:
+            {
+                float height = _viewport.Window?.Height ?? 0;
+                (ViewportMotion? motion, bool startCapture) = _viewportNav.MovePointer(e.X, e.Y, NavigationSpeed, height);
+                if (startCapture) _viewport.Window?.BeginNavigationCapture();
+                if (motion is ViewportMotion m && (_navigationReady || _navigationPending))
+                    MoveViewport(m, e.ArrivalTicks);
                 break;
+            }
             case ViewportPointer.LeftUp:
-                if (_pressed is not null && !_dragging) Pick(e.X, e.Y, e.ArrivalTicks);
-                _pressed = null;
-                break;
+            case ViewportPointer.MiddleUp:
             case ViewportPointer.RightUp:
-                _pressed = null;
+            {
+                ViewportButton button = e.Kind switch
+                {
+                    ViewportPointer.MiddleUp => ViewportButton.Middle,
+                    ViewportPointer.RightUp => ViewportButton.Right,
+                    _ => ViewportButton.Left,
+                };
+                ViewportPointerEnd end = _viewportNav.EndPointer(button);
+                if (end.ReleaseCapture) _viewport.Window?.EndNavigationCapture();
+                if (end.TriggerPick) Pick(e.X, e.Y, e.ArrivalTicks, toggle: end.TogglePick);
                 break;
+            }
         }
         _inputLine = "forwarded " + e.Kind + " at " + e.X + "," + e.Y;
     }
@@ -2797,11 +2954,14 @@ public sealed partial class MainWindow : Window
         CancelMarquee();
         if (_leaveInProgress || _recoveryDecision) return;
         if (_groupGrab is not null || _gizmoGrab is not null || !(_navigationReady || _navigationPending)) return;
-        MoveViewport(ViewportMotion.Dolly(delta / 120.0f * NavigationSpeed), arrivalTicks);
+        ViewportWheelResult wheel = _viewportNav.Wheel(delta / 120.0f, NavigationSpeed);
+        MoveViewport(wheel.Motion, arrivalTicks, keepFeedback: wheel.IsFlySpeed);
+        if (wheel.IsFlySpeed)
+            ShowNavigationMessage(string.Format(CultureInfo.InvariantCulture, "Fly speed · {0:0.##} u/s", _camera.FlySpeed));
         _inputLine = "forwarded wheel " + delta;
     }
 
-    private void Pick(int x, int y, long arrivalTicks)
+    private void Pick(int x, int y, long arrivalTicks, bool toggle = false)
     {
         ViewportWindow? window = _viewport.Window;
         if (window is null || _worker is null || window.Width <= 0 || window.Height <= 0) return;
@@ -2830,6 +2990,7 @@ public sealed partial class MainWindow : Window
             return;
         }
         ulong request = ++_pickRequest;
+        ulong selectionGen = _selection.Generation;
         // E1's order: a light or camera marker under the pointer wins, else the geometry pick (the Runtime's raycast).
         var rect = new Atlantis.Editor.Model.PixelRect(0, 0, window.Width, window.Height);
         var markers = _viewportMembership is { } membership
@@ -2841,8 +3002,9 @@ public sealed partial class MainWindow : Window
             void SelectMarker()
             {
                 if (request != _pickRequest || !ReferenceEquals(worker, _worker) || camera != _viewportCameraIntent ||
-                    !ViewportVisibilityReady || _viewportMembership?.Pickable(marker) == false) return;
-                ApplySelection(marker, true, explicitVisit: true);
+                    !ViewportVisibilityReady || _viewportMembership?.Pickable(marker) == false ||
+                    (toggle && _selection.Generation != selectionGen)) return;
+                ApplyViewportPick(marker, toggle, scroll: !toggle, explicitVisit: true);
                 _pickLine = "pick: marker " + marker.Value.ToString("N")[..8];
                 UpdateStatus();
             }
@@ -2852,7 +3014,8 @@ public sealed partial class MainWindow : Window
         }
         float ndcX = (float)x / window.Width * 2.0f - 1.0f;
         float ndcY = (float)y / window.Height * 2.0f - 1.0f;
-        _worker.Raycast(CameraConvention.RayThroughNdc(matrices, ndcX, ndcY), arrivalTicks, request, _viewportCameraIntent);
+        _worker.Raycast(CameraConvention.RayThroughNdc(matrices, ndcX, ndcY), arrivalTicks, request,
+            _viewportCameraIntent, toggle, selectionGen);
     }
 
     private void LocateSurfaceMaterial(ViewportWindow window, CameraMatrices matrices, int x, int y)
@@ -2982,6 +3145,7 @@ public sealed partial class MainWindow : Window
     private void OnPicked(PickResult pick)
     {
         if (pick.Request != 0 && pick.Request != _pickRequest) return;
+        if (pick.Toggle && pick.SelectionGeneration != _selection.Generation) return;
         if (pick.Result.Error is ControlError error)
         {
             _pickLine = "pick: " + error;
@@ -2989,16 +3153,30 @@ public sealed partial class MainWindow : Window
         else if (pick.Result.Hit is RayHit hit)
         {
             if (!ViewportVisibilityReady || _viewportMembership?.Pickable(hit.Entity) == false) return;
-            ApplySelection(hit.Entity, true, explicitVisit: pick.Request != 0);
+            ApplyViewportPick(hit.Entity, pick.Toggle, scroll: !pick.Toggle, explicitVisit: pick.Request != 0);
             _pickLine = string.Format(CultureInfo.InvariantCulture, "pick: {0} at {1:F3} ({2:F1} ms)", hit.Entity, hit.Distance,
                                       pick.InputToAnswerMs);
         }
         else
         {
-            SetSelection(null, true);
+            ApplyViewportPick(null, pick.Toggle, scroll: true, explicitVisit: false);
             _pickLine = string.Format(CultureInfo.InvariantCulture, "pick: no hit ({0:F1} ms)", pick.InputToAnswerMs);
         }
         UpdateStatus();
+    }
+
+    private void ApplyViewportPick(EntityGuid? hit, bool toggle, bool scroll, bool explicitVisit)
+    {
+        ViewportPickOutcome outcome = ViewportPickSelection.Apply(_selection, hit, toggle);
+        if (outcome == ViewportPickOutcome.PreservedOnMiss) return;
+        if (outcome == ViewportPickOutcome.LimitReached)
+        {
+            _editLine.Text = $"Select up to {Atlantis.Gameplay.Authoring.RequireDocumentRevision.MaxWrites} nodes.";
+            return;
+        }
+        ++_pickRequest;
+        if (explicitVisit) RecordExplicitSelection();
+        PublishSelection(scroll);
     }
 
     private void SetSelection(EntityGuid? node, bool scroll) => ApplySelection(node, scroll, explicitVisit: false);
@@ -3216,7 +3394,7 @@ public sealed partial class MainWindow : Window
             ToolTip.SetTip(control, multiple && !groupTools ? HasHiddenSelection() ? HiddenBatchReason :
                 "Group placement requires a current editable selection and guarded Transform support." : null);
         SyncGizmoSegments();
-        ToolTip.SetTip(_duplicate, reason);
+        ToolTip.SetTip(_duplicate, reason ?? "Duplicate (Ctrl+D)");
         bool canCapture = CanCaptureReparent(drag: false) && SelectedReparentRow() is not null;
         _pickUp.IsEnabled = canCapture;
         _toRoot.IsEnabled = canCapture && SelectedReparentRow()?.Parent is not null;
@@ -3228,7 +3406,8 @@ public sealed partial class MainWindow : Window
         foreach (Button button in new[] { _destroy, _pickUp, _moveHere, _toRoot, _moveUp, _moveDown }.Concat(_inspectorStructureButtons))
         {
             if (_inspectorStructureButtons.Contains(button)) button.IsEnabled = !_hierarchyFilter.Active;
-            ToolTip.SetTip(button, _hierarchyFilter.Active ? FilteredStructureReason : null);
+            ToolTip.SetTip(button, _hierarchyFilter.Active ? FilteredStructureReason
+                : ReferenceEquals(button, _destroy) ? "Destroy subtree (Delete)" : null);
         }
         foreach (Action update in _batchButtons) update();
         _hiddenBatchStatus.IsVisible = multiple && HasHiddenSelection();
@@ -7526,6 +7705,14 @@ public sealed partial class MainWindow : Window
     private void OnUiTick()
     {
         long now = Stopwatch.GetTimestamp();
+        if (!PlaytestActive && !_leaveInProgress && !_recoveryDecision && _viewportNav.IsFlyActive &&
+            (_navigationReady || _navigationPending))
+        {
+            double dt = _lastFlyTick == 0 ? 0.016 : Stopwatch.GetElapsedTime(_lastFlyTick, now).TotalSeconds;
+            _lastFlyTick = now;
+            if (_viewportNav.FlyTick(dt, NavigationSpeed) is ViewportMotion fly)
+                MoveViewport(fly, now, keepFeedback: true);
+        }
         double gap = Stopwatch.GetElapsedTime(_lastUiTick, now).TotalMilliseconds;
         _uiGaps.Add(gap);
         if (_scene is not null) _recorder?.UiGap(now, gap);  // from the connection on: startup is not idle
@@ -7574,6 +7761,7 @@ public sealed partial class MainWindow : Window
         }
         if (automatic && _offeredRecovery == (document.Token.DocumentId, copy.Id)) return;
         _offeredRecovery = (document.Token.DocumentId, copy.Id);
+        CancelViewportNavigation();
         _recoveryDecision = true;
         _pendingInspectorBlur = null;
         _assetDrag?.Cancel();
@@ -7770,7 +7958,7 @@ public sealed partial class MainWindow : Window
             worker?.CancelGizmoForLeave();
             _gizmoGrab = null;
         }
-        _pressed = null;
+        CancelViewportNavigation();
         var content = Content as Control;
         if (content is not null) content.IsEnabled = false;
         ShowDocumentState(_documentState);

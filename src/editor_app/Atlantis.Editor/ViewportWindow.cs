@@ -11,6 +11,7 @@ using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using Atlantis.Editor.Model;
 
 namespace Atlantis.Editor;
 
@@ -124,10 +125,44 @@ public sealed class ViewportWindow : IDisposable
         if (RuntimeChildIsHosted()) PostMessageW(RuntimeChild, 0x0010, IntPtr.Zero, IntPtr.Zero); // WM_CLOSE
     }
 
-    internal bool HasPlaytestCapture => Handle != IntPtr.Zero && GetCapture() == Handle && GetFocus() == Handle;
+    private bool _playtestCapture;
+    private bool _navigationCapture;
+
+    internal bool HasPlaytestCapture => Handle != IntPtr.Zero && _playtestCapture && GetCapture() == Handle && GetFocus() == Handle;
+
+    internal bool HasNavigationCapture => Handle != IntPtr.Zero && _navigationCapture && GetCapture() == Handle;
+
+    internal void BeginNavigationCapture()
+    {
+        if (!InputEnabled || Handle == IntPtr.Zero || _playtestCapture) return;
+        if (GetForegroundWindow() != GetAncestor(Handle, 2)) return;
+        if (GetCapture() == IntPtr.Zero)
+        {
+            _navigationCapture = true;
+            SetCapture(Handle);
+            if (GetCapture() != Handle) _navigationCapture = false;
+        }
+    }
+
+    internal void EndNavigationCapture()
+    {
+        bool had = _navigationCapture;
+        _navigationCapture = false;
+        if (had && Handle != IntPtr.Zero && !_playtestCapture && GetCapture() == Handle) ReleaseCapture();
+    }
+
+    internal static EditorShortcutModifiers CurrentModifiers()
+    {
+        var modifiers = EditorShortcutModifiers.None;
+        if ((GetKeyState(VK_CONTROL) & 0x8000) != 0) modifiers |= EditorShortcutModifiers.Control;
+        if ((GetKeyState(VK_SHIFT) & 0x8000) != 0) modifiers |= EditorShortcutModifiers.Shift;
+        if ((GetKeyState(VK_MENU) & 0x8000) != 0) modifiers |= EditorShortcutModifiers.Alt;
+        return modifiers;
+    }
 
     internal bool TakePlaytestCapture()
     {
+        EndNavigationCapture();
         if (!InputEnabled || !RuntimeChildIsHosted() || Width < 2 || Height < 2 ||
             GetForegroundWindow() != GetAncestor(Handle, 2))
             return false;
@@ -135,6 +170,7 @@ public sealed class ViewportWindow : IDisposable
         if (!GetGUIThreadInfo(0, ref input) || input.Capture != IntPtr.Zero) return false;
         SetFocus(Handle);
         if (GetFocus() != Handle) return false;
+        _playtestCapture = true;
         SetCapture(Handle);
         if (HasPlaytestCapture && RecenterPlaytestPointer()) return true;
         ReleasePlaytestCapture();
@@ -159,12 +195,14 @@ public sealed class ViewportWindow : IDisposable
 
     internal void ReleasePlaytestCapture()
     {
+        _playtestCapture = false;
         if (Handle != IntPtr.Zero && GetCapture() == Handle) ReleaseCapture();
     }
 
     public void Dispose()
     {
         if (Handle == IntPtr.Zero) return;
+        EndNavigationCapture();
         ReleasePlaytestCapture();
         s_windows.Remove(Handle);
         if (IsWindow(Handle)) DestroyWindow(Handle);
@@ -200,6 +238,8 @@ public sealed class ViewportWindow : IDisposable
         int y = (short)((lParam.ToInt64() >> 16) & 0xFFFF);
         bool alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
         bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+        bool control = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+        bool pointerControl = control || (wParam.ToInt64() & 0x0008) != 0;
         switch (message)
         {
             case WM_SIZE:
@@ -210,20 +250,40 @@ public sealed class ViewportWindow : IDisposable
                 return IntPtr.Zero;
             case WM_ERASEBKGND:
                 return new IntPtr(1);
-            case WM_MOUSEMOVE: window.Pointer?.Invoke(new(ViewportPointer.Move, x, y, alt, shift, now)); return IntPtr.Zero;
-            case WM_LBUTTONDOWN:
-                window.Pointer?.Invoke(new(ViewportPointer.LeftDown, x, y, alt, shift, now)
-                    { Control = (wParam.ToInt64() & 0x0008) != 0 }); // MK_CONTROL belongs to the forwarded press
+            case WM_MOUSEMOVE:
+                window.Pointer?.Invoke(new(ViewportPointer.Move, x, y, alt, shift, now) { Control = pointerControl });
                 return IntPtr.Zero;
-            case WM_LBUTTONUP: window.Pointer?.Invoke(new(ViewportPointer.LeftUp, x, y, alt, shift, now)); return IntPtr.Zero;
-            case WM_RBUTTONDOWN: window.Pointer?.Invoke(new(ViewportPointer.RightDown, x, y, alt, shift, now)); return IntPtr.Zero;
-            case WM_RBUTTONUP: window.Pointer?.Invoke(new(ViewportPointer.RightUp, x, y, alt, shift, now)); return IntPtr.Zero;
-            case WM_MBUTTONDOWN: window.Pointer?.Invoke(new(ViewportPointer.MiddleDown, x, y, alt, shift, now)); return IntPtr.Zero;
-            case WM_MBUTTONUP: window.Pointer?.Invoke(new(ViewportPointer.MiddleUp, x, y, alt, shift, now)); return IntPtr.Zero;
-            case WM_CAPTURECHANGED: window.CaptureLost?.Invoke(); return IntPtr.Zero;
+            case WM_LBUTTONDOWN:
+                window.Pointer?.Invoke(new(ViewportPointer.LeftDown, x, y, alt, shift, now) { Control = pointerControl });
+                return IntPtr.Zero;
+            case WM_LBUTTONUP:
+                window.Pointer?.Invoke(new(ViewportPointer.LeftUp, x, y, alt, shift, now) { Control = pointerControl });
+                return IntPtr.Zero;
+            case WM_RBUTTONDOWN:
+                window.Pointer?.Invoke(new(ViewportPointer.RightDown, x, y, alt, shift, now) { Control = pointerControl });
+                return IntPtr.Zero;
+            case WM_RBUTTONUP:
+                window.Pointer?.Invoke(new(ViewportPointer.RightUp, x, y, alt, shift, now) { Control = pointerControl });
+                return IntPtr.Zero;
+            case WM_MBUTTONDOWN:
+                window.Pointer?.Invoke(new(ViewportPointer.MiddleDown, x, y, alt, shift, now) { Control = pointerControl });
+                return IntPtr.Zero;
+            case WM_MBUTTONUP:
+                window.Pointer?.Invoke(new(ViewportPointer.MiddleUp, x, y, alt, shift, now) { Control = pointerControl });
+                return IntPtr.Zero;
+            case WM_CAPTURECHANGED:
+                window._playtestCapture = false;
+                window._navigationCapture = false;
+                window.CaptureLost?.Invoke();
+                return IntPtr.Zero;
             case 0x0008: // WM_KILLFOCUS
             case 0x001F: // WM_CANCELMODE
-                if (GetCapture() == hwnd) window.CaptureLost?.Invoke();
+                if (GetCapture() == hwnd)
+                {
+                    window._playtestCapture = false;
+                    window._navigationCapture = false;
+                    window.CaptureLost?.Invoke();
+                }
                 break;
             case WM_MOUSEWHEEL:
                 window.Wheel?.Invoke((short)((wParam.ToInt64() >> 16) & 0xFFFF), now);
@@ -310,6 +370,7 @@ public sealed class ViewportWindow : IDisposable
     private const uint SWP_NOACTIVATE = 0x0010;
     private const uint SWP_ASYNCWINDOWPOS = 0x4000;
     private const int VK_SHIFT = 0x10;
+    private const int VK_CONTROL = 0x11;
     private const int VK_MENU = 0x12;
     private const uint WM_DESTROY = 0x0002;
     private const uint WM_SIZE = 0x0005;

@@ -1,9 +1,9 @@
 # Plan 0186 — Windows Editor Viewport Navigation, Scene-Editing Shortcuts, and Ctrl-Pick Multi-Selection
 
 - **Spec:** [Spec 0186](../specs/0186-editor-viewport-navigation-and-shortcuts.md)
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Antigravity, at the maintainer's direction (2026-12-13)
-- **Joint Human Review:** Pending (reviewing PR names Spec 0186 and Plan 0186 together and authorizes M1–M4 implementation).
+- **Joint Human Review:** Approved (J1–J5 and M1–M4 authorized by maintainer on 2026-12-13 after merging [design PR #540](https://github.com/slmao/Atlantis/pull/540) at `55b7845b`).
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 Describe ordered changes, file scope, and verification. Keep complete source

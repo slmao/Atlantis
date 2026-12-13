@@ -394,9 +394,11 @@ public static partial class Program
         var editPopup = (Flyout)edit.Flyout!;
         var editItems = (Panel)editPopup.Content!;
         await NameUiWait(() => editPopup.IsOpen, "Edit command state displayed");
-        Verify("Undo and Redo match their existing button guards",
+        Verify("Undo, Redo, Duplicate and Delete match their existing button guards",
             MenuButton(editItems, "Undo").IsEffectivelyEnabled == Field<Button>("_undo").IsEffectivelyEnabled &&
-            MenuButton(editItems, "Redo").IsEffectivelyEnabled == Field<Button>("_redo").IsEffectivelyEnabled);
+            MenuButton(editItems, "Redo").IsEffectivelyEnabled == Field<Button>("_redo").IsEffectivelyEnabled &&
+            MenuButton(editItems, "Duplicate").IsEffectivelyEnabled == Field<Button>("_duplicate").IsEffectivelyEnabled &&
+            MenuButton(editItems, "Delete").IsEffectivelyEnabled == Field<Button>("_destroy").IsEffectivelyEnabled);
         await Press(0x1b);
         await NameUiWait(() => !editPopup.IsOpen, "Escape closed Edit");
 

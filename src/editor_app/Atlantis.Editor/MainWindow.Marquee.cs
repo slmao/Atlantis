@@ -59,7 +59,7 @@ public sealed partial class MainWindow
         viewport = _viewport.Window!;
         return _worker?.SupportsMarquee == true && !_referenceSessionFailed && _reparentDocumentOpen &&
             !_marqueeApplyUnsettled && _viewportVisibility is { Presented: true, Owner: not ViewportOwner.Other } &&
-            !HierarchyNavigationProtected() && _pressed is null && !_glassPickArmed && !_materialPickArmed &&
+            !HierarchyNavigationProtected() && !_viewportNav.IsActive && !_glassPickArmed && !_materialPickArmed &&
             ViewportVisibilityReady && viewport is { Width: > 0, Height: > 0 } &&
             viewport.RuntimeChildHasExtent(viewport.Width, viewport.Height) && ViewportProjection(viewport) is not null;
     }
