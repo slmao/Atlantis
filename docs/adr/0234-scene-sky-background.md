@@ -1,9 +1,9 @@
 # ADR 0234 — Scene-owned sky background independent of IBL
 
-- **Status** Proposed
+- **Status** Accepted
 - **Date** 2026-12-13
 - **Deciders** Atlantis maintainers
-- **Acceptance** Pending joint review
+- **Acceptance** 2026-12-13, [joint review](../plans/0193-scene-sky-background.md) in [PR #554](https://github.com/slmao/Atlantis/pull/554)
 - **Related Spec** [Spec 0193](../specs/0193-scene-sky-background.md)
 - **Supersedes in part** [ADR 0071](0071-visible-sky-background-rendering-integration.md)
   and [ADR 0224](0224-deferred-frame-continuation.md) for primary background

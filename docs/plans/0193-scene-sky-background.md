@@ -1,9 +1,13 @@
 # Plan 0193 — Scene sky background
 
 - **Spec** [Spec 0193](../specs/0193-scene-sky-background.md)
-- **Status** Draft
+- **Status** In Review until [PR #554](https://github.com/slmao/Atlantis/pull/554) merges, then Approved
 - **Author** Codex
-- **Joint Human Review** Pending maintainer approval of Spec 0193 and Plan 0193 together, acceptance of [ADR 0234](../adr/0234-scene-sky-background.md) and authorization to implement after design merge
+- **Joint Human Review** On 2026-12-13 the maintainer jointly approved
+  Spec 0193 and Plan 0193 and accepted [ADR 0234](../adr/0234-scene-sky-background.md)
+  in the design session for [PR #554](https://github.com/slmao/Atlantis/pull/554).
+  The authorization to implement, verify and submit the implementation
+  PR takes effect when the maintainer merges the design into `main`.
 
 ## Objective
 
