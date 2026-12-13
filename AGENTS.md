@@ -534,6 +534,18 @@ executable creates the authoring session lazily, at the first `authoring.*`
 request under `--listen` or `scene` command under `--exec`, and finds the
 scene's source through the committed catalog source and the build's generated
 import sources — paths compiled in, a development tree only (ADR-0129).
+Since Spec 0194 ([ADR-0235](docs/adr/0235-runtime-dynamic-catalog-and-scene-loading.md)),
+`atlantis_runtime`'s executable-private CLI also accepts `--catalog <path>` +
+`--scene-guid <guid>` (or `--scene-guid <guid>` alone against the active
+catalog) with fail-fast pre-GPU `type=scene` validation; external `--catalog`
+runs keep `AuthoringHost` disabled (`NoAuthoring`) by default unless explicit
+paired `--catalog-source <path>` + `--assets-root <dir>` are supplied (also
+required for write/project flags on external catalogs), and Windows Editor's
+`Saved Scenes` builds target `--target atlantis_asset_catalog` (receipt v3,
+skipping `atlantis_runtime` and shader compilation) and launch/switch on the
+Editor's own `atlantis_runtime.exe` with `--catalog`/`--catalog-source` cleanup
+protection (`--benchmark`, `--gate`, and `--canary` stay closed to whitelisted
+scenes).
 Runtime owns the loaded scene's bake
 output (`world::BakedScene`, Spec 0051) and is the sole place a
 `World`-driven scene is turned into `atlantis::renderer::DrawItem`s, via a

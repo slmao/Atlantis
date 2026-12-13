@@ -129,6 +129,36 @@ public static partial class Program
                         "a pending Editor with a verified unrelated Runtime keeps the old build eligible");
                     probe.WaitForExit(8000);
                 }
+
+                // Spec 0194 R3.4 / ADR-0235 D4: an Editor running on an external Runtime outside the attempt
+                // must still block deletion when --catalog or --catalog-source resolves inside the attempt (even via junction).
+                string externalRuntime = Path.Combine(Environment.SystemDirectory, "where.exe");
+                File.WriteAllText(Path.Combine(aliased, "asset_catalog.txt"), "catalog fixture");
+                Directory.CreateDirectory(Path.Combine(aliased, "assets"));
+                File.WriteAllText(Path.Combine(aliased, "assets", "saved-catalog-source.txt"), "source fixture");
+                var beforeCatalogAliasUse = Candidate(aliased);
+                using (var probe = Process.Start(new ProcessStartInfo(editorProbe,
+                    $"/d /c ping.exe -n 6 127.0.0.1 >nul & rem --runtime \"{externalRuntime}\" --catalog \"{Path.Combine(alias, "asset_catalog.txt")}\"")
+                    { CreateNoWindow = true, UseShellExecute = false })!)
+                {
+                    var result = cleanup.Remove(beforeCatalogAliasUse, store);
+                    Check(!probe.HasExited && !result.Removed && File.Exists(Log(aliased)) &&
+                        result.Detail.Contains("through its catalog path", StringComparison.Ordinal) &&
+                        !List().Candidates.Any(row => row.Path == aliased),
+                        "a running Editor using an attempt catalog via junction alias cannot lose its build folder");
+                    probe.WaitForExit(8000);
+                }
+                using (var probe = Process.Start(new ProcessStartInfo(editorProbe,
+                    $"/d /c ping.exe -n 6 127.0.0.1 >nul & rem --runtime \"{externalRuntime}\" --catalog-source \"{Path.Combine(alias, "assets", "saved-catalog-source.txt")}\"")
+                    { CreateNoWindow = true, UseShellExecute = false })!)
+                {
+                    var result = cleanup.Remove(beforeCatalogAliasUse, store);
+                    Check(!probe.HasExited && !result.Removed && File.Exists(Log(aliased)) &&
+                        result.Detail.Contains("through its catalog source path", StringComparison.Ordinal) &&
+                        !List().Candidates.Any(row => row.Path == aliased),
+                        "a running Editor using an attempt catalog source via junction alias cannot lose its build folder");
+                    probe.WaitForExit(8000);
+                }
             }
             finally { Directory.Delete(alias); }
 
@@ -481,8 +511,8 @@ public static partial class Program
         Click(Action("Review Deletion…"));
         Click(Action("Delete Build"));
         await NameUiWait(() => rows.IsEnabled && !Directory.Exists(row.Path), "fresh confirmation removed the old directory", 90);
-        Verify("confirmed removal preserves the current receipt and Runtime executable", File.ReadAllBytes(slot).SequenceEqual(originalSlot) &&
-            File.Exists(artifacts.Current.Executable));
+        Verify("confirmed removal preserves the current receipt and cooked catalog", File.ReadAllBytes(slot).SequenceEqual(originalSlot) &&
+            File.Exists(artifacts.Current.Catalog));
         await WaitForSavedSceneCapture(evidence, "removed");
         if (phase == "admission")
         {
@@ -534,7 +564,7 @@ public static partial class Program
                     if (!File.Exists(log) || !File.Exists(session)) continue;
                     using var stream = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
                     using var reader = new StreamReader(stream);
-                    if (reader.ReadLine()?.StartsWith("# " + artifacts.Current.Executable + " ", StringComparison.OrdinalIgnoreCase) != true) continue;
+                    if (reader.ReadLine()?.Contains("--catalog " + artifacts.Current.Catalog, StringComparison.OrdinalIgnoreCase) != true) continue;
                     childSession = session;
                     return true;
                 }

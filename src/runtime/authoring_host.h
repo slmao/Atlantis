@@ -21,6 +21,7 @@ class AssetHost;
 // source (`root=assets` entries resolve under assetsRoot) and the imported
 // scenes the build made (their generated sources).
 struct AuthoringSources {
+  bool enabled = true;
   std::filesystem::path catalogSource;
   atlantis::authoring::SourceRoots roots;
   std::filesystem::path cookedCatalog;
@@ -48,6 +49,9 @@ class AuthoringHost {
 
   // After each runFrame(), or before orderly teardown: publishes the outcome.
   void afterFrame();
+
+  // Whether this host is configured to serve an authoring session.
+  [[nodiscard]] bool enabled() const noexcept { return sources_.enabled; }
 
   // The session, once created; null before the first connect().
   [[nodiscard]] atlantis::authoring::AuthoringSession* session() noexcept { return session_.get(); }

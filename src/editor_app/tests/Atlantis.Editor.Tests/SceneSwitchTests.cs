@@ -609,8 +609,8 @@ public static partial class Program
         try { Refused("Asset inputs changed"); }
         finally { File.Delete(input); }
         Changed(Path.Combine(build.Directory, "CMakeCache.txt"), "Build configuration or tool inputs changed");
-        Changed(build.Executable, "The Runtime executable changed");
-        Changed(Path.Combine(build.Directory, "asset_catalog.txt"), "Runtime assets or shader outputs changed");
+        Changed(build.Catalog, "The cooked asset catalog changed");
+        Changed(build.CatalogSource, "Cooked catalog outputs changed");
         Check(workspace.CheckHere(a, CancellationToken.None).Build == build, "restoring exact inputs makes the original proof usable");
         return s_failed == 0 ? 0 : 1;
 
@@ -676,12 +676,14 @@ public static partial class Program
             string catalog = Path.Combine(unit, "catalog-source.txt");
             File.WriteAllText(catalog, $"atlantis_asset_catalog_source_version: 1\nentry_count: 1\nasset: guid={id.Scene:D} type=scene root=assets path=scenes/saved/save_{name}/scene.scene.txt\n");
             string directory = Admit(name);
-            string executable = Path.Combine(directory, "atlantis_runtime.exe");
-            File.WriteAllText(executable, "test output");
-            var build = new SavedSceneBuild(new(name, null), directory, executable,
+            string catalogPath = Path.Combine(directory, "asset_catalog.txt");
+            string catalogSourcePath = Path.Combine(Directory.CreateDirectory(Path.Combine(directory, "assets")).FullName, "saved-catalog-source.txt");
+            File.WriteAllText(catalogPath, $"atlantis_asset_catalog_version: 1\nrecord_count: 1\nrecord: guid={id.Scene:D} asset_id=0123456789abcdef type=scene source=assets:scenes/saved/save_{name}/scene.scene.txt\n");
+            File.WriteAllText(catalogSourcePath, "atlantis_asset_catalog_source_version: 1\nentry_count: 0\n");
+            var build = new SavedSceneBuild(new(name, null), directory, catalogPath, catalogSourcePath, id.Scene.ToString("D"),
                 new("unused", SavedSceneWorkspace.Fingerprint(catalog)), "unused", Recorded: true);
-            var receipt = new SavedSceneBuildReceipt(SavedSceneReceiptStore.CleanupVersion, checkout, build,
-                new("unused", "unused", "unused"), "fixture configuration", "fixture outputs");
+            var receipt = new SavedSceneBuildReceipt(SavedSceneReceiptStore.CatalogVersion, checkout, build,
+                new("unused", "unused", "unused"), "fixture configuration", "fixture outputs", CleanupTracked: true);
             using (store.Lease())
             {
                 store.Write(directory, receipt);

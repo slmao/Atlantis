@@ -485,33 +485,50 @@ internal static class SavedSceneCleanupWindows
                     return;
                 ++editorStart;
             }
-            string? runtime = null;
+            string? runtime = null, catalog = null, catalogSource = null;
             for (int index = editorStart; index + 1 < count; ++index)
-                if (Arg(index) == "--runtime") runtime = Arg(++index);
+            {
+                string flag = Arg(index);
+                if (flag == "--runtime") runtime = Arg(++index);
+                else if (flag == "--catalog") catalog = Arg(++index);
+                else if (flag == "--catalog-source") catalogSource = Arg(++index);
+            }
             if (runtime is null || !Path.IsPathFullyQualified(runtime))
                 throw new IOException("Cannot verify which build a running Editor is using.");
-            VerifyRuntimeTarget(runtime, attempt);
+            VerifyTargetPath(runtime, attempt, "Runtime");
+            if (catalog is not null)
+            {
+                if (!Path.IsPathFullyQualified(catalog))
+                    throw new IOException("Cannot verify which catalog a running Editor is using.");
+                VerifyTargetPath(catalog, attempt, "catalog");
+            }
+            if (catalogSource is not null)
+            {
+                if (!Path.IsPathFullyQualified(catalogSource))
+                    throw new IOException("Cannot verify which catalog source a running Editor is using.");
+                VerifyTargetPath(catalogSource, attempt, "catalog source");
+            }
         }
         finally { _ = LocalFree(arguments); }
     }
 
-    private static void VerifyRuntimeTarget(string runtime, FileIdentity attempt)
+    private static void VerifyTargetPath(string targetPath, FileIdentity attempt, string role)
     {
         // Follow aliases only for this read-only observation. Deletion still
         // opens each managed directory and file without following reparse points.
         const uint readAttributes = 0x80, shareAll = 7, openExisting = 3, backupSemantics = 0x02000000;
-        using var target = CreateFile(runtime, readAttributes, shareAll, IntPtr.Zero, openExisting, backupSemantics, IntPtr.Zero);
-        if (target.IsInvalid) throw Win32("Cannot resolve the Runtime of a running Editor");
-        if (!GetFileInformationByHandle(target, out var targetInfo)) throw Win32("Cannot identify the Runtime of a running Editor");
+        using var target = CreateFile(targetPath, readAttributes, shareAll, IntPtr.Zero, openExisting, backupSemantics, IntPtr.Zero);
+        if (target.IsInvalid) throw Win32($"Cannot resolve the {role} of a running Editor");
+        if (!GetFileInformationByHandle(target, out var targetInfo)) throw Win32($"Cannot identify the {role} of a running Editor");
         if (((FileAttributes)targetInfo.Attributes).HasFlag(FileAttributes.Directory) || GetFileType(target) != 1)
-            throw new IOException("Cannot verify the Runtime file of a running Editor.");
+            throw new IOException($"Cannot verify the {role} file of a running Editor.");
 
         string FinalTarget()
         {
             var resolved = new StringBuilder(32768);
             uint length = GetFinalPathNameByHandle(target, resolved, (uint)resolved.Capacity, 0);
-            if (length == 0) throw Win32("Cannot resolve the Runtime path of a running Editor");
-            if (length >= resolved.Capacity) throw new IOException("The resolved Runtime path is too long.");
+            if (length == 0) throw Win32($"Cannot resolve the {role} path of a running Editor");
+            if (length >= resolved.Capacity) throw new IOException($"The resolved {role} path is too long.");
             return resolved.ToString();
         }
 
@@ -520,11 +537,11 @@ internal static class SavedSceneCleanupWindows
         {
             using var ancestor = CreateFile(parent, readAttributes, shareAll, IntPtr.Zero, openExisting, backupSemantics, IntPtr.Zero);
             if (ancestor.IsInvalid || !GetFileInformationByHandle(ancestor, out var info))
-                throw Win32("Cannot identify a directory in the resolved Runtime path");
+                throw Win32($"Cannot identify a directory in the resolved {role} path");
             if (Identity(info) == attempt)
-                throw new IOException("An Editor is using this build folder through its Runtime path.");
+                throw new IOException($"An Editor is using this build folder through its {role} path.");
         }
-        if (FinalTarget() != path) throw new IOException("The Runtime path changed during inspection.");
+        if (FinalTarget() != path) throw new IOException($"The {role} path changed during inspection.");
     }
 
     private static string ReadCommandLine(SafeFileHandle process)

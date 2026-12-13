@@ -49,8 +49,12 @@ using PixelRect = Avalonia.PixelRect;  // the window's pixels; the model's Pixel
 
 namespace Atlantis.Editor;
 
-public sealed record EditorOptions(string RuntimePath, string Scene)
+public sealed record EditorOptions(string RuntimePath, string? Scene)
 {
+    public string? CatalogPath { get; init; }
+    public string? SceneGuid { get; init; }
+    public string? CatalogSourcePath { get; init; }
+    public string? AssetsRoot { get; init; }
     public string? RenderPath { get; init; }
     public string? AssetBuildProfile { get; init; }
     public string? AssetGeneration { get; init; }
@@ -85,6 +89,7 @@ public sealed partial class MainWindow : Window
     private const float DragThresholdPixels = ViewportNavigationSession.DragThresholdPixels;
 
     private readonly EditorOptions _options;
+    private string _sceneDisplayName;
     private readonly string _workDirectory = RuntimeProcess.NewWorkDirectory();
     private readonly EditorLog _log;
     private readonly WorkspaceLayoutStore? _workspaceStore;
@@ -536,17 +541,20 @@ public sealed partial class MainWindow : Window
     public MainWindow(EditorOptions options)
     {
         _options = options;
+        _sceneDisplayName = InitialSceneDisplayName(options);
         _renderDocEnabled = options.EnableRenderDoc;
         if (!options.DisableWorkspaceSettings && !options.MeasureDrag && !options.MeasureOverlay && options.ViewportSize is null)
             _workspaceStore = options.WorkspaceSettings ?? WorkspaceLayoutStore.CurrentUser();
         if (options.SavedSceneCheckout is { } checkout && options.SavedSceneCMake is { } cmake &&
             options.SavedSceneAppHost is not null &&
-            options.Scene != "saved_scene" && options.AttachSession is null && !options.MeasureDrag && !options.MeasureOverlay)
+            options.Scene != "saved_scene" && options.CatalogPath is null && options.AttachSession is null &&
+            !options.MeasureDrag && !options.MeasureOverlay)
             _savedWorkspace = new(checkout, cmake, _workDirectory, retainForWindow: true);
-        _activeWorkspaceScene.Text = "Current scene: " + options.Scene;
+        _activeWorkspaceScene.Text = "Current scene: " + _sceneDisplayName;
         _log = new EditorLog(Path.Combine(_workDirectory, "editor.log"));
-        _log.Write("editor: runtime " + options.RuntimePath + ", scene " + options.Scene);
-        Title = "Atlantis Editor · " + options.Scene;
+        _log.Write("editor: runtime " + options.RuntimePath + ", scene " +
+            (options.SceneGuid is not null ? options.SceneGuid + (options.CatalogPath is not null ? " catalog " + options.CatalogPath : "") : _sceneDisplayName));
+        Title = "Atlantis Editor · " + _sceneDisplayName;
         ExtendClientAreaToDecorationsHint = true;
         ExtendClientAreaTitleBarHeightHint = 36;
         if (options.MeasureDrag)
@@ -2051,6 +2059,10 @@ public sealed partial class MainWindow : Window
         ulong parent = (ulong)window.Handle.ToInt64();
         var launch = new RuntimeLaunch(_options.RuntimePath, _options.Scene, parent, _workDirectory)
         {
+            CatalogPath = _options.CatalogPath,
+            SceneGuid = _options.SceneGuid,
+            CatalogSourcePath = _options.CatalogSourcePath,
+            AssetsRoot = _options.AssetsRoot,
             RenderPath = _options.RenderPath,
             AssetBuildProfile = _options.AssetBuildProfile, AssetGeneration = _options.AssetGeneration,
             AllowSceneSaveAs = _options.AllowSceneSaveAs,
@@ -2571,7 +2583,7 @@ public sealed partial class MainWindow : Window
             PickRay ray = CameraConvention.RayThroughNdc(matrices, _options.PickNdc.X, _options.PickNdc.Y);
             var request = new OverlayMeasureRequest(pose, ray, _options.OverlayEntity, _options.OverlaySends, _options.OverlayPhasePairs,
                                                     _options.OverlayPhaseSeconds);
-            string label = string.Format(CultureInfo.InvariantCulture, "{0} viewport {1}x{2} {3}", _options.Scene, window.Width, window.Height,
+            string label = string.Format(CultureInfo.InvariantCulture, "{0} viewport {1}x{2} {3}", _sceneDisplayName, window.Width, window.Height,
                                          _options.OverlayEntity is EntityGuid e
                                              ? "entity " + e
                                              : string.Format(CultureInfo.InvariantCulture, "pick ndc {0:F2},{1:F2}", _options.PickNdc.X, _options.PickNdc.Y));
@@ -2612,7 +2624,7 @@ public sealed partial class MainWindow : Window
     private void WriteDragReport()
     {
         if (_recorder is null || _recorder.Drags == 0) return;
-        DragReport report = _recorder.Report(_options.Scene + (_options.AttachSession is null ? " embedded" : " control"));
+        DragReport report = _recorder.Report(_sceneDisplayName + (_options.AttachSession is null ? " embedded" : " control"));
         string path = DragReportFile.Write(_workDirectory, report);
         _log.Write("drag report " + report);
         _log.Write("drag report written to " + path);
@@ -5868,7 +5880,7 @@ public sealed partial class MainWindow : Window
         _savedBuildResult.Text = $"{report.Phase}: {report.Detail}\nScene: {input.Name}\n" +
             $"Visual Studio 18 2026 · x64 · Debug\nManaged root: {input.ManagedRoot ?? "(none)"}\n" +
             $"Build directory: {report.Directory}\nLog: {(report.Log.Length == 0 ? "(unavailable)" : report.Log)}" +
-            (report.Result is { } built ? "\nRuntime: " + built.Executable : "");
+            (report.Result is { } built ? "\nCatalog: " + built.Catalog : "");
     }
 
     private async Task BuildSelectedSavedScene()
@@ -5909,9 +5921,9 @@ public sealed partial class MainWindow : Window
         Process? child = null;
         try
         {
-            var opened = await Task.Run(() => workspace.Open(result, _options.SavedSceneAppHost!, recent,
+            var opened = await Task.Run(() => workspace.Open(result, _options.SavedSceneAppHost!, _options.RuntimePath, recent,
                 allowPrefabRegistration: _options.AllowPrefabRegistration, projectAssets: _options.ProjectAssets,
-                renderPath: _options.RenderPath));
+                renderPath: _options.RenderPath, enableRenderDoc: _renderDocEnabled));
             child = opened.Child;
             if (opened.Refusal is { } refusal)
             {
@@ -8648,6 +8660,14 @@ public sealed partial class MainWindow : Window
         bool draft = _sceneInput is not null || _batchDraft is not null || _postProcessingDraft is not null ||
             _leaveInput is not null && !_leaveInputStale;
         bool dirty = state.State?.Dirty == true;
+        if (_activeSavedScene is null && _options.Scene is null &&
+            SceneNameFromSource(state.State?.Source) is { } resolvedName && resolvedName != _sceneDisplayName)
+        {
+            _sceneDisplayName = resolvedName;
+            Title = "Atlantis Editor · " + _sceneDisplayName;
+            ShowWorkspaceSceneName(_sceneDisplayName);
+            _activeWorkspaceScene.Text = "Current scene: " + _sceneDisplayName;
+        }
         UpdateTitleDirtyIndicator(dirty);
         _statusDirtyDot.IsVisible = dirty || draft || _draftProtection.Stale is not null || _postProcessingStale is not null;
         _documentLine.Text = state.Title + (draft ? " · Unsubmitted input" : "") +
@@ -8659,6 +8679,27 @@ public sealed partial class MainWindow : Window
             state.Diagnostic is null && _worker?.LeaveEditingAvailable == true;
         ToolTip.SetTip(_reopen, state.Availability == DocumentAvailability.Legacy ? state.Diagnostic : "Ctrl+Shift+R");
         if (_savedWorkspace is not null) UpdateSavedSceneButtons();
+    }
+
+    private static string InitialSceneDisplayName(EditorOptions options)
+    {
+        if (!string.IsNullOrEmpty(options.Scene)) return options.Scene;
+        if (options.SceneGuid is { Length: > 0 } guid)
+            return guid.Length >= 8 ? guid[..8] : guid;
+        return "integrated_showcase_demo";
+    }
+
+    private static string? SceneNameFromSource(string? sourcePath)
+    {
+        if (string.IsNullOrWhiteSpace(sourcePath)) return null;
+        string file = Path.GetFileName(sourcePath);
+        string? parent = Path.GetFileName(Path.GetDirectoryName(sourcePath));
+        if (string.Equals(file, "scene.scene.txt", StringComparison.OrdinalIgnoreCase) &&
+            parent is { Length: > 5 } && parent.StartsWith("save_", StringComparison.Ordinal))
+            return parent[5..];
+        if (file.EndsWith(".scene.txt", StringComparison.OrdinalIgnoreCase) && file.Length > ".scene.txt".Length)
+            return file[..^".scene.txt".Length];
+        return Path.GetFileNameWithoutExtension(file) is { Length: > 0 } stem ? stem : null;
     }
 
     private SceneInput CaptureInput(TextBox box, string key, TypeId? component, FieldId? field, string text) =>

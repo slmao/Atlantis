@@ -1,9 +1,10 @@
 # ADR 0235: Runtime Dynamic Catalog & Scene Loading and Asset-Only Saved Scene Builds
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-13
 - **Deciders:** slmao
-- **Related Spec:** [Spec 0194](../specs/0194-runtime-dynamic-catalog-and-scene-loading.md) (`Draft`)
+- **Acceptance:** Accepted via joint design review [PR #555](https://github.com/slmao/Atlantis/pull/555) (`f36fa7ae`)
+- **Related Spec:** [Spec 0194](../specs/0194-runtime-dynamic-catalog-and-scene-loading.md) (`Approved`)
 - **Related ADR(s):**
   - Extends [ADR-0076](0076-runtime-sample-scene-selection-boundary.md) D1 (`atlantis_runtime` CLI boundary; strictly preserves D2–D4)
   - Amends [ADR-0150](0150-local-saved-scene-build-launch.md), [ADR-0172](0172-saved-scene-build-receipts.md), [ADR-0174](0174-saved-scene-build-cleanup-ownership.md), and [ADR-0202](0202-editor-owned-scene-handoff.md) (Saved Scenes build product moves from per-attempt `atlantis_runtime.exe` to per-attempt cooked catalog + Editor's existing Runtime)

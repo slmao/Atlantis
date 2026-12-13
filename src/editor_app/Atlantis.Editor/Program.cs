@@ -43,11 +43,23 @@ namespace Atlantis.Editor;
 
 public static class Program
 {
-    [STAThread]
-    public static int Main(string[] args)
+    internal sealed record ParsedArgs(
+        EditorOptions? Options,
+        string? Error,
+        string? OutPath = null,
+        string? SessionPath = null,
+        int MeasureFrames = 0,
+        bool Smoke = false,
+        bool MeasureEdit = false,
+        string SceneName = "integrated_showcase_demo",
+        string RuntimePath = "");
+
+    internal static ParsedArgs ParseArgs(string[] args, string? defaultRuntime = null, string? processPath = null)
     {
-        string? runtime = Environment.GetEnvironmentVariable("ATLANTIS_RUNTIME");
+        string? runtime = defaultRuntime;
         string scene = "integrated_showcase_demo";
+        bool sceneExplicit = false;
+        string? catalog = null, sceneGuid = null, catalogSource = null, assetsRoot = null;
         string? outPath = null;
         string? sessionPath = null;
         string? assetBuildProfile = null, assetGeneration = null;
@@ -72,18 +84,50 @@ public static class Program
         (float X, float Y) pickNdc = (0.0f, 0.0f);
         (int Width, int Height)? viewport = null;
         Atlantis.Gameplay.EntityGuid? overlayEntity = null;
+        ParsedArgs Err(string why) => new(null, why);
         for (int i = 0; i < args.Length; ++i)
         {
             string arg = args[i];
-            string Next() => i + 1 < args.Length ? args[++i] : throw new ArgumentException(arg + " requires a value");
+            string? TryNext() => i + 1 < args.Length ? args[++i] : null;
+            string Next() => TryNext() ?? throw new ArgumentException(arg + " requires a value");
             switch (arg)
             {
                 case "--runtime": runtime = Next(); break;
-                case "--scene": scene = Next(); break;
+                case "--scene":
+                    if (sceneExplicit) return Err("--scene supplied more than once");
+                    if (TryNext() is not { Length: > 0 } sceneVal) return Err("--scene requires a value");
+                    scene = sceneVal;
+                    sceneExplicit = true;
+                    break;
+                case "--catalog":
+                    if (catalog is not null) return Err("--catalog supplied more than once");
+                    if (TryNext() is not { Length: > 0 } catVal || catVal.StartsWith("--", StringComparison.Ordinal))
+                        return Err("--catalog requires a path");
+                    catalog = catVal;
+                    break;
+                case "--scene-guid":
+                    if (sceneGuid is not null) return Err("--scene-guid supplied more than once");
+                    if (TryNext() is not { Length: > 0 } guidVal ||
+                        !Atlantis.Gameplay.AssetGuid.TryParse(guidVal, out var parsedSceneGuid) || parsedSceneGuid.IsNil)
+                        return Err("--scene-guid requires a non-nil canonical GUID");
+                    sceneGuid = parsedSceneGuid.ToString();
+                    break;
+                case "--catalog-source":
+                    if (catalogSource is not null) return Err("--catalog-source supplied more than once");
+                    if (TryNext() is not { Length: > 0 } srcVal || srcVal.StartsWith("--", StringComparison.Ordinal))
+                        return Err("--catalog-source requires a path");
+                    catalogSource = srcVal;
+                    break;
+                case "--assets-root":
+                    if (assetsRoot is not null) return Err("--assets-root supplied more than once");
+                    if (TryNext() is not { Length: > 0 } rootVal || rootVal.StartsWith("--", StringComparison.Ordinal))
+                        return Err("--assets-root requires a directory path");
+                    assetsRoot = rootVal;
+                    break;
                 case "--render-path":
-                    if (renderPath is not null || i + 1 >= args.Length) return Usage("--render-path accepts one value");
+                    if (renderPath is not null || i + 1 >= args.Length) return Err("--render-path accepts one value");
                     renderPath = Next();
-                    if (renderPath is not ("forward" or "deferred")) return Usage("--render-path accepts forward or deferred");
+                    if (renderPath is not ("forward" or "deferred")) return Err("--render-path accepts forward or deferred");
                     break;
                 case "--allow-scene-save-as": allowSceneSaveAs = true; break;
                 case "--project-assets": projectAssets = true; break;
@@ -122,62 +166,75 @@ public static class Program
                                 int.Parse(wh[1], System.Globalization.CultureInfo.InvariantCulture));
                     break;
                 }
-                default: return Usage("unknown argument " + arg);
+                default: return Err("unknown argument " + arg);
             }
         }
 
+        bool hasDynamicCatalog = catalog is not null || sceneGuid is not null || catalogSource is not null || assetsRoot is not null;
+        if (sceneExplicit && (sceneGuid is not null || catalog is not null))
+            return Err("--scene may not be combined with --scene-guid or --catalog");
+        if (catalog is not null && sceneGuid is null)
+            return Err("--catalog requires --scene-guid");
+        if ((catalogSource is not null) != (assetsRoot is not null))
+            return Err("--catalog-source and --assets-root must be supplied together");
+        if ((catalogSource is not null || assetsRoot is not null) && catalog is null)
+            return Err("--catalog-source and --assets-root require --catalog");
+        if (hasDynamicCatalog && (attach is not null || smoke || measureEdit || measureDrag || measureOverlay || measureFrames > 0))
+            return Err("--catalog and --scene-guid require an ordinary Editor-owned Runtime launch");
+        if (catalog is not null && (assetBuildProfile is not null || assetGeneration is not null))
+            return Err("--catalog may not be combined with --asset-build-profile or --asset-generation");
+        if (catalog is not null && catalogSource is null && (allowSceneSaveAs || allowPrefabRegistration || projectAssets))
+            return Err("--allow-scene-save-as, --allow-prefab-registration and --project-assets with --catalog require both --catalog-source and --assets-root");
+
         if (renderPath is not null && (attach is not null || smoke || measureEdit || measureFrames > 0))
-            return Usage("--render-path requires an Editor-owned Runtime");
+            return Err("--render-path requires an Editor-owned Runtime");
         if (assetGeneration is not null && (assetBuildProfile is null ||
             !Atlantis.Gameplay.AssetGuid.TryParse(assetGeneration, out var generation) || generation.IsNil))
-            return Usage("--asset-generation requires a canonical GUID and --asset-build-profile");
+            return Err("--asset-generation requires a canonical GUID and --asset-build-profile");
         if (assetBuildProfile is not null && (smoke || measureEdit || measureDrag || measureOverlay || measureFrames > 0))
-            return Usage("--asset-build-profile is for the ordinary editor launch");
+            return Err("--asset-build-profile is for the ordinary editor launch");
         if (allowSceneSaveAs && (smoke || measureEdit || measureDrag || measureOverlay || measureFrames > 0))
-            return Usage("--allow-scene-save-as is for the ordinary editor launch");
+            return Err("--allow-scene-save-as is for the ordinary editor launch");
         if (projectAssets && (attach is not null || smoke || measureEdit || measureDrag || measureOverlay || measureFrames > 0))
-        {
-            Console.Error.WriteLine("--project-assets requires an ordinary Editor-owned Runtime.");
-            return 2;
-        }
+            return Err("--project-assets requires an ordinary Editor-owned Runtime.");
         if (allowPrefabRegistration && (attach is not null || smoke || measureEdit || measureDrag || measureOverlay || measureFrames > 0))
-            return Usage("--allow-prefab-registration requires an ordinary owned Runtime launch");
+            return Err("--allow-prefab-registration requires an ordinary owned Runtime launch");
         if (enableRenderDoc && (attach is not null || smoke || measureEdit || measureDrag || measureOverlay || measureFrames > 0))
-            return Usage("--renderdoc requires an ordinary Editor-owned Runtime launch");
+            return Err("--renderdoc requires an ordinary Editor-owned Runtime launch");
         if (savedCheckout is not null || savedCMake is not null)
         {
             if (savedCheckout is null || savedCMake is null)
-                return Usage("saved scene builds require both --saved-scene-checkout and --saved-scene-cmake");
+                return Err("saved scene builds require both --saved-scene-checkout and --saved-scene-cmake");
             if (!OperatingSystem.IsWindows() || smoke || measureEdit || measureDrag || measureOverlay ||
-                measureFrames > 0 || attach is not null || scene == "saved_scene")
-                return Usage("saved scene builds require the ordinary Windows launcher on a scene other than saved_scene");
-            if (!string.Equals(Path.GetFileNameWithoutExtension(Environment.ProcessPath), "Atlantis.Editor", StringComparison.OrdinalIgnoreCase))
-                return Usage("saved scene builds require the Atlantis.Editor.exe apphost");
+                measureFrames > 0 || attach is not null || scene == "saved_scene" || catalog is not null)
+                return Err("saved scene builds require the ordinary Windows launcher on a scene other than saved_scene or --catalog");
+            if (!string.Equals(Path.GetFileNameWithoutExtension(processPath), "Atlantis.Editor", StringComparison.OrdinalIgnoreCase))
+                return Err("saved scene builds require the Atlantis.Editor.exe apphost");
             try
             {
                 savedCheckout = SavedSceneWorkspace.CheckoutPath(savedCheckout);
                 savedCMake = SavedSceneWorkspace.CMakePath(savedCMake);
             }
-            catch (Exception e) when (SavedSceneWorkspace.IsLocalFailure(e)) { return Usage(e.Message); }
+            catch (Exception e) when (SavedSceneWorkspace.IsLocalFailure(e)) { return Err(e.Message); }
         }
         if (measureFrames > 0)
         {
-            if (sessionPath is null) return Usage("--measure-frames needs --session <session file>");
-            using RemoteSession session = RemoteSession.Connect(SessionFile.Read(sessionPath));
-            FrameTimes times = FrameSampler.Measure(session.Control, measureFrames,
-                                                    Path.Combine(Path.GetTempPath(), "atlantis_editor_measure.png"));
-            return Write(outPath, times.ToJson()) ? 0 : 1;
+            if (sessionPath is null) return Err("--measure-frames needs --session <session file>");
+            return new(null, null, outPath, sessionPath, measureFrames);
         }
-        if ((attach is not null || drive > 0) && !measureDrag) return Usage("--attach and --drive need --measure-drag");
-        if (exitAfter && !measureDrag && !measureOverlay) return Usage("--exit-after needs --measure-drag or --measure-overlay");
-        if (measureDrag && measureOverlay) return Usage("--measure-drag and --measure-overlay are separate runs");
-        if (attach is null && runtime is null) return Usage("pass --runtime <atlantis_runtime.exe> or set ATLANTIS_RUNTIME");
+        if ((attach is not null || drive > 0) && !measureDrag) return Err("--attach and --drive need --measure-drag");
+        if (exitAfter && !measureDrag && !measureOverlay) return Err("--exit-after needs --measure-drag or --measure-overlay");
+        if (measureDrag && measureOverlay) return Err("--measure-drag and --measure-overlay are separate runs");
+        if (attach is null && runtime is null) return Err("pass --runtime <atlantis_runtime.exe> or set ATLANTIS_RUNTIME");
         runtime = runtime is null ? "" : Path.GetFullPath(runtime);
-        if (smoke) return Smoke.Run(runtime, scene, outPath);
-        if (measureEdit) return EditMeasurement.Run(runtime, scene, outPath);  // Plan 0068 M4 (P6)
+        if (smoke || measureEdit) return new(null, null, outPath, sessionPath, 0, smoke, measureEdit, scene, runtime);
 
-        var options = new EditorOptions(runtime, scene)
+        var options = new EditorOptions(runtime, sceneGuid is null ? scene : null)
         {
+            CatalogPath = catalog is null ? null : Path.GetFullPath(catalog),
+            SceneGuid = sceneGuid,
+            CatalogSourcePath = catalogSource is null ? null : Path.GetFullPath(catalogSource),
+            AssetsRoot = assetsRoot is null ? null : Path.GetFullPath(assetsRoot),
             RenderPath = renderPath,
             AssetBuildProfile = assetBuildProfile is null ? null : Path.GetFullPath(assetBuildProfile),
             AssetGeneration = assetGeneration,
@@ -187,7 +244,7 @@ public static class Program
             EnableRenderDoc = enableRenderDoc,
             SavedSceneCheckout = savedCheckout,
             SavedSceneCMake = savedCMake,
-            SavedSceneAppHost = savedCheckout is null ? null : Environment.ProcessPath,
+            SavedSceneAppHost = savedCheckout is null ? null : processPath,
             MeasureDrag = measureDrag,
             AttachSession = attach is null ? null : Path.GetFullPath(attach),
             DriveDrags = drive,
@@ -201,7 +258,33 @@ public static class Program
             OverlayEntity = overlayEntity,
             ViewportSize = viewport,
         };
-        return AppBuilder.Configure(() => new EditorApplication(options))
+        return new(options, null, outPath, sessionPath, 0, false, false, scene, runtime);
+    }
+
+    [STAThread]
+    public static int Main(string[] args)
+    {
+        ParsedArgs parsed;
+        try
+        {
+            parsed = ParseArgs(args, Environment.GetEnvironmentVariable("ATLANTIS_RUNTIME"), Environment.ProcessPath);
+        }
+        catch (ArgumentException e)
+        {
+            return Usage(e.Message);
+        }
+        if (parsed.Error is string error) return Usage(error);
+        if (parsed.MeasureFrames > 0)
+        {
+            using RemoteSession session = RemoteSession.Connect(SessionFile.Read(parsed.SessionPath!));
+            FrameTimes times = FrameSampler.Measure(session.Control, parsed.MeasureFrames,
+                                                    Path.Combine(Path.GetTempPath(), "atlantis_editor_measure.png"));
+            return Write(parsed.OutPath, times.ToJson()) ? 0 : 1;
+        }
+        if (parsed.Smoke) return Smoke.Run(parsed.RuntimePath, parsed.SceneName, parsed.OutPath);
+        if (parsed.MeasureEdit) return EditMeasurement.Run(parsed.RuntimePath, parsed.SceneName, parsed.OutPath);  // Plan 0068 M4 (P6)
+
+        return AppBuilder.Configure(() => new EditorApplication(parsed.Options!))
             .UsePlatformDetect()
             .StartWithClassicDesktopLifetime(args);
     }
@@ -210,7 +293,8 @@ public static class Program
     {
         Console.Error.WriteLine("Atlantis.Editor: " + why);
         Console.Error.WriteLine(
-            "usage: Atlantis.Editor [--runtime <exe>] [--scene <name>] [--render-path forward|deferred] [--renderdoc] [--asset-build-profile <file> [--asset-generation <guid>]] [--allow-scene-save-as]\n" +
+            "usage: Atlantis.Editor [--runtime <exe>] [--scene <name> | --scene-guid <guid> | --catalog <path> --scene-guid <guid> [--catalog-source <path> --assets-root <dir>]]\n" +
+            "                       [--render-path forward|deferred] [--renderdoc] [--asset-build-profile <file> [--asset-generation <guid>]] [--allow-scene-save-as]\n" +
             "                       [--saved-scene-checkout <absolute path> --saved-scene-cmake <absolute exe>]\n" +
             "       Atlantis.Editor --smoke [--runtime <exe>] [--scene <name>] [--out <file>]\n" +
             "       Atlantis.Editor --measure-edit [--runtime <exe>] [--scene <name>] [--out <file>]\n" +

@@ -14,14 +14,13 @@ namespace Atlantis.Editor;
 
 internal sealed record SavedSceneEvidence(string Scene, string Assets, string Configuration);
 internal sealed record SavedSceneBuildReceipt(int Version, string Checkout, SavedSceneBuild Build,
-    SavedSceneEvidence Inputs, string ConfiguredInputs, string Outputs);
+    SavedSceneEvidence Inputs, string ConfiguredInputs, string Outputs, bool CleanupTracked = false);
 internal sealed record SavedSceneEligibility(SavedSceneBuild? Build, string Detail, SavedSceneIdentity? Identity = null);
 
 // Private to the local developer launcher. The receipt supplies evidence, never launch authority.
 internal sealed class SavedSceneReceiptStore(string root, string attempts, string checkout)
 {
-    internal const int Version = 1;
-    internal const int CleanupVersion = 2;
+    internal const int CatalogVersion = 3;
     private const int MaxReceiptBytes = 16 * 1024;
     internal sealed record SlotState(string Attempt, SavedSceneBuildReceipt? Receipt);
     internal static string Scope(string checkout) => Convert.ToHexString(
@@ -106,10 +105,14 @@ internal sealed class SavedSceneReceiptStore(string root, string attempts, strin
         if (Path.GetDirectoryName(attempt) != attempts || leaf.Length != 16 || !leaf.All(Uri.IsHexDigit))
             throw new IOException("The recorded attempt is outside the local build area.");
         if (state.Receipt is not { } receipt) return state;
-        if (receipt.Version is not (Version or CleanupVersion) || receipt.Checkout != checkout || receipt.Inputs is null ||
-            receipt.Build is not { Recorded: true, Input: not null, Files: not null, Directory: not null, Executable: not null } build ||
+        if (receipt.Version != CatalogVersion || receipt.Checkout != checkout || receipt.Inputs is null ||
+            receipt.Build is not { Recorded: true, Input: not null, Files: not null, Directory: not null,
+                                   Catalog: not null, CatalogSource: not null, SceneGuid: not null,
+                                   CatalogFingerprint: not null } build ||
             string.IsNullOrWhiteSpace(receipt.ConfiguredInputs) || string.IsNullOrWhiteSpace(receipt.Outputs))
             throw new IOException("The recorded build receipt has an unsupported version, checkout or shape.");
+        if (!Atlantis.Gameplay.AssetGuid.TryParse(build.SceneGuid, out var parsedGuid) || parsedGuid.IsNil)
+            throw new IOException("The recorded build receipt has an invalid scene GUID.");
         if (build.Directory != attempt) throw new IOException("The completed build does not match the current attempt.");
         return state;
     }
@@ -263,7 +266,7 @@ internal sealed class SavedSceneBuildEvidence(string checkout, string cmake)
         foreach (string leaf in ProjectFiles) inventory.File(Path.Combine(checkout, leaf));
         var tools = CurrentTools();
         inventory.Add(SavedSceneWorkspace.Generator);
-        inventory.Add("x64;Debug;atlantis_runtime");
+        inventory.Add("x64;Debug;atlantis_asset_catalog");
         inventory.Add(tools.VisualStudioVersion);
         foreach (string key in EnvironmentInputs) { inventory.Add(key); inventory.Add(Environment.GetEnvironmentVariable(key)); }
         inventory.File(cmake);
@@ -379,17 +382,16 @@ internal sealed class SavedSceneBuildEvidence(string checkout, string cmake)
         return inventory.Digest();
     }
 
-    internal static string Outputs(string attempt, string executable, CancellationToken cancellation = default)
+    internal static string Outputs(string attempt, SavedSceneInput input, string catalog, string catalogSource,
+        string sceneGuid, CancellationToken cancellation = default)
     {
         using var inventory = new Inventory(cancellation);
-        if (!SamePath(executable, SavedSceneWorkspace.ResolveExecutable(attempt)))
-            throw new IOException("The resolved Debug Runtime path changed.");
-        inventory.File(executable);
-        foreach (string dll in Directory.EnumerateFiles(Path.GetDirectoryName(executable)!, "*.dll").Order(StringComparer.Ordinal))
-            inventory.File(dll);
-        inventory.File(Path.Combine(attempt, "asset_catalog.txt"));
+        var resolved = SavedSceneWorkspace.ResolveCatalogOutputs(attempt, input, sceneGuid);
+        if (!SamePath(catalog, resolved.Catalog) || !SamePath(catalogSource, resolved.CatalogSource))
+            throw new IOException("The resolved cooked catalog output paths changed.");
+        inventory.File(catalog);
+        inventory.File(catalogSource);
         inventory.Tree(Path.Combine(attempt, "assets"));
-        inventory.Tree(Path.Combine(attempt, "shaders"));
         foreach (string imported in Directory.EnumerateDirectories(attempt, "managed_*").Order(StringComparer.Ordinal))
             inventory.Tree(imported);
         string bistro = Path.Combine(attempt, "bistro");

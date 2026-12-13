@@ -140,7 +140,7 @@ public sealed partial class MainWindow
         {
             viewport = _viewport.Stage();
             var handle = (ulong)viewport.Handle.ToInt64();
-            launch = await Task.Run(() => workspace.StartHere(intent.Build, intent.Recent, handle,
+            launch = await Task.Run(() => workspace.StartHere(intent.Build, intent.Recent, _options.RuntimePath, handle,
                 _options.ProjectAssets, _options.AllowPrefabRegistration, cancellation.Token, _options.RenderPath,
                 _renderDocEnabled));
             _stagedRuntime = launch.Runtime;
@@ -229,6 +229,7 @@ public sealed partial class MainWindow
         _runtime = candidate.Launch.Runtime;
         _activeBuildPin = candidate.Launch.Pin;
         _activeSavedScene = intent.Identity;
+        _sceneDisplayName = intent.Identity.Name;
         Title = "Atlantis Editor · " + intent.Identity.Name;
         ShowWorkspaceSceneName(intent.Identity.Name);
         _activeWorkspaceScene.Text = "Current scene: " + intent.Identity.Name;

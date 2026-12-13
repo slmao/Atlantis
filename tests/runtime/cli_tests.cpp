@@ -1008,3 +1008,118 @@ TEST_CASE("Render path is a scene or benchmark launch request", "[runtime][cli][
   requireError(parse({"--gate", "--render-path", "forward"}), "requires scene or benchmark");
   requireError(parse({"--canary", "--render-path", "deferred"}), "requires scene or benchmark");
 }
+
+// Spec 0194 R1 / ADR-0235 D1/D2: dynamic catalog & scene GUID flags, read-only
+// default on external catalogs, paired source opt-in, and mutual exclusions.
+TEST_CASE("parseCommandLine(): dynamic --catalog, --scene-guid, and paired authoring sources",
+          "[runtime][cli][dynamic_catalog]") {
+  const auto whitelist = makeFixtureWhitelist();
+  const auto parse = [&](std::initializer_list<std::string_view> args) {
+    FakeArgv argv(args);
+    return parseCommandLine(argv.argc(), argv.argv(), whitelist);
+  };
+  constexpr std::string_view kGuidText = "19400000-1940-4940-8940-000000000001";
+  const auto kGuid = atlantis::asset_system::parseAssetGuid(kGuidText).value();
+
+  // Default run leaves dynamic fields unset.
+  const auto plain = parse({});
+  CHECK_FALSE(plain.catalogPath.has_value());
+  CHECK_FALSE(plain.sceneGuid.has_value());
+  CHECK_FALSE(plain.catalogSourcePath.has_value());
+  CHECK_FALSE(plain.assetsRootPath.has_value());
+
+  // --scene-guid alone selects that GUID against the active default/profile catalog.
+  const auto guidOnly = parse({"--scene-guid", kGuidText, "--listen", "0", "--render-path", "deferred"});
+  REQUIRE(guidOnly.outcome == CommandLineOutcome::RunScene);
+  REQUIRE(guidOnly.selectedScene.has_value());
+  CHECK(guidOnly.selectedScene->sceneAsset == kGuid);
+  CHECK_FALSE(guidOnly.selectedScene->disableEnvironmentLight);
+  CHECK(guidOnly.sceneGuid == kGuid);
+  CHECK_FALSE(guidOnly.catalogPath.has_value());
+  CHECK(guidOnly.listenPort == std::optional<std::uint16_t>{std::uint16_t{0}});
+  CHECK(guidOnly.renderPath == atlantis::runtime::RenderPath::Deferred);
+
+  // --catalog + --scene-guid (read-only external catalog).
+  const auto externalReadOnly =
+      parse({"--catalog", "D:/ext/asset_catalog.txt", "--scene-guid", kGuidText, "--listen", "0", "--parent-window",
+             "42"});
+  REQUIRE(externalReadOnly.outcome == CommandLineOutcome::RunScene);
+  REQUIRE(externalReadOnly.selectedScene.has_value());
+  CHECK(externalReadOnly.selectedScene->sceneAsset == kGuid);
+  CHECK(externalReadOnly.catalogPath == std::optional<std::string>{"D:/ext/asset_catalog.txt"});
+  CHECK(externalReadOnly.sceneGuid == kGuid);
+  CHECK_FALSE(externalReadOnly.catalogSourcePath.has_value());
+  CHECK_FALSE(externalReadOnly.assetsRootPath.has_value());
+  CHECK(externalReadOnly.parentWindow == std::optional<std::uint64_t>{42});
+
+  // --catalog + --scene-guid + paired --catalog-source + --assets-root + write/project flags.
+  const auto externalPaired =
+      parse({"--catalog", "D:/ext/asset_catalog.txt", "--scene-guid", kGuidText, "--catalog-source",
+             "D:/ext/assets/saved-catalog-source.txt", "--assets-root", "D:/repo/assets", "--allow-scene-save-as",
+             "--allow-prefab-registration", "--project-assets", "--exec", "-"});
+  REQUIRE(externalPaired.outcome == CommandLineOutcome::RunScene);
+  CHECK(externalPaired.catalogPath == std::optional<std::string>{"D:/ext/asset_catalog.txt"});
+  CHECK(externalPaired.sceneGuid == kGuid);
+  CHECK(externalPaired.catalogSourcePath == std::optional<std::string>{"D:/ext/assets/saved-catalog-source.txt"});
+  CHECK(externalPaired.assetsRootPath == std::optional<std::string>{"D:/repo/assets"});
+  CHECK(externalPaired.allowSceneSaveAs);
+  CHECK(externalPaired.allowPrefabRegistration);
+  CHECK(externalPaired.projectAssets);
+  CHECK(externalPaired.execScript == std::optional<std::string>{"-"});
+
+  // --help documents the dynamic flags.
+  const auto help = parse({"--help"});
+  REQUIRE(help.outcome == CommandLineOutcome::PrintUsageAndExit);
+  CHECK(help.message.find("--catalog") != std::string::npos);
+  CHECK(help.message.find("--scene-guid") != std::string::npos);
+  CHECK(help.message.find("--catalog-source") != std::string::npos);
+  CHECK(help.message.find("--assets-root") != std::string::npos);
+
+  // Missing, malformed, nil, or duplicated values.
+  requireError(parse({"--catalog"}), "--catalog requires a path");
+  requireError(parse({"--catalog", "--scene-guid", kGuidText}), "--catalog requires a path");
+  requireError(parse({"--catalog", "a", "--catalog", "b", "--scene-guid", kGuidText}), "--catalog supplied more than once");
+  requireError(parse({"--scene-guid"}), "--scene-guid requires a non-nil canonical GUID");
+  requireError(parse({"--scene-guid", "not-a-guid"}), "--scene-guid requires a non-nil canonical GUID");
+  requireError(parse({"--scene-guid", "00000000-0000-0000-0000-000000000000"}),
+               "--scene-guid requires a non-nil canonical GUID");
+  requireError(parse({"--scene-guid", kGuidText, "--scene-guid", kGuidText}), "--scene-guid supplied more than once");
+  requireError(parse({"--catalog-source"}), "--catalog-source requires a path");
+  requireError(parse({"--assets-root"}), "--assets-root requires a directory path");
+  requireError(parse({"--catalog", "a", "--scene-guid", kGuidText, "--catalog-source", "s1", "--catalog-source", "s2",
+                      "--assets-root", "r"}),
+               "--catalog-source supplied more than once");
+  requireError(parse({"--catalog", "a", "--scene-guid", kGuidText, "--catalog-source", "s", "--assets-root", "r1",
+                      "--assets-root", "r2"}),
+               "--assets-root supplied more than once");
+
+  // Pairing & mutual exclusions.
+  requireError(parse({"--catalog", "D:/ext/asset_catalog.txt"}), "--catalog requires --scene-guid");
+  requireError(parse({"--scene", "integrated_showcase_demo", "--scene-guid", kGuidText}),
+               "--scene may not be combined with --scene-guid or --catalog");
+  requireError(parse({"--scene", "integrated_showcase_demo", "--catalog", "a", "--scene-guid", kGuidText}),
+               "--scene may not be combined with --scene-guid or --catalog");
+  requireError(parse({"--catalog", "a", "--scene-guid", kGuidText, "--asset-build-profile", "p.json"}),
+               "--catalog may not be combined with --asset-build-profile or --asset-generation");
+  requireError(parse({"--catalog", "a", "--scene-guid", kGuidText, "--catalog-source", "s"}),
+               "--catalog-source and --assets-root must be supplied together");
+  requireError(parse({"--catalog", "a", "--scene-guid", kGuidText, "--assets-root", "r"}),
+               "--catalog-source and --assets-root must be supplied together");
+  requireError(parse({"--scene-guid", kGuidText, "--catalog-source", "s", "--assets-root", "r"}),
+               "--catalog-source and --assets-root require --catalog");
+  requireError(parse({"--catalog", "a", "--scene-guid", kGuidText, "--allow-scene-save-as"}),
+               "require both --catalog-source and --assets-root");
+  requireError(parse({"--catalog", "a", "--scene-guid", kGuidText, "--allow-prefab-registration"}),
+               "require both --catalog-source and --assets-root");
+  requireError(parse({"--catalog", "a", "--scene-guid", kGuidText, "--project-assets"}),
+               "require both --catalog-source and --assets-root");
+  requireError(parse({"--help", "--scene-guid", kGuidText}), "may not be combined with --help or --list-scenes");
+  requireError(parse({"--list-scenes", "--catalog", "a", "--scene-guid", kGuidText}),
+               "may not be combined with --help or --list-scenes");
+  requireError(parse({"--benchmark", "integrated_showcase_demo", "--catalog", "a", "--scene-guid", kGuidText}),
+               "may not be combined with --benchmark, --gate or --canary");
+  requireError(parse({"--gate", "--scene-guid", kGuidText}),
+               "may not be combined with --benchmark, --gate or --canary");
+  requireError(parse({"--canary", "--scene-guid", kGuidText}),
+               "may not be combined with --benchmark, --gate or --canary");
+}

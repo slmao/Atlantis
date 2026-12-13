@@ -1004,7 +1004,7 @@ public static partial class Program
                     string candidate = Path.Combine(directory, "runtime.session.json");
                     if (!File.Exists(log) || !File.Exists(candidate)) continue;
                     using var reader = new StreamReader(new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
-                    if (reader.ReadLine()?.StartsWith("# " + artifact.Executable + " ", StringComparison.OrdinalIgnoreCase) != true) continue;
+                    if (reader.ReadLine()?.Contains("--catalog " + artifact.Catalog, StringComparison.OrdinalIgnoreCase) != true) continue;
                     sessionPath = candidate;
                     return true;
                 }
@@ -1020,7 +1020,7 @@ public static partial class Program
             var preview = cold.Assets.PreviewMeshMaterial(review.Mesh, review.Copy);
             if (!preview.IsOk) throw new InvalidOperationException("Cold build preview failed: " + preview.Error);
             File.WriteAllBytes(Path.Combine(evidence, "cold-material-preview.png"), preview.Value.PngBytes);
-            File.WriteAllText(Path.Combine(evidence, "cold-source.txt"), source + "\n" + review + "\n" + other + "\n" + artifact.Executable);
+            File.WriteAllText(Path.Combine(evidence, "cold-source.txt"), source + "\n" + review + "\n" + other + "\n" + artifact.Catalog);
             Console.WriteLine("PASS Saved Scenes Build/Open launches the exact saved source with both bindings and a rendered copy preview");
         }
         finally

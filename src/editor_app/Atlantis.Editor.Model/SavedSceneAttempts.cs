@@ -5,8 +5,9 @@ namespace Atlantis.Editor.Model;
 
 public sealed record SavedSceneInput(string Name, string? ManagedRoot);
 public sealed record SavedSceneFiles(string Source, string Catalog);
-public sealed record SavedSceneBuild(SavedSceneInput Input, string Directory, string Executable,
-                                     SavedSceneFiles Files, string ExecutableFingerprint, bool Recorded = false);
+public sealed record SavedSceneBuild(SavedSceneInput Input, string Directory, string Catalog,
+                                     string CatalogSource, string SceneGuid, SavedSceneFiles Files,
+                                     string CatalogFingerprint, bool Recorded = false);
 
 /// <summary>Session-local admission and eligibility. The shell owns filesystem and processes.</summary>
 public sealed class SavedSceneAttempts

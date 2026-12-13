@@ -12,8 +12,12 @@ using Atlantis.Gameplay.Remote;
 
 namespace Atlantis.Editor;
 
-public sealed record RuntimeLaunch(string RuntimePath, string Scene, ulong? ParentWindow, string WorkDirectory)
+public sealed record RuntimeLaunch(string RuntimePath, string? Scene, ulong? ParentWindow, string WorkDirectory)
 {
+    public string? CatalogPath { get; init; }
+    public string? SceneGuid { get; init; }
+    public string? CatalogSourcePath { get; init; }
+    public string? AssetsRoot { get; init; }
     public string? RenderPath { get; init; }
     public string? AssetBuildProfile { get; init; }
     public string? AssetGeneration { get; init; }
@@ -54,6 +58,73 @@ public sealed class RuntimeProcess : IDisposable
         return dir;
     }
 
+    internal static string[] BuildArguments(RuntimeLaunch launch, string sessionPath)
+    {
+        if (launch.CatalogPath is not null && launch.SceneGuid is null)
+            throw new ArgumentException("CatalogPath requires SceneGuid.", nameof(launch));
+        if (launch.SceneGuid is not null && !string.IsNullOrEmpty(launch.Scene))
+            throw new ArgumentException("Scene and SceneGuid may not be combined.", nameof(launch));
+        if ((launch.CatalogSourcePath is not null) != (launch.AssetsRoot is not null))
+            throw new ArgumentException("CatalogSourcePath and AssetsRoot must be supplied together.", nameof(launch));
+        if (launch.CatalogSourcePath is not null && launch.CatalogPath is null)
+            throw new ArgumentException("CatalogSourcePath and AssetsRoot require CatalogPath.", nameof(launch));
+        if (launch.CatalogPath is not null && launch.CatalogSourcePath is null &&
+            (launch.AllowSceneSaveAs || launch.AllowPrefabRegistration || launch.ProjectAssets))
+            throw new ArgumentException("Write or project flags with CatalogPath require CatalogSourcePath and AssetsRoot.", nameof(launch));
+
+        var args = new System.Collections.Generic.List<string>(24);
+        if (launch.SceneGuid is string sceneGuid)
+        {
+            if (launch.CatalogPath is string catalog)
+            {
+                args.Add("--catalog");
+                args.Add(catalog);
+            }
+            args.Add("--scene-guid");
+            args.Add(sceneGuid);
+            if (launch.CatalogSourcePath is string catalogSource && launch.AssetsRoot is string assetsRoot)
+            {
+                args.Add("--catalog-source");
+                args.Add(catalogSource);
+                args.Add("--assets-root");
+                args.Add(assetsRoot);
+            }
+        }
+        else
+        {
+            args.Add("--scene");
+            args.Add(string.IsNullOrEmpty(launch.Scene) ? "integrated_showcase_demo" : launch.Scene);
+        }
+        if (launch.RenderPath is string renderPath)
+        {
+            args.Add("--render-path");
+            args.Add(renderPath);
+        }
+        args.Add("--listen");
+        args.Add("0");
+        args.Add("--session-file");
+        args.Add(sessionPath);
+        if (launch.AssetBuildProfile is string profile)
+        {
+            args.Add("--asset-build-profile");
+            args.Add(profile);
+        }
+        if (launch.AssetGeneration is string generation)
+        {
+            args.Add("--asset-generation");
+            args.Add(generation);
+        }
+        if (launch.AllowSceneSaveAs) args.Add("--allow-scene-save-as");
+        if (launch.ProjectAssets) args.Add("--project-assets");
+        if (launch.AllowPrefabRegistration) args.Add("--allow-prefab-registration");
+        if (launch.ParentWindow is ulong parent)
+        {
+            args.Add("--parent-window");
+            args.Add(parent.ToString(CultureInfo.InvariantCulture));
+        }
+        return args.ToArray();
+    }
+
     public static RuntimeProcess Start(RuntimeLaunch launch)
     {
         if (!File.Exists(launch.RuntimePath)) throw new FileNotFoundException("atlantis_runtime not found", launch.RuntimePath);
@@ -66,35 +137,7 @@ public sealed class RuntimeProcess : IDisposable
             RedirectStandardError = true,
             WorkingDirectory = Path.GetDirectoryName(launch.RuntimePath)!,
         };
-        start.ArgumentList.Add("--scene");
-        start.ArgumentList.Add(launch.Scene);
-        if (launch.RenderPath is string renderPath)
-        {
-            start.ArgumentList.Add("--render-path");
-            start.ArgumentList.Add(renderPath);
-        }
-        start.ArgumentList.Add("--listen");
-        start.ArgumentList.Add("0");
-        start.ArgumentList.Add("--session-file");
-        start.ArgumentList.Add(sessionPath);
-        if (launch.AssetBuildProfile is string profile)
-        {
-            start.ArgumentList.Add("--asset-build-profile");
-            start.ArgumentList.Add(profile);
-        }
-        if (launch.AssetGeneration is string generation)
-        {
-            start.ArgumentList.Add("--asset-generation");
-            start.ArgumentList.Add(generation);
-        }
-        if (launch.AllowSceneSaveAs) start.ArgumentList.Add("--allow-scene-save-as");
-        if (launch.ProjectAssets) start.ArgumentList.Add("--project-assets");
-        if (launch.AllowPrefabRegistration) start.ArgumentList.Add("--allow-prefab-registration");
-        if (launch.ParentWindow is ulong parent)
-        {
-            start.ArgumentList.Add("--parent-window");
-            start.ArgumentList.Add(parent.ToString(CultureInfo.InvariantCulture));
-        }
+        foreach (string arg in BuildArguments(launch, sessionPath)) start.ArgumentList.Add(arg);
         if (launch.EnableRenderDoc)
         {
             start.Environment["ENABLE_VULKAN_RENDERDOC_CAPTURE"] = "1";

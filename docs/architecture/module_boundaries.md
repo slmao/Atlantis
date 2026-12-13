@@ -1421,8 +1421,18 @@ The window owns process staging and publication. Each Runtime still owns its
 child window and authoring document. The Editor checks complete existing build
 evidence and the candidate's editable source before replacing its active
 Worker and native parent. At most two verified build proofs are retained in
-one window. The durable receipt remains single-slot. See
-[ADR-0202](../adr/0202-editor-owned-scene-handoff.md).
+one window. The durable receipt remains single-slot. Since
+[Spec 0194](../specs/0194-runtime-dynamic-catalog-and-scene-loading.md)
+([ADR-0235](../adr/0235-runtime-dynamic-catalog-and-scene-loading.md)),
+`atlantis_runtime` and `Atlantis.Editor` accept executable-private
+`--catalog <path>` + `--scene-guid <guid>` (read-only by default; explicit
+paired `--catalog-source <path>` + `--assets-root <dir>` for live authoring and
+write-gated flags), Saved Scenes builds target `--target atlantis_asset_catalog`
+(receipt v3, skipping engine/shader recompilation) and launch/switch on the
+Editor's own `atlantis_runtime.exe`, and cleanup process-use checks verify
+`--catalog` and `--catalog-source` alongside `--runtime`. See
+[ADR-0202](../adr/0202-editor-owned-scene-handoff.md) and
+[ADR-0235](../adr/0235-runtime-dynamic-catalog-and-scene-loading.md).
 
 
 ## Atlantis MCP

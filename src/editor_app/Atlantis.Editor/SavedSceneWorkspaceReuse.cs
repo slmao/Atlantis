@@ -154,7 +154,7 @@ internal sealed partial class SavedSceneWorkspace
         catch (Exception error) when (IsLocalFailure(error)) { return false; }
     }
 
-    internal HereStart StartHere(SavedSceneBuild expected, SavedSceneIdentity? recent, ulong parent,
+    internal HereStart StartHere(SavedSceneBuild expected, SavedSceneIdentity? recent, string runtimePath, ulong parent,
         bool projectAssets, bool allowPrefabRegistration, CancellationToken cancellation, string? renderPath = null,
         bool enableRenderDoc = false)
     {
@@ -166,6 +166,8 @@ internal sealed partial class SavedSceneWorkspace
         if (verified.Build is null) throw new IOException(verified.Detail);
         var identity = ReadSceneIdentity(expected.Input.Name, expected.Files.Catalog);
         if (recent is not null && recent != identity) throw new IOException("This location now contains a different scene.");
+        if (!string.Equals(identity.Scene.ToString("D"), expected.SceneGuid, StringComparison.OrdinalIgnoreCase))
+            throw new IOException("This location now contains a different scene.");
         var source = Path.Combine(Unit(identity.Name), SourceLeaf);
         var pin = PinAttempt(expected.Directory);
         try
@@ -174,8 +176,12 @@ internal sealed partial class SavedSceneWorkspace
                 throw new IOException("The target or its build changed before opening. Build again.");
             cancellation.ThrowIfCancellationRequested();
             Retain(receipt, identity);
-            var runtime = RuntimeProcess.Start(new(expected.Executable, "saved_scene", parent, RuntimeProcess.NewWorkDirectory())
+            var runtime = RuntimeProcess.Start(new(runtimePath, null, parent, RuntimeProcess.NewWorkDirectory())
             {
+                CatalogPath = expected.Catalog,
+                SceneGuid = expected.SceneGuid,
+                CatalogSourcePath = expected.CatalogSource,
+                AssetsRoot = Path.Combine(checkout, "assets"),
                 RenderPath = renderPath,
                 ProjectAssets = projectAssets,
                 AllowPrefabRegistration = allowPrefabRegistration,
@@ -192,7 +198,8 @@ internal sealed partial class SavedSceneWorkspace
         var build = started.Receipt.Build;
         return _store.Snapshot() == started.Slot && FindHereReceipt(build.Input, started.Slot) == started.Receipt &&
             ReadSceneIdentity(started.Identity.Name, build.Files.Catalog) == started.Identity &&
+            string.Equals(started.Identity.Scene.ToString("D"), build.SceneGuid, StringComparison.OrdinalIgnoreCase) &&
             Files(started.Identity.Name) == build.Files &&
-            Fingerprint(Under(build.Directory, build.Executable)) == build.ExecutableFingerprint;
+            IsCurrent(build);
     }
 }

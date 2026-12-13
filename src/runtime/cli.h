@@ -185,6 +185,14 @@ struct CommandLineResult {
   bool allowSceneSaveAs = false;
   bool allowPrefabRegistration = false;
   bool projectAssets = false;
+  // Spec 0194 / ADR-0235 D1/D2: dynamic catalog & scene selection.
+  // `--catalog <path>` requires `--scene-guid <guid>` and keeps authoring
+  // disabled unless paired `--catalog-source <path>` + `--assets-root <dir>`
+  // are supplied together.
+  std::optional<std::string> catalogPath;
+  std::optional<atlantis::asset_system::AssetGuid> sceneGuid;
+  std::optional<std::string> catalogSourcePath;
+  std::optional<std::string> assetsRootPath;
   // Spec 0059 / ADR-0117 D1: populated only when outcome == RunScene and
   // --benchmark was given; then selectedScene is empty and execScript, listenPort,
   // sessionFile and editor are unset.

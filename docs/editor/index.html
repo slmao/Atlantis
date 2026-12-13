@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- Maintenance index: section anchors are used for documentation links; when the UI changes,
      verify the control names and outcomes in affected sections.
-     Scenes & recovery: 0088/0089/0090/0112/0122/0123/0160; selection & transforms: 0106-0113, 0135/0136, 0156-0159, 0186, 0187, 0188, 0189; rendering & post processing: 0144, 0190.
+     Scenes & recovery: 0088/0089/0090/0112/0122/0123/0160/0194; selection & transforms: 0106-0113, 0135/0136, 0156-0159, 0186, 0187, 0188, 0189; rendering & post processing: 0144, 0190.
      Assets & look: 0081-0087, 0094-0101, 0116-0120, 0132-0134, 0138-0153, 0161; playtest: 0162/0163; visual redesign: 0184.
      media/workspace.png comes from docs/images/0184-editor-visual-redesign/standard-96-closed.png;
      the remaining figures come from docs/images/0158-viewport-marquee-selection/compact-preview.png,
@@ -58,7 +58,7 @@ $editorExe = (Resolve-Path .\build-editor\csharp\Debug\Atlantis.Editor\Atlantis.
 New-Item -ItemType Directory -Force .\assets\scenes\saved | Out-Null
 &amp; $editorExe --runtime $runtimeExe --scene integrated_showcase_demo `
     --allow-scene-save-as --saved-scene-checkout $checkout --saved-scene-cmake $cmakeExe</code></pre>
-        <p>Output paths may vary with other generators or build configurations. Saved Scenes requires launching <code>Atlantis.Editor.exe</code> directly and passing absolute paths for both the checkout and CMake. To inspect a scene without saving or switching, pass only <code>--runtime</code> and <code>--scene</code>.</p>
+        <p>Output paths may vary with other generators or build configurations. Saved Scenes requires launching <code>Atlantis.Editor.exe</code> directly and passing absolute paths for both the checkout and CMake. To inspect a built-in scene without saving or switching, pass only <code>--runtime</code> and <code>--scene</code>. To open an external cooked catalog directly without recompiling the engine (Spec 0194), pass <code>--catalog &lt;asset_catalog.txt&gt; --scene-guid &lt;guid&gt;</code> (read-only by default; add paired <code>--catalog-source &lt;path&gt; --assets-root &lt;dir&gt;</code> to enable live editing and Save).</p>
       </details>
     </section>
 
@@ -181,7 +181,7 @@ New-Item -ItemType Directory -Force .\assets\scenes\saved | Out-Null
         <tr><td>Committed edit</td><td>In-memory scene document; confirmed commits create undo entries.</td><td>Read the selected node's value. The Editor typically requests Apply automatically, but always check that request's final outcome.</td></tr>
         <tr><td>Apply</td><td>Projects the committed document into the live Runtime scene.</td><td>Wait for a successful receipt and viewport update. On failure, the prior projection stays visible while your committed document and undo history remain intact.</td></tr>
         <tr><td>Save</td><td>Writes the committed hand-authored scene to its formal source file.</td><td>Check the save result and unsaved indicator. Changes you want to keep across restarts must be saved explicitly.</td></tr>
-        <tr><td>Build / Open Here</td><td>Cooks and verifies local runtime artifacts from scene source and asset inputs, then opens them in the current window.</td><td>Check the build log and ready status in Saved Scenes. Rebuild whenever scene source or asset dependencies change.</td></tr>
+        <tr><td>Build / Open Here</td><td>Cooks and verifies the asset-only scene catalog (<code>atlantis_asset_catalog</code>) from scene source and asset inputs, then opens it on the Editor's own Runtime in the current window.</td><td>Check the build log and ready status in Saved Scenes. Rebuild whenever scene source or asset dependencies change.</td></tr>
         <tr><td>Asset Publish / Activate</td><td>Publish produces a new asset generation; the running Runtime uses the generation chosen at startup.</td><td>Note the returned generation and restart to activate it. Asset publication and scene saving have independent outcomes.</td></tr>
       </tbody></table>
     </section>
@@ -200,7 +200,7 @@ New-Item -ItemType Directory -Force .\assets\scenes\saved | Out-Null
       <p>Distinguish between registered, published, and activated states. Open Tasks &amp; Issues to check the generation; if it is not yet active, restart into that generation as prompted. If a standalone Saved Scenes build is missing managed assets, verify the import source root passed to that build.</p>
     </section>
     <footer>
-      <p>Applies to: Windows Editor V1, verified through Spec 0192 (one-click RenderDoc GPU frame capture with on-demand Runtime attachment and automatic <code>qrenderdoc.exe</code> launch, plus Spec 0190 Scene Rendering &amp; Post Processing settings panel). Figures are native Windows captures from the Atlantis repository; text, navigation, and images work completely offline.</p>
+      <p>Applies to: Windows Editor V1, verified through Spec 0194 (dynamic external <code>--catalog</code>/<code>--scene-guid</code> loading with read-only default and asset-only <code>Saved Scenes</code> builds, Spec 0192 one-click RenderDoc GPU frame capture with on-demand Runtime attachment and automatic <code>qrenderdoc.exe</code> launch, plus Spec 0190 Scene Rendering &amp; Post Processing settings panel). Figures are native Windows captures from the Atlantis repository; text, navigation, and images work completely offline.</p>
       <p><a href="#top">Back to top ↑</a></p>
     </footer>
   </main>

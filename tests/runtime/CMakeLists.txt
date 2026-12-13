@@ -182,6 +182,8 @@ add_executable(atlantis_runtime_gpu_tests
   scene_reload_gpu_tests.cpp
   # Plan 0192 M2 (ADR-0233): live RenderDoc frame capture over atlantis_runtime.
   renderdoc_capture_gpu_tests.cpp
+  # Plan 0194 M4 (ADR-0235): dynamic --catalog / --scene-guid & paired authoring tests.
+  dynamic_catalog_gpu_tests.cpp
 )
 
 target_link_libraries(atlantis_runtime_gpu_tests

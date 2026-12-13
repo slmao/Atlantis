@@ -356,7 +356,7 @@ public sealed partial class MainWindow
             return;
         }
 
-        string sceneName = _activeSavedScene?.Name ?? _options.Scene;
+        string sceneName = _activeSavedScene?.Name ?? _sceneDisplayName;
         string prefix = RenderDocLocator.BuildCapturePrefix(captureDir, sceneName, DateTimeOffset.Now);
         string title = RenderDocLocator.BuildCaptureTitle(sceneName, _runtime?.Launch.RenderPath ?? _options.RenderPath);
 

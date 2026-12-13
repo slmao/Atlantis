@@ -22,7 +22,8 @@ public static partial class Program
         var attempts = new SavedSceneAttempts();
         var first = new SavedSceneInput("first", null);
         var second = new SavedSceneInput("second", null);
-        var built = new SavedSceneBuild(first, "attempt", "runtime", new("source", "catalog"), "exe");
+        const string sampleGuid = "19400000-1940-4940-8940-000000000101";
+        var built = new SavedSceneBuild(first, "attempt", "asset_catalog.txt", "saved-catalog-source.txt", sampleGuid, new("source", "catalog"), "cat");
         Check(attempts.BeginBuild(first) && attempts.Building && !attempts.BeginBuild(second),
             "saved scenes admit only one active build and disallow Open");
         Check(attempts.BeginOpen(first) is null, "saved scenes do not open while building");
@@ -100,45 +101,53 @@ public static partial class Program
                 Console.WriteLine("  skip  saved scene symlink fixture: " + e.Message);
             }
 
-            string reply = Directory.CreateDirectory(Path.Combine(work, ".cmake", "api", "v1", "reply")).FullName;
-            string exe = Path.Combine(Directory.CreateDirectory(Path.Combine(work, "Debug")).FullName, "atlantis_runtime.exe");
-            File.WriteAllText(exe, "runtime");
-            File.WriteAllText(Path.Combine(reply, "index-current.json"), """{"reply":{"codemodel-v2":{"jsonFile":"model.json"}}}""");
-            File.WriteAllText(Path.Combine(reply, "model.json"),
-                """{"configurations":[{"name":"Release","targets":[]},{"name":"Debug","targets":[{"name":"atlantis_runtime","jsonFile":"target.json"}]}]}""");
-            string target = Path.Combine(reply, "target.json");
-            const string valid = """{"type":"EXECUTABLE","artifacts":[{"path":"Debug/atlantis_runtime.exe"}]}""";
-            File.WriteAllText(target, valid);
-            Check(SavedSceneWorkspace.ResolveExecutable(work) == exe, "File API resolves the exact Debug Runtime artifact");
-            foreach (string invalid in new[]
+            string catalogFile = Path.Combine(work, "asset_catalog.txt");
+            string catalogSourceFile = Path.Combine(Directory.CreateDirectory(Path.Combine(work, "assets")).FullName, "saved-catalog-source.txt");
+            string validCatalogText =
+                "atlantis_asset_catalog_version: 1\nrecord_count: 1\n" +
+                $"record: guid={sampleGuid} asset_id=0123456789abcdef type=scene source=assets:scenes/saved/save_alpha/scene.scene.txt artifact=assets/scenes/saved/save_alpha/scene.ascene metadata=assets/scenes/saved/save_alpha/scene.ascene.meta.txt artifact_schema=7 source_schema=7 tool=atlantis-asset-cooker/1 deps=0\n";
+            File.WriteAllText(catalogFile, validCatalogText);
+            File.WriteAllText(catalogSourceFile, "atlantis_asset_catalog_source_version: 1\nentry_count: 0\n");
+            var resolvedCatalog = SavedSceneWorkspace.ResolveCatalogOutputs(work, new("alpha", null), sampleGuid);
+            Check(resolvedCatalog.Catalog == catalogFile && resolvedCatalog.CatalogSource == catalogSourceFile &&
+                resolvedCatalog.SceneGuid == sampleGuid,
+                "catalog resolution verifies asset_catalog.txt, saved-catalog-source.txt, and type=scene record");
+            foreach (string invalidCatalog in new[]
             {
-                """{"type":"EXECUTABLE","artifacts":[{"path":"../atlantis_runtime.exe"}]}""",
-                """{"type":"EXECUTABLE","artifacts":[{"path":"Debug/atlantis_runtime.exe"},{"path":"Other/atlantis_runtime.exe"}]}""",
-                """{"type":"EXECUTABLE","artifacts":[{"path":"Missing/atlantis_runtime.exe"}]}""",
-                """{"type":"EXECUTABLE","artifacts":[{"path":null}]}""",
-                """{"type":"EXECUTABLE","artifacts":[{"path":""}]}""",
-                """{"type":"EXECUTABLE","artifacts":[{}]}""",
-                """{"type":"EXECUTABLE","artifacts":[{"path":"Debug/atlantis_runtime.exe"},{"path":42}]}""",
+                "atlantis_asset_catalog_version: 99\nrecord_count: 1\n",
+                "atlantis_asset_catalog_version: 1\nrecord_count: 0\n",
+                $"atlantis_asset_catalog_version: 1\nrecord_count: 1\nrecord: guid={sampleGuid} asset_id=0123456789abcdef type=mesh source=assets:m\n",
             })
             {
-                File.WriteAllText(target, invalid);
+                File.WriteAllText(catalogFile, invalidCatalog);
                 bool refused = false;
-                try { _ = SavedSceneWorkspace.ResolveExecutable(work); }
+                try { _ = SavedSceneWorkspace.ResolveCatalogOutputs(work, new("alpha", null), sampleGuid); }
                 catch (Exception e) when (SavedSceneWorkspace.IsLocalFailure(e)) { refused = true; }
-                Check(refused, "File API refuses an invalid artifact reply " + invalid);
+                Check(refused, "catalog resolution refuses invalid catalog content");
             }
+            File.WriteAllText(catalogFile, validCatalogText);
             string Hash(string value) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
                 System.Text.Encoding.UTF8.GetBytes(value)));
-            var artifact = new SavedSceneBuild(new("alpha", null), work, exe, new(Hash("source"), Hash("catalog")), Hash("runtime"));
-            Check(workspace.IsCurrent(artifact), "both source leaves and executable verify");
-            File.WriteAllText(exe, "replaced");
-            Check(!workspace.IsCurrent(artifact), "a replaced executable is stale");
-            File.WriteAllText(exe, "runtime");
+            var artifact = new SavedSceneBuild(new("alpha", null), work, catalogFile, catalogSourceFile, sampleGuid,
+                new(Hash("source"), Hash("catalog")), SavedSceneWorkspace.Fingerprint(catalogFile));
+            Check(workspace.IsCurrent(artifact), "both source leaves and cooked catalog verify");
+            File.WriteAllText(catalogFile, validCatalogText + "\n");
+            Check(!workspace.IsCurrent(artifact), "a replaced cooked catalog is stale");
+            File.WriteAllText(catalogFile, validCatalogText);
             File.WriteAllText(Path.Combine(saved, "save_alpha", "scene.scene.txt"), "saved edit");
             Check(!workspace.IsCurrent(artifact), "saving a source makes the old build stale");
-            var child = SavedSceneWorkspace.ChildStart(Path.Combine(root, "Editor App", "Atlantis.Editor.exe"), exe);
-            Check(!child.UseShellExecute && child.ArgumentList.SequenceEqual(new[] { "--runtime", exe, "--scene", "saved_scene" }),
-                "child launch carries only its built Runtime path and saved scene alias");
+            string parentRuntime = Path.Combine(root, "bin", "atlantis_runtime.exe");
+            string assetsRoot = Path.Combine(checkout, "assets");
+            var child = SavedSceneWorkspace.ChildStart(Path.Combine(root, "Editor App", "Atlantis.Editor.exe"), parentRuntime,
+                catalogFile, sampleGuid, catalogSourceFile, assetsRoot, allowPrefabRegistration: true, projectAssets: true,
+                renderPath: "deferred", enableRenderDoc: true);
+            Check(!child.UseShellExecute && child.ArgumentList.SequenceEqual(new[]
+            {
+                "--runtime", parentRuntime, "--catalog", catalogFile, "--scene-guid", sampleGuid,
+                "--catalog-source", catalogSourceFile, "--assets-root", assetsRoot,
+                "--render-path", "deferred", "--project-assets", "--allow-prefab-registration", "--renderdoc"
+            }),
+                "child launch uses parent Runtime with explicit cooked catalog, scene GUID, paired source roots, and forwarded options");
 
             string slot = Path.Combine(root, "receipt"), recordedAttempts = Path.Combine(root, "attempts");
             var store = new SavedSceneReceiptStore(slot, recordedAttempts, checkout);
@@ -147,11 +156,11 @@ public static partial class Program
             using (store.Lease())
             {
                 recordedDirectory = store.ReserveAttempt();
-                var record = new SavedSceneBuildReceipt(SavedSceneReceiptStore.Version, checkout,
+                var record = new SavedSceneBuildReceipt(SavedSceneReceiptStore.CatalogVersion, checkout,
                     artifact with { Directory = recordedDirectory, Recorded = true }, new("scene", "assets", "settings"),
-                    "configure", "sidecars");
+                    "configure", "sidecars", CleanupTracked: true);
                 store.Write(recordedDirectory, record);
-                Check(reopenedStore.Read() == record, "a new launcher reads the complete durable build receipt");
+                Check(reopenedStore.Read() == record, "a new launcher reads the complete v3 catalog build receipt");
                 bool busy = false;
                 try { using var competing = reopenedStore.Lease(); }
                 catch (IOException) { busy = true; }
@@ -179,11 +188,14 @@ public static partial class Program
                     Check(previous.ToArray().SequenceEqual(previousBytes),
                         "an already-open receipt reader finishes on the complete old bytes");
                 }
-                store.Write(recordedDirectory, record with { Version = 99 });
-                bool unsupported = false;
-                try { _ = reopenedStore.Read(); }
-                catch (IOException) { unsupported = true; }
-                Check(unsupported, "an unknown receipt version cannot become eligible");
+                foreach (int legacyVersion in new[] { 1, 2, 99 })
+                {
+                    store.Write(recordedDirectory, record with { Version = legacyVersion });
+                    bool unsupported = false;
+                    try { _ = reopenedStore.Read(); }
+                    catch (IOException) { unsupported = true; }
+                    Check(unsupported, $"legacy or unknown receipt version {legacyVersion} cannot become eligible");
+                }
             }
             SavedSceneRecentChecks(root, checkout, work);
         }
@@ -254,16 +266,19 @@ public static partial class Program
             .GetAwaiter().GetResult();
         Check(noBuild.Phase == "Stale" && File.ReadAllBytes(slot).SequenceEqual(receiptBytes),
             "recent Build rechecks identity before superseding the current build slot");
-        string exe = Path.Combine(attempt, "atlantis_runtime.exe");
-        File.WriteAllText(exe, "fixture executable");
-        var current = new SavedSceneBuild(new(scene.Name, null), attempt, exe,
-            new(SavedSceneWorkspace.Fingerprint(source), SavedSceneWorkspace.Fingerprint(catalog)), SavedSceneWorkspace.Fingerprint(exe));
+        string attemptCatalog = Path.Combine(attempt, "asset_catalog.txt");
+        string attemptCatalogSource = Path.Combine(Directory.CreateDirectory(Path.Combine(attempt, "assets")).FullName, "saved-catalog-source.txt");
+        File.WriteAllText(attemptCatalog, $"atlantis_asset_catalog_version: 1\nrecord_count: 1\nrecord: guid={replacement.Scene:D} asset_id=0123456789abcdef type=scene source=assets:scenes/saved/save_{scene.Name}/scene.scene.txt\n");
+        File.WriteAllText(attemptCatalogSource, "atlantis_asset_catalog_source_version: 1\nentry_count: 0\n");
+        var current = new SavedSceneBuild(new(scene.Name, null), attempt, attemptCatalog, attemptCatalogSource, replacement.Scene.ToString("D"),
+            new(SavedSceneWorkspace.Fingerprint(source), SavedSceneWorkspace.Fingerprint(catalog)), SavedSceneWorkspace.Fingerprint(attemptCatalog));
         string missingAppHost = Path.Combine(root, "must-not-start.exe");
-        var noOpen = workspace.Open(current, missingAppHost, scene);
+        string parentRuntimePath = Path.Combine(root, "parent-runtime.exe");
+        var noOpen = workspace.Open(current, missingAppHost, parentRuntimePath, scene);
         Check(noOpen.Child is null && noOpen.Refusal?.Contains("different scene", StringComparison.Ordinal) == true &&
             history.Read().SequenceEqual(entries), "recent Open refuses a replaced target even when its build matches the replacement");
         bool startFailed = false;
-        try { _ = workspace.Open(current, missingAppHost); }
+        try { _ = workspace.Open(current, missingAppHost, parentRuntimePath); }
         catch (System.ComponentModel.Win32Exception) { startFailed = true; }
         Check(startFailed && history.Read().SequenceEqual(entries), "a failed child start never promotes the scene");
 
@@ -297,8 +312,8 @@ public static partial class Program
             Check(competing && File.ReadAllBytes(file).SequenceEqual(complete), "a competing history writer cannot overwrite the settled list");
         }
         Check(workspace.RemoveRecent(entries[0]) && workspace.ReadRecent().All(entry => entry.Identity.Scene != scene.Scene) &&
-            File.ReadAllBytes(slot).SequenceEqual(receiptBytes) && File.Exists(source) && File.Exists(exe),
-            "Remove from Recent changes history only, leaving source, executable and receipt intact");
+            File.ReadAllBytes(slot).SequenceEqual(receiptBytes) && File.Exists(source) && File.Exists(attemptCatalog),
+            "Remove from Recent changes history only, leaving source, cooked catalog and receipt intact");
 
         string apphost = Path.Combine(Environment.SystemDirectory, "where.exe");
         void CheckLateMissingSource(SavedSceneIdentity? expected, string path)
@@ -307,7 +322,7 @@ public static partial class Program
             string held = source + ".held";
             try
             {
-                var refusedOpen = workspace.Open(current, apphost, expected, () => File.Move(source, held));
+                var refusedOpen = workspace.Open(current, apphost, parentRuntimePath, expected, () => File.Move(source, held));
                 using var child = refusedOpen.Child;
                 if (child is not null && !child.WaitForExit(5000)) child.Kill();
                 Check(File.Exists(held) && child is null && refusedOpen.Refusal is not null &&
@@ -320,7 +335,7 @@ public static partial class Program
         history.Record(replacement);
         CheckLateMissingSource(replacement, "Recent Open");
         var entryBeforeOpen = history.Read()[0];
-        var normalOpen = workspace.Open(current, apphost, replacement);
+        var normalOpen = workspace.Open(current, apphost, parentRuntimePath, replacement);
         using var normalChild = normalOpen.Child;
         if (normalChild is not null && !normalChild.WaitForExit(5000)) normalChild.Kill();
         Check(normalChild is not null && normalOpen.Refusal is null && history.Read()[0].Identity == replacement &&
@@ -336,6 +351,7 @@ public static partial class Program
         {
             string checkout = Directory.CreateDirectory(Path.Combine(root, "fixture checkout")).FullName;
             string work = Directory.CreateDirectory(Path.Combine(root, "fixture work")).FullName;
+            const string validGuid = "19400000-1940-4940-8940-000000000201";
             File.WriteAllText(Path.Combine(checkout, "CMakeLists.txt"), """
                 cmake_minimum_required(VERSION 3.24)
                 project(saved_scene_fixture LANGUAGES CXX)
@@ -343,19 +359,23 @@ public static partial class Program
                   message(FATAL_ERROR "controlled configure failure")
                 endif()
                 if(ATLANTIS_SAVED_SCENE STREQUAL "build_fail")
-                  add_executable(atlantis_runtime broken.cpp)
+                  add_custom_target(atlantis_asset_catalog COMMAND ${CMAKE_COMMAND} -E echo "controlled build failure" COMMAND ${CMAKE_COMMAND} -E false)
                 else()
-                  add_executable(atlantis_runtime main.cpp)
+                  file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/assets")
+                  file(WRITE "${CMAKE_BINARY_DIR}/assets/saved-catalog-source.txt" "atlantis_asset_catalog_source_version: 1\nentry_count: 1\nasset: guid=19400000-1940-4940-8940-000000000201 type=scene root=assets path=scenes/saved/save_${ATLANTIS_SAVED_SCENE}/scene.scene.txt\n")
+                  add_custom_target(atlantis_asset_catalog
+                    COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_SOURCE_DIR}/fixture_catalog.txt" "${CMAKE_BINARY_DIR}/asset_catalog.txt")
                 endif()
                 """);
-            File.WriteAllText(Path.Combine(checkout, "main.cpp"), "int main() {}");
-            File.WriteAllText(Path.Combine(checkout, "broken.cpp"), "#error controlled build failure");
+            File.WriteAllText(Path.Combine(checkout, "fixture_catalog.txt"),
+                $"atlantis_asset_catalog_version: 1\nrecord_count: 1\nrecord: guid={validGuid} asset_id=0123456789abcdef type=scene source=assets:scenes/saved/save_valid/scene.scene.txt\n");
             string AddUnit(string name)
             {
                 string unit = Directory.CreateDirectory(Path.Combine(checkout, "assets", "scenes", "saved", "save_" + name)).FullName;
                 string source = Path.Combine(unit, "scene.scene.txt");
                 File.WriteAllText(source, "original fixture source");
-                File.WriteAllText(Path.Combine(unit, "catalog-source.txt"), "fixture catalog");
+                File.WriteAllText(Path.Combine(unit, "catalog-source.txt"),
+                    $"atlantis_asset_catalog_source_version: 1\nentry_count: 1\nasset: guid={validGuid} type=scene root=assets path=scenes/saved/save_{name}/scene.scene.txt\n");
                 return source;
             }
             AddUnit("configure_fail");
@@ -562,13 +582,13 @@ public static partial class Program
             return reader.ReadToEnd();
         }
 
-        static string? FindChildWork(string executable)
+        static string? FindChildWork(string catalog)
         {
             foreach (string dir in Directory.EnumerateDirectories(Path.Combine(Path.GetTempPath(), "atlantis_editor")))
             {
                 string log = Path.Combine(dir, "runtime.log");
                 if (!File.Exists(log)) continue;
-                try { if (RuntimeLog(log).StartsWith("# " + executable + " ", StringComparison.OrdinalIgnoreCase)) return dir; }
+                try { if (RuntimeLog(log).Split('\n')[0].Contains("--catalog " + catalog, StringComparison.OrdinalIgnoreCase)) return dir; }
                 catch (IOException) { }
             }
             return null;
@@ -599,7 +619,7 @@ public static partial class Program
             try
             {
                 string? childWork = null;
-                await NameUiWait(() => (childWork = FindChildWork(artifact.Executable)) is not null &&
+                await NameUiWait(() => (childWork = FindChildWork(artifact.Catalog)) is not null &&
                     File.Exists(Path.Combine(childWork, "runtime.session.json")), "independent saved Runtime", 90);
                 string sessionPath = Path.Combine(childWork!, "runtime.session.json");
                 var info = SessionFile.Read(sessionPath);
@@ -659,7 +679,7 @@ public static partial class Program
             using var child = await Open(missing);
             try
             {
-                await NameUiWait(() => FindChildWork(missing.Executable) is { } dir &&
+                await NameUiWait(() => FindChildWork(missing.Catalog) is { } dir &&
                     RuntimeLog(Path.Combine(dir, "runtime.log")).Contains("SceneDependencyLoadFailed", StringComparison.Ordinal),
                     "missing managed asset rejected by Runtime startup", 90);
                 checks.Add(new("missing managed asset is a child startup failure after a successful build", true));
@@ -758,7 +778,7 @@ public static partial class Program
                     string sessionPath = Path.Combine(dir, "runtime.session.json");
                     if (!File.Exists(runtimeLog) || !File.Exists(sessionPath)) continue;
                     using var reader = new StreamReader(new FileStream(runtimeLog, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
-                    if (reader.ReadLine()?.StartsWith("# " + expected.Executable + " ", StringComparison.OrdinalIgnoreCase) == true)
+                    if (reader.ReadLine()?.Contains("--catalog " + expected.Catalog, StringComparison.OrdinalIgnoreCase) == true)
                     { childSession = sessionPath; return true; }
                 }
                 return false;
@@ -981,7 +1001,7 @@ public static partial class Program
                     if (!File.Exists(log) || !File.Exists(Path.Combine(dir, "runtime.session.json"))) continue;
                     using var stream = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
                     using var reader = new StreamReader(stream);
-                    if (reader.ReadLine()?.StartsWith("# " + artifact.Executable + " ", StringComparison.OrdinalIgnoreCase) == true)
+                    if (reader.ReadLine()?.Contains("--catalog " + artifact.Catalog, StringComparison.OrdinalIgnoreCase) == true)
                     { childLog = log; return true; }
                 }
                 return false;
