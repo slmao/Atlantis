@@ -317,6 +317,9 @@ internal static partial class Program
         var invalidFingerprint = new ToolRegistry(new FakeSession()).Invoke(
             Request("authoring.document_state", """{"withEnvironment":true,"withSourceFingerprint":true}"""));
         Check(invalidFingerprint.IsError == true, "document state refuses mixed opt-ins");
+        var invalidSky = new ToolRegistry(new FakeSession()).Invoke(
+            Request("authoring.document_state", """{"withSkyBackground":true,"withEnvironment":true}"""));
+        Check(invalidSky.IsError == true, "scene environment and sky require separate reads");
         CheckCall("control.raycast", Cases.Single(c => c.Tool == "control.raycast").Args, """{"ok":null}""");
         CheckCall("control.set_viewport_camera", """{"camera":null}""", "null");
         CheckCall("control.set_viewport_overlay", """{"overlay":null}""", """{"ok":null}""");

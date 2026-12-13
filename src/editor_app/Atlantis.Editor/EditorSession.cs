@@ -6140,7 +6140,7 @@ public sealed partial class EditorWorker : IDisposable
                 return new(BatchReplayState.Retry, error.Message);
             }
         }
-        BatchReplayResult ReplayEnvironment(SceneEnvironmentEdit edit, bool forward)
+        BatchReplayResult ReplayEnvironment(SceneLightingEdit edit, bool forward)
         {
             batchReplay = true;
             var result = SettleSceneEnvironment(session, edit, forward, lifetime);

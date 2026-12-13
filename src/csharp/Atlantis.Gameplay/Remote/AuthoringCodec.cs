@@ -130,6 +130,11 @@ public static partial class Codec
                 output.Set("kind", JsonValue.String("RequireTransformBatchRevision"))
                     .Set("expectedRevision", JsonValue.Number(c.ExpectedRevision));
                 break;
+            case A.SetSceneSkyBackground c:
+                output.Set("kind", JsonValue.String("SetSceneSkyBackground"))
+                    .Set("expectedDocument", Encode(c.ExpectedDocument))
+                    .Set("skyBackground", JsonValue.String(c.Black ? "black" : "default"));
+                break;
             case A.SetSceneEnvironment c:
                 output.Set("kind", JsonValue.String("SetSceneEnvironment"))
                     .Set("expectedDocument", Encode(c.ExpectedDocument))
@@ -246,6 +251,10 @@ public static partial class Codec
             case "RequireTransformBatchRevision":
                 return value.Find("expectedRevision") is JsonValue transformGuard && DecodeUInt64(transformGuard) is ulong transformRevision
                     ? new A.RequireTransformBatchRevision(transformRevision) : null;
+            case "SetSceneSkyBackground":
+                return Exact(value, 3) && value.Find("expectedDocument") is { } skyToken && Exact(skyToken, 2) &&
+                    DecodeDocumentToken(skyToken) is { } expectedSky && DecodeSky(value.Find("skyBackground")) is bool black
+                    ? new A.SetSceneSkyBackground(expectedSky, black) : null;
             case "SetSceneEnvironment":
                 return Exact(value, 3) && value.Find("expectedDocument") is { } document && Exact(document, 2) &&
                     DecodeDocumentToken(document) is { } expectedEnvironment && value.Find("environment") is { } choice &&
@@ -528,6 +537,9 @@ public static partial class Codec
         return new(guid, number);
     }
 
+    private static bool? DecodeSky(JsonValue? field) => field is { IsString: true }
+        ? field.AsString switch { "black" => true, "default" => false, _ => (bool?)null } : null;
+
     private static JsonValue EncodeEnvironmentChoice(A.SceneEnvironmentChoice choice) =>
         choice.Asset is { } asset ? Encode(asset) : JsonValue.Null();
 
@@ -541,10 +553,13 @@ public static partial class Codec
     public static A.DocumentState? DecodeDocumentState(JsonValue value, bool withSourceFingerprint = false)
     {
         JsonValue? field = value.Find("environment");
+        JsonValue? sky = value.Find("skyBackground");
+        bool? black = DecodeSky(sky);
+        if (sky is not null && (black is null || field is not null || withSourceFingerprint)) return null;
         var fingerprint = value.Find("sourceFingerprint");
         A.SceneEnvironmentChoice? environment = field is null ? null : DecodeEnvironmentChoice(field);
         if ((fingerprint is not null) != withSourceFingerprint || (withSourceFingerprint && field is not null) ||
-            (field is not null && environment is null) || !Exact(value, field is not null || withSourceFingerprint ? 8 : 7) ||
+            (field is not null && environment is null) || !Exact(value, field is not null || sky is not null || withSourceFingerprint ? 8 : 7) ||
             DecodeDocumentToken(value) is not { } token ||
             value.Find("scene") is not { IsString: true } scene || DecodeAsset(scene) is not AssetGuid guid ||
             guid.IsNil || guid.ToString() != scene.AsString ||
@@ -563,8 +578,8 @@ public static partial class Codec
         return provenance.AsString switch
         {
             "HandAuthored" => new(token, guid, source.AsString, A.Provenance.HandAuthored, persisted, dirty.AsBool)
-                { Environment = environment, SourceFingerprint = digest },
-            "Imported" => new(token, guid, source.AsString, A.Provenance.Imported, persisted, dirty.AsBool) { Environment = environment },
+                { Environment = environment, BlackSkyBackground = black, SourceFingerprint = digest },
+            "Imported" => new(token, guid, source.AsString, A.Provenance.Imported, persisted, dirty.AsBool) { Environment = environment, BlackSkyBackground = black },
             _ => null
         };
     }

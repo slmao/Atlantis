@@ -562,6 +562,28 @@ TEST_CASE("remote codec: scene environment extensions preserve the old document 
   CHECK(optedIn.find("environment")->isNull());
   CHECK(codec::decodeDocumentState(optedIn) == document);
 
+  auto sky = document;
+  sky.environment.reset();
+  for (bool black : {false, true}) {
+    sky.blackSkyBackground = black;
+    const auto read = overTheWire(codec::encode(sky));
+    CHECK(codec::decodeDocumentState(read) == sky);
+    CHECK_FALSE(codec::decodeDocumentState(read, true));
+    auto wire = overTheWire(codec::encode(a::Command{a::SetSceneSkyBackground{token, black}}));
+    const auto parsed = codec::decodeAuthoringCommand(wire);
+    REQUIRE(parsed);
+    CHECK(codec::encode(*parsed) == wire);
+    auto mixed = wire;
+    mixed.set("environment", json::Value());
+    CHECK_FALSE(codec::decodeAuthoringCommand(mixed));
+    c::RuntimeStatus settled{false, 4, asset(2), 1};
+    settled.sceneBlackSkyBackground = black;
+    CHECK(codec::decodeStatus(overTheWire(codec::encode(settled))) == settled);
+  }
+  auto invalidSky = overTheWire(codec::encode(a::Command{a::SetSceneSkyBackground{token, true}}));
+  invalidSky.set("skyBackground", json::Value::string("Black"));
+  CHECK_FALSE(codec::decodeAuthoringCommand(invalidSky));
+
   const a::SetSceneEnvironment set{token, {asset(4)}};
   auto command = overTheWire(codec::encode(a::Command{set}));
   auto decoded = codec::decodeAuthoringCommand(command);

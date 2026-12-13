@@ -3631,6 +3631,68 @@ Reply CommandLayer::runScene(std::span<const std::string_view> t, std::string_vi
     result.set("camera", optionalEntityJson(camera.value()));
     return done(command, optionalEntityText(camera.value()) + "\n", std::move(result));
   }
+  if (verb == "sky-background") {
+    const auto usage = [&] {
+      return failed(command, usageError("scene sky-background [<default|black> <document-id> <revision>]"));
+    };
+    if (t.size() != 2 && (t.size() != 5 || (t[2] != "default" && t[2] != "black"))) return usage();
+    const auto effective = control_ ? control_->status().sceneBlackSkyBackground : std::nullopt;
+    if (control_ && !effective)
+      return failed(command, plainError("Unsupported", ErrorCategory::Refused, "scene sky background unavailable"));
+    const auto query = a->documentStateWithSkyBackground();
+    if (query.isErr()) {
+      const auto code = query.error().error;
+      const auto category = code == ac::DocumentError::TransportFailure || code == ac::DocumentError::ProtocolFailure
+          ? ErrorCategory::Connection : ErrorCategory::Refused;
+      return failed(command, plainError(std::string(ac::toString(code)), category, "cannot read sky background"));
+    }
+    if (!query.value() || !query.value()->blackSkyBackground)
+      return failed(command, plainError("NoDocument", ErrorCategory::Refused, "there is no open scene"));
+    const auto& current = *query.value();
+    const auto name = [](bool black) { return std::string(black ? "black" : "default"); };
+    auto result = Value::object();
+    result.set("documentId", Value::string(asset_system::toString(current.token.documentId)));
+    if (t.size() == 2) {
+      auto human = "Document sky background: " + name(*current.blackSkyBackground) + "\n";
+      result.set("authored", Value::string(name(*current.blackSkyBackground)));
+      result.set("documentRevision", Value::number(current.token.documentRevision));
+      if (effective) {
+        result.set("effective", Value::string(name(*effective)));
+        human += "Effective sky background: " + name(*effective) + "\n";
+      }
+      return done(command, std::move(human), std::move(result));
+    }
+    const auto document = asset_system::parseEntityGuid(t[3]);
+    std::uint64_t revision = 0;
+    const auto [end, error] = std::from_chars(t[4].data(), t[4].data() + t[4].size(), revision);
+    if (document.isErr() || error != std::errc{} || end != t[4].data() + t[4].size() || !revision) return usage();
+    const ac::DocumentToken expected{document.value(), revision};
+    if (current.token != expected)
+      return failed(command, refusedAuthoring(ac::Error::SceneEnvironmentStaleDocument, Value::object()));
+    const bool black = t[2] == "black";
+    const bool changed = *current.blackSkyBackground != black;
+    (void)a->drainFailures();
+    const auto ticket = a->submitTransaction({ac::SetSceneSkyBackground{expected, black}});
+    const auto unknown = [&] {
+      return failed(command, plainError("SceneEnvironmentUnknown", ErrorCategory::Connection,
+          "Sky background outcome unknown. Check the original document before retrying."));
+    };
+    if (!ticket.first.value || ticket.count != 1) return unknown();
+    for (const auto& refusal : a->drainFailures()) {
+      if (refusal.ticket == ticket.first)
+        return failed(command, refusedAuthoring(refusal.error, Value::object()));
+    }
+    const auto after = a->documentStateWithSkyBackground();
+    if (after.isErr() || !after.value() || after.value()->token.documentId != expected.documentId ||
+        (changed && revision == std::numeric_limits<std::uint64_t>::max()) ||
+        after.value()->token.documentRevision != revision + (changed ? 1 : 0) || after.value()->blackSkyBackground != black)
+      return unknown();
+    result.set("authored", Value::string(name(black)));
+    result.set("changed", Value::boolean(changed));
+    result.set("documentRevision", Value::number(after.value()->token.documentRevision));
+    return done(command, changed ? "Sky background committed. Use scene apply and scene save explicitly.\n"
+                                 : "Sky background unchanged.\n", std::move(result));
+  }
   if (verb == "environment") {
     const auto usage = [&] {
       return failed(command, usageError("scene environment [<inherit|asset-guid> <document-id> <revision>]"));

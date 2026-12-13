@@ -6,6 +6,13 @@ namespace atlantis::gameplay {
 class AuthoringApply {
  public:
   explicit AuthoringApply(connection::AuthoringConnection& connection) : connection_(connection) {}
+  [[nodiscard]] auto documentStateWithSkyBackground() const {
+    return connection_.documentStateWithSkyBackground();
+  }
+  // Drain failures on the borrowed connection before applying the submitted ticket.
+  [[nodiscard]] auto setSceneSkyBackground(connection::authoring::DocumentToken expected, bool black) {
+    return connection_.submitTransaction({connection::authoring::SetSceneSkyBackground{expected, black}});
+  }
   [[nodiscard]] Result<connection::authoring::ApplyReceipt, connection::authoring::ApplyError> applyTracked() {
     return connection_.applyTracked();
   }

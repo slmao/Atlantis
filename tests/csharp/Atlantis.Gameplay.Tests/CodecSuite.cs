@@ -108,7 +108,17 @@ public static class CodecSuite
         string digest = new('a', 64);
         var legacy = Json.Parse(prefix + "}");
         var proof = Json.Parse(prefix + ",\"sourceFingerprint\":\"" + digest + "\"}");
-        t.Check(Codec.DecodeDocumentState(legacy) is { SourceFingerprint: null }, "legacy document state stays unchanged");
+        foreach (bool black in new[] { false, true })
+        {
+            string sky = black ? "black" : "default";
+            var skyState = Codec.DecodeDocumentState(Json.Parse(prefix + ",\"skyBackground\":\"" + sky + "\"}"));
+            t.Check(skyState?.BlackSkyBackground == black && skyState.Environment is null, "exact sky opt-in");
+            var set = new A.SetSceneSkyBackground(skyState!.Token, black);
+            t.Check(Codec.DecodeAuthoringCommand(Codec.Encode(set)) == set, "sky edit round trip");
+        }
+        t.Check(Codec.DecodeDocumentState(Json.Parse(prefix + ",\"skyBackground\":\"Black\"}")) is null,
+            "noncanonical sky choice refused");
+        t.Check(Codec.DecodeDocumentState(legacy) is { SourceFingerprint: null, BlackSkyBackground: null }, "legacy document state stays unchanged");
         t.Check(Codec.DecodeDocumentState(proof, true) is { Dirty: true } state && state.SourceFingerprint == digest,
             "opt-in accepts a retained witness on a dirty document");
         t.Check(Codec.DecodeDocumentState(proof) is null && Codec.DecodeDocumentState(legacy, true) is null,
