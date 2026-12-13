@@ -1,11 +1,12 @@
 # Plan 0191 — Camera LUT dependencies in cooked catalogs
 
 - **Spec:** [Spec 0191](../specs/0191-camera-lut-catalog-dependency.md)
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Codex
-- **Joint Human Review:** Pending explicit approval of Spec 0191 and Plan 0191
-  together, acceptance of [ADR 0232](../adr/0232-camera-lut-catalog-dependency.md)
-  and authorization to implement, verify and submit an implementation PR.
+- **Joint Human Review:** On 2026-12-13 the maintainer confirmed joint approval
+  of Spec 0191 and Plan 0191, acceptance of [ADR 0232](../adr/0232-camera-lut-catalog-dependency.md)
+  and authorization to implement, verify and submit the implementation PR
+  after [design PR #550](https://github.com/slmao/Atlantis/pull/550) merged.
 
 ## Objective
 

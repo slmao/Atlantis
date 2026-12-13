@@ -2,10 +2,15 @@
 
 #include <atlantis/assert.h>
 #include <atlantis/asset_system/asset_metadata.h>
+#include <atlantis/asset_system/decode_scene.h>
 #include <atlantis/asset_system/environment_metadata.h>
+#include <atlantis/asset_system/load_texture.h>
 #include <atlantis/asset_system/logical_path.h>
 #include <atlantis/asset_system/material_metadata.h>
+#include <atlantis/asset_system/scene_artifact.h>
 #include <atlantis/asset_system/scene_metadata.h>
+#include <atlantis/asset_system/scene_source.h>
+#include <atlantis/asset_system/texture_artifact.h>
 #include <atlantis/asset_system/texture_metadata.h>
 
 #include <algorithm>
@@ -378,6 +383,43 @@ constexpr std::array<std::string_view, kFieldCount> kFieldKeys = {
       return false;
   }
   return false;
+}
+
+// ADR 0232: only these producer schema pairs can name a standalone camera LUT.
+// A matching record still needs proof from both cooked payloads.
+[[nodiscard]] bool isCameraLutCandidate(const AssetCatalogRecord& scene, const AssetCatalogRecord& table,
+                                        const AssetCatalogSource& source) {
+  if (scene.type != CatalogAssetType::Scene || table.type != CatalogAssetType::Texture ||
+      table.artifactSchema != kLookLutTextureArtifactSchemaVersion || table.sourceSchema ||
+      !table.source.subKey.empty() || fs::path(table.source.path).extension() != ".cube") {
+    return false;
+  }
+  const bool supported =
+      (scene.artifactSchema == kSceneLookLutArtifactSchemaVersion && scene.sourceSchema == kSceneLookLutSourceVersion) ||
+      (scene.artifactSchema == kSceneDepthOfFieldArtifactSchemaVersion &&
+       scene.sourceSchema == kSceneDepthOfFieldSourceVersion) ||
+      (scene.artifactSchema == kSceneShadowCoverageArtifactSchemaVersion &&
+       scene.sourceSchema == kSceneShadowCoverageSourceVersion);
+  if (!supported) return false;
+  const auto* entry = source.find(table.guid);
+  return entry && entry->type == table.type && entry->root == table.source.root && entry->path == table.source.path;
+}
+
+[[nodiscard]] std::set<AssetGuid> cameraLutReferences(const AssetCatalogRecord& owner) {
+  const auto decoded = decodeScene(owner.artifact, owner.metadata);
+  if (decoded.isErr()) return {};
+  const auto& scene = decoded.value();
+  const auto schema = scene.hasShadowCoverage() ? kSceneShadowCoverageArtifactSchemaVersion
+                    : scene.hasDepthOfFieldSettings() ? kSceneDepthOfFieldArtifactSchemaVersion
+                                                     : kSceneLookLutArtifactSchemaVersion;
+  if (owner.artifactSchema != schema) return {};
+
+  std::set<AssetGuid> references;
+  for (std::size_t i = 0; i < scene.nodeCount(); ++i) {
+    const auto& camera = scene.node(i).camera;
+    if (camera && camera->lookLutAsset) references.insert(*camera->lookLutAsset);
+  }
+  return references;
 }
 
 [[nodiscard]] std::optional<std::string> readFile(const std::string& path) {
@@ -766,14 +808,21 @@ AssemblyResult assembleAssetCatalog(const AssetCatalogAssemblyRequest& request) 
                                      });
     return it != records.end() && it->guid == guid ? &*it : nullptr;
   };
+  struct CameraLutEdge {
+    const AssetCatalogRecord* scene;
+    const AssetCatalogRecord* table;
+  };
+  std::vector<CameraLutEdge> cameraLuts;
   for (const AssetCatalogRecord& record : records) {
     for (const AssetGuid& dependency : record.dependencies) {
       const std::string subject = toString(record.guid) + " -> " + toString(dependency);
       const AssetCatalogRecord* target = findRecord(dependency);
       if (target == nullptr) return fail(AssetCatalogAssemblyError::DanglingDependency, subject);
-      if (!dependencyAllowed(record.type, target->type)) {
+      if (dependencyAllowed(record.type, target->type)) continue;
+      if (!isCameraLutCandidate(record, *target, *request.catalogSource)) {
         return fail(AssetCatalogAssemblyError::DependencyTypeMismatch, subject);
       }
+      cameraLuts.push_back({&record, target});
     }
   }
 
@@ -792,6 +841,27 @@ AssemblyResult assembleAssetCatalog(const AssetCatalogAssemblyRequest& request) 
     if (!sidecarGuid || *sidecarGuid != record.guid) {
       return fail(AssetCatalogAssemblyError::SidecarGuidMismatch, toString(record.guid));
     }
+  }
+
+  // Edges are grouped by owner in record order. Only successful texture
+  // checks can be shared across owners, never the camera references.
+  const AssetCatalogRecord* owner = nullptr;
+  std::set<AssetGuid> references;
+  std::set<AssetGuid> verifiedTables;
+  for (const auto& [scene, table] : cameraLuts) {
+    if (scene != owner) {
+      owner = scene;
+      references = cameraLutReferences(*owner);
+    }
+    if (references.contains(table->guid)) {
+      if (verifiedTables.contains(table->guid)) continue;
+      const auto texture = loadTextureAsset(table->artifact, table->metadata);
+      if (texture.isOk() && texture.value().layout == TextureDataLayout::LookLutRgba16Float) {
+        verifiedTables.insert(table->guid);
+        continue;
+      }
+    }
+    return fail(AssetCatalogAssemblyError::DependencyTypeMismatch, toString(scene->guid) + " -> " + toString(table->guid));
   }
 
   AssembledAssetCatalog assembled;

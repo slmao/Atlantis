@@ -8,6 +8,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -165,4 +166,82 @@ TEST_CASE("lookup reads a cooked catalog by GUID or by full source", "[asset_coo
   CHECK(runArgs({"--kind=assemble-catalog", catalogFlag, "--catalog-source=c", "--declarations=d",
                  "--fragment-list=f", "--out=o"})
             .exitCode != 0);
+}
+
+TEST_CASE("A cooked scene packages its shared and inactive camera LUTs once", "[asset_cooker][assemble_catalog][camera_lut]") {
+  const ScratchDir dir("camera_lut");
+  const auto assets = dir.path / "assets";
+  const CookedBuild build{dir.path / "source.txt", dir.path / "declarations.txt", dir.path / "fragments.txt",
+                          dir.path / "out", testCatalogGuid("s.scene.txt")};
+  fs::create_directories(assets);
+  fs::create_directories(build.outDir);
+  const auto write = [](const fs::path& path, const std::string& text) {
+    std::ofstream out(path, std::ios::binary);
+    out << text;
+    REQUIRE(out.good());
+  };
+  const auto cook = [&](std::vector<std::string> args) {
+    args.push_back("--catalog-source=" + build.catalogSource.string());
+    args.push_back("--asset-root=" + assets.string());
+    args.push_back("--output-dir=" + build.outDir.string());
+    const auto result = runArgs(args);
+    INFO(result.err);
+    REQUIRE(result.exitCode == 0);
+  };
+  const auto shared = testCatalogGuid("shared.cube");
+  const auto inactive = testCatalogGuid("inactive.cube");
+  const auto unused = testCatalogGuid("unused.cube");
+  write(build.catalogSource, serializeAssetCatalogSource({
+      {build.scene, CatalogAssetType::Scene, CatalogRoot::Assets, "s.scene.txt"},
+      {shared, CatalogAssetType::Texture, CatalogRoot::Assets, "shared.cube"},
+      {inactive, CatalogAssetType::Texture, CatalogRoot::Assets, "inactive.cube"},
+      {unused, CatalogAssetType::Texture, CatalogRoot::Assets, "unused.cube"}}));
+  std::string declarations = "scene\tassets\ts.scene.txt\n";
+  std::string fragments = (build.outDir / "s.ascene.catalog.txt").string() + "\n";
+  std::string cube = "LUT_3D_SIZE 33\n";
+  for (int i = 0; i < 33 * 33 * 33; ++i) cube += "0 0 0\n";
+  for (const std::string name : {"shared", "inactive", "unused"}) {
+    const auto path = assets / (name + ".cube");
+    write(path, cube);
+    cook({"--kind=texture", "--source=" + path.string(), "--color-space=unorm",
+          "--stamp=" + (build.outDir / (name + ".stamp")).string()});
+    declarations += "texture\tassets\t" + name + ".cube\n";
+    fragments += (build.outDir / (name + ".atex.catalog.txt")).string() + "\n";
+  }
+  const auto camera = [](const std::string& id, const AssetGuid& lut, const std::string& strength) {
+    return "node: node_id=" + id + " guid=" + toString(testCatalogGuid(id)) +
+           " parent=none position=0 0 0 rotation=0 0 0 scale=1 1 1 camera_fov_y=1 camera_near_z=0.1 "
+           "camera_far_z=100 camera_exposure_ev=0 look_lut=" + toString(lut) + " " + strength + "\n";
+  };
+  write(assets / "s.scene.txt", "atlantis_scene_source_version: 19\nnode_count: 3\nactive_camera: 1\n" +
+                                 camera("1", shared, "1") + camera("2", shared, "1") + camera("3", inactive, "0"));
+  cook({"--kind=scene", "--source=" + (assets / "s.scene.txt").string()});
+  write(build.declarations, declarations);
+  write(build.fragmentList, fragments);
+
+  const auto full = build.outDir / "asset_catalog.txt";
+  const auto closure = build.outDir / "closure.txt";
+  auto args = assembleArgs(build, full);
+  args.push_back("--closure=" + toString(build.scene) + "=" + closure.string());
+  const auto result = runArgs(args);
+  INFO(result.err);
+  REQUIRE(result.exitCode == 0);
+  for (const auto& path : {full, closure}) {
+    const auto catalog = loadAssetCatalog(path.string());
+    REQUIRE(catalog.isOk());
+    CHECK(catalog.value().records().size() == (path == full ? 4 : 3));
+    CHECK((catalog.value().find(unused) != nullptr) == (path == full));
+    CHECK(catalog.value().find(shared) != nullptr);
+    CHECK(catalog.value().find(inactive) != nullptr);
+    const auto* scene = catalog.value().find(build.scene);
+    REQUIRE(scene != nullptr);
+    std::vector<AssetGuid> expected{shared, inactive};
+    std::sort(expected.begin(), expected.end());
+    CHECK(scene->dependencies == expected);
+  }
+  const auto fullText = readText(full);
+  const auto closureText = readText(closure);
+  REQUIRE(runArgs(args).exitCode == 0);
+  CHECK(readText(full) == fullText);
+  CHECK(readText(closure) == closureText);
 }

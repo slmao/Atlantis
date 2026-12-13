@@ -1,9 +1,9 @@
 # ADR 0232 — Validate camera LUT references during catalog assembly
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-13
 - **Deciders:** Atlantis maintainers
-- **Acceptance:** Pending joint review
+- **Acceptance:** 2026-12-13, [joint review](../plans/0191-camera-lut-catalog-dependency.md)
 - **Related Spec:** [Spec 0191](../specs/0191-camera-lut-catalog-dependency.md)
 - **Supersedes in part:** [ADR 0098 D2](0098-asset-catalog-and-catalog-based-resolution.md)
   for Scene → Texture admission only
