@@ -16,6 +16,7 @@
 #include <atlantis/renderer/material.h>
 #include <atlantis/renderer/mesh.h>
 #include <atlantis/renderer/renderer.h>
+#include <atlantis/renderer/scene_render_pipeline.h>
 #include <atlantis/result.h>
 #include <atlantis/rhi/buffer.h>
 #include <atlantis/rhi/device.h>
@@ -152,7 +153,9 @@ class RuntimeApplication {
   // Spec 0059 / ADR-0117 D2: the extent the scene is rendered at -- the
   // swapchain's, or the Viewport's while an overlay is attached -- as last seen
   // by a frame that reached drawing; empty before the first such frame. Read-only.
-  [[nodiscard]] std::optional<atlantis::rhi::Extent2D> presentationExtent() const noexcept { return lastSeenExtent_; }
+  [[nodiscard]] std::optional<atlantis::rhi::Extent2D> presentationExtent() const noexcept {
+    return liveView_.lastSeenExtent;
+  }
 
   // Spec 0064 / ADR-0126 D3: the window a frame's Presentation was created on
   // -- borrowed, Platform's (ADR-0011) -- once a frame has seen it; empty
@@ -451,11 +454,20 @@ class RuntimeApplication {
   // RuntimeApplication.
   explicit RuntimeApplication(PlatformSession&& session) noexcept;
 
-  [[nodiscard]] std::optional<atlantis::renderer::ShadowGradeOutput> prepareShadowGradeOutput(
-      atlantis::rhi::Format format, const atlantis::world::CameraShadowGrade& grade);
+  [[nodiscard]] const rhi::SampledTexture* resolveLookLutTexture(const world::Camera& camera);
   [[nodiscard]] std::optional<renderer::LookLutOutput> prepareLookLutOutput(
       rhi::Format format, const world::Camera& camera);
   [[nodiscard]] std::unique_ptr<rhi::SampledTexture> uploadLookLut(asset_system::AssetId id);
+  [[nodiscard]] bool isPlanarReceiver(const RenderableExtractionInput& input) const;
+  [[nodiscard]] static renderer::ViewCameraState toRendererCameraState(
+      const CameraMatrices& camera, const Mat4& worldMatrix, const CameraWorldPositionData& position) noexcept;
+  [[nodiscard]] static renderer::ViewEffectsSettings toRendererEffects(
+      const world::Camera& camera, const rhi::SampledTexture* lookLutTexture, bool blackSkyBackground) noexcept;
+  [[nodiscard]] static renderer::PlanarSurface toRendererPlanarSurface(const PlanarSurface& surface) noexcept;
+  [[nodiscard]] static std::optional<renderer::ViewLocalShadowLight> toRendererLocalShadowLight(
+      const FrameLightingData& lighting) noexcept;
+  [[nodiscard]] static renderer::PlanarReflectionInput writePlanarReflection(
+      renderer::PlanarResources& resources, const renderer::PlanarView& view, rhi::Buffer& mainCamera);
   atlantis::Result<std::monostate, RuntimeInitError> initializeSteps(const BootstrapConfig& config);
 
   // Declared in EXACTLY this order because C++ destroys non-static data
@@ -501,18 +513,6 @@ class RuntimeApplication {
   // Material/Texture/Buffer and before Presentation/Device.
   std::unordered_map<atlantis::asset_system::AssetId, atlantis::renderer::Mesh> meshResourceMap_;
   std::unique_ptr<atlantis::rhi::Buffer> cameraBuffer_;
-  std::unique_ptr<atlantis::rhi::Texture> depthTexture_;  // lazy: first frame's extent-change check
-  // Plan 0024 Milestone 6 (ADR-0068 D-1/D-3): the scene-referred linear
-  // HDR intermediate the geometry pass now writes into instead of the
-  // final colorTarget directly -- recreated in the SAME branch, at the
-  // SAME trigger, as depthTexture_ immediately above (both are eager,
-  // direct reassignments, safe for the same reason: this frame's own
-  // Presentation::acquireNextTarget(), called earlier this same frame,
-  // has already drained the previous frame's GPU work before that
-  // branch ever runs). Declared immediately after depthTexture_,
-  // preserving the existing reverse-destruction-order guarantee with
-  // no new ordering rule.
-  std::unique_ptr<atlantis::rhi::HdrColorTarget> hdrColorTarget_;
 
   // Plan 0018 Section P10 (Human Review Approval item 1): replaces the
   // former std::optional<Material> material_ in this exact slot. Every
@@ -561,17 +561,15 @@ class RuntimeApplication {
   // materialResourceMap_ immediately above) and needs nothing but the
   // already-available shader pair to construct.
   std::unique_ptr<atlantis::renderer::Material> fallbackMaterial_;
-
-  // Plan 0026 Milestone 3 (ADR-0071 P5): the visible sky background's own
-  // Pipeline -- a raw Pipeline, not a Material (no push constant, no
-  // per-DrawItem mesh). Created once at startup, alongside
-  // fallbackMaterial_ immediately above, only when BootstrapConfig names
-  // an environment: it has no dependency on the negotiated final-target
-  // Format (unlike outputTransformUnormPipeline_/...SrgbPipeline_ below)
-  // and no dependency on extent, so it is never rebuilt on resize or
-  // format change -- the exact same "created once, never rebuilt"
-  // lifecycle fallbackMaterial_ itself now has (ADR-0068 D-4).
-  std::unique_ptr<atlantis::rhi::Pipeline> skyPipeline_;
+  asset_system::AssetId requestedLookLut_{};
+  std::unique_ptr<rhi::SampledTexture> lookLutTexture_;
+  // Spec 0196 / ADR 0237: SceneRenderPipeline & per-view rendering resources
+  // declared AFTER device_/presentation_/meshes/materials so reverse
+  // destruction retires liveView_ and captureAmbientOcclusion_ before
+  // renderPipeline_ and before device_ and materials.
+  std::optional<atlantis::renderer::SceneRenderPipeline> renderPipeline_;
+  atlantis::renderer::SceneRenderView liveView_;
+  atlantis::renderer::AmbientOcclusionResources captureAmbientOcclusion_;
 #ifdef ATLANTIS_OPAQUE_PROBE
   bool probeDeferred_ = false;
   std::filesystem::path probeShaderDirectory_;
@@ -583,318 +581,10 @@ class RuntimeApplication {
   bool prepareOpaqueProbe(rhi::Extent2D extent, std::span<const renderer::DrawItem> items, unsigned resolveKey);
 #endif
 
-  struct AmbientOcclusionResources {
-    rhi::Extent2D extent{};
-    std::unique_ptr<rhi::ShadowMap> depth;
-    std::unique_ptr<rhi::OffscreenTarget> halfImage;
-    std::unique_ptr<rhi::OffscreenTarget> fullImage;
-    std::unique_ptr<rhi::RenderTarget> halfTarget;
-    std::unique_ptr<rhi::RenderTarget> fullTarget;
-    std::array<std::unordered_map<const renderer::Material*, std::unique_ptr<rhi::Pipeline>>, 4> pipelines;
-    std::uint64_t allocationBytes = 0;
-    bool unavailable = false;
-
-    void retire() {
-      halfTarget.reset();
-      fullTarget.reset();
-      *this = {};
-    }
-  };
-
   std::optional<RenderPath> renderPathRequest_;
-#ifdef ATLANTIS_DEFERRED_FRAME
-  static constexpr std::uint64_t kDeferredPeakBudget = 144ULL * 1024 * 1024;
-  static constexpr std::uint64_t kDeferredTemporalBudget = 34ULL * 1024 * 1024;
-  static constexpr std::uint64_t kDeferredDofBudget = 17ULL * 1024 * 1024;
-  static constexpr std::uint64_t kDeferredGiBudget = 22ULL * 1024 * 1024;
-  static constexpr std::uint64_t kDeferredExtendedPeakBudget = 152ULL * 1024 * 1024;
-  struct DeferredGiResources {
-    std::unique_ptr<rhi::HdrColorTarget> trace;
-    std::unique_ptr<rhi::HdrColorTarget> composition;
-    std::unique_ptr<rhi::Pipeline> tracePipeline;
-    std::unique_ptr<rhi::Pipeline> compositionPipeline;
-    std::uint64_t bytes = 0;
-    std::string_view refusal;
-  };
-  enum class DeferredAoDepth { None, Main, Filtered };
-  struct DeferredAoDraws {
-    std::vector<std::uint8_t> receivers;
-    std::vector<std::uint32_t> depthCasters;
-    DeferredAoDepth depthMode = DeferredAoDepth::None;
-  };
-  struct DeferredTargets {
-    std::array<std::unique_ptr<rhi::HdrColorTarget>, 3> records;
-    std::unique_ptr<rhi::Texture> depth;
-    std::unique_ptr<rhi::HdrColorTarget> blend;
-    std::unique_ptr<rhi::Pipeline> resolve;
-    std::unique_ptr<rhi::Pipeline> copy;
-    std::unique_ptr<rhi::Sampler> sampler;
-    AmbientOcclusionResources ao;
-    DeferredGiResources gi;
-    std::uint64_t imageBytes = 0;
-    std::uint64_t depthBytes = 0;
-  };
-  struct DeferredKey {
-    rhi::Extent2D extent;
-    std::uint64_t scene;
-    bool blend;
-    unsigned lighting;
-    bool aoRequested;
-    DeferredAoDepth aoDepth;
-    bool temporal;
-    bool dof;
-    bool gi;
-    std::string_view refusal;
-    bool operator==(const DeferredKey&) const = default;
-  };
-  std::filesystem::path deferredShaderDirectory_;
-  std::optional<DeferredKey> deferredKey_;
-  DeferredTargets deferredLive_;
-  DeferredAoDraws deferredAoDraws_;
-  std::vector<renderer::Material*> deferredLiveMaterials_;
-  std::uint64_t ordinaryDepthBytes_ = 0;
-  std::uint64_t deferredLiveBytes_ = 0;
-  std::uint64_t deferredFallbackDepthBytes_ = 0;
-  bool deferredForwardReported_ = false;
-  std::string_view liveAoDisposition_;
-  std::string_view liveTemporalDisposition_;
-  std::string_view liveDofDisposition_;
-  std::string_view liveGiDisposition_;
-  static bool supportsDeferredGi(std::span<const renderer::DrawItem> items);
-  std::uint64_t prepareDeferredGi(DeferredGiResources& target, rhi::Extent2D extent,
-                                  std::uint64_t room, bool ao, bool isolated);
-  std::string_view deferredRefusal(const world::Camera& camera, rhi::Extent2D extent) const;
-  std::string_view buildDeferredTargets(DeferredTargets& target, rhi::Extent2D extent, bool blend,
-                                       unsigned lighting, std::uint64_t room, bool isolated, DeferredAoDepth ao);
-  bool prepareDeferredLive(const world::Camera& camera, rhi::Extent2D extent,
-      std::span<const renderer::DrawItem> items, unsigned lighting, bool materialsAdded,
-      bool missingLocalShadow, const CameraMatrices& matrices);
-  void classifyDeferredAo(DeferredAoDraws& draws, std::span<const renderer::DrawItem> items,
-                          const CameraMatrices& camera, bool localShadow, rhi::Extent2D jitterExtent = {});
-  static std::string_view describeAo(bool requested, const renderer::AmbientOcclusionInput* input);
-  bool restoreDeferredMaterials();
-  static void reportRenderPath(std::string_view view, rhi::Extent2D extent, RenderPath request,
-                               bool deferred, std::string_view reason, std::uint64_t bytes);
-#endif
-
-  // Plan 0027 Milestone 8 (ADR-0072 D-1/P1/P4): the directional shadow
-  // map's own fixed-resolution (1024x1024, P4) resources -- created once
-  // at startup, unconditionally (shadow infrastructure has no
-  // environment dependency, unlike skyPipeline_ immediately above), no
-  // dependency on a real, negotiated Format or extent, so never rebuilt
-  // on resize or format change (the same "created once, never rebuilt"
-  // lifecycle fallbackMaterial_/skyPipeline_ already have). Milestone 8
-  // only creates these; nothing yet writes shadowLightSpaceBuffer_'s own
-  // per-frame contents or calls Renderer::drawFrame()'s new parameters
-  // (Milestone 9).
-  std::unique_ptr<atlantis::rhi::ShadowMap> shadowMap_;
-  std::unique_ptr<atlantis::rhi::Sampler> shadowMapSampler_;
-  std::unique_ptr<atlantis::rhi::Pipeline> shadowCastPipeline_;
-  std::unique_ptr<atlantis::rhi::Buffer> shadowLightSpaceBuffer_;
-  static constexpr std::uint64_t kPlanarContextBudget = 8ULL * 1024 * 1024;
-  struct PlanarResources {
-    std::unique_ptr<rhi::HdrColorTarget> color;
-    std::unique_ptr<rhi::Texture> depth;
-    std::unique_ptr<rhi::Sampler> sampler;
-    std::unique_ptr<rhi::Buffer> reflectedCamera;
-    std::unique_ptr<rhi::Buffer> receiverCamera;
-    std::unique_ptr<rhi::Pipeline> receiverPipeline;
-    std::unordered_map<const renderer::Material*, std::unique_ptr<rhi::Pipeline>> producerPipelines;
-    std::vector<renderer::DrawItem> reflectedItems;
-    const renderer::Material* receiverMaterial = nullptr;
-    std::uint32_t binding = 0;
-    std::uint64_t colorBytes = 0;
-    std::uint64_t depthBytes = 0;
-    std::uint64_t cameraBytes = 0;
-    std::uint64_t receiverCameraBytes = 0;
-    std::uint64_t preparationPeak = 0;
-    rhi::Extent2D refusedExtent{};
-    std::uint64_t refusedRoom = 0;
-    std::string_view disposition;
-    [[nodiscard]] std::uint64_t allocationBytes() const {
-      return colorBytes + depthBytes + cameraBytes + receiverCameraBytes;
-    }
-  };
-  PlanarResources planarResources_;
   std::optional<PlanarReceiver> planarReceiver_;
-  std::string_view livePlanarDisposition_;
-  static void reportPlanarPath(std::string_view view, bool deferred, bool active,
-                               const PlanarResources& resources, std::uint64_t occupied);
-  [[nodiscard]] bool isPlanarReceiver(const RenderableExtractionInput& input) const;
-  [[nodiscard]] std::optional<PlanarView> preparePlanarReflection(PlanarResources& resources,
-      std::span<const renderer::DrawItem> items, const CameraMatrices& camera,
-      const CameraWorldPositionData& position, rhi::Extent2D extent, bool isolated, bool capture = false,
-      std::optional<std::uint64_t> allocationRoom = {});
-  [[nodiscard]] renderer::PlanarReflectionInput writePlanarReflection(
-      PlanarResources& resources, const PlanarView& view, rhi::Buffer& mainCamera);
-#ifdef ATLANTIS_DEFERRED_FRAME
-  [[nodiscard]] static std::string deferredMaterialShader(const renderer::Material& material, bool pointReceiver);
-#endif
-  struct DiffuseGiMaterialVariant;
-  [[nodiscard]] std::unique_ptr<rhi::Pipeline> makeSceneVariantPipeline(const renderer::Material& material,
-      bool planarReceiver, bool isolated, std::uint32_t& binding, const DiffuseGiMaterialVariant* gi = nullptr
-#ifdef ATLANTIS_DEFERRED_FRAME
-      , bool deferred = false, bool pointReceiver = false, const std::vector<std::uint32_t>* preparedFragment = nullptr
-#endif
-      );
-  struct DiffuseGiMaterialVariant {
-    bool localShadow;
-    bool ambientOcclusion;
-    bool omitSpecular;
-  };
-  struct DiffuseGiResources {
-    struct MaterialPipelines {
-      std::array<std::unique_ptr<rhi::Pipeline>, 8> pipelines;
-      unsigned used = 0;
-    };
-    rhi::Extent2D extent{};
-    std::array<std::unique_ptr<rhi::HdrColorTarget>, 4> images;
-    std::unordered_map<const renderer::Material*, MaterialPipelines> materialPipelines;
-    bool unavailable = false;
-    std::uint64_t imageBytes = 0;
-    std::uint64_t depthBytes = 0;
-    std::string_view refusal;
-  };
-  DiffuseGiResources diffuseGi_;
-  std::vector<rhi::Pipeline*> diffuseGiDraws_;
-  std::unique_ptr<rhi::Pipeline> diffuseGiTrace_;
-  std::array<std::unique_ptr<rhi::Pipeline>, 2> diffuseGiComposition_;
-  std::unique_ptr<rhi::Pipeline> diffuseGiSky_;
-  [[nodiscard]] static renderer::ScreenSpaceDiffuseGiConstants diffuseGiConstants(
-      const CameraMatrices& camera, rhi::Extent2D extent);
-  [[nodiscard]] std::optional<renderer::ScreenSpaceDiffuseGiInput> prepareDiffuseGi(
-      DiffuseGiResources& resources, std::vector<rhi::Pipeline*>& draws, std::unique_ptr<rhi::Texture>& depth,
-      std::span<const renderer::DrawItem> items, const CameraMatrices& camera, rhi::Extent2D extent,
-      const renderer::AmbientOcclusionInput* ao, bool localShadow, bool temporal, bool isolated,
-      rhi::AllocationLimit* allocation = nullptr);
-  struct TemporalResources {
-    rhi::Extent2D extent{};
-    std::array<std::unique_ptr<rhi::HdrColorTarget>, 2> history;
-    std::unique_ptr<rhi::HdrColorTarget> composition;
-    std::array<bool, 2> initialized{};
-    Mat4 previousClip{};
-    Mat4 previousView{};
-    Mat4 previousWorld{};
-    Mat4 previousProjection{};
-    std::optional<world::ecs::EntityId> entity;
-    std::uint64_t scene = 0;
-    std::uint64_t content = 0;
-    std::uint32_t next = 0;
-    std::uint32_t sample = 0;
-    unsigned source = 0;
-    bool valid = false;
-    bool unavailable = false;
-    bool diffuseGi = false;
-    std::string_view refusal;
-    std::uint64_t historyBytes = 0;
-    std::uint64_t compositionBytes = 0;
-    std::uint64_t depthBytes = 0;
-    std::string_view aoDisposition;
-  };
-  struct DepthOfFieldResources {
-    rhi::Extent2D extent{};
-    std::unique_ptr<rhi::HdrColorTarget> color;
-    std::unique_ptr<rhi::HdrColorTarget> continuation;
-    bool unavailable = false;
-    std::string_view refusal;
-    std::uint64_t colorBytes = 0;
-    std::uint64_t continuationBytes = 0;
-    std::uint64_t depthBytes = 0;
-  };
-  DepthOfFieldResources depthOfField_;
-  std::unique_ptr<rhi::Pipeline> depthOfFieldGather_;
-  [[nodiscard]] std::optional<renderer::DepthOfFieldInput> prepareDepthOfField(
-      DepthOfFieldResources& resources, std::unique_ptr<rhi::Texture>& depth, rhi::Extent2D extent,
-      const world::CameraDepthOfField& lens, const CameraMatrices& camera,
-      std::span<const renderer::DrawItem> items, bool existingBlendTarget, bool retainPreparedTargets = false,
-      rhi::AllocationLimit* allocation = nullptr);
-  [[nodiscard]] std::unique_ptr<rhi::Pipeline> createFullscreenHdrPipeline(
-      const std::filesystem::path& base, std::string_view name, std::uint32_t textureCount,
-      std::uint32_t pushBytes, bool depthAttachment);
-  TemporalResources temporal_;
-  std::unique_ptr<rhi::Pipeline> temporalResolve_;
-  std::unique_ptr<rhi::Pipeline> temporalComposite_;
-  std::unique_ptr<rhi::Sampler> temporalLinear_;
-  [[nodiscard]] bool prepareTemporalResources(TemporalResources& resources,
-      std::unique_ptr<rhi::Texture>& depth, rhi::Extent2D extent, bool blend,
-      rhi::AllocationLimit* allocation = nullptr);
-  [[nodiscard]] renderer::TemporalAntialiasingInput temporalInput(TemporalResources& resources,
-      const CameraMatrices& camera, const CameraWorldPositionData& position) const;
-  AmbientOcclusionResources ambientOcclusion_;
-  AmbientOcclusionResources captureAmbientOcclusion_;
-  struct AmbientOcclusionDraws {
-    std::vector<renderer::AmbientOcclusionReceiver> receivers;
-    std::vector<std::uint32_t> depthCasters;
-  };
-  AmbientOcclusionDraws ambientOcclusionDraws_;
-  std::unique_ptr<rhi::Pipeline> ambientOcclusionDepthPipeline_;
-  std::array<std::unique_ptr<rhi::Pipeline>, 2> ambientOcclusionPipelines_;
-  std::string_view prepareAmbientOcclusionTargets(AmbientOcclusionResources& resources, rhi::Extent2D extent,
-                                                  bool filteredDepth, const std::uint64_t* room);
-  renderer::AmbientOcclusionInput ambientOcclusionInput(AmbientOcclusionResources& resources,
-      const CameraMatrices& camera, rhi::Extent2D extent, std::span<const renderer::AmbientOcclusionReceiver> receivers,
-      std::span<const std::uint32_t> casters);
-  [[nodiscard]] std::optional<renderer::AmbientOcclusionInput> prepareAmbientOcclusion(
-      AmbientOcclusionResources& resources, AmbientOcclusionDraws& draws,
-      std::span<const renderer::DrawItem> items, const CameraMatrices& camera, rhi::Extent2D extent,
-      bool localShadow, bool isolated, const std::uint64_t* room = nullptr);
-  std::filesystem::path localShadowShaderDirectory_;
-  std::unique_ptr<rhi::ShadowMap> localShadowAtlas_;
-  std::unique_ptr<rhi::Pipeline> localShadowCaster_;
-  struct LocalShadowReceiver {
-    std::unique_ptr<rhi::Pipeline> pipeline;
-    std::uint32_t binding = 0;
-  };
-  using LocalShadowReceivers = std::unordered_map<const renderer::Material*, LocalShadowReceiver>;
-  friend struct detail::RenderLookResources;
-  LocalShadowReceivers localShadowReceivers_;
-  bool localShadowUnavailable_ = false;
-  bool localShadowFailureLogged_ = false;
-  void logLocalShadowFallback();
-  [[nodiscard]] bool prepareLocalShadowPipelines(std::span<renderer::DrawItem> items, const FrameLightingData& lighting,
-      LocalShadowReceivers* isolatedReceivers = nullptr, bool isolatedCapture = false);
-  [[nodiscard]] std::unique_ptr<rhi::ShadowMap> createLocalShadowAtlas(std::string_view name);
-  [[nodiscard]] std::optional<renderer::LocalShadowInput> localShadowInput(
-      const FrameLightingData& lighting, rhi::ShadowMap* atlas, std::span<const renderer::DrawItem> casters) const;
-
-  // Plan 0044 P9 (Spec 0044, ADR-0092 Decision 3 and its Accepted
-  // Correction 2026-09-25, ruling Q5): the twelve bloom Pipelines, one per
-  // pass, indexed as renderer::BloomInput::pipelines and created once at
-  // startup when the bloom shader paths are configured (no Format/extent
-  // dependency: they target HdrFormat::Rgba16Float); all empty otherwise.
-  // bloomTargets_ follows hdrColorTarget_'s extent, created and replaced in
-  // the same resize branch, and only when the scene's active camera turns
-  // bloom on (sceneWantsBloom_). runFrame() passes both to drawFrame() while
-  // the active camera's strength is above 0.
-  std::array<std::unique_ptr<atlantis::rhi::Pipeline>, atlantis::renderer::kBloomPipelineCount> bloomPipelines_;
-  std::optional<atlantis::renderer::BloomTargets> bloomTargets_;
   bool sceneWantsBloom_ = false;
-
-  // Plan 0024 Milestone 6 (ADR-0068 D-1/D-3/D-6): the output-transform
-  // pass's own fixed, never-scene-content geometry -- created once at
-  // startup, alongside cameraBuffer_'s own existing startup sequence,
-  // never resized or recreated. fullscreenTriangleVertexBuffer_/
-  // ...IndexBuffer_/outputTransformSampler_ are format-independent
-  // (nothing about a fullscreen triangle or a Sampler bakes in a
-  // colorFormat); outputTransformUnormPipeline_/...SrgbPipeline_ are
-  // the ONE remaining format-dependent pair in this whole class (a
-  // Pipeline bakes in colorFormat, D-4) -- first built on the first
-  // real format-change event (runFrame(), not initializeSteps(), since
-  // no real format is known before the first SurfaceCreated), and
-  // rebuilt (one at a time, whichever isSrgbFormat() currently selects)
-  // on every subsequent one.
-  std::unique_ptr<atlantis::rhi::Buffer> fullscreenTriangleVertexBuffer_;
-  std::unique_ptr<atlantis::rhi::Buffer> fullscreenTriangleIndexBuffer_;
-  std::unique_ptr<atlantis::rhi::Sampler> outputTransformSampler_;
-  std::unique_ptr<atlantis::rhi::Pipeline> outputTransformUnormPipeline_;
-  // Created only on use and retained until device idle at shutdown, including across target format changes.
-  std::map<atlantis::rhi::Format, std::unique_ptr<atlantis::rhi::Pipeline>> shadowGradePipelines_;
-  std::string shadowGradeUnormFragmentSpirvPath_;
-  std::string shadowGradeSrgbFragmentSpirvPath_;
-  std::map<std::pair<rhi::Format, bool>, std::unique_ptr<rhi::Pipeline>> lookLutPipelines_;
-  asset_system::AssetId requestedLookLut_{};
-  std::unique_ptr<rhi::SampledTexture> lookLutTexture_;
-  std::unique_ptr<atlantis::rhi::Pipeline> outputTransformSrgbPipeline_;
+  friend struct detail::RenderLookResources;
 
   // Plan 0056 P6/P7 (ADR-0108 D3): the attached overlay (borrowed; written
   // only by attachOverlay()/detachOverlay()) and the resources its frame
@@ -971,7 +661,6 @@ class RuntimeApplication {
   bool blackSkyBackground_ = false;
   std::shared_ptr<const asset_system::AssetCatalog> sceneEnvironmentCatalog_;
 
-  atlantis::renderer::Renderer renderer_;  // stateless, default-constructed
   // Spec 0051 / ADR-0102 (Plan 0051 P4): the loaded scene's bake output --
   // the Runtime World the frame reads, its EntityGuid -> EntityId map (the
   // EntityRef resolver's input, ADR-0097 D6) and its active camera. It owns
@@ -1066,107 +755,7 @@ class RuntimeApplication {
   RuntimeExitReason lastExitReason_ = RuntimeExitReason::Success;
   bool closeRequested_ = false;
   std::optional<atlantis::rhi::Format> lastSeenFormat_;
-  std::optional<atlantis::rhi::Extent2D> lastSeenExtent_;
   std::optional<atlantis::platform::NativeWindowHandle> windowHandle_;  // Spec 0064 / ADR-0126 D3
-  atlantis::rhi::VertexInputLayout vertexInputLayout_;  // resolved once at init, reused for every Material rebuild
-  std::vector<std::uint32_t> vertexSpirv_;               // retained for every Material rebuild
-  std::vector<std::uint32_t> fragmentSpirv_;
-  // Plan 0018 Section P10/P12: the second, MaterialKind::UnlitTextured
-  // built-in shader pair's own resolved layout/SPIR-V -- mirrors
-  // vertexInputLayout_/vertexSpirv_/fragmentSpirv_'s own role exactly,
-  // resolved once at init (initializeSteps()), reused for every
-  // realization (P12) and rebuild (P13) of a textured Material.
-  atlantis::rhi::VertexInputLayout unlitTexturedVertexInputLayout_;
-  std::vector<std::uint32_t> unlitTexturedVertexSpirv_;
-  std::vector<std::uint32_t> unlitTexturedFragmentSpirv_;
-  // Plan 0019 Section P6/P11: the third, MaterialKind::LitTextured
-  // built-in shader pair's own resolved layout/SPIR-V -- mirrors
-  // unlitTexturedVertexInputLayout_/unlitTexturedVertexSpirv_/
-  // unlitTexturedFragmentSpirv_'s own role exactly.
-  atlantis::rhi::VertexInputLayout litTexturedVertexInputLayout_;
-  std::vector<std::uint32_t> litTexturedVertexSpirv_;
-  std::vector<std::uint32_t> litTexturedFragmentSpirv_;
-  // Plan 0023 Milestone 5: the fourth, MaterialKind::PbrDirectLit
-  // built-in shader pair's own resolved layout/SPIR-V -- mirrors
-  // litTexturedVertexInputLayout_/litTexturedVertexSpirv_/
-  // litTexturedFragmentSpirv_'s own role exactly.
-  atlantis::rhi::VertexInputLayout pbrDirectLitVertexInputLayout_;
-  std::vector<std::uint32_t> pbrDirectLitVertexSpirv_;
-  std::vector<std::uint32_t> pbrDirectLitFragmentSpirv_;
-  atlantis::rhi::VertexInputLayout pbrIblVertexInputLayout_;
-  std::vector<std::uint32_t> pbrIblVertexSpirv_;
-  std::vector<std::uint32_t> pbrIblFragmentSpirv_;
-  // Plan 0029 Section P15 (ADR-0074): the two normal-map PBR shader
-  // pairs' own resolved layout/SPIR-V -- mirror pbrDirectLitVertexInputLayout_/
-  // pbrIblVertexInputLayout_'s own role exactly, resolved once at init.
-  atlantis::rhi::VertexInputLayout pbrDirectLitNormalMapVertexInputLayout_;
-  std::vector<std::uint32_t> pbrDirectLitNormalMapVertexSpirv_;
-  std::vector<std::uint32_t> pbrDirectLitNormalMapFragmentSpirv_;
-  std::vector<std::uint32_t> packedFragmentSpirv_;
-  std::vector<std::uint32_t> occlusionFragmentSpirv_;
-  std::vector<std::uint32_t> occlusionPackedFragmentSpirv_;
-  std::vector<std::uint32_t> occlusionNormalFragmentSpirv_;
-  std::vector<std::uint32_t> occlusionNormalPackedFragmentSpirv_;
-  std::vector<std::uint32_t> packedNormalFragmentSpirv_;
-  atlantis::rhi::VertexInputLayout pbrIblNormalMapVertexInputLayout_;
-  std::vector<std::uint32_t> pbrIblNormalMapVertexSpirv_;
-  std::vector<std::uint32_t> pbrIblNormalMapFragmentSpirv_;
-  // Plan 0035 Milestone 2 (ADR-0081): PbrClearcoat's own two IBL-lit
-  // shader pairs' own resolved layout/SPIR-V -- mirror
-  // pbrIblVertexInputLayout_/pbrIblNormalMapVertexInputLayout_'s own
-  // role exactly, loaded conditionally (see initializeSteps()'s own
-  // comment on this pair's own, narrower-than-hasEnvironment gate:
-  // config.pbrClearcoatIblVertexShaderSpirvPath non-empty).
-  atlantis::rhi::VertexInputLayout pbrClearcoatIblVertexInputLayout_;
-  std::vector<std::uint32_t> pbrClearcoatIblVertexSpirv_;
-  std::vector<std::uint32_t> pbrClearcoatIblFragmentSpirv_;
-  atlantis::rhi::VertexInputLayout pbrClearcoatIblNormalMapVertexInputLayout_;
-  std::vector<std::uint32_t> pbrClearcoatIblNormalMapVertexSpirv_;
-  std::vector<std::uint32_t> pbrClearcoatIblNormalMapFragmentSpirv_;
-  // Plan 0035 Milestone 3 (ADR-0081): PbrSheen's own two IBL-lit shader
-  // pairs' own resolved layout/SPIR-V -- mirrors pbrClearcoatIbl*'s own
-  // role and gating exactly (config.pbrSheenIblVertexShaderSpirvPath
-  // non-empty).
-  atlantis::rhi::VertexInputLayout pbrSheenIblVertexInputLayout_;
-  std::vector<std::uint32_t> pbrSheenIblVertexSpirv_;
-  std::vector<std::uint32_t> pbrSheenIblFragmentSpirv_;
-  atlantis::rhi::VertexInputLayout pbrSheenIblNormalMapVertexInputLayout_;
-  std::vector<std::uint32_t> pbrSheenIblNormalMapVertexSpirv_;
-  std::vector<std::uint32_t> pbrSheenIblNormalMapFragmentSpirv_;
-  // Plan 0035 Milestone 4 (ADR-0081): PbrAnisotropic's own two IBL-lit
-  // shader pairs' own resolved layout/SPIR-V -- mirrors pbrSheenIbl*'s
-  // own role and gating exactly (config.pbrAnisotropicIblVertexShaderSpirvPath
-  // non-empty). Both variants' own vertexInputLayout_ is always resolved
-  // via pbrNormalMapVertexLayout() (never pbrDirectLitVertexLayout()) --
-  // this Milestone's own tangent-rotation shading needs the tangent
-  // attribute even without a normal map texture (see
-  // material_realization.cpp's own selectShaderPair() comment).
-  atlantis::rhi::VertexInputLayout pbrAnisotropicIblVertexInputLayout_;
-  std::vector<std::uint32_t> pbrAnisotropicIblVertexSpirv_;
-  std::vector<std::uint32_t> pbrAnisotropicIblFragmentSpirv_;
-  atlantis::rhi::VertexInputLayout pbrAnisotropicIblNormalMapVertexInputLayout_;
-  std::vector<std::uint32_t> pbrAnisotropicIblNormalMapVertexSpirv_;
-  std::vector<std::uint32_t> pbrAnisotropicIblNormalMapFragmentSpirv_;
-  // Plan 0026 Milestone 3 (ADR-0071): the sky shader pair's own resolved
-  // vertex layout/SPIR-V -- loaded conditionally, alongside pbrIblVertexSpirv_/
-  // ...FragmentSpirv_ above (same hasEnvironment gate). skyVertexInputLayout_
-  // is resolved via the existing outputTransformVertexLayout() function
-  // (P1's reused fullscreen schema) -- no new vertex-layout function.
-  atlantis::rhi::VertexInputLayout skyVertexInputLayout_;
-  std::vector<std::uint32_t> skyVertexSpirv_;
-  std::vector<std::uint32_t> skyFragmentSpirv_;
-  // Plan 0024 Milestone 6 (ADR-0068 D-6): the two output-transform
-  // shader pairs' own resolved layout/SPIR-V -- mirrors
-  // pbrDirectLitVertexInputLayout_/pbrDirectLitVertexSpirv_/
-  // pbrDirectLitFragmentSpirv_'s own role exactly, resolved once at
-  // init (initializeSteps()), reused for every
-  // outputTransformUnormPipeline_/...SrgbPipeline_ (re)build.
-  atlantis::rhi::VertexInputLayout outputTransformUnormVertexInputLayout_;
-  std::vector<std::uint32_t> outputTransformUnormVertexSpirv_;
-  std::vector<std::uint32_t> outputTransformUnormFragmentSpirv_;
-  atlantis::rhi::VertexInputLayout outputTransformSrgbVertexInputLayout_;
-  std::vector<std::uint32_t> outputTransformSrgbVertexSpirv_;
-  std::vector<std::uint32_t> outputTransformSrgbFragmentSpirv_;
 };
 
 // Plan 0052 J2 (Spec 0052 Correction 2026-10-06): of the referenced

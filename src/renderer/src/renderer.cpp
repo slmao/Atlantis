@@ -2,9 +2,7 @@
 #include <atlantis/renderer/bloom.h>
 #include <atlantis/renderer/renderer.h>
 
-#if defined(ATLANTIS_OPAQUE_PROBE) || defined(ATLANTIS_DEFERRED_FRAME)
-#include "deferred_opaque_probe.h"
-#endif
+#include "deferred_frame_detail.h"
 
 #include <algorithm>
 #include <cmath>
@@ -430,29 +428,38 @@ void drawOne(rhi::CommandList& cmd, const DrawItem& item, rhi::Buffer& cameraUni
 
 }  // namespace
 
-FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atlantis::rhi::RenderTarget& colorTarget,
-                          atlantis::rhi::Texture& depthTarget, atlantis::rhi::Buffer& cameraUniformBuffer,
-                          std::span<const DrawItem> drawItems, atlantis::rhi::ResourceState finalColorState,
-                          atlantis::rhi::HdrColorTarget& hdrColorTarget,
-                          atlantis::rhi::Buffer& fullscreenTriangleVertexBuffer,
-                          atlantis::rhi::Buffer& fullscreenTriangleIndexBuffer,
-                          atlantis::rhi::Pipeline& outputTransformPipeline,
-                          atlantis::rhi::Sampler& outputTransformSampler,
-                          float outputTransformExposureCompensationEv,
-                          const EnvironmentLighting* environmentLighting, atlantis::rhi::Pipeline* skyPipeline,
-                          atlantis::rhi::ShadowMap& shadowMap, atlantis::rhi::Sampler& shadowMapSampler,
-                          atlantis::rhi::Pipeline& shadowCastPipeline, atlantis::rhi::Buffer& shadowLightSpaceBuffer,
-                          std::span<const DrawItem> shadowCasterDrawItems,
-                          const std::optional<std::array<float, 3>>& cameraWorldPosition,
-                          const BloomInput* bloom, const LocalShadowInput* localShadow, const PlanarReflectionInput* planar,
-                          const ShadowGradeOutput* shadowGrade, const AmbientOcclusionInput* ambientOcclusion,
-                          const TemporalAntialiasingInput* temporal,
-                          const ScreenSpaceDiffuseGiInput* diffuseGi, const LookLutOutput* lookLut,
-                          const DepthOfFieldInput* depthOfField
-#if defined(ATLANTIS_OPAQUE_PROBE) || defined(ATLANTIS_DEFERRED_FRAME)
-                          , const OpaqueProbeInput* opaqueProbe
-#endif
-                          , bool blackSkyBackground) {
+FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, const FrameRenderParams& params) {
+  auto& colorTarget = params.colorTarget;
+  auto& depthTarget = params.depthTarget;
+  auto& cameraUniformBuffer = params.cameraUniformBuffer;
+  const std::span<const DrawItem> drawItems = params.drawItems;
+  const atlantis::rhi::ResourceState finalColorState = params.finalColorState;
+  auto& hdrColorTarget = params.hdrColorTarget;
+  auto& fullscreenTriangleVertexBuffer = params.fullscreenTriangleVertexBuffer;
+  auto& fullscreenTriangleIndexBuffer = params.fullscreenTriangleIndexBuffer;
+  auto& outputTransformPipeline = params.outputTransformPipeline;
+  auto& outputTransformSampler = params.outputTransformSampler;
+  const float outputTransformExposureCompensationEv = params.outputTransformExposureCompensationEv;
+  const EnvironmentLighting* environmentLighting = params.environmentLighting;
+  atlantis::rhi::Pipeline* skyPipeline = params.skyPipeline;
+  auto& shadowMap = params.shadowMap;
+  auto& shadowMapSampler = params.shadowMapSampler;
+  auto& shadowCastPipeline = params.shadowCastPipeline;
+  auto& shadowLightSpaceBuffer = params.shadowLightSpaceBuffer;
+  const std::span<const DrawItem> shadowCasterDrawItems = params.shadowCasterDrawItems;
+  const auto& cameraWorldPosition = params.cameraWorldPosition;
+  const BloomInput* bloom = params.bloom;
+  const LocalShadowInput* localShadow = params.localShadow;
+  const PlanarReflectionInput* planar = params.planar;
+  const ShadowGradeOutput* shadowGrade = params.shadowGrade;
+  const AmbientOcclusionInput* ambientOcclusion = params.ambientOcclusion;
+  const TemporalAntialiasingInput* temporal = params.temporal;
+  const ScreenSpaceDiffuseGiInput* diffuseGi = params.diffuseGi;
+  const LookLutOutput* lookLut = params.lookLut;
+  const DepthOfFieldInput* depthOfField = params.depthOfField;
+  const DeferredFrameInput* opaqueProbe = params.deferred;
+  const bool blackSkyBackground = params.blackSkyBackground;
+  const bool opaqueOnly = params.opaqueOnly;
   ATL_PROFILE_SCOPE("Renderer");
   // Plan 0031 (Spec 0031 Requirement 7): the one real gate for direct/
   // non-asset callers, which bypass cook/decode's own independent
@@ -518,36 +525,25 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
     }
   });
 
-#if defined(ATLANTIS_OPAQUE_PROBE) || defined(ATLANTIS_DEFERRED_FRAME)
   const auto drawPass = builder.declarePass(opaqueProbe ? "OpaqueRecords" : "draw");
   if (!opaqueProbe)
-#else
-  const auto drawPass = builder.declarePass("draw");
-#endif
     builder.writes(drawPass, hdrResource, atlantis::rhi::ResourceState::ColorAttachmentOutput);
   auto aoConsumer = drawPass;
   builder.writes(drawPass, depthResource, atlantis::rhi::ResourceState::DepthAttachmentReadWrite);
   builder.reads(drawPass, shadowMapResource, atlantis::rhi::ResourceState::ShaderRead);
   std::size_t bloomResourceBase = 4;
-#if defined(ATLANTIS_OPAQUE_PROBE) || defined(ATLANTIS_DEFERRED_FRAME)
   std::optional<render_graph::ResourceHandle> opaqueProbeAtlas;
-#endif
   if (localShadow) {
     const auto atlas = builder.declareResource("point_shadow_atlas");
-#if defined(ATLANTIS_OPAQUE_PROBE) || defined(ATLANTIS_DEFERRED_FRAME)
     opaqueProbeAtlas = atlas;
-#endif
     const auto pass = builder.declarePass("point_shadow");
     builder.writes(pass, atlas, rhi::ResourceState::DepthAttachmentReadWrite);
     builder.reads(drawPass, atlas, rhi::ResourceState::ShaderRead);
     builder.setExecute(pass, [localShadow](rhi::CommandList& cmd) { drawLocalShadow(*localShadow, cmd); });
     ++bloomResourceBase;
   }
-#if defined(ATLANTIS_OPAQUE_PROBE) || defined(ATLANTIS_DEFERRED_FRAME)
   const std::size_t opaqueProbeResourceBase = bloomResourceBase;
-#ifdef ATLANTIS_DEFERRED_FRAME
   std::array<render_graph::ResourceHandle, 3> deferredRecords{};
-#endif
   if (opaqueProbe) {
     const auto resolve = builder.declarePass("DeferredResolve");
     if (!opaqueProbe->aoReceivers.empty()) aoConsumer = resolve;
@@ -556,9 +552,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
       const auto resource = builder.declareResource(names[index]);
       builder.writes(drawPass, resource, rhi::ResourceState::ColorAttachmentOutput);
       builder.reads(resolve, resource, rhi::ResourceState::ShaderRead);
-#ifdef ATLANTIS_DEFERRED_FRAME
       deferredRecords[index] = resource;
-#endif
     }
     builder.reads(resolve, depthResource, rhi::ResourceState::ShaderRead);
     builder.reads(resolve, shadowMapResource, rhi::ResourceState::ShaderRead);
@@ -572,11 +566,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
     });
     bloomResourceBase += names.size();
   }
-#endif
   const std::size_t reflectionResourceBase = bloomResourceBase;
-#ifdef ATLANTIS_DEFERRED_FRAME
   std::optional<render_graph::ResourceHandle> deferredBlendReflection;
-#endif
   if (planar) {
     const auto reflectionColor = builder.declareResource("planar_reflection_hdr");
     const auto reflectionDepth = builder.declareResource("planar_reflection_depth");
@@ -584,13 +575,12 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
     builder.reads(pass, shadowMapResource, rhi::ResourceState::ShaderRead);
     builder.writes(pass, reflectionColor, rhi::ResourceState::ColorAttachmentOutput);
     builder.writes(pass, reflectionDepth, rhi::ResourceState::DepthAttachmentReadWrite);
-#ifdef ATLANTIS_DEFERRED_FRAME
     if (opaqueProbe) {
       ATLANTIS_CHECK_MSG(opaqueProbe->blendTarget, "a planar pane needs a Deferred Blend continuation");
       deferredBlendReflection = reflectionColor;
-    } else
-#endif
+    } else {
       builder.reads(drawPass, reflectionColor, rhi::ResourceState::ShaderRead);
+    }
     builder.setExecute(pass, [planar, environmentLighting, &shadowMap, &shadowMapSampler](rhi::CommandList& cmd) {
       for (const auto& item : planar->reflectedItems) {
         drawOne<DrawView::Reflected>(cmd, item, planar->reflectedCamera, environmentLighting, shadowMap,
@@ -600,17 +590,13 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
     bloomResourceBase += 2;
   }
   const std::size_t aoResourceBase = bloomResourceBase;
-#ifdef ATLANTIS_DEFERRED_FRAME
   std::optional<render_graph::ResourceHandle> deferredGiVisibility;
-#endif
   if (ambientOcclusion) {
     const auto& ao = *ambientOcclusion;
     const auto aoDepth = ao.depth ? builder.declareResource("ao_camera_depth") : depthResource;
     const auto aoHalf = builder.declareResource("ao_half_visibility");
     const auto aoVisibility = builder.declareResource("ao_visibility");
-#ifdef ATLANTIS_DEFERRED_FRAME
     if (opaqueProbe && opaqueProbe->diffuseGi) deferredGiVisibility = aoVisibility;
-#endif
     if (ao.depth) {
       const auto prepass = builder.declarePass("ao_camera_depth");
       builder.writes(prepass, aoDepth, rhi::ResourceState::DepthAttachmentReadWrite);
@@ -713,7 +699,6 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
       else record.template operator()<DrawView::Main, false>(nullptr);
     }
   };
-#if defined(ATLANTIS_OPAQUE_PROBE) || defined(ATLANTIS_DEFERRED_FRAME)
   if (opaqueProbe) {
     builder.setExecute(drawPass, [&](rhi::CommandList& cmd) {
       if (!opaqueProbe->mixedMaterials) {
@@ -732,19 +717,13 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
         }
       }
     });
-  } else
-#endif
-#ifdef ATLANTIS_OPAQUE_PROBE
-  builder.setExecute(drawPass, [recordScene](rhi::CommandList& cmd) { recordScene.template operator()<true>(cmd); });
-#else
-  if (diffuseGi)
+  } else if (diffuseGi) {
     builder.setExecute(drawPass, [recordScene](rhi::CommandList& cmd) { recordScene.template operator()<true, true>(cmd); });
-  else if (temporal || depthOfField)
+  } else if (opaqueOnly || temporal || depthOfField) {
     builder.setExecute(drawPass, [recordScene](rhi::CommandList& cmd) { recordScene.template operator()<true>(cmd); });
-  else
+  } else {
     builder.setExecute(drawPass, [recordScene](rhi::CommandList& cmd) { recordScene.template operator()<false>(cmd); });
-
-#endif
+  }
 
   auto postResource = hdrResource;
   auto* postColor = &hdrColorTarget;
@@ -817,7 +796,6 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
     postColor = &diffuseGi->composition;
     bloomResourceBase += 4;
   }
-#ifdef ATLANTIS_DEFERRED_FRAME
   const auto deferredGiResourceBase = bloomResourceBase;
   if (opaqueProbe && opaqueProbe->diffuseGi) {
     const auto& gi = *opaqueProbe->diffuseGi;
@@ -861,7 +839,6 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
     postColor = &gi.composition;
     bloomResourceBase += 2;
   }
-#endif
   const auto temporalResourceBase = bloomResourceBase;
   if (temporal) {
     const auto next = builder.declareResource("taa_history_next");
@@ -909,7 +886,6 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
     postColor = &depthOfField->color;
   }
 
-#ifdef ATLANTIS_DEFERRED_FRAME
   const auto deferredBlendResource = bloomResourceBase;
   if (opaqueProbe && opaqueProbe->blendTarget) {
     const auto afterBlend = builder.declareResource("deferred_blend_hdr");
@@ -942,7 +918,6 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
     postColor = opaqueProbe->blendTarget;
     ++bloomResourceBase;
   }
-#endif
 
   auto* blendTarget = temporal && temporal->composition ? temporal->composition
       : depthOfField ? depthOfField->continuation : nullptr;
@@ -1145,7 +1120,6 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
     bindings.push_back({.resource = compileResult.value().resourceAt(4),
                         .depthClear = 1.0f, .shadowMap = &localShadow->atlas, .finalState = std::nullopt});
   }
-#if defined(ATLANTIS_OPAQUE_PROBE) || defined(ATLANTIS_DEFERRED_FRAME)
   if (opaqueProbe) {
     for (std::size_t i = 0; i < opaqueProbe->records.size(); ++i) {
       bindings.push_back({.resource = compileResult.value().resourceAt(opaqueProbeResourceBase + i),
@@ -1153,7 +1127,6 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
                           .finalState = std::nullopt});
     }
   }
-#endif
   if (planar) {
     bindings.push_back({.resource = compileResult.value().resourceAt(reflectionResourceBase),
                         .colorClear = {-1, -1, -1, 0}, .hdrColorTarget = &planar->color, .finalState = std::nullopt});
@@ -1170,12 +1143,10 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
     bindings.push_back({.resource = compileResult.value().resourceAt(resource),
                         .target = &ambientOcclusion->visibility, .finalState = std::nullopt});
   }
-#ifdef ATLANTIS_DEFERRED_FRAME
   if (opaqueProbe && opaqueProbe->blendTarget) {
     bindings.push_back({.resource = compileResult.value().resourceAt(deferredBlendResource),
                         .hdrColorTarget = opaqueProbe->blendTarget, .finalState = std::nullopt});
   }
-#endif
   if (diffuseGi) {
     const std::array images{&diffuseGi->response, &diffuseGi->fallback, &diffuseGi->trace, &diffuseGi->composition};
     for (std::size_t i = 0; i < images.size(); ++i) {
@@ -1183,7 +1154,6 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
                           .colorClear = {0, 0, 0, 0}, .hdrColorTarget = images[i], .finalState = std::nullopt});
     }
   }
-#ifdef ATLANTIS_DEFERRED_FRAME
   if (opaqueProbe && opaqueProbe->diffuseGi) {
     const auto& gi = *opaqueProbe->diffuseGi;
     bindings.push_back({.resource = compileResult.value().resourceAt(deferredGiResourceBase),
@@ -1191,7 +1161,6 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
     bindings.push_back({.resource = compileResult.value().resourceAt(deferredGiResourceBase + 1),
                         .hdrColorTarget = &gi.composition, .finalState = std::nullopt});
   }
-#endif
   if (temporal) {
     auto resource = temporalResourceBase;
     bindings.push_back({.resource = compileResult.value().resourceAt(resource++),
@@ -1240,6 +1209,61 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atla
   const std::vector<atlantis::rhi::ResourceState> endStates =
       atlantis::render_graph::execute(compileResult.value(), bindings, commandList);
   return FrameEndStates{.color = endStates[2], .depth = endStates[1]};
+}
+
+FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atlantis::rhi::RenderTarget& colorTarget,
+                          atlantis::rhi::Texture& depthTarget, atlantis::rhi::Buffer& cameraUniformBuffer,
+                          std::span<const DrawItem> drawItems, atlantis::rhi::ResourceState finalColorState,
+                          atlantis::rhi::HdrColorTarget& hdrColorTarget,
+                          atlantis::rhi::Buffer& fullscreenTriangleVertexBuffer,
+                          atlantis::rhi::Buffer& fullscreenTriangleIndexBuffer,
+                          atlantis::rhi::Pipeline& outputTransformPipeline,
+                          atlantis::rhi::Sampler& outputTransformSampler,
+                          float outputTransformExposureCompensationEv,
+                          const EnvironmentLighting* environmentLighting, atlantis::rhi::Pipeline* skyPipeline,
+                          atlantis::rhi::ShadowMap& shadowMap, atlantis::rhi::Sampler& shadowMapSampler,
+                          atlantis::rhi::Pipeline& shadowCastPipeline, atlantis::rhi::Buffer& shadowLightSpaceBuffer,
+                          std::span<const DrawItem> shadowCasterDrawItems,
+                          const std::optional<std::array<float, 3>>& cameraWorldPosition,
+                          const BloomInput* bloom, const LocalShadowInput* localShadow,
+                          const PlanarReflectionInput* planar, const ShadowGradeOutput* shadowGrade,
+                          const AmbientOcclusionInput* ambientOcclusion,
+                          const TemporalAntialiasingInput* temporal,
+                          const ScreenSpaceDiffuseGiInput* diffuseGi, const LookLutOutput* lookLut,
+                          const DepthOfFieldInput* depthOfField, const DeferredFrameInput* deferred,
+                          bool blackSkyBackground) {
+  return drawFrame(commandList, FrameRenderParams{
+      .colorTarget = colorTarget,
+      .depthTarget = depthTarget,
+      .cameraUniformBuffer = cameraUniformBuffer,
+      .drawItems = drawItems,
+      .finalColorState = finalColorState,
+      .hdrColorTarget = hdrColorTarget,
+      .fullscreenTriangleVertexBuffer = fullscreenTriangleVertexBuffer,
+      .fullscreenTriangleIndexBuffer = fullscreenTriangleIndexBuffer,
+      .outputTransformPipeline = outputTransformPipeline,
+      .outputTransformSampler = outputTransformSampler,
+      .outputTransformExposureCompensationEv = outputTransformExposureCompensationEv,
+      .environmentLighting = environmentLighting,
+      .skyPipeline = skyPipeline,
+      .shadowMap = shadowMap,
+      .shadowMapSampler = shadowMapSampler,
+      .shadowCastPipeline = shadowCastPipeline,
+      .shadowLightSpaceBuffer = shadowLightSpaceBuffer,
+      .shadowCasterDrawItems = shadowCasterDrawItems,
+      .cameraWorldPosition = cameraWorldPosition,
+      .bloom = bloom,
+      .localShadow = localShadow,
+      .planar = planar,
+      .shadowGrade = shadowGrade,
+      .ambientOcclusion = ambientOcclusion,
+      .temporal = temporal,
+      .diffuseGi = diffuseGi,
+      .lookLut = lookLut,
+      .depthOfField = depthOfField,
+      .deferred = deferred,
+      .blackSkyBackground = blackSkyBackground,
+  });
 }
 
 bool Renderer::drawBaseColorDiagnostic(rhi::CommandList& commands, rhi::RenderTarget& target,

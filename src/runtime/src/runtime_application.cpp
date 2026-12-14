@@ -1,8 +1,6 @@
-#include "temporal_reprojection.h"
-#if defined(ATLANTIS_OPAQUE_PROBE) || defined(ATLANTIS_DEFERRED_FRAME)
-#include "deferred_opaque_probe.h"
-#include "deferred_probe_math.h"
-#endif
+#include <atlantis/renderer/deferred_frame.h>
+#include <atlantis/renderer/planar_reflection.h>
+#include <atlantis/renderer/temporal_reprojection.h>
 #include <bit>
 #include <atlantis/runtime/runtime_application.h>
 
@@ -310,12 +308,7 @@ static_assert(
   return "unknown DeviceCreateError";
 }
 
-struct FullscreenShaderPair {
-  std::vector<std::uint32_t> vertexSpirv;
-  std::vector<std::uint32_t> fragmentSpirv;
-  VertexInputLayout vertexInputLayout;
-};
-std::optional<FullscreenShaderPair> loadFullscreenShaderPair(const std::string& vertexSpirvPath,
+std::optional<renderer::ShaderPairBlob> loadFullscreenShaderPair(const std::string& vertexSpirvPath,
     const std::string& vertexReflectionPath, const std::string& fragmentSpirvPath) {
   auto vertexSpirv = loadSpirvFile(vertexSpirvPath);
   auto fragmentSpirv = loadSpirvFile(fragmentSpirvPath);
@@ -323,13 +316,38 @@ std::optional<FullscreenShaderPair> loadFullscreenShaderPair(const std::string& 
   if (!vertexSpirv.has_value() || !fragmentSpirv.has_value() || vertexReflection.isErr()) return std::nullopt;
   auto layout = outputTransformVertexLayout(vertexReflection.value());
   if (!layout.has_value()) return std::nullopt;
-  return FullscreenShaderPair{std::move(*vertexSpirv), std::move(*fragmentSpirv), std::move(*layout)};
+  return renderer::ShaderPairBlob{std::move(*layout), std::move(*vertexSpirv), std::move(*fragmentSpirv)};
+}
+
+[[nodiscard]] RuntimeInitError mapPipelineCreateError(renderer::SceneRenderPipelineError error) noexcept {
+  switch (error) {
+    case renderer::SceneRenderPipelineError::FullscreenVertexBufferFailed:
+      return RuntimeInitError::FullscreenTriangleVertexBufferCreateFailed;
+    case renderer::SceneRenderPipelineError::FullscreenIndexBufferFailed:
+      return RuntimeInitError::FullscreenTriangleIndexBufferCreateFailed;
+    case renderer::SceneRenderPipelineError::OutputTransformSamplerFailed:
+      return RuntimeInitError::OutputTransformSamplerCreateFailed;
+    case renderer::SceneRenderPipelineError::SkyPipelineFailed:
+      return RuntimeInitError::SkyPipelineCreateFailed;
+    case renderer::SceneRenderPipelineError::ShadowMapFailed:
+      return RuntimeInitError::ShadowMapCreateFailed;
+    case renderer::SceneRenderPipelineError::ShadowSamplerFailed:
+      return RuntimeInitError::ShadowSamplerCreateFailed;
+    case renderer::SceneRenderPipelineError::ShadowCastPipelineFailed:
+      return RuntimeInitError::ShadowCastPipelineCreateFailed;
+    case renderer::SceneRenderPipelineError::ShadowLightSpaceBufferFailed:
+      return RuntimeInitError::ShadowLightSpaceBufferCreateFailed;
+    case renderer::SceneRenderPipelineError::BloomPipelineFailed:
+      return RuntimeInitError::BloomPipelineCreateFailed;
+  }
+  return RuntimeInitError::DeviceCreateFailed;
 }
 
 }  // namespace
 
 std::optional<RuntimeApplication::RenderLookBloomPipelines>
 RuntimeApplication::createRenderLookBloomPipelines(const BootstrapConfig& config) {
+  if (!renderPipeline_) return std::nullopt;
   const auto down = loadFullscreenShaderPair(config.bloomDownsampleVertexShaderSpirvPath,
       config.bloomDownsampleVertexShaderReflectionPath, config.bloomDownsampleFragmentShaderSpirvPath);
   const auto up = loadFullscreenShaderPair(config.bloomUpsampleVertexShaderSpirvPath,
@@ -337,26 +355,7 @@ RuntimeApplication::createRenderLookBloomPipelines(const BootstrapConfig& config
   const auto composite = loadFullscreenShaderPair(config.bloomCompositeVertexShaderSpirvPath,
       config.bloomCompositeVertexShaderReflectionPath, config.bloomCompositeFragmentShaderSpirvPath);
   if (!down || !up || !composite) return std::nullopt;
-  RenderLookBloomPipelines result;
-  for (std::size_t i = 0; i < result.size(); ++i) {
-    const auto pass = renderer::bloomPipelineShaderPair(i);
-    const auto& shaders = pass == renderer::BloomShaderPair::Downsample ? *down :
-        pass == renderer::BloomShaderPair::Upsample ? *up : *composite;
-    auto pipeline = device_->createPipeline(
-        {.vertexShader = {.spirvWords = shaders.vertexSpirv.data(), .wordCount = shaders.vertexSpirv.size()},
-         .fragmentShader = {.spirvWords = shaders.fragmentSpirv.data(), .wordCount = shaders.fragmentSpirv.size()},
-         .vertexInputLayout = shaders.vertexInputLayout,
-         .colorFormat = rhi::HdrFormat::Rgba16Float,
-         .pushConstantSizeBytes = 16,
-         .sampledTextureBindingCount = renderer::bloomPipelineSamplerCount(i),
-         .hasCameraUniformBinding = false,
-         .hasDepthAttachment = false,
-         .isolatedBindingsOnly = true,
-         .debugName = ATL_DEBUG_NAME("look_capture_bloom")});
-    if (pipeline.isErr()) return std::nullopt;
-    result[i] = std::move(pipeline.value());
-  }
-  return result;
+  return renderPipeline_->createBloomPipelinesFromBlobs(*down, *up, *composite, true);
 }
 
 RuntimeApplication::RuntimeApplication(PlatformSession&& session) noexcept
@@ -369,9 +368,11 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
   using InitResult = Result<std::monostate, RuntimeInitError>;
   BootstrapConfig config = launch;
   renderPathRequest_ = config.renderPath;
+  renderer::RenderPipelineShaderSet shaderSet{};
+  shaderSet.cameraUniformBufferBytes = kCameraUniformBufferSizeBytes;
 #ifdef ATLANTIS_DEFERRED_FRAME
   if (renderPathRequest_ == RenderPath::Deferred)
-    deferredShaderDirectory_ = config.deferredShaderDirectory;
+    shaderSet.deferredShaderDirectory = config.deferredShaderDirectory;
 #endif
 #ifdef ATLANTIS_OPAQUE_PROBE
   probeDeferred_ = config.probeDeferred;
@@ -463,9 +464,8 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
     lifecycle_.markFailed();
     return atlantis::Result<std::monostate, RuntimeInitError>::Err(RuntimeInitError::ShaderLoadFailed);
   }
-  vertexSpirv_ = std::move(vertexSpirvOpt.value());
-  fragmentSpirv_ = std::move(fragmentSpirvOpt.value());
-  vertexInputLayout_ = std::move(layoutOpt.value());
+  shaderSet.minimalMesh = {std::move(layoutOpt.value()), std::move(vertexSpirvOpt.value()),
+                           std::move(fragmentSpirvOpt.value())};
 
   // Step 2b (Plan 0018 Section P10): the second, MaterialKind::UnlitTextured
   // built-in shader pair -- same shape as step 2 above, mirrored exactly.
@@ -490,9 +490,8 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
     lifecycle_.markFailed();
     return atlantis::Result<std::monostate, RuntimeInitError>::Err(RuntimeInitError::ShaderLoadFailed);
   }
-  unlitTexturedVertexSpirv_ = std::move(unlitTexturedVertexSpirvOpt.value());
-  unlitTexturedFragmentSpirv_ = std::move(unlitTexturedFragmentSpirvOpt.value());
-  unlitTexturedVertexInputLayout_ = std::move(unlitTexturedLayoutOpt.value());
+  shaderSet.unlitTextured = {std::move(unlitTexturedLayoutOpt.value()), std::move(unlitTexturedVertexSpirvOpt.value()),
+                             std::move(unlitTexturedFragmentSpirvOpt.value())};
 
   // Step 2c (Plan 0019 Section P6/P11): the third, MaterialKind::LitTextured
   // built-in shader pair -- same shape as step 2b above, mirrored exactly.
@@ -516,9 +515,8 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
     lifecycle_.markFailed();
     return atlantis::Result<std::monostate, RuntimeInitError>::Err(RuntimeInitError::ShaderLoadFailed);
   }
-  litTexturedVertexSpirv_ = std::move(litTexturedVertexSpirvOpt.value());
-  litTexturedFragmentSpirv_ = std::move(litTexturedFragmentSpirvOpt.value());
-  litTexturedVertexInputLayout_ = std::move(litTexturedLayoutOpt.value());
+  shaderSet.litTextured = {std::move(litTexturedLayoutOpt.value()), std::move(litTexturedVertexSpirvOpt.value()),
+                           std::move(litTexturedFragmentSpirvOpt.value())};
 
   // Step 2d (Plan 0023 Milestone 5): the fourth, MaterialKind::PbrDirectLit
   // built-in shader pair -- same shape as step 2c above, mirrored exactly.
@@ -543,9 +541,8 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
     lifecycle_.markFailed();
     return atlantis::Result<std::monostate, RuntimeInitError>::Err(RuntimeInitError::ShaderLoadFailed);
   }
-  pbrDirectLitVertexSpirv_ = std::move(pbrDirectLitVertexSpirvOpt.value());
-  pbrDirectLitFragmentSpirv_ = std::move(pbrDirectLitFragmentSpirvOpt.value());
-  pbrDirectLitVertexInputLayout_ = std::move(pbrDirectLitLayoutOpt.value());
+  shaderSet.pbrDirectLit = {std::move(pbrDirectLitLayoutOpt.value()), std::move(pbrDirectLitVertexSpirvOpt.value()),
+                            std::move(pbrDirectLitFragmentSpirvOpt.value())};
 
   // Step 2d-2 (Plan 0029 Section P15): the fifth, normal-map
   // MaterialKind::PbrDirectLit built-in shader pair -- unconditionally
@@ -575,17 +572,17 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
     lifecycle_.markFailed();
     return atlantis::Result<std::monostate, RuntimeInitError>::Err(RuntimeInitError::ShaderLoadFailed);
   }
-  pbrDirectLitNormalMapVertexSpirv_ = std::move(pbrDirectLitNormalMapVertexSpirvOpt.value());
-  pbrDirectLitNormalMapFragmentSpirv_ = std::move(pbrDirectLitNormalMapFragmentSpirvOpt.value());
-  pbrDirectLitNormalMapVertexInputLayout_ = std::move(pbrDirectLitNormalMapLayoutOpt.value());
+  shaderSet.pbrDirectLitNormalMap = {std::move(pbrDirectLitNormalMapLayoutOpt.value()),
+                                     std::move(pbrDirectLitNormalMapVertexSpirvOpt.value()),
+                                     std::move(pbrDirectLitNormalMapFragmentSpirvOpt.value())};
 
   for (const auto& [path, target] : {
-           std::pair{&config.pbrIblOcclusionFragmentShaderSpirvPath, &occlusionFragmentSpirv_},
-           std::pair{&config.pbrIblOcclusionPackedFragmentShaderSpirvPath, &occlusionPackedFragmentSpirv_},
-           std::pair{&config.pbrIblOcclusionNormalFragmentShaderSpirvPath, &occlusionNormalFragmentSpirv_},
-           std::pair{&config.pbrIblOcclusionNormalPackedFragmentShaderSpirvPath, &occlusionNormalPackedFragmentSpirv_},
-           std::pair{&config.pbrDirectLitMetallicRoughnessFragmentShaderSpirvPath, &packedFragmentSpirv_},
-           std::pair{&config.pbrDirectLitNormalMapMetallicRoughnessFragmentShaderSpirvPath, &packedNormalFragmentSpirv_}}) {
+           std::pair{&config.pbrIblOcclusionFragmentShaderSpirvPath, &shaderSet.occlusionFragmentSpirv},
+           std::pair{&config.pbrIblOcclusionPackedFragmentShaderSpirvPath, &shaderSet.occlusionPackedFragmentSpirv},
+           std::pair{&config.pbrIblOcclusionNormalFragmentShaderSpirvPath, &shaderSet.occlusionNormalFragmentSpirv},
+           std::pair{&config.pbrIblOcclusionNormalPackedFragmentShaderSpirvPath, &shaderSet.occlusionNormalPackedFragmentSpirv},
+           std::pair{&config.pbrDirectLitMetallicRoughnessFragmentShaderSpirvPath, &shaderSet.packedFragmentSpirv},
+           std::pair{&config.pbrDirectLitNormalMapMetallicRoughnessFragmentShaderSpirvPath, &shaderSet.packedNormalFragmentSpirv}}) {
     if (path->empty()) continue;
     auto words = loadSpirvFile(*path);
     if (!words) {
@@ -615,9 +612,8 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
       lifecycle_.markFailed();
       return atlantis::Result<std::monostate, RuntimeInitError>::Err(RuntimeInitError::ShaderLoadFailed);
     }
-    pbrIblVertexSpirv_ = std::move(pbrIblVertexSpirvOpt.value());
-    pbrIblFragmentSpirv_ = std::move(pbrIblFragmentSpirvOpt.value());
-    pbrIblVertexInputLayout_ = std::move(pbrIblLayoutOpt.value());
+    shaderSet.pbrIbl = {std::move(pbrIblLayoutOpt.value()), std::move(pbrIblVertexSpirvOpt.value()),
+                        std::move(pbrIblFragmentSpirvOpt.value())};
 
     // Plan 0029 Section P15: the normal-map IBL PBR pair -- same
     // hasEnvironment gate, same shape as the pbrIbl load immediately
@@ -639,9 +635,9 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
       lifecycle_.markFailed();
       return atlantis::Result<std::monostate, RuntimeInitError>::Err(RuntimeInitError::ShaderLoadFailed);
     }
-    pbrIblNormalMapVertexSpirv_ = std::move(pbrIblNormalMapVertexSpirvOpt.value());
-    pbrIblNormalMapFragmentSpirv_ = std::move(pbrIblNormalMapFragmentSpirvOpt.value());
-    pbrIblNormalMapVertexInputLayout_ = std::move(pbrIblNormalMapLayoutOpt.value());
+    shaderSet.pbrIblNormalMap = {std::move(pbrIblNormalMapLayoutOpt.value()),
+                                 std::move(pbrIblNormalMapVertexSpirvOpt.value()),
+                                 std::move(pbrIblNormalMapFragmentSpirvOpt.value())};
 
     // Plan 0035 Milestone 2 (ADR-0081): PbrClearcoat's own two IBL-lit
     // shader pairs -- narrower gate than pbrIbl/pbrIblNormalMap/sky
@@ -670,9 +666,9 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
         lifecycle_.markFailed();
         return atlantis::Result<std::monostate, RuntimeInitError>::Err(RuntimeInitError::ShaderLoadFailed);
       }
-      pbrClearcoatIblVertexSpirv_ = std::move(pbrClearcoatIblVertexSpirvOpt.value());
-      pbrClearcoatIblFragmentSpirv_ = std::move(pbrClearcoatIblFragmentSpirvOpt.value());
-      pbrClearcoatIblVertexInputLayout_ = std::move(pbrClearcoatIblLayoutOpt.value());
+      shaderSet.pbrClearcoatIbl = {std::move(pbrClearcoatIblLayoutOpt.value()),
+                                   std::move(pbrClearcoatIblVertexSpirvOpt.value()),
+                                   std::move(pbrClearcoatIblFragmentSpirvOpt.value())};
 
       auto pbrClearcoatIblNormalMapVertexSpirvOpt =
           loadSpirvFile(config.pbrClearcoatIblNormalMapVertexShaderSpirvPath);
@@ -695,9 +691,9 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
         lifecycle_.markFailed();
         return atlantis::Result<std::monostate, RuntimeInitError>::Err(RuntimeInitError::ShaderLoadFailed);
       }
-      pbrClearcoatIblNormalMapVertexSpirv_ = std::move(pbrClearcoatIblNormalMapVertexSpirvOpt.value());
-      pbrClearcoatIblNormalMapFragmentSpirv_ = std::move(pbrClearcoatIblNormalMapFragmentSpirvOpt.value());
-      pbrClearcoatIblNormalMapVertexInputLayout_ = std::move(pbrClearcoatIblNormalMapLayoutOpt.value());
+      shaderSet.pbrClearcoatIblNormalMap = {std::move(pbrClearcoatIblNormalMapLayoutOpt.value()),
+                                            std::move(pbrClearcoatIblNormalMapVertexSpirvOpt.value()),
+                                            std::move(pbrClearcoatIblNormalMapFragmentSpirvOpt.value())};
     }
 
     // Plan 0035 Milestone 3 (ADR-0081): PbrSheen's own two IBL-lit
@@ -720,9 +716,8 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
         lifecycle_.markFailed();
         return atlantis::Result<std::monostate, RuntimeInitError>::Err(RuntimeInitError::ShaderLoadFailed);
       }
-      pbrSheenIblVertexSpirv_ = std::move(pbrSheenIblVertexSpirvOpt.value());
-      pbrSheenIblFragmentSpirv_ = std::move(pbrSheenIblFragmentSpirvOpt.value());
-      pbrSheenIblVertexInputLayout_ = std::move(pbrSheenIblLayoutOpt.value());
+      shaderSet.pbrSheenIbl = {std::move(pbrSheenIblLayoutOpt.value()), std::move(pbrSheenIblVertexSpirvOpt.value()),
+                               std::move(pbrSheenIblFragmentSpirvOpt.value())};
 
       auto pbrSheenIblNormalMapVertexSpirvOpt = loadSpirvFile(config.pbrSheenIblNormalMapVertexShaderSpirvPath);
       auto pbrSheenIblNormalMapFragmentSpirvOpt = loadSpirvFile(config.pbrSheenIblNormalMapFragmentShaderSpirvPath);
@@ -742,9 +737,9 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
         lifecycle_.markFailed();
         return atlantis::Result<std::monostate, RuntimeInitError>::Err(RuntimeInitError::ShaderLoadFailed);
       }
-      pbrSheenIblNormalMapVertexSpirv_ = std::move(pbrSheenIblNormalMapVertexSpirvOpt.value());
-      pbrSheenIblNormalMapFragmentSpirv_ = std::move(pbrSheenIblNormalMapFragmentSpirvOpt.value());
-      pbrSheenIblNormalMapVertexInputLayout_ = std::move(pbrSheenIblNormalMapLayoutOpt.value());
+      shaderSet.pbrSheenIblNormalMap = {std::move(pbrSheenIblNormalMapLayoutOpt.value()),
+                                        std::move(pbrSheenIblNormalMapVertexSpirvOpt.value()),
+                                        std::move(pbrSheenIblNormalMapFragmentSpirvOpt.value())};
     }
 
     // Plan 0035 Milestone 4 (ADR-0081): PbrAnisotropic's own two IBL-lit
@@ -777,9 +772,9 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
         lifecycle_.markFailed();
         return atlantis::Result<std::monostate, RuntimeInitError>::Err(RuntimeInitError::ShaderLoadFailed);
       }
-      pbrAnisotropicIblVertexSpirv_ = std::move(pbrAnisotropicIblVertexSpirvOpt.value());
-      pbrAnisotropicIblFragmentSpirv_ = std::move(pbrAnisotropicIblFragmentSpirvOpt.value());
-      pbrAnisotropicIblVertexInputLayout_ = std::move(pbrAnisotropicIblLayoutOpt.value());
+      shaderSet.pbrAnisotropicIbl = {std::move(pbrAnisotropicIblLayoutOpt.value()),
+                                     std::move(pbrAnisotropicIblVertexSpirvOpt.value()),
+                                     std::move(pbrAnisotropicIblFragmentSpirvOpt.value())};
 
       auto pbrAnisotropicIblNormalMapVertexSpirvOpt =
           loadSpirvFile(config.pbrAnisotropicIblNormalMapVertexShaderSpirvPath);
@@ -802,9 +797,9 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
         lifecycle_.markFailed();
         return atlantis::Result<std::monostate, RuntimeInitError>::Err(RuntimeInitError::ShaderLoadFailed);
       }
-      pbrAnisotropicIblNormalMapVertexSpirv_ = std::move(pbrAnisotropicIblNormalMapVertexSpirvOpt.value());
-      pbrAnisotropicIblNormalMapFragmentSpirv_ = std::move(pbrAnisotropicIblNormalMapFragmentSpirvOpt.value());
-      pbrAnisotropicIblNormalMapVertexInputLayout_ = std::move(pbrAnisotropicIblNormalMapLayoutOpt.value());
+      shaderSet.pbrAnisotropicIblNormalMap = {std::move(pbrAnisotropicIblNormalMapLayoutOpt.value()),
+                                              std::move(pbrAnisotropicIblNormalMapVertexSpirvOpt.value()),
+                                              std::move(pbrAnisotropicIblNormalMapFragmentSpirvOpt.value())};
     }
 
     // Plan 0026 Milestone 3 (ADR-0071): the sky shader pair -- same
@@ -826,19 +821,12 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
       lifecycle_.markFailed();
       return atlantis::Result<std::monostate, RuntimeInitError>::Err(RuntimeInitError::ShaderLoadFailed);
     }
-    skyVertexSpirv_ = std::move(skyVertexSpirvOpt.value());
-    skyFragmentSpirv_ = std::move(skyFragmentSpirvOpt.value());
-    skyVertexInputLayout_ = std::move(skyLayoutOpt.value());
+    shaderSet.sky = {std::move(skyLayoutOpt.value()), std::move(skyVertexSpirvOpt.value()),
+                     std::move(skyFragmentSpirvOpt.value())};
   }
 
-  // Step 2f (Plan 0024 Milestone 6, ADR-0068 D-6): the output-transform
-  // built-in shader pairs -- the two output-transform variants -- same
-  // shape as step 2d above, mirrored exactly, except the vertex layout
-  // is resolved via outputTransformVertexLayout() (the fixed
-  // fullscreen-triangle schema), not a MaterialKind-specific mesh
-  // schema.
-  shadowGradeUnormFragmentSpirvPath_ = config.shadowGradeUnormFragmentSpirvPath;
-  shadowGradeSrgbFragmentSpirvPath_ = config.shadowGradeSrgbFragmentSpirvPath;
+  shaderSet.shadowGradeUnormFragmentSpirvPath = config.shadowGradeUnormFragmentSpirvPath;
+  shaderSet.shadowGradeSrgbFragmentSpirvPath = config.shadowGradeSrgbFragmentSpirvPath;
   auto outputTransformUnormVertexSpirvOpt = loadSpirvFile(config.outputTransformUnormVertexShaderSpirvPath);
   auto outputTransformUnormFragmentSpirvOpt = loadSpirvFile(config.outputTransformUnormFragmentShaderSpirvPath);
   if (!outputTransformUnormVertexSpirvOpt.has_value() || !outputTransformUnormFragmentSpirvOpt.has_value()) {
@@ -862,9 +850,9 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
     lifecycle_.markFailed();
     return atlantis::Result<std::monostate, RuntimeInitError>::Err(RuntimeInitError::ShaderLoadFailed);
   }
-  outputTransformUnormVertexSpirv_ = std::move(outputTransformUnormVertexSpirvOpt.value());
-  outputTransformUnormFragmentSpirv_ = std::move(outputTransformUnormFragmentSpirvOpt.value());
-  outputTransformUnormVertexInputLayout_ = std::move(outputTransformUnormLayoutOpt.value());
+  shaderSet.outputTransformUnorm = {std::move(outputTransformUnormLayoutOpt.value()),
+                                    std::move(outputTransformUnormVertexSpirvOpt.value()),
+                                    std::move(outputTransformUnormFragmentSpirvOpt.value())};
 
   auto outputTransformSrgbVertexSpirvOpt = loadSpirvFile(config.outputTransformSrgbVertexShaderSpirvPath);
   auto outputTransformSrgbFragmentSpirvOpt = loadSpirvFile(config.outputTransformSrgbFragmentShaderSpirvPath);
@@ -889,9 +877,9 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
     lifecycle_.markFailed();
     return atlantis::Result<std::monostate, RuntimeInitError>::Err(RuntimeInitError::ShaderLoadFailed);
   }
-  outputTransformSrgbVertexSpirv_ = std::move(outputTransformSrgbVertexSpirvOpt.value());
-  outputTransformSrgbFragmentSpirv_ = std::move(outputTransformSrgbFragmentSpirvOpt.value());
-  outputTransformSrgbVertexInputLayout_ = std::move(outputTransformSrgbLayoutOpt.value());
+  shaderSet.outputTransformSrgb = {std::move(outputTransformSrgbLayoutOpt.value()),
+                                   std::move(outputTransformSrgbVertexSpirvOpt.value()),
+                                   std::move(outputTransformSrgbFragmentSpirvOpt.value())};
 
   // Step 2g (Plan 0027 Milestone 8, ADR-0072 D-1/P1): the shadow-casting
   // shader pair -- unconditional (unlike the pbrIbl/sky pair above),
@@ -919,31 +907,25 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
     lifecycle_.markFailed();
     return atlantis::Result<std::monostate, RuntimeInitError>::Err(RuntimeInitError::ShaderLoadFailed);
   }
-  const std::vector<std::uint32_t> shadowCastVertexSpirv = std::move(shadowCastVertexSpirvOpt.value());
-  const std::vector<std::uint32_t> shadowCastFragmentSpirv = std::move(shadowCastFragmentSpirvOpt.value());
-  const VertexInputLayout shadowCastVertexInputLayout = std::move(shadowCastLayoutOpt.value());
-  // Plan 0066 P4: the selection mask reads the scene meshes through the same layout.
-  meshPositionVertexLayout_ = shadowCastVertexInputLayout;
+  meshPositionVertexLayout_ = shadowCastLayoutOpt.value();
+  shaderSet.shadowCast = {std::move(shadowCastLayoutOpt.value()), std::move(shadowCastVertexSpirvOpt.value()),
+                          std::move(shadowCastFragmentSpirvOpt.value())};
+  shaderSet.localShadowShaderDirectory =
+      std::filesystem::path(config.shadowCastVertexShaderSpirvPath).parent_path().parent_path() / "local_shadow";
 
-  // Step 2h (Plan 0044 P9): the three bloom shader pairs -- only when
-  // configured (all twelve paths; validateBloomBootstrapConfig() above
-  // ruled out a partial set), each on the fullscreen-triangle schema the
-  // output-transform pairs use. Local, like the shadow-casting pair: the
-  // Pipelines are built once, below, and never rebuilt.
-  std::optional<FullscreenShaderPair> bloomDownsampleShaders;
-  std::optional<FullscreenShaderPair> bloomUpsampleShaders;
-  std::optional<FullscreenShaderPair> bloomCompositeShaders;
   if (hasBloomShaderPaths(config)) {
-    bloomDownsampleShaders =
+    shaderSet.bloomDownsample =
         loadFullscreenShaderPair(config.bloomDownsampleVertexShaderSpirvPath,
-                                 config.bloomDownsampleVertexShaderReflectionPath, config.bloomDownsampleFragmentShaderSpirvPath);
-    bloomUpsampleShaders =
+                                 config.bloomDownsampleVertexShaderReflectionPath,
+                                 config.bloomDownsampleFragmentShaderSpirvPath);
+    shaderSet.bloomUpsample =
         loadFullscreenShaderPair(config.bloomUpsampleVertexShaderSpirvPath,
-                                 config.bloomUpsampleVertexShaderReflectionPath, config.bloomUpsampleFragmentShaderSpirvPath);
-    bloomCompositeShaders = loadFullscreenShaderPair(config.bloomCompositeVertexShaderSpirvPath,
-                                                     config.bloomCompositeVertexShaderReflectionPath,
-                                                     config.bloomCompositeFragmentShaderSpirvPath);
-    if (!bloomDownsampleShaders || !bloomUpsampleShaders || !bloomCompositeShaders) {
+                                 config.bloomUpsampleVertexShaderReflectionPath,
+                                 config.bloomUpsampleFragmentShaderSpirvPath);
+    shaderSet.bloomComposite = loadFullscreenShaderPair(config.bloomCompositeVertexShaderSpirvPath,
+                                                        config.bloomCompositeVertexShaderReflectionPath,
+                                                        config.bloomCompositeFragmentShaderSpirvPath);
+    if (!shaderSet.bloomDownsample || !shaderSet.bloomUpsample || !shaderSet.bloomComposite) {
       ATLANTIS_LOG_ERROR("Failed to load the configured bloom shader pairs");
       lifecycle_.markFailed();
       return atlantis::Result<std::monostate, RuntimeInitError>::Err(RuntimeInitError::ShaderLoadFailed);
@@ -979,79 +961,23 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
   }
   cameraBuffer_ = std::move(cameraBufferResult.value());
 
-  // Step 4b (Plan 0024 Milestone 6, ADR-0068 D-6): the output-transform
-  // pass's own fixed, never-scene-content fullscreen-triangle geometry
-  // and Sampler -- format/extent-independent (unlike hdrColorTarget_/
-  // outputTransform*Pipeline_ below), so created once here, alongside
-  // cameraBuffer_ immediately above, never resized or recreated.
-  // Mirrors createMesh()'s own createBuffer()+memcpy() pattern
-  // (mesh.cpp) inline, since RuntimeApplication needs the vertex/index
-  // Buffers as two separate members (Renderer::drawFrame()'s own
-  // signature, Milestone 5), not bundled into a Mesh.
-  const float fullscreenTriangleVertices[6] = {
-      -1.0f, -1.0f,  // NDC (-1,-1)
-      3.0f,  -1.0f,  // NDC (3,-1) -- deliberately off-screen, covers the full viewport with 3 vertices
-      -1.0f, 3.0f,   // NDC (-1,3) -- deliberately off-screen
-  };
-  auto fullscreenTriangleVertexBufferResult = device_->createBuffer(
-      {.purpose = BufferPurpose::Vertex,
-       .sizeBytes = sizeof(fullscreenTriangleVertices),
-       .debugName = ATL_DEBUG_NAME("fullscreen_triangle_vb")});
-  if (fullscreenTriangleVertexBufferResult.isErr()) {
-    ATLANTIS_LOG_ERROR("createBuffer() (fullscreen-triangle vertex) failed");
+  // Step 4b (Spec 0196 / ADR 0237): SceneRenderPipeline creates and owns the
+  // shared device-level rendering pipelines (fullscreen geometry, samplers,
+  // sky, directional shadow map/cast/light-space UBO, and bloom pipelines).
+  auto pipelineResult = renderer::SceneRenderPipeline::create(*device_, std::move(shaderSet), hasEnvironment);
+  if (pipelineResult.isErr()) {
     lifecycle_.markFailed();
-    return atlantis::Result<std::monostate, RuntimeInitError>::Err(
-        RuntimeInitError::FullscreenTriangleVertexBufferCreateFailed);
+    return InitResult::Err(mapPipelineCreateError(pipelineResult.error()));
   }
-  fullscreenTriangleVertexBuffer_ = std::move(fullscreenTriangleVertexBufferResult.value());
-  std::memcpy(fullscreenTriangleVertexBuffer_->mappedData(), fullscreenTriangleVertices,
-              sizeof(fullscreenTriangleVertices));
+  renderPipeline_.emplace(std::move(pipelineResult.value()));
 
-  const std::uint16_t fullscreenTriangleIndices[3] = {0, 1, 2};
-  auto fullscreenTriangleIndexBufferResult = device_->createBuffer(
-      {.purpose = BufferPurpose::Index,
-       .sizeBytes = sizeof(fullscreenTriangleIndices),
-       .debugName = ATL_DEBUG_NAME("fullscreen_triangle_ib")});
-  if (fullscreenTriangleIndexBufferResult.isErr()) {
-    ATLANTIS_LOG_ERROR("createBuffer() (fullscreen-triangle index) failed");
-    lifecycle_.markFailed();
-    return atlantis::Result<std::monostate, RuntimeInitError>::Err(
-        RuntimeInitError::FullscreenTriangleIndexBufferCreateFailed);
-  }
-  fullscreenTriangleIndexBuffer_ = std::move(fullscreenTriangleIndexBufferResult.value());
-  std::memcpy(fullscreenTriangleIndexBuffer_->mappedData(), fullscreenTriangleIndices,
-              sizeof(fullscreenTriangleIndices));
-
-  auto outputTransformSamplerResult =
-      device_->createSampler({.filter = atlantis::rhi::Filter::Linear,
-                              .addressMode = atlantis::rhi::AddressMode::ClampToEdge,
-                              .debugName = ATL_DEBUG_NAME("output_transform_sampler")});
-  if (outputTransformSamplerResult.isErr()) {
-    ATLANTIS_LOG_ERROR("createSampler() (output-transform) failed");
-    lifecycle_.markFailed();
-    return atlantis::Result<std::monostate, RuntimeInitError>::Err(RuntimeInitError::OutputTransformSamplerCreateFailed);
-  }
-  outputTransformSampler_ = std::move(outputTransformSamplerResult.value());
-
-  // Step 4c (ADR-0068 D-4, correction discovered during Implementation
-  // -- Human Review direction, chat, 2026-09-01): fallbackMaterial_'s
-  // own Pipeline now targets the fixed HdrFormat::Rgba16Float, never
-  // the caller's real, negotiated Format -- exactly like every other
-  // geometry Pipeline (material_realization.cpp). It therefore no
-  // longer has ANY dependency on a real swapchain/offscreen format,
-  // and does not need to wait for the first SurfaceCreated the way it
-  // used to: created once, here, alongside cameraBuffer_ above, fatal
-  // on error (mirrors cameraBuffer_'s own identical treatment). D-4's
-  // own text is explicit that geometry Pipelines -- fallbackMaterial_
-  // included -- "no longer participate in format-change rebuild" at
-  // all; the former per-format rebuild this member used to go through
-  // (rebuildMaterialsForFormatChange(), Plan 0018 Section P13) is
-  // retired together with this change -- see that function's own
-  // removal, material_realization.h/.cpp.
+  const auto& minimalMeshShaders = renderPipeline_->shaders().minimalMesh;
   auto fallbackMaterialResult = createMaterial(
-      *device_, {.vertexShader = {.spirvWords = vertexSpirv_.data(), .wordCount = vertexSpirv_.size()},
-                 .fragmentShader = {.spirvWords = fragmentSpirv_.data(), .wordCount = fragmentSpirv_.size()},
-                 .vertexInputLayout = vertexInputLayout_,
+      *device_, {.vertexShader = {.spirvWords = minimalMeshShaders.vertexSpirv.data(),
+                                  .wordCount = minimalMeshShaders.vertexSpirv.size()},
+                 .fragmentShader = {.spirvWords = minimalMeshShaders.fragmentSpirv.data(),
+                                    .wordCount = minimalMeshShaders.fragmentSpirv.size()},
+                 .vertexInputLayout = minimalMeshShaders.layout,
                  .colorFormat = atlantis::rhi::HdrFormat::Rgba16Float,
                  .depthFormat = DepthFormat::D32Sfloat,
                  .pushConstantSizeBytes = sizeof(float) * 16});
@@ -1062,153 +988,8 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
   }
   fallbackMaterial_ = std::make_unique<atlantis::renderer::Material>(std::move(fallbackMaterialResult.value()));
 
-  // Step 4d (Plan 0026 Milestone 3, ADR-0071 P3/P5): the sky Pipeline --
-  // created once, here, only when an environment is configured, mirroring
-  // fallbackMaterial_'s own "no real Format/extent dependency, created at
-  // startup" reasoning immediately above. A raw Device::createPipeline()
-  // call, never a Material: the sky has no push constant and no
-  // per-DrawItem mesh.
-  if (hasEnvironment) {
-    auto skyPipelineResult = device_->createPipeline(
-        {.vertexShader = {.spirvWords = skyVertexSpirv_.data(), .wordCount = skyVertexSpirv_.size()},
-         .fragmentShader = {.spirvWords = skyFragmentSpirv_.data(), .wordCount = skyFragmentSpirv_.size()},
-         .vertexInputLayout = skyVertexInputLayout_,
-         .colorFormat = atlantis::rhi::HdrFormat::Rgba16Float,
-         .depthFormat = DepthFormat::D32Sfloat,
-         .sampledTextureBindingCount = 1,
-         .hasDepthAttachment = true,
-         .depthWriteEnabled = false,
-         .debugName = ATL_DEBUG_NAME("pipeline:sky")});
-    if (skyPipelineResult.isErr()) {
-      ATLANTIS_LOG_ERROR("createPipeline() (sky) failed");
-      lifecycle_.markFailed();
-      return atlantis::Result<std::monostate, RuntimeInitError>::Err(RuntimeInitError::SkyPipelineCreateFailed);
-    }
-    skyPipeline_ = std::move(skyPipelineResult.value());
-  }
-
-  // Step 4e (Plan 0027 Milestone 8, ADR-0072 D-1/P1/P4): the directional
-  // shadow map's own resources -- created once, here, unconditionally
-  // (unlike skyPipeline_ immediately above, which is gated on
-  // hasEnvironment), mirroring skyPipeline_'s own "no real Format/extent
-  // dependency, created at startup" reasoning. No drawFrame() parameter
-  // is touched yet (Milestone 9) -- these four resources are only
-  // constructed and destroyed by this Milestone.
-  auto shadowMapResult = device_->createShadowMap(
-      {.extent = {.width = 1024, .height = 1024}, .debugName = ATL_DEBUG_NAME("shadow_map")});
-  if (shadowMapResult.isErr()) {
-    ATLANTIS_LOG_ERROR("createShadowMap() failed");
-    lifecycle_.markFailed();
-    return atlantis::Result<std::monostate, RuntimeInitError>::Err(RuntimeInitError::ShadowMapCreateFailed);
-  }
-  shadowMap_ = std::move(shadowMapResult.value());
-
-  auto shadowMapSamplerResult =
-      device_->createSampler({.filter = atlantis::rhi::Filter::Nearest,
-                              .addressMode = atlantis::rhi::AddressMode::ClampToEdge,
-                              .debugName = ATL_DEBUG_NAME("shadow_map_sampler")});
-  if (shadowMapSamplerResult.isErr()) {
-    ATLANTIS_LOG_ERROR("createSampler() (shadow map) failed");
-    lifecycle_.markFailed();
-    return atlantis::Result<std::monostate, RuntimeInitError>::Err(RuntimeInitError::ShadowSamplerCreateFailed);
-  }
-  shadowMapSampler_ = std::move(shadowMapSamplerResult.value());
-
-  auto shadowCastPipelineResult = device_->createPipeline(
-      {.vertexShader = {.spirvWords = shadowCastVertexSpirv.data(), .wordCount = shadowCastVertexSpirv.size()},
-       .fragmentShader = {.spirvWords = shadowCastFragmentSpirv.data(), .wordCount = shadowCastFragmentSpirv.size()},
-       .vertexInputLayout = shadowCastVertexInputLayout,
-       .depthFormat = DepthFormat::D32Sfloat,
-       .pushConstantSizeBytes = sizeof(float) * 16,
-       .sampledTextureBindingCount = 0,
-       .hasCameraUniformBinding = true,
-       .hasDepthAttachment = true,
-       .depthWriteEnabled = true,
-       .hasColorAttachment = false,
-       .debugName = ATL_DEBUG_NAME("pipeline:shadow_cast")});
-  if (shadowCastPipelineResult.isErr()) {
-    ATLANTIS_LOG_ERROR("createPipeline() (shadow-cast) failed");
-    lifecycle_.markFailed();
-    return atlantis::Result<std::monostate, RuntimeInitError>::Err(RuntimeInitError::ShadowCastPipelineCreateFailed);
-  }
-  shadowCastPipeline_ = std::move(shadowCastPipelineResult.value());
-  localShadowShaderDirectory_ = std::filesystem::path(config.shadowCastVertexShaderSpirvPath).parent_path().parent_path() /
-                                "local_shadow";
-
-  // Step 4f (Plan 0044 P9, ruling Q5): the bloom Pipelines, created
-  // by this composition root like every other Pipeline -- no camera
-  // uniform, no depth attachment, HdrFormat::Rgba16Float color, a 16-byte
-  // push-constant block (renderer::Bloom*PushConstants), and one sampler
-  // (downsample) or two (upsample, composite) from binding 0.
-  if (bloomDownsampleShaders.has_value()) {
-    const auto createBloomPipeline = [this](const FullscreenShaderPair& shaders, std::uint32_t samplerCount, std::string_view debugName) {
-      return device_->createPipeline(
-          {.vertexShader = {.spirvWords = shaders.vertexSpirv.data(), .wordCount = shaders.vertexSpirv.size()},
-           .fragmentShader = {.spirvWords = shaders.fragmentSpirv.data(), .wordCount = shaders.fragmentSpirv.size()},
-           .vertexInputLayout = shaders.vertexInputLayout,
-           .colorFormat = atlantis::rhi::HdrFormat::Rgba16Float,
-           .pushConstantSizeBytes = 16,
-           .sampledTextureBindingCount = samplerCount,
-           .hasCameraUniformBinding = false,
-           .hasDepthAttachment = false,
-           .debugName = debugName});
-    };
-    // ADR-0092 Accepted Correction 2026-09-25: twelve instances, one per
-    // pass, from the three shader pairs.
-    for (std::size_t i = 0; i < atlantis::renderer::kBloomPipelineCount; ++i) {
-      const auto pair = atlantis::renderer::bloomPipelineShaderPair(i);
-      const FullscreenShaderPair& shaders = pair == atlantis::renderer::BloomShaderPair::Downsample
-                                                ? *bloomDownsampleShaders
-                                                : (pair == atlantis::renderer::BloomShaderPair::Upsample
-                                                       ? *bloomUpsampleShaders
-                                                       : *bloomCompositeShaders);
-      auto result = createBloomPipeline(shaders, atlantis::renderer::bloomPipelineSamplerCount(i),
-                                        ATL_DEBUG_NAME("pipeline:bloom_" + std::to_string(i)));
-      if (result.isErr()) {
-        ATLANTIS_LOG_ERROR("createPipeline() (bloom, instance {}) failed", i);
-        lifecycle_.markFailed();
-        return atlantis::Result<std::monostate, RuntimeInitError>::Err(RuntimeInitError::BloomPipelineCreateFailed);
-      }
-      bloomPipelines_[i] = std::move(result.value());
-    }
-  }
-
-  // The shadow-casting pass's own dedicated light-space uniform Buffer
-  // (P5): 128 bytes (view + projection only) -- deliberately NOT the
-  // main cameraBuffer_ above (shadow_cast.slang never reads the
-  // camera/lighting fields cameraBuffer_ otherwise carries).
-  auto shadowLightSpaceBufferResult = device_->createBuffer(
-      {.purpose = BufferPurpose::Uniform, .sizeBytes = 128, .debugName = ATL_DEBUG_NAME("shadow_light_space_uniform")});
-  if (shadowLightSpaceBufferResult.isErr()) {
-    ATLANTIS_LOG_ERROR("createBuffer() (shadow light-space uniform) failed");
-    lifecycle_.markFailed();
-    return atlantis::Result<std::monostate, RuntimeInitError>::Err(
-        RuntimeInitError::ShadowLightSpaceBufferCreateFailed);
-  }
-  shadowLightSpaceBuffer_ = std::move(shadowLightSpaceBufferResult.value());
-
-  // No hdrColorTarget_/outputTransform*Pipeline_ construction step
-  // here -- Plan 0013 Section D6/Spec 0013's own Bootstrap Sequencing
-  // Detail: no real swapchain format (or, for hdrColorTarget_, real
-  // extent) is known before the first SurfaceCreated, so their own
-  // first construction happens inside runFrame()'s own resize-/format-
-  // change checks below -- exactly the code path that later handles
-  // every subsequent resize/format change identically.
-
-  // Step 5: scene load -- Plan 0015 Section D10, steps (a)-(g), factored
-  // into loadAndInstantiateScene() (scene_load.h) so V20's own manifest/
-  // artifact/dependency-unresolved failure paths are directly testable
-  // without a real Device (see that header's own comment). Replaces the
-  // former fixed, hardcoded six-entity validation scene (Plan 0014
-  // Section D9) and its own single-asset load/Mesh-create steps: mesh
-  // resolution and loading are now driven entirely by the scene's own
-  // declared Renderable references and dependency manifest, not a
-  // single hardcoded AssetId. Every early-return happens before scene_/
-  // meshResourceMap_ are ever touched -- both remain in their own
-  // default, harmless states (std::nullopt / empty) on any failure
-  // path, so RuntimeApplication never reaches Running with a partially-
-  // published scene.
-  auto sceneLoadResult = loadAndBakeScene(config, device_.get(), vertexInputLayout_,
+  // Step 5: scene load.
+  auto sceneLoadResult = loadAndBakeScene(config, device_.get(), minimalMeshShaders.layout,
                                           sceneEnvironmentCatalog_.get(), std::move(decodedScene.value()));
   if (sceneLoadResult.isErr()) {
     ATLANTIS_LOG_ERROR("loadAndBakeScene() failed");
@@ -1255,7 +1036,7 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
   scene_ = std::move(bakedScene);
   localShadowLight_ = outcome.localShadowLight;
   planarReceiver_ = outcome.planarReceiver;
-  planarResources_ = {};
+  liveView_.planarResources = {};
   worldAccess_.emplace(std::move(access));  // Plan 0052 P9: the client boundary over scene_
   meshResourceMap_ = std::move(outcome.meshResourceMap);
   materialDataMap_ = std::move(outcome.materialDataMap);
@@ -1274,7 +1055,7 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
   if (const auto activeCamera = collectActiveCamera(*scene_); activeCamera.has_value()) {
     sceneWantsBloom_ = activeCamera->camera.bloom.strength > 0.0f;
   }
-  if (sceneWantsBloom_ && !bloomPipelines_[0]) {
+  if (sceneWantsBloom_ && !renderPipeline_->hasBloomPipelines()) {
     ATLANTIS_LOG_ERROR("The scene's camera turns bloom on, but no bloom shader paths are configured");
     lifecycle_.markFailed();
     return atlantis::Result<std::monostate, RuntimeInitError>::Err(RuntimeInitError::BloomConfigInvalid);
@@ -1455,8 +1236,8 @@ void RuntimeApplication::performPendingSceneReload() {
   // Resolve, load what is missing and bake -- nothing of this application is
   // touched yet, so any failure leaves the current World as it was.
   const LoadedSceneResources loaded{meshResourceMap_, materialDataMap_, textureDataMap_};
-  auto loadResult = loadSceneForReload(assetCatalogPath_, scene, loaded, device_.get(), vertexInputLayout_,
-                                       pickGeometryRetained_);
+  auto loadResult = loadSceneForReload(assetCatalogPath_, scene, loaded, device_.get(),
+                                       renderPipeline_->shaders().minimalMesh.layout, pickGeometryRetained_);
   if (loadResult.isErr()) {
     failed(connection::authoring::ReloadError::ScenePreparationFailed, toString(loadResult.error()));
     return;
@@ -1470,14 +1251,14 @@ void RuntimeApplication::performPendingSceneReload() {
   if (const auto activeCamera = collectActiveCamera(outcome.scene); activeCamera.has_value()) {
     wantsBloom = activeCamera->camera.bloom.strength > 0.0f;
   }
-  if (wantsBloom && !bloomPipelines_[0]) {
+  if (wantsBloom && !renderPipeline_->hasBloomPipelines()) {
     failed(connection::authoring::ReloadError::RenderPreparationFailed,
            "its camera turns bloom on, but no bloom shader paths are configured");
     return;
   }
   std::optional<atlantis::renderer::BloomTargets> newBloomTargets;
-  if (wantsBloom && !bloomTargets_.has_value() && lastSeenExtent_.has_value()) {
-    auto created = atlantis::renderer::createBloomTargets(*device_, *lastSeenExtent_);
+  if (wantsBloom && !liveView_.bloomTargets.has_value() && liveView_.lastSeenExtent.has_value()) {
+    auto created = atlantis::renderer::createBloomTargets(*device_, *liveView_.lastSeenExtent);
     if (created.isErr()) {
       failed(connection::authoring::ReloadError::RenderPreparationFailed, "createBloomTargets() failed");
       return;
@@ -1516,19 +1297,12 @@ void RuntimeApplication::performPendingSceneReload() {
     return;
   }
 
-#ifdef ATLANTIS_DEFERRED_FRAME
-  if (!restoreDeferredMaterials()) {
+  if (!renderPipeline_->resetViewForSceneReload(liveView_, outcome.localShadowLight.has_value(),
+                                                std::move(newBloomTargets), wantsBloom)) {
     failed(connection::authoring::ReloadError::RuntimeStopped, "cannot restore the Forward material table");
     lifecycle_.markFailed();
     return;
   }
-  deferredFallbackDepthBytes_ = std::max(deferredFallbackDepthBytes_, deferredLive_.depthBytes);
-  deferredLive_.ao.retire();
-  deferredLive_ = {};
-  deferredKey_.reset();
-  deferredLiveBytes_ = 0;
-  depthOfField_ = {};
-#endif
 
   // The swap: the World and its access together, every open connection
   // re-bound to the new access (ADR-0131 D4).
@@ -1537,17 +1311,6 @@ void RuntimeApplication::performPendingSceneReload() {
   scene_ = std::move(bakedScene);
   localShadowLight_ = outcome.localShadowLight;
   planarReceiver_ = outcome.planarReceiver;
-  planarResources_ = {};
-  localShadowUnavailable_ = false;
-  localShadowFailureLogged_ = false;
-  localShadowReceivers_.clear();
-  ambientOcclusion_.retire();
-  diffuseGi_ = {};
-  diffuseGiDraws_.clear();
-  if (!localShadowLight_) {
-    localShadowAtlas_.reset();
-    localShadowCaster_.reset();
-  }
   if (endpoint_.endpoint) endpoint_.endpoint->attach(*worldAccess_);
 
   // Release what the new scene no longer references, then adopt what it
@@ -1577,12 +1340,6 @@ void RuntimeApplication::performPendingSceneReload() {
     activeEnvironment_ = std::move(environment);
   }
   sceneWantsBloom_ = wantsBloom;
-  if (newBloomTargets.has_value()) {
-    bloomTargets_.reset();
-    bloomTargets_.emplace(std::move(*newBloomTargets));
-  } else if (!wantsBloom) {
-    bloomTargets_.reset();  // a fresh start on a scene without bloom builds none
-  }
   clearViewportVisibility();
   blackSkyBackground_ = scene.blackSkyBackground();
   ++sceneGeneration_;
@@ -1593,290 +1350,68 @@ void RuntimeApplication::performPendingSceneReload() {
   ATLANTIS_LOG_INFO("scene reload swapped in: generation {}", sceneGeneration_);
 }
 
-void RuntimeApplication::logLocalShadowFallback() {
-  if (localShadowFailureLogged_) return;
-  ATLANTIS_LOG_WARN("Local point shadow unavailable for scene generation {}. Check atlas device support and shader package.",
-                    sceneGeneration_);
-  localShadowFailureLogged_ = true;
-}
-
-std::unique_ptr<rhi::ShadowMap> RuntimeApplication::createLocalShadowAtlas(std::string_view name) {
-  auto atlas = device_->createShadowMap({.extent = renderer::kLocalShadowExtent, .debugName = name});
-  return atlas.isOk() ? std::move(atlas.value()) : nullptr;
-}
-
 bool RuntimeApplication::isPlanarReceiver(const RenderableExtractionInput& input) const {
   return planarReceiver_ && input.entity == planarReceiver_->entity &&
       input.renderable.meshAsset == planarReceiver_->mesh &&
       input.renderable.materialAsset == planarReceiver_->material;
 }
 
-std::unique_ptr<rhi::Pipeline> RuntimeApplication::makeSceneVariantPipeline(const renderer::Material& material,
-    bool receiver, bool isolated, std::uint32_t& binding, const DiffuseGiMaterialVariant* gi
-#ifdef ATLANTIS_DEFERRED_FRAME
-    , bool deferred, bool pointReceiver, const std::vector<std::uint32_t>* preparedFragment
-#endif
-    ) {
-  using Kind = asset_system::MaterialKind;
-  using Layout = renderer::MaterialPushConstantLayout;
-  using Words = std::vector<std::uint32_t>;
-  const bool ibl = material.environmentBinding() == renderer::MaterialEnvironmentBinding::Ibl;
-  const bool normal = material.normalMapTexture() != nullptr;
-  const bool packed = material.metallicRoughnessMap() != nullptr;
-  const bool occlusion = material.occlusionMap() != nullptr;
-  const Words* vertex = &vertexSpirv_;
-  const Words* fragment = &fragmentSpirv_;
-  const rhi::VertexInputLayout* layout = &vertexInputLayout_;
-  Kind kind = Kind::UnlitTextured;
-  std::uint32_t push = 64;
-  std::uint32_t count = 0;
-  const auto select = [&](Kind selected, const rhi::VertexInputLayout& in, const Words& vs,
-                          const Words& fs, std::uint32_t size) {
-    kind = selected;
-    vertex = &vs;
-    fragment = &fs;
-    layout = &in;
-    push = size;
-    count = sampledTextureBindingCountFor(kind, ibl, normal) + (packed ? 1u : 0u) + (occlusion ? 1u : 0u);
-  };
-  switch (material.pushConstantLayout()) {
-    case Layout::ObjectToWorldOnly:
-      if (material.isLitTextured()) {
-        select(Kind::LitTextured, litTexturedVertexInputLayout_, litTexturedVertexSpirv_, litTexturedFragmentSpirv_, 64);
-      } else if (material.sampledTexture()) {
-        select(Kind::UnlitTextured, unlitTexturedVertexInputLayout_, unlitTexturedVertexSpirv_,
-               unlitTexturedFragmentSpirv_, 64);
-      }
-      break;
-    case Layout::PbrDirectLit:
-      if (ibl && normal) {
-        select(Kind::PbrDirectLit, pbrIblNormalMapVertexInputLayout_, pbrIblNormalMapVertexSpirv_,
-               occlusion ? (packed ? occlusionNormalPackedFragmentSpirv_ : occlusionNormalFragmentSpirv_)
-                         : pbrIblNormalMapFragmentSpirv_, 112);
-      } else if (ibl) {
-        select(Kind::PbrDirectLit, pbrIblVertexInputLayout_, pbrIblVertexSpirv_,
-               occlusion ? (packed ? occlusionPackedFragmentSpirv_ : occlusionFragmentSpirv_) : pbrIblFragmentSpirv_, 112);
-      } else if (normal) {
-        select(Kind::PbrDirectLit, pbrDirectLitNormalMapVertexInputLayout_, pbrDirectLitNormalMapVertexSpirv_,
-               packed ? packedNormalFragmentSpirv_ : pbrDirectLitNormalMapFragmentSpirv_, 112);
-      } else {
-        select(Kind::PbrDirectLit, pbrDirectLitVertexInputLayout_, pbrDirectLitVertexSpirv_,
-               packed ? packedFragmentSpirv_ : pbrDirectLitFragmentSpirv_, 112);
-      }
-      break;
-    case Layout::PbrClearcoat:
-      if (normal) select(Kind::PbrClearcoat, pbrClearcoatIblNormalMapVertexInputLayout_,
-                         pbrClearcoatIblNormalMapVertexSpirv_, pbrClearcoatIblNormalMapFragmentSpirv_, 112);
-      else select(Kind::PbrClearcoat, pbrClearcoatIblVertexInputLayout_,
-                  pbrClearcoatIblVertexSpirv_, pbrClearcoatIblFragmentSpirv_, 112);
-      break;
-    case Layout::PbrSheen:
-      if (normal) select(Kind::PbrSheen, pbrSheenIblNormalMapVertexInputLayout_,
-                         pbrSheenIblNormalMapVertexSpirv_, pbrSheenIblNormalMapFragmentSpirv_, 128);
-      else select(Kind::PbrSheen, pbrSheenIblVertexInputLayout_, pbrSheenIblVertexSpirv_, pbrSheenIblFragmentSpirv_, 128);
-      break;
-    case Layout::PbrAnisotropic:
-      if (normal) select(Kind::PbrAnisotropic, pbrAnisotropicIblNormalMapVertexInputLayout_,
-                         pbrAnisotropicIblNormalMapVertexSpirv_, pbrAnisotropicIblNormalMapFragmentSpirv_, 112);
-      else select(Kind::PbrAnisotropic, pbrAnisotropicIblVertexInputLayout_,
-                  pbrAnisotropicIblVertexSpirv_, pbrAnisotropicIblFragmentSpirv_, 112);
-      break;
-  }
-  std::optional<Words> receiverVertex;
-  std::optional<Words> receiverFragment;
-  if (receiver || gi) {
-    if (receiver && kind != Kind::PbrDirectLit) return {};
-    std::string shader;
-    switch (kind) {
-      case Kind::UnlitTextured: shader = material.sampledTexture() ? "textured_quad" : "minimal_mesh"; break;
-      case Kind::LitTextured: shader = "lit_textured"; break;
-      case Kind::PbrDirectLit: shader = ibl ? "pbr_ibl" : "pbr_direct_lit"; break;
-      case Kind::PbrClearcoat: shader = "pbr_clearcoat_ibl"; break;
-      case Kind::PbrSheen: shader = "pbr_sheen_ibl"; break;
-      case Kind::PbrAnisotropic: shader = "pbr_anisotropic_ibl"; break;
-    }
-    if (normal) shader += "_normal_map";
-    if (ibl && occlusion) shader += packed ? "_occlusion_packed" : "_occlusion";
-    else if (packed) shader += "_metallic_roughness";
-    if (gi) {
-      if (gi->omitSpecular) shader.insert(0, "without_specular_");
-      if (gi->localShadow) { shader.insert(0, "local_shadow_"); ++count; }
-      if (gi->ambientOcclusion) { shader.insert(0, "ao_"); ++count; }
-    }
-    const auto path = localShadowShaderDirectory_.parent_path() /
-        (gi ? "screen_space_diffuse_gi" : "planar_reflection") / ((gi ? "ssgi_" : "planar_") + shader);
-    receiverVertex = loadSpirvFile(path.string() + ".vert.spv");
-    receiverFragment = loadSpirvFile(path.string() + ".frag.spv");
-    if (!receiverVertex || !receiverFragment) {
-      if (gi) ATLANTIS_LOG_WARN("Screen-space diffuse GI shader missing: {}", path.string());
-      return {};
-    }
-    vertex = &*receiverVertex;
-    fragment = &*receiverFragment;
-    if (receiver) binding = ++count;
-  }
-#ifdef ATLANTIS_DEFERRED_FRAME
-  if (deferred) {
-    if (kind == Kind::PbrDirectLit) count = 2U + normal + packed + occlusion;
-    if (kind == Kind::LitTextured && pointReceiver) ++count;
-    if (preparedFragment) {
-      fragment = preparedFragment;
-    } else {
-      const auto shader = deferredMaterialShader(material, pointReceiver);
-      receiverFragment = loadSpirvFile((deferredShaderDirectory_ / shader).string());
-      if (!receiverFragment) return {};
-      fragment = &*receiverFragment;
-    }
-  }
-#endif
-  if (vertex->empty() || fragment->empty()) return {};
-  auto pipeline = device_->createPipeline({
-      .vertexShader = {vertex->data(), vertex->size()}, .fragmentShader = {fragment->data(), fragment->size()},
-      .vertexInputLayout = *layout, .colorFormat = rhi::HdrFormat::Rgba16Float,
-      .depthFormat = rhi::DepthFormat::D32Sfloat, .pushConstantSizeBytes = push,
-      .sampledTextureBindingCount = count, .depthWriteEnabled = !receiver,
-      .colorBlendMode = receiver ? rhi::ColorBlendMode::AlphaBlend : rhi::ColorBlendMode::Disabled,
-      .isolatedBindingsOnly = isolated, .hasDiffuseGiAttachments = gi != nullptr,
-#ifdef ATLANTIS_DEFERRED_FRAME
-      .colorAttachmentLayout = deferred ? rhi::ColorAttachmentLayout::ThreeHdr : rhi::ColorAttachmentLayout::Default,
-#endif
-      .debugName = ATL_DEBUG_NAME(gi ? "pipeline:ssgi_material" : receiver ? "pipeline:planar_receiver" : "pipeline:planar_producer")});
-  if (gi && pipeline.isErr())
-    ATLANTIS_LOG_WARN("Screen-space diffuse GI material pipeline creation failed ({})", static_cast<int>(pipeline.error()));
-  return pipeline.isOk() ? std::move(pipeline.value()) : nullptr;
+renderer::ViewCameraState RuntimeApplication::toRendererCameraState(
+    const CameraMatrices& camera, const Mat4& worldMatrix, const CameraWorldPositionData& position) noexcept {
+  return {camera.view, camera.projection, worldMatrix, {position.x, position.y, position.z}};
 }
 
-void RuntimeApplication::reportPlanarPath(std::string_view view, bool deferred, bool active,
-    const PlanarResources& resources, std::uint64_t occupied) {
-  ATLANTIS_LOG_INFO(
-      "Planar path view={} route={} effective={} reason={} color_bytes={} depth_bytes={} mirror_camera_bytes={} "
-      "receiver_camera_bytes={} peak_bytes={} released_bytes={}",
-      view, deferred ? "deferred" : "forward", active ? "on" : "off", resources.disposition,
-      resources.colorBytes, resources.depthBytes, resources.cameraBytes, resources.receiverCameraBytes,
-      occupied + resources.preparationPeak, resources.preparationPeak - resources.allocationBytes());
+renderer::ViewEffectsSettings RuntimeApplication::toRendererEffects(
+    const world::Camera& camera, const rhi::SampledTexture* lookLutTexture, bool blackSkyBackground) noexcept {
+  return {
+      .exposureCompensationEv = camera.exposureCompensationEv,
+      .bloom = {camera.bloom.strength, camera.bloom.threshold},
+      .shadowGrade = {camera.shadowGrade.strength, camera.shadowGrade.lower, camera.shadowGrade.upper},
+      .ambientOcclusion = camera.ambientOcclusion,
+      .temporalAntialiasing = camera.temporalAntialiasing,
+      .screenSpaceDiffuseGi = camera.screenSpaceDiffuseGi,
+      .depthOfField = {camera.depthOfField.active(), camera.depthOfField.focusDistance,
+                       camera.depthOfField.farTransition, camera.depthOfField.farBlurRadius},
+      .lookLutStrength = camera.lookLutStrength,
+      .lookLutTexture = lookLutTexture,
+      .blackSkyBackground = blackSkyBackground,
+  };
 }
 
-std::optional<PlanarView> RuntimeApplication::preparePlanarReflection(PlanarResources& resources,
-    std::span<const renderer::DrawItem> items, const CameraMatrices& camera,
-    const CameraWorldPositionData& position, rhi::Extent2D extent, bool isolated, bool capture,
-    std::optional<std::uint64_t> allocationRoom) {
-  if (!planarReceiver_) return {};
-  resources.preparationPeak = resources.allocationBytes();
-  const auto receiver = std::ranges::find_if(items, [](const auto& item) { return item.planarReceiver; });
-  const auto view = receiver != items.end() && !receiver->omitEnvironmentSpecular
-      ? makePlanarView(planarReceiver_->surface, receiver->objectToWorld, camera, position, extent.width, extent.height)
-      : std::nullopt;
-  if (!view) {
-    const auto releasedBytes = resources.allocationBytes();
-    resources = {};
-    resources.preparationPeak = releasedBytes;
-    resources.disposition = receiver == items.end() ? "receiver-ineligible" : "aperture-ineligible";
-    return {};
-  }
-
-  const rhi::Extent2D target{view->extent[0], view->extent[1]};
-  const auto room = allocationRoom ? std::min(*allocationRoom, kPlanarContextBudget) : UINT64_MAX;
-  if (allocationRoom && resources.refusedExtent == target && resources.refusedRoom == room &&
-      resources.receiverMaterial == receiver->material)
-    return {};
-  const auto decline = [&](std::string_view reason) -> std::optional<PlanarView> {
-    const auto peak = resources.preparationPeak;
-    resources = {};
-    resources.disposition = reason;
-    resources.preparationPeak = peak;
-    resources.refusedExtent = target;
-    resources.refusedRoom = room;
-    resources.receiverMaterial = receiver->material;
-    return {};
+renderer::PlanarSurface RuntimeApplication::toRendererPlanarSurface(const PlanarSurface& surface) noexcept {
+  return {
+      .triangle = {{{surface.triangle[0].x, surface.triangle[0].y, surface.triangle[0].z},
+                    {surface.triangle[1].x, surface.triangle[1].y, surface.triangle[1].z},
+                    {surface.triangle[2].x, surface.triangle[2].y, surface.triangle[2].z}}},
+      .minimum = {surface.minimum.x, surface.minimum.y, surface.minimum.z},
+      .maximum = {surface.maximum.x, surface.maximum.y, surface.maximum.z},
   };
-  if (!resources.receiverPipeline || resources.receiverMaterial != receiver->material) {
-    resources.receiverPipeline = makeSceneVariantPipeline(*receiver->material, true, isolated, resources.binding);
-    if (!resources.receiverPipeline) return decline("variant-receiver");
-    resources.receiverMaterial = receiver->material;
-  }
+}
 
-  // The caller has settled uses of the old aperture. Keep its uniform and
-  // pipeline owners on a resize, and retire its images before allocating new ones.
-  const bool replaceImages = !resources.color || resources.color->extent() != target;
-  if (replaceImages) {
-    resources.color.reset();
-    resources.depth.reset();
-    resources.colorBytes = resources.depthBytes = 0;
-  }
-  const auto retained = resources.allocationBytes();
-  if (allocationRoom && retained > room) return decline("budget");
-  rhi::AllocationLimit limit{room - retained};
-  const auto charge = [&](std::uint64_t& bytes) {
-    bytes = limit.committedBytes;
-    limit.maxBytes -= bytes;
-    resources.preparationPeak = std::max(resources.preparationPeak, resources.allocationBytes());
-  };
-  const auto name = isolated || capture ? "planar:capture" : "planar:viewport";
-  if (replaceImages) {
-    auto color = device_->createHdrColorTarget({.extent = target, .debugName = name, .allocation = &limit});
-    if (color.isErr())
-      return decline(color.error() == rhi::HdrColorTargetCreateError::BudgetExceeded ? "budget-color" : "allocation-color");
-    charge(resources.colorBytes);
-    auto depth = device_->createTexture({.extent = target, .debugName = name, .allocation = &limit});
-    if (depth.isErr())
-      return decline(depth.error() == rhi::TextureCreateError::BudgetExceeded ? "budget-depth" : "allocation-depth");
-    charge(resources.depthBytes);
-    resources.color = std::move(color.value());
-    resources.depth = std::move(depth.value());
-  }
-  if (!resources.receiverCamera) {
-    auto reflected = device_->createBuffer({.purpose = rhi::BufferPurpose::Uniform,
-        .sizeBytes = kCameraUniformBufferSizeBytes, .debugName = ATL_DEBUG_NAME("planar_mirror_camera"),
-        .allocation = &limit});
-    if (reflected.isErr())
-      return decline(reflected.error() == rhi::BufferCreateError::BudgetExceeded ? "budget-mirror-camera" : "allocation-mirror-camera");
-    charge(resources.cameraBytes);
-    auto receiverBuffer = device_->createBuffer({.purpose = rhi::BufferPurpose::Uniform,
-        .sizeBytes = kCameraUniformBufferSizeBytes + sizeof(view->screenToUv),
-        .debugName = ATL_DEBUG_NAME("planar_receiver_camera"), .allocation = &limit});
-    if (receiverBuffer.isErr())
-      return decline(receiverBuffer.error() == rhi::BufferCreateError::BudgetExceeded ? "budget-receiver-camera" : "allocation-receiver-camera");
-    charge(resources.receiverCameraBytes);
-    auto sampler = device_->createSampler({.filter = rhi::Filter::Linear});
-    if (sampler.isErr()) return decline("allocation-sampler");
-    resources.reflectedCamera = std::move(reflected.value());
-    resources.receiverCamera = std::move(receiverBuffer.value());
-    resources.sampler = std::move(sampler.value());
-  }
-  resources.reflectedItems.clear();
-  for (const auto& item : items) {
-    if (item.material->alphaMode() == renderer::MaterialAlphaMode::Blend) continue;
-    if (const auto& bounds = item.mesh->localBounds();
-        bounds && !overlapsPlanarFrustum(view->worldToClip, item.objectToWorld, bounds->minimum, bounds->maximum)) continue;
-    auto& pipeline = resources.producerPipelines[item.material];
-    if (!pipeline) {
-      std::uint32_t unused = 0;
-      pipeline = makeSceneVariantPipeline(*item.material, false, isolated, unused);
-      if (!pipeline) return decline("variant-producer");
-    }
-    auto& reflected = resources.reflectedItems.emplace_back(item);
-    reflected.planarProducerPipeline = pipeline.get();
-  }
-  resources.refusedExtent = {};
-  resources.disposition = "active";
-  return view;
+std::optional<renderer::ViewLocalShadowLight> RuntimeApplication::toRendererLocalShadowLight(
+    const FrameLightingData& lighting) noexcept {
+  if (!lighting.localShadowPointSlot) return std::nullopt;
+  const auto& point = lighting.pointLights[lighting.localShadowPointSlot - 1];
+  return renderer::ViewLocalShadowLight{{point.position[0], point.position[1], point.position[2]}, point.range};
 }
 
 renderer::PlanarReflectionInput RuntimeApplication::writePlanarReflection(
-    PlanarResources& resources, const PlanarView& view, rhi::Buffer& mainCamera) {
+    renderer::PlanarResources& resources, const renderer::PlanarView& view, rhi::Buffer& mainCamera) {
   auto* reflected = static_cast<std::byte*>(resources.reflectedCamera->mappedData());
   auto* receiver = static_cast<std::byte*>(resources.receiverCamera->mappedData());
   std::memcpy(reflected, mainCamera.mappedData(), kCameraUniformBufferSizeBytes);
   std::memcpy(receiver, mainCamera.mappedData(), kCameraUniformBufferSizeBytes);
   std::memcpy(receiver + kCameraUniformBufferSizeBytes, view.screenToUv.data(), sizeof(view.screenToUv));
-  std::memcpy(reflected, &view.camera, sizeof(view.camera));
-  std::memcpy(reflected + kCameraUniformWorldPositionOffsetBytes, &view.position, sizeof(view.position));
+  const CameraMatrices reflectedMatrices{view.view, view.projection};
+  std::memcpy(reflected, &reflectedMatrices, sizeof(reflectedMatrices));
+  const CameraWorldPositionData reflectedPosition{view.position[0], view.position[1], view.position[2], 0.0f};
+  std::memcpy(reflected + kCameraUniformWorldPositionOffsetBytes, &reflectedPosition, sizeof(reflectedPosition));
   auto& lights = *reinterpret_cast<FrameLightingData*>(reflected + kCameraUniformLightingOffsetBytes);
   lights.localShadowPointSlot = 0;
   // Oblique clipping changes z, and the aperture makes the projection off-axis.
   // Use the valid main-view depth slicing with conservative masks for the reflected view.
   const auto active = std::remove_if(lights.pointLights, lights.pointLights + lights.pointLightCount,
-                                      [](const auto& point) { return point.intensity <= 0.0f; });
+                                     [](const auto& point) { return point.intensity <= 0.0f; });
   lights.pointLightCount = static_cast<std::uint32_t>(active - lights.pointLights);
   CameraMatrices mainMatrices;
   std::memcpy(&mainMatrices, mainCamera.mappedData(), sizeof(mainMatrices));
@@ -1885,98 +1420,7 @@ renderer::PlanarReflectionInput RuntimeApplication::writePlanarReflection(
   const FogData fog{};
   std::memcpy(reflected + kCameraUniformFogOffsetBytes, &fog, sizeof(fog));
   ATL_PROFILE_ADD("uniform_write_bytes", 2 * kCameraUniformBufferSizeBytes + sizeof(view.screenToUv));
-  return {*resources.color, *resources.depth, *resources.reflectedCamera, *resources.receiverCamera,
-          *resources.receiverPipeline, *resources.sampler, resources.binding, resources.reflectedItems};
-}
-
-std::optional<renderer::LocalShadowInput> RuntimeApplication::localShadowInput(
-    const FrameLightingData& lighting, rhi::ShadowMap* atlas, std::span<const DrawItem> casters) const {
-  if (!atlas || !localShadowCaster_ || !lighting.localShadowPointSlot) return {};
-  const auto& point = lighting.pointLights[lighting.localShadowPointSlot - 1];
-  return renderer::LocalShadowInput{*atlas, *shadowMapSampler_, *localShadowCaster_,
-                                   {point.position[0], point.position[1], point.position[2]}, point.range, casters};
-}
-
-bool RuntimeApplication::prepareLocalShadowPipelines(std::span<DrawItem> items, const FrameLightingData& lighting,
-                                                       LocalShadowReceivers* isolatedReceivers, bool isolatedCapture) {
-  if (!localShadowCaster_) {
-    const auto vertex = loadSpirvFile((localShadowShaderDirectory_ / "local_shadow_cast.vert.spv").string());
-    const auto fragment = loadSpirvFile((localShadowShaderDirectory_ / "local_shadow_cast.frag.spv").string());
-    if (!vertex || !fragment) return false;
-    auto pipeline = device_->createPipeline({
-        .vertexShader = {vertex->data(), vertex->size()}, .fragmentShader = {fragment->data(), fragment->size()},
-        .vertexInputLayout = meshPositionVertexLayout_, .depthFormat = rhi::DepthFormat::D32Sfloat,
-        .pushConstantSizeBytes = sizeof(Mat4), .hasCameraUniformBinding = false,
-        .hasDepthAttachment = true, .depthWriteEnabled = true, .hasColorAttachment = false,
-        .debugName = ATL_DEBUG_NAME("pipeline:local_shadow_cast")});
-    if (pipeline.isErr()) return false;
-    localShadowCaster_ = std::move(pipeline.value());
-  }
-
-  const auto& light = lighting.pointLights[lighting.localShadowPointSlot - 1];
-  const std::array position{light.position[0], light.position[1], light.position[2]};
-  const auto cacheFor = [&](const DrawItem& item) -> LocalShadowReceivers& {
-    return (item.omitEnvironmentSpecular || isolatedCapture) && isolatedReceivers ? *isolatedReceivers : localShadowReceivers_;
-  };
-  for (const DrawItem& item : items) {
-    const auto& material = *item.material;
-    const bool lit = material.isLitTextured();
-    if (!lit && material.pushConstantLayout() != renderer::MaterialPushConstantLayout::PbrDirectLit) continue;
-    if (!renderer::intersectsPointLightRange(item, position, light.range)) continue;
-    // Materials with distinct textures need distinct viewport descriptor sets.
-    // A capture-only material's set and lifetime belong to its scratch map.
-    auto& cache = cacheFor(item);
-    if (cache.contains(&material)) continue;
-    const bool ibl = material.environmentBinding() == renderer::MaterialEnvironmentBinding::Ibl;
-    const bool normal = material.normalMapTexture() != nullptr;
-    const bool packed = material.metallicRoughnessMap() != nullptr;
-    const bool occlusion = material.occlusionMap() != nullptr;
-    const bool blend = material.alphaMode() == renderer::MaterialAlphaMode::Blend;
-    std::string shader = lit ? "lit_textured" : (ibl ? "pbr_ibl" : "pbr_direct_lit");
-    if (normal) shader += "_normal_map";
-    if (ibl && occlusion) shader += packed ? "_occlusion_packed" : "_occlusion";
-    else if (packed) shader += "_metallic_roughness";
-    if (item.omitEnvironmentSpecular) shader.insert(0, "without_specular_");
-    const auto kind = lit ? asset_system::MaterialKind::LitTextured : asset_system::MaterialKind::PbrDirectLit;
-    const auto atlasBinding = sampledTextureBindingCountFor(kind, ibl, normal) + (packed ? 1u : 0u) +
-                              (occlusion ? 1u : 0u) + 1u;
-    {
-      const auto base = localShadowShaderDirectory_ / ("local_shadow_" + shader);
-      const auto vertex = loadSpirvFile(base.string() + ".vert.spv");
-      const auto fragment = loadSpirvFile(base.string() + ".frag.spv");
-      if (!vertex || !fragment) {
-        ATLANTIS_LOG_WARN("Local shadow receiver shader missing: {}", base.string());
-        return false;
-      }
-      const auto& layout = lit ? litTexturedVertexInputLayout_
-          : (normal ? (ibl ? pbrIblNormalMapVertexInputLayout_ : pbrDirectLitNormalMapVertexInputLayout_)
-                    : (ibl ? pbrIblVertexInputLayout_ : pbrDirectLitVertexInputLayout_));
-      auto pipeline = device_->createPipeline({
-          .vertexShader = {vertex->data(), vertex->size()}, .fragmentShader = {fragment->data(), fragment->size()},
-          .vertexInputLayout = layout, .colorFormat = rhi::HdrFormat::Rgba16Float,
-          .depthFormat = rhi::DepthFormat::D32Sfloat, .pushConstantSizeBytes = lit ? 64u : 112u,
-          .sampledTextureBindingCount = atlasBinding, .depthWriteEnabled = !blend,
-          .colorBlendMode = blend ? rhi::ColorBlendMode::AlphaBlend : rhi::ColorBlendMode::Disabled,
-          .isolatedBindingsOnly = &cache == isolatedReceivers,
-          .debugName = ATL_DEBUG_NAME("pipeline:local_shadow:" + shader)});
-      if (pipeline.isErr()) {
-        ATLANTIS_LOG_WARN("Local shadow receiver pipeline {} failed ({})", shader, static_cast<int>(pipeline.error()));
-        return false;
-      }
-      cache.emplace(&material, LocalShadowReceiver{std::move(pipeline.value()), atlasBinding});
-    }
-  }
-  // Use one pipeline for all occurrences of a material in the frame. The
-  // shader already rejects fragments outside range. Using both variants for
-  // the same material would also spend two sets in an isolated capture.
-  for (DrawItem& item : items) {
-    const auto& cache = cacheFor(item);
-    if (const auto found = cache.find(item.material); found != cache.end()) {
-      item.localShadowPipeline = found->second.pipeline.get();
-      item.localShadowBinding = found->second.binding;
-    }
-  }
-  return true;
+  return renderer::SceneRenderPipeline::buildPlanarReflectionInput(resources);
 }
 
 namespace {
@@ -1995,552 +1439,7 @@ std::uint64_t temporalContent(std::span<const renderer::DrawItem> draws, const F
   mix(std::bit_cast<std::uint32_t>(shadowWidth));
   return digest;
 }
-} // namespace
-
-std::unique_ptr<rhi::Pipeline> RuntimeApplication::createFullscreenHdrPipeline(
-    const std::filesystem::path& base, [[maybe_unused]] std::string_view name, std::uint32_t textureCount,
-    std::uint32_t pushBytes, bool depthAttachment) {
-  const auto vertex = loadSpirvFile(base.string() + ".vert.spv");
-  const auto fragment = loadSpirvFile(base.string() + ".frag.spv");
-  if (!vertex || !fragment) return {};
-  auto result = device_->createPipeline({
-      .vertexShader = {vertex->data(), vertex->size()}, .fragmentShader = {fragment->data(), fragment->size()},
-      .vertexInputLayout = {sizeof(float) * 2, {{0, 0, rhi::VertexAttributeFormat::Float2}}},
-      .colorFormat = rhi::HdrFormat::Rgba16Float, .pushConstantSizeBytes = pushBytes,
-      .sampledTextureBindingCount = textureCount, .hasCameraUniformBinding = false,
-      .hasDepthAttachment = depthAttachment, .depthWriteEnabled = false, .depthTestEnabled = false,
-      .debugName = ATL_DEBUG_NAME(name)});
-  return result.isOk() ? std::move(result.value()) : nullptr;
-}
-
-std::optional<renderer::DepthOfFieldInput> RuntimeApplication::prepareDepthOfField(
-    DepthOfFieldResources& resources, std::unique_ptr<rhi::Texture>& depth, rhi::Extent2D extent,
-    const world::CameraDepthOfField& lens, const CameraMatrices& camera,
-    std::span<const renderer::DrawItem> items, bool existingBlendTarget, bool retainPreparedTargets,
-    rhi::AllocationLimit* allocation) {
-  if (resources.extent != extent) {
-    resources = {};
-    resources.extent = extent;
-  }
-  if (resources.unavailable) return std::nullopt;
-  const auto fallback = [&](std::string_view refusal) -> std::optional<renderer::DepthOfFieldInput> {
-    // Independent capture preflights several serial submissions. Earlier
-    // views may already borrow these targets even if a later one is refused.
-    if (!retainPreparedTargets) {
-      resources = {};
-      resources.extent = extent;
-    }
-    resources.unavailable = true;
-    resources.refusal = refusal;
-    ATLANTIS_LOG_WARN("Depth of field unavailable for {}x{}: {}", extent.width, extent.height, refusal);
-    return std::nullopt;
-  };
-  const auto charge = [&] {
-    if (!allocation) return std::uint64_t{0};
-    allocation->maxBytes -= allocation->committedBytes;
-    return allocation->committedBytes;
-  };
-  const auto parent = localShadowShaderDirectory_.parent_path();
-  if (!depthOfFieldGather_) {
-    depthOfFieldGather_ = createFullscreenHdrPipeline(parent / "depth_of_field/depth_of_field",
-        "depth_of_field", 2, sizeof(renderer::DepthOfFieldConstants), false);
-    if (!depthOfFieldGather_) return fallback("dof-pipeline");
-  }
-  const bool needsBlendTarget = !existingBlendTarget && std::ranges::any_of(items, [](const auto& item) {
-    return item.material->alphaMode() == renderer::MaterialAlphaMode::Blend;
-  });
-  if (needsBlendTarget && !temporalComposite_) {
-    temporalComposite_ = createFullscreenHdrPipeline(parent / "temporal_antialiasing/taa_composite",
-                                                      "taa_composite", 1, 0, true);
-    if (!temporalComposite_) return fallback("dof-copy-pipeline");
-  }
-  if (!resources.color) {
-    auto result = device_->createHdrColorTarget({.extent = extent, .debugName = ATL_DEBUG_NAME("dof_hdr"),
-                                                .allocation = allocation});
-    if (result.isErr())
-      return fallback(result.error() == rhi::HdrColorTargetCreateError::BudgetExceeded ? "dof-budget" : "dof-hdr");
-    resources.colorBytes = charge();
-    resources.color = std::move(result.value());
-  }
-  if (!needsBlendTarget) {
-    if (!retainPreparedTargets) {
-      resources.continuation.reset();
-      resources.continuationBytes = 0;
-    }
-  } else if (!resources.continuation) {
-    auto result = device_->createHdrColorTarget({.extent = extent, .debugName = ATL_DEBUG_NAME("dof_composition"),
-                                                .allocation = allocation});
-    if (result.isErr())
-      return fallback(result.error() == rhi::HdrColorTargetCreateError::BudgetExceeded ? "dof-budget" : "dof-composition");
-    resources.continuationBytes = charge();
-    resources.continuation = std::move(result.value());
-  }
-  if (!depth || !depth->isSampleable()) {
-    auto sampled = device_->createTexture({.extent = extent, .sampled = true, .debugName = ATL_DEBUG_NAME("dof_depth"),
-                                           .allocation = allocation});
-    if (sampled.isErr())
-      return fallback(sampled.error() == rhi::TextureCreateError::BudgetExceeded ? "dof-budget" : "dof-depth");
-    resources.depthBytes = charge();
-    depth = std::move(sampled.value());
-  }
-  return renderer::DepthOfFieldInput{*resources.color, *depthOfFieldGather_, *shadowMapSampler_,
-      {{1.0f / extent.width, 1.0f / extent.height}, {camera.projection[10], camera.projection[14]},
-       1.0f / lens.focusDistance, 1.0f / lens.farTransition, lens.farBlurRadius},
-      needsBlendTarget ? resources.continuation.get() : nullptr,
-      needsBlendTarget ? temporalComposite_.get() : nullptr};
-}
-
-bool RuntimeApplication::prepareTemporalResources(TemporalResources& resources,
-    std::unique_ptr<rhi::Texture>& depth, rhi::Extent2D extent, bool blend, rhi::AllocationLimit* allocation) {
-  if (!(resources.extent == extent)) {
-    resources = {};
-    resources.extent = extent;
-  }
-  if (resources.unavailable) return false;
-  const auto fallback = [&](std::string_view refusal) {
-    resources = {};
-    resources.extent = extent;
-    resources.unavailable = true;
-    resources.refusal = refusal;
-    ATLANTIS_LOG_WARN("Temporal antialiasing unavailable for {}x{}: {}", extent.width, extent.height, refusal);
-    return false;
-  };
-  const auto charge = [&] {
-    if (!allocation) return std::uint64_t{0};
-    allocation->maxBytes -= allocation->committedBytes;
-    return allocation->committedBytes;
-  };
-  if (!temporalResolve_) {
-    const auto directory = localShadowShaderDirectory_.parent_path() / "temporal_antialiasing";
-    auto resolve = createFullscreenHdrPipeline(directory / "taa_resolve", "taa_resolve", 3,
-                                                sizeof(renderer::TemporalResolveConstants), false);
-    auto linear = device_->createSampler({.filter = rhi::Filter::Linear, .debugName = ATL_DEBUG_NAME("taa_linear")});
-    if (!resolve || linear.isErr()) return fallback("taa-pipeline");
-    if (!temporalComposite_) {
-      temporalComposite_ = createFullscreenHdrPipeline(directory / "taa_composite", "taa_composite", 1, 0, true);
-      if (!temporalComposite_) return fallback("taa-pipeline");
-    }
-    temporalResolve_ = std::move(resolve);
-    temporalLinear_ = std::move(linear.value());
-  }
-  if (!resources.history[0]) {
-    const std::array names{ATL_DEBUG_NAME("taa_history_0"), ATL_DEBUG_NAME("taa_history_1")};
-    for (std::size_t index = 0; index < names.size(); ++index) {
-      auto image = device_->createHdrColorTarget({.extent = extent, .debugName = names[index], .allocation = allocation});
-      if (image.isErr())
-        return fallback(image.error() == rhi::HdrColorTargetCreateError::BudgetExceeded ? "taa-budget" : "taa-history");
-      resources.historyBytes += charge();
-      resources.history[index] = std::move(image.value());
-    }
-  }
-  if (blend && !resources.composition) {
-    auto composed = device_->createHdrColorTarget({.extent = extent, .debugName = ATL_DEBUG_NAME("taa_composition"),
-                                                 .allocation = allocation});
-    if (composed.isErr())
-      return fallback(composed.error() == rhi::HdrColorTargetCreateError::BudgetExceeded ? "taa-budget" : "taa-composition");
-    resources.compositionBytes = charge();
-    resources.composition = std::move(composed.value());
-  } else if (!blend) {
-    resources.composition.reset();
-    resources.compositionBytes = 0;
-  }
-  if (!depth || !depth->isSampleable()) {
-    auto sampled = device_->createTexture({.extent = extent, .sampled = true, .debugName = ATL_DEBUG_NAME("taa_depth"),
-                                          .allocation = allocation});
-    if (sampled.isErr())
-      return fallback(sampled.error() == rhi::TextureCreateError::BudgetExceeded ? "taa-budget" : "taa-depth");
-    resources.depthBytes = charge();
-    depth = std::move(sampled.value());
-  }
-  return true;
-}
-
-renderer::TemporalAntialiasingInput RuntimeApplication::temporalInput(TemporalResources& resources,
-    const CameraMatrices& camera, const CameraWorldPositionData& position) const {
-  const auto& p = camera.projection;
-  const auto index = resources.next;
-  return {resources.valid ? resources.history[1 - index].get() : nullptr,
-          *resources.history[index], resources.composition.get(), *temporalResolve_, *temporalComposite_,
-          *shadowMapSampler_, *temporalLinear_,
-          resources.initialized[index] ? rhi::ResourceState::ShaderRead : rhi::ResourceState::Undefined,
-          {detail::previousClipFromView(resources.previousClip, camera.view, position),
-           {1.0f / p[0], 1.0f / p[5], p[10], p[14]}, {p[8], p[9]},
-           {1.0f / resources.extent.width, 1.0f / resources.extent.height}, resources.valid ? 1U : 0U}};
-}
-
-renderer::ScreenSpaceDiffuseGiConstants RuntimeApplication::diffuseGiConstants(
-    const CameraMatrices& camera, rhi::Extent2D extent) {
-  const auto& p = camera.projection;
-  return {{{1.0f / p[0], 1.0f / p[5], p[10], p[14]}, {extent.width, extent.height}, {p[8], p[9]}},
-          {-camera.view[4], -camera.view[5], -camera.view[6], 0.0f}};
-}
-
-std::optional<renderer::ScreenSpaceDiffuseGiInput> RuntimeApplication::prepareDiffuseGi(
-    DiffuseGiResources& resources, std::vector<rhi::Pipeline*>& draws, std::unique_ptr<rhi::Texture>& depth,
-    std::span<const DrawItem> items, const CameraMatrices& camera, rhi::Extent2D extent,
-    const renderer::AmbientOcclusionInput* ao, bool localShadow, bool temporal, bool isolated,
-    rhi::AllocationLimit* allocation) {
-  // The acquired window or the capture's idle preflight has retired work using the previous extent.
-  if (resources.extent != extent) {
-    resources = {};
-    resources.extent = extent;
-  }
-  if (resources.unavailable) return {};
-  const auto fallback = [&](std::string_view reason) -> std::optional<renderer::ScreenSpaceDiffuseGiInput> {
-    resources = {};
-    resources.extent = extent;
-    resources.unavailable = true;
-    draws.clear();
-    resources.refusal = reason;
-    ATLANTIS_LOG_WARN("Screen-space diffuse GI unavailable for {}x{} ({}); using existing lighting",
-                      extent.width, extent.height, reason);
-    return {};
-  };
-  const auto dir = localShadowShaderDirectory_.parent_path() / "screen_space_diffuse_gi";
-  const auto shader = [&](std::string_view name, rhi::VertexInputLayout layout, std::uint32_t textures,
-                          std::uint32_t push, bool depthAttachment, bool sky) -> std::unique_ptr<rhi::Pipeline> {
-    const auto base = dir / name;
-    const auto vertex = loadSpirvFile(base.string() + ".vert.spv");
-    const auto fragment = loadSpirvFile(base.string() + ".frag.spv");
-    if (!vertex || !fragment) return {};
-    auto pipeline = device_->createPipeline({
-        .vertexShader = {vertex->data(), vertex->size()}, .fragmentShader = {fragment->data(), fragment->size()},
-        .vertexInputLayout = std::move(layout), .colorFormat = rhi::HdrFormat::Rgba16Float,
-        .pushConstantSizeBytes = push, .sampledTextureBindingCount = textures, .hasCameraUniformBinding = sky,
-        .hasDepthAttachment = depthAttachment, .depthWriteEnabled = false, .depthTestEnabled = sky,
-        .hasDiffuseGiAttachments = sky, .debugName = ATL_DEBUG_NAME(name)});
-    return pipeline.isOk() ? std::move(pipeline.value()) : nullptr;
-  };
-  bool blend = false;
-  const auto materialVariant = [&](std::size_t i) -> DiffuseGiMaterialVariant {
-    const auto& item = items[i];
-    return {localShadow && item.localShadowPipeline, ao && ao->receivers[i].pipeline, item.omitEnvironmentSpecular};
-  };
-  const auto variantIndex = [](const DiffuseGiMaterialVariant& variant) {
-    return (variant.localShadow ? 1U : 0U) + (variant.ambientOcclusion ? 2U : 0U) + (variant.omitSpecular ? 4U : 0U);
-  };
-  // Keep the optional draw inside the existing descriptor budget. Unknown and
-  // intersecting bounds remain visible. Expand the clip just past the TAA jitter.
-  auto conservativeCamera = camera;
-  conservativeCamera.projection[0] *= extent.width / (extent.width + 2.0f);
-  conservativeCamera.projection[5] *= extent.height / (extent.height + 2.0f);
-  const auto clip = cameraViewProjection(conservativeCamera);
-  draws.assign(items.size(), nullptr);
-  for (auto& [material, variants] : resources.materialPipelines) variants.used = 0;
-  for (std::size_t i = 0; i < items.size(); ++i) {
-    const auto& item = items[i];
-    if (item.material->alphaMode() == renderer::MaterialAlphaMode::Blend) {
-      blend = true;
-      continue;
-    }
-    const auto& bounds = item.mesh->localBounds();
-    if (bounds && !overlapsPlanarFrustum(clip, item.objectToWorld, bounds->minimum, bounds->maximum)) continue;
-    resources.materialPipelines[item.material].used |= 1U << variantIndex(materialVariant(i));
-  }
-  std::erase_if(resources.materialPipelines, [](const auto& entry) { return entry.second.used == 0; });
-  for (auto& [material, variants] : resources.materialPipelines) {
-    for (std::size_t key = 0; key < variants.pipelines.size(); ++key) {
-      if (!(variants.used & (1U << key))) variants.pipelines[key].reset();
-    }
-  }
-  for (std::size_t i = 0; i < items.size(); ++i) {
-    const auto& item = items[i];
-    if (item.material->alphaMode() == renderer::MaterialAlphaMode::Blend) continue;
-    const auto& bounds = item.mesh->localBounds();
-    if (bounds && !overlapsPlanarFrustum(clip, item.objectToWorld, bounds->minimum, bounds->maximum)) continue;
-    const auto variant = materialVariant(i);
-    auto& pipeline = resources.materialPipelines[item.material].pipelines[variantIndex(variant)];
-    if (!pipeline) {
-      std::uint32_t unused = 0;
-      pipeline = makeSceneVariantPipeline(*item.material, false, isolated, unused, &variant);
-      if (!pipeline) return fallback("material pipeline");
-    }
-    draws[i] = pipeline.get();
-  }
-  const bool compositionHasDepth = !temporal && blend;
-  auto& composition = diffuseGiComposition_[compositionHasDepth ? 1 : 0];
-  const auto triangle = rhi::VertexInputLayout{sizeof(float) * 2, {{0, 0, rhi::VertexAttributeFormat::Float2}}};
-  if (!diffuseGiTrace_)
-    diffuseGiTrace_ = shader("ssgi_trace", triangle, 3, sizeof(renderer::ScreenSpaceDiffuseGiConstants), false, false);
-  if (!composition)
-    composition = shader("ssgi_compose", triangle, 4, sizeof(renderer::ScreenSpaceDiffuseGiConstants), compositionHasDepth, false);
-  if (skyPipeline_ && !diffuseGiSky_) diffuseGiSky_ = shader("ssgi_sky", skyVertexInputLayout_, 1, 0, true, true);
-  if (!diffuseGiTrace_ || !composition || (skyPipeline_ && !diffuseGiSky_)) return fallback("fullscreen pipeline");
-  if (!resources.images[0]) {
-    constexpr std::array<std::string_view, 4> names{
-        "ssgi_diffuse_response", "ssgi_diffuse_fallback", "ssgi_half_radiance", "ssgi_composition"};
-    for (std::size_t i = 0; i < names.size(); ++i) {
-      const rhi::Extent2D size = i == 2 ? rhi::Extent2D{(extent.width + 1) / 2, (extent.height + 1) / 2} : extent;
-      auto image = device_->createHdrColorTarget({.extent = size, .debugName = ATL_DEBUG_NAME(names[i]),
-                                                  .allocation = allocation});
-      if (image.isErr())
-        return fallback(image.error() == rhi::HdrColorTargetCreateError::BudgetExceeded ? "ssgi-budget" : names[i]);
-      if (allocation) {
-        resources.imageBytes += allocation->committedBytes;
-        allocation->maxBytes -= allocation->committedBytes;
-      }
-      resources.images[i] = std::move(image.value());
-    }
-  }
-  if (!depth || !depth->isSampleable()) {
-    auto created = device_->createTexture({.extent = extent, .sampled = true,
-        .debugName = ATL_DEBUG_NAME("ssgi_depth"), .allocation = allocation});
-    if (created.isErr())
-      return fallback(created.error() == rhi::TextureCreateError::BudgetExceeded ? "ssgi-budget" : "sampled depth");
-    if (allocation) {
-      resources.depthBytes = allocation->committedBytes;
-      allocation->maxBytes -= allocation->committedBytes;
-    }
-    depth = std::move(created.value());
-  }
-  return renderer::ScreenSpaceDiffuseGiInput{*resources.images[0], *resources.images[1], *resources.images[2],
-      *resources.images[3], *diffuseGiTrace_, *composition, diffuseGiSky_.get(), *shadowMapSampler_, draws,
-      diffuseGiConstants(camera, extent), compositionHasDepth};
-}
-
-namespace {
-bool receivesAmbientOcclusion(const renderer::DrawItem& item, bool localShadow) {
-  const auto& material = *item.material;
-  if (material.alphaMode() != renderer::MaterialAlphaMode::Opaque ||
-      material.environmentBinding() != renderer::MaterialEnvironmentBinding::Ibl ||
-      material.pushConstantLayout() != renderer::MaterialPushConstantLayout::PbrDirectLit) return false;
-  const bool packed = material.metallicRoughnessMap() != nullptr;
-  const bool materialAo = material.occlusionMap() != nullptr;
-  if (packed && !materialAo) return false;
-  // Forward retains its chosen local shadow when the combined material exceeds its sampler budget.
-  return !(localShadow && item.localShadowPipeline && packed && materialAo && material.normalMapTexture());
-}
-
-bool mayContributeCameraDepth(const renderer::DrawItem& item, const Mat4& clip) {
-  const auto& bounds = item.mesh->localBounds();
-  return !bounds || overlapsPlanarFrustum(clip, item.objectToWorld, bounds->minimum, bounds->maximum);
-}
 }  // namespace
-
-#ifdef ATLANTIS_DEFERRED_FRAME
-void RuntimeApplication::classifyDeferredAo(DeferredAoDraws& draws, std::span<const renderer::DrawItem> items,
-                                           const CameraMatrices& camera, bool localShadow, rhi::Extent2D jitterExtent) {
-  const auto unjitteredClip = cameraViewProjection(camera);
-  const auto clip = jitterExtent.isZero() ? unjitteredClip : detail::temporalFrustumClip(unjitteredClip,
-      static_cast<float>(jitterExtent.width), static_cast<float>(jitterExtent.height));
-  draws.receivers.resize(items.size());
-  draws.depthCasters.clear();
-  bool anyReceiver = false;
-  bool filteredDepth = false;
-  for (std::size_t index = 0; index < items.size(); ++index) {
-    const auto& item = items[index];
-    const auto& material = *item.material;
-    const bool receives = receivesAmbientOcclusion(item, localShadow);
-    draws.receivers[index] = receives;
-    anyReceiver |= receives;
-    if (filteredDepth || material.alphaMode() == renderer::MaterialAlphaMode::Blend) continue;
-    // Stock opaque PBR writers and the AO prepass use the same clip transform,
-    // culling and depth state. Passthrough and Mask require the filtered depth.
-    if ((material.alphaMode() != renderer::MaterialAlphaMode::Opaque ||
-         material.pushConstantLayout() != renderer::MaterialPushConstantLayout::PbrDirectLit) &&
-        mayContributeCameraDepth(item, clip)) filteredDepth = true;
-  }
-  draws.depthMode = DeferredAoDepth::None;
-  if (!anyReceiver) return;
-  draws.depthMode = filteredDepth ? DeferredAoDepth::Filtered : DeferredAoDepth::Main;
-  if (filteredDepth) {
-    for (std::uint32_t index = 0; index < items.size(); ++index) {
-      const auto& item = items[index];
-      if (item.material->alphaMode() == renderer::MaterialAlphaMode::Opaque && mayContributeCameraDepth(item, clip))
-        draws.depthCasters.push_back(index);
-    }
-  }
-}
-#endif
-
-std::optional<renderer::AmbientOcclusionInput> RuntimeApplication::prepareAmbientOcclusion(
-    AmbientOcclusionResources& resources, AmbientOcclusionDraws& draws,
-    std::span<const DrawItem> items, const CameraMatrices& camera, rhi::Extent2D extent,
-    bool localShadow, bool isolated, const std::uint64_t* room) {
-  // Window acquisition and the independent capture preflight have already retired prior GPU work.
-  if (resources.extent.width != extent.width || resources.extent.height != extent.height) {
-    resources.halfTarget.reset();
-    resources.fullTarget.reset();
-    resources.halfImage.reset();
-    resources.fullImage.reset();
-    resources.depth.reset();
-    resources.allocationBytes = 0;
-    resources.extent = extent;
-    resources.unavailable = false;
-  }
-  if (resources.unavailable) return {};
-  const auto fallback = [&]() -> std::optional<renderer::AmbientOcclusionInput> {
-    ATLANTIS_LOG_WARN("Ambient Occlusion unavailable for {}x{}; using the existing forward path",
-                      extent.width, extent.height);
-    resources.unavailable = true;
-    return {};
-  };
-  const auto directory = localShadowShaderDirectory_.parent_path() / "ambient_occlusion";
-  const auto clip = cameraViewProjection(camera);
-  draws.receivers.assign(items.size(), {});
-  draws.depthCasters.clear();
-  draws.depthCasters.reserve(items.size());
-  bool anyReceiver = false;
-  for (std::uint32_t i = 0; i < items.size(); ++i) {
-    const auto& item = items[i];
-    const auto& material = *item.material;
-    if (material.alphaMode() != renderer::MaterialAlphaMode::Opaque) continue;
-    if (mayContributeCameraDepth(item, clip)) draws.depthCasters.push_back(i);
-    if (!receivesAmbientOcclusion(item, localShadow)) continue;
-    const bool normal = material.normalMapTexture() != nullptr;
-    const bool packed = material.metallicRoughnessMap() != nullptr;
-    const bool materialAo = material.occlusionMap() != nullptr;
-    const bool withShadow = localShadow && item.localShadowPipeline != nullptr;
-    auto& cache = resources.pipelines[(withShadow ? 1U : 0U) + (item.omitEnvironmentSpecular ? 2U : 0U)];
-    const auto binding = sampledTextureBindingCountFor(asset_system::MaterialKind::PbrDirectLit, true, normal) +
-                         (packed ? 1U : 0U) + (materialAo ? 1U : 0U) + (withShadow ? 1U : 0U) + 1U;
-    auto found = cache.find(&material);
-    if (found == cache.end()) {
-      std::string shader = withShadow ? "ao_local_shadow_" : "ao_";
-      if (item.omitEnvironmentSpecular) shader += "without_specular_";
-      shader += normal ? "pbr_ibl_normal_map" : "pbr_ibl";
-      if (materialAo) shader += packed ? "_occlusion_packed" : "_occlusion";
-      const auto path = directory / shader;
-      const auto vertex = loadSpirvFile(path.string() + ".vert.spv");
-      const auto fragment = loadSpirvFile(path.string() + ".frag.spv");
-      if (!vertex || !fragment) return fallback();
-      auto pipeline = device_->createPipeline({
-          .vertexShader = {vertex->data(), vertex->size()}, .fragmentShader = {fragment->data(), fragment->size()},
-          .vertexInputLayout = normal ? pbrIblNormalMapVertexInputLayout_ : pbrIblVertexInputLayout_,
-          .colorFormat = rhi::HdrFormat::Rgba16Float, .depthFormat = rhi::DepthFormat::D32Sfloat,
-          .pushConstantSizeBytes = 112, .sampledTextureBindingCount = binding, .isolatedBindingsOnly = isolated,
-          .debugName = ATL_DEBUG_NAME("pipeline:" + shader)});
-      if (pipeline.isErr()) return fallback();
-      found = cache.emplace(&material, std::move(pipeline.value())).first;
-    }
-    draws.receivers[i] = {found->second.get(), binding};
-    anyReceiver = true;
-  }
-  if (!anyReceiver) return {};
-  if (const auto failure = prepareAmbientOcclusionTargets(resources, extent, true, room); !failure.empty()) {
-    if (room) ATLANTIS_LOG_INFO("Forward AO targets declined reason={} partial_bytes={}", failure, resources.allocationBytes);
-    return fallback();
-  }
-  return ambientOcclusionInput(resources, camera, extent, draws.receivers, draws.depthCasters);
-}
-
-std::string_view RuntimeApplication::prepareAmbientOcclusionTargets(AmbientOcclusionResources& resources,
-    rhi::Extent2D extent, bool filteredDepth, const std::uint64_t* room) {
-  const auto directory = localShadowShaderDirectory_.parent_path() / "ambient_occlusion";
-  if (filteredDepth && !ambientOcclusionDepthPipeline_) {
-    // Separate descriptor set from the directional caster, even though the SPIR-V is identical.
-    const auto base = directory.parent_path() / "shadow_cast" / "shadow_cast";
-    const auto vertex = loadSpirvFile(base.string() + ".vert.spv");
-    const auto fragment = loadSpirvFile(base.string() + ".frag.spv");
-    if (!vertex || !fragment) return "ao-variant";
-    auto pipeline = device_->createPipeline({
-        .vertexShader = {vertex->data(), vertex->size()}, .fragmentShader = {fragment->data(), fragment->size()},
-        .vertexInputLayout = meshPositionVertexLayout_, .depthFormat = rhi::DepthFormat::D32Sfloat,
-        .pushConstantSizeBytes = sizeof(Mat4), .hasColorAttachment = false,
-        .debugName = ATL_DEBUG_NAME("pipeline:ao_camera_depth")});
-    if (pipeline.isErr()) return "ao-variant";
-    ambientOcclusionDepthPipeline_ = std::move(pipeline.value());
-  }
-  if (!ambientOcclusionPipelines_[0]) {
-    std::array<std::unique_ptr<rhi::Pipeline>, 2> pipelines;
-    constexpr std::array names{"ambient_occlusion", "ambient_occlusion_resolve"};
-    for (std::size_t i = 0; i < pipelines.size(); ++i) {
-      const auto path = directory / names[i];
-      const auto vertex = loadSpirvFile(path.string() + ".vert.spv");
-      const auto fragment = loadSpirvFile(path.string() + ".frag.spv");
-      if (!vertex || !fragment) return "ao-variant";
-      auto pipeline = device_->createPipeline({
-          .vertexShader = {vertex->data(), vertex->size()}, .fragmentShader = {fragment->data(), fragment->size()},
-          .vertexInputLayout = {sizeof(float) * 2, {{0, 0, rhi::VertexAttributeFormat::Float2}}},
-          .colorFormat = rhi::Format::Rgba8Unorm, .pushConstantSizeBytes = sizeof(renderer::AmbientOcclusionConstants),
-          .sampledTextureBindingCount = static_cast<std::uint32_t>(i + 1), .hasCameraUniformBinding = false,
-          .hasDepthAttachment = false, .debugName = ATL_DEBUG_NAME(names[i])});
-      if (pipeline.isErr()) return "ao-variant";
-      pipelines[i] = std::move(pipeline.value());
-    }
-    ambientOcclusionPipelines_ = std::move(pipelines);
-  }
-
-  if (resources.halfImage) return {};
-  rhi::AllocationLimit limit{room ? *room : 0};
-  auto* const allocation = room ? &limit : nullptr;
-  const auto charge = [&] {
-    if (allocation) {
-      resources.allocationBytes += limit.committedBytes;
-      limit.maxBytes -= limit.committedBytes;
-    }
-  };
-  std::unique_ptr<rhi::ShadowMap> depth;
-  if (filteredDepth) {
-    auto created = device_->createShadowMap({.extent = extent, .debugName = ATL_DEBUG_NAME("ao_camera_depth"),
-                                            .allocation = allocation});
-    if (created.isErr()) return created.error() == rhi::ShadowMapCreateError::BudgetExceeded ? "ao-budget" : "ao-allocation";
-    charge();
-    depth = std::move(created.value());
-  }
-  const rhi::Extent2D halfExtent{extent.width / 2 + extent.width % 2, extent.height / 2 + extent.height % 2};
-  auto half = device_->createOffscreenTarget({.extent = halfExtent, .format = rhi::Format::Rgba8Unorm,
-      .sampled = true, .debugName = ATL_DEBUG_NAME("ao_half_visibility"), .allocation = allocation});
-  if (half.isErr()) return half.error() == rhi::OffscreenTargetCreateError::BudgetExceeded ? "ao-budget" : "ao-allocation";
-  charge();
-  auto full = device_->createOffscreenTarget({.extent = extent, .format = rhi::Format::Rgba8Unorm,
-      .sampled = true, .debugName = ATL_DEBUG_NAME("ao_visibility"), .allocation = allocation});
-  if (full.isErr()) return full.error() == rhi::OffscreenTargetCreateError::BudgetExceeded ? "ao-budget" : "ao-allocation";
-  charge();
-  auto halfTarget = half.value()->acquireTarget();
-  auto fullTarget = full.value()->acquireTarget();
-  if (halfTarget.isErr() || fullTarget.isErr()) return "ao-allocation";
-  resources.depth = std::move(depth);
-  resources.halfImage = std::move(half.value());
-  resources.fullImage = std::move(full.value());
-  resources.halfTarget = std::move(halfTarget.value());
-  resources.fullTarget = std::move(fullTarget.value());
-  return {};
-}
-
-renderer::AmbientOcclusionInput RuntimeApplication::ambientOcclusionInput(AmbientOcclusionResources& resources,
-    const CameraMatrices& camera, rhi::Extent2D extent, std::span<const renderer::AmbientOcclusionReceiver> receivers,
-    std::span<const std::uint32_t> casters) {
-  // Inverse of the main camera's Vulkan perspective projection in factored form.
-  const auto& p = camera.projection;
-  const renderer::AmbientOcclusionConstants constants{
-      {1.0f / p[0], 1.0f / p[5], p[10], p[14]}, {extent.width, extent.height}, {p[8], p[9]}};
-  return {resources.depth.get(), *resources.halfTarget, *resources.fullTarget,
-      resources.depth ? ambientOcclusionDepthPipeline_.get() : nullptr,
-      *ambientOcclusionPipelines_[0], *ambientOcclusionPipelines_[1], *shadowMapSampler_, constants, receivers, casters};
-}
-
-std::optional<renderer::ShadowGradeOutput> RuntimeApplication::prepareShadowGradeOutput(
-    rhi::Format format, const world::CameraShadowGrade& grade) {
-  auto existing = shadowGradePipelines_.find(format);
-  if (existing == shadowGradePipelines_.end()) {
-    const bool srgb = isSrgbFormat(format);
-    const auto& fragmentPath = srgb ? shadowGradeSrgbFragmentSpirvPath_ : shadowGradeUnormFragmentSpirvPath_;
-    const auto fragment = loadSpirvFile(fragmentPath);
-    if (!fragment) {
-      ATLANTIS_LOG_ERROR("Failed to load camera shadow grade shader {}", fragmentPath);
-      return std::nullopt;
-    }
-    const auto& vertex = srgb ? outputTransformSrgbVertexSpirv_ : outputTransformUnormVertexSpirv_;
-    auto pipeline = device_->createPipeline({
-        .vertexShader = {.spirvWords = vertex.data(), .wordCount = vertex.size()},
-        .fragmentShader = {.spirvWords = fragment->data(), .wordCount = fragment->size()},
-        .vertexInputLayout = srgb ? outputTransformSrgbVertexInputLayout_ : outputTransformUnormVertexInputLayout_,
-        .colorFormat = format,
-        .pushConstantSizeBytes = 16,
-        .sampledTextureBindingCount = 1,
-        .hasCameraUniformBinding = false,
-        .hasDepthAttachment = false,
-        .debugName = ATL_DEBUG_NAME("pipeline:output_transform:shadow_grade"),
-    });
-    if (pipeline.isErr()) {
-      ATLANTIS_LOG_ERROR("Failed to create camera shadow grade output pipeline");
-      return std::nullopt;
-    }
-    existing = shadowGradePipelines_.try_emplace(format, std::move(pipeline.value())).first;
-  }
-  return renderer::ShadowGradeOutput{existing->second.get(), grade.strength, grade.lower, grade.upper};
-}
 
 std::unique_ptr<rhi::SampledTexture> RuntimeApplication::uploadLookLut(asset_system::AssetId id) {
   const auto catalog = asset_system::loadAssetCatalog(assetCatalogPath_);
@@ -2573,15 +1472,14 @@ std::unique_ptr<rhi::SampledTexture> RuntimeApplication::uploadLookLut(asset_sys
   return std::move(upload.value().newSampledTexture);
 }
 
-std::optional<renderer::LookLutOutput> RuntimeApplication::prepareLookLutOutput(
-    rhi::Format format, const world::Camera& camera) {
+const rhi::SampledTexture* RuntimeApplication::resolveLookLutTexture(const world::Camera& camera) {
   const auto wanted = camera.lookLutStrength > 0.0f ? camera.lookLutAsset : asset_system::AssetId{};
-  if (!wanted && !requestedLookLut_) return std::nullopt;
+  if (!wanted && !requestedLookLut_) return nullptr;
   if (wanted != requestedLookLut_) {
     requestedLookLut_ = wanted;
     if (lookLutTexture_ && device_->waitIdle().isErr()) {
       lifecycle_.markFailed();
-      return std::nullopt;
+      return nullptr;
     }
     // Keep the previous table alive until its last submission retires. During a
     // successful switch only the old and new tables can be resident.
@@ -2591,37 +1489,15 @@ std::optional<renderer::LookLutOutput> RuntimeApplication::prepareLookLutOutput(
       ATLANTIS_LOG_WARN("Camera look LUT {} unavailable; using the legacy output transform",
                         asset_system::toHexString(wanted));
   }
-  if (!lookLutTexture_) return std::nullopt;
+  return lookLutTexture_.get();
+}
 
-  const bool grade = camera.shadowGrade.active();
-  const auto key = std::pair{format, grade};
-  auto [entry, inserted] = lookLutPipelines_.try_emplace(key);
-  if (inserted) {
-    const bool srgb = isSrgbFormat(format);
-    const auto& gradePath = srgb ? shadowGradeSrgbFragmentSpirvPath_ : shadowGradeUnormFragmentSpirvPath_;
-    const auto shaderName = std::string(grade ? "shadow_look_lut_" : "look_lut_") + (srgb ? "srgb" : "unorm");
-    const auto fragmentPath = (std::filesystem::path(gradePath).parent_path() / (shaderName + ".frag.spv")).string();
-    const auto fragment = loadSpirvFile(fragmentPath);
-    if (fragment) {
-      const auto& vertex = srgb ? outputTransformSrgbVertexSpirv_ : outputTransformUnormVertexSpirv_;
-      auto pipeline = device_->createPipeline({
-          .vertexShader = {.spirvWords = vertex.data(), .wordCount = vertex.size()},
-          .fragmentShader = {.spirvWords = fragment->data(), .wordCount = fragment->size()},
-          .vertexInputLayout = srgb ? outputTransformSrgbVertexInputLayout_ : outputTransformUnormVertexInputLayout_,
-          .colorFormat = format,
-          .pushConstantSizeBytes = grade ? 20u : 8u,
-          .sampledTextureBindingCount = 2,
-          .hasCameraUniformBinding = false,
-          .hasDepthAttachment = false,
-          .debugName = ATL_DEBUG_NAME("pipeline:output_transform:" + shaderName),
-      });
-      if (pipeline.isOk()) entry->second = std::move(pipeline.value());
-    }
-    if (!entry->second)
-      ATLANTIS_LOG_WARN("Camera look LUT pipeline {} unavailable; using the legacy output transform", shaderName);
-  }
-  if (!entry->second) return std::nullopt;
-  return renderer::LookLutOutput{*entry->second, *lookLutTexture_, camera.lookLutStrength};
+std::optional<renderer::LookLutOutput> RuntimeApplication::prepareLookLutOutput(
+    rhi::Format format, const world::Camera& camera) {
+  const auto* texture = resolveLookLutTexture(camera);
+  if (!texture || !renderPipeline_) return std::nullopt;
+  return renderPipeline_->prepareLookLutOutput(format, *texture, camera.lookLutStrength,
+                                               camera.shadowGrade.active());
 }
 
 void RuntimeApplication::runFrame() {
@@ -2726,196 +1602,51 @@ void RuntimeApplication::runFrame() {
   auto acquireResult = presentation_->acquireNextTarget();
   ATL_PROFILE_SCOPE_END(acquireZone);
   if (acquireResult.isErr()) {
-    temporal_.valid = false;
+    liveView_.temporal.valid = false;
     ATLANTIS_LOG_ERROR("acquireNextTarget() failed");
     static_cast<void>(classifyPresentationError(acquireResult.error()));  // classification result: always Unrecoverable
     lifecycle_.markFailed();
     return;
   }
   if (acquireResult.value() == nullptr) {
-    temporal_.valid = false;
+    liveView_.temporal.valid = false;
     return;  // zero extent, or an internally-deferred out-of-date swapchain
   }
   std::unique_ptr<atlantis::rhi::RenderTarget> target = std::move(acquireResult.value());
 
-  // Format-change check (correction, ADR-0068 D-4, discovered during
-  // Implementation -- Human Review direction, chat, 2026-09-01):
-  // geometry Pipelines (fallbackMaterial_/materialResourceMap_) no
-  // longer participate in format-change rebuild at all -- every one of
-  // them targets the fixed HdrFormat::Rgba16Float, unconditionally,
-  // created once at startup (fallbackMaterial_) or on first reference
-  // (materialResourceMap_, via realizePendingMaterials(), Phase 2,
-  // unaffected by which format is negotiated). Only the output-
-  // transform Pipeline (D-6) still varies with the final target's real,
-  // negotiated format -- built here, directly, a raw
-  // Device::createPipeline() call (never a Material: no push constants,
-  // no sampled-texture/sampler pair in the Material sense), and swapped
-  // in only after this frame's own submit() call returns Ok (below),
-  // reusing the exact real mechanism Plan 0018 Section P13 already
-  // proves safe for this identical "prepare before draw, swap after
-  // submit" shape (Device::submit()'s own internal
-  // waitAndReleaseRetainedSubmission() has by then already confirmed
-  // the PREVIOUS frame's GPU work -- the last work that could have
-  // referenced the OLD output-transform Pipeline -- has finished).
   const atlantis::rhi::Format currentFormat = presentation_->metadata().format;
   std::optional<std::unique_ptr<atlantis::rhi::Pipeline>> pendingOutputTransformPipeline;
   bool formatRebuildFailedThisFrame = false;
   if (!lastSeenFormat_.has_value() || currentFormat != *lastSeenFormat_) {
-    // isSrgbFormat() is the one place that decides which of the two
-    // closed shader/Pipeline variants this Format needs -- the other is
-    // untouched.
-    const bool useSrgbVariant = isSrgbFormat(currentFormat);
-    const atlantis::rhi::VertexInputLayout& outputTransformVertexLayoutRef =
-        useSrgbVariant ? outputTransformSrgbVertexInputLayout_ : outputTransformUnormVertexInputLayout_;
-    const std::vector<std::uint32_t>& outputTransformVertexSpirvRef =
-        useSrgbVariant ? outputTransformSrgbVertexSpirv_ : outputTransformUnormVertexSpirv_;
-    const std::vector<std::uint32_t>& outputTransformFragmentSpirvRef =
-        useSrgbVariant ? outputTransformSrgbFragmentSpirv_ : outputTransformUnormFragmentSpirv_;
-    auto outputTransformPipelineResult = device_->createPipeline(
-        {.vertexShader = {.spirvWords = outputTransformVertexSpirvRef.data(),
-                           .wordCount = outputTransformVertexSpirvRef.size()},
-         .fragmentShader = {.spirvWords = outputTransformFragmentSpirvRef.data(),
-                             .wordCount = outputTransformFragmentSpirvRef.size()},
-         .vertexInputLayout = outputTransformVertexLayoutRef,
-         .colorFormat = currentFormat,
-         .pushConstantSizeBytes = 4,  // Plan 0031
-         .sampledTextureBindingCount = 1,
-         .hasCameraUniformBinding = false,
-         .hasDepthAttachment = false,
-         .debugName = ATL_DEBUG_NAME("pipeline:output_transform")});
-    if (outputTransformPipelineResult.isErr()) {
+    auto candidate = renderPipeline_->createOutputTransformPipeline(currentFormat);
+    if (!candidate) {
       ATLANTIS_LOG_ERROR(
           "createPipeline() (output-transform) failed during format-change rebuild -- keeping the existing "
           "outputTransform*Pipeline_ and retrying next frame");
-      // lastSeenFormat_ intentionally NOT updated -- retry next frame.
       formatRebuildFailedThisFrame = true;
     } else {
-      pendingOutputTransformPipeline = std::move(outputTransformPipelineResult.value());
-      // lastSeenFormat_ is updated only once the swap itself actually
-      // happens (after submit() succeeds, below) -- not here -- so a
-      // subsequent submit() failure never leaves lastSeenFormat_ naming
-      // a format outputTransform*Pipeline_ was never actually rebuilt
-      // for.
+      pendingOutputTransformPipeline = std::move(candidate);
     }
   }
 
-  // Extent-change check: recreate the depth Texture and hdrColorTarget_
-  // -- Pipeline is untouched (dynamic viewport/scissor). Plan 0024
-  // Milestone 6: both resources share the SAME trigger and are
-  // attempted independently, but lastSeenExtent_ is only ever updated
-  // if BOTH succeed this frame -- if either fails, the other's own
-  // freshly-created value (if any) is discarded via ordinary RAII
-  // rather than partially adopted, so depthTexture_/hdrColorTarget_
-  // never end up at two different extents and the shared trigger
-  // correctly retries BOTH next frame, not just the one that failed.
   const Extent2D currentExtent = overlay_ ? overlayViewportExtent() : target->extent();
-  if (!lastSeenExtent_.has_value() || !(currentExtent == *lastSeenExtent_)) {
 #ifdef ATLANTIS_DEFERRED_FRAME
-    rhi::AllocationLimit ordinaryDepthLimit{UINT64_MAX};
-    const auto retiringPlanarBytes = planarResources_.allocationBytes();
-    if (renderPathRequest_ == RenderPath::Deferred && retiringPlanarBytes) {
-      ATLANTIS_LOG_INFO("Planar resize retired_bytes={}", retiringPlanarBytes);
-      planarResources_ = {};
-    }
-    const auto retiringGiBytes = deferredLive_.gi.bytes;
-    const auto retiringDeferredBytes = (deferredLive_.resolve ? depthOfField_.colorBytes : 0) + retiringGiBytes;
-    if (diffuseGi_.imageBytes) {
-      diffuseGi_ = {};
-      diffuseGiDraws_.clear();
-    }
-    std::uint64_t beforeResizeBytes = 0;
-    std::uint64_t retainedResizeBytes = 0;
-    if (retiringDeferredBytes) {
-      beforeResizeBytes = deferredLiveBytes_ + std::min(ordinaryDepthBytes_, deferredLive_.depthBytes);
-      // Presentation acquisition settled work using the old effect targets.
-      deferredLiveBytes_ -= retiringDeferredBytes;
-      retainedResizeBytes = beforeResizeBytes - retiringDeferredBytes;
-      depthOfField_ = {};
-      deferredLive_.gi = {};
-      deferredKey_.reset();
-      ordinaryDepthLimit.maxBytes = kDeferredPeakBudget - retainedResizeBytes;
-    }
+  constexpr bool kEnableDeferredPath = true;
+#else
+  constexpr bool kEnableDeferredPath = false;
 #endif
-    auto newTextureResult = device_->createTexture(
-        {.extent = currentExtent, .format = DepthFormat::D32Sfloat, .debugName = ATL_DEBUG_NAME("depth")
-#ifdef ATLANTIS_DEFERRED_FRAME
-         , .allocation = renderPathRequest_ == RenderPath::Deferred ? &ordinaryDepthLimit : nullptr
-#endif
-        });
-#ifdef ATLANTIS_DEFERRED_FRAME
-    if (retiringDeferredBytes) {
-      const auto peak = std::max(beforeResizeBytes, retainedResizeBytes + ordinaryDepthLimit.committedBytes);
-      ATLANTIS_LOG_INFO("Deferred {} resize peak_bytes={} retained_bytes={} new_depth_bytes={}",
-                        retiringGiBytes ? "SSGI" : "DoF", peak, retainedResizeBytes, ordinaryDepthLimit.committedBytes);
-    }
-#endif
-    auto newHdrColorTargetResult = device_->createHdrColorTarget({.extent = currentExtent, .debugName = ATL_DEBUG_NAME("hdr_color")});
-    // Plan 0044 P9: the bloom targets follow the HDR target's extent,
-    // under the same all-or-nothing adoption -- only when the scene wants
-    // bloom.
-    std::optional<atlantis::Result<atlantis::renderer::BloomTargets, atlantis::renderer::CreateBloomTargetsError>>
-        newBloomTargetsResult;
-    if (sceneWantsBloom_) newBloomTargetsResult.emplace(atlantis::renderer::createBloomTargets(*device_, currentExtent));
-    const bool bloomTargetsFailed = newBloomTargetsResult.has_value() && newBloomTargetsResult->isErr();
-    if (newTextureResult.isErr() || newHdrColorTargetResult.isErr() || bloomTargetsFailed) {
-      if (bloomTargetsFailed) {
-        ATLANTIS_LOG_ERROR(
-            "createBloomTargets() failed during resize -- keeping the existing bloom targets and retrying next frame");
-      }
-      if (newTextureResult.isErr()) {
-        ATLANTIS_LOG_ERROR(
-            "createTexture() (depth) failed during resize -- keeping the existing depth Texture and retrying next "
-            "frame");
-      }
-      if (newHdrColorTargetResult.isErr()) {
-        ATLANTIS_LOG_ERROR(
-            "createHdrColorTarget() failed during resize -- keeping the existing HdrColorTarget and retrying next "
-            "frame");
-      }
-      // lastSeenExtent_ intentionally NOT updated -- retry both next frame.
-    } else {
-      depthTexture_ = std::move(newTextureResult.value());
-#ifdef ATLANTIS_DEFERRED_FRAME
-      ordinaryDepthBytes_ = ordinaryDepthLimit.committedBytes;
-      deferredFallbackDepthBytes_ = 0;
-#endif
-      hdrColorTarget_ = std::move(newHdrColorTargetResult.value());
-      if (newBloomTargetsResult.has_value()) {
-        bloomTargets_.reset();  // BloomTargets is move-only and not default-constructible
-        bloomTargets_.emplace(std::move(newBloomTargetsResult->value()));
-      }
-      lastSeenExtent_ = currentExtent;
-    }
-  }
+  renderPipeline_->ensureLiveAttachments(liveView_, currentExtent, sceneWantsBloom_, renderPathRequest_,
+                                         kEnableDeferredPath);
 
-  // Plan 0024 Milestone 6 (correction, ADR-0068 D-4): fallbackMaterial_
-  // is now always valid once RuntimeApplication reaches Running --
-  // created once at startup (initializeSteps()), never format-
-  // dependent, never rebuilt -- so no effective-vs-stale distinction is
-  // needed for it any more (contrast effectiveOutputTransformPipeline
-  // below, which still has one, since IT is still format-dependent).
-  //
-  // effectiveOutputTransformPipeline: the just-built candidate this
-  // frame if a rebuild succeeded, otherwise whichever of
-  // outputTransformUnormPipeline_/...SrgbPipeline_ currently matches
-  // lastSeenFormat_ -- but ONLY when this frame's own format-change
-  // check did not just fail (formatRebuildFailedThisFrame): if it did,
-  // currentFormat is BY CONSTRUCTION different from lastSeenFormat_
-  // (that mismatch is what entered the format-change branch above), so
-  // the stale, lastSeenFormat_-built Pipeline would not match this
-  // frame's real target format either -- falling through to nullptr
-  // (handled by the guard below, which skips the whole frame) is the
-  // only safe outcome, not a reuse of a Pipeline built for a format
-  // this frame's real target no longer has.
   atlantis::rhi::Pipeline* effectiveOutputTransformPipeline =
       pendingOutputTransformPipeline.has_value()
           ? pendingOutputTransformPipeline->get()
           : (!formatRebuildFailedThisFrame && lastSeenFormat_.has_value()
-                 ? (isSrgbFormat(*lastSeenFormat_) ? outputTransformSrgbPipeline_.get()
-                                                    : outputTransformUnormPipeline_.get())
+                 ? renderPipeline_->outputTransformPipelineFor(*lastSeenFormat_)
                  : nullptr);
 
-  if (!fallbackMaterial_ || !effectiveOutputTransformPipeline || !depthTexture_ || !hdrColorTarget_) {
+  if (!fallbackMaterial_ || !effectiveOutputTransformPipeline || !liveView_.depthTexture ||
+      !liveView_.hdrColorTarget) {
     return;  // nothing valid to draw yet -- target dropped via RAII, no leaked GPU state
   }
 
@@ -3109,7 +1840,7 @@ void RuntimeApplication::runFrame() {
   float* lightSpaceTail = cameraData + kCameraUniformLightSpaceOffsetBytes / sizeof(float);
   std::memcpy(lightSpaceTail, lightSpaceView.data(), sizeof(float) * 16);
   std::memcpy(lightSpaceTail + 16, lightSpaceProjection.data(), sizeof(float) * 16);
-  auto* shadowLightSpaceData = static_cast<float*>(shadowLightSpaceBuffer_->mappedData());
+  auto* shadowLightSpaceData = static_cast<float*>(renderPipeline_->shadowLightSpaceBuffer().mappedData());
   std::memcpy(shadowLightSpaceData, lightSpaceView.data(), sizeof(float) * 16);
   std::memcpy(shadowLightSpaceData + 16, lightSpaceProjection.data(), sizeof(float) * 16);
 
@@ -3163,7 +1894,8 @@ void RuntimeApplication::runFrame() {
       loadedMaterialIdsOnly(referencedMaterialIds, materialDataMap_), alreadyRealizedMaterialIds);
   ATL_PROFILE_SCOPE_END(extractionZone2);
 
-  const auto lookLut = prepareLookLutOutput(currentFormat, cameraComponent);
+  const rhi::SampledTexture* lookLutTexture = resolveLookLutTexture(cameraComponent);
+  if (lifecycle_.state() == RuntimeLifecycleState::Failed) return;
   ATL_PROFILE_SCOPE_NAMED(runtimeZone2, "Runtime");
   auto commandListResult = device_->createCommandList();
   if (commandListResult.isErr()) {
@@ -3213,32 +1945,33 @@ void RuntimeApplication::runFrame() {
       defaultEmissiveTexture_ = std::move(defaultEmissiveResult.value().texture);
       defaultEmissiveStagingBuffer = std::move(defaultEmissiveResult.value().stagingBuffer);
     }
+    const auto& sh = renderPipeline_->shaders();
     realizedCandidates =
-        realizePendingMaterials(*device_, *commandList, unlitTexturedVertexInputLayout_, unlitTexturedVertexSpirv_,
-                                 unlitTexturedFragmentSpirv_, litTexturedVertexInputLayout_,
-                                 litTexturedVertexSpirv_, litTexturedFragmentSpirv_, pbrDirectLitVertexInputLayout_,
-                                 pbrDirectLitVertexSpirv_, pbrDirectLitFragmentSpirv_, pbrIblVertexInputLayout_,
-                                 pbrIblVertexSpirv_, pbrIblFragmentSpirv_, pbrDirectLitNormalMapVertexInputLayout_,
-                                 pbrDirectLitNormalMapVertexSpirv_, pbrDirectLitNormalMapFragmentSpirv_,
-                                 pbrIblNormalMapVertexInputLayout_, pbrIblNormalMapVertexSpirv_,
-                                 pbrIblNormalMapFragmentSpirv_, pbrClearcoatIblVertexInputLayout_,
-                                 pbrClearcoatIblVertexSpirv_, pbrClearcoatIblFragmentSpirv_,
-                                 pbrClearcoatIblNormalMapVertexInputLayout_, pbrClearcoatIblNormalMapVertexSpirv_,
-                                 pbrClearcoatIblNormalMapFragmentSpirv_, pbrSheenIblVertexInputLayout_,
-                                 pbrSheenIblVertexSpirv_, pbrSheenIblFragmentSpirv_,
-                                 pbrSheenIblNormalMapVertexInputLayout_, pbrSheenIblNormalMapVertexSpirv_,
-                                 pbrSheenIblNormalMapFragmentSpirv_, pbrAnisotropicIblVertexInputLayout_,
-                                 pbrAnisotropicIblVertexSpirv_, pbrAnisotropicIblFragmentSpirv_,
-                                 pbrAnisotropicIblNormalMapVertexInputLayout_, pbrAnisotropicIblNormalMapVertexSpirv_,
-                                 pbrAnisotropicIblNormalMapFragmentSpirv_, environmentEnabled, pendingMaterialIds,
-                                 sampledTextureResourceMap_, materialDataMap_, textureDataMap_,
-                                 *defaultEmissiveTexture_, packedFragmentSpirv_, packedNormalFragmentSpirv_,
-                                 occlusionFragmentSpirv_, occlusionPackedFragmentSpirv_, occlusionNormalFragmentSpirv_,
-                                 occlusionNormalPackedFragmentSpirv_
+        realizePendingMaterials(*device_, *commandList, sh.unlitTextured.layout, sh.unlitTextured.vertexSpirv,
+                                sh.unlitTextured.fragmentSpirv, sh.litTextured.layout,
+                                sh.litTextured.vertexSpirv, sh.litTextured.fragmentSpirv, sh.pbrDirectLit.layout,
+                                sh.pbrDirectLit.vertexSpirv, sh.pbrDirectLit.fragmentSpirv, sh.pbrIbl.layout,
+                                sh.pbrIbl.vertexSpirv, sh.pbrIbl.fragmentSpirv, sh.pbrDirectLitNormalMap.layout,
+                                sh.pbrDirectLitNormalMap.vertexSpirv, sh.pbrDirectLitNormalMap.fragmentSpirv,
+                                sh.pbrIblNormalMap.layout, sh.pbrIblNormalMap.vertexSpirv,
+                                sh.pbrIblNormalMap.fragmentSpirv, sh.pbrClearcoatIbl.layout,
+                                sh.pbrClearcoatIbl.vertexSpirv, sh.pbrClearcoatIbl.fragmentSpirv,
+                                sh.pbrClearcoatIblNormalMap.layout, sh.pbrClearcoatIblNormalMap.vertexSpirv,
+                                sh.pbrClearcoatIblNormalMap.fragmentSpirv, sh.pbrSheenIbl.layout,
+                                sh.pbrSheenIbl.vertexSpirv, sh.pbrSheenIbl.fragmentSpirv,
+                                sh.pbrSheenIblNormalMap.layout, sh.pbrSheenIblNormalMap.vertexSpirv,
+                                sh.pbrSheenIblNormalMap.fragmentSpirv, sh.pbrAnisotropicIbl.layout,
+                                sh.pbrAnisotropicIbl.vertexSpirv, sh.pbrAnisotropicIbl.fragmentSpirv,
+                                sh.pbrAnisotropicIblNormalMap.layout, sh.pbrAnisotropicIblNormalMap.vertexSpirv,
+                                sh.pbrAnisotropicIblNormalMap.fragmentSpirv, environmentEnabled, pendingMaterialIds,
+                                sampledTextureResourceMap_, materialDataMap_, textureDataMap_,
+                                *defaultEmissiveTexture_, sh.packedFragmentSpirv, sh.packedNormalFragmentSpirv,
+                                sh.occlusionFragmentSpirv, sh.occlusionPackedFragmentSpirv,
+                                sh.occlusionNormalFragmentSpirv, sh.occlusionNormalPackedFragmentSpirv
 #ifdef ATLANTIS_OPAQUE_PROBE
-                                 , probeDeferred_ ? &probeWriterShaders_ : nullptr
+                                , probeDeferred_ ? &probeWriterShaders_ : nullptr
 #endif
-                                 );
+                                );
 #ifdef ATLANTIS_OPAQUE_PROBE
     if (realizedCandidates.size() != pendingMaterialIds.size()) {
       ATLANTIS_LOG_ERROR("Opaque probe refused: incomplete material realization");
@@ -3369,276 +2102,69 @@ void RuntimeApplication::runFrame() {
   } else {
     appendDrawItems.template operator()<false>();
   }
-  std::optional<renderer::LocalShadowInput> localShadow;
-  if (frameLighting.localShadowPointSlot && !localShadowUnavailable_) {
-    if (!localShadowAtlas_) localShadowAtlas_ = createLocalShadowAtlas("point-shadow-atlas");
-    if (localShadowAtlas_ && prepareLocalShadowPipelines(drawItems, frameLighting)) {
-      // DrawItems carry scene visibility and no view-frustum rejection.
-      if (const auto input = localShadowInput(frameLighting, localShadowAtlas_.get(), drawItems))
-        localShadow.emplace(*input);
-    } else {
-      localShadowUnavailable_ = true;
-      logLocalShadowFallback();
-    }
+
+  std::optional<renderer::PlanarSurface> planarSurface;
+  if (planarReceiver_) planarSurface = toRendererPlanarSurface(planarReceiver_->surface);
+  std::uint64_t cameraIdentity = 0;
+  if (activeCameraEntity_) {
+    cameraIdentity = 14695981039346656037ULL;
+    cameraIdentity = (cameraIdentity ^ activeCameraEntity_->index()) * 1099511628211ULL;
+    cameraIdentity = (cameraIdentity ^ activeCameraEntity_->generation()) * 1099511628211ULL;
+    if (cameraIdentity == 0) cameraIdentity = 1;
   }
-#ifdef ATLANTIS_DEFERRED_FRAME
-  bool deferredFrame = false;
-  if (renderPathRequest_ == RenderPath::Deferred) {
-    const unsigned lighting = ((environmentCandidate || environmentLightingResources_) ? 1U : 0U) |
-        (localShadow ? 2U : 0U);
-    deferredFrame = prepareDeferredLive(cameraComponent, currentExtent, drawItems, lighting,
-                                        !realizedCandidates.empty(), frameLighting.localShadowPointSlot && !localShadow,
-                                        extractionResult.value());
-    if (lifecycle_.state() == RuntimeLifecycleState::Failed) return;
-  } else if (!deferredForwardReported_) {
-    reportRenderPath("live", currentExtent, RenderPath::Forward, false,
-        renderPathRequest_.has_value() ? "explicit-forward" : "default-forward", 0);
-    deferredForwardReported_ = true;
-  }
-#endif
-  if (!localShadow) frameLighting.localShadowPointSlot = 0;
-  *lightingData = frameLighting;
-  ATL_PROFILE_VALUE("uniform_write_bytes", kCameraUniformBufferSizeBytes + 128);  // camera buffer + light-space buffer
-  CameraMatrices beautyCamera = extractionResult.value();
-  std::optional<renderer::TemporalAntialiasingInput> temporal;
-  std::array<float, 2> jitter{};
-  std::uint64_t content = 0;
-  const bool wantsDof = cameraComponent.depthOfField.active();
-  if (cameraComponent.temporalAntialiasing) {
-    bool ready = false;
-#ifdef ATLANTIS_DEFERRED_FRAME
-    if (deferredFrame) {
-      ready = true;
-    } else
-#endif
-    {
-      const bool blend = std::ranges::any_of(drawItems, [](const auto& item) {
-        return item.material->alphaMode() == renderer::MaterialAlphaMode::Blend;
-      });
-      rhi::AllocationLimit* limit = nullptr;
-#ifdef ATLANTIS_DEFERRED_FRAME
-      rhi::AllocationLimit fallbackBudget{};
-      if (renderPathRequest_ == RenderPath::Deferred) {
-        const auto retained = temporal_.extent == currentExtent
-            ? temporal_.historyBytes + temporal_.compositionBytes : 0;
-        const auto live = retained + ambientOcclusion_.allocationBytes + deferredFallbackDepthBytes_ +
-            depthOfField_.colorBytes + depthOfField_.continuationBytes + diffuseGi_.imageBytes;
-        const auto peak = diffuseGi_.imageBytes ? kDeferredExtendedPeakBudget : kDeferredPeakBudget;
-        fallbackBudget.maxBytes = peak - std::min(live, peak);
-        limit = &fallbackBudget;
-      }
-#endif
-      ready = prepareTemporalResources(temporal_, depthTexture_, currentExtent, blend, limit);
-#ifdef ATLANTIS_DEFERRED_FRAME
-      if (limit) deferredFallbackDepthBytes_ = std::max(deferredFallbackDepthBytes_, temporal_.depthBytes);
-#endif
-    }
-    if (ready) {
-      content = temporalContent(drawItems, frameLighting, shadowDepthOffset, shadowWidth, *fogData);
-      if (temporal_.scene != sceneGeneration_ || temporal_.entity != activeCameraEntity_ ||
-          temporal_.source != temporalSource || temporal_.previousProjection != beautyCamera.projection ||
-          temporal_.content != content || environmentCandidate.has_value() ||
-          detail::temporalCut(temporal_.previousWorld, cameraWorldMatrix, temporal_.previousView, beautyCamera.view)) {
-        temporal_.valid = false;
-      }
-      if (temporal_.valid) {
-        const unsigned index = temporal_.sample % 8 + 1;
-        jitter = {detail::kTemporalJitterAmplitude * (detail::temporalHalton(index, 2) - 0.4453125f),
-                  detail::kTemporalJitterAmplitude * (detail::temporalHalton(index, 3) - 0.5000000f)};
-        beautyCamera.projection[8] -= 2.0f * jitter[0] / currentExtent.width;
-        beautyCamera.projection[9] -= 2.0f * jitter[1] / currentExtent.height;
-        std::memcpy(cameraData + 16, beautyCamera.projection.data(), sizeof(Mat4));
-      } else {
-        temporal_.sample = 0;
-      }
-      temporal.emplace(temporalInput(temporal_, beautyCamera, extractCameraWorldPosition(cameraWorldMatrix)));
-    }
-  } else if (temporal_.history[0] || temporal_.unavailable) {
-    temporal_ = {};
-  }
-#ifdef ATLANTIS_DEFERRED_FRAME
-  const auto retainedEffects = !deferredFrame ? temporal_.historyBytes + temporal_.compositionBytes +
-      deferredFallbackDepthBytes_ + depthOfField_.colorBytes + depthOfField_.continuationBytes : 0;
-  const auto fallbackPeak = diffuseGi_.imageBytes ? kDeferredExtendedPeakBudget : kDeferredPeakBudget;
-  const auto fallbackAoRoom = fallbackPeak - std::min(retainedEffects + diffuseGi_.imageBytes, fallbackPeak);
-  bool changedTemporalAo = false;
-#endif
-  auto ao = cameraComponent.ambientOcclusion
-#ifdef ATLANTIS_DEFERRED_FRAME
-      && !deferredFrame
-#endif
-      ? prepareAmbientOcclusion(ambientOcclusion_, ambientOcclusionDraws_, drawItems, beautyCamera,
-                                currentExtent, localShadow.has_value(), false
-#ifdef ATLANTIS_DEFERRED_FRAME
-                                , renderPathRequest_ == RenderPath::Deferred ? &fallbackAoRoom : nullptr
-#endif
-                                )
-      : std::nullopt;
-#ifdef ATLANTIS_DEFERRED_FRAME
-  if (deferredFrame && deferredLive_.ao.halfImage) {
-    ao.emplace(ambientOcclusionInput(deferredLive_.ao, beautyCamera, currentExtent, {}, deferredAoDraws_.depthCasters));
-  }
-  if (renderPathRequest_ == RenderPath::Deferred) {
-    const auto disposition = describeAo(cameraComponent.ambientOcclusion, ao ? &*ao : nullptr);
-    if (cameraComponent.temporalAntialiasing) {
-      changedTemporalAo = temporal_.aoDisposition != disposition;
-      temporal_.aoDisposition = disposition;
-    }
-    if (liveAoDisposition_ != disposition) {
-      ATLANTIS_LOG_INFO("AO path view=live route={} requested={} depth={} ao_bytes={}",
-          deferredFrame ? "deferred" : "forward", cameraComponent.ambientOcclusion ? "on" : "off",
-          disposition, deferredFrame ? deferredLive_.ao.allocationBytes : ambientOcclusion_.allocationBytes);
-      liveAoDisposition_ = disposition;
-    }
-    const auto temporalDisposition = temporal ? std::string_view{"active"} :
-        cameraComponent.temporalAntialiasing ? temporal_.refusal : std::string_view{"off"};
-    if (liveTemporalDisposition_ != temporalDisposition) {
-      ATLANTIS_LOG_INFO("TAA path view=live route={} requested={} effective={} reason={} history_bytes={}",
-          deferredFrame ? "deferred" : "forward", cameraComponent.temporalAntialiasing ? "on" : "off",
-          temporal ? "active" : "off", temporalDisposition, temporal_.historyBytes);
-      liveTemporalDisposition_ = temporalDisposition;
-    }
-  }
-#endif
-  if (!cameraComponent.ambientOcclusion && (ambientOcclusion_.depth || ambientOcclusion_.unavailable)) {
-    ambientOcclusion_.retire();
-    ambientOcclusionDraws_ = {};
-  }
-  rhi::AllocationLimit* giLimit = nullptr;
-#ifdef ATLANTIS_DEFERRED_FRAME
-  rhi::AllocationLimit fallbackGiBudget{};
-  if (!deferredFrame && cameraComponent.screenSpaceDiffuseGi && renderPathRequest_ == RenderPath::Deferred) {
-    const auto retained = retainedEffects + ambientOcclusion_.allocationBytes + diffuseGi_.imageBytes;
-    fallbackGiBudget.maxBytes = kDeferredExtendedPeakBudget - std::min(retained, kDeferredExtendedPeakBudget);
-    giLimit = &fallbackGiBudget;
-  }
-#endif
-  auto diffuseGi = cameraComponent.screenSpaceDiffuseGi
-#ifdef ATLANTIS_DEFERRED_FRAME
-      && !deferredFrame
-#endif
-      ? prepareDiffuseGi(diffuseGi_, diffuseGiDraws_, depthTexture_, drawItems, beautyCamera, currentExtent,
-                         ao ? &*ao : nullptr, localShadow.has_value(), temporal.has_value(), false, giLimit)
-      : std::nullopt;
-  bool effectiveGi = diffuseGi.has_value();
-#ifdef ATLANTIS_DEFERRED_FRAME
-  if (giLimit) deferredFallbackDepthBytes_ = std::max(deferredFallbackDepthBytes_, diffuseGi_.depthBytes);
-  effectiveGi |= deferredFrame && deferredLive_.gi.trace != nullptr;
-  if (renderPathRequest_ == RenderPath::Deferred) {
-    const auto disposition = effectiveGi ? std::string_view{"active"} :
-        !cameraComponent.screenSpaceDiffuseGi ? std::string_view{"off"} :
-        deferredFrame ? deferredLive_.gi.refusal : diffuseGi_.refusal;
-    if (liveGiDisposition_ != disposition) {
-      ATLANTIS_LOG_INFO("SSGI path view=live route={} requested={} effective={} reason={} gi_bytes={}",
-          deferredFrame ? "deferred" : "forward", cameraComponent.screenSpaceDiffuseGi ? "on" : "off",
-          effectiveGi ? "active" : "off", disposition,
-          deferredFrame ? deferredLive_.gi.bytes : diffuseGi_.imageBytes);
-      liveGiDisposition_ = disposition;
-    }
-  }
-#endif
-  if (!cameraComponent.screenSpaceDiffuseGi && (diffuseGi_.images[0] || diffuseGi_.unavailable)) {
-    diffuseGi_ = {};
-    diffuseGiDraws_.clear();
-  }
-  if (temporal && (temporal_.diffuseGi != effectiveGi
-#ifdef ATLANTIS_DEFERRED_FRAME
-      || changedTemporalAo
-#endif
-      )) {
-    temporal_.valid = false;
-    temporal_.sample = 0;
-    jitter = {};
-    beautyCamera = extractionResult.value();
-    std::memcpy(cameraData + 16, beautyCamera.projection.data(), sizeof(Mat4));
-    temporal.emplace(temporalInput(temporal_, beautyCamera, extractCameraWorldPosition(cameraWorldMatrix)));
-    const std::array offset{beautyCamera.projection[8], beautyCamera.projection[9]};
-    if (ao) ao->constants.projectionOffset = offset;
-    if (diffuseGi) diffuseGi->constants.projection.projectionOffset = offset;
-  }
-  bool existingBlendTarget = temporal && temporal->composition;
-  rhi::AllocationLimit* dofLimit = nullptr;
-#ifdef ATLANTIS_DEFERRED_FRAME
-  rhi::AllocationLimit fallbackDofBudget{};
-  if (wantsDof && renderPathRequest_ == RenderPath::Deferred) {
-    if (deferredFrame) {
-      existingBlendTarget = true;
-    } else {
-      const auto live = retainedEffects + ambientOcclusion_.allocationBytes + diffuseGi_.imageBytes;
-      const auto peak = diffuseGi_.imageBytes ? kDeferredExtendedPeakBudget : kDeferredPeakBudget;
-      fallbackDofBudget.maxBytes = peak - std::min(live, peak);
-      dofLimit = &fallbackDofBudget;
-    }
-  }
-#endif
-  const auto dof = wantsDof
-      ? prepareDepthOfField(depthOfField_, depthTexture_, currentExtent, cameraComponent.depthOfField,
-                            beautyCamera, drawItems, existingBlendTarget, false, dofLimit)
-      : std::nullopt;
-#ifdef ATLANTIS_DEFERRED_FRAME
-  if (dofLimit) deferredFallbackDepthBytes_ = std::max(deferredFallbackDepthBytes_, depthOfField_.depthBytes);
-  if (renderPathRequest_ == RenderPath::Deferred) {
-    const auto disposition = dof ? std::string_view{"active"} :
-        wantsDof ? depthOfField_.refusal : std::string_view{"off"};
-    if (liveDofDisposition_ != disposition) {
-      ATLANTIS_LOG_INFO("DoF path view=live route={} requested={} effective={} reason={} dof_bytes={}",
-          deferredFrame ? "deferred" : "forward", wantsDof ? "on" : "off", dof ? "active" : "off",
-          disposition, depthOfField_.colorBytes + depthOfField_.continuationBytes);
-      liveDofDisposition_ = disposition;
-    }
-  }
-#endif
-  if (!wantsDof && (depthOfField_.color || depthOfField_.unavailable))
-    depthOfField_ = {};
-  if (!temporal && !diffuseGi && !dof && depthTexture_->isSampleable()
+  renderer::LiveViewPrepareInput prepareInput{
+      .extent = currentExtent,
+      .targetFormat = currentFormat,
+      .renderPathRequest = renderPathRequest_,
+      .camera = toRendererCameraState(extractionResult.value(), cameraWorldMatrix, *cameraWorldPositionData),
+      .effects = toRendererEffects(cameraComponent, lookLutTexture, blackSkyBackground_),
+      .hasEnvironment = environmentCandidate.has_value() || environmentLightingResources_.has_value(),
+      .environmentUploadingThisFrame = environmentCandidate.has_value(),
+      .hasDirectionalLight = hasDirectionalLight,
+      .localShadowLight = toRendererLocalShadowLight(frameLighting),
+      .planarSurface = planarSurface ? &*planarSurface : nullptr,
+      .drawItems = drawItems,
+      .materialsAddedThisFrame = !realizedCandidates.empty(),
+      .sceneGeneration = sceneGeneration_,
+      .cameraIdentity = cameraIdentity,
+      .temporalSource = temporalSource,
+      .enableDeferredPath = kEnableDeferredPath,
 #ifdef ATLANTIS_OPAQUE_PROBE
-      && !probeDeferred_
+      .allowPlanar = false,
+      .preserveSampleableDepth = probeDeferred_,
+#else
+      .allowPlanar = true,
+      .preserveSampleableDepth = false,
 #endif
-#ifdef ATLANTIS_DEFERRED_FRAME
-      && !deferredFrame
-#endif
-     ) {
-    auto ordinary = device_->createTexture({.extent = currentExtent, .debugName = ATL_DEBUG_NAME("scene_depth")});
-    if (ordinary.isOk()) {
-      depthTexture_ = std::move(ordinary.value());
-#ifdef ATLANTIS_DEFERRED_FRAME
-      deferredFallbackDepthBytes_ = 0;
-#endif
+  };
+  if (cameraComponent.temporalAntialiasing) {
+    prepareInput.temporalContentDigest =
+        temporalContent(drawItems, frameLighting, shadowDepthOffset, shadowWidth, *fogData);
+    if (frameLighting.localShadowPointSlot != 0) {
+      FrameLightingData fallbackLighting = frameLighting;
+      fallbackLighting.localShadowPointSlot = 0;
+      prepareInput.temporalContentDigestFallback =
+          temporalContent(drawItems, fallbackLighting, shadowDepthOffset, shadowWidth, *fogData);
+    } else {
+      prepareInput.temporalContentDigestFallback = prepareInput.temporalContentDigest;
     }
   }
 
-  std::optional<renderer::PlanarReflectionInput> planar;
-#ifndef ATLANTIS_OPAQUE_PROBE
-  if (planarReceiver_) {
-    std::optional<std::uint64_t> planarRoom;
-    std::uint64_t planarOccupied = 0;
-    bool planarDeferred = false;
-#ifdef ATLANTIS_DEFERRED_FRAME
-    planarDeferred = deferredFrame;
-    if (renderPathRequest_ == RenderPath::Deferred) {
-      planarOccupied = deferredFrame
-          ? deferredLiveBytes_ + std::min(ordinaryDepthBytes_, deferredLive_.depthBytes)
-          : ambientOcclusion_.allocationBytes + temporal_.historyBytes + temporal_.compositionBytes +
-                deferredFallbackDepthBytes_ + depthOfField_.colorBytes + depthOfField_.continuationBytes +
-                diffuseGi_.imageBytes;
-      planarRoom = kDeferredExtendedPeakBudget - std::min(planarOccupied, kDeferredExtendedPeakBudget);
-    }
-#endif
-    const auto previousPlanarBytes = planarResources_.allocationBytes();
-    auto view = preparePlanarReflection(planarResources_, drawItems, extractionResult.value(),
-        extractCameraWorldPosition(cameraWorldMatrix), currentExtent, false, false, planarRoom);
-    if (livePlanarDisposition_ != planarResources_.disposition ||
-        previousPlanarBytes != planarResources_.allocationBytes()) {
-      reportPlanarPath("live", planarDeferred, view.has_value(), planarResources_, planarOccupied);
-      livePlanarDisposition_ = planarResources_.disposition;
-    }
-    if (view) {
-      view->screenToUv[2] -= jitter[0] * view->screenToUv[0];
-      view->screenToUv[3] -= jitter[1] * view->screenToUv[1];
-      planar.emplace(writePlanarReflection(planarResources_, *view, *cameraBuffer_));
-    }
+  const renderer::PreparedLiveView prepared = renderPipeline_->prepareLiveView(liveView_, prepareInput);
+  if (prepared.fatalMaterialRestoreFailure) {
+    lifecycle_.markFailed();
+    return;
   }
-#endif
+  if (!prepared.localShadowActive) frameLighting.localShadowPointSlot = 0;
+  *lightingData = frameLighting;
+  ATL_PROFILE_VALUE("uniform_write_bytes", kCameraUniformBufferSizeBytes + 128);  // camera buffer + light-space buffer
+  std::memcpy(cameraData + 16, prepared.beautyCamera.projection.data(), sizeof(Mat4));
+  if (prepared.shadowGradeFailed) return;
+
+  std::optional<renderer::PlanarReflectionInput> planar;
+  if (prepared.planarView) {
+    planar.emplace(writePlanarReflection(liveView_.planarResources, *prepared.planarView, *cameraBuffer_));
+  }
   ATL_PROFILE_SCOPE_END(extractionZone3);
   ATL_PROFILE_VALUE("renderables_drawn", drawItems.size());
   ATL_PROFILE_VALUE("renderables_culled", 0);  // Primary view still uses the existing extraction.
@@ -3650,105 +2176,52 @@ void RuntimeApplication::runFrame() {
     environmentLightingView.emplace(environmentLightingResources_->borrowedView());
   }
 
-  // Plan 0044 P9: a BloomInput built from the active camera each frame --
-  // only while its strength is above 0 and the bloom targets exist (they
-  // do whenever the loaded scene asked for bloom, sceneWantsBloom_). With
-  // bloom off, drawFrame() declares no bloom pass at all.
-  std::optional<atlantis::renderer::BloomInput> bloomInput;
-  if (cameraComponent.bloom.strength > 0.0f && bloomTargets_.has_value() && bloomPipelines_[0]) {
-    bloomInput.emplace(atlantis::renderer::BloomInput{.targets = *bloomTargets_,
-                                                      .strength = cameraComponent.bloom.strength,
-                                                      .threshold = cameraComponent.bloom.threshold});
-    for (std::size_t i = 0; i < bloomPipelines_.size(); ++i) bloomInput->pipelines[i] = bloomPipelines_[i].get();
-  }
-
-  std::optional<renderer::ShadowGradeOutput> shadowGrade;
-  if (cameraComponent.shadowGrade.active()) {
-    shadowGrade = prepareShadowGradeOutput(currentFormat, cameraComponent.shadowGrade);
-    if (!shadowGrade) return;
-  }
-
-  // Plan 0066 P4, the named place (ADR-0132 D4, ADR-0133 D5): with a Viewport
-  // overlay to draw, the scene stops in ColorAttachmentOutput and the overlay
-  // continues from drawFrame()'s reported end states to the scene's final
-  // state; without one, drawFrame() is called exactly as before.
   const atlantis::rhi::ResourceState sceneFinalState =
       overlay_ ? atlantis::rhi::ResourceState::ShaderRead : atlantis::rhi::ResourceState::PresentSource;
   const std::optional<atlantis::renderer::ViewportOverlayDrawList> viewportOverlayList =
-      !gameView && viewportOverlay_.has_value() ? viewportOverlayDrawList(*viewportOverlay_, currentFormat, filteredViewportDraw()) : std::nullopt;
-#ifdef ATLANTIS_DEFERRED_FRAME
-  std::optional<renderer::OpaqueProbeInput> deferred;
-  std::optional<renderer::DeferredDiffuseGiInput> deferredGi;
-  renderer::ScreenSpaceDiffuseGiConstants deferredGiConstants{};
-  if (deferredFrame) {
-    if (deferredLive_.gi.trace) {
-      deferredGiConstants = diffuseGiConstants(beautyCamera, currentExtent);
-      auto& gi = deferredLive_.gi;
-      deferredGi.emplace(renderer::DeferredDiffuseGiInput{*gi.trace, *gi.composition, *gi.tracePipeline,
-          *gi.compositionPipeline, deferredGiConstants});
-    }
-    std::array<rhi::HdrColorTarget*, 3> records{};
-    std::ranges::transform(deferredLive_.records, records.begin(), [](const auto& ptr) { return ptr.get(); });
-    auto inverseProjection = inverseProbeRelativeProjection(beautyCamera);
-    if (jitter != std::array<float, 2>{})
-      inverseProjection = detail::offsetRelativeProjection(inverseProjection, beautyCamera.projection);
-    const renderer::OpaqueProbeConstants constants{inverseProjection,
-                                                   {1.0f / currentExtent.width, 1.0f / currentExtent.height}};
-    const auto receivers = ao ? std::span<const std::uint8_t>(deferredAoDraws_.receivers) : std::span<const std::uint8_t>{};
-    deferred.emplace(renderer::OpaqueProbeInput{records, *deferredLive_.resolve, *deferredLive_.sampler,
-        constants, deferredLive_.blend.get(), deferredLive_.copy.get(), true, receivers,
-        deferredGi ? &*deferredGi : nullptr});
-  }
-#endif
+      !gameView && viewportOverlay_.has_value()
+          ? viewportOverlayDrawList(*viewportOverlay_, currentFormat, filteredViewportDraw())
+          : std::nullopt;
 #ifdef ATLANTIS_OPAQUE_PROBE
-  std::optional<renderer::OpaqueProbeInput> opaqueProbe;
+  std::optional<renderer::DeferredFrameInput> opaqueProbe;
   if (probeDeferred_) {
-    const unsigned resolveKey = (environmentLightingView ? 1U : 0U) | (localShadow ? 2U : 0U);
+    const unsigned resolveKey = (environmentLightingView ? 1U : 0U) | (prepared.localShadowActive ? 2U : 0U);
     if (!prepareOpaqueProbe(currentExtent, drawItems, resolveKey)) {
       lifecycle_.markFailed();
       return;
     }
     std::array<rhi::HdrColorTarget*, 3> records{};
     std::ranges::transform(probeRecords_, records.begin(), [](const auto& ptr) { return ptr.get(); });
-    const renderer::OpaqueProbeConstants constants{inverseProbeRelativeProjection(beautyCamera),
+    const renderer::DeferredFrameConstants constants{
+        renderer::inverseRelativeProjection(prepared.beautyCamera.view, prepared.beautyCamera.projection),
         {1.0f / currentExtent.width, 1.0f / currentExtent.height}};
-    opaqueProbe.emplace(renderer::OpaqueProbeInput{records, *probeResolvers_[resolveKey], *probeSampler_, constants});
+    opaqueProbe.emplace(renderer::DeferredFrameInput{records, *probeResolvers_[resolveKey], *probeSampler_, constants});
   } else if (!prepareOpaqueProbe(currentExtent, drawItems, 0)) {
     lifecycle_.markFailed();
     return;
   }
 #endif
-  const atlantis::renderer::FrameEndStates sceneEnd = renderer_.drawFrame(*commandList, overlay_ ? overlayViewportTarget() : *target, *depthTexture_, *cameraBuffer_, drawItems,
-                       viewportOverlayList ? atlantis::rhi::ResourceState::ColorAttachmentOutput : sceneFinalState, *hdrColorTarget_, *fullscreenTriangleVertexBuffer_,
-                       *fullscreenTriangleIndexBuffer_, *effectiveOutputTransformPipeline, *outputTransformSampler_,
-                       // Plan 0031 (Spec 0031 Requirement 8/10): the active
-                       // Camera's own real exposureCompensationEv -- every
-                       // other caller in this repository passes 0.0f.
-                       cameraComponent.exposureCompensationEv,
-                       environmentLightingView.has_value() ? &*environmentLightingView : nullptr,
-                       // Plan 0026 Milestone 3: already nullptr whenever !hasEnvironment
-                       // (skyPipeline_ is only ever constructed inside that same
-                       // condition, initializeSteps() Step 4d) -- the exact same
-                       // "same condition throughout the RuntimeApplication lifetime"
-                       // invariant environmentLightingView above already relies on.
-                       skyPipeline_.get(), *shadowMap_, *shadowMapSampler_, *shadowCastPipeline_,
-                       *shadowLightSpaceBuffer_,
-                       // Plan 0027 Milestone 9 (ADR-0072 D-1/P6): shadowCasterDrawItems is
-                       // drawItems itself when a directional light is configured this
-                       // frame, an empty span otherwise -- hasDirectionalLight was already
-                       // computed above, alongside the light-space buffer writes it also
-                       // gates.
-                       hasDirectionalLight ? std::span<const DrawItem>(drawItems) : std::span<const DrawItem>(),
-                       cameraWorldPosition, bloomInput.has_value() ? &*bloomInput : nullptr,
-                       localShadow ? &*localShadow : nullptr, planar ? &*planar : nullptr,
-                       shadowGrade ? &*shadowGrade : nullptr, ao ? &*ao : nullptr, temporal ? &*temporal : nullptr, diffuseGi ? &*diffuseGi : nullptr,
-                       lookLut ? &*lookLut : nullptr, dof ? &*dof : nullptr
+  const atlantis::renderer::FrameEndStates sceneEnd = renderPipeline_->recordLiveView(
+      liveView_, prepared, *commandList, overlay_ ? overlayViewportTarget() : *target,
+      renderer::LiveViewRecordBindings{
+          .cameraUniformBuffer = *cameraBuffer_,
+          .outputTransformPipeline = *effectiveOutputTransformPipeline,
+          .drawItems = drawItems,
+          .shadowCasterDrawItems =
+              hasDirectionalLight ? std::span<const DrawItem>(drawItems) : std::span<const DrawItem>(),
+          .environmentLighting = environmentLightingView.has_value() ? &*environmentLightingView : nullptr,
+          .planar = planar ? &*planar : nullptr,
 #ifdef ATLANTIS_OPAQUE_PROBE
-                       , opaqueProbe ? &*opaqueProbe : nullptr
-#elif defined(ATLANTIS_DEFERRED_FRAME)
-                       , deferred ? &*deferred : nullptr
+          .deferredOverride = opaqueProbe ? &*opaqueProbe : nullptr,
 #endif
-                       , blackSkyBackground_);
+          .finalColorState =
+              viewportOverlayList ? atlantis::rhi::ResourceState::ColorAttachmentOutput : sceneFinalState,
+          .exposureCompensationEv = cameraComponent.exposureCompensationEv,
+          .blackSkyBackground = blackSkyBackground_,
+#ifdef ATLANTIS_OPAQUE_PROBE
+          .opaqueOnly = true,
+#endif
+      });
   if (viewportOverlayList) {
     static_cast<void>(drawViewportOverlayInto(*commandList, overlay_ ? overlayViewportTarget() : *target, sceneEnd,
                                               sceneFinalState, extractionResult.value(), *viewportOverlayList));
@@ -3759,48 +2232,17 @@ void RuntimeApplication::runFrame() {
   auto submitResult = device_->submit(std::move(commandList), *target);
   ATL_PROFILE_SCOPE_END(submitZone);
   if (submitResult.isErr()) {
-    temporal_.valid = false;
+    renderPipeline_->commitLiveView(liveView_, prepared, false);
     ATLANTIS_LOG_ERROR("submit() failed");
     static_cast<void>(classifySubmitError(submitResult.error()));
     lifecycle_.markFailed();
     return;
   }
 
-  // Plan 0018 Section P13 (Human Review Approval item 2), narrowed by
-  // the Plan 0024 Milestone 6 correction above to the ONE resource that
-  // is still format-dependent: only now, after submit() has returned
-  // Ok -- meaning Device::submit()'s own internal
-  // waitAndReleaseRetainedSubmission() has already confirmed the
-  // PREVIOUS frame's GPU work has finished -- is it safe to swap in the
-  // rebuilt output-transform Pipeline candidate; the OLD Pipeline this
-  // overwrites is destroyed here, provably safe.
-  if (temporal) {
-    temporal_.initialized[temporal_.next] = true;
-    temporal_.next = 1 - temporal_.next;
-    if (temporal_.valid) ++temporal_.sample;
-    temporal_.previousClip = cameraViewProjection(extractionResult.value());
-    temporal_.previousProjection = extractionResult.value().projection;
-    temporal_.previousView = extractionResult.value().view;
-    temporal_.previousWorld = cameraWorldMatrix;
-    temporal_.scene = sceneGeneration_;
-    temporal_.entity = activeCameraEntity_;
-    temporal_.source = temporalSource;
-    temporal_.content = content;
-    temporal_.diffuseGi = effectiveGi;
-    temporal_.valid = true;
-  }
+  renderPipeline_->commitLiveView(liveView_, prepared, true);
   ATL_PROFILE_SCOPE_NAMED(runtimeZone3, "Runtime");
   if (pendingOutputTransformPipeline.has_value()) {
-    // Plan 0024 Milestone 6 (ADR-0068 D-6): isSrgbFormat(currentFormat)
-    // selects which one of outputTransformUnormPipeline_/
-    // ...SrgbPipeline_ this rebuild actually targeted -- the other is
-    // untouched, matching the exact selection
-    // pendingOutputTransformPipeline was itself built against, above.
-    if (isSrgbFormat(currentFormat)) {
-      outputTransformSrgbPipeline_ = std::move(*pendingOutputTransformPipeline);
-    } else {
-      outputTransformUnormPipeline_ = std::move(*pendingOutputTransformPipeline);
-    }
+    renderPipeline_->commitOutputTransformPipeline(currentFormat, std::move(*pendingOutputTransformPipeline));
     lastSeenFormat_ = currentFormat;
   }
 
@@ -4173,7 +2615,7 @@ connection::PlaytestResult RuntimeApplication::playtestView(const connection::Pl
     ownerState.highWater = begin->intent;
     if (playtest_) return R::Err(E::Busy);
     if (begin->generation != sceneGeneration_) return R::Err(E::StaleProjection);
-    if (!lastSeenExtent_ || lastSeenExtent_->isZero()) return R::Err(E::Unavailable);
+    if (!liveView_.lastSeenExtent || liveView_.lastSeenExtent->isZero()) return R::Err(E::Unavailable);
     const auto start = playtestStart(begin->start);
     if (!start) return R::Err(E::InvalidStart);
     playtest_.emplace(PlaytestLease{owner, {P::Starting, begin->intent, begin->generation, 0, {}, start}, *start});
@@ -4515,8 +2957,8 @@ connection::ViewportRectangleResult RuntimeApplication::pickViewportRectangle(
   if (presentedVisibility_ != request.stamp) return R::Err({E::NotPresented});
   if (!pickGeometryRetained_) return R::Err({E::NoGeometry});
   const auto active = collectActiveCamera(*scene_);
-  if (!active || !lastSeenExtent_ || lastSeenExtent_->width != request.width ||
-      lastSeenExtent_->height != request.height) return R::Err({E::StaleView});
+  if (!active || !liveView_.lastSeenExtent || liveView_.lastSeenExtent->width != request.width ||
+      liveView_.lastSeenExtent->height != request.height) return R::Err({E::StaleView});
   const auto effective = (overlay_ || controlCamera_) ? viewportFrameCamera(*active) : *active;
   const auto& lens = effective.camera;
   if (connection::ViewportCamera{effective.worldMatrix, lens.fovYRadians, lens.nearZ, lens.farZ} != request.camera)
@@ -4577,11 +3019,12 @@ void RuntimeApplication::drawOverlayInto(atlantis::rhi::CommandList& commandList
   };
   grow(overlayVertexBuffer_, BufferPurpose::Vertex, atlantis::renderer::uiVertexBytes(list));
   grow(overlayIndexBuffer_, BufferPurpose::Index, atlantis::renderer::uiIndexBytes(list));
-  const atlantis::renderer::UiOverlayResources resources{*overlayPipeline_,      *overlayVertexBuffer_,
-                                                         *overlayIndexBuffer_,   *overlayFontAtlas_,
-                                                         *overlayFontSampler_,   *overlayViewportTarget_,
-                                                         *overlayViewportSampler_, isSrgbFormat(target.format())};
-  renderer_.drawOverlay(commandList, target, atlantis::rhi::ResourceState::PresentSource, list, resources);
+  const atlantis::renderer::UiOverlayResources resources{
+      *overlayPipeline_, *overlayVertexBuffer_, *overlayIndexBuffer_, *overlayFontAtlas_, *overlayFontSampler_,
+      *overlayViewportTarget_, *overlayViewportSampler_,
+      renderer::SceneRenderPipeline::isSrgbFormat(target.format())};
+  renderPipeline_->renderer().drawOverlay(commandList, target, atlantis::rhi::ResourceState::PresentSource, list,
+                                          resources);
 }
 
 // Plan 0066 P4 (ADR-0132 D4; J11): only where the shaders are; nothing loads
@@ -4768,21 +3211,15 @@ atlantis::renderer::FrameEndStates RuntimeApplication::drawViewportOverlayInto(
     selectionMaskTarget_ = std::move(acquired.value());
     selectionMaskExtent_ = extent;
   }
-  const atlantis::renderer::ViewportOverlayResources resources{*viewportOverlayTestedPipeline_,
-                                                               *viewportOverlayOnTopPipeline_,
-                                                               *selectionMaskPipeline_,
-                                                               *selectionOutlinePipeline_,
-                                                               *viewportOverlayCameraBuffer_,
-                                                               *viewportOverlayVertexBuffer_,
-                                                               *viewportOverlayIndexBuffer_,
-                                                               *fullscreenTriangleVertexBuffer_,
-                                                               *fullscreenTriangleIndexBuffer_,
-                                                               *selectionMaskTarget_,
-                                                               *selectionMaskSampler_,
-                                                               isSrgbFormat(target.format())};
-  return renderer_.drawViewportOverlay(commandList, target, capturedDepth ? *capturedDepth : *depthTexture_, sceneEnd, finalState,
-                                       atlantis::renderer::ViewportOverlayCamera{camera.view, camera.projection}, list,
-                                       resources);
+  const atlantis::renderer::ViewportOverlayResources resources{
+      *viewportOverlayTestedPipeline_, *viewportOverlayOnTopPipeline_, *selectionMaskPipeline_,
+      *selectionOutlinePipeline_, *viewportOverlayCameraBuffer_, *viewportOverlayVertexBuffer_,
+      *viewportOverlayIndexBuffer_, renderPipeline_->fullscreenTriangleVertexBuffer(),
+      renderPipeline_->fullscreenTriangleIndexBuffer(), *selectionMaskTarget_, *selectionMaskSampler_,
+      renderer::SceneRenderPipeline::isSrgbFormat(target.format())};
+  return renderPipeline_->renderer().drawViewportOverlay(
+      commandList, target, capturedDepth ? *capturedDepth : *liveView_.depthTexture, sceneEnd, finalState,
+      atlantis::renderer::ViewportOverlayCamera{camera.view, camera.projection}, list, resources);
 }
 
 void RuntimeApplication::releaseViewportOverlayResources() {
@@ -4841,58 +3278,25 @@ RuntimeExitReason RuntimeApplication::shutdown() {
   detachOverlay();
   // Plan 0066 P4: the Viewport overlay's resources, before the meshes and the Device.
   releaseViewportOverlayResources();
-  // Plan 0044 P9: the bloom resources, before the HDR target and Device.
-  bloomTargets_.reset();
-  for (auto& pipeline : bloomPipelines_) pipeline.reset();
-  lookLutPipelines_.clear();
-  lookLutTexture_.reset();
-  shadowGradePipelines_.clear();
-  outputTransformSrgbPipeline_.reset();
-  outputTransformUnormPipeline_.reset();
-  outputTransformSampler_.reset();
-  fullscreenTriangleIndexBuffer_.reset();
-  fullscreenTriangleVertexBuffer_.reset();
-  fallbackMaterial_.reset();
-  shadowLightSpaceBuffer_.reset();
-  planarResources_ = {};
-  localShadowAtlas_.reset();
-  localShadowCaster_.reset();
-  localShadowReceivers_.clear();
-  temporal_ = {};
-  temporalResolve_.reset();
-  temporalComposite_.reset();
-  depthOfField_ = {};
-  depthOfFieldGather_.reset();
-  temporalLinear_.reset();
-  diffuseGi_ = {};
-  diffuseGiDraws_.clear();
-  diffuseGiTrace_.reset();
-  diffuseGiComposition_ = {};
-  diffuseGiSky_.reset();
-  ambientOcclusion_.retire();
   captureAmbientOcclusion_.retire();
-  ambientOcclusionDepthPipeline_.reset();
-  ambientOcclusionPipelines_ = {};
-  shadowCastPipeline_.reset();
-  shadowMapSampler_.reset();
-  shadowMap_.reset();
+  if (renderPipeline_) {
+    renderPipeline_->retireView(liveView_);
+    renderPipeline_->shutdown();
+    renderPipeline_.reset();
+  } else {
+    liveView_.retire();
+  }
+  lookLutTexture_.reset();
+  fallbackMaterial_.reset();
 #ifdef ATLANTIS_OPAQUE_PROBE
   probeResolvers_ = {};
   probeRecords_ = {};
   probeSampler_.reset();
 #endif
-  skyPipeline_.reset();
-#ifdef ATLANTIS_DEFERRED_FRAME
-  deferredLiveMaterials_.clear();
-  deferredLive_.ao.retire();
-  deferredLive_ = {};
-#endif
   materialResourceMap_.clear();
   defaultEmissiveTexture_.reset();  // Plan 0046 Milestone 1: after the Materials borrowing it
   samplerResourceMap_.clear();
   sampledTextureResourceMap_.clear();
-  hdrColorTarget_.reset();
-  depthTexture_.reset();
   cameraBuffer_.reset();
   meshResourceMap_.clear();
   // Plan 0028 Human-Approved Implementation Deviation: must release after

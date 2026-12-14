@@ -438,6 +438,18 @@ class FakeCommandList final : public atlantis::rhi::CommandList {
     events.push_back(EventKind::BindRenderTargetTexture);
   }
 
+  void bindDepthTexture(std::uint32_t binding, const atlantis::rhi::Texture& depth,
+                        const atlantis::rhi::Sampler& sampler) override {
+    boundDepthTextures.push_back({binding, &depth, &sampler});
+  }
+
+  struct RecordedDepthBindTexture {
+    std::uint32_t binding;
+    const atlantis::rhi::Texture* depth;
+    const atlantis::rhi::Sampler* sampler;
+  };
+  std::vector<RecordedDepthBindTexture> boundDepthTextures;
+
   void setScissor(atlantis::rhi::Rect2D rect) override {
     scissors.push_back(rect);
     events.push_back(EventKind::SetScissor);

@@ -1,11 +1,11 @@
 # Spec 0196 — Renderer Scene Pipeline & View Orchestration
 
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Antigravity, at the maintainer's direction (2026-12-14)
 - **Created:** 2026-12-14
 - **Related Plan(s):** [Plan 0196](../plans/0196-renderer-scene-pipeline-orchestration.md)
-- **Approval:** Pending (joint design review)
-- **Related ADR(s):** [ADR 0237](../adr/0237-renderer-scene-pipeline-and-view-orchestration-boundary.md) (`Proposed`)
+- **Approval:** Approved via joint design review ([PR #560](https://github.com/slmao/Atlantis/pull/560), merged as `09bec54f`)
+- **Related ADR(s):** [ADR 0237](../adr/0237-renderer-scene-pipeline-and-view-orchestration-boundary.md) (`Accepted`)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 State each requirement once; link ADR rationale and map verification to the

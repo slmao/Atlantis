@@ -1,0 +1,264 @@
+#include <atlantis/renderer/deferred_frame.h>
+#include <atlantis/renderer/draw_item.h>
+#include <atlantis/renderer/material.h>
+#include <atlantis/renderer/mesh.h>
+#include <atlantis/renderer/planar_reflection.h>
+#include <atlantis/renderer/renderer.h>
+#include <atlantis/renderer/scene_render_pipeline.h>
+#include <atlantis/renderer/temporal_reprojection.h>
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include "fake_command_list.h"
+
+#include <array>
+#include <cmath>
+#include <memory>
+#include <type_traits>
+#include <vector>
+
+namespace {
+
+using atlantis::render_graph::test::FakeBuffer;
+using atlantis::render_graph::test::FakeCommandList;
+using atlantis::render_graph::test::FakeHdrColorTarget;
+using atlantis::render_graph::test::FakePipeline;
+using atlantis::render_graph::test::FakeRenderTarget;
+using atlantis::render_graph::test::FakeSampledTexture;
+using atlantis::render_graph::test::FakeSampler;
+using atlantis::render_graph::test::FakeShadowMap;
+using atlantis::render_graph::test::FakeTexture;
+using atlantis::renderer::DeferredFrameConstants;
+using atlantis::renderer::DeferredFrameInput;
+using atlantis::renderer::DeferredKey;
+using atlantis::renderer::DrawItem;
+using atlantis::renderer::FrameRenderParams;
+using atlantis::renderer::Material;
+using atlantis::renderer::MaterialAlphaMode;
+using atlantis::renderer::MaterialEnvironmentBinding;
+using atlantis::renderer::MaterialPushConstantLayout;
+using atlantis::renderer::Mesh;
+using atlantis::renderer::Renderer;
+using atlantis::renderer::SceneRenderPipeline;
+using atlantis::renderer::SceneRenderView;
+using atlantis::renderer::ViewEffectsSettings;
+
+constexpr std::array<float, 16> kIdentity{
+    1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+
+}  // namespace
+
+TEST_CASE("SceneRenderPipeline and SceneRenderView enforce move-only ownership semantics", "[renderer][pipeline]") {
+  STATIC_REQUIRE_FALSE(std::is_copy_constructible_v<SceneRenderPipeline>);
+  STATIC_REQUIRE_FALSE(std::is_copy_assignable_v<SceneRenderPipeline>);
+  STATIC_REQUIRE(std::is_move_constructible_v<SceneRenderPipeline>);
+  STATIC_REQUIRE(std::is_move_assignable_v<SceneRenderPipeline>);
+
+  STATIC_REQUIRE_FALSE(std::is_copy_constructible_v<SceneRenderView>);
+  STATIC_REQUIRE_FALSE(std::is_copy_assignable_v<SceneRenderView>);
+  STATIC_REQUIRE(std::is_move_constructible_v<SceneRenderView>);
+  STATIC_REQUIRE(std::is_move_assignable_v<SceneRenderView>);
+
+  SceneRenderView view;
+  CHECK_FALSE(view.hasExtendedPeakResidency());
+  CHECK(view.liveDeferredOccupiedBytes() == 0);
+  view.deferredLiveBytes = 1024;
+  view.planarResources.colorBytes = 2048;
+  CHECK(view.hasExtendedPeakResidency());
+  CHECK(view.liveDeferredOccupiedBytes() == 3072);
+  view.retire();
+  CHECK_FALSE(view.hasExtendedPeakResidency());
+  CHECK(view.liveDeferredOccupiedBytes() == 0);
+}
+
+TEST_CASE("SceneRenderPipeline deferred refusal, shader selection, and AO disposition rules", "[renderer][pipeline]") {
+  ViewEffectsSettings effects{};
+  CHECK(SceneRenderPipeline::deferredRefusal(effects, {0, 1080}) == "extent");
+  CHECK(SceneRenderPipeline::deferredRefusal(effects, {1920, 0}) == "extent");
+  CHECK(SceneRenderPipeline::deferredRefusal(effects, {1921, 1080}) == "extent");
+  CHECK(SceneRenderPipeline::deferredRefusal(effects, {1920, 1080}).empty());
+
+  effects.screenSpaceDiffuseGi = true;
+  effects.depthOfField.active = true;
+  CHECK(SceneRenderPipeline::deferredRefusal(effects, {1920, 1080}) == "effect-ssgi-dof");
+  effects.depthOfField.active = false;
+  CHECK(SceneRenderPipeline::deferredRefusal(effects, {1920, 1080}).empty());
+
+  CHECK(SceneRenderPipeline::describeAo(false, nullptr) == "off");
+  CHECK(SceneRenderPipeline::describeAo(true, nullptr) == "none");
+
+  CHECK(SceneRenderPipeline::isSrgbFormat(atlantis::rhi::Format::Bgra8Srgb));
+  CHECK(SceneRenderPipeline::isSrgbFormat(atlantis::rhi::Format::Rgba8Srgb));
+  CHECK_FALSE(SceneRenderPipeline::isSrgbFormat(atlantis::rhi::Format::Bgra8Unorm));
+  CHECK_FALSE(SceneRenderPipeline::isSrgbFormat(atlantis::rhi::Format::Rgba8Unorm));
+
+  DeferredKey a{.extent = {1280, 720}, .scene = 1, .blend = false, .lighting = 1};
+  DeferredKey b = a;
+  CHECK(a == b);
+  b.lighting = 3;
+  CHECK(a != b);
+
+  FakeSampledTexture tex("t");
+  FakeSampler sampler("s");
+  Material pbrPlain(std::make_unique<FakePipeline>(), MaterialPushConstantLayout::PbrDirectLit, &tex, &sampler);
+  CHECK(SceneRenderPipeline::deferredMaterialShader(pbrPlain, false) == "deferred_records_0.frag.spv");
+
+  Material pbrAll(std::make_unique<FakePipeline>(), MaterialPushConstantLayout::PbrDirectLit, &tex, &sampler,
+                  {1, 1, 1, 1}, 1, 1, MaterialEnvironmentBinding::Ibl, &tex, 0, 0, {0, 0, 0}, 0, 0, 0, {0, 0, 0},
+                  MaterialAlphaMode::Opaque, 0, &tex, &tex, &tex);
+  CHECK(SceneRenderPipeline::deferredMaterialShader(pbrAll, false) == "deferred_records_7.frag.spv");
+
+  Material litMat(std::make_unique<FakePipeline>(), MaterialPushConstantLayout::ObjectToWorldOnly, &tex, &sampler);
+  litMat.setLitTextured();
+  CHECK(SceneRenderPipeline::deferredMaterialShader(litMat, false) == "deferred_passthrough_lit_textured.frag.spv");
+  CHECK(SceneRenderPipeline::deferredMaterialShader(litMat, true) ==
+        "deferred_passthrough_local_shadow_lit_textured.frag.spv");
+}
+
+TEST_CASE("Renderer pure temporal reprojection math preserves invariants", "[renderer][pipeline][math]") {
+  CHECK(atlantis::renderer::temporalHalton(1, 2) == Catch::Approx(0.5f));
+  CHECK(atlantis::renderer::temporalHalton(2, 2) == Catch::Approx(0.25f));
+  CHECK(atlantis::renderer::temporalHalton(2, 3) == Catch::Approx(2.0f / 3.0f));
+
+  const auto same = atlantis::renderer::previousClipFromView(kIdentity, kIdentity, {0.0f, 0.0f, 0.0f});
+  CHECK(same == kIdentity);
+
+  auto moved = kIdentity;
+  moved[12] = 0.5f;
+  CHECK_FALSE(atlantis::renderer::temporalCut(kIdentity, moved, kIdentity, kIdentity));
+  moved[12] = 1.5f;
+  CHECK(atlantis::renderer::temporalCut(kIdentity, moved, kIdentity, kIdentity));
+
+  const auto scaled = atlantis::renderer::temporalFrustumClip(kIdentity, 1920.0f, 1080.0f);
+  CHECK(scaled[0] < 1.0f);
+  CHECK(scaled[5] < 1.0f);
+  CHECK(scaled[10] == Catch::Approx(1.0f));
+}
+
+TEST_CASE("Renderer pure planar reflection surface and frustum math", "[renderer][pipeline][math]") {
+  const std::array<std::array<float, 3>, 4> quad{{{0, 0, 0}, {2, 0, 0}, {2, 2, 0}, {0, 2, 0}}};
+  const std::array<std::uint32_t, 6> indices{0, 1, 2, 0, 2, 3};
+  const auto surface = atlantis::renderer::findPlanarSurface(quad, indices);
+  REQUIRE(surface.has_value());
+  CHECK(surface->minimum[0] == Catch::Approx(0.0f));
+  CHECK(surface->maximum[1] == Catch::Approx(2.0f));
+
+  const std::array<std::array<float, 3>, 4> bent{{{0, 0, 0}, {2, 0, 0}, {2, 2, 0}, {0, 2, 1}}};
+  CHECK_FALSE(atlantis::renderer::findPlanarSurface(bent, indices).has_value());
+
+  const auto viewProj = atlantis::renderer::cameraViewProjection(kIdentity, kIdentity);
+  CHECK(viewProj == kIdentity);
+  CHECK(atlantis::renderer::overlapsPlanarFrustum(kIdentity, kIdentity, {-0.5f, -0.5f, 0.1f}, {0.5f, 0.5f, 0.9f}));
+  CHECK_FALSE(atlantis::renderer::overlapsPlanarFrustum(kIdentity, kIdentity, {5.0f, 5.0f, 0.1f}, {6.0f, 6.0f, 0.9f}));
+}
+
+TEST_CASE("FrameRenderParams matches legacy positional drawFrame and supports DeferredFrameInput & opaqueOnly",
+          "[renderer][pipeline][draw_frame]") {
+  Mesh mesh(std::make_unique<FakeBuffer>(atlantis::rhi::BufferPurpose::Vertex, 0),
+            std::make_unique<FakeBuffer>(atlantis::rhi::BufferPurpose::Index, 0), 6);
+  Material opaqueMat(std::make_unique<FakePipeline>(), MaterialPushConstantLayout::PbrDirectLit);
+  Material blendMat(std::make_unique<FakePipeline>(), MaterialPushConstantLayout::PbrDirectLit, nullptr, nullptr,
+                    {1, 1, 1, 0.5f}, 0.0f, 0.5f, MaterialEnvironmentBinding::None, nullptr, 0, 0,
+                    {0, 0, 0}, 0, 0, 0, {0, 0, 0}, MaterialAlphaMode::Blend);
+  const std::array<DrawItem, 2> items{{
+      {.mesh = &mesh, .material = &opaqueMat, .objectToWorld = kIdentity},
+      {.mesh = &mesh, .material = &blendMat, .objectToWorld = kIdentity},
+  }};
+
+  FakeRenderTarget color("color");
+  FakeTexture depth("depth");
+  FakeTexture sampledDepth("sampled_depth", true);
+  FakeHdrColorTarget hdr("hdr");
+  FakeBuffer camera(atlantis::rhi::BufferPurpose::Uniform, 0);
+  FakeBuffer vertices(atlantis::rhi::BufferPurpose::Vertex, 0);
+  FakeBuffer indices(atlantis::rhi::BufferPurpose::Index, 0);
+  FakePipeline output, shadowCast, resolve;
+  FakeSampler sampler("point");
+  FakeShadowMap shadow("shadow");
+
+  FakeCommandList positionalCmd, paramsCmd;
+  const auto posEnd = Renderer{}.drawFrame(positionalCmd, color, depth, camera, items,
+      atlantis::rhi::ResourceState::PresentSource, hdr, vertices, indices, output, sampler, 0.0f, nullptr, nullptr,
+      shadow, sampler, shadowCast, camera, {}, std::array{0.0f, 0.0f, 5.0f}, nullptr, nullptr, nullptr, nullptr,
+      nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, true);
+  const auto structEnd = Renderer{}.drawFrame(paramsCmd, FrameRenderParams{
+      .colorTarget = color,
+      .depthTarget = depth,
+      .cameraUniformBuffer = camera,
+      .drawItems = items,
+      .finalColorState = atlantis::rhi::ResourceState::PresentSource,
+      .hdrColorTarget = hdr,
+      .fullscreenTriangleVertexBuffer = vertices,
+      .fullscreenTriangleIndexBuffer = indices,
+      .outputTransformPipeline = output,
+      .outputTransformSampler = sampler,
+      .outputTransformExposureCompensationEv = 0.0f,
+      .shadowMap = shadow,
+      .shadowMapSampler = sampler,
+      .shadowCastPipeline = shadowCast,
+      .shadowLightSpaceBuffer = camera,
+      .shadowCasterDrawItems = {},
+      .cameraWorldPosition = std::array{0.0f, 0.0f, 5.0f},
+      .blackSkyBackground = true,
+  });
+  CHECK(posEnd.color == structEnd.color);
+  CHECK(posEnd.depth == structEnd.depth);
+  CHECK(positionalCmd.drawIndexedCounts == paramsCmd.drawIndexedCounts);
+  REQUIRE(paramsCmd.drawIndexedCounts == std::vector<std::uint32_t>{6, 6, 3});
+
+  // opaqueOnly skips Blend items on Forward path (ADR 0222 probe arm).
+  FakeCommandList opaqueCmd;
+  static_cast<void>(Renderer{}.drawFrame(opaqueCmd, FrameRenderParams{
+      .colorTarget = color,
+      .depthTarget = depth,
+      .cameraUniformBuffer = camera,
+      .drawItems = items,
+      .finalColorState = atlantis::rhi::ResourceState::PresentSource,
+      .hdrColorTarget = hdr,
+      .fullscreenTriangleVertexBuffer = vertices,
+      .fullscreenTriangleIndexBuffer = indices,
+      .outputTransformPipeline = output,
+      .outputTransformSampler = sampler,
+      .shadowMap = shadow,
+      .shadowMapSampler = sampler,
+      .shadowCastPipeline = shadowCast,
+      .shadowLightSpaceBuffer = camera,
+      .shadowCasterDrawItems = {},
+      .cameraWorldPosition = std::array{0.0f, 0.0f, 5.0f},
+      .opaqueOnly = true,
+  }));
+  CHECK(opaqueCmd.drawIndexedCounts == std::vector<std::uint32_t>{6, 3});
+
+  // DeferredFrameInput records OpaqueRecords + DeferredResolve + output_transform unconditionally.
+  FakeHdrColorTarget rec0("r0"), rec1("r1"), rec2("r2");
+  DeferredFrameInput deferred{
+      .records = {&rec0, &rec1, &rec2},
+      .resolve = resolve,
+      .recordSampler = sampler,
+      .constants = DeferredFrameConstants{},
+      .mixedMaterials = true,
+  };
+  FakeCommandList deferredCmd;
+  static_cast<void>(Renderer{}.drawFrame(deferredCmd, FrameRenderParams{
+      .colorTarget = color,
+      .depthTarget = sampledDepth,
+      .cameraUniformBuffer = camera,
+      .drawItems = items,
+      .finalColorState = atlantis::rhi::ResourceState::PresentSource,
+      .hdrColorTarget = hdr,
+      .fullscreenTriangleVertexBuffer = vertices,
+      .fullscreenTriangleIndexBuffer = indices,
+      .outputTransformPipeline = output,
+      .outputTransformSampler = sampler,
+      .shadowMap = shadow,
+      .shadowMapSampler = sampler,
+      .shadowCastPipeline = shadowCast,
+      .shadowLightSpaceBuffer = camera,
+      .shadowCasterDrawItems = {},
+      .cameraWorldPosition = std::array{0.0f, 0.0f, 5.0f},
+      .deferred = &deferred,
+  }));
+  // 1 opaque record draw (6), 1 DeferredResolve fullscreen (3), 1 output_transform fullscreen (3).
+  CHECK(deferredCmd.drawIndexedCounts == std::vector<std::uint32_t>{6, 3, 3});
+}

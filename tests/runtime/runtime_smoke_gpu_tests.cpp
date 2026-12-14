@@ -56,10 +56,8 @@
 #include "../../src/runtime/benchmark_run.h"
 #include "../../src/runtime/benchmark_variants.h"
 #include "../../src/runtime/src/mesh_preview.h"
-#ifdef ATLANTIS_DEFERRED_FRAME
-#include "../../src/renderer/src/deferred_opaque_probe.h"
-#include "../../src/runtime/src/deferred_probe_math.h"
-#endif
+#include <atlantis/renderer/deferred_frame.h>
+#include <atlantis/renderer/planar_reflection.h>
 
 // Plan 0013 Section D10: links Atlantis::RuntimeHost directly (never
 // atlantis_runtime, which this test does not invoke as a subprocess) and
@@ -158,8 +156,8 @@ struct RuntimeSmokeTestAccess {
   static connection::ViewportRectangleRequest fullMarquee(const RuntimeApplication& app) {
     const auto camera = collectActiveCamera(*app.scene_);
     REQUIRE(camera);
-    REQUIRE(app.lastSeenExtent_);
-    const auto extent = *app.lastSeenExtent_;
+    REQUIRE(app.liveView_.lastSeenExtent);
+    const auto extent = *app.liveView_.lastSeenExtent;
     return {app.visibilityStamp(), {camera->worldMatrix, camera->camera.fovYRadians,
              camera->camera.nearZ, camera->camera.farZ}, extent.width, extent.height,
             {0, 0, extent.width - 1, extent.height - 1}};
@@ -239,14 +237,13 @@ struct RuntimeSmokeTestAccess {
   // Plan 0044 Milestone 1: the three bloom Pipelines, built at startup when
   // the bloom shader paths are set; sceneWantsBloom_ from the active camera.
   [[nodiscard]] static bool hasBloomPipelines(const RuntimeApplication& app) {
-    for (const auto& pipeline : app.bloomPipelines_) {
-      if (!pipeline) return false;
-    }
-    return true;
+    return app.renderPipeline_ && app.renderPipeline_->hasBloomPipelines();
   }
   [[nodiscard]] static bool sceneWantsBloom(const RuntimeApplication& app) { return app.sceneWantsBloom_; }
   // Plan 0044 M2: the twelve bloom targets, built in the resize branch.
-  [[nodiscard]] static bool hasBloomTargets(const RuntimeApplication& app) { return app.bloomTargets_.has_value(); }
+  [[nodiscard]] static bool hasBloomTargets(const RuntimeApplication& app) {
+    return app.liveView_.bloomTargets.has_value();
+  }
 
   [[nodiscard]] static FrameLightingData lightingPayloadBytes(const RuntimeApplication& app) {
     const auto* cameraBytes = static_cast<const std::byte*>(app.cameraBuffer_->mappedData());
@@ -258,10 +255,10 @@ struct RuntimeSmokeTestAccess {
   // Plan 0056 M6: the overlay frame's targets, and a test-only readback of
   // the Viewport target (left in ShaderRead by the frame) between frames.
   [[nodiscard]] static std::optional<atlantis::rhi::Extent2D> lastSeenExtent(const RuntimeApplication& app) {
-    return app.lastSeenExtent_;
+    return app.liveView_.lastSeenExtent;
   }
   [[nodiscard]] static atlantis::rhi::Extent2D depthExtent(const RuntimeApplication& app) {
-    return app.depthTexture_->extent();
+    return app.liveView_.depthTexture->extent();
   }
   [[nodiscard]] static atlantis::rhi::Extent2D viewportTargetExtent(const RuntimeApplication& app) {
     return app.overlayViewportTarget_->extent();
@@ -334,12 +331,12 @@ struct RuntimeSmokeTestAccess {
   }
 
   static void checkDeferredDepthOfField(const RuntimeApplication& app) {
-    REQUIRE(app.depthOfField_.color);
-    REQUIRE(app.depthTexture_->isSampleable());
-    CHECK(app.depthOfField_.colorBytes > 0);
-    CHECK(app.depthOfField_.depthBytes == 0);
-    CHECK_FALSE(app.depthOfField_.continuation);
-    CHECK(app.deferredLiveBytes_ <= RuntimeApplication::kDeferredPeakBudget);
+    REQUIRE(app.liveView_.depthOfField.color);
+    REQUIRE(app.liveView_.depthTexture->isSampleable());
+    CHECK(app.liveView_.depthOfField.colorBytes > 0);
+    CHECK(app.liveView_.depthOfField.depthBytes == 0);
+    CHECK_FALSE(app.liveView_.depthOfField.continuation);
+    CHECK(app.liveView_.deferredLiveBytes <= renderer::kDeferredPeakBudget);
   }
 
   static void setDiffuseGiCamera(RuntimeApplication& app, bool enable) {
@@ -350,70 +347,72 @@ struct RuntimeSmokeTestAccess {
   }
 
   static void checkDeferredDiffuseGi(const RuntimeApplication& app) {
-    REQUIRE(app.deferredLive_.resolve);
-    REQUIRE(app.deferredLive_.gi.trace);
-    REQUIRE(app.deferredLive_.gi.composition);
-    REQUIRE(app.depthTexture_->isSampleable());
-    CHECK(app.deferredLive_.gi.bytes > 0);
-    CHECK(app.deferredLive_.gi.bytes <= RuntimeApplication::kDeferredGiBudget);
-    CHECK_FALSE(app.diffuseGi_.images[0]);
+    REQUIRE(app.liveView_.deferredLive.resolve);
+    REQUIRE(app.liveView_.deferredLive.gi.trace);
+    REQUIRE(app.liveView_.deferredLive.gi.composition);
+    REQUIRE(app.liveView_.depthTexture->isSampleable());
+    CHECK(app.liveView_.deferredLive.gi.bytes > 0);
+    CHECK(app.liveView_.deferredLive.gi.bytes <= renderer::kDeferredGiBudget);
+    CHECK_FALSE(app.liveView_.diffuseGi.images[0]);
   }
 
   static void checkGiPipelineFallback(RuntimeApplication& app, const std::filesystem::path& temporary) {
     namespace fs = std::filesystem;
-    const auto original = app.deferredShaderDirectory_;
+    const auto original = app.renderPipeline_->shaders().deferredShaderDirectory;
     fs::create_directories(temporary);
     for (const auto& file : fs::directory_iterator(original)) {
       const auto name = file.path().filename();
       if (file.path().extension() == ".spv" && !name.string().starts_with("deferred_ssgi_"))
         fs::copy_file(file.path(), temporary / name);
     }
-    app.deferredShaderDirectory_ = temporary;
+    app.renderPipeline_->shaders().deferredShaderDirectory = temporary;
     setDiffuseGiCamera(app, true);
     const auto pose = enableTemporalCamera(app);
     app.setControlViewportCamera(pose);
     app.runFrame();
     REQUIRE(app.shouldContinue());
-    REQUIRE(app.deferredLive_.resolve);
-    CHECK(app.deferredLive_.gi.refusal == "ssgi-pipeline");
-    CHECK_FALSE(app.deferredLive_.gi.trace);
-    CHECK(app.deferredLive_.gi.bytes == 0);
-    CHECK_FALSE(app.diffuseGi_.images[0]);
-    CHECK(app.temporal_.valid);
-    CHECK_FALSE(app.temporal_.diffuseGi);
-    app.deferredShaderDirectory_ = original;
+    REQUIRE(app.liveView_.deferredLive.resolve);
+    CHECK(app.liveView_.deferredLive.gi.refusal == "ssgi-pipeline");
+    CHECK_FALSE(app.liveView_.deferredLive.gi.trace);
+    CHECK(app.liveView_.deferredLive.gi.bytes == 0);
+    CHECK_FALSE(app.liveView_.diffuseGi.images[0]);
+    CHECK(app.liveView_.temporal.valid);
+    CHECK_FALSE(app.liveView_.temporal.diffuseGi);
+    app.renderPipeline_->shaders().deferredShaderDirectory = original;
     ++app.sceneGeneration_;
     app.runFrame();
     REQUIRE(app.shouldContinue());
     checkDeferredDiffuseGi(app);
-    CHECK(app.temporal_.valid);
-    CHECK(app.temporal_.diffuseGi);
-    CHECK(app.temporal_.sample == 0);
+    CHECK(app.liveView_.temporal.valid);
+    CHECK(app.liveView_.temporal.diffuseGi);
+    CHECK(app.liveView_.temporal.sample == 0);
   }
 
   [[nodiscard]] static auto historyStamp(const RuntimeApplication& app) {
-    REQUIRE(app.deferredLive_.resolve);
-    REQUIRE(app.temporal_.valid);
-    return std::tuple{app.temporal_.history[0].get(), app.temporal_.history[1].get(),
-                      app.temporal_.previousClip, app.temporal_.sample, app.temporal_.next};
+    REQUIRE(app.liveView_.deferredLive.resolve);
+    REQUIRE(app.liveView_.temporal.valid);
+    return std::tuple{app.liveView_.temporal.history[0].get(), app.liveView_.temporal.history[1].get(),
+                      app.liveView_.temporal.previousClip, app.liveView_.temporal.sample, app.liveView_.temporal.next};
   }
 
   [[nodiscard]] static auto captureAtExtent(RuntimeApplication& app, const std::string& output, rhi::Extent2D extent) {
     // Exercise the isolated transaction at a different size without resizing
     // the live viewport or assigning a different temporal context.
-    const auto liveExtent = app.lastSeenExtent_;
-    app.lastSeenExtent_ = extent;
+    const auto liveExtent = app.liveView_.lastSeenExtent;
+    app.liveView_.lastSeenExtent = extent;
     auto captured = app.captureImage(output);
-    app.lastSeenExtent_ = liveExtent;
+    app.liveView_.lastSeenExtent = liveExtent;
     return captured;
   }
 
   static void refuseIsolatedAllocation(RuntimeApplication& app, const std::string& output) {
-    const auto room = app.deferredLiveBytes_;
-    app.deferredLiveBytes_ = (app.deferredLive_.gi.trace || app.planarResources_.allocationBytes()) ? RuntimeApplication::kDeferredExtendedPeakBudget
-                                                      : RuntimeApplication::kDeferredPeakBudget;
+    const auto room = app.liveView_.deferredLiveBytes;
+    app.liveView_.deferredLiveBytes = (app.liveView_.deferredLive.gi.trace ||
+                                       app.liveView_.planarResources.allocationBytes())
+                                          ? renderer::kDeferredExtendedPeakBudget
+                                          : renderer::kDeferredPeakBudget;
     const auto result = app.captureImage(output);
-    app.deferredLiveBytes_ = room;
+    app.liveView_.deferredLiveBytes = room;
     REQUIRE(result.isErr());
   }
 
@@ -444,17 +443,11 @@ struct RuntimeSmokeTestAccess {
     REQUIRE(depth.isOk());
     REQUIRE(hdr.isOk());
     REQUIRE(offscreen.isOk());
-    app.depthTexture_ = std::move(depth.value());
+    app.liveView_.depthTexture = std::move(depth.value());
     auto target = offscreen.value()->acquireTarget();
     REQUIRE(target.isOk());
-    auto output = app.device_->createPipeline({
-        .vertexShader = {app.outputTransformUnormVertexSpirv_.data(), app.outputTransformUnormVertexSpirv_.size()},
-        .fragmentShader = {app.outputTransformUnormFragmentSpirv_.data(),
-                           app.outputTransformUnormFragmentSpirv_.size()},
-        .vertexInputLayout = app.outputTransformUnormVertexInputLayout_, .colorFormat = format,
-        .pushConstantSizeBytes = 4, .sampledTextureBindingCount = 1,
-        .hasCameraUniformBinding = false, .hasDepthAttachment = false});
-    REQUIRE(output.isOk());
+    auto output = app.renderPipeline_->createOutputTransformPipeline(format);
+    REQUIRE(output);
 
     auto cameraSettings = camera->camera;
     cameraSettings.ambientOcclusion = requestAo;
@@ -463,39 +456,48 @@ struct RuntimeSmokeTestAccess {
       cameraSettings.depthOfField.mode = world::DepthOfFieldSwitch::On;
       cameraSettings.depthOfField.focusDistance = 1000.0F;
     }
+    const auto camPos = extractCameraWorldPosition(camera->worldMatrix);
+    const auto camState = RuntimeApplication::toRendererCameraState(matrices.value(), camera->worldMatrix, camPos);
+    const auto makeEffects = [&](const world::Camera& settings) {
+      return RuntimeApplication::toRendererEffects(settings, nullptr, app.blackSkyBackground_);
+    };
+    bool fatalRestore = false;
     const bool useDeferred = app.renderPathRequest_ == RenderPath::Deferred &&
-        app.prepareDeferredLive(cameraSettings, extent, items, 0, false, false, matrices.value());
+        app.renderPipeline_->prepareDeferredLive(app.liveView_, makeEffects(cameraSettings), extent, items, 0, false,
+                                                 false, camState, app.sceneGeneration_, fatalRestore);
+    REQUIRE_FALSE(fatalRestore);
     REQUIRE(useDeferred == expectDeferred);
-    CHECK_FALSE(app.deferredLive_.ao.halfImage);
-    REQUIRE_FALSE(app.deferredLive_.blend);
-    REQUIRE_FALSE(app.deferredLive_.copy);
+    CHECK_FALSE(app.liveView_.deferredLive.ao.halfImage);
+    REQUIRE_FALSE(app.liveView_.deferredLive.blend);
+    REQUIRE_FALSE(app.liveView_.deferredLive.copy);
     std::optional<renderer::TemporalAntialiasingInput> temporal;
     if (requestTaa) {
-      REQUIRE(app.temporal_.history[0]);
-      REQUIRE(app.temporal_.history[1]);
-      CHECK_FALSE(app.temporal_.composition);
-      CHECK_FALSE(app.temporal_.valid);
-      CHECK(app.temporal_.sample == 0);
-      CHECK(app.temporal_.historyBytes > 0);
-      REQUIRE(app.depthTexture_->isSampleable());
-      temporal.emplace(app.temporalInput(app.temporal_, matrices.value(),
-          extractCameraWorldPosition(camera->worldMatrix)));
+      REQUIRE(app.liveView_.temporal.history[0]);
+      REQUIRE(app.liveView_.temporal.history[1]);
+      CHECK_FALSE(app.liveView_.temporal.composition);
+      CHECK_FALSE(app.liveView_.temporal.valid);
+      CHECK(app.liveView_.temporal.sample == 0);
+      CHECK(app.liveView_.temporal.historyBytes > 0);
+      REQUIRE(app.liveView_.depthTexture->isSampleable());
+      temporal.emplace(app.renderPipeline_->temporalInput(app.liveView_.temporal, camState));
     }
     std::optional<renderer::DepthOfFieldInput> dof;
     if (requestDof) {
       checkDeferredDepthOfField(app);
-      const auto prepared = app.prepareDepthOfField(app.depthOfField_, app.depthTexture_, extent,
-                                                     cameraSettings.depthOfField, matrices.value(), items, true);
+      const auto prepared = app.renderPipeline_->prepareDepthOfField(
+          app.liveView_.depthOfField, app.liveView_.depthTexture, extent, makeEffects(cameraSettings).depthOfField,
+          camState, items, true);
       REQUIRE(prepared);
       dof.emplace(*prepared);
     }
-    std::optional<renderer::OpaqueProbeInput> deferred;
+    std::optional<renderer::DeferredFrameInput> deferred;
     if (useDeferred) {
-      auto& view = app.deferredLive_;
-      deferred.emplace(renderer::OpaqueProbeInput{
+      auto& view = app.liveView_.deferredLive;
+      deferred.emplace(renderer::DeferredFrameInput{
           {view.records[0].get(), view.records[1].get(), view.records[2].get()},
           *view.resolve, *view.sampler,
-          {inverseProbeRelativeProjection(matrices.value()), {1.0F / 320.0F, 1.0F / 180.0F}},
+          {renderer::inverseRelativeProjection(matrices.value().view, matrices.value().projection),
+           {1.0F / 320.0F, 1.0F / 180.0F}},
           nullptr, nullptr, true});
     }
 
@@ -506,25 +508,26 @@ struct RuntimeSmokeTestAccess {
     auto commands = app.device_->createCommandList();
     REQUIRE(commands.isOk());
     auto& color = *target.value();
-    app.renderer_.drawFrame(*commands.value(), color, *app.depthTexture_, *app.cameraBuffer_, items,
-        rhi::ResourceState::ShaderRead, *hdr.value(), *app.fullscreenTriangleVertexBuffer_,
-        *app.fullscreenTriangleIndexBuffer_, *output.value(), *app.outputTransformSampler_,
-        camera->camera.exposureCompensationEv, nullptr, nullptr, *app.shadowMap_, *app.shadowMapSampler_,
-        *app.shadowCastPipeline_, *app.shadowLightSpaceBuffer_, {}, std::nullopt, nullptr, nullptr, nullptr,
-        nullptr, nullptr, temporal ? &*temporal : nullptr, nullptr, nullptr, dof ? &*dof : nullptr,
-        deferred ? &*deferred : nullptr);
+    app.renderPipeline_->renderer().drawFrame(*commands.value(), color, *app.liveView_.depthTexture,
+        *app.cameraBuffer_, items, rhi::ResourceState::ShaderRead, *hdr.value(),
+        app.renderPipeline_->fullscreenTriangleVertexBuffer(), app.renderPipeline_->fullscreenTriangleIndexBuffer(),
+        *output, app.renderPipeline_->outputTransformSampler(), camera->camera.exposureCompensationEv, nullptr, nullptr,
+        app.renderPipeline_->shadowMap(), app.renderPipeline_->shadowMapSampler(),
+        app.renderPipeline_->shadowCastPipeline(), app.renderPipeline_->shadowLightSpaceBuffer(), {}, std::nullopt,
+        nullptr, nullptr, nullptr, nullptr, nullptr, temporal ? &*temporal : nullptr, nullptr, nullptr,
+        dof ? &*dof : nullptr, deferred ? &*deferred : nullptr);
     REQUIRE(app.device_->submit(std::move(commands.value()), color).isOk());
     REQUIRE(app.device_->waitIdle().isOk());
     CHECK_FALSE(app.windowHandle());
     auto captured = readTarget(app, color);
     if (useDeferred && !requestAo && !requestTaa && !requestDof) {
-      RuntimeApplication::DeferredGiResources gi;
+      renderer::DeferredGiResources gi;
       constexpr rhi::Extent2D giExtent{320, 180};
-      const auto full = app.prepareDeferredGi(gi, giExtent, RuntimeApplication::kDeferredGiBudget, false, false);
+      const auto full = app.renderPipeline_->prepareDeferredGi(gi, giExtent, renderer::kDeferredGiBudget, false, false);
       REQUIRE(gi.trace);
       CHECK(full == gi.bytes);
       gi = {};
-      const auto partial = app.prepareDeferredGi(gi, giExtent, full - 1, false, false);
+      const auto partial = app.renderPipeline_->prepareDeferredGi(gi, giExtent, full - 1, false, false);
       CHECK(partial > 0);
       CHECK(partial < full);
       CHECK(gi.refusal == "ssgi-budget");
@@ -534,53 +537,59 @@ struct RuntimeSmokeTestAccess {
       CHECK_FALSE(gi.tracePipeline);
     }
     if (requestDof) {
-      auto gather = std::move(app.depthOfFieldGather_);
-      const auto shaderDirectory = app.localShadowShaderDirectory_;
-      app.localShadowShaderDirectory_ = shaderDirectory / "withheld" / "local_shadow";
+      auto gather = std::move(app.renderPipeline_->depthOfFieldGatherPipeline());
+      const auto shaderDirectory = app.renderPipeline_->shaders().localShadowShaderDirectory;
+      app.renderPipeline_->shaders().localShadowShaderDirectory = shaderDirectory / "withheld" / "local_shadow";
       ++app.sceneGeneration_;
-      CHECK_FALSE(app.prepareDeferredLive(cameraSettings, extent, items, 0, false, false, matrices.value()));
-      CHECK_FALSE(app.depthOfField_.color);
-      CHECK_FALSE(app.deferredLive_.records[0]);
-      CHECK_FALSE(app.temporal_.history[0]);
+      CHECK_FALSE(app.renderPipeline_->prepareDeferredLive(app.liveView_, makeEffects(cameraSettings), extent, items, 0,
+                                                           false, false, camState, app.sceneGeneration_, fatalRestore));
+      CHECK_FALSE(app.liveView_.depthOfField.color);
+      CHECK_FALSE(app.liveView_.deferredLive.records[0]);
+      CHECK_FALSE(app.liveView_.temporal.history[0]);
       CHECK_FALSE(app.fallbackMaterial_->deferredPipeline());
-      REQUIRE(app.depthTexture_->isSampleable());
-      CHECK(app.deferredFallbackDepthBytes_ > 0);
-      app.localShadowShaderDirectory_ = shaderDirectory;
-      app.depthOfFieldGather_ = std::move(gather);
+      REQUIRE(app.liveView_.depthTexture->isSampleable());
+      CHECK(app.liveView_.deferredFallbackDepthBytes > 0);
+      app.renderPipeline_->shaders().localShadowShaderDirectory = shaderDirectory;
+      app.renderPipeline_->depthOfFieldGatherPipeline() = std::move(gather);
       ++app.sceneGeneration_;
-      REQUIRE(app.prepareDeferredLive(cameraSettings, extent, items, 0, false, false, matrices.value()));
+      REQUIRE(app.renderPipeline_->prepareDeferredLive(app.liveView_, makeEffects(cameraSettings), extent, items, 0,
+                                                       false, false, camState, app.sceneGeneration_, fatalRestore));
       checkDeferredDepthOfField(app);
-      CHECK_FALSE(app.temporal_.valid);
+      CHECK_FALSE(app.liveView_.temporal.valid);
     }
     if (requestTaa && !requestDof) {
-      const auto candidateWithOneHistory = app.deferredLive_.imageBytes + app.temporal_.historyBytes / 2;
+      const auto candidateWithOneHistory =
+          app.liveView_.deferredLive.imageBytes + app.liveView_.temporal.historyBytes / 2;
       cameraSettings.screenSpaceDiffuseGi = true;
       cameraSettings.depthOfField.mode = world::DepthOfFieldSwitch::On;
-      app.temporal_.valid = true;
-      app.temporal_.sample = 7;
-      CHECK_FALSE(app.prepareDeferredLive(cameraSettings, extent, items, 0, false, false, matrices.value()));
-      CHECK_FALSE(app.temporal_.valid);
-      CHECK(app.temporal_.sample == 0);
-      CHECK_FALSE(app.temporal_.history[0]);
-      CHECK_FALSE(app.temporal_.history[1]);
+      app.liveView_.temporal.valid = true;
+      app.liveView_.temporal.sample = 7;
+      CHECK_FALSE(app.renderPipeline_->prepareDeferredLive(app.liveView_, makeEffects(cameraSettings), extent, items, 0,
+                                                           false, false, camState, app.sceneGeneration_, fatalRestore));
+      CHECK_FALSE(app.liveView_.temporal.valid);
+      CHECK(app.liveView_.temporal.sample == 0);
+      CHECK_FALSE(app.liveView_.temporal.history[0]);
+      CHECK_FALSE(app.liveView_.temporal.history[1]);
       CHECK_FALSE(app.fallbackMaterial_->deferredPipeline());
 
       // Leave enough room for the Deferred attachments and the first history.
-      const auto ordinaryDepth = app.ordinaryDepthBytes_;
-      app.ordinaryDepthBytes_ = RuntimeApplication::kDeferredPeakBudget - candidateWithOneHistory;
+      const auto ordinaryDepth = app.liveView_.ordinaryDepthBytes;
+      app.liveView_.ordinaryDepthBytes = renderer::kDeferredPeakBudget - candidateWithOneHistory;
       cameraSettings.screenSpaceDiffuseGi = false;
       cameraSettings.depthOfField.mode = world::DepthOfFieldSwitch::Off;
-      CHECK_FALSE(app.prepareDeferredLive(cameraSettings, extent, items, 0, false, false, matrices.value()));
-      CHECK_FALSE(app.deferredLive_.resolve);
-      CHECK_FALSE(app.temporal_.history[0]);
-      CHECK_FALSE(app.temporal_.history[1]);
+      CHECK_FALSE(app.renderPipeline_->prepareDeferredLive(app.liveView_, makeEffects(cameraSettings), extent, items, 0,
+                                                           false, false, camState, app.sceneGeneration_, fatalRestore));
+      CHECK_FALSE(app.liveView_.deferredLive.resolve);
+      CHECK_FALSE(app.liveView_.temporal.history[0]);
+      CHECK_FALSE(app.liveView_.temporal.history[1]);
       CHECK_FALSE(app.fallbackMaterial_->deferredPipeline());
 
-      app.ordinaryDepthBytes_ = ordinaryDepth;
+      app.liveView_.ordinaryDepthBytes = ordinaryDepth;
       ++app.sceneGeneration_;
-      REQUIRE(app.prepareDeferredLive(cameraSettings, extent, items, 0, false, false, matrices.value()));
-      CHECK_FALSE(app.temporal_.valid);
-      CHECK(app.temporal_.sample == 0);
+      REQUIRE(app.renderPipeline_->prepareDeferredLive(app.liveView_, makeEffects(cameraSettings), extent, items, 0,
+                                                       false, false, camState, app.sceneGeneration_, fatalRestore));
+      CHECK_FALSE(app.liveView_.temporal.valid);
+      CHECK(app.liveView_.temporal.sample == 0);
       CHECK(app.fallbackMaterial_->deferredPipeline());
     }
     return captured;

@@ -3,6 +3,7 @@
 #include <memory>
 
 #include <atlantis/asset_system/asset_guid.h>
+#include <atlantis/renderer/deferred_frame.h>
 #include <atlantis/result.h>
 #include <atlantis/runtime/init_error.h>
 
@@ -23,7 +24,7 @@ namespace atlantis::runtime {
 // whole of Runtime's own configuration surface: no command-line
 // parsing, no config file, no environment variable is read by
 // Atlantis::RuntimeHost.
-enum class RenderPath { Forward, Deferred };
+using RenderPath = atlantis::renderer::RenderPath;
 
 struct BootstrapConfig {
   std::optional<RenderPath> renderPath;

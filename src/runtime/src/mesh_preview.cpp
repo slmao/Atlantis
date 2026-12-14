@@ -403,10 +403,26 @@ PreviewPngExecution renderPreviewPng(rhi::Device& device, const BootstrapConfig&
   const auto* material = pbr ? r.pbrMaterial->material.get() : &*r.material;
   const renderer::DrawItem draw{.mesh = &*r.mesh, .material = material, .objectToWorld = identityMatrix()};
   renderer::Renderer renderer;
-  renderer.drawFrame(*list.value(), *r.target, *r.depth, *r.camera, std::span{&draw, 1}, ResourceState::TransferSource,
-                     *r.hdr, readOnly->fullscreenVertices, readOnly->fullscreenIndices, *r.outputPipeline,
-                     readOnly->outputSampler, 0.0f, studioView ? &*studioView : nullptr, nullptr, *r.shadow, readOnly->shadowSampler,
-                     *r.shadowPipeline, *r.light, {});
+  renderer.drawFrame(*list.value(), renderer::FrameRenderParams{
+      .colorTarget = *r.target,
+      .depthTarget = *r.depth,
+      .cameraUniformBuffer = *r.camera,
+      .drawItems = std::span{&draw, 1},
+      .finalColorState = ResourceState::TransferSource,
+      .hdrColorTarget = *r.hdr,
+      .fullscreenTriangleVertexBuffer = readOnly->fullscreenVertices,
+      .fullscreenTriangleIndexBuffer = readOnly->fullscreenIndices,
+      .outputTransformPipeline = *r.outputPipeline,
+      .outputTransformSampler = readOnly->outputSampler,
+      .outputTransformExposureCompensationEv = 0.0f,
+      .environmentLighting = studioView ? &*studioView : nullptr,
+      .skyPipeline = nullptr,
+      .shadowMap = *r.shadow,
+      .shadowMapSampler = readOnly->shadowSampler,
+      .shadowCastPipeline = *r.shadowPipeline,
+      .shadowLightSpaceBuffer = *r.light,
+      .shadowCasterDrawItems = {},
+  });
 
   render_graph::RenderGraphBuilder copy;
   const auto color = copy.declareResource("preview-color");
@@ -472,8 +488,8 @@ MeshMaterialPreviewExecution renderMeshMaterialPreview(
 namespace atlantis::runtime {
 
 bool RuntimeApplication::meshPreviewAvailable() const noexcept {
-  return device_ && fullscreenTriangleVertexBuffer_ && fullscreenTriangleIndexBuffer_ && outputTransformSampler_ &&
-         shadowMapSampler_ && lifecycle_.state() == RuntimeLifecycleState::Running && shouldContinue();
+  return device_ && renderPipeline_.has_value() && lifecycle_.state() == RuntimeLifecycleState::Running &&
+         shouldContinue();
 }
 
 connection::assets::MeshPreviewResult RuntimeApplication::previewMesh(
@@ -486,8 +502,10 @@ connection::assets::MeshPreviewResult RuntimeApplication::previewMeshWithComplet
     detail::PreviewCompletion complete) {
   using namespace connection::assets;
   if (!meshPreviewAvailable()) return MeshPreviewResult::Err(PreviewError::Unavailable);
-  const detail::MeshPreviewReadOnly readOnly{*fullscreenTriangleVertexBuffer_, *fullscreenTriangleIndexBuffer_,
-                                            *outputTransformSampler_, *shadowMapSampler_};
+  const detail::MeshPreviewReadOnly readOnly{renderPipeline_->fullscreenTriangleVertexBuffer(),
+                                            renderPipeline_->fullscreenTriangleIndexBuffer(),
+                                            renderPipeline_->outputTransformSampler(),
+                                            renderPipeline_->shadowMapSampler()};
   auto execution = detail::renderMeshPreview(*device_, config, mesh, guid, incompleteMeshPreview_, complete, &readOnly);
   if (execution.fatal) {
     lifecycle_.markFailed();
@@ -514,8 +532,10 @@ connection::assets::MeshMaterialPreviewResult RuntimeApplication::previewMeshMat
     const asset_system::TextureAssetData* occlusion, bool studioIbl) {
   using namespace connection::assets;
   if (!meshPreviewAvailable()) return MeshMaterialPreviewResult::Err(MeshMaterialPreviewError::Unavailable);
-  const detail::MeshPreviewReadOnly readOnly{*fullscreenTriangleVertexBuffer_, *fullscreenTriangleIndexBuffer_,
-                                            *outputTransformSampler_, *shadowMapSampler_};
+  const detail::MeshPreviewReadOnly readOnly{renderPipeline_->fullscreenTriangleVertexBuffer(),
+                                            renderPipeline_->fullscreenTriangleIndexBuffer(),
+                                            renderPipeline_->outputTransformSampler(),
+                                            renderPipeline_->shadowMapSampler()};
   auto execution = detail::renderMeshMaterialPreview(*device_, config, mesh, material, texture, meshGuid, materialGuid,
                                                      incompleteMeshPreview_, complete, &readOnly, normal, emissive, packed, occlusion, studioIbl);
   if (execution.fatal) {

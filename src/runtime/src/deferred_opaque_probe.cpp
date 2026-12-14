@@ -5,7 +5,7 @@
 #include <atlantis/rhi/device.h>
 #include <atlantis/rhi/pipeline.h>
 
-#include "deferred_opaque_probe.h"
+#include <atlantis/renderer/deferred_frame.h>
 
 #include <array>
 #include <fstream>
@@ -66,14 +66,14 @@ bool RuntimeApplication::prepareOpaqueProbe(rhi::Extent2D extent, std::span<cons
   auto resolver = device_->createPipeline({
       .vertexShader = {vertex.data(), vertex.size()}, .fragmentShader = {fragment.data(), fragment.size()},
       .vertexInputLayout = {sizeof(float) * 2, {{0, 0, rhi::VertexAttributeFormat::Float2}}},
-      .colorFormat = rhi::HdrFormat::Rgba16Float, .pushConstantSizeBytes = sizeof(renderer::OpaqueProbeConstants),
+      .colorFormat = rhi::HdrFormat::Rgba16Float, .pushConstantSizeBytes = sizeof(renderer::DeferredFrameConstants),
       .sampledTextureBindingCount = 5 + 2 * (resolveKey & 1U) + (resolveKey >> 1),
       .hasDepthAttachment = false, .depthWriteEnabled = false, .depthTestEnabled = false,
       .debugName = ATL_DEBUG_NAME(stem)});
   if (resolver.isErr()) return refuse("lighting resolve unavailable");
 
   std::unique_ptr<rhi::Texture> depth;
-  if (!depthTexture_->isSampleable()) {
+  if (!liveView_.depthTexture->isSampleable()) {
     auto result = device_->createTexture({.extent = extent, .sampled = true, .debugName = ATL_DEBUG_NAME("opaque_probe_depth")});
     if (result.isErr()) return refuse("sampleable D32 unavailable");
     depth = std::move(result.value());
@@ -93,7 +93,7 @@ bool RuntimeApplication::prepareOpaqueProbe(rhi::Extent2D extent, std::span<cons
   }
 
   probeResolvers_[resolveKey] = std::move(resolver.value());
-  if (depth) depthTexture_ = std::move(depth);
+  if (depth) liveView_.depthTexture = std::move(depth);
   probeRecords_ = std::move(records);
   probeSampler_ = std::move(sampler);
   ATLANTIS_LOG_INFO("Opaque probe: Deferred {}x{}", extent.width, extent.height);

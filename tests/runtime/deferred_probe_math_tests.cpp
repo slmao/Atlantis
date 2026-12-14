@@ -1,5 +1,6 @@
-#include "../../src/runtime/src/deferred_probe_math.h"
-#include "../../src/runtime/src/temporal_reprojection.h"
+#include <atlantis/renderer/planar_reflection.h>
+#include <atlantis/renderer/temporal_reprojection.h>
+#include <atlantis/runtime/scene_extraction.h>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -28,7 +29,7 @@ TEST_CASE("Opaque probe inverts the registered camera at pixel centers", "[runti
   const auto camera = atlantis::runtime::extractCameraMatrices(world, 0.80285146F, 0.05F, 100.0F, 1920.0F / 1080.0F);
   REQUIRE(camera.isOk());
   const auto& value = camera.value();
-  const auto inverse = atlantis::runtime::inverseProbeRelativeProjection(value);
+  const auto inverse = atlantis::renderer::inverseRelativeProjection(value.view, value.projection);
 
   for (const auto sample : std::array{
            Vec4{950.5F, 649.5F, 0.98916125F, 1.0F}, Vec4{20.5F, 90.5F, 0.998F, 1.0F},
@@ -59,15 +60,16 @@ TEST_CASE("Deferred reprojection and AO coverage enclose every TAA phase", "[run
                    -0.3590992F, 0.2002669F, 0.9115596F, 0.0F, -1.3811182F, 2.3853681F, 3.1399017F, 1.0F};
   const auto camera = extractCameraMatrices(world, 0.80285146F, 0.05F, 100.0F, width / height);
   REQUIRE(camera.isOk());
-  const auto padded = detail::temporalFrustumClip(camera.value().projection, width, height);
+  const auto padded = atlantis::renderer::temporalFrustumClip(camera.value().projection, width, height);
 
   for (unsigned phase = 1; phase <= 8; ++phase) {
     auto current = camera.value();
-    current.projection[8] -= 2.0F * detail::kTemporalJitterAmplitude *
-        (detail::temporalHalton(phase, 2) - 0.4453125F) / width;
-    current.projection[9] -= 2.0F * detail::kTemporalJitterAmplitude *
-        (detail::temporalHalton(phase, 3) - 0.5000000F) / height;
-    const auto inverse = detail::offsetRelativeProjection(inverseProbeRelativeProjection(current), current.projection);
+    current.projection[8] -= 2.0F * atlantis::renderer::kTemporalJitterAmplitude *
+        (atlantis::renderer::temporalHalton(phase, 2) - 0.4453125F) / width;
+    current.projection[9] -= 2.0F * atlantis::renderer::kTemporalJitterAmplitude *
+        (atlantis::renderer::temporalHalton(phase, 3) - 0.5000000F) / height;
+    const auto inverse = atlantis::renderer::offsetRelativeProjection(
+        atlantis::renderer::inverseRelativeProjection(current.view, current.projection), current.projection);
     for (float x : {-1.0F, 1.0F}) {
       for (float y : {-1.0F, 1.0F}) {
         auto eye = transform(current.view, transform(inverse, {x, y, 0.0F, 1.0F}));

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atlantis/asset_system/asset_id.h>
+#include <atlantis/renderer/planar_reflection.h>
 #include <atlantis/runtime/scene_extraction.h>
 
 #include <array>
@@ -35,8 +36,12 @@ struct PlanarView {
 [[nodiscard]] std::optional<PlanarView> makePlanarView(
     const PlanarSurface& surface, const Mat4& world, const CameraMatrices& camera,
     const CameraWorldPositionData& eye, std::uint32_t width, std::uint32_t height);
-[[nodiscard]] Mat4 cameraViewProjection(const CameraMatrices& camera);
-[[nodiscard]] bool overlapsPlanarFrustum(const Mat4& clip, const Mat4& world,
-    const std::array<float, 3>& minimum, const std::array<float, 3>& maximum);
+[[nodiscard]] inline Mat4 cameraViewProjection(const CameraMatrices& camera) {
+  return atlantis::renderer::cameraViewProjection(camera.view, camera.projection);
+}
+[[nodiscard]] inline bool overlapsPlanarFrustum(const Mat4& clip, const Mat4& world,
+    const std::array<float, 3>& minimum, const std::array<float, 3>& maximum) {
+  return atlantis::renderer::overlapsPlanarFrustum(clip, world, minimum, maximum);
+}
 
 }  // namespace atlantis::runtime
