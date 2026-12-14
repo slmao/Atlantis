@@ -7,6 +7,7 @@
 #include <atlantis/runtime/init_error.h>
 #include <atlantis/runtime/runtime_application.h>
 #include <atlantis/runtime/runtime_control_host.h>
+#include <atlantis/shader_system/shader_manifest.h>
 
 #include "benchmark_run.h"
 #include "canary_run.h"
@@ -195,20 +196,13 @@ int main(int argc, char** argv) {
   ATLANTIS_LOG_INFO("Atlantis Runtime starting");
 
   BootstrapConfig config;
+  config.shaderManifestPath = ATLANTIS_RUNTIME_SHADER_MANIFEST_PATH;
   config.renderPath = cliResult.renderPath;
-#ifdef ATLANTIS_DEFERRED_SHADER_DIR
-  if (config.renderPath == atlantis::runtime::RenderPath::Deferred)
-    config.deferredShaderDirectory = ATLANTIS_DEFERRED_SHADER_DIR;
-#endif
 #ifdef ATLANTIS_OPAQUE_PROBE
   config.probeDeferred = probeMode == "--probe-deferred";
   config.probeShaderDirectory = ATLANTIS_OPAQUE_PROBE_SHADER_DIR;
 #endif
   config.applicationName = "Atlantis Runtime";
-  config.vertexShaderSpirvPath = std::string(ATLANTIS_RUNTIME_SHADER_DIR) + "/minimal_mesh.vert.spv";
-  config.vertexShaderReflectionPath = std::string(ATLANTIS_RUNTIME_SHADER_DIR) + "/minimal_mesh.vert.refl.json";
-  config.fragmentShaderSpirvPath = std::string(ATLANTIS_RUNTIME_SHADER_DIR) + "/minimal_mesh.frag.spv";
-  config.fragmentShaderReflectionPath = std::string(ATLANTIS_RUNTIME_SHADER_DIR) + "/minimal_mesh.frag.refl.json";
   config.assetArtifactPath = ATLANTIS_RUNTIME_ASSET_ARTIFACT_PATH;
   config.assetMetadataPath = ATLANTIS_RUNTIME_ASSET_METADATA_PATH;
   // Plan 0032 M2 / Spec 0194 / ADR-0235 D1: catalog and scene selection from CLI.
@@ -230,42 +224,6 @@ int main(int argc, char** argv) {
     config.assetCatalogPath = rebuild->catalogPath().generic_string();
   }
   config.sceneAsset = selection.sceneAsset;
-  config.unlitTexturedVertexShaderSpirvPath = std::string(ATLANTIS_RUNTIME_UNLIT_TEXTURED_SHADER_DIR) + "/textured_quad.vert.spv";
-  config.unlitTexturedVertexShaderReflectionPath =
-      std::string(ATLANTIS_RUNTIME_UNLIT_TEXTURED_SHADER_DIR) + "/textured_quad.vert.refl.json";
-  config.unlitTexturedFragmentShaderSpirvPath =
-      std::string(ATLANTIS_RUNTIME_UNLIT_TEXTURED_SHADER_DIR) + "/textured_quad.frag.spv";
-  config.unlitTexturedFragmentShaderReflectionPath =
-      std::string(ATLANTIS_RUNTIME_UNLIT_TEXTURED_SHADER_DIR) + "/textured_quad.frag.refl.json";
-  config.litTexturedVertexShaderSpirvPath = std::string(ATLANTIS_RUNTIME_LIT_TEXTURED_SHADER_DIR) + "/lit_textured.vert.spv";
-  config.litTexturedVertexShaderReflectionPath =
-      std::string(ATLANTIS_RUNTIME_LIT_TEXTURED_SHADER_DIR) + "/lit_textured.vert.refl.json";
-  config.litTexturedFragmentShaderSpirvPath =
-      std::string(ATLANTIS_RUNTIME_LIT_TEXTURED_SHADER_DIR) + "/lit_textured.frag.spv";
-  config.litTexturedFragmentShaderReflectionPath =
-      std::string(ATLANTIS_RUNTIME_LIT_TEXTURED_SHADER_DIR) + "/lit_textured.frag.refl.json";
-  config.pbrDirectLitVertexShaderSpirvPath =
-      std::string(ATLANTIS_RUNTIME_PBR_DIRECT_LIT_SHADER_DIR) + "/pbr_direct_lit.vert.spv";
-  config.pbrDirectLitVertexShaderReflectionPath =
-      std::string(ATLANTIS_RUNTIME_PBR_DIRECT_LIT_SHADER_DIR) + "/pbr_direct_lit.vert.refl.json";
-  config.pbrDirectLitFragmentShaderSpirvPath =
-      std::string(ATLANTIS_RUNTIME_PBR_DIRECT_LIT_SHADER_DIR) + "/pbr_direct_lit.frag.spv";
-  config.pbrDirectLitFragmentShaderReflectionPath =
-      std::string(ATLANTIS_RUNTIME_PBR_DIRECT_LIT_SHADER_DIR) + "/pbr_direct_lit.frag.refl.json";
-  config.pbrDirectLitNormalMapVertexShaderSpirvPath =
-      std::string(ATLANTIS_RUNTIME_PBR_DIRECT_LIT_NORMAL_MAP_SHADER_DIR) + "/pbr_direct_lit_normal_map.vert.spv";
-  config.pbrDirectLitNormalMapVertexShaderReflectionPath =
-      std::string(ATLANTIS_RUNTIME_PBR_DIRECT_LIT_NORMAL_MAP_SHADER_DIR) +
-      "/pbr_direct_lit_normal_map.vert.refl.json";
-  config.pbrDirectLitMetallicRoughnessFragmentShaderSpirvPath =
-      std::string(ATLANTIS_RUNTIME_PBR_DIRECT_LIT_METALLIC_ROUGHNESS_SHADER_DIR) + "/pbr_direct_lit_metallic_roughness.frag.spv";
-  config.pbrDirectLitNormalMapMetallicRoughnessFragmentShaderSpirvPath =
-      std::string(ATLANTIS_RUNTIME_PBR_DIRECT_LIT_NORMAL_MAP_METALLIC_ROUGHNESS_SHADER_DIR) + "/pbr_direct_lit_normal_map_metallic_roughness.frag.spv";
-  config.pbrDirectLitNormalMapFragmentShaderSpirvPath =
-      std::string(ATLANTIS_RUNTIME_PBR_DIRECT_LIT_NORMAL_MAP_SHADER_DIR) + "/pbr_direct_lit_normal_map.frag.spv";
-  config.pbrDirectLitNormalMapFragmentShaderReflectionPath =
-      std::string(ATLANTIS_RUNTIME_PBR_DIRECT_LIT_NORMAL_MAP_SHADER_DIR) +
-      "/pbr_direct_lit_normal_map.frag.refl.json";
   // Plan 0046 Milestone 3 (ruling O1): an entry flagged disableEnvironmentLight
   // leaves the environment unconfigured -- BootstrapConfig's own "no
   // environment" case (no IBL shaders selected, no sky).
@@ -273,144 +231,8 @@ int main(int argc, char** argv) {
     config.environmentArtifactPath = ATLANTIS_RUNTIME_ENVIRONMENT_ARTIFACT_PATH;
     config.environmentMetadataPath = ATLANTIS_RUNTIME_ENVIRONMENT_METADATA_PATH;
   }
-  config.pbrIblVertexShaderSpirvPath = std::string(ATLANTIS_RUNTIME_PBR_IBL_SHADER_DIR) + "/pbr_ibl.vert.spv";
-  config.pbrIblVertexShaderReflectionPath =
-      std::string(ATLANTIS_RUNTIME_PBR_IBL_SHADER_DIR) + "/pbr_ibl.vert.refl.json";
   config.previewStudioArtifactPath = ATLANTIS_RUNTIME_ENVIRONMENT_ARTIFACT_PATH;
   config.previewStudioMetadataPath = ATLANTIS_RUNTIME_ENVIRONMENT_METADATA_PATH;
-  config.pbrIblOcclusionFragmentShaderSpirvPath =
-      std::string(ATLANTIS_RUNTIME_PBR_IBL_SHADER_DIR) + "/pbr_ibl_occlusion.frag.spv";
-  config.pbrIblOcclusionPackedFragmentShaderSpirvPath =
-      std::string(ATLANTIS_RUNTIME_PBR_IBL_SHADER_DIR) + "/pbr_ibl_occlusion_packed.frag.spv";
-  config.pbrIblOcclusionNormalFragmentShaderSpirvPath =
-      std::string(ATLANTIS_RUNTIME_PBR_IBL_NORMAL_MAP_SHADER_DIR) + "/pbr_ibl_normal_map_occlusion.frag.spv";
-  config.pbrIblOcclusionNormalPackedFragmentShaderSpirvPath =
-      std::string(ATLANTIS_RUNTIME_PBR_IBL_NORMAL_MAP_SHADER_DIR) + "/pbr_ibl_normal_map_occlusion_packed.frag.spv";
-  config.pbrIblFragmentShaderSpirvPath = std::string(ATLANTIS_RUNTIME_PBR_IBL_SHADER_DIR) + "/pbr_ibl.frag.spv";
-  config.pbrIblFragmentShaderReflectionPath =
-      std::string(ATLANTIS_RUNTIME_PBR_IBL_SHADER_DIR) + "/pbr_ibl.frag.refl.json";
-  config.pbrIblNormalMapVertexShaderSpirvPath =
-      std::string(ATLANTIS_RUNTIME_PBR_IBL_NORMAL_MAP_SHADER_DIR) + "/pbr_ibl_normal_map.vert.spv";
-  config.pbrIblNormalMapVertexShaderReflectionPath =
-      std::string(ATLANTIS_RUNTIME_PBR_IBL_NORMAL_MAP_SHADER_DIR) + "/pbr_ibl_normal_map.vert.refl.json";
-  config.pbrIblNormalMapFragmentShaderSpirvPath =
-      std::string(ATLANTIS_RUNTIME_PBR_IBL_NORMAL_MAP_SHADER_DIR) + "/pbr_ibl_normal_map.frag.spv";
-  config.pbrIblNormalMapFragmentShaderReflectionPath =
-      std::string(ATLANTIS_RUNTIME_PBR_IBL_NORMAL_MAP_SHADER_DIR) + "/pbr_ibl_normal_map.frag.refl.json";
-  // Plan 0035 Milestone 2 (ADR-0081): PbrClearcoat's own two IBL-lit
-  // shader pairs -- populated unconditionally here (bootstrap_config.h's
-  // own comment: genuinely optional, but this real product binary makes
-  // the shader available regardless of whether any of its own three
-  // whitelisted scenes currently uses a PbrClearcoat material).
-  config.pbrClearcoatIblVertexShaderSpirvPath =
-      std::string(ATLANTIS_RUNTIME_PBR_CLEARCOAT_IBL_SHADER_DIR) + "/pbr_clearcoat_ibl.vert.spv";
-  config.pbrClearcoatIblVertexShaderReflectionPath =
-      std::string(ATLANTIS_RUNTIME_PBR_CLEARCOAT_IBL_SHADER_DIR) + "/pbr_clearcoat_ibl.vert.refl.json";
-  config.pbrClearcoatIblFragmentShaderSpirvPath =
-      std::string(ATLANTIS_RUNTIME_PBR_CLEARCOAT_IBL_SHADER_DIR) + "/pbr_clearcoat_ibl.frag.spv";
-  config.pbrClearcoatIblFragmentShaderReflectionPath =
-      std::string(ATLANTIS_RUNTIME_PBR_CLEARCOAT_IBL_SHADER_DIR) + "/pbr_clearcoat_ibl.frag.refl.json";
-  config.pbrClearcoatIblNormalMapVertexShaderSpirvPath =
-      std::string(ATLANTIS_RUNTIME_PBR_CLEARCOAT_IBL_NORMAL_MAP_SHADER_DIR) +
-      "/pbr_clearcoat_ibl_normal_map.vert.spv";
-  config.pbrClearcoatIblNormalMapVertexShaderReflectionPath =
-      std::string(ATLANTIS_RUNTIME_PBR_CLEARCOAT_IBL_NORMAL_MAP_SHADER_DIR) +
-      "/pbr_clearcoat_ibl_normal_map.vert.refl.json";
-  config.pbrClearcoatIblNormalMapFragmentShaderSpirvPath =
-      std::string(ATLANTIS_RUNTIME_PBR_CLEARCOAT_IBL_NORMAL_MAP_SHADER_DIR) +
-      "/pbr_clearcoat_ibl_normal_map.frag.spv";
-  config.pbrClearcoatIblNormalMapFragmentShaderReflectionPath =
-      std::string(ATLANTIS_RUNTIME_PBR_CLEARCOAT_IBL_NORMAL_MAP_SHADER_DIR) +
-      "/pbr_clearcoat_ibl_normal_map.frag.refl.json";
-  // Plan 0035 Milestone 3 (ADR-0081): PbrSheen's own two IBL-lit shader
-  // pairs -- same unconditional-population shape as PbrClearcoat's own
-  // pair immediately above.
-  config.pbrSheenIblVertexShaderSpirvPath =
-      std::string(ATLANTIS_RUNTIME_PBR_SHEEN_IBL_SHADER_DIR) + "/pbr_sheen_ibl.vert.spv";
-  config.pbrSheenIblVertexShaderReflectionPath =
-      std::string(ATLANTIS_RUNTIME_PBR_SHEEN_IBL_SHADER_DIR) + "/pbr_sheen_ibl.vert.refl.json";
-  config.pbrSheenIblFragmentShaderSpirvPath =
-      std::string(ATLANTIS_RUNTIME_PBR_SHEEN_IBL_SHADER_DIR) + "/pbr_sheen_ibl.frag.spv";
-  config.pbrSheenIblFragmentShaderReflectionPath =
-      std::string(ATLANTIS_RUNTIME_PBR_SHEEN_IBL_SHADER_DIR) + "/pbr_sheen_ibl.frag.refl.json";
-  config.pbrSheenIblNormalMapVertexShaderSpirvPath =
-      std::string(ATLANTIS_RUNTIME_PBR_SHEEN_IBL_NORMAL_MAP_SHADER_DIR) + "/pbr_sheen_ibl_normal_map.vert.spv";
-  config.pbrSheenIblNormalMapVertexShaderReflectionPath =
-      std::string(ATLANTIS_RUNTIME_PBR_SHEEN_IBL_NORMAL_MAP_SHADER_DIR) +
-      "/pbr_sheen_ibl_normal_map.vert.refl.json";
-  config.pbrSheenIblNormalMapFragmentShaderSpirvPath =
-      std::string(ATLANTIS_RUNTIME_PBR_SHEEN_IBL_NORMAL_MAP_SHADER_DIR) + "/pbr_sheen_ibl_normal_map.frag.spv";
-  config.pbrSheenIblNormalMapFragmentShaderReflectionPath =
-      std::string(ATLANTIS_RUNTIME_PBR_SHEEN_IBL_NORMAL_MAP_SHADER_DIR) +
-      "/pbr_sheen_ibl_normal_map.frag.refl.json";
-  // Plan 0035 Milestone 4 (ADR-0081): PbrAnisotropic's own two IBL-lit
-  // shader pairs -- same unconditional-population shape as
-  // PbrClearcoat/PbrSheen's own pairs immediately above.
-  config.pbrAnisotropicIblVertexShaderSpirvPath =
-      std::string(ATLANTIS_RUNTIME_PBR_ANISOTROPIC_IBL_SHADER_DIR) + "/pbr_anisotropic_ibl.vert.spv";
-  config.pbrAnisotropicIblVertexShaderReflectionPath =
-      std::string(ATLANTIS_RUNTIME_PBR_ANISOTROPIC_IBL_SHADER_DIR) + "/pbr_anisotropic_ibl.vert.refl.json";
-  config.pbrAnisotropicIblFragmentShaderSpirvPath =
-      std::string(ATLANTIS_RUNTIME_PBR_ANISOTROPIC_IBL_SHADER_DIR) + "/pbr_anisotropic_ibl.frag.spv";
-  config.pbrAnisotropicIblFragmentShaderReflectionPath =
-      std::string(ATLANTIS_RUNTIME_PBR_ANISOTROPIC_IBL_SHADER_DIR) + "/pbr_anisotropic_ibl.frag.refl.json";
-  config.pbrAnisotropicIblNormalMapVertexShaderSpirvPath =
-      std::string(ATLANTIS_RUNTIME_PBR_ANISOTROPIC_IBL_NORMAL_MAP_SHADER_DIR) +
-      "/pbr_anisotropic_ibl_normal_map.vert.spv";
-  config.pbrAnisotropicIblNormalMapVertexShaderReflectionPath =
-      std::string(ATLANTIS_RUNTIME_PBR_ANISOTROPIC_IBL_NORMAL_MAP_SHADER_DIR) +
-      "/pbr_anisotropic_ibl_normal_map.vert.refl.json";
-  config.pbrAnisotropicIblNormalMapFragmentShaderSpirvPath =
-      std::string(ATLANTIS_RUNTIME_PBR_ANISOTROPIC_IBL_NORMAL_MAP_SHADER_DIR) +
-      "/pbr_anisotropic_ibl_normal_map.frag.spv";
-  config.pbrAnisotropicIblNormalMapFragmentShaderReflectionPath =
-      std::string(ATLANTIS_RUNTIME_PBR_ANISOTROPIC_IBL_NORMAL_MAP_SHADER_DIR) +
-      "/pbr_anisotropic_ibl_normal_map.frag.refl.json";
-  config.skyVertexShaderSpirvPath = std::string(ATLANTIS_RUNTIME_SKY_SHADER_DIR) + "/sky.vert.spv";
-  config.skyVertexShaderReflectionPath = std::string(ATLANTIS_RUNTIME_SKY_SHADER_DIR) + "/sky.vert.refl.json";
-  config.skyFragmentShaderSpirvPath = std::string(ATLANTIS_RUNTIME_SKY_SHADER_DIR) + "/sky.frag.spv";
-  config.skyFragmentShaderReflectionPath = std::string(ATLANTIS_RUNTIME_SKY_SHADER_DIR) + "/sky.frag.refl.json";
-  config.shadowCastVertexShaderSpirvPath =
-      std::string(ATLANTIS_RUNTIME_SHADOW_CAST_SHADER_DIR) + "/shadow_cast.vert.spv";
-  config.shadowCastVertexShaderReflectionPath =
-      std::string(ATLANTIS_RUNTIME_SHADOW_CAST_SHADER_DIR) + "/shadow_cast.vert.refl.json";
-  config.shadowCastFragmentShaderSpirvPath =
-      std::string(ATLANTIS_RUNTIME_SHADOW_CAST_SHADER_DIR) + "/shadow_cast.frag.spv";
-  config.shadowCastFragmentShaderReflectionPath =
-      std::string(ATLANTIS_RUNTIME_SHADOW_CAST_SHADER_DIR) + "/shadow_cast.frag.refl.json";
-  config.shadowGradeUnormFragmentSpirvPath =
-      std::string(ATLANTIS_RUNTIME_OUTPUT_TRANSFORM_UNORM_SHADER_DIR) + "/shadow_grade_unorm.frag.spv";
-  config.shadowGradeSrgbFragmentSpirvPath =
-      std::string(ATLANTIS_RUNTIME_OUTPUT_TRANSFORM_SRGB_SHADER_DIR) + "/shadow_grade_srgb.frag.spv";
-  config.outputTransformUnormVertexShaderSpirvPath =
-      std::string(ATLANTIS_RUNTIME_OUTPUT_TRANSFORM_UNORM_SHADER_DIR) + "/output_transform_unorm.vert.spv";
-  config.outputTransformUnormVertexShaderReflectionPath =
-      std::string(ATLANTIS_RUNTIME_OUTPUT_TRANSFORM_UNORM_SHADER_DIR) + "/output_transform_unorm.vert.refl.json";
-  config.outputTransformUnormFragmentShaderSpirvPath =
-      std::string(ATLANTIS_RUNTIME_OUTPUT_TRANSFORM_UNORM_SHADER_DIR) + "/output_transform_unorm.frag.spv";
-  config.outputTransformUnormFragmentShaderReflectionPath =
-      std::string(ATLANTIS_RUNTIME_OUTPUT_TRANSFORM_UNORM_SHADER_DIR) + "/output_transform_unorm.frag.refl.json";
-  config.outputTransformSrgbVertexShaderSpirvPath =
-      std::string(ATLANTIS_RUNTIME_OUTPUT_TRANSFORM_SRGB_SHADER_DIR) + "/output_transform_srgb.vert.spv";
-  config.outputTransformSrgbVertexShaderReflectionPath =
-      std::string(ATLANTIS_RUNTIME_OUTPUT_TRANSFORM_SRGB_SHADER_DIR) + "/output_transform_srgb.vert.refl.json";
-  config.outputTransformSrgbFragmentShaderSpirvPath =
-      std::string(ATLANTIS_RUNTIME_OUTPUT_TRANSFORM_SRGB_SHADER_DIR) + "/output_transform_srgb.frag.spv";
-  config.outputTransformSrgbFragmentShaderReflectionPath =
-      std::string(ATLANTIS_RUNTIME_OUTPUT_TRANSFORM_SRGB_SHADER_DIR) + "/output_transform_srgb.frag.refl.json";
-  // Plan 0044 P9: the three bloom shader pairs, set as a group.
-  config.bloomDownsampleVertexShaderSpirvPath = std::string(ATLANTIS_RUNTIME_BLOOM_DOWNSAMPLE_SHADER_DIR) + "/bloom_downsample.vert.spv";
-  config.bloomDownsampleVertexShaderReflectionPath = std::string(ATLANTIS_RUNTIME_BLOOM_DOWNSAMPLE_SHADER_DIR) + "/bloom_downsample.vert.refl.json";
-  config.bloomDownsampleFragmentShaderSpirvPath = std::string(ATLANTIS_RUNTIME_BLOOM_DOWNSAMPLE_SHADER_DIR) + "/bloom_downsample.frag.spv";
-  config.bloomDownsampleFragmentShaderReflectionPath = std::string(ATLANTIS_RUNTIME_BLOOM_DOWNSAMPLE_SHADER_DIR) + "/bloom_downsample.frag.refl.json";
-  config.bloomUpsampleVertexShaderSpirvPath = std::string(ATLANTIS_RUNTIME_BLOOM_UPSAMPLE_SHADER_DIR) + "/bloom_upsample.vert.spv";
-  config.bloomUpsampleVertexShaderReflectionPath = std::string(ATLANTIS_RUNTIME_BLOOM_UPSAMPLE_SHADER_DIR) + "/bloom_upsample.vert.refl.json";
-  config.bloomUpsampleFragmentShaderSpirvPath = std::string(ATLANTIS_RUNTIME_BLOOM_UPSAMPLE_SHADER_DIR) + "/bloom_upsample.frag.spv";
-  config.bloomUpsampleFragmentShaderReflectionPath = std::string(ATLANTIS_RUNTIME_BLOOM_UPSAMPLE_SHADER_DIR) + "/bloom_upsample.frag.refl.json";
-  config.bloomCompositeVertexShaderSpirvPath = std::string(ATLANTIS_RUNTIME_BLOOM_COMPOSITE_SHADER_DIR) + "/bloom_composite.vert.spv";
-  config.bloomCompositeVertexShaderReflectionPath = std::string(ATLANTIS_RUNTIME_BLOOM_COMPOSITE_SHADER_DIR) + "/bloom_composite.vert.refl.json";
-  config.bloomCompositeFragmentShaderSpirvPath = std::string(ATLANTIS_RUNTIME_BLOOM_COMPOSITE_SHADER_DIR) + "/bloom_composite.frag.spv";
-  config.bloomCompositeFragmentShaderReflectionPath = std::string(ATLANTIS_RUNTIME_BLOOM_COMPOSITE_SHADER_DIR) + "/bloom_composite.frag.refl.json";
   config.enableValidationLayers = true;
   // Plan 0062 P5 (Spec 0062 ruling Q4, G-a): the editor's pick geometry, kept
   // only when an editor is hosted.
@@ -636,8 +458,14 @@ int main(int argc, char** argv) {
       if (!activeCamera) return R::Err(E::Unavailable);
       return app.captureDirectionalShadowDiagnostic(request, *activeCamera, config);
     };
-#if defined(ATLANTIS_RUNTIME_BASE_COLOR_SHADER_DIR) || defined(ATLANTIS_RUNTIME_NORMAL_ROUGHNESS_SHADER_DIR) || \
-    defined(ATLANTIS_RUNTIME_GLASS_OPACITY_SHADER_DIR) || defined(ATLANTIS_RUNTIME_METALLIC_ENVIRONMENT_SHADER_DIR)
+    const auto shaderManifestRes = atlantis::shader_system::loadShaderManifest(ATLANTIS_RUNTIME_SHADER_MANIFEST_PATH);
+    const auto shaderDirFor = [&](std::string_view id) -> std::string {
+      if (shaderManifestRes.isErr()) return {};
+      if (const auto frag = shaderManifestRes.value().resolveFragmentSpirv(id)) {
+        return frag->parent_path().generic_string();
+      }
+      return {};
+    };
     const auto reviewDiagnosticProjection = [&authoring](const auto& request)
         -> std::optional<atlantis::connection::RenderLookCaptureError> {
       namespace ac = atlantis::connection::authoring;
@@ -668,80 +496,79 @@ int main(int argc, char** argv) {
           found->renderable->materialAsset != request.target.material) return E::TargetChanged;
       return {};
     };
-#endif
-#if defined(ATLANTIS_RUNTIME_BASE_COLOR_SHADER_DIR)
-    target.captureMaterialDiagnostic = [&app, &assets, &config, reviewDiagnostic](
-        const atlantis::connection::MaterialDiagnosticRequest& request) {
-      using R = atlantis::connection::MaterialDiagnosticResult;
-      if (const auto error = reviewDiagnostic(request)) return R::Err(*error);
-      const auto catalog = assets.catalog();
-      if (!catalog) return R::Err(atlantis::connection::RenderLookCaptureError::Unavailable);
-      return app.captureMaterialDiagnostic(request, *catalog, config, ATLANTIS_RUNTIME_BASE_COLOR_SHADER_DIR);
-    };
-#endif
-#if defined(ATLANTIS_RUNTIME_NORMAL_ROUGHNESS_SHADER_DIR)
-    target.captureNormalRoughnessDiagnostic = [&app, &assets, &config, reviewDiagnostic](
-        const atlantis::connection::NormalRoughnessDiagnosticRequest& request) {
-      using R = atlantis::connection::NormalRoughnessDiagnosticResult;
-      if (const auto error = reviewDiagnostic(request)) return R::Err(*error);
-      const auto catalog = assets.catalog();
-      if (!catalog) return R::Err(atlantis::connection::RenderLookCaptureError::Unavailable);
-      return app.captureNormalRoughnessDiagnostic(request, *catalog, config, ATLANTIS_RUNTIME_NORMAL_ROUGHNESS_SHADER_DIR);
-    };
-#endif
-#if defined(ATLANTIS_RUNTIME_METALLIC_ENVIRONMENT_SHADER_DIR)
-    target.captureMetallicEnvironmentDiagnostic = [&app, &assets, &config, reviewDiagnostic](
-        const atlantis::connection::MetallicEnvironmentDiagnosticRequest& request) {
-      using R = atlantis::connection::MetallicEnvironmentDiagnosticResult;
-      if (const auto error = reviewDiagnostic(request)) return R::Err(*error);
-      const auto catalog = assets.catalog();
-      if (!catalog) return R::Err(atlantis::connection::RenderLookCaptureError::Unavailable);
-      return app.captureMetallicEnvironmentDiagnostic(request, *catalog, config, ATLANTIS_RUNTIME_METALLIC_ENVIRONMENT_SHADER_DIR);
-    };
-#endif
-#if defined(ATLANTIS_RUNTIME_GLASS_OPACITY_SHADER_DIR)
-    target.pickGlassMaterialBinding = [&app, &assets, &authoring, reviewDiagnosticProjection](
-        const atlantis::connection::GlassObservation& observation) {
-      namespace c = atlantis::connection;
-      using R = c::GlassBindingPickResult;
-      using E = c::MaterialBindingPickError;
-      if (!observation.valid()) return R::Err(E::InvalidRequest);
-      if (const auto error = reviewDiagnosticProjection(observation))
-        return R::Err(*error == c::RenderLookCaptureError::StaleProjection ? E::StaleGeneration : E::Unavailable);
-      const auto catalog = assets.catalog();
-      if (!catalog) return R::Err(E::Unavailable);
-      auto pick = app.pickGlassMaterialBinding(observation, *catalog);
-      if (pick.isErr()) return pick;
-      const auto& binding = pick.value().target;
-      const auto& nodes = authoring.session()->document()->nodes;
-      const auto found = std::ranges::find(nodes, binding.entity, &atlantis::asset_system::scene::AuthoringNode::guid);
-      if (found == nodes.end() || !found->renderable || found->renderable->meshAsset != binding.mesh ||
-          found->renderable->materialAsset != binding.material) return R::Err(E::UnsupportedBinding);
-      return pick;
-    };
-    target.captureGlassDiagnostic = [&app, &assets, &config, &authoring, reviewDiagnosticProjection](
-        const atlantis::connection::GlassDiagnosticRequest& request) {
-      namespace c = atlantis::connection;
-      using R = c::GlassDiagnosticResult;
-      using E = c::RenderLookCaptureError;
-      if (const auto error = reviewDiagnosticProjection(request.observation)) return R::Err(*error);
-      const auto& nodes = authoring.session()->document()->nodes;
-      const auto& binding = request.target;
-      const auto found = std::ranges::find(nodes, binding.entity, &atlantis::asset_system::scene::AuthoringNode::guid);
-      if (found == nodes.end() || !found->renderable || found->renderable->meshAsset != binding.mesh ||
-          found->renderable->materialAsset != binding.material) return R::Err(E::TargetChanged);
-      const auto catalog = assets.catalog();
-      if (!catalog) return R::Err(E::Unavailable);
-      return app.captureGlassDiagnostic(request, *catalog, config, ATLANTIS_RUNTIME_GLASS_OPACITY_SHADER_DIR);
-    };
-#endif
+    if (const auto baseColorDir = shaderDirFor("diagnostic/base_color"); !baseColorDir.empty()) {
+      target.captureMaterialDiagnostic = [&app, &assets, &config, reviewDiagnostic, baseColorDir](
+          const atlantis::connection::MaterialDiagnosticRequest& request) {
+        using R = atlantis::connection::MaterialDiagnosticResult;
+        if (const auto error = reviewDiagnostic(request)) return R::Err(*error);
+        const auto catalog = assets.catalog();
+        if (!catalog) return R::Err(atlantis::connection::RenderLookCaptureError::Unavailable);
+        return app.captureMaterialDiagnostic(request, *catalog, config, baseColorDir);
+      };
+    }
+    if (const auto normalRoughnessDir = shaderDirFor("diagnostic/normal_roughness/shading_normal");
+        !normalRoughnessDir.empty()) {
+      target.captureNormalRoughnessDiagnostic = [&app, &assets, &config, reviewDiagnostic, normalRoughnessDir](
+          const atlantis::connection::NormalRoughnessDiagnosticRequest& request) {
+        using R = atlantis::connection::NormalRoughnessDiagnosticResult;
+        if (const auto error = reviewDiagnostic(request)) return R::Err(*error);
+        const auto catalog = assets.catalog();
+        if (!catalog) return R::Err(atlantis::connection::RenderLookCaptureError::Unavailable);
+        return app.captureNormalRoughnessDiagnostic(request, *catalog, config, normalRoughnessDir);
+      };
+    }
+    if (const auto metallicEnvDir = shaderDirFor("diagnostic/metallic"); !metallicEnvDir.empty()) {
+      target.captureMetallicEnvironmentDiagnostic = [&app, &assets, &config, reviewDiagnostic, metallicEnvDir](
+          const atlantis::connection::MetallicEnvironmentDiagnosticRequest& request) {
+        using R = atlantis::connection::MetallicEnvironmentDiagnosticResult;
+        if (const auto error = reviewDiagnostic(request)) return R::Err(*error);
+        const auto catalog = assets.catalog();
+        if (!catalog) return R::Err(atlantis::connection::RenderLookCaptureError::Unavailable);
+        return app.captureMetallicEnvironmentDiagnostic(request, *catalog, config, metallicEnvDir);
+      };
+    }
+    if (const auto glassDir = shaderDirFor("diagnostic/glass_opacity"); !glassDir.empty()) {
+      target.pickGlassMaterialBinding = [&app, &assets, &authoring, reviewDiagnosticProjection](
+          const atlantis::connection::GlassObservation& observation) {
+        namespace c = atlantis::connection;
+        using R = c::GlassBindingPickResult;
+        using E = c::MaterialBindingPickError;
+        if (!observation.valid()) return R::Err(E::InvalidRequest);
+        if (const auto error = reviewDiagnosticProjection(observation))
+          return R::Err(*error == c::RenderLookCaptureError::StaleProjection ? E::StaleGeneration : E::Unavailable);
+        const auto catalog = assets.catalog();
+        if (!catalog) return R::Err(E::Unavailable);
+        auto pick = app.pickGlassMaterialBinding(observation, *catalog);
+        if (pick.isErr()) return pick;
+        const auto& binding = pick.value().target;
+        const auto& nodes = authoring.session()->document()->nodes;
+        const auto found = std::ranges::find(nodes, binding.entity, &atlantis::asset_system::scene::AuthoringNode::guid);
+        if (found == nodes.end() || !found->renderable || found->renderable->meshAsset != binding.mesh ||
+            found->renderable->materialAsset != binding.material) return R::Err(E::UnsupportedBinding);
+        return pick;
+      };
+      target.captureGlassDiagnostic = [&app, &assets, &config, &authoring, reviewDiagnosticProjection, glassDir](
+          const atlantis::connection::GlassDiagnosticRequest& request) {
+        namespace c = atlantis::connection;
+        using R = c::GlassDiagnosticResult;
+        using E = c::RenderLookCaptureError;
+        if (const auto error = reviewDiagnosticProjection(request.observation)) return R::Err(*error);
+        const auto& nodes = authoring.session()->document()->nodes;
+        const auto& binding = request.target;
+        const auto found = std::ranges::find(nodes, binding.entity, &atlantis::asset_system::scene::AuthoringNode::guid);
+        if (found == nodes.end() || !found->renderable || found->renderable->meshAsset != binding.mesh ||
+            found->renderable->materialAsset != binding.material) return R::Err(E::TargetChanged);
+        const auto catalog = assets.catalog();
+        if (!catalog) return R::Err(E::Unavailable);
+        return app.captureGlassDiagnostic(request, *catalog, config, glassDir);
+      };
+    }
     control = std::make_unique<atlantis::runtime::RuntimeControlHost>(
         std::move(target), atlantis::runtime::RuntimeControlHost::Options{});
     // Plan 0066 P4 (ADR-0132 D4; J11): a served RuntimeControl can set a
     // Viewport overlay; its shaders load only when one first arrives.
     app.enableViewportOverlay(atlantis::runtime::ViewportOverlayShaderPaths{
-        ATLANTIS_RUNTIME_VIEWPORT_OVERLAY_SHADER_DIR, ATLANTIS_RUNTIME_SELECTION_MASK_SHADER_DIR,
-        ATLANTIS_RUNTIME_SELECTION_OUTLINE_SHADER_DIR});
+        shaderDirFor("viewport_overlay"), shaderDirFor("selection_mask"), shaderDirFor("selection_outline")});
   }
   if (cliResult.listenPort.has_value()) {
     auto listening = atlantis::remote::RemoteServer::listen(*cliResult.listenPort, atlantis::remote::generateToken(),
@@ -782,8 +609,13 @@ int main(int argc, char** argv) {
   std::unique_ptr<atlantis::runtime::EditorAttachment> editor;
   if (cliResult.editor) {
     editor = std::make_unique<atlantis::runtime::EditorAttachment>(app, *control);
-    const std::string vertexPath = std::string(ATLANTIS_RUNTIME_EDITOR_UI_SHADER_DIR) + "/editor_ui.vert.spv";
-    const std::string fragmentPath = std::string(ATLANTIS_RUNTIME_EDITOR_UI_SHADER_DIR) + "/editor_ui.frag.spv";
+    const auto editorManifest = atlantis::shader_system::loadShaderManifest(ATLANTIS_RUNTIME_SHADER_MANIFEST_PATH);
+    const auto editorVertex =
+        editorManifest.isOk() ? editorManifest.value().resolveVertexSpirv("editor_ui") : std::nullopt;
+    const auto editorFragment =
+        editorManifest.isOk() ? editorManifest.value().resolveFragmentSpirv("editor_ui") : std::nullopt;
+    const std::string vertexPath = editorVertex ? editorVertex->generic_string() : std::string{};
+    const std::string fragmentPath = editorFragment ? editorFragment->generic_string() : std::string{};
     auto attached = app.attachOverlay(*editor, atlantis::runtime::OverlayShaderPaths{vertexPath, fragmentPath});
     if (attached.isErr()) {
       ATLANTIS_LOG_ERROR("--editor: {}", atlantis::runtime::toString(attached.error()));

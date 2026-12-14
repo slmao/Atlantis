@@ -77,6 +77,28 @@ using LoadResult = atlantis::Result<ReflectionMetadata, ReflectionLoadError>;
   return "float3";
 }
 
+[[nodiscard]] std::optional<SpecializationConstantType> parseSpecializationConstantType(const std::string& text) {
+  if (text == "bool") return SpecializationConstantType::Bool;
+  if (text == "uint32") return SpecializationConstantType::Uint32;
+  if (text == "int32") return SpecializationConstantType::Int32;
+  if (text == "float32") return SpecializationConstantType::Float32;
+  return std::nullopt;
+}
+
+[[nodiscard]] const char* specializationConstantTypeToString(SpecializationConstantType type) {
+  switch (type) {
+    case SpecializationConstantType::Bool:
+      return "bool";
+    case SpecializationConstantType::Uint32:
+      return "uint32";
+    case SpecializationConstantType::Int32:
+      return "int32";
+    case SpecializationConstantType::Float32:
+      return "float32";
+  }
+  return "uint32";
+}
+
 // Reads an optional array-of-object field, applying `readEntry` to each
 // element. Absence of `key` entirely is not an error (Section 3: these
 // arrays default to empty when absent). A present-but-malformed shape
@@ -157,6 +179,19 @@ template <typename T, typename ReadEntry>
 }
 
 [[nodiscard]] std::optional<std::uint32_t> readLocationEntry(const JsonValue& value) { return readUint32(value); }
+
+[[nodiscard]] std::optional<SpecializationConstantReflection> readSpecializationConstant(const JsonValue& value) {
+  if (!value.isObject()) return std::nullopt;
+  const JsonValue* idField = value.find("constantId");
+  const JsonValue* nameField = value.find("name");
+  const JsonValue* typeField = value.find("type");
+  if (idField == nullptr || nameField == nullptr || typeField == nullptr) return std::nullopt;
+  const auto id = readUint32(*idField);
+  if (!id.has_value() || !nameField->isString() || !typeField->isString()) return std::nullopt;
+  const auto type = parseSpecializationConstantType(typeField->asString());
+  if (!type.has_value()) return std::nullopt;
+  return SpecializationConstantReflection{.constantId = *id, .name = nameField->asString(), .type = *type};
+}
 
 void writeJsonString(std::ostringstream& out, const std::string& text) {
   out << '"';
@@ -240,6 +275,10 @@ atlantis::Result<ReflectionMetadata, ReflectionLoadError> loadReflectionMetadata
   if (!readOptionalArray(root, "varyingInputLocations", metadata.varyingInputLocations, readLocationEntry)) {
     return LoadResult::Err(ReflectionLoadError::MalformedJson);
   }
+  if (!readOptionalArray(root, "specializationConstants", metadata.specializationConstants,
+                         readSpecializationConstant)) {
+    return LoadResult::Err(ReflectionLoadError::MalformedJson);
+  }
 
   if (const JsonValue* provenanceField = root.find("sdkProvenance");
       provenanceField != nullptr && provenanceField->isString()) {
@@ -299,6 +338,16 @@ atlantis::Result<std::monostate, ReflectionSaveError> saveReflectionMetadata(con
   out << "  \"varyingInputLocations\": ";
   writeLocationArray(metadata.varyingInputLocations);
   out << ",\n";
+
+  out << "  \"specializationConstants\": [";
+  for (std::size_t i = 0; i < metadata.specializationConstants.size(); ++i) {
+    const auto& constant = metadata.specializationConstants[i];
+    out << (i == 0 ? "\n    " : ",\n    ");
+    out << "{\"constantId\": " << constant.constantId << ", \"name\": ";
+    writeJsonString(out, constant.name);
+    out << ", \"type\": \"" << specializationConstantTypeToString(constant.type) << "\"}";
+  }
+  out << (metadata.specializationConstants.empty() ? "],\n" : "\n  ],\n");
 
   out << "  \"sdkProvenance\": ";
   writeJsonString(out, metadata.sdkProvenance);

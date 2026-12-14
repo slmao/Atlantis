@@ -1062,14 +1062,14 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
                                                atlantis::rhi::CommandList& cmd) {
     if (lookLut) {
       cmd.bindPipeline(lookLut->pipeline);
-      if (shadowGrade) {
-        const std::array payload{exposureMultiplier, shadowGrade->strength, shadowGrade->lower,
-                                 shadowGrade->upper, lookLut->strength};
-        cmd.pushConstant(payload.data(), sizeof(payload));
-      } else {
-        const std::array payload{exposureMultiplier, lookLut->strength};
-        cmd.pushConstant(payload.data(), sizeof(payload));
-      }
+      const std::array payload{
+          exposureMultiplier,
+          shadowGrade ? shadowGrade->strength : 0.0f,
+          shadowGrade ? shadowGrade->lower : 0.0f,
+          shadowGrade ? shadowGrade->upper : 0.0f,
+          lookLut->strength,
+      };
+      cmd.pushConstant(payload.data(), sizeof(payload));
       cmd.bindTexture(1, lookLut->texture, outputTransformSampler);
     } else if (shadowGrade) {
       cmd.bindPipeline(*shadowGrade->pipeline);

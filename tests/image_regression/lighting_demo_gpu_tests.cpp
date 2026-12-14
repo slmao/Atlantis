@@ -1386,8 +1386,8 @@ TEST_CASE("headless camera shadow grade uses both SDR target classes and restore
     const auto baseline = renderLightingDemoFrame(fixture);
     REQUIRE(baseline.isOk());
 
-    const auto shaderPath = srgb ? srgbDir + "/shadow_grade_srgb.frag.spv"
-        : std::string(ATLANTIS_LIGHTING_DEMO_OUTPUT_TRANSFORM_UNORM_SHADER_DIR) + "/shadow_grade_unorm.frag.spv";
+    const auto shaderPath =
+        std::string(ATLANTIS_LIGHTING_DEMO_OUTPUT_TRANSFORM_SHADER_DIR) + "/output_transform_shadow_grade.frag.spv";
     std::ifstream stream(shaderPath, std::ios::binary | std::ios::ate);
     REQUIRE(stream.is_open());
     const auto bytes = static_cast<std::streamoff>(stream.tellg());
@@ -1397,6 +1397,8 @@ TEST_CASE("headless camera shadow grade uses both SDR target classes and restore
     stream.seekg(0);
     REQUIRE(static_cast<bool>(stream.read(reinterpret_cast<char*>(fragment.data()), bytes)));
     const auto& vertex = fixture.outputTransformUnormVertexSpirv;
+    const std::array<atlantis::rhi::SpecializationConstant, 1> spec = {
+        atlantis::rhi::SpecializationConstant{.constantId = 0, .value = srgb ? 0U : 1U}};
     auto pipeline = fixture.device->createPipeline({
         .vertexShader = {.spirvWords = vertex.data(), .wordCount = vertex.size()},
         .fragmentShader = {.spirvWords = fragment.data(), .wordCount = fragment.size()},
@@ -1406,6 +1408,7 @@ TEST_CASE("headless camera shadow grade uses both SDR target classes and restore
         .sampledTextureBindingCount = 1,
         .hasCameraUniformBinding = false,
         .hasDepthAttachment = false,
+        .fragmentSpecializationConstants = spec,
     });
     REQUIRE(pipeline.isOk());
     const atlantis::renderer::ShadowGradeOutput grade{pipeline.value().get(), 0.82f, 0.030f, 0.110f};
@@ -1468,7 +1471,8 @@ TEST_CASE("headless camera LUT permutes the expected channels on both SDR target
       return std::move(candidate.value().newSampledTexture);
     }();
 
-    const auto shaderPath = srgb ? srgbDir + "/look_lut_srgb.frag.spv" : unormDir + "/look_lut_unorm.frag.spv";
+    const auto shaderPath =
+        std::string(ATLANTIS_LIGHTING_DEMO_OUTPUT_TRANSFORM_SHADER_DIR) + "/output_transform_look_lut.frag.spv";
     std::ifstream stream(shaderPath, std::ios::binary | std::ios::ate);
     REQUIRE(stream.is_open());
     const auto bytes = static_cast<std::streamoff>(stream.tellg());
@@ -1478,15 +1482,20 @@ TEST_CASE("headless camera LUT permutes the expected channels on both SDR target
     stream.seekg(0);
     REQUIRE(static_cast<bool>(stream.read(reinterpret_cast<char*>(fragment.data()), bytes)));
     const auto& vertex = fixture.outputTransformUnormVertexSpirv;
+    const std::array<atlantis::rhi::SpecializationConstant, 2> spec = {
+        atlantis::rhi::SpecializationConstant{.constantId = 0, .value = srgb ? 0U : 1U},
+        atlantis::rhi::SpecializationConstant{.constantId = 1, .value = 0U},
+    };
     auto pipeline = fixture.device->createPipeline({
         .vertexShader = {.spirvWords = vertex.data(), .wordCount = vertex.size()},
         .fragmentShader = {.spirvWords = fragment.data(), .wordCount = fragment.size()},
         .vertexInputLayout = fixture.outputTransformUnormVertexInputLayout,
         .colorFormat = format,
-        .pushConstantSizeBytes = 8,
+        .pushConstantSizeBytes = 20,
         .sampledTextureBindingCount = 2,
         .hasCameraUniformBinding = false,
         .hasDepthAttachment = false,
+        .fragmentSpecializationConstants = spec,
     });
     REQUIRE(pipeline.isOk());
     const atlantis::renderer::LookLutOutput look{*pipeline.value(), *upload, 1.0f};

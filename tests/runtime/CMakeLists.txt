@@ -224,6 +224,7 @@ if(WIN32)
 endif()
 
 target_compile_definitions(atlantis_runtime_gpu_tests PRIVATE
+  ATLANTIS_RUNTIME_SHADER_MANIFEST_PATH="${ATLANTIS_SHADER_MANIFEST_PATH}"
   ATLANTIS_RUNTIME_SHADER_DIR="${ATLANTIS_minimal_mesh_SHADER_OUTPUT_DIR}"
   ATLANTIS_RUNTIME_ASSET_ARTIFACT_PATH="${ATLANTIS_minimal_cube_ARTIFACT_PATH}"
   ATLANTIS_RUNTIME_ASSET_METADATA_PATH="${ATLANTIS_minimal_cube_METADATA_PATH}"
@@ -297,11 +298,7 @@ target_compile_definitions(atlantis_runtime_gpu_tests PRIVATE
   ATLANTIS_BUILD_DIR="${CMAKE_BINARY_DIR}"
 )
 
-add_dependencies(atlantis_runtime_gpu_tests minimal_mesh_shaders textured_quad_shaders lit_textured_shaders
-  pbr_direct_lit_shaders pbr_ibl_shaders output_transform_unorm_shaders output_transform_srgb_shaders sky_shaders
-  shadow_cast_shaders pbr_direct_lit_normal_map_shaders pbr_ibl_normal_map_shaders
-  bloom_downsample_shaders bloom_upsample_shaders bloom_composite_shaders editor_ui_shaders
-  viewport_overlay_shaders selection_mask_shaders selection_outline_shaders
+add_dependencies(atlantis_runtime_gpu_tests atlantis_runtime_shaders
   ${ATLANTIS_minimal_cube_TARGET} ${ATLANTIS_integrated_showcase_demo_scene_TARGET} ${ATLANTIS_ground_plane_TARGET}
   ${ATLANTIS_ibl_studio_TARGET} ${ATLANTIS_bloom_demo_scene_TARGET})
 

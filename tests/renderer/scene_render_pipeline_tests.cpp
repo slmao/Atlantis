@@ -102,18 +102,18 @@ TEST_CASE("SceneRenderPipeline deferred refusal, shader selection, and AO dispos
   FakeSampledTexture tex("t");
   FakeSampler sampler("s");
   Material pbrPlain(std::make_unique<FakePipeline>(), MaterialPushConstantLayout::PbrDirectLit, &tex, &sampler);
-  CHECK(SceneRenderPipeline::deferredMaterialShader(pbrPlain, false) == "deferred_records_0.frag.spv");
+  CHECK(SceneRenderPipeline::deferredMaterialShader(pbrPlain, false) == "deferred/records_0");
 
   Material pbrAll(std::make_unique<FakePipeline>(), MaterialPushConstantLayout::PbrDirectLit, &tex, &sampler,
                   {1, 1, 1, 1}, 1, 1, MaterialEnvironmentBinding::Ibl, &tex, 0, 0, {0, 0, 0}, 0, 0, 0, {0, 0, 0},
                   MaterialAlphaMode::Opaque, 0, &tex, &tex, &tex);
-  CHECK(SceneRenderPipeline::deferredMaterialShader(pbrAll, false) == "deferred_records_7.frag.spv");
+  CHECK(SceneRenderPipeline::deferredMaterialShader(pbrAll, false) == "deferred/records_7");
 
   Material litMat(std::make_unique<FakePipeline>(), MaterialPushConstantLayout::ObjectToWorldOnly, &tex, &sampler);
   litMat.setLitTextured();
-  CHECK(SceneRenderPipeline::deferredMaterialShader(litMat, false) == "deferred_passthrough_lit_textured.frag.spv");
+  CHECK(SceneRenderPipeline::deferredMaterialShader(litMat, false) == "deferred/passthrough/lit_textured");
   CHECK(SceneRenderPipeline::deferredMaterialShader(litMat, true) ==
-        "deferred_passthrough_local_shadow_lit_textured.frag.spv");
+        "deferred/passthrough/local_shadow/lit_textured");
 }
 
 TEST_CASE("Renderer pure temporal reprojection math preserves invariants", "[renderer][pipeline][math]") {

@@ -9,6 +9,8 @@
 using atlantis::shader_system::DescriptorType;
 using atlantis::shader_system::DescriptorBinding;
 using atlantis::shader_system::ShaderStage;
+using atlantis::shader_system::SpecializationConstantReflection;
+using atlantis::shader_system::SpecializationConstantType;
 using atlantis::shader_system::transformSlangReflectionJson;
 using atlantis::shader_system::TransformError;
 using atlantis::shader_system::VertexAttributeType;
@@ -158,6 +160,62 @@ TEST_CASE("transformSlangReflectionJson() rejects malformed/unexpected top-level
     REQUIRE(result.isErr());
     REQUIRE(result.error() == TransformError::FileNotFound);
   }
+}
+
+TEST_CASE("transformSlangReflectionJson() parses specializationConstants and filters unused entries",
+          "[shader_system][slang_json_transform]") {
+  const auto path = writeTempFixture("spec_constants", R"({
+    "parameters": [
+      {"name": "kEncodeSrgb", "binding": {"kind": "specializationConstant", "index": 0},
+       "type": {"kind": "scalar", "scalarType": "bool"}},
+      {"name": "kFlags", "binding": {"kind": "specializationConstant", "index": 1},
+       "type": {"kind": "scalar", "scalarType": "uint32"}},
+      {"name": "kBias", "binding": {"kind": "specializationConstant", "index": 2},
+       "type": {"kind": "scalar", "scalarType": "float32"}},
+      {"name": "kUnused", "binding": {"kind": "specializationConstant", "index": 3},
+       "type": {"kind": "scalar", "scalarType": "int32"}}
+    ],
+    "entryPoints": [{
+      "name": "fragmentMain",
+      "stage": "fragment",
+      "bindings": [
+        {"name": "kEncodeSrgb", "binding": {"kind": "specializationConstant", "index": 0, "used": 1}},
+        {"name": "kFlags", "binding": {"kind": "specializationConstant", "index": 1, "used": 1}},
+        {"name": "kBias", "binding": {"kind": "specializationConstant", "index": 2, "used": 1}},
+        {"name": "kUnused", "binding": {"kind": "specializationConstant", "index": 3, "used": 0}}
+      ]
+    }]
+  })");
+  const auto result = transformSlangReflectionJson(path, "fragmentMain", ShaderStage::Fragment, "p");
+  REQUIRE(result.isOk());
+  const std::vector<SpecializationConstantReflection> expected = {
+      {.constantId = 0, .name = "kEncodeSrgb", .type = SpecializationConstantType::Bool},
+      {.constantId = 1, .name = "kFlags", .type = SpecializationConstantType::Uint32},
+      {.constantId = 2, .name = "kBias", .type = SpecializationConstantType::Float32},
+  };
+  REQUIRE(result.value().specializationConstants == expected);
+  std::filesystem::remove(path);
+}
+
+TEST_CASE("transformSlangReflectionJson() rejects unsupported specialization constant scalar type",
+          "[shader_system][slang_json_transform]") {
+  const auto path = writeTempFixture("spec_constants_bad_type", R"({
+    "parameters": [
+      {"name": "kBad", "binding": {"kind": "specializationConstant", "index": 0},
+       "type": {"kind": "scalar", "scalarType": "float64"}}
+    ],
+    "entryPoints": [{
+      "name": "fragmentMain",
+      "stage": "fragment",
+      "bindings": [
+        {"name": "kBad", "binding": {"kind": "specializationConstant", "index": 0, "used": 1}}
+      ]
+    }]
+  })");
+  const auto result = transformSlangReflectionJson(path, "fragmentMain", ShaderStage::Fragment, "p");
+  REQUIRE(result.isErr());
+  REQUIRE(result.error() == TransformError::UnexpectedStructure);
+  std::filesystem::remove(path);
 }
 
 TEST_CASE("transformSlangReflectionJson() parses a real combined-image-sampler binding (V18)",

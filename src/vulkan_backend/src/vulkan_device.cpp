@@ -1191,6 +1191,18 @@ VulkanDevice::createPipeline(const atlantis::rhi::PipelineCreateParams& params) 
   // Backend's per-set sampler limits (beside the bind memo and the pool
   // budget).
   ATLANTIS_CHECK(params.sampledTextureBindingCount <= kIsolatedSamplersPerSet);
+  const auto hasDuplicateConstantId = [](std::span<const atlantis::rhi::SpecializationConstant> constants) {
+    for (std::size_t i = 0; i < constants.size(); ++i) {
+      for (std::size_t j = i + 1; j < constants.size(); ++j) {
+        if (constants[i].constantId == constants[j].constantId) return true;
+      }
+    }
+    return false;
+  };
+  if (hasDuplicateConstantId(params.vertexSpecializationConstants) ||
+      hasDuplicateConstantId(params.fragmentSpecializationConstants)) {
+    return ResultT::Err(atlantis::rhi::PipelineCreateError::PipelineCreationFailed);
+  }
   const auto* hdrFormat = std::get_if<atlantis::rhi::HdrFormat>(&params.colorFormat);
   const bool threeColors = params.hasDiffuseGiAttachments ||
       params.colorAttachmentLayout == atlantis::rhi::ColorAttachmentLayout::ThreeHdr;
@@ -1343,15 +1355,44 @@ VulkanDevice::createPipeline(const atlantis::rhi::PipelineCreateParams& params) 
     return ResultT::Err(atlantis::rhi::PipelineCreateError::PipelineLayoutCreationFailed);
   }
 
+  struct StageSpecialization {
+    std::vector<VkSpecializationMapEntry> mapEntries;
+    std::vector<std::uint32_t> dataWords;
+    VkSpecializationInfo info{};
+
+    const VkSpecializationInfo* build(std::span<const atlantis::rhi::SpecializationConstant> constants) {
+      if (constants.empty()) return nullptr;
+      mapEntries.reserve(constants.size());
+      dataWords.reserve(constants.size());
+      for (std::size_t i = 0; i < constants.size(); ++i) {
+        VkSpecializationMapEntry entry{};
+        entry.constantID = constants[i].constantId;
+        entry.offset = static_cast<std::uint32_t>(i * sizeof(std::uint32_t));
+        entry.size = sizeof(std::uint32_t);
+        mapEntries.push_back(entry);
+        dataWords.push_back(constants[i].value);
+      }
+      info.mapEntryCount = static_cast<std::uint32_t>(mapEntries.size());
+      info.pMapEntries = mapEntries.data();
+      info.dataSize = dataWords.size() * sizeof(std::uint32_t);
+      info.pData = dataWords.data();
+      return &info;
+    }
+  };
+  StageSpecialization vertexSpecialization;
+  StageSpecialization fragmentSpecialization;
+
   VkPipelineShaderStageCreateInfo stages[2]{};
   stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
   stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
   stages[0].module = vertexModule;
   stages[0].pName = "main";
+  stages[0].pSpecializationInfo = vertexSpecialization.build(params.vertexSpecializationConstants);
   stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
   stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
   stages[1].module = fragmentModule;
   stages[1].pName = "main";
+  stages[1].pSpecializationInfo = fragmentSpecialization.build(params.fragmentSpecializationConstants);
 
   VkVertexInputBindingDescription bindingDescription{};
   bindingDescription.binding = 0;

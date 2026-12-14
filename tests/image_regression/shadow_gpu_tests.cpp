@@ -712,12 +712,13 @@ TEST_CASE("Local point shadow follows the caster and light and restores the off 
   auto& rig = *rigOpt;
   const std::string dir = (std::filesystem::path(ATLANTIS_SHADOW_TEST_SHADOW_CAST_SHADER_DIR).parent_path() /
                            "local_shadow").generic_string();
+  const std::string pbrDir = ATLANTIS_SHADOW_TEST_PBR_DIRECT_LIT_SHADER_DIR;
   const auto casterVertex = loadSpirvFile(dir + "/local_shadow_cast.vert.spv");
   const auto casterFragment = loadSpirvFile(dir + "/local_shadow_cast.frag.spv");
-  const auto receiverVertex = loadSpirvFile(dir + "/local_shadow_pbr_direct_lit.vert.spv");
+  const auto receiverVertex = loadSpirvFile(pbrDir + "/pbr_direct_lit.vert.spv");
   const auto receiverFragment = loadSpirvFile(dir + "/local_shadow_pbr_direct_lit.frag.spv");
   REQUIRE((casterVertex && casterFragment && receiverVertex && receiverFragment));
-  const auto reflection = loadReflectionMetadata(dir + "/local_shadow_pbr_direct_lit.vert.refl.json");
+  const auto reflection = loadReflectionMetadata(pbrDir + "/pbr_direct_lit.vert.refl.json");
   REQUIRE(reflection.isOk());
   const auto receiverLayout = pbrVertexLayout(reflection.value());
   REQUIRE(receiverLayout);
@@ -786,7 +787,7 @@ TEST_CASE("Planar reflection moves with its offscreen source and preserves the v
                           "planar_reflection").generic_string();
   const auto normalVs = loadSpirvFile(normalDir + "/pbr_direct_lit.vert.spv");
   const auto normalFs = loadSpirvFile(normalDir + "/pbr_direct_lit.frag.spv");
-  const auto planarVs = loadSpirvFile(planarDir + "/planar_pbr_direct_lit.vert.spv");
+  const auto planarVs = normalVs;
   const auto planarFs = loadSpirvFile(planarDir + "/planar_pbr_direct_lit.frag.spv");
   REQUIRE((normalVs && normalFs && planarVs && planarFs));
   const auto reflected = loadReflectionMetadata(normalDir + "/pbr_direct_lit.vert.refl.json");

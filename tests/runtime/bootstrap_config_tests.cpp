@@ -135,3 +135,17 @@ TEST_CASE("Bloom bootstrap shader paths are absent or complete", "[runtime][boot
   config.bloomUpsampleFragmentShaderSpirvPath.clear();
   CHECK(validateBloomBootstrapConfig(config).isErr());
 }
+
+TEST_CASE("shaderManifestPath satisfies shadow, bloom, and environment shader bootstrap validation",
+          "[runtime][bootstrap][shader_manifest]") {
+  BootstrapConfig config;
+  config.shaderManifestPath = "shaders/shader_manifest.json";
+  CHECK(atlantis::runtime::hasBloomShaderPaths(config));
+  CHECK(validateBloomBootstrapConfig(config).isOk());
+  CHECK(atlantis::runtime::validateShadowBootstrapConfig(config).isOk());
+
+  config.environmentArtifactPath = "studio.aenv";
+  CHECK(validateEnvironmentBootstrapConfig(config).isErr());
+  config.environmentMetadataPath = "studio.meta";
+  CHECK(validateEnvironmentBootstrapConfig(config).isOk());
+}

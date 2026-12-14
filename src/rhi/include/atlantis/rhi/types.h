@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string_view>
 #include <variant>
 #include <vector>
@@ -345,6 +346,16 @@ struct ShaderStageBytecode {
   std::size_t wordCount = 0;
 };
 
+// Spec 0197 / ADR 0238 D1: core Vulkan 1.0 / SPIR-V 1.0 32-bit scalar
+// specialization constant (bool as 0/1, uint32_t, int32_t bit-pattern, or
+// float via std::bit_cast<std::uint32_t>).
+struct SpecializationConstant {
+  std::uint32_t constantId = 0;
+  std::uint32_t value = 0;
+};
+
+[[nodiscard]] bool operator==(const SpecializationConstant& lhs, const SpecializationConstant& rhs);
+
 enum class ColorAttachmentLayout {
   Default,  // hasColorAttachment selects zero or one attachment.
   ThreeHdr,
@@ -454,6 +465,10 @@ struct PipelineCreateParams {
   // Legacy request for the same layout as ColorAttachmentLayout::ThreeHdr.
   bool hasDiffuseGiAttachments = false;
   ColorAttachmentLayout colorAttachmentLayout = ColorAttachmentLayout::Default;
+  // Spec 0197 / ADR 0238 D1: optional per-stage specialization constants.
+  // Non-owning views; the caller owns the backing array for the duration of createPipeline().
+  std::span<const SpecializationConstant> vertexSpecializationConstants{};
+  std::span<const SpecializationConstant> fragmentSpecializationConstants{};
   // Spec 0059 / ADR-0115 D5: a human-readable name for debuggers (RenderDoc) and
   // validation messages. Diagnostic only: copied by the backend at creation, ignored
   // when empty or when the backend has no debug naming, and not part of operator==

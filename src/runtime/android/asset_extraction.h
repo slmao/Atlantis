@@ -32,4 +32,11 @@ namespace atlantis::runtime::android_detail {
 [[nodiscard]] std::string extractCatalogClosure(AAssetManager* mgr, const std::string& internalDataPath,
                                                  const std::string& relativePath);
 
+// Spec 0197 / ADR 0238 D3: extracts shaders/shader_manifest.json and every unique
+// SPIR-V and reflection file referenced by entries in the "android" group under
+// <internalDataPath>/shaders/. Returns the extracted manifest's absolute path on
+// success, or an empty string on any failure.
+[[nodiscard]] std::string extractShaderManifest(AAssetManager* mgr, const std::string& internalDataPath,
+                                                 const std::string& relativePath);
+
 }  // namespace atlantis::runtime::android_detail

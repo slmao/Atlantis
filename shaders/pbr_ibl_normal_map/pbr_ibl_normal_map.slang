@@ -142,6 +142,10 @@ Sampler2D<float4> occlusionSampler;
 #endif
 #endif
 
+// Spec 0197 / ADR 0238 D1: specialization constant replacing the 46
+// without_specular_* compile-time shader pairs.
+[[vk::constant_id(0)]] const bool kOmitEnvironmentSpecular = false;
+
 static const float kPointLightDistanceEpsilon = 1e-4;
 #if defined(ATLANTIS_SCREEN_AO)
 #if defined(ATLANTIS_METALLIC_ROUGHNESS)
@@ -368,18 +372,17 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input) ATLANTIS_GI_TARGET {
     float3 kD = (float3(1.0, 1.0, 1.0) - Fibl) * (1.0 - surface.metallic);
     float3 irradiance = max(evaluateIrradianceSH(N), float3(0.0, 0.0, 0.0));
     float3 diffuseIbl = kD * surface.baseColor * irradiance / kPi;
-#ifdef ATLANTIS_OMIT_TARGET_ENVIRONMENT_SPECULAR
-    const float3 specularIbl = float3(0.0, 0.0, 0.0);
-#else
-    float3 R = reflect(-V, N);
-    float lod = surface.roughness * (kSpecularMipCount - 1.0);
-    float3 prefiltered = environmentSampler.SampleLevel(R, lod).rgb;
+    float3 specularIbl = float3(0.0, 0.0, 0.0);
+    if (!kOmitEnvironmentSpecular) {
+        float3 R = reflect(-V, N);
+        float lod = surface.roughness * (kSpecularMipCount - 1.0);
+        float3 prefiltered = environmentSampler.SampleLevel(R, lod).rgb;
 #ifdef ATLANTIS_PLANAR_REFLECTION
-    prefiltered = planarReflection(input.position.xy, prefiltered);
+        prefiltered = planarReflection(input.position.xy, prefiltered);
 #endif
-    float2 dfg = dfgLutSampler.Sample(float2(NdotV, surface.roughness)).rg;
-    float3 specularIbl = prefiltered * (F0 * dfg.x + dfg.y);
-#endif
+        float2 dfg = dfgLutSampler.Sample(float2(NdotV, surface.roughness)).rg;
+        specularIbl = prefiltered * (F0 * dfg.x + dfg.y);
+    }
 #if defined(ATLANTIS_SCREEN_AO)
 #ifdef ATLANTIS_OCCLUSION
     surface.materialVisibility = occlusionSampler.Sample(input.uv).r;

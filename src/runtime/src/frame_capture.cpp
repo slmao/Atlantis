@@ -1612,21 +1612,27 @@ connection::MetallicEnvironmentDiagnosticResult RuntimeApplication::captureMetal
   std::array variants{std::move(basis.normal), detail::CaptureVariant{}};
   std::unique_ptr<renderer::Material> controlMaterial;
   if (ibl) {
-    std::string shaderName = normal ? "without_specular_pbr_ibl_normal_map" : "without_specular_pbr_ibl";
-    if (ao) shaderName += packed ? "_occlusion_packed" : "_occlusion";
-    const auto quiet = readDiagnosticSpirv(shaderDirectory / (shaderName + ".frag.spv"));
-    if (!quiet) return R::Err(E::Unavailable);
     if (!renderPipeline_) return R::Err(E::Unavailable);
-    const auto& pbrPair = normal ? renderPipeline_->shaders().pbrIblNormalMap : renderPipeline_->shaders().pbrIbl;
+    const auto& shaders = renderPipeline_->shaders();
+    const auto& pbrPair = normal ? shaders.pbrIblNormalMap : shaders.pbrIbl;
+    const auto& quietFrag = normal
+        ? (ao ? (packed ? shaders.occlusionNormalPackedFragmentSpirv : shaders.occlusionNormalFragmentSpirv)
+              : pbrPair.fragmentSpirv)
+        : (ao ? (packed ? shaders.occlusionPackedFragmentSpirv : shaders.occlusionFragmentSpirv)
+              : pbrPair.fragmentSpirv);
+    if (quietFrag.empty()) return R::Err(E::Unavailable);
+    const std::array<rhi::SpecializationConstant, 1> omitSpecularSpec = {
+        rhi::SpecializationConstant{.constantId = 0, .value = 1U}};
     auto isolated = device_->createPipeline({
         .vertexShader = {pbrPair.vertexSpirv.data(), pbrPair.vertexSpirv.size()},
-        .fragmentShader = {quiet->data(), quiet->size()},
+        .fragmentShader = {quietFrag.data(), quietFrag.size()},
         .vertexInputLayout = pbrPair.layout,
         .colorFormat = rhi::HdrFormat::Rgba16Float, .depthFormat = rhi::DepthFormat::D32Sfloat,
         .pushConstantSizeBytes = 112,
         .sampledTextureBindingCount = sampledTextureBindingCountFor(basis.recipe->kind, true, normal) +
                                       (packed ? 1u : 0u) + (ao ? 1u : 0u),
-        .isolatedBindingsOnly = true});
+        .isolatedBindingsOnly = true,
+        .fragmentSpecializationConstants = omitSpecularSpec});
     if (isolated.isErr()) return R::Err(E::CaptureFailed);
 
     controlMaterial = std::make_unique<renderer::Material>(std::move(isolated.value()), material.pushConstantLayout(),

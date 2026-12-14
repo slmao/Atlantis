@@ -2,6 +2,7 @@
 
 #include <atlantis/asset_system/asset_catalog.h>
 #include <atlantis/log.h>
+#include <atlantis/shader_system/shader_manifest.h>
 
 #include <android/asset_manager.h>
 
@@ -9,6 +10,7 @@
 
 #include <cstddef>
 #include <fstream>
+#include <set>
 #include <sstream>
 #include <vector>
 
@@ -150,6 +152,35 @@ std::string extractCatalogClosure(AAssetManager* mgr, const std::string& interna
     return {};
   }
   return destination;
+}
+
+std::string extractShaderManifest(AAssetManager* mgr, const std::string& internalDataPath,
+                                  const std::string& relativePath) {
+  const std::string destination = extractAsset(mgr, internalDataPath, relativePath);
+  if (destination.empty()) {
+    return {};
+  }
+  const auto manifestResult = atlantis::shader_system::loadShaderManifest(destination);
+  if (manifestResult.isErr()) {
+    ATLANTIS_LOG_ERROR("extractShaderManifest(): packaged shader manifest {} does not parse", relativePath);
+    return {};
+  }
+  const std::size_t slash = relativePath.rfind('/');
+  const std::string shaderDirectory = slash == std::string::npos ? std::string() : relativePath.substr(0, slash + 1);
+  std::set<std::string> uniqueFiles;
+  for (const auto* entry : manifestResult.value().entriesInGroup("android")) {
+    uniqueFiles.insert(entry->vertexSpirv);
+    uniqueFiles.insert(entry->vertexReflection);
+    uniqueFiles.insert(entry->fragmentSpirv);
+    uniqueFiles.insert(entry->fragmentReflection);
+  }
+  bool ok = true;
+  for (const std::string& file : uniqueFiles) {
+    if (extractAsset(mgr, internalDataPath, shaderDirectory + file).empty()) {
+      ok = false;
+    }
+  }
+  return ok ? destination : std::string{};
 }
 
 }  // namespace atlantis::runtime::android_detail

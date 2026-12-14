@@ -54,6 +54,7 @@ using atlantis::shader_system::viewportOverlayExpectedDescriptorContract;
 using atlantis::shader_system::skyExpectedDescriptorContract;
 using atlantis::shader_system::PushConstantRange;
 using atlantis::shader_system::texturedMaterialExpectedDescriptorContract;
+using atlantis::shader_system::loadReflectionMetadata;
 using atlantis::shader_system::ReflectionMetadata;
 using atlantis::shader_system::saveReflectionMetadata;
 using atlantis::shader_system::ShaderStage;
@@ -104,6 +105,7 @@ void logDiagnostics(const std::string& toolLabel, const std::string& diagnostics
   compileRequest.stage = stageArg;
   compileRequest.spirvOutputPath = tempDir / (stageFileTag + ".spv");
   compileRequest.reflectionJsonOutputPath = tempDir / (stageFileTag + ".slang_raw.json");
+  compileRequest.defines = request.defines;
 
   const auto argv = buildSlangcArgv(request.slangcPath, compileRequest);
   auto launchResult = launchProcess(request.slangcPath, argv);
@@ -151,16 +153,6 @@ void logDiagnostics(const std::string& toolLabel, const std::string& diagnostics
 // always fail for a stage that legitimately declares fewer bindings.
 // The fix is narrow: filter `expected` down to just the entries whose
 // own `.stage` matches the stage being validated before comparing.
-[[nodiscard]] std::string_view specularDiagnosticBaseContract(std::string_view contract) {
-  constexpr std::string_view suffix = "-without-specular";
-  if (!contract.ends_with(suffix)) return {};
-  contract.remove_suffix(suffix.size());
-  constexpr std::array allowed{std::string_view("pbr-ibl"), std::string_view("pbr-ibl-normal-map"),
-      std::string_view("pbr-ibl-occlusion"), std::string_view("pbr-ibl-occlusion-packed"),
-      std::string_view("pbr-ibl-normal-map-occlusion"), std::string_view("pbr-ibl-normal-map-occlusion-packed")};
-  return std::ranges::find(allowed, contract) != allowed.end() ? contract : std::string_view{};
-}
-
 [[nodiscard]] bool validateDescriptorContractForStage(const ReflectionMetadata& metadata, ShaderStage stage,
                                                         std::string_view requestedContract) {
   if (requestedContract.starts_with("ssgi:")) requestedContract.remove_prefix(5);
@@ -175,8 +167,7 @@ void logDiagnostics(const std::string& toolLabel, const std::string& diagnostics
   constexpr std::string_view planarPrefix = "planar-reflection:";
   const bool planar = requestedContract.starts_with(planarPrefix);
   if (planar) requestedContract.remove_prefix(planarPrefix.size());
-  const auto base = specularDiagnosticBaseContract(requestedContract);
-  const auto expectedContract = base.empty() ? requestedContract : base;
+  const auto expectedContract = requestedContract;
   std::vector<DescriptorBinding> fullContract;
   if (expectedContract.starts_with("deferred-records-") || expectedContract.starts_with("deferred-resolve-") ||
       expectedContract.starts_with("deferred-ssgi-")) {
@@ -305,13 +296,6 @@ void logDiagnostics(const std::string& toolLabel, const std::string& diagnostics
     fullContract.push_back({.set = 0, .binding = nextBinding,
         .type = atlantis::shader_system::DescriptorType::Sampler, .stage = ShaderStage::Fragment});
   }
-  if (!base.empty()) {
-    // The isolated pipeline keeps the production layout but this fragment
-    // variant never reads the prefiltered cubemap or the DFG texture.
-    std::erase_if(fullContract, [](const DescriptorBinding& binding) {
-      return binding.stage == ShaderStage::Fragment && (binding.binding == 2 || binding.binding == 3);
-    });
-  }
   std::vector<DescriptorBinding> scoped;
   std::copy_if(fullContract.begin(), fullContract.end(), std::back_inserter(scoped),
                [stage](const DescriptorBinding& binding) { return binding.stage == stage; });
@@ -320,6 +304,54 @@ void logDiagnostics(const std::string& toolLabel, const std::string& diagnostics
   if (result.isErr()) {
     std::cerr << "atlantis_shader_compiler: descriptor contract validation failed for entry point '"
               << metadata.entryPointName << "'\n";
+    return false;
+  }
+  return true;
+}
+
+[[nodiscard]] bool validateExplicitDescriptorContract(const ReflectionMetadata& metadata, ShaderStage stage,
+                                                      const ExplicitShaderContract& contract) {
+  std::vector<DescriptorBinding> fullContract;
+  if (contract.uniformStages == UniformStages::Vertex || contract.uniformStages == UniformStages::VertexAndFragment) {
+    fullContract.push_back({.set = 0,
+                            .binding = 0,
+                            .type = atlantis::shader_system::DescriptorType::UniformBuffer,
+                            .stage = ShaderStage::Vertex});
+  }
+  if (contract.uniformStages == UniformStages::Fragment || contract.uniformStages == UniformStages::VertexAndFragment) {
+    fullContract.push_back({.set = 0,
+                            .binding = 0,
+                            .type = atlantis::shader_system::DescriptorType::UniformBuffer,
+                            .stage = ShaderStage::Fragment});
+  }
+  const std::uint32_t firstSampler = contract.uniformStages == UniformStages::None ? 0U : 1U;
+  for (std::uint32_t i = 0; i < contract.samplerCount; ++i) {
+    fullContract.push_back({.set = 0,
+                            .binding = firstSampler + i,
+                            .type = atlantis::shader_system::DescriptorType::Sampler,
+                            .stage = ShaderStage::Fragment});
+  }
+  std::vector<DescriptorBinding> scoped;
+  std::copy_if(fullContract.begin(), fullContract.end(), std::back_inserter(scoped),
+               [stage](const DescriptorBinding& binding) { return binding.stage == stage; });
+  const auto result = validateDescriptorContract(metadata, scoped);
+  if (result.isErr()) {
+    std::cerr << "atlantis_shader_compiler: explicit descriptor contract validation failed for entry point '"
+              << metadata.entryPointName << "'\n";
+    return false;
+  }
+  return true;
+}
+
+[[nodiscard]] bool validateExplicitPushConstants(const ReflectionMetadata& metadata, ShaderStage stage,
+                                                 std::uint32_t expectedSizeBytes) {
+  std::vector<PushConstantRange> expected;
+  if (expectedSizeBytes > 0) {
+    expected.push_back(PushConstantRange{.offsetBytes = 0, .sizeBytes = expectedSizeBytes, .stage = stage});
+  }
+  if (metadata.pushConstantRanges != expected) {
+    std::cerr << "atlantis_shader_compiler: explicit push-constant layout mismatch (expected " << expectedSizeBytes
+              << " bytes)\n";
     return false;
   }
   return true;
@@ -576,14 +608,58 @@ void logDiagnostics(const std::string& toolLabel, const std::string& diagnostics
   return !stampRenameError;
 }
 
+[[nodiscard]] bool publishFragmentOnlyArtifacts(const CompileAndValidateRequest& request,
+                                                const std::filesystem::path& tempDir,
+                                                const StageResult& fragmentResult) {
+  const std::string name = request.stampPath.filename().stem().string();
+  const std::filesystem::path fragSpirvFinal = request.outputDir / (name + ".frag.spv");
+  const std::filesystem::path fragReflFinal = request.outputDir / (name + ".frag.refl.json");
+
+  const std::filesystem::path tempFragRefl = tempDir / "frag.refl.json";
+  if (saveReflectionMetadata(fragmentResult.metadata, tempFragRefl).isErr()) {
+    std::cerr << "atlantis_shader_compiler: failed to write fragment reflection metadata to temp dir\n";
+    std::filesystem::remove_all(tempDir);
+    return false;
+  }
+
+  const std::vector<std::pair<std::filesystem::path, std::filesystem::path>> renames = {
+      {fragmentResult.tempSpirvPath, fragSpirvFinal},
+      {tempFragRefl, fragReflFinal},
+  };
+  std::vector<std::filesystem::path> published;
+  for (const auto& [from, to] : renames) {
+    std::error_code renameError;
+    std::filesystem::rename(from, to, renameError);
+    if (renameError) {
+      std::cerr << "atlantis_shader_compiler: failed to publish artifact " << to.string() << "\n";
+      for (const auto& alreadyPublished : published) {
+        std::error_code removeError;
+        std::filesystem::remove(alreadyPublished, removeError);
+      }
+      std::filesystem::remove_all(tempDir);
+      return false;
+    }
+    published.push_back(to);
+  }
+
+  const std::filesystem::path tempStamp = tempDir / "stamp.tmp";
+  {
+    std::ofstream stampFile(tempStamp, std::ios::binary | std::ios::trunc);
+    stampFile << "sdkProvenance: " << fragmentResult.metadata.sdkProvenance << "\n";
+    if (!stampFile.good()) {
+      std::filesystem::remove_all(tempDir);
+      return false;
+    }
+  }
+  std::error_code stampRenameError;
+  std::filesystem::rename(tempStamp, request.stampPath, stampRenameError);
+  std::filesystem::remove_all(tempDir);
+  return !stampRenameError;
+}
+
 }  // namespace
 
 int compileAndValidate(const CompileAndValidateRequest& request) {
-  // 14a: delete any pre-existing stamp first, defensively -- CMake
-  // itself would not have invoked this command unless the stamp was
-  // already missing/stale, but this is a cheap, explicit belt-and-
-  // suspenders guarantee against a prior run's stamp being mistaken
-  // for "still current" if anything below fails partway.
   std::error_code removeStampError;
   std::filesystem::remove(request.stampPath, removeStampError);
 
@@ -593,89 +669,120 @@ int compileAndValidate(const CompileAndValidateRequest& request) {
   const auto sdkProvenance = atlantis::shader_system::describeSdkProvenance(request.slangcPath);
   const std::string sdkProvenanceText = sdkProvenance.value_or(std::string("unknown"));
 
-  auto vertexResult =
-      compileStage(request, tempDir, request.vertexEntry, ShaderStage::Vertex, sdkProvenanceText);
+  const bool fragmentOnly = !request.vertexReflectionPath.empty();
+  std::optional<StageResult> vertexResult;
+  std::optional<ReflectionMetadata> loadedVertexMetadata;
+  if (fragmentOnly) {
+    auto loaded = loadReflectionMetadata(request.vertexReflectionPath);
+    if (loaded.isErr()) {
+      std::cerr << "atlantis_shader_compiler: failed to load base vertex reflection '"
+                << request.vertexReflectionPath.string() << "'\n";
+      std::filesystem::remove_all(tempDir);
+      return 1;
+    }
+    loadedVertexMetadata = std::move(loaded.value());
+  } else {
+    vertexResult = compileStage(request, tempDir, request.vertexEntry, ShaderStage::Vertex, sdkProvenanceText);
+  }
   auto fragmentResult =
       compileStage(request, tempDir, request.fragmentEntry, ShaderStage::Fragment, sdkProvenanceText);
-  if (!vertexResult.has_value() || !fragmentResult.has_value()) {
+  if ((!fragmentOnly && !vertexResult.has_value()) || !fragmentResult.has_value()) {
     std::filesystem::remove_all(tempDir);
     return 1;
   }
 
-  std::string_view originalContract = request.expectedContract;
-  if (originalContract.starts_with("ssgi:")) originalContract.remove_prefix(5);
-  constexpr std::string_view passthrough = "deferred-passthrough:";
-  if (originalContract.starts_with(passthrough)) originalContract.remove_prefix(passthrough.size());
-  constexpr std::string_view screenAoPrefix = "screen-ao:";
-  if (originalContract.starts_with(screenAoPrefix)) originalContract.remove_prefix(screenAoPrefix.size());
-  constexpr std::string_view localShadowPrefix = "local-shadow:";
-  if (originalContract.starts_with(localShadowPrefix)) originalContract.remove_prefix(localShadowPrefix.size());
-  constexpr std::string_view planarPrefix = "planar-reflection:";
-  if (originalContract.starts_with(planarPrefix)) originalContract.remove_prefix(planarPrefix.size());
-  const auto specularBase = specularDiagnosticBaseContract(originalContract);
-  const std::string layoutContract(specularBase.empty() ? originalContract : specularBase);
-  bool validationOk =
-      validateDescriptorContractForStage(vertexResult->metadata, ShaderStage::Vertex, request.expectedContract) &&
-      validateDescriptorContractForStage(fragmentResult->metadata, ShaderStage::Fragment, request.expectedContract) &&
-      validatePushConstantsForVertexStage(vertexResult->metadata, layoutContract) &&
-      validateUniqueVertexInputLocations(vertexResult->metadata) &&
-      validateCrossStageInterface(vertexResult->metadata, fragmentResult->metadata);
-  if (validationOk && (layoutContract.starts_with("deferred-records-") || layoutContract.starts_with("deferred-resolve-") ||
-                        layoutContract.starts_with("deferred-ssgi-"))) {
-    const auto size = layoutContract.starts_with("deferred-ssgi-") ? 48U :
-        layoutContract.starts_with("deferred-records-") ? 112U : 80U;
-    validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, size);
-  } else if (validationOk && (!specularBase.empty() || layoutContract == "pbr-direct-lit" || layoutContract == "pbr-ibl" ||
-                       layoutContract == "pbr-ibl-occlusion" ||
-                       layoutContract == "pbr-ibl-occlusion-packed" ||
-                       layoutContract == "pbr-ibl-normal-map-occlusion" ||
-                       layoutContract == "pbr-ibl-normal-map-occlusion-packed" ||
-                       layoutContract == "pbr-direct-lit-metallic-roughness" ||
-                       layoutContract == "pbr-direct-lit-normal-map-metallic-roughness" ||
-                       layoutContract == "pbr-direct-lit-normal-map" ||
-                       layoutContract == "pbr-ibl-normal-map" ||
-                       layoutContract == "pbr-clearcoat-ibl" ||
-                       layoutContract == "pbr-clearcoat-ibl-normal-map" ||
-                       layoutContract == "pbr-anisotropic-ibl" ||
-                       layoutContract == "pbr-anisotropic-ibl-normal-map")) {
-    // Plan 0041 Milestone 2: 96 -> 112 with emissiveFactor -- the fragment
-    // stage reads it, so this second, fragment-stage copy of the size moves
-    // with validatePushConstantsForVertexStage()'s own.
-    validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 112);
-  } else if (validationOk && (layoutContract == "pbr-sheen-ibl" ||
-                              layoutContract == "pbr-sheen-ibl-normal-map")) {
-    // Plan 0035 Milestone 3 (ADR-0081 D-3/D-4): 112 bytes, not 96 -- see
-    // validatePushConstantsForVertexStage()'s own identical comment. Plan
-    // 0041 Milestone 2: 112 -> 128, exactly the 128-byte guarantee.
-    validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 128);
-  } else if (validationOk && (layoutContract == "output-transform-unorm" ||
-                              layoutContract == "output-transform-srgb")) {
-    validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 4);
-  } else if (validationOk && layoutContract == "taa_resolve") {
-    validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 112);
-  } else if (validationOk && (layoutContract == "ssgi_trace" || layoutContract == "ssgi_compose")) {
-    validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 48);
-  } else if (validationOk && (layoutContract == "ambient_occlusion" || layoutContract == "ambient_occlusion_resolve" ||
-                              layoutContract == "depth_of_field")) {
-    validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 32);
-  } else if (validationOk && (layoutContract == "look_lut" || layoutContract == "shadow_look_lut")) {
-    validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, layoutContract == "look_lut" ? 8 : 20);
-  } else if (validationOk && layoutContract == "shadow-grade-output") {
-    validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 16);
-  } else if (validationOk && layoutContract == "editor-ui") {
-    // Plan 0056 P5: the fragment stage reads the texture slot from the same block.
-    validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 16);
-  } else if (validationOk && layoutContract == "selection-outline") {
-    // Plan 0066 P3: the fragment stage reads the colour and the extent from the same block.
-    validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 32);
+  const ReflectionMetadata& vertexMeta = fragmentOnly ? *loadedVertexMetadata : vertexResult->metadata;
+  bool validationOk = true;
+
+  if (request.explicitContract.has_value()) {
+    const ExplicitShaderContract& contract = *request.explicitContract;
+    if (!fragmentOnly) {
+      validationOk = validateExplicitDescriptorContract(vertexMeta, ShaderStage::Vertex, contract) &&
+                     validateExplicitPushConstants(vertexMeta, ShaderStage::Vertex, contract.vertexPushConstantBytes) &&
+                     validateUniqueVertexInputLocations(vertexMeta);
+    }
+    if (validationOk) {
+      validationOk = validateExplicitDescriptorContract(fragmentResult->metadata, ShaderStage::Fragment, contract) &&
+                     validateCrossStageInterface(vertexMeta, fragmentResult->metadata);
+    }
+    if (validationOk && contract.validateFragmentPushConstants) {
+      validationOk = validateExplicitPushConstants(fragmentResult->metadata, ShaderStage::Fragment,
+                                                   contract.fragmentPushConstantBytes);
+    }
+  } else {
+    std::string_view originalContract = request.expectedContract;
+    if (originalContract.starts_with("ssgi:")) originalContract.remove_prefix(5);
+    constexpr std::string_view passthrough = "deferred-passthrough:";
+    if (originalContract.starts_with(passthrough)) originalContract.remove_prefix(passthrough.size());
+    constexpr std::string_view screenAoPrefix = "screen-ao:";
+    if (originalContract.starts_with(screenAoPrefix)) originalContract.remove_prefix(screenAoPrefix.size());
+    constexpr std::string_view localShadowPrefix = "local-shadow:";
+    if (originalContract.starts_with(localShadowPrefix)) originalContract.remove_prefix(localShadowPrefix.size());
+    constexpr std::string_view planarPrefix = "planar-reflection:";
+    if (originalContract.starts_with(planarPrefix)) originalContract.remove_prefix(planarPrefix.size());
+    const std::string layoutContract(originalContract);
+    if (!fragmentOnly) {
+      validationOk =
+          validateDescriptorContractForStage(vertexMeta, ShaderStage::Vertex, request.expectedContract) &&
+          validatePushConstantsForVertexStage(vertexMeta, layoutContract) &&
+          validateUniqueVertexInputLocations(vertexMeta);
+    }
+    if (validationOk) {
+      validationOk =
+          validateDescriptorContractForStage(fragmentResult->metadata, ShaderStage::Fragment, request.expectedContract) &&
+          validateCrossStageInterface(vertexMeta, fragmentResult->metadata);
+    }
+    if (validationOk &&
+        (layoutContract.starts_with("deferred-records-") || layoutContract.starts_with("deferred-resolve-") ||
+         layoutContract.starts_with("deferred-ssgi-"))) {
+      const auto size = layoutContract.starts_with("deferred-ssgi-")
+                            ? 48U
+                            : (layoutContract.starts_with("deferred-records-") ? 112U : 80U);
+      validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, size);
+    } else if (validationOk &&
+               (layoutContract == "pbr-direct-lit" || layoutContract == "pbr-ibl" ||
+                layoutContract == "pbr-ibl-occlusion" || layoutContract == "pbr-ibl-occlusion-packed" ||
+                layoutContract == "pbr-ibl-normal-map-occlusion" ||
+                layoutContract == "pbr-ibl-normal-map-occlusion-packed" ||
+                layoutContract == "pbr-direct-lit-metallic-roughness" ||
+                layoutContract == "pbr-direct-lit-normal-map-metallic-roughness" ||
+                layoutContract == "pbr-direct-lit-normal-map" || layoutContract == "pbr-ibl-normal-map" ||
+                layoutContract == "pbr-clearcoat-ibl" || layoutContract == "pbr-clearcoat-ibl-normal-map" ||
+                layoutContract == "pbr-anisotropic-ibl" || layoutContract == "pbr-anisotropic-ibl-normal-map")) {
+      validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 112);
+    } else if (validationOk &&
+               (layoutContract == "pbr-sheen-ibl" || layoutContract == "pbr-sheen-ibl-normal-map")) {
+      validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 128);
+    } else if (validationOk &&
+               (layoutContract == "output-transform-unorm" || layoutContract == "output-transform-srgb")) {
+      validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 4);
+    } else if (validationOk && layoutContract == "taa_resolve") {
+      validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 112);
+    } else if (validationOk && (layoutContract == "ssgi_trace" || layoutContract == "ssgi_compose")) {
+      validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 48);
+    } else if (validationOk &&
+               (layoutContract == "ambient_occlusion" || layoutContract == "ambient_occlusion_resolve" ||
+                layoutContract == "depth_of_field")) {
+      validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 32);
+    } else if (validationOk && (layoutContract == "look_lut" || layoutContract == "shadow_look_lut")) {
+      validationOk =
+          validatePushConstantsForFragmentStage(fragmentResult->metadata, layoutContract == "look_lut" ? 8 : 20);
+    } else if (validationOk && layoutContract == "shadow-grade-output") {
+      validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 16);
+    } else if (validationOk && layoutContract == "editor-ui") {
+      validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 16);
+    } else if (validationOk && layoutContract == "selection-outline") {
+      validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 32);
+    }
   }
   if (!validationOk) {
     std::filesystem::remove_all(tempDir);
     return 1;
   }
 
-  if (!publishArtifacts(request, tempDir, *vertexResult, *fragmentResult)) return 1;
-  return 0;
+  const bool published = fragmentOnly ? publishFragmentOnlyArtifacts(request, tempDir, *fragmentResult)
+                                      : publishArtifacts(request, tempDir, *vertexResult, *fragmentResult);
+  return published ? 0 : 1;
 }
 
 }  // namespace atlantis::tools::shader_compiler

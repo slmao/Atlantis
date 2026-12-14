@@ -56,6 +56,16 @@ struct ShaderPairBlob {
   [[nodiscard]] bool populated() const noexcept { return !vertexSpirv.empty() && !fragmentSpirv.empty(); }
 };
 
+// Spec 0197 / ADR 0238 D3: ShaderSystem-free table of logical shader ID -> resolved SPIR-V paths.
+// Populated by the composition root (e.g. Atlantis Runtime) from ShaderManifest so Atlantis Renderer
+// remains strictly Core + RHI + RenderGraph only.
+struct ShaderArtifactPaths {
+  std::filesystem::path vertexSpirv;
+  std::filesystem::path fragmentSpirv;
+};
+
+using ShaderArtifactTable = std::unordered_map<std::string, ShaderArtifactPaths>;
+
 struct RenderPipelineShaderSet {
   ShaderPairBlob minimalMesh;
   ShaderPairBlob unlitTextured;
@@ -90,14 +100,24 @@ struct RenderPipelineShaderSet {
   std::optional<ShaderPairBlob> bloomUpsample;
   std::optional<ShaderPairBlob> bloomComposite;
 
-  // Parent directory contains ambient_occlusion/, temporal_antialiasing/,
-  // depth_of_field/, screen_space_diffuse_gi/, planar_reflection/, shadow_cast/.
+  // Logical-ID -> SPIR-V artifact table populated from ShaderManifest (Spec 0197 / ADR 0238).
+  ShaderArtifactTable artifacts;
+
+  // Legacy path fields retained for test compatibility when artifacts is not populated.
   std::filesystem::path localShadowShaderDirectory;
-  // Empty on platforms without Deferred shader packages (declines with reason="platform").
   std::filesystem::path deferredShaderDirectory;
 
   // Caller-defined main camera uniform buffer byte size (used to allocate planar mirror/receiver UBOs).
   std::size_t cameraUniformBufferBytes = 0;
+
+  [[nodiscard]] const ShaderArtifactPaths* findArtifact(std::string_view id) const noexcept {
+    if (const auto it = artifacts.find(std::string(id)); it != artifacts.end()) return &it->second;
+    return nullptr;
+  }
+
+  [[nodiscard]] bool hasDeferredShaders() const noexcept {
+    return findArtifact("deferred/resolve_0") != nullptr || !deferredShaderDirectory.empty();
+  }
 };
 
 struct ViewCameraState {
@@ -620,11 +640,9 @@ class SceneRenderPipeline {
  private:
   SceneRenderPipeline(rhi::Device& device, RenderPipelineShaderSet shaders) noexcept;
 
-  [[nodiscard]] std::unique_ptr<rhi::Pipeline> createFullscreenHdrPipeline(const std::filesystem::path& base,
-                                                                           std::string_view name,
-                                                                           std::uint32_t textureCount,
-                                                                           std::uint32_t pushBytes,
-                                                                           bool depthAttachment);
+  [[nodiscard]] std::unique_ptr<rhi::Pipeline> createFullscreenHdrPipeline(
+      std::string_view shaderId, std::string_view name, std::uint32_t textureCount, std::uint32_t pushBytes,
+      bool depthAttachment, std::span<const rhi::SpecializationConstant> fragmentSpecConstants = {});
 
   rhi::Device* device_ = nullptr;  // borrowed, never owned
   RenderPipelineShaderSet shaders_;

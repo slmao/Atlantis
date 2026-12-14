@@ -356,16 +356,11 @@ struct RuntimeSmokeTestAccess {
     CHECK_FALSE(app.liveView_.diffuseGi.images[0]);
   }
 
-  static void checkGiPipelineFallback(RuntimeApplication& app, const std::filesystem::path& temporary) {
-    namespace fs = std::filesystem;
-    const auto original = app.renderPipeline_->shaders().deferredShaderDirectory;
-    fs::create_directories(temporary);
-    for (const auto& file : fs::directory_iterator(original)) {
-      const auto name = file.path().filename();
-      if (file.path().extension() == ".spv" && !name.string().starts_with("deferred_ssgi_"))
-        fs::copy_file(file.path(), temporary / name);
-    }
-    app.renderPipeline_->shaders().deferredShaderDirectory = temporary;
+  static void checkGiPipelineFallback(RuntimeApplication& app, const std::filesystem::path&) {
+    const auto original = app.renderPipeline_->shaders().artifacts;
+    app.renderPipeline_->shaders().artifacts.erase("deferred/ssgi_trace");
+    app.renderPipeline_->shaders().artifacts.erase("deferred/ssgi_compose");
+    app.renderPipeline_->shaders().artifacts.erase("deferred/ssgi_compose_ao");
     setDiffuseGiCamera(app, true);
     const auto pose = enableTemporalCamera(app);
     app.setControlViewportCamera(pose);
@@ -378,7 +373,7 @@ struct RuntimeSmokeTestAccess {
     CHECK_FALSE(app.liveView_.diffuseGi.images[0]);
     CHECK(app.liveView_.temporal.valid);
     CHECK_FALSE(app.liveView_.temporal.diffuseGi);
-    app.renderPipeline_->shaders().deferredShaderDirectory = original;
+    app.renderPipeline_->shaders().artifacts = original;
     ++app.sceneGeneration_;
     app.runFrame();
     REQUIRE(app.shouldContinue());
@@ -538,8 +533,8 @@ struct RuntimeSmokeTestAccess {
     }
     if (requestDof) {
       auto gather = std::move(app.renderPipeline_->depthOfFieldGatherPipeline());
-      const auto shaderDirectory = app.renderPipeline_->shaders().localShadowShaderDirectory;
-      app.renderPipeline_->shaders().localShadowShaderDirectory = shaderDirectory / "withheld" / "local_shadow";
+      const auto savedArtifacts = app.renderPipeline_->shaders().artifacts;
+      app.renderPipeline_->shaders().artifacts.erase("depth_of_field");
       ++app.sceneGeneration_;
       CHECK_FALSE(app.renderPipeline_->prepareDeferredLive(app.liveView_, makeEffects(cameraSettings), extent, items, 0,
                                                            false, false, camState, app.sceneGeneration_, fatalRestore));
@@ -549,7 +544,7 @@ struct RuntimeSmokeTestAccess {
       CHECK_FALSE(app.fallbackMaterial_->deferredPipeline());
       REQUIRE(app.liveView_.depthTexture->isSampleable());
       CHECK(app.liveView_.deferredFallbackDepthBytes > 0);
-      app.renderPipeline_->shaders().localShadowShaderDirectory = shaderDirectory;
+      app.renderPipeline_->shaders().artifacts = savedArtifacts;
       app.renderPipeline_->depthOfFieldGatherPipeline() = std::move(gather);
       ++app.sceneGeneration_;
       REQUIRE(app.renderPipeline_->prepareDeferredLive(app.liveView_, makeEffects(cameraSettings), extent, items, 0,

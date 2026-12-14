@@ -51,6 +51,7 @@
 #include <vector>
 
 #include "scene_picking.h"
+#include "shader_manifest_bootstrap.h"
 
 // Plan 0013 Section D5: this file's own helpers (Vertex schema,
 // loadSpirvFile(), the camera math) are duplicated -- not shared --
@@ -348,6 +349,11 @@ std::optional<renderer::ShaderPairBlob> loadFullscreenShaderPair(const std::stri
 std::optional<RuntimeApplication::RenderLookBloomPipelines>
 RuntimeApplication::createRenderLookBloomPipelines(const BootstrapConfig& config) {
   if (!renderPipeline_) return std::nullopt;
+  const auto& shaders = renderPipeline_->shaders();
+  if (shaders.bloomDownsample && shaders.bloomUpsample && shaders.bloomComposite) {
+    return renderPipeline_->createBloomPipelinesFromBlobs(*shaders.bloomDownsample, *shaders.bloomUpsample,
+                                                          *shaders.bloomComposite, true);
+  }
   const auto down = loadFullscreenShaderPair(config.bloomDownsampleVertexShaderSpirvPath,
       config.bloomDownsampleVertexShaderReflectionPath, config.bloomDownsampleFragmentShaderSpirvPath);
   const auto up = loadFullscreenShaderPair(config.bloomUpsampleVertexShaderSpirvPath,
@@ -370,9 +376,13 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
   renderPathRequest_ = config.renderPath;
   renderer::RenderPipelineShaderSet shaderSet{};
   shaderSet.cameraUniformBufferBytes = kCameraUniformBufferSizeBytes;
+  bool includeDeferred = false;
 #ifdef ATLANTIS_DEFERRED_FRAME
-  if (renderPathRequest_ == RenderPath::Deferred)
+  if (renderPathRequest_ == RenderPath::Deferred) {
     shaderSet.deferredShaderDirectory = config.deferredShaderDirectory;
+    includeDeferred =
+        config.deferredShaderDirectory.empty() || std::filesystem::exists(config.deferredShaderDirectory);
+  }
 #endif
 #ifdef ATLANTIS_OPAQUE_PROBE
   probeDeferred_ = config.probeDeferred;
@@ -444,6 +454,10 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
   }
 
   // Step 2: shader load (SPIR-V + reflection JSON) and VertexInputLayout resolution.
+  if (!detail::resolveBootstrapPathsFromManifest(config)) {
+    lifecycle_.markFailed();
+    return InitResult::Err(RuntimeInitError::ShaderLoadFailed);
+  }
   auto vertexSpirvOpt = loadSpirvFile(config.vertexShaderSpirvPath);
   auto fragmentSpirvOpt = loadSpirvFile(config.fragmentShaderSpirvPath);
   if (!vertexSpirvOpt.has_value() || !fragmentSpirvOpt.has_value()) {
@@ -1060,6 +1074,7 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
     lifecycle_.markFailed();
     return atlantis::Result<std::monostate, RuntimeInitError>::Err(RuntimeInitError::BloomConfigInvalid);
   }
+  detail::populateShaderArtifactTable(config, renderPipeline_->shaders(), includeDeferred);
 
   lifecycle_.markRunning();
   return atlantis::Result<std::monostate, RuntimeInitError>::Ok(std::monostate{});
