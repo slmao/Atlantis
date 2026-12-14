@@ -25,7 +25,6 @@
 #include <atlantis/schema.h>
 #include <atlantis/shader_system/reflection_loader.h>
 #include <atlantis/shader_system/rhi_integration/vertex_input_mapping.h>
-#include <atlantis/shader_system/shader_manifest.h>
 #include <atlantis/vulkan_backend/vulkan_backend.h>
 #include <atlantis/world/camera.h>
 #include <atlantis/world/ecs/world_components.h>
@@ -52,6 +51,7 @@
 #include <vector>
 
 #include "scene_picking.h"
+#include "shader_manifest_bootstrap.h"
 
 // Plan 0013 Section D5: this file's own helpers (Vertex schema,
 // loadSpirvFile(), the camera math) are duplicated -- not shared --
@@ -364,110 +364,6 @@ RuntimeApplication::createRenderLookBloomPipelines(const BootstrapConfig& config
   return renderPipeline_->createBloomPipelinesFromBlobs(*down, *up, *composite, true);
 }
 
-namespace {
-
-// Populates SceneRenderPipeline's ShaderSystem-free artifact table (and optionally unset legacy BootstrapConfig
-// shader path fields) from a loaded ShaderManifest (Spec 0197 / ADR 0238 D3).
-void applyShaderManifest(const shader_system::ShaderManifest& manifest, BootstrapConfig& config,
-                         renderer::RenderPipelineShaderSet& shaderSet, bool includeDeferred,
-                         bool populateLegacyConfigPaths) {
-  for (const auto& entry : manifest.entries) {
-    if (!includeDeferred && entry.id.rfind("deferred/", 0) == 0) continue;
-    const auto vSpv = manifest.resolveVertexSpirv(entry.id);
-    const auto fSpv = manifest.resolveFragmentSpirv(entry.id);
-    if (vSpv && fSpv) {
-      shaderSet.artifacts.emplace(entry.id, renderer::ShaderArtifactPaths{*vSpv, *fSpv});
-    }
-  }
-  if (!populateLegacyConfigPaths) return;
-
-  const auto fillPair = [&](std::string_view id, std::string& vSpv, std::string& vRefl, std::string& fSpv,
-                            std::string& fRefl) {
-    if (vSpv.empty()) {
-      if (const auto p = manifest.resolveVertexSpirv(id)) vSpv = p->generic_string();
-    }
-    if (vRefl.empty()) {
-      if (const auto p = manifest.resolveVertexReflection(id)) vRefl = p->generic_string();
-    }
-    if (fSpv.empty()) {
-      if (const auto p = manifest.resolveFragmentSpirv(id)) fSpv = p->generic_string();
-    }
-    if (fRefl.empty()) {
-      if (const auto p = manifest.resolveFragmentReflection(id)) fRefl = p->generic_string();
-    }
-  };
-  const auto fillFrag = [&](std::string_view id, std::string& fSpv) {
-    if (fSpv.empty()) {
-      if (const auto p = manifest.resolveFragmentSpirv(id)) fSpv = p->generic_string();
-    }
-  };
-
-  fillPair("minimal_mesh", config.vertexShaderSpirvPath, config.vertexShaderReflectionPath,
-           config.fragmentShaderSpirvPath, config.fragmentShaderReflectionPath);
-  fillPair("textured_quad", config.unlitTexturedVertexShaderSpirvPath, config.unlitTexturedVertexShaderReflectionPath,
-           config.unlitTexturedFragmentShaderSpirvPath, config.unlitTexturedFragmentShaderReflectionPath);
-  fillPair("lit_textured", config.litTexturedVertexShaderSpirvPath, config.litTexturedVertexShaderReflectionPath,
-           config.litTexturedFragmentShaderSpirvPath, config.litTexturedFragmentShaderReflectionPath);
-  fillPair("pbr_direct_lit", config.pbrDirectLitVertexShaderSpirvPath, config.pbrDirectLitVertexShaderReflectionPath,
-           config.pbrDirectLitFragmentShaderSpirvPath, config.pbrDirectLitFragmentShaderReflectionPath);
-  fillPair("pbr_direct_lit_normal_map", config.pbrDirectLitNormalMapVertexShaderSpirvPath,
-           config.pbrDirectLitNormalMapVertexShaderReflectionPath, config.pbrDirectLitNormalMapFragmentShaderSpirvPath,
-           config.pbrDirectLitNormalMapFragmentShaderReflectionPath);
-  fillFrag("pbr_direct_lit_metallic_roughness", config.pbrDirectLitMetallicRoughnessFragmentShaderSpirvPath);
-  fillFrag("pbr_direct_lit_normal_map_metallic_roughness",
-           config.pbrDirectLitNormalMapMetallicRoughnessFragmentShaderSpirvPath);
-  fillPair("pbr_ibl", config.pbrIblVertexShaderSpirvPath, config.pbrIblVertexShaderReflectionPath,
-           config.pbrIblFragmentShaderSpirvPath, config.pbrIblFragmentShaderReflectionPath);
-  fillFrag("pbr_ibl_occlusion", config.pbrIblOcclusionFragmentShaderSpirvPath);
-  fillFrag("pbr_ibl_occlusion_packed", config.pbrIblOcclusionPackedFragmentShaderSpirvPath);
-  fillPair("pbr_ibl_normal_map", config.pbrIblNormalMapVertexShaderSpirvPath,
-           config.pbrIblNormalMapVertexShaderReflectionPath, config.pbrIblNormalMapFragmentShaderSpirvPath,
-           config.pbrIblNormalMapFragmentShaderReflectionPath);
-  fillFrag("pbr_ibl_normal_map_occlusion", config.pbrIblOcclusionNormalFragmentShaderSpirvPath);
-  fillFrag("pbr_ibl_normal_map_occlusion_packed", config.pbrIblOcclusionNormalPackedFragmentShaderSpirvPath);
-  fillPair("pbr_clearcoat_ibl", config.pbrClearcoatIblVertexShaderSpirvPath,
-           config.pbrClearcoatIblVertexShaderReflectionPath, config.pbrClearcoatIblFragmentShaderSpirvPath,
-           config.pbrClearcoatIblFragmentShaderReflectionPath);
-  fillPair("pbr_clearcoat_ibl_normal_map", config.pbrClearcoatIblNormalMapVertexShaderSpirvPath,
-           config.pbrClearcoatIblNormalMapVertexShaderReflectionPath,
-           config.pbrClearcoatIblNormalMapFragmentShaderSpirvPath,
-           config.pbrClearcoatIblNormalMapFragmentShaderReflectionPath);
-  fillPair("pbr_sheen_ibl", config.pbrSheenIblVertexShaderSpirvPath, config.pbrSheenIblVertexShaderReflectionPath,
-           config.pbrSheenIblFragmentShaderSpirvPath, config.pbrSheenIblFragmentShaderReflectionPath);
-  fillPair("pbr_sheen_ibl_normal_map", config.pbrSheenIblNormalMapVertexShaderSpirvPath,
-           config.pbrSheenIblNormalMapVertexShaderReflectionPath, config.pbrSheenIblNormalMapFragmentShaderSpirvPath,
-           config.pbrSheenIblNormalMapFragmentShaderReflectionPath);
-  fillPair("pbr_anisotropic_ibl", config.pbrAnisotropicIblVertexShaderSpirvPath,
-           config.pbrAnisotropicIblVertexShaderReflectionPath, config.pbrAnisotropicIblFragmentShaderSpirvPath,
-           config.pbrAnisotropicIblFragmentShaderReflectionPath);
-  fillPair("pbr_anisotropic_ibl_normal_map", config.pbrAnisotropicIblNormalMapVertexShaderSpirvPath,
-           config.pbrAnisotropicIblNormalMapVertexShaderReflectionPath,
-           config.pbrAnisotropicIblNormalMapFragmentShaderSpirvPath,
-           config.pbrAnisotropicIblNormalMapFragmentShaderReflectionPath);
-  fillPair("sky", config.skyVertexShaderSpirvPath, config.skyVertexShaderReflectionPath,
-           config.skyFragmentShaderSpirvPath, config.skyFragmentShaderReflectionPath);
-  fillPair("shadow_cast", config.shadowCastVertexShaderSpirvPath, config.shadowCastVertexShaderReflectionPath,
-           config.shadowCastFragmentShaderSpirvPath, config.shadowCastFragmentShaderReflectionPath);
-  fillPair("output_transform_unorm", config.outputTransformUnormVertexShaderSpirvPath,
-           config.outputTransformUnormVertexShaderReflectionPath, config.outputTransformUnormFragmentShaderSpirvPath,
-           config.outputTransformUnormFragmentShaderReflectionPath);
-  fillPair("output_transform_srgb", config.outputTransformSrgbVertexShaderSpirvPath,
-           config.outputTransformSrgbVertexShaderReflectionPath, config.outputTransformSrgbFragmentShaderSpirvPath,
-           config.outputTransformSrgbFragmentShaderReflectionPath);
-  fillFrag("output_transform_shadow_grade", config.shadowGradeUnormFragmentSpirvPath);
-  fillFrag("output_transform_shadow_grade", config.shadowGradeSrgbFragmentSpirvPath);
-  fillPair("bloom_downsample", config.bloomDownsampleVertexShaderSpirvPath,
-           config.bloomDownsampleVertexShaderReflectionPath, config.bloomDownsampleFragmentShaderSpirvPath,
-           config.bloomDownsampleFragmentShaderReflectionPath);
-  fillPair("bloom_upsample", config.bloomUpsampleVertexShaderSpirvPath, config.bloomUpsampleVertexShaderReflectionPath,
-           config.bloomUpsampleFragmentShaderSpirvPath, config.bloomUpsampleFragmentShaderReflectionPath);
-  fillPair("bloom_composite", config.bloomCompositeVertexShaderSpirvPath,
-           config.bloomCompositeVertexShaderReflectionPath, config.bloomCompositeFragmentShaderSpirvPath,
-           config.bloomCompositeFragmentShaderReflectionPath);
-}
-
-}  // namespace
-
 RuntimeApplication::RuntimeApplication(PlatformSession&& session) noexcept
     : platformSession_(std::move(session)) {}
 
@@ -488,25 +384,6 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
         config.deferredShaderDirectory.empty() || std::filesystem::exists(config.deferredShaderDirectory);
   }
 #endif
-  if (!config.shaderManifestPath.empty()) {
-    const auto manifestResult = shader_system::loadShaderManifest(config.shaderManifestPath);
-    if (manifestResult.isErr()) {
-      ATLANTIS_LOG_ERROR("loadShaderManifest() failed for {}", config.shaderManifestPath);
-      lifecycle_.markFailed();
-      return InitResult::Err(RuntimeInitError::ShaderLoadFailed);
-    }
-    applyShaderManifest(manifestResult.value(), config, shaderSet, includeDeferred, true);
-  } else if (!config.shadowCastVertexShaderSpirvPath.empty()) {
-    const auto siblingManifest =
-        std::filesystem::path(config.shadowCastVertexShaderSpirvPath).parent_path().parent_path() /
-        "shader_manifest.json";
-    if (std::filesystem::exists(siblingManifest)) {
-      if (const auto manifestResult = shader_system::loadShaderManifest(siblingManifest); manifestResult.isOk()) {
-        const bool legacyDeferred = includeDeferred && !config.deferredShaderDirectory.empty();
-        applyShaderManifest(manifestResult.value(), config, shaderSet, legacyDeferred, false);
-      }
-    }
-  }
 #ifdef ATLANTIS_OPAQUE_PROBE
   probeDeferred_ = config.probeDeferred;
   probeShaderDirectory_ = config.probeShaderDirectory;
@@ -577,6 +454,10 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
   }
 
   // Step 2: shader load (SPIR-V + reflection JSON) and VertexInputLayout resolution.
+  if (!detail::resolveBootstrapPathsFromManifest(config)) {
+    lifecycle_.markFailed();
+    return InitResult::Err(RuntimeInitError::ShaderLoadFailed);
+  }
   auto vertexSpirvOpt = loadSpirvFile(config.vertexShaderSpirvPath);
   auto fragmentSpirvOpt = loadSpirvFile(config.fragmentShaderSpirvPath);
   if (!vertexSpirvOpt.has_value() || !fragmentSpirvOpt.has_value()) {
@@ -1193,6 +1074,7 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
     lifecycle_.markFailed();
     return atlantis::Result<std::monostate, RuntimeInitError>::Err(RuntimeInitError::BloomConfigInvalid);
   }
+  detail::populateShaderArtifactTable(config, renderPipeline_->shaders(), includeDeferred);
 
   lifecycle_.markRunning();
   return atlantis::Result<std::monostate, RuntimeInitError>::Ok(std::monostate{});
