@@ -1,0 +1,660 @@
+#pragma once
+
+#include <atlantis/renderer/bloom.h>
+#include <atlantis/renderer/deferred_frame.h>
+#include <atlantis/renderer/draw_item.h>
+#include <atlantis/renderer/environment_lighting.h>
+#include <atlantis/renderer/material.h>
+#include <atlantis/renderer/planar_reflection.h>
+#include <atlantis/renderer/renderer.h>
+#include <atlantis/result.h>
+#include <atlantis/rhi/buffer.h>
+#include <atlantis/rhi/command_list.h>
+#include <atlantis/rhi/device.h>
+#include <atlantis/rhi/hdr_color_target.h>
+#include <atlantis/rhi/offscreen_target.h>
+#include <atlantis/rhi/pipeline.h>
+#include <atlantis/rhi/render_target.h>
+#include <atlantis/rhi/sampled_texture.h>
+#include <atlantis/rhi/sampler.h>
+#include <atlantis/rhi/shadow_map.h>
+#include <atlantis/rhi/texture.h>
+#include <atlantis/rhi/types.h>
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <map>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace atlantis::renderer {
+
+// Spec 0196 / ADR 0237: Deferred & planar VRAM budgets (preserving ADRs 0223-0230 verbatim).
+inline constexpr std::uint64_t kDeferredSettledBudget = 72ULL * 1024 * 1024;
+inline constexpr std::uint64_t kDeferredPeakBudget = 144ULL * 1024 * 1024;
+inline constexpr std::uint64_t kDeferredTemporalBudget = 34ULL * 1024 * 1024;
+inline constexpr std::uint64_t kDeferredDofBudget = 17ULL * 1024 * 1024;
+inline constexpr std::uint64_t kDeferredGiBudget = 22ULL * 1024 * 1024;
+inline constexpr std::uint64_t kDeferredExtendedPeakBudget = 152ULL * 1024 * 1024;
+inline constexpr std::uint64_t kPlanarContextBudget = 8ULL * 1024 * 1024;
+
+// Caller-supplied compiled SPIR-V + reflected vertex input layout.
+// Keeps Atlantis Renderer free of ShaderSystem and BootstrapConfig dependencies (ADR 0237 D3).
+struct ShaderPairBlob {
+  rhi::VertexInputLayout layout{};
+  std::vector<std::uint32_t> vertexSpirv;
+  std::vector<std::uint32_t> fragmentSpirv;
+
+  [[nodiscard]] bool populated() const noexcept { return !vertexSpirv.empty() && !fragmentSpirv.empty(); }
+};
+
+struct RenderPipelineShaderSet {
+  ShaderPairBlob minimalMesh;
+  ShaderPairBlob unlitTextured;
+  ShaderPairBlob litTextured;
+  ShaderPairBlob pbrDirectLit;
+  ShaderPairBlob pbrIbl;
+  ShaderPairBlob pbrDirectLitNormalMap;
+  ShaderPairBlob pbrIblNormalMap;
+  ShaderPairBlob pbrClearcoatIbl;
+  ShaderPairBlob pbrClearcoatIblNormalMap;
+  ShaderPairBlob pbrSheenIbl;
+  ShaderPairBlob pbrSheenIblNormalMap;
+  ShaderPairBlob pbrAnisotropicIbl;
+  ShaderPairBlob pbrAnisotropicIblNormalMap;
+
+  std::vector<std::uint32_t> packedFragmentSpirv;
+  std::vector<std::uint32_t> packedNormalFragmentSpirv;
+  std::vector<std::uint32_t> occlusionFragmentSpirv;
+  std::vector<std::uint32_t> occlusionPackedFragmentSpirv;
+  std::vector<std::uint32_t> occlusionNormalFragmentSpirv;
+  std::vector<std::uint32_t> occlusionNormalPackedFragmentSpirv;
+
+  ShaderPairBlob sky;
+  ShaderPairBlob shadowCast;
+  ShaderPairBlob outputTransformUnorm;
+  ShaderPairBlob outputTransformSrgb;
+
+  std::string shadowGradeUnormFragmentSpirvPath;
+  std::string shadowGradeSrgbFragmentSpirvPath;
+
+  std::optional<ShaderPairBlob> bloomDownsample;
+  std::optional<ShaderPairBlob> bloomUpsample;
+  std::optional<ShaderPairBlob> bloomComposite;
+
+  // Parent directory contains ambient_occlusion/, temporal_antialiasing/,
+  // depth_of_field/, screen_space_diffuse_gi/, planar_reflection/, shadow_cast/.
+  std::filesystem::path localShadowShaderDirectory;
+  // Empty on platforms without Deferred shader packages (declines with reason="platform").
+  std::filesystem::path deferredShaderDirectory;
+
+  // Caller-defined main camera uniform buffer byte size (used to allocate planar mirror/receiver UBOs).
+  std::size_t cameraUniformBufferBytes = 0;
+};
+
+struct ViewCameraState {
+  std::array<float, 16> view{};
+  std::array<float, 16> projection{};
+  std::array<float, 16> worldMatrix{};
+  std::array<float, 3> worldPosition{};
+};
+
+struct ViewBloomSettings {
+  float strength = 0.0f;
+  float threshold = 1.0f;
+};
+
+struct ViewShadowGradeSettings {
+  float strength = 0.0f;
+  float lower = 0.0f;
+  float upper = 0.0f;
+  [[nodiscard]] bool active() const noexcept { return strength > 0.0f; }
+};
+
+struct ViewDepthOfFieldSettings {
+  bool active = false;
+  float focusDistance = 10.0f;
+  float farTransition = 10.0f;
+  float farBlurRadius = 0.0f;
+};
+
+struct ViewEffectsSettings {
+  float exposureCompensationEv = 0.0f;
+  ViewBloomSettings bloom{};
+  ViewShadowGradeSettings shadowGrade{};
+  bool ambientOcclusion = false;
+  bool temporalAntialiasing = false;
+  bool screenSpaceDiffuseGi = false;
+  ViewDepthOfFieldSettings depthOfField{};
+  float lookLutStrength = 0.0f;
+  const rhi::SampledTexture* lookLutTexture = nullptr;
+  bool blackSkyBackground = false;
+};
+
+struct ViewLocalShadowLight {
+  std::array<float, 3> position{};
+  float range = 0.0f;
+};
+
+struct MaterialVariantRequest {
+  bool planarReceiver = false;
+  bool isolated = false;
+  bool deferred = false;
+  bool deferredPointReceiver = false;
+  const std::vector<std::uint32_t>* preparedDeferredFragment = nullptr;
+  struct DiffuseGi {
+    bool localShadow = false;
+    bool ambientOcclusion = false;
+    bool omitSpecular = false;
+  };
+  std::optional<DiffuseGi> diffuseGi;
+};
+
+enum class SceneRenderPipelineError {
+  FullscreenVertexBufferFailed,
+  FullscreenIndexBufferFailed,
+  OutputTransformSamplerFailed,
+  SkyPipelineFailed,
+  ShadowMapFailed,
+  ShadowSamplerFailed,
+  ShadowCastPipelineFailed,
+  ShadowLightSpaceBufferFailed,
+  BloomPipelineFailed,
+};
+
+struct AmbientOcclusionResources {
+  rhi::Extent2D extent{};
+  std::unique_ptr<rhi::ShadowMap> depth;
+  std::unique_ptr<rhi::OffscreenTarget> halfImage;
+  std::unique_ptr<rhi::OffscreenTarget> fullImage;
+  std::unique_ptr<rhi::RenderTarget> halfTarget;
+  std::unique_ptr<rhi::RenderTarget> fullTarget;
+  std::array<std::unordered_map<const Material*, std::unique_ptr<rhi::Pipeline>>, 4> pipelines;
+  std::uint64_t allocationBytes = 0;
+  bool unavailable = false;
+
+  void retire() {
+    halfTarget.reset();
+    fullTarget.reset();
+    *this = {};
+  }
+};
+
+struct AmbientOcclusionDraws {
+  std::vector<AmbientOcclusionReceiver> receivers;
+  std::vector<std::uint32_t> depthCasters;
+};
+
+struct DeferredGiResources {
+  std::unique_ptr<rhi::HdrColorTarget> trace;
+  std::unique_ptr<rhi::HdrColorTarget> composition;
+  std::unique_ptr<rhi::Pipeline> tracePipeline;
+  std::unique_ptr<rhi::Pipeline> compositionPipeline;
+  std::uint64_t bytes = 0;
+  std::string_view refusal;
+};
+
+enum class DeferredAoDepth { None, Main, Filtered };
+
+struct DeferredAoDraws {
+  std::vector<std::uint8_t> receivers;
+  std::vector<std::uint32_t> depthCasters;
+  DeferredAoDepth depthMode = DeferredAoDepth::None;
+};
+
+struct DeferredTargets {
+  std::array<std::unique_ptr<rhi::HdrColorTarget>, 3> records;
+  std::unique_ptr<rhi::Texture> depth;
+  std::unique_ptr<rhi::HdrColorTarget> blend;
+  std::unique_ptr<rhi::Pipeline> resolve;
+  std::unique_ptr<rhi::Pipeline> copy;
+  std::unique_ptr<rhi::Sampler> sampler;
+  AmbientOcclusionResources ao;
+  DeferredGiResources gi;
+  std::uint64_t imageBytes = 0;
+  std::uint64_t depthBytes = 0;
+
+  void retire() {
+    ao.retire();
+    *this = {};
+  }
+};
+
+struct DeferredKey {
+  rhi::Extent2D extent{};
+  std::uint64_t scene = 0;
+  bool blend = false;
+  unsigned lighting = 0;
+  bool aoRequested = false;
+  DeferredAoDepth aoDepth = DeferredAoDepth::None;
+  bool temporal = false;
+  bool dof = false;
+  bool gi = false;
+  std::string_view refusal;
+  bool operator==(const DeferredKey&) const = default;
+};
+
+struct PlanarResources {
+  std::unique_ptr<rhi::HdrColorTarget> color;
+  std::unique_ptr<rhi::Texture> depth;
+  std::unique_ptr<rhi::Sampler> sampler;
+  std::unique_ptr<rhi::Buffer> reflectedCamera;
+  std::unique_ptr<rhi::Buffer> receiverCamera;
+  std::unique_ptr<rhi::Pipeline> receiverPipeline;
+  std::unordered_map<const Material*, std::unique_ptr<rhi::Pipeline>> producerPipelines;
+  std::vector<DrawItem> reflectedItems;
+  const Material* receiverMaterial = nullptr;
+  std::uint32_t binding = 0;
+  std::uint64_t colorBytes = 0;
+  std::uint64_t depthBytes = 0;
+  std::uint64_t cameraBytes = 0;
+  std::uint64_t receiverCameraBytes = 0;
+  std::uint64_t preparationPeak = 0;
+  rhi::Extent2D refusedExtent{};
+  std::uint64_t refusedRoom = 0;
+  std::string_view disposition;
+
+  [[nodiscard]] std::uint64_t allocationBytes() const noexcept {
+    return colorBytes + depthBytes + cameraBytes + receiverCameraBytes;
+  }
+};
+
+struct DiffuseGiResources {
+  struct MaterialPipelines {
+    std::array<std::unique_ptr<rhi::Pipeline>, 8> pipelines;
+    unsigned used = 0;
+  };
+  rhi::Extent2D extent{};
+  std::array<std::unique_ptr<rhi::HdrColorTarget>, 4> images;
+  std::unordered_map<const Material*, MaterialPipelines> materialPipelines;
+  bool unavailable = false;
+  std::uint64_t imageBytes = 0;
+  std::uint64_t depthBytes = 0;
+  std::string_view refusal;
+};
+
+struct TemporalResources {
+  rhi::Extent2D extent{};
+  std::array<std::unique_ptr<rhi::HdrColorTarget>, 2> history;
+  std::unique_ptr<rhi::HdrColorTarget> composition;
+  std::array<bool, 2> initialized{};
+  std::array<float, 16> previousClip{};
+  std::array<float, 16> previousView{};
+  std::array<float, 16> previousWorld{};
+  std::array<float, 16> previousProjection{};
+  std::uint64_t cameraIdentity = 0;
+  std::uint64_t scene = 0;
+  std::uint64_t content = 0;
+  std::uint32_t next = 0;
+  std::uint32_t sample = 0;
+  unsigned source = 0;
+  bool valid = false;
+  bool unavailable = false;
+  bool diffuseGi = false;
+  std::string_view refusal;
+  std::uint64_t historyBytes = 0;
+  std::uint64_t compositionBytes = 0;
+  std::uint64_t depthBytes = 0;
+  std::string_view aoDisposition;
+};
+
+struct DepthOfFieldResources {
+  rhi::Extent2D extent{};
+  std::unique_ptr<rhi::HdrColorTarget> color;
+  std::unique_ptr<rhi::HdrColorTarget> continuation;
+  bool unavailable = false;
+  std::string_view refusal;
+  std::uint64_t colorBytes = 0;
+  std::uint64_t continuationBytes = 0;
+  std::uint64_t depthBytes = 0;
+};
+
+struct LocalShadowReceiver {
+  std::unique_ptr<rhi::Pipeline> pipeline;
+  std::uint32_t binding = 0;
+};
+using LocalShadowReceivers = std::unordered_map<const Material*, LocalShadowReceiver>;
+
+// Caller-owned per-view GPU attachments, histories, effect caches, and Deferred budget state.
+// Move-only, frame-thread-only; caller must retire/destroy before SceneRenderPipeline and Device.
+struct SceneRenderView {
+  SceneRenderView() = default;
+  ~SceneRenderView() { retire(); }
+  SceneRenderView(const SceneRenderView&) = delete;
+  SceneRenderView& operator=(const SceneRenderView&) = delete;
+  SceneRenderView(SceneRenderView&&) noexcept = default;
+  SceneRenderView& operator=(SceneRenderView&&) noexcept = default;
+
+  std::unique_ptr<rhi::Texture> depthTexture;
+  std::unique_ptr<rhi::HdrColorTarget> hdrColorTarget;
+  std::optional<BloomTargets> bloomTargets;
+  std::optional<rhi::Extent2D> lastSeenExtent;
+  std::uint64_t ordinaryDepthBytes = 0;
+
+  std::optional<DeferredKey> deferredKey;
+  DeferredTargets deferredLive;
+  DeferredAoDraws deferredAoDraws;
+  std::vector<Material*> deferredLiveMaterials;
+  std::uint64_t deferredLiveBytes = 0;
+  std::uint64_t deferredFallbackDepthBytes = 0;
+  bool deferredForwardReported = false;
+  std::string_view liveAoDisposition;
+  std::string_view liveTemporalDisposition;
+  std::string_view liveDofDisposition;
+  std::string_view liveGiDisposition;
+  std::string_view livePlanarDisposition;
+
+  PlanarResources planarResources;
+  DiffuseGiResources diffuseGi;
+  std::vector<rhi::Pipeline*> diffuseGiDraws;
+  DepthOfFieldResources depthOfField;
+  TemporalResources temporal;
+  AmbientOcclusionResources ambientOcclusion;
+  AmbientOcclusionDraws ambientOcclusionDraws;
+
+  std::unique_ptr<rhi::ShadowMap> localShadowAtlas;
+  LocalShadowReceivers localShadowReceivers;
+  bool localShadowUnavailable = false;
+  bool localShadowFailureLogged = false;
+
+  void retire() noexcept {
+    bloomTargets.reset();
+    planarResources = {};
+    localShadowAtlas.reset();
+    localShadowReceivers.clear();
+    localShadowUnavailable = false;
+    localShadowFailureLogged = false;
+    temporal = {};
+    depthOfField = {};
+    diffuseGi = {};
+    diffuseGiDraws.clear();
+    ambientOcclusion.retire();
+    ambientOcclusionDraws = {};
+    deferredLiveMaterials.clear();
+    deferredLive.retire();
+    deferredAoDraws = {};
+    deferredKey.reset();
+    deferredLiveBytes = 0;
+    deferredFallbackDepthBytes = 0;
+    hdrColorTarget.reset();
+    depthTexture.reset();
+    lastSeenExtent.reset();
+    ordinaryDepthBytes = 0;
+  }
+
+  [[nodiscard]] bool hasExtendedPeakResidency() const noexcept {
+    return deferredLive.gi.bytes != 0 || diffuseGi.imageBytes != 0 || planarResources.allocationBytes() != 0;
+  }
+
+  [[nodiscard]] std::uint64_t liveDeferredOccupiedBytes() const noexcept {
+    const auto liveAoBytes = ambientOcclusion.halfImage ? ambientOcclusion.allocationBytes : 0;
+    const auto liveForwardEffects = deferredLive.resolve
+        ? 0
+        : temporal.historyBytes + temporal.compositionBytes + deferredFallbackDepthBytes +
+              depthOfField.colorBytes + depthOfField.continuationBytes + diffuseGi.imageBytes;
+    return deferredLiveBytes + liveAoBytes + liveForwardEffects + planarResources.allocationBytes();
+  }
+};
+
+struct LiveViewPrepareInput {
+  rhi::Extent2D extent{};
+  rhi::Format targetFormat = rhi::Format::Unknown;
+  std::optional<RenderPath> renderPathRequest;
+  ViewCameraState camera{};
+  ViewEffectsSettings effects{};
+  bool hasEnvironment = false;
+  bool environmentUploadingThisFrame = false;
+  bool hasDirectionalLight = false;
+  std::optional<ViewLocalShadowLight> localShadowLight;
+  const PlanarSurface* planarSurface = nullptr;
+  std::span<DrawItem> drawItems;
+  bool materialsAddedThisFrame = false;
+  std::uint64_t sceneGeneration = 0;
+  std::uint64_t cameraIdentity = 0;
+  unsigned temporalSource = 0;
+  std::uint64_t temporalContentDigest = 0;
+  std::uint64_t temporalContentDigestFallback = 0;
+  bool enableDeferredPath = true;
+  bool allowPlanar = true;
+  bool preserveSampleableDepth = false;
+};
+
+struct PreparedLiveView {
+  bool deferredActive = false;
+  bool localShadowActive = false;
+  bool effectiveDiffuseGi = false;
+  bool fatalMaterialRestoreFailure = false;
+  bool shadowGradeFailed = false;
+
+  ViewCameraState beautyCamera{};
+  std::array<float, 2> jitter{};
+  std::uint64_t sceneGeneration = 0;
+  std::uint64_t cameraIdentity = 0;
+  unsigned temporalSource = 0;
+  std::uint64_t temporalContentDigest = 0;
+  ViewCameraState unjitteredCamera{};
+
+  std::optional<LocalShadowInput> localShadow;
+  std::optional<AmbientOcclusionInput> ambientOcclusion;
+  std::optional<TemporalAntialiasingInput> temporal;
+  std::optional<ScreenSpaceDiffuseGiInput> diffuseGi;
+  std::optional<DepthOfFieldInput> depthOfField;
+  std::optional<PlanarView> planarView;
+  std::optional<BloomInput> bloom;
+  std::optional<ShadowGradeOutput> shadowGrade;
+  std::optional<LookLutOutput> lookLut;
+  DeferredFrameConstants deferredConstants{};
+  ScreenSpaceDiffuseGiConstants deferredGiConstants{};
+  bool deferredHasGi = false;
+};
+
+struct LiveViewRecordBindings {
+  rhi::Buffer& cameraUniformBuffer;
+  rhi::Pipeline& outputTransformPipeline;
+  std::span<const DrawItem> drawItems;
+  std::span<const DrawItem> shadowCasterDrawItems;
+  const EnvironmentLighting* environmentLighting = nullptr;
+  const PlanarReflectionInput* planar = nullptr;
+  const DeferredFrameInput* deferredOverride = nullptr;
+  rhi::ResourceState finalColorState = rhi::ResourceState::PresentSource;
+  float exposureCompensationEv = 0.0f;
+  bool blackSkyBackground = false;
+  bool opaqueOnly = false;
+};
+
+// Concrete, move-only, frame-thread-only rendering pipeline orchestrator (Spec 0196 / ADR 0237).
+// Borrows rhi::Device&, depends ONLY on Core + RHI + RenderGraph.
+// Never calls Device::submit(), Device::waitIdle(), or Presentation::present(), and never owns
+// swapchain or offscreen output RenderTargets.
+class SceneRenderPipeline {
+ public:
+  using BloomPipelineArray = std::array<std::unique_ptr<rhi::Pipeline>, kBloomPipelineCount>;
+
+  [[nodiscard]] static Result<SceneRenderPipeline, SceneRenderPipelineError> create(
+      rhi::Device& device, RenderPipelineShaderSet shaders, bool enableSky);
+
+  SceneRenderPipeline(const SceneRenderPipeline&) = delete;
+  SceneRenderPipeline& operator=(const SceneRenderPipeline&) = delete;
+  SceneRenderPipeline(SceneRenderPipeline&&) noexcept = default;
+  SceneRenderPipeline& operator=(SceneRenderPipeline&&) noexcept = default;
+  ~SceneRenderPipeline() = default;
+
+  [[nodiscard]] static bool isSrgbFormat(rhi::Format format) noexcept;
+  [[nodiscard]] static std::string_view deferredRefusal(const ViewEffectsSettings& effects,
+                                                        rhi::Extent2D extent) noexcept;
+  [[nodiscard]] static bool supportsDeferredGi(std::span<const DrawItem> items) noexcept;
+  [[nodiscard]] static std::string deferredMaterialShader(const Material& material, bool pointReceiver);
+  [[nodiscard]] static std::string_view describeAo(bool requested, const AmbientOcclusionInput* input) noexcept;
+  [[nodiscard]] static ScreenSpaceDiffuseGiConstants diffuseGiConstants(const ViewCameraState& camera,
+                                                                        rhi::Extent2D extent) noexcept;
+  static void reportRenderPath(std::string_view view, rhi::Extent2D extent, RenderPath request, bool deferred,
+                               std::string_view reason, std::uint64_t bytes);
+  static void reportPlanarPath(std::string_view view, bool deferred, bool active, const PlanarResources& resources,
+                               std::uint64_t occupied);
+
+  // Device-level shared pipeline resources.
+  [[nodiscard]] rhi::Device& device() noexcept { return *device_; }
+  [[nodiscard]] Renderer& renderer() noexcept { return renderer_; }
+  [[nodiscard]] RenderPipelineShaderSet& shaders() noexcept { return shaders_; }
+  [[nodiscard]] const RenderPipelineShaderSet& shaders() const noexcept { return shaders_; }
+
+  [[nodiscard]] rhi::Buffer& fullscreenTriangleVertexBuffer() noexcept { return *fullscreenTriangleVertexBuffer_; }
+  [[nodiscard]] rhi::Buffer& fullscreenTriangleIndexBuffer() noexcept { return *fullscreenTriangleIndexBuffer_; }
+  [[nodiscard]] rhi::Sampler& outputTransformSampler() noexcept { return *outputTransformSampler_; }
+  [[nodiscard]] rhi::ShadowMap& shadowMap() noexcept { return *shadowMap_; }
+  [[nodiscard]] rhi::Sampler& shadowMapSampler() noexcept { return *shadowMapSampler_; }
+  [[nodiscard]] rhi::Pipeline& shadowCastPipeline() noexcept { return *shadowCastPipeline_; }
+  [[nodiscard]] rhi::Buffer& shadowLightSpaceBuffer() noexcept { return *shadowLightSpaceBuffer_; }
+  [[nodiscard]] rhi::Pipeline* skyPipeline() noexcept { return skyPipeline_.get(); }
+  [[nodiscard]] const BloomPipelineArray& bloomPipelines() const noexcept { return bloomPipelines_; }
+  [[nodiscard]] bool hasBloomPipelines() const noexcept;
+  [[nodiscard]] rhi::Pipeline* localShadowCaster() noexcept { return localShadowCaster_.get(); }
+  [[nodiscard]] rhi::Pipeline* temporalResolvePipeline() noexcept { return temporalResolve_.get(); }
+  [[nodiscard]] rhi::Pipeline* temporalCompositePipeline() noexcept { return temporalComposite_.get(); }
+  [[nodiscard]] std::unique_ptr<rhi::Pipeline>& depthOfFieldGatherPipeline() noexcept { return depthOfFieldGather_; }
+  [[nodiscard]] rhi::Pipeline* outputTransformPipelineFor(rhi::Format format) noexcept;
+  void resetLocalShadowCaster() noexcept { localShadowCaster_.reset(); }
+
+  // Format-dependent output transform candidate creation (caller swaps after submit() succeeds).
+  [[nodiscard]] std::unique_ptr<rhi::Pipeline> createOutputTransformPipeline(rhi::Format format);
+  void commitOutputTransformPipeline(rhi::Format format, std::unique_ptr<rhi::Pipeline> pipeline);
+  [[nodiscard]] std::optional<ShadowGradeOutput> prepareShadowGradeOutput(rhi::Format format,
+                                                                          const ViewShadowGradeSettings& grade);
+  [[nodiscard]] std::optional<LookLutOutput> prepareLookLutOutput(rhi::Format format,
+                                                                  const rhi::SampledTexture& texture, float strength,
+                                                                  bool shadowGradeActive);
+  [[nodiscard]] std::optional<BloomPipelineArray> createBloomPipelinesFromBlobs(const ShaderPairBlob& downsample,
+                                                                                const ShaderPairBlob& upsample,
+                                                                                const ShaderPairBlob& composite,
+                                                                                bool isolated = false);
+
+  // Material variant pipeline synthesis (Forward / Deferred / Planar / SSGI).
+  [[nodiscard]] std::unique_ptr<rhi::Pipeline> buildMaterialVariantPipeline(const Material& material,
+                                                                            const MaterialVariantRequest& request,
+                                                                            std::uint32_t& outBinding);
+
+  // Per-view resize and attachment management.
+  void ensureLiveAttachments(SceneRenderView& view, rhi::Extent2D extent, bool wantsBloom,
+                             std::optional<RenderPath> renderPathRequest, bool enableDeferredPath);
+
+  // Shared effect & Deferred preparation primitives (used by both live views and isolated captures).
+  [[nodiscard]] std::unique_ptr<rhi::ShadowMap> createLocalShadowAtlas(std::string_view name);
+  [[nodiscard]] bool prepareLocalShadowPipelines(SceneRenderView& view, std::span<DrawItem> items,
+                                                 const ViewLocalShadowLight& light,
+                                                 LocalShadowReceivers* isolatedReceivers = nullptr,
+                                                 bool isolatedCapture = false);
+  [[nodiscard]] std::optional<LocalShadowInput> localShadowInput(const ViewLocalShadowLight& light,
+                                                                 rhi::ShadowMap* atlas,
+                                                                 std::span<const DrawItem> casters) const;
+  void logLocalShadowFallback(SceneRenderView& view, std::uint64_t sceneGeneration);
+
+  [[nodiscard]] std::string_view buildDeferredTargets(DeferredTargets& target, rhi::Extent2D extent, bool blend,
+                                                      unsigned lighting, std::uint64_t room, bool isolated,
+                                                      DeferredAoDepth ao, std::uint64_t ordinaryDepthBytes);
+  [[nodiscard]] std::uint64_t prepareDeferredGi(DeferredGiResources& target, rhi::Extent2D extent, std::uint64_t room,
+                                                bool ao, bool isolated);
+  void classifyDeferredAo(DeferredAoDraws& draws, std::span<const DrawItem> items, const ViewCameraState& camera,
+                          bool localShadow, rhi::Extent2D jitterExtent = {});
+  [[nodiscard]] bool prepareDeferredLive(SceneRenderView& view, const ViewEffectsSettings& effects,
+                                         rhi::Extent2D extent, std::span<const DrawItem> items, unsigned lighting,
+                                         bool materialsAdded, bool missingLocalShadow, const ViewCameraState& camera,
+                                         std::uint64_t sceneGeneration, bool& outFatalRestoreFailure);
+  [[nodiscard]] bool restoreForwardMaterials(SceneRenderView& view);
+
+  [[nodiscard]] std::string_view prepareAmbientOcclusionTargets(AmbientOcclusionResources& resources,
+                                                                rhi::Extent2D extent, bool filteredDepth,
+                                                                const std::uint64_t* room);
+  [[nodiscard]] AmbientOcclusionInput ambientOcclusionInput(AmbientOcclusionResources& resources,
+                                                            const ViewCameraState& camera, rhi::Extent2D extent,
+                                                            std::span<const AmbientOcclusionReceiver> receivers,
+                                                            std::span<const std::uint32_t> casters);
+  [[nodiscard]] std::optional<AmbientOcclusionInput> prepareAmbientOcclusion(
+      AmbientOcclusionResources& resources, AmbientOcclusionDraws& draws, std::span<const DrawItem> items,
+      const ViewCameraState& camera, rhi::Extent2D extent, bool localShadow, bool isolated,
+      const std::uint64_t* room = nullptr);
+
+  [[nodiscard]] bool prepareTemporalResources(TemporalResources& resources, std::unique_ptr<rhi::Texture>& depth,
+                                              rhi::Extent2D extent, bool blend,
+                                              rhi::AllocationLimit* allocation = nullptr);
+  [[nodiscard]] TemporalAntialiasingInput temporalInput(TemporalResources& resources,
+                                                        const ViewCameraState& camera) const;
+
+  [[nodiscard]] std::optional<ScreenSpaceDiffuseGiInput> prepareDiffuseGi(
+      DiffuseGiResources& resources, std::vector<rhi::Pipeline*>& draws, std::unique_ptr<rhi::Texture>& depth,
+      std::span<const DrawItem> items, const ViewCameraState& camera, rhi::Extent2D extent,
+      const AmbientOcclusionInput* ao, bool localShadow, bool temporal, bool isolated,
+      rhi::AllocationLimit* allocation = nullptr);
+
+  [[nodiscard]] std::optional<DepthOfFieldInput> prepareDepthOfField(
+      DepthOfFieldResources& resources, std::unique_ptr<rhi::Texture>& depth, rhi::Extent2D extent,
+      const ViewDepthOfFieldSettings& lens, const ViewCameraState& camera, std::span<const DrawItem> items,
+      bool existingBlendTarget, bool retainPreparedTargets = false, rhi::AllocationLimit* allocation = nullptr);
+
+  [[nodiscard]] std::optional<PlanarView> preparePlanarReflection(
+      PlanarResources& resources, const PlanarSurface& surface, std::span<const DrawItem> items,
+      const ViewCameraState& camera, rhi::Extent2D extent, bool isolated, bool capture = false,
+      std::optional<std::uint64_t> allocationRoom = std::nullopt);
+  [[nodiscard]] static PlanarReflectionInput buildPlanarReflectionInput(PlanarResources& resources) noexcept;
+
+  // High-level live frame orchestration.
+  [[nodiscard]] PreparedLiveView prepareLiveView(SceneRenderView& view, const LiveViewPrepareInput& input);
+  [[nodiscard]] FrameEndStates recordLiveView(SceneRenderView& view, const PreparedLiveView& prepared,
+                                              rhi::CommandList& commandList, rhi::RenderTarget& colorTarget,
+                                              const LiveViewRecordBindings& bindings);
+  void commitLiveView(SceneRenderView& view, const PreparedLiveView& prepared, bool submitSucceeded) noexcept;
+
+  // Scene reload and teardown helpers (caller must have already waited for GPU idle).
+  [[nodiscard]] bool resetViewForSceneReload(SceneRenderView& view, bool hasLocalShadowLight,
+                                             std::optional<BloomTargets> newBloomTargets, bool wantsBloom);
+  void retireView(SceneRenderView& view) noexcept { view.retire(); }
+  void shutdown() noexcept;
+
+ private:
+  SceneRenderPipeline(rhi::Device& device, RenderPipelineShaderSet shaders) noexcept;
+
+  [[nodiscard]] std::unique_ptr<rhi::Pipeline> createFullscreenHdrPipeline(const std::filesystem::path& base,
+                                                                           std::string_view name,
+                                                                           std::uint32_t textureCount,
+                                                                           std::uint32_t pushBytes,
+                                                                           bool depthAttachment);
+
+  rhi::Device* device_ = nullptr;  // borrowed, never owned
+  RenderPipelineShaderSet shaders_;
+  Renderer renderer_;
+
+  std::unique_ptr<rhi::Buffer> fullscreenTriangleVertexBuffer_;
+  std::unique_ptr<rhi::Buffer> fullscreenTriangleIndexBuffer_;
+  std::unique_ptr<rhi::Sampler> outputTransformSampler_;
+  std::unique_ptr<rhi::Pipeline> outputTransformUnormPipeline_;
+  std::unique_ptr<rhi::Pipeline> outputTransformSrgbPipeline_;
+  std::map<rhi::Format, std::unique_ptr<rhi::Pipeline>> shadowGradePipelines_;
+  std::map<std::pair<rhi::Format, bool>, std::unique_ptr<rhi::Pipeline>> lookLutPipelines_;
+
+  std::unique_ptr<rhi::Pipeline> skyPipeline_;
+  std::unique_ptr<rhi::ShadowMap> shadowMap_;
+  std::unique_ptr<rhi::Sampler> shadowMapSampler_;
+  std::unique_ptr<rhi::Pipeline> shadowCastPipeline_;
+  std::unique_ptr<rhi::Buffer> shadowLightSpaceBuffer_;
+  BloomPipelineArray bloomPipelines_;
+
+  std::unique_ptr<rhi::Pipeline> localShadowCaster_;
+  std::unique_ptr<rhi::Pipeline> ambientOcclusionDepthPipeline_;
+  std::array<std::unique_ptr<rhi::Pipeline>, 2> ambientOcclusionPipelines_;
+  std::unique_ptr<rhi::Pipeline> temporalResolve_;
+  std::unique_ptr<rhi::Pipeline> temporalComposite_;
+  std::unique_ptr<rhi::Sampler> temporalLinear_;
+  std::unique_ptr<rhi::Pipeline> depthOfFieldGather_;
+  std::unique_ptr<rhi::Pipeline> diffuseGiTrace_;
+  std::array<std::unique_ptr<rhi::Pipeline>, 2> diffuseGiComposition_;
+  std::unique_ptr<rhi::Pipeline> diffuseGiSky_;
+};
+
+}  // namespace atlantis::renderer

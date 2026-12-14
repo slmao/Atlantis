@@ -1,9 +1,13 @@
 add_library(atlantis_renderer STATIC
   src/bloom.cpp
+  src/deferred_frame.cpp
   src/draw_order.cpp
   src/mesh.cpp
   src/material.cpp
+  src/planar_reflection.cpp
   src/renderer.cpp
+  src/scene_render_pipeline.cpp
+  src/view_effects.cpp
   # Plan 0056 P5 (ADR-0108 D3): the UI overlay pass.
   src/ui_overlay.cpp
   # Plan 0066 P3 (ADR-0132 D3): the Viewport overlay's passes.
@@ -45,18 +49,10 @@ target_compile_options(atlantis_renderer PRIVATE
 # Acceptance-Criteria violation (Spec 0007), not merely undesirable.
 
 if(WIN32 AND ATLANTIS_BUILD_TESTS)
-  get_target_property(renderer_sources atlantis_renderer SOURCES)
-  get_target_property(renderer_links atlantis_renderer LINK_LIBRARIES)
-  get_target_property(renderer_options atlantis_renderer COMPILE_OPTIONS)
-  add_library(atlantis_renderer_opaque_probe STATIC EXCLUDE_FROM_ALL
-    ${renderer_sources} src/deferred_opaque_probe.cpp)
-  target_include_directories(atlantis_renderer_opaque_probe PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-  target_compile_definitions(atlantis_renderer_opaque_probe PUBLIC ATLANTIS_OPAQUE_PROBE)
-  target_compile_options(atlantis_renderer_opaque_probe PRIVATE ${renderer_options})
-  target_link_libraries(atlantis_renderer_opaque_probe PUBLIC ${renderer_links})
-endif()
-
-if(WIN32)
-  target_sources(atlantis_renderer PRIVATE src/deferred_opaque_probe.cpp)
-  target_compile_definitions(atlantis_renderer PUBLIC ATLANTIS_DEFERRED_FRAME)
+  # Spec 0196 / ADR 0237 D2: DeferredFrameInput and FrameRenderParams::opaqueOnly
+  # are unconditional on atlantis_renderer, so the opt-in probe target only needs
+  # the ATLANTIS_OPAQUE_PROBE definition for its runtime host.
+  add_library(atlantis_renderer_opaque_probe INTERFACE)
+  target_link_libraries(atlantis_renderer_opaque_probe INTERFACE Atlantis::Renderer)
+  target_compile_definitions(atlantis_renderer_opaque_probe INTERFACE ATLANTIS_OPAQUE_PROBE)
 endif()

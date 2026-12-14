@@ -1,0 +1,1038 @@
+#include <atlantis/renderer/scene_render_pipeline.h>
+
+#include <atlantis/assert.h>
+#include <atlantis/log.h>
+#include <atlantis/profile.h>
+#include <atlantis/renderer/planar_reflection.h>
+#include <atlantis/renderer/temporal_reprojection.h>
+
+#include <algorithm>
+#include <cstring>
+#include <fstream>
+#include <string>
+
+namespace atlantis::renderer {
+namespace {
+
+std::optional<std::vector<std::uint32_t>> readSpirvFile(const std::filesystem::path& path) {
+  std::ifstream in(path, std::ios::binary | std::ios::ate);
+  if (!in) return std::nullopt;
+  const auto size = in.tellg();
+  if (size <= 0 || size % static_cast<std::streamoff>(sizeof(std::uint32_t)) != 0) return std::nullopt;
+  in.seekg(0);
+  std::vector<std::uint32_t> words(static_cast<std::size_t>(size) / sizeof(std::uint32_t));
+  if (!in.read(reinterpret_cast<char*>(words.data()), size)) return std::nullopt;
+  return words;
+}
+
+std::uint32_t baseSampledTextureBindingCount(const Material& material) noexcept {
+  const bool ibl = material.environmentBinding() == MaterialEnvironmentBinding::Ibl;
+  const bool normal = material.normalMapTexture() != nullptr;
+  switch (material.pushConstantLayout()) {
+    case MaterialPushConstantLayout::ObjectToWorldOnly:
+      return (material.isLitTextured() || material.sampledTexture() != nullptr) ? 1U : 0U;
+    case MaterialPushConstantLayout::PbrDirectLit:
+      if (normal) return ibl ? 6U : 4U;
+      return ibl ? 5U : 3U;
+    case MaterialPushConstantLayout::PbrClearcoat:
+    case MaterialPushConstantLayout::PbrSheen:
+    case MaterialPushConstantLayout::PbrAnisotropic:
+      if (normal) return ibl ? 5U : 4U;
+      return ibl ? 4U : 3U;
+  }
+  ATLANTIS_CHECK_MSG(false, "unreachable MaterialPushConstantLayout");
+  return 0U;
+}
+
+}  // namespace
+
+SceneRenderPipeline::SceneRenderPipeline(rhi::Device& device, RenderPipelineShaderSet shaders) noexcept
+    : device_(&device), shaders_(std::move(shaders)) {}
+
+bool SceneRenderPipeline::isSrgbFormat(rhi::Format format) noexcept {
+  return format == rhi::Format::Bgra8Srgb || format == rhi::Format::Rgba8Srgb;
+}
+
+bool SceneRenderPipeline::hasBloomPipelines() const noexcept {
+  for (const auto& pipeline : bloomPipelines_) {
+    if (!pipeline) return false;
+  }
+  return true;
+}
+
+rhi::Pipeline* SceneRenderPipeline::outputTransformPipelineFor(rhi::Format format) noexcept {
+  return isSrgbFormat(format) ? outputTransformSrgbPipeline_.get() : outputTransformUnormPipeline_.get();
+}
+
+Result<SceneRenderPipeline, SceneRenderPipelineError> SceneRenderPipeline::create(
+    rhi::Device& device, RenderPipelineShaderSet shaders, bool enableSky) {
+  using R = Result<SceneRenderPipeline, SceneRenderPipelineError>;
+  using E = SceneRenderPipelineError;
+
+  SceneRenderPipeline pipeline(device, std::move(shaders));
+
+  const float fullscreenTriangleVertices[6] = {
+      -1.0f, -1.0f,
+      3.0f,  -1.0f,
+      -1.0f, 3.0f,
+  };
+  auto vb = device.createBuffer({.purpose = rhi::BufferPurpose::Vertex,
+                                 .sizeBytes = sizeof(fullscreenTriangleVertices),
+                                 .debugName = ATL_DEBUG_NAME("fullscreen_triangle_vb")});
+  if (vb.isErr()) {
+    ATLANTIS_LOG_ERROR("createBuffer() (fullscreen-triangle vertex) failed");
+    return R::Err(E::FullscreenVertexBufferFailed);
+  }
+  pipeline.fullscreenTriangleVertexBuffer_ = std::move(vb.value());
+  std::memcpy(pipeline.fullscreenTriangleVertexBuffer_->mappedData(), fullscreenTriangleVertices,
+              sizeof(fullscreenTriangleVertices));
+
+  const std::uint16_t fullscreenTriangleIndices[3] = {0, 1, 2};
+  auto ib = device.createBuffer({.purpose = rhi::BufferPurpose::Index,
+                                 .sizeBytes = sizeof(fullscreenTriangleIndices),
+                                 .debugName = ATL_DEBUG_NAME("fullscreen_triangle_ib")});
+  if (ib.isErr()) {
+    ATLANTIS_LOG_ERROR("createBuffer() (fullscreen-triangle index) failed");
+    return R::Err(E::FullscreenIndexBufferFailed);
+  }
+  pipeline.fullscreenTriangleIndexBuffer_ = std::move(ib.value());
+  std::memcpy(pipeline.fullscreenTriangleIndexBuffer_->mappedData(), fullscreenTriangleIndices,
+              sizeof(fullscreenTriangleIndices));
+
+  auto outSampler = device.createSampler({.filter = rhi::Filter::Linear,
+                                          .addressMode = rhi::AddressMode::ClampToEdge,
+                                          .debugName = ATL_DEBUG_NAME("output_transform_sampler")});
+  if (outSampler.isErr()) {
+    ATLANTIS_LOG_ERROR("createSampler() (output-transform) failed");
+    return R::Err(E::OutputTransformSamplerFailed);
+  }
+  pipeline.outputTransformSampler_ = std::move(outSampler.value());
+
+  if (enableSky) {
+    auto sky = device.createPipeline({
+        .vertexShader = {pipeline.shaders_.sky.vertexSpirv.data(), pipeline.shaders_.sky.vertexSpirv.size()},
+        .fragmentShader = {pipeline.shaders_.sky.fragmentSpirv.data(), pipeline.shaders_.sky.fragmentSpirv.size()},
+        .vertexInputLayout = pipeline.shaders_.sky.layout,
+        .colorFormat = rhi::HdrFormat::Rgba16Float,
+        .depthFormat = rhi::DepthFormat::D32Sfloat,
+        .sampledTextureBindingCount = 1,
+        .hasDepthAttachment = true,
+        .depthWriteEnabled = false,
+        .debugName = ATL_DEBUG_NAME("pipeline:sky"),
+    });
+    if (sky.isErr()) {
+      ATLANTIS_LOG_ERROR("createPipeline() (sky) failed");
+      return R::Err(E::SkyPipelineFailed);
+    }
+    pipeline.skyPipeline_ = std::move(sky.value());
+  }
+
+  auto shadowMap = device.createShadowMap(
+      {.extent = {.width = 1024, .height = 1024}, .debugName = ATL_DEBUG_NAME("shadow_map")});
+  if (shadowMap.isErr()) {
+    ATLANTIS_LOG_ERROR("createShadowMap() failed");
+    return R::Err(E::ShadowMapFailed);
+  }
+  pipeline.shadowMap_ = std::move(shadowMap.value());
+
+  auto shadowSampler = device.createSampler({.filter = rhi::Filter::Nearest,
+                                             .addressMode = rhi::AddressMode::ClampToEdge,
+                                             .debugName = ATL_DEBUG_NAME("shadow_map_sampler")});
+  if (shadowSampler.isErr()) {
+    ATLANTIS_LOG_ERROR("createSampler() (shadow map) failed");
+    return R::Err(E::ShadowSamplerFailed);
+  }
+  pipeline.shadowMapSampler_ = std::move(shadowSampler.value());
+
+  auto shadowCast = device.createPipeline({
+      .vertexShader = {pipeline.shaders_.shadowCast.vertexSpirv.data(),
+                       pipeline.shaders_.shadowCast.vertexSpirv.size()},
+      .fragmentShader = {pipeline.shaders_.shadowCast.fragmentSpirv.data(),
+                         pipeline.shaders_.shadowCast.fragmentSpirv.size()},
+      .vertexInputLayout = pipeline.shaders_.shadowCast.layout,
+      .depthFormat = rhi::DepthFormat::D32Sfloat,
+      .pushConstantSizeBytes = sizeof(float) * 16,
+      .sampledTextureBindingCount = 0,
+      .hasCameraUniformBinding = true,
+      .hasDepthAttachment = true,
+      .depthWriteEnabled = true,
+      .hasColorAttachment = false,
+      .debugName = ATL_DEBUG_NAME("pipeline:shadow_cast"),
+  });
+  if (shadowCast.isErr()) {
+    ATLANTIS_LOG_ERROR("createPipeline() (shadow-cast) failed");
+    return R::Err(E::ShadowCastPipelineFailed);
+  }
+  pipeline.shadowCastPipeline_ = std::move(shadowCast.value());
+
+  if (pipeline.shaders_.bloomDownsample && pipeline.shaders_.bloomUpsample && pipeline.shaders_.bloomComposite) {
+    auto bloom = pipeline.createBloomPipelinesFromBlobs(
+        *pipeline.shaders_.bloomDownsample, *pipeline.shaders_.bloomUpsample, *pipeline.shaders_.bloomComposite);
+    if (!bloom) return R::Err(E::BloomPipelineFailed);
+    pipeline.bloomPipelines_ = std::move(*bloom);
+  }
+
+  auto lightSpace = device.createBuffer(
+      {.purpose = rhi::BufferPurpose::Uniform, .sizeBytes = 128, .debugName = ATL_DEBUG_NAME("shadow_light_space_uniform")});
+  if (lightSpace.isErr()) {
+    ATLANTIS_LOG_ERROR("createBuffer() (shadow light-space uniform) failed");
+    return R::Err(E::ShadowLightSpaceBufferFailed);
+  }
+  pipeline.shadowLightSpaceBuffer_ = std::move(lightSpace.value());
+
+  return R::Ok(std::move(pipeline));
+}
+
+std::optional<SceneRenderPipeline::BloomPipelineArray> SceneRenderPipeline::createBloomPipelinesFromBlobs(
+    const ShaderPairBlob& downsample, const ShaderPairBlob& upsample, const ShaderPairBlob& composite,
+    bool isolated) {
+  BloomPipelineArray pipelines;
+  for (std::size_t i = 0; i < kBloomPipelineCount; ++i) {
+    const auto pair = bloomPipelineShaderPair(i);
+    const ShaderPairBlob& blob = pair == BloomShaderPair::Downsample
+                                     ? downsample
+                                     : (pair == BloomShaderPair::Upsample ? upsample : composite);
+    auto result = device_->createPipeline({
+        .vertexShader = {blob.vertexSpirv.data(), blob.vertexSpirv.size()},
+        .fragmentShader = {blob.fragmentSpirv.data(), blob.fragmentSpirv.size()},
+        .vertexInputLayout = blob.layout,
+        .colorFormat = rhi::HdrFormat::Rgba16Float,
+        .pushConstantSizeBytes = 16,
+        .sampledTextureBindingCount = bloomPipelineSamplerCount(i),
+        .hasCameraUniformBinding = false,
+        .hasDepthAttachment = false,
+        .isolatedBindingsOnly = isolated,
+        .debugName = ATL_DEBUG_NAME(isolated ? "look_capture_bloom" : ("pipeline:bloom_" + std::to_string(i))),
+    });
+    if (result.isErr()) {
+      ATLANTIS_LOG_ERROR("createPipeline() (bloom, instance {}) failed", i);
+      return std::nullopt;
+    }
+    pipelines[i] = std::move(result.value());
+  }
+  return pipelines;
+}
+
+std::unique_ptr<rhi::Pipeline> SceneRenderPipeline::createOutputTransformPipeline(rhi::Format format) {
+  const bool useSrgb = isSrgbFormat(format);
+  const ShaderPairBlob& pair = useSrgb ? shaders_.outputTransformSrgb : shaders_.outputTransformUnorm;
+  auto result = device_->createPipeline({
+      .vertexShader = {pair.vertexSpirv.data(), pair.vertexSpirv.size()},
+      .fragmentShader = {pair.fragmentSpirv.data(), pair.fragmentSpirv.size()},
+      .vertexInputLayout = pair.layout,
+      .colorFormat = format,
+      .pushConstantSizeBytes = 4,
+      .sampledTextureBindingCount = 1,
+      .hasCameraUniformBinding = false,
+      .hasDepthAttachment = false,
+      .debugName = ATL_DEBUG_NAME("pipeline:output_transform"),
+  });
+  return result.isOk() ? std::move(result.value()) : nullptr;
+}
+
+void SceneRenderPipeline::commitOutputTransformPipeline(rhi::Format format, std::unique_ptr<rhi::Pipeline> pipeline) {
+  if (isSrgbFormat(format)) {
+    outputTransformSrgbPipeline_ = std::move(pipeline);
+  } else {
+    outputTransformUnormPipeline_ = std::move(pipeline);
+  }
+}
+
+std::optional<ShadowGradeOutput> SceneRenderPipeline::prepareShadowGradeOutput(
+    rhi::Format format, const ViewShadowGradeSettings& grade) {
+  auto existing = shadowGradePipelines_.find(format);
+  if (existing == shadowGradePipelines_.end()) {
+    const bool srgb = isSrgbFormat(format);
+    const std::string& fragmentPath =
+        srgb ? shaders_.shadowGradeSrgbFragmentSpirvPath : shaders_.shadowGradeUnormFragmentSpirvPath;
+    const auto fragment = readSpirvFile(fragmentPath);
+    if (!fragment) {
+      ATLANTIS_LOG_ERROR("Failed to load camera shadow grade shader {}", fragmentPath);
+      return std::nullopt;
+    }
+    const ShaderPairBlob& outPair = srgb ? shaders_.outputTransformSrgb : shaders_.outputTransformUnorm;
+    auto pipeline = device_->createPipeline({
+        .vertexShader = {outPair.vertexSpirv.data(), outPair.vertexSpirv.size()},
+        .fragmentShader = {fragment->data(), fragment->size()},
+        .vertexInputLayout = outPair.layout,
+        .colorFormat = format,
+        .pushConstantSizeBytes = 16,
+        .sampledTextureBindingCount = 1,
+        .hasCameraUniformBinding = false,
+        .hasDepthAttachment = false,
+        .debugName = ATL_DEBUG_NAME("pipeline:output_transform:shadow_grade"),
+    });
+    if (pipeline.isErr()) {
+      ATLANTIS_LOG_ERROR("Failed to create camera shadow grade output pipeline");
+      return std::nullopt;
+    }
+    existing = shadowGradePipelines_.try_emplace(format, std::move(pipeline.value())).first;
+  }
+  return ShadowGradeOutput{existing->second.get(), grade.strength, grade.lower, grade.upper};
+}
+
+std::optional<LookLutOutput> SceneRenderPipeline::prepareLookLutOutput(
+    rhi::Format format, const rhi::SampledTexture& texture, float strength, bool shadowGradeActive) {
+  const auto key = std::pair{format, shadowGradeActive};
+  auto [entry, inserted] = lookLutPipelines_.try_emplace(key);
+  if (inserted) {
+    const bool srgb = isSrgbFormat(format);
+    const std::string& gradePath =
+        srgb ? shaders_.shadowGradeSrgbFragmentSpirvPath : shaders_.shadowGradeUnormFragmentSpirvPath;
+    const std::string shaderName =
+        std::string(shadowGradeActive ? "shadow_look_lut_" : "look_lut_") + (srgb ? "srgb" : "unorm");
+    const auto fragmentPath = std::filesystem::path(gradePath).parent_path() / (shaderName + ".frag.spv");
+    const auto fragment = readSpirvFile(fragmentPath);
+    if (fragment) {
+      const ShaderPairBlob& outPair = srgb ? shaders_.outputTransformSrgb : shaders_.outputTransformUnorm;
+      auto pipeline = device_->createPipeline({
+          .vertexShader = {outPair.vertexSpirv.data(), outPair.vertexSpirv.size()},
+          .fragmentShader = {fragment->data(), fragment->size()},
+          .vertexInputLayout = outPair.layout,
+          .colorFormat = format,
+          .pushConstantSizeBytes = shadowGradeActive ? 20U : 8U,
+          .sampledTextureBindingCount = 2,
+          .hasCameraUniformBinding = false,
+          .hasDepthAttachment = false,
+          .debugName = ATL_DEBUG_NAME("pipeline:output_transform:" + shaderName),
+      });
+      if (pipeline.isOk()) entry->second = std::move(pipeline.value());
+    }
+    if (!entry->second) {
+      ATLANTIS_LOG_WARN("Camera look LUT pipeline {} unavailable; using the legacy output transform", shaderName);
+    }
+  }
+  if (!entry->second) return std::nullopt;
+  return LookLutOutput{*entry->second, const_cast<rhi::SampledTexture&>(texture), strength};
+}
+
+std::unique_ptr<rhi::Pipeline> SceneRenderPipeline::createFullscreenHdrPipeline(
+    const std::filesystem::path& base, [[maybe_unused]] std::string_view name, std::uint32_t textureCount,
+    std::uint32_t pushBytes, bool depthAttachment) {
+  const auto vertex = readSpirvFile(base.string() + ".vert.spv");
+  const auto fragment = readSpirvFile(base.string() + ".frag.spv");
+  if (!vertex || !fragment) return {};
+  auto result = device_->createPipeline({
+      .vertexShader = {vertex->data(), vertex->size()},
+      .fragmentShader = {fragment->data(), fragment->size()},
+      .vertexInputLayout = {sizeof(float) * 2, {{0, 0, rhi::VertexAttributeFormat::Float2}}},
+      .colorFormat = rhi::HdrFormat::Rgba16Float,
+      .pushConstantSizeBytes = pushBytes,
+      .sampledTextureBindingCount = textureCount,
+      .hasCameraUniformBinding = false,
+      .hasDepthAttachment = depthAttachment,
+      .depthWriteEnabled = false,
+      .depthTestEnabled = false,
+      .debugName = ATL_DEBUG_NAME(name),
+  });
+  return result.isOk() ? std::move(result.value()) : nullptr;
+}
+
+std::unique_ptr<rhi::Pipeline> SceneRenderPipeline::buildMaterialVariantPipeline(
+    const Material& material, const MaterialVariantRequest& request, std::uint32_t& outBinding) {
+  using Layout = MaterialPushConstantLayout;
+  using Words = std::vector<std::uint32_t>;
+  const bool ibl = material.environmentBinding() == MaterialEnvironmentBinding::Ibl;
+  const bool normal = material.normalMapTexture() != nullptr;
+  const bool packed = material.metallicRoughnessMap() != nullptr;
+  const bool occlusion = material.occlusionMap() != nullptr;
+
+  const Words* vertex = &shaders_.minimalMesh.vertexSpirv;
+  const Words* fragment = &shaders_.minimalMesh.fragmentSpirv;
+  const rhi::VertexInputLayout* layout = &shaders_.minimalMesh.layout;
+  std::uint32_t push = 64;
+  std::uint32_t count = 0;
+
+  const auto select = [&](const ShaderPairBlob& pair, const Words& fs, std::uint32_t size) {
+    vertex = &pair.vertexSpirv;
+    fragment = &fs;
+    layout = &pair.layout;
+    push = size;
+    count = baseSampledTextureBindingCount(material) + (packed ? 1U : 0U) + (occlusion ? 1U : 0U);
+  };
+
+  switch (material.pushConstantLayout()) {
+    case Layout::ObjectToWorldOnly:
+      if (material.isLitTextured()) {
+        select(shaders_.litTextured, shaders_.litTextured.fragmentSpirv, 64);
+      } else if (material.sampledTexture()) {
+        select(shaders_.unlitTextured, shaders_.unlitTextured.fragmentSpirv, 64);
+      }
+      break;
+    case Layout::PbrDirectLit:
+      if (ibl && normal) {
+        select(shaders_.pbrIblNormalMap,
+               occlusion ? (packed ? shaders_.occlusionNormalPackedFragmentSpirv : shaders_.occlusionNormalFragmentSpirv)
+                         : shaders_.pbrIblNormalMap.fragmentSpirv,
+               112);
+      } else if (ibl) {
+        select(shaders_.pbrIbl,
+               occlusion ? (packed ? shaders_.occlusionPackedFragmentSpirv : shaders_.occlusionFragmentSpirv)
+                         : shaders_.pbrIbl.fragmentSpirv,
+               112);
+      } else if (normal) {
+        select(shaders_.pbrDirectLitNormalMap,
+               packed ? shaders_.packedNormalFragmentSpirv : shaders_.pbrDirectLitNormalMap.fragmentSpirv, 112);
+      } else {
+        select(shaders_.pbrDirectLit,
+               packed ? shaders_.packedFragmentSpirv : shaders_.pbrDirectLit.fragmentSpirv, 112);
+      }
+      break;
+    case Layout::PbrClearcoat:
+      if (normal) {
+        select(shaders_.pbrClearcoatIblNormalMap, shaders_.pbrClearcoatIblNormalMap.fragmentSpirv, 112);
+      } else {
+        select(shaders_.pbrClearcoatIbl, shaders_.pbrClearcoatIbl.fragmentSpirv, 112);
+      }
+      break;
+    case Layout::PbrSheen:
+      if (normal) {
+        select(shaders_.pbrSheenIblNormalMap, shaders_.pbrSheenIblNormalMap.fragmentSpirv, 128);
+      } else {
+        select(shaders_.pbrSheenIbl, shaders_.pbrSheenIbl.fragmentSpirv, 128);
+      }
+      break;
+    case Layout::PbrAnisotropic:
+      if (normal) {
+        select(shaders_.pbrAnisotropicIblNormalMap, shaders_.pbrAnisotropicIblNormalMap.fragmentSpirv, 112);
+      } else {
+        select(shaders_.pbrAnisotropicIbl, shaders_.pbrAnisotropicIbl.fragmentSpirv, 112);
+      }
+      break;
+  }
+
+  std::optional<Words> receiverVertex;
+  std::optional<Words> receiverFragment;
+  if (request.planarReceiver || request.diffuseGi) {
+    if (request.planarReceiver && material.pushConstantLayout() != Layout::PbrDirectLit) return {};
+    std::string shader;
+    switch (material.pushConstantLayout()) {
+      case Layout::ObjectToWorldOnly:
+        if (material.isLitTextured()) {
+          shader = "lit_textured";
+        } else {
+          shader = material.sampledTexture() ? "textured_quad" : "minimal_mesh";
+        }
+        break;
+      case Layout::PbrDirectLit:
+        shader = ibl ? "pbr_ibl" : "pbr_direct_lit";
+        break;
+      case Layout::PbrClearcoat:
+        shader = "pbr_clearcoat_ibl";
+        break;
+      case Layout::PbrSheen:
+        shader = "pbr_sheen_ibl";
+        break;
+      case Layout::PbrAnisotropic:
+        shader = "pbr_anisotropic_ibl";
+        break;
+    }
+    if (normal) shader += "_normal_map";
+    if (ibl && occlusion) {
+      shader += packed ? "_occlusion_packed" : "_occlusion";
+    } else if (packed) {
+      shader += "_metallic_roughness";
+    }
+    if (request.diffuseGi) {
+      if (request.diffuseGi->omitSpecular) shader.insert(0, "without_specular_");
+      if (request.diffuseGi->localShadow) {
+        shader.insert(0, "local_shadow_");
+        ++count;
+      }
+      if (request.diffuseGi->ambientOcclusion) {
+        shader.insert(0, "ao_");
+        ++count;
+      }
+    }
+    const auto path = shaders_.localShadowShaderDirectory.parent_path() /
+                      (request.diffuseGi ? "screen_space_diffuse_gi" : "planar_reflection") /
+                      ((request.diffuseGi ? "ssgi_" : "planar_") + shader);
+    receiverVertex = readSpirvFile(path.string() + ".vert.spv");
+    receiverFragment = readSpirvFile(path.string() + ".frag.spv");
+    if (!receiverVertex || !receiverFragment) {
+      if (request.diffuseGi) ATLANTIS_LOG_WARN("Screen-space diffuse GI shader missing: {}", path.string());
+      return {};
+    }
+    vertex = &*receiverVertex;
+    fragment = &*receiverFragment;
+    if (request.planarReceiver) outBinding = ++count;
+  }
+
+  if (request.deferred) {
+    if (material.pushConstantLayout() == Layout::PbrDirectLit) {
+      count = 2U + (normal ? 1U : 0U) + (packed ? 1U : 0U) + (occlusion ? 1U : 0U);
+    }
+    if (material.pushConstantLayout() == Layout::ObjectToWorldOnly && material.isLitTextured() &&
+        request.deferredPointReceiver) {
+      ++count;
+    }
+    if (request.preparedDeferredFragment) {
+      fragment = request.preparedDeferredFragment;
+    } else {
+      const auto shader = deferredMaterialShader(material, request.deferredPointReceiver);
+      receiverFragment = readSpirvFile(shaders_.deferredShaderDirectory / shader);
+      if (!receiverFragment) return {};
+      fragment = &*receiverFragment;
+    }
+  }
+
+  if (vertex->empty() || fragment->empty()) return {};
+  auto pipeline = device_->createPipeline({
+      .vertexShader = {vertex->data(), vertex->size()},
+      .fragmentShader = {fragment->data(), fragment->size()},
+      .vertexInputLayout = *layout,
+      .colorFormat = rhi::HdrFormat::Rgba16Float,
+      .depthFormat = rhi::DepthFormat::D32Sfloat,
+      .pushConstantSizeBytes = push,
+      .sampledTextureBindingCount = count,
+      .depthWriteEnabled = !request.planarReceiver,
+      .colorBlendMode = request.planarReceiver ? rhi::ColorBlendMode::AlphaBlend : rhi::ColorBlendMode::Disabled,
+      .isolatedBindingsOnly = request.isolated,
+      .hasDiffuseGiAttachments = request.diffuseGi.has_value(),
+      .colorAttachmentLayout =
+          request.deferred ? rhi::ColorAttachmentLayout::ThreeHdr : rhi::ColorAttachmentLayout::Default,
+      .debugName = ATL_DEBUG_NAME(request.diffuseGi ? "pipeline:ssgi_material"
+                                                    : (request.planarReceiver ? "pipeline:planar_receiver"
+                                                                              : "pipeline:planar_producer")),
+  });
+  if (request.diffuseGi && pipeline.isErr()) {
+    ATLANTIS_LOG_WARN("Screen-space diffuse GI material pipeline creation failed ({})",
+                      static_cast<int>(pipeline.error()));
+  }
+  return pipeline.isOk() ? std::move(pipeline.value()) : nullptr;
+}
+
+void SceneRenderPipeline::ensureLiveAttachments(SceneRenderView& view, rhi::Extent2D extent, bool wantsBloom,
+                                                std::optional<RenderPath> renderPathRequest, bool enableDeferredPath) {
+  if (view.lastSeenExtent.has_value() && extent == *view.lastSeenExtent) return;
+
+  rhi::AllocationLimit ordinaryDepthLimit{UINT64_MAX};
+  std::uint64_t retiringGiBytes = 0;
+  std::uint64_t retiringDeferredBytes = 0;
+  std::uint64_t beforeResizeBytes = 0;
+  std::uint64_t retainedResizeBytes = 0;
+  if (enableDeferredPath) {
+    const auto retiringPlanarBytes = view.planarResources.allocationBytes();
+    if (renderPathRequest == RenderPath::Deferred && retiringPlanarBytes) {
+      ATLANTIS_LOG_INFO("Planar resize retired_bytes={}", retiringPlanarBytes);
+      view.planarResources = {};
+    }
+    retiringGiBytes = view.deferredLive.gi.bytes;
+    retiringDeferredBytes = (view.deferredLive.resolve ? view.depthOfField.colorBytes : 0) + retiringGiBytes;
+    if (view.diffuseGi.imageBytes) {
+      view.diffuseGi = {};
+      view.diffuseGiDraws.clear();
+    }
+    if (retiringDeferredBytes) {
+      beforeResizeBytes = view.deferredLiveBytes + std::min(view.ordinaryDepthBytes, view.deferredLive.depthBytes);
+      // Presentation acquisition settled work using the old effect targets.
+      view.deferredLiveBytes -= retiringDeferredBytes;
+      retainedResizeBytes = beforeResizeBytes - retiringDeferredBytes;
+      view.depthOfField = {};
+      view.deferredLive.gi = {};
+      view.deferredKey.reset();
+      ordinaryDepthLimit.maxBytes = kDeferredPeakBudget - retainedResizeBytes;
+    }
+  }
+
+  auto newTextureResult = device_->createTexture({
+      .extent = extent,
+      .format = rhi::DepthFormat::D32Sfloat,
+      .debugName = ATL_DEBUG_NAME("depth"),
+      .allocation = (enableDeferredPath && renderPathRequest == RenderPath::Deferred) ? &ordinaryDepthLimit : nullptr,
+  });
+  if (enableDeferredPath && retiringDeferredBytes) {
+    const auto peak = std::max(beforeResizeBytes, retainedResizeBytes + ordinaryDepthLimit.committedBytes);
+    ATLANTIS_LOG_INFO("Deferred {} resize peak_bytes={} retained_bytes={} new_depth_bytes={}",
+                      retiringGiBytes ? "SSGI" : "DoF", peak, retainedResizeBytes, ordinaryDepthLimit.committedBytes);
+  }
+
+  auto newHdrColorTargetResult =
+      device_->createHdrColorTarget({.extent = extent, .debugName = ATL_DEBUG_NAME("hdr_color")});
+  std::optional<Result<BloomTargets, CreateBloomTargetsError>> newBloomTargetsResult;
+  if (wantsBloom) newBloomTargetsResult.emplace(createBloomTargets(*device_, extent));
+  const bool bloomTargetsFailed = newBloomTargetsResult.has_value() && newBloomTargetsResult->isErr();
+  if (newTextureResult.isErr() || newHdrColorTargetResult.isErr() || bloomTargetsFailed) {
+    if (bloomTargetsFailed) {
+      ATLANTIS_LOG_ERROR(
+          "createBloomTargets() failed during resize -- keeping the existing bloom targets and retrying next frame");
+    }
+    if (newTextureResult.isErr()) {
+      ATLANTIS_LOG_ERROR(
+          "createTexture() (depth) failed during resize -- keeping the existing depth Texture and retrying next frame");
+    }
+    if (newHdrColorTargetResult.isErr()) {
+      ATLANTIS_LOG_ERROR(
+          "createHdrColorTarget() failed during resize -- keeping the existing HdrColorTarget and retrying next frame");
+    }
+  } else {
+    view.depthTexture = std::move(newTextureResult.value());
+    if (enableDeferredPath) {
+      view.ordinaryDepthBytes = ordinaryDepthLimit.committedBytes;
+      view.deferredFallbackDepthBytes = 0;
+    }
+    view.hdrColorTarget = std::move(newHdrColorTargetResult.value());
+    if (newBloomTargetsResult.has_value()) {
+      view.bloomTargets.reset();
+      view.bloomTargets.emplace(std::move(newBloomTargetsResult->value()));
+    }
+    view.lastSeenExtent = extent;
+  }
+}
+
+PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, const LiveViewPrepareInput& input) {
+  PreparedLiveView out{};
+  out.beautyCamera = input.camera;
+  out.unjitteredCamera = input.camera;
+  out.sceneGeneration = input.sceneGeneration;
+  out.cameraIdentity = input.cameraIdentity;
+  out.temporalSource = input.temporalSource;
+  out.temporalContentDigest = input.temporalContentDigest;
+
+  if (input.localShadowLight && !view.localShadowUnavailable) {
+    if (!view.localShadowAtlas) view.localShadowAtlas = createLocalShadowAtlas("point-shadow-atlas");
+    if (view.localShadowAtlas && prepareLocalShadowPipelines(view, input.drawItems, *input.localShadowLight)) {
+      if (const auto ls = localShadowInput(*input.localShadowLight, view.localShadowAtlas.get(), input.drawItems)) {
+        out.localShadow.emplace(*ls);
+        out.localShadowActive = true;
+      }
+    } else {
+      view.localShadowUnavailable = true;
+      logLocalShadowFallback(view, input.sceneGeneration);
+    }
+  }
+
+  bool deferredFrame = false;
+  if (input.enableDeferredPath) {
+    if (input.renderPathRequest == RenderPath::Deferred) {
+      const unsigned lighting = (input.hasEnvironment ? 1U : 0U) | (out.localShadow ? 2U : 0U);
+      deferredFrame = prepareDeferredLive(view, input.effects, input.extent, input.drawItems, lighting,
+                                          input.materialsAddedThisFrame,
+                                          input.localShadowLight.has_value() && !out.localShadow, input.camera,
+                                          input.sceneGeneration, out.fatalMaterialRestoreFailure);
+      if (out.fatalMaterialRestoreFailure) return out;
+    } else if (!view.deferredForwardReported) {
+      reportRenderPath("live", input.extent, RenderPath::Forward, false,
+                       input.renderPathRequest.has_value() ? "explicit-forward" : "default-forward", 0);
+      view.deferredForwardReported = true;
+    }
+  }
+  out.deferredActive = deferredFrame;
+
+  out.temporalContentDigest = (input.localShadowLight && !out.localShadowActive)
+                                  ? input.temporalContentDigestFallback
+                                  : input.temporalContentDigest;
+
+  const bool wantsDof = input.effects.depthOfField.active;
+  if (input.effects.temporalAntialiasing) {
+    bool ready = false;
+    if (input.enableDeferredPath && deferredFrame) {
+      ready = true;
+    } else {
+      const bool blend = std::ranges::any_of(input.drawItems, [](const auto& item) {
+        return item.material->alphaMode() == MaterialAlphaMode::Blend;
+      });
+      rhi::AllocationLimit* limit = nullptr;
+      rhi::AllocationLimit fallbackBudget{};
+      if (input.enableDeferredPath && input.renderPathRequest == RenderPath::Deferred) {
+        const auto retained = view.temporal.extent == input.extent
+                                  ? view.temporal.historyBytes + view.temporal.compositionBytes
+                                  : 0;
+        const auto live = retained + view.ambientOcclusion.allocationBytes + view.deferredFallbackDepthBytes +
+                          view.depthOfField.colorBytes + view.depthOfField.continuationBytes +
+                          view.diffuseGi.imageBytes;
+        const auto peak = view.diffuseGi.imageBytes ? kDeferredExtendedPeakBudget : kDeferredPeakBudget;
+        fallbackBudget.maxBytes = peak - std::min(live, peak);
+        limit = &fallbackBudget;
+      }
+      ready = prepareTemporalResources(view.temporal, view.depthTexture, input.extent, blend, limit);
+      if (limit) {
+        view.deferredFallbackDepthBytes = std::max(view.deferredFallbackDepthBytes, view.temporal.depthBytes);
+      }
+    }
+    if (ready) {
+      if (view.temporal.scene != input.sceneGeneration || view.temporal.cameraIdentity != input.cameraIdentity ||
+          view.temporal.source != input.temporalSource ||
+          view.temporal.previousProjection != out.beautyCamera.projection ||
+          view.temporal.content != out.temporalContentDigest || input.environmentUploadingThisFrame ||
+          temporalCut(view.temporal.previousWorld, input.camera.worldMatrix, view.temporal.previousView,
+                      out.beautyCamera.view)) {
+        view.temporal.valid = false;
+      }
+      if (view.temporal.valid) {
+        const unsigned index = view.temporal.sample % 8U + 1U;
+        out.jitter = {kTemporalJitterAmplitude * (temporalHalton(index, 2) - 0.4453125f),
+                      kTemporalJitterAmplitude * (temporalHalton(index, 3) - 0.5000000f)};
+        out.beautyCamera.projection[8] -= 2.0f * out.jitter[0] / static_cast<float>(input.extent.width);
+        out.beautyCamera.projection[9] -= 2.0f * out.jitter[1] / static_cast<float>(input.extent.height);
+      } else {
+        view.temporal.sample = 0;
+      }
+      out.temporal.emplace(temporalInput(view.temporal, out.beautyCamera));
+    }
+  } else if (view.temporal.history[0] || view.temporal.unavailable) {
+    view.temporal = {};
+  }
+
+  const auto retainedEffects = (input.enableDeferredPath && !deferredFrame)
+                                   ? view.temporal.historyBytes + view.temporal.compositionBytes +
+                                         view.deferredFallbackDepthBytes + view.depthOfField.colorBytes +
+                                         view.depthOfField.continuationBytes
+                                   : 0;
+  const auto fallbackPeak = view.diffuseGi.imageBytes ? kDeferredExtendedPeakBudget : kDeferredPeakBudget;
+  const auto fallbackAoRoom = fallbackPeak - std::min(retainedEffects + view.diffuseGi.imageBytes, fallbackPeak);
+  bool changedTemporalAo = false;
+
+  if (input.effects.ambientOcclusion && !(input.enableDeferredPath && deferredFrame)) {
+    if (auto prepared = prepareAmbientOcclusion(
+            view.ambientOcclusion, view.ambientOcclusionDraws, input.drawItems, out.beautyCamera, input.extent,
+            out.localShadow.has_value(), false,
+            (input.enableDeferredPath && input.renderPathRequest == RenderPath::Deferred) ? &fallbackAoRoom : nullptr)) {
+      out.ambientOcclusion.emplace(*prepared);
+    }
+  }
+  if (input.enableDeferredPath) {
+    if (deferredFrame && view.deferredLive.ao.halfImage) {
+      out.ambientOcclusion.emplace(ambientOcclusionInput(view.deferredLive.ao, out.beautyCamera, input.extent, {},
+                                                         view.deferredAoDraws.depthCasters));
+    }
+    if (input.renderPathRequest == RenderPath::Deferred) {
+      const auto disposition = describeAo(input.effects.ambientOcclusion,
+                                          out.ambientOcclusion ? &*out.ambientOcclusion : nullptr);
+      if (input.effects.temporalAntialiasing) {
+        changedTemporalAo = view.temporal.aoDisposition != disposition;
+        view.temporal.aoDisposition = disposition;
+      }
+      if (view.liveAoDisposition != disposition) {
+        ATLANTIS_LOG_INFO("AO path view=live route={} requested={} depth={} ao_bytes={}",
+                          deferredFrame ? "deferred" : "forward", input.effects.ambientOcclusion ? "on" : "off",
+                          disposition,
+                          deferredFrame ? view.deferredLive.ao.allocationBytes : view.ambientOcclusion.allocationBytes);
+        view.liveAoDisposition = disposition;
+      }
+      const auto temporalDisposition = out.temporal ? std::string_view{"active"}
+                                                    : (input.effects.temporalAntialiasing ? view.temporal.refusal
+                                                                                          : std::string_view{"off"});
+      if (view.liveTemporalDisposition != temporalDisposition) {
+        ATLANTIS_LOG_INFO("TAA path view=live route={} requested={} effective={} reason={} history_bytes={}",
+                          deferredFrame ? "deferred" : "forward", input.effects.temporalAntialiasing ? "on" : "off",
+                          out.temporal ? "active" : "off", temporalDisposition, view.temporal.historyBytes);
+        view.liveTemporalDisposition = temporalDisposition;
+      }
+    }
+  }
+  if (!input.effects.ambientOcclusion && (view.ambientOcclusion.depth || view.ambientOcclusion.unavailable)) {
+    view.ambientOcclusion.retire();
+    view.ambientOcclusionDraws = {};
+  }
+
+  rhi::AllocationLimit* giLimit = nullptr;
+  rhi::AllocationLimit fallbackGiBudget{};
+  if (input.enableDeferredPath && !deferredFrame && input.effects.screenSpaceDiffuseGi &&
+      input.renderPathRequest == RenderPath::Deferred) {
+    const auto retained = retainedEffects + view.ambientOcclusion.allocationBytes + view.diffuseGi.imageBytes;
+    fallbackGiBudget.maxBytes = kDeferredExtendedPeakBudget - std::min(retained, kDeferredExtendedPeakBudget);
+    giLimit = &fallbackGiBudget;
+  }
+  if (input.effects.screenSpaceDiffuseGi && !(input.enableDeferredPath && deferredFrame)) {
+    if (auto prepared = prepareDiffuseGi(
+            view.diffuseGi, view.diffuseGiDraws, view.depthTexture, input.drawItems, out.beautyCamera, input.extent,
+            out.ambientOcclusion ? &*out.ambientOcclusion : nullptr, out.localShadow.has_value(),
+            out.temporal.has_value(), false, giLimit)) {
+      out.diffuseGi.emplace(*prepared);
+    }
+  }
+  out.effectiveDiffuseGi = out.diffuseGi.has_value();
+  if (input.enableDeferredPath) {
+    if (giLimit) {
+      view.deferredFallbackDepthBytes = std::max(view.deferredFallbackDepthBytes, view.diffuseGi.depthBytes);
+    }
+    out.effectiveDiffuseGi |= deferredFrame && view.deferredLive.gi.trace != nullptr;
+    if (input.renderPathRequest == RenderPath::Deferred) {
+      const auto disposition = out.effectiveDiffuseGi ? std::string_view{"active"}
+                                                      : (!input.effects.screenSpaceDiffuseGi
+                                                             ? std::string_view{"off"}
+                                                             : (deferredFrame ? view.deferredLive.gi.refusal
+                                                                              : view.diffuseGi.refusal));
+      if (view.liveGiDisposition != disposition) {
+        ATLANTIS_LOG_INFO("SSGI path view=live route={} requested={} effective={} reason={} gi_bytes={}",
+                          deferredFrame ? "deferred" : "forward", input.effects.screenSpaceDiffuseGi ? "on" : "off",
+                          out.effectiveDiffuseGi ? "active" : "off", disposition,
+                          deferredFrame ? view.deferredLive.gi.bytes : view.diffuseGi.imageBytes);
+        view.liveGiDisposition = disposition;
+      }
+    }
+  }
+  if (!input.effects.screenSpaceDiffuseGi && (view.diffuseGi.images[0] || view.diffuseGi.unavailable)) {
+    view.diffuseGi = {};
+    view.diffuseGiDraws.clear();
+  }
+
+  if (out.temporal && (view.temporal.diffuseGi != out.effectiveDiffuseGi ||
+                       (input.enableDeferredPath && changedTemporalAo))) {
+    view.temporal.valid = false;
+    view.temporal.sample = 0;
+    out.jitter = {};
+    out.beautyCamera = input.camera;
+    out.temporal.emplace(temporalInput(view.temporal, out.beautyCamera));
+    const std::array offset{out.beautyCamera.projection[8], out.beautyCamera.projection[9]};
+    if (out.ambientOcclusion) out.ambientOcclusion->constants.projectionOffset = offset;
+    if (out.diffuseGi) out.diffuseGi->constants.projection.projectionOffset = offset;
+  }
+
+  bool existingBlendTarget = out.temporal && out.temporal->composition;
+  rhi::AllocationLimit* dofLimit = nullptr;
+  rhi::AllocationLimit fallbackDofBudget{};
+  if (input.enableDeferredPath && wantsDof && input.renderPathRequest == RenderPath::Deferred) {
+    if (deferredFrame) {
+      existingBlendTarget = true;
+    } else {
+      const auto live = retainedEffects + view.ambientOcclusion.allocationBytes + view.diffuseGi.imageBytes;
+      const auto peak = view.diffuseGi.imageBytes ? kDeferredExtendedPeakBudget : kDeferredPeakBudget;
+      fallbackDofBudget.maxBytes = peak - std::min(live, peak);
+      dofLimit = &fallbackDofBudget;
+    }
+  }
+  if (wantsDof) {
+    if (auto prepared = prepareDepthOfField(view.depthOfField, view.depthTexture, input.extent,
+                                            input.effects.depthOfField, out.beautyCamera, input.drawItems,
+                                            existingBlendTarget, false, dofLimit)) {
+      out.depthOfField.emplace(*prepared);
+    }
+  }
+  if (input.enableDeferredPath) {
+    if (dofLimit) {
+      view.deferredFallbackDepthBytes = std::max(view.deferredFallbackDepthBytes, view.depthOfField.depthBytes);
+    }
+    if (input.renderPathRequest == RenderPath::Deferred) {
+      const auto disposition = out.depthOfField ? std::string_view{"active"}
+                                                : (wantsDof ? view.depthOfField.refusal : std::string_view{"off"});
+      if (view.liveDofDisposition != disposition) {
+        ATLANTIS_LOG_INFO("DoF path view=live route={} requested={} effective={} reason={} dof_bytes={}",
+                          deferredFrame ? "deferred" : "forward", wantsDof ? "on" : "off",
+                          out.depthOfField ? "active" : "off", disposition,
+                          view.depthOfField.colorBytes + view.depthOfField.continuationBytes);
+        view.liveDofDisposition = disposition;
+      }
+    }
+  }
+  if (!wantsDof && (view.depthOfField.color || view.depthOfField.unavailable)) {
+    view.depthOfField = {};
+  }
+  if (!out.temporal && !out.diffuseGi && !out.depthOfField && view.depthTexture && view.depthTexture->isSampleable() &&
+      !(input.enableDeferredPath && deferredFrame) && !input.preserveSampleableDepth) {
+    auto ordinary = device_->createTexture({.extent = input.extent, .debugName = ATL_DEBUG_NAME("scene_depth")});
+    if (ordinary.isOk()) {
+      view.depthTexture = std::move(ordinary.value());
+      if (input.enableDeferredPath) view.deferredFallbackDepthBytes = 0;
+    }
+  }
+
+  if (input.allowPlanar && input.planarSurface) {
+    std::optional<std::uint64_t> planarRoom;
+    std::uint64_t planarOccupied = 0;
+    bool planarDeferred = false;
+    if (input.enableDeferredPath) {
+      planarDeferred = deferredFrame;
+      if (input.renderPathRequest == RenderPath::Deferred) {
+        planarOccupied = deferredFrame
+                             ? view.deferredLiveBytes + std::min(view.ordinaryDepthBytes, view.deferredLive.depthBytes)
+                             : view.ambientOcclusion.allocationBytes + view.temporal.historyBytes +
+                                   view.temporal.compositionBytes + view.deferredFallbackDepthBytes +
+                                   view.depthOfField.colorBytes + view.depthOfField.continuationBytes +
+                                   view.diffuseGi.imageBytes;
+        planarRoom = kDeferredExtendedPeakBudget - std::min(planarOccupied, kDeferredExtendedPeakBudget);
+      }
+    }
+    const auto previousPlanarBytes = view.planarResources.allocationBytes();
+    auto pv = preparePlanarReflection(view.planarResources, *input.planarSurface, input.drawItems, input.camera,
+                                      input.extent, false, false, planarRoom);
+    if (view.livePlanarDisposition != view.planarResources.disposition ||
+        previousPlanarBytes != view.planarResources.allocationBytes()) {
+      reportPlanarPath("live", planarDeferred, pv.has_value(), view.planarResources, planarOccupied);
+      view.livePlanarDisposition = view.planarResources.disposition;
+    }
+    if (pv) {
+      pv->screenToUv[2] -= out.jitter[0] * pv->screenToUv[0];
+      pv->screenToUv[3] -= out.jitter[1] * pv->screenToUv[1];
+      out.planarView.emplace(std::move(*pv));
+    }
+  }
+
+  if (input.effects.bloom.strength > 0.0f && view.bloomTargets.has_value() && bloomPipelines_[0]) {
+    out.bloom.emplace(BloomInput{
+        .targets = *view.bloomTargets,
+        .strength = input.effects.bloom.strength,
+        .threshold = input.effects.bloom.threshold,
+    });
+    for (std::size_t i = 0; i < bloomPipelines_.size(); ++i) out.bloom->pipelines[i] = bloomPipelines_[i].get();
+  }
+
+  if (input.effects.shadowGrade.active()) {
+    out.shadowGrade = prepareShadowGradeOutput(input.targetFormat, input.effects.shadowGrade);
+    if (!out.shadowGrade) {
+      out.shadowGradeFailed = true;
+      return out;
+    }
+  }
+
+  if (input.effects.lookLutTexture && input.effects.lookLutStrength > 0.0f) {
+    if (auto prepared = prepareLookLutOutput(input.targetFormat, *input.effects.lookLutTexture,
+                                             input.effects.lookLutStrength, input.effects.shadowGrade.active())) {
+      out.lookLut.emplace(*prepared);
+    }
+  }
+
+  if (input.enableDeferredPath && deferredFrame) {
+    if (view.deferredLive.gi.trace) {
+      out.deferredGiConstants = diffuseGiConstants(out.beautyCamera, input.extent);
+      out.deferredHasGi = true;
+    }
+    auto inverseProjection = inverseRelativeProjection(out.beautyCamera.view, out.beautyCamera.projection);
+    if (out.jitter != std::array<float, 2>{}) {
+      inverseProjection = offsetRelativeProjection(inverseProjection, out.beautyCamera.projection);
+    }
+    out.deferredConstants = DeferredFrameConstants{
+        inverseProjection, {1.0f / static_cast<float>(input.extent.width),
+                            1.0f / static_cast<float>(input.extent.height)}};
+  }
+
+  return out;
+}
+
+FrameEndStates SceneRenderPipeline::recordLiveView(SceneRenderView& view, const PreparedLiveView& prepared,
+                                                   rhi::CommandList& commandList, rhi::RenderTarget& colorTarget,
+                                                   const LiveViewRecordBindings& bindings) {
+  std::optional<DeferredDiffuseGiInput> deferredGi;
+  std::optional<DeferredFrameInput> deferredBuilt;
+  if (!bindings.deferredOverride && prepared.deferredActive && view.deferredLive.resolve) {
+    if (prepared.deferredHasGi && view.deferredLive.gi.trace) {
+      auto& gi = view.deferredLive.gi;
+      deferredGi.emplace(DeferredDiffuseGiInput{*gi.trace, *gi.composition, *gi.tracePipeline,
+                                                *gi.compositionPipeline, prepared.deferredGiConstants});
+    }
+    std::array<rhi::HdrColorTarget*, 3> records{};
+    std::ranges::transform(view.deferredLive.records, records.begin(), [](const auto& ptr) { return ptr.get(); });
+    const auto receivers = prepared.ambientOcclusion ? std::span<const std::uint8_t>(view.deferredAoDraws.receivers)
+                                                     : std::span<const std::uint8_t>{};
+    deferredBuilt.emplace(DeferredFrameInput{
+        records, *view.deferredLive.resolve, *view.deferredLive.sampler, prepared.deferredConstants,
+        view.deferredLive.blend.get(), view.deferredLive.copy.get(), true, receivers,
+        deferredGi ? &*deferredGi : nullptr});
+  }
+  const DeferredFrameInput* deferredInput =
+      bindings.deferredOverride ? bindings.deferredOverride : (deferredBuilt ? &*deferredBuilt : nullptr);
+  return renderer_.drawFrame(commandList, FrameRenderParams{
+      .colorTarget = colorTarget,
+      .depthTarget = *view.depthTexture,
+      .cameraUniformBuffer = bindings.cameraUniformBuffer,
+      .drawItems = bindings.drawItems,
+      .finalColorState = bindings.finalColorState,
+      .hdrColorTarget = *view.hdrColorTarget,
+      .fullscreenTriangleVertexBuffer = *fullscreenTriangleVertexBuffer_,
+      .fullscreenTriangleIndexBuffer = *fullscreenTriangleIndexBuffer_,
+      .outputTransformPipeline = bindings.outputTransformPipeline,
+      .outputTransformSampler = *outputTransformSampler_,
+      .outputTransformExposureCompensationEv = bindings.exposureCompensationEv,
+      .environmentLighting = bindings.environmentLighting,
+      .skyPipeline = skyPipeline_.get(),
+      .shadowMap = *shadowMap_,
+      .shadowMapSampler = *shadowMapSampler_,
+      .shadowCastPipeline = *shadowCastPipeline_,
+      .shadowLightSpaceBuffer = *shadowLightSpaceBuffer_,
+      .shadowCasterDrawItems = bindings.shadowCasterDrawItems,
+      .cameraWorldPosition = prepared.unjitteredCamera.worldPosition,
+      .bloom = prepared.bloom ? &*prepared.bloom : nullptr,
+      .localShadow = prepared.localShadow ? &*prepared.localShadow : nullptr,
+      .planar = bindings.planar,
+      .shadowGrade = prepared.shadowGrade ? &*prepared.shadowGrade : nullptr,
+      .ambientOcclusion = prepared.ambientOcclusion ? &*prepared.ambientOcclusion : nullptr,
+      .temporal = prepared.temporal ? &*prepared.temporal : nullptr,
+      .diffuseGi = prepared.diffuseGi ? &*prepared.diffuseGi : nullptr,
+      .lookLut = prepared.lookLut ? &*prepared.lookLut : nullptr,
+      .depthOfField = prepared.depthOfField ? &*prepared.depthOfField : nullptr,
+      .deferred = deferredInput,
+      .blackSkyBackground = bindings.blackSkyBackground,
+      .opaqueOnly = bindings.opaqueOnly,
+  });
+}
+
+void SceneRenderPipeline::commitLiveView(SceneRenderView& view, const PreparedLiveView& prepared,
+                                         bool submitSucceeded) noexcept {
+  if (!submitSucceeded) {
+    view.temporal.valid = false;
+    return;
+  }
+  if (prepared.temporal) {
+    view.temporal.initialized[view.temporal.next] = true;
+    view.temporal.next = 1U - view.temporal.next;
+    if (view.temporal.valid) ++view.temporal.sample;
+    view.temporal.previousClip =
+        cameraViewProjection(prepared.unjitteredCamera.view, prepared.unjitteredCamera.projection);
+    view.temporal.previousProjection = prepared.unjitteredCamera.projection;
+    view.temporal.previousView = prepared.unjitteredCamera.view;
+    view.temporal.previousWorld = prepared.unjitteredCamera.worldMatrix;
+    view.temporal.scene = prepared.sceneGeneration;
+    view.temporal.cameraIdentity = prepared.cameraIdentity;
+    view.temporal.source = prepared.temporalSource;
+    view.temporal.content = prepared.temporalContentDigest;
+    view.temporal.diffuseGi = prepared.effectiveDiffuseGi;
+    view.temporal.valid = true;
+  }
+}
+
+bool SceneRenderPipeline::resetViewForSceneReload(SceneRenderView& view, bool hasLocalShadowLight,
+                                                  std::optional<BloomTargets> newBloomTargets, bool wantsBloom) {
+  if (!restoreForwardMaterials(view)) return false;
+  view.deferredFallbackDepthBytes = std::max(view.deferredFallbackDepthBytes, view.deferredLive.depthBytes);
+  view.deferredLive.retire();
+  view.deferredKey.reset();
+  view.deferredLiveBytes = 0;
+  view.depthOfField = {};
+  view.planarResources = {};
+  view.localShadowUnavailable = false;
+  view.localShadowFailureLogged = false;
+  view.localShadowReceivers.clear();
+  view.ambientOcclusion.retire();
+  view.diffuseGi = {};
+  view.diffuseGiDraws.clear();
+  if (!hasLocalShadowLight) {
+    view.localShadowAtlas.reset();
+    localShadowCaster_.reset();
+  }
+  if (newBloomTargets.has_value()) {
+    view.bloomTargets.reset();
+    view.bloomTargets.emplace(std::move(*newBloomTargets));
+  } else if (!wantsBloom) {
+    view.bloomTargets.reset();
+  }
+  return true;
+}
+
+void SceneRenderPipeline::shutdown() noexcept {
+  for (auto& pipeline : bloomPipelines_) pipeline.reset();
+  lookLutPipelines_.clear();
+  shadowGradePipelines_.clear();
+  outputTransformSrgbPipeline_.reset();
+  outputTransformUnormPipeline_.reset();
+  outputTransformSampler_.reset();
+  fullscreenTriangleIndexBuffer_.reset();
+  fullscreenTriangleVertexBuffer_.reset();
+  shadowLightSpaceBuffer_.reset();
+  localShadowCaster_.reset();
+  temporalResolve_.reset();
+  temporalComposite_.reset();
+  depthOfFieldGather_.reset();
+  temporalLinear_.reset();
+  diffuseGiTrace_.reset();
+  diffuseGiComposition_ = {};
+  diffuseGiSky_.reset();
+  ambientOcclusionDepthPipeline_.reset();
+  ambientOcclusionPipelines_ = {};
+  shadowCastPipeline_.reset();
+  shadowMapSampler_.reset();
+  shadowMap_.reset();
+  skyPipeline_.reset();
+}
+
+}  // namespace atlantis::renderer

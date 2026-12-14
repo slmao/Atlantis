@@ -1,10 +1,10 @@
 # ADR 0237: Renderer Scene Pipeline and View Orchestration Boundary
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-14
 - **Deciders:** slmao
-- **Acceptance:** Pending (joint design review)
-- **Related Spec:** [Spec 0196](../specs/0196-renderer-scene-pipeline-orchestration.md) (`Draft`)
+- **Acceptance:** Accepted via joint design review ([PR #560](https://github.com/slmao/Atlantis/pull/560), merged as `09bec54f`)
+- **Related Spec:** [Spec 0196](../specs/0196-renderer-scene-pipeline-orchestration.md) (`Approved`)
 - **Related ADR(s):**
   - Extends [ADR-0022](0022-minimal-renderer-public-api-and-resource-ownership.md) (preserves stateless `Renderer`; adds explicit caller-owned `SceneRenderPipeline` and `SceneRenderView` beside it in `Atlantis Renderer`, plus public `FrameRenderParams` and `DeferredFrameInput`)
   - Refines [ADR-0046](0046-runtime-composition-ownership-and-frame-lifecycle.md) (moves GPU view-attachment, effect, and Deferred pipeline ownership from `RuntimeApplication` into `SceneRenderPipeline` / `SceneRenderView`)

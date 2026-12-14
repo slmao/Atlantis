@@ -439,8 +439,7 @@ if(WIN32 AND ATLANTIS_BUILD_TESTS AND ATLANTIS_bistro_scene_TARGET)
   list(TRANSFORM probe_host_links REPLACE "^Atlantis::Renderer$" "atlantis_renderer_opaque_probe")
   add_library(atlantis_runtime_host_opaque_probe STATIC EXCLUDE_FROM_ALL
     ${probe_host_sources} src/deferred_opaque_probe.cpp)
-  target_include_directories(atlantis_runtime_host_opaque_probe PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
-    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../renderer/src)
+  target_include_directories(atlantis_runtime_host_opaque_probe PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
   target_compile_options(atlantis_runtime_host_opaque_probe PRIVATE ${probe_host_options})
   target_link_libraries(atlantis_runtime_host_opaque_probe PUBLIC ${probe_host_links})
 
@@ -457,8 +456,7 @@ endif()
 
 if(WIN32)
   include(deferred_frame_shaders.cmake)
-  target_sources(atlantis_runtime_host PRIVATE src/deferred_frame.cpp)
-  target_include_directories(atlantis_runtime_host PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../renderer/src")
+  target_compile_definitions(atlantis_runtime_host PUBLIC ATLANTIS_DEFERRED_FRAME)
   target_compile_definitions(atlantis_runtime PRIVATE
     ATLANTIS_DEFERRED_SHADER_DIR="${CMAKE_BINARY_DIR}/shaders/deferred_opaque_probe")
 endif()

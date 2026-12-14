@@ -281,11 +281,7 @@ PixelBuffer renderOnce(IblMaterialDemoFixture& fixture, std::span<const DrawItem
                       *fixture.outputTransformPipeline, *fixture.outputTransformSampler, 0.0f, ibl ? &lightingView : nullptr,
                       skyOn ? fixture.skyPipeline.get() : nullptr, *fixture.shadowMap, *fixture.shadowMapSampler,
                       *fixture.shadowCastPipeline, *fixture.shadowLightSpaceBuffer, {}, std::nullopt,
-                      nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr
-#if defined(ATLANTIS_OPAQUE_PROBE) || defined(ATLANTIS_DEFERRED_FRAME)
-                      , nullptr
-#endif
-                      , blackSky);
+                      nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, blackSky);
 
   render_graph::RenderGraphBuilder copyBuilder;
   const auto copyResource = copyBuilder.declareResource("color-copy");

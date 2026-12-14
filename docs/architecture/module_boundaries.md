@@ -364,11 +364,29 @@ tiles from opaque geometry before the scene draw samples them. Mesh
 creation records conservative bounds for the mesh and contiguous index
 spans in large meshes. The atlas producer uses those bounds to keep both
 out-of-range geometry and geometry outside each face out of its depth
-draws. Runtime owns the resources, resolves the authored scene light to
-the emitted point-light slot, and supplies the receiver pipelines.
-[ADR-0206](../adr/0206-scene-owned-point-shadow-selection.md) and
-[ADR-0207](../adr/0207-single-point-shadow-depth-atlas.md) define the selection
-and rendering contracts.
+draws. Runtime resolves the authored scene light to the emitted
+point-light slot. [ADR-0206](../adr/0206-scene-owned-point-shadow-selection.md)
+and [ADR-0207](../adr/0207-single-point-shadow-depth-atlas.md) define the
+selection and rendering contracts.
+
+Since [Spec 0196](../specs/0196-renderer-scene-pipeline-orchestration.md) and
+[ADR 0237](../adr/0237-renderer-scene-pipeline-and-view-orchestration-boundary.md),
+`Renderer` stays the stateless RenderGraph pass-recording core
+([ADR-0022](../adr/0022-minimal-renderer-public-api-and-resource-ownership.md))
+with a platform-uniform `FrameRenderParams` overload and unconditional public
+Deferred types (`atlantis/renderer/deferred_frame.h`), plus pure rendering math
+(`atlantis/renderer/temporal_reprojection.h`,
+`atlantis/renderer/planar_reflection.h`). Beside `Renderer`, `Atlantis Renderer`
+exposes caller-owned, move-only `SceneRenderPipeline` and `SceneRenderView`
+(`atlantis/renderer/scene_render_pipeline.h`), which own shared rendering
+pipeline objects, material variant pipeline synthesis, and per-view stateful
+attachment/effect/Deferred budget orchestration (Deferred G-buffer & live
+opaque material pipeline swap/rollback, SSAO, TAA, Forward/Deferred SSGI, DoF,
+Planar Reflection, Local Point Shadow, Bloom, Output Transform / Shadow Grade /
+Look LUT) while preserving the strict `Core + RHI + RenderGraph` dependency
+closure (checked by `tests/renderer/module_boundary_tests.cpp`) and never
+calling `Device::submit()`, `Device::waitIdle()`, or `Presentation::present()`,
+nor owning swapchain or offscreen output `RenderTarget`s.
 
 **Extension points:** scene/material submission API (future spec);
 multi-`RenderTarget` / multi-viewport rendering (future spec).
@@ -1557,10 +1575,20 @@ opaque records, resolve and read-only-depth Forward Blend continuation, then
 uses the established Bloom and output chain. Renderer receives borrowed
 attachments and records work through RenderGraph. Capture admits independently
 with isolated bindings. Typed RHI factories can refuse an optional allocation
-ceiling and report padded committed bytes for Runtime's per-view accounting.
+ceiling and report padded committed bytes for per-view accounting.
 See [ADR 0223](../adr/0223-windows-deferred-view-admission.md),
 [ADR 0224](../adr/0224-deferred-frame-continuation.md) and
 [ADR 0225](../adr/0225-deferred-allocation-budget.md).
+Since [Spec 0196](../specs/0196-renderer-scene-pipeline-orchestration.md) and
+[ADR 0237](../adr/0237-renderer-scene-pipeline-and-view-orchestration-boundary.md),
+`RuntimeApplication` no longer includes `src/renderer/src/` or implements
+Deferred/effect pipeline orchestration directly; instead, it holds
+`std::optional<renderer::SceneRenderPipeline> renderPipeline_` and
+`renderer::SceneRenderView liveView_` (plus capture-scoped isolated effect
+resources in `frame_capture.cpp`), supplying compiled SPIR-V/reflection via
+`RenderPipelineShaderSet`, keeping Asset-to-GPU realization, World extraction,
+UBO byte-layout writing, `Device::submit()` / `waitIdle()`, `Presentation`, and
+PNG capture encoding in `Atlantis Runtime`.
 
 **Status: Approved, implemented** (Spec 0013, ADR-0046/ADR-0047, all
 `Accepted`; extended by Spec 0014, ADR-0048–ADR-0051, all `Accepted`) —

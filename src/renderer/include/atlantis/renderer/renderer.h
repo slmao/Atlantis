@@ -6,6 +6,7 @@
 
 #include <atlantis/render_graph/render_graph_builder.h>
 #include <atlantis/renderer/bloom.h>
+#include <atlantis/renderer/deferred_frame.h>
 #include <atlantis/renderer/draw_item.h>
 #include <atlantis/renderer/environment_lighting.h>
 #include <atlantis/renderer/ui_overlay.h>
@@ -20,10 +21,6 @@
 #include <atlantis/rhi/texture.h>
 
 namespace atlantis::renderer {
-
-#if defined(ATLANTIS_OPAQUE_PROBE) || defined(ATLANTIS_DEFERRED_FRAME)
-struct OpaqueProbeInput;
-#endif
 
 // Plan 0066 P3 (ADR-0133 D3, extending ADR-0022): the states drawFrame() left
 // its colour target and its depth Texture in, as its execute() reported them.
@@ -159,6 +156,44 @@ struct PlanarReflectionInput {
   std::span<const DrawItem> reflectedItems;
 };
 
+// Spec 0196 / ADR 0237 D2: typed per-frame parameter bundle for Renderer::drawFrame().
+// All pointers and references are non-owning borrows valid for the single drawFrame() call.
+struct FrameRenderParams {
+  atlantis::rhi::RenderTarget& colorTarget;
+  atlantis::rhi::Texture& depthTarget;
+  atlantis::rhi::Buffer& cameraUniformBuffer;
+  std::span<const DrawItem> drawItems;
+  atlantis::rhi::ResourceState finalColorState;
+  atlantis::rhi::HdrColorTarget& hdrColorTarget;
+  atlantis::rhi::Buffer& fullscreenTriangleVertexBuffer;
+  atlantis::rhi::Buffer& fullscreenTriangleIndexBuffer;
+  atlantis::rhi::Pipeline& outputTransformPipeline;
+  atlantis::rhi::Sampler& outputTransformSampler;
+  float outputTransformExposureCompensationEv = 0.0f;
+  const EnvironmentLighting* environmentLighting = nullptr;
+  atlantis::rhi::Pipeline* skyPipeline = nullptr;
+  atlantis::rhi::ShadowMap& shadowMap;
+  atlantis::rhi::Sampler& shadowMapSampler;
+  atlantis::rhi::Pipeline& shadowCastPipeline;
+  atlantis::rhi::Buffer& shadowLightSpaceBuffer;
+  std::span<const DrawItem> shadowCasterDrawItems;
+  std::optional<std::array<float, 3>> cameraWorldPosition = std::nullopt;
+  const BloomInput* bloom = nullptr;
+  const LocalShadowInput* localShadow = nullptr;
+  const PlanarReflectionInput* planar = nullptr;
+  const ShadowGradeOutput* shadowGrade = nullptr;
+  const AmbientOcclusionInput* ambientOcclusion = nullptr;
+  const TemporalAntialiasingInput* temporal = nullptr;
+  const ScreenSpaceDiffuseGiInput* diffuseGi = nullptr;
+  const LookLutOutput* lookLut = nullptr;
+  const DepthOfFieldInput* depthOfField = nullptr;
+  const DeferredFrameInput* deferred = nullptr;
+  // ADR 0234. Only the primary clear/sky changes. Preserve lighting and secondary views.
+  bool blackSkyBackground = false;
+  // Opaque-only Forward draw (used by the ADR 0222 opaque probe comparison).
+  bool opaqueOnly = false;
+};
+
 [[nodiscard]] bool intersectsPointLightRange(const DrawItem& item, const std::array<float, 3>& position,
                                              float range);
 
@@ -283,6 +318,10 @@ class Renderer {
   // Plan 0066 P3 (ADR-0133 D3): returns where it left colorTarget (its
   // finalColorState) and depthTarget; a caller that continues neither may
   // ignore the result. The parameters and passes are unchanged.
+  // Spec 0196 / ADR 0237 D2: primary typed entry point; uniform across platforms.
+  FrameEndStates drawFrame(atlantis::rhi::CommandList& commandList, const FrameRenderParams& params);
+
+  // Legacy positional forwarding overload retained for existing tests/fixtures/examples.
   FrameEndStates drawFrame(atlantis::rhi::CommandList& commandList, atlantis::rhi::RenderTarget& colorTarget,
                  atlantis::rhi::Texture& depthTarget, atlantis::rhi::Buffer& cameraUniformBuffer,
                  std::span<const DrawItem> drawItems, atlantis::rhi::ResourceState finalColorState,
@@ -299,14 +338,11 @@ class Renderer {
                  const BloomInput* bloom = nullptr, const LocalShadowInput* localShadow = nullptr,
                  const PlanarReflectionInput* planar = nullptr, const ShadowGradeOutput* shadowGrade = nullptr,
                  const AmbientOcclusionInput* ambientOcclusion = nullptr,
-                         const TemporalAntialiasingInput* temporal = nullptr,
-                         const ScreenSpaceDiffuseGiInput* diffuseGi = nullptr, const LookLutOutput* lookLut = nullptr,
-                         const DepthOfFieldInput* depthOfField = nullptr
-#if defined(ATLANTIS_OPAQUE_PROBE) || defined(ATLANTIS_DEFERRED_FRAME)
-                 , const OpaqueProbeInput* opaqueProbe = nullptr
-#endif
-                 // ADR 0234. Only the primary clear/sky changes. Preserve lighting and secondary views.
-                 , bool blackSkyBackground = false);
+                 const TemporalAntialiasingInput* temporal = nullptr,
+                 const ScreenSpaceDiffuseGiInput* diffuseGi = nullptr, const LookLutOutput* lookLut = nullptr,
+                 const DepthOfFieldInput* depthOfField = nullptr,
+                 const DeferredFrameInput* deferred = nullptr,
+                 bool blackSkyBackground = false);
 
   // Records a capture-only color and depth pass, leaving color ready for readback.
   // The caller owns and settles the command list and its bindings (ADR-0194).

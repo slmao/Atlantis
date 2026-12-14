@@ -73,10 +73,10 @@ struct SceneReloadTestAccess {
   // allocator rejects it before Vulkan; no device loss or production seam.
   static void reloadWithZeroExtent(RuntimeApplication& app) {
     REQUIRE(app.pendingSceneReload_);
-    REQUIRE_FALSE(app.bloomTargets_);
-    const auto before = std::exchange(app.lastSeenExtent_, atlantis::rhi::Extent2D{});
+    REQUIRE_FALSE(app.liveView_.bloomTargets);
+    const auto before = std::exchange(app.liveView_.lastSeenExtent, atlantis::rhi::Extent2D{});
     app.performPendingSceneReload();
-    app.lastSeenExtent_ = before;
+    app.liveView_.lastSeenExtent = before;
   }
 };
 
