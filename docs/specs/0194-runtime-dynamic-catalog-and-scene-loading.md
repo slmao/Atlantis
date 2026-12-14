@@ -1,10 +1,11 @@
 # Spec 0194 — Runtime Dynamic Catalog & Scene Loading and Asset-Only Saved Scene Builds
 
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Antigravity, at the maintainer's direction (2026-12-13)
 - **Created:** 2026-12-13
 - **Related Plan(s):** [Plan 0194](../plans/0194-runtime-dynamic-catalog-and-scene-loading.md)
-- **Related ADR(s):** [ADR 0235](../adr/0235-runtime-dynamic-catalog-and-scene-loading.md) (`Proposed`)
+- **Approval:** Approved via joint design review [PR #555](https://github.com/slmao/Atlantis/pull/555) (`f36fa7ae`)
+- **Related ADR(s):** [ADR 0235](../adr/0235-runtime-dynamic-catalog-and-scene-loading.md) (`Accepted`)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 State each requirement once; link ADR rationale and map verification to the

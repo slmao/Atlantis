@@ -17,6 +17,8 @@ constexpr std::string_view kUsageText =
     "                        [--parent-window <handle>] [--no-pick-geometry]\n"
     "                        [--asset-build-profile <file> [--asset-generation <guid>]] [--allow-scene-save-as]\n"
     "                        [--allow-prefab-registration] [--project-assets]\n"
+    "       atlantis_runtime [--catalog <path>] --scene-guid <guid> [--catalog-source <path> --assets-root <dir>]\n"
+    "                        [scene options above]\n"
     "       atlantis_runtime --list-scenes\n"
     "       atlantis_runtime --help\n"
     "       scene and benchmark modes accept --render-path forward|deferred\n"
@@ -123,6 +125,10 @@ CommandLineResult parseCommandLine(int argc, char** argv, std::span<const SceneW
   std::string_view sessionFile;
   std::optional<std::string> assetBuildProfile;
   std::optional<atlantis::asset_system::AssetGuid> assetGeneration;
+  std::optional<std::string> catalogPath;
+  std::optional<atlantis::asset_system::AssetGuid> sceneGuid;
+  std::optional<std::string> catalogSourcePath;
+  std::optional<std::string> assetsRootPath;
   bool allowSceneSaveAs = false;
   bool allowPrefabRegistration = false;
   bool projectAssets = false;
@@ -165,6 +171,27 @@ CommandLineResult parseCommandLine(int argc, char** argv, std::span<const SceneW
       const auto parsed = atlantis::asset_system::parseAssetGuid(argv[++i]);
       if (parsed.isErr()) return makeError("--asset-generation requires a non-nil canonical GUID");
       assetGeneration = parsed.value();
+    } else if (arg == "--catalog") {
+      if (catalogPath) return makeError("--catalog supplied more than once");
+      if (i + 1 >= argc || std::string_view(argv[i + 1]).empty() || std::string_view(argv[i + 1]).starts_with("--"))
+        return makeError("--catalog requires a path");
+      catalogPath = argv[++i];
+    } else if (arg == "--scene-guid") {
+      if (sceneGuid) return makeError("--scene-guid supplied more than once");
+      if (i + 1 >= argc) return makeError("--scene-guid requires a non-nil canonical GUID");
+      const auto parsed = atlantis::asset_system::parseAssetGuid(argv[++i]);
+      if (parsed.isErr()) return makeError("--scene-guid requires a non-nil canonical GUID");
+      sceneGuid = parsed.value();
+    } else if (arg == "--catalog-source") {
+      if (catalogSourcePath) return makeError("--catalog-source supplied more than once");
+      if (i + 1 >= argc || std::string_view(argv[i + 1]).empty() || std::string_view(argv[i + 1]).starts_with("--"))
+        return makeError("--catalog-source requires a path");
+      catalogSourcePath = argv[++i];
+    } else if (arg == "--assets-root") {
+      if (assetsRootPath) return makeError("--assets-root supplied more than once");
+      if (i + 1 >= argc || std::string_view(argv[i + 1]).empty() || std::string_view(argv[i + 1]).starts_with("--"))
+        return makeError("--assets-root requires a directory path");
+      assetsRootPath = argv[++i];
     } else if (arg == "--exec") {
       if (++execCount > 1) return makeError("--exec supplied more than once");
       if (i + 1 >= argc) return makeError("--exec requires a value");
@@ -308,6 +335,37 @@ CommandLineResult parseCommandLine(int argc, char** argv, std::span<const SceneW
       // no special-cased message.
       return makeError(std::string("unrecognized argument: ").append(arg));
     }
+  }
+
+  const bool hasDynamicFlags =
+      catalogPath.has_value() || sceneGuid.has_value() || catalogSourcePath.has_value() || assetsRootPath.has_value();
+  if (hasDynamicFlags && (helpCount > 0 || listScenesCount > 0)) {
+    return makeError("--catalog, --scene-guid, --catalog-source and --assets-root may not be combined with --help "
+                     "or --list-scenes");
+  }
+  if (hasDynamicFlags && (benchmarkCount > 0 || gateCount > 0 || canaryCount > 0)) {
+    return makeError("--catalog, --scene-guid, --catalog-source and --assets-root may not be combined with "
+                     "--benchmark, --gate or --canary");
+  }
+  if (sceneCount > 0 && (sceneGuid.has_value() || catalogPath.has_value())) {
+    return makeError("--scene may not be combined with --scene-guid or --catalog");
+  }
+  if (catalogPath.has_value() && !sceneGuid.has_value()) {
+    return makeError("--catalog requires --scene-guid");
+  }
+  if (catalogPath.has_value() && (assetBuildProfile.has_value() || assetGeneration.has_value())) {
+    return makeError("--catalog may not be combined with --asset-build-profile or --asset-generation");
+  }
+  if (catalogSourcePath.has_value() != assetsRootPath.has_value()) {
+    return makeError("--catalog-source and --assets-root must be supplied together");
+  }
+  if ((catalogSourcePath.has_value() || assetsRootPath.has_value()) && !catalogPath.has_value()) {
+    return makeError("--catalog-source and --assets-root require --catalog");
+  }
+  if (catalogPath.has_value() && !catalogSourcePath.has_value() &&
+      (allowSceneSaveAs || allowPrefabRegistration || projectAssets)) {
+    return makeError("--allow-scene-save-as, --allow-prefab-registration and --project-assets with --catalog "
+                     "require both --catalog-source and --assets-root");
   }
 
   const int modesRequested = (sceneCount > 0 ? 1 : 0) + (helpCount > 0 ? 1 : 0) + (listScenesCount > 0 ? 1 : 0);
@@ -596,30 +654,40 @@ CommandLineResult parseCommandLine(int argc, char** argv, std::span<const SceneW
     return result;
   }
 
-  // Rows 16-17 of Plan 0032's own CLI behavior table: "--scene --help"/
-  // "--scene --list-scenes" reach here with sceneCount == 1 and
-  // requestedSceneName == "--help"/"--list-scenes" -- neither is a
-  // whitelist entry name, so findByName() below naturally reports an
-  // unrecognized --scene value; no special case needed.
-  const std::string_view lookupName = sceneCount > 0 ? requestedSceneName : kDefaultSceneName;
-  const SceneWhitelistEntry* matched = findByName(whitelist, lookupName);
-  if (matched == nullptr) {
-    if (sceneCount > 0) {
-      return makeError(std::string("unrecognized --scene value: ").append(requestedSceneName));
+  SceneSelection selectedScene;
+  if (sceneGuid.has_value()) {
+    selectedScene = SceneSelection{*sceneGuid, /*disableEnvironmentLight=*/false};
+  } else {
+    // Rows 16-17 of Plan 0032's own CLI behavior table: "--scene --help"/
+    // "--scene --list-scenes" reach here with sceneCount == 1 and
+    // requestedSceneName == "--help"/"--list-scenes" -- neither is a
+    // whitelist entry name, so findByName() below naturally reports an
+    // unrecognized --scene value; no special case needed.
+    const std::string_view lookupName = sceneCount > 0 ? requestedSceneName : kDefaultSceneName;
+    const SceneWhitelistEntry* matched = findByName(whitelist, lookupName);
+    if (matched == nullptr) {
+      if (sceneCount > 0) {
+        return makeError(std::string("unrecognized --scene value: ").append(requestedSceneName));
+      }
+      // Caller-precondition violation (see cli.h's own kDefaultSceneName
+      // comment): the injected whitelist is missing the default entry --
+      // a programmer error, not user input. Matches exit_reason.cpp's
+      // own ATLANTIS_CHECK_MSG + defensive-fallback-return pattern (the
+      // installed assert handler is not guaranteed to terminate).
+      ATLANTIS_CHECK_MSG(false, "parseCommandLine(): whitelist is missing the default scene entry");
+      return makeError("internal error: default scene entry not found");
     }
-    // Caller-precondition violation (see cli.h's own kDefaultSceneName
-    // comment): the injected whitelist is missing the default entry --
-    // a programmer error, not user input. Matches exit_reason.cpp's
-    // own ATLANTIS_CHECK_MSG + defensive-fallback-return pattern (the
-    // installed assert handler is not guaranteed to terminate).
-    ATLANTIS_CHECK_MSG(false, "parseCommandLine(): whitelist is missing the default scene entry");
-    return makeError("internal error: default scene entry not found");
+    selectedScene = matched->selection;
   }
 
   CommandLineResult result;
   result.outcome = CommandLineOutcome::RunScene;
   result.renderPath = renderPath;
-  result.selectedScene = matched->selection;
+  result.selectedScene = selectedScene;
+  result.catalogPath = std::move(catalogPath);
+  result.sceneGuid = sceneGuid;
+  result.catalogSourcePath = std::move(catalogSourcePath);
+  result.assetsRootPath = std::move(assetsRootPath);
   if (execCount > 0) result.execScript = std::string(execScript);
   result.listenPort = port;
   if (sessionFileCount > 0) result.sessionFile = std::string(sessionFile);

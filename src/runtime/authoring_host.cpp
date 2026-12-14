@@ -61,6 +61,10 @@ AuthoringHost::AuthoringHost(RuntimeApplication& application, AuthoringSources s
 AuthoringHost::~AuthoringHost() = default;
 
 std::unique_ptr<atlantis::connection::AuthoringConnection> AuthoringHost::connect() {
+  if (!sources_.enabled) {
+    unavailable_ = true;
+    return nullptr;
+  }
   if (!session_ && !unavailable_) {
     auto source = locateRuntimeScene(sources_, application_.sceneGuid());
     if (!source) {

@@ -203,8 +203,9 @@ internal sealed partial class SavedSceneWorkspace(string checkout, string cmake,
     {
         try
         {
-            return Files(result.Input.Name) == result.Files &&
-                Fingerprint(Under(result.Directory, result.Executable)) == result.ExecutableFingerprint;
+            if (Files(result.Input.Name) != result.Files) return false;
+            Ordinary(Under(result.Directory, result.CatalogSource), directory: false);
+            return Fingerprint(Under(result.Directory, result.Catalog)) == result.CatalogFingerprint;
         }
         catch (Exception e) when (IsLocalFailure(e)) { return false; }
     }
@@ -224,7 +225,7 @@ internal sealed partial class SavedSceneWorkspace(string checkout, string cmake,
         {
             if (!_store.IsCurrentAttempt(result.Directory)) return Unavailable("The build was superseded.");
             return IsCurrent(result) ? new(result, "Ready to open the build from this session.") :
-                Unavailable("The saved unit or executable changed or is unavailable.");
+                Unavailable("The saved unit or cooked catalog changed or is unavailable.");
         }
         catch (Exception e) when (IsLocalFailure(e)) { return Unavailable("Cannot verify the current build. " + e.Message); }
     }
@@ -258,12 +259,13 @@ internal sealed partial class SavedSceneWorkspace(string checkout, string cmake,
             if (_evidence.Configuration(cancellation) != receipt.Inputs.Configuration ||
                 _evidence.Configured(build.Directory, input, cancellation) != receipt.ConfiguredInputs)
                 return Unavailable("Build configuration or tool inputs changed.");
-            phase = "Runtime executable";
-            if (Fingerprint(Under(build.Directory, build.Executable)) != build.ExecutableFingerprint)
-                return Unavailable("The Runtime executable changed.");
-            phase = "Runtime sidecar outputs";
-            if (SavedSceneBuildEvidence.Outputs(build.Directory, build.Executable, cancellation) != receipt.Outputs)
-                return Unavailable("Runtime assets or shader outputs changed.");
+            phase = "cooked asset catalog";
+            Ordinary(Under(build.Directory, build.CatalogSource), directory: false);
+            if (Fingerprint(Under(build.Directory, build.Catalog)) != build.CatalogFingerprint)
+                return Unavailable("The cooked asset catalog changed.");
+            phase = "cooked catalog outputs";
+            if (SavedSceneBuildEvidence.Outputs(build.Directory, input, build.Catalog, build.CatalogSource, build.SceneGuid, cancellation) != receipt.Outputs)
+                return Unavailable("Cooked catalog outputs changed.");
             return new(build, "Ready to open the recorded build.");
         }
         catch (Exception e) when (IsLocalFailure(e)) { return Unavailable($"Cannot verify {phase}. {e.Message}"); }
@@ -271,10 +273,12 @@ internal sealed partial class SavedSceneWorkspace(string checkout, string cmake,
 
     private static SavedSceneEligibility Unavailable(string reason) => new(null, reason + " Build again.");
 
-    internal SavedSceneOpenResult Open(SavedSceneBuild result, string apphost, SavedSceneIdentity? recent = null,
-        Action? onBuildVerified = null, bool allowPrefabRegistration = false, bool projectAssets = false, string? renderPath = null)
+    internal SavedSceneOpenResult Open(SavedSceneBuild result, string apphost, string runtimePath, SavedSceneIdentity? recent = null,
+        Action? onBuildVerified = null, bool allowPrefabRegistration = false, bool projectAssets = false,
+        string? renderPath = null, bool enableRenderDoc = false)
     {
-        var started = StartChecked(result, apphost, recent, onBuildVerified, allowPrefabRegistration, projectAssets, renderPath, out var identity);
+        var started = StartChecked(result, apphost, runtimePath, recent, onBuildVerified, allowPrefabRegistration,
+            projectAssets, renderPath, enableRenderDoc, out var identity);
         if (started.Child is null || identity is null) return started;
         try { _recent.Record(identity); }
         catch (Exception e) when (IsLocalFailure(e))
@@ -282,8 +286,8 @@ internal sealed partial class SavedSceneWorkspace(string checkout, string cmake,
         return started;
     }
 
-    private SavedSceneOpenResult StartChecked(SavedSceneBuild result, string apphost, SavedSceneIdentity? recent, Action? onBuildVerified,
-        bool allowPrefabRegistration, bool projectAssets, string? renderPath, out SavedSceneIdentity? identity)
+    private SavedSceneOpenResult StartChecked(SavedSceneBuild result, string apphost, string runtimePath, SavedSceneIdentity? recent, Action? onBuildVerified,
+        bool allowPrefabRegistration, bool projectAssets, string? renderPath, bool enableRenderDoc, out SavedSceneIdentity? identity)
     {
         identity = null;
         FileStream lease;
@@ -313,16 +317,19 @@ internal sealed partial class SavedSceneWorkspace(string checkout, string cmake,
         catch (Exception e) when (IsLocalFailure(e))
         { return new(null, "Cannot verify the saved scene files before opening. " + e.Message + " Build again."); }
         if (recent is not null && identity != recent) return new(null, "This location now contains a different scene.");
+        if (identity is not null && !string.Equals(identity.Scene.ToString("D"), result.SceneGuid, StringComparison.OrdinalIgnoreCase))
+            return new(null, "This location now contains a different scene.");
         try
         {
             if (verifiedReceipt is not null && _store.Read() != verifiedReceipt)
                 return new(null, "The build was superseded. Build again.");
-            if (verifiedReceipt?.Version == SavedSceneReceiptStore.CleanupVersion)
+            if (verifiedReceipt is { CleanupTracked: true })
                 _cleanup.Protect(result.Directory);
         }
         catch (Exception e) when (IsLocalFailure(e))
         { return new(null, "Cannot record build protection before opening. " + e.Message); }
-        return new(Process.Start(ChildStart(apphost, result.Executable, allowPrefabRegistration, projectAssets, renderPath)) ??
+        return new(Process.Start(ChildStart(apphost, runtimePath, result.Catalog, result.SceneGuid, result.CatalogSource,
+            Path.Combine(checkout, "assets"), allowPrefabRegistration, projectAssets, renderPath, enableRenderDoc)) ??
             throw new IOException("The Editor process did not start."),
             null, warning);
     }
@@ -397,28 +404,29 @@ internal sealed partial class SavedSceneWorkspace(string checkout, string cmake,
                 reason ??= resolvedReason;
 
                 phase = "Building";
-                progress(new(phase, "Building atlantis_runtime (Debug)", attempt, logPath));
-                int built = await RunAsync(["--build", attempt, "--config", "Debug", "--target", "atlantis_runtime"], log, job);
+                progress(new(phase, "Cooking saved scene catalog (Debug)", attempt, logPath));
+                int built = await RunAsync(["--build", attempt, "--config", "Debug", "--target", "atlantis_asset_catalog"], log, job);
                 if (built != 0) return new("Failed", $"Build exited with code {built}.", attempt, logPath);
 
                 phase = "Checking output";
-                string executable = ResolveExecutable(attempt);
-                string fingerprint = Fingerprint(executable);
+                var identity = ReadSceneIdentity(input.Name, files.Catalog);
+                var catalogOutputs = ResolveCatalogOutputs(attempt, input, identity.Scene.ToString("D"));
                 if (CheckInputs() is { } postbuildFailure) return Stale(postbuildFailure);
                 if (resolved is not null && Capture(() => _evidence.Configured(attempt, input), out _) != resolved)
                     return Stale("Effective build configuration changed during the build.");
 
-                var build = new SavedSceneBuild(input, attempt, executable, files, fingerprint);
+                var build = new SavedSceneBuild(input, attempt, catalogOutputs.Catalog, catalogOutputs.CatalogSource,
+                    catalogOutputs.SceneGuid, files, catalogOutputs.CatalogFingerprint);
                 if (configuration is not null && assets is not null && resolved is not null)
                 {
-                    string? outputs = Capture(() => SavedSceneBuildEvidence.Outputs(attempt, executable), out reason);
-                    if (outputs is null) return Stale("Cannot verify the required Runtime outputs. " + reason);
+                    string? outputs = Capture(() => SavedSceneBuildEvidence.Outputs(attempt, input, catalogOutputs.Catalog,
+                        catalogOutputs.CatalogSource, catalogOutputs.SceneGuid), out reason);
+                    if (outputs is null) return Stale("Cannot verify the required cooked catalog outputs. " + reason);
                     try
                     {
                         var recorded = build with { Recorded = true };
-                        int version = tracked ? SavedSceneReceiptStore.CleanupVersion : SavedSceneReceiptStore.Version;
-                        var receipt = new SavedSceneBuildReceipt(version, checkout, recorded,
-                            new(_evidence.Scene(files), assets, configuration), resolved, outputs);
+                        var receipt = new SavedSceneBuildReceipt(SavedSceneReceiptStore.CatalogVersion, checkout, recorded,
+                            new(_evidence.Scene(files), assets, configuration), resolved, outputs, CleanupTracked: tracked);
                         _store.Write(attempt, receipt);
                         build = recorded;
                         if (retainForWindow) OnWindowBuildRecorded(receipt);
@@ -520,40 +528,58 @@ internal sealed partial class SavedSceneWorkspace(string checkout, string cmake,
             ?? throw new IOException("CMake produced no File API reply.");
     }
 
-    internal static string ResolveExecutable(string attempt)
+    internal sealed record CatalogOutputs(string Catalog, string CatalogSource, string SceneGuid, string CatalogFingerprint);
+
+    internal static CatalogOutputs ResolveCatalogOutputs(string attempt, SavedSceneInput input, string expectedSceneGuid)
     {
-        string reply = Path.Combine(attempt, ".cmake", "api", "v1", "reply");
-        using var index = ReadJson(reply, FileApiIndex(reply));
-        string modelPath = FileApiPath(index.RootElement.GetProperty("reply").GetProperty("codemodel-v2"),
-                                       "jsonFile", "codemodel path");
-        using var model = ReadJson(reply, modelPath);
-        var debug = model.RootElement.GetProperty("configurations").EnumerateArray()
-            .Single(config => config.GetProperty("name").GetString() == "Debug");
-        var target = debug.GetProperty("targets").EnumerateArray()
-            .Single(item => item.GetProperty("name").GetString() == "atlantis_runtime");
-        using var metadata = ReadJson(reply, FileApiPath(target, "jsonFile", "target reply path"));
-        if (metadata.RootElement.GetProperty("type").GetString() != "EXECUTABLE")
-            throw new IOException("CMake did not report an executable target.");
-        if (!metadata.RootElement.TryGetProperty("artifacts", out var artifacts) || artifacts.ValueKind != JsonValueKind.Array)
-            throw new IOException("CMake File API artifacts must be an array.");
-        var runtimeArtifacts = artifacts.EnumerateArray()
-            .Select(item => FileApiPath(item, "path", "artifact path"))
-            .Where(path => string.Equals(Path.GetFileName(path), "atlantis_runtime.exe", StringComparison.OrdinalIgnoreCase))
-            .ToArray();
-        if (runtimeArtifacts.Length != 1)
-            throw new IOException("CMake File API must report exactly one atlantis_runtime.exe artifact.");
-        string executable = Under(attempt, runtimeArtifacts[0]);
-        Ordinary(executable, directory: false);
-        return executable;
+        if (!AssetGuid.TryParse(expectedSceneGuid, out var parsed) || parsed.IsNil)
+            throw new IOException("Invalid saved scene GUID for catalog verification.");
+        string canonicalGuid = parsed.ToString();
+        string catalog = Under(attempt, "asset_catalog.txt");
+        Ordinary(catalog, directory: false);
+        string sourceLeaf = input.ManagedRoot is not null ? "managed-catalog-source.txt" : "saved-catalog-source.txt";
+        string catalogSource = Under(attempt, Path.Combine("assets", sourceLeaf));
+        Ordinary(catalogSource, directory: false);
+
+        string expectedPrefix = $"record: guid={canonicalGuid} ";
+        bool sawHeader = false;
+        bool foundScene = false;
+        foreach (string line in File.ReadLines(catalog))
+        {
+            if (!sawHeader)
+            {
+                if (line != "atlantis_asset_catalog_version: 1")
+                    throw new IOException("Cooked asset_catalog.txt has an unsupported header.");
+                sawHeader = true;
+                continue;
+            }
+            if (line.StartsWith(expectedPrefix, StringComparison.Ordinal) &&
+                line.Contains(" type=scene ", StringComparison.Ordinal))
+            {
+                foundScene = true;
+                break;
+            }
+        }
+        if (!sawHeader || !foundScene)
+            throw new IOException($"Cooked asset_catalog.txt does not contain scene record {canonicalGuid}.");
+        return new(catalog, catalogSource, canonicalGuid, Fingerprint(catalog));
     }
 
-    internal static ProcessStartInfo ChildStart(string editor, string runtime, bool allowPrefabRegistration = false, bool projectAssets = false, string? renderPath = null)
+    internal static ProcessStartInfo ChildStart(string editor, string runtime, string catalog, string sceneGuid,
+        string catalogSource, string assetsRoot, bool allowPrefabRegistration = false, bool projectAssets = false,
+        string? renderPath = null, bool enableRenderDoc = false)
     {
         var start = new ProcessStartInfo(editor) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(editor)! };
         start.ArgumentList.Add("--runtime");
         start.ArgumentList.Add(runtime);
-        start.ArgumentList.Add("--scene");
-        start.ArgumentList.Add("saved_scene");
+        start.ArgumentList.Add("--catalog");
+        start.ArgumentList.Add(catalog);
+        start.ArgumentList.Add("--scene-guid");
+        start.ArgumentList.Add(sceneGuid);
+        start.ArgumentList.Add("--catalog-source");
+        start.ArgumentList.Add(catalogSource);
+        start.ArgumentList.Add("--assets-root");
+        start.ArgumentList.Add(assetsRoot);
         if (renderPath is not null)
         {
             start.ArgumentList.Add("--render-path");
@@ -561,6 +587,7 @@ internal sealed partial class SavedSceneWorkspace(string checkout, string cmake,
         }
         if (projectAssets) start.ArgumentList.Add("--project-assets");
         if (allowPrefabRegistration) start.ArgumentList.Add("--allow-prefab-registration");
+        if (enableRenderDoc) start.ArgumentList.Add("--renderdoc");
         return start;
     }
 

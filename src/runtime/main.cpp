@@ -1,4 +1,5 @@
 #include <atlantis/assert.h>
+#include <atlantis/asset_system/asset_catalog.h>
 #include <atlantis/asset_system/asset_guid.h>
 #include <atlantis/log.h>
 #include <atlantis/runtime/bootstrap_config.h>
@@ -65,6 +66,10 @@ namespace {
   auto parsed = atlantis::asset_system::parseAssetGuid(text);
   ATLANTIS_CHECK_MSG(parsed.isOk(), "a generated ATLANTIS_RUNTIME_*_GUID compile definition is not a valid GUID");
   return parsed.value();
+}
+
+[[nodiscard]] std::filesystem::path utf8Path(const std::string& text) {
+  return std::filesystem::path(std::u8string(text.begin(), text.end()));
 }
 
 }  // namespace
@@ -206,15 +211,15 @@ int main(int argc, char** argv) {
   config.fragmentShaderReflectionPath = std::string(ATLANTIS_RUNTIME_SHADER_DIR) + "/minimal_mesh.frag.refl.json";
   config.assetArtifactPath = ATLANTIS_RUNTIME_ASSET_ARTIFACT_PATH;
   config.assetMetadataPath = ATLANTIS_RUNTIME_ASSET_METADATA_PATH;
-  // Plan 0032 M2: the scene is the only field the CLI selection above
-  // varies -- every other assignment in this function is unchanged.
-  config.assetCatalogPath = ATLANTIS_RUNTIME_ASSET_CATALOG_PATH;
+  // Plan 0032 M2 / Spec 0194 / ADR-0235 D1: catalog and scene selection from CLI.
+  config.assetCatalogPath =
+      cliResult.catalogPath.has_value() ? *cliResult.catalogPath : std::string(ATLANTIS_RUNTIME_ASSET_CATALOG_PATH);
   std::unique_ptr<atlantis::runtime::AssetRebuildHost> rebuild;
   if (cliResult.assetBuildProfile) {
     namespace ca = atlantis::connection::assets;
     const auto& profile = *cliResult.assetBuildProfile;
     auto opened = atlantis::runtime::AssetRebuildHost::open({
-        std::filesystem::path(std::u8string(profile.begin(), profile.end())), ATLANTIS_RUNTIME_ASSET_CATALOG_PATH,
+        utf8Path(profile), ATLANTIS_RUNTIME_ASSET_CATALOG_PATH,
         ATLANTIS_ASSET_BUILD_CMAKE, ATLANTIS_BUILD_TYPE,
         cliResult.assetGeneration ? std::optional{ca::GenerationId{*cliResult.assetGeneration}} : std::nullopt});
     if (opened.isErr()) {
@@ -442,11 +447,27 @@ int main(int argc, char** argv) {
          return application->previewMeshMaterial(config, meshGuid, materialGuid, mesh, material, texture, normal, emissive, packed, occlusion, studioIbl);
        }});
   if (cliResult.projectAssets &&
-      atlantis::runtime::runningFromSceneDevelopmentBuild(ATLANTIS_RUNTIME_DEVELOPMENT_DIR))
-    assets.enableProjectReads(ATLANTIS_RUNTIME_ASSETS_SOURCE_DIR);
+      atlantis::runtime::runningFromSceneDevelopmentBuild(ATLANTIS_RUNTIME_DEVELOPMENT_DIR)) {
+    const std::filesystem::path projectRoot =
+        cliResult.assetsRootPath.has_value() ? utf8Path(*cliResult.assetsRootPath)
+                                             : std::filesystem::path(ATLANTIS_RUNTIME_ASSETS_SOURCE_DIR);
+    assets.enableProjectReads(projectRoot);
+  }
   config.assetCatalogSnapshot = assets.catalog();
   if (!config.assetCatalogSnapshot) {
-    ATLANTIS_LOG_ERROR("Runtime cannot initialize without the shared asset catalog snapshot");
+    ATLANTIS_LOG_ERROR("Runtime cannot initialize without the shared asset catalog snapshot ({})",
+                       config.assetCatalogPath);
+    std::cerr << "atlantis_runtime: cannot load asset catalog: " << config.assetCatalogPath << "\n";
+    return toProcessExitCode(RuntimeExitReason::InitializationFailed);
+  }
+  // Spec 0194 R1.3 / ADR-0235 D1: verify the requested scene GUID resolves to a
+  // type=scene catalog record strictly before creating a window or Vulkan device.
+  if (const auto* sceneRecord = config.assetCatalogSnapshot->find(config.sceneAsset);
+      sceneRecord == nullptr || sceneRecord->type != atlantis::asset_system::CatalogAssetType::Scene) {
+    const std::string guidText = atlantis::asset_system::toString(config.sceneAsset);
+    ATLANTIS_LOG_ERROR("Runtime scene {} is not a scene record in catalog {}", guidText, config.assetCatalogPath);
+    std::cerr << "atlantis_runtime: scene GUID " << guidText << " is not a scene record in catalog "
+              << config.assetCatalogPath << "\n";
     return toProcessExitCode(RuntimeExitReason::InitializationFailed);
   }
 
@@ -459,33 +480,43 @@ int main(int argc, char** argv) {
   application = &app;
   ATLANTIS_LOG_INFO("Runtime initialized");
 
-  // Plan 0065 P5 (ADR-0129 D2, D3): the authoring session's host. Nothing
-  // is created until a client asks for it (an --exec `scene` command, a
-  // --listen client's first authoring.* request). The scene's source is found
-  // through the committed catalog source and, for an imported scene, the
-  // generated source the build made -- paths compiled in, as the shader
-  // directories are (ADR-0129: a development tree only). Declared after `app`
-  // and before every client, so every authoring connection closes first.
+  // Plan 0065 P5 (ADR-0129 D2, D3) / Spec 0194 R1.4 (ADR-0235 D2): the
+  // authoring session's host. External `--catalog` runs are read-only by
+  // default unless paired `--catalog-source` + `--assets-root` are provided,
+  // never falling back to this build's compiled-in source paths.
   atlantis::runtime::AuthoringSources authoringSources;
-  authoringSources.allowSceneSaveAs = cliResult.allowSceneSaveAs;
-  authoringSources.allowPrefabRegistration = cliResult.allowPrefabRegistration;
-  authoringSources.cookedCatalog = config.assetCatalogPath;
-  authoringSources.catalogSource = ATLANTIS_RUNTIME_CATALOG_SOURCE_PATH;
-  if (rebuild) {
-    if (auto source = rebuild->generationCatalogSource(); !source.empty())
-      authoringSources.catalogSource = std::move(source);
-  }
-  authoringSources.roots.assetsRoot = ATLANTIS_RUNTIME_ASSETS_SOURCE_DIR;
-#if defined(ATLANTIS_RUNTIME_BISTRO_IMPORT_GUID) && defined(ATLANTIS_RUNTIME_BISTRO_SCENE_SOURCE)
-  if (const auto bistroImport = atlantis::asset_system::parseAssetGuid(ATLANTIS_RUNTIME_BISTRO_IMPORT_GUID);
-      bistroImport.isOk()) {
-    authoringSources.roots.imports.push_back(
-        {bistroImport.value(), atlantis::asset_system::deriveAssetGuid(bistroImport.value(), "scene"),
-         cliResult.assetGeneration ? rebuild->importedSource(bistroImport.value())
-                                   : std::filesystem::path(ATLANTIS_RUNTIME_BISTRO_SCENE_SOURCE)});
-  }
-#endif
+  authoringSources.cookedCatalog = utf8Path(config.assetCatalogPath);
   authoringSources.assets = &assets;
+  if (cliResult.catalogPath.has_value()) {
+    if (cliResult.catalogSourcePath.has_value() && cliResult.assetsRootPath.has_value()) {
+      authoringSources.enabled = true;
+      authoringSources.allowSceneSaveAs = cliResult.allowSceneSaveAs;
+      authoringSources.allowPrefabRegistration = cliResult.allowPrefabRegistration;
+      authoringSources.catalogSource = utf8Path(*cliResult.catalogSourcePath);
+      authoringSources.roots.assetsRoot = utf8Path(*cliResult.assetsRootPath);
+    } else {
+      authoringSources.enabled = false;
+    }
+  } else {
+    authoringSources.enabled = true;
+    authoringSources.allowSceneSaveAs = cliResult.allowSceneSaveAs;
+    authoringSources.allowPrefabRegistration = cliResult.allowPrefabRegistration;
+    authoringSources.catalogSource = ATLANTIS_RUNTIME_CATALOG_SOURCE_PATH;
+    if (rebuild) {
+      if (auto source = rebuild->generationCatalogSource(); !source.empty())
+        authoringSources.catalogSource = std::move(source);
+    }
+    authoringSources.roots.assetsRoot = ATLANTIS_RUNTIME_ASSETS_SOURCE_DIR;
+#if defined(ATLANTIS_RUNTIME_BISTRO_IMPORT_GUID) && defined(ATLANTIS_RUNTIME_BISTRO_SCENE_SOURCE)
+    if (const auto bistroImport = atlantis::asset_system::parseAssetGuid(ATLANTIS_RUNTIME_BISTRO_IMPORT_GUID);
+        bistroImport.isOk()) {
+      authoringSources.roots.imports.push_back(
+          {bistroImport.value(), atlantis::asset_system::deriveAssetGuid(bistroImport.value(), "scene"),
+           cliResult.assetGeneration ? rebuild->importedSource(bistroImport.value())
+                                     : std::filesystem::path(ATLANTIS_RUNTIME_BISTRO_SCENE_SOURCE)});
+    }
+#endif
+  }
   atlantis::runtime::AuthoringHost authoring(app, std::move(authoringSources));
   std::unique_ptr<atlantis::connection::AssetConnection> execAssets;
   std::unique_ptr<atlantis::connection::AuthoringConnection> execAuthoring;  // the --exec client's, when it asks
@@ -723,7 +754,9 @@ int main(int argc, char** argv) {
     }
     server = std::move(listening.value());
     server->serveAssets([&assets] { return assets.connect(); });
-    server->serveAuthoring([&authoring] { return authoring.connect(); });  // Plan 0065 P5
+    if (authoring.enabled()) {
+      server->serveAuthoring([&authoring] { return authoring.connect(); });  // Plan 0065 P5 / Spec 0194 R1.4
+    }
     sessionPath = cliResult.sessionFile.has_value() ? std::filesystem::path(*cliResult.sessionFile)
                                                     : atlantis::remote::defaultSessionPath();
     // Spec 0064 / ADR-0126 D3: in child-window mode the session file names

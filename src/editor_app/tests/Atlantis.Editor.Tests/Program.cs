@@ -47,13 +47,19 @@ public static partial class Program
         if (args is ["--scene-switch-pin-peer", var peerRoot, var candidate]) return CheckPinnedCleanupPeer(peerRoot, candidate);
         if (args is ["--scene-switch-ui", var uiRuntime, var uiCheckout, var uiCmake, var uiEvidence])
             return RunSceneSwitchUi(uiRuntime, uiCheckout, uiCmake, uiEvidence);
-        if (args is ["--scene-switch-receipt-probe", var probeCheckout, var probeCmake, var probeAttempt])
+        if (args is ["--scene-switch-receipt-probe", var probeCheckout, var probeCmake, var probeAttempt, var probeGuid])
         {
+            var probeInput = new SavedSceneInput("workspace_a_0160", null);
+            var outputs = SavedSceneWorkspace.ResolveCatalogOutputs(probeAttempt, probeInput, probeGuid);
             Console.WriteLine(new SavedSceneBuildEvidence(probeCheckout, probeCmake)
-                .Configured(probeAttempt, new("workspace_a_0160", null)));
-            Console.WriteLine(SavedSceneBuildEvidence.Outputs(probeAttempt, SavedSceneWorkspace.ResolveExecutable(probeAttempt)));
+                .Configured(probeAttempt, probeInput));
+            Console.WriteLine(SavedSceneBuildEvidence.Outputs(probeAttempt, probeInput, outputs.Catalog, outputs.CatalogSource, outputs.SceneGuid));
             return 0;
         }
+        if (args is ["--saved-scene-0194-e2e", var e2eRuntime, var e2eCheckout, var e2eCmake])
+            return RunSavedScene0194E2E(e2eRuntime, e2eCheckout, e2eCmake);
+        if (args is ["--external-catalog-0194-e2e", var extRuntime, var extCatalog, var extGuid, var extCatalogSource, var extAssetsRoot])
+            return RunExternalCatalog0194E2E(extRuntime, extCatalog, extGuid, extCatalogSource, extAssetsRoot);
         string? repo = null, runtime = null, cli = null, scene = "integrated_showcase_demo";
         bool integration = false, acceptance = false, sceneObjectUi = false, dropApplyReply = false, guideCaptures = false;
         bool hierarchyFilterRace = false, postProcessingRace = false, postProcessingLegacy = false;
@@ -223,6 +229,7 @@ public static partial class Program
             TransformEditingChecks();
             PostProcessingChecks();
             RenderDocLocatorChecks();
+            DynamicCatalogCliChecks();
             AssetBrowserChecks();
             MeshThumbnailChecks();
             AssetReferencePickerChecks();

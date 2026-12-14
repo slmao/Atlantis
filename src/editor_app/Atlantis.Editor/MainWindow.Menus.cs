@@ -208,7 +208,7 @@ public sealed partial class MainWindow
         leftRow.HorizontalAlignment = HorizontalAlignment.Left;
         leftRow.Margin = new Thickness(10, 0, 0, 0);
 
-        ShowWorkspaceSceneName(_options.Scene == "bistro" ? "Bistro" : _options.Scene);
+        ShowWorkspaceSceneName(_sceneDisplayName == "bistro" ? "Bistro" : _sceneDisplayName);
         _workspaceSceneLabel.FontWeight = FontWeight.SemiBold;
         _workspaceSceneLabel.FontSize = 12.5;
         _workspaceSceneLabel.Foreground = EditorVisuals.Ink;
