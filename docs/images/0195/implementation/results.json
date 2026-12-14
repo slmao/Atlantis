@@ -1,0 +1,1000 @@
+{
+  "decision": "Keep base. Both trials failed 05 ceiling. No timing.",
+  "baseCommit": "ebfdfe41164b159447535e36060e3ae2f7d41bc8",
+  "fixtureManifest": "../study.json",
+  "studySHA256": "5adb970ca839b1d518744e04b1862520214a4d9136d8c3d8af58caed9c9e3d55",
+  "dimensions": [
+    1920,
+    1080
+  ],
+  "AO": true,
+  "TAA": false,
+  "modes": {
+    "base": {
+      "spv": {
+        "deferred_ssgi_compose.frag.spv": "0030102b9a2f0b33d8ae0174d6247d73c42106da346c3e7198e802f221ebe5e0",
+        "deferred_ssgi_compose_ao.frag.spv": "9b32be6298a6a570a632d88bb2aeb200a6c36dd441ca80986ecf88ca0e44afeb",
+        "deferred_ssgi_trace.frag.spv": "a6dfe33a9ec685c22b4642b676cf7d37a751cc53d5a0a3b291a05e2564c42af9",
+        "ssgi_compose.frag.spv": "d33c816fc6f64f4d5265d6b08808ce7eb2b9f3705473659905273262f6b74aca",
+        "ssgi_trace.frag.spv": "ce5f1426ee2c998128425a154f0409d4e05716a73bcd927b28c081de20c99472"
+      }
+    },
+    "one": {
+      "spv": {
+        "deferred_ssgi_compose.frag.spv": "4e27a6801545d5da97bdde386eb48c066d11d4d301c7a269d8a16b25be39f8fc",
+        "deferred_ssgi_compose_ao.frag.spv": "4c2d5332942a508a9248254dd251afaefa21e4d4662b0feca12e792ee2bf2932",
+        "deferred_ssgi_trace.frag.spv": "e11346d5436fc30bfaea20ed4f23431c2b25e345731c4e4ac2a6277e2232116f",
+        "ssgi_compose.frag.spv": "d33c816fc6f64f4d5265d6b08808ce7eb2b9f3705473659905273262f6b74aca",
+        "ssgi_trace.frag.spv": "ce5f1426ee2c998128425a154f0409d4e05716a73bcd927b28c081de20c99472"
+      },
+      "patchSHA256": "1d6ad9b6ada24068633b3f795ed563c6c060bef1b10c90777a526f5fb580e085",
+      "preflightSHA256": "7dd382080fdb8817471fc9c9f1756b52bafd5f5910d05c22200a855f7eb72262",
+      "diagnosticSHA256": "61d100a77cc24379f1db36c29e722cb3a0f795019ec7965f39cfde50795b62c7",
+      "gpuAssertions": 190
+    },
+    "two": {
+      "spv": {
+        "deferred_ssgi_compose.frag.spv": "4e27a6801545d5da97bdde386eb48c066d11d4d301c7a269d8a16b25be39f8fc",
+        "deferred_ssgi_compose_ao.frag.spv": "4c2d5332942a508a9248254dd251afaefa21e4d4662b0feca12e792ee2bf2932",
+        "deferred_ssgi_trace.frag.spv": "137eb19a5ace0aa6da2d69d27523c7eb9396a515284518957bdaab3f9bddd7de",
+        "ssgi_compose.frag.spv": "d33c816fc6f64f4d5265d6b08808ce7eb2b9f3705473659905273262f6b74aca",
+        "ssgi_trace.frag.spv": "ce5f1426ee2c998128425a154f0409d4e05716a73bcd927b28c081de20c99472"
+      },
+      "patchSHA256": "5b20cb57caef5edb2dbf46bc7c700b2392ffeaa07826529addb2b74f4fccc371",
+      "preflightSHA256": "7dd382080fdb8817471fc9c9f1756b52bafd5f5910d05c22200a855f7eb72262",
+      "diagnosticSHA256": "70a625a3528e5d5edd0ca0b76b4315c08687d68b4b473ecc4101dbb7bb3d0e59",
+      "gpuAssertions": 190
+    },
+    "restored": {
+      "spv": {
+        "deferred_ssgi_compose.frag.spv": "0030102b9a2f0b33d8ae0174d6247d73c42106da346c3e7198e802f221ebe5e0",
+        "deferred_ssgi_compose_ao.frag.spv": "9b32be6298a6a570a632d88bb2aeb200a6c36dd441ca80986ecf88ca0e44afeb",
+        "deferred_ssgi_trace.frag.spv": "a6dfe33a9ec685c22b4642b676cf7d37a751cc53d5a0a3b291a05e2564c42af9",
+        "ssgi_compose.frag.spv": "d33c816fc6f64f4d5265d6b08808ce7eb2b9f3705473659905273262f6b74aca",
+        "ssgi_trace.frag.spv": "ce5f1426ee2c998128425a154f0409d4e05716a73bcd927b28c081de20c99472"
+      }
+    }
+  },
+  "frames": {
+    "02": {
+      "eventsTraceComposeOutput": [
+        25951,
+        25972,
+        25986
+      ],
+      "baseSHA256": {
+        "depth": "978f276dbd51b6b0d092eb67edbf25874043a660679eae7946c1404f11e390f5",
+        "resolve": "2e62cc34478dae1ec9d0fdf0b7a9116b2438c4090b012052023b916e4e0da814",
+        "normal": "0c043d8c2553621bc2ce085fda7632c624086bdc674c7eec849df935555a8319",
+        "payload": "431f064521c0fa7c3e163cc97411026238b15242ccfddcfd407de76549d408e9",
+        "surface": "988b263d839867d43e78f83f9fed0abeadae023ef174886cda116e8e1e6e3ddf",
+        "ao": "d2c4a0c331ed6f9a5e714fa8ae1786e4e95dca9e1198a25eeba45f5e532717c4",
+        "trace": "000056cd4d388bc7689d2f8ed43e5d460530bcc5bff02edd4e0ba1e8439f857f",
+        "compose": "c88c5d943be859b32e37d1d5cc8cac4ca3aa4893e4c6f771f72aaf21dd982308",
+        "final": "f332ed22643ea48fcfc99e7739c5945e3fbeba10e976c116235855a65af4f92f"
+      },
+      "restored": true,
+      "one": {
+        "sha256": {
+          "trace": "72cee17ccaa8217ad3e8a195755d16fe49d64646cad7a9463f715eb74eb7f8e7",
+          "compose": "a45d73d6d5e5749dd1db12fa3cc451ddb0b4ab2cfd76d0e55d7c7ca6bba679fb",
+          "final": "2dceedc5eb5ee4695b940e8ffd3451882a289cf430c96b3fbc64cdec2c83ac53"
+        },
+        "inputsEqual": true,
+        "restored": true,
+        "fullFrame": {
+          "nearHalf": 72527,
+          "farHalf": 3631,
+          "protected": 830668,
+          "mixed": 46848,
+          "nearTraceMismatch": 0,
+          "protectedMismatch": 0,
+          "unsupportedMismatch": 0,
+          "changedRGB": 37327
+        },
+        "allRays": {
+          "started": 230015,
+          "invalidProbe": 0,
+          "noCrossing": 36925,
+          "invalidRefinement": 0,
+          "badSign": 0,
+          "depthStep": 2203,
+          "donorRejected": 0,
+          "outOfRange": 20,
+          "plane": 864,
+          "facing": 372,
+          "nonfinite": 0,
+          "zeroWeight": 7,
+          "positiveWeight": 3770,
+          "cameraOrScreenExit": 88437,
+          "overThickness": 97417,
+          "clearDepth": 0
+        },
+        "diagnosticAlphaMismatches": 0,
+        "coarseDiagnosticRejectionDiscrepanciesYXSlot": [],
+        "regions": {
+          "menu": {
+            "unityPct": -2.2278753,
+            "basePct": 3.4303363,
+            "trialPct": 3.4303363,
+            "gapGainPP": 0.0,
+            "baseCoveragePct": 50.0150966,
+            "trialCoveragePct": 50.0150966,
+            "coverageGainPP": 0.0,
+            "changed": 0,
+            "farHalf": 0,
+            "eligibleFootprint": 0,
+            "protected": 7644,
+            "protectedMismatch": 0,
+            "passed": true,
+            "rays": {
+              "started": 41,
+              "invalidProbe": 0,
+              "noCrossing": 0,
+              "invalidRefinement": 0,
+              "badSign": 0,
+              "depthStep": 0,
+              "donorRejected": 0,
+              "outOfRange": 0,
+              "plane": 0,
+              "facing": 0,
+              "nonfinite": 0,
+              "zeroWeight": 0,
+              "positiveWeight": 0,
+              "cameraOrScreenExit": 0,
+              "overThickness": 41,
+              "clearDepth": 0
+            }
+          },
+          "stone": {
+            "unityPct": -6.981885,
+            "basePct": -1.5371057,
+            "trialPct": -1.5371057,
+            "gapGainPP": 0.0,
+            "baseCoveragePct": 16.9527145,
+            "trialCoveragePct": 16.9527145,
+            "coverageGainPP": 0.0,
+            "changed": 0,
+            "farHalf": 0,
+            "eligibleFootprint": 0,
+            "protected": 1480,
+            "protectedMismatch": 0,
+            "rays": {
+              "started": 514,
+              "invalidProbe": 0,
+              "noCrossing": 298,
+              "invalidRefinement": 0,
+              "badSign": 0,
+              "depthStep": 0,
+              "donorRejected": 0,
+              "outOfRange": 0,
+              "plane": 0,
+              "facing": 0,
+              "nonfinite": 0,
+              "zeroWeight": 0,
+              "positiveWeight": 0,
+              "cameraOrScreenExit": 27,
+              "overThickness": 189,
+              "clearDepth": 0
+            }
+          }
+        }
+      },
+      "two": {
+        "sha256": {
+          "trace": "e918c1ee119866bc42377b57460f50ebc314179f2f096f354673106169482bf4",
+          "compose": "c1f85fc5940f984a43b94dfb12e48142f48c005ffc6a744211e8cb5861ebf357",
+          "final": "f8511a06990aaf84f11d36a015e03a20752d8ac602d0f5570506dda0ff42d9b4"
+        },
+        "inputsEqual": true,
+        "restored": true,
+        "fullFrame": {
+          "nearHalf": 72527,
+          "farHalf": 5888,
+          "protected": 830668,
+          "mixed": 64492,
+          "nearTraceMismatch": 0,
+          "protectedMismatch": 0,
+          "unsupportedMismatch": 0,
+          "changedRGB": 60410
+        },
+        "allRays": {
+          "started": 369949,
+          "invalidProbe": 0,
+          "noCrossing": 61957,
+          "invalidRefinement": 0,
+          "badSign": 0,
+          "depthStep": 3867,
+          "donorRejected": 0,
+          "outOfRange": 36,
+          "plane": 1561,
+          "facing": 683,
+          "nonfinite": 0,
+          "zeroWeight": 9,
+          "positiveWeight": 6119,
+          "cameraOrScreenExit": 134305,
+          "overThickness": 161412,
+          "clearDepth": 0
+        },
+        "diagnosticAlphaMismatches": 0,
+        "coarseDiagnosticRejectionDiscrepanciesYXSlot": [],
+        "regions": {
+          "menu": {
+            "unityPct": -2.2278753,
+            "basePct": 3.4303363,
+            "trialPct": 3.4303363,
+            "gapGainPP": 0.0,
+            "baseCoveragePct": 50.0150966,
+            "trialCoveragePct": 50.0150966,
+            "coverageGainPP": 0.0,
+            "changed": 0,
+            "farHalf": 0,
+            "eligibleFootprint": 0,
+            "protected": 7644,
+            "protectedMismatch": 0,
+            "passed": true,
+            "rays": {
+              "started": 41,
+              "invalidProbe": 0,
+              "noCrossing": 0,
+              "invalidRefinement": 0,
+              "badSign": 0,
+              "depthStep": 0,
+              "donorRejected": 0,
+              "outOfRange": 0,
+              "plane": 0,
+              "facing": 0,
+              "nonfinite": 0,
+              "zeroWeight": 0,
+              "positiveWeight": 0,
+              "cameraOrScreenExit": 0,
+              "overThickness": 41,
+              "clearDepth": 0
+            }
+          },
+          "stone": {
+            "unityPct": -6.981885,
+            "basePct": -1.5371057,
+            "trialPct": -1.5437502,
+            "gapGainPP": 0.0066445,
+            "baseCoveragePct": 16.9527145,
+            "trialCoveragePct": 16.9527145,
+            "coverageGainPP": 0.0,
+            "changed": 125,
+            "farHalf": 4,
+            "eligibleFootprint": 135,
+            "protected": 1480,
+            "protectedMismatch": 0,
+            "rays": {
+              "started": 947,
+              "invalidProbe": 0,
+              "noCrossing": 386,
+              "invalidRefinement": 0,
+              "badSign": 0,
+              "depthStep": 0,
+              "donorRejected": 0,
+              "outOfRange": 0,
+              "plane": 0,
+              "facing": 0,
+              "nonfinite": 0,
+              "zeroWeight": 0,
+              "positiveWeight": 4,
+              "cameraOrScreenExit": 199,
+              "overThickness": 358,
+              "clearDepth": 0
+            }
+          }
+        }
+      }
+    },
+    "03": {
+      "eventsTraceComposeOutput": [
+        25475,
+        25496,
+        25510
+      ],
+      "baseSHA256": {
+        "depth": "4650cb44f8c0ffb45f813a19ca3026ed9c134726d2b809bb448813b03e527b57",
+        "resolve": "24bfd2f421b335e72cd26078a5aa3a419e9014b9a1f1079c38b21b083cfd3684",
+        "normal": "884b46798d4e702c6bac820cb1abfc0aeb6aceac8a7b6e45d4bcc1f44ee79393",
+        "payload": "1a080f108d176416de01a10713b9a0dd4ecb867c6faa930d4871b033901d711d",
+        "surface": "6044d987a3bce4a7dbda94f9d6132485e0667a7a3788fa5461d5bd77676e7b08",
+        "ao": "4ee78d4d8431fdfd979fb39874072903559ccbdef7ee48e27719fce5a220dd66",
+        "trace": "8183d95dfeef74a5a51d27ca36fc9a588d256816a8271735f4cda02c9ba27304",
+        "compose": "21f88e979e492a2802603fe64c351e3858f0e489474fec94cefad2fda08bad43",
+        "final": "d95602e85da286d4be6ac9d976d6c5b7ad7837f7544630880ec0158d677428cc"
+      },
+      "restored": true,
+      "one": {
+        "sha256": {
+          "trace": "02854ddac4633a7397befe7ec391a729ba590a1c4ed26cc5b933d007bcca9058",
+          "compose": "5818277ebe8113950d80b08f8733dfc5252ce072890d2fdc1241b76a9a6bd371",
+          "final": "dbb76a082fcc242b5b93ff32d530d291eef89ad670b5f187ca9aedd13ab4fcca"
+        },
+        "inputsEqual": true,
+        "restored": true,
+        "fullFrame": {
+          "nearHalf": 91415,
+          "farHalf": 27219,
+          "protected": 958912,
+          "mixed": 216848,
+          "nearTraceMismatch": 0,
+          "protectedMismatch": 0,
+          "unsupportedMismatch": 0,
+          "changedRGB": 235965
+        },
+        "allRays": {
+          "started": 323648,
+          "invalidProbe": 0,
+          "noCrossing": 82101,
+          "invalidRefinement": 0,
+          "badSign": 0,
+          "depthStep": 6903,
+          "donorRejected": 0,
+          "outOfRange": 114,
+          "plane": 2237,
+          "facing": 682,
+          "nonfinite": 0,
+          "zeroWeight": 35,
+          "positiveWeight": 27874,
+          "cameraOrScreenExit": 113843,
+          "overThickness": 89859,
+          "clearDepth": 0
+        },
+        "diagnosticAlphaMismatches": 0,
+        "coarseDiagnosticRejectionDiscrepanciesYXSlot": [],
+        "regions": {
+          "awning": {
+            "unityPct": -8.3833313,
+            "basePct": 0.0137592,
+            "trialPct": -0.0163383,
+            "gapGainPP": 0.0300975,
+            "baseCoveragePct": 11.4558441,
+            "trialCoveragePct": 12.7061247,
+            "coverageGainPP": 1.2502806,
+            "changed": 2249,
+            "farHalf": 160,
+            "eligibleFootprint": 2741,
+            "protected": 14004,
+            "protectedMismatch": 0,
+            "passed": true,
+            "rays": {
+              "started": 11134,
+              "invalidProbe": 0,
+              "noCrossing": 2537,
+              "invalidRefinement": 0,
+              "badSign": 0,
+              "depthStep": 72,
+              "donorRejected": 0,
+              "outOfRange": 0,
+              "plane": 20,
+              "facing": 2,
+              "nonfinite": 0,
+              "zeroWeight": 0,
+              "positiveWeight": 160,
+              "cameraOrScreenExit": 965,
+              "overThickness": 7378,
+              "clearDepth": 0
+            }
+          }
+        }
+      },
+      "two": {
+        "sha256": {
+          "trace": "a15d652b529d0b07fea26c344ce275222ecaa8f4513e09b4287a9ce319b8edb9",
+          "compose": "9d28835eeb0c7bb58d64ac3d1c92190d05f40d27ff75ee5903edb76ef6f4af68",
+          "final": "df61f449da0db4f4d9ec60366b008cc0cf87ad0fd53099f8014a76d16c989653"
+        },
+        "inputsEqual": true,
+        "restored": true,
+        "fullFrame": {
+          "nearHalf": 91415,
+          "farHalf": 44133,
+          "protected": 958912,
+          "mixed": 291588,
+          "nearTraceMismatch": 0,
+          "protectedMismatch": 0,
+          "unsupportedMismatch": 0,
+          "changedRGB": 342439
+        },
+        "allRays": {
+          "started": 564029,
+          "invalidProbe": 0,
+          "noCrossing": 137789,
+          "invalidRefinement": 0,
+          "badSign": 0,
+          "depthStep": 13942,
+          "donorRejected": 0,
+          "outOfRange": 276,
+          "plane": 3577,
+          "facing": 1171,
+          "nonfinite": 0,
+          "zeroWeight": 47,
+          "positiveWeight": 47156,
+          "cameraOrScreenExit": 198539,
+          "overThickness": 161532,
+          "clearDepth": 0
+        },
+        "diagnosticAlphaMismatches": 0,
+        "coarseDiagnosticRejectionDiscrepanciesYXSlot": [],
+        "regions": {
+          "awning": {
+            "unityPct": -8.3833313,
+            "basePct": 0.0137592,
+            "trialPct": -0.017373,
+            "gapGainPP": 0.0311323,
+            "baseCoveragePct": 11.4558441,
+            "trialCoveragePct": 12.7602551,
+            "coverageGainPP": 1.304411,
+            "changed": 2327,
+            "farHalf": 162,
+            "eligibleFootprint": 2823,
+            "protected": 14004,
+            "protectedMismatch": 0,
+            "passed": true,
+            "rays": {
+              "started": 12815,
+              "invalidProbe": 0,
+              "noCrossing": 2571,
+              "invalidRefinement": 0,
+              "badSign": 0,
+              "depthStep": 94,
+              "donorRejected": 0,
+              "outOfRange": 0,
+              "plane": 24,
+              "facing": 2,
+              "nonfinite": 0,
+              "zeroWeight": 0,
+              "positiveWeight": 162,
+              "cameraOrScreenExit": 966,
+              "overThickness": 8996,
+              "clearDepth": 0
+            }
+          }
+        }
+      }
+    },
+    "04": {
+      "eventsTraceComposeOutput": [
+        24335,
+        24356,
+        33147
+      ],
+      "baseSHA256": {
+        "depth": "951403ffbe1a3519b67794ae4fbc6620daf680ce1fdbe5c052a6e2fdc0e6d861",
+        "resolve": "3c149ed521e355852b758c3a466b98fd1e0065f2ed4dbd89065753b037720d5f",
+        "normal": "55b0e6eed04a795940035bb50bb9a800bd6687e20138d998bd672cc100d77b68",
+        "payload": "e709b7b7e77f65c4ed6164aa22d426b2ccaafa5dd9a3e3a9e1f1e36210b4bb0d",
+        "surface": "c40c43d31805e15ef9c6e4c8dfee1f71b948abeb90e10cbc294d8e0fdcef9660",
+        "ao": "6f40a5edc23ba704f2d612d8d85100a95fcbfbf4fdba71ee335bd2a032cda90b",
+        "trace": "3154e1da8cdfdd46ac4cf7a92d1fe9071477ec7b28d3de600230d5f2dfc933cd",
+        "compose": "ea32995cc54794d1b3b7f1079463dff9bac0a6a675dd946524e6302a66f6d550",
+        "final": "8aa7799c228ff130234f377274e5140999e24911598be538063d793134d56c5f"
+      },
+      "restored": true,
+      "one": {
+        "sha256": {
+          "trace": "71772517fd30dcd5196997b821eae023a93117e6d47ee0690190846558c45504",
+          "compose": "58cd9d1cd6aa73910d31a0d6faae53170aaf0039eba490500fba4af3cf78b184",
+          "final": "9b85c02d5fdf60b68247c79115f3b70d032205c10127ccd35a4bdb5e38d48bc8"
+        },
+        "inputsEqual": true,
+        "restored": true,
+        "fullFrame": {
+          "nearHalf": 95579,
+          "farHalf": 37139,
+          "protected": 906412,
+          "mixed": 108392,
+          "nearTraceMismatch": 0,
+          "protectedMismatch": 0,
+          "unsupportedMismatch": 0,
+          "changedRGB": 268965
+        },
+        "allRays": {
+          "started": 244209,
+          "invalidProbe": 0,
+          "noCrossing": 10674,
+          "invalidRefinement": 0,
+          "badSign": 1,
+          "depthStep": 3816,
+          "donorRejected": 0,
+          "outOfRange": 11,
+          "plane": 1008,
+          "facing": 171,
+          "nonfinite": 0,
+          "zeroWeight": 108,
+          "positiveWeight": 37836,
+          "cameraOrScreenExit": 130273,
+          "overThickness": 60311,
+          "clearDepth": 0
+        },
+        "diagnosticAlphaMismatches": 0,
+        "coarseDiagnosticRejectionDiscrepanciesYXSlot": [
+          [
+            176,
+            371,
+            0
+          ]
+        ],
+        "regions": {
+          "wall": {
+            "unityPct": -11.6559861,
+            "basePct": 0.0,
+            "trialPct": -4.9431025,
+            "gapGainPP": 4.9431025,
+            "baseCoveragePct": 0.0,
+            "trialCoveragePct": 98.4397485,
+            "coverageGainPP": 98.4397485,
+            "changed": 13079,
+            "farHalf": 1630,
+            "eligibleFootprint": 13079,
+            "protected": 8,
+            "protectedMismatch": 0,
+            "passed": true,
+            "rays": {
+              "started": 3321,
+              "invalidProbe": 0,
+              "noCrossing": 238,
+              "invalidRefinement": 0,
+              "badSign": 0,
+              "depthStep": 69,
+              "donorRejected": 0,
+              "outOfRange": 0,
+              "plane": 9,
+              "facing": 0,
+              "nonfinite": 0,
+              "zeroWeight": 0,
+              "positiveWeight": 1630,
+              "cameraOrScreenExit": 0,
+              "overThickness": 1375,
+              "clearDepth": 0
+            }
+          },
+          "wood": {
+            "unityPct": -12.308989,
+            "basePct": -9.1007083,
+            "trialPct": -9.1007083,
+            "gapGainPP": 0.0,
+            "baseCoveragePct": 99.2970947,
+            "trialCoveragePct": 99.2970947,
+            "coverageGainPP": 0.0,
+            "changed": 0,
+            "farHalf": 0,
+            "eligibleFootprint": 0,
+            "protected": 6402,
+            "protectedMismatch": 0,
+            "passed": true,
+            "rays": {
+              "started": 60,
+              "invalidProbe": 0,
+              "noCrossing": 0,
+              "invalidRefinement": 0,
+              "badSign": 0,
+              "depthStep": 0,
+              "donorRejected": 0,
+              "outOfRange": 0,
+              "plane": 0,
+              "facing": 0,
+              "nonfinite": 0,
+              "zeroWeight": 0,
+              "positiveWeight": 0,
+              "cameraOrScreenExit": 35,
+              "overThickness": 25,
+              "clearDepth": 0
+            }
+          },
+          "lit": {
+            "unityPct": -6.4647107,
+            "basePct": 0.0,
+            "trialPct": -5.7550778,
+            "gapGainPP": 5.7550778,
+            "baseCoveragePct": 0.0,
+            "trialCoveragePct": 98.0355472,
+            "coverageGainPP": 98.0355472,
+            "changed": 4200,
+            "farHalf": 636,
+            "eligibleFootprint": 4224,
+            "protected": 0,
+            "protectedMismatch": 0,
+            "rays": {
+              "started": 1081,
+              "invalidProbe": 0,
+              "noCrossing": 274,
+              "invalidRefinement": 0,
+              "badSign": 0,
+              "depthStep": 0,
+              "donorRejected": 0,
+              "outOfRange": 0,
+              "plane": 0,
+              "facing": 0,
+              "nonfinite": 0,
+              "zeroWeight": 0,
+              "positiveWeight": 636,
+              "cameraOrScreenExit": 16,
+              "overThickness": 155,
+              "clearDepth": 0
+            }
+          }
+        }
+      },
+      "two": {
+        "sha256": {
+          "trace": "a88ea155ab307174a801b50db5cf266bddded9e909ea9831219f3cd27f4504eb",
+          "compose": "0df8acca548d9a28e2244c9ad521d3a3fcb418ed856c6b15d5470510c4ee4b44",
+          "final": "cef760204060cbc1d103066ebc488c9845126e3d04f9c2ddbba3fcaa6ae29279"
+        },
+        "inputsEqual": true,
+        "restored": true,
+        "fullFrame": {
+          "nearHalf": 95579,
+          "farHalf": 59228,
+          "protected": 906412,
+          "mixed": 129504,
+          "nearTraceMismatch": 0,
+          "protectedMismatch": 0,
+          "unsupportedMismatch": 0,
+          "changedRGB": 334532
+        },
+        "allRays": {
+          "started": 410526,
+          "invalidProbe": 0,
+          "noCrossing": 15568,
+          "invalidRefinement": 0,
+          "badSign": 1,
+          "depthStep": 5651,
+          "donorRejected": 0,
+          "outOfRange": 14,
+          "plane": 1408,
+          "facing": 231,
+          "nonfinite": 0,
+          "zeroWeight": 182,
+          "positiveWeight": 67534,
+          "cameraOrScreenExit": 216611,
+          "overThickness": 103326,
+          "clearDepth": 0
+        },
+        "diagnosticAlphaMismatches": 0,
+        "coarseDiagnosticRejectionDiscrepanciesYXSlot": [],
+        "regions": {
+          "wall": {
+            "unityPct": -11.6559861,
+            "basePct": 0.0,
+            "trialPct": -7.2762311,
+            "gapGainPP": 7.2762311,
+            "baseCoveragePct": 0.0,
+            "trialCoveragePct": 99.9091116,
+            "coverageGainPP": 99.9091116,
+            "changed": 13195,
+            "farHalf": 2962,
+            "eligibleFootprint": 13195,
+            "protected": 8,
+            "protectedMismatch": 0,
+            "passed": true,
+            "rays": {
+              "started": 6642,
+              "invalidProbe": 0,
+              "noCrossing": 919,
+              "invalidRefinement": 0,
+              "badSign": 0,
+              "depthStep": 73,
+              "donorRejected": 0,
+              "outOfRange": 0,
+              "plane": 9,
+              "facing": 1,
+              "nonfinite": 0,
+              "zeroWeight": 0,
+              "positiveWeight": 3025,
+              "cameraOrScreenExit": 151,
+              "overThickness": 2464,
+              "clearDepth": 0
+            }
+          },
+          "wood": {
+            "unityPct": -12.308989,
+            "basePct": -9.1007083,
+            "trialPct": -9.1007083,
+            "gapGainPP": 0.0,
+            "baseCoveragePct": 99.2970947,
+            "trialCoveragePct": 99.2970947,
+            "coverageGainPP": 0.0,
+            "changed": 0,
+            "farHalf": 0,
+            "eligibleFootprint": 0,
+            "protected": 6402,
+            "protectedMismatch": 0,
+            "passed": true,
+            "rays": {
+              "started": 60,
+              "invalidProbe": 0,
+              "noCrossing": 0,
+              "invalidRefinement": 0,
+              "badSign": 0,
+              "depthStep": 0,
+              "donorRejected": 0,
+              "outOfRange": 0,
+              "plane": 0,
+              "facing": 0,
+              "nonfinite": 0,
+              "zeroWeight": 0,
+              "positiveWeight": 0,
+              "cameraOrScreenExit": 35,
+              "overThickness": 25,
+              "clearDepth": 0
+            }
+          },
+          "lit": {
+            "unityPct": -6.4647107,
+            "basePct": 0.0,
+            "trialPct": -7.4005056,
+            "gapGainPP": 5.5289157,
+            "baseCoveragePct": 0.0,
+            "trialCoveragePct": 99.8596819,
+            "coverageGainPP": 99.8596819,
+            "changed": 4270,
+            "farHalf": 1022,
+            "eligibleFootprint": 4276,
+            "protected": 0,
+            "protectedMismatch": 0,
+            "rays": {
+              "started": 2162,
+              "invalidProbe": 0,
+              "noCrossing": 298,
+              "invalidRefinement": 0,
+              "badSign": 0,
+              "depthStep": 0,
+              "donorRejected": 0,
+              "outOfRange": 0,
+              "plane": 0,
+              "facing": 0,
+              "nonfinite": 0,
+              "zeroWeight": 0,
+              "positiveWeight": 1299,
+              "cameraOrScreenExit": 148,
+              "overThickness": 417,
+              "clearDepth": 0
+            }
+          }
+        }
+      }
+    },
+    "05": {
+      "eventsTraceComposeOutput": [
+        24335,
+        24356,
+        33147
+      ],
+      "baseSHA256": {
+        "depth": "3c4ad1340cad40533c462519e07a58efd9a50b1d7602f092a3c262e13cb15593",
+        "resolve": "2221385f90048fcf1c7d13868ff54a13237cca071845875526b6ae5a443fb692",
+        "normal": "561ae6cd583db14830b25c65be29e13913a95a723ad1807631f5774d6533dea5",
+        "payload": "4e361c63b50d3a518db26c82a24731a5e34681b3e5b69ba8945f13665eb8d67a",
+        "surface": "f5dd4792b7b2108b1f76b401434514c5cc5058c045207bc1c0f770a50962d644",
+        "ao": "33f3ef168091a57655f2df31a28b0465de9f57474a0b6b795f638c619206eb62",
+        "trace": "1c863a44a91c79e7a83a856df1d6287f5637ac72cc8ac0d1a740a35f7d20bcbb",
+        "compose": "537c22a97c6f6eae27e07a418e87ac0b40450cb7a81c9668e4f62e7b321d0da9",
+        "final": "aae8116a73ceb16c057ce8ae7bf98e0d451d58edc09c462ad25e5ae7ed0c392a"
+      },
+      "restored": true,
+      "one": {
+        "sha256": {
+          "trace": "ad28bc25b1816de9d6d6cb0264984c72fbc1af4430611c3ee4eadacbaa3107b4",
+          "compose": "64f56c795e79b3c397f3c5790113da69231263fdbc58d7e28fcd8c9e8151850a",
+          "final": "d355967d5090371ac7667ec68eebcdb62865d5b9d2244158162afff2e1b668d7"
+        },
+        "inputsEqual": true,
+        "restored": true,
+        "fullFrame": {
+          "nearHalf": 48068,
+          "farHalf": 16430,
+          "protected": 586548,
+          "mixed": 85684,
+          "nearTraceMismatch": 0,
+          "protectedMismatch": 0,
+          "unsupportedMismatch": 0,
+          "changedRGB": 156910
+        },
+        "allRays": {
+          "started": 231646,
+          "invalidProbe": 0,
+          "noCrossing": 20146,
+          "invalidRefinement": 1953,
+          "badSign": 1,
+          "depthStep": 3441,
+          "donorRejected": 0,
+          "outOfRange": 46,
+          "plane": 1356,
+          "facing": 145,
+          "nonfinite": 0,
+          "zeroWeight": 38,
+          "positiveWeight": 16667,
+          "cameraOrScreenExit": 55238,
+          "overThickness": 85295,
+          "clearDepth": 47320
+        },
+        "diagnosticAlphaMismatches": 0,
+        "coarseDiagnosticRejectionDiscrepanciesYXSlot": [],
+        "regions": {
+          "ceiling": {
+            "unityPct": -19.1581473,
+            "basePct": -0.0880248,
+            "trialPct": -0.1348307,
+            "gapGainPP": 0.0468059,
+            "baseCoveragePct": 1.9153874,
+            "trialCoveragePct": 2.5258836,
+            "coverageGainPP": 0.6104963,
+            "changed": 8204,
+            "farHalf": 563,
+            "eligibleFootprint": 8665,
+            "protected": 9432,
+            "protectedMismatch": 0,
+            "passed": false,
+            "rays": {
+              "started": 13543,
+              "invalidProbe": 0,
+              "noCrossing": 303,
+              "invalidRefinement": 76,
+              "badSign": 0,
+              "depthStep": 164,
+              "donorRejected": 0,
+              "outOfRange": 1,
+              "plane": 10,
+              "facing": 2,
+              "nonfinite": 0,
+              "zeroWeight": 3,
+              "positiveWeight": 563,
+              "cameraOrScreenExit": 2383,
+              "overThickness": 6504,
+              "clearDepth": 3534
+            }
+          },
+          "corner": {
+            "unityPct": -27.7146841,
+            "basePct": -2.1120593,
+            "trialPct": -2.174397,
+            "gapGainPP": 0.0623377,
+            "baseCoveragePct": 39.1032294,
+            "trialCoveragePct": 41.0752943,
+            "coverageGainPP": 1.9720649,
+            "changed": 848,
+            "farHalf": 120,
+            "eligibleFootprint": 943,
+            "protected": 19827,
+            "protectedMismatch": 0,
+            "passed": true,
+            "rays": {
+              "started": 2200,
+              "invalidProbe": 0,
+              "noCrossing": 98,
+              "invalidRefinement": 2,
+              "badSign": 0,
+              "depthStep": 31,
+              "donorRejected": 0,
+              "outOfRange": 0,
+              "plane": 16,
+              "facing": 4,
+              "nonfinite": 0,
+              "zeroWeight": 0,
+              "positiveWeight": 120,
+              "cameraOrScreenExit": 546,
+              "overThickness": 874,
+              "clearDepth": 509
+            }
+          }
+        }
+      },
+      "two": {
+        "sha256": {
+          "trace": "240039eff7ad88f1c61c117f7b06292395a9d4bbbc347c0d67be725783295809",
+          "compose": "43cda0ed1090a3861b53821f785fe38ab68b7830489399b9b6fc00db84bc2acf",
+          "final": "2f52f12b1f1f13dcb1f4364668cc19cab1cefcf898e068fd5051c6d45d7d081e"
+        },
+        "inputsEqual": true,
+        "restored": true,
+        "fullFrame": {
+          "nearHalf": 48068,
+          "farHalf": 25877,
+          "protected": 586548,
+          "mixed": 125816,
+          "nearTraceMismatch": 0,
+          "protectedMismatch": 0,
+          "unsupportedMismatch": 0,
+          "changedRGB": 223467
+        },
+        "allRays": {
+          "started": 398360,
+          "invalidProbe": 0,
+          "noCrossing": 32735,
+          "invalidRefinement": 3112,
+          "badSign": 1,
+          "depthStep": 6284,
+          "donorRejected": 0,
+          "outOfRange": 54,
+          "plane": 2449,
+          "facing": 324,
+          "nonfinite": 0,
+          "zeroWeight": 71,
+          "positiveWeight": 27136,
+          "cameraOrScreenExit": 92367,
+          "overThickness": 154918,
+          "clearDepth": 78909
+        },
+        "diagnosticAlphaMismatches": 0,
+        "coarseDiagnosticRejectionDiscrepanciesYXSlot": [],
+        "regions": {
+          "ceiling": {
+            "unityPct": -19.1581473,
+            "basePct": -0.0880248,
+            "trialPct": -0.206008,
+            "gapGainPP": 0.1179833,
+            "baseCoveragePct": 1.9153874,
+            "trialCoveragePct": 4.4609068,
+            "coverageGainPP": 2.5455195,
+            "changed": 14806,
+            "farHalf": 1015,
+            "eligibleFootprint": 15618,
+            "protected": 9432,
+            "protectedMismatch": 0,
+            "passed": false,
+            "rays": {
+              "started": 26911,
+              "invalidProbe": 0,
+              "noCrossing": 1132,
+              "invalidRefinement": 136,
+              "badSign": 0,
+              "depthStep": 414,
+              "donorRejected": 0,
+              "outOfRange": 1,
+              "plane": 66,
+              "facing": 12,
+              "nonfinite": 0,
+              "zeroWeight": 3,
+              "positiveWeight": 1018,
+              "cameraOrScreenExit": 6629,
+              "overThickness": 10906,
+              "clearDepth": 6594
+            }
+          },
+          "corner": {
+            "unityPct": -27.7146841,
+            "basePct": -2.1120593,
+            "trialPct": -2.1779738,
+            "gapGainPP": 0.0659145,
+            "baseCoveragePct": 39.1032294,
+            "trialCoveragePct": 41.1227425,
+            "coverageGainPP": 2.0195131,
+            "changed": 865,
+            "farHalf": 131,
+            "eligibleFootprint": 980,
+            "protected": 19827,
+            "protectedMismatch": 0,
+            "passed": true,
+            "rays": {
+              "started": 2492,
+              "invalidProbe": 0,
+              "noCrossing": 100,
+              "invalidRefinement": 2,
+              "badSign": 0,
+              "depthStep": 41,
+              "donorRejected": 0,
+              "outOfRange": 0,
+              "plane": 17,
+              "facing": 4,
+              "nonfinite": 0,
+              "zeroWeight": 0,
+              "positiveWeight": 132,
+              "cameraOrScreenExit": 561,
+              "overThickness": 1110,
+              "clearDepth": 525
+            }
+          }
+        }
+      }
+    }
+  },
+  "skipped": {
+    "sessionPreheat": true,
+    "timedRuns": 0,
+    "deliveryMAE": true,
+    "motion": true
+  }
+}
