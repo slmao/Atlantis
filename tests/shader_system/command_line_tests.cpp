@@ -77,3 +77,24 @@ TEST_CASE("buildSpirvValArgv() targets vulkan1.0", "[shader_system][command_line
   REQUIRE(contains(argv, "vulkan1.0"));
   REQUIRE(contains(argv, "out.vert.spv"));
 }
+
+TEST_CASE("buildSlangcArgv() forwards preprocessor defines via -D before sourcePath", "[shader_system][command_line]") {
+  const SlangCompileRequest request{
+      .sourcePath = "pbr_ibl.slang",
+      .entryPointName = "fragmentMain",
+      .stage = SlangShaderStageArg::Fragment,
+      .spirvOutputPath = "out.frag.spv",
+      .reflectionJsonOutputPath = "out.frag.refl.json",
+      .defines = {"ATLANTIS_OCCLUSION=1", "ATLANTIS_SCREEN_AO=1"},
+  };
+  const auto argv = buildSlangcArgv("slangc.exe", request);
+  REQUIRE(argv.back() == "pbr_ibl.slang");
+  const auto firstD = std::find(argv.begin(), argv.end(), "-D");
+  REQUIRE(firstD != argv.end());
+  REQUIRE(std::next(firstD) != argv.end());
+  CHECK(*std::next(firstD) == "ATLANTIS_OCCLUSION=1");
+  const auto secondD = std::find(std::next(firstD, 2), argv.end(), "-D");
+  REQUIRE(secondD != argv.end());
+  REQUIRE(std::next(secondD) != argv.end());
+  CHECK(*std::next(secondD) == "ATLANTIS_SCREEN_AO=1");
+}

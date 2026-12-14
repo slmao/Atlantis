@@ -272,6 +272,35 @@ atlantis::Result<ReflectionMetadata, TransformError> transformSlangReflectionJso
         }
         metadata.pushConstantRanges.push_back(
             PushConstantRange{.offsetBytes = *offsetBytes, .sizeBytes = *sizeBytes, .stage = stage});
+      } else if (*kind == "specializationConstant") {
+        // Spec 0197 / ADR 0238 D1: Slang emits specialization constants under
+        // bindings[] with kind=="specializationConstant", index==SpecId, used==0|1.
+        const JsonValue* usedField = bindingObject->find("used");
+        const bool used = usedField == nullptr || isTruthy(*usedField);
+        if (!used) continue;
+
+        const auto index = readUint32Field(*bindingObject, "index");
+        if (!index.has_value() || moduleParam == nullptr) return TransformResult::Err(TransformError::UnexpectedStructure);
+        const JsonValue* moduleType = moduleParam->find("type");
+        if (moduleType == nullptr || !moduleType->isObject() || readStringField(*moduleType, "kind") != "scalar") {
+          return TransformResult::Err(TransformError::UnexpectedStructure);
+        }
+        const auto scalarType = readStringField(*moduleType, "scalarType");
+        if (!scalarType.has_value()) return TransformResult::Err(TransformError::UnexpectedStructure);
+        std::optional<SpecializationConstantType> specType;
+        if (*scalarType == "bool") {
+          specType = SpecializationConstantType::Bool;
+        } else if (*scalarType == "uint32") {
+          specType = SpecializationConstantType::Uint32;
+        } else if (*scalarType == "int32") {
+          specType = SpecializationConstantType::Int32;
+        } else if (*scalarType == "float32") {
+          specType = SpecializationConstantType::Float32;
+        } else {
+          return TransformResult::Err(TransformError::UnexpectedStructure);
+        }
+        metadata.specializationConstants.push_back(
+            SpecializationConstantReflection{.constantId = *index, .name = *resourceName, .type = *specType});
       }
       // Any other top-level binding kind is outside this round's modeled
       // scope (Spec 0008/ADR-0030) and is silently skipped here, matching

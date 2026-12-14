@@ -56,4 +56,8 @@ bool operator==(const VertexInputLayout& lhs, const VertexInputLayout& rhs) {
   return lhs.strideBytes == rhs.strideBytes && lhs.attributes == rhs.attributes;
 }
 
+bool operator==(const SpecializationConstant& lhs, const SpecializationConstant& rhs) {
+  return lhs.constantId == rhs.constantId && lhs.value == rhs.value;
+}
+
 }  // namespace atlantis::rhi

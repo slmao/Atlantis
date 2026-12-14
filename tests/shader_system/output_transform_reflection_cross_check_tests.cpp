@@ -27,10 +27,14 @@ namespace {
 
 struct ShaderVariant {
   const char* name;
-  const char* outputDirectory;
-  const char* artifactStem;
-  std::uint32_t pushBytes = 4;
+  const char* vertexDirectory;
+  const char* vertexStem;
+  const char* fragmentDirectory;
+  const char* fragmentStem;
+  std::uint32_t vertexPushBytes = 4;
+  std::uint32_t fragmentPushBytes = 4;
   bool lookLut = false;
+  std::size_t expectedSpecConstantCount = 1;
 };
 
 [[nodiscard]] std::vector<DescriptorBinding> contractForStage(ShaderStage stage) {
@@ -46,14 +50,14 @@ struct ShaderVariant {
 TEST_CASE("All output-transform variants' real reflection matches the shared C++ descriptor contract",
           "[shader_system][output_transform][reflection]") {
   const std::array variants = {
-      ShaderVariant{"unorm", ATLANTIS_OUTPUT_TRANSFORM_UNORM_SHADER_DIR, "output_transform_unorm"},
-      ShaderVariant{"srgb", ATLANTIS_OUTPUT_TRANSFORM_SRGB_SHADER_DIR, "output_transform_srgb"},
-      ShaderVariant{"graded unorm", ATLANTIS_OUTPUT_TRANSFORM_UNORM_SHADER_DIR, "shadow_grade_unorm", 16},
-      ShaderVariant{"graded srgb", ATLANTIS_OUTPUT_TRANSFORM_SRGB_SHADER_DIR, "shadow_grade_srgb", 16},
-      ShaderVariant{"LUT unorm", ATLANTIS_OUTPUT_TRANSFORM_UNORM_SHADER_DIR, "look_lut_unorm", 8, true},
-      ShaderVariant{"LUT srgb", ATLANTIS_OUTPUT_TRANSFORM_SRGB_SHADER_DIR, "look_lut_srgb", 8, true},
-      ShaderVariant{"graded LUT unorm", ATLANTIS_OUTPUT_TRANSFORM_UNORM_SHADER_DIR, "shadow_look_lut_unorm", 20, true},
-      ShaderVariant{"graded LUT srgb", ATLANTIS_OUTPUT_TRANSFORM_SRGB_SHADER_DIR, "shadow_look_lut_srgb", 20, true},
+      ShaderVariant{"unorm", ATLANTIS_OUTPUT_TRANSFORM_UNORM_SHADER_DIR, "output_transform_unorm",
+                    ATLANTIS_OUTPUT_TRANSFORM_UNORM_SHADER_DIR, "output_transform_unorm", 4, 4, false, 1},
+      ShaderVariant{"srgb", ATLANTIS_OUTPUT_TRANSFORM_SRGB_SHADER_DIR, "output_transform_srgb",
+                    ATLANTIS_OUTPUT_TRANSFORM_SRGB_SHADER_DIR, "output_transform_srgb", 4, 4, false, 1},
+      ShaderVariant{"shadow_grade", ATLANTIS_OUTPUT_TRANSFORM_UNORM_SHADER_DIR, "output_transform_unorm",
+                    ATLANTIS_OUTPUT_TRANSFORM_SHADER_DIR, "output_transform_shadow_grade", 4, 16, false, 1},
+      ShaderVariant{"look_lut", ATLANTIS_OUTPUT_TRANSFORM_UNORM_SHADER_DIR, "output_transform_unorm",
+                    ATLANTIS_OUTPUT_TRANSFORM_SHADER_DIR, "output_transform_look_lut", 4, 20, true, 2},
   };
 
   const std::vector<DescriptorBinding> vertexContract = contractForStage(ShaderStage::Vertex);
@@ -63,27 +67,23 @@ TEST_CASE("All output-transform variants' real reflection matches the shared C++
 
   for (const ShaderVariant& variant : variants) {
     DYNAMIC_SECTION(variant.name) {
-      const std::string shaderDirectory = variant.outputDirectory;
-      auto vertexResult = loadReflectionMetadata(shaderDirectory + "/" + variant.artifactStem + ".vert.refl.json");
+      auto vertexResult = loadReflectionMetadata(std::string(variant.vertexDirectory) + "/" + variant.vertexStem +
+                                                 ".vert.refl.json");
       REQUIRE(vertexResult.isOk());
       CHECK(vertexResult.value().stage == ShaderStage::Vertex);
-      // Plan 0031 (ADR-0075 Decision 8): a real, stray, unread 4-byte
-      // entry -- confirmed by a real slangc compile, not a guess; see
-      // compile_and_validate.cpp's own identical expectation.
       const std::vector<PushConstantRange> expectedVertexPushConstants = {
-          PushConstantRange{.offsetBytes = 0, .sizeBytes = variant.pushBytes, .stage = ShaderStage::Vertex}};
+          PushConstantRange{.offsetBytes = 0, .sizeBytes = variant.vertexPushBytes, .stage = ShaderStage::Vertex}};
       CHECK(vertexResult.value().pushConstantRanges == expectedVertexPushConstants);
       CHECK(validateDescriptorContract(vertexResult.value(), vertexContract).isOk());
 
-      auto fragmentResult =
-          loadReflectionMetadata(shaderDirectory + "/" + variant.artifactStem + ".frag.refl.json");
+      auto fragmentResult = loadReflectionMetadata(std::string(variant.fragmentDirectory) + "/" + variant.fragmentStem +
+                                                   ".frag.refl.json");
       REQUIRE(fragmentResult.isOk());
       CHECK(fragmentResult.value().stage == ShaderStage::Fragment);
-      // The real, genuinely-used entry -- fragmentMain reads
-      // exposurePushConstants.exposureMultiplier.
       const std::vector<PushConstantRange> expectedFragmentPushConstants = {
-          PushConstantRange{.offsetBytes = 0, .sizeBytes = variant.pushBytes, .stage = ShaderStage::Fragment}};
+          PushConstantRange{.offsetBytes = 0, .sizeBytes = variant.fragmentPushBytes, .stage = ShaderStage::Fragment}};
       CHECK(fragmentResult.value().pushConstantRanges == expectedFragmentPushConstants);
+      CHECK(fragmentResult.value().specializationConstants.size() == variant.expectedSpecConstantCount);
       auto expectedBindings = fragmentContract;
       if (variant.lookLut) {
         auto lut = expectedBindings.front();

@@ -145,11 +145,11 @@ std::string SceneRenderPipeline::deferredMaterialShader(const Material& material
     case Layout::PbrDirectLit: {
       const unsigned key = (normal ? 1U : 0U) | (material.metallicRoughnessMap() ? 2U : 0U) |
                            (material.occlusionMap() ? 4U : 0U);
-      return "deferred_records_" + std::to_string(key) + ".frag.spv";
+      return "deferred/records_" + std::to_string(key);
     }
     case Layout::ObjectToWorldOnly:
       if (material.isLitTextured()) {
-        name = pointReceiver ? "local_shadow_lit_textured" : "lit_textured";
+        name = pointReceiver ? "local_shadow/lit_textured" : "lit_textured";
       } else {
         name = material.sampledTexture() ? "textured_quad" : "minimal_mesh";
       }
@@ -164,7 +164,7 @@ std::string SceneRenderPipeline::deferredMaterialShader(const Material& material
       name = "pbr_anisotropic_ibl";
       break;
   }
-  return "deferred_passthrough_" + name + (normal ? "_normal_map.frag.spv" : ".frag.spv");
+  return "deferred/passthrough/" + name + (normal ? "_normal_map" : "");
 }
 
 std::string_view SceneRenderPipeline::describeAo(bool requested, const AmbientOcclusionInput* input) noexcept {
@@ -259,10 +259,12 @@ std::string_view SceneRenderPipeline::buildDeferredTargets(DeferredTargets& targ
     if (!refusal.empty()) return refusal;
   }
 
-  const auto fullscreen = [&](std::string name, bool resolve) -> std::unique_ptr<rhi::Pipeline> {
-    const auto stem = shaders_.deferredShaderDirectory / name;
-    const auto vertex = readShaderWords(stem.string() + ".vert.spv");
-    const auto frag = readShaderWords(stem.string() + ".frag.spv");
+  const auto fullscreen = [&](std::string_view shaderId, std::string_view debugName, bool resolve,
+                              std::span<const rhi::SpecializationConstant> spec = {}) -> std::unique_ptr<rhi::Pipeline> {
+    const auto* artifact = shaders_.findArtifact(shaderId);
+    if (!artifact) return {};
+    const auto vertex = readShaderWords(artifact->vertexSpirv);
+    const auto frag = readShaderWords(artifact->fragmentSpirv);
     if (vertex.empty() || frag.empty()) return {};
     auto pipeline = device_->createPipeline({
         .vertexShader = {vertex.data(), vertex.size()},
@@ -277,16 +279,21 @@ std::string_view SceneRenderPipeline::buildDeferredTargets(DeferredTargets& targ
         .depthWriteEnabled = false,
         .depthTestEnabled = false,
         .isolatedBindingsOnly = isolated,
-        .debugName = ATL_DEBUG_NAME(name),
+        .fragmentSpecializationConstants = spec,
+        .debugName = ATL_DEBUG_NAME(debugName),
     });
     return pipeline.isOk() ? std::move(pipeline.value()) : nullptr;
   };
 
   const auto resolveKey = lighting | (ao != DeferredAoDepth::None ? 4U : 0U);
-  target.resolve = fullscreen("deferred_resolve_" + std::to_string(resolveKey), true);
+  const auto resolveName = "deferred_resolve_" + std::to_string(resolveKey);
+  target.resolve = fullscreen("deferred/resolve_" + std::to_string(resolveKey), resolveName, true);
   if (!target.resolve) return ao == DeferredAoDepth::None ? "variant-resolve" : "ao-variant";
   if (blend) {
-    target.copy = fullscreen("deferred_copy", false);
+    // Spec 0197 / ADR 0238 D1: reuse temporal_antialiasing/composite with kExactTexelLoad = true (SpecId 0).
+    const std::array<rhi::SpecializationConstant, 1> exactLoadSpec = {
+        rhi::SpecializationConstant{.constantId = 0, .value = 1U}};
+    target.copy = fullscreen("temporal_antialiasing/composite", "deferred_copy", false, exactLoadSpec);
     if (!target.copy) return "variant-copy";
   }
   return "";
@@ -310,10 +317,12 @@ bool SceneRenderPipeline::restoreForwardMaterials(SceneRenderView& view) {
 
 std::uint64_t SceneRenderPipeline::prepareDeferredGi(DeferredGiResources& target, rhi::Extent2D extent,
                                                      std::uint64_t room, bool ao, bool isolated) {
-  const auto fullscreen = [&](std::string_view name, std::uint32_t bindings) -> std::unique_ptr<rhi::Pipeline> {
-    const auto stem = shaders_.deferredShaderDirectory / name;
-    const auto vertex = readShaderWords(stem.string() + ".vert.spv");
-    const auto fragment = readShaderWords(stem.string() + ".frag.spv");
+  const auto fullscreen = [&](std::string_view shaderId, std::string_view name,
+                              std::uint32_t bindings) -> std::unique_ptr<rhi::Pipeline> {
+    const auto* artifact = shaders_.findArtifact(shaderId);
+    if (!artifact) return {};
+    const auto vertex = readShaderWords(artifact->vertexSpirv);
+    const auto fragment = readShaderWords(artifact->fragmentSpirv);
     if (vertex.empty() || fragment.empty()) return {};
     auto pipeline = device_->createPipeline({
         .vertexShader = {vertex.data(), vertex.size()},
@@ -331,8 +340,10 @@ std::uint64_t SceneRenderPipeline::prepareDeferredGi(DeferredGiResources& target
     });
     return pipeline.isOk() ? std::move(pipeline.value()) : nullptr;
   };
-  target.tracePipeline = fullscreen("deferred_ssgi_trace", 4);
-  target.compositionPipeline = fullscreen(ao ? "deferred_ssgi_compose_ao" : "deferred_ssgi_compose", ao ? 7 : 6);
+  target.tracePipeline = fullscreen("deferred/ssgi_trace", "deferred_ssgi_trace", 4);
+  target.compositionPipeline =
+      fullscreen(ao ? "deferred/ssgi_compose_ao" : "deferred/ssgi_compose",
+                 ao ? "deferred_ssgi_compose_ao" : "deferred_ssgi_compose", ao ? 7 : 6);
   if (!target.tracePipeline || !target.compositionPipeline) {
     target = {};
     target.refusal = "ssgi-pipeline";
@@ -370,7 +381,7 @@ bool SceneRenderPipeline::prepareDeferredLive(SceneRenderView& view, const ViewE
   outFatalRestoreFailure = false;
   auto refusal = deferredRefusal(effects, extent);
   if (refusal.empty() && missingLocalShadow) refusal = "variant-point-shadow";
-  if (refusal.empty() && shaders_.deferredShaderDirectory.empty()) refusal = "platform";
+  if (refusal.empty() && !shaders_.hasDeferredShaders()) refusal = "platform";
   bool blend = false;
   bool missingMaterial = false;
   for (const auto& item : items) {
@@ -501,9 +512,13 @@ bool SceneRenderPipeline::prepareDeferredLive(SceneRenderView& view, const ViewE
       for (const auto& item : items) {
         const auto* material = item.material;
         if (material->alphaMode() == MaterialAlphaMode::Blend || !distinct.insert(material).second) continue;
-        const auto name = deferredMaterialShader(*material, pointReceiver);
-        auto [shader, added] = fragments.try_emplace(name);
-        if (added) shader->second = readShaderWords(shaders_.deferredShaderDirectory / name);
+        const auto logicalId = deferredMaterialShader(*material, pointReceiver);
+        auto [shader, added] = fragments.try_emplace(logicalId);
+        if (added) {
+          if (const auto* artifact = shaders_.findArtifact(logicalId)) {
+            shader->second = readShaderWords(artifact->fragmentSpirv);
+          }
+        }
         if (shader->second.empty()) {
           refusal = "variant-material";
           break;

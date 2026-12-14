@@ -1,9 +1,11 @@
-// Atlantis Tools: atlantis_shader_compiler CLI entry point. Invoked
-// once per shader pair by atlantis_add_slang_shader_pair()
-// (src/shader_system/CMakeLists.txt, Plan 0008 Section 7) via a plain
-// --flag=value argv convention -- a Plan-stage mechanical detail, not
-// an architectural surface.
+// Atlantis Tools: atlantis_shader_compiler CLI entry point.
+// Supports pair mode (--vertex-entry + --fragment-entry) and fragment-only
+// variant mode (--vertex-reflection + --fragment-entry), repeatable --define=,
+// and either legacy --expected-contract= or explicit data-driven contract flags
+// (--uniform-stages, --sampler-count, --vertex-push-bytes, --fragment-push-bytes).
 
+#include <charconv>
+#include <cstdint>
 #include <iostream>
 #include <optional>
 #include <string>
@@ -18,15 +20,36 @@ namespace {
   return std::string(arg.substr(flag.size()));
 }
 
+[[nodiscard]] std::optional<std::uint32_t> parseUint32(std::string_view text) {
+  if (text.empty()) return std::nullopt;
+  std::uint32_t value = 0;
+  const auto [ptr, ec] = std::from_chars(text.data(), text.data() + text.size(), value);
+  if (ec != std::errc{} || ptr != text.data() + text.size()) return std::nullopt;
+  return value;
+}
+
+[[nodiscard]] std::optional<atlantis::tools::shader_compiler::UniformStages> parseUniformStages(
+    std::string_view text) {
+  using atlantis::tools::shader_compiler::UniformStages;
+  if (text == "none") return UniformStages::None;
+  if (text == "vertex") return UniformStages::Vertex;
+  if (text == "fragment") return UniformStages::Fragment;
+  if (text == "vertex+fragment") return UniformStages::VertexAndFragment;
+  return std::nullopt;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
   using atlantis::tools::shader_compiler::CompileAndValidateRequest;
+  using atlantis::tools::shader_compiler::ExplicitShaderContract;
 
   CompileAndValidateRequest request;
+  ExplicitShaderContract explicitContract{};
   bool sawAllRequiredFlags = true;
   bool sawSlangcPath = false, sawSpirvValPath = false, sawSource = false, sawVertexEntry = false,
-       sawFragmentEntry = false, sawOutputDir = false, sawExpectedContract = false, sawStamp = false;
+       sawVertexReflection = false, sawFragmentEntry = false, sawOutputDir = false, sawExpectedContract = false,
+       sawExplicitContract = false, sawStamp = false;
 
   for (int i = 1; i < argc; ++i) {
     const std::string_view arg = argv[i];
@@ -42,6 +65,9 @@ int main(int argc, char** argv) {
     } else if (auto vertexEntryValue = valueAfterEquals(arg, "--vertex-entry=")) {
       request.vertexEntry = *vertexEntryValue;
       sawVertexEntry = true;
+    } else if (auto vertexReflectionValue = valueAfterEquals(arg, "--vertex-reflection=")) {
+      request.vertexReflectionPath = *vertexReflectionValue;
+      sawVertexReflection = true;
     } else if (auto fragmentEntryValue = valueAfterEquals(arg, "--fragment-entry=")) {
       request.fragmentEntry = *fragmentEntryValue;
       sawFragmentEntry = true;
@@ -51,6 +77,50 @@ int main(int argc, char** argv) {
     } else if (auto expectedContractValue = valueAfterEquals(arg, "--expected-contract=")) {
       request.expectedContract = *expectedContractValue;
       sawExpectedContract = true;
+    } else if (auto defineValue = valueAfterEquals(arg, "--define=")) {
+      if (defineValue->empty()) {
+        std::cerr << "atlantis_shader_compiler: empty --define value\n";
+        sawAllRequiredFlags = false;
+      } else {
+        request.defines.push_back(std::move(*defineValue));
+      }
+    } else if (auto uniformStagesValue = valueAfterEquals(arg, "--uniform-stages=")) {
+      const auto parsed = parseUniformStages(*uniformStagesValue);
+      if (!parsed.has_value()) {
+        std::cerr << "atlantis_shader_compiler: invalid --uniform-stages value: " << *uniformStagesValue << "\n";
+        sawAllRequiredFlags = false;
+      } else {
+        explicitContract.uniformStages = *parsed;
+        sawExplicitContract = true;
+      }
+    } else if (auto samplerCountValue = valueAfterEquals(arg, "--sampler-count=")) {
+      const auto parsed = parseUint32(*samplerCountValue);
+      if (!parsed.has_value()) {
+        std::cerr << "atlantis_shader_compiler: invalid --sampler-count value: " << *samplerCountValue << "\n";
+        sawAllRequiredFlags = false;
+      } else {
+        explicitContract.samplerCount = *parsed;
+        sawExplicitContract = true;
+      }
+    } else if (auto vertexPushValue = valueAfterEquals(arg, "--vertex-push-bytes=")) {
+      const auto parsed = parseUint32(*vertexPushValue);
+      if (!parsed.has_value()) {
+        std::cerr << "atlantis_shader_compiler: invalid --vertex-push-bytes value: " << *vertexPushValue << "\n";
+        sawAllRequiredFlags = false;
+      } else {
+        explicitContract.vertexPushConstantBytes = *parsed;
+        sawExplicitContract = true;
+      }
+    } else if (auto fragmentPushValue = valueAfterEquals(arg, "--fragment-push-bytes=")) {
+      const auto parsed = parseUint32(*fragmentPushValue);
+      if (!parsed.has_value()) {
+        std::cerr << "atlantis_shader_compiler: invalid --fragment-push-bytes value: " << *fragmentPushValue << "\n";
+        sawAllRequiredFlags = false;
+      } else {
+        explicitContract.fragmentPushConstantBytes = *parsed;
+        explicitContract.validateFragmentPushConstants = true;
+        sawExplicitContract = true;
+      }
     } else if (auto stampValue = valueAfterEquals(arg, "--stamp=")) {
       request.stampPath = *stampValue;
       sawStamp = true;
@@ -60,14 +130,18 @@ int main(int argc, char** argv) {
     }
   }
 
-  sawAllRequiredFlags = sawAllRequiredFlags && sawSlangcPath && sawSpirvValPath && sawSource && sawVertexEntry &&
-                        sawFragmentEntry && sawOutputDir && sawExpectedContract && sawStamp;
+  if (sawExplicitContract) request.explicitContract = explicitContract;
+
+  const bool validVertexMode = (sawVertexEntry != sawVertexReflection);
+  const bool validContractMode = (sawExpectedContract != sawExplicitContract);
+  sawAllRequiredFlags = sawAllRequiredFlags && sawSlangcPath && sawSpirvValPath && sawSource && validVertexMode &&
+                        sawFragmentEntry && sawOutputDir && validContractMode && sawStamp;
   if (!sawAllRequiredFlags) {
     std::cerr << "usage: atlantis_shader_compiler --slangc-path=<path> --spirv-val-path=<path> --source=<path> "
-                 "--vertex-entry=<name> --fragment-entry=<name> --output-dir=<dir> "
-                 "--expected-contract=<minimal-renderer|textured-material|lit-textured|pbr-direct-lit|pbr-ibl|"
-                 "output-transform-unorm|output-transform-srgb|sky> "
-                 "--stamp=<path>\n";
+                 "(--vertex-entry=<name> | --vertex-reflection=<path>) --fragment-entry=<name> --output-dir=<dir> "
+                 "(--expected-contract=<name> | --uniform-stages=<none|vertex|fragment|vertex+fragment> "
+                 "--sampler-count=<N> [--vertex-push-bytes=<N>] [--fragment-push-bytes=<N>]) "
+                 "[--define=<NAME[=VALUE]>]... --stamp=<path>\n";
     return 1;
   }
 

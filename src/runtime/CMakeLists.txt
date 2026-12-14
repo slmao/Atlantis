@@ -180,7 +180,7 @@ target_link_libraries(atlantis_runtime
 # ATLANTIS_world_scene_* variables, same sourcing, from
 # atlantis_add_scene_asset() (assets/CMakeLists.txt).
 target_compile_definitions(atlantis_runtime PRIVATE
-  ATLANTIS_RUNTIME_SHADER_DIR="${ATLANTIS_minimal_mesh_SHADER_OUTPUT_DIR}"
+  ATLANTIS_RUNTIME_SHADER_MANIFEST_PATH="${ATLANTIS_SHADER_MANIFEST_PATH}"
   ATLANTIS_RUNTIME_ASSET_ARTIFACT_PATH="${ATLANTIS_minimal_cube_ARTIFACT_PATH}"
   ATLANTIS_RUNTIME_ASSET_METADATA_PATH="${ATLANTIS_minimal_cube_METADATA_PATH}"
   # Plan 0047 P15 (ADR-0098 D3): scenes are selected through the one
@@ -195,94 +195,8 @@ target_compile_definitions(atlantis_runtime PRIVATE
   ATLANTIS_RUNTIME_CATALOG_SOURCE_PATH="${runtime_authoring_catalog}"
   ATLANTIS_RUNTIME_DEVELOPMENT_DIR="${runtime_development_dir}"
   ATLANTIS_RUNTIME_ASSETS_SOURCE_DIR="${CMAKE_SOURCE_DIR}/assets"
-  # Plan 0018 Section P10: the second, MaterialKind::UnlitTextured
-  # built-in shader pair's own output directory -- reuses the already-
-  # exported ATLANTIS_textured_quad_SHADER_OUTPUT_DIR
-  # (shaders/textured_quad/CMakeLists.txt's own atlantis_add_slang_shader_pair()
-  # call, now unconditional), mirroring ATLANTIS_RUNTIME_SHADER_DIR's own
-  # sourcing exactly.
-  ATLANTIS_RUNTIME_UNLIT_TEXTURED_SHADER_DIR="${ATLANTIS_textured_quad_SHADER_OUTPUT_DIR}"
-  # Plan 0019 Section P6/P11: the third, MaterialKind::LitTextured
-  # built-in shader pair's own output directory -- reuses the already-
-  # exported ATLANTIS_lit_textured_SHADER_OUTPUT_DIR
-  # (shaders/lit_textured/CMakeLists.txt's own atlantis_add_slang_shader_pair()
-  # call, unconditional), mirroring ATLANTIS_RUNTIME_UNLIT_TEXTURED_SHADER_DIR's
-  # own sourcing exactly.
-  ATLANTIS_RUNTIME_LIT_TEXTURED_SHADER_DIR="${ATLANTIS_lit_textured_SHADER_OUTPUT_DIR}"
-  # Plan 0023 Milestone 5: the fourth, MaterialKind::PbrDirectLit
-  # built-in shader pair's own output directory -- reuses the already-
-  # exported ATLANTIS_pbr_direct_lit_SHADER_OUTPUT_DIR
-  # (shaders/pbr_direct_lit/CMakeLists.txt's own atlantis_add_slang_shader_pair()
-  # call, unconditional), mirroring ATLANTIS_RUNTIME_LIT_TEXTURED_SHADER_DIR's
-  # own sourcing exactly.
-  ATLANTIS_RUNTIME_PBR_DIRECT_LIT_SHADER_DIR="${ATLANTIS_pbr_direct_lit_SHADER_OUTPUT_DIR}"
-  ATLANTIS_RUNTIME_PBR_IBL_SHADER_DIR="${ATLANTIS_pbr_ibl_SHADER_OUTPUT_DIR}"
-  # Plan 0029 Section P15: the two normal-map PBR shader pairs' own
-  # output directories -- reuse the already-exported
-  # ATLANTIS_pbr_direct_lit_normal_map_SHADER_OUTPUT_DIR/
-  # ATLANTIS_pbr_ibl_normal_map_SHADER_OUTPUT_DIR
-  # (shaders/pbr_direct_lit_normal_map/CMakeLists.txt,
-  # shaders/pbr_ibl_normal_map/CMakeLists.txt, unconditional), mirroring
-  # ATLANTIS_RUNTIME_PBR_DIRECT_LIT_SHADER_DIR/ATLANTIS_RUNTIME_PBR_IBL_SHADER_DIR's
-  # own sourcing exactly.
-  ATLANTIS_RUNTIME_PBR_DIRECT_LIT_NORMAL_MAP_SHADER_DIR="${ATLANTIS_pbr_direct_lit_normal_map_SHADER_OUTPUT_DIR}"
-  ATLANTIS_RUNTIME_PBR_DIRECT_LIT_METALLIC_ROUGHNESS_SHADER_DIR="${ATLANTIS_pbr_direct_lit_metallic_roughness_SHADER_OUTPUT_DIR}"
-  ATLANTIS_RUNTIME_PBR_DIRECT_LIT_NORMAL_MAP_METALLIC_ROUGHNESS_SHADER_DIR="${ATLANTIS_pbr_direct_lit_normal_map_metallic_roughness_SHADER_OUTPUT_DIR}"
-  ATLANTIS_RUNTIME_PBR_IBL_NORMAL_MAP_SHADER_DIR="${ATLANTIS_pbr_ibl_normal_map_SHADER_OUTPUT_DIR}"
-  # Plan 0035 Milestone 2 (ADR-0081): PbrClearcoat's own two IBL-lit
-  # shader pairs' own output directories -- reuse the already-exported
-  # ATLANTIS_pbr_clearcoat_ibl_SHADER_OUTPUT_DIR/
-  # ATLANTIS_pbr_clearcoat_ibl_normal_map_SHADER_OUTPUT_DIR
-  # (shaders/pbr_clearcoat_ibl/CMakeLists.txt,
-  # shaders/pbr_clearcoat_ibl_normal_map/CMakeLists.txt, unconditional),
-  # mirroring ATLANTIS_RUNTIME_PBR_IBL_SHADER_DIR's own sourcing exactly.
-  ATLANTIS_RUNTIME_PBR_CLEARCOAT_IBL_SHADER_DIR="${ATLANTIS_pbr_clearcoat_ibl_SHADER_OUTPUT_DIR}"
-  ATLANTIS_RUNTIME_PBR_CLEARCOAT_IBL_NORMAL_MAP_SHADER_DIR="${ATLANTIS_pbr_clearcoat_ibl_normal_map_SHADER_OUTPUT_DIR}"
-  # Plan 0035 Milestone 3 (ADR-0081): PbrSheen's own two IBL-lit shader
-  # pairs' own output directories -- mirrors
-  # ATLANTIS_RUNTIME_PBR_CLEARCOAT_IBL_SHADER_DIR's own sourcing exactly.
-  ATLANTIS_RUNTIME_PBR_SHEEN_IBL_SHADER_DIR="${ATLANTIS_pbr_sheen_ibl_SHADER_OUTPUT_DIR}"
-  ATLANTIS_RUNTIME_PBR_SHEEN_IBL_NORMAL_MAP_SHADER_DIR="${ATLANTIS_pbr_sheen_ibl_normal_map_SHADER_OUTPUT_DIR}"
-  # Plan 0035 Milestone 4 (ADR-0081): PbrAnisotropic's own two IBL-lit
-  # shader pairs' own output directories -- mirrors
-  # ATLANTIS_RUNTIME_PBR_SHEEN_IBL_SHADER_DIR's own sourcing exactly.
-  ATLANTIS_RUNTIME_PBR_ANISOTROPIC_IBL_SHADER_DIR="${ATLANTIS_pbr_anisotropic_ibl_SHADER_OUTPUT_DIR}"
-  ATLANTIS_RUNTIME_PBR_ANISOTROPIC_IBL_NORMAL_MAP_SHADER_DIR="${ATLANTIS_pbr_anisotropic_ibl_normal_map_SHADER_OUTPUT_DIR}"
-  # Plan 0026 Milestone 3 (ADR-0071): the sky shader pair's own output
-  # directory -- reuses the already-exported ATLANTIS_sky_SHADER_OUTPUT_DIR
-  # (shaders/sky/CMakeLists.txt's own atlantis_add_slang_shader_pair()
-  # call, unconditional), mirroring ATLANTIS_RUNTIME_PBR_IBL_SHADER_DIR's
-  # own sourcing exactly.
-  ATLANTIS_RUNTIME_SKY_SHADER_DIR="${ATLANTIS_sky_SHADER_OUTPUT_DIR}"
-  # Plan 0027 Milestone 8 (ADR-0072 D-1): the shadow-casting shader
-  # pair's own output directory -- reuses the already-exported
-  # ATLANTIS_shadow_cast_SHADER_OUTPUT_DIR (shaders/shadow_cast/CMakeLists.txt's
-  # own atlantis_add_slang_shader_pair() call, unconditional), mirroring
-  # ATLANTIS_RUNTIME_SKY_SHADER_DIR's own sourcing exactly.
-  ATLANTIS_RUNTIME_SHADOW_CAST_SHADER_DIR="${ATLANTIS_shadow_cast_SHADER_OUTPUT_DIR}"
   ATLANTIS_RUNTIME_ENVIRONMENT_ARTIFACT_PATH="${ATLANTIS_ibl_studio_ARTIFACT_PATH}"
   ATLANTIS_RUNTIME_ENVIRONMENT_METADATA_PATH="${ATLANTIS_ibl_studio_METADATA_PATH}"
-  # Plan 0024 Milestone 6: the two output-transform shader pairs' own
-  # output directories -- reuse the already-exported
-  # ATLANTIS_output_transform_unorm_SHADER_OUTPUT_DIR/
-  # ATLANTIS_output_transform_srgb_SHADER_OUTPUT_DIR
-  # (shaders/output_transform_unorm/CMakeLists.txt,
-  # shaders/output_transform_srgb/CMakeLists.txt, unconditional),
-  # mirroring ATLANTIS_RUNTIME_PBR_DIRECT_LIT_SHADER_DIR's own sourcing
-  # exactly.
-  ATLANTIS_RUNTIME_OUTPUT_TRANSFORM_UNORM_SHADER_DIR="${ATLANTIS_output_transform_unorm_SHADER_OUTPUT_DIR}"
-  ATLANTIS_RUNTIME_OUTPUT_TRANSFORM_SRGB_SHADER_DIR="${ATLANTIS_output_transform_srgb_SHADER_OUTPUT_DIR}"
-  # Plan 0044 Milestone 1: the three bloom shader pairs' output directories.
-  ATLANTIS_RUNTIME_BLOOM_DOWNSAMPLE_SHADER_DIR="${ATLANTIS_bloom_downsample_SHADER_OUTPUT_DIR}"
-  ATLANTIS_RUNTIME_BLOOM_UPSAMPLE_SHADER_DIR="${ATLANTIS_bloom_upsample_SHADER_OUTPUT_DIR}"
-  ATLANTIS_RUNTIME_BLOOM_COMPOSITE_SHADER_DIR="${ATLANTIS_bloom_composite_SHADER_OUTPUT_DIR}"
-  # Plan 0056 P5/P10: the UI overlay pass's shader pair, for `--editor`.
-  ATLANTIS_RUNTIME_EDITOR_UI_SHADER_DIR="${ATLANTIS_editor_ui_SHADER_OUTPUT_DIR}"
-  # Plan 0066 P4 (ADR-0132 D4; J11): the Viewport overlay's three pairs, loaded
-  # at the first overlay a served RuntimeControl sets.
-  ATLANTIS_RUNTIME_VIEWPORT_OVERLAY_SHADER_DIR="${ATLANTIS_viewport_overlay_SHADER_OUTPUT_DIR}"
-  ATLANTIS_RUNTIME_SELECTION_MASK_SHADER_DIR="${ATLANTIS_selection_mask_SHADER_OUTPUT_DIR}"
-  ATLANTIS_RUNTIME_SELECTION_OUTLINE_SHADER_DIR="${ATLANTIS_selection_outline_SHADER_OUTPUT_DIR}"
   # Plan 0032 M2 (Spec 0032 Requirement 5/6): the two scenes --scene
   # can additionally select, beyond the default (ATLANTIS_RUNTIME_SCENE_*
   # above, unrenamed). Same real, already-exported CMake variables
@@ -312,42 +226,10 @@ target_compile_definitions(atlantis_runtime PRIVATE
 # atlantis_add_scene_asset()'s own macro already wires each scene
 # target's own MESH_DEPENDENCIES/MATERIAL_DEPENDENCIES/
 # TEXTURE_DEPENDENCIES internally, so no other target name needs adding.
-get_property(atlantis_ssgi_shader_targets GLOBAL PROPERTY ATLANTIS_SSGI_SHADER_TARGETS)
-add_dependencies(atlantis_runtime ssgi_trace_shaders ssgi_compose_shaders ${atlantis_ssgi_shader_targets})
-get_property(atlantis_ao_shader_targets GLOBAL PROPERTY ATLANTIS_AO_SHADER_TARGETS)
-add_dependencies(atlantis_runtime taa_resolve_shaders taa_composite_shaders depth_of_field_shaders
-  ambient_occlusion_shaders ambient_occlusion_resolve_shaders ${atlantis_ao_shader_targets})
-get_property(atlantis_local_shadow_shader_targets GLOBAL PROPERTY ATLANTIS_LOCAL_SHADOW_SHADER_TARGETS)
-get_property(atlantis_planar_reflection_targets GLOBAL PROPERTY ATLANTIS_PLANAR_REFLECTION_SHADER_TARGETS)
-add_dependencies(atlantis_runtime ${atlantis_planar_reflection_targets} local_shadow_cast_shaders ${atlantis_local_shadow_shader_targets}
-  minimal_mesh_shaders textured_quad_shaders lit_textured_shaders
-  pbr_direct_lit_shaders pbr_ibl_shaders pbr_ibl_occlusion_shaders pbr_ibl_occlusion_packed_shaders
-  pbr_ibl_normal_map_occlusion_shaders pbr_ibl_normal_map_occlusion_packed_shaders output_transform_unorm_shaders output_transform_srgb_shaders shadow_grade_unorm_shaders shadow_grade_srgb_shaders look_lut_unorm_shaders look_lut_srgb_shaders
-  shadow_look_lut_unorm_shaders shadow_look_lut_srgb_shaders sky_shaders
-  shadow_cast_shaders pbr_direct_lit_normal_map_shaders pbr_ibl_normal_map_shaders
-  pbr_direct_lit_metallic_roughness_shaders pbr_direct_lit_normal_map_metallic_roughness_shaders
-  pbr_clearcoat_ibl_shaders pbr_clearcoat_ibl_normal_map_shaders
-  pbr_sheen_ibl_shaders pbr_sheen_ibl_normal_map_shaders
-  pbr_anisotropic_ibl_shaders pbr_anisotropic_ibl_normal_map_shaders
-  bloom_downsample_shaders bloom_upsample_shaders bloom_composite_shaders editor_ui_shaders
-  viewport_overlay_shaders selection_mask_shaders selection_outline_shaders
+add_dependencies(atlantis_runtime atlantis_runtime_shaders
   ${ATLANTIS_minimal_cube_TARGET} ${ATLANTIS_integrated_showcase_demo_scene_TARGET} ${ATLANTIS_ground_plane_TARGET}
   ${ATLANTIS_ibl_studio_TARGET} ${ATLANTIS_ibl_material_demo_scene_TARGET} ${ATLANTIS_pbr_normal_map_demo_scene_TARGET}
-  # Plan 0035 Milestone 5 (Spec 0035 Requirement 7): closes the same
-  # real gap the comment above already discloses for the prior two
-  # whitelist scenes -- without this, ATLANTIS_BUILD_TESTS=OFF would not
-  # cook the 4th scene atlantis_runtime can now select via --scene.
-  # (atlantis_runtime's own BootstrapConfig hardcodes a single, global
-  # environment -- ATLANTIS_RUNTIME_ENVIRONMENT_ARTIFACT_PATH, ibl_studio,
-  # above -- shared by all four whitelisted scenes when run via this
-  # executable's own interactive --scene CLI; this scene's own real,
-  # golden-tested warehouse_interior environment is used by its own
-  # dedicated image-regression fixture/golden-generator instead, matching
-  # every other scene's identical pattern -- a pre-existing Spec 0032
-  # constraint, not a gap this Milestone's own Requirement 7 scope
-  # extends to fixing.)
   ${ATLANTIS_pbr_materials_showcase_scene_TARGET}
-  # Plan 0047 M5: the one catalog every whitelist scene resolves through.
   atlantis_asset_catalog)
 
 # Plan 0046 Milestone 3 (Spec 0046 Q7, Plan 0046 P10): the fifth --scene
@@ -418,18 +300,7 @@ if(ANDROID)
 endif()
 
 if(WIN32)
-  target_compile_definitions(atlantis_runtime PRIVATE
-    ATLANTIS_RUNTIME_BASE_COLOR_SHADER_DIR="${ATLANTIS_base_color_diagnostic_SHADER_OUTPUT_DIR}")
-  target_compile_definitions(atlantis_runtime PRIVATE
-    ATLANTIS_RUNTIME_NORMAL_ROUGHNESS_SHADER_DIR="${ATLANTIS_NORMAL_ROUGHNESS_SHADER_OUTPUT_DIR}")
-  target_compile_definitions(atlantis_runtime PRIVATE
-    ATLANTIS_RUNTIME_GLASS_OPACITY_SHADER_DIR="${ATLANTIS_glass_opacity_diagnostic_SHADER_OUTPUT_DIR}")
-  target_compile_definitions(atlantis_runtime PRIVATE
-    ATLANTIS_RUNTIME_METALLIC_ENVIRONMENT_SHADER_DIR="${ATLANTIS_METALLIC_ENVIRONMENT_SHADER_OUTPUT_DIR}")
-  add_dependencies(atlantis_runtime ${ATLANTIS_METALLIC_ENVIRONMENT_SHADER_TARGETS}
-    base_color_diagnostic_shaders glass_opacity_diagnostic_shaders
-    normal_roughness_shading_normal_shaders normal_roughness_shading_normal_map_shaders
-    normal_roughness_roughness_shaders normal_roughness_roughness_map_shaders)
+  target_compile_definitions(atlantis_runtime_host PUBLIC ATLANTIS_DEFERRED_FRAME)
 endif()
 
 if(WIN32 AND ATLANTIS_BUILD_TESTS AND ATLANTIS_bistro_scene_TARGET)
@@ -454,9 +325,4 @@ if(WIN32 AND ATLANTIS_BUILD_TESTS AND ATLANTIS_bistro_scene_TARGET)
   add_dependencies(atlantis_deferred_opaque_probe atlantis_runtime)
 endif()
 
-if(WIN32)
-  include(deferred_frame_shaders.cmake)
-  target_compile_definitions(atlantis_runtime_host PUBLIC ATLANTIS_DEFERRED_FRAME)
-  target_compile_definitions(atlantis_runtime PRIVATE
-    ATLANTIS_DEFERRED_SHADER_DIR="${CMAKE_BINARY_DIR}/shaders/deferred_opaque_probe")
-endif()
+

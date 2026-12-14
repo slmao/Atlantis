@@ -59,9 +59,14 @@ bool RuntimeApplication::prepareOpaqueProbe(rhi::Extent2D extent, std::span<cons
   if (probeRecords_[0]) return probeResolvers_[resolveKey] != nullptr || refuse("lighting configuration changed");
 
   const std::string stem = "deferred_resolve_" + std::to_string(resolveKey);
-  const auto base = probeShaderDirectory_ / stem;
-  const auto vertex = shaderWords(base.string() + ".vert.spv");
-  const auto fragment = shaderWords(base.string() + ".frag.spv");
+  const std::string resolveId = "deferred/resolve_" + std::to_string(resolveKey);
+  const auto* resolveArtifact = renderPipeline_ ? renderPipeline_->shaders().findArtifact(resolveId) : nullptr;
+  const auto vertex = resolveArtifact
+                          ? shaderWords(resolveArtifact->vertexSpirv)
+                          : shaderWords(probeShaderDirectory_.parent_path() / "ambient_occlusion" /
+                                        "ambient_occlusion.vert.spv");
+  const auto fragment = resolveArtifact ? shaderWords(resolveArtifact->fragmentSpirv)
+                                        : shaderWords(probeShaderDirectory_ / (stem + ".frag.spv"));
   if (vertex.empty() || fragment.empty()) return refuse("lighting resolve shader unavailable");
   auto resolver = device_->createPipeline({
       .vertexShader = {vertex.data(), vertex.size()}, .fragmentShader = {fragment.data(), fragment.size()},

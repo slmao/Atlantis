@@ -18,6 +18,7 @@ struct SlangCompileRequest {
   SlangShaderStageArg stage = SlangShaderStageArg::Vertex;
   std::filesystem::path spirvOutputPath;
   std::filesystem::path reflectionJsonOutputPath;  // Slang's own raw JSON, an intermediate file
+  std::vector<std::string> defines;  // Spec 0197 / ADR 0238 D2: forwarded as -D <entry>
 };
 
 // Returns the exact argv (argv[0] is the slangc executable path itself,

@@ -243,14 +243,19 @@ std::optional<ShadowGradeOutput> SceneRenderPipeline::prepareShadowGradeOutput(
   auto existing = shadowGradePipelines_.find(format);
   if (existing == shadowGradePipelines_.end()) {
     const bool srgb = isSrgbFormat(format);
-    const std::string& fragmentPath =
-        srgb ? shaders_.shadowGradeSrgbFragmentSpirvPath : shaders_.shadowGradeUnormFragmentSpirvPath;
+    const auto* artifact = shaders_.findArtifact("output_transform_shadow_grade");
+    const std::filesystem::path fragmentPath =
+        artifact ? artifact->fragmentSpirv
+                 : std::filesystem::path(srgb ? shaders_.shadowGradeSrgbFragmentSpirvPath
+                                              : shaders_.shadowGradeUnormFragmentSpirvPath);
     const auto fragment = readSpirvFile(fragmentPath);
     if (!fragment) {
-      ATLANTIS_LOG_ERROR("Failed to load camera shadow grade shader {}", fragmentPath);
+      ATLANTIS_LOG_ERROR("Failed to load camera shadow grade shader {}", fragmentPath.string());
       return std::nullopt;
     }
     const ShaderPairBlob& outPair = srgb ? shaders_.outputTransformSrgb : shaders_.outputTransformUnorm;
+    const std::array<rhi::SpecializationConstant, 1> spec = {
+        rhi::SpecializationConstant{.constantId = 0, .value = srgb ? 0U : 1U}};
     auto pipeline = device_->createPipeline({
         .vertexShader = {outPair.vertexSpirv.data(), outPair.vertexSpirv.size()},
         .fragmentShader = {fragment->data(), fragment->size()},
@@ -260,6 +265,7 @@ std::optional<ShadowGradeOutput> SceneRenderPipeline::prepareShadowGradeOutput(
         .sampledTextureBindingCount = 1,
         .hasCameraUniformBinding = false,
         .hasDepthAttachment = false,
+        .fragmentSpecializationConstants = spec,
         .debugName = ATL_DEBUG_NAME("pipeline:output_transform:shadow_grade"),
     });
     if (pipeline.isErr()) {
@@ -277,23 +283,34 @@ std::optional<LookLutOutput> SceneRenderPipeline::prepareLookLutOutput(
   auto [entry, inserted] = lookLutPipelines_.try_emplace(key);
   if (inserted) {
     const bool srgb = isSrgbFormat(format);
-    const std::string& gradePath =
-        srgb ? shaders_.shadowGradeSrgbFragmentSpirvPath : shaders_.shadowGradeUnormFragmentSpirvPath;
+    const auto* artifact = shaders_.findArtifact("output_transform_look_lut");
     const std::string shaderName =
         std::string(shadowGradeActive ? "shadow_look_lut_" : "look_lut_") + (srgb ? "srgb" : "unorm");
-    const auto fragmentPath = std::filesystem::path(gradePath).parent_path() / (shaderName + ".frag.spv");
-    const auto fragment = readSpirvFile(fragmentPath);
+    std::optional<std::vector<std::uint32_t>> fragment;
+    if (artifact) {
+      fragment = readSpirvFile(artifact->fragmentSpirv);
+    } else if (!shaders_.shadowGradeUnormFragmentSpirvPath.empty()) {
+      const auto fallbackPath =
+          std::filesystem::path(shaders_.shadowGradeUnormFragmentSpirvPath).parent_path() /
+          "output_transform_look_lut.frag.spv";
+      fragment = readSpirvFile(fallbackPath);
+    }
     if (fragment) {
       const ShaderPairBlob& outPair = srgb ? shaders_.outputTransformSrgb : shaders_.outputTransformUnorm;
+      const std::array<rhi::SpecializationConstant, 2> spec = {
+          rhi::SpecializationConstant{.constantId = 0, .value = srgb ? 0U : 1U},
+          rhi::SpecializationConstant{.constantId = 1, .value = shadowGradeActive ? 1U : 0U},
+      };
       auto pipeline = device_->createPipeline({
           .vertexShader = {outPair.vertexSpirv.data(), outPair.vertexSpirv.size()},
           .fragmentShader = {fragment->data(), fragment->size()},
           .vertexInputLayout = outPair.layout,
           .colorFormat = format,
-          .pushConstantSizeBytes = shadowGradeActive ? 20U : 8U,
+          .pushConstantSizeBytes = 20U,
           .sampledTextureBindingCount = 2,
           .hasCameraUniformBinding = false,
           .hasDepthAttachment = false,
+          .fragmentSpecializationConstants = spec,
           .debugName = ATL_DEBUG_NAME("pipeline:output_transform:" + shaderName),
       });
       if (pipeline.isOk()) entry->second = std::move(pipeline.value());
@@ -307,10 +324,12 @@ std::optional<LookLutOutput> SceneRenderPipeline::prepareLookLutOutput(
 }
 
 std::unique_ptr<rhi::Pipeline> SceneRenderPipeline::createFullscreenHdrPipeline(
-    const std::filesystem::path& base, [[maybe_unused]] std::string_view name, std::uint32_t textureCount,
-    std::uint32_t pushBytes, bool depthAttachment) {
-  const auto vertex = readSpirvFile(base.string() + ".vert.spv");
-  const auto fragment = readSpirvFile(base.string() + ".frag.spv");
+    std::string_view shaderId, [[maybe_unused]] std::string_view name, std::uint32_t textureCount,
+    std::uint32_t pushBytes, bool depthAttachment, std::span<const rhi::SpecializationConstant> fragmentSpecConstants) {
+  const auto* artifact = shaders_.findArtifact(shaderId);
+  if (!artifact) return {};
+  const auto vertex = readSpirvFile(artifact->vertexSpirv);
+  const auto fragment = readSpirvFile(artifact->fragmentSpirv);
   if (!vertex || !fragment) return {};
   auto result = device_->createPipeline({
       .vertexShader = {vertex->data(), vertex->size()},
@@ -323,6 +342,7 @@ std::unique_ptr<rhi::Pipeline> SceneRenderPipeline::createFullscreenHdrPipeline(
       .hasDepthAttachment = depthAttachment,
       .depthWriteEnabled = false,
       .depthTestEnabled = false,
+      .fragmentSpecializationConstants = fragmentSpecConstants,
       .debugName = ATL_DEBUG_NAME(name),
   });
   return result.isOk() ? std::move(result.value()) : nullptr;
@@ -403,6 +423,7 @@ std::unique_ptr<rhi::Pipeline> SceneRenderPipeline::buildMaterialVariantPipeline
 
   std::optional<Words> receiverVertex;
   std::optional<Words> receiverFragment;
+  std::vector<rhi::SpecializationConstant> fragmentSpecConstants;
   if (request.planarReceiver || request.diffuseGi) {
     if (request.planarReceiver && material.pushConstantLayout() != Layout::PbrDirectLit) return {};
     std::string shader;
@@ -433,24 +454,33 @@ std::unique_ptr<rhi::Pipeline> SceneRenderPipeline::buildMaterialVariantPipeline
     } else if (packed) {
       shader += "_metallic_roughness";
     }
+    std::string logicalId;
     if (request.diffuseGi) {
-      if (request.diffuseGi->omitSpecular) shader.insert(0, "without_specular_");
-      if (request.diffuseGi->localShadow) {
-        shader.insert(0, "local_shadow_");
-        ++count;
+      if (request.diffuseGi->omitSpecular && ibl && material.pushConstantLayout() == Layout::PbrDirectLit) {
+        fragmentSpecConstants.push_back(rhi::SpecializationConstant{.constantId = 0, .value = 1U});
       }
+      logicalId = "ssgi/";
       if (request.diffuseGi->ambientOcclusion) {
-        shader.insert(0, "ao_");
+        logicalId += "ao/";
         ++count;
       }
+      if (request.diffuseGi->localShadow) {
+        logicalId += "local_shadow/";
+        ++count;
+      }
+      logicalId += shader;
+    } else {
+      logicalId = "planar/" + shader;
     }
-    const auto path = shaders_.localShadowShaderDirectory.parent_path() /
-                      (request.diffuseGi ? "screen_space_diffuse_gi" : "planar_reflection") /
-                      ((request.diffuseGi ? "ssgi_" : "planar_") + shader);
-    receiverVertex = readSpirvFile(path.string() + ".vert.spv");
-    receiverFragment = readSpirvFile(path.string() + ".frag.spv");
+    const auto* artifact = shaders_.findArtifact(logicalId);
+    if (!artifact) {
+      if (request.diffuseGi) ATLANTIS_LOG_WARN("Screen-space diffuse GI shader missing: {}", logicalId);
+      return {};
+    }
+    receiverVertex = readSpirvFile(artifact->vertexSpirv);
+    receiverFragment = readSpirvFile(artifact->fragmentSpirv);
     if (!receiverVertex || !receiverFragment) {
-      if (request.diffuseGi) ATLANTIS_LOG_WARN("Screen-space diffuse GI shader missing: {}", path.string());
+      if (request.diffuseGi) ATLANTIS_LOG_WARN("Screen-space diffuse GI shader unreadable: {}", logicalId);
       return {};
     }
     vertex = &*receiverVertex;
@@ -469,8 +499,10 @@ std::unique_ptr<rhi::Pipeline> SceneRenderPipeline::buildMaterialVariantPipeline
     if (request.preparedDeferredFragment) {
       fragment = request.preparedDeferredFragment;
     } else {
-      const auto shader = deferredMaterialShader(material, request.deferredPointReceiver);
-      receiverFragment = readSpirvFile(shaders_.deferredShaderDirectory / shader);
+      const auto logicalId = deferredMaterialShader(material, request.deferredPointReceiver);
+      const auto* artifact = shaders_.findArtifact(logicalId);
+      if (!artifact) return {};
+      receiverFragment = readSpirvFile(artifact->fragmentSpirv);
       if (!receiverFragment) return {};
       fragment = &*receiverFragment;
     }
@@ -491,6 +523,7 @@ std::unique_ptr<rhi::Pipeline> SceneRenderPipeline::buildMaterialVariantPipeline
       .hasDiffuseGiAttachments = request.diffuseGi.has_value(),
       .colorAttachmentLayout =
           request.deferred ? rhi::ColorAttachmentLayout::ThreeHdr : rhi::ColorAttachmentLayout::Default,
+      .fragmentSpecializationConstants = fragmentSpecConstants,
       .debugName = ATL_DEBUG_NAME(request.diffuseGi ? "pipeline:ssgi_material"
                                                     : (request.planarReceiver ? "pipeline:planar_receiver"
                                                                               : "pipeline:planar_producer")),

@@ -27,6 +27,10 @@ namespace atlantis::runtime {
 using RenderPath = atlantis::renderer::RenderPath;
 
 struct BootstrapConfig {
+  // Spec 0197 / ADR 0238 D3: single portable shader_manifest.json path.
+  // When non-empty, RuntimeApplication loads all shader SPIR-V/reflection paths from this manifest
+  // (filling any unset legacy per-path fields below and populating SceneRenderPipeline's artifact table).
+  std::string shaderManifestPath;
   std::optional<RenderPath> renderPath;
   std::string deferredShaderDirectory;
 #ifdef ATLANTIS_OPAQUE_PROBE

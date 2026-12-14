@@ -14,6 +14,8 @@ using atlantis::shader_system::ReflectionLoadError;
 using atlantis::shader_system::ReflectionMetadata;
 using atlantis::shader_system::saveReflectionMetadata;
 using atlantis::shader_system::ShaderStage;
+using atlantis::shader_system::SpecializationConstantReflection;
+using atlantis::shader_system::SpecializationConstantType;
 using atlantis::shader_system::VertexAttributeType;
 using atlantis::shader_system::VertexInputAttribute;
 
@@ -44,6 +46,10 @@ TEST_CASE("saveReflectionMetadata()/loadReflectionMetadata() round-trip a full f
       VertexInputAttribute{.location = 1, .type = VertexAttributeType::Float3},
   };
   original.varyingOutputLocations = {0};
+  original.specializationConstants = {
+      SpecializationConstantReflection{.constantId = 0, .name = "kOmitSpecular", .type = SpecializationConstantType::Bool},
+      SpecializationConstantReflection{.constantId = 2, .name = "kFlags", .type = SpecializationConstantType::Uint32},
+  };
   original.sdkProvenance = "1.4.357.0 / slang-standard-module-2026.13.1";
 
   const auto path = uniqueTempJsonPath("roundtrip");
@@ -127,6 +133,7 @@ TEST_CASE("loadReflectionMetadata() required-field handling", "[shader_system][r
     REQUIRE(result.value().descriptorBindings.empty());
     REQUIRE(result.value().pushConstantRanges.empty());
     REQUIRE(result.value().vertexInputAttributes.empty());
+    REQUIRE(result.value().specializationConstants.empty());
     std::filesystem::remove(path);
   }
 }

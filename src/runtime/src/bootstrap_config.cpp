@@ -31,7 +31,7 @@ constexpr std::size_t kBloomShaderPathCount = 12;
 }  // namespace
 
 bool hasBloomShaderPaths(const BootstrapConfig& config) {
-  return bloomShaderPathsSet(config) == kBloomShaderPathCount;
+  return !config.shaderManifestPath.empty() || bloomShaderPathsSet(config) == kBloomShaderPathCount;
 }
 
 atlantis::Result<std::monostate, RuntimeInitError> validateBloomBootstrapConfig(const BootstrapConfig& config) {
@@ -47,6 +47,9 @@ atlantis::Result<std::monostate, RuntimeInitError> validateEnvironmentBootstrapC
   const bool hasEnvironment = !config.environmentArtifactPath.empty();
   if (hasEnvironment != !config.environmentMetadataPath.empty()) {
     return ResultT::Err(RuntimeInitError::EnvironmentConfigInvalid);
+  }
+  if (!config.shaderManifestPath.empty()) {
+    return ResultT::Ok(std::monostate{});
   }
   if (hasEnvironment &&
       (config.pbrIblVertexShaderSpirvPath.empty() || config.pbrIblVertexShaderReflectionPath.empty() ||
@@ -77,6 +80,9 @@ atlantis::Result<std::monostate, RuntimeInitError> validateEnvironmentBootstrapC
 
 atlantis::Result<std::monostate, RuntimeInitError> validateShadowBootstrapConfig(const BootstrapConfig& config) {
   using ResultT = atlantis::Result<std::monostate, RuntimeInitError>;
+  if (!config.shaderManifestPath.empty()) {
+    return ResultT::Ok(std::monostate{});
+  }
   if (config.shadowCastVertexShaderSpirvPath.empty() || config.shadowCastVertexShaderReflectionPath.empty() ||
       config.shadowCastFragmentShaderSpirvPath.empty() || config.shadowCastFragmentShaderReflectionPath.empty()) {
     return ResultT::Err(RuntimeInitError::ShaderLoadFailed);

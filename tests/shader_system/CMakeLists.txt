@@ -9,6 +9,7 @@ add_executable(atlantis_shader_system_tests
   shadow_cast_reflection_tests.cpp
   command_line_tests.cpp
   version_provenance_tests.cpp
+  shader_manifest_tests.cpp
 )
 
 target_include_directories(atlantis_shader_system_tests
@@ -23,6 +24,9 @@ target_compile_definitions(atlantis_shader_system_tests
     ATLANTIS_SHADER_SYSTEM_TEST_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
     ATLANTIS_OUTPUT_TRANSFORM_UNORM_SHADER_DIR="${ATLANTIS_output_transform_unorm_SHADER_OUTPUT_DIR}"
     ATLANTIS_OUTPUT_TRANSFORM_SRGB_SHADER_DIR="${ATLANTIS_output_transform_srgb_SHADER_OUTPUT_DIR}"
+    ATLANTIS_OUTPUT_TRANSFORM_SHADER_DIR="${ATLANTIS_output_transform_shadow_grade_SHADER_OUTPUT_DIR}"
+    ATLANTIS_SHADER_MANIFEST_PATH="${ATLANTIS_SHADER_MANIFEST_PATH}"
+    ATLANTIS_SHADER_OUTPUT_ROOT="${CMAKE_BINARY_DIR}/shaders"
     ATLANTIS_PBR_IBL_SHADER_DIR="${ATLANTIS_pbr_ibl_SHADER_OUTPUT_DIR}"
     ATLANTIS_SKY_SHADER_DIR="${ATLANTIS_sky_SHADER_OUTPUT_DIR}"
     ATLANTIS_SHADOW_CAST_SHADER_DIR="${ATLANTIS_shadow_cast_SHADER_OUTPUT_DIR}"
@@ -33,15 +37,7 @@ target_compile_definitions(atlantis_shader_system_tests
 # shared C++ descriptor contract. The test is GPU-independent; these
 # dependencies only run the existing shader build tools.
 add_dependencies(atlantis_shader_system_tests
-  shadow_grade_unorm_shaders
-  shadow_grade_srgb_shaders
-  look_lut_unorm_shaders look_lut_srgb_shaders
-  shadow_look_lut_unorm_shaders shadow_look_lut_srgb_shaders
-  output_transform_unorm_shaders
-  output_transform_srgb_shaders
-  pbr_ibl_shaders
-  sky_shaders
-  shadow_cast_shaders
+  atlantis_all_shaders
 )
 
 target_link_libraries(atlantis_shader_system_tests

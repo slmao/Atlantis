@@ -296,3 +296,56 @@ TEST_CASE("Missing slangc/spirv-val fails atlantis_shader_compiler itself cleanl
   REQUIRE(compileAndValidate(request) != 0);
   REQUIRE_FALSE(std::filesystem::exists(request.stampPath));
 }
+
+TEST_CASE("compileAndValidate() supports --define, explicit contracts, and fragment-only mode",
+          "[tools][shader_compiler][tool]") {
+  const auto outDir = scratchDir() / "fragment_only_out";
+  std::filesystem::remove_all(outDir);
+  std::filesystem::create_directories(outDir);
+
+  // Compile base pair using explicit data-driven contract.
+  CompileAndValidateRequest baseReq;
+  baseReq.slangcPath = vulkanSdkBinDir() / "slangc.exe";
+  baseReq.spirvValPath = vulkanSdkBinDir() / "spirv-val.exe";
+  baseReq.sourcePath = fixturesDir() / "valid_probe.slang";
+  baseReq.vertexEntry = "vertexMain";
+  baseReq.fragmentEntry = "fragmentMain";
+  baseReq.outputDir = outDir;
+  baseReq.explicitContract = atlantis::tools::shader_compiler::ExplicitShaderContract{
+      .uniformStages = atlantis::tools::shader_compiler::UniformStages::Vertex,
+      .samplerCount = 0,
+      .vertexPushConstantBytes = 64,
+      .fragmentPushConstantBytes = 0,
+      .validateFragmentPushConstants = false,
+  };
+  baseReq.stampPath = outDir / "base_probe.stamp";
+  REQUIRE(compileAndValidate(baseReq) == 0);
+  REQUIRE(std::filesystem::exists(outDir / "base_probe.vert.spv"));
+  REQUIRE(std::filesystem::exists(outDir / "base_probe.vert.refl.json"));
+  REQUIRE(std::filesystem::exists(outDir / "base_probe.frag.spv"));
+
+  // Compile fragment-only variant sharing base_probe.vert.refl.json with a -D define.
+  CompileAndValidateRequest fragReq;
+  fragReq.slangcPath = baseReq.slangcPath;
+  fragReq.spirvValPath = baseReq.spirvValPath;
+  fragReq.sourcePath = baseReq.sourcePath;
+  fragReq.vertexReflectionPath = outDir / "base_probe.vert.refl.json";
+  fragReq.fragmentEntry = "fragmentMain";
+  fragReq.outputDir = outDir;
+  fragReq.explicitContract = baseReq.explicitContract;
+  fragReq.defines = {"ATLANTIS_VARIANT_TEST=1"};
+  fragReq.stampPath = outDir / "frag_variant.stamp";
+  REQUIRE(compileAndValidate(fragReq) == 0);
+  REQUIRE(std::filesystem::exists(outDir / "frag_variant.frag.spv"));
+  REQUIRE(std::filesystem::exists(outDir / "frag_variant.frag.refl.json"));
+  REQUIRE_FALSE(std::filesystem::exists(outDir / "frag_variant.vert.spv"));
+  REQUIRE_FALSE(std::filesystem::exists(outDir / "frag_variant.vert.refl.json"));
+
+  // Wrong explicit sampler count must fail validation and publish nothing.
+  CompileAndValidateRequest badReq = fragReq;
+  badReq.explicitContract->samplerCount = 1;
+  badReq.stampPath = outDir / "bad_variant.stamp";
+  REQUIRE(compileAndValidate(badReq) != 0);
+  REQUIRE_FALSE(std::filesystem::exists(outDir / "bad_variant.frag.spv"));
+  REQUIRE_FALSE(std::filesystem::exists(badReq.stampPath));
+}

@@ -13,111 +13,14 @@ def atlantisBuildDir = project.hasProperty('atlantisBuildDir') \
     ? file(atlantisBuildDir) \
     : file("${rootDir}/../build")
 
-// Plan 0034 Milestone 5 (android_main.cpp's own comment): every
-// packaged relative path BootstrapConfig needs by name -- kept in
-// lock-step with android_main.cpp's own identical literal list by
-// construction (both enumerate the same 73 files; a mismatch here
-// would surface as a missing-asset log error at first launch, not a
-// build failure, so this list is deliberately the single place a
-// human reviews both sides against each other). Plan 0035 Milestone 6
-// added the trailing 24 entries (PbrClearcoat/PbrSheen/PbrAnisotropic's
-// own six IBL-lit shader pairs).
+  // Spec 0197 / ADR 0238 D3: non-shader named assets packaged verbatim; all Android shaders
+// are discovered directly from shaders/shader_manifest.json ("android" group), eliminating
+// the duplicated ~115-line shader path list.
 def namedAssetRelativePaths = [
-  'shaders/minimal_renderer/minimal_mesh.vert.spv',
-  'shaders/minimal_renderer/minimal_mesh.vert.refl.json',
-  'shaders/minimal_renderer/minimal_mesh.frag.spv',
-  'shaders/minimal_renderer/minimal_mesh.frag.refl.json',
   'assets/meshes/minimal_cube.amesh',
   'assets/meshes/minimal_cube.amesh.meta.txt',
-  // The default scene and its dependencies are packaged through the closure
-  // catalog below, not named here (Plan 0047 P19).
-  'shaders/textured_quad/textured_quad.vert.spv',
-  'shaders/textured_quad/textured_quad.vert.refl.json',
-  'shaders/textured_quad/textured_quad.frag.spv',
-  'shaders/textured_quad/textured_quad.frag.refl.json',
-  'shaders/lit_textured/lit_textured.vert.spv',
-  'shaders/lit_textured/lit_textured.vert.refl.json',
-  'shaders/lit_textured/lit_textured.frag.spv',
-  'shaders/lit_textured/lit_textured.frag.refl.json',
-  'shaders/pbr_direct_lit/pbr_direct_lit.vert.spv',
-  'shaders/pbr_direct_lit/pbr_direct_lit.vert.refl.json',
-  'shaders/pbr_direct_lit/pbr_direct_lit.frag.spv',
-  'shaders/pbr_direct_lit/pbr_direct_lit.frag.refl.json',
-  'shaders/pbr_direct_lit_normal_map/pbr_direct_lit_normal_map.vert.spv',
-  'shaders/pbr_direct_lit_normal_map/pbr_direct_lit_normal_map.vert.refl.json',
-  'shaders/pbr_direct_lit_normal_map/pbr_direct_lit_normal_map.frag.spv',
-  'shaders/pbr_direct_lit_normal_map/pbr_direct_lit_normal_map.frag.refl.json',
-  'shaders/pbr_direct_lit_metallic_roughness/pbr_direct_lit_metallic_roughness.frag.spv',
-  'shaders/pbr_direct_lit_normal_map_metallic_roughness/pbr_direct_lit_normal_map_metallic_roughness.frag.spv',
   'assets/ibl_studio.aenv',
   'assets/ibl_studio.aenv.meta.txt',
-  'shaders/pbr_ibl/pbr_ibl.vert.spv',
-  'shaders/pbr_ibl/pbr_ibl.vert.refl.json',
-  'shaders/pbr_ibl/pbr_ibl.frag.spv',
-  'shaders/pbr_ibl/pbr_ibl_occlusion.frag.spv',
-  'shaders/pbr_ibl/pbr_ibl_occlusion_packed.frag.spv',
-  'shaders/pbr_ibl_normal_map/pbr_ibl_normal_map_occlusion.frag.spv',
-  'shaders/pbr_ibl_normal_map/pbr_ibl_normal_map_occlusion_packed.frag.spv',
-  'shaders/pbr_ibl/pbr_ibl.frag.refl.json',
-  'shaders/pbr_ibl_normal_map/pbr_ibl_normal_map.vert.spv',
-  'shaders/pbr_ibl_normal_map/pbr_ibl_normal_map.vert.refl.json',
-  'shaders/pbr_ibl_normal_map/pbr_ibl_normal_map.frag.spv',
-  'shaders/pbr_ibl_normal_map/pbr_ibl_normal_map.frag.refl.json',
-  'shaders/sky/sky.vert.spv',
-  'shaders/sky/sky.vert.refl.json',
-  'shaders/sky/sky.frag.spv',
-  'shaders/sky/sky.frag.refl.json',
-  'shaders/shadow_cast/shadow_cast.vert.spv',
-  'shaders/shadow_cast/shadow_cast.vert.refl.json',
-  'shaders/shadow_cast/shadow_cast.frag.spv',
-  'shaders/shadow_cast/shadow_cast.frag.refl.json',
-  'shaders/output_transform_unorm/output_transform_unorm.vert.spv',
-  'shaders/output_transform_unorm/output_transform_unorm.vert.refl.json',
-  'shaders/output_transform_unorm/output_transform_unorm.frag.spv',
-  'shaders/output_transform_unorm/output_transform_unorm.frag.refl.json',
-  'shaders/output_transform_srgb/output_transform_srgb.vert.spv',
-  'shaders/output_transform_srgb/output_transform_srgb.vert.refl.json',
-  'shaders/output_transform_srgb/output_transform_srgb.frag.spv',
-  'shaders/output_transform_srgb/output_transform_srgb.frag.refl.json',
-  'shaders/output_transform_unorm/shadow_grade_unorm.frag.spv',
-  'shaders/output_transform_srgb/shadow_grade_srgb.frag.spv',
-  // Plan 0044 Milestone 1 (ruling O5): the three bloom shader pairs.
-  'shaders/bloom_downsample/bloom_downsample.vert.spv',
-  'shaders/bloom_downsample/bloom_downsample.vert.refl.json',
-  'shaders/bloom_downsample/bloom_downsample.frag.spv',
-  'shaders/bloom_downsample/bloom_downsample.frag.refl.json',
-  'shaders/bloom_upsample/bloom_upsample.vert.spv',
-  'shaders/bloom_upsample/bloom_upsample.vert.refl.json',
-  'shaders/bloom_upsample/bloom_upsample.frag.spv',
-  'shaders/bloom_upsample/bloom_upsample.frag.refl.json',
-  'shaders/bloom_composite/bloom_composite.vert.spv',
-  'shaders/bloom_composite/bloom_composite.vert.refl.json',
-  'shaders/bloom_composite/bloom_composite.frag.spv',
-  'shaders/bloom_composite/bloom_composite.frag.refl.json',
-  'shaders/pbr_clearcoat_ibl/pbr_clearcoat_ibl.vert.spv',
-  'shaders/pbr_clearcoat_ibl/pbr_clearcoat_ibl.vert.refl.json',
-  'shaders/pbr_clearcoat_ibl/pbr_clearcoat_ibl.frag.spv',
-  'shaders/pbr_clearcoat_ibl/pbr_clearcoat_ibl.frag.refl.json',
-  'shaders/pbr_clearcoat_ibl_normal_map/pbr_clearcoat_ibl_normal_map.vert.spv',
-  'shaders/pbr_clearcoat_ibl_normal_map/pbr_clearcoat_ibl_normal_map.vert.refl.json',
-  'shaders/pbr_clearcoat_ibl_normal_map/pbr_clearcoat_ibl_normal_map.frag.spv',
-  'shaders/pbr_clearcoat_ibl_normal_map/pbr_clearcoat_ibl_normal_map.frag.refl.json',
-  'shaders/pbr_sheen_ibl/pbr_sheen_ibl.vert.spv',
-  'shaders/pbr_sheen_ibl/pbr_sheen_ibl.vert.refl.json',
-  'shaders/pbr_sheen_ibl/pbr_sheen_ibl.frag.spv',
-  'shaders/pbr_sheen_ibl/pbr_sheen_ibl.frag.refl.json',
-  'shaders/pbr_sheen_ibl_normal_map/pbr_sheen_ibl_normal_map.vert.spv',
-  'shaders/pbr_sheen_ibl_normal_map/pbr_sheen_ibl_normal_map.vert.refl.json',
-  'shaders/pbr_sheen_ibl_normal_map/pbr_sheen_ibl_normal_map.frag.spv',
-  'shaders/pbr_sheen_ibl_normal_map/pbr_sheen_ibl_normal_map.frag.refl.json',
-  'shaders/pbr_anisotropic_ibl/pbr_anisotropic_ibl.vert.spv',
-  'shaders/pbr_anisotropic_ibl/pbr_anisotropic_ibl.vert.refl.json',
-  'shaders/pbr_anisotropic_ibl/pbr_anisotropic_ibl.frag.spv',
-  'shaders/pbr_anisotropic_ibl/pbr_anisotropic_ibl.frag.refl.json',
-  'shaders/pbr_anisotropic_ibl_normal_map/pbr_anisotropic_ibl_normal_map.vert.spv',
-  'shaders/pbr_anisotropic_ibl_normal_map/pbr_anisotropic_ibl_normal_map.vert.refl.json',
-  'shaders/pbr_anisotropic_ibl_normal_map/pbr_anisotropic_ibl_normal_map.frag.spv',
-  'shaders/pbr_anisotropic_ibl_normal_map/pbr_anisotropic_ibl_normal_map.frag.refl.json',
 ]
 
 // Plan 0047 P19 (ADR-0098 D2/D3): the default scene's closure catalog,
@@ -128,23 +31,11 @@ def namedAssetRelativePaths = [
 // tree keeps them valid with no rewriting; the runtime half is
 // extractCatalogClosure() (src/runtime/android/asset_extraction.cpp).
 def sceneCatalogRelativePath = 'integrated_showcase_demo.catalog.txt'
-
-def localShadowShaders = [
-    'local_shadow_cast', 'local_shadow_lit_textured',
-    'local_shadow_pbr_direct_lit', 'local_shadow_pbr_direct_lit_metallic_roughness',
-    'local_shadow_pbr_direct_lit_normal_map', 'local_shadow_pbr_direct_lit_normal_map_metallic_roughness',
-    'local_shadow_pbr_ibl', 'local_shadow_pbr_ibl_occlusion', 'local_shadow_pbr_ibl_occlusion_packed',
-    'local_shadow_pbr_ibl_normal_map', 'local_shadow_pbr_ibl_normal_map_occlusion',
-    'local_shadow_pbr_ibl_normal_map_occlusion_packed',
-]
-namedAssetRelativePaths.addAll(localShadowShaders.collectMany { name ->
-  ['vert', 'frag'].collect { stage -> "shaders/local_shadow/${name}.${stage}.spv".toString() }
-})
+def shaderManifestRelativePath = 'shaders/shader_manifest.json'
 
 // Plan 0034 Milestone 4/5 (ADR-0078/ADR-0080): copies every named asset
-// verbatim, then the scene closure catalog and every file it lists --
-// discovered from the catalog's own content, not a second hardcoded list, so
-// a scene's dependency set can change without this task needing an update.
+// verbatim, every shader file listed under the "android" group in
+// shaders/shader_manifest.json, then the scene closure catalog and every file it lists.
 tasks.register('packageAtlantisAssets') {
   def assetsDir = file("${projectDir}/src/main/assets")
   inputs.dir(atlantisBuildDir)
@@ -158,13 +49,23 @@ tasks.register('packageAtlantisAssets') {
           "-PatlantisBuildDir=<path> pointing at an existing build tree.")
     }
 
-    namedAssetRelativePaths.each { relativePath ->
+    def manifestSource = new File(atlantisBuildDir, shaderManifestRelativePath)
+    if (!manifestSource.isFile()) {
+      throw new GradleException("Expected shader manifest not found: ${manifestSource}")
+    }
+    def manifest = new groovy.json.JsonSlurper().parse(manifestSource)
+    def shaderRelativePaths = [shaderManifestRelativePath] as LinkedHashSet
+    manifest.entries.findAll { entry -> (entry.groups ?: []).contains('android') }.each { entry ->
+      ['vertexSpirv', 'vertexReflection', 'fragmentSpirv', 'fragmentReflection'].each { field ->
+        shaderRelativePaths << "shaders/${entry[field]}".toString()
+      }
+    }
+
+    (namedAssetRelativePaths + shaderRelativePaths).each { relativePath ->
       def source = new File(atlantisBuildDir, relativePath)
       if (!source.isFile()) {
         throw new GradleException(
-            "Expected Windows-build artifact not found: ${source} -- the Windows build tree at " +
-            "${atlantisBuildDir} does not match this task's own fixed relative-path list " +
-            "(android/app/build.gradle); rebuild Windows first, or this list is stale.")
+            "Expected Windows-build artifact not found: ${source} -- rebuild Windows first.")
       }
       def destination = new File(assetsDir, relativePath)
       destination.parentFile.mkdirs()

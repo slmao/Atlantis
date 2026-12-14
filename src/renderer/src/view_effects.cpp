@@ -85,8 +85,10 @@ bool SceneRenderPipeline::prepareLocalShadowPipelines(SceneRenderView& view, std
                                                       const ViewLocalShadowLight& light,
                                                       LocalShadowReceivers* isolatedReceivers, bool isolatedCapture) {
   if (!localShadowCaster_) {
-    const auto vertex = readSpirvFile(shaders_.localShadowShaderDirectory / "local_shadow_cast.vert.spv");
-    const auto fragment = readSpirvFile(shaders_.localShadowShaderDirectory / "local_shadow_cast.frag.spv");
+    const auto* casterArtifact = shaders_.findArtifact("local_shadow/cast");
+    if (!casterArtifact) return false;
+    const auto vertex = readSpirvFile(casterArtifact->vertexSpirv);
+    const auto fragment = readSpirvFile(casterArtifact->fragmentSpirv);
     if (!vertex || !fragment) return false;
     auto pipeline = device_->createPipeline({
         .vertexShader = {vertex->data(), vertex->size()},
@@ -127,19 +129,27 @@ bool SceneRenderPipeline::prepareLocalShadowPipelines(SceneRenderView& view, std
     } else if (packed) {
       shader += "_metallic_roughness";
     }
-    if (item.omitEnvironmentSpecular) shader.insert(0, "without_specular_");
     const auto atlasBinding = pbrOrLitBaseSampledBindings(material) + (packed ? 1U : 0U) + (occlusion ? 1U : 0U) + 1U;
-    const auto base = shaders_.localShadowShaderDirectory / ("local_shadow_" + shader);
-    const auto vertex = readSpirvFile(base.string() + ".vert.spv");
-    const auto fragment = readSpirvFile(base.string() + ".frag.spv");
+    const std::string logicalId = "local_shadow/" + shader;
+    const auto* artifact = shaders_.findArtifact(logicalId);
+    if (!artifact) {
+      ATLANTIS_LOG_WARN("Local shadow receiver shader missing: {}", logicalId);
+      return false;
+    }
+    const auto vertex = readSpirvFile(artifact->vertexSpirv);
+    const auto fragment = readSpirvFile(artifact->fragmentSpirv);
     if (!vertex || !fragment) {
-      ATLANTIS_LOG_WARN("Local shadow receiver shader missing: {}", base.string());
+      ATLANTIS_LOG_WARN("Local shadow receiver shader unreadable: {}", logicalId);
       return false;
     }
     const auto& layout = lit
                              ? shaders_.litTextured.layout
                              : (normal ? (ibl ? shaders_.pbrIblNormalMap.layout : shaders_.pbrDirectLitNormalMap.layout)
                                        : (ibl ? shaders_.pbrIbl.layout : shaders_.pbrDirectLit.layout));
+    std::vector<rhi::SpecializationConstant> spec;
+    if (item.omitEnvironmentSpecular && ibl && !lit) {
+      spec.push_back(rhi::SpecializationConstant{.constantId = 0, .value = 1U});
+    }
     auto pipeline = device_->createPipeline({
         .vertexShader = {vertex->data(), vertex->size()},
         .fragmentShader = {fragment->data(), fragment->size()},
@@ -151,6 +161,7 @@ bool SceneRenderPipeline::prepareLocalShadowPipelines(SceneRenderView& view, std
         .depthWriteEnabled = !blend,
         .colorBlendMode = blend ? rhi::ColorBlendMode::AlphaBlend : rhi::ColorBlendMode::Disabled,
         .isolatedBindingsOnly = &cache == isolatedReceivers,
+        .fragmentSpecializationConstants = spec,
         .debugName = ATL_DEBUG_NAME("pipeline:local_shadow:" + shader),
     });
     if (pipeline.isErr()) {
@@ -322,9 +333,8 @@ std::optional<DepthOfFieldInput> SceneRenderPipeline::prepareDepthOfField(
     allocation->maxBytes -= allocation->committedBytes;
     return allocation->committedBytes;
   };
-  const auto parent = shaders_.localShadowShaderDirectory.parent_path();
   if (!depthOfFieldGather_) {
-    depthOfFieldGather_ = createFullscreenHdrPipeline(parent / "depth_of_field/depth_of_field", "depth_of_field", 2,
+    depthOfFieldGather_ = createFullscreenHdrPipeline("depth_of_field", "depth_of_field", 2,
                                                       sizeof(DepthOfFieldConstants), false);
     if (!depthOfFieldGather_) return fallback("dof-pipeline");
   }
@@ -333,7 +343,7 @@ std::optional<DepthOfFieldInput> SceneRenderPipeline::prepareDepthOfField(
   });
   if (needsBlendTarget && !temporalComposite_) {
     temporalComposite_ =
-        createFullscreenHdrPipeline(parent / "temporal_antialiasing/taa_composite", "taa_composite", 1, 0, true);
+        createFullscreenHdrPipeline("temporal_antialiasing/composite", "taa_composite", 1, 0, true);
     if (!temporalComposite_) return fallback("dof-copy-pipeline");
   }
   if (!resources.color) {
@@ -405,13 +415,12 @@ bool SceneRenderPipeline::prepareTemporalResources(TemporalResources& resources,
     return allocation->committedBytes;
   };
   if (!temporalResolve_) {
-    const auto directory = shaders_.localShadowShaderDirectory.parent_path() / "temporal_antialiasing";
-    auto resolve = createFullscreenHdrPipeline(directory / "taa_resolve", "taa_resolve", 3,
+    auto resolve = createFullscreenHdrPipeline("temporal_antialiasing/resolve", "taa_resolve", 3,
                                                sizeof(TemporalResolveConstants), false);
     auto linear = device_->createSampler({.filter = rhi::Filter::Linear, .debugName = ATL_DEBUG_NAME("taa_linear")});
     if (!resolve || linear.isErr()) return fallback("taa-pipeline");
     if (!temporalComposite_) {
-      temporalComposite_ = createFullscreenHdrPipeline(directory / "taa_composite", "taa_composite", 1, 0, true);
+      temporalComposite_ = createFullscreenHdrPipeline("temporal_antialiasing/composite", "taa_composite", 1, 0, true);
       if (!temporalComposite_) return fallback("taa-pipeline");
     }
     temporalResolve_ = std::move(resolve);
@@ -501,12 +510,13 @@ std::optional<ScreenSpaceDiffuseGiInput> SceneRenderPipeline::prepareDiffuseGi(
                       extent.height, reason);
     return std::nullopt;
   };
-  const auto dir = shaders_.localShadowShaderDirectory.parent_path() / "screen_space_diffuse_gi";
-  const auto shader = [&](std::string_view name, rhi::VertexInputLayout layout, std::uint32_t textures,
-                          std::uint32_t push, bool depthAttachment, bool sky) -> std::unique_ptr<rhi::Pipeline> {
-    const auto base = dir / name;
-    const auto vertex = readSpirvFile(base.string() + ".vert.spv");
-    const auto fragment = readSpirvFile(base.string() + ".frag.spv");
+  const auto shader = [&](std::string_view shaderId, std::string_view name, rhi::VertexInputLayout layout,
+                          std::uint32_t textures, std::uint32_t push, bool depthAttachment,
+                          bool sky) -> std::unique_ptr<rhi::Pipeline> {
+    const auto* artifact = shaders_.findArtifact(shaderId);
+    if (!artifact) return {};
+    const auto vertex = readSpirvFile(artifact->vertexSpirv);
+    const auto fragment = readSpirvFile(artifact->fragmentSpirv);
     if (!vertex || !fragment) return {};
     auto pipeline = device_->createPipeline({
         .vertexShader = {vertex->data(), vertex->size()},
@@ -574,13 +584,14 @@ std::optional<ScreenSpaceDiffuseGiInput> SceneRenderPipeline::prepareDiffuseGi(
   auto& composition = diffuseGiComposition_[compositionHasDepth ? 1 : 0];
   const auto triangle = rhi::VertexInputLayout{sizeof(float) * 2, {{0, 0, rhi::VertexAttributeFormat::Float2}}};
   if (!diffuseGiTrace_) {
-    diffuseGiTrace_ = shader("ssgi_trace", triangle, 3, sizeof(ScreenSpaceDiffuseGiConstants), false, false);
+    diffuseGiTrace_ = shader("ssgi/trace", "ssgi_trace", triangle, 3, sizeof(ScreenSpaceDiffuseGiConstants), false, false);
   }
   if (!composition) {
-    composition = shader("ssgi_compose", triangle, 4, sizeof(ScreenSpaceDiffuseGiConstants), compositionHasDepth, false);
+    composition = shader("ssgi/compose", "ssgi_compose", triangle, 4, sizeof(ScreenSpaceDiffuseGiConstants),
+                         compositionHasDepth, false);
   }
   if (skyPipeline_ && !diffuseGiSky_) {
-    diffuseGiSky_ = shader("ssgi_sky", shaders_.sky.layout, 1, 0, true, true);
+    diffuseGiSky_ = shader("ssgi/sky", "ssgi_sky", shaders_.sky.layout, 1, 0, true, true);
   }
   if (!diffuseGiTrace_ || !composition || (skyPipeline_ && !diffuseGiSky_)) return fallback("fullscreen pipeline");
   if (!resources.images[0]) {
@@ -622,15 +633,11 @@ std::optional<ScreenSpaceDiffuseGiInput> SceneRenderPipeline::prepareDiffuseGi(
 std::string_view SceneRenderPipeline::prepareAmbientOcclusionTargets(AmbientOcclusionResources& resources,
                                                                      rhi::Extent2D extent, bool filteredDepth,
                                                                      const std::uint64_t* room) {
-  const auto directory = shaders_.localShadowShaderDirectory.parent_path() / "ambient_occlusion";
   if (filteredDepth && !ambientOcclusionDepthPipeline_) {
-    const auto base = directory.parent_path() / "shadow_cast" / "shadow_cast";
-    const auto vertex = readSpirvFile(base.string() + ".vert.spv");
-    const auto fragment = readSpirvFile(base.string() + ".frag.spv");
-    if (!vertex || !fragment) return "ao-variant";
+    if (!shaders_.shadowCast.populated()) return "ao-variant";
     auto pipeline = device_->createPipeline({
-        .vertexShader = {vertex->data(), vertex->size()},
-        .fragmentShader = {fragment->data(), fragment->size()},
+        .vertexShader = {shaders_.shadowCast.vertexSpirv.data(), shaders_.shadowCast.vertexSpirv.size()},
+        .fragmentShader = {shaders_.shadowCast.fragmentSpirv.data(), shaders_.shadowCast.fragmentSpirv.size()},
         .vertexInputLayout = shaders_.shadowCast.layout,
         .depthFormat = rhi::DepthFormat::D32Sfloat,
         .pushConstantSizeBytes = sizeof(float) * 16,
@@ -642,11 +649,13 @@ std::string_view SceneRenderPipeline::prepareAmbientOcclusionTargets(AmbientOccl
   }
   if (!ambientOcclusionPipelines_[0]) {
     std::array<std::unique_ptr<rhi::Pipeline>, 2> pipelines;
-    constexpr std::array names{"ambient_occlusion", "ambient_occlusion_resolve"};
+    constexpr std::array<std::pair<std::string_view, std::string_view>, 2> stages = {
+        {{"ambient_occlusion/ao", "ambient_occlusion"}, {"ambient_occlusion/resolve", "ambient_occlusion_resolve"}}};
     for (std::size_t i = 0; i < pipelines.size(); ++i) {
-      const auto path = directory / names[i];
-      const auto vertex = readSpirvFile(path.string() + ".vert.spv");
-      const auto fragment = readSpirvFile(path.string() + ".frag.spv");
+      const auto* artifact = shaders_.findArtifact(stages[i].first);
+      if (!artifact) return "ao-variant";
+      const auto vertex = readSpirvFile(artifact->vertexSpirv);
+      const auto fragment = readSpirvFile(artifact->fragmentSpirv);
       if (!vertex || !fragment) return "ao-variant";
       auto pipeline = device_->createPipeline({
           .vertexShader = {vertex->data(), vertex->size()},
@@ -657,7 +666,7 @@ std::string_view SceneRenderPipeline::prepareAmbientOcclusionTargets(AmbientOccl
           .sampledTextureBindingCount = static_cast<std::uint32_t>(i + 1),
           .hasCameraUniformBinding = false,
           .hasDepthAttachment = false,
-          .debugName = ATL_DEBUG_NAME(names[i]),
+          .debugName = ATL_DEBUG_NAME(stages[i].second),
       });
       if (pipeline.isErr()) return "ao-variant";
       pipelines[i] = std::move(pipeline.value());
@@ -756,7 +765,6 @@ std::optional<AmbientOcclusionInput> SceneRenderPipeline::prepareAmbientOcclusio
     resources.unavailable = true;
     return std::nullopt;
   };
-  const auto directory = shaders_.localShadowShaderDirectory.parent_path() / "ambient_occlusion";
   const auto clip = cameraViewProjection(camera.view, camera.projection);
   draws.receivers.assign(items.size(), {});
   draws.depthCasters.clear();
@@ -777,14 +785,18 @@ std::optional<AmbientOcclusionInput> SceneRenderPipeline::prepareAmbientOcclusio
         (normal ? 6U : 5U) + (packed ? 1U : 0U) + (materialAo ? 1U : 0U) + (withShadow ? 1U : 0U) + 1U;
     auto found = cache.find(&material);
     if (found == cache.end()) {
-      std::string shader = withShadow ? "ao_local_shadow_" : "ao_";
-      if (item.omitEnvironmentSpecular) shader += "without_specular_";
-      shader += normal ? "pbr_ibl_normal_map" : "pbr_ibl";
-      if (materialAo) shader += packed ? "_occlusion_packed" : "_occlusion";
-      const auto path = directory / shader;
-      const auto vertex = readSpirvFile(path.string() + ".vert.spv");
-      const auto fragment = readSpirvFile(path.string() + ".frag.spv");
+      std::string logicalId = withShadow ? "ao/local_shadow/" : "ao/";
+      logicalId += normal ? "pbr_ibl_normal_map" : "pbr_ibl";
+      if (materialAo) logicalId += packed ? "_occlusion_packed" : "_occlusion";
+      const auto* artifact = shaders_.findArtifact(logicalId);
+      if (!artifact) return fallback();
+      const auto vertex = readSpirvFile(artifact->vertexSpirv);
+      const auto fragment = readSpirvFile(artifact->fragmentSpirv);
       if (!vertex || !fragment) return fallback();
+      std::vector<rhi::SpecializationConstant> spec;
+      if (item.omitEnvironmentSpecular) {
+        spec.push_back(rhi::SpecializationConstant{.constantId = 0, .value = 1U});
+      }
       auto pipeline = device_->createPipeline({
           .vertexShader = {vertex->data(), vertex->size()},
           .fragmentShader = {fragment->data(), fragment->size()},
@@ -794,7 +806,8 @@ std::optional<AmbientOcclusionInput> SceneRenderPipeline::prepareAmbientOcclusio
           .pushConstantSizeBytes = 112,
           .sampledTextureBindingCount = binding,
           .isolatedBindingsOnly = isolated,
-          .debugName = ATL_DEBUG_NAME("pipeline:" + shader),
+          .fragmentSpecializationConstants = spec,
+          .debugName = ATL_DEBUG_NAME("pipeline:" + logicalId),
       });
       if (pipeline.isErr()) return fallback();
       found = cache.emplace(&material, std::move(pipeline.value())).first;

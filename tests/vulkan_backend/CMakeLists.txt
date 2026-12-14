@@ -87,6 +87,7 @@ add_executable(atlantis_vulkan_backend_gpu_tests
   # Plan 0066 M3b (ADR-0132 D3): the Viewport overlay's pixels.
   viewport_overlay_gpu_tests.cpp
   three_color_gpu_tests.cpp
+  specialization_constant_gpu_tests.cpp
 )
 
 target_include_directories(atlantis_vulkan_backend_gpu_tests
@@ -208,5 +209,13 @@ atlantis_add_slang_shader_pair(
   SOURCE_DEPENDENCY ${CMAKE_SOURCE_DIR}/shaders/screen_space_diffuse_gi/ssgi_common.slang
 )
 add_dependencies(atlantis_vulkan_backend_gpu_tests three_color_write_shaders three_color_read_shaders)
+atlantis_add_slang_shader_pair(
+  NAME spec_constant_probe SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/spec_constant_probe.slang
+  VERTEX_ENTRY vertexMain FRAGMENT_ENTRY fragmentMain
+  OUTPUT_DIR ${CMAKE_BINARY_DIR}/shaders/spec_constant_fixture
+  EXPECTED_CONTRACT local-shadow-cast
+)
+add_dependencies(atlantis_vulkan_backend_gpu_tests spec_constant_probe_shaders)
 target_compile_definitions(atlantis_vulkan_backend_gpu_tests PRIVATE
-  ATLANTIS_THREE_COLOR_SHADER_DIR="${CMAKE_BINARY_DIR}/shaders/three_color_fixture")
+  ATLANTIS_THREE_COLOR_SHADER_DIR="${CMAKE_BINARY_DIR}/shaders/three_color_fixture"
+  ATLANTIS_SPEC_CONSTANT_SHADER_DIR="${CMAKE_BINARY_DIR}/shaders/spec_constant_fixture")

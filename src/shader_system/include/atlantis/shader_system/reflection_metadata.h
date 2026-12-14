@@ -73,6 +73,22 @@ struct PushConstantRange {
 // Those two values live on the *caller*-supplied
 // MeshVertexAttributeSchema (rhi_integration/vertex_input_mapping.h),
 // combined with this type only at the point toVertexInputLayout() runs.
+enum class SpecializationConstantType {
+  Bool,
+  Uint32,
+  Int32,
+  Float32,
+};
+
+struct SpecializationConstantReflection {
+  std::uint32_t constantId = 0;
+  std::string name;
+  SpecializationConstantType type = SpecializationConstantType::Uint32;
+};
+
+[[nodiscard]] bool operator==(const SpecializationConstantReflection& lhs,
+                              const SpecializationConstantReflection& rhs);
+
 struct VertexInputAttribute {
   std::uint32_t location = 0;
   VertexAttributeType type = VertexAttributeType::Float3;
@@ -105,6 +121,7 @@ struct ReflectionMetadata {
   std::vector<std::uint32_t> varyingOutputLocations;  // vertex stage only -- for the
                                                         // supplementary cross-stage check
   std::vector<std::uint32_t> varyingInputLocations;    // fragment stage only
+  std::vector<SpecializationConstantReflection> specializationConstants;  // Spec 0197 / ADR 0238 D1
   std::string sdkProvenance;  // e.g. "1.4.357.0 / slang-standard-module-2026.13.1" --
                                // see version_provenance.h; opaque to every consumer except
                                // diagnostics/logging, never parsed back

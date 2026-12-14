@@ -26,6 +26,10 @@ std::vector<std::string> buildSlangcArgv(const std::filesystem::path& slangcExec
   argv.push_back(request.spirvOutputPath.string());
   argv.push_back("-reflection-json");
   argv.push_back(request.reflectionJsonOutputPath.string());
+  for (const std::string& define : request.defines) {
+    argv.push_back("-D");
+    argv.push_back(define);
+  }
   // -fvk-use-entrypoint-name is deliberately NEVER passed here (Section
   // 5 / ADR-0030's entry-point-naming policy) -- the default rename-to-
   // "main" behavior matches the Vulkan Backend's hard-coded pName="main".

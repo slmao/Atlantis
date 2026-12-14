@@ -420,8 +420,18 @@ target-specific codegen) are private.
 Spec 0176 and [ADR 0221](../adr/0221-shared-standard-pbr-surface-evaluation.md)
 share evaluated standard PBR values and direct-light math in a shader-private
 include. Material entry points retain sampling, coverage, resource bindings
-and effect output. The shader build tracks the include for the base pairs and
-their generated variants.
+and effect output.
+
+Spec 0197 and [ADR 0238](../adr/0238-shader-variant-governance-specialization-constants-and-manifest.md)
+consolidate all shader declarations into one declarative registry
+(`shaders/CMakeLists.txt`), replace generated/checked-in `#define / #include`
+wrapper files with native Slang `-D` defines and fragment-only compilation
+sharing base vertex SPIR-V, add Vulkan 1.0 specialization-constant reflection
+and RHI pipeline wiring for layout-invariant toggles, and emit a portable
+`shader_manifest.json` consumed by `ShaderSystem::loadShaderManifest()`.
+`Atlantis Runtime` loads the manifest and passes a `ShaderSystem`-free
+`ShaderArtifactTable` into `Atlantis Renderer`, keeping `Atlantis Renderer`'s
+link closure strictly `Core + RHI + RenderGraph`.
 
 **Extension points:** shader language choice, hot-reload, and multiple
 target profiles are **not decided here** — open questions for that
