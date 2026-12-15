@@ -2,6 +2,7 @@ add_library(atlantis_renderer STATIC
   src/bloom.cpp
   src/deferred_frame.cpp
   src/draw_order.cpp
+  src/frustum_culling.cpp
   src/mesh.cpp
   src/material.cpp
   src/planar_reflection.cpp

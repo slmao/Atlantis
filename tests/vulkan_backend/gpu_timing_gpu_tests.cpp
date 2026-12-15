@@ -218,8 +218,151 @@ TEST_CASE("the backend counters are exact on a known draw sequence", "[vulkan_ba
   CHECK(counter("vertex_buffer_binds") == 1.0);
   CHECK(counter("index_buffer_binds") == 1.0);
   CHECK(counter("push_constants") == 3.0);
-  CHECK(counter("descriptor_set_binds") == 3.0);  // one per bindUniformBuffer
+  CHECK(counter("descriptor_set_binds") == 1.0);  // coalesced & elided after first draw (Spec 0198 / ADR 0239 D3)
   CHECK(counter("descriptor_writes") == 1.0);     // the memo skips the two repeats
+}
+
+TEST_CASE("VulkanCommandList elides redundant binds within a pass, re-binds on pipeline switch and across passes",
+          "[vulkan_backend][gpu][gpu_timing][bind_elision]") {
+  auto deviceResult = atlantis::vulkan_backend::createDevice(
+      {.applicationName = "Atlantis Bind Elision Test", .enableValidationLayers = true});
+  REQUIRE(deviceResult.isOk());
+  std::unique_ptr<rhi::Device> device = std::move(deviceResult.value());
+
+  const auto vertexSpirv = loadSpirvFile("shaders/minimal_mesh.vert.spv");
+  const auto fragmentSpirv = loadSpirvFile("shaders/minimal_mesh.frag.spv");
+  REQUIRE(vertexSpirv.has_value());
+  REQUIRE(fragmentSpirv.has_value());
+  const auto reflection = atlantis::shader_system::loadReflectionMetadata("shaders/minimal_mesh.vert.refl.json");
+  REQUIRE(reflection.isOk());
+  const std::vector<atlantis::shader_system::rhi_integration::MeshVertexAttributeSchema> schema = {
+      {.location = 0, .offsetBytes = offsetof(Vertex, position)},
+      {.location = 1, .offsetBytes = offsetof(Vertex, color)}};
+  const auto layout =
+      atlantis::shader_system::rhi_integration::toVertexInputLayout(reflection.value(), schema, sizeof(Vertex));
+  REQUIRE(layout.isOk());
+
+  auto makePipeline = [&]() {
+    return device->createPipeline(
+        {.vertexShader = {.spirvWords = vertexSpirv->data(), .wordCount = vertexSpirv->size()},
+         .fragmentShader = {.spirvWords = fragmentSpirv->data(), .wordCount = fragmentSpirv->size()},
+         .vertexInputLayout = layout.value(),
+         .colorFormat = rhi::Format::Rgba8Unorm,
+         .pushConstantSizeBytes = sizeof(float) * 16,
+         .hasDepthAttachment = false});
+  };
+  auto pipelineA = makePipeline();
+  auto pipelineB = makePipeline();
+  REQUIRE(pipelineA.isOk());
+  REQUIRE(pipelineB.isOk());
+
+  const std::array<Vertex, 4> quad = {Vertex{{-1, -1, 0}, {1, 0, 0}}, Vertex{{1, -1, 0}, {1, 0, 0}},
+                                      Vertex{{-1, 1, 0}, {1, 0, 0}}, Vertex{{1, 1, 0}, {1, 0, 0}}};
+  const std::array<std::uint16_t, 6> indices = {0, 1, 2, 2, 1, 3};
+  auto vbA = device->createBuffer({.purpose = rhi::BufferPurpose::Vertex, .sizeBytes = sizeof(quad)});
+  auto vbB = device->createBuffer({.purpose = rhi::BufferPurpose::Vertex, .sizeBytes = sizeof(quad)});
+  auto ibA = device->createBuffer({.purpose = rhi::BufferPurpose::Index, .sizeBytes = sizeof(indices)});
+  auto ibB = device->createBuffer({.purpose = rhi::BufferPurpose::Index, .sizeBytes = sizeof(indices)});
+  auto cameraBuffer = device->createBuffer({.purpose = rhi::BufferPurpose::Uniform, .sizeBytes = sizeof(float) * 32});
+  REQUIRE(vbA.isOk());
+  REQUIRE(vbB.isOk());
+  REQUIRE(ibA.isOk());
+  REQUIRE(ibB.isOk());
+  REQUIRE(cameraBuffer.isOk());
+  std::memcpy(vbA.value()->mappedData(), quad.data(), sizeof(quad));
+  std::memcpy(vbB.value()->mappedData(), quad.data(), sizeof(quad));
+  std::memcpy(ibA.value()->mappedData(), indices.data(), sizeof(indices));
+  std::memcpy(ibB.value()->mappedData(), indices.data(), sizeof(indices));
+  std::memset(cameraBuffer.value()->mappedData(), 0, sizeof(float) * 32);
+
+  auto offscreenA = device->createOffscreenTarget({.extent = {16, 16}, .format = rhi::Format::Rgba8Unorm});
+  auto offscreenB = device->createOffscreenTarget({.extent = {16, 16}, .format = rhi::Format::Rgba8Unorm});
+  REQUIRE(offscreenA.isOk());
+  REQUIRE(offscreenB.isOk());
+  auto targetA = offscreenA.value()->acquireTarget();
+  auto targetB = offscreenB.value()->acquireTarget();
+  REQUIRE(targetA.isOk());
+  REQUIRE(targetB.isOk());
+  auto commandListResult = device->createCommandList();
+  REQUIRE(commandListResult.isOk());
+  std::unique_ptr<rhi::CommandList> commandList = std::move(commandListResult.value());
+
+  RecordingGuard recording;
+  profile::beginFrame();
+  const std::uint64_t frameId = profile::currentFrameId();
+
+  rg::RenderGraphBuilder builder;
+  const auto resA = builder.declareResource("color_a");
+  const auto resB = builder.declareResource("color_b");
+  const auto pass1 = builder.declarePass("pass1");
+  const auto pass2 = builder.declarePass("pass2");
+  builder.writes(pass1, resA, rhi::ResourceState::ColorAttachmentOutput);
+  builder.writes(pass2, resB, rhi::ResourceState::ColorAttachmentOutput);
+
+  const std::array<float, 16> identity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  builder.setExecute(pass1, [&](rhi::CommandList& cmd) {
+    // Draw 1 & 2: identical pipelineA, vbA, ibA, cameraBuffer -> second bind set fully elided.
+    for (int i = 0; i < 2; ++i) {
+      cmd.bindPipeline(*pipelineA.value());
+      cmd.bindVertexBuffer(*vbA.value());
+      cmd.bindIndexBuffer(*ibA.value());
+      cmd.bindUniformBuffer(*cameraBuffer.value());
+      cmd.pushConstant(identity.data(), sizeof(identity));
+      cmd.drawIndexed(6);
+    }
+    // Draw 3: switch to pipelineB, vbB, ibB -> all 4 re-bind.
+    cmd.bindPipeline(*pipelineB.value());
+    cmd.bindVertexBuffer(*vbB.value());
+    cmd.bindIndexBuffer(*ibB.value());
+    cmd.bindUniformBuffer(*cameraBuffer.value());
+    cmd.pushConstant(identity.data(), sizeof(identity));
+    cmd.drawIndexed(6);
+    // Draw 4: revisit pipelineA with same vbB/ibB -> pipeline & descriptor re-bind (memo avoids descriptor write),
+    // while vbB and ibB remain elided.
+    cmd.bindPipeline(*pipelineA.value());
+    cmd.bindVertexBuffer(*vbB.value());
+    cmd.bindIndexBuffer(*ibB.value());
+    cmd.bindUniformBuffer(*cameraBuffer.value());
+    cmd.pushConstant(identity.data(), sizeof(identity));
+    cmd.drawIndexed(6);
+  });
+  builder.setExecute(pass2, [&](rhi::CommandList& cmd) {
+    // Pass boundary resets tracked state -> pipelineA, vbB, ibB, and descriptor set must all bind fresh.
+    cmd.bindPipeline(*pipelineA.value());
+    cmd.bindVertexBuffer(*vbB.value());
+    cmd.bindIndexBuffer(*ibB.value());
+    cmd.bindUniformBuffer(*cameraBuffer.value());
+    cmd.pushConstant(identity.data(), sizeof(identity));
+    cmd.drawIndexed(6);
+  });
+
+  const auto compiled = builder.compile();
+  REQUIRE(compiled.isOk());
+  rg::ResourceBinding bA{};
+  bA.resource = compiled.value().resourceAt(0);
+  bA.target = targetA.value().get();
+  bA.finalState = rhi::ResourceState::TransferSource;
+  rg::ResourceBinding bB{};
+  bB.resource = compiled.value().resourceAt(1);
+  bB.target = targetB.value().get();
+  bB.finalState = rhi::ResourceState::TransferSource;
+  rg::execute(compiled.value(), {bA, bB}, *commandList);
+  REQUIRE(device->submit(std::move(commandList), *targetB.value()).isOk());
+  REQUIRE(device->waitIdle().isOk());
+
+  profile::FrameRecord record;
+  REQUIRE(profile::readFrame(frameId, record));
+  const auto counter = [&](const char* name) { return record.counter[profile::internName(name)]; };
+  CHECK(counter("draw_calls") == 5.0);
+  // Pass 1: A (elide A), B, A -> 3; Pass 2: A -> 1; Total = 4.
+  CHECK(counter("pipeline_binds") == 4.0);
+  // Pass 1: vbA (elide vbA), vbB (elide vbB) -> 2; Pass 2: vbB -> 1; Total = 3.
+  CHECK(counter("vertex_buffer_binds") == 3.0);
+  CHECK(counter("index_buffer_binds") == 3.0);
+  // Pass 1: setA (elide setA), setB, setA -> 3; Pass 2: setA -> 1; Total = 4.
+  CHECK(counter("descriptor_set_binds") == 4.0);
+  // Only two distinct descriptor sets ever written (setA once, setB once); revisit & pass 2 reuse memo.
+  CHECK(counter("descriptor_writes") == 2.0);
 }
 
 #else

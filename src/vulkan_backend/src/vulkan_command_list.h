@@ -169,9 +169,11 @@ class VulkanCommandList final : public atlantis::rhi::CommandList {
   void takeIsolatedBindings(VkDescriptorPool pool, IsolatedSets sets);
 
  private:
+  void resetPassBindState() noexcept;
   void setIsolatedUniform(VkBuffer buffer);
   void setIsolatedImage(std::uint32_t binding, const VkDescriptorImageInfo& image);
   [[nodiscard]] bool bindIsolatedDrawSet();
+  [[nodiscard]] bool flushDrawDescriptors();
 
   VkDevice device_;
   VkCommandPool commandPool_;
@@ -193,6 +195,17 @@ class VulkanCommandList final : public atlantis::rhi::CommandList {
   VkDescriptorSet boundDescriptorSet_ = VK_NULL_HANDLE;
   std::uint32_t boundSampledTextureFirstBinding_ = 0;
   std::uint32_t boundSampledTextureBindingCount_ = 0;
+  // Spec 0198 / ADR 0239 D3: pass-scoped active Vulkan bind state, reset at
+  // every beginRendering*() and endRendering().
+  VkPipeline activeVkPipeline_ = VK_NULL_HANDLE;
+  VkBuffer activeVertexBuffer_ = VK_NULL_HANDLE;
+  VkBuffer activeIndexBuffer_ = VK_NULL_HANDLE;
+  VkIndexType activeIndexType_ = VK_INDEX_TYPE_UINT16;
+  bool hasActiveIndexBuffer_ = false;
+  VkDescriptorSet activeDescriptorSet_ = VK_NULL_HANDLE;
+  VkPipelineLayout activeDescriptorPipelineLayout_ = VK_NULL_HANDLE;
+  bool descriptorBindRequested_ = false;
+  bool descriptorWritesDirty_ = false;
   VkDescriptorPool isolatedPool_ = VK_NULL_HANDLE;
   IsolatedSets isolatedSets_;
   IsolatedSet* isolatedSet_ = nullptr;

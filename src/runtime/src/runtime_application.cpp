@@ -2181,8 +2181,6 @@ void RuntimeApplication::runFrame() {
     planar.emplace(writePlanarReflection(liveView_.planarResources, *prepared.planarView, *cameraBuffer_));
   }
   ATL_PROFILE_SCOPE_END(extractionZone3);
-  ATL_PROFILE_VALUE("renderables_drawn", drawItems.size());
-  ATL_PROFILE_VALUE("renderables_culled", 0);  // Primary view still uses the existing extraction.
 
   std::optional<atlantis::renderer::EnvironmentLighting> environmentLightingView;
   if (environmentCandidate.has_value()) {
@@ -2236,7 +2234,12 @@ void RuntimeApplication::runFrame() {
 #ifdef ATLANTIS_OPAQUE_PROBE
           .opaqueOnly = true,
 #endif
+          .shadowFrustumClip =
+              hasDirectionalLight ? std::optional(renderer::cameraViewProjection(lightSpaceView, lightSpaceProjection))
+                                  : std::nullopt,
       });
+  ATL_PROFILE_VALUE("renderables_drawn", sceneEnd.stats.primaryDrawn);
+  ATL_PROFILE_VALUE("renderables_culled", sceneEnd.stats.primaryCulled);
   if (viewportOverlayList) {
     static_cast<void>(drawViewportOverlayInto(*commandList, overlay_ ? overlayViewportTarget() : *target, sceneEnd,
                                               sceneFinalState, extractionResult.value(), *viewportOverlayList));
