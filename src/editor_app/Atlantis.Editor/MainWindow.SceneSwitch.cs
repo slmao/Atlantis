@@ -71,16 +71,13 @@ public sealed partial class MainWindow
         SelectedSavedInput() == build.Input && _savedAttempts.CanBuild(build.Input) &&
         (_savedAttempts.RecentTarget is null || _savedRecentVerified) && !ActiveWorkspaceScene(identity) && AllowOpenHere();
 
-    private bool AllowOpenHere() => _runtime is { HasExited: false } && _worker?.LeaveEditingAvailable == true &&
-        _viewport.Window is { } parent && parent.RuntimeChildIsHosted() &&
-        _documentState.Availability == DocumentAvailability.Known && _documentState.Diagnostic is null &&
-        !_leaveInProgress && !_referenceSessionFailed && !_recoveryDecision && !_referenceBusy &&
-        !_addingMesh && !_creatingObject && !_duplicating && !_savingPrefab && !_reparentPending &&
-        !_assetDropPending && !_assetDragSourceRunning && !_saveAsPending && _newScenePendingName is null &&
-        !_importPending && !_importRunning && !_rebuildPending && !_rebuildRunning &&
-        !_renderDocBusy && !_renderDocRestarting &&
-        !_textureImports.Any(item => item.BlocksOtherWrites) && _materialWindow is null &&
-        _staticGroupReviewWindow is null;
+    private bool AllowOpenHere()
+    {
+        bool sessionReady = _runtime is { HasExited: false } && _worker?.LeaveEditingAvailable == true &&
+            _viewport.Window is { } parent && parent.RuntimeChildIsHosted() &&
+            _documentState.Availability == DocumentAvailability.Known && _documentState.Diagnostic is null;
+        return SyncOperations().CanOpenSavedSceneHere(sessionReady);
+    }
 
     private void SetupOpenHere()
     {

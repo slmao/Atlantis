@@ -31,7 +31,6 @@ public sealed partial class MainWindow
     private readonly StackPanel _postProcessingRows = new() { Spacing = 9, Margin = new Thickness(12, 4, 12, 12) };
     private Control? _selectionInspector, _postProcessingInspector;
     private bool _postProcessingVisible;
-    private bool _planarReflectionPending;
     private PostProcessingView? _postProcessingView;
     private PostProcessingDraft? _postProcessingDraft, _postProcessingStale, _postProcessingPending;
     private TextBox? _postProcessingDraftBox;

@@ -18,7 +18,7 @@ public sealed partial class MainWindow
     private readonly TextBlock _visibilityNotice = EditorVisuals.Secondary("");
     private ViewportVisibility? _viewportVisibility;
     private ViewportMembership? _viewportMembership;
-    private bool _visibilityBusy, _visibilityUnknown, _visibilityRefreshing;
+    private bool _visibilityUnknown, _visibilityRefreshing;
 
     private bool ViewportVisibilityReady => !_visibilityBusy && !_visibilityUnknown &&
         (_viewportVisibility is null || _viewportVisibility is { Owner: not ViewportOwner.Other, Presented: true });
