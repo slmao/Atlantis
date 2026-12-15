@@ -65,17 +65,16 @@ public sealed partial class MainWindow
         pane.Children.Add(header);
         pane.Children.Add(EditorVisuals.Scroll(_postProcessingRows));
         _postProcessingInspector = pane;
-        EditorVisuals.WorkspaceGlyph(_postProcessingMode, EditorVisuals.Light, "");
+        _postProcessingMode.Classes.Add("workspace-command");
         _postProcessingMode.Focusable = true;
         _postProcessingMode.MinHeight = 26;
-        _postProcessingMode.MinWidth = 26;
-        _postProcessingMode.Width = 28;
-        _postProcessingMode.Height = 28;
-        _postProcessingMode.Padding = new Thickness(4);
+        _postProcessingMode.Height = 26;
+        _postProcessingMode.Padding = new Thickness(8, 2);
         _postProcessingMode.HorizontalAlignment = HorizontalAlignment.Right;
         _postProcessingMode.VerticalAlignment = VerticalAlignment.Top;
-        _postProcessingMode.Margin = new Thickness(0, 4, 6, 0);
+        _postProcessingMode.Margin = new Thickness(0, 5, 6, 0);
         _postProcessingMode.ZIndex = 2;
+        UpdateRenderingTogglePresentation(compact: false);
         AutomationProperties.SetName(_postProcessingMode, "Post Processing");
         ToolTip.SetTip(_postProcessingMode, PostProcessingClosedTip);
         _postProcessingMode.AddHandler(PointerPressedEvent, (_, e) =>
@@ -148,8 +147,22 @@ public sealed partial class MainWindow
         AutomationProperties.SetName(_postProcessingMode, modeLabel);
         ToolTip.SetTip(_postProcessingMode, _postProcessingVisible ? "Back to Selection Inspector" : PostProcessingClosedTip);
         _postProcessingMode.Classes.Set("workspace-toggle-active", _postProcessingVisible);
+        UpdateRenderingTogglePresentation(_renderingToggleCompact);
         _worker?.ShowPostProcessing(_postProcessingVisible);
         ShowPostProcessing(null, _worker is null ? "No authoring session." : "Reading the active scene camera…");
+    }
+
+    private bool _renderingToggleCompact;
+
+    internal void UpdateRenderingTogglePresentation(bool compact)
+    {
+        _renderingToggleCompact = compact;
+        string visibleLabel = compact ? "" : (_postProcessingVisible ? "Inspector" : "Rendering");
+        IBrush iconBrush = _postProcessingVisible ? EditorVisuals.Accent : EditorVisuals.Accent;
+        _postProcessingMode.ContentTemplate = new FuncDataTemplate<string>((_, _) =>
+            EditorVisuals.WorkspaceLabel(EditorVisuals.Sparkles, visibleLabel, iconBrush, 14));
+        _postProcessingMode.Padding = compact ? new Thickness(5, 2) : new Thickness(8, 2);
+        _postProcessingMode.MinWidth = compact ? 28 : 88;
     }
 
     private void ShowPostProcessing(PostProcessingView? view, string notice)
@@ -429,7 +442,22 @@ public sealed partial class MainWindow
 
     private static Control BuildGroupHeader(string groupName, PostProcessingField[] groupFields)
     {
-        var heading = EditorVisuals.Heading(groupName, 14);
+        var (icon, tint) = groupName switch
+        {
+            "Rendering Effects" => (EditorVisuals.Sparkles, EditorVisuals.Accent),
+            "Bloom" or "Fog" => (EditorVisuals.Light, EditorVisuals.TypeLight),
+            "Depth of Field" => (EditorVisuals.Camera, EditorVisuals.TypeCamera),
+            _ => (EditorVisuals.Sliders, EditorVisuals.TypeMaterial),
+        };
+        var heading = WorkspaceRow(EditorVisuals.WorkspaceIcon(icon, tint, 14),
+            new TextBlock
+            {
+                Text = groupName,
+                FontSize = 13,
+                FontWeight = FontWeight.SemiBold,
+                Margin = new Thickness(6, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+            });
         if (groupName == "Rendering Effects")
         {
             var switches = groupFields.Where(f => PostProcessingPanel.IsSwitchField(f.Field)).ToArray();
@@ -522,8 +550,9 @@ public sealed partial class MainWindow
                         _postProcessingPending is null && !_planarReflectionPending,
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center,
-            MinWidth = 54,
+            MinWidth = 62,
         };
+        toggle.Classes.Add("editor-switch");
         AutomationProperties.SetName(toggle, field.Path);
         void Revert()
         {
@@ -762,9 +791,23 @@ public sealed partial class MainWindow
             IsReadOnly = !view.Writable || !field.Editable || !field.Present || _postProcessingStale is not null,
             PlaceholderText = field.Present ? null : "Unavailable"
         };
+        box.Classes.Add("workspace-input");
+        box.Classes.Add("mono-input");
         AutomationProperties.SetName(box, field.Path);
-        var set = new Button { Content = "Set", Focusable = false, IsEnabled = false };
+        var set = new Button
+        {
+            Content = "Set",
+            Focusable = false,
+            IsEnabled = false,
+            MinWidth = 26,
+            MinHeight = 26,
+            Width = 26,
+            Height = 26,
+            Padding = new Thickness(2),
+        };
+        EditorVisuals.WorkspaceGlyph(set, EditorVisuals.Check, "");
         AutomationProperties.SetName(set, "Set " + field.Path);
+        ToolTip.SetTip(set, "Apply " + label + " (Enter)");
         void Reset()
         {
             if (_postProcessingDraftBox != box) return;

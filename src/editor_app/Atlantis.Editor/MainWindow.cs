@@ -963,10 +963,8 @@ public sealed partial class MainWindow : Window
         var commands = new WorkspaceChromeControl(BuildWorkspaceCommandBar());
 
         var sceneFiles = EditorVisuals.Scroll(EditorVisuals.Stack(4,
-            EditorVisuals.Actions(_reopen, _reviewRecovery), _recoveryLine,
-            EditorVisuals.Actions(_newSceneName, _newScene), _newSceneState,
-            EditorVisuals.Actions(_saveAsName, _saveAs), _saveAsState));
-        sceneFiles.MaxHeight = 164;
+            EditorVisuals.Actions(_reopen, _reviewRecovery), _recoveryLine));
+        sceneFiles.MaxHeight = 112;
         _newSceneState.Text = NewSceneHint();
         var sceneSection = EditorVisuals.Disclosure("Scene files", sceneFiles);
         sceneSection.Classes.Add("inspector-disclosure");
@@ -981,6 +979,76 @@ public sealed partial class MainWindow : Window
             BorderThickness = new Thickness(0, 1, 0, 0),
             Background = EditorVisuals.Pane,
             Child = sceneSection,
+        };
+
+        // Spec 0201 R4 / ADR 0242 D3: centered in-window overlay modal hosting _newSceneName and _saveAsName
+        // so File -> New scene / Save As… never squeezes the Hierarchy tree, while keeping fields directly focusable.
+        _sceneFileModalTitle = EditorVisuals.Heading("New Scene", 13.5);
+        var modalClose = new Button { Content = "Close", MinWidth = 24, MinHeight = 24, Width = 24, Height = 24, Padding = new Thickness(2) };
+        EditorVisuals.WorkspaceGlyph(modalClose, EditorVisuals.Clear, "");
+        AutomationProperties.SetName(modalClose, "Close scene file dialog");
+        modalClose.Click += (_, _) => CloseSceneFileModal();
+        var modalHeader = new Border
+        {
+            Background = EditorVisuals.Header,
+            BorderBrush = EditorVisuals.Line,
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Padding = new Thickness(14, 10),
+            Child = EditorVisuals.Columns("*,Auto", _sceneFileModalTitle, modalClose),
+        };
+        _newSceneName.HorizontalAlignment = HorizontalAlignment.Stretch;
+        _newSceneName.MinWidth = 220;
+        _newSceneName.Margin = new Thickness(0, 0, 6, 0);
+        _saveAsName.HorizontalAlignment = HorizontalAlignment.Stretch;
+        _saveAsName.MinWidth = 220;
+        _saveAsName.Margin = new Thickness(0, 0, 6, 0);
+        _newScene.Classes.Add("editor-primary");
+        _saveAs.Classes.Add("editor-primary");
+        var newSection = EditorVisuals.Stack(8,
+            EditorVisuals.Secondary("Enter a name for the new starter scene:"),
+            EditorVisuals.Columns("*,Auto", _newSceneName, _newScene),
+            _newSceneState);
+        var saveAsSection = EditorVisuals.Stack(8,
+            EditorVisuals.Secondary("Enter a name for the saved scene copy:"),
+            EditorVisuals.Columns("*,Auto", _saveAsName, _saveAs),
+            _saveAsState);
+        _sceneFileNewSection = newSection;
+        _sceneFileSaveAsSection = saveAsSection;
+        var modalCard = new Border
+        {
+            Width = 420,
+            Background = EditorVisuals.Pane,
+            BorderBrush = EditorVisuals.LineStrong,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            ClipToBounds = true,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = EditorVisuals.Stack(0, modalHeader, new Border
+            {
+                Padding = new Thickness(14, 12),
+                Child = EditorVisuals.Stack(8, newSection, saveAsSection),
+            }),
+        };
+        modalCard.AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.Key == Key.Escape)
+            {
+                CloseSceneFileModal();
+                e.Handled = true;
+            }
+        }, RoutingStrategies.Tunnel);
+        _sceneFileModal = new Border
+        {
+            Background = new SolidColorBrush(Color.FromUInt32(0x88000000)),
+            Opacity = 0,
+            IsHitTestVisible = false,
+            ZIndex = 50,
+            Child = modalCard,
+        };
+        _sceneFileModal.PointerPressed += (_, e) =>
+        {
+            if (ReferenceEquals(e.Source, _sceneFileModal)) CloseSceneFileModal();
         };
         _duplicateState.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
         _duplicateState.IsVisible = false;
@@ -1140,12 +1208,13 @@ public sealed partial class MainWindow : Window
         bool compactTabs = false;
         rightPane.SizeChanged += (_, e) =>
         {
-            bool next = e.NewSize.Width < 330;
+            bool next = e.NewSize.Width < 360;
             if (next == compactTabs) return;
             compactTabs = next;
             tabs[0].HeaderTemplate = EditorVisuals.LabelTemplate(EditorVisuals.Sliders, showIcon: !next);
             tabs[1].HeaderTemplate = EditorVisuals.LabelTemplate(EditorVisuals.Catalog, showIcon: !next);
             if (tabs.Count > 2) tabs[2].HeaderTemplate = EditorVisuals.LabelTemplate(EditorVisuals.File, showIcon: !next);
+            UpdateRenderingTogglePresentation(next);
         };
 
         var grid = EditorVisuals.Columns("220,5,*,5,368", hierarchy,
@@ -1199,6 +1268,9 @@ public sealed partial class MainWindow : Window
             Grid.SetRow(control, root.Children.Count);
             root.Children.Add(control);
         }
+        Grid.SetRow(_sceneFileModal, 1);
+        Grid.SetRowSpan(_sceneFileModal, 6);
+        root.Children.Add(_sceneFileModal);
         return root;
     }
 

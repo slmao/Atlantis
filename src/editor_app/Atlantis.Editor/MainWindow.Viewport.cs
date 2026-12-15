@@ -36,7 +36,11 @@ public sealed partial class MainWindow
 {
     private Border BuildWorkspaceCommandBar()
     {
-        EditorVisuals.WorkspaceGlyph(_save, EditorVisuals.Save);
+        _saveDirtyDot.IsVisible = false;
+        _saveDirtyDot.Margin = new Thickness(5, 0, 0, 0);
+        _save.Classes.Add("workspace-command");
+        _save.ContentTemplate = new FuncDataTemplate<string>((text, _) =>
+            WorkspaceRow(EditorVisuals.WorkspaceLabel(EditorVisuals.Save, text ?? "Save"), _saveDirtyDot));
         EditorVisuals.WorkspaceGlyph(_undo, EditorVisuals.Undo, "");
         EditorVisuals.WorkspaceGlyph(_redo, EditorVisuals.Redo, "");
         EditorVisuals.WorkspaceGlyph(_toolbarStats, EditorVisuals.Chart, "");
@@ -202,6 +206,7 @@ public sealed partial class MainWindow
         if (_snapSettingsFlyout?.IsOpen == true) _snapSettingsFlyout.Hide();
         if (_activeInspectorFlyout?.IsOpen == true) _activeInspectorFlyout.Hide();
         _activeInspectorFlyout = null;
+        CloseSceneFileModal();
         CloseHierarchyContextMenu();
     }
 
@@ -350,6 +355,18 @@ public sealed partial class MainWindow
         moreActions.MinWidth = 192;
         var surfaceTools = new Control[] { _alignSurfaces, _locateSurfaceMaterial, _locateGlass };
         _viewportGuides.Content = "Viewport guides";
+        _viewportGuides.ContentTemplate = new FuncDataTemplate<string>((text, _) =>
+            EditorVisuals.MenuRow(EditorVisuals.Compass, text ?? "Viewport guides"));
+        _viewBookmarks.ContentTemplate = new FuncDataTemplate<string>((text, _) =>
+            EditorVisuals.MenuRow(EditorVisuals.Bookmark, text ?? "View Bookmarks"));
+        _bistroViews.ContentTemplate = new FuncDataTemplate<string>((text, _) =>
+            EditorVisuals.MenuRow(EditorVisuals.Camera, text ?? "Reference Views"));
+        _alignSurfaces.ContentTemplate = new FuncDataTemplate<string>((text, _) =>
+            EditorVisuals.MenuRow(EditorVisuals.AlignSurface, text ?? "Align to Surface"));
+        _locateSurfaceMaterial.ContentTemplate = new FuncDataTemplate<string>((text, _) =>
+            EditorVisuals.MenuRow(EditorVisuals.Eyedropper, text ?? "Locate Surface Material"));
+        _locateGlass.ContentTemplate = new FuncDataTemplate<string>((text, _) =>
+            EditorVisuals.MenuRow(EditorVisuals.Search, text ?? "Locate Glass"));
         _viewDirection.HorizontalAlignment = HorizontalAlignment.Stretch;
         _navigationSpeed.HorizontalAlignment = HorizontalAlignment.Stretch;
         foreach (Control item in viewTools.Concat(surfaceTools))
