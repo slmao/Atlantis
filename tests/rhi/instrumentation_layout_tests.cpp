@@ -23,27 +23,35 @@ void expectDebugNameIsLast(const char* what) {
   CHECK(offsetof(Params, debugName) + sizeof(std::string_view) == sizeof(Params));
 }
 
+template <class Params>
+void expectDebugNameFollowedOnlyByAllocation(const char* what) {
+  INFO(what);
+  CHECK(offsetof(Params, debugName) + sizeof(std::string_view) == offsetof(Params, allocation));
+  CHECK(offsetof(Params, allocation) + sizeof(AllocationLimit*) == sizeof(Params));
+}
+
 }  // namespace
 
-TEST_CASE("every creation-params struct ends with a debugName", "[rhi][instrumentation]") {
-  expectDebugNameIsLast<BufferCreateParams>("BufferCreateParams");
-  expectDebugNameIsLast<TextureCreateParams>("TextureCreateParams");
+TEST_CASE("every creation-params struct ends with trailing debugName (and optional AllocationLimit*)",
+          "[rhi][instrumentation]") {
+  expectDebugNameFollowedOnlyByAllocation<BufferCreateParams>("BufferCreateParams");
+  expectDebugNameFollowedOnlyByAllocation<TextureCreateParams>("TextureCreateParams");
   expectDebugNameIsLast<SampledTextureCreateParams>("SampledTextureCreateParams");
   expectDebugNameIsLast<SamplerCreateParams>("SamplerCreateParams");
-  expectDebugNameIsLast<OffscreenTargetCreateParams>("OffscreenTargetCreateParams");
-  expectDebugNameIsLast<HdrColorTargetCreateParams>("HdrColorTargetCreateParams");
-  expectDebugNameIsLast<ShadowMapCreateParams>("ShadowMapCreateParams");
+  expectDebugNameFollowedOnlyByAllocation<OffscreenTargetCreateParams>("OffscreenTargetCreateParams");
+  expectDebugNameFollowedOnlyByAllocation<HdrColorTargetCreateParams>("HdrColorTargetCreateParams");
+  expectDebugNameFollowedOnlyByAllocation<ShadowMapCreateParams>("ShadowMapCreateParams");
   expectDebugNameIsLast<PipelineCreateParams>("PipelineCreateParams");
 }
 
 TEST_CASE("the creation-params layouts are the same in every build configuration", "[rhi][instrumentation]") {
-  CHECK(sizeof(BufferCreateParams) == 40);
-  CHECK(sizeof(TextureCreateParams) == 32);
+  CHECK(sizeof(BufferCreateParams) == 48);
+  CHECK(sizeof(TextureCreateParams) == 40);
   CHECK(sizeof(SampledTextureCreateParams) == 40);
   CHECK(sizeof(SamplerCreateParams) == 40);
-  CHECK(sizeof(OffscreenTargetCreateParams) == 32);
-  CHECK(sizeof(HdrColorTargetCreateParams) == 32);
-  CHECK(sizeof(ShadowMapCreateParams) == 32);
+  CHECK(sizeof(OffscreenTargetCreateParams) == 40);
+  CHECK(sizeof(HdrColorTargetCreateParams) == 40);
+  CHECK(sizeof(ShadowMapCreateParams) == 40);
   // PipelineCreateParams holds a std::vector, whose size differs between MSVC's
   // Debug and Release iterator layouts; its debugName placement is checked above.
 }
@@ -53,7 +61,9 @@ TEST_CASE("a designated initializer written before debugName existed still compi
   const BufferCreateParams buffer{.purpose = BufferPurpose::Uniform, .sizeBytes = 16};
   const TextureCreateParams texture{.extent = {4, 4}, .format = DepthFormat::D32Sfloat};
   CHECK(buffer.debugName.empty());
+  CHECK(buffer.allocation == nullptr);
   CHECK(texture.debugName.empty());
+  CHECK(texture.allocation == nullptr);
 }
 
 TEST_CASE("the instrumentation virtuals are non-pure no-ops on CommandList", "[rhi][instrumentation]") {

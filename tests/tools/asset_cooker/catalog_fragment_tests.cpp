@@ -11,11 +11,13 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
 #include <optional>
+#include <random>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -46,7 +48,7 @@ constexpr const char* kTriangle =
 // scene and material referencing the others by their catalog GUIDs.
 class Scratch {
  public:
-  Scratch() : root_(fs::temp_directory_path() / "atlantis_catalog_fragment_tests") {
+  Scratch() : root_(uniqueRoot()) {
     fs::remove_all(root_);
     write("assets/meshes/tri.mesh.txt", kTriangle);
     fs::create_directories(path("assets/textures"));
@@ -93,6 +95,14 @@ class Scratch {
   }
 
  private:
+  static fs::path uniqueRoot() {
+    static std::atomic<std::uint64_t> counter{0};
+    std::random_device rd;
+    const std::uint64_t nonce =
+        (static_cast<std::uint64_t>(rd()) << 32) ^ static_cast<std::uint64_t>(rd()) ^ ++counter;
+    return fs::temp_directory_path() / ("atlantis_catalog_fragment_tests_" + std::to_string(nonce));
+  }
+
   void write(const std::string& relative, const std::string& text) const {
     fs::create_directories(path(relative).parent_path());
     std::ofstream(path(relative), std::ios::binary) << text;

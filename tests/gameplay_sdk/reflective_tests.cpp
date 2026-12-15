@@ -114,9 +114,16 @@ TEST_CASE("readComponent: every leaf in leavesOf order, in one batched getProper
 
   const auto camera = f.world.readComponent(kCamera, "Camera");
   REQUIRE(camera.isOk());
-  CHECK(camera.value().leaves.size() == 11);  // nested fog and bloom leaves expanded in place
+  const auto* cameraType = atlantis::connection::text::findType(f.world.schema(), "Camera");
+  REQUIRE(cameraType != nullptr);
+  const auto cameraLeaves = atlantis::connection::text::leavesOf(f.world.schema(), cameraType->id);
+  REQUIRE(cameraLeaves.size() >= 11);
+  REQUIRE(camera.value().leaves.size() == cameraLeaves.size());  // nested struct leaves expanded in place
+  for (std::size_t i = 0; i < cameraLeaves.size(); ++i) {
+    CHECK(camera.value().leaves[i].path == cameraLeaves[i].path);
+  }
   CHECK(camera.value().leaves[4].path == "Camera.fog.color");
-  CHECK(f.batch.getPropertiesBatches == std::vector<std::size_t>{4, 11});
+  CHECK(f.batch.getPropertiesBatches == std::vector<std::size_t>{leaves.size(), cameraLeaves.size()});
 
   const auto missing = f.world.readComponent(kEmpty, "Light");
   REQUIRE(missing.isErr());

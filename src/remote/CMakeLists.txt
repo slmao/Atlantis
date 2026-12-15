@@ -18,7 +18,11 @@ else()
 endif()
 
 add_library(atlantis_remote_wire STATIC
-  src/codec.cpp
+  src/codec_common.cpp
+  src/codec_assets.cpp
+  src/codec_control.cpp
+  src/codec_viewport.cpp
+  src/codec_authoring.cpp
   src/line_channel.cpp
   src/session_file.cpp
   ${ATLANTIS_REMOTE_SOCKET_SOURCE}
@@ -41,6 +45,8 @@ endif()
 
 add_library(atlantis_remote_client STATIC
   src/remote_client.cpp
+  src/remote_client_control.cpp
+  src/remote_client_authoring.cpp
 )
 add_library(Atlantis::RemoteClient ALIAS atlantis_remote_client)
 target_include_directories(atlantis_remote_client

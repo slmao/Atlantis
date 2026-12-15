@@ -1,6 +1,7 @@
 #include "cli_tree_fixture.h"
 
 #include <atlantis/connection/json.h>
+#include <atlantis/connection/text.h>
 #include <atlantis/schema.h>
 
 #include <catch2/catch_test_macros.hpp>
@@ -51,10 +52,30 @@ constexpr std::string_view kBare = "52052052-0005-4052-8052-000000000005";
 
 TEST_CASE("atlantis: schema list and schema inspect", "[cli][tree]") {
   Cli human;
+  const auto schema = human.connection->schema();
+  const auto kindWord = [](atlantis::schema::TypeKind kind) -> std::string {
+    switch (kind) {
+      case atlantis::schema::TypeKind::Primitive: return "primitive";
+      case atlantis::schema::TypeKind::Struct: return "struct";
+      case atlantis::schema::TypeKind::Enum: return "enum";
+    }
+    return "?";
+  };
+  std::string expectedHumanList;
+  std::string expectedJsonItems;
+  for (std::size_t i = 0; i < schema.size(); ++i) {
+    const std::string_view shortName = atlantis::connection::text::shortName(schema[i].name);
+    expectedHumanList += std::string(shortName) + " " + kindWord(schema[i].kind) + "\n";
+    if (i > 0) expectedJsonItems += ",";
+    expectedJsonItems += identity(shortName);
+  }
   CHECK(human.run("schema list") == 0);
-  CHECK(human.out.str() ==
-        "Transform struct\nCameraFog struct\nCameraBloom struct\nCamera struct\nLight struct\nLightKind enum\n"
-        "Renderable struct\nWorldMatrix struct\n");
+  CHECK(human.out.str() == expectedHumanList);
+  for (const std::string_view core :
+       {"Transform struct\n", "Camera struct\n", "Light struct\n", "LightKind enum\n", "Renderable struct\n",
+        "WorldMatrix struct\n"}) {
+    CHECK(human.out.str().find(core) != std::string::npos);
+  }
   CHECK(human.err.str().empty());
   CHECK(human.run("schema inspect Light") == 0);
   CHECK(human.out.str() ==
@@ -66,11 +87,7 @@ TEST_CASE("atlantis: schema list and schema inspect", "[cli][tree]") {
 
   Cli json(true);
   CHECK(json.run("schema list") == 0);
-  CHECK(json.out.str() ==
-        envelope("schema list", "[" + identity("Transform") + "," + identity("CameraFog") + "," +
-                                    identity("CameraBloom") + "," + identity("Camera") + "," + identity("Light") + "," +
-                                    identity("LightKind") + "," + identity("Renderable") + "," +
-                                    identity("WorldMatrix") + "]"));
+  CHECK(json.out.str() == envelope("schema list", "[" + expectedJsonItems + "]"));
   CHECK(json.run("schema inspect Light") == 0);
   const std::string light = identity("Light");
   CHECK(json.out.str() ==

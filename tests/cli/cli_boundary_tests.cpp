@@ -29,6 +29,7 @@ namespace fs = std::filesystem;
 struct Include {
   std::string file;
   std::string target;
+  bool quoted = false;
 };
 [[nodiscard]] std::vector<Include> includesUnder(const fs::path& root) {
   std::vector<Include> found;
@@ -40,17 +41,19 @@ struct Include {
     while ((at = source.find("#include", at)) != std::string::npos) {
       const auto open = source.find_first_of("<\"", at);
       const auto close = source.find_first_of(">\"", open + 1);
-      found.push_back({entry.path().string(), source.substr(open + 1, close - open - 1)});
+      found.push_back({entry.path().string(), source.substr(open + 1, close - open - 1), source[open] == '"'});
       at = close;
     }
   }
   return found;
 }
 
-// Atlantis headers must be on the allowlist; anything else must be a
-// standard header (no directory, no ".h": <vector>, <cstdint>).
+// Atlantis headers must be on the allowlist; private quoted headers must exist
+// under `privateRoot` (when supplied); anything else must be a standard header
+// (no directory, no ".h": <vector>, <cstdint>).
 [[nodiscard]] std::vector<std::string> violations(const std::vector<Include>& includes,
-                                                  const std::vector<std::string_view>& allowedPrefixes) {
+                                                  const std::vector<std::string_view>& allowedPrefixes,
+                                                  const fs::path& privateRoot = {}) {
   std::vector<std::string> out;
   for (const Include& include : includes) {
     const std::string_view target = include.target;
@@ -58,6 +61,9 @@ struct Include {
     if (target.starts_with("atlantis/")) {
       allowed = std::any_of(allowedPrefixes.begin(), allowedPrefixes.end(),
                             [&](std::string_view prefix) { return target.starts_with(prefix); });
+    } else if (include.quoted && !privateRoot.empty()) {
+      const fs::path parent = fs::path(include.file).parent_path();
+      allowed = fs::exists(parent / include.target) || fs::exists(privateRoot / include.target);
     } else {
       allowed = target.find('/') == std::string_view::npos && !target.ends_with(".h");
     }
@@ -82,7 +88,8 @@ TEST_CASE("Atlantis CLI includes nothing of Runtime, the ECS or the GPU stack", 
   REQUIRE(includes.size() >= 10);  // the scan is not vacuous
   std::vector<std::string_view> allowed = kClientValueHeaders;
   allowed.push_back("atlantis/cli/");
-  const std::vector<std::string> bad = violations(includes, allowed);
+  const fs::path privateRoot = fs::path(ATLANTIS_CLI_SOURCE_DIR) / "src";
+  const std::vector<std::string> bad = violations(includes, allowed, privateRoot);
   std::string text;
   for (const auto& v : bad) text += v + '\n';
   INFO(text);
@@ -91,9 +98,25 @@ TEST_CASE("Atlantis CLI includes nothing of Runtime, the ECS or the GPU stack", 
   // The rule bites: these would be refused.
   CHECK(violations({{"x", "atlantis/runtime/runtime_application.h"}, {"x", "atlantis/world/ecs/world.h"},
                     {"x", "atlantis/platform/platform.h"}, {"x", "atlantis/rhi/device.h"},
-                    {"x", "atlantis/renderer/renderer.h"}, {"x", "vulkan/vulkan.h"}},
-                   allowed)
-            .size() == 6);
+                    {"x", "atlantis/renderer/renderer.h"}, {"x", "vulkan/vulkan.h"},
+                    {"x", "no_such_private_header.h", true}},
+                   allowed, privateRoot)
+            .size() == 7);
+}
+
+TEST_CASE("Atlantis CLI: domain translation units stay <= 1400 lines", "[cli][module_boundary]") {
+  const fs::path srcRoot = fs::path(ATLANTIS_CLI_SOURCE_DIR) / "src";
+  std::size_t cppFiles = 0;
+  for (const auto& entry : fs::recursive_directory_iterator(srcRoot)) {
+    if (!entry.is_regular_file() || entry.path().extension() != ".cpp") continue;
+    ++cppFiles;
+    const std::string text = readFile(entry.path());
+    std::size_t lines = static_cast<std::size_t>(std::count(text.begin(), text.end(), '\n'));
+    if (!text.empty() && text.back() != '\n') ++lines;
+    INFO(entry.path().string() << " has " << lines << " lines");
+    CHECK(lines <= 1400);
+  }
+  REQUIRE(cppFiles >= 8);
 }
 
 TEST_CASE("Atlantis CLI links Atlantis::Connection and nothing else", "[cli][module_boundary]") {

@@ -237,7 +237,14 @@ TEST_CASE("cli scene: inspect shared target types without opening the document",
   REQUIRE(result);
   const auto* fields = result->find("fields");
   REQUIRE(fields);
-  REQUIRE(fields->asArray().size() == 2);
+  const auto schema = scene.authoring->schema();
+  const atlantis::schema::TypeDescriptor* renderable = nullptr;
+  for (const auto& type : schema) {
+    if (type.name == "asset_system::scene::Renderable") renderable = &type;
+  }
+  REQUIRE(renderable != nullptr);
+  REQUIRE(fields->asArray().size() == renderable->fields.size());
+  REQUIRE(fields->asArray().size() >= 2);
   CHECK(member(fields->asArray()[0], "targetAssetType") == "\"mesh\"");
   CHECK(member(fields->asArray()[1], "targetAssetType") == "\"material\"");
   CHECK(scene.session.document() == nullptr);

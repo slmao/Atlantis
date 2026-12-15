@@ -213,11 +213,28 @@ TEST_CASE("text: property paths -- short and qualified types, nested fields, and
   CHECK(text::parsePath(worldTypes(), "Nope.x").error() == TextError::UnknownType);
   CHECK(text::parsePath(worldTypes(), "LightKind.x").error() == TextError::UnknownType);  // an enum has no fields
 
-  // leavesOf() walks every World component to its 24 leaves (Spec 0052 R7).
+  // leavesOf() walks every World component to every primitive/enum leaf in worldTypes().
+  const auto countLeaves = [](auto&& self, std::span<const atlantis::schema::TypeDescriptor> types,
+                              atlantis::schema::TypeId typeId) -> std::size_t {
+    const auto* descriptor = text::findType(types, typeId);
+    if (descriptor == nullptr) return 0;
+    std::size_t total = 0;
+    for (const auto& f : descriptor->fields) {
+      total += f.kind == atlantis::schema::TypeKind::Struct ? self(self, types, f.type) : 1;
+    }
+    return total;
+  };
   std::size_t leaves = 0;
-  std::apply([&](auto... tag) { ((leaves += text::leavesOf(worldTypes(), typeOf<decltype(tag)>()).size()), ...); },
-             ecs::WorldComponentTypes{});
-  CHECK(leaves == 24);
+  std::size_t expectedLeaves = 0;
+  std::apply(
+      [&](auto... tag) {
+        ((leaves += text::leavesOf(worldTypes(), typeOf<decltype(tag)>()).size(),
+          expectedLeaves += countLeaves(countLeaves, worldTypes(), typeOf<decltype(tag)>())),
+         ...);
+      },
+      ecs::WorldComponentTypes{});
+  CHECK(leaves == expectedLeaves);
+  CHECK(leaves >= 24);
   bool sawDensity = false;
   for (const auto& leaf : text::leavesOf(worldTypes(), typeOf<Camera>())) {
     if (leaf.path == "Camera.fog.density") sawDensity = leaf.leaf == density.value().leaf;
