@@ -106,17 +106,26 @@ public sealed partial class MainWindow
             NavigateViewport(new[] { nodeId });
         };
 
-        var inlineActions = new StackPanel
+        var inlineActionsStack = new StackPanel
         {
             Orientation = Orientation.Horizontal,
             Spacing = 1,
             VerticalAlignment = VerticalAlignment.Center,
             Children = { eyeBtn, focusBtn },
         };
+        var inlineActions = new Border
+        {
+            Background = EditorVisuals.Pane,
+            CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(2, 0),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = inlineActionsStack,
+        };
         inlineActions.Classes.Add("hierarchy-inline-actions");
         if (hidden) inlineActions.Classes.Add("always-visible");
 
-        var rowCols = EditorVisuals.Columns("16,20,*,Auto", branch, typeIcon, label, inlineActions);
+        var rowCols = EditorVisuals.Columns("16,20,*", branch, typeIcon, label);
         rowCols.Margin = new Thickness(visualDepth * 12, 0, 0, 0);
 
         var body = new Grid();
@@ -133,6 +142,7 @@ public sealed partial class MainWindow
             });
         }
         body.Children.Add(rowCols);
+        body.Children.Add(inlineActions);
         ToolTip.SetTip(body, display.Tooltip);
         return BuildSearchResult(row, body);
     }
@@ -1047,7 +1057,9 @@ public sealed partial class MainWindow
         bool filteringLights = _hierarchyFilter.Light is not null;
         bool incompleteLights = filteringLights && (!_hierarchyHasLightMetadata || !_hierarchyProjection.LightKindsComplete);
         string selText = (total == 0 ? "No selection" : $"{total} selected") + (hidden > 0 ? $" · {hidden} hidden" : "");
-        _hierarchyHeaderCount.Text = selText;
+        int rowCount = _hierarchyRows.Count;
+        _hierarchyHeaderCount.Text = total > 1 ? $"{total} sel" : rowCount.ToString(CultureInfo.InvariantCulture);
+        ToolTip.SetTip(_hierarchyHeaderCount, selText);
         if (_hierarchyHeader is not null) AutomationProperties.SetName(_hierarchyHeader, "Hierarchy, " + selText);
         _hierarchyFilterStatus.Text = selText;
         if (_hierarchyFilter.Active)

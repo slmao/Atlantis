@@ -968,10 +968,12 @@ public sealed partial class MainWindow : Window
         _newSceneState.Text = NewSceneHint();
         var sceneSection = EditorVisuals.Disclosure("Scene files", sceneFiles);
         sceneSection.Classes.Add("inspector-disclosure");
-        sceneSection.Resources["ExpanderMinHeight"] = 32.0;
+        sceneSection.Resources["ExpanderMinHeight"] = 24.0;
         sceneSection.Resources["ExpanderHeaderBackground"] = EditorVisuals.Pane;
         sceneSection.Resources["ExpanderHeaderBackgroundPointerOver"] = EditorVisuals.Header;
         sceneSection.Resources["ExpanderHeaderBorderThickness"] = new Thickness(0);
+        sceneSection.FontSize = 11.5;
+        sceneSection.Foreground = EditorVisuals.Subtle;
         sceneSection.Padding = new Thickness(6, 0);
         var sceneFooter = new Border
         {
@@ -1087,14 +1089,30 @@ public sealed partial class MainWindow : Window
             HorizontalAlignment = HorizontalAlignment.Right,
             Children = { historyButtons, _create, actions },
         };
+        _hierarchyHeaderCount.FontFamily = EditorVisuals.MonoFont;
+        _hierarchyHeaderCount.FontSize = 10.5;
+        _hierarchyHeaderCount.Foreground = EditorVisuals.Subtle;
+        _hierarchyHeaderCount.VerticalAlignment = VerticalAlignment.Center;
+        var countPill = new Border
+        {
+            Background = EditorVisuals.Inset,
+            BorderBrush = EditorVisuals.Line,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(999),
+            Padding = new Thickness(5, 1),
+            Margin = new Thickness(5, 0, 2, 0),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = _hierarchyHeaderCount,
+        };
         _hierarchyHeader = new Border
         {
             Height = 36,
-            Background = EditorVisuals.Pane,
+            Background = EditorVisuals.Header,
             BorderBrush = EditorVisuals.Line,
             BorderThickness = new Thickness(0, 0, 0, 1),
             Padding = new Thickness(8, 0, 4, 0),
-            Child = EditorVisuals.Columns("Auto,*,Auto", EditorVisuals.SectionTitle("Hierarchy"), _hierarchyHeaderCount, headerRight),
+            Child = EditorVisuals.Columns("Auto,*,Auto", EditorVisuals.SectionTitle("Hierarchy"), countPill, headerRight),
         };
         _rootDropZone = new Border
         {
@@ -1120,7 +1138,7 @@ public sealed partial class MainWindow : Window
         _hierarchyDropFeedback.Children.Add(_hierarchyDropLabel);
         var hierarchy = new HierarchyPaneControl(
             _hierarchyHeader,
-            _hierarchyHeaderCount,
+            countPill,
             structural,
             BuildHierarchyFilters(),
             _rootDropZone,
@@ -1195,16 +1213,16 @@ public sealed partial class MainWindow : Window
             else if (_projectVisible && _projectScan is null) RefreshProject();
             if (_assetTabs.SelectedIndex == 2) RefreshSavedScenes();
         };
-        var tabDivider = new Border
+        var rightHeaderBg = new Border
         {
-            Height = 1,
-            Background = EditorVisuals.Line,
+            Height = 36,
+            Background = EditorVisuals.Header,
+            BorderBrush = EditorVisuals.Line,
+            BorderThickness = new Thickness(0, 0, 0, 1),
             VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(0, 35, 0, 0),
             IsHitTestVisible = false,
-            ZIndex = 1,
         };
-        var rightPane = new Grid { Background = EditorVisuals.Pane, Children = { _assetTabs, tabDivider, _postProcessingMode } };
+        var rightPane = new Grid { Background = EditorVisuals.Pane, Children = { rightHeaderBg, _assetTabs, _postProcessingMode } };
         bool compactTabs = false;
         rightPane.SizeChanged += (_, e) =>
         {

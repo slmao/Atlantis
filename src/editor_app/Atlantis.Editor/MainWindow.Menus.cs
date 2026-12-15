@@ -234,9 +234,17 @@ public sealed partial class MainWindow
             trigger.Padding = new Thickness(8, 2);
             WindowDecorationProperties.SetElementRole(trigger, WindowDecorationsElementRole.User);
         }
-        var brandMark = EditorVisuals.FilledIcon(EditorVisuals.AtlantisMark, EditorVisuals.BrandBlue, 16);
+        var brandMark = new Border
+        {
+            Width = 18,
+            Height = 18,
+            CornerRadius = new CornerRadius(5),
+            Background = EditorVisuals.AccentFill,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = EditorVisuals.FilledIcon(EditorVisuals.AtlantisMark, Brushes.White, 11),
+        };
         var brandText = EditorVisuals.Heading("Atlantis");
-        brandText.Margin = new Thickness(6, 0, 10, 0);
+        brandText.Margin = new Thickness(7, 0, 10, 0);
         var brand = WorkspaceRow(brandMark, brandText);
         WindowDecorationProperties.SetElementRole(brand, WindowDecorationsElementRole.TitleBar);
         var leftRow = WorkspaceRow([brand, .. _mainMenuTriggers]);

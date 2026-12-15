@@ -270,27 +270,53 @@ public sealed partial class MainWindow
             _inspectorPanel.Children.Add(new TextBlock { Text = "Select a node in the Hierarchy.", Opacity = 0.6 });
             return;
         }
-        var title = EditorVisuals.Heading(string.IsNullOrEmpty(snapshot.Name) ? "Unnamed node" : snapshot.Name, 15);
-        title.TextTrimming = TextTrimming.CharacterEllipsis;
-        ToolTip.SetTip(title, title.Text);
-        var context = _inspectorParentSummary = EditorVisuals.Ellipsis("");
-        context.Foreground = EditorVisuals.Subtle;
-        context.FontSize = 12;
         var (headerIcon, headerTint) = NodeTypeGlyph(subject);
-        var badge = new Border
+        // Spec 0201 R3: unified Node Identity Card matching HTML mockup (single editable name box,
+        // quick action icons, compact parent-path + component-count footer, and tucked Node details disclosure).
+        var nameBox = new TextBox
         {
-            Width = 38, Height = 38,
-            Background = EditorVisuals.Raised,
-            BorderBrush = EditorVisuals.LineStrong,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8),
-            Margin = new Thickness(0, 0, 10, 0),
+            Text = snapshot.Name,
+            PlaceholderText = "Unnamed",
+            MinWidth = 60,
+            Height = 28,
+            FontSize = 13,
+            FontWeight = FontWeight.SemiBold,
             VerticalAlignment = VerticalAlignment.Center,
-            Child = EditorVisuals.WorkspaceIcon(headerIcon, headerTint, 18),
+            Margin = new Thickness(0, 0, 6, 0),
         };
-        var headerText = EditorVisuals.Stack(1, title, context);
-        headerText.VerticalAlignment = VerticalAlignment.Center;
-        // Spec 0201 R3: compact quick-action icons right inside the Node Identity Card.
+        nameBox.Classes.Add("workspace-input");
+        _nameBox = nameBox;
+        TrackSceneInput(nameBox, "Name", null, null, () => snapshot.Name ?? "");
+        AutomationProperties.SetName(nameBox, "Node name");
+        nameBox.KeyDown += (_, e) =>
+        {
+            if (nameBox.IsReadOnly) return;
+            if (e.Key == Key.Enter)
+            {
+                string name = nameBox.Text ?? "";
+                if (name != snapshot.Name) _worker?.CommitName(subject, snapshot.Name, name);
+                _sceneInput = null;
+                nameBox.Text = snapshot.Name;
+                Focus();
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Escape)
+            {
+                nameBox.Text = snapshot.Name;
+                Focus();
+                e.Handled = true;
+            }
+        };
+        nameBox.LostFocus += (_, _) =>
+        {
+            if (MovingFocusToNavigation()) return;
+            DeferInspectorBlur(nameBox, () =>
+            {
+                if (!nameBox.IsReadOnly) nameBox.Text = snapshot.Name;
+                if (_inspectorDeferred is InspectorSnapshot waiting) BuildInspector(waiting);
+            });
+        };
+
         Button IdentityIconAction(string icon, string label, Action run, IBrush? tint = null)
         {
             var btn = new Button
@@ -322,44 +348,81 @@ public sealed partial class MainWindow
                 IdentityIconAction(EditorVisuals.Trash, "Delete node (Del)", () => { DestroySelectedSubtrees(); }, EditorVisuals.Error),
             },
         };
-        var identityCard = new Border
+        var badgeSmall = new Border
         {
-            Background = EditorVisuals.Header,
-            BorderBrush = EditorVisuals.Line,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(9, 7),
-            Child = EditorVisuals.Columns("Auto,*,Auto", badge, headerText, idActions),
+            Width = 28,
+            Height = 28,
+            Background = headerTint == EditorVisuals.TypeCamera ? EditorVisuals.TypeCameraSoft
+                : headerTint == EditorVisuals.TypeLight ? EditorVisuals.TypeLightSoft
+                : EditorVisuals.TypeMeshSoft,
+            CornerRadius = new CornerRadius(7),
+            Margin = new Thickness(0, 0, 8, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = EditorVisuals.WorkspaceIcon(headerIcon, headerTint, 15),
         };
-        _inspectorPanel.Children.Add(identityCard);
+        var idTop = EditorVisuals.Columns("Auto,*,Auto", badgeSmall, nameBox, idActions);
+
+        var parentSummary = _inspectorParentSummary = EditorVisuals.Ellipsis("");
+        parentSummary.FontSize = 11;
+        parentSummary.Foreground = EditorVisuals.Subtle;
+        parentSummary.VerticalAlignment = VerticalAlignment.Center;
         _inspectorParentPath = EditorVisuals.Details("");
+        _inspectorParentPath.FontSize = 11;
+        _inspectorParentPath.Foreground = EditorVisuals.Subtle;
         AutomationProperties.SetName(_inspectorParentPath, "Parent path");
         RefreshInspectorParentPath();
+        var compCount = new TextBlock
+        {
+            Text = snapshot.Components.Count == 1 ? "1 component" : $"{snapshot.Components.Count} components",
+            FontFamily = EditorVisuals.MonoFont,
+            FontSize = 11,
+            Foreground = EditorVisuals.Subtle,
+            Margin = new Thickness(8, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var idMeta = EditorVisuals.Columns("*,Auto", parentSummary, compCount);
+        idMeta.Margin = new Thickness(0, 6, 0, 0);
+
         var nodeCopyPath = ReferenceCopyButton("Copy path", "node", () => _inspectorParentPath?.Text ?? "");
         var nodeCopyGuid = ReferenceCopyButton("Copy GUID", "node", () => subject.ToString());
+        var guidDetails = EditorVisuals.Details(subject.ToString());
+        guidDetails.FontFamily = EditorVisuals.MonoFont;
+        guidDetails.FontSize = 11;
         var nodeDetailsCard = new Border
         {
             Background = EditorVisuals.Inset,
             BorderBrush = EditorVisuals.Line,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(5),
-            Padding = new Thickness(8, 6),
-            Margin = new Thickness(0, 4, 0, 2),
+            Padding = new Thickness(8, 5),
+            Margin = new Thickness(0, 4, 0, 0),
             Child = EditorVisuals.Stack(4,
                 EditorVisuals.Columns("*,Auto", _inspectorParentPath, nodeCopyPath),
-                EditorVisuals.Columns("*,Auto", EditorVisuals.Details(subject.ToString()), nodeCopyGuid)),
+                EditorVisuals.Columns("*,Auto", guidDetails, nodeCopyGuid)),
         };
         var nodeDetails = EditorVisuals.Disclosure("Node details", nodeDetailsCard);
         nodeDetails.Classes.Add("inspector-disclosure");
-        nodeDetails.Resources["ExpanderMinHeight"] = 30.0;
-        nodeDetails.Resources["ExpanderHeaderPadding"] = new Thickness(8, 2, 8, 2);
-        nodeDetails.Resources["ExpanderHeaderBackground"] = EditorVisuals.Header;
-        nodeDetails.Resources["ExpanderHeaderBackgroundPointerOver"] = EditorVisuals.Raised;
-        nodeDetails.Resources["ExpanderHeaderBorderBrush"] = EditorVisuals.Line;
-        nodeDetails.Resources["ExpanderHeaderBorderThickness"] = new Thickness(1);
+        nodeDetails.Resources["ExpanderMinHeight"] = 20.0;
+        nodeDetails.Resources["ExpanderHeaderPadding"] = new Thickness(0, 2, 0, 0);
+        nodeDetails.Resources["ExpanderHeaderBackground"] = Brushes.Transparent;
+        nodeDetails.Resources["ExpanderHeaderBackgroundPointerOver"] = Brushes.Transparent;
+        nodeDetails.Resources["ExpanderHeaderBorderThickness"] = new Thickness(0);
         nodeDetails.Resources["ExpanderContentBackground"] = Brushes.Transparent;
         nodeDetails.Resources["ExpanderContentBorderThickness"] = new Thickness(0);
-        _inspectorPanel.Children.Add(nodeDetails);
+        nodeDetails.FontSize = 11;
+        nodeDetails.Foreground = EditorVisuals.Subtle;
+        nodeDetails.Margin = new Thickness(0, 2, 0, 0);
+
+        var identityCard = new Border
+        {
+            Background = EditorVisuals.Card,
+            BorderBrush = EditorVisuals.Line,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(10, 9, 10, 7),
+            Child = EditorVisuals.Stack(0, idTop, idMeta, nodeDetails),
+        };
+        _inspectorPanel.Children.Add(identityCard);
         if (_locatedMaterial is { } located && located.Hit.Entity == subject &&
             _worker?.MaterialBindingCurrent(located) == true)
             _inspectorPanel.Children.Add(BuildLocatedMaterial(located));
@@ -390,46 +453,6 @@ public sealed partial class MainWindow
             RefreshSource();
             if (_assetBrowser.State is "Not loaded" or "Disconnected") LoadAssets();
         }
-        var nameRow = new Grid { ColumnDefinitions = new ColumnDefinitions("104,*"), Margin = new Thickness(0, 2) };
-        var nameLabel = EditorVisuals.Secondary("Name");
-        nameLabel.VerticalAlignment = VerticalAlignment.Center;
-        nameRow.Children.Add(nameLabel);
-        var nameBox = new TextBox { Text = snapshot.Name, PlaceholderText = "Unnamed", MinWidth = 80 };
-        nameBox.Classes.Add("workspace-input");
-        _nameBox = nameBox;
-        TrackSceneInput(nameBox, "Name", null, null, () => snapshot.Name ?? "");
-        AutomationProperties.SetName(nameBox, "Node name");
-        Grid.SetColumn(nameBox, 1);
-        nameRow.Children.Add(nameBox);
-        _inspectorPanel.Children.Add(nameRow);
-        nameBox.KeyDown += (_, e) =>
-        {
-            if (nameBox.IsReadOnly) return;
-            if (e.Key == Key.Enter)
-            {
-                string name = nameBox.Text ?? "";
-                if (name != snapshot.Name) _worker?.CommitName(subject, snapshot.Name, name);
-                _sceneInput = null;
-                nameBox.Text = snapshot.Name;
-                Focus();
-                e.Handled = true;
-            }
-            else if (e.Key == Key.Escape)
-            {
-                nameBox.Text = snapshot.Name;
-                Focus();
-                e.Handled = true;
-            }
-        };
-        nameBox.LostFocus += (_, _) =>
-        {
-            if (MovingFocusToNavigation()) return;
-            DeferInspectorBlur(nameBox, () =>
-            {
-                if (!nameBox.IsReadOnly) nameBox.Text = snapshot.Name;
-                if (_inspectorDeferred is InspectorSnapshot waiting) BuildInspector(waiting);
-            });
-        };
         foreach (var (component, name) in snapshot.Components)
         {
             string componentName = name;
@@ -608,10 +631,10 @@ public sealed partial class MainWindow
 
             var bodyWrap = new Border
             {
-                Background = EditorVisuals.Pane,
+                Background = EditorVisuals.Card,
                 BorderBrush = EditorVisuals.Line,
                 BorderThickness = new Thickness(0, 1, 0, 0),
-                Padding = new Thickness(10, 6, 10, 10),
+                Padding = new Thickness(10, 8, 10, 10),
                 IsVisible = !collapsed,
                 Child = body,
             };
@@ -628,7 +651,7 @@ public sealed partial class MainWindow
                 Background = EditorVisuals.Header,
                 BorderBrush = EditorVisuals.Line,
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(7),
+                CornerRadius = new CornerRadius(8),
                 ClipToBounds = true,
                 Child = EditorVisuals.Stack(0, header, bodyWrap),
             };
@@ -821,15 +844,14 @@ public sealed partial class MainWindow
             ToolTip.SetTip(label, "Larger values spread the onset of far blur over a broader range.");
         bool isAssetRef = InspectorModel.CanChooseAsset(field) && referenceDetails is not null;
         var row = isAssetRef
-            ? new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto") }
+            ? new Grid { ColumnDefinitions = new ColumnDefinitions("104,*,Auto"), RowDefinitions = new RowDefinitions("Auto,Auto,Auto") }
             : EditorVisuals.Columns(vector ? "90,*" : "104,*,Auto,Auto", label);
         row.Tag = field.Path;
         if (isAssetRef)
         {
-            label.FontSize = 11.5;
-            label.Foreground = EditorVisuals.Subtle;
-            label.Margin = new Thickness(0, 2, 0, 3);
-            Grid.SetColumnSpan(label, 2);
+            label.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetRow(label, 0);
+            Grid.SetColumn(label, 0);
             row.Children.Add(label);
         }
         Control editor;
@@ -913,34 +935,37 @@ public sealed partial class MainWindow
                 var pathDetails = EditorVisuals.Columns("*,Auto", sourcePath, copyPath);
                 pathDetails.Margin = new Thickness(0, 4, 0, 2);
 
-                string refIcon = name == "Mesh" ? EditorVisuals.Cube :
-                    name == "Material" ? EditorVisuals.Material : EditorVisuals.File;
+                var (refIcon, refTint) = name == "Mesh" ? (EditorVisuals.Cube, EditorVisuals.TypeMesh) :
+                    name == "Material" ? (EditorVisuals.Material, EditorVisuals.TypeMaterial) : (EditorVisuals.File, EditorVisuals.Muted);
                 var wellCols = inlineClear is not null
-                    ? EditorVisuals.Columns("Auto,*,Auto,Auto", EditorVisuals.WorkspaceIcon(refIcon, EditorVisuals.Muted, 14), value, choose, inlineClear)
-                    : EditorVisuals.Columns("Auto,*,Auto", EditorVisuals.WorkspaceIcon(refIcon, EditorVisuals.Muted, 14), value, choose);
+                    ? EditorVisuals.Columns("Auto,*,Auto,Auto", EditorVisuals.WorkspaceIcon(refIcon, refTint, 14), value, choose, inlineClear)
+                    : EditorVisuals.Columns("Auto,*,Auto", EditorVisuals.WorkspaceIcon(refIcon, refTint, 14), value, choose);
                 var valueWell = new Border
                 {
-                    Height = 30,
+                    Height = 28,
                     Background = EditorVisuals.Inset,
                     BorderBrush = EditorVisuals.Line,
                     BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(4),
+                    CornerRadius = new CornerRadius(5),
                     Padding = new Thickness(7, 0, 3, 0),
                     Child = wellCols,
                 };
-                Grid.SetRow(valueWell, 1);
+                Grid.SetRow(valueWell, 0);
+                Grid.SetColumn(valueWell, 1);
                 Grid.SetColumnSpan(valueWell, 2);
                 row.Children.Add(valueWell);
 
-                Grid.SetRow(pathDetails, 2);
-                Grid.SetColumnSpan(pathDetails, 2);
+                Grid.SetRow(pathDetails, 1);
+                Grid.SetColumn(pathDetails, 0);
+                Grid.SetColumnSpan(pathDetails, 3);
                 row.Children.Add(pathDetails);
 
-                Grid.SetRow(box, 3);
+                Grid.SetRow(box, 2);
                 Grid.SetColumn(box, 0);
-                box.Margin = new Thickness(0, 2, 0, 0);
-                Grid.SetRow(copyGuid, 3);
-                Grid.SetColumn(copyGuid, 1);
+                Grid.SetColumnSpan(box, 2);
+                box.Margin = new Thickness(0, 2, 4, 0);
+                Grid.SetRow(copyGuid, 2);
+                Grid.SetColumn(copyGuid, 2);
                 row.Children.Add(copyGuid);
 
                 void ReferenceLabel()
@@ -1001,7 +1026,7 @@ public sealed partial class MainWindow
             };
             if (vector)
             {
-                var axisColors = new[] { EditorVisuals.AxisX, EditorVisuals.AxisY, EditorVisuals.AxisZ };
+                var axisColors = new[] { EditorVisuals.AxisXTag, EditorVisuals.AxisYTag, EditorVisuals.AxisZTag };
                 var axisLetters = new[] { "X", "Y", "Z" };
                 var valueLabels = new TextBlock[3];
                 var axisCells = new Border[3];
@@ -1043,7 +1068,7 @@ public sealed partial class MainWindow
                         Background = EditorVisuals.Inset,
                         BorderBrush = EditorVisuals.Line,
                         BorderThickness = new Thickness(1),
-                        CornerRadius = new CornerRadius(4),
+                        CornerRadius = new CornerRadius(5),
                         ClipToBounds = true,
                         Cursor = new Cursor(StandardCursorType.Ibeam),
                         Child = EditorVisuals.Columns("Auto,*", tag, valText),
@@ -1149,7 +1174,7 @@ public sealed partial class MainWindow
                     axisCells[i] = cell;
                 }
                 var summary = EditorVisuals.Columns("*,*,*", axisCells);
-                summary.ColumnSpacing = 4;
+                summary.ColumnSpacing = 5;
                 void ShowVector()
                 {
                     string text = InspectorModel.TryParse(field, box.Text ?? "", out PropertyValue value, out _)
