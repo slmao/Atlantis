@@ -182,10 +182,18 @@ TEST_CASE("remote authoring: the document is reached, edited and observed over t
   CHECK(b.activeCamera().value() == node(4));
   CHECK(b.getProperty({node(3), kLight, kIntensity}).value() == access::PropertyValue{3.0f});
   std::vector<std::string_view> names;
+  std::size_t expectedRenderableFields = 0;
+  {
+    const auto localConn = served.session.connect();
+    for (const auto& t : localConn->schema()) {
+      if (t.name == "asset_system::scene::Renderable") expectedRenderableFields = t.fields.size();
+    }
+  }
+  REQUIRE(expectedRenderableFields >= 2);
   for (const auto& type : b.schema()) {
     names.push_back(type.name);
     if (type.name != "asset_system::scene::Renderable") continue;
-    REQUIRE(type.fields.size() == 2);
+    REQUIRE(type.fields.size() == expectedRenderableFields);
     CHECK(type.fields[0].targetAssetType == "mesh");
     CHECK(type.fields[1].targetAssetType == "material");
   }

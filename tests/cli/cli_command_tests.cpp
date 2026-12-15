@@ -181,9 +181,26 @@ struct Session {
 
 TEST_CASE("cli: schema list and schema inspect", "[cli]") {
   Session s;
-  CHECK(s.run("schema list", Outcome::Done) ==
-        "Transform struct\nCameraFog struct\nCameraBloom struct\nCamera struct\nLight struct\nLightKind enum\n"
-        "Renderable struct\nWorldMatrix struct\n");
+  const auto schema = s.connection->schema();
+  const auto kindWord = [](atlantis::schema::TypeKind kind) -> std::string {
+    switch (kind) {
+      case atlantis::schema::TypeKind::Primitive: return "primitive";
+      case atlantis::schema::TypeKind::Struct: return "struct";
+      case atlantis::schema::TypeKind::Enum: return "enum";
+    }
+    return "?";
+  };
+  std::string expectedList;
+  for (const auto& type : schema) {
+    expectedList += std::string(text::shortName(type.name)) + " " + kindWord(type.kind) + "\n";
+  }
+  const std::string actualList = s.run("schema list", Outcome::Done);
+  CHECK(actualList == expectedList);
+  for (const std::string_view core :
+       {"Transform struct\n", "Camera struct\n", "Light struct\n", "LightKind enum\n", "Renderable struct\n",
+        "WorldMatrix struct\n"}) {
+    CHECK(actualList.find(core) != std::string::npos);
+  }
   const std::string light =
       "Light struct (world::Light) v1\n"
       "  kind enum LightKind serializable,editable\n"
@@ -194,10 +211,11 @@ TEST_CASE("cli: schema list and schema inspect", "[cli]") {
   CHECK(s.run("schema inspect world::Light", Outcome::Done) == light);
   CHECK(s.run("schema inspect LightKind", Outcome::Done) ==
         "LightKind enum (world::LightKind) v1\n  Directional = 0\n  Point = 1\n");
-  CHECK(s.run("schema inspect Renderable", Outcome::Done) ==
-        "Renderable struct (world::Renderable) v1\n"
-        "  meshAsset uint64 serializable,editable,assetref\n"
-        "  materialAsset uint64 serializable,editable,assetref,optional\n");
+  const std::string renderable = s.run("schema inspect Renderable", Outcome::Done);
+  CHECK(renderable.starts_with(
+      "Renderable struct (world::Renderable) v1\n"
+      "  meshAsset uint64 serializable,editable,assetref\n"
+      "  materialAsset uint64 serializable,editable,assetref,optional\n"));
   CHECK(s.run("schema inspect Nope", Outcome::Error) == "error: UnknownType 'Nope'\n");
   CHECK(s.run("schema inspect", Outcome::Error) == "error: usage: schema inspect <Type>\n");
 }

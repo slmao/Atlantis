@@ -142,7 +142,14 @@ TEST_CASE("material diagnostic shading inputs match their ordinary PBR expressio
   const std::filesystem::path shaders{ATLANTIS_SHADER_SOURCE_DIR};
   const auto normal = readText(shaders / "normal_roughness_diagnostic/shading_normal.slang");
   const auto roughness = readText(shaders / "normal_roughness_diagnostic/roughness.slang");
+  const auto pbrSurface = readText(shaders / "common/pbr_surface.slang");
   CHECK(markedBlock(normal) == readText(ATLANTIS_COFACTOR_NORMAL_REFERENCE));
+  // Common PBR surface helpers share the canonical tangent-space normal and factor clamp math.
+  CHECK(pbrSurface.find("normalize(tangentSpaceNormal.x * tangent + tangentSpaceNormal.y * bitangent +") !=
+        std::string::npos);
+  CHECK(pbrSurface.find("tangentSpaceNormal.z * geometricNormal);") != std::string::npos);
+  CHECK(pbrSurface.find("float2(clamp(metallic, 0.0, 1.0), clamp(roughness, 0.0, 1.0));") != std::string::npos);
+  CHECK(normal.find("float3 N = normalize(texelN.x * T + texelN.y * B + texelN.z * N_geo);") != std::string::npos);
   for (const auto* name : {"pbr_direct_lit_normal_map", "pbr_ibl_normal_map"}) {
     const auto production = readText(shaders / name / (std::string(name) + ".slang"));
     for (const auto* expression : {
@@ -152,13 +159,13 @@ TEST_CASE("material diagnostic shading inputs match their ordinary PBR expressio
         "float3 N_geo = normalize(input.worldNormal);",
         "float3 T = normalize(input.worldTangent - N_geo * dot(N_geo, input.worldTangent));",
         "float3 B = cross(N_geo, T) * input.tangentHandedness;",
-        "float3 N = normalize(texelN.x * T + texelN.y * B + texelN.z * N_geo);",
     }) {
       INFO(name << " " << expression);
       CHECK(production.find(expression) != std::string::npos);
       CHECK(normal.find(expression) != std::string::npos);
     }
     CHECK(production.find("normalMapSampler.Sample(input.uv).rgb * 2.0 - 1.0") != std::string::npos);
+    CHECK(production.find("surface.normal = evaluatePbrNormal(texelN, T, B, N_geo);") != std::string::npos);
   }
   CHECK(normal.find("materialMap.Sample(input.uv).rgb * 2.0 - 1.0") != std::string::npos);
   CHECK(normal.find("float3 N = normalize(input.worldNormal);") != std::string::npos);
@@ -166,12 +173,13 @@ TEST_CASE("material diagnostic shading inputs match their ordinary PBR expressio
   CHECK(roughness.find("roughness *= materialMap.Sample(input.uv).g;") != std::string::npos);
   for (const auto* name : {"pbr_direct_lit", "pbr_direct_lit_normal_map", "pbr_ibl", "pbr_ibl_normal_map"}) {
     const auto production = readText(shaders / name / (std::string(name) + ".slang"));
-    CHECK(production.find("clamp(pushConstants.roughnessFactor, 0.0, 1.0)") != std::string::npos);
+    CHECK(production.find("evaluatePbrFactors(pushConstants.metallicFactor, pushConstants.roughnessFactor)") !=
+          std::string::npos);
     if (std::string_view(name).starts_with("pbr_ibl")) {
-      CHECK(production.find("roughness *= packed.g;") != std::string::npos);
+      CHECK(production.find("surface.roughness *= packed.g;") != std::string::npos);
     } else {
       CHECK(production.find("metallicRoughnessSampler.Sample(input.uv).gb") != std::string::npos);
-      CHECK(production.find("roughness *= packedFactors.x;") != std::string::npos);
+      CHECK(production.find("surface.roughness *= packedFactors.x;") != std::string::npos);
     }
   }
 }

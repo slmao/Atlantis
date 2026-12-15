@@ -162,3 +162,20 @@ TEST_CASE("Atlantis Remote links Atlantis::Connection (and ws2_32) only", "[remo
   }
   CHECK(blocks == 4);
 }
+
+TEST_CASE("Atlantis Remote: domain translation units stay <= 1400 lines and codec.cpp is retired",
+          "[remote][module_boundary]") {
+  const fs::path srcRoot = fs::path(ATLANTIS_REMOTE_SOURCE_DIR) / "src";
+  CHECK_FALSE(fs::exists(srcRoot / "codec.cpp"));
+  std::size_t cppFiles = 0;
+  for (const fs::path& file : sourcesUnder(srcRoot)) {
+    if (file.extension() != ".cpp") continue;
+    ++cppFiles;
+    const std::string text = readFile(file);
+    std::size_t lines = static_cast<std::size_t>(std::count(text.begin(), text.end(), '\n'));
+    if (!text.empty() && text.back() != '\n') ++lines;
+    INFO(file.string() << " has " << lines << " lines");
+    CHECK(lines <= 1400);
+  }
+  REQUIRE(cppFiles >= 8);
+}

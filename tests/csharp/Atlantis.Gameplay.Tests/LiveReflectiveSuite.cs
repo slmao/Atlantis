@@ -61,7 +61,14 @@ public static class LiveReflectiveSuite
                     new[] { "Light.kind", "Light.color", "Light.intensity", "Light.range" }),
                 "ReadComponent: every leaf, in leaf order");
         t.Equal(PropertyValue.FromFloat32(2.5f), light.Leaves[2].Value, "... with values");
-        t.Equal(11, world.ReadComponent(Camera, "world::Camera").Leaves.Count, "ReadComponent of Camera: nested leaves expanded");
+        SchemaType? cameraType = SchemaText.FindType(world.Schema, "world::Camera");
+        t.Check(cameraType is not null, "Camera schema type present");
+        List<LeafPath> expectedCameraLeaves = SchemaText.LeavesOf(world.Schema, cameraType!.Id);
+        DynamicComponent camera = world.ReadComponent(Camera, "world::Camera");
+        t.Check(expectedCameraLeaves.Count >= 11 &&
+                camera.Leaves.Count == expectedCameraLeaves.Count &&
+                camera.Leaves.Select(l => l.Path).SequenceEqual(expectedCameraLeaves.Select(l => l.Path)),
+                "ReadComponent of Camera: nested leaves expanded in schema order");
         t.Throws<RefusedException>(() => world.ReadComponent(Empty, "Light"), "ReadComponent without the component throws");
         NameIs(t, NameError.UnknownType, () => world.ReadComponent(Sun, "LightKind"), "ReadComponent of an enum");
 

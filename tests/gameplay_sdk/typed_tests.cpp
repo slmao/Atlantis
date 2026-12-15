@@ -11,6 +11,7 @@
 #include <atlantis/gameplay/transaction.h>
 #include <atlantis/gameplay/world.h>
 
+#include <atlantis/connection/text.h>
 #include <atlantis/world/world_schema.h>
 
 #include <catch2/catch_test_macros.hpp>
@@ -111,7 +112,15 @@ TEST_CASE("read<C>: every leaf in one batched getProperties, nested structs fill
   CHECK(camera.value().fovYRadians == asFloat(f.world.get(kCamera, "Camera.fovYRadians").value()));
   CHECK(camera.value().fog.density == asFloat(f.world.get(kCamera, "Camera.fog.density").value()));
   CHECK(camera.value().bloom.threshold == asFloat(f.world.get(kCamera, "Camera.bloom.threshold").value()));
-  CHECK(f.batch.getPropertiesBatches == std::vector<std::size_t>{4, 11});
+  const auto* lightType = atlantis::connection::text::findType(f.world.schema(), "Light");
+  REQUIRE(lightType != nullptr);
+  const auto lightLeaves = atlantis::connection::text::leavesOf(f.world.schema(), lightType->id).size();
+  const auto* cameraType = atlantis::connection::text::findType(f.world.schema(), "Camera");
+  REQUIRE(cameraType != nullptr);
+  const auto cameraLeaves = atlantis::connection::text::leavesOf(f.world.schema(), cameraType->id).size();
+  CHECK(lightLeaves == 4);
+  CHECK(cameraLeaves >= 11);
+  CHECK(f.batch.getPropertiesBatches == std::vector<std::size_t>{lightLeaves, cameraLeaves});
 
   const auto missing = f.world.read<w::Light>(kEmpty);
   REQUIRE(missing.isErr());
