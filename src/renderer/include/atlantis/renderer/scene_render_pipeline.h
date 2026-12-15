@@ -474,6 +474,7 @@ struct PreparedLiveView {
   DeferredFrameConstants deferredConstants{};
   ScreenSpaceDiffuseGiConstants deferredGiConstants{};
   bool deferredHasGi = false;
+  std::optional<std::array<float, 16>> primaryFrustumClip;
 };
 
 struct LiveViewRecordBindings {
@@ -488,6 +489,7 @@ struct LiveViewRecordBindings {
   float exposureCompensationEv = 0.0f;
   bool blackSkyBackground = false;
   bool opaqueOnly = false;
+  std::optional<std::array<float, 16>> shadowFrustumClip = std::nullopt;
 };
 
 // Concrete, move-only, frame-thread-only rendering pipeline orchestrator (Spec 0196 / ADR 0237).

@@ -1,6 +1,7 @@
 #include "frame_capture.h"
 #include <atlantis/renderer/deferred_frame.h>
 #include <atlantis/renderer/planar_reflection.h>
+#include <atlantis/renderer/temporal_reprojection.h>
 #include <atlantis/asset_system/asset_catalog.h>
 #include <atlantis/asset_system/mesh_artifact.h>
 
@@ -261,9 +262,10 @@ bool saveDiagnosticOutputs(const std::array<std::string, Count>& paths,
 #endif
 }
 
-void writeLookUniforms(detail::RenderLookResources& scratch, const CameraMatrices& camera,
-                       const FrameLightingData& lights, const ActiveCameraInput& input,
-                       const std::array<float, 36>* irradiance, float shadowDepthOffset, float shadowWidth) {
+std::optional<std::array<float, 16>> writeLookUniforms(
+    detail::RenderLookResources& scratch, const CameraMatrices& camera, const FrameLightingData& lights,
+    const ActiveCameraInput& input, const std::array<float, 36>* irradiance, float shadowDepthOffset,
+    float shadowWidth) {
   auto* data = static_cast<std::byte*>(scratch.camera->mappedData());
   const auto position = extractCameraWorldPosition(input.worldMatrix);
   std::memcpy(data, &camera, sizeof(camera));
@@ -272,9 +274,11 @@ void writeLookUniforms(detail::RenderLookResources& scratch, const CameraMatrice
   auto* sh = reinterpret_cast<float*>(data + kCameraUniformIrradianceShOffsetBytes);
   writeEnvironmentIrradianceSh(std::span<float, 36>(sh, 36), irradiance);
   CameraMatrices shadow{identityMatrix(), identityMatrix()};
+  std::optional<std::array<float, 16>> shadowClip;
   if (lights.directionalLightCount != 0) {
     const auto& dir = lights.directionalLights[0].direction;
     shadow = computeShadowLightSpaceMatrices(Vec3{dir[0], dir[1], dir[2]}, shadowDepthOffset, shadowWidth);
+    shadowClip = renderer::cameraViewProjection(shadow.view, shadow.projection);
   }
   std::memcpy(data + kCameraUniformLightSpaceOffsetBytes, &shadow, sizeof(shadow));
   std::memcpy(scratch.shadowSpace->mappedData(), &shadow, sizeof(shadow));
@@ -282,6 +286,7 @@ void writeLookUniforms(detail::RenderLookResources& scratch, const CameraMatrice
   const auto clusters = buildClusterLightData(lights, camera);
   std::memcpy(data + kCameraUniformFogOffsetBytes, &fog, sizeof(fog));
   std::memcpy(data + kCameraUniformClusterOffsetBytes, &clusters, sizeof(clusters));
+  return shadowClip;
 }
 
 }  // namespace
@@ -915,7 +920,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
   for (std::size_t i = 0; i < variants.size(); ++i) {
     const auto& variant = variants[i];
     const auto& active = variant.camera;
-    writeLookUniforms(*scratch, camera, variant.lighting, active,
+    const auto shadowClip = writeLookUniforms(*scratch, camera, variant.lighting, active,
         environmentLightingResources_ ? &environmentLightingResources_->irradianceSh : nullptr,
         variant.shadowDepthOffset, variant.shadowWidth);
     std::optional<renderer::PlanarReflectionInput> planar;
@@ -1031,6 +1036,11 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     }
 #endif
     auto& captureDepth = (hasDofDepth || temporal || gi) ? *captureTemporalDepth : *scratch->depth;
+    const auto captureClip = renderer::cameraViewProjection(camera.view, camera.projection);
+    const auto primaryClip =
+        temporal ? renderer::temporalFrustumClip(captureClip, static_cast<float>(extent.width),
+                                                 static_cast<float>(extent.height))
+                 : captureClip;
 #ifdef ATLANTIS_DEFERRED_FRAME
     const auto finalState = screenshotOverlay ? rhi::ResourceState::ColorAttachmentOutput : rhi::ResourceState::TransferSource;
     const auto sceneEnd =
@@ -1070,6 +1080,8 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
         .deferred = deferred ? &*deferred : nullptr,
 #endif
         .blackSkyBackground = blackSkyBackground_,
+        .primaryFrustumClip = primaryClip,
+        .shadowFrustumClip = casters.empty() ? std::nullopt : shadowClip,
     });
 #ifdef ATLANTIS_DEFERRED_FRAME
     if (screenshotOverlay) {
@@ -1926,6 +1938,11 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
                                              activeCam, drawItems, temporal && temporal->composition)
       : std::nullopt;
   auto& captureDepth = (temporal || gi || dof) ? *captureTemporalDepth : *liveView_.depthTexture;
+  const auto captureClip = renderer::cameraViewProjection(camera.value().view, camera.value().projection);
+  const auto primaryClip =
+      temporal ? renderer::temporalFrustumClip(captureClip, static_cast<float>(extent.width),
+                                               static_cast<float>(extent.height))
+               : captureClip;
   const atlantis::renderer::FrameEndStates sceneEnd = renderPipeline_->renderer().drawFrame(
       *commandList.value(), renderer::FrameRenderParams{
       .colorTarget = *target,
@@ -1957,6 +1974,10 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
       .lookLut = lookLut ? &*lookLut : nullptr,
       .depthOfField = dof ? &*dof : nullptr,
       .blackSkyBackground = blackSkyBackground_,
+      .primaryFrustumClip = primaryClip,
+      .shadowFrustumClip = hasDirectionalLight
+                               ? std::optional(renderer::cameraViewProjection(lightSpaceView, lightSpaceProjection))
+                               : std::nullopt,
   });
   if (overlayList) {
     static_cast<void>(drawViewportOverlayInto(*commandList.value(), *target, sceneEnd, ResourceState::TransferSource,

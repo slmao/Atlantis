@@ -3103,6 +3103,64 @@ TEST_CASE("Runtime: a profiled frame carries every Zone-map zone, counter and pa
 
   REQUIRE(app.shutdown() == RuntimeExitReason::Success);
 }
+
+TEST_CASE("Runtime: frustum culling culls off-screen primary renderables while preserving directional shadow casters",
+          "[runtime][gpu][profile][frustum_culling]") {
+  namespace profile = atlantis::profile;
+  BootstrapConfig config = buildSmokeConfig();
+  auto appResult = createRuntimeApplication(config);
+  REQUIRE(appResult.isOk());
+  RuntimeApplication app = std::move(appResult.value());
+  atlantis::runtime::RuntimeControlHost::Options options;
+  options.recordDiagnostics = false;
+  atlantis::runtime::RuntimeControlHost control(atlantis::runtime::RuntimeControlHost::forApplication(app), options);
+
+  const auto frame = [&] {
+    control.beforeFrame();
+    app.runFrame();
+    control.afterFrame();
+    REQUIRE(app.shouldContinue());
+  };
+
+  frame();
+  const auto pose = app.activeCameraPose();
+  REQUIRE(pose.has_value());
+  // Place the camera far behind the origin looking further down -Z so all 6
+  // integrated_showcase_demo renderables are behind the primary near plane
+  // while remaining inside the directional shadow volume.
+  atlantis::connection::ViewportCamera away{pose->worldMatrix, pose->camera.fovYRadians, pose->camera.nearZ,
+                                            pose->camera.farZ};
+  away.worldMatrix = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 2, -500, 1};
+  control.setViewportCamera(away);
+
+  profile::startRecording();
+  const std::uint64_t startFrame = profile::currentFrameId() + 1;
+  for (int i = 0; i < 4; ++i) frame();
+  profile::stopRecording();
+
+  profile::FrameRecord steady;
+  bool found = false;
+  for (std::uint64_t id = startFrame + 1; id < startFrame + 4; ++id) {
+    if (profile::readFrame(id, steady) && steady.presented) {
+      found = true;
+      break;
+    }
+  }
+  REQUIRE(found);
+  const auto counter = [](const profile::FrameRecord& record, const char* name) {
+    return record.counter[profile::internName(name)];
+  };
+  CHECK(counter(steady, "renderables_total") == 6.0);
+  CHECK(counter(steady, "renderables_drawn") == 0.0);
+  CHECK(counter(steady, "renderables_culled") == 6.0);
+  // Directional shadow casters are culled against the shadow frustum only:
+  // all 6 scene renderables still cast shadows (+ sky + output_transform),
+  // while the 6 primary-pass draws are culled.
+  CHECK(counter(steady, "draw_calls") >= 6.0);
+  CHECK(counter(steady, "draw_calls") < 12.0);
+
+  REQUIRE(app.shutdown() == RuntimeExitReason::Success);
+}
 #endif
 
 // ---------------------------------------------------------------------------

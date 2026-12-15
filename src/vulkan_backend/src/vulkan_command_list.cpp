@@ -300,6 +300,7 @@ void VulkanCommandList::beginRendering(atlantis::rhi::RenderTarget& color, atlan
   ATLANTIS_CHECK(cmdBeginRendering_ != nullptr);
   cmdBeginRendering_(commandBuffer_, &renderingInfo);
   renderingActive_ = true;
+  resetPassBindState();
 
   // Pipeline (Section 3/ADR-0025) fixes VK_DYNAMIC_STATE_VIEWPORT/SCISSOR
   // as dynamic state specifically so it survives a resize without
@@ -403,6 +404,7 @@ void VulkanCommandList::beginHdrRendering(atlantis::rhi::HdrColorTarget& color, 
   ATLANTIS_CHECK(cmdBeginRendering_ != nullptr);
   cmdBeginRendering_(commandBuffer_, &renderingInfo);
   renderingActive_ = true;
+  resetPassBindState();
 
   // See beginRendering(RenderTarget&, ...)'s own identical comment
   // above for why this viewport/scissor set is required here.
@@ -452,6 +454,7 @@ void VulkanCommandList::beginRendering(atlantis::rhi::ShadowMap& depth, float de
   ATLANTIS_CHECK(cmdBeginRendering_ != nullptr);
   cmdBeginRendering_(commandBuffer_, &renderingInfo);
   renderingActive_ = true;
+  resetPassBindState();
 
   // See beginRendering(RenderTarget&, ...)'s own identical comment above
   // for why this viewport/scissor set is required here -- sized to the
@@ -475,6 +478,19 @@ void VulkanCommandList::endRendering() {
   cmdEndRendering_(commandBuffer_);
   threeColorRendering_ = false;
   renderingActive_ = false;
+  resetPassBindState();
+}
+
+void VulkanCommandList::resetPassBindState() noexcept {
+  activeVkPipeline_ = VK_NULL_HANDLE;
+  activeVertexBuffer_ = VK_NULL_HANDLE;
+  activeIndexBuffer_ = VK_NULL_HANDLE;
+  activeIndexType_ = VK_INDEX_TYPE_UINT16;
+  hasActiveIndexBuffer_ = false;
+  activeDescriptorSet_ = VK_NULL_HANDLE;
+  activeDescriptorPipelineLayout_ = VK_NULL_HANDLE;
+  descriptorBindRequested_ = false;
+  descriptorWritesDirty_ = false;
 }
 
 void VulkanCommandList::bindPipeline(atlantis::rhi::Pipeline& pipeline) {
@@ -484,9 +500,10 @@ void VulkanCommandList::bindPipeline(atlantis::rhi::Pipeline& pipeline) {
     recordingValid_ = false;
     return;
   }
+  const VkPipeline vkPipeline = vulkanPipeline.vkPipeline();
   auto descriptor = vulkanPipeline.descriptorSet();
   if (isolated()) {
-    const auto it = isolatedSets_.find(vulkanPipeline.vkPipeline());
+    const auto it = isolatedSets_.find(vkPipeline);
     if (it == isolatedSets_.end()) {
       recordingValid_ = false;
       isolatedSet_ = nullptr;
@@ -498,12 +515,22 @@ void VulkanCommandList::bindPipeline(atlantis::rhi::Pipeline& pipeline) {
     recordingValid_ = false;
     return;
   }
-  vkCmdBindPipeline(commandBuffer_, VK_PIPELINE_BIND_POINT_GRAPHICS, vulkanPipeline.vkPipeline());
+  if (!isolated() && vkPipeline == activeVkPipeline_) {
+    return;
+  }
+  vkCmdBindPipeline(commandBuffer_, VK_PIPELINE_BIND_POINT_GRAPHICS, vkPipeline);
   ATL_PROFILE_ADD("pipeline_binds", 1);
+  activeVkPipeline_ = vkPipeline;
   boundPipelineLayout_ = vulkanPipeline.pipelineLayout();
   boundDescriptorSet_ = descriptor;
   boundSampledTextureFirstBinding_ = vulkanPipeline.sampledTextureFirstBinding();
   boundSampledTextureBindingCount_ = vulkanPipeline.sampledTextureBindingCount();
+  // Switching pipelines invalidates pass-scoped descriptor bind tracking
+  // (Vulkan Spec 14.2.2 pipeline layout compatibility).
+  activeDescriptorSet_ = VK_NULL_HANDLE;
+  activeDescriptorPipelineLayout_ = VK_NULL_HANDLE;
+  descriptorBindRequested_ = false;
+  descriptorWritesDirty_ = false;
 }
 
 void VulkanCommandList::setIsolatedUniform(VkBuffer buffer) {
@@ -572,13 +599,32 @@ bool VulkanCommandList::bindIsolatedDrawSet() {
   return true;
 }
 
+bool VulkanCommandList::flushDrawDescriptors() {
+  if (isolated()) return bindIsolatedDrawSet();
+  if (!recordingValid_) return false;
+  if (!descriptorBindRequested_) return true;
+  if (activeDescriptorSet_ != boundDescriptorSet_ ||
+      activeDescriptorPipelineLayout_ != boundPipelineLayout_ ||
+      descriptorWritesDirty_) {
+    vkCmdBindDescriptorSets(commandBuffer_, VK_PIPELINE_BIND_POINT_GRAPHICS, boundPipelineLayout_, 0, 1,
+                            &boundDescriptorSet_, 0, nullptr);
+    ATL_PROFILE_ADD("descriptor_set_binds", 1);
+    activeDescriptorSet_ = boundDescriptorSet_;
+    activeDescriptorPipelineLayout_ = boundPipelineLayout_;
+    descriptorWritesDirty_ = false;
+  }
+  return true;
+}
+
 void VulkanCommandList::bindVertexBuffer(atlantis::rhi::Buffer& buffer) {
   ATLANTIS_CHECK(buffer.purpose() == atlantis::rhi::BufferPurpose::Vertex);
   auto& vulkanBuffer = static_cast<VulkanBuffer&>(buffer);
   const VkBuffer vkBuffer = vulkanBuffer.vkBuffer();
+  if (vkBuffer == activeVertexBuffer_) return;
   const VkDeviceSize offset = 0;
   vkCmdBindVertexBuffers(commandBuffer_, 0, 1, &vkBuffer, &offset);
   ATL_PROFILE_ADD("vertex_buffer_binds", 1);
+  activeVertexBuffer_ = vkBuffer;
 }
 
 void VulkanCommandList::bindIndexBuffer(atlantis::rhi::Buffer& buffer) {
@@ -600,8 +646,13 @@ void VulkanCommandList::bindIndexBuffer(atlantis::rhi::Buffer& buffer) {
       break;
   }
 
-  vkCmdBindIndexBuffer(commandBuffer_, vulkanBuffer.vkBuffer(), 0, vkIndexType);
+  const VkBuffer vkBuffer = vulkanBuffer.vkBuffer();
+  if (hasActiveIndexBuffer_ && vkBuffer == activeIndexBuffer_ && vkIndexType == activeIndexType_) return;
+  vkCmdBindIndexBuffer(commandBuffer_, vkBuffer, 0, vkIndexType);
   ATL_PROFILE_ADD("index_buffer_binds", 1);
+  activeIndexBuffer_ = vkBuffer;
+  activeIndexType_ = vkIndexType;
+  hasActiveIndexBuffer_ = true;
 }
 
 void VulkanCommandList::bindUniformBuffer(atlantis::rhi::Buffer& buffer) {
@@ -642,13 +693,12 @@ void VulkanCommandList::bindUniformBuffer(atlantis::rhi::Buffer& buffer) {
     // vkUpdateDescriptorSets returns void -- no VkResult exists for this
     // call (Plan 0007 Section 10).
     vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
-  ATL_PROFILE_ADD("descriptor_writes", 1);
+    ATL_PROFILE_ADD("descriptor_writes", 1);
     it->second = vkBuffer;
+    descriptorWritesDirty_ = true;
   }
 
-  vkCmdBindDescriptorSets(commandBuffer_, VK_PIPELINE_BIND_POINT_GRAPHICS, boundPipelineLayout_, 0, 1,
-                           &boundDescriptorSet_, 0, nullptr);
-  ATL_PROFILE_ADD("descriptor_set_binds", 1);
+  descriptorBindRequested_ = true;
 }
 
 void VulkanCommandList::bindTexture(std::uint32_t binding, const atlantis::rhi::SampledTexture& texture,
@@ -694,20 +744,13 @@ void VulkanCommandList::bindTexture(std::uint32_t binding, const atlantis::rhi::
     write.pImageInfo = &imageInfo;
 
     vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
-  ATL_PROFILE_ADD("descriptor_writes", 1);
+    ATL_PROFILE_ADD("descriptor_writes", 1);
     memo.colorSource = &vulkanTexture;
     memo.sampler = &vulkanSampler;
+    descriptorWritesDirty_ = true;
   }
 
-  // Renderer calls this immediately after bindUniformBuffer() (Spec
-  // 0016/D3), which has already re-issued vkCmdBindDescriptorSets() for
-  // this same set earlier in this draw item -- re-issuing it again here
-  // is what actually makes this write visible to the upcoming draw call;
-  // it is not merely redundant with bindUniformBuffer()'s own call, since
-  // that earlier call could not have known about this write yet.
-  vkCmdBindDescriptorSets(commandBuffer_, VK_PIPELINE_BIND_POINT_GRAPHICS, boundPipelineLayout_, 0, 1,
-                           &boundDescriptorSet_, 0, nullptr);
-  ATL_PROFILE_ADD("descriptor_set_binds", 1);
+  descriptorBindRequested_ = true;
 }
 
 // Plan 0024 Milestone 2 (ADR-0068 D-10): used only by the output-
@@ -751,9 +794,8 @@ void VulkanCommandList::bindTexture(std::uint32_t binding, const atlantis::rhi::
 
   vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
   ATL_PROFILE_ADD("descriptor_writes", 1);
-  vkCmdBindDescriptorSets(commandBuffer_, VK_PIPELINE_BIND_POINT_GRAPHICS, boundPipelineLayout_, 0, 1,
-                           &boundDescriptorSet_, 0, nullptr);
-  ATL_PROFILE_ADD("descriptor_set_binds", 1);
+  descriptorWritesDirty_ = true;
+  descriptorBindRequested_ = true;
 }
 
 void VulkanCommandList::bindDepthTexture(std::uint32_t binding, const atlantis::rhi::Texture& texture,
@@ -789,9 +831,8 @@ void VulkanCommandList::bindDepthTexture(std::uint32_t binding, const atlantis::
 
   vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
   ATL_PROFILE_ADD("descriptor_writes", 1);
-  vkCmdBindDescriptorSets(commandBuffer_, VK_PIPELINE_BIND_POINT_GRAPHICS, boundPipelineLayout_, 0, 1,
-                           &boundDescriptorSet_, 0, nullptr);
-  ATL_PROFILE_ADD("descriptor_set_binds", 1);
+  descriptorWritesDirty_ = true;
+  descriptorBindRequested_ = true;
 }
 
 // Plan 0027 Milestone 2 (ADR-0072 D-4/D-7): memoized, like
@@ -840,17 +881,13 @@ void VulkanCommandList::bindTexture(std::uint32_t binding, const atlantis::rhi::
     write.pImageInfo = &imageInfo;
 
     vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
-  ATL_PROFILE_ADD("descriptor_writes", 1);
+    ATL_PROFILE_ADD("descriptor_writes", 1);
     memo.shadowMap = &vulkanShadowMap;
     memo.sampler = &vulkanSampler;
+    descriptorWritesDirty_ = true;
   }
 
-  // See bindTexture(SampledTexture&, ...)'s own identical comment above
-  // for why this re-issue is required, not merely redundant with
-  // bindUniformBuffer()'s own earlier call.
-  vkCmdBindDescriptorSets(commandBuffer_, VK_PIPELINE_BIND_POINT_GRAPHICS, boundPipelineLayout_, 0, 1,
-                           &boundDescriptorSet_, 0, nullptr);
-  ATL_PROFILE_ADD("descriptor_set_binds", 1);
+  descriptorBindRequested_ = true;
 }
 
 void VulkanCommandList::pushConstant(const void* data, std::size_t sizeBytes) {
@@ -867,7 +904,7 @@ void VulkanCommandList::pushConstant(const void* data, std::size_t sizeBytes) {
 }
 
 void VulkanCommandList::drawIndexed(std::uint32_t indexCount) {
-  if (!bindIsolatedDrawSet()) return;
+  if (!flushDrawDescriptors()) return;
   vkCmdDrawIndexed(commandBuffer_, indexCount, 1, 0, 0, 0);
   ATL_PROFILE_ADD("draw_calls", 1);
   ATL_PROFILE_ADD("triangles", indexCount / 3);
@@ -876,7 +913,7 @@ void VulkanCommandList::drawIndexed(std::uint32_t indexCount) {
 // Plan 0056 P4 (ADR-0108 D3, J2): the ranged draw. drawIndexed(indexCount)
 // above is this with firstIndex = 0, vertexOffset = 0.
 void VulkanCommandList::drawIndexed(std::uint32_t indexCount, std::uint32_t firstIndex, std::int32_t vertexOffset) {
-  if (!bindIsolatedDrawSet()) return;
+  if (!flushDrawDescriptors()) return;
   vkCmdDrawIndexed(commandBuffer_, indexCount, 1, firstIndex, vertexOffset, 0);
   ATL_PROFILE_ADD("draw_calls", 1);
   ATL_PROFILE_ADD("triangles", indexCount / 3);
@@ -949,10 +986,9 @@ void VulkanCommandList::bindTexture(std::uint32_t binding, const atlantis::rhi::
     ATL_PROFILE_ADD("descriptor_writes", 1);
     memo.colorSource = offscreen;
     memo.sampler = &vulkanSampler;
+    descriptorWritesDirty_ = true;
   }
-  vkCmdBindDescriptorSets(commandBuffer_, VK_PIPELINE_BIND_POINT_GRAPHICS, boundPipelineLayout_, 0, 1,
-                           &boundDescriptorSet_, 0, nullptr);
-  ATL_PROFILE_ADD("descriptor_set_binds", 1);
+  descriptorBindRequested_ = true;
 }
 
 void VulkanCommandList::copyRenderTargetToBuffer(atlantis::rhi::RenderTarget& source,

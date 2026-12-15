@@ -13,6 +13,7 @@
 #include <atlantis/renderer/renderer.h>
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -132,6 +133,46 @@ TEST_CASE("computeDrawOrder(): a blended item with no camera position trips the 
   CHECK(handler.failures == 1);
   // Handled without aborting: every index still appears exactly once.
   CHECK(order == Order{1, 0, 2});
+}
+
+TEST_CASE("computeDrawOrder(): sorts visible non-blended items by Opaque-before-Mask and first-seen state ranks",
+          "[renderer][draw_order][state_sort]") {
+  const std::vector<DrawSortInput> items{
+      {.blended = false, .visible = true, .alphaMasked = true, .pipelineRank = 0, .materialRank = 0, .meshRank = 0},
+      {.blended = false, .visible = true, .alphaMasked = false, .pipelineRank = 1, .materialRank = 1, .meshRank = 1},
+      {.blended = false, .visible = false, .alphaMasked = false, .pipelineRank = 0, .materialRank = 0, .meshRank = 0},
+      {.blended = true, .worldSortPoint = {0, 0, -2}, .visible = true},
+      {.blended = false, .visible = true, .alphaMasked = false, .pipelineRank = 0, .materialRank = 2, .meshRank = 1},
+      {.blended = false, .visible = true, .alphaMasked = false, .pipelineRank = 1, .materialRank = 1, .meshRank = 0},
+      {.blended = true, .worldSortPoint = {0, 0, -9}, .visible = true},
+      {.blended = true, .worldSortPoint = {0, 0, -50}, .visible = false},
+      {.blended = false, .visible = true, .alphaMasked = false, .pipelineRank = 1, .materialRank = 1, .meshRank = 1},
+  };
+  // Opaque (alphaMasked=false):
+  //   index 4: (pipe 0, mat 2, mesh 1)
+  //   index 5: (pipe 1, mat 1, mesh 0)
+  //   index 1: (pipe 1, mat 1, mesh 1)
+  //   index 8: (pipe 1, mat 1, mesh 1)  -- stable tie after 1
+  // Mask (alphaMasked=true):
+  //   index 0: (pipe 0, mat 0, mesh 0)
+  // Blend (farthest first):
+  //   index 6 (z -9), index 3 (z -2)
+  // Culled indices 2 and 7 omitted.
+  CHECK(computeDrawOrder(items, kCameraAtOrigin) == Order{4, 5, 1, 8, 0, 6, 3});
+}
+
+TEST_CASE("computeShadowCasterOrder(): omits invisible casters and groups by meshRank stably",
+          "[renderer][draw_order][shadow]") {
+  using atlantis::renderer::computeShadowCasterOrder;
+  using atlantis::renderer::ShadowCasterSortInput;
+  const std::vector<ShadowCasterSortInput> casters{
+      {.visible = true, .meshRank = 1},
+      {.visible = false, .meshRank = 0},
+      {.visible = true, .meshRank = 0},
+      {.visible = true, .meshRank = 1},
+      {.visible = true, .meshRank = 0},
+  };
+  CHECK(computeShadowCasterOrder(casters) == Order{2, 4, 0, 3});
 }
 
 // ---------------------------------------------------------------------------
@@ -396,4 +437,84 @@ TEST_CASE("drawFrame(): returns its colour target's and depth's end states", "[r
     CHECK(end.color == finalColorState);
     CHECK(end.depth == atlantis::rhi::ResourceState::DepthAttachmentReadWrite);
   }
+}
+
+TEST_CASE("drawFrame(): groups non-blended draws deterministically by Opaque-then-Mask, material, and mesh, and culls primary and shadow independently",
+          "[renderer][draw_order][frustum_culling][state_sort]") {
+  const atlantis::renderer::MeshLocalBounds unitBox{{-1.0f, -1.0f, -1.0f}, {1.0f, 1.0f, 1.0f}};
+  const Mesh meshA(std::make_unique<FakeBuffer>(atlantis::rhi::BufferPurpose::Vertex, 0),
+                   std::make_unique<FakeBuffer>(atlantis::rhi::BufferPurpose::Index, 0), 3, {0, 0, 0}, unitBox);
+  const Mesh meshB(std::make_unique<FakeBuffer>(atlantis::rhi::BufferPurpose::Vertex, 0),
+                   std::make_unique<FakeBuffer>(atlantis::rhi::BufferPurpose::Index, 0), 3, {0, 0, 0}, unitBox);
+  const Material opaqueA = fakePbrMaterial(MaterialAlphaMode::Opaque);
+  const Material opaqueB = fakePbrMaterial(MaterialAlphaMode::Opaque);
+  const Material maskMat = fakePbrMaterial(MaterialAlphaMode::Mask);
+
+  // 90 deg perspective looking down -Z (near 1, far 50).
+  const std::array<float, 16> primaryClip{1, 0, 0, 0, 0, -1, 0, 0, 0, 0, -50.0f / 49.0f, -1, 0, 0, -50.0f / 49.0f, 0};
+  // Orthographic shadow volume covering x/y in [-20, 20], z in [-50, 50] (includes behind-camera casters).
+  const std::array<float, 16> shadowClip{1.0f / 20.0f, 0, 0, 0, 0, -1.0f / 20.0f, 0, 0,
+                                         0, 0, -1.0f / 100.0f, 0, 0, 0, 0.5f, 1.0f};
+
+  // Use y as an item ID tag (all y values stay well inside [-2, 2] at z = -10).
+  auto tagged = [](float id, float x, float z) {
+    auto m = translation(x, id * 0.01f, z);
+    m[13] = id * 0.01f;
+    return m;
+  };
+  const std::vector<DrawItem> drawItems{
+      {.mesh = &meshB, .material = &maskMat, .objectToWorld = tagged(1, 0, -10)},   // visible mask
+      {.mesh = &meshB, .material = &opaqueA, .objectToWorld = tagged(2, 0, -10)},   // visible opaqueA / meshB
+      {.mesh = &meshA, .material = &opaqueB, .objectToWorld = tagged(3, 0, -10)},   // visible opaqueB / meshA
+      {.mesh = &meshA, .material = &opaqueA, .objectToWorld = tagged(4, 0, -10)},   // visible opaqueA / meshA
+      {.mesh = &meshA, .material = &opaqueA, .objectToWorld = tagged(5, 0, 10)},    // behind primary camera, INSIDE shadow
+      {.mesh = &meshB, .material = &opaqueB, .objectToWorld = tagged(6, 0, -200)},  // outside BOTH primary and shadow
+  };
+
+  FakeCommandList commandList;
+  FrameResources resources;
+  Renderer renderer;
+  const atlantis::renderer::FrameEndStates end = renderer.drawFrame(commandList, atlantis::renderer::FrameRenderParams{
+      .colorTarget = resources.colorTarget,
+      .depthTarget = resources.depthTarget,
+      .cameraUniformBuffer = resources.cameraBuffer,
+      .drawItems = drawItems,
+      .finalColorState = atlantis::rhi::ResourceState::PresentSource,
+      .hdrColorTarget = resources.hdrColorTarget,
+      .fullscreenTriangleVertexBuffer = resources.fullscreenVertexBuffer,
+      .fullscreenTriangleIndexBuffer = resources.fullscreenIndexBuffer,
+      .outputTransformPipeline = resources.outputTransformPipeline,
+      .outputTransformSampler = resources.outputTransformSampler,
+      .shadowMap = resources.shadowMap,
+      .shadowMapSampler = resources.shadowMapSampler,
+      .shadowCastPipeline = resources.shadowCastPipeline,
+      .shadowLightSpaceBuffer = resources.shadowLightSpaceBuffer,
+      .shadowCasterDrawItems = drawItems,
+      .cameraWorldPosition = kCameraAtOrigin,
+      .primaryFrustumClip = primaryClip,
+      .shadowFrustumClip = shadowClip,
+  });
+
+  CHECK(end.stats.primaryDrawn == 4U);
+  CHECK(end.stats.primaryCulled == 2U);
+  CHECK(end.stats.shadowCasterDrawn == 5U);
+  CHECK(end.stats.shadowCasterCulled == 1U);
+
+  auto extractIds = [&](std::size_t payloadBytes) {
+    std::vector<int> ids;
+    for (const auto& data : commandList.pushConstantData) {
+      if (data.size() != payloadBytes) continue;
+      float m[16];
+      std::memcpy(m, data.data(), sizeof(m));
+      ids.push_back(static_cast<int>(std::lround(m[13] * 100.0f)));
+    }
+    return ids;
+  };
+
+  // Primary: Opaque first (opaqueA seen before opaqueB; within opaqueA, meshB (rank 0) before meshA (rank 1)),
+  // then Mask (id 1). Items 5 and 6 culled.
+  CHECK(extractIds(kPbrPayloadBytes) == std::vector<int>{2, 4, 3, 1});
+  // Shadow: items 1..5 visible (item 5 behind camera STILL casts shadow!), item 6 culled.
+  // First-seen mesh order: meshB (rank 0: ids 1, 2), then meshA (rank 1: ids 3, 4, 5).
+  CHECK(extractIds(kShadowPayloadBytes) == std::vector<int>{1, 2, 3, 4, 5});
 }

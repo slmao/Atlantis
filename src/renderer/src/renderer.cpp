@@ -8,11 +8,13 @@
 #include <cmath>
 #include <cstdint>
 #include <numeric>
+#include <unordered_map>
 #include <vector>
 
 #include <atlantis/assert.h>
 #include <atlantis/render_graph/execution.h>
 #include <atlantis/renderer/draw_order.h>
+#include <atlantis/renderer/frustum_culling.h>
 
 #include "exposure.h"
 #include "pbr_anisotropic_push_constants.h"
@@ -92,21 +94,7 @@ ShadowMatrix multiplyShadowMatrix(const ShadowMatrix& a, const ShadowMatrix& b) 
 }
 
 bool canIntersectFace(const MeshLocalBounds& bounds, const ShadowMatrix& clip) {
-  constexpr std::array<std::array<float, 4>, 6> kClipPlanes{{
-      {1, 0, 0, 1}, {-1, 0, 0, 1}, {0, 1, 0, 1}, {0, -1, 0, 1}, {0, 0, 1, 0}, {0, 0, -1, 1},
-  }};
-  for (const auto& plane : kClipPlanes) {
-    std::array<float, 4> localPlane{};
-    for (std::size_t i = 0; i < 4; ++i) {
-      localPlane[i] = std::inner_product(plane.begin(), plane.end(), clip.begin() + i * 4, 0.0f);
-    }
-    float support = localPlane[3];
-    for (std::size_t i = 0; i < 3; ++i) {
-      support += localPlane[i] * (localPlane[i] < 0.0f ? bounds.minimum[i] : bounds.maximum[i]);
-    }
-    if (support < -0.0001f) return false;
-  }
-  return true;
+  return overlapsClipBox(clip, bounds);
 }
 
 void drawLocalShadow(const LocalShadowInput& light, rhi::CommandList& cmd) {
@@ -203,18 +191,91 @@ constexpr atlantis::rhi::ClearColorValue kBackgroundClearColor{0.05f, 0.05f, 0.0
           m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14]};
 }
 
-// Plan 0042 Milestone 3 (Plan 0042 P3): the projection of drawItems that
-// computeDrawOrder() sorts. The sort point is only computed for blended
-// items -- nothing else reads it.
-[[nodiscard]] std::vector<std::uint32_t> drawOrderFor(std::span<const DrawItem> drawItems,
-                                                      const std::optional<std::array<float, 3>>& cameraWorldPosition) {
+template <class Key>
+[[nodiscard]] std::uint32_t firstSeenRank(std::unordered_map<const Key*, std::uint32_t>& ranks, const Key* key) {
+  const auto [it, inserted] = ranks.try_emplace(key, static_cast<std::uint32_t>(ranks.size()));
+  return it->second;
+}
+
+[[nodiscard]] const rhi::Pipeline* effectivePrimaryPipeline(
+    std::size_t index, const DrawItem& item, const LocalShadowInput* localShadow, const PlanarReflectionInput* planar,
+    const AmbientOcclusionInput* ambientOcclusion, const ScreenSpaceDiffuseGiInput* diffuseGi,
+    const DeferredFrameInput* opaqueProbe) noexcept {
+  if (opaqueProbe != nullptr) return &item.material->pipeline();
+  if (diffuseGi != nullptr) {
+    return index < diffuseGi->materialPipelines.size() ? diffuseGi->materialPipelines[index] : nullptr;
+  }
+  const bool receivesPlanar = planar != nullptr && item.planarReceiver;
+  const bool receivesLocalShadow = localShadow != nullptr && !receivesPlanar && item.localShadowPipeline != nullptr;
+  const rhi::Pipeline* pipeline = receivesPlanar ? &planar->receiverPipeline
+                                                 : receivesLocalShadow ? item.localShadowPipeline
+                                                                       : &item.material->pipeline();
+  if (ambientOcclusion != nullptr && !receivesPlanar && index < ambientOcclusion->receivers.size() &&
+      ambientOcclusion->receivers[index].pipeline != nullptr) {
+    pipeline = ambientOcclusion->receivers[index].pipeline;
+  }
+  return pipeline;
+}
+
+// Plan 0042 Milestone 3 (Plan 0042 P3), extended by Spec 0198 / ADR 0239 D1-D2:
+// conservative primary-view frustum culling and deterministic first-seen ordinal
+// state sorting of non-blended draws, preserving original drawItems indices and
+// back-to-front Blend order.
+[[nodiscard]] std::vector<std::uint32_t> drawOrderFor(
+    std::span<const DrawItem> drawItems, const std::optional<std::array<float, 3>>& cameraWorldPosition,
+    const std::optional<std::array<float, 16>>& primaryFrustumClip, const LocalShadowInput* localShadow,
+    const PlanarReflectionInput* planar, const AmbientOcclusionInput* ambientOcclusion,
+    const ScreenSpaceDiffuseGiInput* diffuseGi, const DeferredFrameInput* opaqueProbe, FrameDrawStats& stats) {
   std::vector<DrawSortInput> sortInputs(drawItems.size());
+  std::unordered_map<const rhi::Pipeline*, std::uint32_t> pipelineRanks;
+  std::unordered_map<const Material*, std::uint32_t> materialRanks;
+  std::unordered_map<const Mesh*, std::uint32_t> meshRanks;
   for (std::size_t i = 0; i < drawItems.size(); ++i) {
-    if (!isBlended(drawItems[i])) continue;
-    sortInputs[i].blended = true;
-    sortInputs[i].worldSortPoint = transformPoint(drawItems[i].objectToWorld, drawItems[i].mesh->localBoundsCentre());
+    const DrawItem& item = drawItems[i];
+    if (primaryFrustumClip.has_value() && !overlapsViewFrustum(*primaryFrustumClip, item)) {
+      sortInputs[i].visible = false;
+      ++stats.primaryCulled;
+      continue;
+    }
+    ++stats.primaryDrawn;
+    if (isBlended(item)) {
+      sortInputs[i].blended = true;
+      sortInputs[i].worldSortPoint = transformPoint(item.objectToWorld, item.mesh->localBoundsCentre());
+      continue;
+    }
+    sortInputs[i].alphaMasked = item.material->alphaMode() == MaterialAlphaMode::Mask;
+    const rhi::Pipeline* pipeline =
+        effectivePrimaryPipeline(i, item, localShadow, planar, ambientOcclusion, diffuseGi, opaqueProbe);
+    sortInputs[i].pipelineRank = firstSeenRank(pipelineRanks, pipeline);
+    sortInputs[i].materialRank = firstSeenRank(materialRanks, item.material);
+    sortInputs[i].meshRank = firstSeenRank(meshRanks, item.mesh);
   }
   return computeDrawOrder(sortInputs, cameraWorldPosition);
+}
+
+// Spec 0198 / ADR 0239 D1-D2: independent directional shadow-caster culling
+// (never culled against the primary camera frustum) and first-seen mesh grouping.
+[[nodiscard]] std::vector<std::uint32_t> shadowCasterOrderFor(
+    std::span<const DrawItem> shadowCasterDrawItems, const std::optional<std::array<float, 16>>& shadowFrustumClip,
+    FrameDrawStats& stats) {
+  std::vector<ShadowCasterSortInput> sortInputs(shadowCasterDrawItems.size());
+  std::unordered_map<const Mesh*, std::uint32_t> meshRanks;
+  for (std::size_t i = 0; i < shadowCasterDrawItems.size(); ++i) {
+    const DrawItem& item = shadowCasterDrawItems[i];
+    // Plan 0042 Milestone 3 (Spec 0042 R8): a blended surface casts no shadow.
+    if (isBlended(item)) {
+      sortInputs[i].visible = false;
+      continue;
+    }
+    if (shadowFrustumClip.has_value() && !overlapsViewFrustum(*shadowFrustumClip, item)) {
+      sortInputs[i].visible = false;
+      ++stats.shadowCasterCulled;
+      continue;
+    }
+    ++stats.shadowCasterDrawn;
+    sortInputs[i].meshRank = firstSeenRank(meshRanks, item.mesh);
+  }
+  return computeShadowCasterOrder(sortInputs);
 }
 
 enum class DrawView { Main, MainWithPlanar, Reflected, DeferredPassthrough };
@@ -485,7 +546,12 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
                         "BloomInput::targets' extent must equal the HdrColorTarget's extent");
   }
   const bool bloomOn = bloom != nullptr && bloom->strength > 0.0f;
-  std::vector<std::uint32_t> drawOrder = drawOrderFor(drawItems, cameraWorldPosition);
+  FrameDrawStats drawStats{};
+  std::vector<std::uint32_t> drawOrder =
+      drawOrderFor(drawItems, cameraWorldPosition, params.primaryFrustumClip, localShadow, planar, ambientOcclusion,
+                   diffuseGi, opaqueProbe, drawStats);
+  std::vector<std::uint32_t> shadowOrder =
+      shadowCasterOrderFor(shadowCasterDrawItems, params.shadowFrustumClip, drawStats);
 
   atlantis::render_graph::RenderGraphBuilder builder;
   // Plan 0024 Milestone 5 (ADR-0068 D-1/D-3): the existing single "draw"
@@ -512,12 +578,11 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   const auto shadowPass = builder.declarePass("shadow");
   builder.writes(shadowPass, shadowMapResource, atlantis::rhi::ResourceState::DepthAttachmentReadWrite);
   builder.setExecute(shadowPass, [&shadowCastPipeline, &shadowLightSpaceBuffer,
-                                  shadowCasterDrawItems](atlantis::rhi::CommandList& cmd) {
+                                  shadowCasterDrawItems, &shadowOrder](atlantis::rhi::CommandList& cmd) {
     cmd.bindPipeline(shadowCastPipeline);
     cmd.bindUniformBuffer(shadowLightSpaceBuffer);
-    for (const DrawItem& item : shadowCasterDrawItems) {
-      // Plan 0042 Milestone 3 (Spec 0042 R8): a blended surface casts no shadow.
-      if (isBlended(item)) continue;
+    for (const std::uint32_t index : shadowOrder) {
+      const DrawItem& item = shadowCasterDrawItems[index];
       cmd.bindVertexBuffer(item.mesh->vertexBuffer());
       cmd.bindIndexBuffer(item.mesh->indexBuffer());
       cmd.pushConstant(item.objectToWorld.data(), item.objectToWorld.size() * sizeof(float));
@@ -1208,7 +1273,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   // the depth Texture.
   const std::vector<atlantis::rhi::ResourceState> endStates =
       atlantis::render_graph::execute(compileResult.value(), bindings, commandList);
-  return FrameEndStates{.color = endStates[2], .depth = endStates[1]};
+  return FrameEndStates{.color = endStates[2], .depth = endStates[1], .stats = drawStats};
 }
 
 FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, atlantis::rhi::RenderTarget& colorTarget,

@@ -930,6 +930,12 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
                             1.0f / static_cast<float>(input.extent.height)}};
   }
 
+  const auto unjitteredClip = cameraViewProjection(out.unjitteredCamera.view, out.unjitteredCamera.projection);
+  out.primaryFrustumClip = out.temporal
+                               ? temporalFrustumClip(unjitteredClip, static_cast<float>(input.extent.width),
+                                                     static_cast<float>(input.extent.height))
+                               : unjitteredClip;
+
   return out;
 }
 
@@ -987,6 +993,8 @@ FrameEndStates SceneRenderPipeline::recordLiveView(SceneRenderView& view, const 
       .deferred = deferredInput,
       .blackSkyBackground = bindings.blackSkyBackground,
       .opaqueOnly = bindings.opaqueOnly,
+      .primaryFrustumClip = prepared.primaryFrustumClip,
+      .shadowFrustumClip = bindings.shadowFrustumClip,
   });
 }
 

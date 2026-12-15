@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <tuple>
 
 #include <atlantis/assert.h>
 
@@ -13,12 +14,24 @@ std::vector<std::uint32_t> computeDrawOrder(std::span<const DrawSortInput> items
   order.reserve(items.size());
   std::vector<std::uint32_t> blended;
   for (std::size_t i = 0; i < items.size(); ++i) {
+    if (!items[i].visible) continue;
     if (items[i].blended) {
       blended.push_back(static_cast<std::uint32_t>(i));
     } else {
       order.push_back(static_cast<std::uint32_t>(i));
     }
   }
+
+  // Spec 0198 / ADR 0239 D2: deterministic, ASLR-independent state sorting for
+  // visible non-blended draws: Opaque before Mask, then first-seen pipeline,
+  // material, and mesh ordinals, stably preserving caller order within ties.
+  std::stable_sort(order.begin(), order.end(), [&](std::uint32_t lhs, std::uint32_t rhs) {
+    const DrawSortInput& a = items[lhs];
+    const DrawSortInput& b = items[rhs];
+    return std::tie(a.alphaMasked, a.pipelineRank, a.materialRank, a.meshRank) <
+           std::tie(b.alphaMasked, b.pipelineRank, b.materialRank, b.meshRank);
+  });
+
   if (blended.empty()) return order;
 
   if (!cameraWorldPosition.has_value()) {
@@ -38,6 +51,18 @@ std::vector<std::uint32_t> computeDrawOrder(std::span<const DrawSortInput> items
     });
   }
   order.insert(order.end(), blended.begin(), blended.end());
+  return order;
+}
+
+std::vector<std::uint32_t> computeShadowCasterOrder(std::span<const ShadowCasterSortInput> items) {
+  std::vector<std::uint32_t> order;
+  order.reserve(items.size());
+  for (std::size_t i = 0; i < items.size(); ++i) {
+    if (items[i].visible) order.push_back(static_cast<std::uint32_t>(i));
+  }
+  std::stable_sort(order.begin(), order.end(), [&](std::uint32_t lhs, std::uint32_t rhs) {
+    return items[lhs].meshRank < items[rhs].meshRank;
+  });
   return order;
 }
 

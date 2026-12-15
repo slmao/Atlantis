@@ -22,6 +22,15 @@
 
 namespace atlantis::renderer {
 
+// Spec 0198 / ADR 0239 D1: per-frame primary and directional-shadow visibility counts
+// reported by Renderer::drawFrame().
+struct FrameDrawStats {
+  std::uint32_t primaryDrawn = 0;
+  std::uint32_t primaryCulled = 0;
+  std::uint32_t shadowCasterDrawn = 0;
+  std::uint32_t shadowCasterCulled = 0;
+};
+
 // Plan 0066 P3 (ADR-0133 D3, extending ADR-0022): the states drawFrame() left
 // its colour target and its depth Texture in, as its execute() reported them.
 // A later graph that continues either (the Viewport overlay) binds it with
@@ -29,6 +38,7 @@ namespace atlantis::renderer {
 struct FrameEndStates {
   atlantis::rhi::ResourceState color = atlantis::rhi::ResourceState::Undefined;
   atlantis::rhi::ResourceState depth = atlantis::rhi::ResourceState::Undefined;
+  FrameDrawStats stats{};
 };
 
 inline constexpr std::uint32_t kLocalShadowTileSize = 512;
@@ -192,6 +202,11 @@ struct FrameRenderParams {
   bool blackSkyBackground = false;
   // Opaque-only Forward draw (used by the ADR 0222 opaque probe comparison).
   bool opaqueOnly = false;
+  // Spec 0198 / ADR 0239 D1: optional column-major world-to-clip matrices (Vulkan [0, 1] Z)
+  // for conservative primary-view and directional-shadow frustum culling. Omitting either
+  // preserves unculled submission for legacy callers.
+  std::optional<std::array<float, 16>> primaryFrustumClip = std::nullopt;
+  std::optional<std::array<float, 16>> shadowFrustumClip = std::nullopt;
 };
 
 [[nodiscard]] bool intersectsPointLightRange(const DrawItem& item, const std::array<float, 3>& position,

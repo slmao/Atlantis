@@ -1,3 +1,4 @@
+#include <atlantis/renderer/frustum_culling.h>
 #include <atlantis/renderer/planar_reflection.h>
 
 #include <algorithm>
@@ -191,18 +192,7 @@ std::array<float, 16> cameraViewProjection(const std::array<float, 16>& view,
 
 bool overlapsPlanarFrustum(const std::array<float, 16>& clip, const std::array<float, 16>& world,
                            const std::array<float, 3>& minimum, const std::array<float, 3>& maximum) noexcept {
-  const Mat4 m = multiply(clip, world);
-  constexpr std::array<Vec4, 6> planes{{{1, 0, 0, 1}, {-1, 0, 0, 1}, {0, 1, 0, 1},
-                                        {0, -1, 0, 1}, {0, 0, 1, 0}, {0, 0, -1, 1}}};
-  for (const Vec4& plane : planes) {
-    float support = std::inner_product(plane.begin(), plane.end(), m.begin() + 12, 0.0f);
-    for (int axis = 0; axis < 3; ++axis) {
-      const float coefficient = std::inner_product(plane.begin(), plane.end(), m.begin() + axis * 4, 0.0f);
-      support += coefficient * (coefficient < 0.0f ? minimum[axis] : maximum[axis]);
-    }
-    if (support < -0.0001f) return false;
-  }
-  return true;
+  return overlapsViewFrustum(clip, world, minimum, maximum);
 }
 
 }  // namespace atlantis::renderer
