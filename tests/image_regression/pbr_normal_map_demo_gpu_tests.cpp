@@ -9,6 +9,8 @@
 #include <atlantis/runtime/bootstrap_config.h>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <utility>
 
 #include <array>
 #include <cstddef>
@@ -380,4 +382,39 @@ TEST_CASE("Height fog (Plan 0043 P9): pbr_ibl_normal_map fogs its surfaces, and 
   atlantis::image_regression::checkSaturatedFogDifferential(
       fixture, [](auto& f) { return renderPbrNormalMapDemoFrame(f); }, "materials/pbr_normal_mapped.material.txt");
   REQUIRE(fixture.device->waitIdle().isOk());
+}
+
+TEST_CASE("Masked normal mirroring responds only to reversed winding under direct and IBL lighting",
+          "[image_regression][gpu][pbr_normal_map][backface]") {
+  using namespace atlantis::asset_system;
+  const bool ibl = GENERATE(false, true);
+  CAPTURE(ibl);
+  auto render = [ibl](MirrorBackfaceSwitch mode) {
+    auto result = ibl ? setUpFixture()
+                      : setUpPbrNormalMapDemoFixture(buildDirectLitConfig(), ATLANTIS_pbr_normal_mapped_control_ARTIFACT_PATH,
+                                                    ATLANTIS_pbr_normal_mapped_control_METADATA_PATH);
+    REQUIRE(result.isOk());
+    auto& fixture = result.value();
+    AssetId sphere = 0;
+    for (auto& [id, data] : fixture.materialDataMap) {
+      if (!data.normalMapTexture) continue;
+      sphere = id;
+      data.alphaMode = MaterialAlphaMode::Mask;
+      data.alphaCutoff = 0.5f;
+      data.mirrorBackfaceNormal = mode;
+    }
+    REQUIRE(sphere != 0);
+    auto ordinary = renderPbrNormalMapDemoFrame(fixture);
+    REQUIRE(ordinary.isOk());
+    REQUIRE(fixture.materialResourceMap.at(sphere)->mirrorBackfaceNormal() == (mode == MirrorBackfaceSwitch::On));
+    fixture.reflectSphereX = true;
+    auto reflected = renderPbrNormalMapDemoFrame(fixture);
+    REQUIRE(reflected.isOk());
+    REQUIRE(fixture.device->waitIdle().isOk());
+    return std::pair{ordinary.value().rgba8, reflected.value().rgba8};
+  };
+  const auto off = render(MirrorBackfaceSwitch::Off);
+  const auto on = render(MirrorBackfaceSwitch::On);
+  CHECK((off.first == on.first));
+  CHECK((off.second != on.second));
 }

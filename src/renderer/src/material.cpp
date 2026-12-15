@@ -14,7 +14,7 @@ Material::Material(std::unique_ptr<atlantis::rhi::Pipeline> pipeline, MaterialPu
                     MaterialAlphaMode alphaMode, float alphaCutoff,
                     const atlantis::rhi::SampledTexture* emissiveTexture,
                     const atlantis::rhi::SampledTexture* metallicRoughnessMap,
-                    const atlantis::rhi::SampledTexture* occlusionMap) noexcept
+                    const atlantis::rhi::SampledTexture* occlusionMap, bool mirrorBackfaceNormal) noexcept
     : pipeline_(std::move(pipeline)),
       sampledTexture_(sampledTexture),
       sampler_(sampler),
@@ -33,7 +33,14 @@ Material::Material(std::unique_ptr<atlantis::rhi::Pipeline> pipeline, MaterialPu
       emissiveFactor_(emissiveFactor),
       alphaMode_(alphaMode),
       alphaCutoff_(alphaCutoff),
-      emissiveTexture_(emissiveTexture), metallicRoughnessMap_(metallicRoughnessMap), occlusionMap_(occlusionMap) {
+      emissiveTexture_(emissiveTexture), metallicRoughnessMap_(metallicRoughnessMap), occlusionMap_(occlusionMap),
+      mirrorBackfaceNormal_(mirrorBackfaceNormal) {
+  ATLANTIS_CHECK(!mirrorBackfaceNormal_ ||
+                 (pushConstantLayout_ == MaterialPushConstantLayout::PbrDirectLit &&
+                  alphaMode_ == MaterialAlphaMode::Mask && normalMapTexture_ && !metallicRoughnessMap_ &&
+                  !occlusionMap_ && clearcoatFactor_ == 0 && clearcoatRoughness_ == 0 &&
+                  sheenColor_ == std::array<float, 3>{} && sheenRoughness_ == 0 &&
+                  anisotropyFactor_ == 0 && anisotropyRotation_ == 0));
   ATLANTIS_CHECK(!occlusionMap || (environmentBinding_ == MaterialEnvironmentBinding::Ibl &&
                  pushConstantLayout_ == MaterialPushConstantLayout::PbrDirectLit &&
                  alphaMode_ == MaterialAlphaMode::Opaque && sampledTexture_));
@@ -78,7 +85,7 @@ atlantis::Result<Material, CreateMaterialError> createMaterial(
     std::array<float, 3> emissiveFactor, MaterialAlphaMode alphaMode, float alphaCutoff,
     const atlantis::rhi::SampledTexture* emissiveTexture,
     const atlantis::rhi::SampledTexture* metallicRoughnessMap,
-                    const atlantis::rhi::SampledTexture* occlusionMap) {
+                    const atlantis::rhi::SampledTexture* occlusionMap, bool mirrorBackfaceNormal) {
   using ResultT = atlantis::Result<Material, CreateMaterialError>;
 
   auto pipelineResult = device.createPipeline(params);
@@ -88,7 +95,8 @@ atlantis::Result<Material, CreateMaterialError> createMaterial(
   return ResultT::Ok(Material(std::move(pipelineResult.value()), pushConstantLayout, sampledTexture, sampler,
                                baseColorFactor, metallicFactor, roughnessFactor, environmentBinding, normalMapTexture,
                                clearcoatFactor, clearcoatRoughness, sheenColor, sheenRoughness, anisotropyFactor,
-                               anisotropyRotation, emissiveFactor, alphaMode, alphaCutoff, emissiveTexture, metallicRoughnessMap, occlusionMap));
+                               anisotropyRotation, emissiveFactor, alphaMode, alphaCutoff, emissiveTexture, metallicRoughnessMap,
+                               occlusionMap, mirrorBackfaceNormal));
 }
 
 }  // namespace atlantis::renderer

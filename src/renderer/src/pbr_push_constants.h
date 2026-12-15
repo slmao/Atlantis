@@ -31,7 +31,8 @@ struct alignas(16) PbrPushConstants {
   float baseColorFactor[4] = {};   // offset 64, 16 bytes
   float metallicFactor = 0.0f;     // offset 80,  4 bytes
   float roughnessFactor = 0.0f;    // offset 84,  4 bytes
-  float _pad[2] = {0.0f, 0.0f};    // offset 88,  8 bytes, explicit -- not compiler-implicit
+  float materialClass = 0.0f;        // offset 88, Deferred only
+  float mirrorBackfaceNormal = 0.0f; // offset 92, ADR 0241
   // Plan 0041 Milestone 2 (Spec 0041 R5, ADR-0089 Decision 4): appended
   // after every existing field (none moves); an explicit tail pad (now
   // alphaCutoff, below) made sizeof a provable sum (Plan 0041 P3).
@@ -48,7 +49,8 @@ static_assert(offsetof(PbrPushConstants, objectToWorld) == 0);
 static_assert(offsetof(PbrPushConstants, baseColorFactor) == 64);
 static_assert(offsetof(PbrPushConstants, metallicFactor) == 80);
 static_assert(offsetof(PbrPushConstants, roughnessFactor) == 84);
-static_assert(offsetof(PbrPushConstants, _pad) == 88);
+static_assert(offsetof(PbrPushConstants, materialClass) == 88);
+static_assert(offsetof(PbrPushConstants, mirrorBackfaceNormal) == 92);
 static_assert(offsetof(PbrPushConstants, emissiveFactor) == 96);
 static_assert(offsetof(PbrPushConstants, alphaCutoff) == 108);
 static_assert(sizeof(PbrPushConstants) == 112);

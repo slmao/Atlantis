@@ -101,7 +101,8 @@ class Material {
                      MaterialAlphaMode alphaMode = MaterialAlphaMode::Opaque, float alphaCutoff = 0.0f,
                      const atlantis::rhi::SampledTexture* emissiveTexture = nullptr,
                      const atlantis::rhi::SampledTexture* metallicRoughnessMap = nullptr,
-                     const atlantis::rhi::SampledTexture* occlusionMap = nullptr) noexcept;
+                     const atlantis::rhi::SampledTexture* occlusionMap = nullptr,
+                     bool mirrorBackfaceNormal = false) noexcept;
   ~Material() = default;
 
   Material(const Material&) = delete;
@@ -152,6 +153,9 @@ class Material {
   [[nodiscard]] const std::array<float, 3>& emissiveFactor() const noexcept { return emissiveFactor_; }
   // Plan 0042 Milestone 1: Mask/Blend only on the four PBR layouts
   // (checked at construction); always Opaque for ObjectToWorldOnly.
+  // Mask + standard PBR normal map only. Raster backfaces negate the normal
+  // component after constructing the unchanged tangent and bitangent.
+  [[nodiscard]] bool mirrorBackfaceNormal() const noexcept { return mirrorBackfaceNormal_; }
   [[nodiscard]] MaterialAlphaMode alphaMode() const noexcept { return alphaMode_; }
   // Plan 0042 Milestone 2 (Spec 0042 R6): the PBR shaders discard a
   // fragment whose alpha is below this. In [0, 1], and exactly 0 unless
@@ -193,6 +197,7 @@ class Material {
   const atlantis::rhi::SampledTexture* emissiveTexture_ = nullptr;  // borrowed, never owned
   const atlantis::rhi::SampledTexture* metallicRoughnessMap_ = nullptr;
   const atlantis::rhi::SampledTexture* occlusionMap_ = nullptr;
+  bool mirrorBackfaceNormal_ = false;
 };
 
 enum class CreateMaterialError {
@@ -237,6 +242,7 @@ enum class CreateMaterialError {
     MaterialAlphaMode alphaMode = MaterialAlphaMode::Opaque, float alphaCutoff = 0.0f,
     const atlantis::rhi::SampledTexture* emissiveTexture = nullptr,
     const atlantis::rhi::SampledTexture* metallicRoughnessMap = nullptr,
-                     const atlantis::rhi::SampledTexture* occlusionMap = nullptr);
+                     const atlantis::rhi::SampledTexture* occlusionMap = nullptr,
+                     bool mirrorBackfaceNormal = false);
 
 }  // namespace atlantis::renderer

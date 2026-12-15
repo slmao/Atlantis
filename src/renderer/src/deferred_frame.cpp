@@ -68,9 +68,10 @@ void recordOpaqueMaterial(rhi::CommandList& commands, rhi::Buffer& camera, const
   std::ranges::copy(material.baseColorFactor(), constants.baseColorFactor);
   constants.metallicFactor = material.metallicFactor();
   constants.roughnessFactor = material.roughnessFactor();
-  constants._pad[0] = 1.0f;
+  constants.mirrorBackfaceNormal = material.mirrorBackfaceNormal() ? 1.0f : 0.0f;
+  constants.materialClass = 1.0f;
   if (material.environmentBinding() == MaterialEnvironmentBinding::Ibl) {
-    constants._pad[0] = excludesAmbientOcclusion ? 4.0f : 2.0f;
+    constants.materialClass = excludesAmbientOcclusion ? 4.0f : 2.0f;
   }
   std::ranges::copy(material.emissiveFactor(), constants.emissiveFactor);
   constants.alphaCutoff = material.alphaCutoff();

@@ -79,6 +79,8 @@ inline constexpr std::uint32_t kMaterialArtifactSchemaVersion = 9;
 inline constexpr std::uint32_t kMappedMaterialArtifactSchemaVersion = 10;
 inline constexpr std::uint32_t kOcclusionMaterialArtifactSchemaVersion = 11;
 inline constexpr std::uint32_t kCombinedMaterialArtifactSchemaVersion = 12;
+// ADR 0241: the v9 fields followed by the required little-endian uint32 value 1.
+inline constexpr std::uint32_t kMirrorMaterialArtifactSchemaVersion = 13;
 inline constexpr std::size_t kMaterialArtifactHeaderSizeBytes = 124;
 
 // The value encodeMaterialArtifact()'s trailing emissive argument
@@ -129,6 +131,7 @@ struct DecodedMaterialArtifact {
   AssetId metallicRoughnessMap = 0;
   AssetId occlusionMap = 0;
   std::uint32_t schemaVersion = kMaterialArtifactSchemaVersion;
+  bool mirrorBackfaceNormal = false;
 };
 
 // kind/textureAsset/filter/addressMode/baseColorFactor/metallicFactor/
@@ -152,7 +155,8 @@ struct DecodedMaterialArtifact {
                                                              float alphaCutoff = 0.5f,
                                                              AssetId emissiveTexture = 0,
                                                              AssetId metallicRoughnessMap = 0,
-                                                             AssetId occlusionMap = 0);
+                                                             AssetId occlusionMap = 0,
+                                                             bool mirrorBackfaceNormal = false);
 
 [[nodiscard]] atlantis::Result<DecodedMaterialArtifact, MaterialArtifactDecodeError> decodeMaterialArtifact(
     const std::vector<std::byte>& bytes);

@@ -801,7 +801,12 @@ atlantis::Result<PixelBuffer, PbrNormalMapDemoRenderError> renderPbrNormalMapDem
     item.mesh = &fixture.meshResourceMap.at(renderable.renderable.meshAsset);
     item.material = resolvedMaterial;
     item.objectToWorld = renderable.worldMatrix;
-    if (materialDataIt->second.normalMapTexture != 0) normalMappedDrawItemIndex = drawItems.size();
+    if (materialDataIt->second.normalMapTexture != 0) {
+      normalMappedDrawItemIndex = drawItems.size();
+      if (fixture.reflectSphereX) {
+        for (std::size_t i = 0; i < 3; ++i) item.objectToWorld[i] *= -1.0f;
+      }
+    }
     drawItems.push_back(item);
   }
   fixture.lastDrawItemCount = drawItems.size();

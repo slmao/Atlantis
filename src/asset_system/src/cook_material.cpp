@@ -172,7 +172,8 @@ atlantis::Result<std::monostate, MaterialCookError> cookMaterial(const std::stri
       parsed.kind, textureAssetId, parsed.filter, parsed.addressMode, parsed.baseColorFactor, parsed.metallicFactor,
       parsed.roughnessFactor, normalMapTextureAssetId, parsed.clearcoatFactor, parsed.clearcoatRoughness,
       parsed.sheenColor, parsed.sheenRoughness, parsed.anisotropyFactor, parsed.anisotropyRotation,
-      parsed.emissiveFactor, parsed.alphaMode, parsed.alphaCutoff, emissiveTextureAssetId, packedMap, occlusionMap);
+      parsed.emissiveFactor, parsed.alphaMode, parsed.alphaCutoff, emissiveTextureAssetId, packedMap, occlusionMap,
+      parsed.mirrorBackfaceNormal);
 
   MaterialMetadata metadata;
   metadata.assetGuid = assetGuid;
@@ -196,6 +197,7 @@ atlantis::Result<std::monostate, MaterialCookError> cookMaterial(const std::stri
   metadata.emissiveTexture = emissiveTextureAssetId;
   metadata.metallicRoughnessMap = packedMap;
   metadata.occlusionMap = occlusionMap;
+  metadata.mirrorBackfaceNormal = parsed.mirrorBackfaceNormal;
   const std::string metadataText = serializeMaterialMetadata(metadata);
 
   if (!writeBytesAtomically(artifactOutputPath, reinterpret_cast<const char*>(artifactBytes.data()),

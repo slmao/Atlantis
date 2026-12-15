@@ -421,6 +421,7 @@ void drawOne(rhi::CommandList& cmd, const DrawItem& item, rhi::Buffer& cameraUni
       const auto& emissiveFactor = item.material->emissiveFactor();  // Plan 0041 Milestone 2
       std::copy(emissiveFactor.begin(), emissiveFactor.end(), std::begin(payload.emissiveFactor));
       payload.alphaCutoff = item.material->alphaCutoff();  // Plan 0042 Milestone 2
+      payload.mirrorBackfaceNormal = item.material->mirrorBackfaceNormal() ? 1.0f : 0.0f;
       cmd.pushConstant(&payload, sizeof(payload));
       break;
     }

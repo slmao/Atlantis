@@ -48,6 +48,8 @@ struct Probe {
 template <typename T>
 constexpr std::string_view kQualifiedName{};
 template <>
+constexpr std::string_view kQualifiedName<MirrorBackfaceSwitch> = "asset_system::MirrorBackfaceSwitch";
+template <>
 constexpr std::string_view kQualifiedName<MaterialKind> = "asset_system::MaterialKind";
 template <>
 constexpr std::string_view kQualifiedName<MaterialAlphaMode> = "asset_system::MaterialAlphaMode";
@@ -173,7 +175,7 @@ constexpr FieldFlags kAssetRef = FieldFlags::Serializable | FieldFlags::AssetRef
 }  // namespace
 
 TEST_CASE("asset system schema: listing order and table check", "[asset_system][schema]") {
-  constexpr std::array<std::string_view, 22> kExpected{
+  constexpr std::array<std::string_view, 23> kExpected{
       "asset_system::MaterialAssetData",     "asset_system::MaterialKind",
       "asset_system::MaterialAlphaMode",     "asset_system::MaterialSamplerFilter",
       "asset_system::MaterialSamplerAddressMode", "asset_system::EntityRef",
@@ -189,6 +191,7 @@ TEST_CASE("asset system schema: listing order and table check", "[asset_system][
       "asset_system::scene::LightKind",
       "asset_system::scene::LocalShadowSwitch",
       "asset_system::scene::PlanarReflectionSwitch",
+      "asset_system::MirrorBackfaceSwitch",
   };
   const auto schema = assetSystemSchema();
   REQUIRE(schema.size() == kExpected.size());
@@ -197,7 +200,7 @@ TEST_CASE("asset system schema: listing order and table check", "[asset_system][
     const auto name = schema[i].name;
     const auto version = name == "asset_system::scene::Camera" ? 5U :
         name == "asset_system::scene::Light" ? 3U :
-        name == "asset_system::scene::Renderable" ? 2U : 1U;
+        (name == "asset_system::scene::Renderable" || name == "asset_system::MaterialAssetData") ? 2U : 1U;
     CHECK(schema[i].schemaVersion == version);
   }
   CHECK(atlantis::schema::isWellFormed(schema));
@@ -207,9 +210,10 @@ TEST_CASE("asset system schema: MaterialAssetData", "[asset_system][schema]") {
   [[maybe_unused]] const auto& [kind, textureAsset, filter, addressMode, baseColorFactor, metallicFactor,
                                 roughnessFactor, normalMapTexture, clearcoatFactor, clearcoatRoughness, sheenColor,
                                 sheenRoughness, anisotropyFactor, anisotropyRotation, emissiveFactor, alphaMode,
-                                alphaCutoff, emissiveTexture, metallicRoughnessMap, occlusionMap] = MaterialAssetData{};
+                                alphaCutoff, emissiveTexture, metallicRoughnessMap, occlusionMap,
+                                mirrorBackfaceNormal] = MaterialAssetData{};
   const TypeDescriptor& type = requireType("asset_system::MaterialAssetData");
-  CHECK(type.fields.size() == 20);
+  CHECK(type.fields.size() == 21);
   expectField(type, ATLANTIS_SCHEMA_PROBE(MaterialAssetData, kind), kData);
   expectField(type, ATLANTIS_SCHEMA_PROBE(MaterialAssetData, textureAsset), kAssetRef);
   expectField(type, ATLANTIS_SCHEMA_PROBE(MaterialAssetData, filter), kData);
@@ -230,6 +234,13 @@ TEST_CASE("asset system schema: MaterialAssetData", "[asset_system][schema]") {
   expectField(type, ATLANTIS_SCHEMA_PROBE(MaterialAssetData, emissiveTexture), kAssetRef);
   expectField(type, ATLANTIS_SCHEMA_PROBE(MaterialAssetData, metallicRoughnessMap), kAssetRef);
   expectField(type, ATLANTIS_SCHEMA_PROBE(MaterialAssetData, occlusionMap), kAssetRef);
+  expectField(type, ATLANTIS_SCHEMA_PROBE(MaterialAssetData, mirrorBackfaceNormal), kData);
+  const auto& mirror = requireType(kQualifiedName<MirrorBackfaceSwitch>);
+  REQUIRE(mirror.constants.size() == 2);
+  CHECK(mirror.constants[0].name == "Off");
+  CHECK(mirror.constants[0].value == static_cast<int>(MirrorBackfaceSwitch::Off));
+  CHECK(mirror.constants[1].name == "On");
+  CHECK(mirror.constants[1].value == static_cast<int>(MirrorBackfaceSwitch::On));
 }
 
 TEST_CASE("asset system schema: material enums", "[asset_system][schema]") {

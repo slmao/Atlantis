@@ -209,6 +209,31 @@ TEST_CASE("A normalMapTexture with a valid base-color pair and PbrDirectLit layo
   }
 }
 
+TEST_CASE("Mirroring is limited to masked normal-map materials", "[renderer][ownership][normal_map]") {
+  using atlantis::renderer::MaterialAlphaMode;
+  using atlantis::renderer::MaterialPushConstantLayout;
+  FakeSampledTexture base("base");
+  FakeSampledTexture normal("normal");
+  FakeSampler sampler("sampler");
+  std::vector<std::string> failures;
+  ScopedFailureHandler failureHandler(failures);
+  auto make = [&](MaterialAlphaMode mode, bool mapped) {
+    return Material(std::make_unique<FakePipeline>(), MaterialPushConstantLayout::PbrDirectLit,
+                    &base, &sampler, {}, 0, 1, MaterialEnvironmentBinding::None, mapped ? &normal : nullptr,
+                    0, 0, {}, 0, 0, 0, {}, mode, 0, nullptr, nullptr, nullptr, true);
+  };
+  Material legacy(std::make_unique<FakePipeline>(), MaterialPushConstantLayout::PbrDirectLit);
+  CHECK_FALSE(legacy.mirrorBackfaceNormal());
+  CHECK(make(MaterialAlphaMode::Mask, true).mirrorBackfaceNormal());
+  REQUIRE(failures.empty());
+  (void)make(MaterialAlphaMode::Mask, false);
+  REQUIRE(failures.size() == 1);
+  (void)make(MaterialAlphaMode::Opaque, true);
+  REQUIRE(failures.size() == 2);
+  (void)make(MaterialAlphaMode::Blend, true);
+  REQUIRE(failures.size() == 3);
+}
+
 TEST_CASE("Renderer keeps every special member at its trivial default -- copyable and movable, no member state",
           "[renderer][ownership]") {
   STATIC_REQUIRE(std::is_copy_constructible_v<Renderer>);

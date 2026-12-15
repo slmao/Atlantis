@@ -101,14 +101,15 @@ std::vector<std::byte> encodeMaterialArtifact(MaterialKind kind, AssetId texture
                                                float anisotropyFactor, float anisotropyRotation,
                                                const float (&emissiveFactor)[3], MaterialAlphaMode alphaMode,
                                                float alphaCutoff, AssetId emissiveTexture, AssetId metallicRoughnessMap,
-                                               AssetId occlusionMap) {
+                                               AssetId occlusionMap, bool mirrorBackfaceNormal) {
   std::vector<std::byte> out;
   const bool combined = occlusionMap && (normalMapTexture || metallicRoughnessMap);
   out.reserve(kMaterialArtifactHeaderSizeBytes + sizeof(AssetId) *
       (combined ? 2 : (metallicRoughnessMap || occlusionMap ? 1 : 0)));
 
   for (char c : kMagic) out.push_back(static_cast<std::byte>(c));
-  appendU32LE(out, combined ? kCombinedMaterialArtifactSchemaVersion : occlusionMap ? kOcclusionMaterialArtifactSchemaVersion :
+  appendU32LE(out, mirrorBackfaceNormal ? kMirrorMaterialArtifactSchemaVersion :
+      combined ? kCombinedMaterialArtifactSchemaVersion : occlusionMap ? kOcclusionMaterialArtifactSchemaVersion :
       metallicRoughnessMap ? kMappedMaterialArtifactSchemaVersion : kMaterialArtifactSchemaVersion);
   appendU32LE(out, kindToField(kind));
   appendU64LE(out, textureAsset);
@@ -132,6 +133,7 @@ std::vector<std::byte> encodeMaterialArtifact(MaterialKind kind, AssetId texture
   if (occlusionMap) appendU64LE(out, occlusionMap);
   else if (metallicRoughnessMap) appendU64LE(out, metallicRoughnessMap);
 
+  if (mirrorBackfaceNormal) appendU32LE(out, 1);
   return out;
 }
 
@@ -151,11 +153,13 @@ atlantis::Result<DecodedMaterialArtifact, MaterialArtifactDecodeError> decodeMat
   const bool mapped = schemaVersion == kMappedMaterialArtifactSchemaVersion;
   const bool occluded = schemaVersion == kOcclusionMaterialArtifactSchemaVersion;
   const bool combined = schemaVersion == kCombinedMaterialArtifactSchemaVersion;
-  if (!mapped && !occluded && !combined && schemaVersion != kMaterialArtifactSchemaVersion) {
+  const bool mirror = schemaVersion == kMirrorMaterialArtifactSchemaVersion;
+  if (!mapped && !occluded && !combined && !mirror && schemaVersion != kMaterialArtifactSchemaVersion) {
     return ResultT::Err(MaterialArtifactDecodeError::UnsupportedSchemaVersion);
   }
 
-  const auto expectedSize = kMaterialArtifactHeaderSizeBytes + sizeof(AssetId) * (combined ? 2 : (mapped || occluded ? 1 : 0));
+  const auto expectedSize = kMaterialArtifactHeaderSizeBytes +
+      (mirror ? sizeof(std::uint32_t) : sizeof(AssetId) * (combined ? 2 : (mapped || occluded ? 1 : 0)));
   if (bytes.size() != expectedSize)
     return ResultT::Err(bytes.size() < expectedSize ? MaterialArtifactDecodeError::TruncatedHeader
                                                     : MaterialArtifactDecodeError::UnexpectedSize);
@@ -333,6 +337,15 @@ atlantis::Result<DecodedMaterialArtifact, MaterialArtifactDecodeError> decodeMat
       return ResultT::Err(MaterialArtifactDecodeError::MaterialFactorOutOfRange);
   }
 
+  if (mirror) {
+    if (readU32LE(bytes.data() + kMaterialArtifactHeaderSizeBytes) != 1 ||
+        decoded.kind != MaterialKind::PbrDirectLit || decoded.alphaMode != MaterialAlphaMode::Mask ||
+        !decoded.normalMapTexture || decoded.clearcoatFactor != 0 || decoded.clearcoatRoughness != 0 ||
+        decoded.sheenColor[0] != 0 || decoded.sheenColor[1] != 0 || decoded.sheenColor[2] != 0 ||
+        decoded.sheenRoughness != 0 || decoded.anisotropyFactor != 0 || decoded.anisotropyRotation != 0)
+      return ResultT::Err(MaterialArtifactDecodeError::MaterialFactorOutOfRange);
+    decoded.mirrorBackfaceNormal = true;
+  }
   return ResultT::Ok(std::move(decoded));
 }
 

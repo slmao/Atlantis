@@ -5,6 +5,8 @@
 #include <atlantis/asset_system/cook_material.h>
 #include <atlantis/asset_system/load.h>
 #include <atlantis/asset_system/material_artifact.h>
+#include <atlantis/asset_system/material_source.h>
+#include <atlantis/asset_system/material_metadata.h>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -12,6 +14,8 @@
 #include <charconv>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
+#include <iterator>
 #include <random>
 #include <sstream>
 #include <string>
@@ -550,4 +554,83 @@ TEST_CASE("loadMaterialAsset detects a metadata/artifact mismatch scoped to emis
   const auto result = loadMaterialAsset(artifactPath, metadataPath);
   REQUIRE(result.isErr());
   CHECK(result.error() == MaterialLoadError::MetadataArtifactMismatch);
+}
+
+TEST_CASE("mirrored Mask material is explicit across source, artifact, metadata and catalog", "[asset_system][material]") {
+  TempDirGuard dir("mirror");
+  const auto guid = testAssetGuid("materials/leaf.material.txt");
+  const auto source = dir.path / "leaf.material.txt";
+  constexpr std::string_view flag = "backface_normal: mirror\n";
+  const std::string body =
+      "kind: pbr_direct_lit\n"
+      "texture: 9e3d77dd-44f3-8b46-94ba-8c4670ff345f\n"
+      "filter: linear\naddress_mode: repeat\nbase_color_factor: 1 1 1 1\n"
+      "metallic_factor: 0\nroughness_factor: 0.5\nalpha_mode: mask\n"
+      "normal_map: 09233e04-fe3c-8d67-bee7-46e2e823b0cc\n";
+  const std::string legacy = "atlantis_material_source_version: 10\n" + body;
+  const std::string enabled = "atlantis_material_source_version: 14\n" + body + std::string(flag);
+  auto parsed = parseMaterialSource(enabled);
+  REQUIRE(parsed.isOk());
+  CHECK(serializeMaterialSource(parsed.value()) == enabled);
+  parsed.value().mirrorBackfaceNormal = false;
+  CHECK(serializeMaterialSource(parsed.value()) == legacy);
+  CHECK(parseMaterialSource(legacy + std::string(flag)).isErr());
+  CHECK(parseMaterialSource(enabled + std::string(flag)).isErr());
+  CHECK(parseMaterialSource(enabled.substr(0, enabled.size() - flag.size())).isErr());
+  for (const auto& [from, to] : std::initializer_list<std::pair<std::string, std::string>>{
+           {"mirror", "on"}, {"mask", "blend"}, {"pbr_direct_lit", "pbr_sheen"},
+           {"normal_map: 09233e04-fe3c-8d67-bee7-46e2e823b0cc\n", ""},
+           {"mirror\n", "mirror\nocclusion_map: 09233e04-fe3c-8d67-bee7-46e2e823b0cc\n"}}) {
+    auto invalid = enabled;
+    invalid.replace(invalid.find(from), from.size(), to);
+    CHECK(parseMaterialSource(invalid).isErr());
+  }
+
+  const auto artifact = dir.path / "mirror.amaterial";
+  const auto meta = dir.path / "mirror.meta.txt";
+  const auto original = dir.path / "legacy.amaterial";
+  const auto oldMeta = dir.path / "legacy.meta.txt";
+  writeFile(source, legacy);
+  REQUIRE(cookMaterial(source.string(), "materials/leaf.material.txt", guid, original.string(), oldMeta.string()).isOk());
+  writeFile(source, enabled);
+  REQUIRE(cookMaterial(source.string(), "materials/leaf.material.txt", guid, artifact.string(), meta.string()).isOk());
+  auto read = [](const fs::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+  };
+  auto bytes = read(original);
+  REQUIRE(bytes.size() == 124);
+  bytes[8] = 13;
+  bytes.append("\1\0\0\0", 4);
+  REQUIRE(read(artifact) == bytes);
+  auto sidecar = parseMaterialMetadata(read(meta));
+  REQUIRE(sidecar.isOk());
+  CHECK(serializeMaterialMetadata(sidecar.value()) == read(meta));
+  CHECK(parseMaterialMetadata(read(meta) + std::string(flag)).isErr());
+  CHECK(parseMaterialMetadata(read(oldMeta) + std::string(flag)).isErr());
+  AssetCatalogRecord expected{};
+  expected.guid = guid;
+  expected.assetId = assetKey(guid);
+  expected.type = CatalogAssetType::Material;
+  expected.sourceSchema = 14;
+  expected.artifactSchema = 13;
+  const auto loaded = loadMaterialAsset(artifact, meta, &expected);
+  REQUIRE(loaded.isOk());
+  CHECK(loaded.value().mirrorBackfaceNormal == MirrorBackfaceSwitch::On);
+  CHECK(loadMaterialAsset(artifact, oldMeta).isErr());
+  CHECK(loadMaterialAsset(original, meta).isErr());
+  expected.sourceSchema = 10;
+  CHECK(loadMaterialAsset(artifact, meta, &expected).isErr());
+  expected.artifactSchema = 9;
+  REQUIRE(loadMaterialAsset(original, oldMeta, &expected).isOk());
+  expected.sourceSchema = 14;
+  CHECK(loadMaterialAsset(original, oldMeta, &expected).isErr());
+  for (auto bad : {bytes.substr(0, 127), bytes + "x", std::string(bytes).replace(124, 1, 1, '\0'),
+                   std::string(bytes).replace(127, 1, 1, '\1'), std::string(bytes).replace(108, 4, 4, '\0'),
+                   std::string(bytes).replace(56, 8, 8, '\0')}) {
+    writeFile(artifact, bad);
+    const auto rejected = loadMaterialAsset(artifact, meta);
+    REQUIRE(rejected.isErr());
+    CHECK(rejected.error() == MaterialLoadError::ArtifactDecodeFailed);
+  }
 }
