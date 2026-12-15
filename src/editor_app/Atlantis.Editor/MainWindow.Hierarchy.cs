@@ -65,7 +65,58 @@ public sealed partial class MainWindow
         if (hidden) typeIcon.Opacity = 0.55;
 
         int visualDepth = Math.Min(row.Depth, 5);
-        var rowCols = EditorVisuals.Columns("16,20,*", branch, typeIcon, label);
+        // Spec 0201 R4: inline hover/selected/hidden-persistent Eye (visibility) & Focus buttons.
+        EntityGuid nodeId = row.Node;
+        var eyeBtn = new Button
+        {
+            Focusable = false,
+            Content = EditorVisuals.WorkspaceIcon(hidden ? EditorVisuals.EyeOff : EditorVisuals.Eye,
+                hidden ? EditorVisuals.Warning : EditorVisuals.Subtle, 13),
+        };
+        eyeBtn.Classes.Add("hierarchy-inline-action");
+        AutomationProperties.SetName(eyeBtn, hidden ? "Restore visibility" : "Hide " + display.VisibleText);
+        ToolTip.SetTip(eyeBtn, hidden ? "Restore visibility" : "Hide node");
+        eyeBtn.Click += (_, e) =>
+        {
+            e.Handled = true;
+            if (hidden)
+            {
+                if (_visibilityUnknown) CheckViewportVisibility();
+                else ChangeVisibility(VisibilityAction.Restore);
+            }
+            else
+            {
+                if (!_selection.Nodes.Contains(nodeId)) ApplySelection(nodeId, scroll: false, explicitVisit: true);
+                ChangeVisibility(VisibilityAction.HideNode);
+            }
+        };
+
+        var focusBtn = new Button
+        {
+            Focusable = false,
+            Content = EditorVisuals.WorkspaceIcon(EditorVisuals.FocusSelection, EditorVisuals.Subtle, 13),
+        };
+        focusBtn.Classes.Add("hierarchy-inline-action");
+        AutomationProperties.SetName(focusBtn, "Focus " + display.VisibleText);
+        ToolTip.SetTip(focusBtn, "Focus in Viewport (F)");
+        focusBtn.Click += (_, e) =>
+        {
+            e.Handled = true;
+            if (!_selection.Nodes.Contains(nodeId)) ApplySelection(nodeId, scroll: false, explicitVisit: true);
+            NavigateViewport(new[] { nodeId });
+        };
+
+        var inlineActions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 1,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children = { eyeBtn, focusBtn },
+        };
+        inlineActions.Classes.Add("hierarchy-inline-actions");
+        if (hidden) inlineActions.Classes.Add("always-visible");
+
+        var rowCols = EditorVisuals.Columns("16,20,*,Auto", branch, typeIcon, label, inlineActions);
         rowCols.Margin = new Thickness(visualDepth * 12, 0, 0, 0);
 
         var body = new Grid();
@@ -249,7 +300,18 @@ public sealed partial class MainWindow
             if (flyout.Items.Count != 0) flyout.Items.Add(new Separator());
             foreach (SceneObjectPreset preset in presets)
             {
-                var item = new MenuItem { Header = SceneObjectPresets.Label(preset) };
+                var (icon, tint) = preset switch
+                {
+                    SceneObjectPreset.Camera => (EditorVisuals.Camera, EditorVisuals.TypeCamera),
+                    SceneObjectPreset.DirectionalLight or SceneObjectPreset.PointLight => (EditorVisuals.Light, EditorVisuals.TypeLight),
+                    SceneObjectPreset.Cube or SceneObjectPreset.Sphere or SceneObjectPreset.Plane => (EditorVisuals.Cube, EditorVisuals.TypeMesh),
+                    _ => (EditorVisuals.Folder, EditorVisuals.TypeFolder),
+                };
+                var item = new MenuItem
+                {
+                    Header = SceneObjectPresets.Label(preset),
+                    Icon = EditorVisuals.WorkspaceIcon(icon, tint, 14),
+                };
                 ToolTip.SetShowOnDisabled(item, true);
                 item.Click += (_, _) => CreateSceneObject(preset);
                 _createItems.Add(preset, item);

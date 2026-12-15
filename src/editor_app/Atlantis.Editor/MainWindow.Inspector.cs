@@ -111,7 +111,7 @@ public sealed partial class MainWindow
                     CommonValueState.Unavailable => "Unavailable",
                     _ => definition.Text
                 };
-                var row = new Grid { ColumnDefinitions = new ColumnDefinitions("120,*,Auto"), Margin = new Thickness(0, 2) };
+                var row = new Grid { ColumnDefinitions = new ColumnDefinitions("104,*,Auto"), Margin = new Thickness(0, 2) };
                 row.Children.Add(EditorVisuals.Ellipsis(definition.Label));
                 _inspectorPanel.Children.Add(row);
                 if (!snapshot.Writable || !definition.Editable)
@@ -127,10 +127,24 @@ public sealed partial class MainWindow
                     Text = _batchDraft is { } saved && saved.Field.Field.Path == definition.Path ? saved.Text : definition.Text,
                     PlaceholderText = field.State == CommonValueState.Mixed ? display : ""
                 };
+                box.Classes.Add("workspace-input");
+                if (definition.Control is FieldControl.Float or FieldControl.Float3 or FieldControl.Float4)
+                    box.Classes.Add("mono-input");
                 _batchInputs[definition.Path] = box;
                 AutomationProperties.SetName(box, definition.Path);
-                var set = new Button { Content = "Set" };
+                var set = new Button
+                {
+                    Content = "Set",
+                    MinWidth = 26,
+                    MinHeight = 26,
+                    Width = 26,
+                    Height = 26,
+                    Padding = new Thickness(2),
+                    Margin = new Thickness(4, 0, 0, 0),
+                };
+                EditorVisuals.WorkspaceGlyph(set, EditorVisuals.Check, "");
                 AutomationProperties.SetName(set, "Set " + definition.Path);
+                ToolTip.SetTip(set, "Apply " + definition.Label + " (Enter)");
                 Grid.SetColumn(box, 1);
                 Grid.SetColumn(set, 2);
                 row.Children.Add(box);
@@ -139,6 +153,11 @@ public sealed partial class MainWindow
                 void UpdateSet() => set.IsEnabled = box.IsEnabled && !box.IsReadOnly && !HasHiddenSelection() && ReadValue(out _);
                 _batchButtons.Add(UpdateSet);
                 UpdateSet();
+                box.LostFocus += (_, _) =>
+                {
+                    if (_batchDraft is { } pending && pending.Field.Field.Path == definition.Path && set.IsEnabled)
+                        Submit();
+                };
                 box.PropertyChanged += (sender, change) =>
                 {
                     if (change.Property == TextBox.IsReadOnlyProperty)
@@ -271,7 +290,48 @@ public sealed partial class MainWindow
         };
         var headerText = EditorVisuals.Stack(1, title, context);
         headerText.VerticalAlignment = VerticalAlignment.Center;
-        _inspectorPanel.Children.Add(EditorVisuals.Columns("Auto,*", badge, headerText));
+        // Spec 0201 R3: compact quick-action icons right inside the Node Identity Card.
+        Button IdentityIconAction(string icon, string label, Action run, IBrush? tint = null)
+        {
+            var btn = new Button
+            {
+                Focusable = false,
+                MinWidth = 24, MinHeight = 24, Width = 24, Height = 24,
+                Padding = new Thickness(2),
+                Content = EditorVisuals.WorkspaceIcon(icon, tint ?? EditorVisuals.Muted, 13.5),
+            };
+            btn.Classes.Add("workspace-command");
+            AutomationProperties.SetName(btn, label);
+            ToolTip.SetTip(btn, label);
+            btn.Click += (_, _) => run();
+            return btn;
+        }
+        var idActions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 2,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children =
+            {
+                IdentityIconAction(EditorVisuals.FocusSelection, "Focus node (F)", () => NavigateViewport(new[] { subject })),
+                IdentityIconAction(EditorVisuals.Duplicate, "Duplicate node (Ctrl+D)", DuplicateSelectedSubtree),
+                IdentityIconAction(EditorVisuals.Copy, "Copy node GUID", async () =>
+                {
+                    if (Clipboard is { } clipboard) await clipboard.SetTextAsync(subject.ToString());
+                }),
+                IdentityIconAction(EditorVisuals.Trash, "Delete node (Del)", () => { DestroySelectedSubtrees(); }, EditorVisuals.Error),
+            },
+        };
+        var identityCard = new Border
+        {
+            Background = EditorVisuals.Header,
+            BorderBrush = EditorVisuals.Line,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(9, 7),
+            Child = EditorVisuals.Columns("Auto,*,Auto", badge, headerText, idActions),
+        };
+        _inspectorPanel.Children.Add(identityCard);
         _inspectorParentPath = EditorVisuals.Details("");
         AutomationProperties.SetName(_inspectorParentPath, "Parent path");
         RefreshInspectorParentPath();
@@ -330,7 +390,7 @@ public sealed partial class MainWindow
             RefreshSource();
             if (_assetBrowser.State is "Not loaded" or "Disconnected") LoadAssets();
         }
-        var nameRow = new Grid { ColumnDefinitions = new ColumnDefinitions("78,*"), Margin = new Thickness(0, 2) };
+        var nameRow = new Grid { ColumnDefinitions = new ColumnDefinitions("104,*"), Margin = new Thickness(0, 2) };
         var nameLabel = EditorVisuals.Secondary("Name");
         nameLabel.VerticalAlignment = VerticalAlignment.Center;
         nameRow.Children.Add(nameLabel);
@@ -374,13 +434,7 @@ public sealed partial class MainWindow
         {
             string componentName = name;
             bool collapsed = _collapsedComponents.Contains(componentName);
-            string componentIcon = componentName switch
-            {
-                "Transform" => EditorVisuals.Move,
-                "Camera" => EditorVisuals.Camera,
-                "Light" => EditorVisuals.Light,
-                _ => EditorVisuals.Cube,
-            };
+            var (componentIcon, componentTint) = EditorVisuals.ComponentVisual(componentName);
             var chevronHost = new Border
             {
                 VerticalAlignment = VerticalAlignment.Center,
@@ -389,7 +443,7 @@ public sealed partial class MainWindow
             };
             var collapseButton = new Button
             {
-                Content = WorkspaceRow(chevronHost, EditorVisuals.WorkspaceIcon(componentIcon, EditorVisuals.Muted, 15),
+                Content = WorkspaceRow(chevronHost, EditorVisuals.WorkspaceIcon(componentIcon, componentTint, 15),
                     EditorVisuals.Heading(componentName)),
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Left,
@@ -409,10 +463,18 @@ public sealed partial class MainWindow
                 var resetScale = new Button { Content = "Reset Scale" };
                 var copyBtn = new Button { Content = "Copy Transform" };
                 var pasteBtn = new Button { Content = "Paste Transform" };
-                foreach (Button actionBtn in new[] { resetAll, resetPos, resetRot, resetScale, copyBtn, pasteBtn })
+                foreach (var (actionBtn, actionIcon) in new[]
+                {
+                    (resetAll, EditorVisuals.Reset), (resetPos, EditorVisuals.Reset),
+                    (resetRot, EditorVisuals.Reset), (resetScale, EditorVisuals.Reset),
+                    (copyBtn, EditorVisuals.Copy), (pasteBtn, EditorVisuals.Duplicate),
+                })
                 {
                     StyleMenuItem(actionBtn);
-                    AutomationProperties.SetName(actionBtn, actionBtn.Content?.ToString() ?? "");
+                    string actionLabel = actionBtn.Content?.ToString() ?? "";
+                    actionBtn.ContentTemplate = new FuncDataTemplate<string>((_, _) =>
+                        EditorVisuals.MenuRow(actionIcon, actionLabel));
+                    AutomationProperties.SetName(actionBtn, actionLabel);
                 }
                 var menuPanel = EditorVisuals.Stack(2, resetAll, resetPos, resetRot, resetScale, new Separator(), copyBtn, pasteBtn);
                 menuPanel.MinWidth = 164;
@@ -490,6 +552,8 @@ public sealed partial class MainWindow
             else
             {
                 var remove = new Button { Content = "Remove" };
+                remove.ContentTemplate = new FuncDataTemplate<string>((_, _) =>
+                    EditorVisuals.MenuRow(EditorVisuals.Trash, "Remove", null, EditorVisuals.Error));
                 StyleMenuItem(remove);
                 AutomationProperties.SetName(remove, "Remove " + componentName + " component");
                 TypeId id = component;
@@ -578,7 +642,10 @@ public sealed partial class MainWindow
             foreach (var addable in snapshot.Addable)
             {
                 TypeId addId = addable.Id;
+                var (addIcon, addTint) = EditorVisuals.ComponentVisual(addable.Name);
                 var item = new Button { Content = addable.Name };
+                item.ContentTemplate = new FuncDataTemplate<string>((_, _) =>
+                    EditorVisuals.MenuRow(addIcon, addable.Name, null, addTint));
                 StyleMenuItem(item);
                 AutomationProperties.SetName(item, "Add " + addable.Name + " component");
                 item.Click += (_, _) =>
@@ -755,7 +822,7 @@ public sealed partial class MainWindow
         bool isAssetRef = InspectorModel.CanChooseAsset(field) && referenceDetails is not null;
         var row = isAssetRef
             ? new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto") }
-            : EditorVisuals.Columns(vector ? "78,*" : "78,*,Auto,Auto", label);
+            : EditorVisuals.Columns(vector ? "90,*" : "104,*,Auto,Auto", label);
         row.Tag = field.Path;
         if (isAssetRef)
         {
@@ -768,7 +835,13 @@ public sealed partial class MainWindow
         Control editor;
         if (field.Path is "Light.castLocalShadow" or "Renderable.planarReflection" or "Camera.shadowGrade.mode" or "Camera.ambientOcclusion" or "Camera.temporalAntialiasing" or "Camera.screenSpaceDiffuseGi" or "Camera.depthOfField.mode")
         {
-            var check = new CheckBox { IsChecked = field.Text == "On", IsEnabled = field.Editable };
+            var check = new CheckBox
+            {
+                IsChecked = field.Text == "On",
+                IsEnabled = field.Editable,
+                HorizontalAlignment = HorizontalAlignment.Right,
+            };
+            check.Classes.Add("editor-switch");
             AutomationProperties.SetName(check, name);
             check.Click += (_, _) => _worker?.CommitField(field.Path, check.IsChecked == true ? "On" : "Off");
             editor = check;
@@ -786,6 +859,8 @@ public sealed partial class MainWindow
         {
             var box = new TextBox { Text = field.Text, IsReadOnly = !field.Editable, MinWidth = 0 };
             box.Classes.Add("workspace-input");
+            if (field.Control is FieldControl.Float or FieldControl.Float3 or FieldControl.Float4)
+                box.Classes.Add("mono-input");
             if (field.Optional && !field.Present) box.PlaceholderText = "(absent)";
             if (vector)
                 AutomationProperties.SetName(box, name + ", X Y Z");
@@ -932,42 +1007,34 @@ public sealed partial class MainWindow
                 var axisCells = new Border[3];
                 for (int i = 0; i < 3; ++i)
                 {
-                    var barStrip = new Border
-                    {
-                        Width = 2,
-                        Background = axisColors[i],
-                        HorizontalAlignment = HorizontalAlignment.Left,
-                        VerticalAlignment = VerticalAlignment.Stretch,
-                    };
                     var letter = new TextBlock
                     {
                         Text = axisLetters[i],
-                        FontSize = 10,
+                        FontFamily = EditorVisuals.MonoFont,
+                        FontSize = 10.5,
                         FontWeight = FontWeight.Bold,
-                        Foreground = axisColors[i],
+                        Foreground = Brushes.White,
                         HorizontalAlignment = HorizontalAlignment.Center,
                         VerticalAlignment = VerticalAlignment.Center,
-                        Margin = new Thickness(2, 0, 0, 0),
                     };
                     var tag = new Border
                     {
-                        Width = 16,
-                        Background = Brushes.Transparent,
-                        BorderBrush = EditorVisuals.Line,
-                        BorderThickness = new Thickness(0, 0, 1, 0),
+                        Width = 19,
+                        Background = axisColors[i],
                         Cursor = field.Editable ? new Cursor(StandardCursorType.SizeWestEast) : new Cursor(StandardCursorType.Arrow),
-                        Child = new Grid { Children = { barStrip, letter } },
+                        Child = letter,
                     };
                     AutomationProperties.SetName(tag, $"{name} {axisLetters[i]} scrub");
                     ToolTip.SetTip(tag, field.Editable ? $"Drag to scrub {axisLetters[i]} (Shift: fine, Ctrl: snap)" : axisLetters[i]);
                     var valText = new TextBlock
                     {
-                        FontSize = 12.5,
+                        FontFamily = EditorVisuals.MonoFont,
+                        FontSize = 11.5,
                         Foreground = EditorVisuals.Ink,
                         TextAlignment = TextAlignment.Right,
                         TextTrimming = TextTrimming.CharacterEllipsis,
                         VerticalAlignment = VerticalAlignment.Center,
-                        Padding = new Thickness(2, 0, 6, 0),
+                        Padding = new Thickness(3, 0, 5, 0),
                     };
                     valueLabels[i] = valText;
                     var cell = new Border

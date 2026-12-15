@@ -7,6 +7,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Chrome;
 using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Shapes;
+using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
@@ -34,117 +35,148 @@ public sealed partial class MainWindow
     private bool _hierarchyContextMenuOpen;
     private readonly TextBlock _workspaceSceneLabel = EditorVisuals.Ellipsis("");
     private readonly Ellipse _titleDirtyDot = EditorVisuals.StatusDot(EditorVisuals.Warning, 7);
+    private readonly Ellipse _saveDirtyDot = EditorVisuals.StatusDot(EditorVisuals.Warning, 6);
+    private Border? _sceneFileModal;
+    private Control? _sceneFileNewSection, _sceneFileSaveAsSection;
+    private TextBlock? _sceneFileModalTitle;
+    private bool _sceneFileModalOpen;
+
+    internal void OpenSceneFileModal(bool saveAs)
+    {
+        if (_sceneFileModal is null) return;
+        _sceneFileModalOpen = true;
+        if (_sceneFileModalTitle is not null)
+            _sceneFileModalTitle.Text = saveAs ? "Save Scene As…" : "New Scene";
+        if (_sceneFileNewSection is not null) _sceneFileNewSection.IsVisible = !saveAs;
+        if (_sceneFileSaveAsSection is not null) _sceneFileSaveAsSection.IsVisible = saveAs;
+        _sceneFileModal.Opacity = 1;
+        _sceneFileModal.IsHitTestVisible = true;
+        TextBox target = saveAs ? _saveAsName : _newSceneName;
+        Dispatcher.UIThread.Post(() => { target.Focus(); target.SelectAll(); }, DispatcherPriority.Loaded);
+    }
+
+    internal void CloseSceneFileModal()
+    {
+        if (_sceneFileModal is null || !_sceneFileModalOpen) return;
+        _sceneFileModalOpen = false;
+        _sceneFileModal.Opacity = 0;
+        _sceneFileModal.IsHitTestVisible = false;
+    }
 
     private Control BuildMainMenuBar(Expander sceneFiles, ToggleButton tasks, ToggleButton diagnostics)
     {
         Panel MenuBody()
         {
             var body = EditorVisuals.Stack(2);
-            body.MinWidth = 196;
+            body.MinWidth = 224;
             return body;
         }
 
         bool Connected() => _worker is not null && !_referenceSessionFailed && !_leaveInProgress && !_recoveryDecision;
         TabItem? Tab(WorkspaceTab role) => _assetTabs.Items.OfType<TabItem>().FirstOrDefault(tab => Equals(tab.Tag, role));
-        void SceneForm(TextBox input)
-        {
-            sceneFiles.IsExpanded = true;
-            Dispatcher.UIThread.Post(() => { input.BringIntoView(); input.Focus(); }, DispatcherPriority.Loaded);
-        }
-        void AddTab(Panel body, string label, WorkspaceTab role) => AddMenuAction(body, label,
+        void AddTab(Panel body, string label, WorkspaceTab role, string? icon = null) => AddMenuAction(body, label,
             () => Tab(role) is { IsEffectivelyEnabled: true }, () =>
             {
                 if (Tab(role) is not TabItem tab) return;
                 tab.Focus();
                 _assetTabs.SelectedItem = tab;
                 CommitWorkspaceTab(tab);
-            });
-        void AddToggle(Panel body, string label, ToggleButton source)
+            }, icon: icon);
+        void AddToggle(Panel body, string label, ToggleButton source, string? icon = null)
         {
             var item = AddMenuAction(body, label, () => source.IsEffectivelyEnabled,
-                () => source.IsChecked = source.IsChecked != true, preserveFocus: true, source: source);
-            void Sync() => item.Content = (source.IsChecked == true ? "✓  " : "     ") + label;
+                () => source.IsChecked = source.IsChecked != true, preserveFocus: true, source: source, icon: icon);
+            void Sync() => item.ContentTemplate = new FuncDataTemplate<string>((_, _) =>
+                EditorVisuals.MenuRow(source.IsChecked == true ? EditorVisuals.Check : icon, label, null,
+                    source.IsChecked == true ? EditorVisuals.Accent : EditorVisuals.Muted));
             source.IsCheckedChanged += (_, _) => Sync();
             Sync();
         }
 
         var file = MenuBody();
         AddMenuAction(file, "New scene", () => Connected() && _options.AllowSceneSaveAs && _newSceneSessionReady && _newScenePendingName is null,
-            () => SceneForm(_newSceneName));
-        AddTab(file, "Saved Scenes", WorkspaceTab.SavedScenes);
-        AddMenuAction(file, "Open Here", CanOpenSelectedHere, () => _ = OpenHere(), preserveFocus: true);
+            () => OpenSceneFileModal(saveAs: false), icon: EditorVisuals.NewFile);
+        AddTab(file, "Saved Scenes", WorkspaceTab.SavedScenes, EditorVisuals.Folder);
+        AddMenuAction(file, "Open Here", CanOpenSelectedHere, () => _ = OpenHere(), preserveFocus: true, icon: EditorVisuals.FolderOpen);
         file.Children.Add(new Separator());
         var saveItem = AddMenuAction(file, "Save", () => _save.IsEffectivelyEnabled,
-            () => { _save.Focus(); SaveWorkspaceDocument(); }, source: _save);
+            () => { _save.Focus(); SaveWorkspaceDocument(); }, source: _save, icon: EditorVisuals.Save, shortcut: "Ctrl+S");
         ToolTip.SetTip(saveItem, "Ctrl+S");
         AddMenuAction(file, "Save As…", () => Connected() && _canAddMeshToDocument && !_saveAsPending,
-            () => SceneForm(_saveAsName));
+            () => OpenSceneFileModal(saveAs: true), icon: EditorVisuals.SaveAs);
 
         var edit = MenuBody();
         var undoItem = AddMenuAction(edit, "Undo", () => _undo.IsEffectivelyEnabled,
-            () => { _undo.Focus(); _worker?.Undo(); }, source: _undo);
+            () => { _undo.Focus(); _worker?.Undo(); }, source: _undo, icon: EditorVisuals.Undo, shortcut: "Ctrl+Z");
         var redoItem = AddMenuAction(edit, "Redo", () => _redo.IsEffectivelyEnabled,
-            () => { _redo.Focus(); _worker?.Redo(); }, source: _redo);
+            () => { _redo.Focus(); _worker?.Redo(); }, source: _redo, icon: EditorVisuals.Redo, shortcut: "Ctrl+Y");
         ToolTip.SetTip(undoItem, "Ctrl+Z");
         ToolTip.SetTip(redoItem, "Ctrl+Y / Ctrl+Shift+Z");
         edit.Children.Add(new Separator());
         var duplicateItem = AddMenuAction(edit, "Duplicate", () => _duplicate.IsEffectivelyEnabled,
-            DuplicateSelectedSubtree, preserveFocus: true, source: _duplicate);
+            DuplicateSelectedSubtree, preserveFocus: true, source: _duplicate, icon: EditorVisuals.Duplicate, shortcut: "Ctrl+D");
         var deleteItem = AddMenuAction(edit, "Delete",
             () => _destroy.IsEffectivelyEnabled && SelectedDestroyRows() is not null,
-            () => DestroySelectedSubtrees(), preserveFocus: true, source: _destroy);
+            () => DestroySelectedSubtrees(), preserveFocus: true, source: _destroy, icon: EditorVisuals.Trash, shortcut: "Del",
+            iconForeground: EditorVisuals.Error);
         ToolTip.SetTip(duplicateItem, "Ctrl+D");
         ToolTip.SetTip(deleteItem, "Delete");
         edit.Children.Add(new Separator());
         var dropItem = AddMenuAction(edit, "Drop to Surface",
             () => SelectedDropRows() is not null,
-            () => DropSelectedToSurface(), preserveFocus: true);
+            () => DropSelectedToSurface(), preserveFocus: true, icon: EditorVisuals.DropToSurface, shortcut: "End");
         ToolTip.SetTip(dropItem, "Drop selection onto surface below (End)");
 
         var scene = MenuBody();
         AddMenuAction(scene, "Rendering & Post Processing",
             () => Connected() && !PlaytestActive,
-            OpenRenderingAndPostProcessing, preserveFocus: true);
+            OpenRenderingAndPostProcessing, preserveFocus: true, icon: EditorVisuals.Sparkles, iconForeground: EditorVisuals.Accent);
         scene.Children.Add(new Separator());
         AddMenuAction(scene, "Use selected Camera as Play Start",
             () => Connected() && !PlaytestActive && SelectedPlaytestCamera() is not null,
-            ChoosePlaytestStart, preserveFocus: true);
+            ChoosePlaytestStart, preserveFocus: true, icon: EditorVisuals.Camera);
         AddMenuAction(scene, "Use active camera as Play Start",
             () => Connected() && !PlaytestActive && _playtestStartCamera is not null,
-            UseActivePlaytestCamera, preserveFocus: true);
+            UseActivePlaytestCamera, preserveFocus: true, icon: EditorVisuals.Play);
         var runtime = new Button { Content = "Runtime  ›" };
+        runtime.ContentTemplate = new FuncDataTemplate<string>((_, _) =>
+            EditorVisuals.MenuRow(EditorVisuals.Play, "Runtime", "›"));
         StyleMenuItem(runtime);
         var transport = new MenuFlyout { Placement = PlacementMode.RightEdgeAlignedTop };
         runtime.Flyout = transport;
-        foreach (var (label, action) in new (string, Action)[]
+        foreach (var (label, action, icon) in new (string, Action, string)[]
         {
-            ("Resume frames", () => _worker?.Play()),
-            ("Pause frames", () => _worker?.Pause()),
-            ("Step one frame", () => _worker?.StepFrame()),
+            ("Resume frames", () => _worker?.Play(), EditorVisuals.Play),
+            ("Pause frames", () => _worker?.Pause(), EditorVisuals.Pause),
+            ("Step one frame", () => _worker?.StepFrame(), EditorVisuals.Step),
         })
         {
-            var item = new MenuItem { Header = label };
+            var item = new MenuItem { Header = label, Icon = EditorVisuals.WorkspaceIcon(icon, EditorVisuals.Muted, 14) };
             item.Click += (_, _) => { if (Connected() && !PlaytestActive) action(); };
             transport.Items.Add(item);
         }
         scene.Children.Add(runtime);
         AddMenuAction(scene, "Create node", () => _create.IsEffectivelyEnabled && SceneObjectMenuUnavailable() is null,
-            () => _create.Flyout?.ShowAt(_create), source: _create);
+            () => _create.Flyout?.ShowAt(_create), source: _create, icon: EditorVisuals.Plus, iconForeground: EditorVisuals.Accent);
         AddMenuAction(scene, "Scene files", () => sceneFiles.IsEffectivelyEnabled,
-            () => { sceneFiles.IsExpanded = true; sceneFiles.Focus(); });
+            () => { sceneFiles.IsExpanded = true; sceneFiles.Focus(); }, icon: EditorVisuals.File);
         scene.Children.Add(new Separator());
         _sceneStatisticsButton.Focusable = true;
+        _sceneStatisticsButton.ContentTemplate = new FuncDataTemplate<string>((_, _) =>
+            EditorVisuals.MenuRow(EditorVisuals.Chart, "Scene statistics"));
         StyleMenuItem(_sceneStatisticsButton);
         _sceneStatisticsButton.Click += (_, _) => CloseWorkspaceMenus();
         scene.Children.Add(_sceneStatisticsButton);
 
         var view = MenuBody();
         var focusItem = AddMenuAction(view, "Focus selection", () => _focusSelection.IsEffectivelyEnabled, () =>
-            NavigateViewport(_selection.Nodes), preserveFocus: true, source: _focusSelection);
+            NavigateViewport(_selection.Nodes), preserveFocus: true, source: _focusSelection, icon: EditorVisuals.FocusSelection, shortcut: "F");
         ToolTip.SetTip(focusItem, "F");
         AddMenuAction(view, "Scene camera", () => _resetCamera.IsEffectivelyEnabled, ResetToSceneCamera,
-            preserveFocus: true, source: _resetCamera);
+            preserveFocus: true, source: _resetCamera, icon: EditorVisuals.Camera);
         var direction = new Button { Content = "View direction  ›" };
+        direction.ContentTemplate = new FuncDataTemplate<string>((_, _) =>
+            EditorVisuals.MenuRow(EditorVisuals.Compass, "View direction", "›"));
         AutomationProperties.SetName(direction, "View direction");
         StyleMenuItem(direction);
         var directions = new MenuFlyout { Placement = PlacementMode.RightEdgeAlignedTop };
@@ -164,23 +196,26 @@ public sealed partial class MainWindow
         direction.Bind(IsEnabledProperty, _viewDirection.GetObservable(IsEffectivelyEnabledProperty));
         view.Children.Add(direction);
         AddMenuAction(view, "View Bookmarks", () => _viewBookmarks.IsEffectivelyEnabled && !BistroLocatorProtected(),
-            ShowViewBookmarks, source: _viewBookmarks);
+            ShowViewBookmarks, source: _viewBookmarks, icon: EditorVisuals.Bookmark);
         view.Children.Add(new Separator());
-        AddToggle(view, "Viewport guides", _viewportGuides);
+        AddToggle(view, "Viewport guides", _viewportGuides, EditorVisuals.Compass);
         view.Children.Add(new Separator());
         AddMenuAction(view, "Capture RenderDoc Frame", CanTriggerRenderDocCapture, TriggerRenderDocCapture,
-            preserveFocus: true, source: _renderDocCapture);
+            preserveFocus: true, source: _renderDocCapture, icon: EditorVisuals.RenderDocCapture, shortcut: "Ctrl+Shift+C",
+            iconForeground: EditorVisuals.Success);
 
         var window = MenuBody();
-        AddMenuAction(window, "Hierarchy", () => _entities.IsEffectivelyEnabled, () => _entities.Focus());
-        AddTab(window, "Inspector", WorkspaceTab.Inspector);
-        AddTab(window, "Assets", WorkspaceTab.Assets);
-        AddTab(window, "Saved Scenes", WorkspaceTab.SavedScenes);
+        AddMenuAction(window, "Hierarchy", () => _entities.IsEffectivelyEnabled, () => _entities.Focus(), icon: EditorVisuals.Folder);
+        AddTab(window, "Inspector", WorkspaceTab.Inspector, EditorVisuals.Sliders);
+        AddTab(window, "Assets", WorkspaceTab.Assets, EditorVisuals.Catalog);
+        AddTab(window, "Saved Scenes", WorkspaceTab.SavedScenes, EditorVisuals.File);
         window.Children.Add(new Separator());
-        AddToggle(window, "Tasks & Issues", tasks);
-        AddToggle(window, "Diagnostics", diagnostics);
+        AddToggle(window, "Tasks & Issues", tasks, EditorVisuals.Tasks);
+        AddToggle(window, "Diagnostics", diagnostics, EditorVisuals.Terminal);
         window.Children.Add(new Separator());
         _resetWorkspaceLayout.IsVisible = _workspaceStore is not null;
+        _resetWorkspaceLayout.ContentTemplate = new FuncDataTemplate<string>((_, _) =>
+            EditorVisuals.MenuRow(EditorVisuals.Layout, "Reset Workspace Layout"));
         _resetWorkspaceLayout.Click += (_, _) => CloseWorkspaceMenus();
         ToolTip.SetShowOnDisabled(_resetWorkspaceLayout, true);
         StyleMenuItem(_resetWorkspaceLayout);
@@ -257,7 +292,11 @@ public sealed partial class MainWindow
         AutomationProperties.SetName(_workspaceSceneLabel, scene);
     }
 
-    private void UpdateTitleDirtyIndicator(bool dirty) => _titleDirtyDot.IsVisible = dirty;
+    private void UpdateTitleDirtyIndicator(bool dirty)
+    {
+        _titleDirtyDot.IsVisible = dirty;
+        _saveDirtyDot.IsVisible = dirty;
+    }
 
     private void CommitWorkspaceTab(TabItem tab)
     {
@@ -281,9 +320,12 @@ public sealed partial class MainWindow
     }
 
     private Button AddMenuAction(Panel body, string label, Func<bool> available, Action run,
-        bool preserveFocus = false, Control? source = null)
+        bool preserveFocus = false, Control? source = null, string? icon = null, string? shortcut = null,
+        IBrush? iconForeground = null)
     {
         var item = new Button { Content = label, IsEnabled = available() };
+        item.ContentTemplate = new FuncDataTemplate<string>((text, _) =>
+            EditorVisuals.MenuRow(icon, text ?? label, shortcut, iconForeground));
         AutomationProperties.SetName(item, label);
         StyleMenuItem(item);
         body.Children.Add(item);
@@ -486,9 +528,13 @@ public sealed partial class MainWindow
         var menu = new MenuFlyout { Placement = PlacementMode.Pointer };
         var refreshers = new List<Action>();
 
-        void AddItem(Func<string> header, Func<bool> enabled, Func<string?> tip, Action run)
+        void AddItem(Func<string> header, Func<bool> enabled, Func<string?> tip, Action run, string? icon = null, IBrush? tint = null)
         {
-            var item = new MenuItem { Header = header() };
+            var item = new MenuItem
+            {
+                Header = header(),
+                Icon = icon is not null ? EditorVisuals.WorkspaceIcon(icon, tint ?? EditorVisuals.Muted, 14) : null,
+            };
             ToolTip.SetShowOnDisabled(item, true);
             item.Click += (_, _) =>
             {
@@ -508,40 +554,49 @@ public sealed partial class MainWindow
             () => "Focus selection",
             () => _focusSelection.IsEffectivelyEnabled,
             () => ToolTip.GetTip(_focusSelection)?.ToString() ?? "Focus selection (F)",
-            () => NavigateViewport(_selection.Nodes));
+            () => NavigateViewport(_selection.Nodes),
+            EditorVisuals.FocusSelection);
         AddItem(
             () => _selection.Nodes.Count >= 2 ? "Batch Rename…" : "Rename…",
             () => (_selection.Nodes.Count == 1 && _nameBox is { IsReadOnly: false }) ||
                   (_selection.Nodes.Count >= 2 && _batchRename.IsEffectivelyEnabled),
             () => _selection.Nodes.Count >= 2 ? "Batch rename (F2)" : "Rename node (F2)",
-            () => ExecuteEditorShortcut(EditorShortcutCommand.Rename));
+            () => ExecuteEditorShortcut(EditorShortcutCommand.Rename),
+            EditorVisuals.Edit);
         AddItem(
             () => "Drop to Surface",
             () => SelectedDropRows() is not null,
             () => "Drop selection onto surface below (End)",
-            () => DropSelectedToSurface());
+            () => DropSelectedToSurface(),
+            EditorVisuals.DropToSurface);
         menu.Items.Add(new Separator());
         AddItem(
             () => _duplicate.Content?.ToString() ?? "Duplicate subtree",
             () => _duplicate.IsEffectivelyEnabled,
             () => ToolTip.GetTip(_duplicate)?.ToString() ?? "Duplicate (Ctrl+D)",
-            DuplicateSelectedSubtree);
+            DuplicateSelectedSubtree,
+            EditorVisuals.Duplicate);
         AddItem(
             () => _selection.Nodes.Count > 1 ? "Delete subtrees" : "Delete subtree",
             () => _destroy.IsEffectivelyEnabled && SelectedDestroyRows() is not null,
             () => ToolTip.GetTip(_destroy)?.ToString() ?? "Delete (Delete)",
-            () => DestroySelectedSubtrees());
+            () => DestroySelectedSubtrees(),
+            EditorVisuals.Trash,
+            EditorVisuals.Error);
         menu.Items.Add(new Separator());
         AddItem(
             () => "Create Empty Child",
             () => _createItems.TryGetValue(SceneObjectPreset.EmptyChild, out var child) && child.IsEnabled,
             () => _createItems.TryGetValue(SceneObjectPreset.EmptyChild, out var child) ? ToolTip.GetTip(child)?.ToString() : null,
-            () => CreateSceneObject(SceneObjectPreset.EmptyChild));
+            () => CreateSceneObject(SceneObjectPreset.EmptyChild),
+            EditorVisuals.Plus,
+            EditorVisuals.Accent);
         AddItem(
             () => "Move to Root",
             () => _toRoot.IsEffectivelyEnabled,
             () => ToolTip.GetTip(_toRoot)?.ToString(),
-            () => { if (CaptureSelectedReparent() is { } source) SubmitReparent(source, null, drag: false); });
+            () => { if (CaptureSelectedReparent() is { } source) SubmitReparent(source, null, drag: false); },
+            EditorVisuals.Folder);
         AddItem(
             () => "Move Up",
             () => _moveUp.IsEffectivelyEnabled,
@@ -579,12 +634,14 @@ public sealed partial class MainWindow
             () => "Hide node",
             () => _hideViewportNode.IsEffectivelyEnabled,
             () => null,
-            () => ChangeVisibility(VisibilityAction.HideNode));
+            () => ChangeVisibility(VisibilityAction.HideNode),
+            EditorVisuals.EyeOff);
         AddItem(
             () => "Hide subtree",
             () => _hideViewportSubtree.IsEffectivelyEnabled,
             () => null,
-            () => ChangeVisibility(VisibilityAction.HideSubtree));
+            () => ChangeVisibility(VisibilityAction.HideSubtree),
+            EditorVisuals.EyeOff);
         AddItem(
             () => "Lock viewport pick",
             () => _lockViewportPick.IsEffectivelyEnabled,
@@ -595,12 +652,14 @@ public sealed partial class MainWindow
             () => _isolateViewport.IsEffectivelyEnabled,
             () => ToolTip.GetTip(_isolateViewport)?.ToString(),
             () => ChangeVisibility(_viewportVisibility?.Policy?.Isolated is null
-                ? VisibilityAction.Isolate : VisibilityAction.ExitIsolation));
+                ? VisibilityAction.Isolate : VisibilityAction.ExitIsolation),
+            EditorVisuals.Isolate);
         AddItem(
             () => "Restore all visibility",
             () => _restoreViewport.IsEffectivelyEnabled,
             () => null,
-            () => { if (_visibilityUnknown) CheckViewportVisibility(); else ChangeVisibility(VisibilityAction.Restore); });
+            () => { if (_visibilityUnknown) CheckViewportVisibility(); else ChangeVisibility(VisibilityAction.Restore); },
+            EditorVisuals.Eye);
 
         _refreshHierarchyRowMenu = () =>
         {
