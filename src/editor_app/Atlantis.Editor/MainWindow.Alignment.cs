@@ -20,7 +20,7 @@ public sealed partial class MainWindow
     private Control? _alignInputs;
     private long? _alignmentId;
     private ulong _alignmentSelection;
-    private bool _alignmentBusy, _alignmentConfirming, _alignmentGapDirty;
+    private bool _alignmentGapDirty;
 
     private Control BuildAlignmentControls()
     {
@@ -73,15 +73,12 @@ public sealed partial class MainWindow
 
     private bool AlignmentContextAllows()
     {
-        return !_shuttingDown && !_referenceSessionFailed && _worker is not null && _canAddMeshToDocument &&
+        bool contextReady = _worker is not null && _canAddMeshToDocument &&
             _navigationReady && !_navigationPending && ViewportVisibilityReady &&
             _selection.Nodes.Count == 1 && !HasHiddenSelection() &&
             (_selection.Node is not EntityGuid node || _viewportMembership?.Pickable(node) != false) &&
-            _viewport.Window is { Width: > 0, Height: > 0 } && !_leaveInProgress && !_recoveryDecision &&
-            _pendingInspectorBlur is null && _pendingSceneFieldEdits == 0 && CurrentSceneInput() is null &&
-            _batchDraft is null && _referenceWindow is null && !_referenceBusy && _materialWindow is null &&
-            _gizmoGrab is null && _groupGrab is null && _hierarchyDrag is null && _assetDrag is null &&
-            !_assetDropPending && !_addingMesh && _bistroView is null;
+            _viewport.Window is { Width: > 0, Height: > 0 };
+        return SyncOperations().CanStartSurfaceAlignment(contextReady);
     }
 
     private void UpdateAlignmentControls()

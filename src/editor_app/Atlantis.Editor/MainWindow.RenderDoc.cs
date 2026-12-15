@@ -29,8 +29,6 @@ public sealed partial class MainWindow
     private readonly Button _renderDocCapture = new() { Content = "RenderDoc", Focusable = true, IsEnabled = false };
     private bool _renderDocEnabled;
     private bool _renderDocAttached;
-    private bool _renderDocBusy;
-    private bool _renderDocRestarting;
     private string? _lastRenderDocCapturePath;
     private Window? _renderDocConfirmWindow;
     private Window? _renderDocNoticeWindow;
@@ -49,10 +47,7 @@ public sealed partial class MainWindow
     }
 
     private bool CanTriggerRenderDocCapture() =>
-        _worker is not null && !_shuttingDown && !_referenceSessionFailed && !PlaytestActive &&
-        !_leaveInProgress && !_recoveryDecision && !_renderDocBusy && !_renderDocRestarting &&
-        _renderDocConfirmWindow is null && !HasActiveSingleGizmo && _groupGrab is null &&
-        _axisScrub is null && _alignmentId is null;
+        SyncOperations().CanTriggerRenderDocCapture(_worker is not null);
 
     private void UpdateRenderDocButton()
     {

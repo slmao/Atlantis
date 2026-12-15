@@ -238,6 +238,8 @@ public static partial class Program
             SavedSceneCMakeChecks();
             WorkspaceLayoutChecks();
             VisualRedesignChecks();
+            EditorOperationCoordinatorChecks();
+            EditorArchitectureGuardChecks(repo);
             NamedSelectionStoreChecks();
             ViewportPlacementChecks();
             // Plan 0068 M4: the Gizmo drag controller (previews, J3's cap, the release, J4's refusal).

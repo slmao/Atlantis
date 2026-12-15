@@ -12,7 +12,6 @@ public sealed partial class MainWindow
 {
     private readonly Button _boxSelect = new() { Content = "Box Select" };
     private readonly Button _marqueeCancel = new() { Content = "Cancel", IsVisible = false };
-    private bool _marqueeArmed;
     private bool _marqueeSuppressLeft;
     private (int X, int Y)? _marqueeAnchor;
     private ViewportMarqueePreview? _marqueePreview;
