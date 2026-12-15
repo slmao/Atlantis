@@ -49,6 +49,7 @@ public sealed partial class MainWindow
         if (row is null) return new Border();
         var display = FormatHierarchyRowDisplay(row);
         var label = EditorVisuals.Ellipsis(display.VisibleText);
+        label.FontSize = 12.5;
         label.Classes.Add("hierarchy-row-name");
         if (display.IsUnnamed)
         {
@@ -58,10 +59,10 @@ public sealed partial class MainWindow
         bool hidden = _viewportMembership is { } m && !m.Visible(row.Node);
         if (hidden) label.Opacity = 0.55;
 
-        var branch = EditorVisuals.WorkspaceIcon(EditorVisuals.Branch, EditorVisuals.Subtle, 12);
+        var branch = EditorVisuals.WorkspaceIcon(EditorVisuals.Branch, EditorVisuals.Subtle, 11);
         branch.Opacity = _hierarchyBranches.Contains(row.Node) ? 1 : 0;
         var (iconPath, tint) = NodeTypeGlyph(row.Node, row);
-        var typeIcon = EditorVisuals.WorkspaceIcon(iconPath, tint, 15);
+        var typeIcon = EditorVisuals.WorkspaceIcon(iconPath, tint, 13.5);
         if (hidden) typeIcon.Opacity = 0.55;
 
         int visualDepth = Math.Min(row.Depth, 5);
@@ -71,7 +72,7 @@ public sealed partial class MainWindow
         {
             Focusable = false,
             Content = EditorVisuals.WorkspaceIcon(hidden ? EditorVisuals.EyeOff : EditorVisuals.Eye,
-                hidden ? EditorVisuals.Warning : EditorVisuals.Subtle, 13),
+                hidden ? EditorVisuals.Warning : EditorVisuals.Subtle, 12),
         };
         eyeBtn.Classes.Add("hierarchy-inline-action");
         AutomationProperties.SetName(eyeBtn, hidden ? "Restore visibility" : "Hide " + display.VisibleText);
@@ -94,7 +95,7 @@ public sealed partial class MainWindow
         var focusBtn = new Button
         {
             Focusable = false,
-            Content = EditorVisuals.WorkspaceIcon(EditorVisuals.FocusSelection, EditorVisuals.Subtle, 13),
+            Content = EditorVisuals.WorkspaceIcon(EditorVisuals.FocusSelection, EditorVisuals.Subtle, 12),
         };
         focusBtn.Classes.Add("hierarchy-inline-action");
         AutomationProperties.SetName(focusBtn, "Focus " + display.VisibleText);
@@ -125,7 +126,7 @@ public sealed partial class MainWindow
         inlineActions.Classes.Add("hierarchy-inline-actions");
         if (hidden) inlineActions.Classes.Add("always-visible");
 
-        var rowCols = EditorVisuals.Columns("16,20,*", branch, typeIcon, label);
+        var rowCols = EditorVisuals.Columns("14,18,*", branch, typeIcon, label);
         rowCols.Margin = new Thickness(visualDepth * 12, 0, 0, 0);
 
         var body = new Grid();

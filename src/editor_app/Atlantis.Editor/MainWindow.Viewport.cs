@@ -91,7 +91,7 @@ public sealed partial class MainWindow
         };
         var center = new Grid { Children = { transport } };
 
-        _transportState.FontSize = 12;
+        _transportState.FontSize = 11.5;
         _transportState.VerticalAlignment = VerticalAlignment.Center;
         _transportState.Margin = new Thickness(6, 0, 0, 0);
         var transportPill = new Border
@@ -188,7 +188,7 @@ public sealed partial class MainWindow
         {
             Content = main ? title : EditorVisuals.Columns("Auto,Auto",
                 new TextBlock { Text = title, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) },
-                EditorVisuals.WorkspaceIcon(EditorVisuals.Branch, null, 13)),
+                EditorVisuals.WorkspaceIcon(EditorVisuals.Branch, null, 11)),
             Flyout = popup,
         };
         trigger.Classes.Add("workspace-command");
@@ -530,21 +530,21 @@ public sealed partial class MainWindow
         _modeRotate.Classes.Set("seg-active", mode == 1);
         _modeScale.Classes.Set("seg-active", mode == 2);
         _modeMove.ContentTemplate = new FuncDataTemplate<string>((_, _) =>
-            EditorVisuals.WorkspaceIcon(EditorVisuals.Move, null, 15));
+            EditorVisuals.WorkspaceIcon(EditorVisuals.Move, null, 14.5));
         _modeRotate.ContentTemplate = new FuncDataTemplate<string>((_, _) =>
-            EditorVisuals.WorkspaceIcon(EditorVisuals.Rotate, null, 15));
+            EditorVisuals.WorkspaceIcon(EditorVisuals.Rotate, null, 14.5));
         _modeScale.ContentTemplate = new FuncDataTemplate<string>((_, _) =>
-            EditorVisuals.WorkspaceIcon(EditorVisuals.Scale, null, 15));
+            EditorVisuals.WorkspaceIcon(EditorVisuals.Scale, null, 14.5));
 
         _spaceWorld.Classes.Set("seg-active", space == 0);
         _spaceLocal.Classes.Set("seg-active", space == 1);
         _spaceWorld.ContentTemplate = new FuncDataTemplate<string>((_, _) =>
-            EditorVisuals.WorkspaceLabel(EditorVisuals.Globe, !compact ? "World" : "", null, 13.5));
+            EditorVisuals.WorkspaceLabel(EditorVisuals.Globe, !compact ? "World" : "", null, 13.5, 11.5));
         _spaceLocal.ContentTemplate = new FuncDataTemplate<string>((_, _) =>
-            EditorVisuals.WorkspaceLabel(EditorVisuals.LocalAxes, !compact ? "Local" : "", null, 13.5));
+            EditorVisuals.WorkspaceLabel(EditorVisuals.LocalAxes, !compact ? "Local" : "", null, 13.5, 11.5));
 
         _snapToggle.ContentTemplate = new FuncDataTemplate<string>((_, _) =>
-            EditorVisuals.WorkspaceIcon(EditorVisuals.Magnet, null, 15));
+            EditorVisuals.WorkspaceIcon(EditorVisuals.Magnet, null, 14.5));
         if (_snapToggle.IsChecked != _gizmoSnap.IsChecked)
         {
             bool prior = _syncingGizmoSettings;

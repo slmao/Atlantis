@@ -125,6 +125,7 @@ internal static partial class EditorVisuals
         app.Resources["FocusStrokeColorOuter"] = Color.FromUInt32(0xff6ba3ff);
         app.Resources["FlyoutPresenterBackground"] = Header;
         app.Resources["FlyoutBorderThemeBrush"] = LineStrong;
+        app.Resources["ControlContentThemeFontSize"] = 12.0;
 
         app.Styles.Add(new Style(s => s.OfType<Window>())
         {
@@ -162,6 +163,7 @@ internal static partial class EditorVisuals
             Setters =
             {
                 new Setter(Button.MinHeightProperty, 28d),
+                new Setter(Button.FontSizeProperty, 12d),
                 new Setter(Button.PaddingProperty, new Thickness(8, 4)),
                 new Setter(Button.BackgroundProperty, Raised),
                 new Setter(Button.ForegroundProperty, Ink),
@@ -207,6 +209,7 @@ internal static partial class EditorVisuals
             Setters =
             {
                 new Setter(ToggleButton.MinHeightProperty, 28d),
+                new Setter(ToggleButton.FontSizeProperty, 12d),
                 new Setter(ToggleButton.PaddingProperty, new Thickness(8, 4)),
                 new Setter(ToggleButton.BackgroundProperty, Raised),
                 new Setter(ToggleButton.ForegroundProperty, Ink),
@@ -223,7 +226,8 @@ internal static partial class EditorVisuals
         {
             Setters =
             {
-                new Setter(TabItem.FontSizeProperty, 13d),
+                new Setter(TabItem.FontSizeProperty, 12d),
+                new Setter(TabItem.FontWeightProperty, FontWeight.Medium),
                 new Setter(TabItem.MinHeightProperty, 36d),
                 new Setter(TabItem.HeightProperty, 36d),
                 new Setter(TabItem.PaddingProperty, new Thickness(9, 0)),
@@ -232,7 +236,11 @@ internal static partial class EditorVisuals
         });
         app.Styles.Add(new Style(s => s.OfType<TabItem>().Class(":selected"))
         {
-            Setters = { new Setter(TabItem.ForegroundProperty, Ink) }
+            Setters =
+            {
+                new Setter(TabItem.ForegroundProperty, Ink),
+                new Setter(TabItem.FontWeightProperty, FontWeight.SemiBold),
+            }
         });
         app.Styles.Add(new Style(s => s.OfType<TabControl>().Class("workspace-tabs").Template().OfType<ItemsPresenter>())
         {
@@ -240,7 +248,11 @@ internal static partial class EditorVisuals
         });
         app.Styles.Add(new Style(s => s.OfType<TextBox>())
         {
-            Setters = { new Setter(TextBox.CornerRadiusProperty, new CornerRadius(5)) }
+            Setters =
+            {
+                new Setter(TextBox.FontSizeProperty, 12d),
+                new Setter(TextBox.CornerRadiusProperty, new CornerRadius(5)),
+            }
         });
         app.Styles.Add(new Style(s => s.OfType<TextBox>().Class("editor-search"))
         {
@@ -253,7 +265,12 @@ internal static partial class EditorVisuals
         });
         app.Styles.Add(new Style(s => s.OfType<ListBoxItem>())
         {
-            Setters = { new Setter(ListBoxItem.MinHeightProperty, 28d), new Setter(ListBoxItem.PaddingProperty, new Thickness(7, 3)) }
+            Setters =
+            {
+                new Setter(ListBoxItem.FontSizeProperty, 12.5d),
+                new Setter(ListBoxItem.MinHeightProperty, 28d),
+                new Setter(ListBoxItem.PaddingProperty, new Thickness(7, 3)),
+            }
         });
         app.Styles.Add(new Style(s => s.OfType<Button>().Class("workspace-command"))
         {
@@ -563,7 +580,7 @@ internal static partial class EditorVisuals
             Setters =
             {
                 new Setter(TextBox.FontFamilyProperty, MonoFont),
-                new Setter(TextBox.FontSizeProperty, 12d),
+                new Setter(TextBox.FontSizeProperty, 11.5d),
             }
         });
         app.Styles.Add(new Style(s => s.OfType<CheckBox>().Class("editor-switch"))

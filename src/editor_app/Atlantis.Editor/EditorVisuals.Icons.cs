@@ -17,7 +17,7 @@ internal static partial class EditorVisuals
 {
     private static readonly Dictionary<(string Path, double Stroke), Geometry> Icons = new();
 
-    private static PathIcon LineIcon(string path, double stroke = 1.2, IBrush? foreground = null, double size = 16)
+    private static PathIcon LineIcon(string path, double stroke = 1.05, IBrush? foreground = null, double size = 14)
     {
         var key = (path, stroke);
         if (!Icons.TryGetValue(key, out Geometry? geometry))
@@ -27,11 +27,15 @@ internal static partial class EditorVisuals
                 : Geometry.Parse(path).GetWidenedGeometry(new Pen(Muted, stroke, lineCap: PenLineCap.Round));
             Icons.Add(key, geometry);
         }
+        // PathIcon stretches tight geometry bounds edge-to-edge, whereas HTML's 24x24 Lucide SVGs
+        // carry ~22% optical margin inside the icon box; scale line icons optically to match HTML.
+        double optical = stroke <= 0 ? size : Math.Round(size * 0.78, 1);
         var icon = new PathIcon
         {
             Data = geometry,
-            Width = size,
-            Height = size,
+            Width = optical,
+            Height = optical,
+            HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
         };
         if (foreground is not null) icon.Foreground = foreground;
@@ -112,28 +116,28 @@ internal static partial class EditorVisuals
             var label = new TextBlock
             {
                 Text = shortLabel ?? text,
-                FontSize = 12.5,
-                Margin = new Thickness(showIcon ? 6 : 0, 0, 0, 0),
+                FontSize = 12,
+                Margin = new Thickness(showIcon ? 5 : 0, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center,
             };
-            return showIcon ? Columns("Auto,*", LineIcon(path, 1.5, size: 15), label) : label;
+            return showIcon ? Columns("Auto,*", WorkspaceIcon(path, null, 13.5), label) : label;
         });
 
     internal static void Glyph(Button button, string path, string? shortLabel = null) =>
         button.ContentTemplate = LabelTemplate(path, shortLabel);
 
-    internal static PathIcon WorkspaceIcon(string path, IBrush? foreground = null, double size = 15) =>
-        LineIcon(path, path == More ? 2.1 : 1.5, foreground, size);
+    internal static PathIcon WorkspaceIcon(string path, IBrush? foreground = null, double size = 14) =>
+        LineIcon(path, path == More ? 1.55 : 1.05, foreground, size);
 
-    internal static Control WorkspaceLabel(string path, string text, IBrush? iconForeground = null, double iconSize = 15)
+    internal static Control WorkspaceLabel(string path, string text, IBrush? iconForeground = null, double iconSize = 14, double fontSize = 12)
     {
         if (text.Length == 0) return WorkspaceIcon(path, iconForeground, iconSize);
         var label = new TextBlock
         {
             Text = text,
-            FontSize = 12,
+            FontSize = fontSize,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(6, 0, 0, 0),
+            Margin = new Thickness(5, 0, 0, 0),
         };
         return Columns("Auto,Auto", WorkspaceIcon(path, iconForeground, iconSize), label);
     }

@@ -279,7 +279,7 @@ public sealed partial class MainWindow
             PlaceholderText = "Unnamed",
             MinWidth = 60,
             Height = 28,
-            FontSize = 13,
+            FontSize = 13.5,
             FontWeight = FontWeight.SemiBold,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 6, 0),
@@ -324,7 +324,7 @@ public sealed partial class MainWindow
                 Focusable = false,
                 MinWidth = 24, MinHeight = 24, Width = 24, Height = 24,
                 Padding = new Thickness(2),
-                Content = EditorVisuals.WorkspaceIcon(icon, tint ?? EditorVisuals.Muted, 13.5),
+                Content = EditorVisuals.WorkspaceIcon(icon, tint ?? EditorVisuals.Muted, 13),
             };
             btn.Classes.Add("workspace-command");
             AutomationProperties.SetName(btn, label);
@@ -358,7 +358,7 @@ public sealed partial class MainWindow
             CornerRadius = new CornerRadius(7),
             Margin = new Thickness(0, 0, 8, 0),
             VerticalAlignment = VerticalAlignment.Center,
-            Child = EditorVisuals.WorkspaceIcon(headerIcon, headerTint, 15),
+            Child = EditorVisuals.WorkspaceIcon(headerIcon, headerTint, 14.5),
         };
         var idTop = EditorVisuals.Columns("Auto,*,Auto", badgeSmall, nameBox, idActions);
 
@@ -461,23 +461,31 @@ public sealed partial class MainWindow
             var chevronHost = new Border
             {
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 4, 0),
-                Child = EditorVisuals.WorkspaceIcon(collapsed ? EditorVisuals.ChevronRight : EditorVisuals.Branch, EditorVisuals.Subtle, 12),
+                Margin = new Thickness(0, 0, 5, 0),
+                Child = EditorVisuals.WorkspaceIcon(collapsed ? EditorVisuals.ChevronRight : EditorVisuals.Branch, EditorVisuals.Subtle, 11),
             };
             var collapseButton = new Button
             {
-                Content = WorkspaceRow(chevronHost, EditorVisuals.WorkspaceIcon(componentIcon, componentTint, 15),
-                    EditorVisuals.Heading(componentName)),
+                Content = WorkspaceRow(chevronHost, EditorVisuals.WorkspaceIcon(componentIcon, componentTint, 13.5),
+                    new TextBlock
+                    {
+                        Text = componentName,
+                        FontSize = 12,
+                        FontWeight = FontWeight.SemiBold,
+                        Margin = new Thickness(6, 0, 0, 0),
+                        VerticalAlignment = VerticalAlignment.Center,
+                    }),
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Left,
-                MinHeight = 32,
-                Padding = new Thickness(6, 4),
+                MinHeight = 30,
+                Height = 32,
+                Padding = new Thickness(8, 0),
             };
             collapseButton.Classes.Add("workspace-command");
             AutomationProperties.SetName(collapseButton, componentName + " component");
 
             var fields = snapshot.Fields.Where(f => f.Component == component).ToArray();
-            var header = new DockPanel { Height = 34, Background = EditorVisuals.Header };
+            var header = new DockPanel { Height = 32, Background = EditorVisuals.Header };
             if (componentName == "Transform")
             {
                 var resetAll = new Button { Content = "Reset Transform" };
@@ -615,7 +623,7 @@ public sealed partial class MainWindow
                 referenceDetails.Margin = new Thickness(0, 2, 0, 0);
                 void SyncRefToggle() => referenceDetails.ContentTemplate = new FuncDataTemplate<string>((_, _) =>
                     EditorVisuals.WorkspaceLabel(referenceDetails.IsChecked == true ? EditorVisuals.Branch : EditorVisuals.ChevronRight,
-                        "Reference details", EditorVisuals.Subtle, 12));
+                        "Reference details", EditorVisuals.Subtle, 11, 11.5));
                 referenceDetails.IsCheckedChanged += (_, _) => SyncRefToggle();
                 SyncRefToggle();
             }
@@ -644,7 +652,7 @@ public sealed partial class MainWindow
                 if (!nowCollapsed) _collapsedComponents.Remove(componentName);
                 bodyWrap.IsVisible = !nowCollapsed;
                 chevronHost.Child = EditorVisuals.WorkspaceIcon(nowCollapsed ? EditorVisuals.ChevronRight : EditorVisuals.Branch,
-                    EditorVisuals.Subtle, 12);
+                    EditorVisuals.Subtle, 11);
             };
             var card = new Border
             {
@@ -684,9 +692,9 @@ public sealed partial class MainWindow
                 Content = "Add component",
                 Flyout = addFlyout,
                 ContentTemplate = new FuncDataTemplate<string>((_, _) => WorkspaceRow(
-                    EditorVisuals.WorkspaceIcon(EditorVisuals.Plus, null, 14),
-                    new TextBlock { Text = "Add component", FontSize = 12.5, Margin = new Thickness(6, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center },
-                    EditorVisuals.WorkspaceIcon(EditorVisuals.Branch, EditorVisuals.Subtle, 12))),
+                    EditorVisuals.WorkspaceIcon(EditorVisuals.Plus, null, 13.5),
+                    new TextBlock { Text = "Add component", FontSize = 12, Margin = new Thickness(5, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center },
+                    EditorVisuals.WorkspaceIcon(EditorVisuals.Branch, EditorVisuals.Subtle, 11))),
             };
             addButton.Classes.Add("inspector-add-component");
             AutomationProperties.SetName(addButton, "Add component");
@@ -927,6 +935,7 @@ public sealed partial class MainWindow
                 }
 
                 var value = EditorVisuals.Ellipsis("");
+                value.FontSize = 12;
                 value.Margin = new Thickness(6, 0, 4, 0);
                 var sourcePath = EditorVisuals.Details("");
                 var copyPath = ReferenceCopyButton("Copy path", name, () => sourcePath.Text ?? "");
@@ -938,8 +947,8 @@ public sealed partial class MainWindow
                 var (refIcon, refTint) = name == "Mesh" ? (EditorVisuals.Cube, EditorVisuals.TypeMesh) :
                     name == "Material" ? (EditorVisuals.Material, EditorVisuals.TypeMaterial) : (EditorVisuals.File, EditorVisuals.Muted);
                 var wellCols = inlineClear is not null
-                    ? EditorVisuals.Columns("Auto,*,Auto,Auto", EditorVisuals.WorkspaceIcon(refIcon, refTint, 14), value, choose, inlineClear)
-                    : EditorVisuals.Columns("Auto,*,Auto", EditorVisuals.WorkspaceIcon(refIcon, refTint, 14), value, choose);
+                    ? EditorVisuals.Columns("Auto,*,Auto,Auto", EditorVisuals.WorkspaceIcon(refIcon, refTint, 13.5), value, choose, inlineClear)
+                    : EditorVisuals.Columns("Auto,*,Auto", EditorVisuals.WorkspaceIcon(refIcon, refTint, 13.5), value, choose);
                 var valueWell = new Border
                 {
                     Height = 28,

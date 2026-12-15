@@ -56,13 +56,13 @@ public sealed partial class MainWindow
 
     private Border BuildWorkspaceStatus(ToggleButton tasksToggle, ToggleButton statusToggle, ToggleButton diagnosticsToggle)
     {
-        _connectionShort.FontSize = 12;
+        _connectionShort.FontSize = 11.5;
         _connectionShort.VerticalAlignment = VerticalAlignment.Center;
         _connectionShort.Margin = new Thickness(6, 0, 0, 0);
         _connectionBadge = new Button
         {
             Content = WorkspaceRow(_connectionDot, _connectionShort),
-            MinHeight = 22, Height = 22, Padding = new Thickness(6, 0),
+            MinHeight = 20, Height = 20, Padding = new Thickness(6, 0),
         };
         _connectionBadge.Classes.Add("workspace-command");
         AutomationProperties.SetName(_connectionBadge, "Connection status and details");
@@ -70,13 +70,13 @@ public sealed partial class MainWindow
 
         _statusDirtyDot.IsVisible = false;
         _statusDirtyDot.Margin = new Thickness(0, 0, 6, 0);
-        _documentLine.FontSize = 12;
+        _documentLine.FontSize = 11.5;
         _documentLine.TextWrapping = TextWrapping.NoWrap;
         _documentLine.TextTrimming = TextTrimming.CharacterEllipsis;
         _documentLine.VerticalAlignment = VerticalAlignment.Center;
         var docGroup = WorkspaceRow(_statusDirtyDot, _documentLine);
 
-        _applySummary.FontSize = 12;
+        _applySummary.FontSize = 11.5;
         _applySummary.VerticalAlignment = VerticalAlignment.Center;
         _applySummary.Margin = new Thickness(5, 0);
         _applyWarning.IsVisible = false;
@@ -97,9 +97,9 @@ public sealed partial class MainWindow
         foreach (ToggleButton toggle in new[] { tasksToggle, diagnosticsToggle })
         {
             toggle.Classes.Add("workspace-command");
-            toggle.MinHeight = 22;
-            toggle.Height = 22;
-            toggle.Padding = new Thickness(7, 0);
+            toggle.MinHeight = 20;
+            toggle.Height = 20;
+            toggle.Padding = new Thickness(6, 0);
             AutomationProperties.SetName(toggle, toggle.Content?.ToString());
             ToolTip.SetTip(toggle, toggle.Content);
         }
@@ -107,9 +107,9 @@ public sealed partial class MainWindow
         void UpdateStatusActions(bool compact)
         {
             tasksToggle.ContentTemplate = new FuncDataTemplate<string>((_, _) =>
-                EditorVisuals.WorkspaceLabel(EditorVisuals.Tasks, compact ? "" : "Tasks & Issues", null, 14));
+                EditorVisuals.WorkspaceLabel(EditorVisuals.Tasks, compact ? "" : "Tasks & Issues", null, 12, 11));
             diagnosticsToggle.ContentTemplate = new FuncDataTemplate<string>((_, _) =>
-                EditorVisuals.WorkspaceLabel(EditorVisuals.Terminal, compact ? "" : "Diagnostics", null, 14));
+                EditorVisuals.WorkspaceLabel(EditorVisuals.Terminal, compact ? "" : "Diagnostics", null, 12, 11));
         }
         UpdateStatusActions(false);
 
@@ -125,7 +125,7 @@ public sealed partial class MainWindow
             BorderBrush = EditorVisuals.Line,
             BorderThickness = new Thickness(0, 1, 0, 0),
             Padding = new Thickness(6, 0),
-            Height = 28,
+            Height = 26,
             Child = rail,
         };
         status.SizeChanged += (_, e) =>

@@ -160,7 +160,7 @@ public sealed partial class MainWindow
         string visibleLabel = compact ? "" : (_postProcessingVisible ? "Inspector" : "Rendering");
         IBrush iconBrush = _postProcessingVisible ? EditorVisuals.Accent : EditorVisuals.Accent;
         _postProcessingMode.ContentTemplate = new FuncDataTemplate<string>((_, _) =>
-            EditorVisuals.WorkspaceLabel(EditorVisuals.Sparkles, visibleLabel, iconBrush, 14));
+            EditorVisuals.WorkspaceLabel(EditorVisuals.Sparkles, visibleLabel, iconBrush, 13.5, 12));
         _postProcessingMode.Padding = compact ? new Thickness(5, 2) : new Thickness(8, 2);
         _postProcessingMode.MinWidth = compact ? 28 : 88;
     }
