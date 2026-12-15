@@ -231,12 +231,22 @@ public sealed partial class MainWindow
         foreach (Button trigger in _mainMenuTriggers)
         {
             trigger.MinHeight = 26;
+            trigger.FontSize = 12;
+            trigger.Foreground = EditorVisuals.Muted;
             trigger.Padding = new Thickness(8, 2);
             WindowDecorationProperties.SetElementRole(trigger, WindowDecorationsElementRole.User);
         }
-        var brandMark = EditorVisuals.FilledIcon(EditorVisuals.AtlantisMark, EditorVisuals.BrandBlue, 16);
-        var brandText = EditorVisuals.Heading("Atlantis");
-        brandText.Margin = new Thickness(6, 0, 10, 0);
+        var brandMark = new Border
+        {
+            Width = 18,
+            Height = 18,
+            CornerRadius = new CornerRadius(5),
+            Background = EditorVisuals.AccentFill,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = EditorVisuals.FilledIcon(EditorVisuals.AtlantisMark, Brushes.White, 10),
+        };
+        var brandText = EditorVisuals.Heading("Atlantis", 13);
+        brandText.Margin = new Thickness(7, 0, 10, 0);
         var brand = WorkspaceRow(brandMark, brandText);
         WindowDecorationProperties.SetElementRole(brand, WindowDecorationsElementRole.TitleBar);
         var leftRow = WorkspaceRow([brand, .. _mainMenuTriggers]);
@@ -245,7 +255,7 @@ public sealed partial class MainWindow
 
         ShowWorkspaceSceneName(_sceneDisplayName == "bistro" ? "Bistro" : _sceneDisplayName);
         _workspaceSceneLabel.FontWeight = FontWeight.SemiBold;
-        _workspaceSceneLabel.FontSize = 12.5;
+        _workspaceSceneLabel.FontSize = 12;
         _workspaceSceneLabel.Foreground = EditorVisuals.Ink;
         _workspaceSceneLabel.Margin = new Thickness(5, 0, 0, 0);
         _titleDirtyDot.IsVisible = false;

@@ -29,38 +29,42 @@ internal static partial class EditorVisuals
     internal static readonly FontFamily UiFont = new("Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI, $Default");
     internal static readonly FontFamily MonoFont = new("Cascadia Mono, Consolas, $Default");
 
-    internal static readonly IBrush Canvas = Brush(0x111113);
-    internal static readonly IBrush Pane = Brush(0x19191C);
-    internal static readonly IBrush Header = Brush(0x1F1F23);
-    internal static readonly IBrush Raised = Brush(0x26262B);
-    internal static readonly IBrush RaisedHover = Brush(0x2F2F35);
-    internal static readonly IBrush Inset = Brush(0x131316);
-    internal static readonly IBrush Line = Brush(0x2A2A30);
-    internal static readonly IBrush LineStrong = Brush(0x383840);
-    internal static readonly IBrush Edge = Brush(0x4E505B);
-    internal static readonly IBrush Ink = Brush(0xECEDF0);
-    internal static readonly IBrush Muted = Brush(0xB3B5BC);
-    internal static readonly IBrush Subtle = Brush(0x8E9099);
-    internal static readonly IBrush AccentFill = Brush(0x2D6FE6);
-    internal static readonly IBrush AccentHover = Brush(0x2563D9);
-    internal static readonly IBrush AccentPressed = Brush(0x1E55B8);
-    internal static readonly IBrush Accent = Brush(0x9DC3FF);
-    internal static readonly IBrush AccentSoft = AlphaBrush(0x33, 0x2D6FE6);
-    internal static readonly IBrush AccentLine = AlphaBrush(0x99, 0x4687F5);
-    internal static readonly IBrush Selected = AlphaBrush(0x33, 0x2D6FE6);
-    internal static readonly IBrush Focus = Brush(0x6BA3FF);
-    internal static readonly IBrush Success = Brush(0x3DBE7E);
-    internal static readonly IBrush SuccessSoft = AlphaBrush(0x24, 0x3DBE7E);
-    internal static readonly IBrush SuccessBorder = AlphaBrush(0x80, 0x3DBE7E);
-    internal static readonly IBrush Warning = Brush(0xE9A93A);
-    internal static readonly IBrush Error = Brush(0xEF5D58);
+    internal static readonly IBrush Canvas = Brush(0x0F1014);
+    internal static readonly IBrush Pane = Brush(0x17181D);
+    internal static readonly IBrush Header = Brush(0x1D1F26);
+    internal static readonly IBrush Card = Brush(0x1A1C22);
+    internal static readonly IBrush Raised = Brush(0x242731);
+    internal static readonly IBrush RaisedHover = Brush(0x2D313D);
+    internal static readonly IBrush Inset = Brush(0x111216);
+    internal static readonly IBrush Line = Brush(0x272A34);
+    internal static readonly IBrush LineStrong = Brush(0x353947);
+    internal static readonly IBrush Edge = Brush(0x4B5163);
+    internal static readonly IBrush Ink = Brush(0xEEF0F5);
+    internal static readonly IBrush Muted = Brush(0xABB1BE);
+    internal static readonly IBrush Subtle = Brush(0x8E95A6);
+    internal static readonly IBrush AccentFill = Brush(0x2867EB);
+    internal static readonly IBrush AccentHover = Brush(0x2158D6);
+    internal static readonly IBrush AccentPressed = Brush(0x1B4BC0);
+    internal static readonly IBrush Accent = Brush(0x9EC5FF);
+    internal static readonly IBrush AccentSoft = AlphaBrush(0x29, 0x3B82F6);
+    internal static readonly IBrush AccentLine = AlphaBrush(0x73, 0x60A5FA);
+    internal static readonly IBrush Selected = AlphaBrush(0x29, 0x3B82F6);
+    internal static readonly IBrush Focus = Brush(0x60A5FA);
+    internal static readonly IBrush Success = Brush(0x34C77B);
+    internal static readonly IBrush SuccessSoft = AlphaBrush(0x26, 0x34C77B);
+    internal static readonly IBrush SuccessBorder = AlphaBrush(0x80, 0x34C77B);
+    internal static readonly IBrush Warning = Brush(0xF0B03B);
+    internal static readonly IBrush Error = Brush(0xF05D5E);
     internal static readonly IBrush ErrorText = Brush(0xFFB3B0);
     internal static readonly IBrush ApplyFailure = Brush(0x2E1B1C);
     internal static readonly IBrush ApplyFailureBorder = Brush(0x7A3434);
-    internal static readonly IBrush ApplyFailureAction = AlphaBrush(0x40, 0xEF5D58);
+    internal static readonly IBrush ApplyFailureAction = AlphaBrush(0x40, 0xF05D5E);
     internal static readonly IBrush AxisX = Brush(0xE5534B);
-    internal static readonly IBrush AxisY = Brush(0x5CBA62);
+    internal static readonly IBrush AxisY = Brush(0x54B861);
     internal static readonly IBrush AxisZ = Brush(0x4C8BF5);
+    internal static readonly IBrush AxisXTag = AlphaBrush(0xD9, 0xE5534B);
+    internal static readonly IBrush AxisYTag = AlphaBrush(0xD9, 0x54B861);
+    internal static readonly IBrush AxisZTag = AlphaBrush(0xD9, 0x4C8BF5);
     internal static readonly IBrush TypeFolder = Brush(0xD9A84E);
     internal static readonly IBrush TypeMesh = Brush(0x6EA8FE);
     internal static readonly IBrush TypeMeshSoft = AlphaBrush(0x24, 0x6EA8FE);
@@ -121,6 +125,7 @@ internal static partial class EditorVisuals
         app.Resources["FocusStrokeColorOuter"] = Color.FromUInt32(0xff6ba3ff);
         app.Resources["FlyoutPresenterBackground"] = Header;
         app.Resources["FlyoutBorderThemeBrush"] = LineStrong;
+        app.Resources["ControlContentThemeFontSize"] = 12.0;
 
         app.Styles.Add(new Style(s => s.OfType<Window>())
         {
@@ -158,6 +163,7 @@ internal static partial class EditorVisuals
             Setters =
             {
                 new Setter(Button.MinHeightProperty, 28d),
+                new Setter(Button.FontSizeProperty, 12d),
                 new Setter(Button.PaddingProperty, new Thickness(8, 4)),
                 new Setter(Button.BackgroundProperty, Raised),
                 new Setter(Button.ForegroundProperty, Ink),
@@ -203,6 +209,7 @@ internal static partial class EditorVisuals
             Setters =
             {
                 new Setter(ToggleButton.MinHeightProperty, 28d),
+                new Setter(ToggleButton.FontSizeProperty, 12d),
                 new Setter(ToggleButton.PaddingProperty, new Thickness(8, 4)),
                 new Setter(ToggleButton.BackgroundProperty, Raised),
                 new Setter(ToggleButton.ForegroundProperty, Ink),
@@ -219,7 +226,8 @@ internal static partial class EditorVisuals
         {
             Setters =
             {
-                new Setter(TabItem.FontSizeProperty, 13d),
+                new Setter(TabItem.FontSizeProperty, 12d),
+                new Setter(TabItem.FontWeightProperty, FontWeight.Medium),
                 new Setter(TabItem.MinHeightProperty, 36d),
                 new Setter(TabItem.HeightProperty, 36d),
                 new Setter(TabItem.PaddingProperty, new Thickness(9, 0)),
@@ -228,7 +236,11 @@ internal static partial class EditorVisuals
         });
         app.Styles.Add(new Style(s => s.OfType<TabItem>().Class(":selected"))
         {
-            Setters = { new Setter(TabItem.ForegroundProperty, Ink) }
+            Setters =
+            {
+                new Setter(TabItem.ForegroundProperty, Ink),
+                new Setter(TabItem.FontWeightProperty, FontWeight.SemiBold),
+            }
         });
         app.Styles.Add(new Style(s => s.OfType<TabControl>().Class("workspace-tabs").Template().OfType<ItemsPresenter>())
         {
@@ -236,7 +248,11 @@ internal static partial class EditorVisuals
         });
         app.Styles.Add(new Style(s => s.OfType<TextBox>())
         {
-            Setters = { new Setter(TextBox.CornerRadiusProperty, new CornerRadius(5)) }
+            Setters =
+            {
+                new Setter(TextBox.FontSizeProperty, 12d),
+                new Setter(TextBox.CornerRadiusProperty, new CornerRadius(5)),
+            }
         });
         app.Styles.Add(new Style(s => s.OfType<TextBox>().Class("editor-search"))
         {
@@ -249,7 +265,12 @@ internal static partial class EditorVisuals
         });
         app.Styles.Add(new Style(s => s.OfType<ListBoxItem>())
         {
-            Setters = { new Setter(ListBoxItem.MinHeightProperty, 28d), new Setter(ListBoxItem.PaddingProperty, new Thickness(7, 3)) }
+            Setters =
+            {
+                new Setter(ListBoxItem.FontSizeProperty, 12.5d),
+                new Setter(ListBoxItem.MinHeightProperty, 28d),
+                new Setter(ListBoxItem.PaddingProperty, new Thickness(7, 3)),
+            }
         });
         app.Styles.Add(new Style(s => s.OfType<Button>().Class("workspace-command"))
         {
@@ -559,7 +580,7 @@ internal static partial class EditorVisuals
             Setters =
             {
                 new Setter(TextBox.FontFamilyProperty, MonoFont),
-                new Setter(TextBox.FontSizeProperty, 12d),
+                new Setter(TextBox.FontSizeProperty, 11.5d),
             }
         });
         app.Styles.Add(new Style(s => s.OfType<CheckBox>().Class("editor-switch"))
@@ -624,23 +645,68 @@ internal static partial class EditorVisuals
                 new Setter(ContentPresenter.ForegroundProperty, Ink),
             }
         });
-        app.Styles.Add(new Style(s => s.OfType<Panel>().Class("hierarchy-inline-actions"))
+        app.Styles.Add(new Style(s => s.OfType<Border>().Class("hierarchy-inline-actions"))
         {
-            Setters = { new Setter(Visual.OpacityProperty, 0d) }
+            Setters =
+            {
+                new Setter(Visual.OpacityProperty, 0d),
+                new Setter(InputElement.IsHitTestVisibleProperty, false),
+            }
         });
         app.Styles.Add(new Style(s => s.OfType<ListBoxItem>().Class("workspace-hierarchy-row").Class(":pointerover")
-            .Descendant().OfType<Panel>().Class("hierarchy-inline-actions"))
+            .Descendant().OfType<Border>().Class("hierarchy-inline-actions"))
         {
-            Setters = { new Setter(Visual.OpacityProperty, 1d) }
+            Setters =
+            {
+                new Setter(Visual.OpacityProperty, 1d),
+                new Setter(InputElement.IsHitTestVisibleProperty, true),
+                new Setter(Border.BackgroundProperty, Brush(0x21232B)),
+            }
         });
         app.Styles.Add(new Style(s => s.OfType<ListBoxItem>().Class("workspace-hierarchy-row").Class(":selected")
-            .Descendant().OfType<Panel>().Class("hierarchy-inline-actions"))
+            .Descendant().OfType<Border>().Class("hierarchy-inline-actions"))
         {
-            Setters = { new Setter(Visual.OpacityProperty, 1d) }
+            Setters =
+            {
+                new Setter(Visual.OpacityProperty, 1d),
+                new Setter(InputElement.IsHitTestVisibleProperty, true),
+                new Setter(Border.BackgroundProperty, Brush(0x1D2940)),
+            }
         });
-        app.Styles.Add(new Style(s => s.OfType<Panel>().Class("hierarchy-inline-actions").Class("always-visible"))
+        app.Styles.Add(new Style(s => s.OfType<Expander>().Class("inspector-disclosure").Template().OfType<ToggleButton>())
         {
-            Setters = { new Setter(Visual.OpacityProperty, 1d) }
+            Setters =
+            {
+                new Setter(ToggleButton.BackgroundProperty, Brushes.Transparent),
+                new Setter(ToggleButton.BorderThicknessProperty, new Thickness(0)),
+                new Setter(ToggleButton.MinHeightProperty, 22d),
+                new Setter(ToggleButton.PaddingProperty, new Thickness(2, 2)),
+            }
+        });
+        app.Styles.Add(new Style(s => s.OfType<Expander>().Class("inspector-disclosure").Template().OfType<ToggleButton>().Class(":pointerover"))
+        {
+            Setters =
+            {
+                new Setter(ToggleButton.BackgroundProperty, Brushes.Transparent),
+                new Setter(ToggleButton.BorderThicknessProperty, new Thickness(0)),
+            }
+        });
+        app.Styles.Add(new Style(s => s.OfType<Expander>().Class("inspector-disclosure").Template().OfType<Border>().Name("ExpanderContent"))
+        {
+            Setters =
+            {
+                new Setter(Border.BackgroundProperty, Brushes.Transparent),
+                new Setter(Border.BorderThicknessProperty, new Thickness(0)),
+                new Setter(Border.PaddingProperty, new Thickness(0, 2, 0, 2)),
+            }
+        });
+        app.Styles.Add(new Style(s => s.OfType<Border>().Class("hierarchy-inline-actions").Class("always-visible"))
+        {
+            Setters =
+            {
+                new Setter(Visual.OpacityProperty, 1d),
+                new Setter(InputElement.IsHitTestVisibleProperty, true),
+            }
         });
     }
 
@@ -684,9 +750,9 @@ internal static partial class EditorVisuals
 
     internal static Border Group(Control header, Control content) => new()
     {
-        Background = Pane, BorderBrush = Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(7),
+        Background = Card, BorderBrush = Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8),
         ClipToBounds = true,
-        Child = Stack(0, Bar(header), new Border { Child = content, Padding = new Thickness(10, 6, 10, 10) }),
+        Child = Stack(0, Bar(header), new Border { Child = content, Padding = new Thickness(10, 8, 10, 10) }),
     };
 
     internal static Border Divider(double height = 18) => new()
