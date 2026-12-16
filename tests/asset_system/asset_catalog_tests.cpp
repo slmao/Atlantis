@@ -191,22 +191,26 @@ void addTable(Build& build, const std::string& key) {
   build.records.push_back(record);
 }
 
-void cookCamera(AssetCatalogRecord& scene, const std::string& reference, bool dof = false, bool coverage = false, bool black = false) {
-  scene.artifactSchema = black ? kSceneBlackSkyArtifactSchemaVersion : coverage ? kSceneShadowCoverageArtifactSchemaVersion
+void cookCamera(AssetCatalogRecord& scene, const std::string& reference, bool dof = false, bool coverage = false,
+                bool black = false, bool pcf = false) {
+  scene.artifactSchema = pcf ? kSceneShadowPcfArtifactSchemaVersion : black ? kSceneBlackSkyArtifactSchemaVersion : coverage ? kSceneShadowCoverageArtifactSchemaVersion
                                  : dof ? kSceneDepthOfFieldArtifactSchemaVersion : kSceneLookLutArtifactSchemaVersion;
-  scene.sourceSchema = black ? kSceneBlackSkySourceVersion : coverage ? kSceneShadowCoverageSourceVersion
+  scene.sourceSchema = pcf ? kSceneShadowPcfSourceVersion : black ? kSceneBlackSkySourceVersion : coverage ? kSceneShadowCoverageSourceVersion
                                : dof ? kSceneDepthOfFieldSourceVersion : kSceneLookLutSourceVersion;
   std::string text = "atlantis_scene_source_version: " + std::to_string(*scene.sourceSchema) +
-                     "\nnode_count: " + (coverage ? "2" : "1") +
+                     "\nnode_count: " + (coverage || pcf ? "2" : "1") +
                      "\nactive_camera: 1\n" + (black ? "sky_background: black\n" : "") +
                      "node: node_id=1 guid=00470047-0000-4000-8000-000000000001 parent=none position=0 0 0 "
                      "rotation=0 0 0 scale=1 1 1 camera_fov_y=1 camera_near_z=0.1 camera_far_z=100 "
                      "camera_exposure_ev=0" + reference;
   if (dof) text += " depth_of_field=on 6 0.15 1.32";
   text += "\n";
-  if (coverage) {
+  if (coverage || pcf) {
     text += "node: node_id=2 guid=00470047-0000-4000-8000-000000000002 parent=none position=0 0 0 "
-            "rotation=0 0 0 scale=1 1 1 light=directional color=1 1 1 intensity=1 shadow_width=32\n";
+            "rotation=0 0 0 scale=1 1 1 light=directional color=1 1 1 intensity=1";
+    if (coverage) text += " shadow_width=32";
+    if (pcf) text += " shadow_pcf=1";
+    text += "\n";
   }
   const auto cooked = cookSceneSource(text, scene.guid);
   REQUIRE(cooked.isOk());
@@ -668,6 +672,8 @@ TEST_CASE("A camera LUT survives assembly in each supported scene schema", "[ass
   SECTION("LUT only") { cookCamera(scene, reference); }
   SECTION("with depth of field") { cookCamera(scene, reference, true); }
   SECTION("Black, no lens or width") { cookCamera(scene, reference, false, false, true); }
+  SECTION("PCF, no lens or width") { cookCamera(scene, reference, false, false, false, true); }
+  SECTION("PCF with Black, depth of field and width") { cookCamera(scene, reference, true, true, true, true); }
   SECTION("Black with depth of field and shadow coverage") { cookCamera(scene, reference, true, true, true); }
   SECTION("with depth of field and shadow coverage") { cookCamera(scene, reference, true, true); }
   REQUIRE(build.assemble().isOk());

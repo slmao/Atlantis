@@ -19,7 +19,7 @@ struct Varying {
 
 struct DirectionalLightGpu {
     float3 direction;
-    float _pad0;
+    float shadowPcf;
     float3 color;
     float intensity;
 };
@@ -135,20 +135,8 @@ Sampler2D metallicRoughnessSampler;
 
 static const float kPointLightDistanceEpsilon = 1e-4;
 #include "../common/pbr_surface.slang"
-static const float kShadowBias = 0.0015;
 
-float computeShadowFactor(float3 worldPosition) {
-    float4 shadowClip = mul(camera.lightSpaceProjection, mul(camera.lightSpaceView, float4(worldPosition, 1.0)));
-    float3 shadowNdc = shadowClip.xyz / shadowClip.w;
-    float2 shadowUv = shadowNdc.xy * 0.5 + 0.5;
-    bool inBounds = all(shadowUv >= float2(0.0, 0.0)) && all(shadowUv <= float2(1.0, 1.0)) &&
-                     shadowNdc.z >= 0.0 && shadowNdc.z <= 1.0;
-    if (!inBounds) {
-        return 1.0;
-    }
-    float storedDepth = shadowMapSampler.Sample(shadowUv).r;
-    return (shadowNdc.z - kShadowBias) <= storedDepth ? 1.0 : 0.0;
-}
+#include "../common/directional_shadow.slang"
 
 // BEGIN cofactorNormal -- ADR-0134 D1 (Spec 0067 R1). Byte-identical in all
 // eleven lit vertex shaders, held to tests/renderer/cofactor_normal_reference.slang

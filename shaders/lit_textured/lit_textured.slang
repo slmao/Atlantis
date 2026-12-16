@@ -17,7 +17,7 @@ struct Varying {
 
 struct DirectionalLightGpu {
     float3 direction;
-    float _pad0;
+    float shadowPcf;
     float3 color;
     float intensity;
 };

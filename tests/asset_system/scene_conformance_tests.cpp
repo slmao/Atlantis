@@ -184,7 +184,8 @@ struct Cooked {
       v.light = as::DecodedLight{l.kind == scene::LightKind::Point ? as::DecodedLightKind::Point
                                                                    : as::DecodedLightKind::Directional,
                                  l.color[0], l.color[1], l.color[2], l.intensity, l.range,
-                                 l.castLocalShadow == scene::LocalShadowSwitch::On, l.shadowDepthOffset, l.shadowWidth};
+                                 l.castLocalShadow == scene::LocalShadowSwitch::On, l.shadowDepthOffset, l.shadowWidth,
+                                 l.shadowPcf == scene::ShadowPcfSwitch::On};
       if (v.light->castLocalShadow) out.localShadowLightIndex = out.nodes.size();
     }
     out.nodes.push_back(v);
@@ -229,7 +230,7 @@ struct Cooked {
 [[nodiscard]] bool same(const as::DecodedLight& a, const as::DecodedLight& b) {
   return a.kind == b.kind && same(a.colorR, b.colorR) && same(a.colorG, b.colorG) && same(a.colorB, b.colorB) &&
          same(a.intensity, b.intensity) && same(a.range, b.range) && a.castLocalShadow == b.castLocalShadow &&
-         same(a.shadowDepthOffset, b.shadowDepthOffset) && same(a.shadowWidth, b.shadowWidth);
+         same(a.shadowDepthOffset, b.shadowDepthOffset) && same(a.shadowWidth, b.shadowWidth) && a.shadowPcf == b.shadowPcf;
 }
 
 template <typename T>
@@ -485,6 +486,13 @@ struct FieldCase {
             s.nodes[kLightNode].light->range = 0.0f;
           },
           {}},
+      FieldCase{kL, "shadowPcf", kLightNode, 0, 0, nullptr,
+          [](scene::AuthoringScene& s) {
+            auto& light = *s.nodes[kLightNode].light;
+            light.kind = scene::LightKind::Directional;
+            light.range = 0.0f;
+            light.shadowPcf = scene::ShadowPcfSwitch::On;
+          }, {}},
       FieldCase{kL, "castLocalShadow", kLightNode, 0, 0, nullptr,
           [](scene::AuthoringScene& s) { s.nodes[kLightNode].light->castLocalShadow = scene::LocalShadowSwitch::On; }, {}},
       FieldCase{kR, "meshAsset", kMeshNode, 96, 0, nullptr,
@@ -761,6 +769,76 @@ TEST_CASE("conformance: Black is a reversible scene value with independent exten
   }
   bytes.pop_back();
   CHECK(as::decodeSceneArtifact(bytes).isErr());
+}
+
+TEST_CASE("conformance: directional PCF has a canonical, independent scene version",
+          "[asset_system][scene][conformance]") {
+  for (const bool black : {false, true}) {
+    for (const bool extended : {false, true}) {
+      auto document = baseScene();
+      document.blackSkyBackground = black;
+      auto& light = *document.nodes[kLightNode].light;
+      light.kind = scene::LightKind::Directional;
+      light.range = 0.0f;
+      if (extended) {
+        light.shadowWidth = 32.0f;
+        light.shadowDepthOffset = 8.0f;
+        auto& camera = *document.nodes[kCameraNode].camera;
+        camera.depthOfField.mode = scene::DepthOfFieldSwitch::On;
+        camera.lookLutAsset = asset(6);
+        camera.lookLutStrength = 0.5f;
+        camera.ambientOcclusion = scene::AmbientOcclusionSwitch::On;
+        camera.temporalAntialiasing = scene::TemporalAntialiasingSwitch::On;
+        camera.screenSpaceDiffuseGi = scene::ScreenSpaceDiffuseGiSwitch::On;
+        camera.shadowGrade.mode = scene::ShadowGradeSwitch::On;
+      }
+      const auto original = textOf(document);
+      const auto off = cook(original).artifact;
+      light.shadowPcf = scene::ShadowPcfSwitch::On;
+      const auto text = textOf(document);
+      REQUIRE(text.starts_with("atlantis_scene_source_version: 23\n"));
+      REQUIRE(text.find(extended ? "shadow_depth_offset=8 shadow_width=32 shadow_pcf=1" : "shadow_pcf=1") !=
+              std::string::npos);
+      CHECK(authoringOf(text) == document);
+      auto bytes = cook(text).artifact;
+      REQUIRE(bytes.size() > as::kSceneArtifactHeaderSizeBytes);
+      CHECK(bytes[4] == std::byte{20});
+      const auto decoded = as::decodeSceneArtifact(bytes);
+      REQUIRE(decoded.isOk());
+      CHECK(decoded.value().blackSkyBackground == black);
+      CHECK(decoded.value().nodes[kLightNode].light->shadowPcf);
+      CHECK(decoded.value().nodes[kLightNode].light->shadowWidth == light.shadowWidth);
+      for (const auto* bad : {"", "shadow_pcf=0", "shadow_pcf=", "shadow_pcf=2",
+                              "shadow_pcf=1 shadow_pcf=1", "shadow_pcf=1 shadow_width=17"}) {
+        auto wrong = text;
+        wrong.replace(text.find("shadow_pcf=1"), 12, bad);
+        CHECK(as::parseSceneSource(wrong).isErr());
+      }
+      auto old = text;
+      old.replace(old.find("23"), 2, black ? "22" : "21");
+      CHECK(as::parseSceneSource(old).isErr());
+      for (const auto bad : {0U, 2U}) {
+        auto wrong = bytes;
+        putU32(wrong, bytes.size() - 4, bad);
+        CHECK(as::decodeSceneArtifact(wrong).isErr());
+      }
+      auto wrong = bytes;
+      putU32(wrong, 20, 4096);
+      CHECK(as::decodeSceneArtifact(wrong).isErr());
+      if (!extended) {
+        putU32(bytes, as::kSceneArtifactHeaderSizeBytes + as::kSceneArtifactNodeRecordSizeBytes, 1);
+        CHECK(as::decodeSceneArtifact(bytes).isErr());
+      }
+      bytes.pop_back();
+      CHECK(as::decodeSceneArtifact(bytes).isErr());
+      light.shadowPcf = scene::ShadowPcfSwitch::Off;
+      CHECK(textOf(document) == original);
+      CHECK(cook(textOf(document)).artifact == off);
+    }
+  }
+  auto point = baseScene();
+  point.nodes[kLightNode].light->shadowPcf = scene::ShadowPcfSwitch::On;
+  CHECK(as::parseSceneSource(textOf(point)).isErr());
 }
 
 TEST_CASE("conformance: coverage selects the minimum schema and preserves old bounds",
@@ -1168,6 +1246,23 @@ struct ConstraintCase {
     putF32(bytes, recordOffset(kCameraNode, 180) + 16 * kCameraNode, 0.030f);
     out.push_back({Constraint::ShadowGradeRange, textOf(graded), cookFails(as::SceneCookError::NonFiniteValue),
                    std::move(bytes), SceneArtifactDecodeError::NonFiniteValue});
+  }
+  {
+    auto filtered = base;
+    auto& light = *filtered.nodes[kLightNode].light;
+    light.kind = scene::LightKind::Directional;
+    light.range = 0.0f;
+    light.shadowPcf = scene::ShadowPcfSwitch::On;
+    auto bytes = cook(textOf(filtered)).artifact;
+    REQUIRE_FALSE(bytes.empty());
+    const auto offset = 4 * kLightNode;
+    putU32(bytes, recordOffset(kLightNode, kLightKind) + offset, 1);
+    putF32(bytes, recordOffset(kLightNode, kLightRange) + offset, 1.0f);
+    light.kind = scene::LightKind::Point;
+    light.range = 1.0f;
+    out.push_back({Constraint::DirectionalShadowPcf, textOf(filtered),
+                   parseFails(SceneSourceParseError::InvalidLocalShadowSelection), std::move(bytes),
+                   SceneArtifactDecodeError::UnknownSchemaVersion});
   }
   for (const bool width : {false, true}) {
     auto shifted = base;

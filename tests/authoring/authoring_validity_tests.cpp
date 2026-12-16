@@ -73,7 +73,15 @@ TEST_CASE("authoring: directional shadow offset persists and can clear with a ki
   CHECK(refusalOf(*client, {point, range, set("shadowDepthOffset", 0.0f)}) == ac::Error::FieldOutOfDomain);
   CHECK(reopened.document()->nodes[2].light->shadowWidth == 32.0f);
   CHECK(reopened.document()->nodes[2].light->shadowDepthOffset == 8.0f);
-  REQUIRE_FALSE(refusalOf(*client, {point, range, set("shadowDepthOffset", 0.0f), set("shadowWidth", 16.0f)}));
+  REQUIRE_FALSE(refusalOf(*client, {set("shadowPcf", wa::EnumValue{1})}));
+  REQUIRE(client->save().isOk());
+  CHECK(readText(f.source).starts_with("atlantis_scene_source_version: 23"));
+  CHECK(refusalOf(*client, {point, range, set("shadowDepthOffset", 0.0f), set("shadowWidth", 16.0f)}) ==
+        ac::Error::FieldOutOfDomain);
+  CHECK(reopened.document()->nodes[2].light->shadowPcf == scene::ShadowPcfSwitch::On);
+  REQUIRE_FALSE(refusalOf(*client, {point, range, set("shadowDepthOffset", 0.0f), set("shadowWidth", 16.0f),
+                                    set("shadowPcf", wa::EnumValue{0})}));
+  CHECK(reopened.document()->nodes[2].light->shadowPcf == scene::ShadowPcfSwitch::Off);
   CHECK(reopened.document()->nodes[2].light->shadowWidth == 16.0f);
   CHECK(reopened.document()->nodes[2].light->shadowDepthOffset == 0.0f);
 }
@@ -175,6 +183,9 @@ struct ConstraintCase {
                        ac::SetProperty{address(3, kRenderable, field("Renderable", "planarReflection")),
                                        wa::EnumValue{1}}};
                  }, ac::Error::FieldOutOfDomain});
+  out.push_back({Constraint::DirectionalShadowPcf,
+                 [] { return std::vector<ac::Command>{setLight(3, "shadowPcf", wa::EnumValue{1})}; },
+                 ac::Error::FieldOutOfDomain});
   out.push_back({Constraint::DirectionalShadowWidth,
                  [] { return std::vector<ac::Command>{setLight(3, "shadowWidth", 24.0f)}; },
                  ac::Error::FieldOutOfDomain});
@@ -255,6 +266,8 @@ struct DomainCase {
                  wa::EnumValue{2}, ac::Error::EnumValueOutOfRange},
       DomainCase{field("Light", "kind"), address(kLightNode, kLight, field("Light", "kind")), wa::EnumValue{5},
                  ac::Error::EnumValueOutOfRange},
+      DomainCase{field("Light", "shadowPcf"), address(kLightNode, kLight, field("Light", "shadowPcf")),
+                 wa::EnumValue{2}, ac::Error::EnumValueOutOfRange},
       DomainCase{field("Light", "castLocalShadow"), address(kLightNode, kLight, field("Light", "castLocalShadow")),
                  wa::EnumValue{2}, ac::Error::EnumValueOutOfRange},
       light("color", std::array<float, 3>{1.5f, 0.0f, 0.0f}),

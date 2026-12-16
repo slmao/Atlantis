@@ -357,6 +357,21 @@ TEST_CASE("light extraction reads the selected directional offset with a zero de
   CHECK(width == 16.0f);
 }
 
+TEST_CASE("directional filtering travels only with the selected light", "[runtime][scene_extraction][shadow]") {
+  using atlantis::runtime::identityMatrix;
+  const LightExtractionInput sun{Light{.shadowPcf = true}, identityMatrix()};
+  const LightExtractionInput point{Light{.kind = LightKind::Point, .range = 1.0f}, identityMatrix()};
+  const auto absent = extractFrameLightingData({point});
+  const auto filtered = extractFrameLightingData({point, sun});
+  const auto reset = extractFrameLightingData({LightExtractionInput{Light{}, identityMatrix()}});
+  REQUIRE(absent.isOk());
+  REQUIRE(filtered.isOk());
+  REQUIRE(reset.isOk());
+  CHECK(absent.value().directionalLights[0].shadowPcf == 0.0f);
+  CHECK(filtered.value().directionalLights[0].shadowPcf == 1.0f);
+  CHECK(reset.value().directionalLights[0].shadowPcf == 0.0f);
+}
+
 TEST_CASE("legacy directional projections keep the original float representation",
           "[runtime][scene_extraction][shadow]") {
   for (const float offset : {0.0f, 0.625f, 1.5f}) {
@@ -1243,7 +1258,7 @@ TEST_CASE("FrameLightingData: a populated instance's own byte layout matches Pla
   REQUIRE(std::abs(readFloat(bytes.data(), 16) - 0.1f) < kEpsilon);   // direction.x
   REQUIRE(std::abs(readFloat(bytes.data(), 20) - 0.2f) < kEpsilon);   // direction.y
   REQUIRE(std::abs(readFloat(bytes.data(), 24) - 0.3f) < kEpsilon);   // direction.z
-  REQUIRE(isZeroRange(bytes.data(), 28, 4));                          // _pad0
+  REQUIRE(isZeroRange(bytes.data(), 28, 4));                          // shadowPcf defaults to Off
   REQUIRE(std::abs(readFloat(bytes.data(), 32) - 0.4f) < kEpsilon);   // color.r
   REQUIRE(std::abs(readFloat(bytes.data(), 36) - 0.5f) < kEpsilon);   // color.g
   REQUIRE(std::abs(readFloat(bytes.data(), 40) - 0.6f) < kEpsilon);   // color.b
