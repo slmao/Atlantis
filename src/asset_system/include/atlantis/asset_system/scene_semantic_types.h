@@ -81,6 +81,7 @@ struct Camera {
 
 enum class LightKind { Directional, Point };
 enum class LocalShadowSwitch { Off, On };
+enum class ShadowPcfSwitch { Off, On };
 
 struct Light {
   LightKind kind = LightKind::Directional;
@@ -90,6 +91,7 @@ struct Light {
   LocalShadowSwitch castLocalShadow = LocalShadowSwitch::Off;
   float shadowDepthOffset = 0.0f;
   float shadowWidth = 16.0f;
+  ShadowPcfSwitch shadowPcf = ShadowPcfSwitch::Off;
   friend bool operator==(const Light&, const Light&) = default;
 };
 

@@ -67,6 +67,9 @@ class ValidatedSceneData {
   [[nodiscard]] std::optional<AssetGuid> environment() const noexcept { return environment_; }
   [[nodiscard]] std::optional<std::size_t> localShadowLightIndex() const noexcept { return localShadowLightIndex_; }
   [[nodiscard]] std::optional<std::size_t> planarReflectionIndex() const noexcept { return planarReflectionIndex_; }
+  [[nodiscard]] bool hasShadowPcf() const noexcept {
+    return std::ranges::any_of(nodes_, [](const auto& node) { return node.light && node.light->shadowPcf; });
+  }
   [[nodiscard]] bool hasShadowCoverage() const noexcept {
     return std::ranges::any_of(nodes_, [](const auto& node) {
       return node.light && node.light->needsShadowCoverageVersion();

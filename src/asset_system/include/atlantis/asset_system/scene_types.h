@@ -184,6 +184,7 @@ struct DecodedLight {
   bool castLocalShadow = false;
   float shadowDepthOffset = 0.0f;
   float shadowWidth = kDefaultDirectionalShadowWidth;
+  bool shadowPcf = false;
 
   [[nodiscard]] constexpr bool needsShadowCoverageVersion() const noexcept {
     return shadowWidth != kDefaultDirectionalShadowWidth || shadowDepthOffset > kLegacyMaxDirectionalShadowDepthOffset;

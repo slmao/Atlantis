@@ -63,7 +63,8 @@ using atlantis::asset_system::CatalogAssetType;
              schema == atlantis::asset_system::kSceneLookLutArtifactSchemaVersion ||
              schema == atlantis::asset_system::kSceneDepthOfFieldArtifactSchemaVersion ||
              schema == atlantis::asset_system::kSceneShadowCoverageArtifactSchemaVersion ||
-             schema == atlantis::asset_system::kSceneBlackSkyArtifactSchemaVersion;
+             schema == atlantis::asset_system::kSceneBlackSkyArtifactSchemaVersion ||
+             schema == atlantis::asset_system::kSceneShadowPcfArtifactSchemaVersion;
     case CatalogAssetType::Environment:
       return schema == atlantis::asset_system::kEnvironmentArtifactSchemaVersion;
     case CatalogAssetType::GltfImport:
