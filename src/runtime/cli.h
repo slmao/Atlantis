@@ -193,6 +193,10 @@ struct CommandLineResult {
   std::optional<atlantis::asset_system::AssetGuid> sceneGuid;
   std::optional<std::string> catalogSourcePath;
   std::optional<std::string> assetsRootPath;
+  // Spec 0203 / ADR 0244: explicit relocatable shader manifest and fallback environment overrides.
+  std::optional<std::string> shaderManifestPath;
+  std::optional<std::string> defaultEnvironmentPath;
+  std::optional<std::string> defaultEnvironmentMetaPath;
   // Spec 0059 / ADR-0117 D1: populated only when outcome == RunScene and
   // --benchmark was given; then selectedScene is empty and execScript, listenPort,
   // sessionFile and editor are unset.

@@ -36,6 +36,13 @@
 #include <string>
 #include <utility>
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+
 // Plan 0013 Section D9: the four ATLANTIS_RUNTIME_* macros are supplied
 // by src/runtime/CMakeLists.txt via target_compile_definitions(),
 // themselves reusing the already-exported, absolute, configuration-
@@ -71,6 +78,26 @@ namespace {
 
 [[nodiscard]] std::filesystem::path utf8Path(const std::string& text) {
   return std::filesystem::path(std::u8string(text.begin(), text.end()));
+}
+
+// Detects sibling precompiled SDK root (<exe_dir>/../sdk_manifest.json) per Spec 0203 / ADR 0244.
+[[nodiscard]] std::optional<std::filesystem::path> detectSiblingSdkRoot() {
+#ifdef _WIN32
+  std::wstring buf(MAX_PATH, L'\0');
+  for (;;) {
+    const DWORD len = GetModuleFileNameW(nullptr, buf.data(), static_cast<DWORD>(buf.size()));
+    if (len == 0) return std::nullopt;
+    if (len < buf.size() - 1) {
+      buf.resize(len);
+      break;
+    }
+    buf.resize(buf.size() * 2);
+  }
+  const std::filesystem::path sdkRoot = std::filesystem::path(buf).parent_path().parent_path();
+  std::error_code ec;
+  if (std::filesystem::is_regular_file(sdkRoot / "sdk_manifest.json", ec)) return sdkRoot;
+#endif
+  return std::nullopt;
 }
 
 }  // namespace
@@ -195,16 +222,30 @@ int main(int argc, char** argv) {
   atlantis::log::setMinLevel(atlantis::LogLevel::Info);
   ATLANTIS_LOG_INFO("Atlantis Runtime starting");
 
+  const std::optional<std::filesystem::path> siblingSdk = detectSiblingSdkRoot();
+  const auto resolveSdkOrFallback = [&](const std::string_view rel, const char* fallback) -> std::string {
+    if (siblingSdk.has_value()) {
+      const std::filesystem::path candidate = *siblingSdk / std::filesystem::path(rel);
+      std::error_code ec;
+      if (std::filesystem::is_regular_file(candidate, ec)) return candidate.generic_string();
+    }
+    return std::string(fallback);
+  };
+
   BootstrapConfig config;
-  config.shaderManifestPath = ATLANTIS_RUNTIME_SHADER_MANIFEST_PATH;
+  config.shaderManifestPath = cliResult.shaderManifestPath.has_value()
+                                  ? *cliResult.shaderManifestPath
+                                  : resolveSdkOrFallback("shaders/shader_manifest.json",
+                                                         ATLANTIS_RUNTIME_SHADER_MANIFEST_PATH);
   config.renderPath = cliResult.renderPath;
 #ifdef ATLANTIS_OPAQUE_PROBE
   config.probeDeferred = probeMode == "--probe-deferred";
   config.probeShaderDirectory = ATLANTIS_OPAQUE_PROBE_SHADER_DIR;
 #endif
   config.applicationName = "Atlantis Runtime";
-  config.assetArtifactPath = ATLANTIS_RUNTIME_ASSET_ARTIFACT_PATH;
-  config.assetMetadataPath = ATLANTIS_RUNTIME_ASSET_METADATA_PATH;
+  config.assetArtifactPath = resolveSdkOrFallback("assets/minimal_cube.amesh", ATLANTIS_RUNTIME_ASSET_ARTIFACT_PATH);
+  config.assetMetadataPath =
+      resolveSdkOrFallback("assets/minimal_cube.amesh.meta", ATLANTIS_RUNTIME_ASSET_METADATA_PATH);
   // Plan 0032 M2 / Spec 0194 / ADR-0235 D1: catalog and scene selection from CLI.
   config.assetCatalogPath =
       cliResult.catalogPath.has_value() ? *cliResult.catalogPath : std::string(ATLANTIS_RUNTIME_ASSET_CATALOG_PATH);
@@ -224,15 +265,20 @@ int main(int argc, char** argv) {
     config.assetCatalogPath = rebuild->catalogPath().generic_string();
   }
   config.sceneAsset = selection.sceneAsset;
-  // Plan 0046 Milestone 3 (ruling O1): an entry flagged disableEnvironmentLight
-  // leaves the environment unconfigured -- BootstrapConfig's own "no
-  // environment" case (no IBL shaders selected, no sky).
+  const std::string resolvedEnvArtifact =
+      cliResult.defaultEnvironmentPath.has_value()
+          ? *cliResult.defaultEnvironmentPath
+          : resolveSdkOrFallback("assets/default_environment.aenv", ATLANTIS_RUNTIME_ENVIRONMENT_ARTIFACT_PATH);
+  const std::string resolvedEnvMetadata =
+      cliResult.defaultEnvironmentMetaPath.has_value()
+          ? *cliResult.defaultEnvironmentMetaPath
+          : resolveSdkOrFallback("assets/default_environment.aenv.meta", ATLANTIS_RUNTIME_ENVIRONMENT_METADATA_PATH);
   if (!selection.disableEnvironmentLight) {
-    config.environmentArtifactPath = ATLANTIS_RUNTIME_ENVIRONMENT_ARTIFACT_PATH;
-    config.environmentMetadataPath = ATLANTIS_RUNTIME_ENVIRONMENT_METADATA_PATH;
+    config.environmentArtifactPath = resolvedEnvArtifact;
+    config.environmentMetadataPath = resolvedEnvMetadata;
   }
-  config.previewStudioArtifactPath = ATLANTIS_RUNTIME_ENVIRONMENT_ARTIFACT_PATH;
-  config.previewStudioMetadataPath = ATLANTIS_RUNTIME_ENVIRONMENT_METADATA_PATH;
+  config.previewStudioArtifactPath = resolvedEnvArtifact;
+  config.previewStudioMetadataPath = resolvedEnvMetadata;
   config.enableValidationLayers = true;
   // Plan 0062 P5 (Spec 0062 ruling Q4, G-a): the editor's pick geometry, kept
   // only when an editor is hosted.
@@ -458,7 +504,7 @@ int main(int argc, char** argv) {
       if (!activeCamera) return R::Err(E::Unavailable);
       return app.captureDirectionalShadowDiagnostic(request, *activeCamera, config);
     };
-    const auto shaderManifestRes = atlantis::shader_system::loadShaderManifest(ATLANTIS_RUNTIME_SHADER_MANIFEST_PATH);
+    const auto shaderManifestRes = atlantis::shader_system::loadShaderManifest(config.shaderManifestPath);
     const auto shaderDirFor = [&](std::string_view id) -> std::string {
       if (shaderManifestRes.isErr()) return {};
       if (const auto frag = shaderManifestRes.value().resolveFragmentSpirv(id)) {
@@ -609,7 +655,7 @@ int main(int argc, char** argv) {
   std::unique_ptr<atlantis::runtime::EditorAttachment> editor;
   if (cliResult.editor) {
     editor = std::make_unique<atlantis::runtime::EditorAttachment>(app, *control);
-    const auto editorManifest = atlantis::shader_system::loadShaderManifest(ATLANTIS_RUNTIME_SHADER_MANIFEST_PATH);
+    const auto editorManifest = atlantis::shader_system::loadShaderManifest(config.shaderManifestPath);
     const auto editorVertex =
         editorManifest.isOk() ? editorManifest.value().resolveVertexSpirv("editor_ui") : std::nullopt;
     const auto editorFragment =

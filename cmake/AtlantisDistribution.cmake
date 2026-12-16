@@ -1,0 +1,69 @@
+# Declares Windows-only precompiled SDK staging target atlantis_windows_sdk_dist (Spec 0203).
+if(WIN32 AND NOT ANDROID AND ATLANTIS_CSHARP_ENABLED)
+  file(READ "${CMAKE_SOURCE_DIR}/global.json" _atlantis_global_json)
+  string(JSON _atlantis_dotnet_sdk GET "${_atlantis_global_json}" sdk version)
+
+  set(_atlantis_git_commit "unknown")
+  find_package(Git QUIET)
+  if(GIT_FOUND)
+    execute_process(
+      COMMAND "${GIT_EXECUTABLE}" rev-parse --short HEAD
+      WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+      OUTPUT_VARIABLE _atlantis_git_out
+      OUTPUT_STRIP_TRAILING_WHITESPACE
+      ERROR_QUIET
+    )
+    if(NOT "${_atlantis_git_out}" STREQUAL "")
+      set(_atlantis_git_commit "${_atlantis_git_out}")
+    endif()
+  endif()
+
+  set(_atlantis_sdk_props "${CMAKE_BINARY_DIR}/generated/Atlantis.Sdk.props")
+  configure_file("${CMAKE_SOURCE_DIR}/cmake/templates/Atlantis.Sdk.props.in" "${_atlantis_sdk_props}" @ONLY)
+
+  set(_atlantis_dist_root "${CMAKE_BINARY_DIR}/dist/atlantis-sdk-win-x64")
+  set(_atlantis_gameplay_dll "${ATLANTIS_CSHARP_GAMEPLAY_DLL}")
+  set(_atlantis_editor_dir "")
+  set(_atlantis_dist_deps
+    atlantis_runtime
+    atlantis_cli_app
+    atlantis_asset_cooker
+    atlantis_gltf_importer
+    atlantis_doctor
+    atlantis_runtime_shaders
+    atlantis_csharp_gameplay
+    ${ATLANTIS_minimal_cube_TARGET}
+    ${ATLANTIS_ibl_studio_TARGET}
+  )
+  if(TARGET atlantis_editor_app)
+    set(_atlantis_editor_dir "${CMAKE_BINARY_DIR}/csharp/$<CONFIG>/Atlantis.Editor")
+    list(APPEND _atlantis_dist_deps atlantis_editor_app)
+  endif()
+
+  add_custom_target(atlantis_windows_sdk_dist
+    COMMAND "${CMAKE_COMMAND}"
+      "-DDIST_ROOT=${_atlantis_dist_root}"
+      "-DENGINE_VERSION=${PROJECT_VERSION}"
+      "-DGIT_COMMIT=${_atlantis_git_commit}"
+      "-DBUILD_CONFIG=$<CONFIG>"
+      "-DDOTNET_SDK=${_atlantis_dotnet_sdk}"
+      "-DSHADER_MANIFEST=${ATLANTIS_SHADER_MANIFEST_PATH}"
+      "-DRUNTIME_EXE=$<TARGET_FILE:atlantis_runtime>"
+      "-DCLI_EXE=$<TARGET_FILE:atlantis_cli_app>"
+      "-DCOOKER_EXE=$<TARGET_FILE:atlantis_asset_cooker>"
+      "-DIMPORTER_EXE=$<TARGET_FILE:atlantis_gltf_importer>"
+      "-DDOCTOR_EXE=$<TARGET_FILE:atlantis_doctor>"
+      "-DEDITOR_DIR=${_atlantis_editor_dir}"
+      "-DMINIMAL_CUBE=${ATLANTIS_minimal_cube_ARTIFACT_PATH}"
+      "-DMINIMAL_CUBE_META=${ATLANTIS_minimal_cube_METADATA_PATH}"
+      "-DDEFAULT_ENV=${ATLANTIS_ibl_studio_ARTIFACT_PATH}"
+      "-DDEFAULT_ENV_META=${ATLANTIS_ibl_studio_METADATA_PATH}"
+      "-DGAMEPLAY_DLL=${_atlantis_gameplay_dll}"
+      "-DSDK_PROPS=${_atlantis_sdk_props}"
+      "-DTEMPLATE_DIR=${CMAKE_SOURCE_DIR}/templates/blank_csharp"
+      -P "${CMAKE_SOURCE_DIR}/cmake/stage_windows_sdk.cmake"
+    DEPENDS ${_atlantis_dist_deps}
+    COMMENT "Staging precompiled Windows SDK distribution -> ${_atlantis_dist_root}"
+    VERBATIM
+  )
+endif()

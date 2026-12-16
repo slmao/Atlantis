@@ -18,7 +18,7 @@ constexpr std::string_view kUsageText =
     "                        [--asset-build-profile <file> [--asset-generation <guid>]] [--allow-scene-save-as]\n"
     "                        [--allow-prefab-registration] [--project-assets]\n"
     "       atlantis_runtime [--catalog <path>] --scene-guid <guid> [--catalog-source <path> --assets-root <dir>]\n"
-    "                        [scene options above]\n"
+    "                        [--shader-manifest <path>] [scene options above]\n"
     "       atlantis_runtime --list-scenes\n"
     "       atlantis_runtime --help\n"
     "       scene and benchmark modes accept --render-path forward|deferred\n"
@@ -129,6 +129,9 @@ CommandLineResult parseCommandLine(int argc, char** argv, std::span<const SceneW
   std::optional<atlantis::asset_system::AssetGuid> sceneGuid;
   std::optional<std::string> catalogSourcePath;
   std::optional<std::string> assetsRootPath;
+  std::optional<std::string> shaderManifestPath;
+  std::optional<std::string> defaultEnvironmentPath;
+  std::optional<std::string> defaultEnvironmentMetaPath;
   bool allowSceneSaveAs = false;
   bool allowPrefabRegistration = false;
   bool projectAssets = false;
@@ -192,6 +195,21 @@ CommandLineResult parseCommandLine(int argc, char** argv, std::span<const SceneW
       if (i + 1 >= argc || std::string_view(argv[i + 1]).empty() || std::string_view(argv[i + 1]).starts_with("--"))
         return makeError("--assets-root requires a directory path");
       assetsRootPath = argv[++i];
+    } else if (arg == "--shader-manifest") {
+      if (shaderManifestPath) return makeError("--shader-manifest supplied more than once");
+      if (i + 1 >= argc || std::string_view(argv[i + 1]).empty() || std::string_view(argv[i + 1]).starts_with("--"))
+        return makeError("--shader-manifest requires a path");
+      shaderManifestPath = argv[++i];
+    } else if (arg == "--default-environment") {
+      if (defaultEnvironmentPath) return makeError("--default-environment supplied more than once");
+      if (i + 1 >= argc || std::string_view(argv[i + 1]).empty() || std::string_view(argv[i + 1]).starts_with("--"))
+        return makeError("--default-environment requires a path");
+      defaultEnvironmentPath = argv[++i];
+    } else if (arg == "--default-environment-meta") {
+      if (defaultEnvironmentMetaPath) return makeError("--default-environment-meta supplied more than once");
+      if (i + 1 >= argc || std::string_view(argv[i + 1]).empty() || std::string_view(argv[i + 1]).starts_with("--"))
+        return makeError("--default-environment-meta requires a path");
+      defaultEnvironmentMetaPath = argv[++i];
     } else if (arg == "--exec") {
       if (++execCount > 1) return makeError("--exec supplied more than once");
       if (i + 1 >= argc) return makeError("--exec requires a value");
@@ -366,6 +384,14 @@ CommandLineResult parseCommandLine(int argc, char** argv, std::span<const SceneW
       (allowSceneSaveAs || allowPrefabRegistration || projectAssets)) {
     return makeError("--allow-scene-save-as, --allow-prefab-registration and --project-assets with --catalog "
                      "require both --catalog-source and --assets-root");
+  }
+
+  if (defaultEnvironmentPath.has_value() != defaultEnvironmentMetaPath.has_value()) {
+    return makeError("--default-environment and --default-environment-meta must be supplied together");
+  }
+  const bool hasRelocatableFlags = shaderManifestPath.has_value() || defaultEnvironmentPath.has_value();
+  if (hasRelocatableFlags && (helpCount > 0 || listScenesCount > 0 || gateCount > 0 || canaryCount > 0)) {
+    return makeError("--shader-manifest and --default-environment require scene or benchmark mode");
   }
 
   const int modesRequested = (sceneCount > 0 ? 1 : 0) + (helpCount > 0 ? 1 : 0) + (listScenesCount > 0 ? 1 : 0);
@@ -619,6 +645,9 @@ CommandLineResult parseCommandLine(int argc, char** argv, std::span<const SceneW
     CommandLineResult result;
     result.outcome = CommandLineOutcome::RunScene;
     result.renderPath = renderPath;
+    result.shaderManifestPath = std::move(shaderManifestPath);
+    result.defaultEnvironmentPath = std::move(defaultEnvironmentPath);
+    result.defaultEnvironmentMetaPath = std::move(defaultEnvironmentMetaPath);
     result.benchmark = std::move(request);
     return result;
   }
@@ -688,6 +717,9 @@ CommandLineResult parseCommandLine(int argc, char** argv, std::span<const SceneW
   result.sceneGuid = sceneGuid;
   result.catalogSourcePath = std::move(catalogSourcePath);
   result.assetsRootPath = std::move(assetsRootPath);
+  result.shaderManifestPath = std::move(shaderManifestPath);
+  result.defaultEnvironmentPath = std::move(defaultEnvironmentPath);
+  result.defaultEnvironmentMetaPath = std::move(defaultEnvironmentMetaPath);
   if (execCount > 0) result.execScript = std::string(execScript);
   result.listenPort = port;
   if (sessionFileCount > 0) result.sessionFile = std::string(sessionFile);
