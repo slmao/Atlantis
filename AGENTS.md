@@ -12,11 +12,12 @@ read it before touching any file.
 
 **AI agents must not make uncontrolled architectural decisions.**
 
-Atlantis is a long-term rendering engine. Its value depends on the coherence
-of its architecture over years, not the speed of any single change. An agent
-that quietly picks an abstraction, a threading model, a dependency, or a
-module boundary — even a "reasonable" one — can lock in a decision nobody
-reviewed. That is the single failure mode this document exists to prevent.
+Atlantis is a long-term open-source 3D game and rendering engine. Its value
+depends on the coherence of its architecture over years, not the speed of any
+single change. An agent that quietly picks an abstraction, a threading model,
+a dependency, or a module boundary — even a "reasonable" one — can lock in a
+decision nobody reviewed. That is the single failure mode this document exists
+to prevent.
 
 Every significant piece of work follows one path, no exceptions:
 
@@ -77,15 +78,16 @@ guessing.
    Architectural Impact section) and must reach `Accepted` before or during
    Human Review — not discovered as a gap during implementation.
 
-5. **Implementation** — Code written strictly against the approved plan.
-   Classify and record deviations using the execution rules below. Stop
-   dependent work for a design change; continue independent authorized work.
-   A deviation that changes architecture means back to step 1. Do not modify
-   the spec to make implementation easier; a spec that turns out to be wrong gets a
-   revision or follow-up spec, reviewed like any other change, not a
-   silent edit to match what got built. Do not fold in unrelated
-   refactoring — a plan's file list is the scope, not a starting point for
-   opportunistic cleanup.
+5. **Implementation** — Code written strictly against the approved Spec and
+   Plan; never expand generated code beyond the approved requirements, APIs,
+   and file list. Classify and record deviations using the execution rules
+   below. Stop dependent work for a design change; continue independent
+   authorized work. A deviation that changes architecture means back to step 1.
+   Do not modify the spec to make implementation easier; a spec that turns out
+   to be wrong gets a revision or follow-up spec, reviewed like any other
+   change, not a silent edit to match what got built. Do not fold in unrelated
+   refactoring, speculative helpers, or opportunistic cleanup — a plan's file
+   list and requirements define the hard ceiling of the change.
 
 6. **Verification** — Executed against the plan's verification checklist
    and [docs/process/testing-strategy.md](docs/process/testing-strategy.md).
@@ -104,6 +106,11 @@ guessing.
 
 ## Execution and feature convergence
 
+- **Stay strictly inside Spec and Plan scope.** Keep all generated code tightly
+  bounded to the approved Spec requirements, interfaces, and Plan file list. Do
+  not silently expand scope, introduce unrequested options/abstractions/helpers,
+  or perform out-of-scope refactors; record any needed extra capability as a
+  follow-up instead of building it in.
 - **Continue under one authorization.** After the joint review and required
   merge, carry the approved feature through implementation, verification and
   a review-ready PR. Milestones are progress reports, not new permission
@@ -148,7 +155,16 @@ guessing.
 
 ## Phase 1 constraints (do not silently expand these)
 
-- Language: C++20
+See [docs/project-blueprint.md](docs/project-blueprint.md) and
+[ADR 0243](docs/adr/0243-three-phase-game-engine-blueprint-and-managed-csharp-host-direction.md)
+for the three-phase game-engine roadmap (Phase 01 Complete Open-Source 3D Game
+Engine → Phase 02 AI Authoring & Playtest → Phase 03 Interactive Generative
+World) and the managed C# local-gameplay host direction (Option A +
+three-assembly split). Every concrete milestone still requires its own Spec →
+Plan → Human Review.
+
+- Language: C++20 (native engine); C# / .NET 10 (Editor App, C# SDK, MCP, and
+  future managed gameplay projects per ADR 0243)
 - Build: CMake
 - Graphics backend: **Vulkan only** — do not scaffold for other backends
   behind the RHI "for later"; the RHI must stay backend-independent in
@@ -162,16 +178,15 @@ guessing.
   infrastructure, and don't skip headless once windowed is working — see
   [docs/process/testing-strategy.md](docs/process/testing-strategy.md).
 - **Target platforms — Primary: Windows and Android. Future: iOS** (not
-  started, not designed). Vulkan is the graphics API on both primary
-  platforms. iOS, when it starts, may use Vulkan via MoltenVK or a native
-  Metal RHI backend — that choice is explicitly undecided and is not to be
-  designed or scaffolded for now (see below).
-- **Linux is not a target platform for Atlantis.** Do not add Linux-
-  specific source code, build configuration, CI jobs, or runtime
-  dependencies. Where prior drafts of this repository's docs referenced
-  Linux as the target/dev platform, treat those as superseded by this
-  section; see [docs/process/ci-strategy.md](docs/process/ci-strategy.md)
-  for what is still pending alignment.
+  started, not designed; graphics backend MoltenVK vs. native Metal remains
+  undecided; future managed C# hosting keeps `.NET for iOS` Mono AOT +
+  Interpreter hot-update viability per ADR 0243). **Web** is a deferred future
+  candidate and must not shape Phase 1 abstractions.
+- **Linux is not a target platform in Phase 1.** Do not add Linux-specific
+  source code, build configuration, CI jobs, or runtime dependencies in Phase 1.
+  Any future Linux headless-CI support is explicitly deferred to a Phase 02
+  governance review amending this file; see
+  [docs/process/ci-strategy.md](docs/process/ci-strategy.md).
 - CI is build-verification only until headless rendering lands; see
   [docs/process/ci-strategy.md](docs/process/ci-strategy.md).
 - GPU-driven rendering, neural rendering/shading, 3D Gaussian Splatting,
@@ -871,6 +886,11 @@ and [Spec 0033](docs/specs/0033-documentation-lifecycle-and-compaction.md).
 
 **Code comments:**
 
+- **Keep generated code comments concise — prefer a single line.** Omit
+  comments whenever clear naming, structure, and types already convey the
+  intent. When a comment is needed, distill it to one tight line stating *why*;
+  use multi-line comments only when a required public-API contract or complex
+  synchronization/lifetime invariant genuinely cannot fit on one line.
 - A comment explains what the code cannot: non-obvious rationale,
   invariants, ownership/lifetime/borrowing rules, thread-safety
   contracts, protocol/platform requirements, or easy-to-misuse
