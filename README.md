@@ -6,9 +6,7 @@
 
 Atlantis is a C++20 real-time rendering engine for Windows and Android. Its Windows scene editor lets you import textured glTF assets, assemble scenes, adjust lighting and materials, and playtest the result.
 
-**[Documentation Wiki](https://github.com/slmao/Atlantis/wiki)** · **[Editor V1 User Guide](docs/editor/index.html)** · [Build on Windows](#build-on-windows) · [Repository Docs](docs/README.md)
-
-To read the illustrated manual offline, open `docs/editor/index.html` in a browser after cloning the repository.
+**[Documentation Wiki](https://github.com/slmao/Atlantis/wiki)** · **[Windows Editor Guide](https://github.com/slmao/Atlantis/wiki/Windows-Editor)** · [Build on Windows](#build-on-windows) · [Repository Docs](docs/README.md)
 
 <p align="center">
   <img src="docs/images/editor_workspace.png" alt="Atlantis Windows Editor showing the Amazon Bistro scene with the blue Vespa selected" width="1000"/>
@@ -34,7 +32,7 @@ cmake --build build --config Debug
 .\build\src\runtime\Debug\atlantis_runtime.exe --scene integrated_showcase_demo
 ```
 
-For the **Windows Editor**, follow the [build and launch instructions](docs/editor/index.html#launch), including the `ATLANTIS_BUILD_EDITOR_APP=ON` option. For **Bistro**, run `tools/content/fetch_bistro.ps1`, reconfigure and rebuild, then launch with `--scene bistro`.
+For the **Windows Editor**, follow the [build and launch instructions](https://github.com/slmao/Atlantis/wiki/Windows-Editor#2-building--launching), including the `ATLANTIS_BUILD_EDITOR_APP=ON` option. For **Bistro**, run `tools/content/fetch_bistro.ps1`, reconfigure and rebuild, then launch with `--scene bistro`.
 
 ## Developer resources
 
