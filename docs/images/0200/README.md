@@ -145,8 +145,17 @@ Review this limitation against R4. No tolerance was substituted.
   classes linked the Android runtime and built CLI, Remote client/server,
   Editor, Gameplay SDK and Authoring targets. This does not satisfy the
   strict build. No adb device was available for validation.
-- Open review items are strict Android verification, human image and
-  restoration review, and the one-file test scope adjustment in the PR.
+
+### Maintainer disposition on 2026-12-17
+
+For [PR #575](https://github.com/slmao/Atlantis/pull/575) the maintainer
+accepted the [single-pixel replay findings](#exact-restoration-observations)
+and approved the one-file scope adjustment in
+`tests/world/schema_uniqueness_tests.cpp` (34 to 35 reflected types).
+The exact comparison remains in effect. Android acceptance is
+[deferred](../../plans/0200-masked-backface-normals.md#android-follow-up-for-pr-575).
+The build failure and missing device result remain recorded above.
+Human review of the stills and camera move is separate.
 
 Images are comparison crops of Amazon Lumberyard Bistro from
 [NVIDIA ORCA](https://developer.nvidia.com/orca/amazon-lumberyard-bistro),

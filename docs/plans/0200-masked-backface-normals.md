@@ -112,3 +112,21 @@ All applicable checks above and the
 [Definition of Done](../process/definition-of-done.md) are met. The
 implementation PR cites the joint authorization, any deviations, evidence
 and human review. Human merge only.
+
+## Android follow-up for PR 575
+
+The maintainer deferred Android acceptance on 2026-12-17. Review the
+[R6 revision](../specs/0200-masked-backface-normals.md#r6-revision-for-pr-575)
+with [PR #575](https://github.com/slmao/Atlantis/pull/575). For this PR
+only, the following checks move past merge. They remain open until verified.
+
+- [ ] Once the shared build warnings are resolved, rerun the strict Android
+  arm64-v8a API 29 Debug build with NDK r29 and the repository warning policy.
+  Compare with the [original diagnostics](../images/0200/README.md#final-verification).
+- [ ] Run the applicable device checks on the supported Android rendering
+  path, including front and back shading, disabled restoration and Vulkan
+  validation. Record the revision, device, build configuration and outcomes
+  in the follow-up review linked to #575.
+
+The remaining verification checklist and human image review still apply
+to #575. This revision changes no rendering or architectural decision.
