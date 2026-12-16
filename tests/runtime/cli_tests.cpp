@@ -1123,3 +1123,35 @@ TEST_CASE("parseCommandLine(): dynamic --catalog, --scene-guid, and paired autho
   requireError(parse({"--canary", "--scene-guid", kGuidText}),
                "may not be combined with --benchmark, --gate or --canary");
 }
+
+TEST_CASE("parseCommandLine(): Spec 0203 --shader-manifest and --default-environment overrides", "[runtime][cli]") {
+  const auto whitelist = makeFixtureWhitelist();
+  const auto parse = [&](std::initializer_list<std::string_view> args) {
+    FakeArgv fa{args};
+    return parseCommandLine(fa.argc(), fa.argv(), whitelist);
+  };
+
+  const auto plain = parse({});
+  CHECK_FALSE(plain.shaderManifestPath.has_value());
+  CHECK_FALSE(plain.defaultEnvironmentPath.has_value());
+  CHECK_FALSE(plain.defaultEnvironmentMetaPath.has_value());
+
+  const auto explicitPaths = parse({"--shader-manifest", "D:/sdk/shaders/shader_manifest.json",
+                                    "--default-environment", "D:/sdk/assets/env.aenv",
+                                    "--default-environment-meta", "D:/sdk/assets/env.aenv.meta"});
+  REQUIRE(explicitPaths.outcome == CommandLineOutcome::RunScene);
+  CHECK(explicitPaths.shaderManifestPath == std::optional<std::string>{"D:/sdk/shaders/shader_manifest.json"});
+  CHECK(explicitPaths.defaultEnvironmentPath == std::optional<std::string>{"D:/sdk/assets/env.aenv"});
+  CHECK(explicitPaths.defaultEnvironmentMetaPath == std::optional<std::string>{"D:/sdk/assets/env.aenv.meta"});
+
+  requireError(parse({"--shader-manifest"}), "--shader-manifest requires a path");
+  requireError(parse({"--shader-manifest", "a", "--shader-manifest", "b"}), "--shader-manifest supplied more than once");
+  requireError(parse({"--default-environment", "a.aenv"}),
+               "--default-environment and --default-environment-meta must be supplied together");
+  requireError(parse({"--default-environment-meta", "a.meta"}),
+               "--default-environment and --default-environment-meta must be supplied together");
+  requireError(parse({"--help", "--shader-manifest", "m.json"}),
+               "--shader-manifest and --default-environment require scene or benchmark mode");
+  requireError(parse({"--gate", "--shader-manifest", "m.json"}),
+               "--shader-manifest and --default-environment require scene or benchmark mode");
+}

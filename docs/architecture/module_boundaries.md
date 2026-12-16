@@ -1908,6 +1908,15 @@ same Renderer/RenderGraph — see
 Not implemented by Spec 0013, which is windowed-only by explicit design.
 Future iOS Runtime entry point: not designed.
 
+Since [Spec 0203](../specs/0203-standalone-project-and-binary-distribution.md)
+and [ADR 0244](../adr/0244-standalone-project-manifest-and-sdk-distribution-contract.md),
+the `atlantis_runtime` executable startup layer (`src/runtime/cli.*`,
+`src/runtime/main.cpp`) also accepts `--shader-manifest`,
+`--default-environment`, and `--default-environment-meta`, and auto-discovers a
+sibling precompiled SDK layout (`<exe_dir>/../sdk_manifest.json`) when running
+outside the CMake build tree, falling back to compile-time `ATLANTIS_RUNTIME_*`
+paths inside the build tree. `Atlantis::RuntimeHost` is unchanged.
+
 ---
 
 ## Atlantis Tools
@@ -1945,3 +1954,13 @@ current scene generation, and prepares a clipped aperture camera. Renderer
 records its HDR/depth producer and the receiving draw in the normal RenderGraph.
 Viewport and independent captures own distinct reflection resources. See
 [ADR-0208](../adr/0208-single-pane-planar-reflection.md).
+
+Since [Spec 0203](../specs/0203-standalone-project-and-binary-distribution.md)
+and [ADR 0244](../adr/0244-standalone-project-manifest-and-sdk-distribution-contract.md),
+Tools also owns `atlantis_project_model` (`Atlantis::ProjectModel`, static
+library under `src/tools/project_model/`, linking Core, AssetSystem, and
+ShaderSystem only — verified by include scan) for parsing and validating
+`atlantis.project.json` v1, `sdk_manifest.json` v1, and strict SemVer
+compatibility, plus the Windows-only `atlantis_doctor` prerequisite checker
+(dynamically probing `vulkan-1.dll`, `.NET 10`, SDK integrity, and project
+compatibility). No runtime or rendering module depends on it.

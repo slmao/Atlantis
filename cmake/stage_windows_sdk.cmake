@@ -1,0 +1,90 @@
+# Stages a relocatable Windows x64 Atlantis SDK directory and emits sdk_manifest.json (Spec 0203).
+foreach(req IN ITEMS DIST_ROOT ENGINE_VERSION GIT_COMMIT BUILD_CONFIG DOTNET_SDK
+                     SHADER_MANIFEST RUNTIME_EXE CLI_EXE COOKER_EXE IMPORTER_EXE DOCTOR_EXE
+                     MINIMAL_CUBE MINIMAL_CUBE_META DEFAULT_ENV DEFAULT_ENV_META
+                     GAMEPLAY_DLL SDK_PROPS TEMPLATE_DIR)
+  if(NOT DEFINED ${req} OR "${${req}}" STREQUAL "")
+    message(FATAL_ERROR "stage_windows_sdk.cmake: missing required variable ${req}")
+  endif()
+endforeach()
+
+file(REMOVE_RECURSE "${DIST_ROOT}")
+file(MAKE_DIRECTORY "${DIST_ROOT}/bin" "${DIST_ROOT}/shaders" "${DIST_ROOT}/assets"
+                    "${DIST_ROOT}/sdk/dotnet" "${DIST_ROOT}/templates")
+
+file(COPY_FILE "${RUNTIME_EXE}" "${DIST_ROOT}/bin/atlantis_runtime.exe")
+file(COPY_FILE "${CLI_EXE}" "${DIST_ROOT}/bin/atlantis.exe")
+file(COPY_FILE "${COOKER_EXE}" "${DIST_ROOT}/bin/atlantis_asset_cooker.exe")
+file(COPY_FILE "${IMPORTER_EXE}" "${DIST_ROOT}/bin/atlantis_gltf_importer.exe")
+file(COPY_FILE "${DOCTOR_EXE}" "${DIST_ROOT}/bin/atlantis_doctor.exe")
+
+set(_editor_json "null")
+if(DEFINED EDITOR_DIR AND NOT "${EDITOR_DIR}" STREQUAL "" AND EXISTS "${EDITOR_DIR}/Atlantis.Editor.exe")
+  file(MAKE_DIRECTORY "${DIST_ROOT}/editor")
+  file(COPY "${EDITOR_DIR}/" DESTINATION "${DIST_ROOT}/editor/")
+  set(_editor_json "\"editor/Atlantis.Editor.exe\"")
+endif()
+
+# Copy shader_manifest.json and every unique SPIR-V / reflection file it references.
+get_filename_component(_shader_src_dir "${SHADER_MANIFEST}" DIRECTORY)
+file(COPY_FILE "${SHADER_MANIFEST}" "${DIST_ROOT}/shaders/shader_manifest.json")
+file(READ "${SHADER_MANIFEST}" _sm_json)
+string(JSON _entry_count LENGTH "${_sm_json}" entries)
+math(EXPR _last_idx "${_entry_count} - 1")
+set(_copied_shaders "")
+if(_entry_count GREATER 0)
+  foreach(_i RANGE 0 ${_last_idx})
+    foreach(_field IN ITEMS vertexSpirv vertexReflection fragmentSpirv fragmentReflection)
+      string(JSON _rel GET "${_sm_json}" entries ${_i} ${_field})
+      list(FIND _copied_shaders "${_rel}" _seen)
+      if(_seen EQUAL -1)
+        list(APPEND _copied_shaders "${_rel}")
+        get_filename_component(_dst_parent "${DIST_ROOT}/shaders/${_rel}" DIRECTORY)
+        file(MAKE_DIRECTORY "${_dst_parent}")
+        file(COPY_FILE "${_shader_src_dir}/${_rel}" "${DIST_ROOT}/shaders/${_rel}")
+      endif()
+    endforeach()
+  endforeach()
+endif()
+
+file(COPY_FILE "${MINIMAL_CUBE}" "${DIST_ROOT}/assets/minimal_cube.amesh")
+file(COPY_FILE "${MINIMAL_CUBE_META}" "${DIST_ROOT}/assets/minimal_cube.amesh.meta")
+file(COPY_FILE "${DEFAULT_ENV}" "${DIST_ROOT}/assets/default_environment.aenv")
+file(COPY_FILE "${DEFAULT_ENV_META}" "${DIST_ROOT}/assets/default_environment.aenv.meta")
+
+file(COPY_FILE "${GAMEPLAY_DLL}" "${DIST_ROOT}/sdk/dotnet/Atlantis.Gameplay.dll")
+file(COPY_FILE "${SDK_PROPS}" "${DIST_ROOT}/sdk/dotnet/Atlantis.Sdk.props")
+file(COPY "${TEMPLATE_DIR}" DESTINATION "${DIST_ROOT}/templates")
+
+string(CONCAT _manifest_content "{\n"
+  "  \"schemaVersion\": 1,\n"
+  "  \"engineVersion\": \"${ENGINE_VERSION}\",\n"
+  "  \"gitCommit\": \"${GIT_COMMIT}\",\n"
+  "  \"platform\": \"win-x64\",\n"
+  "  \"configuration\": \"${BUILD_CONFIG}\",\n"
+  "  \"dotnetSdk\": \"${DOTNET_SDK}\",\n"
+  "  \"shaderManifest\": \"shaders/shader_manifest.json\",\n"
+  "  \"tools\": {\n"
+  "    \"runtime\": \"bin/atlantis_runtime.exe\",\n"
+  "    \"cli\": \"bin/atlantis.exe\",\n"
+  "    \"assetCooker\": \"bin/atlantis_asset_cooker.exe\",\n"
+  "    \"gltfImporter\": \"bin/atlantis_gltf_importer.exe\",\n"
+  "    \"doctor\": \"bin/atlantis_doctor.exe\",\n"
+  "    \"editor\": ${_editor_json}\n"
+  "  },\n"
+  "  \"assets\": {\n"
+  "    \"minimalCube\": \"assets/minimal_cube.amesh\",\n"
+  "    \"minimalCubeMeta\": \"assets/minimal_cube.amesh.meta\",\n"
+  "    \"defaultEnvironment\": \"assets/default_environment.aenv\",\n"
+  "    \"defaultEnvironmentMeta\": \"assets/default_environment.aenv.meta\"\n"
+  "  },\n"
+  "  \"managedAssemblies\": {\n"
+  "    \"gameplay\": \"sdk/dotnet/Atlantis.Gameplay.dll\",\n"
+  "    \"msbuildProps\": \"sdk/dotnet/Atlantis.Sdk.props\"\n"
+  "  },\n"
+  "  \"templates\": {\n"
+  "    \"blankCsharp\": \"templates/blank_csharp\"\n"
+  "  }\n"
+  "}\n")
+file(WRITE "${DIST_ROOT}/sdk_manifest.json" "${_manifest_content}")
+message(STATUS "Staged Atlantis Windows SDK (${ENGINE_VERSION}, ${BUILD_CONFIG}) -> ${DIST_ROOT}")

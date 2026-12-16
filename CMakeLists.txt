@@ -22,7 +22,7 @@ cmake_minimum_required(VERSION 3.24)
 # already handles both C and C++ with no separate toolchain to install,
 # and Clang (Android's own compiler) does too -- this adds no new
 # compiler requirement anywhere this repository builds.
-project(Atlantis LANGUAGES CXX C)
+project(Atlantis VERSION 0.1.0 LANGUAGES CXX C)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -161,6 +161,7 @@ if(NOT ANDROID)
   add_subdirectory(src/tools/gltf_importer)
   # Plan 0057 P3 (ADR-0111 D1): the schema-to-C++ binding generator, host-only.
   add_subdirectory(src/tools/sdk_codegen)
+  add_subdirectory(src/tools/project_model)
   # Plan 0058 P7 (ADR-0113): .NET discovery and the Atlantis C# SDK -- a
   # managed client library, not a C++ module; nothing native links it.
   # Host-only: Android never declares a C# target.
@@ -253,6 +254,9 @@ if(ATLANTIS_BUILD_TESTS)
   add_subdirectory(tests/tools/asset_cooker)
   add_subdirectory(tests/tools/gltf_importer)
   add_subdirectory(tests/tools/sdk_codegen)
+  if(NOT ANDROID)
+    add_subdirectory(tests/tools/project_model)
+  endif()
   # Plan 0058 (Spec 0058): the atlantis.remote/1 conformance vectors (no
   # .NET), and -- when the .NET SDK is found -- the C# SDK's own tests.
   add_subdirectory(tests/csharp)
@@ -280,4 +284,7 @@ if(NOT ANDROID)
   elseif(ATLANTIS_BUILD_MCP)
     message(STATUS "Atlantis MCP is not declared: no .NET 10.0.1xx SDK")
   endif()
+
+  # Spec 0203 / ADR 0244: Windows-only precompiled SDK distribution staging target.
+  include(cmake/AtlantisDistribution.cmake)
 endif()
