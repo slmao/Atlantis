@@ -144,6 +144,7 @@ struct PbrNormalMapDemoFixture {
   std::optional<atlantis::world::BakedScene> scene;
 
   std::size_t lastDrawItemCount = 0;
+  bool reflectSphereX = false;  // Invert winding to exercise both raster faces.
 };
 
 inline constexpr std::uint32_t kPbrNormalMapDemoExtentPixels = 512;

@@ -62,6 +62,7 @@ struct MaterialMetadata {
   AssetId emissiveTexture = 0;
   AssetId metallicRoughnessMap = 0;
   AssetId occlusionMap = 0;
+  bool mirrorBackfaceNormal = false;
 };
 
 [[nodiscard]] atlantis::Result<MaterialMetadata, MetadataParseError> parseMaterialMetadata(std::string_view text);

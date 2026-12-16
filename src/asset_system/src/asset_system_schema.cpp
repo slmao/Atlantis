@@ -67,6 +67,7 @@ constexpr EnumConstantDescriptor constant(std::string_view name, Enum value) {
 
 constexpr std::string_view kMaterial = "asset_system::MaterialAssetData";
 constexpr std::string_view kMaterialKind = "asset_system::MaterialKind";
+constexpr std::string_view kMirrorSwitch = "asset_system::MirrorBackfaceSwitch";
 constexpr std::string_view kAlphaMode = "asset_system::MaterialAlphaMode";
 constexpr std::string_view kSamplerFilter = "asset_system::MaterialSamplerFilter";
 constexpr std::string_view kAddressMode = "asset_system::MaterialSamplerAddressMode";
@@ -94,12 +95,18 @@ constexpr std::array kMaterialFields{
     primitive(kMaterial, "emissiveTexture", PrimitiveKind::UInt64, kAssetRef, offsetof(M, emissiveTexture)),
     primitive(kMaterial, "metallicRoughnessMap", PrimitiveKind::UInt64, kAssetRef, offsetof(M, metallicRoughnessMap)),
     primitive(kMaterial, "occlusionMap", PrimitiveKind::UInt64, kAssetRef, offsetof(M, occlusionMap)),
+    enumField(kMaterial, "mirrorBackfaceNormal", kMirrorSwitch, offsetof(M, mirrorBackfaceNormal)),
 };
 
 constexpr std::array kMaterialKindConstants{
     constant("UnlitTextured", MaterialKind::UnlitTextured), constant("LitTextured", MaterialKind::LitTextured),
     constant("PbrDirectLit", MaterialKind::PbrDirectLit),   constant("PbrClearcoat", MaterialKind::PbrClearcoat),
     constant("PbrSheen", MaterialKind::PbrSheen),           constant("PbrAnisotropic", MaterialKind::PbrAnisotropic),
+};
+
+constexpr std::array kMirrorConstants{
+    constant("Off", MirrorBackfaceSwitch::Off),
+    constant("On", MirrorBackfaceSwitch::On),
 };
 
 constexpr std::array kAlphaModeConstants{
@@ -257,7 +264,7 @@ constexpr std::array kLocalShadowSwitchConstants{
 };
 
 constexpr std::array kAssetSystemSchema{
-    structType(kMaterial, kMaterialFields),
+    structType(kMaterial, kMaterialFields, 2),
     enumType(kMaterialKind, kMaterialKindConstants),
     enumType(kAlphaMode, kAlphaModeConstants),
     enumType(kSamplerFilter, kSamplerFilterConstants),
@@ -279,6 +286,7 @@ constexpr std::array kAssetSystemSchema{
     enumType(kSceneLightKind, kSceneLightKindConstants),
     enumType(kLocalShadowSwitch, kLocalShadowSwitchConstants),
     enumType(kPlanarReflectionSwitch, kPlanarReflectionSwitchConstants),
+    enumType(kMirrorSwitch, kMirrorConstants),
 };
 
 static_assert(schema::isWellFormed(kAssetSystemSchema));

@@ -48,7 +48,8 @@ using atlantis::asset_system::CatalogAssetType;
       return schema == atlantis::asset_system::kMaterialArtifactSchemaVersion ||
              schema == atlantis::asset_system::kMappedMaterialArtifactSchemaVersion ||
              schema == atlantis::asset_system::kOcclusionMaterialArtifactSchemaVersion ||
-             schema == atlantis::asset_system::kCombinedMaterialArtifactSchemaVersion;
+             schema == atlantis::asset_system::kCombinedMaterialArtifactSchemaVersion ||
+             schema == atlantis::asset_system::kMirrorMaterialArtifactSchemaVersion;
     case CatalogAssetType::Scene:
       return schema == atlantis::asset_system::kSceneArtifactSchemaVersion ||
              schema == atlantis::asset_system::kSceneEnvironmentArtifactSchemaVersion ||

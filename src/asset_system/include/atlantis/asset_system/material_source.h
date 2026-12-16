@@ -12,6 +12,7 @@
 namespace atlantis::asset_system {
 
 inline constexpr std::uint32_t kCombinedMaterialSourceSchemaVersion = 13;
+inline constexpr std::uint32_t kMirrorMaterialSourceSchemaVersion = 14;
 
 // Plan 0018 Section P4: the authoring-facing, not-yet-cooked
 // representation of one material -- textureLogicalPath is still a
@@ -89,6 +90,7 @@ struct ParsedMaterialSource {
   std::optional<AssetGuid> emissiveTextureAsset;
   std::optional<AssetGuid> metallicRoughnessMapAsset;
   std::optional<AssetGuid> occlusionMapAsset;
+  bool mirrorBackfaceNormal = false;
 };
 
 // Plan 0018 Section P2/P4: parse/decode-error conditions specific to the

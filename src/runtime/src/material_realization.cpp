@@ -659,7 +659,8 @@ atlantis::Result<RealizedMaterialCandidate, MaterialRealizationError> realizeOne
       // Plan 0042 Milestone 2 (Spec 0042 R6): pushed as 0 unless Mask, so
       // Opaque/Blend never discard.
       materialData.alphaMode == atlantis::asset_system::MaterialAlphaMode::Mask ? materialData.alphaCutoff : 0.0f,
-      emissiveTexturePtr, packedTexture, occlusionTexture);
+      emissiveTexturePtr, packedTexture, occlusionTexture,
+      materialData.mirrorBackfaceNormal == atlantis::asset_system::MirrorBackfaceSwitch::On);
   if (materialResult.isErr()) return ResultT::Err(MaterialRealizationError::MaterialCreateFailed);
   candidate.material = std::make_unique<atlantis::renderer::Material>(std::move(materialResult.value()));
   if (materialData.kind == atlantis::asset_system::MaterialKind::LitTextured) candidate.material->setLitTextured();

@@ -76,7 +76,8 @@ struct PushConstants {
     float4 baseColorFactor;
     float metallicFactor;
     float roughnessFactor;
-    float2 _pad;
+    float _pad;
+    float mirrorBackfaceNormal;
     // Plan 0041 Milestone 2 (Spec 0041 R5): last field, as in the C++ struct.
     float3 emissiveFactor;
     // Plan 0042 Milestone 2 (Spec 0042 R6): the C++ struct's former tail pad.
@@ -287,7 +288,7 @@ uint computeClusterIndex(float3 worldPosition) {
 #include "../common/diffuse_gi_output.slang"
 
 [shader("fragment")]
-ATLANTIS_GI_FRAGMENT fragmentMain(Varying input) ATLANTIS_GI_TARGET {
+ATLANTIS_GI_FRAGMENT fragmentMain(Varying input, bool frontFacing : SV_IsFrontFace) ATLANTIS_GI_TARGET {
     float4 texColor = baseColorSampler.Sample(input.uv);
     PbrSurface surface;
     float4 base = evaluatePbrBaseColor(texColor, pushConstants.baseColorFactor);
@@ -318,7 +319,9 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input) ATLANTIS_GI_TARGET {
     float3 T = normalize(input.worldTangent - N_geo * dot(N_geo, input.worldTangent));
     float3 B = cross(N_geo, T) * input.tangentHandedness;
     float3 texelN = normalMapSampler.Sample(input.uv).rgb * 2.0 - 1.0;
-    surface.normal = evaluatePbrNormal(texelN, T, B, N_geo);
+    // Build B before mirroring so tangent-plane details keep their orientation.
+    bool mirror = !frontFacing && pushConstants.mirrorBackfaceNormal == 1.0;
+    surface.normal = evaluatePbrNormal(texelN, T, B, mirror ? -N_geo : N_geo);
     float3 N = surface.normal;
 
     surface.materialVisibility = 1.0;

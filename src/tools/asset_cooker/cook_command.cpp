@@ -895,8 +895,10 @@ bool validGltfMapRoles(const ParsedMaterialSource& material, const CookedGltfRol
   if (occluded) dependencies.push_back(*material->occlusionMapAsset);
   const bool combined = occluded && (mapped || material->normalMapAsset);
   if (!writeCookFragment(request, CatalogAssetType::Material, *guid, artifactPath, metadataPath,
+      material->mirrorBackfaceNormal ? kMirrorMaterialArtifactSchemaVersion :
       combined ? kCombinedMaterialArtifactSchemaVersion : occluded ? kOcclusionMaterialArtifactSchemaVersion :
           mapped ? kMappedMaterialArtifactSchemaVersion : kMaterialArtifactSchemaVersion,
+      material->mirrorBackfaceNormal ? kMirrorMaterialSourceSchemaVersion :
       combined ? kCombinedMaterialSourceSchemaVersion : occluded ? kOcclusionMaterialSourceSchema :
           mapped ? kMappedMaterialSourceSchema : kMaterialSourceSchema, std::move(dependencies))) {
     return 1;

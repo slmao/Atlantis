@@ -61,6 +61,9 @@ enum class MaterialAlphaMode {
   Blend,
 };
 
+// The reflection vocabulary represents switches as closed enums.
+enum class MirrorBackfaceSwitch : bool { Off = false, On = true };
+
 // CPU-side result of loadMaterialAsset() -- names no RHI type, matching
 // TextureAssetData's own discipline exactly. A composition root outside
 // Asset System is responsible for resolving textureAsset to real pixel
@@ -131,6 +134,7 @@ struct MaterialAssetData {
   AssetId emissiveTexture = 0;
   AssetId metallicRoughnessMap = 0;
   AssetId occlusionMap = 0;
+  MirrorBackfaceSwitch mirrorBackfaceNormal = MirrorBackfaceSwitch::Off;
 };
 
 }  // namespace atlantis::asset_system

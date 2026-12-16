@@ -116,3 +116,16 @@ Review the proposed format scope and R5 thresholds together.
 
 An import mapping for authored face modes, materials without normal maps,
 packed maps and alpha-sampling parity require separate evidence and review.
+
+## R6 revision for PR 575
+
+On 2026-12-17 the maintainer directed that Android acceptance be deferred
+for [PR #575](https://github.com/slmao/Atlantis/pull/575). This revision
+moves the strict Android build and applicable device checks to the
+[Android follow-up in Plan 0200](../plans/0200-masked-backface-normals.md#android-follow-up-for-pr-575).
+They remain outstanding when the Windows implementation merges. The
+[recorded build failure](../images/0200/README.md#final-verification)
+remains a failure. No Android readiness claim follows from this merge.
+
+Only the timing of Android acceptance changes. R1–R5, Windows checks,
+Android capability limits, warning policy and ADR 0241 remain unchanged.

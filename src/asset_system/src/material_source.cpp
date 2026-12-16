@@ -14,6 +14,8 @@ namespace {
 // emissive_texture: AssetGuid references.
 constexpr std::string_view kVersionLine = "atlantis_material_source_version: 10";
 constexpr std::string_view kMappedVersionLine = "atlantis_material_source_version: 11";
+constexpr std::string_view kMirrorVersionLine = "atlantis_material_source_version: 14";
+constexpr std::string_view kMirrorLine = "backface_normal: mirror";
 constexpr std::string_view kCombinedVersionLine = "atlantis_material_source_version: 13";
 constexpr std::string_view kOcclusionVersionLine = "atlantis_material_source_version: 12";
 constexpr std::string_view kOcclusionMapPrefix = "occlusion_map_asset: ";
@@ -246,6 +248,12 @@ atlantis::Result<ParsedMaterialSource, MaterialSourceParseError> parseMaterialSo
   using ResultT = atlantis::Result<ParsedMaterialSource, MaterialSourceParseError>;
 
   std::vector<std::string_view> lines = splitLines(text);
+  const bool mirror = !lines.empty() && lines.front() == kMirrorVersionLine;
+  if (mirror) {
+    if (lines.back() != kMirrorLine) return ResultT::Err(MaterialSourceParseError::FieldOrderMismatch);
+    lines.pop_back();
+    lines.front() = kVersionLine;
+  }
   std::optional<AssetGuid> packedMap;
   std::optional<AssetGuid> occlusionMap;
   const bool combined = !lines.empty() && lines.front() == kCombinedVersionLine;
@@ -547,6 +555,10 @@ atlantis::Result<ParsedMaterialSource, MaterialSourceParseError> parseMaterialSo
       combined != (parsed.normalMapAsset.has_value() || packedMap.has_value()) ||
       (combined && parsed.normalMapAsset == AssetGuid{})))
     return ResultT::Err(MaterialSourceParseError::FieldOrderMismatch);
+  if (mirror && (parsed.kind != MaterialKind::PbrDirectLit || parsed.alphaMode != MaterialAlphaMode::Mask ||
+                 !parsed.normalMapAsset || parsed.normalMapAsset == AssetGuid{}))
+    return ResultT::Err(MaterialSourceParseError::FieldOrderMismatch);
+  parsed.mirrorBackfaceNormal = mirror;
   parsed.metallicRoughnessMapAsset = packedMap;
   parsed.occlusionMapAsset = occlusionMap;
   return ResultT::Ok(std::move(parsed));
@@ -555,7 +567,7 @@ atlantis::Result<ParsedMaterialSource, MaterialSourceParseError> parseMaterialSo
 std::string serializeMaterialSource(const ParsedMaterialSource& source) {
   std::string out;
   const bool combined = source.occlusionMapAsset && (source.normalMapAsset || source.metallicRoughnessMapAsset);
-  out += combined ? kCombinedVersionLine : source.occlusionMapAsset ? kOcclusionVersionLine :
+  out += source.mirrorBackfaceNormal ? kMirrorVersionLine : combined ? kCombinedVersionLine : source.occlusionMapAsset ? kOcclusionVersionLine :
       source.metallicRoughnessMapAsset ? kMappedVersionLine : kVersionLine;
   out += '\n';
   out += kKindPrefix;
@@ -677,6 +689,10 @@ std::string serializeMaterialSource(const ParsedMaterialSource& source) {
   if (source.occlusionMapAsset) {
     out += kOcclusionMapPrefix;
     out += toString(*source.occlusionMapAsset);
+    out += '\n';
+  }
+  if (source.mirrorBackfaceNormal) {
+    out += kMirrorLine;
     out += '\n';
   }
   return out;

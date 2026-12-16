@@ -557,7 +557,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
           material.clearcoatFactor(), material.clearcoatRoughness(), material.sheenColor(),
           material.sheenRoughness(), material.anisotropyFactor(), material.anisotropyRotation(),
           material.emissiveFactor(), material.alphaMode(), material.alphaCutoff(), material.emissiveTexture(),
-          material.metallicRoughnessMap(), material.occlusionMap());
+          material.metallicRoughnessMap(), material.occlusionMap(), material.mirrorBackfaceNormal());
         if (material.isLitTextured()) entry->second->setLitTextured();
       }
       if (!entry->second) return false;
@@ -1651,7 +1651,7 @@ connection::MetallicEnvironmentDiagnosticResult RuntimeApplication::captureMetal
         material.sampledTexture(), material.sampler(), material.baseColorFactor(), material.metallicFactor(),
         material.roughnessFactor(), material.environmentBinding(), material.normalMapTexture(), 0.0f, 0.0f,
         std::array<float, 3>{}, 0.0f, 0.0f, 0.0f, material.emissiveFactor(), material.alphaMode(),
-        material.alphaCutoff(), material.emissiveTexture(), packed, ao);
+        material.alphaCutoff(), material.emissiveTexture(), packed, ao, material.mirrorBackfaceNormal());
     variants[1] = variants[0];
     variants[1].items[*basis.drawOrdinal].material = controlMaterial.get();
     variants[1].items[*basis.drawOrdinal].omitEnvironmentSpecular = true;

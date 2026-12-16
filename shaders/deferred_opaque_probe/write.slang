@@ -13,7 +13,7 @@ struct PushConstants {
     float metallicFactor;
     float roughnessFactor;
     float materialClass;
-    float padding;
+    float mirrorBackfaceNormal;
     float3 emissiveFactor;
     float alphaCutoff;
 };
@@ -53,7 +53,7 @@ struct Varying {
 #include "record_vertex.slang"
 
 [shader("fragment")]
-OpaqueRecords fragmentMain(Varying input) {
+OpaqueRecords fragmentMain(Varying input, bool frontFacing : SV_IsFrontFace) {
     float4 base = evaluatePbrBaseColor(baseColorSampler.Sample(input.uv), material.baseColorFactor);
     if (base.a < material.alphaCutoff) discard;
 
@@ -67,7 +67,9 @@ OpaqueRecords fragmentMain(Varying input) {
 #if PROBE_NORMAL
     float3 tangent = normalize(input.worldTangent - normal * dot(normal, input.worldTangent));
     float3 bitangent = cross(normal, tangent) * input.tangentHandedness;
-    normal = evaluatePbrNormal(normalSampler.Sample(input.uv).rgb * 2.0 - 1.0, tangent, bitangent, normal);
+    bool mirror = !frontFacing && material.mirrorBackfaceNormal == 1.0;
+    normal = evaluatePbrNormal(normalSampler.Sample(input.uv).rgb * 2.0 - 1.0, tangent, bitangent,
+                               mirror ? -normal : normal);
 #endif
 #if PROBE_AO
     float ao = occlusionSampler.Sample(input.uv).r;

@@ -165,7 +165,10 @@ TEST_CASE("material diagnostic shading inputs match their ordinary PBR expressio
       CHECK(normal.find(expression) != std::string::npos);
     }
     CHECK(production.find("normalMapSampler.Sample(input.uv).rgb * 2.0 - 1.0") != std::string::npos);
-    CHECK(production.find("surface.normal = evaluatePbrNormal(texelN, T, B, N_geo);") != std::string::npos);
+    CHECK(production.find("bool mirror = !frontFacing && pushConstants.mirrorBackfaceNormal == 1.0;") !=
+          std::string::npos);
+    CHECK(production.find("surface.normal = evaluatePbrNormal(texelN, T, B, mirror ? -N_geo : N_geo);") !=
+          std::string::npos);
   }
   CHECK(normal.find("materialMap.Sample(input.uv).rgb * 2.0 - 1.0") != std::string::npos);
   CHECK(normal.find("float3 N = normalize(input.worldNormal);") != std::string::npos);

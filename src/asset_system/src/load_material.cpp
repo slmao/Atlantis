@@ -57,6 +57,7 @@ atlantis::Result<MaterialAssetData, MaterialLoadError> decodeLoadedMaterial(
 
   if (expected && (expected->artifactSchema != artifact.schemaVersion ||
                    expected->guid != metadata.assetGuid || expected->assetId != metadata.assetId ||
+                   artifact.mirrorBackfaceNormal != (expected->sourceSchema == kMirrorMaterialSourceSchemaVersion) ||
                    (artifact.schemaVersion == kCombinedMaterialArtifactSchemaVersion) !=
                        (expected->sourceSchema == kCombinedMaterialSourceSchemaVersion))) {
     return ResultT::Err(MaterialLoadError::MetadataArtifactMismatch);
@@ -117,7 +118,7 @@ atlantis::Result<MaterialAssetData, MaterialLoadError> decodeLoadedMaterial(
   // identically.
   if (artifact.emissiveTexture != metadata.emissiveTexture ||
       artifact.metallicRoughnessMap != metadata.metallicRoughnessMap ||
-      artifact.occlusionMap != metadata.occlusionMap) {
+      artifact.occlusionMap != metadata.occlusionMap || artifact.mirrorBackfaceNormal != metadata.mirrorBackfaceNormal) {
     return ResultT::Err(MaterialLoadError::MetadataArtifactMismatch);
   }
 
@@ -149,6 +150,7 @@ atlantis::Result<MaterialAssetData, MaterialLoadError> decodeLoadedMaterial(
   data.emissiveTexture = artifact.emissiveTexture;
   data.metallicRoughnessMap = artifact.metallicRoughnessMap;
   data.occlusionMap = artifact.occlusionMap;
+  data.mirrorBackfaceNormal = artifact.mirrorBackfaceNormal ? MirrorBackfaceSwitch::On : MirrorBackfaceSwitch::Off;
   return ResultT::Ok(std::move(data));
 }
 
