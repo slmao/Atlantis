@@ -1,0 +1,107 @@
+using System;
+using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
+
+namespace Atlantis.Engine.Native;
+
+// Quarantined [LibraryImport] declarations and DLL resolver for atlantis_runtime_capi (ADR 0246 D3).
+internal static unsafe partial class NativeMethods
+{
+    internal const string LibraryName = "atlantis_runtime_capi";
+    internal const uint ExpectedAbiMajor = 1u;
+    internal const uint ExpectedAbiMinor = 0u;
+
+    private static readonly object s_resolverLock = new();
+    private static bool s_resolverRegistered;
+    private static string? s_configuredSdkRoot;
+
+    internal static void ConfigureSdkRoot(string? sdkRoot)
+    {
+        lock (s_resolverLock)
+        {
+            s_configuredSdkRoot = string.IsNullOrWhiteSpace(sdkRoot) ? null : sdkRoot;
+            if (!s_resolverRegistered)
+            {
+                NativeLibrary.SetDllImportResolver(typeof(NativeMethods).Assembly, ResolveLibrary);
+                s_resolverRegistered = true;
+            }
+        }
+    }
+
+    private static nint ResolveLibrary(string libraryName, Assembly assembly, DllImportSearchPath? searchPath)
+    {
+        if (!string.Equals(libraryName, LibraryName, StringComparison.Ordinal)) return nint.Zero;
+
+        string fileName = OperatingSystem.IsWindows() ? "atlantis_runtime_capi.dll" : "libatlantis_runtime_capi.so";
+        string? configuredRoot;
+        lock (s_resolverLock) configuredRoot = s_configuredSdkRoot;
+
+        if (!string.IsNullOrWhiteSpace(configuredRoot))
+        {
+            string candidate = Path.Combine(configuredRoot, "bin", fileName);
+            if (File.Exists(candidate) && NativeLibrary.TryLoad(candidate, out nint handle)) return handle;
+        }
+
+        string localCandidate = Path.Combine(AppContext.BaseDirectory, fileName);
+        if (File.Exists(localCandidate) && NativeLibrary.TryLoad(localCandidate, out nint localHandle))
+            return localHandle;
+
+        string? envSdkRoot = Environment.GetEnvironmentVariable("ATLANTIS_SDK_ROOT");
+        if (!string.IsNullOrWhiteSpace(envSdkRoot))
+        {
+            string envCandidate = Path.Combine(envSdkRoot, "bin", fileName);
+            if (File.Exists(envCandidate) && NativeLibrary.TryLoad(envCandidate, out nint envHandle)) return envHandle;
+        }
+
+        return nint.Zero;
+    }
+
+    [LibraryImport(LibraryName)]
+    internal static partial void atlantis_rt_abi_version(out uint major, out uint minor, out uint patch);
+
+    [LibraryImport(LibraryName)]
+    internal static partial nint atlantis_rt_last_error();
+
+    [LibraryImport(LibraryName, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial void atlantis_rt_log(int level, string message);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_create(in NativeRuntimeConfig config, out nint runtime);
+
+    [LibraryImport(LibraryName)]
+    internal static partial byte atlantis_rt_should_continue(nint runtime);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_apply_world_commands(nint runtime);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_run_frame(nint runtime);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_request_close(nint runtime);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_shutdown(nint runtime);
+
+    [LibraryImport(LibraryName)]
+    internal static partial void atlantis_rt_destroy(nint runtime);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_find_entity(nint runtime, in NativeGuid guid, out byte found);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_get_entity_transform(nint runtime, in NativeGuid guid,
+                                                                 ref NativeTransform transform);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_set_entity_transform(nint runtime, in NativeGuid guid,
+                                                                 in NativeTransform transform);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_poll_input(nint runtime, byte consumeEdges,
+                                                       ref NativeInputSnapshot snapshot);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_inject_key(nint runtime, ushort key, byte down);
+}

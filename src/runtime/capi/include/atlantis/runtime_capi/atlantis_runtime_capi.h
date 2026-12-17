@@ -1,0 +1,117 @@
+#ifndef ATLANTIS_RUNTIME_CAPI_H
+#define ATLANTIS_RUNTIME_CAPI_H
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#if defined(_WIN32)
+#  if defined(ATLANTIS_RUNTIME_CAPI_EXPORTS)
+#    define ATLANTIS_CAPI_API __declspec(dllexport)
+#  else
+#    define ATLANTIS_CAPI_API __declspec(dllimport)
+#  endif
+#else
+#  define ATLANTIS_CAPI_API
+#endif
+
+#define ATLANTIS_CAPI_VERSION_MAJOR 1u
+#define ATLANTIS_CAPI_VERSION_MINOR 0u
+#define ATLANTIS_CAPI_VERSION_PATCH 0u
+
+typedef struct AtlantisRuntime AtlantisRuntime;
+
+typedef enum AtlantisResult {
+  ATLANTIS_RESULT_OK = 0,
+  ATLANTIS_RESULT_INVALID_ARGUMENT = 1,
+  ATLANTIS_RESULT_NOT_FOUND = 2,
+  ATLANTIS_RESULT_REFUSED = 3,
+  ATLANTIS_RESULT_INIT_FAILED = 4,
+  ATLANTIS_RESULT_RUNTIME_ERROR = 5,
+  ATLANTIS_RESULT_ABI_MISMATCH = 6
+} AtlantisResult;
+
+typedef enum AtlantisLogLevel {
+  ATLANTIS_LOG_INFO = 0,
+  ATLANTIS_LOG_WARN = 1,
+  ATLANTIS_LOG_ERROR = 2
+} AtlantisLogLevel;
+
+/* 16-byte RFC 9562 GUID in canonical big-endian text byte order. */
+typedef struct AtlantisGuid {
+  uint8_t bytes[16];
+} AtlantisGuid;
+
+typedef struct AtlantisTransform {
+  uint32_t struct_size;
+  float position[3];
+  float euler_radians[3];
+  float scale[3];
+} AtlantisTransform;
+
+typedef struct AtlantisInputSnapshot {
+  uint32_t struct_size;
+  uint64_t keys_down[2];
+  uint64_t keys_pressed[2];
+  uint64_t keys_released[2];
+  float pointer_x;
+  float pointer_y;
+  float pointer_dx;
+  float pointer_dy;
+  float wheel_dx;
+  float wheel_dy;
+  uint8_t pointer_buttons;
+  uint8_t window_focused;
+  uint8_t reserved[2];
+} AtlantisInputSnapshot;
+
+typedef struct AtlantisRuntimeConfig {
+  uint32_t struct_size;
+  const char* application_name;
+  const char* catalog_path;
+  AtlantisGuid scene_guid;
+  const char* sdk_root;
+  const char* shader_manifest_path;
+  const char* default_environment_path;
+  const char* default_environment_meta_path;
+  uint64_t parent_window_handle;
+  uint16_t remote_port;
+  uint8_t enable_remote;
+  uint8_t enable_validation_layers;
+  const char* session_file_path;
+} AtlantisRuntimeConfig;
+
+ATLANTIS_CAPI_API void atlantis_rt_abi_version(uint32_t* out_major, uint32_t* out_minor, uint32_t* out_patch);
+ATLANTIS_CAPI_API const char* atlantis_rt_last_error(void);
+ATLANTIS_CAPI_API void atlantis_rt_log(int32_t level, const char* utf8_message);
+
+ATLANTIS_CAPI_API int32_t atlantis_rt_create(const AtlantisRuntimeConfig* config, AtlantisRuntime** out_rt);
+ATLANTIS_CAPI_API uint8_t atlantis_rt_should_continue(const AtlantisRuntime* rt);
+ATLANTIS_CAPI_API int32_t atlantis_rt_apply_world_commands(AtlantisRuntime* rt);
+ATLANTIS_CAPI_API int32_t atlantis_rt_run_frame(AtlantisRuntime* rt);
+ATLANTIS_CAPI_API int32_t atlantis_rt_request_close(AtlantisRuntime* rt);
+ATLANTIS_CAPI_API int32_t atlantis_rt_shutdown(AtlantisRuntime* rt);
+ATLANTIS_CAPI_API void atlantis_rt_destroy(AtlantisRuntime* rt);
+
+ATLANTIS_CAPI_API int32_t atlantis_rt_find_entity(const AtlantisRuntime* rt, const AtlantisGuid* guid,
+                                                  uint8_t* out_found);
+ATLANTIS_CAPI_API int32_t atlantis_rt_get_entity_transform(const AtlantisRuntime* rt, const AtlantisGuid* guid,
+                                                           AtlantisTransform* out_transform);
+ATLANTIS_CAPI_API int32_t atlantis_rt_set_entity_transform(AtlantisRuntime* rt, const AtlantisGuid* guid,
+                                                           const AtlantisTransform* transform);
+ATLANTIS_CAPI_API int32_t atlantis_rt_get_entity_world_matrix(const AtlantisRuntime* rt, const AtlantisGuid* guid,
+                                                              float out_col_major_16[16]);
+ATLANTIS_CAPI_API int32_t atlantis_rt_set_entity_world_matrix(AtlantisRuntime* rt, const AtlantisGuid* guid,
+                                                              const float col_major_16[16]);
+
+ATLANTIS_CAPI_API int32_t atlantis_rt_poll_input(AtlantisRuntime* rt, uint8_t consume_edges,
+                                                  AtlantisInputSnapshot* out_snapshot);
+ATLANTIS_CAPI_API int32_t atlantis_rt_inject_key(AtlantisRuntime* rt, uint16_t key, uint8_t down);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

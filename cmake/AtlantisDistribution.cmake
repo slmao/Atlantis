@@ -23,15 +23,18 @@ if(WIN32 AND NOT ANDROID AND ATLANTIS_CSHARP_ENABLED)
 
   set(_atlantis_dist_root "${CMAKE_BINARY_DIR}/dist/atlantis-sdk-win-x64")
   set(_atlantis_gameplay_dll "${ATLANTIS_CSHARP_GAMEPLAY_DLL}")
+  set(_atlantis_engine_dll "${ATLANTIS_CSHARP_ENGINE_DLL}")
   set(_atlantis_editor_dir "")
   set(_atlantis_dist_deps
     atlantis_runtime
+    atlantis_runtime_capi
     atlantis_cli_app
     atlantis_asset_cooker
     atlantis_gltf_importer
     atlantis_doctor
     atlantis_runtime_shaders
     atlantis_csharp_gameplay
+    atlantis_csharp_engine
     ${ATLANTIS_minimal_cube_TARGET}
     ${ATLANTIS_ibl_studio_TARGET}
   )
@@ -49,6 +52,7 @@ if(WIN32 AND NOT ANDROID AND ATLANTIS_CSHARP_ENABLED)
       "-DDOTNET_SDK=${_atlantis_dotnet_sdk}"
       "-DSHADER_MANIFEST=${ATLANTIS_SHADER_MANIFEST_PATH}"
       "-DRUNTIME_EXE=$<TARGET_FILE:atlantis_runtime>"
+      "-DRUNTIME_CAPI_DLL=$<TARGET_FILE:atlantis_runtime_capi>"
       "-DCLI_EXE=$<TARGET_FILE:atlantis_cli_app>"
       "-DCOOKER_EXE=$<TARGET_FILE:atlantis_asset_cooker>"
       "-DIMPORTER_EXE=$<TARGET_FILE:atlantis_gltf_importer>"
@@ -59,6 +63,7 @@ if(WIN32 AND NOT ANDROID AND ATLANTIS_CSHARP_ENABLED)
       "-DDEFAULT_ENV=${ATLANTIS_ibl_studio_ARTIFACT_PATH}"
       "-DDEFAULT_ENV_META=${ATLANTIS_ibl_studio_METADATA_PATH}"
       "-DGAMEPLAY_DLL=${_atlantis_gameplay_dll}"
+      "-DENGINE_DLL=${_atlantis_engine_dll}"
       "-DSDK_PROPS=${_atlantis_sdk_props}"
       "-DTEMPLATE_DIR=${CMAKE_SOURCE_DIR}/templates/blank_csharp"
       -P "${CMAKE_SOURCE_DIR}/cmake/stage_windows_sdk.cmake"
