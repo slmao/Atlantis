@@ -7,3 +7,12 @@ atlantis_add_dotnet_project(
   PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Gameplay/Atlantis.Gameplay.csproj"
   SOURCE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Gameplay")
 set(ATLANTIS_CSHARP_GAMEPLAY_DLL "${atlantis_csharp_gameplay_DLL}" PARENT_SCOPE)
+
+# Spec 0205 / ADR 0246: AOT/trim-safe local managed host assembly (sole assembly allowed native interop under Native/).
+atlantis_add_dotnet_project(
+  NAME atlantis_csharp_engine
+  PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Engine/Atlantis.Engine.csproj"
+  SOURCE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Engine"
+              "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Gameplay"
+  DEPENDS atlantis_csharp_gameplay)
+set(ATLANTIS_CSHARP_ENGINE_DLL "${atlantis_csharp_engine_DLL}" PARENT_SCOPE)

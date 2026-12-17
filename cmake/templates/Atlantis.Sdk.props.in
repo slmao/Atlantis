@@ -7,12 +7,17 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <Deterministic>true</Deterministic>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <DebugType>portable</DebugType>
+    <DebugSymbols>true</DebugSymbols>
     <AtlantisEngineVersion>@PROJECT_VERSION@</AtlantisEngineVersion>
   </PropertyGroup>
 
   <ItemGroup>
     <Reference Include="Atlantis.Gameplay">
       <HintPath>$(MSBuildThisFileDirectory)Atlantis.Gameplay.dll</HintPath>
+    </Reference>
+    <Reference Include="Atlantis.Engine">
+      <HintPath>$(MSBuildThisFileDirectory)Atlantis.Engine.dll</HintPath>
     </Reference>
   </ItemGroup>
 </Project>

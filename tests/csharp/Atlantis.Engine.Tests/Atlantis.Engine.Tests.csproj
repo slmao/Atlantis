@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Spec 0205 managed unit, metadata quarantine, and live Vulkan host teardown tests (zero NuGet). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Atlantis.Engine.Tests</RootNamespace>
+    <AssemblyName>Atlantis.Engine.Tests</AssemblyName>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <DebugType>portable</DebugType>
+    <DebugSymbols>true</DebugSymbols>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../../src/csharp/Atlantis.Engine/Atlantis.Engine.csproj" />
+    <Compile Include="../../../templates/blank_csharp/src/GameLogic/GameModule.cs" Link="TemplateGameModule.cs" />
+  </ItemGroup>
+
+</Project>

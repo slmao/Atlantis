@@ -1,0 +1,680 @@
+#include <atlantis/runtime_capi/atlantis_runtime_capi.h>
+
+#include <atlantis/asset_system/asset_catalog.h>
+#include <atlantis/asset_system/asset_guid.h>
+#include <atlantis/connection/runtime_connection.h>
+#include <atlantis/log.h>
+#include <atlantis/platform/platform_event.h>
+#include <atlantis/remote/remote_server.h>
+#include <atlantis/runtime/bootstrap_config.h>
+#include <atlantis/runtime/runtime_application.h>
+#include <atlantis/runtime/runtime_control_host.h>
+#include <atlantis/schema.h>
+
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <exception>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+
+namespace {
+
+thread_local std::string g_lastError;
+
+void clearLastError() { g_lastError.clear(); }
+
+int32_t failWith(AtlantisResult code, std::string message) {
+  g_lastError = std::move(message);
+  return static_cast<int32_t>(code);
+}
+
+[[nodiscard]] bool isNonEmpty(const char* text) noexcept { return text != nullptr && text[0] != '\0'; }
+
+[[nodiscard]] std::filesystem::path utf8Path(std::string_view text) {
+  return std::filesystem::path(std::u8string(text.begin(), text.end()));
+}
+
+[[nodiscard]] atlantis::asset_system::GuidBytes toGuidBytes(const AtlantisGuid& guid) noexcept {
+  atlantis::asset_system::GuidBytes out{};
+  for (std::size_t i = 0; i < 16; ++i) out[i] = static_cast<std::byte>(guid.bytes[i]);
+  return out;
+}
+
+// Resolves this DLL's own directory so sibling SDK lookup works even when hosted by dotnet.exe.
+[[nodiscard]] std::optional<std::filesystem::path> detectDllDirectory() {
+#ifdef _WIN32
+  HMODULE module = nullptr;
+  if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                          reinterpret_cast<LPCWSTR>(&detectDllDirectory), &module)) {
+    return std::nullopt;
+  }
+  std::wstring buf(MAX_PATH, L'\0');
+  for (;;) {
+    const DWORD len = GetModuleFileNameW(module, buf.data(), static_cast<DWORD>(buf.size()));
+    if (len == 0) return std::nullopt;
+    if (len < buf.size() - 1) {
+      buf.resize(len);
+      break;
+    }
+    buf.resize(buf.size() * 2);
+  }
+  return std::filesystem::path(buf).parent_path();
+#else
+  return std::nullopt;
+#endif
+}
+
+[[nodiscard]] std::optional<std::filesystem::path> detectSdkRoot(const char* explicitSdkRoot) {
+  std::error_code ec;
+  if (isNonEmpty(explicitSdkRoot)) {
+    const std::filesystem::path root = utf8Path(explicitSdkRoot);
+    if (std::filesystem::is_directory(root, ec)) return root;
+  }
+  if (const auto dllDir = detectDllDirectory()) {
+    if (std::filesystem::is_regular_file(*dllDir / "shaders" / "shader_manifest.json", ec)) return *dllDir;
+    const std::filesystem::path parent = dllDir->parent_path();
+    if (std::filesystem::is_regular_file(parent / "sdk_manifest.json", ec) ||
+        std::filesystem::is_regular_file(parent / "shaders" / "shader_manifest.json", ec)) {
+      return parent;
+    }
+  }
+  return std::nullopt;
+}
+
+// Exact ADR-0050 column-major TRS matrix: T * Ry(yaw) * Rx(pitch) * Rz(roll) * S.
+using Mat4 = std::array<float, 16>;
+
+[[nodiscard]] Mat4 mulMat4(const Mat4& a, const Mat4& b) noexcept {
+  Mat4 r{};
+  for (int col = 0; col < 4; ++col) {
+    for (int row = 0; row < 4; ++row) {
+      float sum = 0.0f;
+      for (int k = 0; k < 4; ++k) sum += a[static_cast<std::size_t>(k * 4 + row)] * b[static_cast<std::size_t>(col * 4 + k)];
+      r[static_cast<std::size_t>(col * 4 + row)] = sum;
+    }
+  }
+  return r;
+}
+
+[[nodiscard]] Mat4 composeTrsColumnMajor(const AtlantisTransform& t) noexcept {
+  Mat4 tr{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, t.position[0], t.position[1], t.position[2], 1};
+  Mat4 sc{t.scale[0], 0, 0, 0, 0, t.scale[1], 0, 0, 0, 0, t.scale[2], 0, 0, 0, 0, 1};
+  const float cx = std::cos(t.euler_radians[0]), sx = std::sin(t.euler_radians[0]);
+  const float cy = std::cos(t.euler_radians[1]), sy = std::sin(t.euler_radians[1]);
+  const float cz = std::cos(t.euler_radians[2]), sz = std::sin(t.euler_radians[2]);
+  const Mat4 rx{1, 0, 0, 0, 0, cx, sx, 0, 0, -sx, cx, 0, 0, 0, 0, 1};
+  const Mat4 ry{cy, 0, -sy, 0, 0, 1, 0, 0, sy, 0, cy, 0, 0, 0, 0, 1};
+  const Mat4 rz{cz, sz, 0, 0, -sz, cz, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  return mulMat4(tr, mulMat4(mulMat4(ry, mulMat4(rx, rz)), sc));
+}
+
+[[nodiscard]] bool finite3(const float v[3]) noexcept {
+  return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]);
+}
+
+constexpr uint16_t kMaxKeyBits = 128;
+
+void setBit(uint64_t mask[2], uint16_t key, bool value) noexcept {
+  if (key >= kMaxKeyBits) return;
+  const std::size_t word = key / 64u;
+  const uint64_t bit = uint64_t{1} << (key % 64u);
+  if (value) mask[word] |= bit;
+  else mask[word] &= ~bit;
+}
+
+[[nodiscard]] bool getBit(const uint64_t mask[2], uint16_t key) noexcept {
+  if (key >= kMaxKeyBits) return false;
+  return (mask[key / 64u] & (uint64_t{1} << (key % 64u))) != 0u;
+}
+
+struct InputTracker {
+  uint64_t keysDown[2]{0, 0};
+  uint64_t keysPressed[2]{0, 0};
+  uint64_t keysReleased[2]{0, 0};
+  float pointerX = 0.0f;
+  float pointerY = 0.0f;
+  float pointerDx = 0.0f;
+  float pointerDy = 0.0f;
+  float wheelDx = 0.0f;
+  float wheelDy = 0.0f;
+  uint8_t pointerButtons = 0;
+  bool hasPointerPosition = false;
+  bool windowFocused = true;
+
+  void recordKey(uint16_t key, bool down) noexcept {
+    if (key >= kMaxKeyBits) return;
+    const bool wasDown = getBit(keysDown, key);
+    if (down && !wasDown) setBit(keysPressed, key, true);
+    if (!down && wasDown) setBit(keysReleased, key, true);
+    setBit(keysDown, key, down);
+  }
+
+  void onEvent(const atlantis::platform::PlatformEvent& event) noexcept {
+    if (const auto* k = std::get_if<atlantis::platform::KeyChanged>(&event)) {
+      recordKey(static_cast<uint16_t>(k->key), k->down);
+    } else if (const auto* p = std::get_if<atlantis::platform::PointerMoved>(&event)) {
+      if (hasPointerPosition) {
+        pointerDx += p->x - pointerX;
+        pointerDy += p->y - pointerY;
+      }
+      pointerX = p->x;
+      pointerY = p->y;
+      hasPointerPosition = true;
+    } else if (const auto* b = std::get_if<atlantis::platform::PointerButtonChanged>(&event)) {
+      const uint8_t bit = static_cast<uint8_t>(1u << static_cast<unsigned>(b->button));
+      if (b->down) pointerButtons = static_cast<uint8_t>(pointerButtons | bit);
+      else pointerButtons = static_cast<uint8_t>(pointerButtons & ~bit);
+      pointerX = b->x;
+      pointerY = b->y;
+      hasPointerPosition = true;
+    } else if (const auto* w = std::get_if<atlantis::platform::WheelScrolled>(&event)) {
+      wheelDx += w->dx;
+      wheelDy += w->dy;
+    } else if (std::holds_alternative<atlantis::platform::FocusGained>(event)) {
+      windowFocused = true;
+    } else if (std::holds_alternative<atlantis::platform::FocusLost>(event)) {
+      windowFocused = false;
+      keysReleased[0] |= keysDown[0];
+      keysReleased[1] |= keysDown[1];
+      keysDown[0] = 0;
+      keysDown[1] = 0;
+      pointerButtons = 0;
+      hasPointerPosition = false;
+    }
+  }
+};
+
+}  // namespace
+
+struct AtlantisRuntime {
+  std::thread::id ownerThread;
+  std::unique_ptr<atlantis::runtime::RuntimeApplication> app;
+  std::unique_ptr<atlantis::connection::RuntimeConnection> connection;
+  std::unique_ptr<atlantis::runtime::RuntimeControlHost> control;
+  std::unique_ptr<atlantis::remote::RemoteServer> server;
+  std::filesystem::path sessionPath;
+  bool sessionPending = false;
+  bool hasParentWindow = false;
+  bool shutDown = false;
+  InputTracker input;
+
+  [[nodiscard]] bool onOwnerThread() const noexcept { return std::this_thread::get_id() == ownerThread; }
+};
+
+namespace {
+
+void observePlatformEvent(const atlantis::platform::PlatformEvent& event, void* userData) {
+  auto* rt = static_cast<AtlantisRuntime*>(userData);
+  if (rt != nullptr) rt->input.onEvent(event);
+}
+
+[[nodiscard]] int32_t checkHandle(const AtlantisRuntime* rt) {
+  if (rt == nullptr || !rt->app || !rt->connection) {
+    return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "null or destroyed AtlantisRuntime handle");
+  }
+  if (!rt->onOwnerThread()) {
+    return failWith(ATLANTIS_RESULT_REFUSED, "AtlantisRuntime API must be called on the creating frame thread");
+  }
+  return ATLANTIS_RESULT_OK;
+}
+
+[[nodiscard]] atlantis::Result<atlantis::asset_system::EntityGuid, int32_t> parseGuidArg(const AtlantisGuid* guid) {
+  using R = atlantis::Result<atlantis::asset_system::EntityGuid, int32_t>;
+  if (guid == nullptr) return R::Err(failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "guid pointer is null"));
+  auto parsed = atlantis::asset_system::entityGuidFromBytes(toGuidBytes(*guid));
+  if (parsed.isErr()) return R::Err(failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "entity GUID is nil"));
+  return R::Ok(parsed.value());
+}
+
+}  // namespace
+
+extern "C" {
+
+void atlantis_rt_abi_version(uint32_t* out_major, uint32_t* out_minor, uint32_t* out_patch) {
+  if (out_major != nullptr) *out_major = ATLANTIS_CAPI_VERSION_MAJOR;
+  if (out_minor != nullptr) *out_minor = ATLANTIS_CAPI_VERSION_MINOR;
+  if (out_patch != nullptr) *out_patch = ATLANTIS_CAPI_VERSION_PATCH;
+}
+
+const char* atlantis_rt_last_error(void) { return g_lastError.c_str(); }
+
+void atlantis_rt_log(int32_t level, const char* utf8_message) {
+  if (utf8_message == nullptr) return;
+  if (level >= static_cast<int32_t>(ATLANTIS_LOG_ERROR)) {
+    ATLANTIS_LOG_ERROR("[GameHost] {}", utf8_message);
+  } else if (level == static_cast<int32_t>(ATLANTIS_LOG_WARN)) {
+    ATLANTIS_LOG_WARN("[GameHost] {}", utf8_message);
+  } else {
+    ATLANTIS_LOG_INFO("[GameHost] {}", utf8_message);
+  }
+}
+
+int32_t atlantis_rt_create(const AtlantisRuntimeConfig* config, AtlantisRuntime** out_rt) {
+  clearLastError();
+  try {
+    if (out_rt == nullptr) return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "out_rt is null");
+    *out_rt = nullptr;
+    if (config == nullptr || config->struct_size != sizeof(AtlantisRuntimeConfig)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "config is null or struct_size mismatch");
+    }
+    if (!isNonEmpty(config->catalog_path)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "config.catalog_path is required");
+    }
+    auto sceneGuid = atlantis::asset_system::assetGuidFromBytes(toGuidBytes(config->scene_guid));
+    if (sceneGuid.isErr()) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "config.scene_guid is nil");
+    }
+
+    const auto sdkRoot = detectSdkRoot(config->sdk_root);
+    const auto resolveSdk = [&](const char* explicitPath, std::string_view rel) -> std::string {
+      if (isNonEmpty(explicitPath)) return std::string(explicitPath);
+      if (sdkRoot.has_value()) {
+        const std::filesystem::path candidate = *sdkRoot / std::filesystem::path(rel);
+        std::error_code ec;
+        if (std::filesystem::is_regular_file(candidate, ec)) return candidate.generic_string();
+      }
+      return {};
+    };
+
+    atlantis::runtime::BootstrapConfig boot;
+    boot.applicationName = isNonEmpty(config->application_name) ? config->application_name : "Atlantis Game";
+    boot.shaderManifestPath = resolveSdk(config->shader_manifest_path, "shaders/shader_manifest.json");
+    if (boot.shaderManifestPath.empty()) {
+      return failWith(ATLANTIS_RESULT_INIT_FAILED, "unable to locate shaders/shader_manifest.json");
+    }
+    boot.assetArtifactPath = resolveSdk(nullptr, "assets/minimal_cube.amesh");
+    boot.assetMetadataPath = resolveSdk(nullptr, "assets/minimal_cube.amesh.meta");
+    boot.assetCatalogPath = config->catalog_path;
+    boot.sceneAsset = sceneGuid.value();
+
+    const std::string envArt = resolveSdk(config->default_environment_path, "assets/default_environment.aenv");
+    const std::string envMeta = resolveSdk(config->default_environment_meta_path, "assets/default_environment.aenv.meta");
+    if (envArt.empty() != envMeta.empty()) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
+                      "default_environment_path and default_environment_meta_path must be paired");
+    }
+    if (!envArt.empty()) {
+      boot.environmentArtifactPath = envArt;
+      boot.environmentMetadataPath = envMeta;
+      boot.previewStudioArtifactPath = envArt;
+      boot.previewStudioMetadataPath = envMeta;
+    }
+    boot.enableValidationLayers = config->enable_validation_layers != 0u;
+    if (config->parent_window_handle != 0u) boot.parentWindow = config->parent_window_handle;
+    if (config->enable_remote != 0u) boot.retainPickGeometry = true;
+
+    auto catalog = atlantis::asset_system::loadAssetCatalog(boot.assetCatalogPath);
+    if (catalog.isErr()) {
+      return failWith(ATLANTIS_RESULT_INIT_FAILED, "cannot load asset catalog: " + boot.assetCatalogPath);
+    }
+    auto catalogPtr = std::make_shared<const atlantis::asset_system::AssetCatalog>(std::move(catalog.value()));
+    if (const auto* rec = catalogPtr->find(boot.sceneAsset);
+        rec == nullptr || rec->type != atlantis::asset_system::CatalogAssetType::Scene) {
+      return failWith(ATLANTIS_RESULT_INIT_FAILED, "scene_guid is not a scene record in catalog");
+    }
+    boot.assetCatalogSnapshot = std::move(catalogPtr);
+
+    atlantis::log::setMinLevel(atlantis::LogLevel::Info);
+    auto appResult = atlantis::runtime::createRuntimeApplication(boot);
+    if (appResult.isErr()) {
+      return failWith(ATLANTIS_RESULT_INIT_FAILED,
+                      "createRuntimeApplication failed: " + std::string(atlantis::runtime::toString(appResult.error())));
+    }
+
+    auto rt = std::make_unique<AtlantisRuntime>();
+    rt->ownerThread = std::this_thread::get_id();
+    rt->app = std::make_unique<atlantis::runtime::RuntimeApplication>(std::move(appResult.value()));
+    rt->app->setPlatformEventObserver(&observePlatformEvent, rt.get());
+    rt->connection = rt->app->openConnection();
+    rt->hasParentWindow = config->parent_window_handle != 0u;
+
+    if (config->enable_remote != 0u) {
+      auto target = atlantis::runtime::RuntimeControlHost::forApplication(*rt->app);
+      rt->control = std::make_unique<atlantis::runtime::RuntimeControlHost>(
+          std::move(target), atlantis::runtime::RuntimeControlHost::Options{});
+      auto listening = atlantis::remote::RemoteServer::listen(
+          config->remote_port, atlantis::remote::generateToken(), rt->app->sceneGuid(),
+          [app = rt->app.get()] { return app->openConnection(); }, rt->control.get());
+      if (listening.isErr()) {
+        rt->connection.reset();
+        rt->control.reset();
+        (void)rt->app->shutdown();
+        return failWith(ATLANTIS_RESULT_INIT_FAILED,
+                        "RemoteServer::listen failed: " + std::string(atlantis::remote::toString(listening.error())));
+      }
+      rt->server = std::move(listening.value());
+      rt->sessionPath = isNonEmpty(config->session_file_path) ? utf8Path(config->session_file_path)
+                                                              : atlantis::remote::defaultSessionPath();
+      if (!rt->hasParentWindow) {
+        if (atlantis::remote::writeSessionFile(rt->sessionPath, rt->server->session()).isErr()) {
+          rt->server.reset();
+          rt->connection.reset();
+          rt->control.reset();
+          (void)rt->app->shutdown();
+          return failWith(ATLANTIS_RESULT_INIT_FAILED, "failed to write remote session file");
+        }
+      } else {
+        rt->sessionPending = true;
+      }
+    }
+
+    *out_rt = rt.release();
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_create");
+  }
+}
+
+uint8_t atlantis_rt_should_continue(const AtlantisRuntime* rt) {
+  if (rt == nullptr || !rt->app || rt->shutDown || !rt->onOwnerThread()) return 0u;
+  return rt->app->shouldContinue() ? 1u : 0u;
+}
+
+int32_t atlantis_rt_apply_world_commands(AtlantisRuntime* rt) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (rt->shutDown) return failWith(ATLANTIS_RESULT_REFUSED, "runtime is already shut down");
+    rt->app->applyPendingWorldCommands();
+    const auto failures = rt->connection->drainFailures();
+    if (!failures.empty()) {
+      return failWith(ATLANTIS_RESULT_REFUSED,
+                      "world command refused: " + std::string(atlantis::world::access::toString(failures.front().error)));
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_apply_world_commands");
+  }
+}
+
+int32_t atlantis_rt_run_frame(AtlantisRuntime* rt) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (rt->shutDown || !rt->app->shouldContinue()) return failWith(ATLANTIS_RESULT_REFUSED, "runtime cannot run frame");
+    if (rt->control) rt->control->beforeFrame();
+    rt->app->runFrame();
+    if (rt->control) rt->control->afterFrame();
+    if (rt->sessionPending && rt->server && rt->app->windowHandle().has_value()) {
+      atlantis::remote::SessionInfo info = rt->server->session();
+      info.window = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(rt->app->windowHandle()->value0));
+      (void)atlantis::remote::writeSessionFile(rt->sessionPath, info);
+      rt->sessionPending = false;
+    }
+    if (rt->server) rt->server->poll();
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_run_frame");
+  }
+}
+
+int32_t atlantis_rt_request_close(AtlantisRuntime* rt) {
+  clearLastError();
+  if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+  rt->app->requestClose();
+  return ATLANTIS_RESULT_OK;
+}
+
+int32_t atlantis_rt_shutdown(AtlantisRuntime* rt) {
+  clearLastError();
+  try {
+    if (rt == nullptr) return ATLANTIS_RESULT_OK;
+    if (!rt->onOwnerThread()) {
+      return failWith(ATLANTIS_RESULT_REFUSED, "atlantis_rt_shutdown must be called on the creating frame thread");
+    }
+    if (rt->shutDown) return ATLANTIS_RESULT_OK;
+    rt->shutDown = true;
+    if (rt->app) rt->app->setPlatformEventObserver(nullptr, nullptr);
+    if (rt->server) {
+      rt->server.reset();
+      if (!rt->sessionPath.empty()) atlantis::remote::removeSessionFile(rt->sessionPath);
+    }
+    rt->control.reset();
+    rt->connection.reset();
+    if (rt->app) (void)rt->app->shutdown();
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_shutdown");
+  }
+}
+
+void atlantis_rt_destroy(AtlantisRuntime* rt) {
+  if (rt == nullptr) return;
+  (void)atlantis_rt_shutdown(rt);
+  delete rt;
+}
+
+int32_t atlantis_rt_find_entity(const AtlantisRuntime* rt, const AtlantisGuid* guid, uint8_t* out_found) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (out_found == nullptr) return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "out_found is null");
+    auto entity = parseGuidArg(guid);
+    if (entity.isErr()) return entity.error();
+    *out_found = rt->connection->findEntity(entity.value()) ? 1u : 0u;
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_find_entity");
+  }
+}
+
+int32_t atlantis_rt_get_entity_transform(const AtlantisRuntime* rt, const AtlantisGuid* guid,
+                                         AtlantisTransform* out_transform) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (out_transform == nullptr || out_transform->struct_size != sizeof(AtlantisTransform)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "out_transform is null or struct_size mismatch");
+    }
+    auto entity = parseGuidArg(guid);
+    if (entity.isErr()) return entity.error();
+    if (!rt->connection->findEntity(entity.value())) return failWith(ATLANTIS_RESULT_NOT_FOUND, "entity not found");
+
+    const auto typeId = atlantis::schema::typeId("world::Transform");
+    const auto readVec3 = [&](std::string_view fieldName, float dst[3]) -> int32_t {
+      const auto res = rt->connection->getProperty(
+          {entity.value(), typeId, atlantis::schema::fieldId("world::Transform", fieldName)});
+      if (res.isErr()) {
+        return failWith(ATLANTIS_RESULT_NOT_FOUND,
+                        "failed to read Transform." + std::string(fieldName) + ": " +
+                            std::string(atlantis::world::access::toString(res.error())));
+      }
+      const auto* vec = std::get_if<std::array<float, 3>>(&res.value());
+      if (vec == nullptr) return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unexpected Transform property type");
+      std::memcpy(dst, vec->data(), sizeof(float) * 3);
+      return ATLANTIS_RESULT_OK;
+    };
+
+    if (int32_t rc = readVec3("localPosition", out_transform->position); rc != ATLANTIS_RESULT_OK) return rc;
+    if (int32_t rc = readVec3("localEulerAnglesRadians", out_transform->euler_radians); rc != ATLANTIS_RESULT_OK) {
+      return rc;
+    }
+    if (int32_t rc = readVec3("localScale", out_transform->scale); rc != ATLANTIS_RESULT_OK) return rc;
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_get_entity_transform");
+  }
+}
+
+int32_t atlantis_rt_set_entity_transform(AtlantisRuntime* rt, const AtlantisGuid* guid,
+                                         const AtlantisTransform* transform) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (transform == nullptr || transform->struct_size != sizeof(AtlantisTransform)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "transform is null or struct_size mismatch");
+    }
+    if (!finite3(transform->position) || !finite3(transform->euler_radians) || !finite3(transform->scale)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "transform contains non-finite values");
+    }
+    auto entity = parseGuidArg(guid);
+    if (entity.isErr()) return entity.error();
+    if (!rt->connection->findEntity(entity.value())) return failWith(ATLANTIS_RESULT_NOT_FOUND, "entity not found");
+
+    const Mat4 mat = composeTrsColumnMajor(*transform);
+    const auto transformType = atlantis::schema::typeId("world::Transform");
+    const auto matrixType = atlantis::schema::typeId("world::WorldMatrix");
+    using atlantis::world::access::Command;
+    using atlantis::world::access::SetProperty;
+
+    std::vector<Command> tx;
+    tx.reserve(7);
+    tx.emplace_back(SetProperty{{entity.value(), transformType, atlantis::schema::fieldId("world::Transform", "localPosition")},
+                                std::array<float, 3>{transform->position[0], transform->position[1], transform->position[2]}});
+    tx.emplace_back(
+        SetProperty{{entity.value(), transformType, atlantis::schema::fieldId("world::Transform", "localEulerAnglesRadians")},
+                    std::array<float, 3>{transform->euler_radians[0], transform->euler_radians[1], transform->euler_radians[2]}});
+    tx.emplace_back(SetProperty{{entity.value(), transformType, atlantis::schema::fieldId("world::Transform", "localScale")},
+                                std::array<float, 3>{transform->scale[0], transform->scale[1], transform->scale[2]}});
+    tx.emplace_back(SetProperty{{entity.value(), matrixType, atlantis::schema::fieldId("world::WorldMatrix", "column0")},
+                                std::array<float, 4>{mat[0], mat[1], mat[2], mat[3]}});
+    tx.emplace_back(SetProperty{{entity.value(), matrixType, atlantis::schema::fieldId("world::WorldMatrix", "column1")},
+                                std::array<float, 4>{mat[4], mat[5], mat[6], mat[7]}});
+    tx.emplace_back(SetProperty{{entity.value(), matrixType, atlantis::schema::fieldId("world::WorldMatrix", "column2")},
+                                std::array<float, 4>{mat[8], mat[9], mat[10], mat[11]}});
+    tx.emplace_back(SetProperty{{entity.value(), matrixType, atlantis::schema::fieldId("world::WorldMatrix", "column3")},
+                                std::array<float, 4>{mat[12], mat[13], mat[14], mat[15]}});
+    (void)rt->connection->submitTransaction(std::move(tx));
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_set_entity_transform");
+  }
+}
+
+int32_t atlantis_rt_get_entity_world_matrix(const AtlantisRuntime* rt, const AtlantisGuid* guid,
+                                            float out_col_major_16[16]) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (out_col_major_16 == nullptr) return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "out_col_major_16 is null");
+    auto entity = parseGuidArg(guid);
+    if (entity.isErr()) return entity.error();
+    if (!rt->connection->findEntity(entity.value())) return failWith(ATLANTIS_RESULT_NOT_FOUND, "entity not found");
+
+    const auto matrixType = atlantis::schema::typeId("world::WorldMatrix");
+    constexpr std::array<std::string_view, 4> kCols{"column0", "column1", "column2", "column3"};
+    for (std::size_t c = 0; c < 4; ++c) {
+      const auto res = rt->connection->getProperty(
+          {entity.value(), matrixType, atlantis::schema::fieldId("world::WorldMatrix", kCols[c])});
+      if (res.isErr()) return failWith(ATLANTIS_RESULT_NOT_FOUND, "entity has no WorldMatrix component");
+      const auto* vec = std::get_if<std::array<float, 4>>(&res.value());
+      if (vec == nullptr) return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unexpected WorldMatrix column type");
+      std::memcpy(out_col_major_16 + c * 4, vec->data(), sizeof(float) * 4);
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_get_entity_world_matrix");
+  }
+}
+
+int32_t atlantis_rt_set_entity_world_matrix(AtlantisRuntime* rt, const AtlantisGuid* guid,
+                                            const float col_major_16[16]) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (col_major_16 == nullptr) return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "col_major_16 is null");
+    for (int i = 0; i < 16; ++i) {
+      if (!std::isfinite(col_major_16[i])) {
+        return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "world matrix contains non-finite value");
+      }
+    }
+    auto entity = parseGuidArg(guid);
+    if (entity.isErr()) return entity.error();
+    if (!rt->connection->findEntity(entity.value())) return failWith(ATLANTIS_RESULT_NOT_FOUND, "entity not found");
+
+    const auto matrixType = atlantis::schema::typeId("world::WorldMatrix");
+    constexpr std::array<std::string_view, 4> kCols{"column0", "column1", "column2", "column3"};
+    std::vector<atlantis::world::access::Command> tx;
+    tx.reserve(4);
+    for (std::size_t c = 0; c < 4; ++c) {
+      const float* p = col_major_16 + c * 4;
+      tx.emplace_back(atlantis::world::access::SetProperty{
+          {entity.value(), matrixType, atlantis::schema::fieldId("world::WorldMatrix", kCols[c])},
+          std::array<float, 4>{p[0], p[1], p[2], p[3]}});
+    }
+    (void)rt->connection->submitTransaction(std::move(tx));
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_set_entity_world_matrix");
+  }
+}
+
+int32_t atlantis_rt_poll_input(AtlantisRuntime* rt, uint8_t consume_edges, AtlantisInputSnapshot* out_snapshot) {
+  clearLastError();
+  if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+  if (out_snapshot == nullptr || out_snapshot->struct_size != sizeof(AtlantisInputSnapshot)) {
+    return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "out_snapshot is null or struct_size mismatch");
+  }
+  out_snapshot->keys_down[0] = rt->input.keysDown[0];
+  out_snapshot->keys_down[1] = rt->input.keysDown[1];
+  out_snapshot->keys_pressed[0] = rt->input.keysPressed[0];
+  out_snapshot->keys_pressed[1] = rt->input.keysPressed[1];
+  out_snapshot->keys_released[0] = rt->input.keysReleased[0];
+  out_snapshot->keys_released[1] = rt->input.keysReleased[1];
+  out_snapshot->pointer_x = rt->input.pointerX;
+  out_snapshot->pointer_y = rt->input.pointerY;
+  out_snapshot->pointer_dx = rt->input.pointerDx;
+  out_snapshot->pointer_dy = rt->input.pointerDy;
+  out_snapshot->wheel_dx = rt->input.wheelDx;
+  out_snapshot->wheel_dy = rt->input.wheelDy;
+  out_snapshot->pointer_buttons = rt->input.pointerButtons;
+  out_snapshot->window_focused = rt->input.windowFocused ? 1u : 0u;
+  out_snapshot->reserved[0] = 0;
+  out_snapshot->reserved[1] = 0;
+  if (consume_edges != 0u) {
+    rt->input.keysPressed[0] = 0;
+    rt->input.keysPressed[1] = 0;
+    rt->input.keysReleased[0] = 0;
+    rt->input.keysReleased[1] = 0;
+    rt->input.pointerDx = 0.0f;
+    rt->input.pointerDy = 0.0f;
+    rt->input.wheelDx = 0.0f;
+    rt->input.wheelDy = 0.0f;
+  }
+  return ATLANTIS_RESULT_OK;
+}
+
+int32_t atlantis_rt_inject_key(AtlantisRuntime* rt, uint16_t key, uint8_t down) {
+  clearLastError();
+  if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+  if (key >= kMaxKeyBits) return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "key ordinal out of range");
+  rt->input.recordKey(key, down != 0u);
+  return ATLANTIS_RESULT_OK;
+}
+
+}  // extern "C"

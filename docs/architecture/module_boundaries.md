@@ -1361,6 +1361,19 @@ declares a C# target. Since Spec 0064, Atlantis Editor App references it as a
 project (not a package); since Spec 0070, Atlantis MCP does the same. The
 SDK's zero-NuGet rule is unchanged.
 
+Since [Spec 0205](../specs/0205-managed-csharp-runtime-host.md) and
+[ADR 0246](../adr/0246-runtime-capi-and-managed-engine-host-boundary.md), a
+sibling managed assembly `Atlantis.Engine` (`src/csharp/Atlantis.Engine/`,
+BCL-only / zero NuGet, referencing `Atlantis.Gameplay` for `EntityGuid`/`AssetGuid`,
+carrying `AssemblyMetadata("IsTrimmable", "True")`) hosts local in-process C#
+gameplay (`IGameModule`, `IGameContext`, `FixedStepLoop`, `GameHost.Run`). All
+`[LibraryImport]` P/Invokes and `NativeLibrary` resolution against
+`atlantis_runtime_capi` are strictly quarantined under
+`src/csharp/Atlantis.Engine/Native/`; `tests/csharp/check_csharp_rules.cmake`
+enforces zero NuGet across all projects and zero native interop / `unsafe`
+everywhere outside `src/csharp/Atlantis.Engine/Native/` (including
+`Atlantis.Gameplay`, `examples/csharp/`, and `templates/blank_csharp/src/`).
+
 ---
 
 ## Atlantis Editor App
@@ -1916,6 +1929,20 @@ the `atlantis_runtime` executable startup layer (`src/runtime/cli.*`,
 sibling precompiled SDK layout (`<exe_dir>/../sdk_manifest.json`) when running
 outside the CMake build tree, falling back to compile-time `ATLANTIS_RUNTIME_*`
 paths inside the build tree. `Atlantis::RuntimeHost` is unchanged.
+
+Since [Spec 0205](../specs/0205-managed-csharp-runtime-host.md) and
+[ADR 0246](../adr/0246-runtime-capi-and-managed-engine-host-boundary.md),
+Atlantis Runtime also owns a peer Windows shared-library entry point
+`atlantis_runtime_capi` (`src/runtime/capi/`, strict C11 header
+`atlantis/runtime_capi/atlantis_runtime_capi.h`), linking private
+`Atlantis::RuntimeHost` and `Atlantis::RemoteServer` only (preserving
+[ADR-0047](../adr/0047-runtime-host-executable-library-structure-and-test-boundary.md)
+and keeping `atlantis_runtime.exe` pure C++20). `RuntimeApplication` exposes
+three additive hooks (`applyPendingWorldCommands()`, `requestClose()`, and
+`setPlatformEventObserver()`); all C ABI world access routes through
+`RuntimeConnection`, with `atlantis_rt_set_entity_transform()` updating
+`Transform` and `WorldMatrix` atomically per ADR-0050 without altering raw
+`Transform` property semantics (ADR-0102 D4).
 
 ---
 

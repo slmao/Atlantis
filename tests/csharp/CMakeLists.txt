@@ -58,4 +58,40 @@ if(ATLANTIS_CSHARP_ENABLED)
       set_tests_properties("${test}" PROPERTIES LABELS csharp RUN_SERIAL TRUE TIMEOUT 600)
     endforeach()
   endforeach()
+
+  # Spec 0205: Atlantis.Engine managed host unit, metadata quarantine, and live Vulkan teardown tests.
+  atlantis_add_dotnet_project(
+    NAME atlantis_csharp_engine_tests
+    PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Engine.Tests/Atlantis.Engine.Tests.csproj"
+    SOURCE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Engine.Tests"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Engine"
+                "${CMAKE_SOURCE_DIR}/templates/blank_csharp/src/GameLogic"
+    DEPENDS atlantis_csharp_engine)
+  add_dependencies(atlantis_csharp_engine_tests atlantis_csharp_tests)
+
+  foreach(suite IN ITEMS fixed-step game-module)
+    add_test(NAME "csharp: engine ${suite}"
+      COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" ${suite})
+    set_tests_properties("csharp: engine ${suite}" PROPERTIES LABELS csharp TIMEOUT 300)
+  endforeach()
+
+  if(WIN32 AND TARGET atlantis_runtime_capi)
+    add_custom_target(atlantis_csharp_engine_tests_native ALL
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "$<TARGET_FILE:atlantis_runtime_capi>"
+        "${CMAKE_BINARY_DIR}/csharp/$<CONFIG>/Atlantis.Engine.Tests/atlantis_runtime_capi.dll"
+      DEPENDS atlantis_runtime_capi atlantis_csharp_engine_tests atlantis_runtime_shaders atlantis_asset_catalog
+              ${ATLANTIS_ibl_studio_TARGET}
+      COMMENT "Staging atlantis_runtime_capi.dll for Atlantis.Engine.Tests")
+    foreach(suite IN ITEMS live-clean live-exception)
+      add_test(NAME "csharp: engine ${suite}"
+        COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" ${suite}
+                --catalog "${ATLANTIS_ASSET_CATALOG_PATH}"
+                --scene-guid "${ATLANTIS_integrated_showcase_demo_scene_GUID}"
+                --shader-manifest "${ATLANTIS_SHADER_MANIFEST_PATH}"
+                --env "${ATLANTIS_ibl_studio_ARTIFACT_PATH}"
+                --env-meta "${ATLANTIS_ibl_studio_METADATA_PATH}")
+      set_tests_properties("csharp: engine ${suite}" PROPERTIES LABELS "csharp;gpu" RUN_SERIAL TRUE TIMEOUT 300)
+    endforeach()
+  endif()
 endif()

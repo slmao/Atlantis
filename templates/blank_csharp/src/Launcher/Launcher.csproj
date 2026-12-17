@@ -7,6 +7,7 @@
     <OutputType>Exe</OutputType>
     <AssemblyName>BlankProject</AssemblyName>
     <RootNamespace>BlankProject.Launcher</RootNamespace>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>

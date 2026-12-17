@@ -135,6 +135,19 @@ class RuntimeApplication {
   // shouldContinue() -- an ATLANTIS_CHECK guards the precondition.
   void runFrame();
 
+  // Applies pending World commands on the frame thread between frames when not held (Spec 0205).
+  void applyPendingWorldCommands();
+
+  // Requests orderly loop termination on the frame thread (Spec 0205).
+  void requestClose() noexcept { closeRequested_ = true; }
+
+  // Optional non-owning PlatformEvent observer invoked during runFrame()'s event pump (Spec 0205).
+  using PlatformEventCallback = void (*)(const atlantis::platform::PlatformEvent&, void*);
+  void setPlatformEventObserver(PlatformEventCallback callback, void* userData) noexcept {
+    platformEventObserver_ = callback;
+    platformEventUserData_ = userData;
+  }
+
   [[nodiscard]] bool shouldContinue() const noexcept;
 
   // Spec 0091: explicit between-frame offscreen work. No scene or
@@ -754,6 +767,8 @@ class RuntimeApplication {
   RuntimeLifecycleTracker lifecycle_;
   RuntimeExitReason lastExitReason_ = RuntimeExitReason::Success;
   bool closeRequested_ = false;
+  PlatformEventCallback platformEventObserver_ = nullptr;
+  void* platformEventUserData_ = nullptr;
   std::optional<atlantis::rhi::Format> lastSeenFormat_;
   std::optional<atlantis::platform::NativeWindowHandle> windowHandle_;  // Spec 0064 / ADR-0126 D3
 };

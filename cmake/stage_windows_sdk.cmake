@@ -1,8 +1,8 @@
 # Stages a relocatable Windows x64 Atlantis SDK directory and emits sdk_manifest.json (Spec 0203).
 foreach(req IN ITEMS DIST_ROOT ENGINE_VERSION GIT_COMMIT BUILD_CONFIG DOTNET_SDK
-                     SHADER_MANIFEST RUNTIME_EXE CLI_EXE COOKER_EXE IMPORTER_EXE DOCTOR_EXE
+                     SHADER_MANIFEST RUNTIME_EXE RUNTIME_CAPI_DLL CLI_EXE COOKER_EXE IMPORTER_EXE DOCTOR_EXE
                      MINIMAL_CUBE MINIMAL_CUBE_META DEFAULT_ENV DEFAULT_ENV_META
-                     GAMEPLAY_DLL SDK_PROPS TEMPLATE_DIR)
+                     GAMEPLAY_DLL ENGINE_DLL SDK_PROPS TEMPLATE_DIR)
   if(NOT DEFINED ${req} OR "${${req}}" STREQUAL "")
     message(FATAL_ERROR "stage_windows_sdk.cmake: missing required variable ${req}")
   endif()
@@ -13,6 +13,7 @@ file(MAKE_DIRECTORY "${DIST_ROOT}/bin" "${DIST_ROOT}/shaders" "${DIST_ROOT}/asse
                     "${DIST_ROOT}/sdk/dotnet" "${DIST_ROOT}/templates")
 
 file(COPY_FILE "${RUNTIME_EXE}" "${DIST_ROOT}/bin/atlantis_runtime.exe")
+file(COPY_FILE "${RUNTIME_CAPI_DLL}" "${DIST_ROOT}/bin/atlantis_runtime_capi.dll")
 file(COPY_FILE "${CLI_EXE}" "${DIST_ROOT}/bin/atlantis.exe")
 file(COPY_FILE "${COOKER_EXE}" "${DIST_ROOT}/bin/atlantis_asset_cooker.exe")
 file(COPY_FILE "${IMPORTER_EXE}" "${DIST_ROOT}/bin/atlantis_gltf_importer.exe")
@@ -53,6 +54,7 @@ file(COPY_FILE "${DEFAULT_ENV}" "${DIST_ROOT}/assets/default_environment.aenv")
 file(COPY_FILE "${DEFAULT_ENV_META}" "${DIST_ROOT}/assets/default_environment.aenv.meta")
 
 file(COPY_FILE "${GAMEPLAY_DLL}" "${DIST_ROOT}/sdk/dotnet/Atlantis.Gameplay.dll")
+file(COPY_FILE "${ENGINE_DLL}" "${DIST_ROOT}/sdk/dotnet/Atlantis.Engine.dll")
 file(COPY_FILE "${SDK_PROPS}" "${DIST_ROOT}/sdk/dotnet/Atlantis.Sdk.props")
 file(COPY "${TEMPLATE_DIR}" DESTINATION "${DIST_ROOT}/templates")
 
@@ -66,6 +68,7 @@ string(CONCAT _manifest_content "{\n"
   "  \"shaderManifest\": \"shaders/shader_manifest.json\",\n"
   "  \"tools\": {\n"
   "    \"runtime\": \"bin/atlantis_runtime.exe\",\n"
+  "    \"runtimeCapi\": \"bin/atlantis_runtime_capi.dll\",\n"
   "    \"cli\": \"bin/atlantis.exe\",\n"
   "    \"assetCooker\": \"bin/atlantis_asset_cooker.exe\",\n"
   "    \"gltfImporter\": \"bin/atlantis_gltf_importer.exe\",\n"
@@ -80,6 +83,7 @@ string(CONCAT _manifest_content "{\n"
   "  },\n"
   "  \"managedAssemblies\": {\n"
   "    \"gameplay\": \"sdk/dotnet/Atlantis.Gameplay.dll\",\n"
+  "    \"engine\": \"sdk/dotnet/Atlantis.Engine.dll\",\n"
   "    \"msbuildProps\": \"sdk/dotnet/Atlantis.Sdk.props\"\n"
   "  },\n"
   "  \"templates\": {\n"

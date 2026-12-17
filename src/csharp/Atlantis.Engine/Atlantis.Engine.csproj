@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Sole managed assembly permitted to declare native P/Invokes (under Native/ only; Spec 0205 / ADR 0246). -->
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <RootNamespace>Atlantis.Engine</RootNamespace>
+    <AssemblyName>Atlantis.Engine</AssemblyName>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DebugType>portable</DebugType>
+    <DebugSymbols>true</DebugSymbols>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Atlantis.Gameplay/Atlantis.Gameplay.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -301,6 +301,8 @@ endif()
 
 if(WIN32)
   target_compile_definitions(atlantis_runtime_host PUBLIC ATLANTIS_DEFERRED_FRAME)
+  # Spec 0205 / ADR 0246: pure-C11 shared library entry point inside Atlantis Runtime.
+  add_subdirectory(capi)
 endif()
 
 if(WIN32 AND ATLANTIS_BUILD_TESTS AND ATLANTIS_bistro_scene_TARGET)

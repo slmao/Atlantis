@@ -1515,6 +1515,10 @@ std::optional<renderer::LookLutOutput> RuntimeApplication::prepareLookLutOutput(
                                                camera.shadowGrade.active());
 }
 
+void RuntimeApplication::applyPendingWorldCommands() {
+  if (worldAccess_.has_value() && !commandsHeld_) (void)worldAccess_->applyPending();
+}
+
 void RuntimeApplication::runFrame() {
   ATLANTIS_CHECK_MSG(shouldContinue(), "runFrame() called while !shouldContinue()");
   ATL_PROFILE_FRAME();
@@ -1535,6 +1539,7 @@ void RuntimeApplication::runFrame() {
 
   for (const auto& event : platform::processEvents()) {
     if (overlay_) overlay_->onPlatformEvent(event);
+    if (platformEventObserver_ != nullptr) platformEventObserver_(event, platformEventUserData_);
     if (const auto* created = std::get_if<platform::SurfaceCreated>(&event)) {
       if (presentation_) {
         ATLANTIS_LOG_ERROR("SurfaceCreated observed while a Presentation already exists");
