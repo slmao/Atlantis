@@ -32,6 +32,7 @@ if(WIN32 AND NOT ANDROID AND ATLANTIS_CSHARP_ENABLED)
     atlantis_asset_cooker
     atlantis_gltf_importer
     atlantis_doctor
+    atlantis_project
     atlantis_runtime_shaders
     atlantis_csharp_gameplay
     atlantis_csharp_engine
@@ -57,6 +58,7 @@ if(WIN32 AND NOT ANDROID AND ATLANTIS_CSHARP_ENABLED)
       "-DCOOKER_EXE=$<TARGET_FILE:atlantis_asset_cooker>"
       "-DIMPORTER_EXE=$<TARGET_FILE:atlantis_gltf_importer>"
       "-DDOCTOR_EXE=$<TARGET_FILE:atlantis_doctor>"
+      "-DPROJECT_CLI_EXE=$<TARGET_FILE:atlantis_project>"
       "-DEDITOR_DIR=${_atlantis_editor_dir}"
       "-DMINIMAL_CUBE=${ATLANTIS_minimal_cube_ARTIFACT_PATH}"
       "-DMINIMAL_CUBE_META=${ATLANTIS_minimal_cube_METADATA_PATH}"
