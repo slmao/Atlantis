@@ -20,6 +20,7 @@ struct Light {
   // Applied scene values only, outside the mutable runtime component schema.
   float shadowDepthOffset = 0.0f;
   float shadowWidth = 16.0f;
+  bool shadowPcf = false;
 };
 
 }  // namespace atlantis::world

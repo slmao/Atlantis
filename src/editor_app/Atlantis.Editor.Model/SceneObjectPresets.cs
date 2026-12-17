@@ -99,6 +99,13 @@ public static class SceneObjectPresets
                 Float("Light.shadowDepthOffset", 0);
             if (lightType?.Fields.Any(f => f.Name == "shadowWidth") == true)
                 Float("Light.shadowWidth", 16);
+            if (lightType?.Fields.FirstOrDefault(f => f.Name == "shadowPcf") is SchemaField pcf)
+            {
+                SchemaConstant? off = schema.FirstOrDefault(t => t.Id == pcf.Type && t.Kind == TypeKind.Enum)?
+                    .Constants.FirstOrDefault(c => c.Name == "Off");
+                if (off is null) return null;
+                Value("Light.shadowPcf", PropertyValue.FromEnum(off.Value));
+            }
         }
         else if (Mesh(preset) is AssetGuid mesh)
         {

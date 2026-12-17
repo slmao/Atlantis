@@ -156,6 +156,7 @@ constexpr std::string_view kSceneLight = "asset_system::scene::Light";
 constexpr std::string_view kSceneLightKind = "asset_system::scene::LightKind";
 constexpr std::string_view kPlanarReflectionSwitch = "asset_system::scene::PlanarReflectionSwitch";
 constexpr std::string_view kLocalShadowSwitch = "asset_system::scene::LocalShadowSwitch";
+constexpr std::string_view kShadowPcfSwitch = "asset_system::scene::ShadowPcfSwitch";
 
 constexpr std::array kSceneTransformFields{
     primitive(kSceneTransform, "localPosition", PrimitiveKind::Vec3Float32, kData,
@@ -246,6 +247,7 @@ constexpr std::array kSceneLightFields{
     enumField(kSceneLight, "castLocalShadow", kLocalShadowSwitch, offsetof(scene::Light, castLocalShadow)),
     primitive(kSceneLight, "shadowDepthOffset", PrimitiveKind::Float32, kData, offsetof(scene::Light, shadowDepthOffset)),
     primitive(kSceneLight, "shadowWidth", PrimitiveKind::Float32, kData, offsetof(scene::Light, shadowWidth)),
+    enumField(kSceneLight, "shadowPcf", kShadowPcfSwitch, offsetof(scene::Light, shadowPcf)),
 };
 
 constexpr std::array kSceneLightKindConstants{
@@ -261,6 +263,11 @@ constexpr std::array kPlanarReflectionSwitchConstants{
 constexpr std::array kLocalShadowSwitchConstants{
     constant("Off", scene::LocalShadowSwitch::Off),
     constant("On", scene::LocalShadowSwitch::On),
+};
+
+constexpr std::array kShadowPcfSwitchConstants{
+    constant("Off", scene::ShadowPcfSwitch::Off),
+    constant("On", scene::ShadowPcfSwitch::On),
 };
 
 constexpr std::array kAssetSystemSchema{
@@ -282,11 +289,12 @@ constexpr std::array kAssetSystemSchema{
     structType(kSceneCameraFog, kSceneCameraFogFields),
     structType(kSceneCameraBloom, kSceneCameraBloomFields),
     structType(kSceneRenderable, kSceneRenderableFields, 2),
-    structType(kSceneLight, kSceneLightFields, 3),
+    structType(kSceneLight, kSceneLightFields, 4),
     enumType(kSceneLightKind, kSceneLightKindConstants),
     enumType(kLocalShadowSwitch, kLocalShadowSwitchConstants),
     enumType(kPlanarReflectionSwitch, kPlanarReflectionSwitchConstants),
     enumType(kMirrorSwitch, kMirrorConstants),
+    enumType(kShadowPcfSwitch, kShadowPcfSwitchConstants),
 };
 
 static_assert(schema::isWellFormed(kAssetSystemSchema));

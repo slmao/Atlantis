@@ -538,11 +538,12 @@ void writeCamera(ShadowTestRig& rig) {
 // derivation) into BOTH the camera buffer's own 464-byte tail and
 // shadowLightSpaceBuffer -- identical values in both (P5), matching
 // Runtime's own runFrame() exactly.
-void writeDirectionalLight(ShadowTestRig& rig, const Vec3& direction, float depthOffset = 0.0f) {
+void writeDirectionalLight(ShadowTestRig& rig, const Vec3& direction, float depthOffset = 0.0f, bool pcf = false) {
   auto* cameraData = static_cast<float*>(rig.cameraBuffer->mappedData());
   FrameLightingData lighting;
   lighting.directionalLightCount = 1;
   lighting.directionalLights[0].direction[0] = direction.x;
+  lighting.directionalLights[0].shadowPcf = pcf ? 1.0f : 0.0f;
   lighting.directionalLights[0].direction[1] = direction.y;
   lighting.directionalLights[0].direction[2] = direction.z;
   lighting.directionalLights[0].color[0] = 1.0f;
@@ -904,6 +905,34 @@ TEST_CASE("Planar reflection moves with its offscreen source and preserves the v
   CHECK(red(on,400) == red(off,400));
   CHECK(firstDifferingByte(off.image,draw(0,-.5f,false).image) == off.image.rgba8.size());
 }
+TEST_CASE("Directional PCF filters the footprint edges and restores the original image",
+          "[image_regression][gpu][shadow][pcf]") {
+  auto rig = setUpShadowTestRig();
+  REQUIRE(rig.has_value());
+  writeCamera(*rig);
+  const auto render = [&](bool pcf, std::optional<Vec3> caster) {
+    writeDirectionalLight(*rig, kLightDirectionA(), 0.0f, pcf);
+    return renderShadowScene(*rig, caster, false);
+  };
+  constexpr Vec3 caster{0.0f, 1.5f, 0.0f};
+  const auto off = render(false, caster);
+  const auto on = render(true, caster);
+  const auto clear = render(true, std::nullopt);
+  CHECK(pixelAt(on, 239, 250) == pixelAt(off, 239, 250));
+  CHECK(pixelAt(on, 402, 331) == pixelAt(clear, 402, 331));
+  std::size_t intermediate = 0;
+  for (std::uint32_t y = 0; y < kExtent.height; ++y) {
+    for (std::uint32_t x = 0; x < kExtent.width; ++x) {
+      const auto lit = luminance(pixelAt(clear, x, y));
+      const auto filtered = luminance(pixelAt(on, x, y));
+      if (filtered > 0 && filtered < lit && pixelAt(off, x, y) != pixelAt(on, x, y)) ++intermediate;
+    }
+  }
+  CHECK(intermediate > 0);
+  CHECK(firstDifferingByte(off, render(false, caster)) == off.rgba8.size());
+  CHECK(firstDifferingByte(clear, render(false, std::nullopt)) == clear.rgba8.size());
+}
+
 TEST_CASE("Directional shadow depth offset recovers an off-camera caster and restores zero",
           "[image_regression][gpu][shadow]") {
   auto rig = setUpShadowTestRig();

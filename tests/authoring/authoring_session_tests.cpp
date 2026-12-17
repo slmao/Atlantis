@@ -154,6 +154,7 @@ TEST_CASE("authoring: the queries read the document", "[authoring][session]") {
       "asset_system::scene::DepthOfFieldSwitch", "asset_system::scene::Light", "asset_system::scene::LightKind", "asset_system::scene::LocalShadowSwitch",
       "asset_system::scene::PlanarReflectionSwitch", "asset_system::scene::Renderable",
       "asset_system::scene::ScreenSpaceDiffuseGiSwitch", "asset_system::scene::ShadowGradeSwitch",
+      "asset_system::scene::ShadowPcfSwitch",
       "asset_system::scene::TemporalAntialiasingSwitch",
       "asset_system::scene::Transform"});
 }

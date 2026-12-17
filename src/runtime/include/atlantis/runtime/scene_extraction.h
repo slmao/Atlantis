@@ -101,7 +101,7 @@ struct alignas(16) FrameLightingData {
                                              // this explicit field)
   struct alignas(16) DirectionalLightGpu {
     float direction[3] = {};  // offset 0 (within this 32-byte element)
-    float _pad0 = 0.0f;       // offset 12 -- explicit, not implicit
+    float shadowPcf = 0.0f;   // offset 12, 0 or 1
     float color[3] = {};      // offset 16
     float intensity = 0.0f;   // offset 28
   } directionalLights[1]{};   // offset 16, 32 bytes total, array stride 32
@@ -123,7 +123,7 @@ static_assert(offsetof(FrameLightingData, _pad1) == 12);
 static_assert(offsetof(FrameLightingData, directionalLights) == 16);
 static_assert(offsetof(FrameLightingData, pointLights) == 48);
 static_assert(offsetof(FrameLightingData::DirectionalLightGpu, direction) == 0);
-static_assert(offsetof(FrameLightingData::DirectionalLightGpu, _pad0) == 12);
+static_assert(offsetof(FrameLightingData::DirectionalLightGpu, shadowPcf) == 12);
 static_assert(offsetof(FrameLightingData::DirectionalLightGpu, color) == 16);
 static_assert(offsetof(FrameLightingData::DirectionalLightGpu, intensity) == 28);
 static_assert(offsetof(FrameLightingData::PointLightGpu, position) == 0);
@@ -139,9 +139,7 @@ static_assert(alignof(FrameLightingData::PointLightGpu) == 16);
 // ADR-0062's own Accepted Amendment (Plan 0023 Milestone 2): a new,
 // separate, tail-only struct appended after the existing, completely
 // unmodified 304-byte CameraMatrices+FrameLightingData region -- never
-// widening either of them. Explicit tail pad, matching
-// DirectionalLightGpu's own identical _pad0 convention -- never
-// compiler-implicit.
+// widening either of them. Keep the tail pad explicit.
 struct alignas(16) CameraWorldPositionData {
   float x = 0.0f;  // offset 0 (buffer offset 2224 since Plan 0040; 304 before)
   float y = 0.0f;

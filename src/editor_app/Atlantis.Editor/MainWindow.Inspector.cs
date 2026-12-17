@@ -631,7 +631,7 @@ public sealed partial class MainWindow
             foreach (InspectorField field in fields)
             {
                 if (field.Path == "Light.castLocalShadow" && !pointLight ||
-                    pointLight && field.Path is ("Light.shadowDepthOffset" or "Light.shadowWidth"))
+                    pointLight && field.Path is ("Light.shadowDepthOffset" or "Light.shadowWidth" or "Light.shadowPcf"))
                     continue;
                 body.Children.Add(FieldRow(field, referenceDetails));
             }
@@ -830,6 +830,7 @@ public sealed partial class MainWindow
             "Light.castLocalShadow" => "Cast Local Shadow",
             "Light.shadowDepthOffset" => "Shadow Depth Offset (m)",
             "Light.shadowWidth" => "Shadow Width (m)",
+            "Light.shadowPcf" => "Directional Shadow PCF",
             "Renderable.planarReflection" => "Planar Reflection",
             "Camera.ambientOcclusion" => "Ambient Occlusion",
             "Camera.temporalAntialiasing" => "Temporal Antialiasing",

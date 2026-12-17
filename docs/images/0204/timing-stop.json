@@ -1,0 +1,104 @@
+{
+  "binary": "ec96b2d0ff159135b0f060c50e79b5e902f6f60acc0f177a229dfcecfeadcb98",
+  "arguments": [
+    "--benchmark",
+    "bistro",
+    "--render-path",
+    "deferred",
+    "--warmup",
+    "120",
+    "--frames",
+    "300",
+    "--resolution",
+    "1920x1080",
+    "--gpu-timing=on",
+    "--pin-process",
+    "on",
+    "--series",
+    "--json"
+  ],
+  "fixtures": {
+    "01Off": {
+      "source": "a380319ef5708df55764ca217f27583e4bbbee89ea551e50c80409dc1d659e74",
+      "originalCatalog": "0466b930b9a2fa443e6bdc73e203d76ebcd171cea8d9c1a53330caa52946b769",
+      "fixture": "c34cf4572cc2ebcc42af8c00ed5162f99596a74993b02c64fe01ace40252be3d",
+      "cooked": "839b587a68b0103b695ed76316b5f6f66da2bd5560b1df4ea44aad510eac6e12"
+    },
+    "01On": {
+      "source": "4fadcb43b2d7659df574b0cccf64d39e8a222d20d3e2560d2a5e9e7ef1b4bee7",
+      "originalCatalog": "cf3e815c284c8a2cd06cc2da122c7a0d911ab5e2852890bbeeb672417a040fa4",
+      "fixture": "ba157696a23c5118e72ee486010f573d4a53a8e137186843afb1c2d0ef06d4bd",
+      "cooked": "7ebff529797eb88181f81f48ac02a9fd4746b2b88d667557983144dd581ed268"
+    },
+    "02Off": {
+      "source": "e6c5df26239a95c9a67e389d561724fa3e89203a9ea864a89cddc6227f6632b1",
+      "originalCatalog": "0466b930b9a2fa443e6bdc73e203d76ebcd171cea8d9c1a53330caa52946b769",
+      "fixture": "f46918906b6c96316ddfb79e07d0f3c254c57fe12b36be3d41f5067a5f33a5b5",
+      "cooked": "39053527f09dd5f6ed66a4a2ee0ca253895f2bc4441f124744819e5666e993a8"
+    },
+    "02On": {
+      "source": "84e5a6c9836d59c9724ccbbea79d8415851abda1b8e18ef962dcf6add3baac47",
+      "originalCatalog": "cf3e815c284c8a2cd06cc2da122c7a0d911ab5e2852890bbeeb672417a040fa4",
+      "fixture": "157a41cf374b521c2c24dbb36b0248aa45eeea2fd9a4e7e991da2b3a0d54d091",
+      "cooked": "07726ddd0f4b383ab7464421d44be081da9ab58417a9b1ac9cf5585876ee7540"
+    },
+    "03Off": {
+      "source": "2c257ee9872a59672ef97227b09057930067f6784ee5f6b61294d629d47486ff",
+      "originalCatalog": "0466b930b9a2fa443e6bdc73e203d76ebcd171cea8d9c1a53330caa52946b769",
+      "fixture": "abf24addb3f3bdfa031370fd162169f6dd861e05ebb4f82ce9ab6376232881a8",
+      "cooked": "ff634660c5c8f29084704741e2e8438d98b94aca3ae084b91371cf9bee582eb2"
+    },
+    "03On": {
+      "source": "7b08e44d963054a320e0c6f8e4e22c4af8a37ab08b30eca9e4b5e124c1eb8d47",
+      "originalCatalog": "cf3e815c284c8a2cd06cc2da122c7a0d911ab5e2852890bbeeb672417a040fa4",
+      "fixture": "d6320f19c2851ac1795ed8a33eb45e6a510f694582f13925018ad552998bf9eb",
+      "cooked": "6e94fd907aa6acdfb66868f0ff8a27f2f3c6db7d9b4483dd34241cf991c7e467"
+    }
+  },
+  "nonTimingPreflight": {
+    "01Off": {
+      "exit": 0,
+      "log": "dd750c44521cf592f30a0b0e415e6b789ece8db0d40b305b27f6e5f643edb897"
+    },
+    "01On": {
+      "exit": 0,
+      "log": "35a0389fc13200e4275a94efdd213e155e69a927583fdb41442b57264b211f45"
+    },
+    "02Off": {
+      "exit": 0,
+      "log": "138345768615fb7e804f816283ede9fe3515eae200410ec57cbcd13947488ae6"
+    },
+    "02On": {
+      "exit": 0,
+      "log": "9fa9d217a8a86e694a6a96676db8a31fddd213dcc8678d913771242939b460f6"
+    },
+    "03Off": {
+      "exit": 0,
+      "log": "0ff678ce3a3364fae2002d2d6470c121909d41d505a17882701e2839cdb50f37"
+    },
+    "03On": {
+      "exit": 0,
+      "log": "26c0fb56cc7bf92af8f55108ea6e993b83a56843800659271c39111dbc1fc7e5"
+    }
+  },
+  "budget": 30,
+  "attempts": [
+    {
+      "attempt": 1,
+      "block": 1,
+      "view": "01",
+      "pcf": "Off",
+      "fixture": "c34cf4572cc2ebcc42af8c00ed5162f99596a74993b02c64fe01ace40252be3d",
+      "start": "2026-12-17T23:54:35.260881+08:00",
+      "exit": 2,
+      "output": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr": "756b64f8575ae45ea5289f6f0f11affd3a80fd24c88c87a1ccbdeb0779272886"
+    }
+  ],
+  "lastDiagnostic": "atlantis_runtime: --benchmark: no frame was presented for 15 seconds (is the window minimized or hidden?)",
+  "completePairs": 0,
+  "measuredP95": null,
+  "stop": "First invalid run. No automatic retry.",
+  "windowCheck": "Non-timed 01 Off at 1920x1080, requested Deferred, effective Deferred.",
+  "restoredCatalogSha256": "c5193daba9b6d4993edac4b60e82a742f78e14fc9ea4e8338bccbb4ecb831d51"
+}

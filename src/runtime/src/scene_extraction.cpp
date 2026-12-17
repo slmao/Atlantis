@@ -310,6 +310,7 @@ atlantis::Result<FrameLightingData, SceneExtractionError> extractFrameLightingDa
       gpu.direction[0] = direction.x;
       gpu.direction[1] = direction.y;
       gpu.direction[2] = direction.z;
+      gpu.shadowPcf = input.light.shadowPcf ? 1.0f : 0.0f;
       gpu.color[0] = input.light.color.x;
       gpu.color[1] = input.light.color.y;
       gpu.color[2] = input.light.color.z;

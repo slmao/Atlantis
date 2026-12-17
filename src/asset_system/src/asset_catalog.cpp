@@ -400,7 +400,8 @@ constexpr std::array<std::string_view, kFieldCount> kFieldKeys = {
        scene.sourceSchema == kSceneDepthOfFieldSourceVersion) ||
       (scene.artifactSchema == kSceneShadowCoverageArtifactSchemaVersion &&
        scene.sourceSchema == kSceneShadowCoverageSourceVersion) ||
-      (scene.artifactSchema == kSceneBlackSkyArtifactSchemaVersion && scene.sourceSchema == kSceneBlackSkySourceVersion);
+      (scene.artifactSchema == kSceneBlackSkyArtifactSchemaVersion && scene.sourceSchema == kSceneBlackSkySourceVersion) ||
+      (scene.artifactSchema == kSceneShadowPcfArtifactSchemaVersion && scene.sourceSchema == kSceneShadowPcfSourceVersion);
   if (!supported) return false;
   const auto* entry = source.find(table.guid);
   return entry && entry->type == table.type && entry->root == table.source.root && entry->path == table.source.path;
@@ -410,7 +411,8 @@ constexpr std::array<std::string_view, kFieldCount> kFieldKeys = {
   const auto decoded = decodeScene(owner.artifact, owner.metadata);
   if (decoded.isErr()) return {};
   const auto& scene = decoded.value();
-  const auto schema = scene.blackSkyBackground() ? kSceneBlackSkyArtifactSchemaVersion
+  const auto schema = scene.hasShadowPcf() ? kSceneShadowPcfArtifactSchemaVersion
+                    : scene.blackSkyBackground() ? kSceneBlackSkyArtifactSchemaVersion
                     : scene.hasShadowCoverage() ? kSceneShadowCoverageArtifactSchemaVersion
                     : scene.hasDepthOfFieldSettings() ? kSceneDepthOfFieldArtifactSchemaVersion
                                                      : kSceneLookLutArtifactSchemaVersion;

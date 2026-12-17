@@ -93,7 +93,9 @@ atlantis::Result<ValidatedSceneData, SceneArtifactDecodeError> decodeScene(const
         return node.camera && !node.camera->depthOfField.isDefault();
       }), std::ranges::any_of(decodedArtifact.nodes, [](const auto& node) {
         return node.light && node.light->needsShadowCoverageVersion();
-      }), decodedArtifact.blackSkyBackground);
+      }), decodedArtifact.blackSkyBackground, std::ranges::any_of(decodedArtifact.nodes, [](const auto& node) {
+        return node.light && node.light->shadowPcf;
+      }));
   if (metadata.schemaVersion != schema ||
       metadata.nodeCount != decodedArtifact.nodes.size()) {
     return ResultT::Err(SceneArtifactDecodeError::MetadataArtifactMismatch);

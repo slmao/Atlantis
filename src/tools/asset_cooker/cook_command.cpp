@@ -510,6 +510,9 @@ constexpr std::uint32_t kOcclusionMaterialSourceSchema = 12;
   const bool shadowGrade = std::ranges::any_of(parsed.value().nodes, [](const auto& node) {
     return node.camera && !node.camera->shadowGrade.isDefault();
   });
+  const bool shadowPcf = std::ranges::any_of(parsed.value().nodes, [](const auto& node) {
+    return node.light && node.light->shadowPcf;
+  });
   const bool shadowCoverage = std::ranges::any_of(parsed.value().nodes, [](const auto& node) {
     return node.light && node.light->needsShadowCoverageVersion();
   });
@@ -531,7 +534,8 @@ constexpr std::uint32_t kOcclusionMaterialSourceSchema = 12;
   const bool depthOfField = std::ranges::any_of(parsed.value().nodes, [](const auto& node) {
     return node.camera && !node.camera->depthOfField.isDefault();
   });
-  const auto sourceSchema = parsed.value().blackSkyBackground ? kSceneBlackSkySourceVersion
+  const auto sourceSchema = shadowPcf ? kSceneShadowPcfSourceVersion
+                          : parsed.value().blackSkyBackground ? kSceneBlackSkySourceVersion
                           : shadowCoverage ? kSceneShadowCoverageSourceVersion
                            : depthOfField ? kSceneDepthOfFieldSourceVersion : lookLut ? kSceneLookLutSourceVersion : screenSpaceDiffuseGi ? kSceneScreenSpaceDiffuseGiSourceVersion
                            : temporalAntialiasing ? kSceneTemporalAntialiasingSourceVersion
@@ -540,7 +544,7 @@ constexpr std::uint32_t kOcclusionMaterialSourceSchema = 12;
       : shadowGrade ? kSceneShadowGradeSourceVersion : planarReflection ? kScenePlanarReflectionSourceVersion : localShadow ? kSceneLocalShadowSourceVersion
       : (environment ? kSceneEnvironmentSourceVersion : kSceneSourceSchema);
   if (!writeCookFragment(request, CatalogAssetType::Scene, *guid, artifactPath, metadataPath,
-                         sceneArtifactSchema(environment.has_value(), localShadow, planarReflection, shadowGrade, shadowDepthOffset, ambientOcclusion, temporalAntialiasing, screenSpaceDiffuseGi, lookLut, depthOfField, shadowCoverage, parsed.value().blackSkyBackground),
+                         sceneArtifactSchema(environment.has_value(), localShadow, planarReflection, shadowGrade, shadowDepthOffset, ambientOcclusion, temporalAntialiasing, screenSpaceDiffuseGi, lookLut, depthOfField, shadowCoverage, parsed.value().blackSkyBackground, shadowPcf),
                          sourceSchema,
                          sceneDependencies(parsed.value()))) {
     return 1;
