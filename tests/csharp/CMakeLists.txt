@@ -69,7 +69,7 @@ if(ATLANTIS_CSHARP_ENABLED)
     DEPENDS atlantis_csharp_engine)
   add_dependencies(atlantis_csharp_engine_tests atlantis_csharp_tests)
 
-  foreach(suite IN ITEMS fixed-step game-module)
+  foreach(suite IN ITEMS fixed-step game-module actions-replay)
     add_test(NAME "csharp: engine ${suite}"
       COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" ${suite})
     set_tests_properties("csharp: engine ${suite}" PROPERTIES LABELS csharp TIMEOUT 300)
@@ -83,7 +83,7 @@ if(ATLANTIS_CSHARP_ENABLED)
       DEPENDS atlantis_runtime_capi atlantis_csharp_engine_tests atlantis_runtime_shaders atlantis_asset_catalog
               ${ATLANTIS_ibl_studio_TARGET}
       COMMENT "Staging atlantis_runtime_capi.dll for Atlantis.Engine.Tests")
-    foreach(suite IN ITEMS live-clean live-exception)
+    foreach(suite IN ITEMS live-clean live-exception live-update-exception live-batch-record live-replay-verify)
       add_test(NAME "csharp: engine ${suite}"
         COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" ${suite}
                 --catalog "${ATLANTIS_ASSET_CATALOG_PATH}"

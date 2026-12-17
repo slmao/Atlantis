@@ -140,6 +140,38 @@ TEST_CASE("live Vulkan runtime lifecycle, atomic Transform+WorldMatrix, input, r
   badTr.position[0] = std::nanf("");
   CHECK(atlantis_rt_set_entity_transform(rt, &cubeGuid, &badTr) == ATLANTIS_RESULT_INVALID_ARGUMENT);
 
+  // Spec 0207 R1: v1.1 batched get/set across 5 nodes, count==0 no-op, and atomic rollback on unknown GUID.
+  CHECK(atlantis_rt_get_entity_transforms(rt, nullptr, nullptr, 0u) == ATLANTIS_RESULT_OK);
+  CHECK(atlantis_rt_set_entity_transforms(rt, nullptr, nullptr, 0u) == ATLANTIS_RESULT_OK);
+  const AtlantisGuid batchGuids[5] = {
+      makeGuid("05a37f62-c177-43db-a171-5a974592ae42"),
+      makeGuid("d4727d10-a3f2-4a31-a7c1-1038edfcda2a"),
+      makeGuid("844a8520-eb3b-421b-bc90-59c35315b8b3"),
+      makeGuid("19979950-9982-4da7-897a-3b2e43c13cfd"),
+      makeGuid("874649ec-0eec-48b3-aeba-5bea7494b7db"),
+  };
+  AtlantisTransform batchRead[5]{};
+  for (auto& t : batchRead) t.struct_size = sizeof(AtlantisTransform);
+  REQUIRE(atlantis_rt_get_entity_transforms(rt, batchGuids, batchRead, 5u) == ATLANTIS_RESULT_OK);
+  for (uint32_t i = 0; i < 5u; ++i) batchRead[i].position[1] = 2.0f + static_cast<float>(i);
+  REQUIRE(atlantis_rt_set_entity_transforms(rt, batchGuids, batchRead, 5u) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_apply_world_commands(rt) == ATLANTIS_RESULT_OK);
+  AtlantisTransform batchVerify[5]{};
+  for (auto& t : batchVerify) t.struct_size = sizeof(AtlantisTransform);
+  REQUIRE(atlantis_rt_get_entity_transforms(rt, batchGuids, batchVerify, 5u) == ATLANTIS_RESULT_OK);
+  for (uint32_t i = 0; i < 5u; ++i) {
+    CHECK(batchVerify[i].position[1] == Catch::Approx(2.0f + static_cast<float>(i)).margin(1e-5f));
+  }
+  const AtlantisGuid badBatchGuids[2] = {batchGuids[0], missingGuid};
+  AtlantisTransform badBatchTr[2] = {batchVerify[0], batchVerify[1]};
+  badBatchTr[0].position[1] = 99.0f;
+  CHECK(atlantis_rt_set_entity_transforms(rt, badBatchGuids, badBatchTr, 2u) == ATLANTIS_RESULT_NOT_FOUND);
+  REQUIRE(atlantis_rt_apply_world_commands(rt) == ATLANTIS_RESULT_OK);
+  AtlantisTransform stillIntact{};
+  stillIntact.struct_size = sizeof(AtlantisTransform);
+  REQUIRE(atlantis_rt_get_entity_transform(rt, &batchGuids[0], &stillIntact) == ATLANTIS_RESULT_OK);
+  CHECK(stillIntact.position[1] == Catch::Approx(2.0f).margin(1e-5f));
+
   // Verify synthetic input injection and single-consumption edge semantics.
   const uint16_t keyW = static_cast<uint16_t>(atlantis::platform::Key::W);
   REQUIRE(atlantis_rt_inject_key(rt, keyW, 1u) == ATLANTIS_RESULT_OK);

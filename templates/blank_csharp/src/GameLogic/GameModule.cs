@@ -4,7 +4,7 @@ using Atlantis.Gameplay;
 
 namespace BlankProject.GameLogic;
 
-// Pure-managed starter gameplay module (zero P/Invoke, ADR 0243/0246 iOS hot-update compliant).
+// Pure-managed starter gameplay module (zero P/Invoke, ADR 0243/0246/0248 iOS hot-update compliant).
 public sealed class GameModule : IGameModule
 {
     public static readonly EntityGuid CubeEntity =
@@ -15,8 +15,17 @@ public sealed class GameModule : IGameModule
 
     private bool _hasCube;
 
+    public ulong UpdateCount { get; private set; }
+
     public static string Describe() =>
         $"BlankProject GameLogic targeting entity {CubeEntity}";
+
+    // Default declarative bindings used by Launcher and headless ReplayRunner tests (Spec 0207 R3).
+    public static InputActionMap CreateDefaultInputActions() =>
+        new InputActionMap()
+            .BindAction("Exit", KeyCode.Escape)
+            .BindAxis2D("Move", KeyCode.A, KeyCode.D, KeyCode.S, KeyCode.W)
+            .BindAxis2D("Move", KeyCode.LeftArrow, KeyCode.RightArrow, KeyCode.DownArrow, KeyCode.UpArrow);
 
     public void OnStart(IGameContext context)
     {
@@ -29,22 +38,15 @@ public sealed class GameModule : IGameModule
 
     public void OnFixedTick(IGameContext context, float fixedDeltaTime)
     {
-        if (context.Input.WasKeyPressed(KeyCode.Escape))
+        if (context.Actions.WasActionJustPressed("Exit"))
         {
             context.RequestExit();
             return;
         }
         if (!_hasCube) return;
 
-        float moveX = 0.0f;
-        float moveZ = 0.0f;
-        if (context.Input.IsKeyDown(KeyCode.A) || context.Input.IsKeyDown(KeyCode.LeftArrow)) moveX -= 1.0f;
-        if (context.Input.IsKeyDown(KeyCode.D) || context.Input.IsKeyDown(KeyCode.RightArrow)) moveX += 1.0f;
-        if (context.Input.IsKeyDown(KeyCode.W) || context.Input.IsKeyDown(KeyCode.UpArrow)) moveZ -= 1.0f;
-        if (context.Input.IsKeyDown(KeyCode.S) || context.Input.IsKeyDown(KeyCode.DownArrow)) moveZ += 1.0f;
-
-        Vector3 move = new(moveX, 0.0f, moveZ);
-        if (move.LengthSquared() > 1.0f) move = Vector3.Normalize(move);
+        Vector2 axis = context.Actions.ReadAxis2D("Move");
+        Vector3 move = new(axis.X, 0.0f, -axis.Y);
 
         TransformData current = context.World.GetTransform(CubeEntity);
         Vector3 nextPos = current.Position + move * (MoveSpeed * fixedDeltaTime);
@@ -52,8 +54,10 @@ public sealed class GameModule : IGameModule
         context.World.SetTransform(CubeEntity, current with { Position = nextPos, EulerAnglesRadians = nextEuler });
     }
 
+    public void OnUpdate(IGameContext context, float deltaTime) => UpdateCount++;
+
     public void OnShutdown(IGameContext context)
     {
-        context.LogInfo($"BlankProject shutting down after {context.TickCount} fixed tick(s).");
+        context.LogInfo($"BlankProject shutting down after {context.TickCount} fixed tick(s) and {UpdateCount} update(s).");
     }
 }

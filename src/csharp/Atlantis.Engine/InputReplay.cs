@@ -1,0 +1,270 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Numerics;
+using System.Text;
+using System.Text.Json;
+using Atlantis.Gameplay;
+
+namespace Atlantis.Engine;
+
+public readonly record struct InputReplayEvent(ulong Tick, InputSnapshot Snapshot);
+
+// Sparse line-delimited JSON input replay (schema atlantis.input_replay/1, Spec 0207 R4).
+public sealed class InputReplay
+{
+    public const string SchemaId = "atlantis.input_replay/1";
+
+    public InputReplay(AssetGuid sceneGuid, float fixedDeltaTime, ulong tickCount, IReadOnlyList<InputReplayEvent> events)
+    {
+        if (sceneGuid.IsNil) throw new ArgumentException("sceneGuid must be non-nil.", nameof(sceneGuid));
+        if (!float.IsFinite(fixedDeltaTime) || fixedDeltaTime <= 0.0f)
+            throw new ArgumentOutOfRangeException(nameof(fixedDeltaTime));
+        SceneGuid = sceneGuid;
+        FixedDeltaTime = fixedDeltaTime;
+        TickCount = tickCount;
+        Events = events ?? Array.Empty<InputReplayEvent>();
+    }
+
+    public AssetGuid SceneGuid { get; }
+    public float FixedDeltaTime { get; }
+    public ulong TickCount { get; }
+    public IReadOnlyList<InputReplayEvent> Events { get; }
+
+    public string ToJsonLines()
+    {
+        var sb = new StringBuilder();
+        sb.Append("{\"schema\":\"").Append(SchemaId)
+          .Append("\",\"sceneGuid\":\"").Append(SceneGuid.ToString())
+          .Append("\",\"fixedDeltaTime\":").Append(FixedDeltaTime.ToString("G9", CultureInfo.InvariantCulture))
+          .Append(",\"tickCount\":").Append(TickCount.ToString(CultureInfo.InvariantCulture)).Append("}\n");
+
+        foreach (InputReplayEvent ev in Events)
+        {
+            InputSnapshot s = ev.Snapshot;
+            sb.Append("{\"tick\":").Append(ev.Tick.ToString(CultureInfo.InvariantCulture))
+              .Append(",\"keysDown\":[").Append(s.KeysDown0).Append(',').Append(s.KeysDown1).Append(']')
+              .Append(",\"keysPressed\":[").Append(s.KeysPressed0).Append(',').Append(s.KeysPressed1).Append(']')
+              .Append(",\"keysReleased\":[").Append(s.KeysReleased0).Append(',').Append(s.KeysReleased1).Append(']')
+              .Append(",\"pointer\":[")
+              .Append(Fmt(s.PointerPosition.X)).Append(',').Append(Fmt(s.PointerPosition.Y)).Append(',')
+              .Append(Fmt(s.PointerDelta.X)).Append(',').Append(Fmt(s.PointerDelta.Y)).Append(']')
+              .Append(",\"wheel\":[").Append(Fmt(s.WheelDelta.X)).Append(',').Append(Fmt(s.WheelDelta.Y)).Append(']')
+              .Append(",\"buttons\":").Append((byte)s.PointerButtons)
+              .Append(",\"focused\":").Append(s.WindowFocused ? "true" : "false").Append("}\n");
+        }
+        return sb.ToString();
+    }
+
+    public void Save(string path)
+    {
+        string? dir = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        string tmp = $"{path}.tmp.{Environment.ProcessId}";
+        File.WriteAllText(tmp, ToJsonLines(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        File.Move(tmp, path, overwrite: true);
+    }
+
+    public static InputReplay Load(string path) => Parse(File.ReadAllText(path));
+
+    public static InputReplay Parse(string jsonLines)
+    {
+        using var reader = new StringReader(jsonLines);
+        string? headerLine = reader.ReadLine();
+        if (string.IsNullOrWhiteSpace(headerLine)) throw new FormatException("Empty replay file.");
+
+        AssetGuid sceneGuid;
+        float fixedDt;
+        ulong tickCount;
+        using (JsonDocument hdoc = JsonDocument.Parse(headerLine))
+        {
+            JsonElement h = hdoc.RootElement;
+            if (!h.TryGetProperty("schema", out JsonElement schemaEl) || schemaEl.GetString() != SchemaId)
+                throw new FormatException($"Expected replay schema '{SchemaId}'.");
+            sceneGuid = AssetGuid.Parse(h.GetProperty("sceneGuid").GetString() ?? string.Empty);
+            fixedDt = h.GetProperty("fixedDeltaTime").GetSingle();
+            tickCount = h.GetProperty("tickCount").GetUInt64();
+        }
+
+        var events = new List<InputReplayEvent>();
+        ulong lastTick = 0;
+        bool hasLast = false;
+        string? line;
+        while ((line = reader.ReadLine()) is not null)
+        {
+            if (string.IsNullOrWhiteSpace(line)) continue;
+            using JsonDocument doc = JsonDocument.Parse(line);
+            JsonElement e = doc.RootElement;
+            ulong tick = e.GetProperty("tick").GetUInt64();
+            if (hasLast && tick <= lastTick) throw new FormatException("Replay tick indices must strictly increase.");
+            lastTick = tick;
+            hasLast = true;
+
+            JsonElement kd = e.GetProperty("keysDown");
+            JsonElement kp = e.GetProperty("keysPressed");
+            JsonElement kr = e.GetProperty("keysReleased");
+            JsonElement ptr = e.GetProperty("pointer");
+            JsonElement wh = e.GetProperty("wheel");
+            var snap = new InputSnapshot(
+                kd[0].GetUInt64(), kd[1].GetUInt64(),
+                kp[0].GetUInt64(), kp[1].GetUInt64(),
+                kr[0].GetUInt64(), kr[1].GetUInt64(),
+                new Vector2(ptr[0].GetSingle(), ptr[1].GetSingle()),
+                new Vector2(ptr[2].GetSingle(), ptr[3].GetSingle()),
+                new Vector2(wh[0].GetSingle(), wh[1].GetSingle()),
+                (PointerButton)e.GetProperty("buttons").GetByte(),
+                e.GetProperty("focused").GetBoolean());
+            events.Add(new InputReplayEvent(tick, snap));
+        }
+
+        return new InputReplay(sceneGuid, fixedDt, tickCount, events);
+    }
+
+    private static string Fmt(float v) => v.ToString("G9", CultureInfo.InvariantCulture);
+}
+
+// Records per-tick input snapshots sparsely (emitting only state transitions or transient edge ticks).
+public sealed class InputReplayWriter
+{
+    private readonly AssetGuid _sceneGuid;
+    private readonly float _fixedDeltaTime;
+    private readonly List<InputReplayEvent> _events = new();
+    private InputSnapshot _lastSteady = InputSnapshot.Empty;
+    private ulong _tickCount;
+
+    public InputReplayWriter(AssetGuid sceneGuid, float fixedDeltaTime)
+    {
+        _sceneGuid = sceneGuid;
+        _fixedDeltaTime = fixedDeltaTime;
+    }
+
+    public void RecordTick(ulong tick, in InputSnapshot snapshot)
+    {
+        _tickCount = Math.Max(_tickCount, tick + 1);
+        InputSnapshot steady = snapshot with
+        {
+            KeysPressed0 = 0,
+            KeysPressed1 = 0,
+            KeysReleased0 = 0,
+            KeysReleased1 = 0,
+            PointerDelta = Vector2.Zero,
+            WheelDelta = Vector2.Zero,
+        };
+        if (snapshot.HasTransientDeltas || steady != _lastSteady)
+        {
+            _events.Add(new InputReplayEvent(tick, snapshot));
+            _lastSteady = steady;
+        }
+    }
+
+    public InputReplay Build() => new(_sceneGuid, _fixedDeltaTime, _tickCount, _events);
+}
+
+// Sequential O(1) playback cursor reconstructing the exact InputSnapshot for each recorded tick.
+public sealed class InputReplayReader
+{
+    private readonly InputReplay _replay;
+    private int _cursor;
+    private InputSnapshot _steady = InputSnapshot.Empty;
+
+    public InputReplayReader(InputReplay replay) => _replay = replay;
+
+    public ulong TickCount => _replay.TickCount;
+    public float FixedDeltaTime => _replay.FixedDeltaTime;
+    public AssetGuid SceneGuid => _replay.SceneGuid;
+
+    public InputSnapshot SampleTick(ulong tick)
+    {
+        while (_cursor < _replay.Events.Count && _replay.Events[_cursor].Tick < tick)
+        {
+            _steady = StripTransients(_replay.Events[_cursor].Snapshot);
+            _cursor++;
+        }
+        if (_cursor < _replay.Events.Count && _replay.Events[_cursor].Tick == tick)
+        {
+            InputSnapshot exact = _replay.Events[_cursor].Snapshot;
+            _steady = StripTransients(exact);
+            _cursor++;
+            return exact;
+        }
+        return _steady;
+    }
+
+    private static InputSnapshot StripTransients(in InputSnapshot s) =>
+        s with
+        {
+            KeysPressed0 = 0,
+            KeysPressed1 = 0,
+            KeysReleased0 = 0,
+            KeysReleased1 = 0,
+            PointerDelta = Vector2.Zero,
+            WheelDelta = Vector2.Zero,
+        };
+}
+
+// Zero-GPU deterministic headless replay runner for fast unit and CI replay verification (Spec 0207 R4).
+public static class ReplayRunner
+{
+    public static ulong RunHeadless(IGameModule module, IWorldView world, InputReplay replay, InputActionMap? actions = null)
+    {
+        var input = new SnapshotInputState();
+        IInputActions actionEval = (actions ?? new InputActionMap()).CreateEvaluator(input);
+        var playback = new InputReplayReader(replay);
+        var ctx = new HeadlessContext(world, input, actionEval, replay.FixedDeltaTime);
+
+        module.OnStart(ctx);
+        try
+        {
+            for (ulong tick = 0; tick < replay.TickCount && !ctx.ExitRequested; ++tick)
+            {
+                input.Update(playback.SampleTick(tick));
+                module.OnFixedTick(ctx, replay.FixedDeltaTime);
+                ctx.TickCount = tick + 1;
+                if (ctx.ExitRequested) break;
+                module.OnUpdate(ctx, replay.FixedDeltaTime);
+            }
+        }
+        finally
+        {
+            module.OnShutdown(ctx);
+        }
+        return ctx.TickCount;
+    }
+
+    internal sealed class SnapshotInputState : IInputState
+    {
+        private InputSnapshot _snap = InputSnapshot.Empty;
+        public void Update(in InputSnapshot snap) => _snap = snap;
+        public bool IsKeyDown(KeyCode key) => _snap.IsKeyDown(key);
+        public bool WasKeyPressed(KeyCode key) => _snap.WasKeyPressed(key);
+        public bool WasKeyReleased(KeyCode key) => _snap.WasKeyReleased(key);
+        public Vector2 PointerPosition => _snap.PointerPosition;
+        public Vector2 PointerDelta => _snap.PointerDelta;
+        public Vector2 WheelDelta => _snap.WheelDelta;
+        public bool IsPointerDown(PointerButton button) => _snap.IsPointerDown(button);
+        public bool IsWindowFocused => _snap.WindowFocused;
+    }
+
+    private sealed class HeadlessContext : IGameContext
+    {
+        private readonly float _fixedDt;
+        public HeadlessContext(IWorldView world, IInputState input, IInputActions actions, float fixedDt)
+        {
+            World = world;
+            Input = input;
+            Actions = actions;
+            _fixedDt = fixedDt;
+        }
+        public IWorldView World { get; }
+        public IInputState Input { get; }
+        public IInputActions Actions { get; }
+        public ulong TickCount { get; set; }
+        public double ElapsedFixedTime => TickCount * (double)_fixedDt;
+        public float InterpolationAlpha => 0.0f;
+        public bool ExitRequested { get; private set; }
+        public void RequestExit() => ExitRequested = true;
+        public void LogInfo(string message) { }
+        public void LogError(string message) { }
+    }
+}

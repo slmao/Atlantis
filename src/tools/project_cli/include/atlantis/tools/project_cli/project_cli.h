@@ -32,6 +32,9 @@ struct ParsedCommand {
   std::optional<int> maxFrames;
   std::optional<std::uint16_t> remotePort;
   std::optional<std::filesystem::path> sessionFile;
+  std::optional<std::filesystem::path> replayPath;
+  std::optional<std::filesystem::path> recordReplayPath;
+  std::optional<std::filesystem::path> timingJsonPath;
   bool noValidation = false;
   bool skipBuild = false;
   bool json = false;
