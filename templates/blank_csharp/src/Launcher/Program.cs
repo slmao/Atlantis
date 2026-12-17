@@ -17,6 +17,7 @@ public static class Program
         {
             ApplicationName = "BlankProject",
             SdkRoot = Environment.GetEnvironmentVariable("ATLANTIS_SDK_ROOT"),
+            InputActions = GameModule.CreateDefaultInputActions(),
         };
 
         string? projectRoot = FindProjectRoot();
@@ -76,6 +77,23 @@ public static class Program
             else if (arg == "--session-file" && i + 1 < args.Length)
             {
                 options.SessionFilePath = args[++i];
+            }
+            else if (arg == "--record-replay" && i + 1 < args.Length)
+            {
+                options.RecordReplayPath = args[++i];
+            }
+            else if (arg == "--replay" && i + 1 < args.Length)
+            {
+                options.PlaybackReplayPath = args[++i];
+            }
+            else if (arg == "--timing-json" && i + 1 < args.Length)
+            {
+                options.TimingReportPath = args[++i];
+            }
+            else if (arg == "--input-actions" && i + 1 < args.Length)
+            {
+                options.InputActions = null;
+                options.InputActionsPath = args[++i];
             }
             else if (arg == "--no-validation")
             {

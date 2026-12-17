@@ -297,8 +297,11 @@ std::string usageText() {
          "  create <name> --out <dir> [--template blank_csharp] [--sdk <dir>]\n"
          "  build [--project <dir>] [--config Debug|Release] [--sdk <dir>]\n"
          "  run [--project <dir>] [--config Debug|Release] [--sdk <dir>]\n"
-         "      [--max-frames <n>] [--remote-port <p>] [--session-file <path>] [--no-validation] [--skip-build]\n"
-         "  test [--project <dir>] [--config Debug|Release] [--sdk <dir>] [--frames <n>] [--no-validation] [--json]\n"
+         "      [--max-frames <n>] [--remote-port <p>] [--session-file <path>]\n"
+         "      [--record-replay <path> | --replay <path>] [--timing-json <path>]\n"
+         "      [--no-validation] [--skip-build]\n"
+         "  test [--project <dir>] [--config Debug|Release] [--sdk <dir>]\n"
+         "       [--frames <n> | --replay <path>] [--timing-json <path>] [--no-validation] [--json]\n"
          "  publish [--project <dir>] [--out <dir>] [--config Release|Debug] [--sdk <dir>] [--self-contained]\n";
 }
 
@@ -327,7 +330,6 @@ atlantis::Result<ParsedCommand, std::string> parseProjectCliArgs(std::span<const
   } else if (args[0] == "test") {
     cmd.kind = CommandKind::Test;
     cmd.config = "Debug";
-    cmd.maxFrames = 5;
   } else if (args[0] == "publish") {
     cmd.kind = CommandKind::Publish;
     cmd.config = "Release";
@@ -393,6 +395,18 @@ atlantis::Result<ParsedCommand, std::string> parseProjectCliArgs(std::span<const
       auto v = needValue(idx, a);
       if (v.isErr()) return R::Err(v.error());
       cmd.sessionFile = fs::path(std::string(v.value()));
+    } else if (a == "--replay" && (cmd.kind == CommandKind::Run || cmd.kind == CommandKind::Test)) {
+      auto v = needValue(idx, a);
+      if (v.isErr()) return R::Err(v.error());
+      cmd.replayPath = fs::path(std::string(v.value()));
+    } else if (a == "--record-replay" && cmd.kind == CommandKind::Run) {
+      auto v = needValue(idx, a);
+      if (v.isErr()) return R::Err(v.error());
+      cmd.recordReplayPath = fs::path(std::string(v.value()));
+    } else if (a == "--timing-json" && (cmd.kind == CommandKind::Run || cmd.kind == CommandKind::Test)) {
+      auto v = needValue(idx, a);
+      if (v.isErr()) return R::Err(v.error());
+      cmd.timingJsonPath = fs::path(std::string(v.value()));
     } else if (a == "--no-validation" && (cmd.kind == CommandKind::Run || cmd.kind == CommandKind::Test)) {
       cmd.noValidation = true;
     } else if (a == "--skip-build" && cmd.kind == CommandKind::Run) {
@@ -406,6 +420,12 @@ atlantis::Result<ParsedCommand, std::string> parseProjectCliArgs(std::span<const
     }
   }
 
+  if (cmd.replayPath.has_value() && cmd.recordReplayPath.has_value()) {
+    return R::Err("--replay and --record-replay are mutually exclusive");
+  }
+  if (cmd.kind == CommandKind::Test && !cmd.maxFrames.has_value() && !cmd.replayPath.has_value()) {
+    cmd.maxFrames = 5;
+  }
   if (cmd.kind == CommandKind::Create && cmd.outputDir.empty()) {
     return R::Err("create requires --out <dir>");
   }
@@ -591,7 +611,19 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
     }
     if (command.sessionFile.has_value()) {
       runArgs.push_back("--session-file");
-      runArgs.push_back(command.sessionFile->generic_string());
+      runArgs.push_back(fs::absolute(*command.sessionFile, ec).generic_string());
+    }
+    if (command.replayPath.has_value()) {
+      runArgs.push_back("--replay");
+      runArgs.push_back(fs::absolute(*command.replayPath, ec).generic_string());
+    }
+    if (command.recordReplayPath.has_value()) {
+      runArgs.push_back("--record-replay");
+      runArgs.push_back(fs::absolute(*command.recordReplayPath, ec).generic_string());
+    }
+    if (command.timingJsonPath.has_value()) {
+      runArgs.push_back("--timing-json");
+      runArgs.push_back(fs::absolute(*command.timingJsonPath, ec).generic_string());
     }
     if (command.noValidation) runArgs.push_back("--no-validation");
 
@@ -666,16 +698,27 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
     }
     stages.push_back({"build", true, "dotnet build (" + command.config + ") succeeded"});
 
-    // Stage 4: live Vulkan smoke
+    // Stage 4: live Vulkan smoke or deterministic replay
     const fs::path exe = builtExecutablePath(ctx, command.config);
-    const int frames = command.maxFrames.value_or(5);
     const fs::path catalog = cookedDir / "asset_catalog.txt";
+    std::error_code absEc;
     std::vector<std::string> smokeArgs = {
         "--catalog", catalog.generic_string(),
         "--scene-guid", as::toString(ctx.project.entrySceneGuid),
         "--sdk-root", ctx.sdkRoot.generic_string(),
-        "--max-frames", std::to_string(frames),
     };
+    if (command.replayPath.has_value()) {
+      smokeArgs.push_back("--replay");
+      smokeArgs.push_back(fs::absolute(*command.replayPath, absEc).generic_string());
+    }
+    if (command.maxFrames.has_value()) {
+      smokeArgs.push_back("--max-frames");
+      smokeArgs.push_back(std::to_string(*command.maxFrames));
+    }
+    if (command.timingJsonPath.has_value()) {
+      smokeArgs.push_back("--timing-json");
+      smokeArgs.push_back(fs::absolute(*command.timingJsonPath, absEc).generic_string());
+    }
     if (command.noValidation) smokeArgs.push_back("--no-validation");
     const std::vector<std::pair<std::string, std::string>> env = {{"ATLANTIS_SDK_ROOT", ctx.sdkRoot.string()}};
     const auto smokeProc = detail::runChildProcess(exe, smokeArgs, ctx.projectRoot, env, true);
@@ -688,8 +731,10 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
     } else if (hasValidationOrRuntimeError(smokeProc.output)) {
       allOk = false;
       stages.push_back({"smoke", false, "Vulkan validation or runtime error detected in log"});
+    } else if (command.replayPath.has_value()) {
+      stages.push_back({"smoke", true, "replayed " + command.replayPath->filename().generic_string() + " cleanly"});
     } else {
-      stages.push_back({"smoke", true, "ran " + std::to_string(frames) + " frame(s) cleanly"});
+      stages.push_back({"smoke", true, "ran " + std::to_string(command.maxFrames.value_or(5)) + " frame(s) cleanly"});
     }
 
     emitSummary();

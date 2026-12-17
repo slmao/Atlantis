@@ -1,3 +1,4 @@
+using System;
 using System.Numerics;
 using Atlantis.Gameplay;
 
@@ -8,6 +9,21 @@ public interface IWorldView
     bool Exists(EntityGuid entity);
     TransformData GetTransform(EntityGuid entity);
     void SetTransform(EntityGuid entity, TransformData transform);
+
+    // Batched Span accessors (Spec 0207 R1) reduce per-frame P/Invoke crossings from O(N) to O(1).
+    void GetTransforms(ReadOnlySpan<EntityGuid> entities, Span<TransformData> destination)
+    {
+        if (entities.Length != destination.Length)
+            throw new ArgumentException("entities and destination spans must have equal length.");
+        for (int i = 0; i < entities.Length; ++i) destination[i] = GetTransform(entities[i]);
+    }
+
+    void SetTransforms(ReadOnlySpan<EntityGuid> entities, ReadOnlySpan<TransformData> transforms)
+    {
+        if (entities.Length != transforms.Length)
+            throw new ArgumentException("entities and transforms spans must have equal length.");
+        for (int i = 0; i < entities.Length; ++i) SetTransform(entities[i], transforms[i]);
+    }
 }
 
 public interface IInputState
@@ -22,12 +38,23 @@ public interface IInputState
     bool IsWindowFocused { get; }
 }
 
+public interface IInputActions
+{
+    bool IsActionPressed(string actionName);
+    bool WasActionJustPressed(string actionName);
+    bool WasActionJustReleased(string actionName);
+    float ReadAxis1D(string axisName);
+    Vector2 ReadAxis2D(string axisName);
+}
+
 public interface IGameContext
 {
     IWorldView World { get; }
     IInputState Input { get; }
+    IInputActions Actions { get; }
     ulong TickCount { get; }
     double ElapsedFixedTime { get; }
+    float InterpolationAlpha { get; }
     void RequestExit();
     void LogInfo(string message);
     void LogError(string message);
@@ -37,5 +64,7 @@ public interface IGameModule
 {
     void OnStart(IGameContext context);
     void OnFixedTick(IGameContext context, float fixedDeltaTime);
+    // Optional render-rate hook executed after FixedTick steps and before presentation (Spec 0207 R2).
+    void OnUpdate(IGameContext context, float deltaTime) { }
     void OnShutdown(IGameContext context);
 }

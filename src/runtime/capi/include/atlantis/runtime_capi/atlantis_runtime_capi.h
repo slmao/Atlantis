@@ -18,7 +18,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 0u
+#define ATLANTIS_CAPI_VERSION_MINOR 1u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -101,6 +101,10 @@ ATLANTIS_CAPI_API int32_t atlantis_rt_get_entity_transform(const AtlantisRuntime
                                                            AtlantisTransform* out_transform);
 ATLANTIS_CAPI_API int32_t atlantis_rt_set_entity_transform(AtlantisRuntime* rt, const AtlantisGuid* guid,
                                                            const AtlantisTransform* transform);
+ATLANTIS_CAPI_API int32_t atlantis_rt_get_entity_transforms(const AtlantisRuntime* rt, const AtlantisGuid* guids,
+                                                            AtlantisTransform* out_transforms, uint32_t count);
+ATLANTIS_CAPI_API int32_t atlantis_rt_set_entity_transforms(AtlantisRuntime* rt, const AtlantisGuid* guids,
+                                                            const AtlantisTransform* transforms, uint32_t count);
 ATLANTIS_CAPI_API int32_t atlantis_rt_get_entity_world_matrix(const AtlantisRuntime* rt, const AtlantisGuid* guid,
                                                               float out_col_major_16[16]);
 ATLANTIS_CAPI_API int32_t atlantis_rt_set_entity_world_matrix(AtlantisRuntime* rt, const AtlantisGuid* guid,

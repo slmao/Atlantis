@@ -1373,6 +1373,14 @@ gameplay (`IGameModule`, `IGameContext`, `FixedStepLoop`, `GameHost.Run`). All
 enforces zero NuGet across all projects and zero native interop / `unsafe`
 everywhere outside `src/csharp/Atlantis.Engine/Native/` (including
 `Atlantis.Gameplay`, `examples/csharp/`, and `templates/blank_csharp/src/`).
+Since [Spec 0207](../specs/0207-m2a-batched-capi-input-actions-and-replay.md)
+and [ADR 0248](../adr/0248-batched-capi-replay-contract-and-dotnet11-mobile-amendment.md),
+`Atlantis.Engine` also provides zero-allocation batched `IWorldView.GetTransforms`
+/ `SetTransforms` (reusable scratch buffers inside `Native/`), render-rate
+`IGameModule.OnUpdate` + `IGameContext.InterpolationAlpha`, declarative
+`InputActionMap` / `IInputActions` (JSON v1), sparse deterministic
+`atlantis.input_replay/1` recording/playback plus zero-GPU `ReplayRunner`, and
+three-way `atlantis.game_timing/1` frame attribution.
 
 ---
 
@@ -1942,7 +1950,13 @@ three additive hooks (`applyPendingWorldCommands()`, `requestClose()`, and
 `setPlatformEventObserver()`); all C ABI world access routes through
 `RuntimeConnection`, with `atlantis_rt_set_entity_transform()` updating
 `Transform` and `WorldMatrix` atomically per ADR-0050 without altering raw
-`Transform` property semantics (ADR-0102 D4).
+`Transform` property semantics (ADR-0102 D4). Since
+[Spec 0207](../specs/0207-m2a-batched-capi-input-actions-and-replay.md) and
+[ADR 0248](../adr/0248-batched-capi-replay-contract-and-dotnet11-mobile-amendment.md),
+`atlantis_runtime_capi` is additive v1.1 (`1.1.0`) adding atomic batched
+`atlantis_rt_get_entity_transforms()` and `atlantis_rt_set_entity_transforms()`
+(submitting one `7 * count` transaction) with zero changes to
+`Atlantis::RuntimeHost` or `atlantis_runtime.exe`.
 
 ---
 
@@ -1998,5 +2012,9 @@ Tools also owns `atlantis_project_cli_lib` (`Atlantis::ProjectCli`) and the
 Windows executable `atlantis_project` (`src/tools/project_cli/`, linking
 `Atlantis::ProjectModel` only — verified by include scan) providing `create`,
 `build`, `run`, `test`, and `publish` (portable zero-SDK Windows player
-packages with `package_manifest.json` v1). `atlantis.exe` (`src/cli/`) stays
+packages with `package_manifest.json` v1). Since
+[Spec 0207](../specs/0207-m2a-batched-capi-input-actions-and-replay.md),
+`atlantis_project run|test` also forwards `--replay`, `--record-replay`, and
+`--timing-json` to the built game launcher (`--replay` replaces default
+`--frames` in `test`). `atlantis.exe` (`src/cli/`) stays
 strictly unchanged as the `atlantis.remote/1` machine client.

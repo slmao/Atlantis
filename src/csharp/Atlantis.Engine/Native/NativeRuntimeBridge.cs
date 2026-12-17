@@ -1,17 +1,31 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Atlantis.Gameplay;
 
 namespace Atlantis.Engine.Native;
 
-// Quarantined managed wrapper around native AtlantisRuntime handle (ADR 0246 D3).
+// Quarantined managed wrapper around native AtlantisRuntime handle with batch scratch buffers and boundary timing (ADR 0246/0248).
 internal sealed unsafe class NativeRuntimeBridge : IDisposable
 {
     private nint _handle;
+    private NativeGuid[] _guidScratch = Array.Empty<NativeGuid>();
+    private NativeTransform[] _transformScratch = Array.Empty<NativeTransform>();
+    private long _boundaryTicks;
+    private long _boundaryCrossings;
 
     private NativeRuntimeBridge(nint handle) => _handle = handle;
+
+    internal long BoundaryTicks => _boundaryTicks;
+    internal long BoundaryCrossings => _boundaryCrossings;
+
+    internal void ResetTimingCounters()
+    {
+        _boundaryTicks = 0;
+        _boundaryCrossings = 0;
+    }
 
     internal static (uint Major, uint Minor, uint Patch) GetAbiVersion(string? sdkRoot)
     {
@@ -84,16 +98,22 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
 
     internal void ApplyWorldCommands()
     {
+        long t0 = Stopwatch.GetTimestamp();
         int rc = NativeMethods.atlantis_rt_apply_world_commands(_handle);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
         if (rc != (int)NativeResult.Ok)
             throw new InvalidOperationException($"World command application failed ({(NativeResult)rc}): {LastError()}");
     }
 
-    internal void RunFrame()
+    internal long RunFrameTimed()
     {
+        long t0 = Stopwatch.GetTimestamp();
         int rc = NativeMethods.atlantis_rt_run_frame(_handle);
+        long elapsed = Stopwatch.GetTimestamp() - t0;
         if (rc != (int)NativeResult.Ok)
             throw new InvalidOperationException($"Frame execution failed ({(NativeResult)rc}): {LastError()}");
+        return elapsed;
     }
 
     internal void RequestClose()
@@ -104,7 +124,10 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
     internal bool EntityExists(EntityGuid entity)
     {
         var guid = NativeGuid.FromEntity(entity);
+        long t0 = Stopwatch.GetTimestamp();
         int rc = NativeMethods.atlantis_rt_find_entity(_handle, in guid, out byte found);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
         if (rc != (int)NativeResult.Ok)
             throw new InvalidOperationException($"Entity lookup failed ({(NativeResult)rc}): {LastError()}");
         return found != 0;
@@ -114,43 +137,103 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
     {
         var guid = NativeGuid.FromEntity(entity);
         var tr = new NativeTransform { StructSize = (uint)sizeof(NativeTransform) };
+        long t0 = Stopwatch.GetTimestamp();
         int rc = NativeMethods.atlantis_rt_get_entity_transform(_handle, in guid, ref tr);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
         if (rc != (int)NativeResult.Ok)
             throw new KeyNotFoundException($"GetTransform({entity}) failed ({(NativeResult)rc}): {LastError()}");
-        return new TransformData(
-            new Vector3(tr.PosX, tr.PosY, tr.PosZ),
-            new Vector3(tr.EulerX, tr.EulerY, tr.EulerZ),
-            new Vector3(tr.ScaleX, tr.ScaleY, tr.ScaleZ));
+        return ToManaged(in tr);
     }
 
     internal void SetTransform(EntityGuid entity, TransformData transform)
     {
         var guid = NativeGuid.FromEntity(entity);
-        var tr = new NativeTransform
-        {
-            StructSize = (uint)sizeof(NativeTransform),
-            PosX = transform.Position.X,
-            PosY = transform.Position.Y,
-            PosZ = transform.Position.Z,
-            EulerX = transform.EulerAnglesRadians.X,
-            EulerY = transform.EulerAnglesRadians.Y,
-            EulerZ = transform.EulerAnglesRadians.Z,
-            ScaleX = transform.Scale.X,
-            ScaleY = transform.Scale.Y,
-            ScaleZ = transform.Scale.Z,
-        };
+        NativeTransform tr = ToNative(in transform);
+        long t0 = Stopwatch.GetTimestamp();
         int rc = NativeMethods.atlantis_rt_set_entity_transform(_handle, in guid, in tr);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
         if (rc != (int)NativeResult.Ok)
             throw new InvalidOperationException($"SetTransform({entity}) failed ({(NativeResult)rc}): {LastError()}");
     }
 
-    internal NativeInputSnapshot PollInput(bool consumeEdges)
+    internal void GetTransforms(ReadOnlySpan<EntityGuid> entities, Span<TransformData> destination)
+    {
+        if (entities.Length != destination.Length)
+            throw new ArgumentException("entities and destination spans must have equal length.");
+        int count = entities.Length;
+        if (count == 0) return;
+
+        EnsureScratchCapacity(count);
+        uint trSize = (uint)sizeof(NativeTransform);
+        for (int i = 0; i < count; ++i)
+        {
+            _guidScratch[i] = NativeGuid.FromEntity(entities[i]);
+            _transformScratch[i].StructSize = trSize;
+        }
+
+        int rc;
+        long t0 = Stopwatch.GetTimestamp();
+        fixed (NativeGuid* gPtr = _guidScratch)
+        fixed (NativeTransform* tPtr = _transformScratch)
+        {
+            rc = NativeMethods.atlantis_rt_get_entity_transforms(_handle, gPtr, tPtr, (uint)count);
+        }
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+
+        if (rc != (int)NativeResult.Ok)
+            throw new KeyNotFoundException($"GetTransforms(count={count}) failed ({(NativeResult)rc}): {LastError()}");
+        for (int i = 0; i < count; ++i) destination[i] = ToManaged(in _transformScratch[i]);
+    }
+
+    internal void SetTransforms(ReadOnlySpan<EntityGuid> entities, ReadOnlySpan<TransformData> transforms)
+    {
+        if (entities.Length != transforms.Length)
+            throw new ArgumentException("entities and transforms spans must have equal length.");
+        int count = entities.Length;
+        if (count == 0) return;
+
+        EnsureScratchCapacity(count);
+        for (int i = 0; i < count; ++i)
+        {
+            _guidScratch[i] = NativeGuid.FromEntity(entities[i]);
+            _transformScratch[i] = ToNative(in transforms[i]);
+        }
+
+        int rc;
+        long t0 = Stopwatch.GetTimestamp();
+        fixed (NativeGuid* gPtr = _guidScratch)
+        fixed (NativeTransform* tPtr = _transformScratch)
+        {
+            rc = NativeMethods.atlantis_rt_set_entity_transforms(_handle, gPtr, tPtr, (uint)count);
+        }
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"SetTransforms(count={count}) failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal InputSnapshot PollInput(bool consumeEdges)
     {
         var snap = new NativeInputSnapshot { StructSize = (uint)sizeof(NativeInputSnapshot) };
+        long t0 = Stopwatch.GetTimestamp();
         int rc = NativeMethods.atlantis_rt_poll_input(_handle, consumeEdges ? (byte)1 : (byte)0, ref snap);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
         if (rc != (int)NativeResult.Ok)
             throw new InvalidOperationException($"PollInput failed ({(NativeResult)rc}): {LastError()}");
-        return snap;
+        return new InputSnapshot(
+            snap.KeysDown0, snap.KeysDown1,
+            snap.KeysPressed0, snap.KeysPressed1,
+            snap.KeysReleased0, snap.KeysReleased1,
+            new Vector2(snap.PointerX, snap.PointerY),
+            new Vector2(snap.PointerDx, snap.PointerDy),
+            new Vector2(snap.WheelDx, snap.WheelDy),
+            (PointerButton)snap.PointerButtons,
+            snap.WindowFocused != 0);
     }
 
     internal void InjectKey(KeyCode key, bool down)
@@ -168,4 +251,34 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
         _ = NativeMethods.atlantis_rt_shutdown(handle);
         NativeMethods.atlantis_rt_destroy(handle);
     }
+
+    private void EnsureScratchCapacity(int count)
+    {
+        if (_guidScratch.Length < count)
+        {
+            int next = Math.Max(count, Math.Max(16, _guidScratch.Length * 2));
+            _guidScratch = new NativeGuid[next];
+            _transformScratch = new NativeTransform[next];
+        }
+    }
+
+    private static TransformData ToManaged(in NativeTransform tr) =>
+        new(new Vector3(tr.PosX, tr.PosY, tr.PosZ),
+            new Vector3(tr.EulerX, tr.EulerY, tr.EulerZ),
+            new Vector3(tr.ScaleX, tr.ScaleY, tr.ScaleZ));
+
+    private static NativeTransform ToNative(in TransformData t) =>
+        new()
+        {
+            StructSize = (uint)sizeof(NativeTransform),
+            PosX = t.Position.X,
+            PosY = t.Position.Y,
+            PosZ = t.Position.Z,
+            EulerX = t.EulerAnglesRadians.X,
+            EulerY = t.EulerAnglesRadians.Y,
+            EulerZ = t.EulerAnglesRadians.Z,
+            ScaleX = t.Scale.X,
+            ScaleY = t.Scale.Y,
+            ScaleZ = t.Scale.Z,
+        };
 }

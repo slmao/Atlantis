@@ -527,48 +527,122 @@ int32_t atlantis_rt_get_entity_transform(const AtlantisRuntime* rt, const Atlant
 
 int32_t atlantis_rt_set_entity_transform(AtlantisRuntime* rt, const AtlantisGuid* guid,
                                          const AtlantisTransform* transform) {
+  return atlantis_rt_set_entity_transforms(rt, guid, transform, 1u);
+}
+
+int32_t atlantis_rt_get_entity_transforms(const AtlantisRuntime* rt, const AtlantisGuid* guids,
+                                          AtlantisTransform* out_transforms, uint32_t count) {
   clearLastError();
   try {
     if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
-    if (transform == nullptr || transform->struct_size != sizeof(AtlantisTransform)) {
-      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "transform is null or struct_size mismatch");
+    if (count == 0u) return ATLANTIS_RESULT_OK;
+    if (guids == nullptr || out_transforms == nullptr) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "guids or out_transforms is null");
     }
-    if (!finite3(transform->position) || !finite3(transform->euler_radians) || !finite3(transform->scale)) {
-      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "transform contains non-finite values");
-    }
-    auto entity = parseGuidArg(guid);
-    if (entity.isErr()) return entity.error();
-    if (!rt->connection->findEntity(entity.value())) return failWith(ATLANTIS_RESULT_NOT_FOUND, "entity not found");
 
-    const Mat4 mat = composeTrsColumnMajor(*transform);
+    const auto typeId = atlantis::schema::typeId("world::Transform");
+    const auto posField = atlantis::schema::fieldId("world::Transform", "localPosition");
+    const auto rotField = atlantis::schema::fieldId("world::Transform", "localEulerAnglesRadians");
+    const auto scaleField = atlantis::schema::fieldId("world::Transform", "localScale");
+
+    std::vector<AtlantisTransform> staged(count);
+    for (uint32_t i = 0; i < count; ++i) {
+      if (out_transforms[i].struct_size != sizeof(AtlantisTransform)) {
+        return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "out_transforms[" + std::to_string(i) + "] struct_size mismatch");
+      }
+      auto entity = parseGuidArg(&guids[i]);
+      if (entity.isErr()) return entity.error();
+      if (!rt->connection->findEntity(entity.value())) {
+        return failWith(ATLANTIS_RESULT_NOT_FOUND, "entity not found at index " + std::to_string(i));
+      }
+      const auto readVec3 = [&](atlantis::schema::FieldId field, float dst[3]) -> int32_t {
+        const auto res = rt->connection->getProperty({entity.value(), typeId, field});
+        if (res.isErr()) {
+          return failWith(ATLANTIS_RESULT_NOT_FOUND,
+                          "failed to read Transform field: " + std::string(atlantis::world::access::toString(res.error())));
+        }
+        const auto* vec = std::get_if<std::array<float, 3>>(&res.value());
+        if (vec == nullptr) return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unexpected Transform property type");
+        std::memcpy(dst, vec->data(), sizeof(float) * 3);
+        return ATLANTIS_RESULT_OK;
+      };
+      staged[i].struct_size = sizeof(AtlantisTransform);
+      if (int32_t rc = readVec3(posField, staged[i].position); rc != ATLANTIS_RESULT_OK) return rc;
+      if (int32_t rc = readVec3(rotField, staged[i].euler_radians); rc != ATLANTIS_RESULT_OK) return rc;
+      if (int32_t rc = readVec3(scaleField, staged[i].scale); rc != ATLANTIS_RESULT_OK) return rc;
+    }
+    std::memcpy(out_transforms, staged.data(), sizeof(AtlantisTransform) * count);
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_get_entity_transforms");
+  }
+}
+
+int32_t atlantis_rt_set_entity_transforms(AtlantisRuntime* rt, const AtlantisGuid* guids,
+                                          const AtlantisTransform* transforms, uint32_t count) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (count == 0u) return ATLANTIS_RESULT_OK;
+    if (guids == nullptr || transforms == nullptr) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "guids or transforms is null");
+    }
+
     const auto transformType = atlantis::schema::typeId("world::Transform");
     const auto matrixType = atlantis::schema::typeId("world::WorldMatrix");
+    const auto posField = atlantis::schema::fieldId("world::Transform", "localPosition");
+    const auto rotField = atlantis::schema::fieldId("world::Transform", "localEulerAnglesRadians");
+    const auto scaleField = atlantis::schema::fieldId("world::Transform", "localScale");
+    const auto col0Field = atlantis::schema::fieldId("world::WorldMatrix", "column0");
+    const auto col1Field = atlantis::schema::fieldId("world::WorldMatrix", "column1");
+    const auto col2Field = atlantis::schema::fieldId("world::WorldMatrix", "column2");
+    const auto col3Field = atlantis::schema::fieldId("world::WorldMatrix", "column3");
+
+    // Validate all inputs up front so partial failures never submit any World mutation.
+    std::vector<atlantis::asset_system::EntityGuid> entities;
+    entities.reserve(count);
+    for (uint32_t i = 0; i < count; ++i) {
+      if (transforms[i].struct_size != sizeof(AtlantisTransform)) {
+        return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "transforms[" + std::to_string(i) + "] struct_size mismatch");
+      }
+      if (!finite3(transforms[i].position) || !finite3(transforms[i].euler_radians) || !finite3(transforms[i].scale)) {
+        return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "transform contains non-finite values");
+      }
+      auto entity = parseGuidArg(&guids[i]);
+      if (entity.isErr()) return entity.error();
+      if (!rt->connection->findEntity(entity.value())) {
+        return failWith(ATLANTIS_RESULT_NOT_FOUND, "entity not found at index " + std::to_string(i));
+      }
+      entities.push_back(entity.value());
+    }
+
     using atlantis::world::access::Command;
     using atlantis::world::access::SetProperty;
-
     std::vector<Command> tx;
-    tx.reserve(7);
-    tx.emplace_back(SetProperty{{entity.value(), transformType, atlantis::schema::fieldId("world::Transform", "localPosition")},
-                                std::array<float, 3>{transform->position[0], transform->position[1], transform->position[2]}});
-    tx.emplace_back(
-        SetProperty{{entity.value(), transformType, atlantis::schema::fieldId("world::Transform", "localEulerAnglesRadians")},
-                    std::array<float, 3>{transform->euler_radians[0], transform->euler_radians[1], transform->euler_radians[2]}});
-    tx.emplace_back(SetProperty{{entity.value(), transformType, atlantis::schema::fieldId("world::Transform", "localScale")},
-                                std::array<float, 3>{transform->scale[0], transform->scale[1], transform->scale[2]}});
-    tx.emplace_back(SetProperty{{entity.value(), matrixType, atlantis::schema::fieldId("world::WorldMatrix", "column0")},
-                                std::array<float, 4>{mat[0], mat[1], mat[2], mat[3]}});
-    tx.emplace_back(SetProperty{{entity.value(), matrixType, atlantis::schema::fieldId("world::WorldMatrix", "column1")},
-                                std::array<float, 4>{mat[4], mat[5], mat[6], mat[7]}});
-    tx.emplace_back(SetProperty{{entity.value(), matrixType, atlantis::schema::fieldId("world::WorldMatrix", "column2")},
-                                std::array<float, 4>{mat[8], mat[9], mat[10], mat[11]}});
-    tx.emplace_back(SetProperty{{entity.value(), matrixType, atlantis::schema::fieldId("world::WorldMatrix", "column3")},
-                                std::array<float, 4>{mat[12], mat[13], mat[14], mat[15]}});
+    tx.reserve(static_cast<std::size_t>(count) * 7u);
+    for (uint32_t i = 0; i < count; ++i) {
+      const AtlantisTransform& t = transforms[i];
+      const Mat4 mat = composeTrsColumnMajor(t);
+      const auto& entity = entities[i];
+      tx.emplace_back(SetProperty{{entity, transformType, posField},
+                                  std::array<float, 3>{t.position[0], t.position[1], t.position[2]}});
+      tx.emplace_back(SetProperty{{entity, transformType, rotField},
+                                  std::array<float, 3>{t.euler_radians[0], t.euler_radians[1], t.euler_radians[2]}});
+      tx.emplace_back(SetProperty{{entity, transformType, scaleField},
+                                  std::array<float, 3>{t.scale[0], t.scale[1], t.scale[2]}});
+      tx.emplace_back(SetProperty{{entity, matrixType, col0Field}, std::array<float, 4>{mat[0], mat[1], mat[2], mat[3]}});
+      tx.emplace_back(SetProperty{{entity, matrixType, col1Field}, std::array<float, 4>{mat[4], mat[5], mat[6], mat[7]}});
+      tx.emplace_back(SetProperty{{entity, matrixType, col2Field}, std::array<float, 4>{mat[8], mat[9], mat[10], mat[11]}});
+      tx.emplace_back(SetProperty{{entity, matrixType, col3Field}, std::array<float, 4>{mat[12], mat[13], mat[14], mat[15]}});
+    }
     (void)rt->connection->submitTransaction(std::move(tx));
     return ATLANTIS_RESULT_OK;
   } catch (const std::exception& e) {
     return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
   } catch (...) {
-    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_set_entity_transform");
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_set_entity_transforms");
   }
 }
 

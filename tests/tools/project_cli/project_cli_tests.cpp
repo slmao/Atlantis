@@ -90,19 +90,39 @@ TEST_CASE("CLI argument parsing matrix and error cases", "[project_cli]") {
   CHECK(build.value().config == "Release");
   CHECK(parse({"build", "--config", "RelWithDebInfo"}).isErr());
 
-  auto run = parse({"run", "--max-frames", "12", "--remote-port", "0", "--no-validation", "--skip-build"});
+  auto run = parse({"run", "--max-frames", "12", "--remote-port", "0", "--record-replay", "out/rec.jsonl",
+                    "--timing-json", "out/timing.json", "--no-validation", "--skip-build"});
   REQUIRE(run.isOk());
   CHECK(run.value().maxFrames == 12);
   CHECK(run.value().remotePort == std::uint16_t{0});
+  CHECK(run.value().recordReplayPath == fs::path("out/rec.jsonl"));
+  CHECK(run.value().timingJsonPath == fs::path("out/timing.json"));
   CHECK(run.value().noValidation);
   CHECK(run.value().skipBuild);
   CHECK(parse({"run", "--max-frames", "-1"}).isErr());
+  CHECK(parse({"run", "--replay", "a.jsonl", "--record-replay", "b.jsonl"}).isErr());
+
+  auto runReplay = parse({"run", "--replay", "in/rec.jsonl"});
+  REQUIRE(runReplay.isOk());
+  CHECK(runReplay.value().replayPath == fs::path("in/rec.jsonl"));
 
   auto test = parse({"test", "--frames", "8", "--json"});
   REQUIRE(test.isOk());
   CHECK(test.value().maxFrames == 8);
   CHECK(test.value().json);
   CHECK(parse({"test", "--frames", "0"}).isErr());
+  CHECK(parse({"test", "--record-replay", "a.jsonl"}).isErr());
+
+  auto testDefault = parse({"test", "--json"});
+  REQUIRE(testDefault.isOk());
+  CHECK(testDefault.value().maxFrames == 5);
+
+  auto testReplay = parse({"test", "--replay", "in/rec.jsonl", "--timing-json", "out/t.json", "--json"});
+  REQUIRE(testReplay.isOk());
+  CHECK(testReplay.value().replayPath == fs::path("in/rec.jsonl"));
+  CHECK(testReplay.value().timingJsonPath == fs::path("out/t.json"));
+  CHECK_FALSE(testReplay.value().maxFrames.has_value());
+  CHECK(testReplay.value().json);
 
   auto pub = parse({"publish", "--out", "D:/ship", "--self-contained"});
   REQUIRE(pub.isOk());

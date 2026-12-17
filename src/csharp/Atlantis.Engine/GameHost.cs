@@ -1,21 +1,24 @@
 using System;
 using System.Diagnostics;
 using System.IO;
-using System.Numerics;
 using Atlantis.Engine.Native;
 using Atlantis.Gameplay;
 
 namespace Atlantis.Engine;
 
-// Pure-managed local game host driving deterministic FixedTick and guaranteed Vulkan teardown (Spec 0205 R3-R4).
+// Pure-managed local game host driving deterministic FixedTick, render-rate OnUpdate, actions, replay, timing, and guaranteed Vulkan teardown (Specs 0205/0207).
 public static class GameHost
 {
     public const int ExitOk = 0;
     public const int ExitGameplayError = 1;
     public const int ExitInitOrConfigError = 2;
 
-    public static int Run(IGameModule module, GameHostOptions options, TextWriter? errorWriter = null)
+    public static int Run(IGameModule module, GameHostOptions options, TextWriter? errorWriter = null) =>
+        Run(module, options, out _, errorWriter);
+
+    public static int Run(IGameModule module, GameHostOptions options, out FrameTimingSummary timing, TextWriter? errorWriter = null)
     {
+        timing = default;
         TextWriter err = errorWriter ?? Console.Error;
         if (module is null)
         {
@@ -28,10 +31,49 @@ public static class GameHost
             return ExitInitOrConfigError;
         }
 
+        bool hasRecord = !string.IsNullOrWhiteSpace(options.RecordReplayPath);
+        bool hasPlayback = !string.IsNullOrWhiteSpace(options.PlaybackReplayPath);
+        if (hasRecord && hasPlayback)
+        {
+            err.WriteLine("[Atlantis.GameHost] RecordReplayPath and PlaybackReplayPath are mutually exclusive.");
+            return ExitInitOrConfigError;
+        }
+
+        InputActionMap actionMap;
+        try
+        {
+            if (options.InputActions is not null)
+                actionMap = options.InputActions;
+            else if (!string.IsNullOrWhiteSpace(options.InputActionsPath))
+                actionMap = InputActionMap.FromJson(File.ReadAllText(options.InputActionsPath));
+            else
+                actionMap = new InputActionMap();
+        }
+        catch (Exception ex)
+        {
+            err.WriteLine($"[Atlantis.GameHost] Failed to load InputActionMap: {ex.Message}");
+            return ExitInitOrConfigError;
+        }
+
+        InputReplayReader? replayReader = null;
+        if (hasPlayback)
+        {
+            try
+            {
+                replayReader = new InputReplayReader(InputReplay.Load(options.PlaybackReplayPath!));
+            }
+            catch (Exception ex)
+            {
+                err.WriteLine($"[Atlantis.GameHost] Failed to load replay '{options.PlaybackReplayPath}': {ex.Message}");
+                return ExitInitOrConfigError;
+            }
+        }
+
         FixedStepLoop loop;
         try
         {
-            loop = new FixedStepLoop(options.FixedDeltaTime, options.MaxFrameDelta, options.MaxFixedStepsPerFrame);
+            float fixedDt = replayReader is not null ? replayReader.FixedDeltaTime : options.FixedDeltaTime;
+            loop = new FixedStepLoop(fixedDt, options.MaxFrameDelta, options.MaxFixedStepsPerFrame);
         }
         catch (Exception ex)
         {
@@ -62,56 +104,113 @@ public static class GameHost
             return ExitInitOrConfigError;
         }
 
-        var input = new LiveInputState();
+        if (replayReader is not null && replayReader.SceneGuid != options.SceneGuid)
+        {
+            NativeRuntimeBridge.Log(
+                NativeLogLevel.Warn,
+                $"[Atlantis.GameHost] Replay sceneGuid {replayReader.SceneGuid} differs from active sceneGuid {options.SceneGuid}.");
+        }
+
+        var input = new ReplayRunner.SnapshotInputState();
+        IInputActions actions = actionMap.CreateEvaluator(input);
         var world = new LiveWorldView(bridge);
-        var context = new LiveGameContext(bridge, world, input, loop);
+        var context = new LiveGameContext(bridge, world, input, actions, loop);
+        InputReplayWriter? replayWriter = hasRecord ? new InputReplayWriter(options.SceneGuid, loop.FixedDeltaTime) : null;
+
         int exitCode = ExitOk;
         bool started = false;
         bool inShutdown = false;
+        ulong framesRun = 0;
+        long managedTickTicks = 0;
+        long managedUpdateTicks = 0;
+        long nativeFrameTicks = 0;
+        long loopAllocatedBytes = 0;
 
         try
         {
             started = true;
-            ExecutePhase("OnStart", () =>
+            try
             {
-                input.Update(bridge.PollInput(consumeEdges: false));
+                InputSnapshot initialSnap = replayReader is not null
+                    ? InputSnapshot.Empty
+                    : bridge.PollInput(consumeEdges: false);
+                input.Update(in initialSnap);
                 module.OnStart(context);
                 bridge.ApplyWorldCommands();
-            }, err, ref exitCode);
+            }
+            catch (Exception ex)
+            {
+                ReportException("OnStart", ex, err);
+                exitCode = ExitGameplayError;
+            }
 
-            var clock = Stopwatch.StartNew();
-            double previousSeconds = clock.Elapsed.TotalSeconds;
-            int framesRun = 0;
+            bridge.ResetTimingCounters();
+            long allocBeforeLoop = GC.GetTotalAllocatedBytes(false);
+            long previousTimestamp = Stopwatch.GetTimestamp();
+            double invFreq = 1.0 / Stopwatch.Frequency;
+            ulong playbackTick = 0;
 
             while (exitCode == ExitOk && !context.ExitRequested && bridge.ShouldContinue)
             {
-                if (options.MaxFrames.HasValue && framesRun >= options.MaxFrames.Value)
+                if (options.MaxFrames.HasValue && (options.MaxFrames.Value <= 0 || framesRun >= (ulong)options.MaxFrames.Value))
                 {
                     bridge.RequestClose();
                     break;
                 }
 
-                double nowSeconds = clock.Elapsed.TotalSeconds;
-                double deltaSeconds = nowSeconds - previousSeconds;
-                previousSeconds = nowSeconds;
-
-                int steps = loop.Advance(deltaSeconds);
-                if (framesRun == 0 && steps == 0)
+                if (replayReader is not null)
                 {
-                    // Guarantee at least one initial tick on frame 0 so deterministic short runs execute OnFixedTick.
-                    steps = 1;
-                }
-
-                for (int step = 0; step < steps && exitCode == ExitOk && !context.ExitRequested; ++step)
-                {
-                    int currentStep = step;
-                    ExecutePhase("OnFixedTick", () =>
+                    if (playbackTick >= replayReader.TickCount)
                     {
-                        input.Update(bridge.PollInput(consumeEdges: currentStep == 0));
-                        module.OnFixedTick(context, loop.FixedDeltaTime);
-                        loop.RecordCompletedTick();
-                        bridge.ApplyWorldCommands();
-                    }, err, ref exitCode);
+                        bridge.RequestClose();
+                        break;
+                    }
+
+                    ulong currentTick = playbackTick++;
+                    InputSnapshot snap = replayReader.SampleTick(currentTick);
+                    context.SetInterpolationAlpha(0.0f);
+
+                    RunFixedTickPhase(module, context, bridge, input, loop, in snap, ref managedTickTicks, err, ref exitCode);
+                    if (exitCode != ExitOk || context.ExitRequested)
+                    {
+                        bridge.RequestClose();
+                        break;
+                    }
+
+                    RunUpdatePhase(module, context, bridge, loop.FixedDeltaTime, ref managedUpdateTicks, err, ref exitCode);
+                }
+                else
+                {
+                    long nowTimestamp = Stopwatch.GetTimestamp();
+                    double deltaSeconds = (nowTimestamp - previousTimestamp) * invFreq;
+                    previousTimestamp = nowTimestamp;
+                    double clampedDelta = (double.IsFinite(deltaSeconds) && deltaSeconds > 0.0)
+                        ? Math.Min(deltaSeconds, loop.MaxFrameDelta)
+                        : 0.0;
+
+                    int steps = loop.Advance(clampedDelta);
+                    if (framesRun == 0 && steps == 0)
+                    {
+                        // Guarantee at least one initial tick on frame 0 so deterministic short runs execute OnFixedTick.
+                        steps = 1;
+                    }
+
+                    for (int step = 0; step < steps && exitCode == ExitOk && !context.ExitRequested; ++step)
+                    {
+                        ulong tickIndex = loop.TickCount;
+                        RunLiveFixedTickPhase(module, context, bridge, input, loop, replayWriter, tickIndex, step == 0,
+                            ref managedTickTicks, err, ref exitCode);
+                    }
+
+                    if (exitCode != ExitOk || context.ExitRequested)
+                    {
+                        bridge.RequestClose();
+                        break;
+                    }
+
+                    float alpha = Math.Clamp((float)(loop.Accumulator / loop.FixedDeltaTime), 0.0f, 0.999999f);
+                    context.SetInterpolationAlpha(alpha);
+                    RunUpdatePhase(module, context, bridge, (float)clampedDelta, ref managedUpdateTicks, err, ref exitCode);
                 }
 
                 if (exitCode != ExitOk || context.ExitRequested)
@@ -121,12 +220,34 @@ public static class GameHost
                 }
 
                 if (!bridge.ShouldContinue) break;
-                bridge.RunFrame();
+                try
+                {
+                    nativeFrameTicks += bridge.RunFrameTimed();
+                }
+                catch (Exception ex)
+                {
+                    ReportException("RunFrame", ex, err);
+                    exitCode = ExitGameplayError;
+                    break;
+                }
                 framesRun++;
             }
+
+            loopAllocatedBytes = Math.Max(0L, GC.GetTotalAllocatedBytes(false) - allocBeforeLoop);
         }
         finally
         {
+            double ticksToMs = 1000.0 / Stopwatch.Frequency;
+            timing = new FrameTimingSummary(
+                Frames: framesRun,
+                FixedTicks: loop.TickCount,
+                ManagedTickMs: managedTickTicks * ticksToMs,
+                ManagedUpdateMs: managedUpdateTicks * ticksToMs,
+                BoundaryMs: bridge.BoundaryTicks * ticksToMs,
+                BoundaryCrossings: bridge.BoundaryCrossings,
+                NativeFrameMs: nativeFrameTicks * ticksToMs,
+                TotalAllocatedBytes: loopAllocatedBytes);
+
             if (started && !inShutdown)
             {
                 inShutdown = true;
@@ -140,6 +261,33 @@ public static class GameHost
                     if (exitCode == ExitOk) exitCode = ExitGameplayError;
                 }
             }
+
+            if (exitCode == ExitOk && replayWriter is not null && hasRecord)
+            {
+                try
+                {
+                    replayWriter.Build().Save(options.RecordReplayPath!);
+                }
+                catch (Exception ex)
+                {
+                    ReportException("SaveReplay", ex, err);
+                    exitCode = ExitGameplayError;
+                }
+            }
+
+            if (exitCode == ExitOk && !string.IsNullOrWhiteSpace(options.TimingReportPath))
+            {
+                try
+                {
+                    timing.Save(options.TimingReportPath!);
+                }
+                catch (Exception ex)
+                {
+                    ReportException("SaveTiming", ex, err);
+                    exitCode = ExitGameplayError;
+                }
+            }
+
             // Unconditional native shutdown + destroy ensures Vulkan Validation Layers stay leak-free.
             bridge.Dispose();
         }
@@ -147,16 +295,77 @@ public static class GameHost
         return exitCode;
     }
 
-    private static void ExecutePhase(string phase, Action action, TextWriter err, ref int exitCode)
+    private static void RunFixedTickPhase(
+        IGameModule module, LiveGameContext context, NativeRuntimeBridge bridge,
+        ReplayRunner.SnapshotInputState input, FixedStepLoop loop, in InputSnapshot snap,
+        ref long managedTicks, TextWriter err, ref int exitCode)
     {
+        long boundaryBefore = bridge.BoundaryTicks;
+        long t0 = Stopwatch.GetTimestamp();
         try
         {
-            action();
+            input.Update(in snap);
+            module.OnFixedTick(context, loop.FixedDeltaTime);
+            loop.RecordCompletedTick();
+            bridge.ApplyWorldCommands();
         }
         catch (Exception ex)
         {
-            ReportException(phase, ex, err);
+            ReportException("OnFixedTick", ex, err);
             exitCode = ExitGameplayError;
+        }
+        finally
+        {
+            managedTicks += Math.Max(0L, (Stopwatch.GetTimestamp() - t0) - (bridge.BoundaryTicks - boundaryBefore));
+        }
+    }
+
+    private static void RunLiveFixedTickPhase(
+        IGameModule module, LiveGameContext context, NativeRuntimeBridge bridge,
+        ReplayRunner.SnapshotInputState input, FixedStepLoop loop, InputReplayWriter? replayWriter,
+        ulong tickIndex, bool consumeEdges, ref long managedTicks, TextWriter err, ref int exitCode)
+    {
+        long boundaryBefore = bridge.BoundaryTicks;
+        long t0 = Stopwatch.GetTimestamp();
+        try
+        {
+            InputSnapshot snap = bridge.PollInput(consumeEdges);
+            replayWriter?.RecordTick(tickIndex, in snap);
+            input.Update(in snap);
+            module.OnFixedTick(context, loop.FixedDeltaTime);
+            loop.RecordCompletedTick();
+            bridge.ApplyWorldCommands();
+        }
+        catch (Exception ex)
+        {
+            ReportException("OnFixedTick", ex, err);
+            exitCode = ExitGameplayError;
+        }
+        finally
+        {
+            managedTicks += Math.Max(0L, (Stopwatch.GetTimestamp() - t0) - (bridge.BoundaryTicks - boundaryBefore));
+        }
+    }
+
+    private static void RunUpdatePhase(
+        IGameModule module, LiveGameContext context, NativeRuntimeBridge bridge, float deltaTime,
+        ref long managedTicks, TextWriter err, ref int exitCode)
+    {
+        long boundaryBefore = bridge.BoundaryTicks;
+        long t0 = Stopwatch.GetTimestamp();
+        try
+        {
+            module.OnUpdate(context, deltaTime);
+            bridge.ApplyWorldCommands();
+        }
+        catch (Exception ex)
+        {
+            ReportException("OnUpdate", ex, err);
+            exitCode = ExitGameplayError;
+        }
+        finally
+        {
+            managedTicks += Math.Max(0L, (Stopwatch.GetTimestamp() - t0) - (bridge.BoundaryTicks - boundaryBefore));
         }
     }
 
@@ -174,29 +383,8 @@ public static class GameHost
         public bool Exists(EntityGuid entity) => _bridge.EntityExists(entity);
         public TransformData GetTransform(EntityGuid entity) => _bridge.GetTransform(entity);
         public void SetTransform(EntityGuid entity, TransformData transform) => _bridge.SetTransform(entity, transform);
-    }
-
-    private sealed class LiveInputState : IInputState
-    {
-        private NativeInputSnapshot _snap;
-
-        public void Update(NativeInputSnapshot snap) => _snap = snap;
-
-        public bool IsKeyDown(KeyCode key) => HasBit(_snap.KeysDown0, _snap.KeysDown1, key);
-        public bool WasKeyPressed(KeyCode key) => HasBit(_snap.KeysPressed0, _snap.KeysPressed1, key);
-        public bool WasKeyReleased(KeyCode key) => HasBit(_snap.KeysReleased0, _snap.KeysReleased1, key);
-        public Vector2 PointerPosition => new(_snap.PointerX, _snap.PointerY);
-        public Vector2 PointerDelta => new(_snap.PointerDx, _snap.PointerDy);
-        public Vector2 WheelDelta => new(_snap.WheelDx, _snap.WheelDy);
-        public bool IsPointerDown(PointerButton button) => ((PointerButton)_snap.PointerButtons & button) != 0;
-        public bool IsWindowFocused => _snap.WindowFocused != 0;
-
-        private static bool HasBit(ulong low, ulong high, KeyCode key)
-        {
-            int idx = (int)key;
-            if ((uint)idx >= 128u) return false;
-            return idx < 64 ? (low & (1UL << idx)) != 0 : (high & (1UL << (idx - 64))) != 0;
-        }
+        public void GetTransforms(ReadOnlySpan<EntityGuid> entities, Span<TransformData> destination) => _bridge.GetTransforms(entities, destination);
+        public void SetTransforms(ReadOnlySpan<EntityGuid> entities, ReadOnlySpan<TransformData> transforms) => _bridge.SetTransforms(entities, transforms);
     }
 
     private sealed class LiveGameContext : IGameContext
@@ -204,19 +392,24 @@ public static class GameHost
         private readonly NativeRuntimeBridge _bridge;
         private readonly FixedStepLoop _loop;
 
-        public LiveGameContext(NativeRuntimeBridge bridge, IWorldView world, IInputState input, FixedStepLoop loop)
+        public LiveGameContext(NativeRuntimeBridge bridge, IWorldView world, IInputState input, IInputActions actions, FixedStepLoop loop)
         {
             _bridge = bridge;
             World = world;
             Input = input;
+            Actions = actions;
             _loop = loop;
         }
 
         public bool ExitRequested { get; private set; }
         public IWorldView World { get; }
         public IInputState Input { get; }
+        public IInputActions Actions { get; }
         public ulong TickCount => _loop.TickCount;
         public double ElapsedFixedTime => _loop.ElapsedFixedTime;
+        public float InterpolationAlpha { get; private set; }
+
+        internal void SetInterpolationAlpha(float alpha) => InterpolationAlpha = alpha;
 
         public void RequestExit()
         {

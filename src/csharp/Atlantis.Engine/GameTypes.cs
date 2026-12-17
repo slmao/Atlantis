@@ -50,6 +50,57 @@ public readonly record struct TransformData(Vector3 Position, Vector3 EulerAngle
     public static readonly TransformData Identity = new(Vector3.Zero, Vector3.Zero, Vector3.One);
 }
 
+// Pure-managed per-tick input snapshot shared by live polling, recording, and headless replay (Spec 0207 R4).
+public readonly record struct InputSnapshot(
+    ulong KeysDown0,
+    ulong KeysDown1,
+    ulong KeysPressed0,
+    ulong KeysPressed1,
+    ulong KeysReleased0,
+    ulong KeysReleased1,
+    Vector2 PointerPosition,
+    Vector2 PointerDelta,
+    Vector2 WheelDelta,
+    PointerButton PointerButtons,
+    bool WindowFocused)
+{
+    public static readonly InputSnapshot Empty = new(0, 0, 0, 0, 0, 0, Vector2.Zero, Vector2.Zero, Vector2.Zero, PointerButton.None, true);
+
+    public bool IsKeyDown(KeyCode key) => HasBit(KeysDown0, KeysDown1, key);
+    public bool WasKeyPressed(KeyCode key) => HasBit(KeysPressed0, KeysPressed1, key);
+    public bool WasKeyReleased(KeyCode key) => HasBit(KeysReleased0, KeysReleased1, key);
+    public bool IsPointerDown(PointerButton button) => (PointerButtons & button) != 0;
+
+    public bool HasTransientDeltas =>
+        KeysPressed0 != 0 || KeysPressed1 != 0 || KeysReleased0 != 0 || KeysReleased1 != 0 ||
+        PointerDelta != Vector2.Zero || WheelDelta != Vector2.Zero;
+
+    public static InputSnapshot WithKeys(ReadOnlySpan<KeyCode> down, ReadOnlySpan<KeyCode> pressed = default,
+                                         ReadOnlySpan<KeyCode> released = default, bool focused = true)
+    {
+        ulong d0 = 0, d1 = 0, p0 = 0, p1 = 0, r0 = 0, r1 = 0;
+        foreach (KeyCode k in down) SetBit(ref d0, ref d1, k);
+        foreach (KeyCode k in pressed) SetBit(ref p0, ref p1, k);
+        foreach (KeyCode k in released) SetBit(ref r0, ref r1, k);
+        return new InputSnapshot(d0, d1, p0, p1, r0, r1, Vector2.Zero, Vector2.Zero, Vector2.Zero, PointerButton.None, focused);
+    }
+
+    private static bool HasBit(ulong low, ulong high, KeyCode key)
+    {
+        int idx = (int)key;
+        if ((uint)idx >= 128u) return false;
+        return idx < 64 ? (low & (1UL << idx)) != 0 : (high & (1UL << (idx - 64))) != 0;
+    }
+
+    private static void SetBit(ref ulong low, ref ulong high, KeyCode key)
+    {
+        int idx = (int)key;
+        if ((uint)idx >= 128u) return;
+        if (idx < 64) low |= 1UL << idx;
+        else high |= 1UL << (idx - 64);
+    }
+}
+
 public sealed class GameHostOptions
 {
     public string ApplicationName { get; set; } = "Atlantis Game";
@@ -67,4 +118,9 @@ public sealed class GameHostOptions
     public string? SessionFilePath { get; set; }
     public bool EnableValidationLayers { get; set; } = true;
     public int? MaxFrames { get; set; }
+    public InputActionMap? InputActions { get; set; }
+    public string? InputActionsPath { get; set; }
+    public string? RecordReplayPath { get; set; }
+    public string? PlaybackReplayPath { get; set; }
+    public string? TimingReportPath { get; set; }
 }
