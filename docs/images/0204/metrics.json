@@ -1,0 +1,424 @@
+{
+  "01": {
+    "frameId": 53,
+    "passes": {
+      "shadow": [
+        2722,
+        6838,
+        1030
+      ],
+      "OpaqueRecords": [
+        6855,
+        9587,
+        633
+      ],
+      "ao_camera_depth": [
+        9600,
+        11956,
+        590
+      ],
+      "ao_evaluate": [
+        11970,
+        11970,
+        1
+      ],
+      "ao_resolve": [
+        11984,
+        11984,
+        1
+      ],
+      "DeferredResolve": [
+        12002,
+        12002,
+        1
+      ],
+      "ssgi_trace": [
+        12016,
+        12016,
+        1
+      ],
+      "ssgi_diffuse_composition": [
+        12030,
+        12030,
+        1
+      ],
+      "taa_resolve": [
+        12044,
+        12044,
+        1
+      ],
+      "output_transform": [
+        12058,
+        12058,
+        1
+      ]
+    },
+    "shader": "a1230ff200032e7e844323346d9392c9bb0a5d0e78be6d62f9cf6a646bd45ba9",
+    "passCountsUnchanged": true,
+    "fixedInputs": {
+      "surface": "966098d4cb640eafbdaebc4daf35ef82526800f3777c94e0ba59b96970969ac5",
+      "normal": "832bca92cdc6443b15080e0c6335a7c8e3f8d84e580e4dcb569ac59babdacb09",
+      "payload": "279cdafdb96066e1454078f8bba22674ce4b476efe6af02a9ecc56717c1a455d",
+      "depth": "8f8d5813ddafaeb9d6675c636b4f7f747579a4e27a1e12906e7f50ab42ea5471",
+      "map": "13fc06626a641d1461a5d489ff3dd78ce3ba9b794a25a685be625a7c453a7856"
+    },
+    "display": [
+      21.786487911522634,
+      21.418859792952674
+    ],
+    "edge": [
+      25.586501935569093,
+      22.531632759586767
+    ],
+    "hdr": [
+      4.324650455685853,
+      4.161167010774837
+    ],
+    "samples": [
+      666088,
+      156457
+    ],
+    "controls": {},
+    "vis": [
+      0.03800437197631492,
+      0.032239866565465326
+    ],
+    "direct": [
+      2.816577374166564,
+      2.5402202012478097
+    ],
+    "blocked": [
+      {
+        "missed": 7907,
+        "extra": 7219
+      },
+      {
+        "missed": 7523,
+        "extra": 6579
+      }
+    ],
+    "stable": [
+      287851,
+      3,
+      0
+    ],
+    "modelError": 0.00035321712493896484,
+    "lossChangeMax": 4.0,
+    "limited": {
+      "n": 133711,
+      "vis": [
+        0.019961189498139655,
+        0.01680495156468139
+      ],
+      "display": [
+        13.663505620330413,
+        13.146834092433183
+      ]
+    }
+  },
+  "02": {
+    "frameId": 57,
+    "passes": {
+      "shadow": [
+        2804,
+        6920,
+        1030
+      ],
+      "OpaqueRecords": [
+        6937,
+        8783,
+        416
+      ],
+      "ao_camera_depth": [
+        8796,
+        10408,
+        404
+      ],
+      "ao_evaluate": [
+        10422,
+        10422,
+        1
+      ],
+      "ao_resolve": [
+        10436,
+        10436,
+        1
+      ],
+      "DeferredResolve": [
+        10454,
+        10454,
+        1
+      ],
+      "ssgi_trace": [
+        10468,
+        10468,
+        1
+      ],
+      "ssgi_diffuse_composition": [
+        10482,
+        10482,
+        1
+      ],
+      "taa_resolve": [
+        10496,
+        10496,
+        1
+      ],
+      "output_transform": [
+        10510,
+        10510,
+        1
+      ]
+    },
+    "shader": "a1230ff200032e7e844323346d9392c9bb0a5d0e78be6d62f9cf6a646bd45ba9",
+    "passCountsUnchanged": true,
+    "fixedInputs": {
+      "surface": "2f8bb20467f6fc814f002248fdbc791f9c34f52b5be48fb68742b529eb4cb672",
+      "normal": "58ea868271baca20f1da28e714d6913a7d244b1cca8770ff5fc66746e4ef85b0",
+      "payload": "4018af4d3a12a250c26624e9530ad3cf32d65e564ca6d249c45b5514fef8db95",
+      "depth": "88ab08583a38c116b37cfacac3a515d84993b1c449183559cdb7439b4cc58c5d",
+      "map": "13fc06626a641d1461a5d489ff3dd78ce3ba9b794a25a685be625a7c453a7856"
+    },
+    "display": [
+      24.856330536265432,
+      24.656129436728396
+    ],
+    "edge": [
+      32.389892863810005,
+      30.532930832730038
+    ],
+    "hdr": [
+      5.863584700370278,
+      5.801927450300386
+    ],
+    "samples": [
+      355483,
+      73209
+    ],
+    "controls": {
+      "paint": {
+        "hdr": {
+          "n": 1,
+          "max": 3.0517578125e-05
+        },
+        "gi": {
+          "n": 1,
+          "max": 3.0517578125e-05
+        },
+        "final": {
+          "n": 2,
+          "max": 1.0
+        }
+      },
+      "menu": {
+        "hdr": {
+          "n": 0,
+          "max": 0.0
+        },
+        "gi": {
+          "n": 0,
+          "max": 0.0
+        },
+        "final": {
+          "n": 0,
+          "max": 0.0
+        }
+      },
+      "sunny": {
+        "hdr": {
+          "n": 0,
+          "max": 0.0
+        },
+        "gi": {
+          "n": 0,
+          "max": 0.0
+        },
+        "final": {
+          "n": 2,
+          "max": 1.0
+        }
+      },
+      "p1": {
+        "hdr": {
+          "n": 0,
+          "max": 0.0
+        },
+        "gi": {
+          "n": 0,
+          "max": 0.0
+        },
+        "final": {
+          "n": 0,
+          "max": 0.0
+        }
+      },
+      "p2": {
+        "hdr": {
+          "n": 0,
+          "max": 0.0
+        },
+        "gi": {
+          "n": 0,
+          "max": 0.0
+        },
+        "final": {
+          "n": 0,
+          "max": 0.0
+        }
+      }
+    },
+    "vis": [
+      0.03670259609964089,
+      0.03415540388568346
+    ],
+    "direct": [
+      4.467075751851117,
+      4.327636073194973
+    ],
+    "blocked": [
+      {
+        "missed": 6728,
+        "extra": 2522
+      },
+      {
+        "missed": 6498,
+        "extra": 2281
+      }
+    ],
+    "stable": [
+      204819,
+      468,
+      0
+    ],
+    "modelError": 0.0003743171691894531,
+    "lossChangeMax": 29.0,
+    "limited": {
+      "n": 126155,
+      "vis": [
+        0.01520353375042016,
+        0.013505258081270658
+      ],
+      "display": [
+        19.538609911088212,
+        19.22348698030201
+      ]
+    }
+  },
+  "03": {
+    "frameId": 45,
+    "passes": {
+      "shadow": [
+        2667,
+        6783,
+        1030
+      ],
+      "OpaqueRecords": [
+        6800,
+        8246,
+        321
+      ],
+      "ao_camera_depth": [
+        8259,
+        9395,
+        285
+      ],
+      "ao_evaluate": [
+        9409,
+        9409,
+        1
+      ],
+      "ao_resolve": [
+        9423,
+        9423,
+        1
+      ],
+      "DeferredResolve": [
+        9441,
+        9441,
+        1
+      ],
+      "ssgi_trace": [
+        9455,
+        9455,
+        1
+      ],
+      "ssgi_diffuse_composition": [
+        9469,
+        9469,
+        1
+      ],
+      "taa_resolve": [
+        9483,
+        9483,
+        1
+      ],
+      "output_transform": [
+        9497,
+        9497,
+        1
+      ]
+    },
+    "shader": "a1230ff200032e7e844323346d9392c9bb0a5d0e78be6d62f9cf6a646bd45ba9",
+    "passCountsUnchanged": true,
+    "fixedInputs": {
+      "surface": "5b62e957515f25852fd0a62b81c5ca48838e6ef95039e1469bcd18b3daa408a9",
+      "normal": "1629cbf2bbc0804b6d5bfcc01707a33e0ac6d1f6cdd258d5ffb11dd0021ec520",
+      "payload": "a6b2e182b077f702e9f4c8eea2dfc9443fd29a104e1fe13fa8a3ca1df9400524",
+      "depth": "cfd20103ae6a8ab306f00178be0711afafcfa5cd81f89bb5aa013bb41fbeae17",
+      "map": "13fc06626a641d1461a5d489ff3dd78ce3ba9b794a25a685be625a7c453a7856"
+    },
+    "display": [
+      22.804651491769548,
+      22.48633069701646
+    ],
+    "edge": [
+      31.55752356987631,
+      28.431724971814187
+    ],
+    "hdr": [
+      5.947183338253912,
+      5.841943684778258
+    ],
+    "samples": [
+      362401,
+      61201
+    ],
+    "controls": {},
+    "vis": [
+      0.03909675009072909,
+      0.03609161143324489
+    ],
+    "direct": [
+      5.753829040484758,
+      5.639027317393271
+    ],
+    "blocked": [
+      {
+        "missed": 6386,
+        "extra": 3862
+      },
+      {
+        "missed": 6196,
+        "extra": 3468
+      }
+    ],
+    "stable": [
+      241733,
+      1,
+      0
+    ],
+    "modelError": 0.00016748905181884766,
+    "lossChangeMax": 0.0,
+    "limited": {
+      "n": 203193,
+      "vis": [
+        0.029116083146911224,
+        0.02524516427448168
+      ],
+      "display": [
+        20.743358941170875,
+        19.976209810377327
+      ]
+    }
+  }
+}
