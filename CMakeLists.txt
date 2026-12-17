@@ -162,6 +162,7 @@ if(NOT ANDROID)
   # Plan 0057 P3 (ADR-0111 D1): the schema-to-C++ binding generator, host-only.
   add_subdirectory(src/tools/sdk_codegen)
   add_subdirectory(src/tools/project_model)
+  add_subdirectory(src/tools/project_cli)
   # Plan 0058 P7 (ADR-0113): .NET discovery and the Atlantis C# SDK -- a
   # managed client library, not a C++ module; nothing native links it.
   # Host-only: Android never declares a C# target.
@@ -256,6 +257,7 @@ if(ATLANTIS_BUILD_TESTS)
   add_subdirectory(tests/tools/sdk_codegen)
   if(NOT ANDROID)
     add_subdirectory(tests/tools/project_model)
+    add_subdirectory(tests/tools/project_cli)
   endif()
   # Plan 0058 (Spec 0058): the atlantis.remote/1 conformance vectors (no
   # .NET), and -- when the .NET SDK is found -- the C# SDK's own tests.

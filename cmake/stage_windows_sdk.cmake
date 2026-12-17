@@ -1,7 +1,7 @@
 # Stages a relocatable Windows x64 Atlantis SDK directory and emits sdk_manifest.json (Spec 0203).
 foreach(req IN ITEMS DIST_ROOT ENGINE_VERSION GIT_COMMIT BUILD_CONFIG DOTNET_SDK
                      SHADER_MANIFEST RUNTIME_EXE RUNTIME_CAPI_DLL CLI_EXE COOKER_EXE IMPORTER_EXE DOCTOR_EXE
-                     MINIMAL_CUBE MINIMAL_CUBE_META DEFAULT_ENV DEFAULT_ENV_META
+                     PROJECT_CLI_EXE MINIMAL_CUBE MINIMAL_CUBE_META DEFAULT_ENV DEFAULT_ENV_META
                      GAMEPLAY_DLL ENGINE_DLL SDK_PROPS TEMPLATE_DIR)
   if(NOT DEFINED ${req} OR "${${req}}" STREQUAL "")
     message(FATAL_ERROR "stage_windows_sdk.cmake: missing required variable ${req}")
@@ -18,6 +18,7 @@ file(COPY_FILE "${CLI_EXE}" "${DIST_ROOT}/bin/atlantis.exe")
 file(COPY_FILE "${COOKER_EXE}" "${DIST_ROOT}/bin/atlantis_asset_cooker.exe")
 file(COPY_FILE "${IMPORTER_EXE}" "${DIST_ROOT}/bin/atlantis_gltf_importer.exe")
 file(COPY_FILE "${DOCTOR_EXE}" "${DIST_ROOT}/bin/atlantis_doctor.exe")
+file(COPY_FILE "${PROJECT_CLI_EXE}" "${DIST_ROOT}/bin/atlantis_project.exe")
 
 set(_editor_json "null")
 if(DEFINED EDITOR_DIR AND NOT "${EDITOR_DIR}" STREQUAL "" AND EXISTS "${EDITOR_DIR}/Atlantis.Editor.exe")
@@ -73,6 +74,7 @@ string(CONCAT _manifest_content "{\n"
   "    \"assetCooker\": \"bin/atlantis_asset_cooker.exe\",\n"
   "    \"gltfImporter\": \"bin/atlantis_gltf_importer.exe\",\n"
   "    \"doctor\": \"bin/atlantis_doctor.exe\",\n"
+  "    \"projectCli\": \"bin/atlantis_project.exe\",\n"
   "    \"editor\": ${_editor_json}\n"
   "  },\n"
   "  \"assets\": {\n"

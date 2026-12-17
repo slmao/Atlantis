@@ -1991,3 +1991,12 @@ ShaderSystem only — verified by include scan) for parsing and validating
 compatibility, plus the Windows-only `atlantis_doctor` prerequisite checker
 (dynamically probing `vulkan-1.dll`, `.NET 10`, SDK integrity, and project
 compatibility). No runtime or rendering module depends on it.
+
+Since [Spec 0206](../specs/0206-project-build-test-publish-cli.md) and
+[ADR 0247](../adr/0247-project-workflow-cli-boundary-and-package-layout.md),
+Tools also owns `atlantis_project_cli_lib` (`Atlantis::ProjectCli`) and the
+Windows executable `atlantis_project` (`src/tools/project_cli/`, linking
+`Atlantis::ProjectModel` only — verified by include scan) providing `create`,
+`build`, `run`, `test`, and `publish` (portable zero-SDK Windows player
+packages with `package_manifest.json` v1). `atlantis.exe` (`src/cli/`) stays
+strictly unchanged as the `atlantis.remote/1` machine client.

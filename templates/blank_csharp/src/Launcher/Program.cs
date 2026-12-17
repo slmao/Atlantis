@@ -93,6 +93,11 @@ public static class Program
 
     private static string? FindProjectRoot()
     {
+        if (File.Exists(Path.Combine(AppContext.BaseDirectory, "package_manifest.json")) &&
+            File.Exists(Path.Combine(AppContext.BaseDirectory, "atlantis.project.json")))
+        {
+            return AppContext.BaseDirectory;
+        }
         foreach (string start in new[] { Environment.CurrentDirectory, AppContext.BaseDirectory })
         {
             DirectoryInfo? dir = new(start);
@@ -118,7 +123,9 @@ public static class Program
         {
             options.SceneGuid = sceneGuid;
         }
-        string cookedCatalog = Path.Combine(projectRoot, ".atlantis", "cooked", "asset_catalog.txt");
-        if (File.Exists(cookedCatalog)) options.CatalogPath = cookedCatalog;
+        string packagedCatalog = Path.Combine(projectRoot, "cooked", "asset_catalog.txt");
+        string devCatalog = Path.Combine(projectRoot, ".atlantis", "cooked", "asset_catalog.txt");
+        if (File.Exists(packagedCatalog)) options.CatalogPath = packagedCatalog;
+        else if (File.Exists(devCatalog)) options.CatalogPath = devCatalog;
     }
 }
