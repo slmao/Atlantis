@@ -104,21 +104,19 @@ flowchart TD
 
 | Milestone | Scope | Exit Gate |
 | --- | --- | --- |
-| **M1 · Project & Packaging** | Precompiled Windows engine distribution, C# project template, shared project manifest (`atlantis.project.json`) locking engine version and startup scene, and unified CLI (`create / run / test / publish`). | Build a simple room from primitive blocks, edit C# code without recompiling C++, and run the packaged build on another Windows PC. |
-| **M2A · Playable Prototype** | Local C# initialization, deterministic `FixedTick`, and clean teardown over `atlantis_runtime_capi`; input mapping, physics/collision, character controller, triggers, and input recording/replay. | Character jumps across a broken bridge, collects a crystal once, retries after falling, and reproduces the run from a recorded input file. |
+| **M1 · Project & Packaging** *(Delivered: Specs 0203, 0205, 0206)* | Precompiled Windows engine distribution (`atlantis_windows_sdk_dist`), C# project template, shared project manifest (`atlantis.project.json`), local C# host (`atlantis_runtime_capi` + `Atlantis.Engine`), and unified `atlantis_project` CLI (`create / build / run / test / publish`). | Completed and verified: create standalone project, edit pure C# cube logic without recompiling C++, and launch the published player with zero SDK installed. |
+| **M2A · Playable Prototype** *(Next: Spec 0207 → Spec 0208)* | **0207 (M2A-1):** Batched World C ABI v1.1, render-rate `OnUpdate`, declarative `InputActionMap`, deterministic input recording/replay, and three-way frame timing attribution. **0208 (M2A-2):** Pure-value `[Component]` Source Generator with native layout verification, physics/collision, character controller, and triggers. | Character jumps across a broken bridge, collects a crystal once, retries after falling, and reproduces the run from a recorded input file. |
 | **M2B · Content Tools** | Project-manifest Editor workflow decoupling cooking/reimport from engine CMake; build-time static gameplay schema in Inspector (event targets, spawn points, lighting); glTF/Prefab asset swaps and broken-reference diagnostics. | Reimporting a ruin glTF keeps references valid; exiting Playtest cleanly restores edit state; deleting a referenced asset pinpoints impacted nodes. |
 | **M3 · Complete Sample (`Ruins Adventure`)** | Merge M2A + M2B; add **glTF skeletal skinning animation** (character run/jump + scene mechanism animations), audio, in-game UI/HUD, scoring, save/load, and level switching; wire pass/fail replays into CI. | Play from title screen to victory, quit and reload save; publish startup time, frame-time tail, and peak memory baselines alongside the release package. |
 | **M4 · Open-Source Release** | Invite an external developer using only public docs/SDK to build an independent timed-racing game, proving the engine is not coupled to crystal-collection rules. | External developer swaps assets, changes rules, diagnoses errors, and ships a runnable package; any step requiring maintainer intervention becomes a Phase 01 fix item. |
 
-### First Three Candidate Specs to Draft for M1
+### Completed M1 Specs & M2A Progression
 
-1. **Standalone Project & Binary Distribution** — Project manifest (`atlantis.project.json`), engine version pinning, asset/shader directory layout, and prerequisite checks.
-2. **Local C# Gameplay Execution** — Thin native C ABI (`atlantis_runtime_capi`), three-assembly split (`Launcher` / `Atlantis.Engine` / `GameLogic`), `FixedTick` ordering, exception/line-number reporting, and clean shutdown.
-3. **Project Build, Test & Package CLI** — Standardized `create`, `run`, `test`, and `publish` commands, exit codes, and deterministic output directories.
+1. **[Spec 0203](specs/0203-standalone-project-and-binary-distribution.md) (Merged)** — Project manifest (`atlantis.project.json`), engine version pinning, Windows SDK staging, and `atlantis_doctor`.
+2. **[Spec 0205](specs/0205-managed-csharp-runtime-host.md) (Merged)** — Thin pure-C11 `atlantis_runtime_capi`, three-assembly split (`Launcher` / `Atlantis.Engine` / `GameLogic`), `FixedTick` ordering, file:line exception diagnostics, and clean Vulkan teardown.
+3. **[Spec 0206](specs/0206-project-build-test-publish-cli.md) (Merged)** — `atlantis_project` CLI (`create`, `build`, `run`, `test`, `publish`) and zero-SDK standalone Windows player packaging, completing the M1 acceptance task.
 
-All three specs converge on one shared M1 acceptance task: **in a blank project,
-control a moving cube with C#, package the build, and run it on a second
-Windows machine.**
+Next up for **M2A**: [Spec 0207](specs/0207-m2a-batched-capi-input-actions-and-replay.md) (Batched World C ABI v1.1, `OnUpdate`, `InputActionMap`, deterministic input replay, and three-way timing) followed by Spec 0208 (pure-value `[Component]` Source Generator, physics/collision, character controller, and triggers).
 
 ---
 
@@ -144,11 +142,13 @@ flowchart TD
     R -.-> M["Generative Service (Phase 03)"]
 ```
 
-### Managed Three-Assembly Split (ADR 0243 D2)
+### Managed Three-Assembly Split (ADR 0243 D2 & ADR 0248)
 
 - **`Launcher`:** Thin platform entrypoint (`Program.cs` on Windows; future AOT shell on iOS).
-- **`Atlantis.Engine` (AOT-safe base):** Sole managed assembly declaring `[LibraryImport]` P/Invokes and native callbacks into `atlantis_runtime_capi`, preserving public APIs against IL trimming.
+- **`Atlantis.Engine` (AOT-safe base):** Sole managed assembly declaring `[LibraryImport]` P/Invokes and native callbacks into `atlantis_runtime_capi` (quarantined under `Native/`), exposing batched `Span` world APIs, `OnFixedTick`/`OnUpdate`, `InputActionMap`, replay, and three-way timing attribution while preserving public APIs against IL trimming.
 - **`GameLogic` (pure managed):** Gameplay code calling only managed `Atlantis.Engine` APIs — zero direct P/Invoke and zero raw native pointers. Edit mode reads a build-time static `gameplay_schema.json` instead of loading user DLLs; Editor Playtest launches the game as an isolated child process and kills it on Stop.
+
+Per [ADR 0248](adr/0248-batched-capi-replay-contract-and-dotnet11-mobile-amendment.md) D4, the three-assembly split stays runtime-agnostic across CoreCLR, Mono, and Native AOT. For future iOS work, `.NET 11` CoreCLR (ReadyToRun + CoreCLR Interpreter) is the primary evaluation path (with `.NET 10` Mono AOT + Interpreter as the comparison baseline; Mono-only `UseInterpreter`/`MtouchInterpreter` flags do not apply to CoreCLR). Future iOS validation must separately verify (1) in-bundle interpreted IL, (2) loading build-time-unknown external assemblies on ARM64 Release hardware, and (3) Apple App Store compliance (§3.3.1 B / §2.5.2 — App Store builds ship code in-bundle by default; cold-start version selection retains built-in fallback and safe save rollback). Direct native ECS Chunk `Span<T>` views, multi-threaded C# Jobs (P1), and restricted Gameplay Kernel VMs (P2) remain explicitly data-gated until real profiling justifies them.
 
 ### Execution Boundary & Crystal Data Flow
 
@@ -223,7 +223,7 @@ flowchart TD
 | --- | --- | --- |
 | **Windows (x64)** | **Phase 01 primary platform:** precompiled Editor, C# templates, Vulkan Forward/Deferred Runtime, `atlantis_runtime_capi`, and standalone game packages. | Prioritize removing real onboarding, debugging, and packaging blockers observed by external developers. |
 | **Android** | **Secondary mobile platform (shipped native Vulkan baseline):** validate touch input, pause/resume, memory footprint, and APK packaging for sample gameplay. | Measure startup, frame times, and memory on target hardware before locking mobile visual presets. |
-| **iOS** | **Future target (not started):** graphics backend (MoltenVK vs. native Metal) remains undecided; managed three-assembly split preserves `.NET for iOS` Mono AOT + Interpreter C# hot-update viability. | Defer design until Windows + Android game loop is proven; requires dedicated platform/graphics Spec + ADR. |
+| **iOS** | **Future target (not started):** graphics backend (MoltenVK vs. native Metal) remains undecided; managed three-assembly split stays runtime-agnostic across `.NET 11` CoreCLR (ReadyToRun + CoreCLR Interpreter, primary future candidate) and `.NET 10` Mono AOT + Interpreter (comparison baseline), with cold-start rollback and App Store §2.5.2/§3.3.1 B compliance evaluated separately ([ADR 0248](adr/0248-batched-capi-replay-contract-and-dotnet11-mobile-amendment.md)). | Defer design until Windows + Android game loop is proven; requires dedicated platform/graphics Spec + ADR. |
 | **Linux / Headless CI** | **Excluded in Phase 01** (per `AGENTS.md`). Candidate for **Phase 02** headless pure-logic testing and batch simulation only after an explicit governance amendment. | Do not add Linux source, CMake branches, or CI jobs ahead of a Phase 02 governance review. |
 | **Web** | **Deferred future candidate:** lightweight glTF preview (Three.js) or full playtest (WebGPU + WASM + C#). | Evaluate bundle size, load time, and device coverage only when browser playability becomes an active milestone. |
 
