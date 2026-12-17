@@ -1,14 +1,29 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Numerics;
 using System.Reflection;
+using System.Text;
 using System.Text.Json;
 using Atlantis.Engine;
 using Atlantis.Gameplay;
 using BlankProject.GameLogic;
+using RuinsPrototype.GameLogic;
 
 namespace Atlantis.Engine.Tests;
+
+// Matches C11MixedLayoutComponent in tests/csharp/component_layout_c11_test.c byte-for-byte (Spec 0208 R1).
+[AtlantisComponent]
+public partial struct MixedLayoutComponent
+{
+    public byte Tag;
+    public Vector2 V2;
+    public Vector3 V3;
+    public EntityGuid Id;
+    public double Timestamp;
+    public byte Flags;
+}
 
 internal static class Program
 {
@@ -26,7 +41,7 @@ internal static class Program
         if (args.Length < 1)
         {
             Console.Error.WriteLine(
-                "usage: Atlantis.Engine.Tests <fixed-step|game-module|actions-replay|live-clean|live-exception|live-update-exception|live-batch-record|live-replay-verify> [--catalog ...] [--scene-guid ...] [--shader-manifest ...] [--env ...] [--env-meta ...]");
+                "usage: Atlantis.Engine.Tests <fixed-step|game-module|actions-replay|components-physics|m2a-prototype-headless|m2a-prototype-live|live-clean|live-exception|live-update-exception|live-batch-record|live-replay-verify> [...]");
             return 2;
         }
 
@@ -44,6 +59,15 @@ internal static class Program
                     break;
                 case "actions-replay":
                     TestActionsAndHeadlessReplay();
+                    break;
+                case "components-physics":
+                    TestComponentsPhysicsAndController();
+                    break;
+                case "m2a-prototype-headless":
+                    TestM2APrototypeHeadless(opts);
+                    break;
+                case "m2a-prototype-live":
+                    TestM2APrototypeLive(opts);
                     break;
                 case "live-clean":
                     TestLiveHostCleanRun(opts);
@@ -248,6 +272,261 @@ internal static class Program
         TransformData trB = worldB.Entities[GameModule.CubeEntity];
         Assert(trA == trB, $"headless replay runs diverged: {trA} vs {trB}");
         Assert(trA.Position.X > 0.4f && trA.Position.Z < -0.4f, $"expected movement in replay, got {trA.Position}");
+    }
+
+    private static void TestComponentsPhysicsAndController()
+    {
+        // 1. Source Generator layout parity vs C11MixedLayoutComponent (56 bytes: offsets 0, 4, 12, 24, 40, 48).
+        Atlantis.Generated.AtlantisGeneratedComponents.VerifyAllLayouts();
+        ComponentLayoutDescriptor layout = MixedLayoutComponent.AtlantisLayout;
+        Assert(layout.SizeBytes == 56, $"expected C11 size 56, got {layout.SizeBytes}");
+        Assert(layout.AlignmentBytes == 8, $"expected C11 alignment 8, got {layout.AlignmentBytes}");
+        Assert(layout.Fields.Count == 6, $"expected 6 fields, got {layout.Fields.Count}");
+        int[] expectedOffsets = { 0, 4, 12, 24, 40, 48 };
+        for (int i = 0; i < expectedOffsets.Length; ++i)
+            Assert(layout.Fields[i].OffsetBytes == expectedOffsets[i],
+                $"field {layout.Fields[i].Name} offset {layout.Fields[i].OffsetBytes} != C11 {expectedOffsets[i]}");
+        ComponentLayout.VerifyLayout<MixedLayoutComponent>(layout);
+
+        string schemaJson = Atlantis.Generated.AtlantisGeneratedComponents.ExportSchemaJson();
+        using (JsonDocument doc = JsonDocument.Parse(schemaJson))
+        {
+            Assert(doc.RootElement.GetProperty("schema").GetString() == ComponentLayout.SchemaId, "bad schema id");
+            Assert(doc.RootElement.GetProperty("components").GetArrayLength() >= 4, "expected generated components in schema");
+        }
+
+        // 2. Dense unmanaged ComponentStore CRUD + 0-byte steady-state lookup/update check.
+        var store = new ComponentStore();
+        EntityGuid e1 = EntityGuid.Parse("20800000-0000-4000-8000-000000000901");
+        EntityGuid e2 = EntityGuid.Parse("20800000-0000-4000-8000-000000000902");
+        store.Set(e1, new PlayerProgress { CrystalsCollected = 2, RetryCount = 1, LastGrounded = 1 });
+        store.Set(e2, new PlayerProgress { CrystalsCollected = 5, RetryCount = 0, LastGrounded = 0 });
+        Assert(store.Count<PlayerProgress>() == 2 && store.Has<PlayerProgress>(e1), "ComponentStore Set/Has");
+        Assert(store.TryGet(e1, out PlayerProgress p1) && p1.CrystalsCollected == 2, "ComponentStore TryGet");
+        int visitedSum = 0;
+        store.ForEach((EntityGuid _, ref PlayerProgress p) => { p.CrystalsCollected += 1; visitedSum += p.CrystalsCollected; });
+        Assert(visitedSum == 9, $"expected ForEach sum 9, got {visitedSum}");
+
+        long compAlloc0 = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 64; ++i)
+        {
+            store.TryGet(e1, out PlayerProgress tmp);
+            tmp.RetryCount = i;
+            store.Set(e1, in tmp);
+        }
+        long compAlloc1 = GC.GetAllocatedBytesForCurrentThread();
+        Assert(compAlloc1 - compAlloc0 == 0, $"steady-state ComponentStore allocated {compAlloc1 - compAlloc0} bytes");
+        Assert(store.Remove<PlayerProgress>(e1) && !store.Has<PlayerProgress>(e1) && store.Count<PlayerProgress>() == 1, "ComponentStore Remove");
+        store.RemoveAll(e2);
+        Assert(store.Count<PlayerProgress>() == 0, "ComponentStore RemoveAll");
+
+        // 3. PhysicsWorld static AABB, Raycast, OverlapBox, and TriggerVolume Enter/Stay/Exit + 0-byte steady-state check.
+        var physics = new PhysicsWorld();
+        EntityGuid floor = EntityGuid.Parse("20800000-0000-4000-8000-000000000910");
+        EntityGuid step = EntityGuid.Parse("20800000-0000-4000-8000-000000000911");
+        EntityGuid wall = EntityGuid.Parse("20800000-0000-4000-8000-000000000912");
+        EntityGuid ceiling = EntityGuid.Parse("20800000-0000-4000-8000-000000000913");
+        EntityGuid trig = EntityGuid.Parse("20800000-0000-4000-8000-000000000914");
+        EntityGuid actor = EntityGuid.Parse("20800000-0000-4000-8000-000000000915");
+
+        physics.AddStaticBox(floor, new Aabb(new Vector3(-10, -1, -10), new Vector3(10, 0, 10)));
+        physics.AddStaticBox(step, new Aabb(new Vector3(1.5f, 0.0f, -2.0f), new Vector3(3.0f, 0.25f, 2.0f)));
+        physics.AddStaticBox(wall, new Aabb(new Vector3(4.0f, 0.0f, -2.0f), new Vector3(5.0f, 3.0f, 2.0f)));
+        physics.AddStaticBox(ceiling, new Aabb(new Vector3(-4.0f, 2.0f, -2.0f), new Vector3(-2.0f, 2.5f, 2.0f)));
+        physics.AddTriggerBox(trig, new Aabb(new Vector3(-1, 0, -1), new Vector3(1, 2, 1)), "Zone");
+
+        Assert(physics.Raycast(new Vector3(0, 5, 0), -Vector3.UnitY, 10.0f, PhysicsLayers.World, out RaycastHit hit), "Raycast should hit floor");
+        Assert(hit.Entity == floor && MathF.Abs(hit.Distance - 5.0f) < 1e-4f && hit.Normal == Vector3.UnitY, $"unexpected ray hit: {hit}");
+        var overlaps = new List<EntityGuid>(4);
+        Assert(physics.OverlapBox(new Aabb(new Vector3(1.4f, 0.1f, -0.5f), new Vector3(1.6f, 0.2f, 0.5f)), PhysicsLayers.World, overlaps) == 1 && overlaps[0] == step,
+            "OverlapBox must detect step");
+
+        var events = new List<TriggerEvent>(4);
+        Aabb inBox = Aabb.FromFeetCapsule(Vector3.Zero, 0.3f, 1.5f);
+        Aabb outBox = Aabb.FromFeetCapsule(new Vector3(8, 0, 0), 0.3f, 1.5f);
+        Assert(physics.EvaluateTriggers(actor, in inBox, PhysicsLayers.Player, events) == 1 && events[0].Kind == TriggerEventKind.Enter, "first overlap must emit Enter");
+        Assert(physics.EvaluateTriggers(actor, in inBox, PhysicsLayers.Player, events) == 1 && events[0].Kind == TriggerEventKind.Stay, "second overlap must emit Stay");
+        long trigAlloc0 = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 64; ++i) physics.EvaluateTriggers(actor, in inBox, PhysicsLayers.Player, events);
+        long trigAlloc1 = GC.GetAllocatedBytesForCurrentThread();
+        Assert(trigAlloc1 - trigAlloc0 == 0, $"steady-state EvaluateTriggers allocated {trigAlloc1 - trigAlloc0} bytes");
+        Assert(physics.EvaluateTriggers(actor, in outBox, PhysicsLayers.Player, events) == 1 && events[0].Kind == TriggerEventKind.Exit, "leaving must emit Exit");
+
+        physics.EvaluateTriggers(actor, in inBox, PhysicsLayers.Player, events);
+        physics.SetTriggerEnabled(trig, false);
+        Assert(physics.EvaluateTriggers(actor, in inBox, PhysicsLayers.Player, events) == 1 && events[0].Kind == TriggerEventKind.Exit, "disabling trigger must emit Exit");
+
+        // 4. CharacterController step-up, wall block, jump + ceiling clamp, Teleport, and 0-byte steady-state check.
+        var ctrl = new CharacterController(new Vector3(0.0f, 0.0f, 0.0f));
+        const float dt = 1.0f / 60.0f;
+        ctrl.Step(physics, Vector2.Zero, false, false, dt);
+        Assert(ctrl.IsGrounded, "controller must start grounded on floor");
+
+        bool sawStepUp = false;
+        bool sawWall = false;
+        float maxY = 0.0f;
+        for (int i = 0; i < 60; ++i)
+        {
+            CharacterMoveResult r = ctrl.Step(physics, Vector2.UnitX, false, false, dt);
+            if (r.SteppedUp) sawStepUp = true;
+            if (r.HitWall) sawWall = true;
+            if (r.Position.Y > maxY) maxY = r.Position.Y;
+        }
+        Assert(sawStepUp && maxY >= 0.24f, $"expected step-up onto 0.25m ledge, got sawStepUp={sawStepUp}, maxY={maxY}");
+        Assert(sawWall && ctrl.Position.X <= 4.0f - ctrl.Config.Radius, $"expected wall stop before X=4.0, got X={ctrl.Position.X}");
+
+        ctrl.Teleport(new Vector3(-3.0f, 0.0f, 0.0f));
+        ctrl.Step(physics, Vector2.Zero, false, false, dt);
+        bool sawCeiling = false;
+        for (int i = 0; i < 20; ++i)
+        {
+            CharacterMoveResult r = ctrl.Step(physics, Vector2.Zero, jumpPressed: i == 0, jumpHeld: i < 5, dt);
+            if (r.HitCeiling) sawCeiling = true;
+        }
+        Assert(sawCeiling, "expected jump beneath ceiling to clamp and report HitCeiling");
+
+        long ctrlAlloc0 = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 64; ++i) ctrl.Step(physics, Vector2.Zero, false, false, dt);
+        long ctrlAlloc1 = GC.GetAllocatedBytesForCurrentThread();
+        Assert(ctrlAlloc1 - ctrlAlloc0 == 0, $"steady-state CharacterController.Step allocated {ctrlAlloc1 - ctrlAlloc0} bytes");
+    }
+
+    private static void TestM2APrototypeHeadless(Dictionary<string, string> opts)
+    {
+        string protoDir = opts["--prototype-dir"];
+        string replayPath = Path.Combine(protoDir, "replays", "m2a_exit_gate.atlantis-replay.jsonl");
+        InputReplay replay = InputReplay.Load(replayPath);
+        InputActionMap actions = RuinsGameModule.CreateDefaultInputActions();
+
+        static MockWorld CreatePrototypeWorld()
+        {
+            var w = new MockWorld();
+            w.Entities[RuinsGameModule.PlayerEntity] = TransformData.Identity;
+            w.Entities[RuinsGameModule.CrystalEntity] = TransformData.Identity;
+            return w;
+        }
+
+        MockWorld worldA = CreatePrototypeWorld();
+        MockWorld worldB = CreatePrototypeWorld();
+        var modA = new RuinsGameModule();
+        var modB = new RuinsGameModule();
+
+        ulong ticksA = ReplayRunner.RunHeadless(modA, worldA, replay, actions);
+        ulong ticksB = ReplayRunner.RunHeadless(modB, worldB, replay, actions);
+
+        Assert(ticksA == replay.TickCount && ticksB == replay.TickCount, $"expected {replay.TickCount} ticks, got {ticksA}/{ticksB}");
+        Assert(modA.RetryCount == 1 && modA.HazardEnterEvents == 1,
+            $"expected exactly 1 fall retry, got RetryCount={modA.RetryCount}, HazardEnters={modA.HazardEnterEvents}");
+        Assert(modA.CrystalsCollected == 1, $"expected 1 crystal collected, got {modA.CrystalsCollected}");
+        Assert(modA.CrystalEnterEvents == 2 && modA.CrystalExitEvents == 2,
+            $"expected crystal Enter x2 + Exit x2 (no double-count), got Enter={modA.CrystalEnterEvents}, Exit={modA.CrystalExitEvents}");
+        Assert(modA.FinalPlayerPosition.X > 3.5f && MathF.Abs(modA.FinalPlayerPosition.Y) < 1e-4f,
+            $"expected player landed on far bridge, got {modA.FinalPlayerPosition}");
+        Assert(modA.FinalPlayerPosition == modB.FinalPlayerPosition &&
+               worldA.Entities[RuinsGameModule.PlayerEntity] == worldB.Entities[RuinsGameModule.PlayerEntity] &&
+               worldA.Entities[RuinsGameModule.CrystalEntity] == worldB.Entities[RuinsGameModule.CrystalEntity],
+            "headless M2A prototype replay runs must be bit-identical");
+
+        // Zero-P/Invoke & zero-pointer IL audit on RuinsPrototype types.
+        foreach (Type t in new[] { typeof(RuinsGameModule), typeof(PlayerProgress), typeof(CrystalPickup), typeof(CheckpointMarker) })
+        {
+            const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static |
+                                       BindingFlags.Instance | BindingFlags.DeclaredOnly;
+            foreach (MethodInfo m in t.GetMethods(flags))
+            {
+                Assert((m.Attributes & MethodAttributes.PinvokeImpl) == 0, $"PinvokeImpl forbidden in {t.FullName}.{m.Name}");
+                Assert(!m.ReturnType.IsPointer, $"Pointer return forbidden in {t.FullName}.{m.Name}");
+                foreach (ParameterInfo p in m.GetParameters())
+                    Assert(!p.ParameterType.IsPointer, $"Pointer parameter forbidden in {t.FullName}.{m.Name}({p.Name})");
+            }
+        }
+    }
+
+    private static void TestM2APrototypeLive(Dictionary<string, string> opts)
+    {
+        string protoDir = opts["--prototype-dir"];
+        string cookerExe = opts["--cooker"];
+        string replayPath = Path.Combine(protoDir, "replays", "m2a_exit_gate.atlantis-replay.jsonl");
+        string tmpDir = Path.Combine(Path.GetTempPath(), $"atlantis_m2a_live_{Environment.ProcessId}");
+        string cookedDir = Path.Combine(tmpDir, "cooked");
+        string timingPath = Path.Combine(tmpDir, "timing.json");
+        Directory.CreateDirectory(cookedDir);
+        try
+        {
+            string assetsRoot = Path.Combine(protoDir, "assets");
+            string catalogSource = Path.Combine(assetsRoot, "asset_catalog.txt");
+            RunCooker(cookerExe, $"--kind=mesh --source=\"{Path.Combine(assetsRoot, "meshes", "block.mesh.txt")}\" --asset-root=\"{assetsRoot}\" --output-dir=\"{cookedDir}\" --catalog-source=\"{catalogSource}\"");
+            RunCooker(cookerExe, $"--kind=scene --source=\"{Path.Combine(assetsRoot, "scenes", "broken_bridge.scene.txt")}\" --asset-root=\"{assetsRoot}\" --output-dir=\"{cookedDir}\" --catalog-source=\"{catalogSource}\"");
+
+            string declPath = Path.Combine(cookedDir, "declarations.txt");
+            string fragPath = Path.Combine(cookedDir, "fragments.txt");
+            string cookedCatalog = Path.Combine(cookedDir, "asset_catalog.txt");
+            File.WriteAllText(declPath,
+                "mesh\tassets\tmeshes/block.mesh.txt\nscene\tassets\tscenes/broken_bridge.scene.txt\n",
+                new UTF8Encoding(false));
+            string[] frags = Directory.GetFiles(cookedDir, "*.catalog.txt", SearchOption.AllDirectories);
+            Array.Sort(frags, StringComparer.Ordinal);
+            File.WriteAllText(fragPath, string.Join("\n", frags) + "\n", new UTF8Encoding(false));
+            RunCooker(cookerExe, $"--kind=assemble-catalog --catalog-source=\"{catalogSource}\" --declarations=\"{declPath}\" --fragment-list=\"{fragPath}\" --out=\"{cookedCatalog}\"");
+
+            var liveMod = new RuinsGameModule();
+            var liveOpts = new GameHostOptions
+            {
+                ApplicationName = "RuinsPrototype Live M2A Test",
+                CatalogPath = cookedCatalog,
+                SceneGuid = RuinsGameModule.BrokenBridgeSceneGuid,
+                ShaderManifestPath = opts["--shader-manifest"],
+                DefaultEnvironmentPath = opts["--env"],
+                DefaultEnvironmentMetaPath = opts["--env-meta"],
+                EnableValidationLayers = true,
+                InputActions = RuinsGameModule.CreateDefaultInputActions(),
+                PlaybackReplayPath = replayPath,
+                TimingReportPath = timingPath,
+            };
+
+            using (var err = new StringWriter())
+            {
+                int rc = GameHost.Run(liveMod, liveOpts, out FrameTimingSummary timing, err);
+                Assert(rc == GameHost.ExitOk, $"live M2A prototype replay failed rc={rc}: {err}");
+                Assert(timing.Frames == 195 && timing.FixedTicks == 195, $"expected 195 frames/ticks, got {timing.Frames}/{timing.FixedTicks}");
+                Assert(timing.BoundaryCrossings > 0 && timing.NativeFrameMs > 0.0, "expected valid live timing attribution");
+            }
+
+            // Compare live Vulkan result bit-for-bit against headless ReplayRunner.
+            InputReplay replay = InputReplay.Load(replayPath);
+            var headlessWorld = new MockWorld();
+            headlessWorld.Entities[RuinsGameModule.PlayerEntity] = TransformData.Identity;
+            headlessWorld.Entities[RuinsGameModule.CrystalEntity] = TransformData.Identity;
+            var headlessMod = new RuinsGameModule();
+            ReplayRunner.RunHeadless(headlessMod, headlessWorld, replay, RuinsGameModule.CreateDefaultInputActions());
+
+            Assert(liveMod.RetryCount == 1 && liveMod.CrystalsCollected == 1,
+                $"live M2A gate mismatch: RetryCount={liveMod.RetryCount}, Crystals={liveMod.CrystalsCollected}");
+            Assert(liveMod.CrystalEnterEvents == 2 && liveMod.CrystalExitEvents == 2,
+                $"live crystal trigger count mismatch: Enter={liveMod.CrystalEnterEvents}, Exit={liveMod.CrystalExitEvents}");
+            Assert(liveMod.FinalPlayerPosition == headlessMod.FinalPlayerPosition,
+                $"live vs headless M2A prototype diverged: live={liveMod.FinalPlayerPosition}, headless={headlessMod.FinalPlayerPosition}");
+            Assert(File.Exists(timingPath), "timing json missing");
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, recursive: true); } catch { }
+        }
+    }
+
+    private static void RunCooker(string cookerExe, string arguments)
+    {
+        var psi = new ProcessStartInfo(cookerExe, arguments)
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        using Process proc = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start atlantis_asset_cooker");
+        string stdout = proc.StandardOutput.ReadToEnd();
+        string stderr = proc.StandardError.ReadToEnd();
+        proc.WaitForExit();
+        Assert(proc.ExitCode == 0, $"atlantis_asset_cooker failed ({proc.ExitCode}): {stdout}\n{stderr}");
     }
 
     private static void TestLiveHostCleanRun(Dictionary<string, string> opts)
@@ -630,6 +909,7 @@ internal static class Program
         public IWorldView World { get; }
         public IInputState Input { get; }
         public IInputActions Actions { get; }
+        public ComponentStore Components { get; } = new();
         public ulong TickCount { get; set; }
         public double ElapsedFixedTime => TickCount / 60.0;
         public float InterpolationAlpha => 0.0f;

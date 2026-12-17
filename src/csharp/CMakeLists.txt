@@ -16,3 +16,11 @@ atlantis_add_dotnet_project(
               "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Gameplay"
   DEPENDS atlantis_csharp_gameplay)
 set(ATLANTIS_CSHARP_ENGINE_DLL "${atlantis_csharp_engine_DLL}" PARENT_SCOPE)
+
+# Spec 0208 / ADR 0249: zero-NuGet Roslyn IIncrementalGenerator for [AtlantisComponent] layout & schema.
+atlantis_add_dotnet_project(
+  NAME atlantis_csharp_engine_generators
+  PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Engine.Generators/Atlantis.Engine.Generators.csproj"
+  SOURCE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Engine.Generators"
+  DEPENDS atlantis_csharp_engine)
+set(ATLANTIS_CSHARP_ENGINE_GENERATORS_DLL "${atlantis_csharp_engine_generators_DLL}" PARENT_SCOPE)

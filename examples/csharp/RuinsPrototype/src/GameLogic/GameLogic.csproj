@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <Import Project="$(ATLANTIS_SDK_ROOT)/sdk/dotnet/Atlantis.Sdk.props"
+          Condition="'$(ATLANTIS_SDK_ROOT)' != '' And Exists('$(ATLANTIS_SDK_ROOT)/sdk/dotnet/Atlantis.Sdk.props')" />
+
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <AssemblyName>GameLogic</AssemblyName>
+    <RootNamespace>RuinsPrototype.GameLogic</RootNamespace>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <Target Name="VerifyAtlantisSdkRoot" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(ATLANTIS_SDK_ROOT)' == '' Or !Exists('$(ATLANTIS_SDK_ROOT)/sdk/dotnet/Atlantis.Sdk.props')"
+           Text="ATLANTIS_SDK_ROOT must point to an extracted Atlantis Windows SDK directory containing sdk/dotnet/Atlantis.Sdk.props." />
+  </Target>
+
+</Project>

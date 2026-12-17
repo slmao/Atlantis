@@ -9,6 +9,12 @@ add_test(NAME "csharp: rules"
           -P ${CMAKE_CURRENT_SOURCE_DIR}/check_csharp_rules.cmake)
 set_tests_properties("csharp: rules" PROPERTIES LABELS csharp)
 
+# Spec 0208 R1: pure-C11 sizeof/offsetof layout parity reference check.
+add_executable(atlantis_component_layout_c11_test component_layout_c11_test.c)
+set_target_properties(atlantis_component_layout_c11_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+add_test(NAME "csharp: component layout c11" COMMAND $<TARGET_FILE:atlantis_component_layout_c11_test>)
+set_tests_properties("csharp: component layout c11" PROPERTIES LABELS csharp)
+
 # Plan 0058 P9 (ruling Q7): the C# SDK's tests, one ctest per suite of the
 # one test program, against the GPU-free fixture server -- declared only when
 # a .NET 10.0.1xx SDK was found (cmake/AtlantisDotnet.cmake).
@@ -59,28 +65,60 @@ if(ATLANTIS_CSHARP_ENABLED)
     endforeach()
   endforeach()
 
-  # Spec 0205: Atlantis.Engine managed host unit, metadata quarantine, and live Vulkan teardown tests.
+  # Spec 0205/0207/0208: Atlantis.Engine managed host, Source Generator, physics, and M2A prototype tests.
   atlantis_add_dotnet_project(
     NAME atlantis_csharp_engine_tests
     PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Engine.Tests/Atlantis.Engine.Tests.csproj"
     SOURCE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Engine.Tests"
                 "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Engine"
+                "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Engine.Generators"
                 "${CMAKE_SOURCE_DIR}/templates/blank_csharp/src/GameLogic"
-    DEPENDS atlantis_csharp_engine)
+                "${CMAKE_SOURCE_DIR}/examples/csharp/RuinsPrototype/src/GameLogic"
+    DEPENDS atlantis_csharp_engine atlantis_csharp_engine_generators)
   add_dependencies(atlantis_csharp_engine_tests atlantis_csharp_tests)
 
-  foreach(suite IN ITEMS fixed-step game-module actions-replay)
+  # Spec 0208 R2: compile probes verifying ATL001-ATL004 diagnostics from prebuilt Atlantis.Engine.Generators.dll.
+  set(_component_probe_cases
+    "NON_PARTIAL:fail:ATL001"
+    "STRING_FIELD:fail:ATL002"
+    "BOOL_FIELD:fail:ATL002"
+    "EMPTY_STRUCT:fail:ATL003"
+    "AUTO_LAYOUT:fail:ATL004"
+    "VALID_TWIN:compile:NONE")
+  foreach(_entry IN LISTS _component_probe_cases)
+    string(REPLACE ":" ";" _parts "${_entry}")
+    list(GET _parts 0 _cname)
+    list(GET _parts 1 _cexpect)
+    list(GET _parts 2 _cdiag)
+    string(TOLOWER "${_cname}" _clower)
+    add_test(NAME "csharp: component probe ${_clower}"
+      COMMAND ${CMAKE_COMMAND} "-DDOTNET=${ATLANTIS_DOTNET}" "-DPROBE=PROBE_${_cname}"
+              "-DEXPECT=${_cexpect}" "-DDIAG=${_cdiag}"
+              "-DGAMEPLAY_DLL=${ATLANTIS_CSHARP_GAMEPLAY_DLL}"
+              "-DENGINE_DLL=${ATLANTIS_CSHARP_ENGINE_DLL}"
+              "-DGENERATORS_DLL=${ATLANTIS_CSHARP_ENGINE_GENERATORS_DLL}"
+              "-DOUT=${CMAKE_BINARY_DIR}/csharp/component_probes"
+              -P ${CMAKE_CURRENT_SOURCE_DIR}/component_probes/run_component_probe.cmake)
+    set_tests_properties("csharp: component probe ${_clower}" PROPERTIES LABELS csharp RUN_SERIAL TRUE TIMEOUT 300)
+  endforeach()
+
+  foreach(suite IN ITEMS fixed-step game-module actions-replay components-physics)
     add_test(NAME "csharp: engine ${suite}"
       COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" ${suite})
     set_tests_properties("csharp: engine ${suite}" PROPERTIES LABELS csharp TIMEOUT 300)
   endforeach()
+
+  add_test(NAME "csharp: engine m2a-prototype-headless"
+    COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" m2a-prototype-headless
+            --prototype-dir "${CMAKE_SOURCE_DIR}/examples/csharp/RuinsPrototype")
+  set_tests_properties("csharp: engine m2a-prototype-headless" PROPERTIES LABELS csharp TIMEOUT 300)
 
   if(WIN32 AND TARGET atlantis_runtime_capi)
     add_custom_target(atlantis_csharp_engine_tests_native ALL
       COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "$<TARGET_FILE:atlantis_runtime_capi>"
         "${CMAKE_BINARY_DIR}/csharp/$<CONFIG>/Atlantis.Engine.Tests/atlantis_runtime_capi.dll"
-      DEPENDS atlantis_runtime_capi atlantis_csharp_engine_tests atlantis_runtime_shaders atlantis_asset_catalog
+      DEPENDS atlantis_runtime_capi atlantis_csharp_engine_tests atlantis_asset_cooker atlantis_runtime_shaders atlantis_asset_catalog
               ${ATLANTIS_ibl_studio_TARGET}
       COMMENT "Staging atlantis_runtime_capi.dll for Atlantis.Engine.Tests")
     foreach(suite IN ITEMS live-clean live-exception live-update-exception live-batch-record live-replay-verify)
@@ -93,5 +131,14 @@ if(ATLANTIS_CSHARP_ENABLED)
                 --env-meta "${ATLANTIS_ibl_studio_METADATA_PATH}")
       set_tests_properties("csharp: engine ${suite}" PROPERTIES LABELS "csharp;gpu" RUN_SERIAL TRUE TIMEOUT 300)
     endforeach()
+
+    add_test(NAME "csharp: engine m2a-prototype-live"
+      COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" m2a-prototype-live
+              --prototype-dir "${CMAKE_SOURCE_DIR}/examples/csharp/RuinsPrototype"
+              --cooker "$<TARGET_FILE:atlantis_asset_cooker>"
+              --shader-manifest "${ATLANTIS_SHADER_MANIFEST_PATH}"
+              --env "${ATLANTIS_ibl_studio_ARTIFACT_PATH}"
+              --env-meta "${ATLANTIS_ibl_studio_METADATA_PATH}")
+    set_tests_properties("csharp: engine m2a-prototype-live" PROPERTIES LABELS "csharp;gpu" RUN_SERIAL TRUE TIMEOUT 300)
   endif()
 endif()

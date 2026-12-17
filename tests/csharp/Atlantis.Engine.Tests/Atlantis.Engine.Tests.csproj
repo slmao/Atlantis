@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- Spec 0205 managed unit, metadata quarantine, and live Vulkan host teardown tests (zero NuGet). -->
+  <!-- Spec 0205/0207/0208 managed unit, Source Generator, physics, metadata quarantine, and live Vulkan tests (zero NuGet). -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <RootNamespace>Atlantis.Engine.Tests</RootNamespace>
@@ -12,7 +12,11 @@
 
   <ItemGroup>
     <ProjectReference Include="../../../src/csharp/Atlantis.Engine/Atlantis.Engine.csproj" />
+    <ProjectReference Include="../../../src/csharp/Atlantis.Engine.Generators/Atlantis.Engine.Generators.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     <Compile Include="../../../templates/blank_csharp/src/GameLogic/GameModule.cs" Link="TemplateGameModule.cs" />
+    <Compile Include="../../../examples/csharp/RuinsPrototype/src/GameLogic/RuinsComponents.cs" Link="RuinsComponents.cs" />
+    <Compile Include="../../../examples/csharp/RuinsPrototype/src/GameLogic/RuinsGameModule.cs" Link="RuinsGameModule.cs" />
   </ItemGroup>
 
 </Project>

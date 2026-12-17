@@ -19,5 +19,7 @@
     <Reference Include="Atlantis.Engine">
       <HintPath>$(MSBuildThisFileDirectory)Atlantis.Engine.dll</HintPath>
     </Reference>
+    <Analyzer Include="$(MSBuildThisFileDirectory)Atlantis.Engine.Generators.dll"
+              Condition="Exists('$(MSBuildThisFileDirectory)Atlantis.Engine.Generators.dll')" />
   </ItemGroup>
 </Project>

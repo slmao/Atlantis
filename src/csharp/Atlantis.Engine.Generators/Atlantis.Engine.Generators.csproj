@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Zero-NuGet Roslyn IIncrementalGenerator referencing .NET 10 SDK bundled Roslyn (Spec 0208 R2, ADR 0249). -->
+  <PropertyGroup>
+    <AssemblyName>Atlantis.Engine.Generators</AssemblyName>
+    <RootNamespace>Atlantis.Engine.Generators</RootNamespace>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <EnforceExtendedAnalyzerRules>false</EnforceExtendedAnalyzerRules>
+    <IncludeBuildOutput>true</IncludeBuildOutput>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="$(MSBuildToolsPath)\Roslyn\bincore\Microsoft.CodeAnalysis.dll" Private="false" />
+    <Reference Include="$(MSBuildToolsPath)\Roslyn\bincore\Microsoft.CodeAnalysis.CSharp.dll" Private="false" />
+  </ItemGroup>
+
+</Project>

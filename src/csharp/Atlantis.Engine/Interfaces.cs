@@ -52,6 +52,7 @@ public interface IGameContext
     IWorldView World { get; }
     IInputState Input { get; }
     IInputActions Actions { get; }
+    ComponentStore Components { get; }
     ulong TickCount { get; }
     double ElapsedFixedTime { get; }
     float InterpolationAlpha { get; }

@@ -206,12 +206,12 @@ public sealed class InputReplayReader
 // Zero-GPU deterministic headless replay runner for fast unit and CI replay verification (Spec 0207 R4).
 public static class ReplayRunner
 {
-    public static ulong RunHeadless(IGameModule module, IWorldView world, InputReplay replay, InputActionMap? actions = null)
+    public static ulong RunHeadless(IGameModule module, IWorldView world, InputReplay replay, InputActionMap? actions = null, ComponentStore? components = null)
     {
         var input = new SnapshotInputState();
         IInputActions actionEval = (actions ?? new InputActionMap()).CreateEvaluator(input);
         var playback = new InputReplayReader(replay);
-        var ctx = new HeadlessContext(world, input, actionEval, replay.FixedDeltaTime);
+        var ctx = new HeadlessContext(world, input, actionEval, components ?? new ComponentStore(), replay.FixedDeltaTime);
 
         module.OnStart(ctx);
         try
@@ -249,16 +249,18 @@ public static class ReplayRunner
     private sealed class HeadlessContext : IGameContext
     {
         private readonly float _fixedDt;
-        public HeadlessContext(IWorldView world, IInputState input, IInputActions actions, float fixedDt)
+        public HeadlessContext(IWorldView world, IInputState input, IInputActions actions, ComponentStore components, float fixedDt)
         {
             World = world;
             Input = input;
             Actions = actions;
+            Components = components;
             _fixedDt = fixedDt;
         }
         public IWorldView World { get; }
         public IInputState Input { get; }
         public IInputActions Actions { get; }
+        public ComponentStore Components { get; }
         public ulong TickCount { get; set; }
         public double ElapsedFixedTime => TickCount * (double)_fixedDt;
         public float InterpolationAlpha => 0.0f;

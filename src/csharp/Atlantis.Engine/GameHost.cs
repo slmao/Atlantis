@@ -114,7 +114,8 @@ public static class GameHost
         var input = new ReplayRunner.SnapshotInputState();
         IInputActions actions = actionMap.CreateEvaluator(input);
         var world = new LiveWorldView(bridge);
-        var context = new LiveGameContext(bridge, world, input, actions, loop);
+        var components = new ComponentStore();
+        var context = new LiveGameContext(bridge, world, input, actions, components, loop);
         InputReplayWriter? replayWriter = hasRecord ? new InputReplayWriter(options.SceneGuid, loop.FixedDeltaTime) : null;
 
         int exitCode = ExitOk;
@@ -392,12 +393,13 @@ public static class GameHost
         private readonly NativeRuntimeBridge _bridge;
         private readonly FixedStepLoop _loop;
 
-        public LiveGameContext(NativeRuntimeBridge bridge, IWorldView world, IInputState input, IInputActions actions, FixedStepLoop loop)
+        public LiveGameContext(NativeRuntimeBridge bridge, IWorldView world, IInputState input, IInputActions actions, ComponentStore components, FixedStepLoop loop)
         {
             _bridge = bridge;
             World = world;
             Input = input;
             Actions = actions;
+            Components = components;
             _loop = loop;
         }
 
@@ -405,6 +407,7 @@ public static class GameHost
         public IWorldView World { get; }
         public IInputState Input { get; }
         public IInputActions Actions { get; }
+        public ComponentStore Components { get; }
         public ulong TickCount => _loop.TickCount;
         public double ElapsedFixedTime => _loop.ElapsedFixedTime;
         public float InterpolationAlpha { get; private set; }
