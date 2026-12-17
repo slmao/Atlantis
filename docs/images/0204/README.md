@@ -6,8 +6,14 @@ The [Spec](../../specs/0204-directional-shadow-pcf.md),
 [Plan](../../plans/0204-directional-shadow-pcf.md) and
 [ADR](../../adr/0245-directional-shadow-pcf.md) retain their review-time labels.
 
-**Hold for review.** All three exterior views improve. Four protected output
-pixels fail R3 and the five-view comparison fails exact restoration in R4.
+**R3 and R4 disposition.** On 2026-12-17 the maintainer accepted the
+reported R3 and R4 findings for this candidate in the task conversation
+and requested no further review of those findings. See
+[implementation PR #581](https://github.com/slmao/Atlantis/pull/581).
+This includes the four protected output pixels, the default and reopened
+comparisons and the limitations of the historical daytime references.
+The exact comparisons below retain their original results. This decision
+does not establish a general tolerance or certify unmeasured performance.
 No golden, published scene, threshold or baseline was changed. Checksums of
 all eight files in the P5.18 installation manifest still match.
 
@@ -103,8 +109,8 @@ rotation. The last sample followed 32 additional frames. Each sequence
 has ten distinct frames with Deferred, SSGI, TAA and the same shadow map.
 The steps on the paving are softer and the thin terrace shadows remain
 visible. These stills cannot establish the absence of shimmer or ghosting.
-Static and motion review by a human, including leaks and map borders,
-remains open. A supplemental Off sequence was interrupted during a host
+The maintainer waived further static and motion review for this candidate.
+A supplemental Off sequence was interrupted during a host
 session change. A second attempt timed out writing the eighth 02 capture.
 Neither incomplete sequence was scored. The local review page contains
 all 30 On frames plus Unity, Off, On and visibility change for each view.
@@ -182,9 +188,9 @@ Completed Windows runs reported no Vulkan validation warnings or errors.
   results across these runs. The original parallel CTest run remains recorded as failed.
 - The [formal Windows gate](windows-gate.json) applied and passed with exit
   code 0, five conformant runs and no regressed metrics. This tests the
-  default path. The separate paired PCF budget remains **0 of 30 used**
-  because technical preflight failed. The +0.50 ms p95 target remains
-  unmeasured.
+  default path. The separate paired PCF protocol stopped after **one
+  invalid attempt and zero completed pairs**. The +0.50 ms p95 target
+  remains unmeasured. See the [attempt receipt](timing-stop.json).
 - Android arm64-v8a API 29 Debug with NDK r29 failed strict compilation
   on the base and candidate at the same eight diagnostics in
   `deferred_frame.cpp`, `view_effects.cpp` and `runtime_application.cpp`.
@@ -192,6 +198,25 @@ Completed Windows runs reported no Vulkan validation warnings or errors.
   and missing designated field initializers linked the Android runtime.
   No device or adb was available for smoke or validation. Android
   acceptance remains open for this feature.
+
+### Paired timing stop
+
+The benchmark accepts built-in scene names. In the isolated build, the
+six reviewed scenes were recooked with the catalog identity of the
+built-in Bistro entry. Their scene binaries matched the original cooked
+payloads byte for byte. The executable and shaders were unchanged.
+Each hosted, non-timed launch admitted 1920 × 1080 Deferred, filtered
+AO, TAA and SSGI. The original build catalog was restored and rehashed.
+
+The timing launcher incorrectly forced the standalone window hidden.
+The 01 Off process exited with code 2 after 15 seconds without a
+presented frame. It produced no measurement JSON. Plan 0204 requires
+a stop on the first invalid attempt, including warm-up. No pair or
+median was computed. The initial standalone check looked for the
+child-window handle in a standalone session. A corrected non-timing
+check used the process's own window and verified a visible 1920 × 1080
+client, the expected Deferred path and a clean exit. Restarting the
+paired protocol needs explicit authorization.
 
 Comparison crops use Amazon Lumberyard Bistro from
 [NVIDIA ORCA](https://developer.nvidia.com/orca/amazon-lumberyard-bistro)
