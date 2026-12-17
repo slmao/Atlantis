@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Spec 0208 R2: compile probes verifying ATL001-ATL004 diagnostics from prebuilt Atlantis.Engine.Generators.dll (zero NuGet). -->
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <AssemblyName>ComponentProbe</AssemblyName>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="Atlantis.Gameplay">
+      <HintPath>$(AtlantisGameplayDll)</HintPath>
+    </Reference>
+    <Reference Include="Atlantis.Engine">
+      <HintPath>$(AtlantisEngineDll)</HintPath>
+    </Reference>
+    <Analyzer Include="$(AtlantisGeneratorsDll)" />
+  </ItemGroup>
+
+</Project>

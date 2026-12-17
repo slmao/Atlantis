@@ -1381,6 +1381,18 @@ and [ADR 0248](../adr/0248-batched-capi-replay-contract-and-dotnet11-mobile-amen
 `InputActionMap` / `IInputActions` (JSON v1), sparse deterministic
 `atlantis.input_replay/1` recording/playback plus zero-GPU `ReplayRunner`, and
 three-way `atlantis.game_timing/1` frame attribution.
+Since [Spec 0208](../specs/0208-m2a-component-generator-physics-character-triggers.md)
+and [ADR 0249](../adr/0249-component-source-generator-and-deterministic-physics-boundary.md),
+`Atlantis.Engine` also owns pure-value `[AtlantisComponent]` metadata,
+`ComponentLayout` C11 parity verification, static `atlantis.gameplay_schema/1`
+JSON export, dense unmanaged `ComponentStore` (`IGameContext.Components`), and
+pure-managed deterministic `PhysicsWorld`, `TriggerVolume` (`Enter`/`Stay`/`Exit`),
+and kinematic capsule `CharacterController`, paired with the zero-NuGet Roslyn
+incremental generator assembly `Atlantis.Engine.Generators`
+(`src/csharp/Atlantis.Engine.Generators/`, referencing only `.NET 10` SDK
+bundled Roslyn assemblies, staged into `<sdk>/sdk/dotnet/` and attached via
+`Atlantis.Sdk.props`) and the standalone M2A broken-bridge prototype
+`examples/csharp/RuinsPrototype/`.
 
 ---
 

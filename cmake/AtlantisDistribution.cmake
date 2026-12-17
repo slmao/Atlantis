@@ -24,6 +24,7 @@ if(WIN32 AND NOT ANDROID AND ATLANTIS_CSHARP_ENABLED)
   set(_atlantis_dist_root "${CMAKE_BINARY_DIR}/dist/atlantis-sdk-win-x64")
   set(_atlantis_gameplay_dll "${ATLANTIS_CSHARP_GAMEPLAY_DLL}")
   set(_atlantis_engine_dll "${ATLANTIS_CSHARP_ENGINE_DLL}")
+  set(_atlantis_generators_dll "${ATLANTIS_CSHARP_ENGINE_GENERATORS_DLL}")
   set(_atlantis_editor_dir "")
   set(_atlantis_dist_deps
     atlantis_runtime
@@ -36,6 +37,7 @@ if(WIN32 AND NOT ANDROID AND ATLANTIS_CSHARP_ENABLED)
     atlantis_runtime_shaders
     atlantis_csharp_gameplay
     atlantis_csharp_engine
+    atlantis_csharp_engine_generators
     ${ATLANTIS_minimal_cube_TARGET}
     ${ATLANTIS_ibl_studio_TARGET}
   )
@@ -66,6 +68,7 @@ if(WIN32 AND NOT ANDROID AND ATLANTIS_CSHARP_ENABLED)
       "-DDEFAULT_ENV_META=${ATLANTIS_ibl_studio_METADATA_PATH}"
       "-DGAMEPLAY_DLL=${_atlantis_gameplay_dll}"
       "-DENGINE_DLL=${_atlantis_engine_dll}"
+      "-DGENERATORS_DLL=${_atlantis_generators_dll}"
       "-DSDK_PROPS=${_atlantis_sdk_props}"
       "-DTEMPLATE_DIR=${CMAKE_SOURCE_DIR}/templates/blank_csharp"
       -P "${CMAKE_SOURCE_DIR}/cmake/stage_windows_sdk.cmake"

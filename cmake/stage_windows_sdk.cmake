@@ -2,7 +2,7 @@
 foreach(req IN ITEMS DIST_ROOT ENGINE_VERSION GIT_COMMIT BUILD_CONFIG DOTNET_SDK
                      SHADER_MANIFEST RUNTIME_EXE RUNTIME_CAPI_DLL CLI_EXE COOKER_EXE IMPORTER_EXE DOCTOR_EXE
                      PROJECT_CLI_EXE MINIMAL_CUBE MINIMAL_CUBE_META DEFAULT_ENV DEFAULT_ENV_META
-                     GAMEPLAY_DLL ENGINE_DLL SDK_PROPS TEMPLATE_DIR)
+                     GAMEPLAY_DLL ENGINE_DLL GENERATORS_DLL SDK_PROPS TEMPLATE_DIR)
   if(NOT DEFINED ${req} OR "${${req}}" STREQUAL "")
     message(FATAL_ERROR "stage_windows_sdk.cmake: missing required variable ${req}")
   endif()
@@ -56,6 +56,7 @@ file(COPY_FILE "${DEFAULT_ENV_META}" "${DIST_ROOT}/assets/default_environment.ae
 
 file(COPY_FILE "${GAMEPLAY_DLL}" "${DIST_ROOT}/sdk/dotnet/Atlantis.Gameplay.dll")
 file(COPY_FILE "${ENGINE_DLL}" "${DIST_ROOT}/sdk/dotnet/Atlantis.Engine.dll")
+file(COPY_FILE "${GENERATORS_DLL}" "${DIST_ROOT}/sdk/dotnet/Atlantis.Engine.Generators.dll")
 file(COPY_FILE "${SDK_PROPS}" "${DIST_ROOT}/sdk/dotnet/Atlantis.Sdk.props")
 file(COPY "${TEMPLATE_DIR}" DESTINATION "${DIST_ROOT}/templates")
 
