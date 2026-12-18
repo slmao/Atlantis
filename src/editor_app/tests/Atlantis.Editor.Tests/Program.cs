@@ -60,6 +60,8 @@ public static partial class Program
             return RunSavedScene0194E2E(e2eRuntime, e2eCheckout, e2eCmake);
         if (args is ["--external-catalog-0194-e2e", var extRuntime, var extCatalog, var extGuid, var extCatalogSource, var extAssetsRoot])
             return RunExternalCatalog0194E2E(extRuntime, extCatalog, extGuid, extCatalogSource, extAssetsRoot);
+        if (args is ["--project-workflow-0210-e2e", var sdkRoot0210])
+            return RunProjectWorkflow0210E2E(sdkRoot0210);
         string? repo = null, runtime = null, cli = null, scene = "integrated_showcase_demo";
         bool integration = false, acceptance = false, sceneObjectUi = false, dropApplyReply = false, guideCaptures = false;
         bool hierarchyFilterRace = false, postProcessingRace = false, postProcessingLegacy = false;
@@ -230,6 +232,7 @@ public static partial class Program
             PostProcessingChecks();
             RenderDocLocatorChecks();
             DynamicCatalogCliChecks();
+            ProjectWorkflowChecks(repo);
             AssetBrowserChecks();
             MeshThumbnailChecks();
             AssetReferencePickerChecks();
