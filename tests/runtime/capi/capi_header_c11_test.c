@@ -7,14 +7,16 @@ int atlantis_capi_c11_check_abi_header(void) {
   uint32_t major = 0, minor = 0, patch = 0;
   atlantis_rt_abi_version(&major, &minor, &patch);
   if (major != ATLANTIS_CAPI_VERSION_MAJOR) return 1;
-  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 2u) return 6;
+  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 3u) return 6;
   if (sizeof(AtlantisGuid) != 16u) return 2;
   if (offsetof(AtlantisRuntimeConfig, struct_size) != 0u) return 3;
   if (offsetof(AtlantisTransform, struct_size) != 0u) return 4;
   if (offsetof(AtlantisInputSnapshot, struct_size) != 0u) return 5;
   if (offsetof(AtlantisAnimationClipInfo, struct_size) != 0u) return 9;
   if (offsetof(AtlantisAnimationState, struct_size) != 0u) return 10;
-  /* Reference v1.1 batched and v1.2 animation function pointers to verify C11 prototype linkage. */
+  if (offsetof(AtlantisHudCommand, struct_size) != 0u) return 17;
+  if (offsetof(AtlantisAudioStatus, struct_size) != 0u) return 18;
+  /* Reference v1.1 batched, v1.2 animation, and v1.3 HUD/audio function pointers. */
   if (&atlantis_rt_get_entity_transforms == NULL) return 7;
   if (&atlantis_rt_set_entity_transforms == NULL) return 8;
   if (&atlantis_rt_get_animation_clip_count == NULL) return 11;
@@ -23,5 +25,14 @@ int atlantis_capi_c11_check_abi_header(void) {
   if (&atlantis_rt_stop_animation == NULL) return 14;
   if (&atlantis_rt_step_animations == NULL) return 15;
   if (&atlantis_rt_get_animation_state == NULL) return 16;
+  if (&atlantis_rt_get_viewport_extent == NULL) return 19;
+  if (&atlantis_rt_set_hud_commands == NULL) return 20;
+  if (&atlantis_rt_audio_load_wav == NULL) return 21;
+  if (&atlantis_rt_audio_unload == NULL) return 22;
+  if (&atlantis_rt_audio_play_sfx == NULL) return 23;
+  if (&atlantis_rt_audio_play_bgm == NULL) return 24;
+  if (&atlantis_rt_audio_stop_bgm == NULL) return 25;
+  if (&atlantis_rt_audio_set_bus_volume == NULL) return 26;
+  if (&atlantis_rt_audio_get_status == NULL) return 27;
   return 0;
 }

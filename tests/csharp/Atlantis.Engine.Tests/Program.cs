@@ -72,6 +72,12 @@ internal static class Program
                 case "live-animation":
                     TestLiveAnimationSkinningAndRigid(opts);
                     break;
+                case "hud-audio-headless":
+                    TestHudAndAudioHeadless();
+                    break;
+                case "live-hud-audio":
+                    TestLiveHudAndAudio(opts);
+                    break;
                 case "m2a-prototype-headless":
                     TestM2APrototypeHeadless(opts);
                     break;
@@ -851,6 +857,128 @@ internal static class Program
         }
     }
 
+    private static byte[] BuildMinimalPcmWav(int sampleCount = 512, int sampleRate = 22050)
+    {
+        int dataBytes = sampleCount * 2;
+        byte[] wav = new byte[44 + dataBytes];
+        Encoding.ASCII.GetBytes("RIFF", 0, 4, wav, 0);
+        BitConverter.TryWriteBytes(wav.AsSpan(4, 4), (uint)(wav.Length - 8));
+        Encoding.ASCII.GetBytes("WAVEfmt ", 0, 8, wav, 8);
+        BitConverter.TryWriteBytes(wav.AsSpan(16, 4), 16u);
+        BitConverter.TryWriteBytes(wav.AsSpan(20, 2), (ushort)1);
+        BitConverter.TryWriteBytes(wav.AsSpan(22, 2), (ushort)1);
+        BitConverter.TryWriteBytes(wav.AsSpan(24, 4), (uint)sampleRate);
+        BitConverter.TryWriteBytes(wav.AsSpan(28, 4), (uint)(sampleRate * 2));
+        BitConverter.TryWriteBytes(wav.AsSpan(32, 2), (ushort)2);
+        BitConverter.TryWriteBytes(wav.AsSpan(34, 2), (ushort)16);
+        Encoding.ASCII.GetBytes("data", 0, 4, wav, 36);
+        BitConverter.TryWriteBytes(wav.AsSpan(40, 4), (uint)dataBytes);
+        for (int i = 0; i < sampleCount; ++i)
+        {
+            short sample = (short)(Math.Sin(i * 0.15) * 4000.0);
+            BitConverter.TryWriteBytes(wav.AsSpan(44 + i * 2, 2), sample);
+        }
+        return wav;
+    }
+
+    private static void TestHudAndAudioHeadless()
+    {
+        var hud = new HeadlessHudView(1280u, 720u);
+        hud.DrawRect(10, 10, 200, 40, HudColor.PanelDark);
+        hud.DrawProgressBar(10, 60, 200, 20, 0.5f, HudColor.PanelDark, HudColor.AccentGold, HudColor.White);
+        hud.DrawText(20, 20, "SCORE 5", HudColor.White, 2.0f);
+        Assert(hud.Commands.Count == 5, $"expected 5 HUD commands, got {hud.Commands.Count}");
+
+        // Pure-managed MenuScreen keyboard + mouse navigation.
+        var menu = new MenuScreen("RUINS", "DEMO", new MenuButton("start", "START"), new MenuButton("quit", "QUIT"));
+        var input = new MockInput();
+        input.PressedKeys.Add(KeyCode.DownArrow);
+        hud.Clear();
+        Assert(menu.UpdateAndDraw(hud, input) is null, "DownArrow should move selection, not activate");
+        Assert(menu.SelectedIndex == 1, $"expected SelectedIndex=1, got {menu.SelectedIndex}");
+        input.PressedKeys.Clear();
+        input.PressedKeys.Add(KeyCode.Enter);
+        hud.Clear();
+        Assert(menu.UpdateAndDraw(hud, input) == "quit", "Enter should activate 'quit'");
+        Assert(hud.Commands.Count > 5, "MenuScreen must emit backdrop, panel, title, and buttons");
+
+        // HeadlessAudioView + ReplayRunner integration.
+        var audio = new HeadlessAudioView();
+        var replay = new InputReplay(AssetGuid.Parse("213a0000-0000-4000-8000-000000000099"), 1.0f / 60.0f, 3ul,
+            Array.Empty<InputReplayEvent>());
+        var headlessHud = new HeadlessHudView();
+        var mod = new HeadlessHudAudioModule();
+        ulong ticks = ReplayRunner.RunHeadless(mod, new MockWorld(), replay, hud: headlessHud, audio: audio);
+        Assert(ticks == 3ul, $"expected 3 ticks, got {ticks}");
+        Assert(headlessHud.Commands.Count >= 2, "expected HUD commands recorded during headless replay");
+        Assert(audio.Events.Count == 3, $"expected 3 audio events recorded, got {audio.Events.Count}");
+        Assert(audio.GetStatus().BgmPlaying && MathF.Abs(audio.GetStatus().MasterVolume - 0.5f) < 1e-4f,
+            "expected BGM playing and MasterVolume=0.5 in headless audio view");
+    }
+
+    private static void TestLiveHudAndAudio(Dictionary<string, string> opts)
+    {
+        string tmpDir = Path.Combine(Path.GetTempPath(), $"atlantis_hud_audio_live_{Environment.ProcessId}");
+        string wavPath = Path.Combine(tmpDir, "chime.wav");
+        string sessionPath = Path.Combine(tmpDir, "session.json");
+        string pngOffPath = Path.Combine(tmpDir, "hud_off.png");
+        string pngOnPath = Path.Combine(tmpDir, "hud_on.png");
+        Directory.CreateDirectory(tmpDir);
+
+        try
+        {
+            File.WriteAllBytes(wavPath, BuildMinimalPcmWav());
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+            using var cap0Ready = new ManualResetEventSlim(false);
+            using var cap0Done = new ManualResetEventSlim(false);
+            using var cap1Ready = new ManualResetEventSlim(false);
+            using var cap1Done = new ManualResetEventSlim(false);
+
+            Task captureTask = Task.Run(() =>
+            {
+                cap0Ready.Wait(cts.Token);
+                SessionInfo session = SessionFile.Read(sessionPath);
+                using RemoteSession remote = RemoteSession.Connect(session);
+                StepResult r0 = remote.Control.Step(new StepRequest(1u, pngOffPath));
+                Assert(r0.IsOk && r0.Report!.Image is not null, $"capture hud_off failed: {r0.Error}");
+                cap0Done.Set();
+
+                cap1Ready.Wait(cts.Token);
+                StepResult r1 = remote.Control.Step(new StepRequest(1u, pngOnPath));
+                Assert(r1.IsOk && r1.Report!.Image is not null, $"capture hud_on failed: {r1.Error}");
+                cap1Done.Set();
+            }, cts.Token);
+
+            var mod = new LiveHudAudioModule(wavPath, sessionPath, cap0Ready, cap0Done, cap1Ready, cap1Done);
+            var liveOpts = BuildLiveOptions(opts, "Atlantis Live HUD+Audio Test", 240);
+            liveOpts.RemotePort = 0;
+            liveOpts.SessionFilePath = sessionPath;
+
+            try
+            {
+                using var err = new StringWriter();
+                int rc = GameHost.Run(mod, liveOpts, err);
+                Assert(rc == GameHost.ExitOk, $"live HUD+Audio run failed rc={rc}: {err}");
+            }
+            finally
+            {
+                cts.Cancel();
+            }
+
+            captureTask.GetAwaiter().GetResult();
+            Assert(mod.VerifiedAudio && mod.VerifiedHudCleared, "live HUD+Audio module did not finish all checks");
+            Assert(File.Exists(pngOffPath) && File.Exists(pngOnPath), "captured HUD PNGs missing");
+            byte[] offBytes = File.ReadAllBytes(pngOffPath);
+            byte[] onBytes = File.ReadAllBytes(pngOnPath);
+            Assert(offBytes.Length > 100 && onBytes.Length > 100, "captured HUD PNGs unexpectedly small");
+            Assert(!offBytes.AsSpan().SequenceEqual(onBytes), "rendered pixels with HUD enabled must differ from HUD disabled");
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, recursive: true); } catch { }
+        }
+    }
+
     private static void TestLiveHostCleanRun(Dictionary<string, string> opts)
     {
         // 1. Invalid options and mutually exclusive replay options must return exit code 2 without creating a runtime.
@@ -1230,6 +1358,8 @@ internal static class Program
         }
         public IWorldView World { get; }
         public IAnimationView Animations { get; } = new HeadlessAnimationView();
+        public IHudView Hud { get; } = new HeadlessHudView();
+        public IAudioView Audio { get; } = new HeadlessAudioView();
         public IInputState Input { get; }
         public IInputActions Actions { get; }
         public ComponentStore Components { get; } = new();
@@ -1330,6 +1460,104 @@ internal static class Program
                 context.Animations.Stop(_hero);
                 Assert(!context.Animations.GetState(_hero).Playing, "expected hero stopped");
                 VerifiedCrossFadeAndStop = true;
+                context.RequestExit();
+            }
+        }
+
+        public void OnShutdown(IGameContext context) { }
+    }
+
+    private sealed class HeadlessHudAudioModule : IGameModule
+    {
+        private AudioClipId _clip;
+        public void OnStart(IGameContext context)
+        {
+            _clip = context.Audio.LoadWav("assets/audio/chime.wav");
+            context.Audio.SetBusVolume(AudioBus.Master, 0.5f);
+            context.Audio.PlayBgm(_clip, loop: true, volume: 0.4f);
+            context.Audio.PlaySfx(_clip, volume: 0.9f, pitch: 1.0f);
+        }
+        public void OnFixedTick(IGameContext context, float fixedDeltaTime) { }
+        public void OnUpdate(IGameContext context, float deltaTime)
+        {
+            context.Hud.Clear();
+            context.Hud.DrawRect(16, 16, 200, 32, HudColor.PanelDark);
+            context.Hud.DrawText(24, 24, $"TICK {context.TickCount}", HudColor.White, 2.0f);
+        }
+        public void OnShutdown(IGameContext context) { }
+    }
+
+    private sealed class LiveHudAudioModule : IGameModule
+    {
+        private readonly string _wavPath;
+        private readonly string _sessionPath;
+        private readonly ManualResetEventSlim _cap0Ready;
+        private readonly ManualResetEventSlim _cap0Done;
+        private readonly ManualResetEventSlim _cap1Ready;
+        private readonly ManualResetEventSlim _cap1Done;
+        private readonly MenuScreen _menu = new("RUINS ADVENTURE", "M3-2 HUD VERIFY",
+            new MenuButton("play", "PLAY"), new MenuButton("quit", "QUIT"));
+        private AudioClipId _clip;
+        private int _phase;
+
+        public bool VerifiedAudio;
+        public bool VerifiedHudCleared;
+
+        public LiveHudAudioModule(string wavPath, string sessionPath,
+            ManualResetEventSlim cap0Ready, ManualResetEventSlim cap0Done,
+            ManualResetEventSlim cap1Ready, ManualResetEventSlim cap1Done)
+        {
+            _wavPath = wavPath;
+            _sessionPath = sessionPath;
+            _cap0Ready = cap0Ready;
+            _cap0Done = cap0Done;
+            _cap1Ready = cap1Ready;
+            _cap1Done = cap1Done;
+        }
+
+        public void OnStart(IGameContext context)
+        {
+            Assert(context.Hud.ViewportWidth > 0u && context.Hud.ViewportHeight > 0u, "expected positive viewport extent");
+            _clip = context.Audio.LoadWav(_wavPath);
+            Assert(_clip.IsValid, "expected valid audio clip id");
+            context.Audio.SetBusVolume(AudioBus.Master, 0.15f);
+            context.Audio.SetBusVolume(AudioBus.Sfx, 0.5f);
+            context.Audio.SetBusVolume(AudioBus.Bgm, 0.35f);
+            context.Audio.PlaySfx(_clip, 0.8f, 1.0f);
+            context.Audio.PlayBgm(_clip, loop: true, volume: 0.4f);
+            AudioStatus st = context.Audio.GetStatus();
+            Assert(st.BgmPlaying && MathF.Abs(st.MasterVolume - 0.15f) < 1e-3f && MathF.Abs(st.BgmVolume - 0.35f) < 1e-3f,
+                $"unexpected audio status: {st}");
+            VerifiedAudio = true;
+        }
+
+        public void OnFixedTick(IGameContext context, float fixedDeltaTime) { }
+
+        public void OnUpdate(IGameContext context, float deltaTime)
+        {
+            if (_phase == 0 && File.Exists(_sessionPath))
+            {
+                _phase = 1;
+                _cap0Ready.Set();
+            }
+            else if (_phase == 1 && _cap0Done.IsSet)
+            {
+                _phase = 2;
+                context.Hud.Clear();
+                context.Hud.DrawRect(24, 24, 340, 72, HudColor.PanelDark);
+                context.Hud.DrawProgressBar(36, 64, 316, 18, 0.7f, HudColor.Black, HudColor.AccentGold, HudColor.White);
+                context.Hud.DrawText(36, 36, "CRYSTALS: 7/10", HudColor.White, 2.0f);
+                _ = _menu.UpdateAndDraw(context.Hud, context.Input);
+                _cap1Ready.Set();
+            }
+            else if (_phase == 2 && _cap1Done.IsSet)
+            {
+                _phase = 3;
+                context.Audio.StopBgm();
+                Assert(!context.Audio.GetStatus().BgmPlaying, "expected BGM stopped");
+                context.Audio.Unload(_clip);
+                context.Hud.Clear();
+                VerifiedHudCleared = true;
                 context.RequestExit();
             }
         }

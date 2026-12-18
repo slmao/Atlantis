@@ -52,6 +52,7 @@
 
 #include "scene_picking.h"
 #include "shader_manifest_bootstrap.h"
+#include <atlantis/shader_system/shader_manifest.h>
 
 // Plan 0013 Section D5: this file's own helpers (Vertex schema,
 // loadSpirvFile(), the camera math) are duplicated -- not shared --
@@ -1076,6 +1077,13 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
     return atlantis::Result<std::monostate, RuntimeInitError>::Err(RuntimeInitError::BloomConfigInvalid);
   }
   detail::populateShaderArtifactTable(config, renderPipeline_->shaders(), includeDeferred);
+  if (!config.shaderManifestPath.empty()) {
+    if (auto manifest = atlantis::shader_system::loadShaderManifest(config.shaderManifestPath); manifest.isOk()) {
+      const auto vs = manifest.value().resolveVertexSpirv("editor_ui");
+      const auto fs = manifest.value().resolveFragmentSpirv("editor_ui");
+      if (vs.has_value() && fs.has_value()) hudHost_.setShaderPaths(vs->string(), fs->string());
+    }
+  }
 
   lifecycle_.markRunning();
   return atlantis::Result<std::monostate, RuntimeInitError>::Ok(std::monostate{});
@@ -2203,6 +2211,7 @@ void RuntimeApplication::runFrame() {
       !gameView && viewportOverlay_.has_value()
           ? viewportOverlayDrawList(*viewportOverlay_, currentFormat, filteredViewportDraw())
           : std::nullopt;
+  const bool drawHud = !overlay_ && hudHost_.hasCommands() && hudHost_.prepareForFormat(*device_, currentFormat);
 #ifdef ATLANTIS_OPAQUE_PROBE
   std::optional<renderer::DeferredFrameInput> opaqueProbe;
   if (probeDeferred_) {
@@ -2236,7 +2245,7 @@ void RuntimeApplication::runFrame() {
           .deferredOverride = opaqueProbe ? &*opaqueProbe : nullptr,
 #endif
           .finalColorState =
-              viewportOverlayList ? atlantis::rhi::ResourceState::ColorAttachmentOutput : sceneFinalState,
+              (viewportOverlayList || drawHud) ? atlantis::rhi::ResourceState::ColorAttachmentOutput : sceneFinalState,
           .exposureCompensationEv = cameraComponent.exposureCompensationEv,
           .blackSkyBackground = blackSkyBackground_,
 #ifdef ATLANTIS_OPAQUE_PROBE
@@ -2250,7 +2259,12 @@ void RuntimeApplication::runFrame() {
   ATL_PROFILE_VALUE("renderables_culled", sceneEnd.stats.primaryCulled);
   if (viewportOverlayList) {
     static_cast<void>(drawViewportOverlayInto(*commandList, overlay_ ? overlayViewportTarget() : *target, sceneEnd,
-                                              sceneFinalState, extractionResult.value(), *viewportOverlayList));
+                                              drawHud ? atlantis::rhi::ResourceState::ColorAttachmentOutput : sceneFinalState,
+                                              extractionResult.value(), *viewportOverlayList));
+  }
+  if (drawHud) {
+    hudHost_.drawInto(renderPipeline_->renderer(), *device_, *commandList, *target,
+                      atlantis::rhi::ResourceState::ColorAttachmentOutput, sceneFinalState);
   }
   if (overlay_) drawOverlayInto(*commandList, *target);
 
@@ -3324,6 +3338,8 @@ RuntimeExitReason RuntimeApplication::shutdown() {
   samplerResourceMap_.clear();
   sampledTextureResourceMap_.clear();
   cameraBuffer_.reset();
+  audioHost_.shutdown();
+  hudHost_.releaseGpuResources();
   animationHost_.clear();
   meshResourceMap_.clear();
   // Plan 0028 Human-Approved Implementation Deviation: must release after
@@ -3376,5 +3392,27 @@ std::optional<RuntimeAnimationState> RuntimeApplication::animationState(
   if (!scene_) return std::nullopt;
   return animationHost_.animationStateForEntity(*scene_, entityGuid);
 }
+
+void RuntimeApplication::setHudCommands(std::vector<HudCommand> commands) { hudHost_.setCommands(std::move(commands)); }
+
+std::optional<std::uint32_t> RuntimeApplication::loadAudioWav(const std::string& utf8Path) {
+  return audioHost_.loadWavFile(utf8Path);
+}
+
+bool RuntimeApplication::unloadAudioClip(std::uint32_t clipId) { return audioHost_.unloadClip(clipId); }
+
+bool RuntimeApplication::playAudioSfx(std::uint32_t clipId, float volume, float pitch) {
+  return audioHost_.playSfx(clipId, volume, pitch);
+}
+
+bool RuntimeApplication::playAudioBgm(std::uint32_t clipId, bool loop, float volume) {
+  return audioHost_.playBgm(clipId, loop, volume);
+}
+
+void RuntimeApplication::stopAudioBgm() { audioHost_.stopBgm(); }
+
+bool RuntimeApplication::setAudioBusVolume(AudioBus bus, float volume) { return audioHost_.setBusVolume(bus, volume); }
+
+RuntimeAudioStatus RuntimeApplication::audioStatus() const noexcept { return audioHost_.status(); }
 
 }  // namespace atlantis::runtime

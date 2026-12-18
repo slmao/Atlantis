@@ -131,3 +131,34 @@ internal struct NativeAnimationState
     public float DurationSeconds;
     public float Speed;
 }
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativeHudCommand
+{
+    public uint StructSize;
+    public uint Kind;
+    public float X;
+    public float Y;
+    public float W;
+    public float H;
+    public float ThicknessOrScale;
+    public float R;
+    public float G;
+    public float B;
+    public float A;
+    public fixed byte TextUtf8[128];
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeAudioStatus
+{
+    public uint StructSize;
+    public byte HasHardwareDevice;
+    public byte BgmPlaying;
+    public byte Reserved0;
+    public byte Reserved1;
+    public uint ActiveSfxVoices;
+    public float MasterVolume;
+    public float SfxVolume;
+    public float BgmVolume;
+}

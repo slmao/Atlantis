@@ -377,6 +377,11 @@ class Renderer {
                    atlantis::rhi::ResourceState finalState, const UiDrawList& list,
                    const UiOverlayResources& resources);
 
+  // Spec 0213 R1 / ADR 0254: alpha-blends 2D HUD quads/text over an already-rendered target (AttachmentLoad::Load).
+  void drawHudOverlay(atlantis::rhi::CommandList& commandList, atlantis::rhi::RenderTarget& target,
+                      atlantis::rhi::ResourceState incomingState, atlantis::rhi::ResourceState finalState,
+                      const UiDrawList& list, const HudOverlayResources& resources);
+
   // Plan 0066 P3 (ADR-0132 D3, ADR-0133 D5; defined in viewport_overlay.cpp):
   // records the Viewport overlay's RenderGraph passes after drawFrame()'s --
   // the selection outline, then the depth-tested primitives against `depth`

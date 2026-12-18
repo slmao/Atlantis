@@ -13,6 +13,7 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
     private nint _handle;
     private NativeGuid[] _guidScratch = Array.Empty<NativeGuid>();
     private NativeTransform[] _transformScratch = Array.Empty<NativeTransform>();
+    private NativeHudCommand[] _hudScratch = Array.Empty<NativeHudCommand>();
     private long _boundaryTicks;
     private long _boundaryCrossings;
 
@@ -311,6 +312,138 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
         if (rc != (int)NativeResult.Ok)
             throw new KeyNotFoundException($"GetAnimationState({entity}) failed ({(NativeResult)rc}): {LastError()}");
         return new AnimationState(state.Playing != 0, state.Looping != 0, state.ClipIndex, state.TimeSeconds, state.DurationSeconds, state.Speed);
+    }
+
+    internal (uint Width, uint Height) GetViewportExtent()
+    {
+        int rc = NativeMethods.atlantis_rt_get_viewport_extent(_handle, out uint w, out uint h);
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"GetViewportExtent failed ({(NativeResult)rc}): {LastError()}");
+        return (w, h);
+    }
+
+    internal void SetHudCommands(IReadOnlyList<HudCommand> commands)
+    {
+        int count = commands.Count;
+        long t0 = Stopwatch.GetTimestamp();
+        int rc;
+        if (count == 0)
+        {
+            rc = NativeMethods.atlantis_rt_set_hud_commands(_handle, null, 0u);
+        }
+        else
+        {
+            if (_hudScratch.Length < count)
+                _hudScratch = new NativeHudCommand[Math.Max(count, Math.Max(32, _hudScratch.Length * 2))];
+            uint cmdSize = (uint)sizeof(NativeHudCommand);
+            for (int i = 0; i < count; ++i)
+            {
+                HudCommand src = commands[i];
+                var dst = new NativeHudCommand
+                {
+                    StructSize = cmdSize,
+                    Kind = (uint)src.Kind,
+                    X = src.X,
+                    Y = src.Y,
+                    W = src.Width,
+                    H = src.Height,
+                    ThicknessOrScale = src.ThicknessOrScale,
+                    R = src.Color.R,
+                    G = src.Color.G,
+                    B = src.Color.B,
+                    A = src.Color.A,
+                };
+                if (!string.IsNullOrEmpty(src.Text))
+                {
+                    Span<byte> textBuf = new(dst.TextUtf8, 127);
+                    int written = System.Text.Encoding.UTF8.GetBytes(src.Text.AsSpan(), textBuf);
+                    dst.TextUtf8[written] = 0;
+                }
+                _hudScratch[i] = dst;
+            }
+            fixed (NativeHudCommand* ptr = _hudScratch)
+            {
+                rc = NativeMethods.atlantis_rt_set_hud_commands(_handle, ptr, (uint)count);
+            }
+        }
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"SetHudCommands(count={count}) failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal AudioClipId LoadAudioWav(string path)
+    {
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_audio_load_wav(_handle, path, out uint id);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"LoadAudioWav('{path}') failed ({(NativeResult)rc}): {LastError()}");
+        return new AudioClipId(id);
+    }
+
+    internal void UnloadAudioClip(AudioClipId clip)
+    {
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_audio_unload(_handle, clip.Value);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new KeyNotFoundException($"UnloadAudioClip({clip.Value}) failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal void PlayAudioSfx(AudioClipId clip, float volume, float pitch)
+    {
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_audio_play_sfx(_handle, clip.Value, volume, pitch);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"PlayAudioSfx({clip.Value}) failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal void PlayAudioBgm(AudioClipId clip, bool loop, float volume)
+    {
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_audio_play_bgm(_handle, clip.Value, loop ? (byte)1 : (byte)0, volume);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"PlayAudioBgm({clip.Value}) failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal void StopAudioBgm()
+    {
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_audio_stop_bgm(_handle);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"StopAudioBgm failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal void SetAudioBusVolume(AudioBus bus, float volume)
+    {
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_audio_set_bus_volume(_handle, (uint)bus, volume);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"SetAudioBusVolume({bus}) failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal AudioStatus GetAudioStatus()
+    {
+        var st = new NativeAudioStatus { StructSize = (uint)sizeof(NativeAudioStatus) };
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_audio_get_status(_handle, ref st);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"GetAudioStatus failed ({(NativeResult)rc}): {LastError()}");
+        return new AudioStatus(st.HasHardwareDevice != 0, st.BgmPlaying != 0, st.ActiveSfxVoices,
+            st.MasterVolume, st.SfxVolume, st.BgmVolume);
     }
 
     public void Dispose()

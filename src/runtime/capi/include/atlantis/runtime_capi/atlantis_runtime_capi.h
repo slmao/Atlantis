@@ -18,7 +18,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 2u
+#define ATLANTIS_CAPI_VERSION_MINOR 3u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -87,6 +87,41 @@ typedef struct AtlantisAnimationState {
   float speed;
 } AtlantisAnimationState;
 
+typedef enum AtlantisHudCommandKind {
+  ATLANTIS_HUD_RECT = 0,
+  ATLANTIS_HUD_OUTLINE = 1,
+  ATLANTIS_HUD_TEXT = 2
+} AtlantisHudCommandKind;
+
+typedef struct AtlantisHudCommand {
+  uint32_t struct_size;
+  uint32_t kind;
+  float x;
+  float y;
+  float w;
+  float h;
+  float thickness_or_scale;
+  float color[4];
+  char text_utf8[128];
+} AtlantisHudCommand;
+
+typedef enum AtlantisAudioBus {
+  ATLANTIS_AUDIO_BUS_MASTER = 0,
+  ATLANTIS_AUDIO_BUS_SFX = 1,
+  ATLANTIS_AUDIO_BUS_BGM = 2
+} AtlantisAudioBus;
+
+typedef struct AtlantisAudioStatus {
+  uint32_t struct_size;
+  uint8_t has_hardware_device;
+  uint8_t bgm_playing;
+  uint8_t reserved[2];
+  uint32_t active_sfx_voices;
+  float master_volume;
+  float sfx_volume;
+  float bgm_volume;
+} AtlantisAudioStatus;
+
 typedef struct AtlantisRuntimeConfig {
   uint32_t struct_size;
   const char* application_name;
@@ -145,6 +180,19 @@ ATLANTIS_CAPI_API int32_t atlantis_rt_stop_animation(AtlantisRuntime* rt, const 
 ATLANTIS_CAPI_API int32_t atlantis_rt_step_animations(AtlantisRuntime* rt, float delta_seconds);
 ATLANTIS_CAPI_API int32_t atlantis_rt_get_animation_state(const AtlantisRuntime* rt, const AtlantisGuid* guid,
                                                           AtlantisAnimationState* out_state);
+
+ATLANTIS_CAPI_API int32_t atlantis_rt_get_viewport_extent(const AtlantisRuntime* rt, uint32_t* out_width,
+                                                          uint32_t* out_height);
+ATLANTIS_CAPI_API int32_t atlantis_rt_set_hud_commands(AtlantisRuntime* rt, const AtlantisHudCommand* commands,
+                                                       uint32_t count);
+
+ATLANTIS_CAPI_API int32_t atlantis_rt_audio_load_wav(AtlantisRuntime* rt, const char* path_utf8, uint32_t* out_clip_id);
+ATLANTIS_CAPI_API int32_t atlantis_rt_audio_unload(AtlantisRuntime* rt, uint32_t clip_id);
+ATLANTIS_CAPI_API int32_t atlantis_rt_audio_play_sfx(AtlantisRuntime* rt, uint32_t clip_id, float volume, float pitch);
+ATLANTIS_CAPI_API int32_t atlantis_rt_audio_play_bgm(AtlantisRuntime* rt, uint32_t clip_id, uint8_t loop, float volume);
+ATLANTIS_CAPI_API int32_t atlantis_rt_audio_stop_bgm(AtlantisRuntime* rt);
+ATLANTIS_CAPI_API int32_t atlantis_rt_audio_set_bus_volume(AtlantisRuntime* rt, uint32_t bus, float volume);
+ATLANTIS_CAPI_API int32_t atlantis_rt_audio_get_status(const AtlantisRuntime* rt, AtlantisAudioStatus* out_status);
 
 #ifdef __cplusplus
 }

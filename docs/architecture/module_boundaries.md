@@ -336,7 +336,13 @@ Since Spec 0056 (ADR-0108 D3) `Renderer::drawOverlay()` draws a
 Renderer-owned UI draw list (`renderer::UiDrawList`: textured,
 vertex-coloured, scissored triangles sampling a font atlas or a sampled
 offscreen Viewport target) as one RenderGraph pass into a `RenderTarget`;
-Renderer knows neither the UI library nor the editor.
+Renderer knows neither the UI library nor the editor. Since
+[Spec 0213](../specs/0213-m3-hud-menus-and-windows-audio.md) and
+[ADR 0254](../adr/0254-hud-rendergraph-overlay-and-xaudio2-audio-host.md),
+`Renderer::drawHudOverlay()` adds a second caller-owned `AttachmentLoad::Load`
+RenderGraph pass over `UiDrawList` + `HudOverlayResources`, reusing
+`shaders/editor_ui/editor_ui.slang` to composite 2D HUD and menus after the
+scene without clearing it.
 
 Since Spec 0066 ([ADR-0132](../adr/0132-viewport-overlay-surface.md) D3,
 [ADR-0133](../adr/0133-attachment-load-after-the-scene.md) D5) Renderer has a
@@ -1405,7 +1411,14 @@ and [ADR 0250](../adr/0250-project-gltf-reimport-reference-diagnostics-and-pe-sc
 [ADR 0252](../adr/0252-companion-skin-animation-artifacts-and-host-skinning-path.md),
 `Atlantis.Engine` exposes `IGameContext.Animations` (`IAnimationView` +
 zero-GPU `HeadlessAnimationView` for `ReplayRunner`), with v1.2 P/Invokes
-quarantined under `Native/`.
+quarantined under `Native/`. Since
+[Spec 0213](../specs/0213-m3-hud-menus-and-windows-audio.md) and
+[ADR 0254](../adr/0254-hud-rendergraph-overlay-and-xaudio2-audio-host.md),
+`Atlantis.Engine` also exposes `IGameContext.Hud` (`IHudView`,
+`HudViewExtensions`, `HeadlessHudView`, `MenuScreen`/`MenuButton`) and
+`IGameContext.Audio` (`IAudioView`, `HeadlessAudioView`), flushing HUD batches
+once per frame before `RunFrame` via v1.3 P/Invokes quarantined under
+`Native/`.
 
 ---
 
@@ -2000,7 +2013,16 @@ sibling `.askin`/`.aanim` files and updating lazy per-entity host-coherent
 60-byte `renderer::Mesh` vertex buffers plus rigid scene-node transforms (zero
 static-mesh overhead, zero shader changes), and `atlantis_runtime_capi` bumps
 additively to v1.2 (`1.2.0`) with clip query, play/stop/cross-fade, step, and
-state exports.
+state exports. Since
+[Spec 0213](../specs/0213-m3-hud-menus-and-windows-audio.md) and
+[ADR 0254](../adr/0254-hud-rendergraph-overlay-and-xaudio2-audio-host.md),
+`Atlantis::RuntimeHost` adds `HudHost` (`hud_host.h/.cpp` — embedded 96-glyph
+8×8 ASCII bitmap atlas, flat-command tessellation, lazy per-format pipelines
+reusing `editor_ui.slang`, zero cost when empty) and `AudioHost`
+(`audio_host.h/.cpp` — pure C++20 little-endian `.wav` PCM loader + dynamically
+loaded `XAudio2_9.dll` 16-voice SFX / looping BGM / 3-bus volumes with silent
+fallback), and `atlantis_runtime_capi` bumps additively to v1.3 (`1.3.0`) with
+viewport extent, HUD batch, and audio exports.
 
 ---
 
@@ -2079,5 +2101,8 @@ offline `check [--impact <guid|path>] [--json]` backed by
 `atlantis_gltf_importer` exports optional companion `.amesh.askin`,
 `.amesh.aanim`, and `<name>.aanim` files from glTF 2.0 `JOINTS_0`/`WEIGHTS_0`,
 `skins`, and `animations` (preserving weights through handedness splits and
-leaving non-animated imports byte-identical). `atlantis.exe` (`src/cli/`) stays
+leaving non-animated imports byte-identical). Since
+[Spec 0213](../specs/0213-m3-hud-menus-and-windows-audio.md),
+`atlantis_project publish` also copies optional `<project>/assets/audio/` into
+published standalone packages. `atlantis.exe` (`src/cli/`) stays
 strictly unchanged as the `atlantis.remote/1` machine client.

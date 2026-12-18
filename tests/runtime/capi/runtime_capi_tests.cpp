@@ -78,6 +78,22 @@ TEST_CASE("C11 header conformance and ABI validation errors", "[runtime_capi]") 
   CHECK(atlantis_rt_stop_animation(nullptr, &sampleGuid) == ATLANTIS_RESULT_INVALID_ARGUMENT);
   CHECK(atlantis_rt_step_animations(nullptr, 0.016f) == ATLANTIS_RESULT_INVALID_ARGUMENT);
   CHECK(atlantis_rt_get_animation_state(nullptr, &sampleGuid, &animState) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+
+  // Spec 0213 R3: v1.3 HUD & audio ABI validation errors on null handles.
+  uint32_t vw = 0, vh = 0, clipId = 0;
+  AtlantisHudCommand hudCmd{};
+  hudCmd.struct_size = sizeof(AtlantisHudCommand);
+  AtlantisAudioStatus audSt{};
+  audSt.struct_size = sizeof(AtlantisAudioStatus);
+  CHECK(atlantis_rt_get_viewport_extent(nullptr, &vw, &vh) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_set_hud_commands(nullptr, &hudCmd, 1u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_audio_load_wav(nullptr, "a.wav", &clipId) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_audio_unload(nullptr, 1u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_audio_play_sfx(nullptr, 1u, 1.0f, 1.0f) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_audio_play_bgm(nullptr, 1u, 1u, 1.0f) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_audio_stop_bgm(nullptr) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_audio_set_bus_volume(nullptr, ATLANTIS_AUDIO_BUS_MASTER, 0.5f) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_audio_get_status(nullptr, &audSt) == ATLANTIS_RESULT_INVALID_ARGUMENT);
 }
 
 TEST_CASE("live Vulkan runtime lifecycle, atomic Transform+WorldMatrix, input, remote, and thread guard",
@@ -467,6 +483,103 @@ TEST_CASE("live Vulkan runtime C ABI v1.2 skinned and rigid scene-node animation
   REQUIRE(atlantis_rt_stop_animation(rt, &heroGuid) == ATLANTIS_RESULT_OK);
   REQUIRE(atlantis_rt_get_animation_state(rt, &heroGuid, &state) == ATLANTIS_RESULT_OK);
   CHECK(state.playing == 0u);
+
+  REQUIRE(atlantis_rt_request_close(rt) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_shutdown(rt) == ATLANTIS_RESULT_OK);
+  atlantis_rt_destroy(rt);
+  fs::remove_all(tmpDir, ec);
+}
+
+TEST_CASE("live Vulkan runtime C ABI v1.3 HUD overlay and WAV audio playback", "[runtime_capi][gpu][hud_audio]") {
+  namespace fs = std::filesystem;
+  const fs::path tmpDir = fs::temp_directory_path() / "atlantis_capi_hud_audio_v13";
+  std::error_code ec;
+  fs::remove_all(tmpDir, ec);
+  REQUIRE(fs::create_directories(tmpDir, ec));
+
+  // Write a tiny valid 16-bit mono PCM WAV file (256 samples at 22050 Hz).
+  const fs::path wavPath = tmpDir / "beep.wav";
+  {
+    std::vector<uint8_t> wav(44u + 512u, 0u);
+    std::memcpy(wav.data() + 0, "RIFF", 4);
+    const uint32_t riffSz = static_cast<uint32_t>(wav.size() - 8u);
+    std::memcpy(wav.data() + 4, &riffSz, 4);
+    std::memcpy(wav.data() + 8, "WAVEfmt ", 8);
+    const uint32_t fmtSz = 16u, sr = 22050u, byteRate = 44100u, dataSz = 512u;
+    const uint16_t pcm = 1u, ch = 1u, align = 2u, bits = 16u;
+    std::memcpy(wav.data() + 16, &fmtSz, 4);
+    std::memcpy(wav.data() + 20, &pcm, 2);
+    std::memcpy(wav.data() + 22, &ch, 2);
+    std::memcpy(wav.data() + 24, &sr, 4);
+    std::memcpy(wav.data() + 28, &byteRate, 4);
+    std::memcpy(wav.data() + 32, &align, 2);
+    std::memcpy(wav.data() + 34, &bits, 2);
+    std::memcpy(wav.data() + 36, "data", 4);
+    std::memcpy(wav.data() + 40, &dataSz, 4);
+    std::ofstream out(wavPath, std::ios::binary);
+    REQUIRE(out.is_open());
+    out.write(reinterpret_cast<const char*>(wav.data()), static_cast<std::streamsize>(wav.size()));
+  }
+
+  AtlantisRuntimeConfig cfg{};
+  cfg.struct_size = sizeof(AtlantisRuntimeConfig);
+  cfg.application_name = "Atlantis CAPI HUD+Audio v1.3 Test";
+  cfg.catalog_path = ATLANTIS_ASSET_CATALOG_PATH;
+  cfg.scene_guid = makeGuid(ATLANTIS_CAPI_DEFAULT_SCENE_GUID);
+  cfg.shader_manifest_path = ATLANTIS_CAPI_SHADER_MANIFEST_PATH;
+  cfg.default_environment_path = ATLANTIS_CAPI_ENV_ARTIFACT_PATH;
+  cfg.default_environment_meta_path = ATLANTIS_CAPI_ENV_METADATA_PATH;
+  cfg.enable_validation_layers = 1u;
+
+  AtlantisRuntime* rt = nullptr;
+  REQUIRE(atlantis_rt_create(&cfg, &rt) == ATLANTIS_RESULT_OK);
+
+  uint32_t vw = 0, vh = 0;
+  REQUIRE(atlantis_rt_get_viewport_extent(rt, &vw, &vh) == ATLANTIS_RESULT_OK);
+  CHECK(vw > 0u);
+  CHECK(vh > 0u);
+
+  AtlantisHudCommand cmds[2]{};
+  cmds[0].struct_size = sizeof(AtlantisHudCommand);
+  cmds[0].kind = ATLANTIS_HUD_RECT;
+  cmds[0].x = 24.0f; cmds[0].y = 24.0f; cmds[0].w = 240.0f; cmds[0].h = 64.0f;
+  cmds[0].thickness_or_scale = 1.0f;
+  cmds[0].color[0] = 0.1f; cmds[0].color[1] = 0.2f; cmds[0].color[2] = 0.3f; cmds[0].color[3] = 0.9f;
+
+  cmds[1].struct_size = sizeof(AtlantisHudCommand);
+  cmds[1].kind = ATLANTIS_HUD_TEXT;
+  cmds[1].x = 36.0f; cmds[1].y = 44.0f; cmds[1].thickness_or_scale = 2.0f;
+  cmds[1].color[0] = 1.0f; cmds[1].color[1] = 1.0f; cmds[1].color[2] = 1.0f; cmds[1].color[3] = 1.0f;
+  std::memcpy(cmds[1].text_utf8, "CRYSTALS: 3/10", 15);
+
+  REQUIRE(atlantis_rt_set_hud_commands(rt, cmds, 2u) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_set_hud_commands(rt, nullptr, 0u) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+
+  // Audio WAV load, volume buses, SFX/BGM playback, status, stop, unload.
+  const std::string wavStr = wavPath.generic_string();
+  uint32_t clipId = 0u;
+  REQUIRE(atlantis_rt_audio_load_wav(rt, wavStr.c_str(), &clipId) == ATLANTIS_RESULT_OK);
+  CHECK(clipId != 0u);
+  REQUIRE(atlantis_rt_audio_set_bus_volume(rt, ATLANTIS_AUDIO_BUS_MASTER, 0.15f) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_audio_set_bus_volume(rt, ATLANTIS_AUDIO_BUS_SFX, 0.5f) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_audio_set_bus_volume(rt, ATLANTIS_AUDIO_BUS_BGM, 0.4f) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_audio_play_sfx(rt, clipId, 0.8f, 1.0f) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_audio_play_bgm(rt, clipId, 1u, 0.5f) == ATLANTIS_RESULT_OK);
+
+  AtlantisAudioStatus st{};
+  st.struct_size = sizeof(AtlantisAudioStatus);
+  REQUIRE(atlantis_rt_audio_get_status(rt, &st) == ATLANTIS_RESULT_OK);
+  CHECK(st.bgm_playing == 1u);
+  CHECK(st.master_volume == Catch::Approx(0.15f));
+  CHECK(st.sfx_volume == Catch::Approx(0.5f));
+  CHECK(st.bgm_volume == Catch::Approx(0.4f));
+
+  REQUIRE(atlantis_rt_audio_stop_bgm(rt) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_audio_get_status(rt, &st) == ATLANTIS_RESULT_OK);
+  CHECK(st.bgm_playing == 0u);
+  REQUIRE(atlantis_rt_audio_unload(rt, clipId) == ATLANTIS_RESULT_OK);
 
   REQUIRE(atlantis_rt_request_close(rt) == ATLANTIS_RESULT_OK);
   REQUIRE(atlantis_rt_shutdown(rt) == ATLANTIS_RESULT_OK);

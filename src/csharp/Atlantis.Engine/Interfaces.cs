@@ -51,6 +51,8 @@ public interface IGameContext
 {
     IWorldView World { get; }
     IAnimationView Animations { get; }
+    IHudView Hud { get; }
+    IAudioView Audio { get; }
     IInputState Input { get; }
     IInputActions Actions { get; }
     ComponentStore Components { get; }

@@ -10,7 +10,7 @@ internal static unsafe partial class NativeMethods
 {
     internal const string LibraryName = "atlantis_runtime_capi";
     internal const uint ExpectedAbiMajor = 1u;
-    internal const uint ExpectedAbiMinor = 2u;
+    internal const uint ExpectedAbiMinor = 3u;
 
     private static readonly object s_resolverLock = new();
     private static bool s_resolverRegistered;
@@ -133,4 +133,31 @@ internal static unsafe partial class NativeMethods
     [LibraryImport(LibraryName)]
     internal static partial int atlantis_rt_get_animation_state(nint runtime, in NativeGuid guid,
                                                                 ref NativeAnimationState state);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_get_viewport_extent(nint runtime, out uint width, out uint height);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_set_hud_commands(nint runtime, NativeHudCommand* commands, uint count);
+
+    [LibraryImport(LibraryName, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int atlantis_rt_audio_load_wav(nint runtime, string pathUtf8, out uint clipId);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_audio_unload(nint runtime, uint clipId);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_audio_play_sfx(nint runtime, uint clipId, float volume, float pitch);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_audio_play_bgm(nint runtime, uint clipId, byte loop, float volume);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_audio_stop_bgm(nint runtime);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_audio_set_bus_volume(nint runtime, uint bus, float volume);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_audio_get_status(nint runtime, ref NativeAudioStatus status);
 }
