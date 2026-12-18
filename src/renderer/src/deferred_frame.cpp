@@ -344,7 +344,7 @@ std::uint64_t SceneRenderPipeline::prepareDeferredGi(DeferredGiResources& target
   target.tracePipeline = fullscreen("deferred/ssgi_trace", "deferred_ssgi_trace", 4);
   target.compositionPipeline =
       fullscreen(ao ? "deferred/ssgi_compose_ao" : "deferred/ssgi_compose",
-                 ao ? "deferred_ssgi_compose_ao" : "deferred_ssgi_compose", ao ? 7 : 6);
+                 ao ? "deferred_ssgi_compose_ao" : "deferred_ssgi_compose", ao ? 8 : 7);
   if (!target.tracePipeline || !target.compositionPipeline) {
     target = {};
     target.refusal = "ssgi-pipeline";

@@ -278,7 +278,8 @@ int main(int argc, char** argv) {
   provenance.extentWidth = kPbrNormalMapDemoExtentPixels;
   provenance.extentHeight = kPbrNormalMapDemoExtentPixels;
   provenance.format = "Rgba8Unorm";
-  provenance.goldenUpdateReason = "new golden, Spec 0029 tangent-space normal mapping foundation";
+  provenance.goldenUpdateReason =
+      "Spec 0212: height-correlated Smith-GGX BRDF, multi-scatter v2 DFG, dominant-direction IBL";
 
   const std::filesystem::path goldensDir = ATLANTIS_IMAGE_REGRESSION_GOLDENS_DIR;
   const std::filesystem::path pngPath = goldensDir / (goldenName + ".png");

@@ -11,7 +11,8 @@
 
 namespace atlantis::asset_system {
 
-inline constexpr std::uint32_t kEnvironmentArtifactSchemaVersion = 1;
+// Schema 2 embeds the height-correlated Smith-GGX DFG LUT (ADR 0253 D2).
+inline constexpr std::uint32_t kEnvironmentArtifactSchemaVersion = 2;
 inline constexpr std::size_t kEnvironmentArtifactHeaderSizeBytes = 60;
 inline constexpr std::size_t kEnvironmentShPayloadSizeBytes = 9 * 4 * sizeof(float);
 inline constexpr std::uint32_t kMaxEnvironmentDimension = 4096;

@@ -34,22 +34,46 @@ float3 evaluatePbrEmission(float3 factor, float3 linearTexel) {
     return factor * linearTexel;
 }
 
+float3 evaluatePbrSpecularEnergyCompensation(float3 f0, float2 dfg) {
+    return float3(1.0, 1.0, 1.0) + f0 * (1.0 / max(dfg.x + dfg.y, kMinDot) - 1.0);
+}
+
+float3 evaluatePbrSpecularAlbedo(float3 f0, float2 dfg, float3 energyCompensation) {
+    return (f0 * dfg.x + dfg.y) * energyCompensation;
+}
+
+float3 evaluatePbrDiffuseIblWeight(float3 specularAlbedo, float metallic) {
+    return max(float3(1.0, 1.0, 1.0) - specularAlbedo, float3(0.0, 0.0, 0.0)) * (1.0 - metallic);
+}
+
+float3 evaluatePbrSpecularDominantDirection(float3 normal, float3 view, float roughness) {
+    float3 reflection = reflect(-view, normal);
+    float smoothness = 1.0 - roughness;
+    float lerpFactor = smoothness * (sqrt(max(smoothness, 0.0)) + roughness);
+    return normalize(lerp(normal, reflection, lerpFactor));
+}
+
+float evaluatePbrSpecularOcclusion(float normalDotView, float aoVisibility, float roughness) {
+    return clamp(pow(max(normalDotView + aoVisibility, kMinDot), exp2(-16.0 * roughness - 1.0)) - 1.0 + aoVisibility,
+                 0.0, 1.0);
+}
+
+// Height-correlated Smith-GGX direct BRDF with caller-supplied multi-scatter compensation (ADR 0253 D1).
 float3 evaluatePbrDirect(PbrSurface surface, float3 view, float3 light, float normalDotLight,
-                        float alpha, float3 f0, float3 diffuseColor) {
+                         float alpha, float3 f0, float3 diffuseColor, float3 specularEnergyCompensation) {
     float normalDotView = max(dot(surface.normal, view), kMinDot);
     float3 halfway = normalize(light + view);
     float normalDotHalfway = max(dot(surface.normal, halfway), 0.0);
     float viewDotHalfway = max(dot(view, halfway), 0.0);
 
-    float distribution = (alpha * alpha) /
-        (kPi * pow(normalDotHalfway * normalDotHalfway * (alpha * alpha - 1.0) + 1.0, 2.0));
-    // Use the direct-light remap of perceptual roughness.
-    float k = (surface.roughness + 1.0) * (surface.roughness + 1.0) / 8.0;
-    float visibilityView = normalDotView / (normalDotView * (1.0 - k) + k);
-    float visibilityLight = normalDotLight / (normalDotLight * (1.0 - k) + k);
-    float geometry = visibilityView * visibilityLight;
+    float a2 = alpha * alpha;
+    float denomD = normalDotHalfway * normalDotHalfway * (a2 - 1.0) + 1.0;
+    float distribution = a2 / (kPi * denomD * denomD);
+    float ggxV = normalDotLight * sqrt(normalDotView * normalDotView * (1.0 - a2) + a2);
+    float ggxL = normalDotView * sqrt(normalDotLight * normalDotLight * (1.0 - a2) + a2);
+    float visibility = 0.5 / max(ggxV + ggxL, kMinDot);
     float3 fresnel = f0 + (float3(1.0, 1.0, 1.0) - f0) * pow(1.0 - viewDotHalfway, 5.0);
-    float3 specular = (distribution * geometry * fresnel) / max(4.0 * normalDotView * normalDotLight, kMinDot);
+    float3 specular = distribution * visibility * fresnel * specularEnergyCompensation;
     float3 diffuseWeight = (float3(1.0, 1.0, 1.0) - fresnel) * (1.0 - surface.metallic);
     return diffuseWeight * diffuseColor / kPi + specular;
 }

@@ -38,11 +38,9 @@ float heightFogAmount(float3 worldPosition) {
     return f;
 }
 
-// Expand the same lighting expressions at both use sites to keep the
-// ordinary Deferred resolve's arithmetic and shader instructions intact.
-#define DEFERRED_DIFFUSE_IBL_TERMS(roughness, metallic, baseColor, normal) \
-    float3 fresnel = f0 + (max(float3(1.0 - (roughness)), f0) - f0) * pow(1.0 - ndotv, 5.0); \
-    float3 kd = (float3(1.0) - fresnel) * (1.0 - (metallic)); \
+// Shared diffuse IBL expansion for Deferred Resolve and Deferred SSGI composition (ADR 0253 D3/D5).
+#define DEFERRED_DIFFUSE_IBL_TERMS(specAlbedo, metallic, baseColor, normal) \
+    float3 kd = evaluatePbrDiffuseIblWeight((specAlbedo), (metallic)); \
     float3 irradiance = max(evaluateIrradianceSH(normal), float3(0.0)); \
     float3 diffuse = kd * (baseColor) * irradiance / kPi
 

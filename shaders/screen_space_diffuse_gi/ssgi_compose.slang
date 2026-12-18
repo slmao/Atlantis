@@ -7,6 +7,7 @@
 #if DEFERRED_SSGI_AO
 [[vk::binding(7, 0)]] Sampler2D<float2> sceneVisibility;
 #endif
+[[vk::binding(7 + DEFERRED_SSGI_AO, 0)]] Sampler2D dfgLutSampler;
 
 float3 deferredDiffuseDifference(int2 pixel, float3 here, float3 incoming) {
     const int3 address = int3(pixel, 0);
@@ -20,7 +21,10 @@ float3 deferredDiffuseDifference(int2 pixel, float3 here, float3 incoming) {
     float3 view = mul(transpose((float3x3)camera.view), normalize(-here));
     float ndotv = max(dot(normal, view), kMinDot);
     float3 f0 = lerp(float3(0.04), surface.rgb, shading.w);
-    DEFERRED_DIFFUSE_IBL_TERMS(shading.z, shading.w, surface.rgb, normal);
+    float2 dfg = dfgLutSampler.SampleLevel(float2(ndotv, shading.z), 0.0).rg;
+    float3 energyComp = evaluatePbrSpecularEnergyCompensation(f0, dfg);
+    float3 specAlbedo = evaluatePbrSpecularAlbedo(f0, dfg, energyComp);
+    DEFERRED_DIFFUSE_IBL_TERMS(specAlbedo, shading.w, surface.rgb, normal);
     float visibility = surface.a;
 #if DEFERRED_SSGI_AO
     if (materialClass == 2.0) visibility = DEFERRED_DIFFUSE_VISIBILITY(visibility, sceneVisibility.Load(address).r);

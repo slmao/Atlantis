@@ -168,15 +168,12 @@ void projectIrradianceSh(const float* pixels, std::uint32_t width, std::uint32_t
   return sum;
 }
 
-[[nodiscard]] double geometrySchlickGgx(double nDotDirection, double alpha) {
-  const double k = alpha * 0.5;
-  return nDotDirection / (nDotDirection * (1.0 - k) + k);
-}
-
 [[nodiscard]] std::array<double, 2> integrateDfg(double nDotV, double roughness, std::uint32_t sampleCount) {
   const Vec3 normal{0.0, 0.0, 1.0};
   const Vec3 view{std::sqrt(std::max(0.0, 1.0 - nDotV * nDotV)), 0.0, nDotV};
   const double alpha = std::max(roughness * roughness, 1.0e-3);
+  const double a2 = alpha * alpha;
+  const double lambdaVTerm = std::sqrt(a2 + (1.0 - a2) * nDotV * nDotV);
   std::array<double, 2> result{};
   for (std::uint32_t sample = 0; sample < sampleCount; ++sample) {
     const Vec3 halfVector = importanceSampleGgx(sample, sampleCount, alpha, normal);
@@ -185,8 +182,10 @@ void projectIrradianceSh(const float* pixels, std::uint32_t width, std::uint32_t
     const double nDotH = std::max(halfVector.z, 0.0);
     const double vDotH = std::max(dot(view, halfVector), 0.0);
     if (nDotL <= 0.0 || nDotH <= 0.0 || vDotH <= 0.0) continue;
-    const double geometry = geometrySchlickGgx(nDotV, alpha) * geometrySchlickGgx(nDotL, alpha);
-    const double visibility = geometry * vDotH / (nDotH * nDotV);
+    // Height-correlated Smith-GGX visibility weight with NdotV cancelled analytically (ADR 0253 D2).
+    const double lambdaLTerm = std::sqrt(a2 + (1.0 - a2) * nDotL * nDotL);
+    const double visibility =
+        (2.0 * nDotL * vDotH) / std::max(nDotH * (nDotL * lambdaVTerm + nDotV * lambdaLTerm), 1.0e-12);
     const double fresnel = std::pow(1.0 - vDotH, 5.0);
     result[0] += (1.0 - fresnel) * visibility;
     result[1] += fresnel * visibility;

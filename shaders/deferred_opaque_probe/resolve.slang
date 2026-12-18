@@ -75,13 +75,25 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
     float3 diffuseColor = surface.baseColor * (1.0 - surface.metallic);
     float3 normal = surface.normal;
     float3 view = normalize(-relativePosition);
+    float ndotv = max(dot(normal, view), kMinDot);
+#if PROBE_ENVIRONMENT
+    bool hasIbl = payload.a == 2.0
+#if PROBE_SCREEN_AO
+        || payload.a == 4.0
+#endif
+        ;
+    float2 dfg = hasIbl ? dfgLutSampler.SampleLevel(float2(ndotv, surface.roughness), 0.0).rg : float2(0.0);
+    float3 energyComp = hasIbl ? evaluatePbrSpecularEnergyCompensation(f0, dfg) : float3(1.0);
+#else
+    float3 energyComp = float3(1.0);
+#endif
     float3 accumulated = float3(0.0);
     for (uint i = 0; i < camera.directionalLightCount; ++i) {
         float3 light = -camera.directionalLights[i].direction;
         float ndotl = max(dot(normal, light), 0.0);
         if (ndotl > 0.0) {
             float3 radiance = camera.directionalLights[i].color * camera.directionalLights[i].intensity;
-            float3 brdf = evaluatePbrDirect(surface, view, light, ndotl, alpha, f0, diffuseColor);
+            float3 brdf = evaluatePbrDirect(surface, view, light, ndotl, alpha, f0, diffuseColor, energyComp);
             accumulated += computeShadowFactor(worldPosition) * brdf * radiance * ndotl;
         }
     }
@@ -105,32 +117,34 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
                 attenuation *= pointShadowVisibility(camera._pad1.x, index, -toLight, point.range, ndotl);
 #endif
                 float3 radiance = point.color * point.intensity * attenuation;
-                float3 brdf = evaluatePbrDirect(surface, view, light, ndotl, alpha, f0, diffuseColor);
+                float3 brdf = evaluatePbrDirect(surface, view, light, ndotl, alpha, f0, diffuseColor, energyComp);
                 accumulated += brdf * radiance * ndotl;
             }
         }
     }
 
 #if PROBE_ENVIRONMENT
-    if (payload.a == 2.0
-#if PROBE_SCREEN_AO
-        || payload.a == 4.0
-#endif
-        ) {
-        float ndotv = max(dot(normal, view), kMinDot);
-        DEFERRED_DIFFUSE_IBL_TERMS(surface.roughness, surface.metallic, surface.baseColor, normal);
+    if (hasIbl) {
+        float3 specAlbedo = evaluatePbrSpecularAlbedo(f0, dfg, energyComp);
+        DEFERRED_DIFFUSE_IBL_TERMS(specAlbedo, surface.metallic, surface.baseColor, normal);
         float lod = surface.roughness * 8.0;
-        float3 prefiltered = environmentSampler.SampleLevel(reflect(-view, normal), lod).rgb;
-        float2 dfg = dfgLutSampler.SampleLevel(float2(ndotv, surface.roughness), 0.0).rg;
-        float3 indirect = surface.materialVisibility * (diffuse + prefiltered * (f0 * dfg.x + dfg.y));
+        float3 dominantDir = evaluatePbrSpecularDominantDirection(normal, view, surface.roughness);
+        float3 prefiltered = environmentSampler.SampleLevel(dominantDir, lod).rgb;
+        float3 specIbl = prefiltered * specAlbedo;
+        float3 indirect = surface.materialVisibility * (diffuse + specIbl);
 #if PROBE_SCREEN_AO
         if (payload.a == 2.0) {
             // Full-resolution visibility shares the GBuffer's pixel grid. Use its
             // integer address so AO sampling does not change NDC rounding.
             float visibility = visibilitySampler.Load(address).r;
-            float diffuseVisibility = DEFERRED_DIFFUSE_VISIBILITY(surface.materialVisibility, visibility);
+            float aoVis = lerp(1.0, visibility, ATLANTIS_SCREEN_AO_STRENGTH);
+            float diffuseVisibility = min(surface.materialVisibility, aoVis);
+            float specularVisibility =
+                min(surface.materialVisibility, evaluatePbrSpecularOcclusion(ndotv, aoVis, surface.roughness));
             if (diffuseVisibility < surface.materialVisibility)
                 indirect += (diffuseVisibility - surface.materialVisibility) * diffuse;
+            if (specularVisibility < surface.materialVisibility)
+                indirect += (specularVisibility - surface.materialVisibility) * specIbl;
         }
 #endif
         accumulated += indirect;
