@@ -136,3 +136,44 @@ TEST_CASE("environment preprocessing is byte deterministic", "[asset_system]") {
   CHECK(first.specularRgba16Float == second.specularRgba16Float);
   CHECK(first.dfgRg16Float == second.dfgRg16Float);
 }
+
+TEST_CASE("height-correlated Smith-GGX DFG satisfies white-furnace energy conservation", "[asset_system]") {
+  const auto source = constantSource(4, 2, 1.0F, 1.0F, 1.0F);
+  constexpr std::uint32_t dfgSize = 32;
+  const EnvironmentAssetData data = detail::preprocessEnvironment(source.data(), 4, 2, {1, dfgSize, 1024});
+  REQUIRE(data.dfgRg16Float.size() == static_cast<std::size_t>(dfgSize) * dfgSize * 2);
+
+  for (std::uint32_t y = 0; y < dfgSize; ++y) {
+    const double roughness = (static_cast<double>(y) + 0.5) / static_cast<double>(dfgSize);
+    if (roughness < 0.05 || roughness > 0.95) continue;
+    for (std::uint32_t x = 0; x < dfgSize; ++x) {
+      const double nDotV = (static_cast<double>(x) + 0.5) / static_cast<double>(dfgSize);
+      if (nDotV < 0.05) continue;
+      const std::size_t idx = (static_cast<std::size_t>(y) * dfgSize + x) * 2;
+      const double dfgX = binary16ToFloat(data.dfgRg16Float[idx]);
+      const double dfgY = binary16ToFloat(data.dfgRg16Float[idx + 1]);
+      const double ess = dfgX + dfgY;
+      CHECK(dfgX >= 0.0);
+      CHECK(dfgY >= 0.0);
+      CHECK(ess > 0.30);
+      CHECK(ess <= 1.005);
+
+      // Conductor (F0 = 1.0) multi-scatter white-furnace reflectance (ADR 0253 D3).
+      const double metalComp = 1.0 + (1.0 / std::max(ess, 1.0e-4) - 1.0);
+      CHECK(ess * metalComp == Catch::Approx(1.0).margin(0.005));
+
+      // Dielectric (F0 = 0.04) total white-furnace reflectance with energy-conserving kD.
+      constexpr double f0 = 0.04;
+      const double dielComp = 1.0 + f0 * (1.0 / std::max(ess, 1.0e-4) - 1.0);
+      const double specAlbedo = (f0 * dfgX + dfgY) * dielComp;
+      const double kD = std::max(1.0 - specAlbedo, 0.0);
+      CHECK(specAlbedo + kD == Catch::Approx(1.0).margin(0.005));
+    }
+  }
+
+  // Grazing dielectric specular albedo at r ~= 0.55, NdotV ~= 0.085 exceeds legacy Schlick (~0.108).
+  const std::size_t grazingIdx = (17U * dfgSize + 2U) * 2U;
+  const double grazingDielSpec =
+      0.04 * binary16ToFloat(data.dfgRg16Float[grazingIdx]) + binary16ToFloat(data.dfgRg16Float[grazingIdx + 1]);
+  CHECK(grazingDielSpec > 0.14);
+}

@@ -272,7 +272,7 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input, bool frontFacing : SV_IsFrontFa
         float NdotL = max(dot(N, L), 0.0);
         if (NdotL > 0.0) {
             float3 radiance = camera.directionalLights[i].color * camera.directionalLights[i].intensity;
-            float3 brdf = evaluatePbrDirect(surface, V, L, NdotL, alpha, F0, diffuseColor);
+            float3 brdf = evaluatePbrDirect(surface, V, L, NdotL, alpha, F0, diffuseColor, float3(1.0));
 
             float shadowFactor = computeShadowFactor(input.worldPosition);
             accumulated += shadowFactor * brdf * radiance * NdotL;
@@ -301,7 +301,7 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input, bool frontFacing : SV_IsFrontFa
                 atten *= pointShadowVisibility(camera._pad1.x, j, -toLight, camera.pointLights[j].range, NdotL);
                 #endif
                 float3 radiance = camera.pointLights[j].color * camera.pointLights[j].intensity * atten;
-                float3 brdf = evaluatePbrDirect(surface, V, L, NdotL, alpha, F0, diffuseColor);
+                float3 brdf = evaluatePbrDirect(surface, V, L, NdotL, alpha, F0, diffuseColor, float3(1.0));
 
                 accumulated += brdf * radiance * NdotL;
             }

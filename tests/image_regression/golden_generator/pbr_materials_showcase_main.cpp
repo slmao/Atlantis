@@ -258,11 +258,9 @@ int main(int argc, char** argv) {
   provenance.format = "Rgba8Unorm";
   provenance.environmentSourceSha256 = ATLANTIS_PBR_MATERIALS_SHOWCASE_ENVIRONMENT_SOURCE_SHA256;
   provenance.environmentArtifactSha256 = ATLANTIS_PBR_MATERIALS_SHOWCASE_ENVIRONMENT_ARTIFACT_SHA256;
-  provenance.environmentCookerSettings = "schema=1,face=256,mips=9,dfg=128,samples=1024";
-  // ADR-0042 "Initial baseline" category: no prior golden exists for
-  // this scene -- this is its first-ever capture.
+  provenance.environmentCookerSettings = "schema=2,face=256,mips=9,dfg=128,samples=1024";
   provenance.goldenUpdateReason =
-      "Initial baseline: Plan 0035 Milestone 5 showcase scene, ~28-sphere fan/arc under warehouse_interior IBL";
+      "Spec 0212: height-correlated Smith-GGX BRDF, multi-scatter v2 DFG, dominant-direction IBL";
 
   const std::filesystem::path goldensDir = ATLANTIS_IMAGE_REGRESSION_GOLDENS_DIR;
   const std::filesystem::path pngPath = goldensDir / (goldenName + ".png");

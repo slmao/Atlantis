@@ -281,7 +281,7 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input) ATLANTIS_GI_TARGET {
         float NdotL = max(dot(N, L), 0.0);
         if (NdotL > 0.0) {
             float3 radiance = camera.directionalLights[i].color * camera.directionalLights[i].intensity;
-            float3 brdf = evaluatePbrDirect(surface, V, L, NdotL, alpha, F0, diffuseColor);
+            float3 brdf = evaluatePbrDirect(surface, V, L, NdotL, alpha, F0, diffuseColor, float3(1.0));
 
             // Plan 0027 Milestone 5 (ADR-0072 D-5): multiplies only this
             // loop's own accumulated contribution -- the point-light
@@ -316,7 +316,7 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input) ATLANTIS_GI_TARGET {
                 atten *= pointShadowVisibility(camera._pad1.x, j, -toLight, camera.pointLights[j].range, NdotL);
                 #endif
                 float3 radiance = camera.pointLights[j].color * camera.pointLights[j].intensity * atten;
-                float3 brdf = evaluatePbrDirect(surface, V, L, NdotL, alpha, F0, diffuseColor);
+                float3 brdf = evaluatePbrDirect(surface, V, L, NdotL, alpha, F0, diffuseColor, float3(1.0));
 
                 accumulated += brdf * radiance * NdotL;
             }

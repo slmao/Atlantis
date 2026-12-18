@@ -264,14 +264,13 @@ int main(int argc, char** argv) {
   provenance.format = "Rgba8Unorm";
   provenance.environmentSourceSha256 = ATLANTIS_PBR_SHEEN_DEMO_ENVIRONMENT_SOURCE_SHA256;
   provenance.environmentArtifactSha256 = ATLANTIS_PBR_SHEEN_DEMO_ENVIRONMENT_ARTIFACT_SHA256;
-  provenance.environmentCookerSettings = "schema=1,face=256,mips=9,dfg=128,samples=1024";
-  // ADR-0042 "Initial baseline" category: no prior golden exists for
-  // either sheen scene -- this is each one's first-ever capture.
+  provenance.environmentCookerSettings = "schema=2,face=256,mips=9,dfg=128,samples=1024";
 #ifdef ATLANTIS_SHEEN_NORMAL_MAP_GOLDEN_GENERATOR
-  provenance.goldenUpdateReason = "Initial baseline: Plan 0035 Milestone 3 sheen materials, normal-mapped IBL variant";
+  provenance.goldenUpdateReason =
+      "Spec 0212: v2 height-correlated Smith-GGX DFG LUT, sheen normal-mapped IBL variant";
 #else
   provenance.goldenUpdateReason =
-      "Initial baseline: Plan 0035 Milestone 3 sheen materials, IBL-only sheen-roughness sweep";
+      "Spec 0212: v2 height-correlated Smith-GGX DFG LUT, sheen IBL roughness sweep";
 #endif
 
   const std::filesystem::path goldensDir = ATLANTIS_IMAGE_REGRESSION_GOLDENS_DIR;

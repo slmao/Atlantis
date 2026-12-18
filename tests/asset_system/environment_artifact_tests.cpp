@@ -49,7 +49,7 @@ TEST_CASE("environment artifact pins its 60-byte little-endian header", "[asset_
   REQUIRE(bytes.size() == 460);
   const std::vector<std::byte> expectedHeader = {
       std::byte{0x41}, std::byte{0x54}, std::byte{0x4C}, std::byte{0x45}, std::byte{0x4E}, std::byte{0x56},
-      std::byte{0x00}, std::byte{0x00}, std::byte{0x01}, std::byte{0x00}, std::byte{0x00}, std::byte{0x00},
+      std::byte{0x00}, std::byte{0x00}, std::byte{0x02}, std::byte{0x00}, std::byte{0x00}, std::byte{0x00},
       std::byte{0x08}, std::byte{0x07}, std::byte{0x06}, std::byte{0x05}, std::byte{0x04}, std::byte{0x03},
       std::byte{0x02}, std::byte{0x01}, std::byte{0x02}, std::byte{0x00}, std::byte{0x00}, std::byte{0x00},
       std::byte{0x02}, std::byte{0x00}, std::byte{0x00}, std::byte{0x00}, std::byte{0x02}, std::byte{0x00},
@@ -74,10 +74,13 @@ TEST_CASE("environment artifact rejects malformed structure", "[asset_system]") 
     bytes[0] = std::byte{0};
     CHECK(decodeEnvironmentArtifact(bytes).error() == EnvironmentArtifactDecodeError::BadMagic);
   }
-  SECTION("unknown schema") {
-    auto bytes = encodeEnvironmentArtifact(1, data);
-    writeU32(bytes, 8, 2);
-    CHECK(decodeEnvironmentArtifact(bytes).error() == EnvironmentArtifactDecodeError::UnsupportedSchemaVersion);
+  SECTION("legacy v1 and unknown schemas rejected") {
+    auto legacy = encodeEnvironmentArtifact(1, data);
+    writeU32(legacy, 8, 1);
+    CHECK(decodeEnvironmentArtifact(legacy).error() == EnvironmentArtifactDecodeError::UnsupportedSchemaVersion);
+    auto future = encodeEnvironmentArtifact(1, data);
+    writeU32(future, 8, 3);
+    CHECK(decodeEnvironmentArtifact(future).error() == EnvironmentArtifactDecodeError::UnsupportedSchemaVersion);
   }
   SECTION("non-power-of-two dimension") {
     auto bytes = encodeEnvironmentArtifact(1, data);

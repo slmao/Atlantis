@@ -301,6 +301,9 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input) ATLANTIS_GI_TARGET {
     surface.materialVisibility = 1.0;
     surface.emissive = float3(0.0);
     float3 V = normalize(camera.cameraWorldPosition - input.worldPosition);
+    float NdotV = max(dot(N, V), kMinDot);
+    float2 dfg = dfgLutSampler.SampleLevel(float2(NdotV, surface.roughness), 0.0).rg;
+    float3 energyComp = evaluatePbrSpecularEnergyCompensation(F0, dfg);
     float3 accumulated = float3(0.0, 0.0, 0.0);
 
     for (uint i = 0; i < camera.directionalLightCount; ++i) {
@@ -308,7 +311,7 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input) ATLANTIS_GI_TARGET {
         float NdotL = max(dot(N, L), 0.0);
         if (NdotL > 0.0) {
             float3 radiance = camera.directionalLights[i].color * camera.directionalLights[i].intensity;
-            float3 brdf = evaluatePbrDirect(surface, V, L, NdotL, alpha, F0, diffuseColor);
+            float3 brdf = evaluatePbrDirect(surface, V, L, NdotL, alpha, F0, diffuseColor, energyComp);
 
             // Plan 0027 Milestone 5 (ADR-0072 D-5): multiplies only this
             // loop's own accumulated contribution -- point lights and
@@ -340,28 +343,26 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input) ATLANTIS_GI_TARGET {
                 atten *= pointShadowVisibility(camera._pad1.x, j, -toLight, camera.pointLights[j].range, NdotL);
                 #endif
                 float3 radiance = camera.pointLights[j].color * camera.pointLights[j].intensity * atten;
-                float3 brdf = evaluatePbrDirect(surface, V, L, NdotL, alpha, F0, diffuseColor);
+                float3 brdf = evaluatePbrDirect(surface, V, L, NdotL, alpha, F0, diffuseColor, energyComp);
 
                 accumulated += brdf * radiance * NdotL;
             }
         }
     }
 
-    float NdotV = max(dot(N, V), kMinDot);
-    float3 Fibl = F0 + (max(float3(1.0 - surface.roughness), F0) - F0) * pow(1.0 - NdotV, 5.0);
-    float3 kD = (float3(1.0, 1.0, 1.0) - Fibl) * (1.0 - surface.metallic);
+    float3 specAlbedo = evaluatePbrSpecularAlbedo(F0, dfg, energyComp);
+    float3 kD = evaluatePbrDiffuseIblWeight(specAlbedo, surface.metallic);
     float3 irradiance = max(evaluateIrradianceSH(N), float3(0.0, 0.0, 0.0));
     float3 diffuseIbl = kD * surface.baseColor * irradiance / kPi;
     float3 specularIbl = float3(0.0, 0.0, 0.0);
     if (!kOmitEnvironmentSpecular) {
-        float3 R = reflect(-V, N);
+        float3 dominantDir = evaluatePbrSpecularDominantDirection(N, V, surface.roughness);
         float lod = surface.roughness * (kSpecularMipCount - 1.0);
-        float3 prefiltered = environmentSampler.SampleLevel(R, lod).rgb;
+        float3 prefiltered = environmentSampler.SampleLevel(dominantDir, lod).rgb;
 #ifdef ATLANTIS_PLANAR_REFLECTION
         prefiltered = planarReflection(input.position.xy, prefiltered);
 #endif
-        float2 dfg = dfgLutSampler.Sample(float2(NdotV, surface.roughness)).rg;
-        specularIbl = prefiltered * (F0 * dfg.x + dfg.y);
+        specularIbl = prefiltered * specAlbedo;
     }
 #if defined(ATLANTIS_SCREEN_AO)
 #ifdef ATLANTIS_OCCLUSION
@@ -372,8 +373,11 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input) ATLANTIS_GI_TARGET {
     uint width, height;
     screenAoSampler.GetDimensions(width, height);
     float visibility = screenAoSampler.SampleLevel(input.position.xy / float2(width, height), 0).r;
-    float diffuseVisibility = min(surface.materialVisibility, lerp(1.0, visibility, ATLANTIS_SCREEN_AO_STRENGTH));
-    accumulated += diffuseVisibility * diffuseIbl + surface.materialVisibility * specularIbl;
+    float aoVis = lerp(1.0, visibility, ATLANTIS_SCREEN_AO_STRENGTH);
+    float diffuseVisibility = min(surface.materialVisibility, aoVis);
+    float specularVisibility =
+        min(surface.materialVisibility, evaluatePbrSpecularOcclusion(NdotV, aoVis, surface.roughness));
+    accumulated += diffuseVisibility * diffuseIbl + specularVisibility * specularIbl;
 #else
     #ifdef ATLANTIS_OCCLUSION
     surface.materialVisibility = occlusionSampler.Sample(input.uv).r;

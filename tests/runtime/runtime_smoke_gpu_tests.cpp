@@ -346,6 +346,41 @@ struct RuntimeSmokeTestAccess {
     REQUIRE(app.scene_->world.set(*app.scene_->activeCamera, settings).isOk());
   }
 
+  static void setAmbientOcclusionCamera(RuntimeApplication& app, bool enable) {
+    auto settings = collectActiveCamera(*app.scene_)->camera;
+    settings.ambientOcclusion = enable;
+    REQUIRE(app.scene_->activeCamera);
+    REQUIRE(app.scene_->world.set(*app.scene_->activeCamera, settings).isOk());
+  }
+
+  static void setRenderPath(RuntimeApplication& app, RenderPath path) {
+    app.renderPathRequest_ = path;
+    ++app.sceneGeneration_;
+  }
+
+  [[nodiscard]] static std::uint64_t sceneGeneration(const RuntimeApplication& app) { return app.sceneGeneration_; }
+
+  [[nodiscard]] static bool hasActiveDeferredResolve(const RuntimeApplication& app) {
+    return app.liveView_.deferredLive.resolve != nullptr;
+  }
+
+  [[nodiscard]] static std::optional<connection::MaterialDiagnosticTarget> findFirstMetallicIblTarget(
+      const RuntimeApplication& app, const asset_system::AssetCatalog& catalog) {
+    for (const auto& [guid, entity] : app.scene_->entities.entries()) {
+      const auto renderable = app.scene_->world.get<world::Renderable>(entity);
+      if (!renderable.isOk() || !renderable.value().materialAsset.has_value()) continue;
+      const auto matId = *renderable.value().materialAsset;
+      const auto matIt = app.materialDataMap_.find(matId);
+      if (matIt == app.materialDataMap_.end() || matIt->second.metallicFactor < 0.5f) continue;
+      const auto* meshRec = catalog.find(renderable.value().meshAsset);
+      const auto* matRec = catalog.find(matId);
+      if (meshRec != nullptr && matRec != nullptr) {
+        return connection::MaterialDiagnosticTarget{guid, meshRec->guid, matRec->guid};
+      }
+    }
+    return std::nullopt;
+  }
+
   static void checkDeferredDiffuseGi(const RuntimeApplication& app) {
     REQUIRE(app.liveView_.deferredLive.resolve);
     REQUIRE(app.liveView_.deferredLive.gi.trace);
@@ -1788,6 +1823,204 @@ TEST_CASE("Deferred SSGI cold captures preserve live temporal history", "[runtim
   fs::remove_all(dir, cleanup);
 }
 #endif
+TEST_CASE("Spec 0212 R3: Forward and Deferred IBL parity, AO, SSGI, and OmitEnvironmentSpecular under Fatal VVL",
+          "[runtime][gpu][deferred][pbr][ibl][spec0212]") {
+  namespace fs = std::filesystem;
+  auto config = buildSmokeConfig();
+  config.renderPath = atlantis::runtime::RenderPath::Deferred;
+  config.deferredShaderDirectory =
+      (fs::path(ATLANTIS_RUNTIME_SHADER_DIR).parent_path() / "deferred_opaque_probe").string();
+  const auto dir = fs::temp_directory_path() / "atlantis_spec0212_r3" / std::to_string(std::random_device{}());
+  fs::create_directories(dir);
+
+  auto result = createRuntimeApplication(config);
+  REQUIRE(result.isOk());
+  auto app = std::move(result.value());
+  FakeOverlay overlay;
+  overlay.extent = {640, 360};
+  REQUIRE(app.attachOverlay(overlay, overlayShaders()).isOk());
+
+  // 1. Forward pass first (before materials are switched to Deferred pipelines):
+  //    capture Forward IBL (AO off), Forward IBL + AO, and kOmitEnvironmentSpecular isolation.
+  RuntimeSmokeTestAccess::setRenderPath(app, atlantis::runtime::RenderPath::Forward);
+  RuntimeSmokeTestAccess::setAmbientOcclusionCamera(app, false);
+  app.runFrame();
+  app.runFrame();
+  REQUIRE(app.shouldContinue());
+  const auto forwardIbl = RuntimeSmokeTestAccess::readViewport(app);
+
+  // kOmitEnvironmentSpecular additive specular isolation on a metallic IBL sphere.
+  const auto diagPose = RuntimeSmokeTestAccess::enableTemporalCamera(app);
+  RuntimeSmokeTestAccess::disableTemporalCamera(app);
+  auto catalogResult = atlantis::asset_system::loadAssetCatalog(ATLANTIS_ASSET_CATALOG_PATH);
+  REQUIRE(catalogResult.isOk());
+  const auto target = RuntimeSmokeTestAccess::findFirstMetallicIblTarget(app, catalogResult.value());
+  REQUIRE(target.has_value());
+  atlantis::connection::MetallicEnvironmentDiagnosticRequest diagReq{};
+  diagReq.generation = RuntimeSmokeTestAccess::sceneGeneration(app);
+  diagReq.camera = diagPose;
+  diagReq.extent = {320, 180};
+  diagReq.target = *target;
+  diagReq.paths = {(dir / "normal.png").string(), (dir / "no_env_spec.png").string(), (dir / "metallic.png").string()};
+  const auto diagShaderDir = fs::path(ATLANTIS_RUNTIME_SHADER_DIR).parent_path() / "metallic_environment_diagnostic";
+  const auto diagResult = app.captureMetallicEnvironmentDiagnostic(diagReq, catalogResult.value(), config, diagShaderDir);
+  REQUIRE(diagResult.isOk());
+  CHECK(diagResult.value().usesEnvironmentSpecular);
+
+  const auto normalImg = atlantis::image_regression::decodePng(dir / "normal.png");
+  const auto quietImg = atlantis::image_regression::decodePng(dir / "no_env_spec.png");
+  REQUIRE(normalImg.isOk());
+  REQUIRE(quietImg.isOk());
+  REQUIRE(normalImg.value().pixels.rgba8.size() == quietImg.value().pixels.rgba8.size());
+  std::size_t strictlyBrighter = 0;
+  std::size_t unexpectedDarkening = 0;
+  for (std::size_t i = 0; i < normalImg.value().pixels.rgba8.size(); i += 4) {
+    bool brighter = false;
+    for (std::size_t c = 0; c < 3; ++c) {
+      const int withSpec = normalImg.value().pixels.rgba8[i + c];
+      const int withoutSpec = quietImg.value().pixels.rgba8[i + c];
+      if (withoutSpec > withSpec + 1) ++unexpectedDarkening;
+      if (withSpec > withoutSpec + 8) brighter = true;
+    }
+    if (brighter) ++strictlyBrighter;
+  }
+  CHECK(unexpectedDarkening == 0);
+  CHECK(strictlyBrighter > 50);
+
+  RuntimeSmokeTestAccess::setAmbientOcclusionCamera(app, true);
+  app.runFrame();
+  app.runFrame();
+  REQUIRE(app.shouldContinue());
+  const auto forwardAo = RuntimeSmokeTestAccess::readViewport(app);
+
+  // 2. Switch once to Deferred and compare IBL (AO off) and IBL + AO against Forward.
+  RuntimeSmokeTestAccess::setRenderPath(app, atlantis::runtime::RenderPath::Deferred);
+  RuntimeSmokeTestAccess::setAmbientOcclusionCamera(app, false);
+  app.runFrame();
+  app.runFrame();
+  REQUIRE(app.shouldContinue());
+  REQUIRE(RuntimeSmokeTestAccess::hasActiveDeferredResolve(app));
+  const auto deferredIbl = RuntimeSmokeTestAccess::readViewport(app);
+  REQUIRE(deferredIbl.pixels.size() == forwardIbl.pixels.size());
+
+  bool drewSurface = false;
+  double sumIblDiff = 0.0;
+  std::size_t over2Ibl = 0;
+  int maxIblDiff = 0;
+  const std::size_t pixelCount = forwardIbl.pixels.size() / 4;
+  for (std::size_t i = 0; i < forwardIbl.pixels.size(); i += 4) {
+    int pxMax = 0;
+    for (std::size_t c = 0; c < 3; ++c) {
+      drewSurface |= forwardIbl.pixels[i + c] != forwardIbl.pixels[c];
+      const int d = std::abs(int{forwardIbl.pixels[i + c]} - int{deferredIbl.pixels[i + c]});
+      sumIblDiff += d;
+      pxMax = std::max(pxMax, d);
+    }
+    if (pxMax > 2) ++over2Ibl;
+    maxIblDiff = std::max(maxIblDiff, pxMax);
+  }
+  const double meanIblDiff = sumIblDiff / static_cast<double>(pixelCount * 3);
+  const double over2IblPct = 100.0 * static_cast<double>(over2Ibl) / static_cast<double>(pixelCount);
+  INFO("Forward vs Deferred IBL (AO off): meanAbsDiff=" << meanIblDiff << " over2Pct=" << over2IblPct
+       << "% maxDiff=" << maxIblDiff);
+  CHECK(drewSurface);
+  CHECK(meanIblDiff < 0.15);
+  CHECK(over2IblPct < 0.5);
+
+  RuntimeSmokeTestAccess::setAmbientOcclusionCamera(app, true);
+  app.runFrame();
+  app.runFrame();
+  REQUIRE(app.shouldContinue());
+  REQUIRE(RuntimeSmokeTestAccess::hasActiveDeferredResolve(app));
+  const auto deferredAo = RuntimeSmokeTestAccess::readViewport(app);
+  REQUIRE(deferredAo.pixels.size() == forwardAo.pixels.size());
+  double sumAoDiff = 0.0;
+  std::size_t over2Ao = 0;
+  int maxAoDiff = 0;
+  for (std::size_t i = 0; i < forwardAo.pixels.size(); i += 4) {
+    int pxMax = 0;
+    for (std::size_t c = 0; c < 3; ++c) {
+      const int d = std::abs(int{forwardAo.pixels[i + c]} - int{deferredAo.pixels[i + c]});
+      sumAoDiff += d;
+      pxMax = std::max(pxMax, d);
+    }
+    if (pxMax > 2) ++over2Ao;
+    maxAoDiff = std::max(maxAoDiff, pxMax);
+  }
+  const double meanAoDiff = sumAoDiff / static_cast<double>(pixelCount * 3);
+  const double over2AoPct = 100.0 * static_cast<double>(over2Ao) / static_cast<double>(pixelCount);
+  INFO("Forward vs Deferred IBL+AO: meanAbsDiff=" << meanAoDiff << " over2Pct=" << over2AoPct
+       << "% maxDiff=" << maxAoDiff);
+  CHECK(meanAoDiff < 0.25);
+  CHECK(over2AoPct < 1.0);
+
+  // 3. Deferred SSGI with environment (7-sampler & 8-sampler deferred/ssgi_compose* binding DFG LUT).
+  const auto pose = RuntimeSmokeTestAccess::enableTemporalCamera(app);
+  app.setControlViewportCamera(pose);
+  RuntimeSmokeTestAccess::setDiffuseGiCamera(app, true);
+  RuntimeSmokeTestAccess::setAmbientOcclusionCamera(app, false);
+  for (int i = 0; i < 3; ++i) app.runFrame();
+  REQUIRE(app.shouldContinue());
+  RuntimeSmokeTestAccess::checkDeferredDiffuseGi(app);
+
+  RuntimeSmokeTestAccess::setAmbientOcclusionCamera(app, true);
+  for (int i = 0; i < 3; ++i) app.runFrame();
+  REQUIRE(app.shouldContinue());
+  RuntimeSmokeTestAccess::checkDeferredDiffuseGi(app);
+
+  REQUIRE(app.shutdown() == RuntimeExitReason::Success);
+  std::error_code ec;
+  fs::remove_all(dir, ec);
+}
+
+TEST_CASE("Spec 0212 R3: Deferred SSGI without environment binds DFG fallback cleanly under Fatal VVL",
+          "[runtime][gpu][deferred][ssgi][pbr][spec0212]") {
+  namespace fs = std::filesystem;
+  auto config = buildSmokeConfig();
+  config.environmentArtifactPath.clear();
+  config.environmentMetadataPath.clear();
+  config.renderPath = atlantis::runtime::RenderPath::Deferred;
+  config.deferredShaderDirectory =
+      (fs::path(ATLANTIS_RUNTIME_SHADER_DIR).parent_path() / "deferred_opaque_probe").string();
+
+  auto result = createRuntimeApplication(config);
+  REQUIRE(result.isOk());
+  auto app = std::move(result.value());
+  FakeOverlay overlay;
+  overlay.extent = {640, 360};
+  REQUIRE(app.attachOverlay(overlay, overlayShaders()).isOk());
+
+  const auto pose = RuntimeSmokeTestAccess::enableTemporalCamera(app);
+  app.setControlViewportCamera(pose);
+  RuntimeSmokeTestAccess::setDiffuseGiCamera(app, true);
+
+  // AO off: deferred/ssgi_compose slot 7 binds opaqueProbe->records[0] fallback.
+  RuntimeSmokeTestAccess::setAmbientOcclusionCamera(app, false);
+  for (int i = 0; i < 3; ++i) app.runFrame();
+  REQUIRE(app.shouldContinue());
+  RuntimeSmokeTestAccess::checkDeferredDiffuseGi(app);
+  const auto noAoPixels = RuntimeSmokeTestAccess::readViewport(app);
+  bool nonZeroNoAo = false;
+  for (std::size_t i = 0; i < noAoPixels.pixels.size(); i += 4) {
+    nonZeroNoAo |= (noAoPixels.pixels[i] != 0 || noAoPixels.pixels[i + 1] != 0 || noAoPixels.pixels[i + 2] != 0);
+  }
+  CHECK(nonZeroNoAo);
+
+  // AO on: deferred/ssgi_compose_ao slot 8 binds opaqueProbe->records[0] fallback.
+  RuntimeSmokeTestAccess::setAmbientOcclusionCamera(app, true);
+  for (int i = 0; i < 3; ++i) app.runFrame();
+  REQUIRE(app.shouldContinue());
+  RuntimeSmokeTestAccess::checkDeferredDiffuseGi(app);
+  const auto withAoPixels = RuntimeSmokeTestAccess::readViewport(app);
+  bool nonZeroWithAo = false;
+  for (std::size_t i = 0; i < withAoPixels.pixels.size(); i += 4) {
+    nonZeroWithAo |=
+        (withAoPixels.pixels[i] != 0 || withAoPixels.pixels[i + 1] != 0 || withAoPixels.pixels[i + 2] != 0);
+  }
+  CHECK(nonZeroWithAo);
+
+  REQUIRE(app.shutdown() == RuntimeExitReason::Success);
+}
 #endif
 
 TEST_CASE("Runtime with an editor attached: the Viewport target holds exactly what a capture of the frame shows",

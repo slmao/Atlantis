@@ -880,7 +880,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     builder.writes(tracePass, traceTarget, rhi::ResourceState::ColorAttachmentOutput);
     builder.reads(compose, traceTarget, rhi::ResourceState::ShaderRead);
     builder.writes(compose, composeTarget, rhi::ResourceState::ColorAttachmentOutput);
-    const auto drawGi = [&, opaqueProbe, ambientOcclusion](rhi::CommandList& cmd, bool composing) {
+    const auto drawGi = [&, opaqueProbe, ambientOcclusion, environmentLighting](rhi::CommandList& cmd, bool composing) {
       const auto& input = *opaqueProbe->diffuseGi;
       auto& sampler = opaqueProbe->recordSampler;
       cmd.bindPipeline(composing ? input.compositionPipeline : input.tracePipeline);
@@ -894,7 +894,14 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       if (composing) {
         cmd.bindTexture(5, *opaqueProbe->records[0], sampler);
         cmd.bindTexture(6, input.trace, sampler);
-        if (ambientOcclusion) cmd.bindTexture(7, ambientOcclusion->visibility, sampler);
+        std::uint32_t next = 7;
+        if (ambientOcclusion) cmd.bindTexture(next++, ambientOcclusion->visibility, sampler);
+        // Bind the resident DFG LUT for energy-conserving kD; unread when no environment is bound (ADR 0253 D5).
+        if (environmentLighting) {
+          cmd.bindTexture(next, environmentLighting->dfgLut, environmentLighting->dfgSampler);
+        } else {
+          cmd.bindTexture(next, *opaqueProbe->records[0], sampler);
+        }
       }
       cmd.pushConstant(&input.constants, sizeof(input.constants));
       cmd.drawIndexed(3);

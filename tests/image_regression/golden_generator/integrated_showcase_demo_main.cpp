@@ -272,7 +272,8 @@ int main(int argc, char** argv) {
   provenance.extentWidth = kIntegratedShowcaseDemoExtentPixels;
   provenance.extentHeight = kIntegratedShowcaseDemoExtentPixels;
   provenance.format = "Rgba8Unorm";
-  provenance.goldenUpdateReason = "new golden, Spec 0028 integrated multi-object showcase scene";
+  provenance.goldenUpdateReason =
+      "Spec 0212: height-correlated Smith-GGX BRDF, multi-scatter v2 DFG, dominant-direction IBL";
 
   const std::filesystem::path goldensDir = ATLANTIS_IMAGE_REGRESSION_GOLDENS_DIR;
   const std::filesystem::path pngPath = goldensDir / (goldenName + ".png");
