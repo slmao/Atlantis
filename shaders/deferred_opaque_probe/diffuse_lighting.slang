@@ -44,5 +44,5 @@ float heightFogAmount(float3 worldPosition) {
     float3 irradiance = max(evaluateIrradianceSH(normal), float3(0.0)); \
     float3 diffuse = kd * (baseColor) * irradiance / kPi
 
-#define DEFERRED_DIFFUSE_VISIBILITY(materialVisibility, visibility) \
-    min(materialVisibility, lerp(1.0, visibility, ATLANTIS_SCREEN_AO_STRENGTH))
+#define DEFERRED_DIFFUSE_VISIBILITY(materialVisibility, visibility, baseColor) \
+    min(float3(materialVisibility), evaluatePbrMultiBounceAo(lerp(1.0, (visibility), ATLANTIS_SCREEN_AO_STRENGTH), (baseColor)))

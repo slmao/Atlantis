@@ -58,6 +58,15 @@ float evaluatePbrSpecularOcclusion(float normalDotView, float aoVisibility, floa
                  0.0, 1.0);
 }
 
+// Jimenez (2016) cubic multi-bounce diffuse AO approximation (ADR 0255 D2).
+float3 evaluatePbrMultiBounceAo(float aoVisibility, float3 baseColor) {
+    float3 a =  2.0404 * baseColor - 0.3324;
+    float3 b = -4.7951 * baseColor + 0.6417;
+    float3 c =  2.7552 * baseColor + 0.6903;
+    float3 x = float3(aoVisibility, aoVisibility, aoVisibility);
+    return clamp(max(x, ((x * a + b) * x + c) * x), float3(0.0, 0.0, 0.0), float3(1.0, 1.0, 1.0));
+}
+
 // Height-correlated Smith-GGX direct BRDF with caller-supplied multi-scatter compensation (ADR 0253 D1).
 float3 evaluatePbrDirect(PbrSurface surface, float3 view, float3 light, float normalDotLight,
                          float alpha, float3 f0, float3 diffuseColor, float3 specularEnergyCompensation) {

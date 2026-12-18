@@ -1,9 +1,9 @@
 # Plan 0214 — Multi-Scale Horizon GTAO, Multi-Bounce Diffuse AO, and Screen-Space Perspective-Correct Physical SSGI
 
 - **Spec:** [Spec 0214](../specs/0214-multiscale-gtao-multibounce-and-physical-ssgi.md)
-- **Status:** In Review
+- **Status:** Approved
 - **Author:** Antigravity
-- **Joint Human Review:** Pending (design PR review for Spec 0214, Plan 0214, and ADR 0255)
+- **Joint Human Review:** Approved jointly with [Spec 0214](../specs/0214-multiscale-gtao-multibounce-and-physical-ssgi.md) and [ADR 0255](../adr/0255-multiscale-gtao-multibounce-and-2d-physical-ssgi.md) ([PR #600](https://github.com/slmao/Atlantis/pull/600) merged as `c927a943`, 2026-12-19), explicitly authorizing implementation through verification and a review-ready PR.
 
 ## Objective
 

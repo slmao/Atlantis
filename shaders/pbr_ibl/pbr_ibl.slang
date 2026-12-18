@@ -374,17 +374,18 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input) ATLANTIS_GI_TARGET {
     screenAoSampler.GetDimensions(width, height);
     float visibility = screenAoSampler.SampleLevel(input.position.xy / float2(width, height), 0).r;
     float aoVis = lerp(1.0, visibility, ATLANTIS_SCREEN_AO_STRENGTH);
-    float diffuseVisibility = min(surface.materialVisibility, aoVis);
+    float3 diffuseVisibility =
+        min(float3(surface.materialVisibility), evaluatePbrMultiBounceAo(aoVis, surface.baseColor));
     float specularVisibility =
         min(surface.materialVisibility, evaluatePbrSpecularOcclusion(NdotV, aoVis, surface.roughness));
     accumulated += diffuseVisibility * diffuseIbl + specularVisibility * specularIbl;
 #else
     #ifdef ATLANTIS_OCCLUSION
     surface.materialVisibility = occlusionSampler.Sample(input.uv).r;
-    float diffuseVisibility = surface.materialVisibility;
-    accumulated += diffuseVisibility * (diffuseIbl + specularIbl);
+    float3 diffuseVisibility = float3(surface.materialVisibility);
+    accumulated += surface.materialVisibility * (diffuseIbl + specularIbl);
     #else
-    const float diffuseVisibility = surface.materialVisibility;
+    const float3 diffuseVisibility = float3(surface.materialVisibility);
     accumulated += diffuseIbl + specularIbl;
     #endif
 #endif

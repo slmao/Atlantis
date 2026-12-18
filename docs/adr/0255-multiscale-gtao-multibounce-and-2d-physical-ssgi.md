@@ -1,9 +1,9 @@
 # ADR 0255 — Multi-Scale Horizon GTAO, Multi-Bounce Diffuse AO, and 2D Screen-Space Physical SSGI
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-19
-- **Deciders:** Atlantis maintainers
-- **Acceptance:** Pending joint review with [Spec 0214](../specs/0214-multiscale-gtao-multibounce-and-physical-ssgi.md) and [Plan 0214](../plans/0214-multiscale-gtao-multibounce-and-physical-ssgi.md)
+- **Deciders:** Atlantis maintainer (joint human review, 2026-12-19)
+- **Acceptance:** Accepted jointly with [Spec 0214](../specs/0214-multiscale-gtao-multibounce-and-physical-ssgi.md) and [Plan 0214](../plans/0214-multiscale-gtao-multibounce-and-physical-ssgi.md) ([PR #600](https://github.com/slmao/Atlantis/pull/600) merged as `c927a943`, 2026-12-19)
 - **Related Spec:** [Spec 0214](../specs/0214-multiscale-gtao-multibounce-and-physical-ssgi.md)
 
 ## Context

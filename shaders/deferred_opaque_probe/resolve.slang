@@ -138,11 +138,11 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
             // integer address so AO sampling does not change NDC rounding.
             float visibility = visibilitySampler.Load(address).r;
             float aoVis = lerp(1.0, visibility, ATLANTIS_SCREEN_AO_STRENGTH);
-            float diffuseVisibility = min(surface.materialVisibility, aoVis);
+            float3 diffuseVisibility =
+                min(float3(surface.materialVisibility), evaluatePbrMultiBounceAo(aoVis, surface.baseColor));
             float specularVisibility =
                 min(surface.materialVisibility, evaluatePbrSpecularOcclusion(ndotv, aoVis, surface.roughness));
-            if (diffuseVisibility < surface.materialVisibility)
-                indirect += (diffuseVisibility - surface.materialVisibility) * diffuse;
+            indirect += (diffuseVisibility - float3(surface.materialVisibility)) * diffuse;
             if (specularVisibility < surface.materialVisibility)
                 indirect += (specularVisibility - surface.materialVisibility) * specIbl;
         }
