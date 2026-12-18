@@ -1,3 +1,5 @@
+#include <atlantis/asset_system/asset_catalog.h>
+#include <atlantis/tools/project_model/project_diagnostics.h>
 #include <atlantis/tools/project_model/project_manifest.h>
 #include <atlantis/tools/project_model/sdk_manifest.h>
 #include <atlantis/tools/project_model/semver.h>
@@ -223,6 +225,132 @@ TEST_CASE("SdkManifest validates staged artifacts and shader_manifest.json compl
   auto missing = validateSdkOnDisk(sdkRoot, sdk.value());
   REQUIRE(missing.isErr());
   CHECK(missing.error().code == SdkManifestErrorCode::MissingFile);
+
+  cleanup();
+}
+
+TEST_CASE("analyzeProjectReferences detects deleted assets, broken references, and glTF transitive deletion impact",
+          "[project_model][diagnostics]") {
+  const auto root = makeTempDir("diagnostics");
+  const auto cleanup = [&] {
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+  };
+
+  const std::string sceneGuid = "20900000-0000-4000-8000-000000000001";
+  const std::string meshGuid = "20900000-0000-4000-8000-000000000002";
+  const std::string matGuid = "20900000-0000-4000-8000-000000000003";
+  const std::string texGuid = "20900000-0000-4000-8000-000000000004";
+  const std::string gltfRootGuid = "20900000-0000-4000-8000-000000000005";
+  const std::string gltfChildMeshGuid = "20900000-0000-4000-8000-000000000055";
+
+  writeText(root / "atlantis.project.json", R"({
+    "schemaVersion": 1,
+    "name": "DiagDemo",
+    "engineVersion": "0.1.0",
+    "entryScene": "assets/scenes/main.scene.txt",
+    "entrySceneGuid": ")" + sceneGuid + R"(",
+    "assetsRoot": "assets",
+    "catalogSource": "assets/asset_catalog.txt",
+    "cookedDir": ".atlantis/cooked",
+    "gameplay": {
+      "launcherProject": "src/Launcher/Launcher.csproj",
+      "logicProject": "src/GameLogic/GameLogic.csproj",
+      "logicAssembly": "GameLogic"
+    }
+  })");
+  writeText(root / "assets/asset_catalog.txt",
+            "atlantis_asset_catalog_source_version: 1\n"
+            "entry_count: 5\n"
+            "asset: guid=" + matGuid + " type=material root=assets path=materials/stone.material.txt\n"
+            "asset: guid=" + meshGuid + " type=mesh root=assets path=meshes/cube.mesh.txt\n"
+            "asset: guid=" + sceneGuid + " type=scene root=assets path=scenes/main.scene.txt\n"
+            "asset: guid=" + texGuid + " type=texture root=assets path=textures/stone.png\n"
+            "asset: guid=" + gltfRootGuid + " type=gltf_import root=content path=ruin/pillar.gltf\n");
+  writeText(root / "assets/meshes/cube.mesh.txt", "stub");
+  writeText(root / "assets/textures/stone.png", "stub");
+  writeText(root / "content/ruin/pillar.gltf", "{}");
+  writeText(root / "assets/materials/stone.material.txt",
+            "atlantis_material_source_version: 10\n"
+            "kind: unlit_textured\n"
+            "texture: " + texGuid + "\n"
+            "filter: linear\n"
+            "address_mode: repeat\n");
+  writeText(root / "assets/scenes/main.scene.txt",
+            "atlantis_scene_source_version: 7\n"
+            "node_count: 2\n"
+            "active_camera: none\n"
+            "node: node_id=1 guid=20900000-0000-4000-8000-000000000101 parent=none position=0.0 0.0 0.0 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0 mesh=" +
+                meshGuid + " material=" + matGuid + "\n"
+            "node: node_id=2 guid=20900000-0000-4000-8000-000000000102 parent=none position=2.0 0.0 0.0 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0 mesh=" +
+                gltfChildMeshGuid + "\n");
+  atlantis::asset_system::AssetCatalogRecord gltfChildRec{};
+  gltfChildRec.guid = atlantis::asset_system::parseAssetGuid(gltfChildMeshGuid).value();
+  gltfChildRec.assetId = atlantis::asset_system::assetKey(gltfChildRec.guid);
+  gltfChildRec.type = atlantis::asset_system::CatalogAssetType::Mesh;
+  gltfChildRec.source = {atlantis::asset_system::CatalogRoot::Content, "ruin/pillar.gltf", "mesh/0"};
+  gltfChildRec.artifact = "imports/ruin/pillar.amesh";
+  gltfChildRec.metadata = "imports/ruin/pillar.amesh.meta";
+  gltfChildRec.artifactSchema = 5;
+  gltfChildRec.tool = "atlantis_gltf_importer";
+  writeText(root / ".atlantis/cooked/asset_catalog.txt",
+            atlantis::asset_system::serializeAssetCatalog({gltfChildRec}));
+
+  auto manifest = loadProjectManifest(root / "atlantis.project.json");
+  REQUIRE(manifest.isOk());
+
+  // 1. Healthy project + transitive glTF deletion-impact query.
+  auto okRep = analyzeProjectReferences(root, manifest.value());
+  REQUIRE(okRep.isOk());
+  CHECK(okRep.value().healthy());
+  CHECK(okRep.value().missingSources.empty());
+  CHECK(okRep.value().brokenReferences.empty());
+
+  auto impactByRoot = queryDeletionImpact(okRep.value(), gltfRootGuid);
+  REQUIRE(impactByRoot.size() == 1);
+  CHECK(impactByRoot[0].nodeId == 2u);
+  CHECK(impactByRoot[0].nodeGuid == "20900000-0000-4000-8000-000000000102");
+  CHECK(impactByRoot[0].field == "mesh");
+
+  auto impactByPath = queryDeletionImpact(okRep.value(), "content/ruin/pillar.gltf");
+  REQUIRE(impactByPath.size() == 1);
+  CHECK(impactByPath[0].nodeId == 2u);
+
+  const std::string json = serializeDiagnosticsJson(okRep.value(), "content/ruin/pillar.gltf", &impactByPath);
+  CHECK(json.find("\"schema\":\"atlantis.project_diagnostics/1\"") != std::string::npos);
+  CHECK(json.find("\"ok\":true") != std::string::npos);
+  CHECK(json.find("\"nodeId\":2") != std::string::npos);
+
+  // 2. Deleting both a direct mesh and the glTF source pinpoints both impacted scene nodes.
+  std::filesystem::remove(root / "assets/meshes/cube.mesh.txt");
+  std::filesystem::remove(root / "content/ruin/pillar.gltf");
+  auto deletedRep = analyzeProjectReferences(root, manifest.value());
+  REQUIRE(deletedRep.isOk());
+  CHECK_FALSE(deletedRep.value().healthy());
+  CHECK(deletedRep.value().missingSources.size() == 2);
+  REQUIRE(deletedRep.value().brokenReferences.size() == 2);
+  CHECK(deletedRep.value().brokenReferences[0].nodeId == 1u);
+  CHECK(deletedRep.value().brokenReferences[0].reason == BrokenRefReason::SourceDeleted);
+  CHECK(deletedRep.value().brokenReferences[1].nodeId == 2u);
+  CHECK(deletedRep.value().brokenReferences[1].reason == BrokenRefReason::SourceDeleted);
+
+  // 3. Removing texture from catalog pinpoints broken material texture reference.
+  writeText(root / "assets/asset_catalog.txt",
+            "atlantis_asset_catalog_source_version: 1\n"
+            "entry_count: 4\n"
+            "asset: guid=" + matGuid + " type=material root=assets path=materials/stone.material.txt\n"
+            "asset: guid=" + meshGuid + " type=mesh root=assets path=meshes/cube.mesh.txt\n"
+            "asset: guid=" + sceneGuid + " type=scene root=assets path=scenes/main.scene.txt\n"
+            "asset: guid=" + gltfRootGuid + " type=gltf_import root=content path=ruin/pillar.gltf\n");
+  auto missingTexRep = analyzeProjectReferences(root, manifest.value());
+  REQUIRE(missingTexRep.isOk());
+  bool foundMatTexBroken = false;
+  for (const auto& b : missingTexRep.value().brokenReferences) {
+    if (b.ownerKind == "material" && b.field == "texture" && b.reason == BrokenRefReason::MissingFromCatalog) {
+      foundMatTexBroken = true;
+    }
+  }
+  CHECK(foundMatTexBroken);
 
   cleanup();
 }

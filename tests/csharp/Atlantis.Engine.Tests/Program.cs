@@ -295,6 +295,38 @@ internal static class Program
             Assert(doc.RootElement.GetProperty("components").GetArrayLength() >= 4, "expected generated components in schema");
         }
 
+        // 1b. Zero-load PE AssemblyMetadata("Atlantis.GameplaySchema") extraction (Spec 0209 R3).
+        Assert(!GameplaySchemaReader.TryReadRawSchemaFromAssemblyPe(typeof(GameHost).Assembly.Location, out _),
+            "Atlantis.Engine assembly itself must not carry user GameplaySchema metadata");
+        string peCopyPath = Path.Combine(Path.GetTempPath(), $"atlantis_pe_unloaded_{Environment.ProcessId}.dll");
+        File.Copy(typeof(Program).Assembly.Location, peCopyPath, overwrite: true);
+        try
+        {
+            GameplaySchemaDocument peDoc = GameplaySchemaReader.ReadFromAssemblyPe(peCopyPath);
+            Assert(peDoc.Schema == ComponentLayout.SchemaId, "PE schema id mismatch");
+            Assert(peDoc.Components.Count == Atlantis.Generated.AtlantisGeneratedComponents.All.Count,
+                $"PE component count {peDoc.Components.Count} != generated {Atlantis.Generated.AtlantisGeneratedComponents.All.Count}");
+            for (int i = 0; i < peDoc.Components.Count; ++i)
+            {
+                ComponentLayoutDescriptor expected = Atlantis.Generated.AtlantisGeneratedComponents.All[i];
+                ComponentLayoutDescriptor actual = peDoc.Components[i];
+                Assert(actual.TypeName == expected.TypeName && actual.TypeId == expected.TypeId &&
+                       actual.SizeBytes == expected.SizeBytes && actual.AlignmentBytes == expected.AlignmentBytes &&
+                       actual.Fields.Count == expected.Fields.Count,
+                    $"PE metadata mismatch for {expected.TypeName}");
+            }
+            foreach (Assembly loaded in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                Assert(!string.Equals(loaded.Location, peCopyPath, StringComparison.OrdinalIgnoreCase),
+                    "GameplaySchemaReader must never load the inspected DLL into AppDomain");
+            }
+        }
+        finally
+        {
+            // Immediate delete succeeds on Windows only when the DLL was never loaded or left locked.
+            File.Delete(peCopyPath);
+        }
+
         // 2. Dense unmanaged ComponentStore CRUD + 0-byte steady-state lookup/update check.
         var store = new ComponentStore();
         EntityGuid e1 = EntityGuid.Parse("20800000-0000-4000-8000-000000000901");

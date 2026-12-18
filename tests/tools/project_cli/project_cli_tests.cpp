@@ -128,6 +128,23 @@ TEST_CASE("CLI argument parsing matrix and error cases", "[project_cli]") {
   REQUIRE(pub.isOk());
   CHECK(pub.value().config == "Release");
   CHECK(pub.value().selfContained);
+
+  auto imp = parse({"import-gltf", "D:/models/ruin.gltf", "--project", "D:/p", "--name", "ruin_pillar", "--reimport", "--json"});
+  REQUIRE(imp.isOk());
+  CHECK(imp.value().kind == pcli::CommandKind::ImportGltf);
+  CHECK(imp.value().sourcePath == fs::path("D:/models/ruin.gltf"));
+  CHECK(imp.value().name == "ruin_pillar");
+  CHECK(imp.value().reimport);
+  CHECK(imp.value().json);
+  CHECK(parse({"import-gltf"}).isErr());
+  CHECK(parse({"import-gltf", "a.gltf", "--name", "../bad"}).isErr());
+
+  auto chk = parse({"check", "--project", "D:/p", "--impact", "meshes/cube.mesh.txt", "--json"});
+  REQUIRE(chk.isOk());
+  CHECK(chk.value().kind == pcli::CommandKind::Check);
+  CHECK(chk.value().impactQuery == "meshes/cube.mesh.txt");
+  CHECK(chk.value().json);
+
   CHECK(parse({"bogus"}).isErr());
 }
 
@@ -159,7 +176,7 @@ TEST_CASE("scaffoldProjectFromTemplate rewrites identifiers, stamps SemVer, and 
   CHECK(second.isErr());
 }
 
-TEST_CASE("buildCookPlan reads catalog entries and rejects unsupported gltf_import in M1", "[project_cli]") {
+TEST_CASE("buildCookPlan reads assets and content gltf_import entries and rejects missing sources", "[project_cli]") {
   TempDir tmp("cookplan");
   auto created = pcli::scaffoldProjectFromTemplate(ATLANTIS_BLANK_CSHARP_TEMPLATE_DIR, tmp.path / "Demo", "Demo",
                                                    pm::SemVer{0, 1, 0});
@@ -173,15 +190,22 @@ TEST_CASE("buildCookPlan reads catalog entries and rejects unsupported gltf_impo
   CHECK(plan.value()[0].kind == "mesh");
   CHECK(plan.value()[1].kind == "scene");
 
-  // Adding a gltf_import entry must produce a clear M1 refusal.
+  // Spec 0209 R1: gltf_import under content/ is planned when present on disk and rejected when missing.
   const std::string withGltf =
       "atlantis_asset_catalog_source_version: 1\n"
       "entry_count: 1\n"
-      "asset: guid=20300000-0000-4000-8000-000000000099 type=gltf_import root=assets path=models/ruin.gltf\n";
+      "asset: guid=20300000-0000-4000-8000-000000000099 type=gltf_import root=content path=ruin/pillar.gltf\n";
   REQUIRE(writeFile(tmp.path / "Demo" / "assets/asset_catalog.txt", withGltf));
-  auto refused = pcli::buildCookPlan(tmp.path / "Demo", manifest.value());
-  REQUIRE(refused.isErr());
-  CHECK(refused.error().find("gltf_import") != std::string::npos);
+  auto missingGltf = pcli::buildCookPlan(tmp.path / "Demo", manifest.value());
+  REQUIRE(missingGltf.isErr());
+
+  REQUIRE(writeFile(tmp.path / "Demo" / "content/ruin/pillar.gltf", "{}"));
+  auto gltfPlan = pcli::buildCookPlan(tmp.path / "Demo", manifest.value());
+  REQUIRE(gltfPlan.isOk());
+  REQUIRE(gltfPlan.value().size() == 1);
+  CHECK(gltfPlan.value()[0].kind == "gltf_import");
+  CHECK(gltfPlan.value()[0].rootToken == "content");
+  CHECK(gltfPlan.value()[0].logicalPath == "ruin/pillar.gltf");
 }
 
 TEST_CASE("src/tools/project_cli respects Atlantis Tools module boundaries", "[project_cli][module_boundary]") {

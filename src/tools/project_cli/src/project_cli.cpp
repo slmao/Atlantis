@@ -1,8 +1,11 @@
 #include <atlantis/tools/project_cli/project_cli.h>
 
+#include <atlantis/asset_system/asset_catalog.h>
 #include <atlantis/asset_system/asset_catalog_source.h>
 #include <atlantis/asset_system/asset_guid.h>
+#include <atlantis/asset_system/guid_mint.h>
 #include <atlantis/shader_system/shader_manifest.h>
+#include <atlantis/tools/project_model/project_diagnostics.h>
 
 #include "process_util.h"
 
@@ -141,6 +144,57 @@ struct LoadedContext {
   return R::Ok(LoadedContext{sdkRoot, std::move(sdkManifest.value()), projectRoot, std::move(projManifest.value())});
 }
 
+[[nodiscard]] std::string slugFromPath(std::string_view logicalPath) {
+  const std::size_t slash = logicalPath.find('/');
+  if (slash != std::string_view::npos && slash > 0) return std::string(logicalPath.substr(0, slash));
+  std::string stem = fs::path(std::string(logicalPath)).stem().generic_string();
+  return stem.empty() ? std::string("import") : stem;
+}
+
+[[nodiscard]] std::string sanitizeSlug(std::string_view raw) {
+  std::string out;
+  out.reserve(raw.size());
+  for (char c : raw) {
+    const unsigned char u = static_cast<unsigned char>(c);
+    if ((u >= 'a' && u <= 'z') || (u >= 'A' && u <= 'Z') || (u >= '0' && u <= '9') || c == '_' || c == '-') {
+      out.push_back(static_cast<char>(std::tolower(u)));
+    } else if (c == ' ' || c == '.') {
+      out.push_back('_');
+    }
+  }
+  return out;
+}
+
+// Extracts non-data external relative "uri" values from a glTF JSON document.
+[[nodiscard]] atlantis::Result<std::vector<std::string>, std::string> extractGltfExternalUris(std::string_view gltfText) {
+  using R = atlantis::Result<std::vector<std::string>, std::string>;
+  std::vector<std::string> uris;
+  std::set<std::string> seen;
+  std::size_t pos = 0;
+  while ((pos = gltfText.find("\"uri\"", pos)) != std::string_view::npos) {
+    pos += 5;
+    while (pos < gltfText.size() && std::isspace(static_cast<unsigned char>(gltfText[pos]))) ++pos;
+    if (pos >= gltfText.size() || gltfText[pos] != ':') continue;
+    ++pos;
+    while (pos < gltfText.size() && std::isspace(static_cast<unsigned char>(gltfText[pos]))) ++pos;
+    if (pos >= gltfText.size() || gltfText[pos] != '"') continue;
+    ++pos;
+    std::string uri;
+    while (pos < gltfText.size() && gltfText[pos] != '"') {
+      if (gltfText[pos] == '\\' && pos + 1 < gltfText.size()) {
+        ++pos;
+      }
+      uri.push_back(gltfText[pos++]);
+    }
+    if (uri.empty() || uri.starts_with("data:")) continue;
+    if (!pm::isSafeRelativePath(uri)) {
+      return R::Err("unsafe external URI in glTF (must be relative without '..'): " + uri);
+    }
+    if (seen.insert(uri).second) uris.push_back(std::move(uri));
+  }
+  return R::Ok(std::move(uris));
+}
+
 [[nodiscard]] atlantis::Result<std::size_t, std::string> cookProjectAssets(const LoadedContext& ctx,
                                                                            const fs::path& cookedOutDir,
                                                                            bool captureOutput,
@@ -156,33 +210,78 @@ struct LoadedContext {
   if (ec) return R::Err("cannot create cooked output directory: " + cookedOutDir.generic_string());
 
   const fs::path cooker = ctx.sdkRoot / fs::path(ctx.sdk.tools.assetCooker);
+  const fs::path importer = ctx.sdkRoot / fs::path(ctx.sdk.tools.gltfImporter);
   const fs::path assetsRoot = ctx.projectRoot / fs::path(ctx.project.assetsRoot);
+  const fs::path contentParent = ctx.projectRoot / "content";
   const fs::path catalogSource = ctx.projectRoot / fs::path(ctx.project.catalogSource);
+  const fs::path importsRoot = cookedOutDir / "imports";
 
   std::ostringstream decls;
+  std::vector<std::string> importFragments;
   for (const CookStep& step : steps) {
-    std::vector<std::string> args = {
-        "--kind=" + step.kind,
-        "--source=" + step.sourcePath.generic_string(),
-        "--asset-root=" + assetsRoot.generic_string(),
-        "--output-dir=" + cookedOutDir.generic_string(),
-        "--catalog-source=" + catalogSource.generic_string(),
-    };
-    const auto proc = detail::runChildProcess(cooker, args, ctx.projectRoot, {}, captureOutput);
-    capturedLog += proc.output;
-    if (!proc.started) return R::Err(proc.launchError);
-    if (proc.exitCode != 0) {
-      return R::Err("atlantis_asset_cooker failed for " + step.logicalPath + " (exit " +
-                    std::to_string(proc.exitCode) + ")");
+    if (step.kind == "gltf_import") {
+      const std::string slug = slugFromPath(step.logicalPath);
+      const fs::path importDir = importsRoot / slug / "import";
+      const fs::path importCookedDir = importsRoot / slug / "cooked";
+      fs::create_directories(importDir, ec);
+      fs::create_directories(importCookedDir, ec);
+
+      const std::vector<std::string> importArgs = {
+          "--input=" + step.sourcePath.generic_string(),
+          "--output-dir=" + importDir.generic_string(),
+          "--name=" + slug,
+          "--content-root=" + step.sourcePath.parent_path().generic_string(),
+          "--catalog-source=" + catalogSource.generic_string(),
+      };
+      const auto impProc = detail::runChildProcess(importer, importArgs, ctx.projectRoot, {}, captureOutput);
+      capturedLog += impProc.output;
+      if (!impProc.started) return R::Err(impProc.launchError);
+      if (impProc.exitCode != 0) {
+        return R::Err("atlantis_gltf_importer failed for " + step.logicalPath + " (exit " +
+                      std::to_string(impProc.exitCode) + ")");
+      }
+
+      const std::vector<std::string> cookManifestArgs = {
+          "--kind=cook-manifest",
+          "--import-dir=" + importDir.generic_string(),
+          "--cooked-dir=" + importCookedDir.generic_string(),
+          "--content-parent=" + contentParent.generic_string(),
+      };
+      const auto cmProc = detail::runChildProcess(cooker, cookManifestArgs, ctx.projectRoot, {}, captureOutput);
+      capturedLog += cmProc.output;
+      if (!cmProc.started) return R::Err(cmProc.launchError);
+      if (cmProc.exitCode != 0) {
+        return R::Err("atlantis_asset_cooker cook-manifest failed for " + step.logicalPath + " (exit " +
+                      std::to_string(cmProc.exitCode) + ")");
+      }
+      importFragments.push_back((importDir / "import.catalog.txt").generic_string());
+    } else {
+      std::vector<std::string> args = {
+          "--kind=" + step.kind,
+          "--source=" + step.sourcePath.generic_string(),
+          "--asset-root=" + assetsRoot.generic_string(),
+          "--output-dir=" + cookedOutDir.generic_string(),
+          "--catalog-source=" + catalogSource.generic_string(),
+      };
+      const auto proc = detail::runChildProcess(cooker, args, ctx.projectRoot, {}, captureOutput);
+      capturedLog += proc.output;
+      if (!proc.started) return R::Err(proc.launchError);
+      if (proc.exitCode != 0) {
+        return R::Err("atlantis_asset_cooker failed for " + step.logicalPath + " (exit " +
+                      std::to_string(proc.exitCode) + ")");
+      }
     }
     decls << step.kind << '\t' << step.rootToken << '\t' << step.logicalPath << '\n';
   }
 
-  std::vector<std::string> fragments;
+  std::vector<std::string> fragments = std::move(importFragments);
+  const std::string importsPrefix = importsRoot.generic_string() + "/";
   for (const auto& entry : fs::recursive_directory_iterator(cookedOutDir, ec)) {
     if (!entry.is_regular_file(ec)) continue;
+    const std::string full = entry.path().generic_string();
+    if (full.starts_with(importsPrefix)) continue;
     const std::string name = entry.path().filename().generic_string();
-    if (name.ends_with(".catalog.txt")) fragments.push_back(entry.path().generic_string());
+    if (name.ends_with(".catalog.txt")) fragments.push_back(full);
   }
   std::sort(fragments.begin(), fragments.end());
   std::ostringstream fragList;
@@ -302,7 +401,9 @@ std::string usageText() {
          "      [--no-validation] [--skip-build]\n"
          "  test [--project <dir>] [--config Debug|Release] [--sdk <dir>]\n"
          "       [--frames <n> | --replay <path>] [--timing-json <path>] [--no-validation] [--json]\n"
-         "  publish [--project <dir>] [--out <dir>] [--config Release|Debug] [--sdk <dir>] [--self-contained]\n";
+         "  publish [--project <dir>] [--out <dir>] [--config Release|Debug] [--sdk <dir>] [--self-contained]\n"
+         "  import-gltf <file.gltf> [--project <dir>] [--name <slug>] [--reimport] [--sdk <dir>] [--json]\n"
+         "  check [--project <dir>] [--impact <guid-or-path>] [--json]\n";
 }
 
 atlantis::Result<ParsedCommand, std::string> parseProjectCliArgs(std::span<const std::string_view> args) {
@@ -333,6 +434,13 @@ atlantis::Result<ParsedCommand, std::string> parseProjectCliArgs(std::span<const
   } else if (args[0] == "publish") {
     cmd.kind = CommandKind::Publish;
     cmd.config = "Release";
+  } else if (args[0] == "import-gltf") {
+    cmd.kind = CommandKind::ImportGltf;
+    if (args.size() < 2 || args[1].starts_with("--")) return R::Err("import-gltf requires <file.gltf>");
+    cmd.sourcePath = fs::path(std::string(args[1]));
+    idx = 2;
+  } else if (args[0] == "check") {
+    cmd.kind = CommandKind::Check;
   } else {
     return R::Err("unknown command: " + std::string(args[0]));
   }
@@ -411,8 +519,20 @@ atlantis::Result<ParsedCommand, std::string> parseProjectCliArgs(std::span<const
       cmd.noValidation = true;
     } else if (a == "--skip-build" && cmd.kind == CommandKind::Run) {
       cmd.skipBuild = true;
-    } else if (a == "--json" && cmd.kind == CommandKind::Test) {
+    } else if (a == "--json" &&
+               (cmd.kind == CommandKind::Test || cmd.kind == CommandKind::ImportGltf || cmd.kind == CommandKind::Check)) {
       cmd.json = true;
+    } else if (a == "--name" && cmd.kind == CommandKind::ImportGltf) {
+      auto v = needValue(idx, a);
+      if (v.isErr()) return R::Err(v.error());
+      if (!isValidTemplateName(v.value())) return R::Err("invalid --name slug: " + std::string(v.value()));
+      cmd.name = std::string(v.value());
+    } else if (a == "--reimport" && cmd.kind == CommandKind::ImportGltf) {
+      cmd.reimport = true;
+    } else if (a == "--impact" && cmd.kind == CommandKind::Check) {
+      auto v = needValue(idx, a);
+      if (v.isErr()) return R::Err(v.error());
+      cmd.impactQuery = std::string(v.value());
     } else if (a == "--self-contained" && cmd.kind == CommandKind::Publish) {
       cmd.selfContained = true;
     } else {
@@ -443,13 +563,12 @@ atlantis::Result<std::vector<CookStep>, std::string> buildCookPlan(const fs::pat
   if (parsed.isErr()) return R::Err("invalid asset_catalog.txt: " + catalogPath.generic_string());
 
   const fs::path assetsRoot = projectRoot / fs::path(manifest.assetsRoot);
+  const fs::path contentRoot = projectRoot / "content";
   std::vector<CookStep> steps;
   steps.reserve(parsed.value().entries().size());
   for (const as::CatalogSourceEntry& entry : parsed.value().entries()) {
-    if (entry.type == as::CatalogAssetType::GltfImport) {
-      return R::Err("gltf_import entries are not supported by M1 offline project cook (planned for M2B): " + entry.path);
-    }
-    const fs::path source = assetsRoot / fs::path(entry.path);
+    const fs::path source =
+        (entry.root == as::CatalogRoot::Content ? contentRoot : assetsRoot) / fs::path(entry.path);
     std::error_code ec;
     if (!fs::is_regular_file(source, ec)) {
       return R::Err("declared asset source file missing: " + source.generic_string());
@@ -549,12 +668,263 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
     return kExitOk;
   }
 
+  if (command.kind == CommandKind::Check) {
+    std::error_code ec;
+    fs::path projectRoot = fs::weakly_canonical(command.projectDir, ec);
+    if (ec) projectRoot = command.projectDir;
+    auto projManifest = pm::loadProjectManifest(projectRoot / "atlantis.project.json");
+    if (projManifest.isErr()) {
+      err << "atlantis_project: invalid project manifest: " << projManifest.error().message << '\n';
+      return kExitUsageOrConfigError;
+    }
+    auto reportRes = pm::analyzeProjectReferences(projectRoot, projManifest.value());
+    if (reportRes.isErr()) {
+      err << "atlantis_project: check failed: " << reportRes.error() << '\n';
+      return kExitUsageOrConfigError;
+    }
+    const pm::ProjectReferenceReport& report = reportRes.value();
+    std::vector<pm::AssetReferenceUsage> impactMatches;
+    const std::vector<pm::AssetReferenceUsage>* impactPtr = nullptr;
+    std::optional<std::string_view> impactView;
+    if (command.impactQuery.has_value()) {
+      impactMatches = pm::queryDeletionImpact(report, *command.impactQuery);
+      impactPtr = &impactMatches;
+      impactView = *command.impactQuery;
+    }
+
+    if (command.json) {
+      out << pm::serializeDiagnosticsJson(report, impactView, impactPtr);
+    } else {
+      if (report.healthy()) {
+        out << "[OK] '" << report.projectName << "': 0 missing sources, 0 broken references ("
+            << report.usages.size() << " reference(s) verified)\n";
+      } else {
+        for (const pm::MissingSourceEntry& m : report.missingSources) {
+          out << "[ERROR] missing-source: " << m.root << ":" << m.logicalPath << " (" << as::toString(m.guid)
+              << ") missing at " << m.expectedFile << '\n';
+        }
+        for (const pm::BrokenReferenceEntry& b : report.brokenReferences) {
+          out << "[ERROR] broken-ref (" << pm::toString(b.reason) << "): " << b.ownerPath;
+          if (b.nodeId != 0) out << " node_id=" << b.nodeId << " guid=" << b.nodeGuid;
+          out << " field=" << b.field << " target=" << as::toString(b.targetGuid) << " -- " << b.detail << '\n';
+        }
+      }
+      if (command.impactQuery.has_value()) {
+        out << "Impact for '" << *command.impactQuery << "': " << impactMatches.size() << " reference(s)\n";
+        for (const pm::AssetReferenceUsage& u : impactMatches) {
+          out << "  - " << u.ownerPath;
+          if (u.nodeId != 0) out << " node_id=" << u.nodeId << " guid=" << u.nodeGuid;
+          out << " field=" << u.field << " target=" << as::toString(u.targetGuid) << '\n';
+        }
+      }
+    }
+    return report.healthy() ? kExitOk : kExitCommandFailed;
+  }
+
   auto ctxRes = loadSdkAndProject(command, executablePath);
   if (ctxRes.isErr()) {
     err << "atlantis_project: " << ctxRes.error() << '\n';
     return kExitUsageOrConfigError;
   }
   const LoadedContext& ctx = ctxRes.value();
+
+  if (command.kind == CommandKind::ImportGltf) {
+    std::error_code ec;
+    fs::path srcGltf = fs::weakly_canonical(command.sourcePath, ec);
+    if (ec) srcGltf = command.sourcePath;
+    if (!fs::is_regular_file(srcGltf, ec)) {
+      err << "atlantis_project: glTF source file not found: " << srcGltf.generic_string() << '\n';
+      return kExitUsageOrConfigError;
+    }
+    const std::string gltfText = readFileText(srcGltf);
+    if (gltfText.empty()) {
+      err << "atlantis_project: glTF source file is unreadable or empty: " << srcGltf.generic_string() << '\n';
+      return kExitUsageOrConfigError;
+    }
+    auto urisRes = extractGltfExternalUris(gltfText);
+    if (urisRes.isErr()) {
+      err << "atlantis_project: " << urisRes.error() << '\n';
+      return kExitUsageOrConfigError;
+    }
+    const fs::path srcDir = srcGltf.parent_path();
+    for (const std::string& uri : urisRes.value()) {
+      if (!fs::is_regular_file(srcDir / fs::path(uri), ec)) {
+        err << "atlantis_project: missing glTF companion file: " << (srcDir / fs::path(uri)).generic_string() << '\n';
+        return kExitUsageOrConfigError;
+      }
+    }
+
+    const std::string slug = command.name.empty() ? sanitizeSlug(srcGltf.stem().generic_string()) : command.name;
+    if (!isValidTemplateName(slug)) {
+      err << "atlantis_project: invalid import slug (pass --name <slug>): " << slug << '\n';
+      return kExitUsageOrConfigError;
+    }
+
+    const fs::path catalogPath = ctx.projectRoot / fs::path(ctx.project.catalogSource);
+    const std::string catText = readFileText(catalogPath);
+    auto parsedCat = as::parseAssetCatalogSource(catText);
+    if (parsedCat.isErr()) {
+      err << "atlantis_project: invalid asset_catalog.txt: " << catalogPath.generic_string() << '\n';
+      return kExitUsageOrConfigError;
+    }
+
+    std::vector<as::CatalogSourceEntry> entries = parsedCat.value().entries();
+    const std::string slugPrefix = slug + "/";
+    std::optional<std::size_t> existingIdx;
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+      if (entries[i].root == as::CatalogRoot::Content && entries[i].type == as::CatalogAssetType::GltfImport &&
+          entries[i].path.starts_with(slugPrefix)) {
+        existingIdx = i;
+        break;
+      }
+    }
+
+    if (command.reimport && !existingIdx.has_value()) {
+      err << "atlantis_project: --reimport requires an existing gltf_import entry for slug '" << slug << "'\n";
+      return kExitUsageOrConfigError;
+    }
+    if (!command.reimport && existingIdx.has_value()) {
+      err << "atlantis_project: gltf_import slug '" << slug << "' already exists (pass --reimport to update)\n";
+      return kExitUsageOrConfigError;
+    }
+
+    const fs::path cookedDir = ctx.projectRoot / fs::path(ctx.project.cookedDir);
+    const fs::path cookedCatalogPath = cookedDir / "asset_catalog.txt";
+    std::set<std::string> prevChildGuids;
+    if (existingIdx.has_value() && fs::is_regular_file(cookedCatalogPath, ec)) {
+      const std::string prevCookedText = readFileText(cookedCatalogPath);
+      if (auto prevRecords = as::parseAssetCatalogRecords(prevCookedText); prevRecords.isOk()) {
+        for (const as::AssetCatalogRecord& rec : prevRecords.value()) {
+          if (rec.source.root == as::CatalogRoot::Content && rec.source.path == entries[*existingIdx].path) {
+            prevChildGuids.insert(as::toString(rec.guid));
+          }
+        }
+      }
+    }
+
+    std::string logicalPath;
+    as::AssetGuid rootGuid{};
+    if (existingIdx.has_value()) {
+      logicalPath = entries[*existingIdx].path;
+      rootGuid = entries[*existingIdx].guid;
+    } else {
+      std::string fileName = srcGltf.filename().generic_string();
+      logicalPath = slug + "/" + fileName;
+      rootGuid = as::mintAssetGuids(1).front();
+      entries.push_back(as::CatalogSourceEntry{rootGuid, as::CatalogAssetType::GltfImport, as::CatalogRoot::Content,
+                                               logicalPath});
+    }
+
+    const fs::path dstGltf = ctx.projectRoot / "content" / fs::path(logicalPath);
+    const fs::path dstDir = dstGltf.parent_path();
+    const bool inPlace = fs::exists(dstDir, ec) && fs::equivalent(srcDir, dstDir, ec);
+    if (inPlace) {
+      if (!fs::equivalent(srcGltf, dstGltf, ec)) {
+        fs::copy_file(srcGltf, dstGltf, fs::copy_options::overwrite_existing, ec);
+        if (ec) {
+          err << "atlantis_project: failed to copy glTF source: " << ec.message() << '\n';
+          return kExitCommandFailed;
+        }
+      }
+    } else {
+      fs::remove_all(dstDir, ec);
+      fs::create_directories(dstDir, ec);
+      if (ec) {
+        err << "atlantis_project: cannot create content directory: " << dstDir.generic_string() << '\n';
+        return kExitCommandFailed;
+      }
+      fs::copy_file(srcGltf, dstGltf, fs::copy_options::overwrite_existing, ec);
+      if (ec) {
+        err << "atlantis_project: failed to copy glTF source: " << ec.message() << '\n';
+        return kExitCommandFailed;
+      }
+      for (const std::string& uri : urisRes.value()) {
+        const fs::path dstCompanion = dstDir / fs::path(uri);
+        fs::create_directories(dstCompanion.parent_path(), ec);
+        fs::copy_file(srcDir / fs::path(uri), dstCompanion, fs::copy_options::overwrite_existing, ec);
+        if (ec) {
+          err << "atlantis_project: failed to copy glTF companion file " << uri << ": " << ec.message() << '\n';
+          return kExitCommandFailed;
+        }
+      }
+    }
+
+    if (!existingIdx.has_value()) {
+      const std::string serialized = as::serializeAssetCatalogSource(entries);
+      if (!writeFileText(catalogPath, serialized)) {
+        err << "atlantis_project: failed to update asset_catalog.txt\n";
+        return kExitCommandFailed;
+      }
+    }
+
+    std::string cookLog;
+    auto cooked = cookProjectAssets(ctx, cookedDir, command.json, cookLog);
+    if (cooked.isErr()) {
+      err << "atlantis_project: " << cooked.error() << '\n';
+      if (!cookLog.empty()) err << cookLog;
+      return kExitCommandFailed;
+    }
+
+    struct DerivedAsset {
+      std::string guid;
+      std::string type;
+      std::string subKey;
+    };
+    std::vector<DerivedAsset> derived;
+    std::set<std::string> newChildGuids;
+    if (auto newRecords = as::parseAssetCatalogRecords(readFileText(cookedCatalogPath)); newRecords.isOk()) {
+      for (const as::AssetCatalogRecord& rec : newRecords.value()) {
+        if (rec.source.root == as::CatalogRoot::Content && rec.source.path == logicalPath) {
+          const std::string g = as::toString(rec.guid);
+          newChildGuids.insert(g);
+          derived.push_back(DerivedAsset{g, std::string(as::toString(rec.type)), rec.source.subKey});
+        }
+      }
+    }
+
+    std::vector<std::string> keptGuids;
+    std::vector<std::string> addedGuids;
+    std::vector<std::string> removedGuids;
+    for (const std::string& g : newChildGuids) {
+      if (prevChildGuids.contains(g)) keptGuids.push_back(g);
+      else addedGuids.push_back(g);
+    }
+    for (const std::string& g : prevChildGuids) {
+      if (!newChildGuids.contains(g)) removedGuids.push_back(g);
+    }
+
+    if (command.json) {
+      const auto emitGuidArray = [&](const std::vector<std::string>& list) {
+        out << '[';
+        for (std::size_t i = 0; i < list.size(); ++i) {
+          if (i > 0) out << ',';
+          out << '"' << jsonEscape(list[i]) << '"';
+        }
+        out << ']';
+      };
+      out << "{\"schema\":\"atlantis.import_gltf/1\",\"ok\":true,\"reimport\":"
+          << (command.reimport ? "true" : "false") << ",\"slug\":\"" << jsonEscape(slug)
+          << "\",\"rootGuid\":\"" << as::toString(rootGuid) << "\",\"catalogPath\":\"content:"
+          << jsonEscape(logicalPath) << "\",\"assets\":[";
+      for (std::size_t i = 0; i < derived.size(); ++i) {
+        if (i > 0) out << ',';
+        out << "{\"guid\":\"" << jsonEscape(derived[i].guid) << "\",\"type\":\"" << jsonEscape(derived[i].type)
+            << "\",\"subKey\":\"" << jsonEscape(derived[i].subKey) << "\"}";
+      }
+      out << "],\"keptGuids\":";
+      emitGuidArray(keptGuids);
+      out << ",\"addedGuids\":";
+      emitGuidArray(addedGuids);
+      out << ",\"removedGuids\":";
+      emitGuidArray(removedGuids);
+      out << "}\n";
+    } else {
+      out << (command.reimport ? "Reimported" : "Imported") << " glTF '" << slug << "' (rootGuid="
+          << as::toString(rootGuid) << ", " << derived.size() << " cooked asset(s); kept=" << keptGuids.size()
+          << ", added=" << addedGuids.size() << ", removed=" << removedGuids.size() << ")\n";
+    }
+    return kExitOk;
+  }
 
   if (command.kind == CommandKind::Build) {
     std::string log;

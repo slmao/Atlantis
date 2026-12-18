@@ -1392,7 +1392,13 @@ incremental generator assembly `Atlantis.Engine.Generators`
 (`src/csharp/Atlantis.Engine.Generators/`, referencing only `.NET 10` SDK
 bundled Roslyn assemblies, staged into `<sdk>/sdk/dotnet/` and attached via
 `Atlantis.Sdk.props`) and the standalone M2A broken-bridge prototype
-`examples/csharp/RuinsPrototype/`.
+`examples/csharp/RuinsPrototype/`. Since
+[Spec 0209](../specs/0209-m2b-gltf-reimport-diagnostics-and-static-schema.md)
+and [ADR 0250](../adr/0250-project-gltf-reimport-reference-diagnostics-and-pe-schema.md),
+`Atlantis.Engine.Generators` embeds compact `atlantis.gameplay_schema/1` JSON in
+`[assembly: AssemblyMetadata("Atlantis.GameplaySchema", ...)]`, and
+`Atlantis.Engine` exposes pure-BCL `GameplaySchemaReader` (`PEReader` +
+`MetadataReader`, zero `Assembly.Load`, zero file locks).
 
 ---
 
@@ -2016,7 +2022,13 @@ ShaderSystem only — verified by include scan) for parsing and validating
 `atlantis.project.json` v1, `sdk_manifest.json` v1, and strict SemVer
 compatibility, plus the Windows-only `atlantis_doctor` prerequisite checker
 (dynamically probing `vulkan-1.dll`, `.NET 10`, SDK integrity, and project
-compatibility). No runtime or rendering module depends on it.
+compatibility). Since
+[Spec 0209](../specs/0209-m2b-gltf-reimport-diagnostics-and-static-schema.md)
+and [ADR 0250](../adr/0250-project-gltf-reimport-reference-diagnostics-and-pe-schema.md),
+`Atlantis::ProjectModel` also owns `project_diagnostics.h/.cpp` (offline asset
+reference graph, deleted-source & broken-reference detection, glTF transitive
+deletion-impact analysis, and `atlantis.project_diagnostics/1` JSON over
+`Atlantis::AssetSystem`). No runtime or rendering module depends on it.
 
 Since [Spec 0206](../specs/0206-project-build-test-publish-cli.md) and
 [ADR 0247](../adr/0247-project-workflow-cli-boundary-and-package-layout.md),
@@ -2028,5 +2040,12 @@ packages with `package_manifest.json` v1). Since
 [Spec 0207](../specs/0207-m2a-batched-capi-input-actions-and-replay.md),
 `atlantis_project run|test` also forwards `--replay`, `--record-replay`, and
 `--timing-json` to the built game launcher (`--replay` replaces default
-`--frames` in `test`). `atlantis.exe` (`src/cli/`) stays
+`--frames` in `test`). Since
+[Spec 0209](../specs/0209-m2b-gltf-reimport-diagnostics-and-static-schema.md),
+`atlantis_project` also cooks `content/` `gltf_import` entries directly via
+staged `atlantis_gltf_importer` + `atlantis_asset_cooker --kind=cook-manifest`
+with zero CMake, adds `import-gltf [--name <slug>] [--reimport] [--json]`
+preserving stable root and derived child GUIDs across reimports, and adds
+offline `check [--impact <guid|path>] [--json]` backed by
+`Atlantis::ProjectModel`. `atlantis.exe` (`src/cli/`) stays
 strictly unchanged as the `atlantis.remote/1` machine client.
