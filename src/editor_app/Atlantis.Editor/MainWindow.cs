@@ -56,6 +56,8 @@ public sealed record EditorOptions(string RuntimePath, string? Scene)
     public string? SceneGuid { get; init; }
     public string? CatalogSourcePath { get; init; }
     public string? AssetsRoot { get; init; }
+    public StandaloneProjectManifest? ProjectManifest { get; init; }
+    public string? ProjectCliPath { get; init; }
     public string? RenderPath { get; init; }
     public string? AssetBuildProfile { get; init; }
     public string? AssetGeneration { get; init; }
@@ -687,7 +689,9 @@ public sealed partial class MainWindow : Window
         _log = new EditorLog(Path.Combine(_workDirectory, "editor.log"));
         _log.Write("editor: runtime " + options.RuntimePath + ", scene " +
             (options.SceneGuid is not null ? options.SceneGuid + (options.CatalogPath is not null ? " catalog " + options.CatalogPath : "") : _sceneDisplayName));
-        Title = "Atlantis Editor · " + _sceneDisplayName;
+        Title = options.ProjectManifest is { } pm
+            ? "Atlantis Editor · " + pm.Name
+            : "Atlantis Editor · " + _sceneDisplayName;
         ExtendClientAreaToDecorationsHint = true;
         ExtendClientAreaTitleBarHeightHint = 36;
         if (options.MeasureDrag)
@@ -746,7 +750,7 @@ public sealed partial class MainWindow : Window
         _sceneStatisticsButton.Click += (_, _) => OpenSceneStatistics();
         Content = BuildWorkspace();
 
-        _viewport.WindowCreated += OnViewportWindow;
+        _viewport.WindowCreated += OnViewportWindowForProject;
         _viewport.WindowDestroyed += () =>
         {
             CancelViewportNavigation();
@@ -1192,6 +1196,7 @@ public sealed partial class MainWindow : Window
             // Lists and the type filters also raise SelectionChanged.
             if (!ReferenceEquals(e.Source, _assetTabs)) return;
             _postProcessingMode.IsVisible = _assetTabs.SelectedIndex == 0;
+            UpdateProjectInspectorModeButtons();
             SyncPreviewSelection();
             if (_assetTabs.SelectedIndex == 1)
             {
@@ -1222,7 +1227,7 @@ public sealed partial class MainWindow : Window
             VerticalAlignment = VerticalAlignment.Top,
             IsHitTestVisible = false,
         };
-        var rightPane = new Grid { Background = EditorVisuals.Pane, Children = { rightHeaderBg, _assetTabs, _postProcessingMode } };
+        var rightPane = new Grid { Background = EditorVisuals.Pane, Children = { rightHeaderBg, _assetTabs, _gameplaySchemaMode, _postProcessingMode } };
         bool compactTabs = false;
         rightPane.SizeChanged += (_, e) =>
         {
@@ -1249,6 +1254,7 @@ public sealed partial class MainWindow : Window
             SetupWorkspaceLayout(grid, tabs);
         }
         _postProcessingMode.IsVisible = _assetTabs.SelectedIndex == 0;
+        UpdateProjectInspectorModeButtons();
 
         _retryApply.Content = "Apply";
         AutomationProperties.SetName(_retryApply, "Apply current document or retry");
@@ -1278,16 +1284,19 @@ public sealed partial class MainWindow : Window
             _tasksPanel.IsVisible = tasksToggle.IsChecked == true;
             _tasksPanel.Refresh();
         };
-        var mainMenu = BuildMainMenuBar(sceneSection, tasksToggle, diagnosticsToggle);
+        Control? projectIssues = BuildProjectIssuesControl(out ToggleButton? projectIssuesToggle);
+        var mainMenu = BuildMainMenuBar(sceneSection, tasksToggle, diagnosticsToggle, projectIssuesToggle);
         var status = new WorkspaceChromeControl(BuildWorkspaceStatus(tasksToggle, statusToggle, diagnosticsToggle));
-        var root = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*,Auto,Auto,Auto,Auto") };
-        foreach (Control control in new Control[] { mainMenu, commands, grid, status, _tasksPanel, statusDetails, diagnosticPanel })
+        var rows = new List<Control> { mainMenu, commands, grid, status, _tasksPanel, statusDetails, diagnosticPanel };
+        if (projectIssues is not null) rows.Add(projectIssues);
+        var root = new Grid { RowDefinitions = new RowDefinitions(projectIssues is not null ? "Auto,Auto,*,Auto,Auto,Auto,Auto,Auto" : "Auto,Auto,*,Auto,Auto,Auto,Auto") };
+        foreach (Control control in rows)
         {
             Grid.SetRow(control, root.Children.Count);
             root.Children.Add(control);
         }
         Grid.SetRow(_sceneFileModal, 1);
-        Grid.SetRowSpan(_sceneFileModal, 6);
+        Grid.SetRowSpan(_sceneFileModal, rows.Count - 1);
         root.Children.Add(_sceneFileModal);
         return root;
     }
@@ -1310,6 +1319,7 @@ public sealed partial class MainWindow : Window
 
     private void Shutdown()
     {
+        ShutdownStandaloneProjectWorkflow();
         _bistroLayoutTimer.Stop();
         _bistroCompare?.Close();
         _assetBrowser.CancelPendingDependents();

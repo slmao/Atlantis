@@ -61,7 +61,7 @@ public sealed partial class MainWindow
     }
     private Action? _playtestAfterStop;
 
-    private bool PlaytestActive => _playtestIntent != 0;
+    private bool PlaytestActive => _playtestIntent != 0 || ProjectPlaytestActive;
 
     private void WirePlaytest()
     {
@@ -83,6 +83,12 @@ public sealed partial class MainWindow
     private void TogglePlaytest()
     {
         _leaveArmed = false;
+        if (HasStandaloneProject)
+        {
+            if (ProjectPlaytestActive) RequestStandaloneProjectPlaytestStop();
+            else StartStandaloneProjectPlaytest();
+            return;
+        }
         if (PlaytestActive)
         {
             RequestPlaytestStop();
@@ -117,6 +123,11 @@ public sealed partial class MainWindow
 
     private void RequestPlaytestStop(Action? after = null)
     {
+        if (ProjectPlaytestActive)
+        {
+            RequestStandaloneProjectPlaytestStop(after);
+            return;
+        }
         if (!PlaytestActive) return;
         _playtestAfterStop ??= after;
         if (_playtestPhase == PlaytestPhase.Stopping) return;
@@ -197,7 +208,9 @@ public sealed partial class MainWindow
         UpdateTransportPresentation();
         AutomationProperties.SetName(_play, action);
         ToolTip.SetTip(_play, action);
-        _play.IsEnabled = _playtestPhase != PlaytestPhase.Stopping && (PlaytestActive || _runtime is not null);
+        _play.IsEnabled = _playtestPhase != PlaytestPhase.Stopping &&
+            _projectPlaytestPhase != ProjectPlaytestPhase.Stopping &&
+            (PlaytestActive || _runtime is not null);
         _pause.IsEnabled = !PlaytestActive && _lastTransportRunning;
         _step.IsEnabled = !PlaytestActive && !_lastTransportRunning;
         _viewportPlayFrame.BorderThickness = new Avalonia.Thickness(PlaytestActive ? 2 : 0);

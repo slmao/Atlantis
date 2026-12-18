@@ -34,6 +34,7 @@
 // own default scene, integrated_showcase_demo (src/runtime/cli.h).
 using System;
 using System.IO;
+using Atlantis.Editor.Model;
 using Atlantis.Gameplay.Remote;
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
@@ -57,6 +58,9 @@ public static class Program
     internal static ParsedArgs ParseArgs(string[] args, string? defaultRuntime = null, string? processPath = null)
     {
         string? runtime = defaultRuntime;
+        string? explicitRuntime = null;
+        string? projectArg = null;
+        string? projectCliArg = null;
         string scene = "integrated_showcase_demo";
         bool sceneExplicit = false;
         string? catalog = null, sceneGuid = null, catalogSource = null, assetsRoot = null;
@@ -92,7 +96,19 @@ public static class Program
             string Next() => TryNext() ?? throw new ArgumentException(arg + " requires a value");
             switch (arg)
             {
-                case "--runtime": runtime = Next(); break;
+                case "--runtime": explicitRuntime = runtime = Next(); break;
+                case "--project":
+                    if (projectArg is not null) return Err("--project supplied more than once");
+                    if (TryNext() is not { Length: > 0 } projVal || projVal.StartsWith("--", StringComparison.Ordinal))
+                        return Err("--project requires a directory or atlantis.project.json path");
+                    projectArg = projVal;
+                    break;
+                case "--project-cli":
+                    if (projectCliArg is not null) return Err("--project-cli supplied more than once");
+                    if (TryNext() is not { Length: > 0 } cliVal || cliVal.StartsWith("--", StringComparison.Ordinal))
+                        return Err("--project-cli requires a path");
+                    projectCliArg = cliVal;
+                    break;
                 case "--scene":
                     if (sceneExplicit) return Err("--scene supplied more than once");
                     if (TryNext() is not { Length: > 0 } sceneVal) return Err("--scene requires a value");
@@ -171,6 +187,29 @@ public static class Program
         }
 
         bool hasDynamicCatalog = catalog is not null || sceneGuid is not null || catalogSource is not null || assetsRoot is not null;
+        if (projectCliArg is not null && projectArg is null)
+            return Err("--project-cli requires --project");
+        StandaloneProjectManifest? projectManifest = null;
+        string? resolvedProjectCli = null;
+        if (projectArg is not null)
+        {
+            if (sceneExplicit || hasDynamicCatalog || assetBuildProfile is not null || assetGeneration is not null ||
+                savedCheckout is not null || savedCMake is not null || attach is not null ||
+                smoke || measureEdit || measureDrag || measureOverlay || measureFrames > 0)
+            {
+                return Err("--project may not be combined with --scene, --catalog, --scene-guid, --saved-scene-*, --asset-build-profile, or diagnostic modes");
+            }
+            if (!StandaloneProjectManifest.TryLoad(projectArg, out projectManifest, out string? manifestError))
+                return Err(manifestError ?? "invalid --project manifest");
+            var (resolvedRuntime, resolvedCli) = StandaloneProjectManifest.ResolveSiblingTools(
+                explicitRuntime, defaultRuntime, projectCliArg, processPath);
+            runtime = resolvedRuntime;
+            resolvedProjectCli = resolvedCli;
+            catalog = projectManifest!.CookedCatalogPath;
+            sceneGuid = projectManifest.EntrySceneGuid.ToString();
+            catalogSource = projectManifest.CatalogSourcePath;
+            assetsRoot = projectManifest.AssetsRootPath;
+        }
         if (sceneExplicit && (sceneGuid is not null || catalog is not null))
             return Err("--scene may not be combined with --scene-guid or --catalog");
         if (catalog is not null && sceneGuid is null)
@@ -235,6 +274,8 @@ public static class Program
             SceneGuid = sceneGuid,
             CatalogSourcePath = catalogSource is null ? null : Path.GetFullPath(catalogSource),
             AssetsRoot = assetsRoot is null ? null : Path.GetFullPath(assetsRoot),
+            ProjectManifest = projectManifest,
+            ProjectCliPath = resolvedProjectCli,
             RenderPath = renderPath,
             AssetBuildProfile = assetBuildProfile is null ? null : Path.GetFullPath(assetBuildProfile),
             AssetGeneration = assetGeneration,
@@ -293,7 +334,8 @@ public static class Program
     {
         Console.Error.WriteLine("Atlantis.Editor: " + why);
         Console.Error.WriteLine(
-            "usage: Atlantis.Editor [--runtime <exe>] [--scene <name> | --scene-guid <guid> | --catalog <path> --scene-guid <guid> [--catalog-source <path> --assets-root <dir>]]\n" +
+            "usage: Atlantis.Editor [--project <dir-or-manifest> [--project-cli <exe>]] [--runtime <exe>]\n" +
+            "                       [--scene <name> | --scene-guid <guid> | --catalog <path> --scene-guid <guid> [--catalog-source <path> --assets-root <dir>]]\n" +
             "                       [--render-path forward|deferred] [--renderdoc] [--asset-build-profile <file> [--asset-generation <guid>]] [--allow-scene-save-as]\n" +
             "                       [--saved-scene-checkout <absolute path> --saved-scene-cmake <absolute exe>]\n" +
             "       Atlantis.Editor --smoke [--runtime <exe>] [--scene <name>] [--out <file>]\n" +

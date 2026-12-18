@@ -1497,9 +1497,20 @@ paired `--catalog-source <path>` + `--assets-root <dir>` for live authoring and
 write-gated flags), Saved Scenes builds target `--target atlantis_asset_catalog`
 (receipt v3, skipping engine/shader recompilation) and launch/switch on the
 Editor's own `atlantis_runtime.exe`, and cleanup process-use checks verify
-`--catalog` and `--catalog-source` alongside `--runtime`. See
-[ADR-0202](../adr/0202-editor-owned-scene-handoff.md) and
-[ADR-0235](../adr/0235-runtime-dynamic-catalog-and-scene-loading.md).
+`--catalog` and `--catalog-source` alongside `--runtime`. Since
+[Spec 0210](../specs/0210-m2b-editor-project-workflow-schema-diagnostics-playtest.md)
+([ADR 0251](../adr/0251-editor-project-workflow-zero-load-schema-and-isolated-playtest.md)),
+`Atlantis.Editor` also accepts `--project <dir>` (auto-resolving sibling SDK
+`atlantis_runtime.exe` and `atlantis_project.exe` and delegating build, glTF
+import/reimport, and reference checks off the UI thread), inspects
+`GameLogic.dll` PE `AssemblyMetadata("Atlantis.GameplaySchema")` via pure-BCL
+`PEReader`/`MetadataReader` inside `Atlantis.Editor.Model` without referencing
+`Atlantis.Engine` or loading user DLLs, and routes `--project` Play/Stop to an
+isolated `atlantis_project run` child process tree with verified
+`EditStateSnapshot` restoration. See
+[ADR-0202](../adr/0202-editor-owned-scene-handoff.md),
+[ADR-0235](../adr/0235-runtime-dynamic-catalog-and-scene-loading.md), and
+[ADR 0251](../adr/0251-editor-project-workflow-zero-load-schema-and-isolated-playtest.md).
 
 
 ## Atlantis MCP

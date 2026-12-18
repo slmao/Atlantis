@@ -102,7 +102,9 @@ public sealed partial class MainWindow
         {
             if (e.Property == TextBlock.TextProperty) _refreshPostProcessingAssetLabel?.Invoke();
         };
-        return new Grid { Children = { _selectionInspector, pane } };
+        var modes = new Grid { Children = { _selectionInspector, pane } };
+        if (BuildGameplaySchemaInspectorControl() is Control schemaPane) modes.Children.Add(schemaPane);
+        return modes;
     }
 
     private void OpenRenderingAndPostProcessing()
@@ -139,6 +141,7 @@ public sealed partial class MainWindow
             return;
         }
         CloseWorkspaceMenus();
+        CloseGameplaySchemaIfOpen();
         _postProcessingVisible = !_postProcessingVisible;
         _selectionInspector!.IsVisible = !_postProcessingVisible;
         _postProcessingInspector!.IsVisible = _postProcessingVisible;

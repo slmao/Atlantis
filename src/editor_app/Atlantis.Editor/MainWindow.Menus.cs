@@ -63,7 +63,7 @@ public sealed partial class MainWindow
         _sceneFileModal.IsHitTestVisible = false;
     }
 
-    private Control BuildMainMenuBar(Expander sceneFiles, ToggleButton tasks, ToggleButton diagnostics)
+    private Control BuildMainMenuBar(Expander sceneFiles, ToggleButton tasks, ToggleButton diagnostics, ToggleButton? projectIssues = null)
     {
         Panel MenuBody()
         {
@@ -225,9 +225,33 @@ public sealed partial class MainWindow
         _workspaceLayoutFeedback.IsVisible = !string.IsNullOrEmpty(_workspaceLayoutFeedback.Text);
         window.Children.Add(_workspaceLayoutFeedback);
 
-        _mainMenuTriggers = [CreateWorkspaceMenu("File", file, main: true), CreateWorkspaceMenu("Edit", edit, main: true),
-            CreateWorkspaceMenu("Scene", scene, main: true), CreateWorkspaceMenu("View", view, main: true),
-            CreateWorkspaceMenu("Window", window, main: true)];
+        var menuTriggers = new List<Button>
+        {
+            CreateWorkspaceMenu("File", file, main: true),
+            CreateWorkspaceMenu("Edit", edit, main: true),
+            CreateWorkspaceMenu("Scene", scene, main: true),
+            CreateWorkspaceMenu("View", view, main: true),
+            CreateWorkspaceMenu("Window", window, main: true),
+        };
+        if (HasStandaloneProject)
+        {
+            var project = MenuBody();
+            AddMenuAction(project, "Build Project", () => !_projectWorkflowBusy && !PlaytestActive,
+                () => _ = RunStandaloneProjectBuildAsync(), icon: EditorVisuals.Sparkles);
+            AddMenuAction(project, "Check References", () => !_projectWorkflowBusy,
+                () => _ = RunStandaloneProjectCheckAsync(null), icon: EditorVisuals.Tasks);
+            AddMenuAction(project, "Import glTF…", () => !_projectWorkflowBusy && !PlaytestActive,
+                () => _ = PromptAndImportGltfAsync(reimport: false), icon: EditorVisuals.Plus);
+            AddMenuAction(project, "Reimport glTF…", () => !_projectWorkflowBusy && !PlaytestActive,
+                () => _ = PromptAndImportGltfAsync(reimport: true), icon: EditorVisuals.Catalog);
+            project.Children.Add(new Separator());
+            AddMenuAction(project, "Gameplay Schema", () => !_leaveInProgress, ToggleGameplaySchemaMode, icon: EditorVisuals.Sliders);
+            if (projectIssues is not null) AddToggle(project, "Project Issues", projectIssues, EditorVisuals.Tasks);
+            project.Children.Add(new Separator());
+            AddMenuAction(project, "Playtest Standalone Game", () => _play.IsEffectivelyEnabled, TogglePlaytest, icon: EditorVisuals.Camera);
+            menuTriggers.Add(CreateWorkspaceMenu("Project", project, main: true));
+        }
+        _mainMenuTriggers = menuTriggers.ToArray();
         foreach (Button trigger in _mainMenuTriggers)
         {
             trigger.MinHeight = 26;
