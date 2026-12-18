@@ -391,6 +391,19 @@ struct RuntimeSmokeTestAccess {
     CHECK_FALSE(app.liveView_.diffuseGi.images[0]);
   }
 
+  [[nodiscard]] static bool hasActiveForwardDiffuseGi(const RuntimeApplication& app) {
+    return app.liveView_.diffuseGi.images[0] != nullptr && app.liveView_.diffuseGi.images[3] != nullptr;
+  }
+
+  [[nodiscard]] static std::uint64_t deferredAoBytes(const RuntimeApplication& app) {
+    return app.liveView_.deferredLive.ao.allocationBytes;
+  }
+
+  [[nodiscard]] static Readback readDeferredAoFull(RuntimeApplication& app) {
+    REQUIRE(app.liveView_.deferredLive.ao.fullTarget != nullptr);
+    return readTarget(app, *app.liveView_.deferredLive.ao.fullTarget);
+  }
+
   static void checkGiPipelineFallback(RuntimeApplication& app, const std::filesystem::path&) {
     const auto original = app.renderPipeline_->shaders().artifacts;
     app.renderPipeline_->shaders().artifacts.erase("deferred/ssgi_trace");
@@ -2018,6 +2031,275 @@ TEST_CASE("Spec 0212 R3: Deferred SSGI without environment binds DFG fallback cl
         (withAoPixels.pixels[i] != 0 || withAoPixels.pixels[i + 1] != 0 || withAoPixels.pixels[i + 2] != 0);
   }
   CHECK(nonZeroWithAo);
+
+  REQUIRE(app.shutdown() == RuntimeExitReason::Success);
+}
+
+TEST_CASE("Spec 0214 R1/R2: Dual-scale GTAO neutrality, concave occlusion, and multi-bounce AO under Fatal VVL",
+          "[runtime][gpu][deferred][ao][pbr][spec0214]") {
+  namespace fs = std::filesystem;
+  auto config = buildSmokeConfig();
+  config.renderPath = atlantis::runtime::RenderPath::Deferred;
+  config.deferredShaderDirectory =
+      (fs::path(ATLANTIS_RUNTIME_SHADER_DIR).parent_path() / "deferred_opaque_probe").string();
+
+  auto result = createRuntimeApplication(config);
+  REQUIRE(result.isOk());
+  auto app = std::move(result.value());
+  FakeOverlay overlay;
+  overlay.extent = {640, 360};
+  REQUIRE(app.attachOverlay(overlay, overlayShaders()).isOk());
+
+  RuntimeSmokeTestAccess::setRenderPath(app, atlantis::runtime::RenderPath::Deferred);
+  RuntimeSmokeTestAccess::setAmbientOcclusionCamera(app, false);
+  app.runFrame();
+  app.runFrame();
+  REQUIRE(app.shouldContinue());
+  REQUIRE(RuntimeSmokeTestAccess::hasActiveDeferredResolve(app));
+  const auto aoOff = RuntimeSmokeTestAccess::readViewport(app);
+
+  RuntimeSmokeTestAccess::setAmbientOcclusionCamera(app, true);
+  app.runFrame();
+  app.runFrame();
+  REQUIRE(app.shouldContinue());
+  REQUIRE(RuntimeSmokeTestAccess::hasActiveDeferredResolve(app));
+  CHECK(RuntimeSmokeTestAccess::deferredAoBytes(app) > 0);
+  CHECK(RuntimeSmokeTestAccess::deferredAoBytes(app) <= atlantis::renderer::kDeferredSettledBudget);
+
+  const auto aoFull = RuntimeSmokeTestAccess::readDeferredAoFull(app);
+  const auto aoOn = RuntimeSmokeTestAccess::readViewport(app);
+  REQUIRE(aoFull.extent.width == 640);
+  REQUIRE(aoFull.extent.height == 360);
+  REQUIRE(aoOn.pixels.size() == aoOff.pixels.size());
+
+  // 1. Sky rows stay untouched (vis == 255 and zero viewport diff).
+  int skyMinVis = 255;
+  int skyMaxViewportDiff = 0;
+  for (std::uint32_t y = 0; y < 20; ++y) {
+    for (std::uint32_t x = 0; x < 640; ++x) {
+      const std::size_t idx = (static_cast<std::size_t>(y) * 640 + x) * 4;
+      skyMinVis = std::min(skyMinVis, int{aoFull.pixels[idx]});
+      for (std::size_t c = 0; c < 3; ++c) {
+        skyMaxViewportDiff = std::max(skyMaxViewportDiff, std::abs(int{aoOff.pixels[idx + c]} - int{aoOn.pixels[idx + c]}));
+      }
+    }
+  }
+  CHECK(skyMinVis == 255);
+  CHECK(skyMaxViewportDiff == 0);
+
+  // 2. Exposed open surfaces stay neutral (>= 248) while concave contact crevices occlude (<= 210).
+  std::size_t neutralSurfacePixels = 0;
+  std::size_t occludedPixels = 0;
+  int minVis = 255;
+  std::size_t darkenedViewportPixels = 0;
+  std::size_t anomalousBrightening = 0;
+  for (std::uint32_t y = 180; y < 360; ++y) {
+    for (std::uint32_t x = 0; x < 640; ++x) {
+      const std::size_t idx = (static_cast<std::size_t>(y) * 640 + x) * 4;
+      const int vis = aoFull.pixels[idx];
+      minVis = std::min(minVis, vis);
+      if (vis >= 248) ++neutralSurfacePixels;
+      if (vis <= 210) ++occludedPixels;
+      int sumOff = int{aoOff.pixels[idx]} + int{aoOff.pixels[idx + 1]} + int{aoOff.pixels[idx + 2]};
+      int sumOn = int{aoOn.pixels[idx]} + int{aoOn.pixels[idx + 1]} + int{aoOn.pixels[idx + 2]};
+      if (sumOn + 6 < sumOff) ++darkenedViewportPixels;
+      if (sumOn > sumOff + 6) ++anomalousBrightening;
+    }
+  }
+  INFO("Dual-scale GTAO: minVis=" << minVis << " neutralSurfacePixels=" << neutralSurfacePixels
+       << " occludedPixels=" << occludedPixels << " darkenedViewportPixels=" << darkenedViewportPixels
+       << " anomalousBrightening=" << anomalousBrightening);
+  CHECK(neutralSurfacePixels > 20000);
+  CHECK(occludedPixels > 500);
+  CHECK(minVis <= 175);
+  CHECK(darkenedViewportPixels > 500);
+  CHECK(anomalousBrightening == 0);
+
+  // 3. R2 Multi-bounce diffuse AO albedo monotonicity (pure IBL):
+  //    Zero the directional light so floor lighting is pure diffuse IBL on the
+  //    red/white textured dielectric floor. On occluded red-checker pixels
+  //    (same pixel => identical geometric aoVis), the high-albedo red channel
+  //    must retain a strictly higher linear visibility ratio than the dark G/B
+  //    channels (Jimenez cubic multi-bounce > single-bounce scalar AO).
+  {
+    const auto connection = app.openConnection();
+    std::ostringstream out;
+    atlantis::cli::Commands commands(*connection, out);
+    REQUIRE(commands.run("entity set 0b2c1db2-43ab-4eb1-af89-1a9ae5ef89ea Light.intensity 0") ==
+            atlantis::cli::Outcome::Submitted);
+    RuntimeSmokeTestAccess::setAmbientOcclusionCamera(app, false);
+    app.runFrame();
+    app.runFrame();
+    REQUIRE(app.shouldContinue());
+    const auto iblOff = RuntimeSmokeTestAccess::readViewport(app);
+
+    RuntimeSmokeTestAccess::setAmbientOcclusionCamera(app, true);
+    app.runFrame();
+    app.runFrame();
+    REQUIRE(app.shouldContinue());
+    const auto iblOn = RuntimeSmokeTestAccess::readViewport(app);
+    const auto iblAo = RuntimeSmokeTestAccess::readDeferredAoFull(app);
+
+    auto srgbToLinear = [](int u8) {
+      const double s = static_cast<double>(u8) / 255.0;
+      return s <= 0.04045 ? (s / 12.92) : std::pow((s + 0.055) / 1.055, 2.4);
+    };
+    double sumHiRatio = 0.0;
+    double sumLoRatio = 0.0;
+    std::size_t sampleCount = 0;
+    for (std::uint32_t y = 180; y < 360; ++y) {
+      for (std::uint32_t x = 0; x < 640; ++x) {
+        const std::size_t idx = (static_cast<std::size_t>(y) * 640 + x) * 4;
+        const int vis = iblAo.pixels[idx];
+        if (vis > 205 || vis < 40) continue;
+        // Format-agnostic across BGRA8/RGBA8: pick highest-albedo vs lowest-albedo channel on occluded chromatic pixels.
+        int hiC = 0;
+        int loC = 0;
+        for (int c = 1; c < 3; ++c) {
+          if (iblOff.pixels[idx + c] > iblOff.pixels[idx + hiC]) hiC = c;
+          if (iblOff.pixels[idx + c] < iblOff.pixels[idx + loC]) loC = c;
+        }
+        const int hiOff = iblOff.pixels[idx + hiC];
+        const int loOff = iblOff.pixels[idx + loC];
+        const int hiOn = iblOn.pixels[idx + hiC];
+        const int loOn = iblOn.pixels[idx + loC];
+        if (hiOff >= 60 && loOff >= 8 && hiOff >= loOff + 25) {
+          sumHiRatio += srgbToLinear(hiOn) / srgbToLinear(hiOff);
+          sumLoRatio += srgbToLinear(loOn) / srgbToLinear(loOff);
+          ++sampleCount;
+        }
+      }
+    }
+    REQUIRE(sampleCount > 20);
+    const double meanHiRatio = sumHiRatio / static_cast<double>(sampleCount);
+    const double meanLoRatio = sumLoRatio / static_cast<double>(sampleCount);
+    INFO("Multi-bounce AO pure-IBL chromatic samples=" << sampleCount << " meanHiRatio=" << meanHiRatio
+         << " meanLoRatio=" << meanLoRatio);
+    CHECK(meanHiRatio > meanLoRatio + 0.04);
+  }
+
+  REQUIRE(app.shutdown() == RuntimeExitReason::Success);
+}
+
+TEST_CASE("Spec 0214 R3: 2D physical SSGI executes cleanly with visible response on Forward and Deferred paths",
+          "[runtime][gpu][deferred][forward][ssgi][spec0214]") {
+  namespace fs = std::filesystem;
+  auto config = buildSmokeConfig();
+  config.renderPath = atlantis::runtime::RenderPath::Deferred;
+  config.deferredShaderDirectory =
+      (fs::path(ATLANTIS_RUNTIME_SHADER_DIR).parent_path() / "deferred_opaque_probe").string();
+
+  auto result = createRuntimeApplication(config);
+  REQUIRE(result.isOk());
+  auto app = std::move(result.value());
+  FakeOverlay overlay;
+  overlay.extent = {640, 360};
+  REQUIRE(app.attachOverlay(overlay, overlayShaders()).isOk());
+
+  const auto pose = RuntimeSmokeTestAccess::enableTemporalCamera(app);
+  app.setControlViewportCamera(pose);
+
+  auto measureGiEffect = [](const RuntimeSmokeTestAccess::Readback& off, const RuntimeSmokeTestAccess::Readback& on) {
+    REQUIRE(off.pixels.size() == on.pixels.size());
+    int skyMaxDiff = 0;
+    std::size_t changedSurface = 0;
+    double sumSurfaceDiff = 0.0;
+    std::size_t surfaceCount = 0;
+    bool nonZeroOn = false;
+    for (std::uint32_t y = 0; y < 360; ++y) {
+      for (std::uint32_t x = 0; x < 640; ++x) {
+        const std::size_t idx = (static_cast<std::size_t>(y) * 640 + x) * 4;
+        nonZeroOn |= (on.pixels[idx] != 0 || on.pixels[idx + 1] != 0 || on.pixels[idx + 2] != 0);
+        int pxMax = 0;
+        for (std::size_t c = 0; c < 3; ++c) {
+          const int d = std::abs(int{off.pixels[idx + c]} - int{on.pixels[idx + c]});
+          pxMax = std::max(pxMax, d);
+          if (y >= 120) sumSurfaceDiff += d;
+        }
+        if (y < 20) {
+          skyMaxDiff = std::max(skyMaxDiff, pxMax);
+        } else if (y >= 120) {
+          ++surfaceCount;
+          if (pxMax >= 2) ++changedSurface;
+        }
+      }
+    }
+    const double meanSurfaceDiff = sumSurfaceDiff / static_cast<double>(surfaceCount * 3);
+    return std::tuple{nonZeroOn, skyMaxDiff, changedSurface, meanSurfaceDiff};
+  };
+
+  // 1. Forward 2D physical SSGI (AO off and AO on) under Fatal VVL.
+  RuntimeSmokeTestAccess::setRenderPath(app, atlantis::runtime::RenderPath::Forward);
+  RuntimeSmokeTestAccess::setAmbientOcclusionCamera(app, false);
+  RuntimeSmokeTestAccess::setDiffuseGiCamera(app, false);
+  for (int i = 0; i < 3; ++i) app.runFrame();
+  REQUIRE(app.shouldContinue());
+  const auto fwdNoGi = RuntimeSmokeTestAccess::readViewport(app);
+
+  RuntimeSmokeTestAccess::setDiffuseGiCamera(app, true);
+  for (int i = 0; i < 4; ++i) app.runFrame();
+  REQUIRE(app.shouldContinue());
+  CHECK(RuntimeSmokeTestAccess::hasActiveForwardDiffuseGi(app));
+  const auto fwdGiNoAo = RuntimeSmokeTestAccess::readViewport(app);
+  {
+    const auto [nonZero, skyMaxDiff, changedSurface, meanSurfaceDiff] = measureGiEffect(fwdNoGi, fwdGiNoAo);
+    INFO("Forward 2D SSGI (AO off): skyMaxDiff=" << skyMaxDiff << " changedSurface=" << changedSurface
+         << " meanSurfaceDiff=" << meanSurfaceDiff);
+    CHECK(nonZero);
+    CHECK(skyMaxDiff <= 1);
+    CHECK(changedSurface > 500);
+    CHECK(meanSurfaceDiff > 0.05);
+  }
+
+  RuntimeSmokeTestAccess::setAmbientOcclusionCamera(app, true);
+  for (int i = 0; i < 4; ++i) app.runFrame();
+  REQUIRE(app.shouldContinue());
+  CHECK(RuntimeSmokeTestAccess::hasActiveForwardDiffuseGi(app));
+  const auto fwdGiAo = RuntimeSmokeTestAccess::readViewport(app);
+  {
+    bool nonZero = false;
+    for (std::size_t i = 0; i < fwdGiAo.pixels.size(); i += 4) {
+      nonZero |= (fwdGiAo.pixels[i] != 0 || fwdGiAo.pixels[i + 1] != 0 || fwdGiAo.pixels[i + 2] != 0);
+    }
+    CHECK(nonZero);
+  }
+
+  // 2. Deferred 2D physical SSGI (AO off and AO on) under Fatal VVL.
+  RuntimeSmokeTestAccess::setRenderPath(app, atlantis::runtime::RenderPath::Deferred);
+  RuntimeSmokeTestAccess::setAmbientOcclusionCamera(app, false);
+  RuntimeSmokeTestAccess::setDiffuseGiCamera(app, false);
+  for (int i = 0; i < 3; ++i) app.runFrame();
+  REQUIRE(app.shouldContinue());
+  REQUIRE(RuntimeSmokeTestAccess::hasActiveDeferredResolve(app));
+  const auto defNoGi = RuntimeSmokeTestAccess::readViewport(app);
+
+  RuntimeSmokeTestAccess::setDiffuseGiCamera(app, true);
+  for (int i = 0; i < 4; ++i) app.runFrame();
+  REQUIRE(app.shouldContinue());
+  RuntimeSmokeTestAccess::checkDeferredDiffuseGi(app);
+  const auto defGiNoAo = RuntimeSmokeTestAccess::readViewport(app);
+  {
+    const auto [nonZero, skyMaxDiff, changedSurface, meanSurfaceDiff] = measureGiEffect(defNoGi, defGiNoAo);
+    INFO("Deferred 2D SSGI (AO off): skyMaxDiff=" << skyMaxDiff << " changedSurface=" << changedSurface
+         << " meanSurfaceDiff=" << meanSurfaceDiff);
+    CHECK(nonZero);
+    CHECK(skyMaxDiff == 0);
+    CHECK(changedSurface > 500);
+    CHECK(meanSurfaceDiff > 0.05);
+  }
+
+  RuntimeSmokeTestAccess::setAmbientOcclusionCamera(app, true);
+  for (int i = 0; i < 4; ++i) app.runFrame();
+  REQUIRE(app.shouldContinue());
+  RuntimeSmokeTestAccess::checkDeferredDiffuseGi(app);
+  const auto defGiAo = RuntimeSmokeTestAccess::readViewport(app);
+  {
+    bool nonZero = false;
+    for (std::size_t i = 0; i < defGiAo.pixels.size(); i += 4) {
+      nonZero |= (defGiAo.pixels[i] != 0 || defGiAo.pixels[i + 1] != 0 || defGiAo.pixels[i + 2] != 0);
+    }
+    CHECK(nonZero);
+  }
 
   REQUIRE(app.shutdown() == RuntimeExitReason::Success);
 }
