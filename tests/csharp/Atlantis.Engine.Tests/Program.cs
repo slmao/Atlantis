@@ -6,8 +6,11 @@ using System.Numerics;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
 using Atlantis.Engine;
 using Atlantis.Gameplay;
+using Atlantis.Gameplay.Remote;
 using BlankProject.GameLogic;
 using RuinsPrototype.GameLogic;
 
@@ -62,6 +65,12 @@ internal static class Program
                     break;
                 case "components-physics":
                     TestComponentsPhysicsAndController();
+                    break;
+                case "animation-headless":
+                    TestAnimationHeadless();
+                    break;
+                case "live-animation":
+                    TestLiveAnimationSkinningAndRigid(opts);
                     break;
                 case "m2a-prototype-headless":
                     TestM2APrototypeHeadless(opts);
@@ -548,17 +557,298 @@ internal static class Program
 
     private static void RunCooker(string cookerExe, string arguments)
     {
-        var psi = new ProcessStartInfo(cookerExe, arguments)
+        RunTool(cookerExe, arguments, "atlantis_asset_cooker");
+    }
+
+    private static void RunTool(string exePath, string arguments, string label)
+    {
+        var psi = new ProcessStartInfo(exePath, arguments)
         {
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
-        using Process proc = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start atlantis_asset_cooker");
+        using Process proc = Process.Start(psi) ?? throw new InvalidOperationException($"Failed to start {label}");
         string stdout = proc.StandardOutput.ReadToEnd();
         string stderr = proc.StandardError.ReadToEnd();
         proc.WaitForExit();
-        Assert(proc.ExitCode == 0, $"atlantis_asset_cooker failed ({proc.ExitCode}): {stdout}\n{stderr}");
+        Assert(proc.ExitCode == 0, $"{label} failed ({proc.ExitCode}): {stdout}\n{stderr}");
+    }
+
+    private static void TestAnimationHeadless()
+    {
+        EntityGuid hero = EntityGuid.Parse("211a0000-0000-4000-8000-000000000001");
+        var anims = new HeadlessAnimationView();
+        anims.RegisterClip(hero, new AnimationClipInfo("Run", 1.0f, true, 2u));
+        anims.RegisterClip(hero, new AnimationClipInfo("Jump", 0.5f, true, 2u));
+
+        Assert(anims.GetClipCount(hero) == 2u, "expected 2 clips");
+        AnimationClipInfo c0 = anims.GetClipInfo(hero, 0u);
+        Assert(c0.Name == "Run" && c0.IsSkinned && c0.JointCount == 2u, $"unexpected clip info: {c0}");
+
+        anims.Play(hero, "Run", loop: true, speed: 1.0f, blendDurationSeconds: 0.0f);
+        anims.Step(0.75f);
+        AnimationState st = anims.GetState(hero);
+        Assert(st.Playing && st.Looping && MathF.Abs(st.TimeSeconds - 0.75f) < 1e-4f, $"unexpected state: {st}");
+
+        anims.Step(0.5f);
+        st = anims.GetState(hero);
+        Assert(st.Playing && MathF.Abs(st.TimeSeconds - 0.25f) < 1e-4f, $"loop wrap failed: {st}");
+
+        anims.Play(hero, "Jump", loop: false, speed: 1.0f, blendDurationSeconds: 0.1f);
+        anims.Step(0.6f);
+        st = anims.GetState(hero);
+        Assert(!st.Playing && MathF.Abs(st.TimeSeconds - 0.5f) < 1e-4f, $"non-loop clamp failed: {st}");
+
+        // Exercise IGameContext.Animations through zero-GPU ReplayRunner.
+        var replay = new InputReplay(AssetGuid.Parse("211a0000-0000-4000-8000-000000000099"), 1.0f / 60.0f, 10ul,
+            Array.Empty<InputReplayEvent>());
+        var headlessWorld = new MockWorld();
+        var headlessAnims = new HeadlessAnimationView();
+        headlessAnims.RegisterClip(hero, new AnimationClipInfo("Run", 1.0f, true, 2u));
+        var mod = new HeadlessAnimModule(hero);
+        ulong ticks = ReplayRunner.RunHeadless(mod, headlessWorld, replay, animations: headlessAnims);
+        Assert(ticks == 10ul, $"expected 10 ticks, got {ticks}");
+        Assert(mod.LastState.Playing && mod.LastState.TimeSeconds > 0.15f, $"unexpected replay anim state: {mod.LastState}");
+    }
+
+    private static string BuildMinimalAnimatedGltf(bool skinned)
+    {
+        var buf = new List<byte>();
+        var views = new List<string>();
+        var accessors = new List<string>();
+
+        int AddView(byte[] data)
+        {
+            while (buf.Count % 4 != 0) buf.Add(0);
+            int off = buf.Count;
+            buf.AddRange(data);
+            views.Add($"{{\"buffer\":0,\"byteOffset\":{off},\"byteLength\":{data.Length}}}");
+            return views.Count - 1;
+        }
+        int AddFloats(float[] arr, int count, string type)
+        {
+            byte[] bytes = new byte[arr.Length * 4];
+            Buffer.BlockCopy(arr, 0, bytes, 0, bytes.Length);
+            int v = AddView(bytes);
+            accessors.Add($"{{\"bufferView\":{v},\"componentType\":5126,\"count\":{count},\"type\":\"{type}\"}}");
+            return accessors.Count - 1;
+        }
+        int AddU32(uint[] arr, int count)
+        {
+            byte[] bytes = new byte[arr.Length * 4];
+            Buffer.BlockCopy(arr, 0, bytes, 0, bytes.Length);
+            int v = AddView(bytes);
+            accessors.Add($"{{\"bufferView\":{v},\"componentType\":5125,\"count\":{count},\"type\":\"SCALAR\"}}");
+            return accessors.Count - 1;
+        }
+        int AddU8Vec4(byte[] arr, int count, bool normalized)
+        {
+            int v = AddView(arr);
+            string norm = normalized ? ",\"normalized\":true" : "";
+            accessors.Add($"{{\"bufferView\":{v},\"componentType\":5121,\"count\":{count},\"type\":\"VEC4\"{norm}}}");
+            return accessors.Count - 1;
+        }
+
+        int aPos = AddFloats(new float[] { -0.5f, 0f, 0f,  0.5f, 0f, 0f,  0.5f, 1.0f, 0f,  -0.5f, 1.0f, 0f }, 4, "VEC3");
+        int aNrm = AddFloats(new float[] { 0f, 0f, 1f,  0f, 0f, 1f,  0f, 0f, 1f,  0f, 0f, 1f }, 4, "VEC3");
+        int aUv = AddFloats(new float[] { 0f, 0f,  1f, 0f,  1f, 1f,  0f, 1f }, 4, "VEC2");
+        int aCol = AddU8Vec4(new byte[] { 255, 60, 40, 255,  255, 60, 40, 255,  40, 220, 255, 255,  40, 220, 255, 255 }, 4, true);
+        int aIdx = AddU32(new uint[] { 0, 1, 2, 0, 2, 3 }, 6);
+
+        string attrs = $"\"POSITION\":{aPos},\"NORMAL\":{aNrm},\"TEXCOORD_0\":{aUv},\"COLOR_0\":{aCol}";
+        string skinsJson = "";
+        string nodesJson;
+        string rootsJson;
+        string animsJson;
+
+        if (skinned)
+        {
+            int aJoints = AddU8Vec4(new byte[] { 0, 0, 0, 0,  0, 0, 0, 0,  1, 0, 0, 0,  1, 0, 0, 0 }, 4, false);
+            int aWeights = AddFloats(new float[] { 1, 0, 0, 0,  1, 0, 0, 0,  1, 0, 0, 0,  1, 0, 0, 0 }, 4, "VEC4");
+            int aIbm = AddFloats(new float[] {
+                1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1,
+                1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, 0,  0, -1, 0, 1,
+            }, 2, "MAT4");
+            attrs += $",\"JOINTS_0\":{aJoints},\"WEIGHTS_0\":{aWeights}";
+            skinsJson = $",\"skins\":[{{\"joints\":[1,2],\"inverseBindMatrices\":{aIbm}}}]";
+            nodesJson = "[{\"name\":\"Hero\",\"mesh\":0,\"skin\":0},{\"name\":\"Root\",\"children\":[2]},{\"name\":\"Tip\",\"translation\":[0,1,0]}]";
+            rootsJson = "[0,1]";
+
+            int aTime = AddFloats(new float[] { 0f, 1f }, 2, "SCALAR");
+            int aWaveOut = AddFloats(new float[] { 0f, 1f, 0f,  2.0f, 1f, 0f }, 2, "VEC3");
+            int aIdleOut = AddFloats(new float[] { 0f, 1f, 0f,  0f, 1f, 0f }, 2, "VEC3");
+            animsJson =
+                $",\"animations\":[" +
+                $"{{\"name\":\"Wave\",\"samplers\":[{{\"input\":{aTime},\"interpolation\":\"LINEAR\",\"output\":{aWaveOut}}}],\"channels\":[{{\"sampler\":0,\"target\":{{\"node\":2,\"path\":\"translation\"}}}}]}}," +
+                $"{{\"name\":\"Idle\",\"samplers\":[{{\"input\":{aTime},\"interpolation\":\"LINEAR\",\"output\":{aIdleOut}}}],\"channels\":[{{\"sampler\":0,\"target\":{{\"node\":2,\"path\":\"translation\"}}}}]}}" +
+                "]";
+        }
+        else
+        {
+            nodesJson = "[{\"name\":\"Crystal\",\"mesh\":0}]";
+            rootsJson = "[0]";
+            int aTime = AddFloats(new float[] { 0f, 1f }, 2, "SCALAR");
+            int aSlideOut = AddFloats(new float[] { 0f, 0f, 0f,  2.0f, 0f, 0f }, 2, "VEC3");
+            animsJson =
+                $",\"animations\":[{{\"name\":\"Slide\",\"samplers\":[{{\"input\":{aTime},\"interpolation\":\"LINEAR\",\"output\":{aSlideOut}}}],\"channels\":[{{\"sampler\":0,\"target\":{{\"node\":0,\"path\":\"translation\"}}}}]}}]";
+        }
+
+        string b64 = Convert.ToBase64String(buf.ToArray());
+        return $"{{\"asset\":{{\"version\":\"2.0\"}},\"scene\":0,\"scenes\":[{{\"nodes\":{rootsJson}}}],\"nodes\":{nodesJson}," +
+               $"\"meshes\":[{{\"primitives\":[{{\"attributes\":{{{attrs}}},\"indices\":{aIdx},\"mode\":4}}]}}]{skinsJson}{animsJson}," +
+               $"\"accessors\":[{string.Join(",", accessors)}],\"bufferViews\":[{string.Join(",", views)}]," +
+               $"\"buffers\":[{{\"byteLength\":{buf.Count},\"uri\":\"data:application/octet-stream;base64,{b64}\"}}]}}";
+    }
+
+    private static string ExtractFirstMeshGuidFromCatalog(string catalogPath)
+    {
+        foreach (string line in File.ReadAllLines(catalogPath))
+        {
+            if (!line.Contains(" type=mesh ", StringComparison.Ordinal)) continue;
+            int idx = line.IndexOf("guid=", StringComparison.Ordinal);
+            if (idx >= 0 && idx + 41 <= line.Length) return line.Substring(idx + 5, 36);
+        }
+        throw new InvalidOperationException($"No mesh GUID found in {catalogPath}");
+    }
+
+    private static void TestLiveAnimationSkinningAndRigid(Dictionary<string, string> opts)
+    {
+        string importerExe = opts["--importer"];
+        string cookerExe = opts["--cooker"];
+        string tmpDir = Path.Combine(Path.GetTempPath(), $"atlantis_anim_live_{Environment.ProcessId}");
+        string contentDir = Path.Combine(tmpDir, "content");
+        string assetsDir = Path.Combine(tmpDir, "assets");
+        string cookedDir = Path.Combine(tmpDir, "cooked");
+        string rigImportDir = Path.Combine(cookedDir, "imports", "rigged", "import");
+        string rigCookedDir = Path.Combine(cookedDir, "imports", "rigged", "cooked");
+        string propImportDir = Path.Combine(cookedDir, "imports", "rigid", "import");
+        string propCookedDir = Path.Combine(cookedDir, "imports", "rigid", "cooked");
+        string sessionPath = Path.Combine(tmpDir, "session.json");
+        string png0Path = Path.Combine(tmpDir, "frame_t0.png");
+        string png1Path = Path.Combine(tmpDir, "frame_t05.png");
+
+        string rigContentDir = Path.Combine(contentDir, "rigged");
+        string propContentDir = Path.Combine(contentDir, "rigid");
+        Directory.CreateDirectory(rigContentDir);
+        Directory.CreateDirectory(propContentDir);
+        Directory.CreateDirectory(Path.Combine(assetsDir, "scenes"));
+        Directory.CreateDirectory(rigCookedDir);
+        Directory.CreateDirectory(propCookedDir);
+
+        try
+        {
+            var utf8 = new UTF8Encoding(false);
+            string riggedGltf = Path.Combine(rigContentDir, "rigged.gltf");
+            string rigidGltf = Path.Combine(propContentDir, "rigid.gltf");
+            File.WriteAllText(riggedGltf, BuildMinimalAnimatedGltf(skinned: true), utf8);
+            File.WriteAllText(rigidGltf, BuildMinimalAnimatedGltf(skinned: false), utf8);
+
+            string catalogSource = Path.Combine(assetsDir, "asset_catalog.txt");
+            const string sceneGuidStr = "211b0000-0000-4000-8000-000000000003";
+            File.WriteAllText(catalogSource,
+                "atlantis_asset_catalog_source_version: 1\n" +
+                "entry_count: 3\n" +
+                $"asset: guid={sceneGuidStr} type=scene root=assets path=scenes/anim_live.scene.txt\n" +
+                "asset: guid=211b0000-0000-4000-8000-000000000001 type=gltf_import root=content path=rigged/rigged.gltf\n" +
+                "asset: guid=211b0000-0000-4000-8000-000000000002 type=gltf_import root=content path=rigid/rigid.gltf\n", utf8);
+
+            RunTool(importerExe, $"--input=\"{riggedGltf}\" --output-dir=\"{rigImportDir}\" --name=rigged --content-root=\"{rigContentDir}\" --catalog-source=\"{catalogSource}\"", "atlantis_gltf_importer");
+            RunTool(cookerExe, $"--kind=cook-manifest --import-dir=\"{rigImportDir}\" --cooked-dir=\"{rigCookedDir}\" --content-parent=\"{contentDir}\"", "atlantis_asset_cooker");
+            RunTool(importerExe, $"--input=\"{rigidGltf}\" --output-dir=\"{propImportDir}\" --name=rigid --content-root=\"{propContentDir}\" --catalog-source=\"{catalogSource}\"", "atlantis_gltf_importer");
+            RunTool(cookerExe, $"--kind=cook-manifest --import-dir=\"{propImportDir}\" --cooked-dir=\"{propCookedDir}\" --content-parent=\"{contentDir}\"", "atlantis_asset_cooker");
+
+            string riggedMeshGuid = ExtractFirstMeshGuidFromCatalog(Path.Combine(rigImportDir, "import.catalog.txt"));
+            string rigidMeshGuid = ExtractFirstMeshGuidFromCatalog(Path.Combine(propImportDir, "import.catalog.txt"));
+
+            EntityGuid heroEntity = EntityGuid.Parse("211b0000-0000-4000-8000-000000000101");
+            EntityGuid rigidEntity = EntityGuid.Parse("211b0000-0000-4000-8000-000000000102");
+            string sceneSrcPath = Path.Combine(assetsDir, "scenes", "anim_live.scene.txt");
+            File.WriteAllText(sceneSrcPath,
+                "atlantis_scene_source_version: 7\n" +
+                "node_count: 3\n" +
+                "active_camera: 3\n" +
+                $"node: node_id=1 guid={heroEntity} parent=none position=-0.9 0.0 0.0 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0 mesh={riggedMeshGuid}\n" +
+                $"node: node_id=2 guid={rigidEntity} parent=none position=0.0 -0.2 0.0 rotation=0.0 0.0 0.0 scale=0.6 0.6 0.6 mesh={rigidMeshGuid}\n" +
+                "node: node_id=3 guid=211b0000-0000-4000-8000-000000000103 parent=none position=0.0 0.5 3.2 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0 camera_fov_y=1.04719758 camera_near_z=0.1 camera_far_z=100.0\n",
+                utf8);
+
+            RunCooker(cookerExe, $"--kind=scene --source=\"{sceneSrcPath}\" --asset-root=\"{assetsDir}\" --output-dir=\"{cookedDir}\" --catalog-source=\"{catalogSource}\"");
+            string declPath = Path.Combine(cookedDir, "declarations.txt");
+            string fragPath = Path.Combine(cookedDir, "fragments.txt");
+            string cookedCatalog = Path.Combine(cookedDir, "asset_catalog.txt");
+            File.WriteAllText(declPath,
+                "gltf_import\tcontent\trigged/rigged.gltf\n" +
+                "gltf_import\tcontent\trigid/rigid.gltf\n" +
+                "scene\tassets\tscenes/anim_live.scene.txt\n", utf8);
+            string[] frags = {
+                Path.Combine(rigImportDir, "import.catalog.txt"),
+                Path.Combine(propImportDir, "import.catalog.txt"),
+                Path.Combine(cookedDir, "scenes", "anim_live.ascene.catalog.txt"),
+            };
+            File.WriteAllText(fragPath, string.Join("\n", frags) + "\n", utf8);
+            RunCooker(cookerExe, $"--kind=assemble-catalog --catalog-source=\"{catalogSource}\" --declarations=\"{declPath}\" --fragment-list=\"{fragPath}\" --out=\"{cookedCatalog}\"");
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+            using var capture0Ready = new ManualResetEventSlim(false);
+            using var capture0Done = new ManualResetEventSlim(false);
+            using var capture1Ready = new ManualResetEventSlim(false);
+            using var capture1Done = new ManualResetEventSlim(false);
+
+            Task captureTask = Task.Run(() =>
+            {
+                capture0Ready.Wait(cts.Token);
+                SessionInfo session = SessionFile.Read(sessionPath);
+                using RemoteSession remote = RemoteSession.Connect(session);
+                StepResult r0 = remote.Control.Step(new StepRequest(1u, png0Path));
+                Assert(r0.IsOk && r0.Report!.Image is not null, $"capture t=0 failed: {r0.Error}");
+                capture0Done.Set();
+
+                capture1Ready.Wait(cts.Token);
+                StepResult r1 = remote.Control.Step(new StepRequest(1u, png1Path));
+                Assert(r1.IsOk && r1.Report!.Image is not null, $"capture t=0.5 failed: {r1.Error}");
+                capture1Done.Set();
+            }, cts.Token);
+
+            var liveMod = new LiveAnimVerificationModule(heroEntity, rigidEntity, sessionPath, capture0Ready, capture0Done, capture1Ready, capture1Done);
+            var liveOpts = new GameHostOptions
+            {
+                ApplicationName = "Atlantis Live Animation Pixel Proof",
+                CatalogPath = cookedCatalog,
+                SceneGuid = AssetGuid.Parse(sceneGuidStr),
+                ShaderManifestPath = opts["--shader-manifest"],
+                DefaultEnvironmentPath = opts["--env"],
+                DefaultEnvironmentMetaPath = opts["--env-meta"],
+                EnableValidationLayers = true,
+                RemotePort = 0,
+                SessionFilePath = sessionPath,
+                MaxFrames = 240,
+            };
+
+            try
+            {
+                using var err = new StringWriter();
+                int rc = GameHost.Run(liveMod, liveOpts, err);
+                Assert(rc == GameHost.ExitOk, $"live animation run failed rc={rc}: {err}");
+            }
+            finally
+            {
+                cts.Cancel();
+            }
+
+            captureTask.GetAwaiter().GetResult();
+            Assert(liveMod.VerifiedClips && liveMod.VerifiedRigidMove && liveMod.VerifiedCrossFadeAndStop,
+                "live animation module did not complete all verification phases");
+            Assert(File.Exists(png0Path) && File.Exists(png1Path), "captured PNG files missing");
+            byte[] bytes0 = File.ReadAllBytes(png0Path);
+            byte[] bytes1 = File.ReadAllBytes(png1Path);
+            Assert(bytes0.Length > 100 && bytes1.Length > 100, "captured PNGs unexpectedly small");
+            Assert(!bytes0.AsSpan().SequenceEqual(bytes1), "rendered pixels at t=0 and t=0.5s must differ after skeletal skinning + rigid animation");
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, recursive: true); } catch { }
+        }
     }
 
     private static void TestLiveHostCleanRun(Dictionary<string, string> opts)
@@ -939,6 +1229,7 @@ internal static class Program
             Actions = (actions ?? new InputActionMap()).CreateEvaluator(input);
         }
         public IWorldView World { get; }
+        public IAnimationView Animations { get; } = new HeadlessAnimationView();
         public IInputState Input { get; }
         public IInputActions Actions { get; }
         public ComponentStore Components { get; } = new();
@@ -949,5 +1240,100 @@ internal static class Program
         public void RequestExit() => ExitRequested = true;
         public void LogInfo(string message) { }
         public void LogError(string message) { }
+    }
+
+    private sealed class HeadlessAnimModule : IGameModule
+    {
+        private readonly EntityGuid _entity;
+        public AnimationState LastState;
+        public HeadlessAnimModule(EntityGuid entity) => _entity = entity;
+        public void OnStart(IGameContext context) => context.Animations.Play(_entity, "Run", loop: true);
+        public void OnFixedTick(IGameContext context, float fixedDeltaTime)
+        {
+            context.Animations.Step(fixedDeltaTime);
+            LastState = context.Animations.GetState(_entity);
+        }
+        public void OnShutdown(IGameContext context) { }
+    }
+
+    private sealed class LiveAnimVerificationModule : IGameModule
+    {
+        private readonly EntityGuid _hero;
+        private readonly EntityGuid _rigid;
+        private readonly string _sessionPath;
+        private readonly ManualResetEventSlim _cap0Ready;
+        private readonly ManualResetEventSlim _cap0Done;
+        private readonly ManualResetEventSlim _cap1Ready;
+        private readonly ManualResetEventSlim _cap1Done;
+        private int _phase;
+
+        public bool VerifiedClips;
+        public bool VerifiedRigidMove;
+        public bool VerifiedCrossFadeAndStop;
+
+        public LiveAnimVerificationModule(EntityGuid hero, EntityGuid rigid, string sessionPath,
+            ManualResetEventSlim cap0Ready, ManualResetEventSlim cap0Done,
+            ManualResetEventSlim cap1Ready, ManualResetEventSlim cap1Done)
+        {
+            _hero = hero;
+            _rigid = rigid;
+            _sessionPath = sessionPath;
+            _cap0Ready = cap0Ready;
+            _cap0Done = cap0Done;
+            _cap1Ready = cap1Ready;
+            _cap1Done = cap1Done;
+        }
+
+        public void OnStart(IGameContext context)
+        {
+            Assert(context.Animations.GetClipCount(_hero) == 2u, "expected 2 clips on skinned hero");
+            AnimationClipInfo c0 = context.Animations.GetClipInfo(_hero, 0u);
+            Assert(c0.Name == "Wave" && c0.IsSkinned && c0.JointCount == 2u, $"unexpected hero clip0: {c0}");
+            Assert(context.Animations.GetClipCount(_rigid) == 1u, "expected 1 clip on rigid entity");
+            AnimationClipInfo r0 = context.Animations.GetClipInfo(_rigid, 0u);
+            Assert(r0.Name == "Slide" && !r0.IsSkinned && r0.JointCount == 0u, $"unexpected rigid clip0: {r0}");
+            VerifiedClips = true;
+
+            // Start only skinned Hero first so png0 vs png1 isolates pure skeletal skinning pixel deformation.
+            context.Animations.Play(_hero, "Wave", loop: true, speed: 1.0f, blendDurationSeconds: 0.0f);
+        }
+
+        public void OnFixedTick(IGameContext context, float fixedDeltaTime) { }
+
+        public void OnUpdate(IGameContext context, float deltaTime)
+        {
+            if (_phase == 0 && File.Exists(_sessionPath))
+            {
+                _phase = 1;
+                _cap0Ready.Set();
+            }
+            else if (_phase == 1 && _cap0Done.IsSet)
+            {
+                _phase = 2;
+                context.Animations.Step(0.5f);
+                AnimationState st = context.Animations.GetState(_hero);
+                Assert(st.Playing && MathF.Abs(st.TimeSeconds - 0.5f) < 1e-3f, $"unexpected stepped state: {st}");
+                _cap1Ready.Set();
+            }
+            else if (_phase == 2 && _cap1Done.IsSet)
+            {
+                _phase = 3;
+                // Now verify rigid scene-node animation, cross-fade, and stop.
+                context.Animations.Play(_rigid, "Slide", loop: true, speed: 1.0f, blendDurationSeconds: 0.0f);
+                context.Animations.Step(0.5f);
+                TransformData rigidTr = context.World.GetTransform(_rigid);
+                Assert(MathF.Abs(rigidTr.Position.X - 1.0f) < 1e-3f, $"expected rigid X ~ 1.0, got {rigidTr.Position}");
+                VerifiedRigidMove = true;
+
+                context.Animations.Play(_hero, "Idle", loop: true, speed: 1.0f, blendDurationSeconds: 0.25f);
+                context.Animations.Step(0.1f);
+                context.Animations.Stop(_hero);
+                Assert(!context.Animations.GetState(_hero).Playing, "expected hero stopped");
+                VerifiedCrossFadeAndStop = true;
+                context.RequestExit();
+            }
+        }
+
+        public void OnShutdown(IGameContext context) { }
     }
 }

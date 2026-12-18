@@ -114,8 +114,9 @@ public static class GameHost
         var input = new ReplayRunner.SnapshotInputState();
         IInputActions actions = actionMap.CreateEvaluator(input);
         var world = new LiveWorldView(bridge);
+        var animations = new LiveAnimationView(bridge);
         var components = new ComponentStore();
-        var context = new LiveGameContext(bridge, world, input, actions, components, loop);
+        var context = new LiveGameContext(bridge, world, animations, input, actions, components, loop);
         InputReplayWriter? replayWriter = hasRecord ? new InputReplayWriter(options.SceneGuid, loop.FixedDeltaTime) : null;
 
         int exitCode = ExitOk;
@@ -388,15 +389,29 @@ public static class GameHost
         public void SetTransforms(ReadOnlySpan<EntityGuid> entities, ReadOnlySpan<TransformData> transforms) => _bridge.SetTransforms(entities, transforms);
     }
 
+    private sealed class LiveAnimationView : IAnimationView
+    {
+        private readonly NativeRuntimeBridge _bridge;
+        public LiveAnimationView(NativeRuntimeBridge bridge) => _bridge = bridge;
+        public uint GetClipCount(EntityGuid entity) => _bridge.GetAnimationClipCount(entity);
+        public AnimationClipInfo GetClipInfo(EntityGuid entity, uint clipIndex) => _bridge.GetAnimationClipInfo(entity, clipIndex);
+        public void Play(EntityGuid entity, string clipName, bool loop = true, float speed = 1.0f, float blendDurationSeconds = 0.0f) =>
+            _bridge.PlayAnimation(entity, clipName, loop, speed, blendDurationSeconds);
+        public void Stop(EntityGuid entity) => _bridge.StopAnimation(entity);
+        public void Step(float deltaSeconds) => _bridge.StepAnimations(deltaSeconds);
+        public AnimationState GetState(EntityGuid entity) => _bridge.GetAnimationState(entity);
+    }
+
     private sealed class LiveGameContext : IGameContext
     {
         private readonly NativeRuntimeBridge _bridge;
         private readonly FixedStepLoop _loop;
 
-        public LiveGameContext(NativeRuntimeBridge bridge, IWorldView world, IInputState input, IInputActions actions, ComponentStore components, FixedStepLoop loop)
+        public LiveGameContext(NativeRuntimeBridge bridge, IWorldView world, IAnimationView animations, IInputState input, IInputActions actions, ComponentStore components, FixedStepLoop loop)
         {
             _bridge = bridge;
             World = world;
+            Animations = animations;
             Input = input;
             Actions = actions;
             Components = components;
@@ -405,6 +420,7 @@ public static class GameHost
 
         public bool ExitRequested { get; private set; }
         public IWorldView World { get; }
+        public IAnimationView Animations { get; }
         public IInputState Input { get; }
         public IInputActions Actions { get; }
         public ComponentStore Components { get; }

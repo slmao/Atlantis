@@ -40,6 +40,8 @@ add_library(atlantis_asset_system STATIC
   src/scene_semantic_schema.cpp
   src/scene_property_address.cpp
   src/guid_mint.cpp
+  src/animation_artifact.cpp
+  src/animation_eval.cpp
 )
 add_library(Atlantis::AssetSystem ALIAS atlantis_asset_system)
 

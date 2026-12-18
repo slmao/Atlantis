@@ -1,0 +1,120 @@
+using System;
+using System.Collections.Generic;
+using Atlantis.Gameplay;
+
+namespace Atlantis.Engine;
+
+public readonly record struct AnimationClipInfo(string Name, float DurationSeconds, bool IsSkinned, uint JointCount);
+
+public readonly record struct AnimationState(
+    bool Playing,
+    bool Looping,
+    uint ClipIndex,
+    float TimeSeconds,
+    float DurationSeconds,
+    float Speed);
+
+// Managed animation playback interface exposed on IGameContext (Spec 0211 R4).
+public interface IAnimationView
+{
+    uint GetClipCount(EntityGuid entity);
+    AnimationClipInfo GetClipInfo(EntityGuid entity, uint clipIndex);
+    void Play(EntityGuid entity, string clipName, bool loop = true, float speed = 1.0f, float blendDurationSeconds = 0.0f);
+    void Stop(EntityGuid entity);
+    void Step(float deltaSeconds);
+    AnimationState GetState(EntityGuid entity);
+}
+
+// Pure-managed deterministic animation simulator for ReplayRunner and GPU-free unit tests (Spec 0211 R4).
+public sealed class HeadlessAnimationView : IAnimationView
+{
+    private readonly Dictionary<EntityGuid, List<AnimationClipInfo>> _clips = new();
+    private readonly Dictionary<EntityGuid, AnimatorEntry> _animators = new();
+
+    private sealed class AnimatorEntry
+    {
+        public bool Playing;
+        public bool Looping;
+        public uint ClipIndex;
+        public float TimeSeconds;
+        public float DurationSeconds;
+        public float Speed = 1.0f;
+    }
+
+    public void RegisterClip(EntityGuid entity, AnimationClipInfo clip)
+    {
+        if (!_clips.TryGetValue(entity, out List<AnimationClipInfo>? list))
+        {
+            list = new List<AnimationClipInfo>();
+            _clips[entity] = list;
+        }
+        list.Add(clip);
+    }
+
+    public uint GetClipCount(EntityGuid entity) =>
+        _clips.TryGetValue(entity, out List<AnimationClipInfo>? list) ? (uint)list.Count : 0u;
+
+    public AnimationClipInfo GetClipInfo(EntityGuid entity, uint clipIndex)
+    {
+        if (!_clips.TryGetValue(entity, out List<AnimationClipInfo>? list) || clipIndex >= (uint)list.Count)
+            throw new KeyNotFoundException($"Animation clip {clipIndex} not found for entity {entity}.");
+        return list[(int)clipIndex];
+    }
+
+    public void Play(EntityGuid entity, string clipName, bool loop = true, float speed = 1.0f, float blendDurationSeconds = 0.0f)
+    {
+        if (string.IsNullOrEmpty(clipName))
+            throw new ArgumentException("clipName must be non-empty.", nameof(clipName));
+        if (!float.IsFinite(speed) || !float.IsFinite(blendDurationSeconds) || blendDurationSeconds < 0.0f)
+            throw new ArgumentOutOfRangeException(nameof(blendDurationSeconds));
+        if (!_clips.TryGetValue(entity, out List<AnimationClipInfo>? list))
+            throw new KeyNotFoundException($"No animation clips registered for entity {entity}.");
+
+        int idx = list.FindIndex(c => string.Equals(c.Name, clipName, StringComparison.Ordinal));
+        if (idx < 0)
+            throw new KeyNotFoundException($"Animation clip '{clipName}' not found for entity {entity}.");
+
+        _animators[entity] = new AnimatorEntry
+        {
+            Playing = true,
+            Looping = loop,
+            ClipIndex = (uint)idx,
+            TimeSeconds = 0.0f,
+            DurationSeconds = list[idx].DurationSeconds,
+            Speed = speed,
+        };
+    }
+
+    public void Stop(EntityGuid entity)
+    {
+        if (_animators.TryGetValue(entity, out AnimatorEntry? entry)) entry.Playing = false;
+    }
+
+    public void Step(float deltaSeconds)
+    {
+        if (!float.IsFinite(deltaSeconds) || deltaSeconds < 0.0f)
+            throw new ArgumentOutOfRangeException(nameof(deltaSeconds));
+        foreach (AnimatorEntry entry in _animators.Values)
+        {
+            if (!entry.Playing) continue;
+            entry.TimeSeconds += deltaSeconds * entry.Speed;
+            if (entry.Looping && entry.DurationSeconds > 0.0f)
+            {
+                float wrapped = entry.TimeSeconds % entry.DurationSeconds;
+                entry.TimeSeconds = wrapped < 0.0f ? wrapped + entry.DurationSeconds : wrapped;
+            }
+            else if (!entry.Looping && entry.TimeSeconds >= entry.DurationSeconds)
+            {
+                entry.TimeSeconds = entry.DurationSeconds;
+                entry.Playing = false;
+            }
+        }
+    }
+
+    public AnimationState GetState(EntityGuid entity)
+    {
+        if (!_animators.TryGetValue(entity, out AnimatorEntry? entry))
+            return new AnimationState(false, false, 0u, 0.0f, 0.0f, 1.0f);
+        return new AnimationState(entry.Playing, entry.Looping, entry.ClipIndex, entry.TimeSeconds, entry.DurationSeconds, entry.Speed);
+    }
+}

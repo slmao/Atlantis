@@ -18,7 +18,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 1u
+#define ATLANTIS_CAPI_VERSION_MINOR 2u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -67,6 +67,26 @@ typedef struct AtlantisInputSnapshot {
   uint8_t reserved[2];
 } AtlantisInputSnapshot;
 
+typedef struct AtlantisAnimationClipInfo {
+  uint32_t struct_size;
+  char name[128];
+  float duration_seconds;
+  uint8_t is_skinned;
+  uint8_t reserved[3];
+  uint32_t joint_count;
+} AtlantisAnimationClipInfo;
+
+typedef struct AtlantisAnimationState {
+  uint32_t struct_size;
+  uint8_t playing;
+  uint8_t looping;
+  uint8_t reserved[2];
+  uint32_t clip_index;
+  float time_seconds;
+  float duration_seconds;
+  float speed;
+} AtlantisAnimationState;
+
 typedef struct AtlantisRuntimeConfig {
   uint32_t struct_size;
   const char* application_name;
@@ -113,6 +133,18 @@ ATLANTIS_CAPI_API int32_t atlantis_rt_set_entity_world_matrix(AtlantisRuntime* r
 ATLANTIS_CAPI_API int32_t atlantis_rt_poll_input(AtlantisRuntime* rt, uint8_t consume_edges,
                                                   AtlantisInputSnapshot* out_snapshot);
 ATLANTIS_CAPI_API int32_t atlantis_rt_inject_key(AtlantisRuntime* rt, uint16_t key, uint8_t down);
+
+ATLANTIS_CAPI_API int32_t atlantis_rt_get_animation_clip_count(const AtlantisRuntime* rt, const AtlantisGuid* guid,
+                                                               uint32_t* out_count);
+ATLANTIS_CAPI_API int32_t atlantis_rt_get_animation_clip_info(const AtlantisRuntime* rt, const AtlantisGuid* guid,
+                                                              uint32_t clip_index, AtlantisAnimationClipInfo* out_info);
+ATLANTIS_CAPI_API int32_t atlantis_rt_play_animation(AtlantisRuntime* rt, const AtlantisGuid* guid,
+                                                     const char* clip_name_utf8, uint8_t loop, float speed,
+                                                     float blend_duration_seconds);
+ATLANTIS_CAPI_API int32_t atlantis_rt_stop_animation(AtlantisRuntime* rt, const AtlantisGuid* guid);
+ATLANTIS_CAPI_API int32_t atlantis_rt_step_animations(AtlantisRuntime* rt, float delta_seconds);
+ATLANTIS_CAPI_API int32_t atlantis_rt_get_animation_state(const AtlantisRuntime* rt, const AtlantisGuid* guid,
+                                                          AtlantisAnimationState* out_state);
 
 #ifdef __cplusplus
 }

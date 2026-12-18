@@ -29,6 +29,7 @@
 #include <atlantis/rhi/shadow_map.h>
 #include <atlantis/rhi/texture.h>
 #include <atlantis/rhi/types.h>
+#include <atlantis/runtime/animation_host.h>
 #include <atlantis/runtime/bootstrap_config.h>
 #include <atlantis/runtime/environment_realization.h>
 #include <atlantis/runtime/exit_reason.h>
@@ -350,6 +351,17 @@ class RuntimeApplication {
   // this application started with.
   [[nodiscard]] std::uint64_t sceneGeneration() const noexcept { return sceneGeneration_; }
 
+  // Skeletal skinning & scene-node animation controls (Spec 0211 R3).
+  [[nodiscard]] std::uint32_t animationClipCount(const atlantis::asset_system::EntityGuid& entityGuid) const noexcept;
+  [[nodiscard]] std::optional<RuntimeAnimationClipInfo> animationClipInfo(
+      const atlantis::asset_system::EntityGuid& entityGuid, std::uint32_t clipIndex) const;
+  [[nodiscard]] bool playAnimation(const atlantis::asset_system::EntityGuid& entityGuid, std::string_view clipName,
+                                   bool loop, float speed, float blendDurationSeconds);
+  [[nodiscard]] bool stopAnimation(const atlantis::asset_system::EntityGuid& entityGuid) noexcept;
+  void stepAnimations(float deltaSeconds);
+  [[nodiscard]] std::optional<RuntimeAnimationState> animationState(
+      const atlantis::asset_system::EntityGuid& entityGuid) const noexcept;
+
   // Spec 0056 R4 / ADR-0108 D3, D4 (Plan 0056 P6, P7): attaches a frame
   // overlay -- borrowed; detachOverlay() must run before it is destroyed.
   // Uploads its font atlas once and loads the overlay pass's shaders. While
@@ -524,7 +536,14 @@ class RuntimeApplication {
   // destruction-order guarantee below without any new ordering rule:
   // every Mesh value the map owns still destructs after
   // Material/Texture/Buffer and before Presentation/Device.
+  [[nodiscard]] const atlantis::renderer::Mesh& resolveMeshForEntity(
+      atlantis::world::ecs::EntityId entity, atlantis::asset_system::AssetId meshAsset) const noexcept {
+    if (const atlantis::renderer::Mesh* skinned = animationHost_.skinnedMeshForEntity(entity)) return *skinned;
+    return meshResourceMap_.at(meshAsset);
+  }
+
   std::unordered_map<atlantis::asset_system::AssetId, atlantis::renderer::Mesh> meshResourceMap_;
+  AnimationHost animationHost_;
   std::unique_ptr<atlantis::rhi::Buffer> cameraBuffer_;
 
   // Plan 0018 Section P10 (Human Review Approval item 1): replaces the

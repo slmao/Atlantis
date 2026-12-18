@@ -1,6 +1,12 @@
 #include <atlantis/runtime_capi/atlantis_runtime_capi.h>
 
+#include <atlantis/asset_system/animation_artifact.h>
+#include <atlantis/asset_system/asset_catalog.h>
 #include <atlantis/asset_system/asset_guid.h>
+#include <atlantis/asset_system/cook.h>
+#include <atlantis/asset_system/cook_scene.h>
+#include <atlantis/asset_system/mesh_artifact.h>
+#include <atlantis/asset_system/scene_artifact.h>
 #include <atlantis/platform/platform_event.h>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -9,6 +15,7 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <thread>
 
@@ -57,6 +64,20 @@ TEST_CASE("C11 header conformance and ABI validation errors", "[runtime_capi]") 
   CHECK(atlantis_rt_run_frame(nullptr) == ATLANTIS_RESULT_INVALID_ARGUMENT);
   CHECK(atlantis_rt_shutdown(nullptr) == ATLANTIS_RESULT_OK);
   atlantis_rt_destroy(nullptr);
+
+  // Spec 0211 R4: v1.2 animation ABI validation errors on null handles.
+  const AtlantisGuid sampleGuid = makeGuid("05a37f62-c177-43db-a171-5a974592ae42");
+  uint32_t clipCount = 0;
+  AtlantisAnimationClipInfo clipInfo{};
+  clipInfo.struct_size = sizeof(AtlantisAnimationClipInfo);
+  AtlantisAnimationState animState{};
+  animState.struct_size = sizeof(AtlantisAnimationState);
+  CHECK(atlantis_rt_get_animation_clip_count(nullptr, &sampleGuid, &clipCount) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_get_animation_clip_info(nullptr, &sampleGuid, 0u, &clipInfo) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_play_animation(nullptr, &sampleGuid, "Walk", 1u, 1.0f, 0.0f) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_stop_animation(nullptr, &sampleGuid) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_step_animations(nullptr, 0.016f) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_get_animation_state(nullptr, &sampleGuid, &animState) == ATLANTIS_RESULT_INVALID_ARGUMENT);
 }
 
 TEST_CASE("live Vulkan runtime lifecycle, atomic Transform+WorldMatrix, input, remote, and thread guard",
@@ -211,4 +232,244 @@ TEST_CASE("live Vulkan runtime lifecycle, atomic Transform+WorldMatrix, input, r
   REQUIRE(atlantis_rt_shutdown(rt) == ATLANTIS_RESULT_OK);
   CHECK_FALSE(std::filesystem::exists(sessionFile, ec));
   atlantis_rt_destroy(rt);
+}
+
+TEST_CASE("live Vulkan runtime C ABI v1.2 skinned and rigid scene-node animation playback",
+          "[runtime_capi][gpu][animation]") {
+  namespace fs = std::filesystem;
+  using namespace atlantis::asset_system;
+
+  const fs::path tmpDir = fs::temp_directory_path() / "atlantis_capi_anim_v12_test";
+  std::error_code ec;
+  fs::remove_all(tmpDir, ec);
+  REQUIRE(fs::create_directories(tmpDir, ec));
+
+  const auto writeFile = [](const fs::path& p, std::span<const std::byte> data) {
+    std::ofstream out(p, std::ios::binary);
+    REQUIRE(out.is_open());
+    out.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
+    REQUIRE(out.good());
+  };
+  const auto writeText = [](const fs::path& p, const std::string& text) {
+    std::ofstream out(p, std::ios::binary);
+    REQUIRE(out.is_open());
+    out.write(text.data(), static_cast<std::streamsize>(text.size()));
+    REQUIRE(out.good());
+  };
+
+  // Cook a simple 4-vertex quad mesh twice: one with .askin+.aanim (skinned) and one with .aanim (rigid).
+  const std::string quadSrc =
+      "atlantis_static_mesh_source_version: 3\n"
+      "vertex_count: 4\n"
+      "index_count: 6\n"
+      "vertex: -0.5 0.0 0.0 1.0 0.2 0.2 0.0 0.0 0.0 0.0 1.0\n"
+      "vertex: 0.5 0.0 0.0 1.0 0.2 0.2 1.0 0.0 0.0 0.0 1.0\n"
+      "vertex: 0.5 1.0 0.0 0.2 0.8 1.0 1.0 1.0 0.0 0.0 1.0\n"
+      "vertex: -0.5 1.0 0.0 0.2 0.8 1.0 0.0 1.0 0.0 0.0 1.0\n"
+      "index: 0 1 2\n"
+      "index: 0 2 3\n";
+  const fs::path quadSrcPath = tmpDir / "quad.mesh.txt";
+  writeText(quadSrcPath, quadSrc);
+
+  const AssetGuid skinMeshGuid = parseAssetGuid("211c0000-0000-4000-8000-000000000001").value();
+  const AssetGuid rigidMeshGuid = parseAssetGuid("211c0000-0000-4000-8000-000000000002").value();
+  const AssetGuid sceneGuid = parseAssetGuid("211c0000-0000-4000-8000-000000000003").value();
+
+  const fs::path skinMeshPath = tmpDir / "hero.amesh";
+  const fs::path skinMetaPath = tmpDir / "hero.amesh.meta.txt";
+  const fs::path rigidMeshPath = tmpDir / "prop.amesh";
+  const fs::path rigidMetaPath = tmpDir / "prop.amesh.meta.txt";
+  REQUIRE(cookStaticMesh(quadSrcPath.string(), "meshes/hero.mesh.txt", skinMeshGuid, skinMeshPath.string(),
+                         skinMetaPath.string())
+              .isOk());
+  REQUIRE(cookStaticMesh(quadSrcPath.string(), "meshes/prop.mesh.txt", rigidMeshGuid, rigidMeshPath.string(),
+                         rigidMetaPath.string())
+              .isOk());
+
+  // Companion .askin + .aanim for skinned mesh (2 joints, Wave & Idle clips).
+  SkinAssetData skin;
+  skin.meshAssetId = assetKey(skinMeshGuid);
+  skin.joints.push_back(SkinJoint{.name = "Root", .parentIndex = -1});
+  SkinJoint tip{.name = "Tip", .parentIndex = 0, .bindTranslation = {0.0f, 1.0f, 0.0f}};
+  tip.inverseBindMatrix[13] = -1.0f;
+  skin.joints.push_back(tip);
+  skin.vertices = {
+      SkinVertexInfluence{{0, 0, 0, 0}, {1.0f, 0.0f, 0.0f, 0.0f}},
+      SkinVertexInfluence{{0, 0, 0, 0}, {1.0f, 0.0f, 0.0f, 0.0f}},
+      SkinVertexInfluence{{1, 0, 0, 0}, {1.0f, 0.0f, 0.0f, 0.0f}},
+      SkinVertexInfluence{{1, 0, 0, 0}, {1.0f, 0.0f, 0.0f, 0.0f}},
+  };
+  const auto encodedSkin = encodeSkinArtifact(skin);
+  REQUIRE(encodedSkin.isOk());
+  writeFile(fs::path(skinMeshPath.string() + ".askin"), encodedSkin.value());
+
+  AnimationClipSet skinClips;
+  skinClips.clips.push_back(AnimationClip{
+      .name = "Wave",
+      .durationSeconds = 1.0f,
+      .channels = {AnimationChannel{
+          .targetKind = AnimationTargetKind::SkinJoint,
+          .targetJointIndex = 1,
+          .property = AnimationProperty::Translation,
+          .interpolation = AnimationInterpolation::Linear,
+          .times = {0.0f, 1.0f},
+          .values = {0.0f, 1.0f, 0.0f, 1.5f, 1.0f, 0.0f},
+      }},
+  });
+  skinClips.clips.push_back(AnimationClip{
+      .name = "Idle",
+      .durationSeconds = 1.0f,
+      .channels = {AnimationChannel{
+          .targetKind = AnimationTargetKind::SkinJoint,
+          .targetJointIndex = 1,
+          .property = AnimationProperty::Translation,
+          .interpolation = AnimationInterpolation::Linear,
+          .times = {0.0f, 1.0f},
+          .values = {0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f},
+      }},
+  });
+  const auto encodedSkinClips = encodeAnimationArtifact(skinClips);
+  REQUIRE(encodedSkinClips.isOk());
+  writeFile(fs::path(skinMeshPath.string() + ".aanim"), encodedSkinClips.value());
+
+  // Companion .aanim for rigid animated mesh (Slide clip moving X 0 -> 2 over 1s).
+  AnimationClipSet rigidClips;
+  rigidClips.clips.push_back(AnimationClip{
+      .name = "Slide",
+      .durationSeconds = 1.0f,
+      .channels = {AnimationChannel{
+          .targetKind = AnimationTargetKind::SceneNode,
+          .targetNodeName = "Crystal",
+          .property = AnimationProperty::Translation,
+          .interpolation = AnimationInterpolation::Linear,
+          .times = {0.0f, 1.0f},
+          .values = {0.0f, 0.0f, 0.0f, 2.0f, 0.0f, 0.0f},
+      }},
+  });
+  const auto encodedRigidClips = encodeAnimationArtifact(rigidClips);
+  REQUIRE(encodedRigidClips.isOk());
+  writeFile(fs::path(rigidMeshPath.string() + ".aanim"), encodedRigidClips.value());
+
+  // Cook scene placing skinned Hero, rigid Crystal, and active camera.
+  const std::string sceneSrc =
+      "atlantis_scene_source_version: 7\n"
+      "node_count: 3\n"
+      "active_camera: 3\n"
+      "node: node_id=1 guid=211c0000-0000-4000-8000-000000000101 parent=none position=-0.8 0.0 0.0 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0 mesh=211c0000-0000-4000-8000-000000000001\n"
+      "node: node_id=2 guid=211c0000-0000-4000-8000-000000000102 parent=none position=0.0 0.0 0.0 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0 mesh=211c0000-0000-4000-8000-000000000002\n"
+      "node: node_id=3 guid=211c0000-0000-4000-8000-000000000103 parent=none position=0.0 0.5 3.5 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0 camera_fov_y=1.04719758 camera_near_z=0.1 camera_far_z=100.0\n";
+  const auto cookedScene = cookSceneSource(sceneSrc, sceneGuid);
+  REQUIRE(cookedScene.isOk());
+  const fs::path sceneArtPath = tmpDir / "anim.ascene";
+  const fs::path sceneMetaPath = tmpDir / "anim.ascene.meta.txt";
+  REQUIRE(writeCookedScene(cookedScene.value(), sceneArtPath.string(), sceneMetaPath.string()).isOk());
+
+  // Assemble catalog.
+  std::vector<AssetCatalogRecord> records = {
+      AssetCatalogRecord{
+          .guid = skinMeshGuid,
+          .assetId = assetKey(skinMeshGuid),
+          .type = CatalogAssetType::Mesh,
+          .source = CatalogSourceId{CatalogRoot::Assets, "meshes/hero.mesh.txt", ""},
+          .artifact = "hero.amesh",
+          .metadata = "hero.amesh.meta.txt",
+          .artifactSchema = kMeshArtifactSchemaVersion,
+          .tool = std::string(kImporterVersion),
+      },
+      AssetCatalogRecord{
+          .guid = rigidMeshGuid,
+          .assetId = assetKey(rigidMeshGuid),
+          .type = CatalogAssetType::Mesh,
+          .source = CatalogSourceId{CatalogRoot::Assets, "meshes/prop.mesh.txt", ""},
+          .artifact = "prop.amesh",
+          .metadata = "prop.amesh.meta.txt",
+          .artifactSchema = kMeshArtifactSchemaVersion,
+          .tool = std::string(kImporterVersion),
+      },
+      AssetCatalogRecord{
+          .guid = sceneGuid,
+          .assetId = assetKey(sceneGuid),
+          .type = CatalogAssetType::Scene,
+          .source = CatalogSourceId{CatalogRoot::Assets, "scenes/anim.scene.txt", ""},
+          .artifact = "anim.ascene",
+          .metadata = "anim.ascene.meta.txt",
+          .artifactSchema = kSceneArtifactSchemaVersion,
+          .tool = std::string(kSceneCookerVersion),
+      },
+  };
+  const fs::path catalogPath = tmpDir / "asset_catalog.txt";
+  writeText(catalogPath, serializeAssetCatalog(records));
+  const std::string catalogStr = catalogPath.generic_string();
+
+  AtlantisRuntimeConfig cfg{};
+  cfg.struct_size = sizeof(AtlantisRuntimeConfig);
+  cfg.application_name = "Atlantis CAPI Anim v1.2 Test";
+  cfg.catalog_path = catalogStr.c_str();
+  cfg.scene_guid = makeGuid("211c0000-0000-4000-8000-000000000003");
+  cfg.shader_manifest_path = ATLANTIS_CAPI_SHADER_MANIFEST_PATH;
+  cfg.default_environment_path = ATLANTIS_CAPI_ENV_ARTIFACT_PATH;
+  cfg.default_environment_meta_path = ATLANTIS_CAPI_ENV_METADATA_PATH;
+  cfg.enable_validation_layers = 1u;
+
+  AtlantisRuntime* rt = nullptr;
+  const int32_t rc = atlantis_rt_create(&cfg, &rt);
+  INFO("last_error=" << atlantis_rt_last_error());
+  REQUIRE(rc == ATLANTIS_RESULT_OK);
+  REQUIRE(rt != nullptr);
+
+  const AtlantisGuid heroGuid = makeGuid("211c0000-0000-4000-8000-000000000101");
+  const AtlantisGuid rigidGuid = makeGuid("211c0000-0000-4000-8000-000000000102");
+
+  // Query clip metadata on skinned & rigid entities.
+  uint32_t heroClips = 0, rigidClipCount = 0;
+  REQUIRE(atlantis_rt_get_animation_clip_count(rt, &heroGuid, &heroClips) == ATLANTIS_RESULT_OK);
+  CHECK(heroClips == 2u);
+  REQUIRE(atlantis_rt_get_animation_clip_count(rt, &rigidGuid, &rigidClipCount) == ATLANTIS_RESULT_OK);
+  CHECK(rigidClipCount == 1u);
+
+  AtlantisAnimationClipInfo info{};
+  info.struct_size = sizeof(AtlantisAnimationClipInfo);
+  REQUIRE(atlantis_rt_get_animation_clip_info(rt, &heroGuid, 0u, &info) == ATLANTIS_RESULT_OK);
+  CHECK(std::string(info.name) == "Wave");
+  CHECK(info.duration_seconds == Catch::Approx(1.0f));
+  CHECK(info.is_skinned == 1u);
+  CHECK(info.joint_count == 2u);
+
+  // Struct-size and invalid argument validation.
+  AtlantisAnimationClipInfo badInfo{};
+  badInfo.struct_size = 4u;
+  CHECK(atlantis_rt_get_animation_clip_info(rt, &heroGuid, 0u, &badInfo) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_step_animations(rt, -0.1f) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_play_animation(rt, &heroGuid, "NonExistent", 1u, 1.0f, 0.0f) == ATLANTIS_RESULT_NOT_FOUND);
+
+  // Start playback on both skinned and rigid entities, draw at t=0, step to t=0.5s, draw again.
+  REQUIRE(atlantis_rt_play_animation(rt, &heroGuid, "Wave", 1u, 1.0f, 0.0f) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_play_animation(rt, &rigidGuid, "Slide", 1u, 1.0f, 0.0f) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+
+  REQUIRE(atlantis_rt_step_animations(rt, 0.5f) == ATLANTIS_RESULT_OK);
+  AtlantisAnimationState state{};
+  state.struct_size = sizeof(AtlantisAnimationState);
+  REQUIRE(atlantis_rt_get_animation_state(rt, &heroGuid, &state) == ATLANTIS_RESULT_OK);
+  CHECK(state.playing == 1u);
+  CHECK(state.time_seconds == Catch::Approx(0.5f).margin(1e-4f));
+
+  // Verify rigid scene-node transform moved along +X to ~1.0 at t=0.5s.
+  AtlantisTransform rigidTr{};
+  rigidTr.struct_size = sizeof(AtlantisTransform);
+  REQUIRE(atlantis_rt_get_entity_transform(rt, &rigidGuid, &rigidTr) == ATLANTIS_RESULT_OK);
+  CHECK(rigidTr.position[0] == Catch::Approx(1.0f).margin(1e-4f));
+
+  // Cross-fade Hero to Idle, step, draw, and stop cleanly.
+  REQUIRE(atlantis_rt_play_animation(rt, &heroGuid, "Idle", 1u, 1.0f, 0.25f) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_step_animations(rt, 0.1f) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_stop_animation(rt, &heroGuid) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_get_animation_state(rt, &heroGuid, &state) == ATLANTIS_RESULT_OK);
+  CHECK(state.playing == 0u);
+
+  REQUIRE(atlantis_rt_request_close(rt) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_shutdown(rt) == ATLANTIS_RESULT_OK);
+  atlantis_rt_destroy(rt);
+  fs::remove_all(tmpDir, ec);
 }

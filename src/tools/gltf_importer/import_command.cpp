@@ -1,9 +1,11 @@
 #define CGLTF_IMPLEMENTATION
 #include "import_command.h"
 
+#include "animation_import.h"
 #include "material_import.h"
 #include "scene_import.h"
 
+#include <atlantis/asset_system/animation_artifact.h>
 #include <atlantis/asset_system/asset_catalog.h>
 #include <atlantis/asset_system/asset_catalog_source.h>
 #include <atlantis/asset_system/asset_guid.h>
@@ -214,8 +216,10 @@ constexpr double kGeometricDegeneracyRatioEpsilon = 1e-12;
 // Returns the number of vertices appended. Deterministic: corners are
 // visited in index-buffer order, duplicates appended in ascending source
 // vertex order.
-[[nodiscard]] std::size_t splitHandednessConflicts(std::vector<MeshSourceVertex>& vertices,
-                                                   std::vector<std::uint32_t>& indices) {
+[[nodiscard]] std::size_t splitHandednessConflicts(
+    std::vector<MeshSourceVertex>& vertices,
+    std::vector<std::uint32_t>& indices,
+    std::vector<atlantis::asset_system::SkinVertexInfluence>* influences = nullptr) {
   // Per corner: 0 = contributes nothing (degenerate face), otherwise +-1.
   std::vector<std::int8_t> cornerSign(indices.size(), 0);
   for (std::size_t i = 0; i + 2 < indices.size(); i += 3) {
@@ -268,6 +272,7 @@ constexpr double kGeometricDegeneracyRatioEpsilon = 1e-12;
     if (!conflicted[v]) continue;
     duplicateOf[v] = static_cast<std::uint32_t>(vertices.size());
     vertices.push_back(vertices[v]);
+    if (influences != nullptr && v < influences->size()) influences->push_back((*influences)[v]);
   }
   for (std::size_t c = 0; c < indices.size(); ++c) {
     const std::uint32_t v = indices[c];
@@ -816,7 +821,17 @@ atlantis::Result<GltfImportSummary, GltfImportError> importGltf(const fs::path& 
         indices.push_back(static_cast<std::uint32_t>(cgltf_accessor_read_index(primitive.indices, i)));
       }
 
-      const std::size_t added = suppliedTangents ? 0 : splitHandednessConflicts(vertices, indices);
+      const cgltf_skin* meshSkin = detail::findSkinForMesh(*guard.data, meshIndex);
+      std::vector<atlantis::asset_system::SkinVertexInfluence> skinInfluences;
+      if (meshSkin != nullptr) {
+        auto infRes = detail::readPrimitiveSkinInfluences(primitive, meshSkin->joints_count);
+        if (infRes.isErr()) return ResultT::Err(infRes.error());
+        skinInfluences = std::move(infRes.value());
+      }
+
+      const std::size_t added = suppliedTangents
+          ? 0
+          : splitHandednessConflicts(vertices, indices, skinInfluences.empty() ? nullptr : &skinInfluences);
       if (added > 0) {
         const double growth = static_cast<double>(added) / static_cast<double>(vertexCount);
         summary.splitVertices += added;
@@ -879,6 +894,32 @@ atlantis::Result<GltfImportSummary, GltfImportError> importGltf(const fs::path& 
         return ResultT::Err(GltfImportError::OutputWriteFailed);
       }
 
+      // Emit optional companion .askin and .aanim beside .amesh when skin/animation data exist (Spec 0211 R2).
+      const bool hasSkin = (meshSkin != nullptr && !skinInfluences.empty());
+      if (hasSkin) {
+        auto skinData = detail::buildSkinAssetData(*guard.data, *meshSkin, assetId, std::move(skinInfluences));
+        if (skinData.isErr()) return ResultT::Err(skinData.error());
+        auto encodedSkin = atlantis::asset_system::encodeSkinArtifact(skinData.value());
+        if (encodedSkin.isErr()) return ResultT::Err(GltfImportError::MalformedGltf);
+        if (!writeBytes(staging.path / (base + ".amesh.askin"),
+                        reinterpret_cast<const char*>(encodedSkin.value().data()), encodedSkin.value().size())) {
+          return ResultT::Err(GltfImportError::OutputWriteFailed);
+        }
+        summary.skinnedMeshCount += 1;
+      }
+      if (guard.data->animations_count > 0) {
+        auto clips = detail::extractAnimationClipSet(*guard.data, hasSkin ? meshSkin : nullptr, hasSkin ? nullptr : &mesh);
+        if (clips.isErr()) return ResultT::Err(clips.error());
+        if (!clips.value().clips.empty()) {
+          auto encodedAnim = atlantis::asset_system::encodeAnimationArtifact(clips.value());
+          if (encodedAnim.isErr()) return ResultT::Err(GltfImportError::MalformedGltf);
+          if (!writeBytes(staging.path / (base + ".amesh.aanim"),
+                          reinterpret_cast<const char*>(encodedAnim.value().data()), encodedAnim.value().size())) {
+            return ResultT::Err(GltfImportError::OutputWriteFailed);
+          }
+        }
+      }
+
       summary.meshCount += 1;
       summary.totalVertices += static_cast<std::uint64_t>(vertices.size());
       summary.totalIndices += static_cast<std::uint64_t>(indexCount);
@@ -907,6 +948,20 @@ atlantis::Result<GltfImportSummary, GltfImportError> importGltf(const fs::path& 
       detail::writeScene(*guard.data, staging.path, name, importRoot, importRootId, summary, reportLines,
                          manifestLines, overlayPtr, keyed);
   if (scene.isErr()) return ResultT::Err(scene.error());
+  if (guard.data->animations_count > 0) {
+    auto sceneClips = detail::extractAnimationClipSet(*guard.data, nullptr);
+    if (sceneClips.isErr()) return ResultT::Err(sceneClips.error());
+    summary.animationClipCount = static_cast<std::uint32_t>(sceneClips.value().clips.size());
+    if (!sceneClips.value().clips.empty()) {
+      auto encodedSceneAnim = atlantis::asset_system::encodeAnimationArtifact(sceneClips.value());
+      if (encodedSceneAnim.isErr()) return ResultT::Err(GltfImportError::MalformedGltf);
+      if (!writeBytes(staging.path / (name + ".aanim"),
+                      reinterpret_cast<const char*>(encodedSceneAnim.value().data()),
+                      encodedSceneAnim.value().size())) {
+        return ResultT::Err(GltfImportError::OutputWriteFailed);
+      }
+    }
+  }
   std::string manifest =
       "# atlantis_gltf_importer cook manifest (Plan 0037). One atlantis_asset_cooker invocation per\n"
       "# non-comment line, in dependency order (textures, materials, scene). Substitute before running:\n"

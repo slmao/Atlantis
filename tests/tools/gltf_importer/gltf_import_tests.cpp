@@ -4,6 +4,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <atlantis/asset_system/animation_artifact.h>
 #include <atlantis/asset_system/mesh_artifact.h>
 
 #include <algorithm>
@@ -248,4 +249,162 @@ TEST_CASE("A mirrored-UV handedness conflict is resolved by the vertex split", "
     INFO("vertex " << v);
     CHECK(gltf_test::vertexFloat(mesh.vertexBytes, v, kTangentOffset + 12) == expectedW[v]);
   }
+}
+
+namespace {
+
+std::string buildAnimatedGltfJson(bool skinned, bool mirroredUvSplit) {
+  std::vector<std::uint8_t> buf;
+  std::string views, accessors;
+  int viewCount = 0, accCount = 0;
+
+  auto addView = [&](const void* data, std::size_t size) {
+    while (buf.size() % 4 != 0) buf.push_back(0);
+    const std::size_t off = buf.size();
+    const auto* p = static_cast<const std::uint8_t*>(data);
+    buf.insert(buf.end(), p, p + size);
+    if (!views.empty()) views += ",";
+    views += "{\"buffer\":0,\"byteOffset\":" + std::to_string(off) + ",\"byteLength\":" + std::to_string(size) + "}";
+    return viewCount++;
+  };
+  auto addAcc = [&](int view, int compType, std::size_t count, const char* type) {
+    if (!accessors.empty()) accessors += ",";
+    accessors += "{\"bufferView\":" + std::to_string(view) + ",\"componentType\":" + std::to_string(compType) +
+                 ",\"count\":" + std::to_string(count) + ",\"type\":\"" + type + "\"}";
+    return accCount++;
+  };
+
+  const float pos[] = {0, 0, 0,  1, 0, 0,  1, 1, 0,  0, 1, 0};
+  const float nrm[] = {0, 0, 1,  0, 0, 1,  0, 0, 1,  0, 0, 1};
+  const float uvNormal[] = {0, 0,  1, 0,  1, 1,  0, 1};
+  const float uvMirror[] = {0, 0,  1, 0,  1, 1,  2, 1};
+  const std::uint32_t idx[] = {0, 1, 2, 0, 2, 3};
+
+  const int aPos = addAcc(addView(pos, sizeof(pos)), 5126, 4, "VEC3");
+  const int aNrm = addAcc(addView(nrm, sizeof(nrm)), 5126, 4, "VEC3");
+  const int aUv = addAcc(addView(mirroredUvSplit ? uvMirror : uvNormal, sizeof(uvNormal)), 5126, 4, "VEC2");
+  const int aIdx = addAcc(addView(idx, sizeof(idx)), 5125, 6, "SCALAR");
+
+  std::string attrs = "\"POSITION\":" + std::to_string(aPos) + ",\"NORMAL\":" + std::to_string(aNrm) +
+                      ",\"TEXCOORD_0\":" + std::to_string(aUv);
+  std::string skinsJson;
+  std::string nodesJson;
+  std::string rootsJson;
+  int animTargetNode = 0;
+
+  if (skinned) {
+    const std::uint8_t joints[] = {
+        0, 0, 0, 0,
+        0, 1, 0, 0,
+        1, 0, 0, 0,
+        1, 0, 0, 0,
+    };
+    const float weights[] = {
+        1.0f, 0.0f, 0.0f, 0.0f,
+        0.5f, 0.5f, 0.0f, 0.0f,
+        1.0f, 0.0f, 0.0f, 0.0f,
+        1.0f, 0.0f, 0.0f, 0.0f,
+    };
+    const float ibms[] = {
+        1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1,
+        1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, 0,  0, -1, 0, 1,
+    };
+    const int aJoints = addAcc(addView(joints, sizeof(joints)), 5121, 4, "VEC4");
+    const int aWeights = addAcc(addView(weights, sizeof(weights)), 5126, 4, "VEC4");
+    const int aIbm = addAcc(addView(ibms, sizeof(ibms)), 5126, 2, "MAT4");
+    attrs += ",\"JOINTS_0\":" + std::to_string(aJoints) + ",\"WEIGHTS_0\":" + std::to_string(aWeights);
+    skinsJson = ",\"skins\":[{\"joints\":[1,2],\"inverseBindMatrices\":" + std::to_string(aIbm) + "}]";
+    nodesJson = "[{\"name\":\"Hero\",\"mesh\":0,\"skin\":0},{\"name\":\"Root\",\"children\":[2]},{\"name\":\"Tip\",\"translation\":[0,1,0]}]";
+    rootsJson = "[0,1]";
+    animTargetNode = 2;
+  } else {
+    nodesJson = "[{\"name\":\"Crystal\",\"mesh\":0}]";
+    rootsJson = "[0]";
+    animTargetNode = 0;
+  }
+
+  const float times[] = {0.0f, 1.0f};
+  const float transOut[] = {0.0f, 1.0f, 0.0f,  2.0f, 1.0f, 0.0f};
+  const int aTime = addAcc(addView(times, sizeof(times)), 5126, 2, "SCALAR");
+  const int aOut = addAcc(addView(transOut, sizeof(transOut)), 5126, 2, "VEC3");
+  const std::string animsJson =
+      ",\"animations\":[{\"name\":\"Wave\",\"samplers\":[{\"input\":" + std::to_string(aTime) +
+      ",\"interpolation\":\"LINEAR\",\"output\":" + std::to_string(aOut) +
+      "}],\"channels\":[{\"sampler\":0,\"target\":{\"node\":" + std::to_string(animTargetNode) +
+      ",\"path\":\"translation\"}}]}]";
+
+  return "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":" + rootsJson +
+         "}],\"nodes\":" + nodesJson + ",\"meshes\":[{\"primitives\":[{\"attributes\":{" + attrs +
+         "},\"indices\":" + std::to_string(aIdx) + ",\"mode\":4}]}]" + skinsJson + animsJson +
+         ",\"accessors\":[" + accessors + "],\"bufferViews\":[" + views +
+         "],\"buffers\":[{\"byteLength\":" + std::to_string(buf.size()) +
+         ",\"uri\":\"data:application/octet-stream;base64," + gltf_test::base64(buf) + "\"}]}";
+}
+
+}  // namespace
+
+TEST_CASE("Rigged glTF exports .askin/.aanim and preserves skin weights across handedness split",
+          "[gltf_importer][animation]") {
+  const fs::path dir = gltf_test::freshDirectory("skinned_handedness_split");
+  const fs::path input = dir / "rigged.gltf";
+  std::ofstream(input, std::ios::binary) << buildAnimatedGltfJson(/*skinned=*/true, /*mirroredUvSplit=*/true);
+
+  const fs::path outDir = dir / "out";
+  const auto res = importGltf(input, dir, outDir, "hero", testImportRoot());
+  REQUIRE(res.isOk());
+  CHECK(res.value().skinnedMeshCount == 1);
+  CHECK(res.value().animationClipCount == 1);
+  CHECK(res.value().splitVertices == 2);
+
+  const fs::path skinPath = outDir / "hero_mesh_0_0.amesh.askin";
+  const fs::path meshAnimPath = outDir / "hero_mesh_0_0.amesh.aanim";
+  const fs::path sceneAnimPath = outDir / "hero.aanim";
+  REQUIRE(fs::is_regular_file(skinPath));
+  REQUIRE(fs::is_regular_file(meshAnimPath));
+  REQUIRE(fs::is_regular_file(sceneAnimPath));
+
+  const auto skinDecoded = atlantis::asset_system::decodeSkinArtifact(gltf_test::readBytes(skinPath));
+  REQUIRE(skinDecoded.isOk());
+  REQUIRE(skinDecoded.value().joints.size() == 2);
+  CHECK(skinDecoded.value().joints[0].name == "Root");
+  CHECK(skinDecoded.value().joints[0].parentIndex == -1);
+  CHECK(skinDecoded.value().joints[1].name == "Tip");
+  CHECK(skinDecoded.value().joints[1].parentIndex == 0);
+  // 4 original vertices + 2 duplicated vertices (copies of 0 and 2) = 6 influences.
+  REQUIRE(skinDecoded.value().vertices.size() == 6);
+  CHECK(skinDecoded.value().vertices[4].joints[0] == skinDecoded.value().vertices[0].joints[0]);
+  CHECK(skinDecoded.value().vertices[4].weights[0] == Catch::Approx(skinDecoded.value().vertices[0].weights[0]));
+  CHECK(skinDecoded.value().vertices[5].joints[0] == skinDecoded.value().vertices[2].joints[0]);
+  CHECK(skinDecoded.value().vertices[5].weights[0] == Catch::Approx(skinDecoded.value().vertices[2].weights[0]));
+
+  const auto animDecoded = atlantis::asset_system::decodeAnimationArtifact(gltf_test::readBytes(meshAnimPath));
+  REQUIRE(animDecoded.isOk());
+  REQUIRE(animDecoded.value().clips.size() == 1);
+  CHECK(animDecoded.value().clips[0].name == "Wave");
+  REQUIRE(animDecoded.value().clips[0].channels.size() == 1);
+  CHECK(animDecoded.value().clips[0].channels[0].targetKind == atlantis::asset_system::AnimationTargetKind::SkinJoint);
+  CHECK(animDecoded.value().clips[0].channels[0].targetJointIndex == 1);
+}
+
+TEST_CASE("Rigid animated glTF exports .aanim without .askin", "[gltf_importer][animation]") {
+  const fs::path dir = gltf_test::freshDirectory("rigid_scene_anim");
+  const fs::path input = dir / "rigid.gltf";
+  std::ofstream(input, std::ios::binary) << buildAnimatedGltfJson(/*skinned=*/false, /*mirroredUvSplit=*/false);
+
+  const fs::path outDir = dir / "out";
+  const auto res = importGltf(input, dir, outDir, "prop", testImportRoot());
+  REQUIRE(res.isOk());
+  CHECK(res.value().skinnedMeshCount == 0);
+  CHECK(res.value().animationClipCount == 1);
+  CHECK_FALSE(fs::exists(outDir / "prop_mesh_0_0.amesh.askin"));
+  REQUIRE(fs::is_regular_file(outDir / "prop_mesh_0_0.amesh.aanim"));
+  REQUIRE(fs::is_regular_file(outDir / "prop.aanim"));
+
+  const auto animDecoded = atlantis::asset_system::decodeAnimationArtifact(
+      gltf_test::readBytes(outDir / "prop_mesh_0_0.amesh.aanim"));
+  REQUIRE(animDecoded.isOk());
+  REQUIRE(animDecoded.value().clips.size() == 1);
+  REQUIRE(animDecoded.value().clips[0].channels.size() == 1);
+  CHECK(animDecoded.value().clips[0].channels[0].targetKind == atlantis::asset_system::AnimationTargetKind::SceneNode);
+  CHECK(animDecoded.value().clips[0].channels[0].targetNodeName == "Crystal");
 }
