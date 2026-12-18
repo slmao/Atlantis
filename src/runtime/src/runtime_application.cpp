@@ -1062,6 +1062,7 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
   sceneGuid_ = outcome.sceneGuid;
   assetCatalogPath_ = config.assetCatalogPath;  // Plan 0065 P4: a reload resolves through it
   environmentData_ = std::move(loadedEnvironment);
+  animationHost_.loadForScene(assetCatalogPath_, meshResourceMap_);
 
   // Plan 0044 P9 (ruling O2): a scene whose active camera turns bloom on
   // needs the bloom Pipelines; without them, fail by name rather than
@@ -1337,6 +1338,7 @@ void RuntimeApplication::performPendingSceneReload() {
   const auto unreferenced = [](const auto& kept) {
     return [&kept](const auto& entry) { return !kept.contains(entry.first); };
   };
+  animationHost_.clear();
   std::erase_if(meshResourceMap_, unreferenced(meshes));
   std::erase_if(pickGeometry_, unreferenced(meshes));
   std::erase_if(materialDataMap_, unreferenced(materials));
@@ -1348,6 +1350,7 @@ void RuntimeApplication::performPendingSceneReload() {
   for (auto& [id, geometry] : outcome.newPickGeometry) pickGeometry_.emplace(id, std::move(geometry));
   for (auto& [id, material] : outcome.newMaterials) materialDataMap_.emplace(id, std::move(material));
   for (auto& [id, texture] : outcome.newTextures) textureDataMap_.emplace(id, std::move(texture));
+  animationHost_.loadForScene(assetCatalogPath_, meshResourceMap_);
 
   if (newEnvironment) {
     environmentData_.reset();
@@ -2110,7 +2113,7 @@ void RuntimeApplication::runFrame() {
       }
 
       DrawItem item;
-      item.mesh = &meshResourceMap_.at(renderable.renderable.meshAsset);
+      item.mesh = &resolveMeshForEntity(renderable.entity, renderable.renderable.meshAsset);
       item.material = resolvedMaterial;
       item.objectToWorld = renderable.worldMatrix;
       if constexpr (selectReceiver) item.planarReceiver = isPlanarReceiver(renderable);
@@ -3321,6 +3324,7 @@ RuntimeExitReason RuntimeApplication::shutdown() {
   samplerResourceMap_.clear();
   sampledTextureResourceMap_.clear();
   cameraBuffer_.reset();
+  animationHost_.clear();
   meshResourceMap_.clear();
   // Plan 0028 Human-Approved Implementation Deviation: must release after
   // Mesh/Material resources and before Device, matching this member's own
@@ -3337,6 +3341,40 @@ RuntimeExitReason RuntimeApplication::shutdown() {
   lastExitReason_ =
       hadFailure ? RuntimeExitReason::UnrecoverableRuntimeError : RuntimeExitReason::Success;
   return lastExitReason_;
+}
+
+std::uint32_t RuntimeApplication::animationClipCount(const atlantis::asset_system::EntityGuid& entityGuid) const noexcept {
+  if (!scene_) return 0u;
+  return animationHost_.clipCountForEntity(*scene_, entityGuid);
+}
+
+std::optional<RuntimeAnimationClipInfo> RuntimeApplication::animationClipInfo(
+    const atlantis::asset_system::EntityGuid& entityGuid, std::uint32_t clipIndex) const {
+  if (!scene_) return std::nullopt;
+  return animationHost_.clipInfoForEntity(*scene_, entityGuid, clipIndex);
+}
+
+bool RuntimeApplication::playAnimation(const atlantis::asset_system::EntityGuid& entityGuid, std::string_view clipName,
+                                       bool loop, float speed, float blendDurationSeconds) {
+  if (!scene_ || !device_ || !renderPipeline_) return false;
+  return animationHost_.playAnimation(*scene_, *device_, renderPipeline_->shaders().minimalMesh.layout, entityGuid,
+                                      clipName, loop, speed, blendDurationSeconds);
+}
+
+bool RuntimeApplication::stopAnimation(const atlantis::asset_system::EntityGuid& entityGuid) noexcept {
+  if (!scene_) return false;
+  return animationHost_.stopAnimation(*scene_, entityGuid);
+}
+
+void RuntimeApplication::stepAnimations(float deltaSeconds) {
+  if (!scene_) return;
+  animationHost_.stepAnimations(*scene_, deltaSeconds);
+}
+
+std::optional<RuntimeAnimationState> RuntimeApplication::animationState(
+    const atlantis::asset_system::EntityGuid& entityGuid) const noexcept {
+  if (!scene_) return std::nullopt;
+  return animationHost_.animationStateForEntity(*scene_, entityGuid);
 }
 
 }  // namespace atlantis::runtime

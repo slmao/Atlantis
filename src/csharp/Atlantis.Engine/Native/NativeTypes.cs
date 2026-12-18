@@ -94,3 +94,40 @@ internal struct NativeRuntimeConfig
     public byte EnableValidationLayers;
     public nint SessionFilePath;
 }
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativeAnimationClipInfo
+{
+    public uint StructSize;
+    public fixed byte Name[128];
+    public float DurationSeconds;
+    public byte IsSkinned;
+    public byte Reserved0;
+    public byte Reserved1;
+    public byte Reserved2;
+    public uint JointCount;
+
+    public string GetName()
+    {
+        fixed (byte* ptr = Name)
+        {
+            int len = 0;
+            while (len < 128 && ptr[len] != 0) len++;
+            return System.Text.Encoding.UTF8.GetString(ptr, len);
+        }
+    }
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeAnimationState
+{
+    public uint StructSize;
+    public byte Playing;
+    public byte Looping;
+    public byte Reserved0;
+    public byte Reserved1;
+    public uint ClipIndex;
+    public float TimeSeconds;
+    public float DurationSeconds;
+    public float Speed;
+}

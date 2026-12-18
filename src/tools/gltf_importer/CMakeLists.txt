@@ -4,6 +4,7 @@
 # PUBLIC; cgltf PRIVATE -- no public header includes cgltf.h (enforced by
 # the include-scan test in tests/tools/gltf_importer/).
 add_library(atlantis_gltf_importer_lib STATIC
+  animation_import.cpp
   import_command.cpp
   material_conversion.cpp
   material_import.cpp

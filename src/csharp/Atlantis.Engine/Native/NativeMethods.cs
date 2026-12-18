@@ -10,7 +10,7 @@ internal static unsafe partial class NativeMethods
 {
     internal const string LibraryName = "atlantis_runtime_capi";
     internal const uint ExpectedAbiMajor = 1u;
-    internal const uint ExpectedAbiMinor = 1u;
+    internal const uint ExpectedAbiMinor = 2u;
 
     private static readonly object s_resolverLock = new();
     private static bool s_resolverRegistered;
@@ -112,4 +112,25 @@ internal static unsafe partial class NativeMethods
 
     [LibraryImport(LibraryName)]
     internal static partial int atlantis_rt_inject_key(nint runtime, ushort key, byte down);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_get_animation_clip_count(nint runtime, in NativeGuid guid, out uint count);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_get_animation_clip_info(nint runtime, in NativeGuid guid, uint clipIndex,
+                                                                    ref NativeAnimationClipInfo info);
+
+    [LibraryImport(LibraryName, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int atlantis_rt_play_animation(nint runtime, in NativeGuid guid, string clipName,
+                                                           byte loop, float speed, float blendDurationSeconds);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_stop_animation(nint runtime, in NativeGuid guid);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_step_animations(nint runtime, float deltaSeconds);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_get_animation_state(nint runtime, in NativeGuid guid,
+                                                                ref NativeAnimationState state);
 }

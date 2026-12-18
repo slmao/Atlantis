@@ -102,7 +102,7 @@ if(ATLANTIS_CSHARP_ENABLED)
     set_tests_properties("csharp: component probe ${_clower}" PROPERTIES LABELS csharp RUN_SERIAL TRUE TIMEOUT 300)
   endforeach()
 
-  foreach(suite IN ITEMS fixed-step game-module actions-replay components-physics)
+  foreach(suite IN ITEMS fixed-step game-module actions-replay components-physics animation-headless)
     add_test(NAME "csharp: engine ${suite}"
       COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" ${suite})
     set_tests_properties("csharp: engine ${suite}" PROPERTIES LABELS csharp TIMEOUT 300)
@@ -118,7 +118,7 @@ if(ATLANTIS_CSHARP_ENABLED)
       COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "$<TARGET_FILE:atlantis_runtime_capi>"
         "${CMAKE_BINARY_DIR}/csharp/$<CONFIG>/Atlantis.Engine.Tests/atlantis_runtime_capi.dll"
-      DEPENDS atlantis_runtime_capi atlantis_csharp_engine_tests atlantis_asset_cooker atlantis_runtime_shaders atlantis_asset_catalog
+      DEPENDS atlantis_runtime_capi atlantis_csharp_engine_tests atlantis_asset_cooker atlantis_gltf_importer atlantis_runtime_shaders atlantis_asset_catalog
               ${ATLANTIS_ibl_studio_TARGET}
       COMMENT "Staging atlantis_runtime_capi.dll for Atlantis.Engine.Tests")
     foreach(suite IN ITEMS live-clean live-exception live-update-exception live-batch-record live-replay-verify)
@@ -140,5 +140,14 @@ if(ATLANTIS_CSHARP_ENABLED)
               --env "${ATLANTIS_ibl_studio_ARTIFACT_PATH}"
               --env-meta "${ATLANTIS_ibl_studio_METADATA_PATH}")
     set_tests_properties("csharp: engine m2a-prototype-live" PROPERTIES LABELS "csharp;gpu" RUN_SERIAL TRUE TIMEOUT 300)
+
+    add_test(NAME "csharp: engine live-animation"
+      COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" live-animation
+              --importer "$<TARGET_FILE:atlantis_gltf_importer>"
+              --cooker "$<TARGET_FILE:atlantis_asset_cooker>"
+              --shader-manifest "${ATLANTIS_SHADER_MANIFEST_PATH}"
+              --env "${ATLANTIS_ibl_studio_ARTIFACT_PATH}"
+              --env-meta "${ATLANTIS_ibl_studio_METADATA_PATH}")
+    set_tests_properties("csharp: engine live-animation" PROPERTIES LABELS "csharp;gpu" RUN_SERIAL TRUE TIMEOUT 300)
   endif()
 endif()

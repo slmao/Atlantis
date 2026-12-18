@@ -467,6 +467,8 @@ Transform/Camera/Renderable-shaped DTOs that never name a
 `atlantis::world::` type, ADR-0053; Spec 0015). Never constructs a GPU
 resource itself.
 
+Since [Spec 0211](../specs/0211-m3-gltf-skeletal-skinning-and-animation.md) and [ADR 0252](../adr/0252-companion-skin-animation-artifacts-and-host-skinning-path.md), Asset System also owns companion `.askin` (v1) and `.aanim` (v1) binary codecs (`animation_artifact.h/.cpp`) and the deterministic CPU pose/clip/cross-fade & 60-byte linear-blend skinning evaluator (`animation_eval.h/.cpp`), Core-only.
+
 Since Spec 0047 it also owns the persistent identity and catalog surface:
 `AssetGuid`/`EntityGuid` (128-bit, with their text and binary codecs and the
 deterministic derivation ADR-0097 defines), `AssetId` as the GUID's 64-bit key
@@ -1398,7 +1400,12 @@ and [ADR 0250](../adr/0250-project-gltf-reimport-reference-diagnostics-and-pe-sc
 `Atlantis.Engine.Generators` embeds compact `atlantis.gameplay_schema/1` JSON in
 `[assembly: AssemblyMetadata("Atlantis.GameplaySchema", ...)]`, and
 `Atlantis.Engine` exposes pure-BCL `GameplaySchemaReader` (`PEReader` +
-`MetadataReader`, zero `Assembly.Load`, zero file locks).
+`MetadataReader`, zero `Assembly.Load`, zero file locks). Since
+[Spec 0211](../specs/0211-m3-gltf-skeletal-skinning-and-animation.md) and
+[ADR 0252](../adr/0252-companion-skin-animation-artifacts-and-host-skinning-path.md),
+`Atlantis.Engine` exposes `IGameContext.Animations` (`IAnimationView` +
+zero-GPU `HeadlessAnimationView` for `ReplayRunner`), with v1.2 P/Invokes
+quarantined under `Native/`.
 
 ---
 
@@ -1985,7 +1992,15 @@ three additive hooks (`applyPendingWorldCommands()`, `requestClose()`, and
 `atlantis_runtime_capi` is additive v1.1 (`1.1.0`) adding atomic batched
 `atlantis_rt_get_entity_transforms()` and `atlantis_rt_set_entity_transforms()`
 (submitting one `7 * count` transaction) with zero changes to
-`Atlantis::RuntimeHost` or `atlantis_runtime.exe`.
+`Atlantis::RuntimeHost` or `atlantis_runtime.exe`. Since
+[Spec 0211](../specs/0211-m3-gltf-skeletal-skinning-and-animation.md) and
+[ADR 0252](../adr/0252-companion-skin-animation-artifacts-and-host-skinning-path.md),
+`Atlantis::RuntimeHost` adds `AnimationHost` (`animation_host.h/.cpp`) loading
+sibling `.askin`/`.aanim` files and updating lazy per-entity host-coherent
+60-byte `renderer::Mesh` vertex buffers plus rigid scene-node transforms (zero
+static-mesh overhead, zero shader changes), and `atlantis_runtime_capi` bumps
+additively to v1.2 (`1.2.0`) with clip query, play/stop/cross-fade, step, and
+state exports.
 
 ---
 
@@ -2058,5 +2073,11 @@ staged `atlantis_gltf_importer` + `atlantis_asset_cooker --kind=cook-manifest`
 with zero CMake, adds `import-gltf [--name <slug>] [--reimport] [--json]`
 preserving stable root and derived child GUIDs across reimports, and adds
 offline `check [--impact <guid|path>] [--json]` backed by
-`Atlantis::ProjectModel`. `atlantis.exe` (`src/cli/`) stays
+`Atlantis::ProjectModel`. Since
+[Spec 0211](../specs/0211-m3-gltf-skeletal-skinning-and-animation.md) and
+[ADR 0252](../adr/0252-companion-skin-animation-artifacts-and-host-skinning-path.md),
+`atlantis_gltf_importer` exports optional companion `.amesh.askin`,
+`.amesh.aanim`, and `<name>.aanim` files from glTF 2.0 `JOINTS_0`/`WEIGHTS_0`,
+`skins`, and `animations` (preserving weights through handedness splits and
+leaving non-animated imports byte-identical). `atlantis.exe` (`src/cli/`) stays
 strictly unchanged as the `atlantis.remote/1` machine client.

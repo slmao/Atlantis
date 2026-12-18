@@ -102,6 +102,8 @@ struct GltfImportSummary {
   std::uint32_t primitivesWithoutMaterial = 0;
   std::uint32_t camerasDropped = 0;
   std::uint32_t overlayNodeLines = 0;  // Plan 0046 Milestone 2: appended by --overlay
+  std::uint32_t skinnedMeshCount = 0;
+  std::uint32_t animationClipCount = 0;
   std::vector<std::string> reportLines;  // import_report.txt body
 };
 

@@ -50,6 +50,7 @@ public interface IInputActions
 public interface IGameContext
 {
     IWorldView World { get; }
+    IAnimationView Animations { get; }
     IInputState Input { get; }
     IInputActions Actions { get; }
     ComponentStore Components { get; }

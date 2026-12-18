@@ -243,6 +243,76 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
             throw new InvalidOperationException($"InjectKey failed ({(NativeResult)rc}): {LastError()}");
     }
 
+    internal uint GetAnimationClipCount(EntityGuid entity)
+    {
+        var guid = NativeGuid.FromEntity(entity);
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_get_animation_clip_count(_handle, in guid, out uint count);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new KeyNotFoundException($"GetAnimationClipCount({entity}) failed ({(NativeResult)rc}): {LastError()}");
+        return count;
+    }
+
+    internal AnimationClipInfo GetAnimationClipInfo(EntityGuid entity, uint clipIndex)
+    {
+        var guid = NativeGuid.FromEntity(entity);
+        var info = new NativeAnimationClipInfo { StructSize = (uint)sizeof(NativeAnimationClipInfo) };
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_get_animation_clip_info(_handle, in guid, clipIndex, ref info);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new KeyNotFoundException($"GetAnimationClipInfo({entity}, {clipIndex}) failed ({(NativeResult)rc}): {LastError()}");
+        return new AnimationClipInfo(info.GetName(), info.DurationSeconds, info.IsSkinned != 0, info.JointCount);
+    }
+
+    internal void PlayAnimation(EntityGuid entity, string clipName, bool loop, float speed, float blendDurationSeconds)
+    {
+        var guid = NativeGuid.FromEntity(entity);
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_play_animation(_handle, in guid, clipName, loop ? (byte)1 : (byte)0, speed, blendDurationSeconds);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"PlayAnimation({entity}, '{clipName}') failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal void StopAnimation(EntityGuid entity)
+    {
+        var guid = NativeGuid.FromEntity(entity);
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_stop_animation(_handle, in guid);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"StopAnimation({entity}) failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal void StepAnimations(float deltaSeconds)
+    {
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_step_animations(_handle, deltaSeconds);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"StepAnimations({deltaSeconds}) failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal AnimationState GetAnimationState(EntityGuid entity)
+    {
+        var guid = NativeGuid.FromEntity(entity);
+        var state = new NativeAnimationState { StructSize = (uint)sizeof(NativeAnimationState) };
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_get_animation_state(_handle, in guid, ref state);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new KeyNotFoundException($"GetAnimationState({entity}) failed ({(NativeResult)rc}): {LastError()}");
+        return new AnimationState(state.Playing != 0, state.Looping != 0, state.ClipIndex, state.TimeSeconds, state.DurationSeconds, state.Speed);
+    }
+
     public void Dispose()
     {
         if (_handle == nint.Zero) return;

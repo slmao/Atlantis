@@ -1719,7 +1719,7 @@ std::vector<DrawItem> RuntimeApplication::assembleCaptureDrawItems(
         resolvedMaterial = it->second.get();
       }
       DrawItem item;
-      item.mesh = &meshResourceMap_.at(renderable.renderable.meshAsset);
+      item.mesh = &resolveMeshForEntity(renderable.entity, renderable.renderable.meshAsset);
       if constexpr (selectReceiver) item.planarReceiver = isPlanarReceiver(renderable);
       item.material = resolvedMaterial;
       item.objectToWorld = renderable.worldMatrix;

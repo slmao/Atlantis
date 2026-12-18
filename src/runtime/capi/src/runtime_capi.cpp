@@ -11,6 +11,7 @@
 #include <atlantis/runtime/runtime_control_host.h>
 #include <atlantis/schema.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -30,6 +31,9 @@
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
 #endif
 #include <windows.h>
 #endif
@@ -749,6 +753,136 @@ int32_t atlantis_rt_inject_key(AtlantisRuntime* rt, uint16_t key, uint8_t down) 
   if (key >= kMaxKeyBits) return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "key ordinal out of range");
   rt->input.recordKey(key, down != 0u);
   return ATLANTIS_RESULT_OK;
+}
+
+int32_t atlantis_rt_get_animation_clip_count(const AtlantisRuntime* rt, const AtlantisGuid* guid, uint32_t* out_count) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (out_count == nullptr) return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "out_count is null");
+    auto entity = parseGuidArg(guid);
+    if (entity.isErr()) return entity.error();
+    if (!rt->connection->findEntity(entity.value())) return failWith(ATLANTIS_RESULT_NOT_FOUND, "entity not found");
+    *out_count = rt->app->animationClipCount(entity.value());
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_get_animation_clip_count");
+  }
+}
+
+int32_t atlantis_rt_get_animation_clip_info(const AtlantisRuntime* rt, const AtlantisGuid* guid, uint32_t clip_index,
+                                            AtlantisAnimationClipInfo* out_info) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (out_info == nullptr || out_info->struct_size != sizeof(AtlantisAnimationClipInfo)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "out_info is null or struct_size mismatch");
+    }
+    auto entity = parseGuidArg(guid);
+    if (entity.isErr()) return entity.error();
+    if (!rt->connection->findEntity(entity.value())) return failWith(ATLANTIS_RESULT_NOT_FOUND, "entity not found");
+    const auto info = rt->app->animationClipInfo(entity.value(), clip_index);
+    if (!info.has_value()) return failWith(ATLANTIS_RESULT_NOT_FOUND, "animation clip index not found");
+    std::memset(out_info->name, 0, sizeof(out_info->name));
+    const std::size_t copyLen = std::min(info->name.size(), sizeof(out_info->name) - 1u);
+    std::memcpy(out_info->name, info->name.data(), copyLen);
+    out_info->duration_seconds = info->durationSeconds;
+    out_info->is_skinned = info->isSkinned ? 1u : 0u;
+    out_info->reserved[0] = 0;
+    out_info->reserved[1] = 0;
+    out_info->reserved[2] = 0;
+    out_info->joint_count = info->jointCount;
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_get_animation_clip_info");
+  }
+}
+
+int32_t atlantis_rt_play_animation(AtlantisRuntime* rt, const AtlantisGuid* guid, const char* clip_name_utf8,
+                                   uint8_t loop, float speed, float blend_duration_seconds) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (!isNonEmpty(clip_name_utf8) || !std::isfinite(speed) || !std::isfinite(blend_duration_seconds) ||
+        blend_duration_seconds < 0.0f) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "invalid animation clip_name, speed, or blend_duration");
+    }
+    auto entity = parseGuidArg(guid);
+    if (entity.isErr()) return entity.error();
+    if (!rt->connection->findEntity(entity.value())) return failWith(ATLANTIS_RESULT_NOT_FOUND, "entity not found");
+    if (!rt->app->playAnimation(entity.value(), clip_name_utf8, loop != 0u, speed, blend_duration_seconds)) {
+      return failWith(ATLANTIS_RESULT_NOT_FOUND, "animation clip not found on entity");
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_play_animation");
+  }
+}
+
+int32_t atlantis_rt_stop_animation(AtlantisRuntime* rt, const AtlantisGuid* guid) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    auto entity = parseGuidArg(guid);
+    if (entity.isErr()) return entity.error();
+    if (!rt->connection->findEntity(entity.value())) return failWith(ATLANTIS_RESULT_NOT_FOUND, "entity not found");
+    (void)rt->app->stopAnimation(entity.value());
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_stop_animation");
+  }
+}
+
+int32_t atlantis_rt_step_animations(AtlantisRuntime* rt, float delta_seconds) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (!std::isfinite(delta_seconds) || delta_seconds < 0.0f) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "delta_seconds must be finite and >= 0");
+    }
+    rt->app->stepAnimations(delta_seconds);
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_step_animations");
+  }
+}
+
+int32_t atlantis_rt_get_animation_state(const AtlantisRuntime* rt, const AtlantisGuid* guid,
+                                        AtlantisAnimationState* out_state) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (out_state == nullptr || out_state->struct_size != sizeof(AtlantisAnimationState)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "out_state is null or struct_size mismatch");
+    }
+    auto entity = parseGuidArg(guid);
+    if (entity.isErr()) return entity.error();
+    if (!rt->connection->findEntity(entity.value())) return failWith(ATLANTIS_RESULT_NOT_FOUND, "entity not found");
+    const auto state = rt->app->animationState(entity.value());
+    out_state->playing = (state && state->playing) ? 1u : 0u;
+    out_state->looping = (state && state->looping) ? 1u : 0u;
+    out_state->reserved[0] = 0;
+    out_state->reserved[1] = 0;
+    out_state->clip_index = state ? state->clipIndex : 0u;
+    out_state->time_seconds = state ? state->timeSeconds : 0.0f;
+    out_state->duration_seconds = state ? state->durationSeconds : 0.0f;
+    out_state->speed = state ? state->speed : 1.0f;
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_get_animation_state");
+  }
 }
 
 }  // extern "C"

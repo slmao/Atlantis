@@ -1,0 +1,52 @@
+#pragma once
+
+#include <atlantis/asset_system/animation_artifact.h>
+
+#include <array>
+#include <cstddef>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace atlantis::asset_system {
+
+// Pure deterministic CPU pose sampling, cross-fade, and 60-byte linear-blend skinning (Spec 0211 R1).
+struct JointPoseTrs {
+  std::array<float, 3> translation{0.0f, 0.0f, 0.0f};
+  std::array<float, 4> rotation{0.0f, 0.0f, 0.0f, 1.0f};
+  std::array<float, 3> scale{1.0f, 1.0f, 1.0f};
+};
+
+struct NodePoseSample {
+  std::string nodeName;
+  bool hasTranslation = false;
+  bool hasRotation = false;
+  bool hasScale = false;
+  JointPoseTrs trs;
+};
+
+[[nodiscard]] float wrapAnimationTime(float timeSeconds, float durationSeconds, bool looping) noexcept;
+
+void initializeBindPose(const SkinAssetData& skin, std::vector<JointPoseTrs>& outPose);
+
+void sampleSkinClip(const AnimationClip& clip, float timeSeconds, bool looping, std::vector<JointPoseTrs>& inOutPose);
+
+void blendSkinPoses(std::span<const JointPoseTrs> fromPose, std::span<const JointPoseTrs> toPose, float alpha,
+                    std::vector<JointPoseTrs>& outPose);
+
+void computeSkinMatrices(const SkinAssetData& skin, std::span<const JointPoseTrs> localPose,
+                         std::vector<std::array<float, 16>>& scratchGlobals,
+                         std::vector<std::array<float, 16>>& outSkinMatrices);
+
+// Transforms 60-byte .amesh vertices (pos/normal/tangent.xyz) into caller-owned outVertexBytes60 with zero allocations.
+[[nodiscard]] bool evaluateLinearBlendSkinning(std::span<const std::byte> bindVertexBytes60, const SkinAssetData& skin,
+                                               std::span<const std::array<float, 16>> skinMatrices,
+                                               std::span<std::byte> outVertexBytes60) noexcept;
+
+void sampleSceneNodeClip(const AnimationClip& clip, float timeSeconds, bool looping,
+                         std::vector<NodePoseSample>& outNodes);
+
+// Converts xyzw quaternion into Atlantis ADR-0050 Euler radians (Ry * Rx * Rz).
+[[nodiscard]] std::array<float, 3> quaternionToEulerYxz(const std::array<float, 4>& xyzw) noexcept;
+
+}  // namespace atlantis::asset_system
