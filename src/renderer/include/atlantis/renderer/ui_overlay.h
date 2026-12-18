@@ -86,6 +86,16 @@ struct UiOverlayResources {
   bool linearizeVertexColors = false;
 };
 
+// Borrowed host resources for in-game 2D HUD alpha-blended directly onto the scene (Spec 0213 R1).
+struct HudOverlayResources {
+  atlantis::rhi::Pipeline& pipeline;
+  atlantis::rhi::Buffer& vertexBuffer;
+  atlantis::rhi::Buffer& indexBuffer;
+  const atlantis::rhi::SampledTexture& fontAtlas;
+  const atlantis::rhi::Sampler& fontSampler;
+  bool linearizeVertexColors = false;
+};
+
 [[nodiscard]] std::size_t uiVertexBytes(const UiDrawList& list) noexcept;
 [[nodiscard]] std::size_t uiIndexBytes(const UiDrawList& list) noexcept;
 

@@ -72,6 +72,7 @@ add_executable(atlantis_runtime_tests
   editor_camera_convention_tests.cpp
   # Plan 0062 M3 (ADR-0123 D2): the pick services, GPU-free.
   scene_picking_tests.cpp
+  hud_audio_tests.cpp
 )
 target_compile_definitions(atlantis_runtime_tests PRIVATE
   ATLANTIS_REBUILD_TEST_CMAKE="${CMAKE_COMMAND}"

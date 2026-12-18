@@ -206,12 +206,12 @@ public sealed class InputReplayReader
 // Zero-GPU deterministic headless replay runner for fast unit and CI replay verification (Spec 0207 R4).
 public static class ReplayRunner
 {
-    public static ulong RunHeadless(IGameModule module, IWorldView world, InputReplay replay, InputActionMap? actions = null, ComponentStore? components = null, IAnimationView? animations = null)
+    public static ulong RunHeadless(IGameModule module, IWorldView world, InputReplay replay, InputActionMap? actions = null, ComponentStore? components = null, IAnimationView? animations = null, IHudView? hud = null, IAudioView? audio = null)
     {
         var input = new SnapshotInputState();
         IInputActions actionEval = (actions ?? new InputActionMap()).CreateEvaluator(input);
         var playback = new InputReplayReader(replay);
-        var ctx = new HeadlessContext(world, animations ?? new HeadlessAnimationView(), input, actionEval, components ?? new ComponentStore(), replay.FixedDeltaTime);
+        var ctx = new HeadlessContext(world, animations ?? new HeadlessAnimationView(), hud ?? new HeadlessHudView(), audio ?? new HeadlessAudioView(), input, actionEval, components ?? new ComponentStore(), replay.FixedDeltaTime);
 
         module.OnStart(ctx);
         try
@@ -249,10 +249,12 @@ public static class ReplayRunner
     private sealed class HeadlessContext : IGameContext
     {
         private readonly float _fixedDt;
-        public HeadlessContext(IWorldView world, IAnimationView animations, IInputState input, IInputActions actions, ComponentStore components, float fixedDt)
+        public HeadlessContext(IWorldView world, IAnimationView animations, IHudView hud, IAudioView audio, IInputState input, IInputActions actions, ComponentStore components, float fixedDt)
         {
             World = world;
             Animations = animations;
+            Hud = hud;
+            Audio = audio;
             Input = input;
             Actions = actions;
             Components = components;
@@ -260,6 +262,8 @@ public static class ReplayRunner
         }
         public IWorldView World { get; }
         public IAnimationView Animations { get; }
+        public IHudView Hud { get; }
+        public IAudioView Audio { get; }
         public IInputState Input { get; }
         public IInputActions Actions { get; }
         public ComponentStore Components { get; }

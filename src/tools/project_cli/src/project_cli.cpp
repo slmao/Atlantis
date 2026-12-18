@@ -1183,6 +1183,15 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
       err << "atlantis_project: failed to copy atlantis.project.json\n";
       return kExitCommandFailed;
     }
+    const fs::path srcAudio = ctx.projectRoot / "assets" / "audio";
+    if (fs::is_directory(srcAudio, ec)) {
+      fs::copy(srcAudio, dstAssets / "audio",
+               fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
+      if (ec) {
+        err << "atlantis_project: failed to copy project assets/audio/\n";
+        return kExitCommandFailed;
+      }
+    }
 
     std::ostringstream pkgJson;
     pkgJson << "{\n"

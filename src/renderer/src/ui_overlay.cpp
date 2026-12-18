@@ -102,4 +102,59 @@ void Renderer::drawOverlay(atlantis::rhi::CommandList& commandList, atlantis::rh
   atlantis::render_graph::execute(compiled.value(), bindings, commandList);
 }
 
+void Renderer::drawHudOverlay(atlantis::rhi::CommandList& commandList, atlantis::rhi::RenderTarget& target,
+                              atlantis::rhi::ResourceState incomingState, atlantis::rhi::ResourceState finalState,
+                              const UiDrawList& list, const HudOverlayResources& resources) {
+  ATLANTIS_CHECK_MSG(resources.vertexBuffer.purpose() == atlantis::rhi::BufferPurpose::Vertex &&
+                         resources.indexBuffer.purpose() == atlantis::rhi::BufferPurpose::Index &&
+                         resources.indexBuffer.indexType() == atlantis::rhi::IndexType::Uint32,
+                     "drawHudOverlay(): wrong vertex/index buffer purpose or index type");
+  ATLANTIS_CHECK_MSG(resources.vertexBuffer.sizeBytes() >= uiVertexBytes(list) &&
+                         resources.indexBuffer.sizeBytes() >= uiIndexBytes(list),
+                     "drawHudOverlay(): vertex/index buffers smaller than HUD draw list");
+  if (!list.vertices.empty()) {
+    std::memcpy(resources.vertexBuffer.mappedData(), list.vertices.data(), uiVertexBytes(list));
+  }
+  if (!list.indices.empty()) {
+    std::memcpy(resources.indexBuffer.mappedData(), list.indices.data(), uiIndexBytes(list));
+  }
+
+  const atlantis::rhi::Extent2D extent = target.extent();
+  const float displayWidth = static_cast<float>(list.display.width != 0 ? list.display.width : extent.width);
+  const float displayHeight = static_cast<float>(list.display.height != 0 ? list.display.height : extent.height);
+  const float scaleX = displayWidth > 0.0f ? 2.0f / displayWidth : 0.0f;
+  const float scaleY = displayHeight > 0.0f ? 2.0f / displayHeight : 0.0f;
+
+  atlantis::render_graph::RenderGraphBuilder builder;
+  const auto targetResource = builder.declareResource("hud-target");
+  const auto pass = builder.declarePass("hud_overlay");
+  builder.writes(pass, targetResource, atlantis::rhi::ResourceState::ColorAttachmentOutput);
+  builder.setExecute(pass, [&list, &resources, scaleX, scaleY](atlantis::rhi::CommandList& cmd) {
+    if (list.commands.empty()) return;
+    cmd.bindPipeline(resources.pipeline);
+    cmd.bindVertexBuffer(resources.vertexBuffer);
+    cmd.bindIndexBuffer(resources.indexBuffer);
+    cmd.bindTexture(kUiOverlayFontAtlasBinding, resources.fontAtlas, resources.fontSampler);
+    cmd.bindTexture(kUiOverlayViewportBinding, resources.fontAtlas, resources.fontSampler);
+    for (const UiDrawCommand& command : list.commands) {
+      if (command.indexCount == 0 || command.clip.extent.width == 0 || command.clip.extent.height == 0) continue;
+      ATLANTIS_CHECK(static_cast<std::size_t>(command.firstIndex) + command.indexCount <= list.indices.size());
+      const UiOverlayPushConstants payload{scaleX, scaleY, resources.linearizeVertexColors ? 1u : 0u, 0u};
+      cmd.setScissor(command.clip);
+      cmd.pushConstant(&payload, sizeof(payload));
+      cmd.drawIndexed(command.indexCount, command.firstIndex, command.vertexOffset);
+    }
+  });
+
+  auto compiled = builder.compile();
+  ATLANTIS_CHECK_MSG(compiled.isOk(), "hud_overlay one-pass graph must compile");
+  const std::vector<atlantis::render_graph::ResourceBinding> bindings{
+      {.resource = compiled.value().resourceAt(0),
+       .target = &target,
+       .incomingState = incomingState,
+       .finalState = finalState,
+       .load = atlantis::rhi::AttachmentLoad::Load}};
+  atlantis::render_graph::execute(compiled.value(), bindings, commandList);
+}
+
 }  // namespace atlantis::renderer

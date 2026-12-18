@@ -115,8 +115,10 @@ public static class GameHost
         IInputActions actions = actionMap.CreateEvaluator(input);
         var world = new LiveWorldView(bridge);
         var animations = new LiveAnimationView(bridge);
+        var hud = new LiveHudView(bridge);
+        var audio = new LiveAudioView(bridge);
         var components = new ComponentStore();
-        var context = new LiveGameContext(bridge, world, animations, input, actions, components, loop);
+        var context = new LiveGameContext(bridge, world, animations, hud, audio, input, actions, components, loop);
         InputReplayWriter? replayWriter = hasRecord ? new InputReplayWriter(options.SceneGuid, loop.FixedDeltaTime) : null;
 
         int exitCode = ExitOk;
@@ -224,6 +226,7 @@ public static class GameHost
                 if (!bridge.ShouldContinue) break;
                 try
                 {
+                    hud.FlushIfDirty();
                     nativeFrameTicks += bridge.RunFrameTimed();
                 }
                 catch (Exception ex)
@@ -402,16 +405,75 @@ public static class GameHost
         public AnimationState GetState(EntityGuid entity) => _bridge.GetAnimationState(entity);
     }
 
+    private sealed class LiveHudView : IHudView
+    {
+        private readonly NativeRuntimeBridge _bridge;
+        private readonly System.Collections.Generic.List<HudCommand> _commands = new();
+        private bool _dirty;
+
+        public LiveHudView(NativeRuntimeBridge bridge) => _bridge = bridge;
+
+        public uint ViewportWidth => _bridge.GetViewportExtent().Width;
+        public uint ViewportHeight => _bridge.GetViewportExtent().Height;
+
+        public void Clear()
+        {
+            if (_commands.Count > 0) _dirty = true;
+            _commands.Clear();
+            _dirty = true;
+        }
+
+        public void DrawRect(float x, float y, float width, float height, HudColor color)
+        {
+            _commands.Add(new HudCommand(HudCommandKind.FilledRect, x, y, width, height, 1.0f, color));
+            _dirty = true;
+        }
+
+        public void DrawOutline(float x, float y, float width, float height, float thickness, HudColor color)
+        {
+            _commands.Add(new HudCommand(HudCommandKind.OutlineRect, x, y, width, height, thickness, color));
+            _dirty = true;
+        }
+
+        public void DrawText(float x, float y, string text, HudColor color, float scale = 2.0f)
+        {
+            _commands.Add(new HudCommand(HudCommandKind.Text, x, y, 0.0f, 0.0f, scale, color, text ?? string.Empty));
+            _dirty = true;
+        }
+
+        internal void FlushIfDirty()
+        {
+            if (!_dirty) return;
+            _dirty = false;
+            _bridge.SetHudCommands(_commands);
+        }
+    }
+
+    private sealed class LiveAudioView : IAudioView
+    {
+        private readonly NativeRuntimeBridge _bridge;
+        public LiveAudioView(NativeRuntimeBridge bridge) => _bridge = bridge;
+        public AudioClipId LoadWav(string path) => _bridge.LoadAudioWav(path);
+        public void Unload(AudioClipId clip) => _bridge.UnloadAudioClip(clip);
+        public void PlaySfx(AudioClipId clip, float volume = 1.0f, float pitch = 1.0f) => _bridge.PlayAudioSfx(clip, volume, pitch);
+        public void PlayBgm(AudioClipId clip, bool loop = true, float volume = 1.0f) => _bridge.PlayAudioBgm(clip, loop, volume);
+        public void StopBgm() => _bridge.StopAudioBgm();
+        public void SetBusVolume(AudioBus bus, float volume) => _bridge.SetAudioBusVolume(bus, volume);
+        public AudioStatus GetStatus() => _bridge.GetAudioStatus();
+    }
+
     private sealed class LiveGameContext : IGameContext
     {
         private readonly NativeRuntimeBridge _bridge;
         private readonly FixedStepLoop _loop;
 
-        public LiveGameContext(NativeRuntimeBridge bridge, IWorldView world, IAnimationView animations, IInputState input, IInputActions actions, ComponentStore components, FixedStepLoop loop)
+        public LiveGameContext(NativeRuntimeBridge bridge, IWorldView world, IAnimationView animations, IHudView hud, IAudioView audio, IInputState input, IInputActions actions, ComponentStore components, FixedStepLoop loop)
         {
             _bridge = bridge;
             World = world;
             Animations = animations;
+            Hud = hud;
+            Audio = audio;
             Input = input;
             Actions = actions;
             Components = components;
@@ -421,6 +483,8 @@ public static class GameHost
         public bool ExitRequested { get; private set; }
         public IWorldView World { get; }
         public IAnimationView Animations { get; }
+        public IHudView Hud { get; }
+        public IAudioView Audio { get; }
         public IInputState Input { get; }
         public IInputActions Actions { get; }
         public ComponentStore Components { get; }

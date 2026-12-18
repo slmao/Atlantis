@@ -885,4 +885,191 @@ int32_t atlantis_rt_get_animation_state(const AtlantisRuntime* rt, const Atlanti
   }
 }
 
+int32_t atlantis_rt_get_viewport_extent(const AtlantisRuntime* rt, uint32_t* out_width, uint32_t* out_height) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (out_width == nullptr || out_height == nullptr) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "out_width or out_height is null");
+    }
+    const auto ext = rt->app->presentationExtent();
+    *out_width = ext.has_value() ? ext->width : 1280u;
+    *out_height = ext.has_value() ? ext->height : 720u;
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_get_viewport_extent");
+  }
+}
+
+int32_t atlantis_rt_set_hud_commands(AtlantisRuntime* rt, const AtlantisHudCommand* commands, uint32_t count) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (count == 0u) {
+      rt->app->setHudCommands({});
+      return ATLANTIS_RESULT_OK;
+    }
+    if (commands == nullptr) return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "commands pointer is null");
+    if (count > atlantis::runtime::HudHost::kMaxCommands) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "HUD command count exceeds limit");
+    }
+    std::vector<atlantis::runtime::HudCommand> converted;
+    converted.reserve(count);
+    for (uint32_t i = 0; i < count; ++i) {
+      const AtlantisHudCommand& c = commands[i];
+      if (c.struct_size != sizeof(AtlantisHudCommand)) {
+        return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "AtlantisHudCommand struct_size mismatch");
+      }
+      if (c.kind > static_cast<uint32_t>(ATLANTIS_HUD_TEXT) || !std::isfinite(c.x) || !std::isfinite(c.y) ||
+          !std::isfinite(c.w) || !std::isfinite(c.h) || !std::isfinite(c.thickness_or_scale) ||
+          !std::isfinite(c.color[0]) || !std::isfinite(c.color[1]) || !std::isfinite(c.color[2]) ||
+          !std::isfinite(c.color[3])) {
+        return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "HUD command contains invalid kind or non-finite values");
+      }
+      atlantis::runtime::HudCommand out;
+      out.kind = static_cast<atlantis::runtime::HudCommandKind>(c.kind);
+      out.x = c.x;
+      out.y = c.y;
+      out.w = c.w;
+      out.h = c.h;
+      out.thicknessOrScale = c.thickness_or_scale;
+      out.color = {c.color[0], c.color[1], c.color[2], c.color[3]};
+      if (out.kind == atlantis::runtime::HudCommandKind::Text) {
+        std::size_t len = 0;
+        while (len < sizeof(c.text_utf8) && c.text_utf8[len] != '\0') ++len;
+        out.text.assign(c.text_utf8, len);
+      }
+      converted.push_back(std::move(out));
+    }
+    rt->app->setHudCommands(std::move(converted));
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_set_hud_commands");
+  }
+}
+
+int32_t atlantis_rt_audio_load_wav(AtlantisRuntime* rt, const char* path_utf8, uint32_t* out_clip_id) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (!isNonEmpty(path_utf8) || out_clip_id == nullptr) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "path_utf8 or out_clip_id is null/empty");
+    }
+    const auto id = rt->app->loadAudioWav(path_utf8);
+    if (!id.has_value()) return failWith(ATLANTIS_RESULT_NOT_FOUND, "failed loading WAV audio file");
+    *out_clip_id = *id;
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_audio_load_wav");
+  }
+}
+
+int32_t atlantis_rt_audio_unload(AtlantisRuntime* rt, uint32_t clip_id) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (!rt->app->unloadAudioClip(clip_id)) return failWith(ATLANTIS_RESULT_NOT_FOUND, "audio clip not found");
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_audio_unload");
+  }
+}
+
+int32_t atlantis_rt_audio_play_sfx(AtlantisRuntime* rt, uint32_t clip_id, float volume, float pitch) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (!std::isfinite(volume) || !std::isfinite(pitch) || volume < 0.0f || pitch <= 0.0f) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "invalid SFX volume or pitch");
+    }
+    if (!rt->app->playAudioSfx(clip_id, volume, pitch)) return failWith(ATLANTIS_RESULT_NOT_FOUND, "SFX clip not found");
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_audio_play_sfx");
+  }
+}
+
+int32_t atlantis_rt_audio_play_bgm(AtlantisRuntime* rt, uint32_t clip_id, uint8_t loop, float volume) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (!std::isfinite(volume) || volume < 0.0f) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "invalid BGM volume");
+    }
+    if (!rt->app->playAudioBgm(clip_id, loop != 0u, volume)) {
+      return failWith(ATLANTIS_RESULT_NOT_FOUND, "BGM clip not found");
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_audio_play_bgm");
+  }
+}
+
+int32_t atlantis_rt_audio_stop_bgm(AtlantisRuntime* rt) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    rt->app->stopAudioBgm();
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_audio_stop_bgm");
+  }
+}
+
+int32_t atlantis_rt_audio_set_bus_volume(AtlantisRuntime* rt, uint32_t bus, float volume) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (bus > static_cast<uint32_t>(ATLANTIS_AUDIO_BUS_BGM) || !std::isfinite(volume) || volume < 0.0f) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "invalid audio bus or volume");
+    }
+    if (!rt->app->setAudioBusVolume(static_cast<atlantis::runtime::AudioBus>(bus), volume)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "failed setting audio bus volume");
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_audio_set_bus_volume");
+  }
+}
+
+int32_t atlantis_rt_audio_get_status(const AtlantisRuntime* rt, AtlantisAudioStatus* out_status) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (out_status == nullptr || out_status->struct_size != sizeof(AtlantisAudioStatus)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "out_status is null or struct_size mismatch");
+    }
+    const auto st = rt->app->audioStatus();
+    out_status->has_hardware_device = st.hasHardwareDevice ? 1u : 0u;
+    out_status->bgm_playing = st.bgmPlaying ? 1u : 0u;
+    out_status->reserved[0] = 0;
+    out_status->reserved[1] = 0;
+    out_status->active_sfx_voices = st.activeSfxVoices;
+    out_status->master_volume = st.masterVolume;
+    out_status->sfx_volume = st.sfxVolume;
+    out_status->bgm_volume = st.bgmVolume;
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_audio_get_status");
+  }
+}
+
 }  // extern "C"

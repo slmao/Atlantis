@@ -30,7 +30,9 @@
 #include <atlantis/rhi/texture.h>
 #include <atlantis/rhi/types.h>
 #include <atlantis/runtime/animation_host.h>
+#include <atlantis/runtime/audio_host.h>
 #include <atlantis/runtime/bootstrap_config.h>
+#include <atlantis/runtime/hud_host.h>
 #include <atlantis/runtime/environment_realization.h>
 #include <atlantis/runtime/exit_reason.h>
 #include <atlantis/runtime/frame_overlay.h>
@@ -362,6 +364,16 @@ class RuntimeApplication {
   [[nodiscard]] std::optional<RuntimeAnimationState> animationState(
       const atlantis::asset_system::EntityGuid& entityGuid) const noexcept;
 
+  // 2D HUD overlay and Windows SFX/BGM audio controls (Spec 0213 R1-R2).
+  void setHudCommands(std::vector<HudCommand> commands);
+  [[nodiscard]] std::optional<std::uint32_t> loadAudioWav(const std::string& utf8Path);
+  [[nodiscard]] bool unloadAudioClip(std::uint32_t clipId);
+  [[nodiscard]] bool playAudioSfx(std::uint32_t clipId, float volume, float pitch);
+  [[nodiscard]] bool playAudioBgm(std::uint32_t clipId, bool loop, float volume);
+  void stopAudioBgm();
+  [[nodiscard]] bool setAudioBusVolume(AudioBus bus, float volume);
+  [[nodiscard]] RuntimeAudioStatus audioStatus() const noexcept;
+
   // Spec 0056 R4 / ADR-0108 D3, D4 (Plan 0056 P6, P7): attaches a frame
   // overlay -- borrowed; detachOverlay() must run before it is destroyed.
   // Uploads its font atlas once and loads the overlay pass's shaders. While
@@ -544,6 +556,8 @@ class RuntimeApplication {
 
   std::unordered_map<atlantis::asset_system::AssetId, atlantis::renderer::Mesh> meshResourceMap_;
   AnimationHost animationHost_;
+  HudHost hudHost_;
+  AudioHost audioHost_;
   std::unique_ptr<atlantis::rhi::Buffer> cameraBuffer_;
 
   // Plan 0018 Section P10 (Human Review Approval item 1): replaces the
