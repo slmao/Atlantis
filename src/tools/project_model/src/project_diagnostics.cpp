@@ -1,0 +1,315 @@
+#include <atlantis/tools/project_model/project_diagnostics.h>
+
+#include <atlantis/asset_system/asset_catalog.h>
+#include <atlantis/asset_system/asset_catalog_source.h>
+#include <atlantis/asset_system/material_source.h>
+#include <atlantis/asset_system/scene_source.h>
+
+#include <algorithm>
+#include <fstream>
+#include <map>
+#include <set>
+#include <sstream>
+
+namespace atlantis::tools::project_model {
+
+namespace {
+
+namespace fs = std::filesystem;
+namespace as = atlantis::asset_system;
+
+[[nodiscard]] std::optional<std::string> readTextFile(const fs::path& path) {
+  std::ifstream in(path, std::ios::binary);
+  if (!in) return std::nullopt;
+  std::ostringstream ss;
+  ss << in.rdbuf();
+  return ss.str();
+}
+
+[[nodiscard]] std::string jsonEscape(std::string_view text) {
+  std::string out;
+  out.reserve(text.size() + 8);
+  for (char c : text) {
+    switch (c) {
+      case '"': out += "\\\""; break;
+      case '\\': out += "\\\\"; break;
+      case '\n': out += "\\n"; break;
+      case '\r': out += "\\r"; break;
+      case '\t': out += "\\t"; break;
+      default:
+        if (static_cast<unsigned char>(c) < 0x20) out += ' ';
+        else out += c;
+        break;
+    }
+  }
+  return out;
+}
+
+[[nodiscard]] fs::path resolveCatalogEntryFile(
+    const fs::path& projectRoot, const ProjectManifest& manifest, const as::CatalogSourceEntry& entry) {
+  if (entry.root == as::CatalogRoot::Content) return projectRoot / "content" / fs::path(entry.path);
+  return projectRoot / fs::path(manifest.assetsRoot) / fs::path(entry.path);
+}
+
+void writeUsageJson(std::ostringstream& out, const AssetReferenceUsage& u) {
+  out << "{\"ownerPath\":\"" << jsonEscape(u.ownerPath) << "\",\"ownerKind\":\"" << jsonEscape(u.ownerKind)
+      << "\",\"nodeId\":" << u.nodeId << ",\"nodeGuid\":\"" << jsonEscape(u.nodeGuid)
+      << "\",\"field\":\"" << jsonEscape(u.field) << "\",\"targetGuid\":\"" << as::toString(u.targetGuid) << "\"}";
+}
+
+}  // namespace
+
+std::string_view toString(BrokenRefReason reason) noexcept {
+  switch (reason) {
+    case BrokenRefReason::MissingFromCatalog: return "MissingFromCatalog";
+    case BrokenRefReason::SourceDeleted: return "SourceDeleted";
+    case BrokenRefReason::EntrySceneInvalid: return "EntrySceneInvalid";
+    case BrokenRefReason::OwnerParseFailed: return "OwnerParseFailed";
+  }
+  return "Unknown";
+}
+
+atlantis::Result<ProjectReferenceReport, std::string> analyzeProjectReferences(
+    const fs::path& projectRoot,
+    const ProjectManifest& manifest,
+    const std::optional<fs::path>& cookedCatalogPath) {
+  using R = atlantis::Result<ProjectReferenceReport, std::string>;
+
+  const fs::path catalogPath = projectRoot / fs::path(manifest.catalogSource);
+  const auto catalogText = readTextFile(catalogPath);
+  if (!catalogText.has_value()) {
+    return R::Err("cannot read catalog source: " + catalogPath.generic_string());
+  }
+  auto parsedCatalog = as::parseAssetCatalogSource(*catalogText);
+  if (parsedCatalog.isErr()) {
+    return R::Err("invalid asset_catalog.txt: " + catalogPath.generic_string());
+  }
+
+  ProjectReferenceReport report;
+  report.projectName = manifest.name;
+
+  std::map<as::AssetGuid, std::size_t> indexByGuid;
+  std::map<std::string, std::size_t> gltfIndexByContentPath;
+  std::error_code ec;
+
+  for (const as::CatalogSourceEntry& entry : parsedCatalog.value().entries()) {
+    const fs::path diskPath = resolveCatalogEntryFile(projectRoot, manifest, entry);
+    const bool exists = fs::is_regular_file(diskPath, ec);
+    const std::string typeStr(as::toString(entry.type));
+    const std::string rootStr(as::toString(entry.root));
+
+    const std::size_t idx = report.catalogAssets.size();
+    report.catalogAssets.push_back(CatalogAssetInfo{
+        entry.guid, typeStr, rootStr, entry.path, {}, std::nullopt, exists});
+    indexByGuid[entry.guid] = idx;
+    if (entry.type == as::CatalogAssetType::GltfImport && entry.root == as::CatalogRoot::Content) {
+      gltfIndexByContentPath[entry.path] = idx;
+    }
+
+    if (!exists) {
+      report.missingSources.push_back(MissingSourceEntry{
+          entry.guid, typeStr, rootStr, entry.path, diskPath.generic_string()});
+    }
+  }
+
+  // Incorporate cooked catalog records so glTF-derived child GUIDs resolve and link to their owning gltf_import root.
+  const fs::path cookedPath = cookedCatalogPath.value_or(projectRoot / fs::path(manifest.cookedDir) / "asset_catalog.txt");
+  if (fs::is_regular_file(cookedPath, ec)) {
+    if (const auto cookedText = readTextFile(cookedPath)) {
+      auto parsedRecords = as::parseAssetCatalogRecords(*cookedText);
+      if (parsedRecords.isOk()) {
+        for (const as::AssetCatalogRecord& rec : parsedRecords.value()) {
+          if (indexByGuid.contains(rec.guid)) continue;
+          std::optional<as::AssetGuid> ownerGltf;
+          bool sourceExists = true;
+          if (rec.source.root == as::CatalogRoot::Content) {
+            const auto it = gltfIndexByContentPath.find(rec.source.path);
+            if (it != gltfIndexByContentPath.end()) {
+              ownerGltf = report.catalogAssets[it->second].guid;
+              sourceExists = report.catalogAssets[it->second].sourceExists;
+            } else {
+              sourceExists = false;
+            }
+          }
+          const std::size_t idx = report.catalogAssets.size();
+          report.catalogAssets.push_back(CatalogAssetInfo{
+              rec.guid, std::string(as::toString(rec.type)), std::string(as::toString(rec.source.root)),
+              rec.source.path, rec.source.subKey, ownerGltf, sourceExists});
+          indexByGuid[rec.guid] = idx;
+        }
+      }
+    }
+  }
+
+  const auto checkReference = [&](std::string_view ownerPath, std::string_view ownerKind, std::uint32_t nodeId,
+                                  std::string_view nodeGuid, std::string_view field, const as::AssetGuid& target) {
+    report.usages.push_back(AssetReferenceUsage{
+        std::string(ownerPath), std::string(ownerKind), nodeId, std::string(nodeGuid), std::string(field), target});
+
+    const auto it = indexByGuid.find(target);
+    if (it == indexByGuid.end()) {
+      report.brokenReferences.push_back(BrokenReferenceEntry{
+          std::string(ownerPath), std::string(ownerKind), nodeId, std::string(nodeGuid), std::string(field), target,
+          BrokenRefReason::MissingFromCatalog, "referenced asset GUID is not declared in catalog"});
+      return;
+    }
+    const CatalogAssetInfo& info = report.catalogAssets[it->second];
+    if (!info.sourceExists) {
+      std::string detail = "referenced asset source is missing on disk: " + info.root + ":" + info.logicalPath;
+      if (!info.subKey.empty()) detail += "#" + info.subKey;
+      report.brokenReferences.push_back(BrokenReferenceEntry{
+          std::string(ownerPath), std::string(ownerKind), nodeId, std::string(nodeGuid), std::string(field), target,
+          BrokenRefReason::SourceDeleted, std::move(detail)});
+    }
+  };
+
+  // Validate project entrySceneGuid.
+  const auto entryIt = indexByGuid.find(manifest.entrySceneGuid);
+  if (entryIt == indexByGuid.end() || report.catalogAssets[entryIt->second].type != "scene") {
+    report.brokenReferences.push_back(BrokenReferenceEntry{
+        "atlantis.project.json", "project", 0, {}, "entrySceneGuid", manifest.entrySceneGuid,
+        BrokenRefReason::EntrySceneInvalid, "entrySceneGuid does not match a declared scene asset"});
+  } else if (!report.catalogAssets[entryIt->second].sourceExists) {
+    report.brokenReferences.push_back(BrokenReferenceEntry{
+        "atlantis.project.json", "project", 0, {}, "entrySceneGuid", manifest.entrySceneGuid,
+        BrokenRefReason::SourceDeleted,
+        "entry scene source file is missing: " + report.catalogAssets[entryIt->second].logicalPath});
+  }
+
+  // Scan every declared scene and material source file present on disk.
+  for (const as::CatalogSourceEntry& entry : parsedCatalog.value().entries()) {
+    const fs::path diskPath = resolveCatalogEntryFile(projectRoot, manifest, entry);
+    if (!fs::is_regular_file(diskPath, ec)) continue;
+    const std::string ownerLabel = std::string(as::toString(entry.root)) + "/" + entry.path;
+
+    if (entry.type == as::CatalogAssetType::Scene) {
+      const auto text = readTextFile(diskPath);
+      if (!text.has_value()) continue;
+      auto parsed = as::parseSceneSource(*text);
+      if (parsed.isErr()) {
+        report.brokenReferences.push_back(BrokenReferenceEntry{
+            ownerLabel, "scene", 0, {}, "source", entry.guid, BrokenRefReason::OwnerParseFailed,
+            "scene source failed grammar validation"});
+        continue;
+      }
+      if (parsed.value().environment.has_value()) {
+        checkReference(ownerLabel, "scene", 0, {}, "environment", *parsed.value().environment);
+      }
+      for (const as::ParsedSceneNode& node : parsed.value().nodes) {
+        const std::string nodeGuid = as::toString(node.entityGuid);
+        if (node.meshAsset.has_value()) {
+          checkReference(ownerLabel, "scene", node.nodeId, nodeGuid, "mesh", *node.meshAsset);
+        }
+        if (node.materialAsset.has_value()) {
+          checkReference(ownerLabel, "scene", node.nodeId, nodeGuid, "material", *node.materialAsset);
+        }
+        if (node.camera.has_value() && node.camera->lookLutAsset.has_value()) {
+          checkReference(ownerLabel, "scene", node.nodeId, nodeGuid, "camera_lut", *node.camera->lookLutAsset);
+        }
+      }
+    } else if (entry.type == as::CatalogAssetType::Material) {
+      const auto text = readTextFile(diskPath);
+      if (!text.has_value()) continue;
+      auto parsed = as::parseMaterialSource(*text);
+      if (parsed.isErr()) {
+        report.brokenReferences.push_back(BrokenReferenceEntry{
+            ownerLabel, "material", 0, {}, "source", entry.guid, BrokenRefReason::OwnerParseFailed,
+            "material source failed grammar validation"});
+        continue;
+      }
+      if (parsed.value().textureAsset != as::AssetGuid{}) {
+        checkReference(ownerLabel, "material", 0, {}, "texture", parsed.value().textureAsset);
+      }
+      if (parsed.value().normalMapAsset.has_value()) {
+        checkReference(ownerLabel, "material", 0, {}, "normal_map", *parsed.value().normalMapAsset);
+      }
+      if (parsed.value().emissiveTextureAsset.has_value()) {
+        checkReference(ownerLabel, "material", 0, {}, "emissive_texture", *parsed.value().emissiveTextureAsset);
+      }
+      if (parsed.value().metallicRoughnessMapAsset.has_value()) {
+        checkReference(ownerLabel, "material", 0, {}, "metallic_roughness_map",
+                       *parsed.value().metallicRoughnessMapAsset);
+      }
+      if (parsed.value().occlusionMapAsset.has_value()) {
+        checkReference(ownerLabel, "material", 0, {}, "occlusion_map", *parsed.value().occlusionMapAsset);
+      }
+    }
+  }
+
+  return R::Ok(std::move(report));
+}
+
+std::vector<AssetReferenceUsage> queryDeletionImpact(
+    const ProjectReferenceReport& report, std::string_view guidOrPath) {
+  std::set<as::AssetGuid> targetGuids;
+  std::string normalized(guidOrPath);
+  std::replace(normalized.begin(), normalized.end(), '\\', '/');
+
+  if (auto parsedGuid = as::parseAssetGuid(normalized); parsedGuid.isOk()) {
+    targetGuids.insert(parsedGuid.value());
+  }
+
+  // Match logical path with or without root prefix ("assets/" or "content/"), plus owned glTF child GUIDs.
+  for (const CatalogAssetInfo& info : report.catalogAssets) {
+    const std::string withRoot = info.root + "/" + info.logicalPath;
+    const std::string colonKey = info.root + ":" + info.logicalPath;
+    const bool pathMatches =
+        (normalized == info.logicalPath || normalized == withRoot || normalized == colonKey);
+    if (pathMatches) targetGuids.insert(info.guid);
+  }
+
+  // Expand any gltf_import root GUID transitively to all its derived child asset GUIDs.
+  bool added = true;
+  while (added) {
+    added = false;
+    for (const CatalogAssetInfo& info : report.catalogAssets) {
+      if (info.ownerGltfGuid.has_value() && targetGuids.contains(*info.ownerGltfGuid)) {
+        if (targetGuids.insert(info.guid).second) added = true;
+      }
+    }
+  }
+
+  std::vector<AssetReferenceUsage> impacted;
+  for (const AssetReferenceUsage& usage : report.usages) {
+    if (targetGuids.contains(usage.targetGuid)) impacted.push_back(usage);
+  }
+  return impacted;
+}
+
+std::string serializeDiagnosticsJson(
+    const ProjectReferenceReport& report,
+    std::optional<std::string_view> impactQuery,
+    const std::vector<AssetReferenceUsage>* impactMatches) {
+  std::ostringstream out;
+  out << "{\"schema\":\"" << ProjectReferenceReport::kSchemaId << "\",\"ok\":" << (report.healthy() ? "true" : "false")
+      << ",\"project\":\"" << jsonEscape(report.projectName) << "\",\"missingSources\":[";
+  for (std::size_t i = 0; i < report.missingSources.size(); ++i) {
+    if (i > 0) out << ',';
+    const MissingSourceEntry& m = report.missingSources[i];
+    out << "{\"guid\":\"" << as::toString(m.guid) << "\",\"type\":\"" << jsonEscape(m.type)
+        << "\",\"root\":\"" << jsonEscape(m.root) << "\",\"path\":\"" << jsonEscape(m.logicalPath)
+        << "\",\"expectedFile\":\"" << jsonEscape(m.expectedFile) << "\"}";
+  }
+  out << "],\"brokenReferences\":[";
+  for (std::size_t i = 0; i < report.brokenReferences.size(); ++i) {
+    if (i > 0) out << ',';
+    const BrokenReferenceEntry& b = report.brokenReferences[i];
+    out << "{\"ownerPath\":\"" << jsonEscape(b.ownerPath) << "\",\"ownerKind\":\"" << jsonEscape(b.ownerKind)
+        << "\",\"nodeId\":" << b.nodeId << ",\"nodeGuid\":\"" << jsonEscape(b.nodeGuid)
+        << "\",\"field\":\"" << jsonEscape(b.field) << "\",\"targetGuid\":\"" << as::toString(b.targetGuid)
+        << "\",\"reason\":\"" << toString(b.reason) << "\",\"detail\":\"" << jsonEscape(b.detail) << "\"}";
+  }
+  out << "]";
+  if (impactQuery.has_value() && impactMatches != nullptr) {
+    out << ",\"impactQuery\":\"" << jsonEscape(*impactQuery) << "\",\"impactedNodes\":[";
+    for (std::size_t i = 0; i < impactMatches->size(); ++i) {
+      if (i > 0) out << ',';
+      writeUsageJson(out, (*impactMatches)[i]);
+    }
+    out << "]";
+  }
+  out << "}\n";
+  return out.str();
+}
+
+}  // namespace atlantis::tools::project_model

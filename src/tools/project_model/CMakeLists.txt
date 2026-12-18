@@ -3,6 +3,7 @@ add_library(atlantis_project_model STATIC
   src/json_util.cpp
   src/semver.cpp
   src/project_manifest.cpp
+  src/project_diagnostics.cpp
   src/sdk_manifest.cpp
 )
 add_library(Atlantis::ProjectModel ALIAS atlantis_project_model)

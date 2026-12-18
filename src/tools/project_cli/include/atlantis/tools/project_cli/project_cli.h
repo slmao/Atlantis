@@ -19,7 +19,7 @@ constexpr int kExitOk = 0;
 constexpr int kExitCommandFailed = 1;
 constexpr int kExitUsageOrConfigError = 2;
 
-enum class CommandKind { Help, Create, Build, Run, Test, Publish };
+enum class CommandKind { Help, Create, Build, Run, Test, Publish, ImportGltf, Check };
 
 struct ParsedCommand {
   CommandKind kind = CommandKind::Help;
@@ -28,6 +28,7 @@ struct ParsedCommand {
   std::string config;
   std::filesystem::path projectDir = ".";
   std::filesystem::path outputDir;
+  std::filesystem::path sourcePath;
   std::optional<std::filesystem::path> sdkDir;
   std::optional<int> maxFrames;
   std::optional<std::uint16_t> remotePort;
@@ -35,10 +36,12 @@ struct ParsedCommand {
   std::optional<std::filesystem::path> replayPath;
   std::optional<std::filesystem::path> recordReplayPath;
   std::optional<std::filesystem::path> timingJsonPath;
+  std::optional<std::string> impactQuery;
   bool noValidation = false;
   bool skipBuild = false;
   bool json = false;
   bool selfContained = false;
+  bool reimport = false;
 };
 
 struct CookStep {
@@ -56,7 +59,7 @@ struct CookStep {
 [[nodiscard]] atlantis::Result<ParsedCommand, std::string> parseProjectCliArgs(
     std::span<const std::string_view> args);
 
-// Plans offline asset-cook steps from a project's committed asset_catalog.txt (refuses gltf_import in M1).
+// Plans offline asset-cook steps from a project's committed asset_catalog.txt (including content/ gltf_import).
 [[nodiscard]] atlantis::Result<std::vector<CookStep>, std::string> buildCookPlan(
     const std::filesystem::path& projectRoot, const atlantis::tools::project_model::ProjectManifest& manifest);
 
