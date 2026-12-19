@@ -1,9 +1,9 @@
 # Plan 0228 — Deferred AO Alpha-Cutout (`Mask`) Inclusion and Main-Depth Reuse
 
 - **Spec:** [Spec 0228](../specs/0228-deferred-ao-alpha-cutout-inclusion-and-main-depth-reuse.md)
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Antigravity
-- **Joint Human Review:** Pending
+- **Joint Human Review:** Approved in PR #628 (`b84409f4`)
 
 ## Objective
 
@@ -34,12 +34,12 @@ Implement Spec 0228 R1–R3: allow `MaterialAlphaMode::Mask` (`PbrDirectLit` + `
 
 ## Verification Checklist
 
-- [ ] Unit tests (R1, R2): `classifyDeferredAo()` marks `Opaque` and `Mask` `PbrDirectLit` + `Ibl` draws as receivers, selects `DeferredAoDepth::Main` for `Opaque` + `Mask`, excludes `Blend`, and retains `DeferredAoDepth::Filtered` for visible passthrough draws.
-- [ ] GPU tests (R1, R2, R3): Existing `[spec0212]`, `[spec0214]`, `[spec0224]` pass unchanged; new `[spec0228]` verifies `DeferredAoDepth::Main` (no `ao_camera_depth`), alpha-tested `Mask` occlusion and receiving, and Fatal VVL clean.
-- [ ] Image regression: `161/161` existing goldens pass unchanged (**zero golden refresh**); `shader_manifest.json` stays `149`.
-- [ ] Full non-GPU & GPU CTest suites pass under Fatal VVL.
-- [ ] Bistro P5.28 live 5-view verification: `ao_camera_depth` absent in `01`–`03` `meta.json`, Exterior AO corr rises (`~0.83–0.86`), `V02` improves `≈ 1.5–2.0 RGB8`, 5V MAE `< 11.1`, Interior `04`/`05` unchanged, `0` bad HDR.
-- [ ] Gates: `--gate --applies`, `--gate --scene integrated_showcase_demo --json` (honest verdict/exit report), Android build note.
+- [x] Unit tests (R1, R2): `classifyDeferredAo()` marks `Opaque` and `Mask` `PbrDirectLit` + `Ibl` draws as receivers, selects `DeferredAoDepth::Main` for `Opaque` + `Mask`, excludes `Blend`, and retains `DeferredAoDepth::Filtered` for visible passthrough draws.
+- [x] GPU tests (R1, R2, R3): Existing `[spec0212]`, `[spec0214]`, `[spec0224]` pass unchanged; new `[spec0228]` verifies `DeferredAoDepth::Main` (no `ao_camera_depth`), alpha-tested `Mask` occlusion and receiving, and Fatal VVL clean.
+- [x] Image regression: `161/161` existing goldens pass unchanged (**zero golden refresh**); `shader_manifest.json` stays `149`.
+- [x] Full non-GPU & GPU CTest suites pass under Fatal VVL.
+- [x] Bistro P5.28 live 5-view verification: `ao_camera_depth` absent in `01`–`03` `meta.json`, Exterior AO corr rises (`~0.83–0.86`), `V02` improves `≈ 1.5–2.0 RGB8`, 5V MAE `< 11.1`, Interior `04`/`05` unchanged, `0` bad HDR.
+- [x] Gates: `--gate --applies`, `--gate --scene integrated_showcase_demo --json` (honest verdict/exit report), Android build note.
 
 ## Rollback Plan
 

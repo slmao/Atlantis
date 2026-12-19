@@ -1,8 +1,9 @@
 # ADR 0269: Deferred AO Alpha-Cutout (`Mask`) Inclusion and Main-Depth Reuse
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-19
 - **Deciders:** slmao
+- **Acceptance:** Accepted in PR #628 (`b84409f4`)
 - **Related Spec:** [Spec 0228](../specs/0228-deferred-ao-alpha-cutout-inclusion-and-main-depth-reuse.md)
 
 ## Context

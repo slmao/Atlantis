@@ -406,6 +406,51 @@ struct RuntimeSmokeTestAccess {
     return readTarget(app, *app.liveView_.deferredLive.ao.fullTarget);
   }
 
+  [[nodiscard]] static renderer::DeferredAoDepth deferredAoDepthMode(const RuntimeApplication& app) {
+    return app.liveView_.deferredAoDraws.depthMode;
+  }
+
+  [[nodiscard]] static bool hasDeferredAoFilteredDepth(const RuntimeApplication& app) {
+    return app.liveView_.deferredLive.ao.depth != nullptr;
+  }
+
+  [[nodiscard]] static std::size_t deferredAoDepthCasterCount(const RuntimeApplication& app) {
+    return app.liveView_.deferredAoDraws.depthCasters.size();
+  }
+
+  static std::size_t setPbrMaterialsAlphaMode(RuntimeApplication& app, asset_system::MaterialAlphaMode mode,
+                                              float alphaCutoff, float alphaScale,
+                                              std::optional<asset_system::AssetId> skipMaterial = std::nullopt) {
+    REQUIRE(app.device_->waitIdle().isOk());
+    std::size_t updated = 0;
+    for (auto& [id, data] : app.materialDataMap_) {
+      if (data.kind != asset_system::MaterialKind::PbrDirectLit) continue;
+      if (data.alphaMode == asset_system::MaterialAlphaMode::Blend) continue;
+      if (skipMaterial && id == *skipMaterial) continue;
+      data.alphaMode = mode;
+      data.alphaCutoff = alphaCutoff;
+      data.baseColorFactor[3] = alphaScale;
+      ++updated;
+    }
+    REQUIRE(app.renderPipeline_->restoreForwardMaterials(app.liveView_));
+    app.liveView_.deferredLive.retire();
+    app.liveView_.deferredKey = {};
+    app.materialResourceMap_.clear();
+    app.samplerResourceMap_.clear();
+    ++app.sceneGeneration_;
+    return updated;
+  }
+
+  [[nodiscard]] static std::optional<asset_system::AssetId> findGroundMaterialId(const RuntimeApplication& app) {
+    for (const auto& [guid, entity] : app.scene_->entities.entries()) {
+      const auto transform = app.scene_->world.get<world::Transform>(entity);
+      const auto renderable = app.scene_->world.get<world::Renderable>(entity);
+      if (!transform.isOk() || !renderable.isOk() || !renderable.value().materialAsset) continue;
+      if (std::abs(transform.value().localPosition.y) < 1e-3f) return renderable.value().materialAsset;
+    }
+    return std::nullopt;
+  }
+
   static void checkGiPipelineFallback(RuntimeApplication& app, const std::filesystem::path&) {
     const auto original = app.renderPipeline_->shaders().artifacts;
     app.renderPipeline_->shaders().artifacts.erase("deferred/ssgi_trace");
@@ -2274,6 +2319,106 @@ TEST_CASE("Spec 0224 R3/R4: Authorable HDRP GTAO intensity monotonicity, radius 
   CHECK(vpBrightened == 0);
   CHECK(largeROcc > smallROcc);
   CHECK(sumLargeR < sumSmallR);
+
+  REQUIRE(app.shutdown() == RuntimeExitReason::Success);
+}
+
+TEST_CASE("Spec 0228 R1/R2/R3: Deferred Mask surfaces reuse Main depth and receive/cast alpha-tested AO under Fatal VVL",
+          "[runtime][gpu][deferred][ao][mask][spec0228]") {
+  namespace fs = std::filesystem;
+  auto config = buildSmokeConfig();
+  config.renderPath = atlantis::runtime::RenderPath::Deferred;
+  config.deferredShaderDirectory =
+      (fs::path(ATLANTIS_RUNTIME_SHADER_DIR).parent_path() / "deferred_opaque_probe").string();
+
+  auto result = createRuntimeApplication(config);
+  REQUIRE(result.isOk());
+  auto app = std::move(result.value());
+  FakeOverlay overlay;
+  overlay.extent = {640, 360};
+  REQUIRE(app.attachOverlay(overlay, overlayShaders()).isOk());
+
+  RuntimeSmokeTestAccess::setRenderPath(app, atlantis::runtime::RenderPath::Deferred);
+  const auto groundMat = RuntimeSmokeTestAccess::findGroundMaterialId(app);
+  REQUIRE(groundMat.has_value());
+
+  // 1. Convert all opaque PbrDirectLit materials to Mask (alpha=1.0 >= cutoff 0.5).
+  REQUIRE(RuntimeSmokeTestAccess::setPbrMaterialsAlphaMode(
+              app, atlantis::asset_system::MaterialAlphaMode::Mask, 0.5f, 1.0f) >= 4);
+
+  RuntimeSmokeTestAccess::setAmbientOcclusionCamera(app, false);
+  app.runFrame();
+  app.runFrame();
+  REQUIRE(app.shouldContinue());
+  REQUIRE(RuntimeSmokeTestAccess::hasActiveDeferredResolve(app));
+  const auto aoOff = RuntimeSmokeTestAccess::readViewport(app);
+
+  RuntimeSmokeTestAccess::setAmbientOcclusionCamera(app, true, {1.63f, 2.5f, 80.0f});
+  app.runFrame();
+  app.runFrame();
+  REQUIRE(app.shouldContinue());
+  REQUIRE(RuntimeSmokeTestAccess::hasActiveDeferredResolve(app));
+  // R2: DeferredAoDepth::Main selected, zero ao_camera_depth target or casters.
+  CHECK(RuntimeSmokeTestAccess::deferredAoDepthMode(app) == atlantis::renderer::DeferredAoDepth::Main);
+  CHECK_FALSE(RuntimeSmokeTestAccess::hasDeferredAoFilteredDepth(app));
+  CHECK(RuntimeSmokeTestAccess::deferredAoDepthCasterCount(app) == 0);
+
+  const auto aoSolid = RuntimeSmokeTestAccess::readDeferredAoFull(app);
+  const auto vpSolid = RuntimeSmokeTestAccess::readViewport(app);
+  REQUIRE(aoSolid.extent.width == 640);
+  REQUIRE(aoSolid.extent.height == 360);
+
+  int minVis = 255;
+  std::size_t solidOccluded = 0;
+  std::size_t vpDarkened = 0;
+  std::size_t vpBrightened = 0;
+  for (std::uint32_t y = 180; y < 360; ++y) {
+    for (std::uint32_t x = 0; x < 640; ++x) {
+      const std::size_t idx = (static_cast<std::size_t>(y) * 640 + x) * 4;
+      const int vis = aoSolid.pixels[idx];
+      minVis = std::min(minVis, vis);
+      if (vis <= 210) ++solidOccluded;
+      const int sOff = int{aoOff.pixels[idx]} + int{aoOff.pixels[idx + 1]} + int{aoOff.pixels[idx + 2]};
+      const int sOn = int{vpSolid.pixels[idx]} + int{vpSolid.pixels[idx + 1]} + int{vpSolid.pixels[idx + 2]};
+      if (sOn + 6 < sOff) ++vpDarkened;
+      if (sOn > sOff + 6) ++vpBrightened;
+    }
+  }
+  INFO("Spec 0228 Mask AO: minVis=" << minVis << " solidOccluded=" << solidOccluded
+       << " vpDarkened=" << vpDarkened << " vpBrightened=" << vpBrightened);
+  CHECK(minVis <= 190);
+  CHECK(solidOccluded > 500);
+  CHECK(vpDarkened > 300);
+  CHECK(vpBrightened == 0);
+
+  // R3: Turning AO back off restores aoOff identically.
+  RuntimeSmokeTestAccess::setAmbientOcclusionCamera(app, false);
+  app.runFrame();
+  app.runFrame();
+  REQUIRE(app.shouldContinue());
+  const bool restoredIdentical = (RuntimeSmokeTestAccess::readViewport(app).pixels == aoOff.pixels);
+  CHECK(restoredIdentical);
+
+  // 2. Discard non-ground Mask sphere fragments (alpha=0.25 < cutoff 0.5): must still use Main depth
+  //    and stop casting AO onto the floor (proving alpha-tested discard is respected in deferred_depth).
+  REQUIRE(RuntimeSmokeTestAccess::setPbrMaterialsAlphaMode(
+              app, atlantis::asset_system::MaterialAlphaMode::Mask, 0.5f, 0.25f, groundMat) >= 3);
+  RuntimeSmokeTestAccess::setAmbientOcclusionCamera(app, true, {1.63f, 2.5f, 80.0f});
+  app.runFrame();
+  app.runFrame();
+  REQUIRE(app.shouldContinue());
+  CHECK(RuntimeSmokeTestAccess::deferredAoDepthMode(app) == atlantis::renderer::DeferredAoDepth::Main);
+  CHECK_FALSE(RuntimeSmokeTestAccess::hasDeferredAoFilteredDepth(app));
+  const auto aoDiscarded = RuntimeSmokeTestAccess::readDeferredAoFull(app);
+  std::size_t discardedOccluded = 0;
+  for (std::uint32_t y = 180; y < 360; ++y) {
+    for (std::uint32_t x = 0; x < 640; ++x) {
+      const std::size_t idx = (static_cast<std::size_t>(y) * 640 + x) * 4;
+      if (aoDiscarded.pixels[idx] <= 210) ++discardedOccluded;
+    }
+  }
+  INFO("Spec 0228 Discarded Mask AO: solidOccluded=" << solidOccluded << " discardedOccluded=" << discardedOccluded);
+  CHECK(discardedOccluded * 2 < solidOccluded);
 
   REQUIRE(app.shutdown() == RuntimeExitReason::Success);
 }

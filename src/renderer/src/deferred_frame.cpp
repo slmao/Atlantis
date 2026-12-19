@@ -31,7 +31,9 @@ std::vector<std::uint32_t> readShaderWords(const std::filesystem::path& path) {
 
 bool receivesAmbientOcclusion(const DrawItem& item, bool localShadow) noexcept {
   const auto& material = *item.material;
-  if (material.alphaMode() != MaterialAlphaMode::Opaque ||
+  // Spec 0228 / ADR 0269: Deferred OpaqueRecords writes pixel-accurate alpha-tested Mask
+  // depth before AO runs, so eligible PbrDirectLit+Ibl Mask surfaces receive AO like Opaque.
+  if (material.alphaMode() == MaterialAlphaMode::Blend ||
       material.environmentBinding() != MaterialEnvironmentBinding::Ibl ||
       material.pushConstantLayout() != MaterialPushConstantLayout::PbrDirectLit) {
     return false;
@@ -193,8 +195,9 @@ void SceneRenderPipeline::classifyDeferredAo(DeferredAoDraws& draws, std::span<c
     draws.receivers[index] = receives ? 1U : 0U;
     anyReceiver |= receives;
     if (filteredDepth || material.alphaMode() == MaterialAlphaMode::Blend) continue;
-    if ((material.alphaMode() != MaterialAlphaMode::Opaque ||
-         material.pushConstantLayout() != MaterialPushConstantLayout::PbrDirectLit) &&
+    // Spec 0228 / ADR 0269: PbrDirectLit Mask draws already populate deferred_depth with
+    // alpha-tested geometry, so only visible non-PbrDirectLit passthrough draws need Filtered.
+    if (material.pushConstantLayout() != MaterialPushConstantLayout::PbrDirectLit &&
         mayContributeCameraDepth(item, clip)) {
       filteredDepth = true;
     }
