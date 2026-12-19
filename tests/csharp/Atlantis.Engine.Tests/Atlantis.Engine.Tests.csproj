@@ -17,6 +17,9 @@
     <Compile Include="../../../templates/blank_csharp/src/GameLogic/GameModule.cs" Link="TemplateGameModule.cs" />
     <Compile Include="../../../examples/csharp/RuinsPrototype/src/GameLogic/RuinsComponents.cs" Link="RuinsComponents.cs" />
     <Compile Include="../../../examples/csharp/RuinsPrototype/src/GameLogic/RuinsGameModule.cs" Link="RuinsGameModule.cs" />
+    <Compile Include="../../../examples/csharp/RuinsAdventure/src/GameLogic/RuinsAdventureComponents.cs" Link="RuinsAdventureComponents.cs" />
+    <Compile Include="../../../examples/csharp/RuinsAdventure/src/GameLogic/RuinsAdventureLevel.cs" Link="RuinsAdventureLevel.cs" />
+    <Compile Include="../../../examples/csharp/RuinsAdventure/src/GameLogic/RuinsAdventureModule.cs" Link="RuinsAdventureModule.cs" />
   </ItemGroup>
 
 </Project>

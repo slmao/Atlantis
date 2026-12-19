@@ -12,6 +12,7 @@ using Atlantis.Engine;
 using Atlantis.Gameplay;
 using Atlantis.Gameplay.Remote;
 using BlankProject.GameLogic;
+using RuinsAdventure.GameLogic;
 using RuinsPrototype.GameLogic;
 
 namespace Atlantis.Engine.Tests;
@@ -92,6 +93,15 @@ internal static class Program
                     break;
                 case "m2a-prototype-live":
                     TestM2APrototypeLive(opts);
+                    break;
+                case "generate-ruins-replays":
+                    GenerateRuinsAdventureReplays(opts);
+                    break;
+                case "ruins-adventure-headless":
+                    TestRuinsAdventureHeadless(opts);
+                    break;
+                case "ruins-adventure-live":
+                    TestRuinsAdventureLive(opts);
                     break;
                 case "live-clean":
                     TestLiveHostCleanRun(opts);
@@ -1107,6 +1117,12 @@ internal static class Program
             Assert(root.GetProperty("frames").GetUInt64() == 4, "bad timing frames");
             Assert(root.GetProperty("boundaryCrossings").GetInt64() > 0, "bad boundaryCrossings");
             Assert(root.GetProperty("nativeFrameMs").GetDouble() > 0.0, "bad nativeFrameMs");
+            Assert(root.GetProperty("startupMs").GetDouble() > 0.0, "bad startupMs");
+            Assert(root.GetProperty("frameP50Ms").GetDouble() >= 0.0, "bad frameP50Ms");
+            Assert(root.GetProperty("frameP95Ms").GetDouble() >= root.GetProperty("frameP50Ms").GetDouble(), "bad frameP95Ms");
+            Assert(root.GetProperty("frameP99Ms").GetDouble() >= root.GetProperty("frameP95Ms").GetDouble(), "bad frameP99Ms");
+            Assert(root.GetProperty("frameMaxMs").GetDouble() >= root.GetProperty("frameP99Ms").GetDouble() - 0.051, "bad frameMaxMs");
+            Assert(root.GetProperty("peakWorkingSetBytes").GetInt64() > 0, "bad peakWorkingSetBytes");
         }
         finally
         {
@@ -1942,5 +1958,397 @@ internal static class Program
         }
 
         public void OnShutdown(IGameContext context) { }
+    }
+
+    private static MockWorld CreateRuinsAdventureWorld()
+    {
+        var w = new MockWorld();
+        w.Entities[RuinsAdventureLevel.PlayerEntity] = TransformData.Identity;
+        w.Entities[RuinsAdventureLevel.ExitGateEntity] = TransformData.Identity;
+        w.Entities[RuinsAdventureLevel.CameraEntity] = TransformData.Identity;
+        for (int i = 0; i < RuinsAdventureLevel.TotalCrystals; ++i)
+            w.Entities[RuinsAdventureLevel.CrystalEntities[i]] = TransformData.Identity;
+        return w;
+    }
+
+    private static InputReplay RecordScriptedRuinsRun(
+        MemorySaveStore saves,
+        Func<RuinsAdventureModule, ulong, InputSnapshot?> decideInput,
+        ulong maxTicks = 900)
+    {
+        const float dt = 1.0f / 60.0f;
+        var world = CreateRuinsAdventureWorld();
+        var scenes = new ScriptedSceneManager(RuinsAdventureLevel.TitleSceneGuid, RuinsAdventureLevel.RuinsLevelSceneGuid);
+        var hud = new HeadlessHudView();
+        var audio = new HeadlessAudioView();
+        var comps = new ComponentStore();
+        var input = new ScriptedInputState();
+        var actions = RuinsAdventureModule.CreateDefaultInputActions().CreateEvaluator(input);
+        var ctx = new ScriptedHeadlessContext(world, new HeadlessAnimationView(), hud, audio, scenes, saves, input, actions, comps, dt);
+        var mod = new RuinsAdventureModule();
+        var writer = new InputReplayWriter(RuinsAdventureLevel.TitleSceneGuid, dt);
+
+        mod.OnStart(ctx);
+        FlushScriptedTransitions(mod, ctx, scenes, hud, comps);
+        try
+        {
+            for (ulong tick = 0; tick < maxTicks && !ctx.ExitRequested; ++tick)
+            {
+                InputSnapshot? next = decideInput(mod, tick);
+                if (!next.HasValue) break;
+                InputSnapshot snap = next.Value;
+                writer.RecordTick(tick, in snap);
+                input.Update(in snap);
+                mod.OnFixedTick(ctx, dt);
+                ctx.TickCount = tick + 1;
+                if (ctx.ExitRequested) break;
+                FlushScriptedTransitions(mod, ctx, scenes, hud, comps);
+                if (ctx.ExitRequested) break;
+                ((IGameModule)mod).OnUpdate(ctx, dt);
+                if (ctx.ExitRequested) break;
+                FlushScriptedTransitions(mod, ctx, scenes, hud, comps);
+            }
+        }
+        finally
+        {
+            mod.OnShutdown(ctx);
+        }
+        return writer.Build();
+    }
+
+    private static void FlushScriptedTransitions(
+        IGameModule mod, ScriptedHeadlessContext ctx, ScriptedSceneManager scenes, HeadlessHudView hud, ComponentStore comps)
+    {
+        while (!ctx.ExitRequested && scenes.TryApplyPending(out SceneTransitionInfo info))
+        {
+            comps.Clear();
+            hud.Clear();
+            mod.OnSceneLoaded(ctx, info);
+        }
+    }
+
+    private sealed class ScriptedInputState : IInputState
+    {
+        private InputSnapshot _snap = InputSnapshot.Empty;
+        public void Update(in InputSnapshot snap) => _snap = snap;
+        public bool IsKeyDown(KeyCode key) => _snap.IsKeyDown(key);
+        public bool WasKeyPressed(KeyCode key) => _snap.WasKeyPressed(key);
+        public bool WasKeyReleased(KeyCode key) => _snap.WasKeyReleased(key);
+        public Vector2 PointerPosition => _snap.PointerPosition;
+        public Vector2 PointerDelta => _snap.PointerDelta;
+        public Vector2 WheelDelta => _snap.WheelDelta;
+        public bool IsPointerDown(PointerButton button) => _snap.IsPointerDown(button);
+        public bool IsWindowFocused => _snap.WindowFocused;
+    }
+
+    private sealed class ScriptedSceneManager : ISceneManager
+    {
+        private readonly HashSet<AssetGuid> _known;
+        private AssetGuid? _pending;
+        private SceneTransitionKind _pendingKind;
+        public ScriptedSceneManager(AssetGuid initial, params AssetGuid[] extra)
+        {
+            CurrentSceneGuid = initial;
+            _known = new HashSet<AssetGuid>(extra) { initial };
+        }
+        public AssetGuid CurrentSceneGuid { get; private set; }
+        public ulong SceneGeneration { get; private set; }
+        public bool HasPendingTransition => _pending.HasValue;
+        public bool HasScene(AssetGuid sceneGuid) => _known.Contains(sceneGuid);
+        public void LoadScene(AssetGuid sceneGuid)
+        {
+            Assert(_known.Contains(sceneGuid), $"unknown scene {sceneGuid}");
+            _pending = sceneGuid;
+            _pendingKind = sceneGuid == CurrentSceneGuid ? SceneTransitionKind.Reload : SceneTransitionKind.Switch;
+        }
+        public void ReloadCurrentScene()
+        {
+            _pending = CurrentSceneGuid;
+            _pendingKind = SceneTransitionKind.Reload;
+        }
+        public bool TryApplyPending(out SceneTransitionInfo info)
+        {
+            if (!_pending.HasValue) { info = default; return false; }
+            AssetGuid prev = CurrentSceneGuid;
+            CurrentSceneGuid = _pending.Value;
+            SceneGeneration++;
+            info = new SceneTransitionInfo(prev, CurrentSceneGuid, SceneGeneration, _pendingKind);
+            _pending = null;
+            return true;
+        }
+    }
+
+    private static InputSnapshot DriveRightWithGapJumps(RuinsAdventureModule mod, bool allowFirstGapFall, ref bool prevD, ref bool prevSpace)
+    {
+        float x = mod.PlayerPosition.X;
+        bool nearGap1 = !allowFirstGapFall && x >= -0.55f && x <= 0.15f;
+        bool nearGap2 = x >= 13.65f && x <= 14.35f;
+        bool nearGap3 = x >= 27.85f && x <= 28.55f;
+        bool wantSpace = nearGap1 || nearGap2 || nearGap3;
+
+        var down = wantSpace ? new[] { KeyCode.D, KeyCode.Space } : new[] { KeyCode.D };
+        var pressed = new List<KeyCode>(2);
+        var released = new List<KeyCode>(2);
+        if (!prevD) pressed.Add(KeyCode.D);
+        if (wantSpace && !prevSpace) pressed.Add(KeyCode.Space);
+        if (!wantSpace && prevSpace) released.Add(KeyCode.Space);
+        prevD = true;
+        prevSpace = wantSpace;
+        return InputSnapshot.WithKeys(down, pressed.ToArray(), released.ToArray());
+    }
+
+    // Generates and saves the three deterministic Ruins Adventure replays (Spec 0216 R2).
+    private static void GenerateRuinsAdventureReplays(Dictionary<string, string> opts)
+    {
+        string sampleDir = opts["--sample-dir"];
+        string replayDir = Path.Combine(sampleDir, "replays");
+        Directory.CreateDirectory(replayDir);
+
+        // 1. full_clear: Title -> Start -> deliberate fall + retry -> 10/10 crystals -> Victory -> Play Again (0/10).
+        {
+            bool prevD = false, prevSpace = false;
+            int victoryWait = 0, postRestartTicks = 0;
+            InputReplay fullClear = RecordScriptedRuinsRun(new MemorySaveStore(), (mod, tick) =>
+            {
+                if (mod.Screen == AdventureScreen.Title)
+                {
+                    prevD = false; prevSpace = false;
+                    return tick == 1
+                        ? InputSnapshot.WithKeys(new[] { KeyCode.Enter }, pressed: new[] { KeyCode.Enter })
+                        : InputSnapshot.Empty;
+                }
+                if (mod.Screen == AdventureScreen.Victory)
+                {
+                    prevD = false; prevSpace = false;
+                    victoryWait++;
+                    return victoryWait == 3
+                        ? InputSnapshot.WithKeys(new[] { KeyCode.Enter }, pressed: new[] { KeyCode.Enter })
+                        : InputSnapshot.Empty;
+                }
+                if (mod.CleanRestartsCount >= 1)
+                {
+                    if (++postRestartTicks > 3) return null;
+                    return InputSnapshot.Empty;
+                }
+                return DriveRightWithGapJumps(mod, allowFirstGapFall: mod.RetryCount == 0, ref prevD, ref prevSpace);
+            });
+            fullClear.Save(Path.Combine(replayDir, "full_clear.atlantis-replay.jsonl"));
+        }
+
+        // 2. save_quit & 3. continue sharing one MemorySaveStore.
+        var sharedSaves = new MemorySaveStore();
+        {
+            bool prevD = false, prevSpace = false;
+            int pauseStep = 0, postTitleTicks = 0;
+            bool openedPause = false;
+            InputReplay saveQuit = RecordScriptedRuinsRun(sharedSaves, (mod, tick) =>
+            {
+                if (mod.Screen == AdventureScreen.Title)
+                {
+                    if (openedPause) return ++postTitleTicks <= 2 ? InputSnapshot.Empty : (InputSnapshot?)null;
+                    return tick == 1
+                        ? InputSnapshot.WithKeys(new[] { KeyCode.Enter }, pressed: new[] { KeyCode.Enter })
+                        : InputSnapshot.Empty;
+                }
+                if (mod.Screen == AdventureScreen.Paused)
+                {
+                    pauseStep++;
+                    if (pauseStep is 2 or 4)
+                        return InputSnapshot.WithKeys(new[] { KeyCode.DownArrow }, pressed: new[] { KeyCode.DownArrow });
+                    if (pauseStep == 6)
+                        return InputSnapshot.WithKeys(new[] { KeyCode.Enter }, pressed: new[] { KeyCode.Enter });
+                    return InputSnapshot.Empty;
+                }
+                if (mod.CrystalsCollected >= 4 && mod.CheckpointId == "checkpoint_b")
+                {
+                    openedPause = true;
+                    prevD = false; prevSpace = false;
+                    return InputSnapshot.WithKeys(new[] { KeyCode.Escape }, pressed: new[] { KeyCode.Escape });
+                }
+                return DriveRightWithGapJumps(mod, allowFirstGapFall: false, ref prevD, ref prevSpace);
+            });
+            saveQuit.Save(Path.Combine(replayDir, "save_quit.atlantis-replay.jsonl"));
+        }
+        {
+            bool prevD = false, prevSpace = false;
+            int postVictoryTicks = 0;
+            InputReplay cont = RecordScriptedRuinsRun(sharedSaves, (mod, tick) =>
+            {
+                if (mod.Screen == AdventureScreen.Title)
+                {
+                    if (tick == 1) return InputSnapshot.WithKeys(new[] { KeyCode.DownArrow }, pressed: new[] { KeyCode.DownArrow });
+                    if (tick == 3) return InputSnapshot.WithKeys(new[] { KeyCode.Enter }, pressed: new[] { KeyCode.Enter });
+                    return InputSnapshot.Empty;
+                }
+                if (mod.Screen == AdventureScreen.Victory)
+                {
+                    return ++postVictoryTicks <= 2 ? InputSnapshot.Empty : (InputSnapshot?)null;
+                }
+                return DriveRightWithGapJumps(mod, allowFirstGapFall: false, ref prevD, ref prevSpace);
+            });
+            cont.Save(Path.Combine(replayDir, "continue.atlantis-replay.jsonl"));
+        }
+        Console.WriteLine($"Generated Ruins Adventure replays in {replayDir}");
+    }
+
+    private static void TestRuinsAdventureHeadless(Dictionary<string, string> opts)
+    {
+        string sampleDir = opts["--sample-dir"];
+        string replayDir = Path.Combine(sampleDir, "replays");
+        InputReplay fullClear = InputReplay.Load(Path.Combine(replayDir, "full_clear.atlantis-replay.jsonl"));
+        InputReplay saveQuit = InputReplay.Load(Path.Combine(replayDir, "save_quit.atlantis-replay.jsonl"));
+        InputReplay cont = InputReplay.Load(Path.Combine(replayDir, "continue.atlantis-replay.jsonl"));
+        InputActionMap actions = RuinsAdventureModule.CreateDefaultInputActions();
+
+        // 1. Run full_clear twice to prove bit-identical determinism (fall+retry -> 10/10 -> Victory -> Play Again reset).
+        var modA = new RuinsAdventureModule();
+        var modB = new RuinsAdventureModule();
+        var worldA = CreateRuinsAdventureWorld();
+        var worldB = CreateRuinsAdventureWorld();
+        var scenesA = new HeadlessSceneManager(RuinsAdventureLevel.TitleSceneGuid, new[] { RuinsAdventureLevel.RuinsLevelSceneGuid });
+        var scenesB = new HeadlessSceneManager(RuinsAdventureLevel.TitleSceneGuid, new[] { RuinsAdventureLevel.RuinsLevelSceneGuid });
+        var hudA = new HeadlessHudView();
+        ulong ticksA = ReplayRunner.RunHeadless(modA, worldA, fullClear, actions, hud: hudA, scenes: scenesA, saves: new MemorySaveStore());
+        ulong ticksB = ReplayRunner.RunHeadless(modB, worldB, fullClear, actions, scenes: scenesB, saves: new MemorySaveStore());
+
+        Assert(ticksA == fullClear.TickCount && ticksB == fullClear.TickCount, $"full_clear tick mismatch: {ticksA}/{ticksB}");
+        Assert(modA.VictoriesCount == 1, $"expected 1 victory before Play Again, got {modA.VictoriesCount}");
+        Assert(modA.CleanRestartsCount == 1, $"expected 1 clean restart, got {modA.CleanRestartsCount}");
+        Assert(modA.Screen == AdventureScreen.Playing && modA.CrystalsCollected == 0 && modA.RetryCount == 0 &&
+               modA.CheckpointId == "checkpoint_a" && !modA.HasSaveSlot,
+            $"expected clean 0/10 restart state, got screen={modA.Screen} crystals={modA.CrystalsCollected} retries={modA.RetryCount} cp={modA.CheckpointId}");
+        Assert(modA.PlayerPosition == modB.PlayerPosition &&
+               worldA.Entities[RuinsAdventureLevel.PlayerEntity] == worldB.Entities[RuinsAdventureLevel.PlayerEntity],
+            "headless full_clear runs must be bit-identical");
+
+        // 2. Run save_quit -> continue sharing one MemorySaveStore.
+        var sharedSaves = new MemorySaveStore();
+        var modSave = new RuinsAdventureModule();
+        var scenesSave = new HeadlessSceneManager(RuinsAdventureLevel.TitleSceneGuid, new[] { RuinsAdventureLevel.RuinsLevelSceneGuid });
+        ReplayRunner.RunHeadless(modSave, CreateRuinsAdventureWorld(), saveQuit, actions, scenes: scenesSave, saves: sharedSaves);
+        Assert(modSave.Screen == AdventureScreen.Title && modSave.HasSaveSlot && sharedSaves.Exists(RuinsAdventureLevel.SaveSlotName),
+            $"save_quit must return to Title with saved slot, got screen={modSave.Screen}");
+        SaveLoadResult saved = sharedSaves.Load(RuinsAdventureLevel.SaveSlotName);
+        Assert(saved.Status == SaveStatus.Ok && saved.Data!.CollectedEntities.Count == 4 && saved.Data.CheckpointId == "checkpoint_b",
+            $"expected 4 crystals & checkpoint_b in save, got {saved.Status} count={saved.Data?.CollectedEntities.Count} cp={saved.Data?.CheckpointId}");
+
+        var modCont = new RuinsAdventureModule();
+        var scenesCont = new HeadlessSceneManager(RuinsAdventureLevel.TitleSceneGuid, new[] { RuinsAdventureLevel.RuinsLevelSceneGuid });
+        ReplayRunner.RunHeadless(modCont, CreateRuinsAdventureWorld(), cont, actions, scenes: scenesCont, saves: sharedSaves);
+        Assert(modCont.RestoredFromSaveCount == 1, $"expected RestoredFromSaveCount=1, got {modCont.RestoredFromSaveCount}");
+        Assert(modCont.CrystalsCollected == 10 && modCont.VictoriesCount == 1 && modCont.Screen == AdventureScreen.Victory,
+            $"continue must restore 4 crystals and clear to Victory, got crystals={modCont.CrystalsCollected} screen={modCont.Screen}");
+
+        // 3. Zero-P/Invoke & zero-pointer IL audit on RuinsAdventure GameLogic types.
+        foreach (Type t in new[] { typeof(RuinsAdventureModule), typeof(RuinsAdventureLevel), typeof(AdventureProgress), typeof(AdventureCrystal), typeof(AdventureCheckpoint) })
+        {
+            const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static |
+                                       BindingFlags.Instance | BindingFlags.DeclaredOnly;
+            foreach (MethodInfo m in t.GetMethods(flags))
+            {
+                Assert((m.Attributes & MethodAttributes.PinvokeImpl) == 0, $"PinvokeImpl forbidden in {t.FullName}.{m.Name}");
+                Assert(!m.ReturnType.IsPointer, $"Pointer return forbidden in {t.FullName}.{m.Name}");
+                foreach (ParameterInfo p in m.GetParameters())
+                    Assert(!p.ParameterType.IsPointer, $"Pointer parameter forbidden in {t.FullName}.{m.Name}({p.Name})");
+            }
+        }
+    }
+
+    private static void TestRuinsAdventureLive(Dictionary<string, string> opts)
+    {
+        string sampleDir = opts["--sample-dir"];
+        string cookerExe = opts["--cooker"];
+        string replayPath = Path.Combine(sampleDir, "replays", "full_clear.atlantis-replay.jsonl");
+        string audioDir = Path.Combine(sampleDir, "assets", "audio");
+        string tmpDir = Path.Combine(Path.GetTempPath(), $"atlantis_ruins_adv_live_{Environment.ProcessId}");
+        string cookedDir = Path.Combine(tmpDir, "cooked");
+        string saveDir = Path.Combine(tmpDir, "saves");
+        string timingPath = Path.Combine(tmpDir, "timing.json");
+        Directory.CreateDirectory(cookedDir);
+        try
+        {
+            string assetsRoot = Path.Combine(sampleDir, "assets");
+            string catalogSource = Path.Combine(assetsRoot, "asset_catalog.txt");
+            RunCooker(cookerExe, $"--kind=mesh --source=\"{Path.Combine(assetsRoot, "meshes", "block.mesh.txt")}\" --asset-root=\"{assetsRoot}\" --output-dir=\"{cookedDir}\" --catalog-source=\"{catalogSource}\"");
+            RunCooker(cookerExe, $"--kind=scene --source=\"{Path.Combine(assetsRoot, "scenes", "ruins_level.scene.txt")}\" --asset-root=\"{assetsRoot}\" --output-dir=\"{cookedDir}\" --catalog-source=\"{catalogSource}\"");
+            RunCooker(cookerExe, $"--kind=scene --source=\"{Path.Combine(assetsRoot, "scenes", "title.scene.txt")}\" --asset-root=\"{assetsRoot}\" --output-dir=\"{cookedDir}\" --catalog-source=\"{catalogSource}\"");
+
+            string declPath = Path.Combine(cookedDir, "declarations.txt");
+            string fragPath = Path.Combine(cookedDir, "fragments.txt");
+            string cookedCatalog = Path.Combine(cookedDir, "asset_catalog.txt");
+            File.WriteAllText(declPath,
+                "mesh\tassets\tmeshes/block.mesh.txt\nscene\tassets\tscenes/ruins_level.scene.txt\nscene\tassets\tscenes/title.scene.txt\n",
+                new UTF8Encoding(false));
+            string[] frags = Directory.GetFiles(cookedDir, "*.catalog.txt", SearchOption.AllDirectories);
+            Array.Sort(frags, StringComparer.Ordinal);
+            File.WriteAllText(fragPath, string.Join("\n", frags) + "\n", new UTF8Encoding(false));
+            RunCooker(cookerExe, $"--kind=assemble-catalog --catalog-source=\"{catalogSource}\" --declarations=\"{declPath}\" --fragment-list=\"{fragPath}\" --out=\"{cookedCatalog}\"");
+
+            var liveMod = new RuinsAdventureModule(audioDir);
+            var liveOpts = new GameHostOptions
+            {
+                ApplicationName = "RuinsAdventure Live Test",
+                CatalogPath = cookedCatalog,
+                SceneGuid = RuinsAdventureLevel.TitleSceneGuid,
+                ShaderManifestPath = opts["--shader-manifest"],
+                DefaultEnvironmentPath = opts["--env"],
+                DefaultEnvironmentMetaPath = opts["--env-meta"],
+                EnableValidationLayers = true,
+                InputActions = RuinsAdventureModule.CreateDefaultInputActions(),
+                PlaybackReplayPath = replayPath,
+                TimingReportPath = timingPath,
+                SaveDirectory = saveDir,
+            };
+
+            using (var err = new StringWriter())
+            {
+                int rc = GameHost.Run(liveMod, liveOpts, out FrameTimingSummary timing, err);
+                Assert(rc == GameHost.ExitOk, $"live RuinsAdventure replay failed rc={rc}: {err}");
+                Assert(timing.StartupMs > 0.0 && timing.FrameP50Ms > 0.0 && timing.FrameP99Ms >= timing.FrameP50Ms &&
+                       timing.PeakWorkingSetBytes > 0, $"invalid additive timing metrics: {timing}");
+            }
+
+            InputReplay replay = InputReplay.Load(replayPath);
+            var headlessMod = new RuinsAdventureModule();
+            var headlessScenes = new HeadlessSceneManager(RuinsAdventureLevel.TitleSceneGuid, new[] { RuinsAdventureLevel.RuinsLevelSceneGuid });
+            ReplayRunner.RunHeadless(headlessMod, CreateRuinsAdventureWorld(), replay, RuinsAdventureModule.CreateDefaultInputActions(), scenes: headlessScenes);
+
+            Assert(liveMod.VictoriesCount == 1 && liveMod.CleanRestartsCount == 1 && liveMod.CrystalsCollected == 0 && liveMod.RetryCount == 0,
+                $"live RuinsAdventure end state mismatch: victories={liveMod.VictoriesCount} restarts={liveMod.CleanRestartsCount} crystals={liveMod.CrystalsCollected}");
+            Assert(liveMod.PlayerPosition == headlessMod.PlayerPosition,
+                $"live vs headless RuinsAdventure diverged: live={liveMod.PlayerPosition}, headless={headlessMod.PlayerPosition}");
+            Assert(File.Exists(timingPath), "timing json missing");
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, recursive: true); } catch { }
+        }
+    }
+
+    private sealed class ScriptedHeadlessContext : IGameContext
+    {
+        private readonly float _fixedDt;
+        public ScriptedHeadlessContext(IWorldView world, IAnimationView animations, IHudView hud, IAudioView audio,
+            ISceneManager scenes, ISaveStore saves, IInputState input, IInputActions actions, ComponentStore components, float fixedDt)
+        {
+            World = world; Animations = animations; Hud = hud; Audio = audio;
+            Scenes = scenes; Saves = saves; Input = input; Actions = actions; Components = components; _fixedDt = fixedDt;
+        }
+        public IWorldView World { get; }
+        public IAnimationView Animations { get; }
+        public IHudView Hud { get; }
+        public IAudioView Audio { get; }
+        public ISceneManager Scenes { get; }
+        public ISaveStore Saves { get; }
+        public IInputState Input { get; }
+        public IInputActions Actions { get; }
+        public ComponentStore Components { get; }
+        public ulong TickCount { get; set; }
+        public double ElapsedFixedTime => TickCount * (double)_fixedDt;
+        public float InterpolationAlpha => 0.0f;
+        public bool ExitRequested { get; private set; }
+        public void RequestExit() => ExitRequested = true;
+        public void LogInfo(string message) { }
+        public void LogError(string message) { }
     }
 }

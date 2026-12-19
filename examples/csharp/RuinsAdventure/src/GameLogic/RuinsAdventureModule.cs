@@ -1,0 +1,516 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Numerics;
+using Atlantis.Engine;
+using Atlantis.Gameplay;
+
+namespace RuinsAdventure.GameLogic;
+
+public enum AdventureScreen : byte
+{
+    Title = 0,
+    Playing = 1,
+    Paused = 2,
+    Victory = 3,
+}
+
+// Pure-managed vertical-slice sample exercising menus, HUD, physics, triggers, audio, save/load, and scene switching (Spec 0216 R1).
+public sealed class RuinsAdventureModule : IGameModule
+{
+    private static readonly string[] CrystalHudLabels =
+    {
+        "CRYSTALS 0/10", "CRYSTALS 1/10", "CRYSTALS 2/10", "CRYSTALS 3/10", "CRYSTALS 4/10",
+        "CRYSTALS 5/10", "CRYSTALS 6/10", "CRYSTALS 7/10", "CRYSTALS 8/10", "CRYSTALS 9/10",
+        "CRYSTALS 10/10",
+    };
+
+    private static readonly Vector3 PlayerScale = new(0.7f, 1.6f, 0.7f);
+    private static readonly Vector3 CrystalScale = new(0.55f, 0.85f, 0.55f);
+    private static readonly Vector3 GateScale = new(0.6f, 3.0f, 2.2f);
+    private static readonly Vector3 CameraEuler = new(-0.28f, 0.0f, 0.0f);
+    private static readonly IInputState EmptyInput = new EmptyInputState();
+
+    private readonly PhysicsWorld _physics = new();
+    private readonly List<TriggerEvent> _triggerEvents = new(16);
+    private readonly EntityGuid[] _syncGuids = new EntityGuid[3 + RuinsAdventureLevel.TotalCrystals];
+    private readonly TransformData[] _syncTransforms = new TransformData[3 + RuinsAdventureLevel.TotalCrystals];
+    private readonly bool[] _collected = new bool[RuinsAdventureLevel.TotalCrystals];
+    private readonly float[] _spinPhases = new float[RuinsAdventureLevel.TotalCrystals];
+    private readonly string? _audioRootOverride;
+
+    private CharacterController _controller = new(RuinsAdventureLevel.CheckpointAPosition);
+    private MenuScreen _titleMenu = new("RUINS ADVENTURE", "COLLECT 10 CRYSTALS TO UNLOCK EXIT", new MenuButton("start", "START"), new MenuButton("quit", "QUIT"));
+    private MenuScreen _pauseMenu = new("PAUSED", "ESC TO RESUME", new MenuButton("resume", "RESUME"), new MenuButton("restart", "RESTART"), new MenuButton("save_quit", "SAVE AND QUIT"));
+    private MenuScreen _victoryMenu = new("VICTORY!", "RUINS CLEARED", new MenuButton("play_again", "PLAY AGAIN"), new MenuButton("title", "TITLE"));
+
+    private AudioClipId _pickupClip;
+    private AudioClipId _jumpClip;
+    private AudioClipId _bgmClip;
+    private SaveData? _pendingRestore;
+    private bool _syncWorldNodes;
+    private bool _lockedExitHint;
+    private bool _expectCleanRestart;
+
+    public RuinsAdventureModule(string? audioRootDirectory = null)
+    {
+        _audioRootOverride = audioRootDirectory;
+        _syncGuids[0] = RuinsAdventureLevel.PlayerEntity;
+        _syncGuids[1] = RuinsAdventureLevel.ExitGateEntity;
+        _syncGuids[2] = RuinsAdventureLevel.CameraEntity;
+        for (int i = 0; i < RuinsAdventureLevel.TotalCrystals; ++i)
+            _syncGuids[3 + i] = RuinsAdventureLevel.CrystalEntities[i];
+    }
+
+    public AdventureScreen Screen { get; private set; } = AdventureScreen.Title;
+    public int CrystalsCollected { get; private set; }
+    public int RetryCount { get; private set; }
+    public string CheckpointId { get; private set; } = "checkpoint_a";
+    public float GateOpenProgress { get; private set; }
+    public double PlayTimeSeconds { get; private set; }
+    public Vector3 PlayerPosition => _controller.Position;
+    public int VictoriesCount { get; private set; }
+    public int CleanRestartsCount { get; private set; }
+    public int RestoredFromSaveCount { get; private set; }
+    public bool HasSaveSlot { get; private set; }
+
+    public static InputActionMap CreateDefaultInputActions() =>
+        new InputActionMap()
+            .BindAction("Pause", KeyCode.Escape)
+            .BindAction("Jump", KeyCode.Space)
+            .BindAxis2D("Move", KeyCode.A, KeyCode.D, KeyCode.S, KeyCode.W)
+            .BindAxis2D("Move", KeyCode.LeftArrow, KeyCode.RightArrow, KeyCode.DownArrow, KeyCode.UpArrow);
+
+    public void OnStart(IGameContext context)
+    {
+        Atlantis.Generated.AtlantisGeneratedComponents.VerifyAllLayouts();
+        LoadAudioAssets(context);
+
+        if (context.Scenes.CurrentSceneGuid == RuinsAdventureLevel.RuinsLevelSceneGuid)
+        {
+            InitializeLevel(context, restore: null);
+        }
+        else
+        {
+            EnterTitleScreen(context);
+        }
+    }
+
+    public void OnSceneLoaded(IGameContext context, SceneTransitionInfo transition)
+    {
+        if (transition.CurrentSceneGuid == RuinsAdventureLevel.TitleSceneGuid)
+        {
+            EnterTitleScreen(context);
+            return;
+        }
+
+        if (transition.CurrentSceneGuid == RuinsAdventureLevel.RuinsLevelSceneGuid)
+        {
+            SaveData? restore = _pendingRestore;
+            _pendingRestore = null;
+            if (_expectCleanRestart)
+            {
+                _expectCleanRestart = false;
+                CleanRestartsCount++;
+            }
+            InitializeLevel(context, restore);
+        }
+    }
+
+    public void OnFixedTick(IGameContext context, float fixedDeltaTime)
+    {
+        switch (Screen)
+        {
+            case AdventureScreen.Title:
+                TickTitleMenu(context);
+                break;
+            case AdventureScreen.Playing:
+                TickPlaying(context, fixedDeltaTime);
+                break;
+            case AdventureScreen.Paused:
+                TickPauseMenu(context);
+                break;
+            case AdventureScreen.Victory:
+                TickVictoryMenu(context);
+                break;
+        }
+    }
+
+    public void OnShutdown(IGameContext context)
+    {
+        context.Audio.StopBgm();
+        if (_bgmClip.IsValid) context.Audio.Unload(_bgmClip);
+        if (_jumpClip.IsValid) context.Audio.Unload(_jumpClip);
+        if (_pickupClip.IsValid) context.Audio.Unload(_pickupClip);
+        _bgmClip = default;
+        _jumpClip = default;
+        _pickupClip = default;
+    }
+
+    private void LoadAudioAssets(IGameContext context)
+    {
+        context.Audio.SetBusVolume(AudioBus.Master, 0.25f);
+        context.Audio.SetBusVolume(AudioBus.Sfx, 0.8f);
+        context.Audio.SetBusVolume(AudioBus.Bgm, 0.35f);
+
+        _pickupClip = TryLoadClip(context, "pickup.wav");
+        _jumpClip = TryLoadClip(context, "jump.wav");
+        _bgmClip = TryLoadClip(context, "bgm_loop.wav");
+        if (_bgmClip.IsValid) context.Audio.PlayBgm(_bgmClip, loop: true, volume: 0.35f);
+    }
+
+    private AudioClipId TryLoadClip(IGameContext context, string fileName)
+    {
+        string? resolved = ResolveAudioPath(fileName);
+        if (resolved is null) return default;
+        return context.Audio.LoadWav(resolved);
+    }
+
+    private string? ResolveAudioPath(string fileName)
+    {
+        if (!string.IsNullOrWhiteSpace(_audioRootOverride))
+        {
+            string p = Path.Combine(_audioRootOverride, fileName);
+            if (File.Exists(p)) return p;
+        }
+        string basePath = Path.Combine(AppContext.BaseDirectory, "assets", "audio", fileName);
+        if (File.Exists(basePath)) return basePath;
+        string cwdPath = Path.Combine(Directory.GetCurrentDirectory(), "assets", "audio", fileName);
+        if (File.Exists(cwdPath)) return cwdPath;
+        return null;
+    }
+
+    private void EnterTitleScreen(IGameContext context)
+    {
+        Screen = AdventureScreen.Title;
+        _syncWorldNodes = false;
+        HasSaveSlot = context.Saves.Exists(RuinsAdventureLevel.SaveSlotName);
+        _titleMenu = HasSaveSlot
+            ? new MenuScreen("RUINS ADVENTURE", "COLLECT 10 CRYSTALS TO UNLOCK EXIT",
+                new MenuButton("start", "START"),
+                new MenuButton("continue", "CONTINUE"),
+                new MenuButton("quit", "QUIT"))
+            : new MenuScreen("RUINS ADVENTURE", "COLLECT 10 CRYSTALS TO UNLOCK EXIT",
+                new MenuButton("start", "START"),
+                new MenuButton("quit", "QUIT"));
+        _titleMenu.SelectedIndex = 0;
+        context.Hud.Clear();
+        _ = _titleMenu.UpdateAndDraw(context.Hud, EmptyInput);
+    }
+
+    private void InitializeLevel(IGameContext context, SaveData? restore)
+    {
+        RuinsAdventureLevel.BuildPhysics(_physics);
+        Array.Clear(_collected);
+        for (int i = 0; i < RuinsAdventureLevel.TotalCrystals; ++i) _spinPhases[i] = 0.4f + i * 0.25f;
+
+        Vector3 spawnPos = RuinsAdventureLevel.CheckpointAPosition;
+        Vector3 checkpointPos = RuinsAdventureLevel.CheckpointAPosition;
+        int checkpointIdx = 0;
+        CheckpointId = "checkpoint_a";
+        CrystalsCollected = 0;
+        RetryCount = 0;
+        PlayTimeSeconds = 0.0;
+        GateOpenProgress = 0.0f;
+        _lockedExitHint = false;
+
+        if (restore is not null)
+        {
+            RestoredFromSaveCount++;
+            PlayTimeSeconds = restore.PlayTimeSeconds;
+            if (restore.TryGetInt("retries", out long savedRetries) && savedRetries >= 0) RetryCount = (int)savedRetries;
+            if (restore.CheckpointId == "checkpoint_b")
+            {
+                checkpointIdx = 1;
+                checkpointPos = RuinsAdventureLevel.CheckpointBPosition;
+                CheckpointId = "checkpoint_b";
+            }
+            spawnPos = restore.TryGetVector("player_pos", out Vector3 savedPos) ? savedPos : checkpointPos;
+            for (int i = 0; i < RuinsAdventureLevel.TotalCrystals; ++i)
+            {
+                if (restore.HasCollectedEntity(RuinsAdventureLevel.CrystalEntities[i]))
+                {
+                    _collected[i] = true;
+                    CrystalsCollected++;
+                }
+            }
+            if (CrystalsCollected >= RuinsAdventureLevel.TotalCrystals) GateOpenProgress = 1.0f;
+        }
+
+        context.Components.Set(RuinsAdventureLevel.PlayerEntity, new AdventureProgress
+        {
+            ActiveCheckpoint = checkpointPos,
+            CrystalsCollected = CrystalsCollected,
+            RetryCount = RetryCount,
+            CheckpointIndex = checkpointIdx,
+            GateOpen = GateOpenProgress >= 1.0f ? (byte)1 : (byte)0,
+            LastGrounded = 1,
+        });
+        context.Components.Set(RuinsAdventureLevel.CheckpointAEntity, new AdventureCheckpoint
+        {
+            SpawnPosition = RuinsAdventureLevel.CheckpointAPosition,
+            Index = 0,
+        });
+        context.Components.Set(RuinsAdventureLevel.CheckpointBEntity, new AdventureCheckpoint
+        {
+            SpawnPosition = RuinsAdventureLevel.CheckpointBPosition,
+            Index = 1,
+        });
+        for (int i = 0; i < RuinsAdventureLevel.TotalCrystals; ++i)
+        {
+            context.Components.Set(RuinsAdventureLevel.CrystalEntities[i], new AdventureCrystal
+            {
+                Index = i,
+                Collected = _collected[i] ? (byte)1 : (byte)0,
+                SpinPhase = _spinPhases[i],
+            });
+        }
+
+        _controller = new CharacterController(spawnPos);
+        _syncWorldNodes = context.World.Exists(RuinsAdventureLevel.PlayerEntity) &&
+                          context.World.Exists(RuinsAdventureLevel.ExitGateEntity) &&
+                          context.World.Exists(RuinsAdventureLevel.CameraEntity);
+        Screen = AdventureScreen.Playing;
+        SyncLevelTransforms(context);
+        DrawGameplayHud(context);
+    }
+
+    private void TickTitleMenu(IGameContext context)
+    {
+        context.Hud.Clear();
+        string? choice = _titleMenu.UpdateAndDraw(context.Hud, context.Input);
+        if (choice == "start")
+        {
+            _pendingRestore = null;
+            context.Scenes.LoadScene(RuinsAdventureLevel.RuinsLevelSceneGuid);
+        }
+        else if (choice == "continue")
+        {
+            SaveLoadResult loaded = context.Saves.Load(RuinsAdventureLevel.SaveSlotName, allowBackupFallback: true);
+            if (loaded.Succeeded && loaded.Data is not null)
+            {
+                _pendingRestore = loaded.Data;
+                AssetGuid target = context.Scenes.HasScene(loaded.Data.SceneGuid)
+                    ? loaded.Data.SceneGuid
+                    : RuinsAdventureLevel.RuinsLevelSceneGuid;
+                context.Scenes.LoadScene(target);
+            }
+        }
+        else if (choice == "quit")
+        {
+            context.RequestExit();
+        }
+    }
+
+    private void TickPlaying(IGameContext context, float fixedDeltaTime)
+    {
+        if (context.Actions.WasActionJustPressed("Pause"))
+        {
+            Screen = AdventureScreen.Paused;
+            _pauseMenu.SelectedIndex = 0;
+            context.Hud.Clear();
+            _ = _pauseMenu.UpdateAndDraw(context.Hud, EmptyInput);
+            return;
+        }
+
+        PlayTimeSeconds += fixedDeltaTime;
+        Vector2 move = context.Actions.ReadAxis2D("Move");
+        bool jumpPressed = context.Actions.WasActionJustPressed("Jump");
+        bool jumpHeld = context.Actions.IsActionPressed("Jump");
+        bool wasGrounded = _controller.IsGrounded;
+        CharacterMoveResult step = _controller.Step(_physics, move, jumpPressed, jumpHeld, fixedDeltaTime);
+        if (wasGrounded && !step.IsGrounded && step.Velocity.Y > 0.1f && _jumpClip.IsValid)
+            context.Audio.PlaySfx(_jumpClip, volume: 0.7f, pitch: 1.0f);
+
+        context.Components.TryGet(RuinsAdventureLevel.PlayerEntity, out AdventureProgress progress);
+        progress.LastGrounded = step.IsGrounded ? (byte)1 : (byte)0;
+        _lockedExitHint = false;
+
+        Aabb actorBounds = _controller.GetBounds();
+        _physics.EvaluateTriggers(RuinsAdventureLevel.PlayerEntity, in actorBounds, PhysicsLayers.Player, _triggerEvents);
+
+        bool wonThisTick = false;
+        for (int i = 0; i < _triggerEvents.Count; ++i)
+        {
+            TriggerEvent ev = _triggerEvents[i];
+            if (ev.Tag == "Checkpoint" && ev.Kind == TriggerEventKind.Enter &&
+                context.Components.TryGet(ev.TriggerEntity, out AdventureCheckpoint cp) &&
+                cp.Index >= progress.CheckpointIndex)
+            {
+                progress.CheckpointIndex = cp.Index;
+                progress.ActiveCheckpoint = cp.SpawnPosition;
+                CheckpointId = cp.Index == 0 ? "checkpoint_a" : "checkpoint_b";
+            }
+            else if (ev.Tag == "Hazard" && ev.Kind == TriggerEventKind.Enter)
+            {
+                progress.RetryCount++;
+                RetryCount = progress.RetryCount;
+                _controller.Teleport(progress.ActiveCheckpoint);
+            }
+            else if (ev.Tag == "Crystal" && ev.Kind == TriggerEventKind.Enter &&
+                     context.Components.TryGet(ev.TriggerEntity, out AdventureCrystal crystal) &&
+                     crystal.Collected == 0)
+            {
+                crystal.Collected = 1;
+                _collected[crystal.Index] = true;
+                context.Components.Set(ev.TriggerEntity, in crystal);
+                progress.CrystalsCollected++;
+                CrystalsCollected = progress.CrystalsCollected;
+                if (_pickupClip.IsValid) context.Audio.PlaySfx(_pickupClip, volume: 0.85f, pitch: 1.0f);
+            }
+            else if (ev.Tag == "Exit" && ev.Kind is TriggerEventKind.Enter or TriggerEventKind.Stay)
+            {
+                if (progress.CrystalsCollected >= RuinsAdventureLevel.TotalCrystals)
+                {
+                    wonThisTick = true;
+                }
+                else
+                {
+                    _lockedExitHint = true;
+                }
+            }
+        }
+
+        // Open exit gate deterministically once all 10 crystals are collected.
+        if (CrystalsCollected >= RuinsAdventureLevel.TotalCrystals && GateOpenProgress < 1.0f)
+        {
+            GateOpenProgress = MathF.Min(1.0f, GateOpenProgress + fixedDeltaTime / RuinsAdventureLevel.GateOpenDurationSeconds);
+            progress.GateOpen = GateOpenProgress >= 1.0f ? (byte)1 : (byte)0;
+        }
+
+        for (int i = 0; i < RuinsAdventureLevel.TotalCrystals; ++i)
+        {
+            if (!_collected[i]) _spinPhases[i] += 1.6f * fixedDeltaTime;
+        }
+
+        context.Components.Set(RuinsAdventureLevel.PlayerEntity, in progress);
+        SyncLevelTransforms(context);
+
+        if (wonThisTick)
+        {
+            VictoriesCount++;
+            Screen = AdventureScreen.Victory;
+            string summary = string.Format(CultureInfo.InvariantCulture, "TIME {0:F1}S  RETRIES {1}", PlayTimeSeconds, RetryCount);
+            _victoryMenu = new MenuScreen("VICTORY!", summary,
+                new MenuButton("play_again", "PLAY AGAIN"),
+                new MenuButton("title", "TITLE"));
+            _victoryMenu.SelectedIndex = 0;
+            context.Hud.Clear();
+            _ = _victoryMenu.UpdateAndDraw(context.Hud, EmptyInput);
+            return;
+        }
+
+        DrawGameplayHud(context);
+    }
+
+    private void TickPauseMenu(IGameContext context)
+    {
+        if (context.Actions.WasActionJustPressed("Pause"))
+        {
+            Screen = AdventureScreen.Playing;
+            DrawGameplayHud(context);
+            return;
+        }
+
+        context.Hud.Clear();
+        string? choice = _pauseMenu.UpdateAndDraw(context.Hud, context.Input);
+        if (choice == "resume")
+        {
+            Screen = AdventureScreen.Playing;
+            DrawGameplayHud(context);
+        }
+        else if (choice == "restart")
+        {
+            _pendingRestore = null;
+            _expectCleanRestart = true;
+            context.Scenes.ReloadCurrentScene();
+        }
+        else if (choice == "save_quit")
+        {
+            SaveCurrentProgress(context);
+            context.Scenes.LoadScene(RuinsAdventureLevel.TitleSceneGuid);
+        }
+    }
+
+    private void TickVictoryMenu(IGameContext context)
+    {
+        context.Hud.Clear();
+        string? choice = _victoryMenu.UpdateAndDraw(context.Hud, context.Input);
+        if (choice == "play_again")
+        {
+            context.Saves.Delete(RuinsAdventureLevel.SaveSlotName);
+            HasSaveSlot = false;
+            _pendingRestore = null;
+            _expectCleanRestart = true;
+            context.Scenes.ReloadCurrentScene();
+        }
+        else if (choice == "title")
+        {
+            context.Scenes.LoadScene(RuinsAdventureLevel.TitleSceneGuid);
+        }
+    }
+
+    private void SaveCurrentProgress(IGameContext context)
+    {
+        var save = new SaveData(RuinsAdventureLevel.RuinsLevelSceneGuid, gameVersion: 1)
+        {
+            CheckpointId = CheckpointId,
+            PlayTimeSeconds = PlayTimeSeconds,
+        };
+        save.SetInt("retries", RetryCount);
+        save.SetVector("player_pos", _controller.Position);
+        for (int i = 0; i < RuinsAdventureLevel.TotalCrystals; ++i)
+        {
+            if (_collected[i]) save.AddCollectedEntity(RuinsAdventureLevel.CrystalEntities[i]);
+        }
+        _ = context.Saves.Save(RuinsAdventureLevel.SaveSlotName, save);
+        HasSaveSlot = true;
+    }
+
+    private void SyncLevelTransforms(IGameContext context)
+    {
+        if (!_syncWorldNodes) return;
+        Vector3 feet = _controller.Position;
+        _syncTransforms[0] = new TransformData(new Vector3(feet.X, feet.Y + 0.8f, feet.Z), Vector3.Zero, PlayerScale);
+
+        float t = GateOpenProgress * GateOpenProgress * (3.0f - 2.0f * GateOpenProgress);
+        float gateY = RuinsAdventureLevel.GateClosedY + (RuinsAdventureLevel.GateOpenY - RuinsAdventureLevel.GateClosedY) * t;
+        _syncTransforms[1] = new TransformData(new Vector3(37.5f, gateY, 0.0f), Vector3.Zero, GateScale);
+        _syncTransforms[2] = new TransformData(new Vector3(feet.X + 1.5f, 4.0f, 10.5f), CameraEuler, Vector3.One);
+
+        for (int i = 0; i < RuinsAdventureLevel.TotalCrystals; ++i)
+        {
+            float cy = _collected[i] ? RuinsAdventureLevel.HiddenCrystalY : 0.85f;
+            float cx = _collected[i] ? 0.0f : RuinsAdventureLevel.CrystalX[i];
+            _syncTransforms[3 + i] = new TransformData(new Vector3(cx, cy, 0.0f), new Vector3(0.0f, _spinPhases[i], 0.0f), CrystalScale);
+        }
+        context.World.SetTransforms(_syncGuids, _syncTransforms);
+    }
+
+    private void DrawGameplayHud(IGameContext context)
+    {
+        context.Hud.Clear();
+        context.Hud.DrawRect(18.0f, 18.0f, 320.0f, 88.0f, HudColor.PanelDark);
+        context.Hud.DrawOutline(18.0f, 18.0f, 320.0f, 88.0f, 2.0f, HudColor.AccentCyan);
+        int clamped = Math.Clamp(CrystalsCollected, 0, RuinsAdventureLevel.TotalCrystals);
+        context.Hud.DrawText(32.0f, 28.0f, CrystalHudLabels[clamped], HudColor.White, 2.0f);
+        context.Hud.DrawProgressBar(32.0f, 52.0f, 292.0f, 16.0f, clamped / (float)RuinsAdventureLevel.TotalCrystals,
+            HudColor.Black, HudColor.AccentGold, HudColor.MutedGray);
+        string cpLabel = CheckpointId == "checkpoint_b" ? "CP: PLAZA" : "CP: START";
+        context.Hud.DrawText(32.0f, 76.0f, _lockedExitHint ? "EXIT LOCKED (NEED 10)" : cpLabel,
+            _lockedExitHint ? HudColor.AccentGold : HudColor.MutedGray, 2.0f);
+    }
+
+    private sealed class EmptyInputState : IInputState
+    {
+        public bool IsKeyDown(KeyCode key) => false;
+        public bool WasKeyPressed(KeyCode key) => false;
+        public bool WasKeyReleased(KeyCode key) => false;
+        public Vector2 PointerPosition => new(-1.0f, -1.0f);
+        public Vector2 PointerDelta => Vector2.Zero;
+        public Vector2 WheelDelta => Vector2.Zero;
+        public bool IsPointerDown(PointerButton button) => false;
+        public bool IsWindowFocused => true;
+    }
+}

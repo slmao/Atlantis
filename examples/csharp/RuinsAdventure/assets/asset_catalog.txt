@@ -1,0 +1,5 @@
+atlantis_asset_catalog_source_version: 1
+entry_count: 3
+asset: guid=21600000-0000-4000-8000-000000000003 type=mesh root=assets path=meshes/block.mesh.txt
+asset: guid=21600000-0000-4000-8000-000000000002 type=scene root=assets path=scenes/ruins_level.scene.txt
+asset: guid=21600000-0000-4000-8000-000000000001 type=scene root=assets path=scenes/title.scene.txt

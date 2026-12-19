@@ -74,6 +74,7 @@ if(ATLANTIS_CSHARP_ENABLED)
                 "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Engine.Generators"
                 "${CMAKE_SOURCE_DIR}/templates/blank_csharp/src/GameLogic"
                 "${CMAKE_SOURCE_DIR}/examples/csharp/RuinsPrototype/src/GameLogic"
+                "${CMAKE_SOURCE_DIR}/examples/csharp/RuinsAdventure/src/GameLogic"
     DEPENDS atlantis_csharp_engine atlantis_csharp_engine_generators)
   add_dependencies(atlantis_csharp_engine_tests atlantis_csharp_tests)
 
@@ -113,6 +114,11 @@ if(ATLANTIS_CSHARP_ENABLED)
             --prototype-dir "${CMAKE_SOURCE_DIR}/examples/csharp/RuinsPrototype")
   set_tests_properties("csharp: engine m2a-prototype-headless" PROPERTIES LABELS csharp TIMEOUT 300)
 
+  add_test(NAME "csharp: engine ruins-adventure-headless"
+    COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" ruins-adventure-headless
+            --sample-dir "${CMAKE_SOURCE_DIR}/examples/csharp/RuinsAdventure")
+  set_tests_properties("csharp: engine ruins-adventure-headless" PROPERTIES LABELS csharp TIMEOUT 300)
+
   if(WIN32 AND TARGET atlantis_runtime_capi)
     add_custom_target(atlantis_csharp_engine_tests_native ALL
       COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -140,6 +146,15 @@ if(ATLANTIS_CSHARP_ENABLED)
               --env "${ATLANTIS_ibl_studio_ARTIFACT_PATH}"
               --env-meta "${ATLANTIS_ibl_studio_METADATA_PATH}")
     set_tests_properties("csharp: engine m2a-prototype-live" PROPERTIES LABELS "csharp;gpu" RUN_SERIAL TRUE TIMEOUT 300)
+
+    add_test(NAME "csharp: engine ruins-adventure-live"
+      COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" ruins-adventure-live
+              --sample-dir "${CMAKE_SOURCE_DIR}/examples/csharp/RuinsAdventure"
+              --cooker "$<TARGET_FILE:atlantis_asset_cooker>"
+              --shader-manifest "${ATLANTIS_SHADER_MANIFEST_PATH}"
+              --env "${ATLANTIS_ibl_studio_ARTIFACT_PATH}"
+              --env-meta "${ATLANTIS_ibl_studio_METADATA_PATH}")
+    set_tests_properties("csharp: engine ruins-adventure-live" PROPERTIES LABELS "csharp;gpu" RUN_SERIAL TRUE TIMEOUT 300)
 
     add_test(NAME "csharp: engine live-animation"
       COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" live-animation
