@@ -126,4 +126,5 @@ public sealed class GameHostOptions
     public string? SaveDirectory { get; set; }
     public string? ComponentsManifestPath { get; set; }
     public SceneComponentBinderRegistry? ComponentBinders { get; set; }
+    public int MaxAssetCommitsPerFrame { get; set; } = 4;
 }

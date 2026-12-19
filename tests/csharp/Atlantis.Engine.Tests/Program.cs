@@ -139,6 +139,12 @@ internal static class Program
                 case "live-behaviour-profiler":
                     TestLiveBehaviourAndProfiler(opts);
                     break;
+                case "anim-sm-async-assets":
+                    TestAnimationStateMachineAndAsyncAssets();
+                    break;
+                case "live-anim-sm-async-assets":
+                    TestLiveAnimationStateMachineAndAsyncAssets(opts);
+                    break;
                 case "animation-headless":
                     TestAnimationHeadless();
                     break;
@@ -5414,6 +5420,768 @@ internal static class Program
                 foreach (var row in context.Components.Query<QueryCompA, QueryCompB>())
                     _m.ComponentChecksum += row.First.Value * (int)row.Second.Scale;
                 _m.TicksRun++;
+            }
+        }
+    }
+
+    // Spec 0232 (M5-4): AnimationStateMachine, AnimationEvent/EventBus, 0 B steady state & HeadlessAssetLoader sequencing.
+    private static void TestAnimationStateMachineAndAsyncAssets()
+    {
+        // 1. Fail-fast AnimationGraphBuilder validation.
+        static void ExpectGraphFail(Action a, string label)
+        {
+            bool threw = false;
+            try { a(); }
+            catch (Exception ex) when (ex is InvalidOperationException or ArgumentException) { threw = true; }
+            Assert(threw, $"AnimationGraphBuilder '{label}' must fail fast");
+        }
+
+        ExpectGraphFail(() => new AnimationGraphBuilder().Build(), "empty-graph");
+        ExpectGraphFail(() =>
+        {
+            var b = new AnimationGraphBuilder();
+            b.AddState("Idle", "Idle");
+            b.AddState("Idle", "Idle2");
+        }, "dup-state");
+        ExpectGraphFail(() =>
+        {
+            var b = new AnimationGraphBuilder();
+            AnimationParamId f = b.AddFloat("Speed");
+            AnimationStateId s0 = b.AddState("Idle", "Idle");
+            AnimationStateId s1 = b.AddState("Run", "Run");
+            b.AddTransition(s0, s1, conditions: AnimationCondition.IsTrue(f));
+            b.Build();
+        }, "op-kind-mismatch");
+        ExpectGraphFail(() =>
+        {
+            var b = new AnimationGraphBuilder();
+            b.AddState("Bad", "Bad", events: new[] { new AnimationTimelineEventDef(1.5f, 1) });
+        }, "event-out-of-range");
+
+        // 2. Full state-machine transitions, AnyState priority, Trigger consumption, HasExitTime, loop-wrap events & Destroy cleanup.
+        var gb = new AnimationGraphBuilder();
+        AnimationParamId pSpeed = gb.AddFloat("Speed", 0.0f);
+        AnimationParamId pGrounded = gb.AddBool("IsGrounded", true);
+        AnimationParamId pCombo = gb.AddInt("Combo", 0);
+        AnimationParamId pAttack = gb.AddTrigger("Attack");
+        AnimationParamId pHit = gb.AddTrigger("Hit");
+
+        AnimationStateId stIdle = gb.AddState("Idle", "Idle", loop: true, speed: 1.0f,
+            events: new[] { new AnimationTimelineEventDef(0.0f, 10, 1), new AnimationTimelineEventDef(0.5f, 11, 2) }, isDefault: true);
+        AnimationStateId stRun = gb.AddState("Run", "Run", loop: true, speed: 1.0f,
+            events: new[] { new AnimationTimelineEventDef(0.0f, 20, 1), new AnimationTimelineEventDef(0.5f, 21, 2), new AnimationTimelineEventDef(1.0f, 22, 3) });
+        AnimationStateId stAttack = gb.AddState("Attack", "Attack", loop: false, speed: 1.0f,
+            events: new[] { new AnimationTimelineEventDef(0.5f, 30, 99), new AnimationTimelineEventDef(1.0f, 31, 100) });
+        AnimationStateId stHurt = gb.AddState("Hurt", "Hurt", loop: false, speed: 1.0f,
+            events: new[] { new AnimationTimelineEventDef(0.0f, 40, 7) });
+
+        gb.AddAnyStateTransition(stHurt, blendDurationSeconds: 0.05f, priority: -10, canTransitionToSelf: false,
+            AnimationCondition.Triggered(pHit));
+        gb.AddTransition(stIdle, stRun, blendDurationSeconds: 0.1f, priority: 0,
+            conditions: new[] { AnimationCondition.Greater(pSpeed, 0.5f), AnimationCondition.IsTrue(pGrounded) });
+        gb.AddTransition(stRun, stIdle, blendDurationSeconds: 0.1f, priority: 0,
+            conditions: new[] { AnimationCondition.LessOrEqual(pSpeed, 0.5f) });
+        gb.AddTransition(stRun, stAttack, blendDurationSeconds: 0.05f, priority: -5,
+            conditions: new[] { AnimationCondition.Triggered(pAttack), AnimationCondition.GreaterOrEqual(pCombo, 1) });
+        gb.AddTransition(stAttack, stIdle, blendDurationSeconds: 0.08f, hasExitTime: true, exitTimeNormalized: 1.0f, priority: 0);
+        gb.AddTransition(stHurt, stIdle, blendDurationSeconds: 0.05f, hasExitTime: true, exitTimeNormalized: 1.0f, priority: 0);
+        AnimationGraph graph = gb.Build();
+
+        AssetGuid sceneA = AssetGuid.Parse("23200000-0000-4000-8000-000000000001");
+        AssetGuid sceneB = AssetGuid.Parse("23200000-0000-4000-8000-000000000002");
+        EntityGuid hero = EntityGuid.Parse("23200001-0000-4000-8000-000000000001");
+
+        var world = new HeadlessWorldView();
+        world.SeedEntity(hero, TransformData.Identity, active: true);
+        var anims = new HeadlessAnimationView();
+        anims.RegisterClip(hero, new AnimationClipInfo("Idle", 0.5f, true, 2u));
+        anims.RegisterClip(hero, new AnimationClipInfo("Run", 0.25f, true, 2u));
+        anims.RegisterClip(hero, new AnimationClipInfo("Attack", 0.2f, true, 2u));
+        anims.RegisterClip(hero, new AnimationClipInfo("Hurt", 0.2f, true, 2u));
+
+        var smMod = new AnimStateMachineScenarioModule(hero, graph, pSpeed, pGrounded, pCombo, pAttack, pHit, stIdle, stRun, stAttack, stHurt);
+        ReplayRunner.RunHeadless(smMod, world, new InputReplay(sceneA, 0.05f, 35, Array.Empty<InputReplayEvent>()), animations: anims);
+        smMod.Verify();
+
+        // 3. Batched GetEntityStates (1 call/tick, 0 single probes) + 0 B steady-state allocations across transitions & loop wraps.
+        var batchInner = new HeadlessWorldView();
+        var batchAnims = new HeadlessAnimationView();
+        var batchGuids = new EntityGuid[8];
+        for (int i = 0; i < batchGuids.Length; ++i)
+        {
+            batchGuids[i] = EntityGuid.Parse($"23200002-0000-4000-8000-{i + 1:x12}");
+            batchInner.SeedEntity(batchGuids[i], TransformData.Identity, active: true);
+            batchAnims.RegisterClip(batchGuids[i], new AnimationClipInfo("Idle", 0.5f, true, 2u));
+            batchAnims.RegisterClip(batchGuids[i], new AnimationClipInfo("Run", 0.25f, true, 2u));
+            batchAnims.RegisterClip(batchGuids[i], new AnimationClipInfo("Attack", 0.2f, true, 2u));
+            batchAnims.RegisterClip(batchGuids[i], new AnimationClipInfo("Hurt", 0.2f, true, 2u));
+        }
+        var countingWorld = new CountingPhysicsWorldView(batchInner);
+        var steadyMod = new AnimSteadyAllocModule(batchGuids, countingWorld, graph, pSpeed);
+        ReplayRunner.RunHeadless(steadyMod, countingWorld, new InputReplay(sceneA, 0.05f, 80, Array.Empty<InputReplayEvent>()), animations: batchAnims);
+        Assert(countingWorld.GetEntityStatesCalls == 50 && countingWorld.SingleProbeCalls == 0,
+            $"AnimatorHost batched sync expected 50 GetEntityStates (ticks 30..79) and 0 single probes, got batch={countingWorld.GetEntityStatesCalls} single={countingWorld.SingleProbeCalls}");
+        Assert(steadyMod.SteadyAllocBytes == 0,
+            $"AnimatorHost + HeadlessAnimationView + EventBus steady-state allocated {steadyMod.SteadyAllocBytes} B (expected 0 B)");
+        Assert(steadyMod.SteadyEventsObserved > 0 && steadyMod.SteadyStateChangesObserved > 0,
+            $"Expected steady-state animation events and transitions, got ev={steadyMod.SteadyEventsObserved} sc={steadyMod.SteadyStateChangesObserved}");
+
+        // 4. HeadlessAssetLoader sequencing: Pending -> Loading -> Ready, Cancel, RefCount Release, Failed swap rollback & Committed switch auto-cancel.
+        AssetGuid meshA = AssetGuid.Parse("23200003-0000-4000-8000-000000000001");
+        AssetGuid meshB = AssetGuid.Parse("23200003-0000-4000-8000-000000000002");
+        AssetGuid matA = AssetGuid.Parse("23200003-0000-4000-8000-000000000003");
+        AssetGuid badMesh = AssetGuid.Parse("23200003-0000-4000-8000-000000000bad");
+        AssetGuid cancelSwitchMesh = AssetGuid.Parse("23200003-0000-4000-8000-000000000004");
+
+        var assetLoader = new HeadlessAssetLoader(defaultDelayTicks: 2, requireRegistration: true);
+        assetLoader.RegisterAsset(meshA, AssetLoadKind.Mesh, delayTicks: 2);
+        assetLoader.RegisterAsset(meshB, AssetLoadKind.Mesh, delayTicks: 3);
+        assetLoader.RegisterAsset(matA, AssetLoadKind.Material, delayTicks: 1);
+        assetLoader.RegisterAsset(sceneB, AssetLoadKind.Scene, delayTicks: 2);
+        assetLoader.RegisterAsset(cancelSwitchMesh, AssetLoadKind.Mesh, delayTicks: 3);
+        assetLoader.RegisterAsset(badMesh, AssetLoadKind.Mesh, delayTicks: 1, shouldFail: true);
+
+        var assetScenes = new HeadlessSceneManager(sceneA, new[] { sceneB });
+        int swapAttempt = 0;
+        var assetMod = new HeadlessAssetSequencingModule(meshA, meshB, matA, badMesh, cancelSwitchMesh, sceneB);
+        ReplayRunner.RunHeadless(assetMod, new HeadlessWorldView(), new InputReplay(sceneA, 1.0f / 60.0f, 10, Array.Empty<InputReplayEvent>()),
+            scenes: assetScenes, sceneSwapHook: _ => ++swapAttempt > 1, assets: assetLoader);
+        Assert(assetMod.PassedAllChecks, "HeadlessAssetSequencingModule did not pass all checks");
+    }
+
+    private static void TestLiveAnimationStateMachineAndAsyncAssets(Dictionary<string, string> opts)
+    {
+        string importerExe = opts["--importer"];
+        string cookerExe = opts["--cooker"];
+        string tmpDir = Path.Combine(Path.GetTempPath(), $"atlantis_m54_live_{Environment.ProcessId}");
+        string contentDir = Path.Combine(tmpDir, "content");
+        string assetsDir = Path.Combine(tmpDir, "assets");
+        string cookedDir = Path.Combine(tmpDir, "cooked");
+        string rigImportDir = Path.Combine(cookedDir, "imports", "rigged", "import");
+        string rigCookedDir = Path.Combine(cookedDir, "imports", "rigged", "cooked");
+        string propImportDir = Path.Combine(cookedDir, "imports", "rigid", "import");
+        string propCookedDir = Path.Combine(cookedDir, "imports", "rigid", "cooked");
+        string tmpReplay = Path.Combine(tmpDir, "parity.jsonl");
+
+        Directory.CreateDirectory(Path.Combine(contentDir, "rigged"));
+        Directory.CreateDirectory(Path.Combine(contentDir, "rigid"));
+        Directory.CreateDirectory(Path.Combine(assetsDir, "scenes"));
+        Directory.CreateDirectory(rigCookedDir);
+        Directory.CreateDirectory(propCookedDir);
+
+        try
+        {
+            var utf8 = new UTF8Encoding(false);
+            string riggedGltf = Path.Combine(contentDir, "rigged", "rigged.gltf");
+            string rigidGltf = Path.Combine(contentDir, "rigid", "rigid.gltf");
+            File.WriteAllText(riggedGltf, BuildMinimalAnimatedGltf(skinned: true), utf8);
+            File.WriteAllText(rigidGltf, BuildMinimalAnimatedGltf(skinned: false), utf8);
+
+            const string sceneAGuidStr = "232b0000-0000-4000-8000-000000000010";
+            const string sceneBGuidStr = "232b0000-0000-4000-8000-000000000020";
+            AssetGuid sceneAGuid = AssetGuid.Parse(sceneAGuidStr);
+            AssetGuid sceneBGuid = AssetGuid.Parse(sceneBGuidStr);
+
+            string catalogSource = Path.Combine(assetsDir, "asset_catalog.txt");
+            File.WriteAllText(catalogSource,
+                "atlantis_asset_catalog_source_version: 1\n" +
+                "entry_count: 4\n" +
+                $"asset: guid={sceneAGuidStr} type=scene root=assets path=scenes/scene_a.scene.txt\n" +
+                $"asset: guid={sceneBGuidStr} type=scene root=assets path=scenes/scene_b.scene.txt\n" +
+                "asset: guid=232b0000-0000-4000-8000-000000000001 type=gltf_import root=content path=rigged/rigged.gltf\n" +
+                "asset: guid=232b0000-0000-4000-8000-000000000002 type=gltf_import root=content path=rigid/rigid.gltf\n", utf8);
+
+            RunTool(importerExe, $"--input=\"{riggedGltf}\" --output-dir=\"{rigImportDir}\" --name=rigged --content-root=\"{Path.Combine(contentDir, "rigged")}\" --catalog-source=\"{catalogSource}\"", "atlantis_gltf_importer");
+            RunTool(cookerExe, $"--kind=cook-manifest --import-dir=\"{rigImportDir}\" --cooked-dir=\"{rigCookedDir}\" --content-parent=\"{contentDir}\"", "atlantis_asset_cooker");
+            RunTool(importerExe, $"--input=\"{rigidGltf}\" --output-dir=\"{propImportDir}\" --name=rigid --content-root=\"{Path.Combine(contentDir, "rigid")}\" --catalog-source=\"{catalogSource}\"", "atlantis_gltf_importer");
+            RunTool(cookerExe, $"--kind=cook-manifest --import-dir=\"{propImportDir}\" --cooked-dir=\"{propCookedDir}\" --content-parent=\"{contentDir}\"", "atlantis_asset_cooker");
+
+            string riggedMeshGuidStr = ExtractFirstMeshGuidFromCatalog(Path.Combine(rigImportDir, "import.catalog.txt"));
+            string rigidMeshGuidStr = ExtractFirstMeshGuidFromCatalog(Path.Combine(propImportDir, "import.catalog.txt"));
+            AssetGuid rigidMeshGuid = AssetGuid.Parse(rigidMeshGuidStr);
+
+            EntityGuid heroEntity = EntityGuid.Parse("232b0000-0000-4000-8000-000000000101");
+            EntityGuid propEntity = EntityGuid.Parse("232b0000-0000-4000-8000-000000000102");
+            string sceneASrc = Path.Combine(assetsDir, "scenes", "scene_a.scene.txt");
+            string sceneBSrc = Path.Combine(assetsDir, "scenes", "scene_b.scene.txt");
+            // Scene A references ONLY riggedMeshGuid; rigidMeshGuid is uncached until async-loaded.
+            File.WriteAllText(sceneASrc,
+                "atlantis_scene_source_version: 7\n" +
+                "node_count: 2\n" +
+                "active_camera: 2\n" +
+                $"node: node_id=1 guid={heroEntity} parent=none position=-0.5 0.0 0.0 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0 mesh={riggedMeshGuidStr}\n" +
+                "node: node_id=2 guid=232b0000-0000-4000-8000-000000000103 parent=none position=0.0 0.5 3.2 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0 camera_fov_y=1.04719758 camera_near_z=0.1 camera_far_z=100.0\n",
+                utf8);
+            File.WriteAllText(sceneBSrc,
+                "atlantis_scene_source_version: 7\n" +
+                "node_count: 2\n" +
+                "active_camera: 2\n" +
+                $"node: node_id=1 guid={propEntity} parent=none position=0.5 0.0 0.0 rotation=0.0 0.0 0.0 scale=0.8 0.8 0.8 mesh={rigidMeshGuidStr}\n" +
+                "node: node_id=2 guid=232b0000-0000-4000-8000-000000000104 parent=none position=0.0 0.5 3.2 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0 camera_fov_y=1.04719758 camera_near_z=0.1 camera_far_z=100.0\n",
+                utf8);
+
+            RunCooker(cookerExe, $"--kind=scene --source=\"{sceneASrc}\" --asset-root=\"{assetsDir}\" --output-dir=\"{cookedDir}\" --catalog-source=\"{catalogSource}\"");
+            RunCooker(cookerExe, $"--kind=scene --source=\"{sceneBSrc}\" --asset-root=\"{assetsDir}\" --output-dir=\"{cookedDir}\" --catalog-source=\"{catalogSource}\"");
+
+            string declPath = Path.Combine(cookedDir, "declarations.txt");
+            string fragPath = Path.Combine(cookedDir, "fragments.txt");
+            string cookedCatalog = Path.Combine(cookedDir, "asset_catalog.txt");
+            File.WriteAllText(declPath,
+                "gltf_import\tcontent\trigged/rigged.gltf\n" +
+                "gltf_import\tcontent\trigid/rigid.gltf\n" +
+                "scene\tassets\tscenes/scene_a.scene.txt\n" +
+                "scene\tassets\tscenes/scene_b.scene.txt\n", utf8);
+            string[] frags = {
+                Path.Combine(rigImportDir, "import.catalog.txt"),
+                Path.Combine(propImportDir, "import.catalog.txt"),
+                Path.Combine(cookedDir, "scenes", "scene_a.ascene.catalog.txt"),
+                Path.Combine(cookedDir, "scenes", "scene_b.ascene.catalog.txt"),
+            };
+            File.WriteAllText(fragPath, string.Join("\n", frags) + "\n", utf8);
+            RunCooker(cookerExe, $"--kind=assemble-catalog --catalog-source=\"{catalogSource}\" --declarations=\"{declPath}\" --fragment-list=\"{fragPath}\" --out=\"{cookedCatalog}\"");
+
+            // 1. Run Headless AnimationStateMachine parity reference (30 fixed ticks at dt=0.05s).
+            var parityReplay = new InputReplay(sceneAGuid, 0.05f, 30, Array.Empty<InputReplayEvent>());
+            var headlessWorld = new HeadlessWorldView();
+            headlessWorld.SeedEntity(heroEntity, TransformData.Identity, active: true);
+            var headlessAnims = new HeadlessAnimationView();
+            headlessAnims.RegisterClip(heroEntity, new AnimationClipInfo("Wave", 1.0f, true, 2u));
+            headlessAnims.RegisterClip(heroEntity, new AnimationClipInfo("Idle", 1.0f, true, 2u));
+            var headlessParity = new M54AnimParityModule(heroEntity);
+            ReplayRunner.RunHeadless(headlessParity, headlessWorld, parityReplay, animations: headlessAnims);
+
+            // 2. Single Live Vulkan GameHost.Run (1 tick/frame via PlaybackReplayPath): ticks 0..29 verify bit-identical Anim SM parity; ticks 30+ verify real async assets + cancel + spawn/animate + release + PreloadSceneAsync + scene switch.
+            new InputReplay(sceneAGuid, 0.05f, 120, Array.Empty<InputReplayEvent>()).Save(tmpReplay);
+            var liveMod = new M54LiveCombinedModule(heroEntity, rigidMeshGuid, sceneBGuid);
+            var liveOpts = new GameHostOptions
+            {
+                ApplicationName = "Atlantis M5-4 Live Anim SM & Async Assets",
+                CatalogPath = cookedCatalog,
+                SceneGuid = sceneAGuid,
+                ShaderManifestPath = opts["--shader-manifest"],
+                DefaultEnvironmentPath = opts["--env"],
+                DefaultEnvironmentMetaPath = opts["--env-meta"],
+                FixedDeltaTime = 0.05f,
+                EnableValidationLayers = true,
+                PlaybackReplayPath = tmpReplay,
+                MaxFrames = 140,
+                MaxAssetCommitsPerFrame = 2,
+            };
+            using (var err = new StringWriter())
+            {
+                int rc = GameHost.Run(liveMod, liveOpts, err);
+                string errText = err.ToString();
+                Assert(rc == GameHost.ExitOk, $"M5-4 live run failed rc={rc}: {errText}");
+                Assert(!errText.Contains("VUID-", StringComparison.Ordinal) && !errText.Contains("Validation Error", StringComparison.Ordinal),
+                    $"Vulkan validation error in M5-4 live test: {errText}");
+            }
+            Assert(liveMod.ParityCaptured, "M5-4 live anim parity did not reach tick 29");
+            Assert(liveMod.EventLog == headlessParity.EventLog &&
+                   liveMod.StateChangeLog == headlessParity.StateChangeLog &&
+                   liveMod.FinalSnapshot.StateIndex == headlessParity.FinalSnapshot.StateIndex &&
+                   MathF.Abs(liveMod.FinalSnapshot.NormalizedTime - headlessParity.FinalSnapshot.NormalizedTime) < 1e-4f,
+                $"Headless vs Live M5-4 anim SM divergence: events='{headlessParity.EventLog}' vs '{liveMod.EventLog}' changes='{headlessParity.StateChangeLog}' vs '{liveMod.StateChangeLog}'");
+            Assert(liveMod.PassedAsyncChecks, $"M5-4 live async assets incomplete (phase={liveMod.AsyncPhase})");
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, recursive: true); } catch { }
+        }
+    }
+
+    private sealed class AnimStateMachineScenarioModule : SystemGameModule
+    {
+        private readonly EntityGuid _hero;
+        private readonly AnimationGraph _graph;
+        private readonly AnimationParamId _pSpeed, _pGrounded, _pCombo, _pAttack, _pHit;
+        private readonly AnimationStateId _stIdle, _stRun, _stAttack, _stHurt;
+        private readonly AnimatorHost _host = new();
+        private readonly List<(int From, int To)> _changes = new();
+        private readonly List<int> _events = new();
+        private int _tick;
+
+        public AnimStateMachineScenarioModule(
+            EntityGuid hero, AnimationGraph graph,
+            AnimationParamId pSpeed, AnimationParamId pGrounded, AnimationParamId pCombo, AnimationParamId pAttack, AnimationParamId pHit,
+            AnimationStateId stIdle, AnimationStateId stRun, AnimationStateId stAttack, AnimationStateId stHurt)
+        {
+            _hero = hero; _graph = graph;
+            _pSpeed = pSpeed; _pGrounded = pGrounded; _pCombo = pCombo; _pAttack = pAttack; _pHit = pHit;
+            _stIdle = stIdle; _stRun = stRun; _stAttack = stAttack; _stHurt = stHurt;
+        }
+
+        protected override void ConfigureSystems(SystemScheduler scheduler)
+        {
+            scheduler.Add(new DriverSystem(this));
+            scheduler.AddAnimators(_host, order: 0, stepAnimationView: true);
+            scheduler.Add(new ObserverSystem(this));
+        }
+
+        public override void OnStart(IGameContext context)
+        {
+            base.OnStart(context);
+            _host.Attach(_hero, _graph);
+        }
+
+        public void Verify()
+        {
+            // Expected transitions: Idle->Run, Run->Attack, Attack->Idle (HasExitTime), Idle->Hurt (AnyState), Hurt->Idle (HasExitTime), Idle->Run (ForceState).
+            Assert(_changes.Count == 6 &&
+                   _changes[0] == (_stIdle.Index, _stRun.Index) &&
+                   _changes[1] == (_stRun.Index, _stAttack.Index) &&
+                   _changes[2] == (_stAttack.Index, _stIdle.Index) &&
+                   _changes[3] == (_stIdle.Index, _stHurt.Index) &&
+                   _changes[4] == (_stHurt.Index, _stIdle.Index) &&
+                   _changes[5] == (_stIdle.Index, _stRun.Index),
+                $"Unexpected state transitions: {string.Join(",", _changes)}");
+            // Verify Run loop-wrap emitted start(20), mid(21), end(22) and second start(20), Attack emitted hit(30) & end(31), Hurt emitted 40.
+            Assert(_events.Contains(10) && _events.Contains(20) && _events.Contains(21) && _events.Contains(22) &&
+                   _events.Contains(30) && _events.Contains(31) && _events.Contains(40),
+                $"Missing expected animation timeline events: {string.Join(",", _events)}");
+            Assert(_host.Count == 0, $"Destroyed entity animator must auto-detach, got Count={_host.Count}");
+        }
+
+        private sealed class DriverSystem : IGameSystem
+        {
+            private readonly AnimStateMachineScenarioModule _m;
+            public DriverSystem(AnimStateMachineScenarioModule m) => _m = m;
+            public string Name => "AnimDriver";
+            public SystemPhase Phase => SystemPhase.FixedPrePhysics;
+            public void OnTick(IGameContext context, float deltaTime)
+            {
+                int t = _m._tick++;
+                if (t == 2)
+                {
+                    _m._host.SetFloat(_m._hero, _m._pSpeed, 2.0f);
+                    _m._host.SetBool(_m._hero, _m._pGrounded, true);
+                }
+                else if (t == 9)
+                {
+                    // After Run wrapped at least once (0.25s = 5 ticks at dt=0.05s), trigger Attack with Combo=1.
+                    _m._host.SetInt(_m._hero, _m._pCombo, 1);
+                    _m._host.SetTrigger(_m._hero, _m._pAttack);
+                }
+                else if (t == 11)
+                {
+                    // Drop Speed while Attack is running so returning to Idle via HasExitTime stays in Idle.
+                    _m._host.SetFloat(_m._hero, _m._pSpeed, 0.0f);
+                }
+                else if (t == 15)
+                {
+                    // Back in Idle after Attack exit time (0.2s = 4 ticks); fire AnyState Hit trigger.
+                    _m._host.SetTrigger(_m._hero, _m._pHit);
+                }
+                else if (t == 22)
+                {
+                    // Back in Idle after Hurt exit time; test ForceState + SetActive(false/true) + Destroy.
+                    _m._host.SetFloat(_m._hero, _m._pSpeed, 2.0f);
+                    _m._host.ForceState(_m._hero, _m._stRun, 0.05f);
+                }
+                else if (t == 24)
+                {
+                    context.Commands.SetActive(_m._hero, false);
+                }
+                else if (t == 26)
+                {
+                    context.Commands.SetActive(_m._hero, true);
+                }
+                else if (t == 28)
+                {
+                    context.Commands.Destroy(_m._hero);
+                }
+            }
+        }
+
+        private sealed class ObserverSystem : IGameSystem
+        {
+            private readonly AnimStateMachineScenarioModule _m;
+            public ObserverSystem(AnimStateMachineScenarioModule m) => _m = m;
+            public string Name => "AnimObserver";
+            public SystemPhase Phase => SystemPhase.FixedPostPhysics;
+            public int Order => 10;
+            public void OnTick(IGameContext context, float deltaTime)
+            {
+                ReadOnlySpan<AnimationStateChangedEvent> sc = context.Events.Read<AnimationStateChangedEvent>();
+                for (int i = 0; i < sc.Length; ++i) _m._changes.Add((sc[i].FromStateIndex, sc[i].ToStateIndex));
+                ReadOnlySpan<AnimationEvent> ev = context.Events.Read<AnimationEvent>();
+                for (int i = 0; i < ev.Length; ++i) _m._events.Add(ev[i].EventId);
+            }
+        }
+    }
+
+    private sealed class AnimSteadyAllocModule : SystemGameModule
+    {
+        private readonly EntityGuid[] _guids;
+        private readonly CountingPhysicsWorldView _world;
+        private readonly AnimationGraph _graph;
+        private readonly AnimationParamId _pSpeed;
+        private readonly AnimatorHost _host = new();
+        private long _allocBefore;
+        public long SteadyAllocBytes { get; private set; }
+        public int SteadyEventsObserved { get; private set; }
+        public int SteadyStateChangesObserved { get; private set; }
+
+        public AnimSteadyAllocModule(EntityGuid[] guids, CountingPhysicsWorldView world, AnimationGraph graph, AnimationParamId pSpeed)
+        {
+            _guids = guids; _world = world; _graph = graph; _pSpeed = pSpeed;
+        }
+
+        protected override void ConfigureSystems(SystemScheduler scheduler)
+        {
+            scheduler.Add(new ToggleSystem(this));
+            scheduler.AddAnimators(_host, order: 0, stepAnimationView: true);
+            scheduler.Add(new CountSystem(this));
+        }
+
+        public override void OnStart(IGameContext context)
+        {
+            base.OnStart(context);
+            for (int i = 0; i < _guids.Length; ++i) _host.Attach(_guids[i], _graph);
+        }
+
+        private sealed class ToggleSystem : IGameSystem
+        {
+            private readonly AnimSteadyAllocModule _m;
+            public ToggleSystem(AnimSteadyAllocModule m) => _m = m;
+            public string Name => "SteadyToggle";
+            public SystemPhase Phase => SystemPhase.FixedPrePhysics;
+            public void OnTick(IGameContext context, float deltaTime)
+            {
+                if (context.TickCount == 30)
+                {
+                    _m._world.GetEntityStatesCalls = 0;
+                    _m._world.SingleProbeCalls = 0;
+                    _m._allocBefore = GC.GetAllocatedBytesForCurrentThread();
+                }
+                if (context.TickCount % 10 == 0)
+                {
+                    float v = (context.TickCount / 10) % 2 == 0 ? 0.0f : 2.0f;
+                    for (int i = 0; i < _m._guids.Length; ++i) _m._host.SetFloat(_m._guids[i], _m._pSpeed, v);
+                }
+            }
+        }
+
+        private sealed class CountSystem : IGameSystem
+        {
+            private readonly AnimSteadyAllocModule _m;
+            public CountSystem(AnimSteadyAllocModule m) => _m = m;
+            public string Name => "SteadyCount";
+            public SystemPhase Phase => SystemPhase.FixedPostPhysics;
+            public int Order => 10;
+            public void OnTick(IGameContext context, float deltaTime)
+            {
+                if (context.TickCount >= 30 && context.TickCount < 75)
+                {
+                    _m.SteadyEventsObserved += context.Events.Count<AnimationEvent>();
+                    _m.SteadyStateChangesObserved += context.Events.Count<AnimationStateChangedEvent>();
+                }
+                if (context.TickCount == 74)
+                    _m.SteadyAllocBytes = GC.GetAllocatedBytesForCurrentThread() - _m._allocBefore;
+            }
+        }
+    }
+
+    private sealed class HeadlessAssetSequencingModule : IGameModule
+    {
+        private readonly AssetGuid _meshA, _meshB, _matA, _badMesh, _cancelSwitchMesh, _sceneB;
+        private AssetLoadHandle _hMeshA, _hMeshA2, _hMeshB, _hMatA, _hBad, _hSceneB, _hCancelSwitch;
+        public bool PassedAllChecks { get; private set; }
+
+        public HeadlessAssetSequencingModule(AssetGuid meshA, AssetGuid meshB, AssetGuid matA, AssetGuid badMesh, AssetGuid cancelSwitchMesh, AssetGuid sceneB)
+        {
+            _meshA = meshA; _meshB = meshB; _matA = matA; _badMesh = badMesh; _cancelSwitchMesh = cancelSwitchMesh; _sceneB = sceneB;
+        }
+
+        public void OnStart(IGameContext context)
+        {
+            _hMeshA = context.Assets.LoadMeshAsync(_meshA);
+            _hMeshB = context.Assets.LoadMeshAsync(_meshB);
+            _hMatA = context.Assets.LoadMaterialAsync(_matA);
+            _hBad = context.Assets.LoadMeshAsync(_badMesh);
+            _hSceneB = context.Assets.PreloadSceneAsync(_sceneB);
+            Assert(context.Assets.GetStatus(_hMeshA) == AssetLoadStatus.Pending, "meshA must start Pending");
+        }
+
+        public void OnFixedTick(IGameContext context, float fixedDeltaTime)
+        {
+            ulong t = context.TickCount;
+            if (t == 0)
+            {
+                // After 1 tick pump: matA(delay 1) Ready, badMesh(delay 1) Failed, meshA/meshB/sceneB Loading.
+                Assert(context.Assets.GetStatus(_hMatA) == AssetLoadStatus.Ready && context.Assets.IsResident(_matA, AssetLoadKind.Material), "matA must be Ready on tick 0");
+                Assert(context.Assets.GetStatus(_hBad) == AssetLoadStatus.Failed, "badMesh must be Failed on tick 0");
+                Assert(context.Assets.GetStatus(_hMeshB) == AssetLoadStatus.Loading, "meshB must be Loading on tick 0");
+                Assert(context.Assets.Cancel(_hMeshB) && context.Assets.GetStatus(_hMeshB) == AssetLoadStatus.Cancelled, "meshB Cancel failed");
+            }
+            else if (t == 1)
+            {
+                // After 2 tick pumps: meshA & sceneB Ready; cancelled meshB stays Cancelled & non-resident.
+                Assert(context.Assets.GetStatus(_hMeshA) == AssetLoadStatus.Ready && context.Assets.IsResident(_meshA, AssetLoadKind.Mesh), "meshA must be Ready on tick 1");
+                Assert(context.Assets.GetStatus(_hSceneB) == AssetLoadStatus.Ready && context.Assets.IsResident(_sceneB, AssetLoadKind.Scene), "sceneB must be Ready on tick 1");
+                Assert(context.Assets.GetStatus(_hMeshB) == AssetLoadStatus.Cancelled && !context.Assets.IsResident(_meshB, AssetLoadKind.Mesh), "cancelled meshB leaked residency");
+
+                // Ref-counted second handle on already-resident meshA returns Ready immediately.
+                _hMeshA2 = context.Assets.LoadMeshAsync(_meshA);
+                Assert(context.Assets.GetStatus(_hMeshA2) == AssetLoadStatus.Ready, "second handle on resident meshA must be Ready immediately");
+                Assert(context.Assets.Release(_hMeshA) && context.Assets.GetStatus(_hMeshA) == AssetLoadStatus.Released, "release handle 1 failed");
+                Assert(context.Assets.IsResident(_meshA, AssetLoadKind.Mesh), "meshA must remain resident while handle 2 holds a pin");
+                Assert(context.Assets.Release(_hMeshA2) && !context.Assets.IsResident(_meshA, AssetLoadKind.Mesh), "meshA must evict once final pin released");
+
+                // Start scene-scoped load and attempt a FAILED scene swap (hook fails attempt 1).
+                _hCancelSwitch = context.Assets.LoadMeshAsync(_cancelSwitchMesh, cancelOnSceneSwitch: true);
+                context.Scenes.LoadScene(_sceneB);
+            }
+            else if (t == 2)
+            {
+                // Failed swap rollback must preserve in-flight scene-scoped load.
+                Assert(context.Assets.GetStatus(_hCancelSwitch) == AssetLoadStatus.Loading,
+                    $"failed scene swap must NOT cancel in-flight load, got {context.Assets.GetStatus(_hCancelSwitch)}");
+                // Now trigger committed swap to sceneB (hook succeeds attempt 2).
+                context.Scenes.LoadScene(_sceneB);
+            }
+            else if (t == 3)
+            {
+                // Committed swap auto-cancels scene-scoped load, releases old scene-scoped Ready matA, and keeps PreloadSceneAsync(sceneB) Ready.
+                Assert(context.Assets.GetStatus(_hCancelSwitch) == AssetLoadStatus.Cancelled && !context.Assets.IsResident(_cancelSwitchMesh, AssetLoadKind.Mesh),
+                    "committed scene swap must auto-cancel scene-scoped in-flight load");
+                Assert(context.Assets.GetStatus(_hMatA) == AssetLoadStatus.Released, "old scene-scoped Ready matA must transition to Released on swap");
+                Assert(context.Assets.GetStatus(_hSceneB) == AssetLoadStatus.Ready && context.Assets.IsResident(_sceneB, AssetLoadKind.Scene),
+                    "PreloadSceneAsync(sceneB) must survive scene switch");
+                Assert(context.Assets.Release(_hSceneB) && !context.Assets.IsResident(_sceneB, AssetLoadKind.Scene), "final sceneB release failed");
+                PassedAllChecks = true;
+            }
+        }
+
+        public void OnShutdown(IGameContext context) { }
+    }
+
+    private sealed class M54AnimParityModule : SystemGameModule
+    {
+        private readonly EntityGuid _hero;
+        private readonly AnimatorHost _host = new();
+        private readonly AnimationGraph _graph;
+        private readonly AnimationParamId _pWave;
+        private readonly StringBuilder _evLog = new();
+        private readonly StringBuilder _scLog = new();
+        public AnimatorSnapshot FinalSnapshot { get; private set; }
+        public string EventLog => _evLog.ToString();
+        public string StateChangeLog => _scLog.ToString();
+
+        public M54AnimParityModule(EntityGuid hero)
+        {
+            _hero = hero;
+            var gb = new AnimationGraphBuilder();
+            _pWave = gb.AddTrigger("DoWave");
+            AnimationStateId idle = gb.AddState("Idle", "Idle", loop: true, speed: 2.0f,
+                events: new[] { new AnimationTimelineEventDef(0.0f, 1, 10), new AnimationTimelineEventDef(0.5f, 2, 20) }, isDefault: true);
+            AnimationStateId wave = gb.AddState("Wave", "Wave", loop: false, speed: 4.0f,
+                events: new[] { new AnimationTimelineEventDef(0.5f, 3, 30), new AnimationTimelineEventDef(1.0f, 4, 40) });
+            gb.AddTransition(idle, wave, blendDurationSeconds: 0.05f, conditions: AnimationCondition.Triggered(_pWave));
+            gb.AddTransition(wave, idle, blendDurationSeconds: 0.05f, hasExitTime: true, exitTimeNormalized: 1.0f);
+            _graph = gb.Build();
+        }
+
+        protected override void ConfigureSystems(SystemScheduler scheduler)
+        {
+            scheduler.Add(new TriggerDriver(this));
+            scheduler.AddAnimators(_host, order: 0, stepAnimationView: true);
+            scheduler.Add(new LogObserver(this));
+        }
+
+        public override void OnStart(IGameContext context)
+        {
+            base.OnStart(context);
+            _host.Attach(_hero, _graph);
+        }
+
+        private sealed class TriggerDriver : IGameSystem
+        {
+            private readonly M54AnimParityModule _m;
+            public TriggerDriver(M54AnimParityModule m) => _m = m;
+            public string Name => "ParityDriver";
+            public SystemPhase Phase => SystemPhase.FixedPrePhysics;
+            public void OnTick(IGameContext context, float deltaTime)
+            {
+                if (context.TickCount == 6 || context.TickCount == 18) _m._host.SetTrigger(_m._hero, _m._pWave);
+            }
+        }
+
+        private sealed class LogObserver : IGameSystem
+        {
+            private readonly M54AnimParityModule _m;
+            public LogObserver(M54AnimParityModule m) => _m = m;
+            public string Name => "ParityObserver";
+            public SystemPhase Phase => SystemPhase.FixedPostPhysics;
+            public int Order => 10;
+            public void OnTick(IGameContext context, float deltaTime)
+            {
+                ReadOnlySpan<AnimationStateChangedEvent> sc = context.Events.Read<AnimationStateChangedEvent>();
+                for (int i = 0; i < sc.Length; ++i)
+                    _m._scLog.Append(context.TickCount).Append(':').Append(sc[i].FromStateIndex).Append('>').Append(sc[i].ToStateIndex).Append(';');
+                ReadOnlySpan<AnimationEvent> ev = context.Events.Read<AnimationEvent>();
+                for (int i = 0; i < ev.Length; ++i)
+                    _m._evLog.Append(context.TickCount).Append(':').Append(ev[i].EventId).Append('/').Append(ev[i].Payload).Append(';');
+                if (_m._host.TryGetState(_m._hero, out AnimatorSnapshot snap)) _m.FinalSnapshot = snap;
+            }
+        }
+    }
+
+    private sealed class M54LiveCombinedModule : SystemGameModule
+    {
+        private readonly EntityGuid _hero;
+        private readonly AssetGuid _rigidMeshGuid;
+        private readonly AssetGuid _sceneBGuid;
+        private static readonly AssetGuid MissingGuid = AssetGuid.Parse("232b0000-0000-4000-8000-00000000dead");
+        private readonly AnimatorHost _host = new();
+        private readonly AnimationGraph _graph;
+        private readonly AnimationParamId _pWave;
+        private readonly StringBuilder _evLog = new();
+        private readonly StringBuilder _scLog = new();
+        private AssetLoadHandle _hLoad, _hFail, _hSceneB, _hAutoCancel;
+        private EntityGuid _spawnedProp;
+        private int _phaseFrames;
+
+        public AnimatorSnapshot FinalSnapshot { get; private set; }
+        public string EventLog => _evLog.ToString();
+        public string StateChangeLog => _scLog.ToString();
+        public bool ParityCaptured { get; private set; }
+        public int AsyncPhase { get; private set; }
+        public bool PassedAsyncChecks { get; private set; }
+
+        public M54LiveCombinedModule(EntityGuid hero, AssetGuid rigidMeshGuid, AssetGuid sceneBGuid)
+        {
+            _hero = hero;
+            _rigidMeshGuid = rigidMeshGuid;
+            _sceneBGuid = sceneBGuid;
+            var gb = new AnimationGraphBuilder();
+            _pWave = gb.AddTrigger("DoWave");
+            AnimationStateId idle = gb.AddState("Idle", "Idle", loop: true, speed: 2.0f,
+                events: new[] { new AnimationTimelineEventDef(0.0f, 1, 10), new AnimationTimelineEventDef(0.5f, 2, 20) }, isDefault: true);
+            AnimationStateId wave = gb.AddState("Wave", "Wave", loop: false, speed: 4.0f,
+                events: new[] { new AnimationTimelineEventDef(0.5f, 3, 30), new AnimationTimelineEventDef(1.0f, 4, 40) });
+            gb.AddTransition(idle, wave, blendDurationSeconds: 0.05f, conditions: AnimationCondition.Triggered(_pWave));
+            gb.AddTransition(wave, idle, blendDurationSeconds: 0.05f, hasExitTime: true, exitTimeNormalized: 1.0f);
+            _graph = gb.Build();
+        }
+
+        protected override void ConfigureSystems(SystemScheduler scheduler)
+        {
+            scheduler.Add(new CombinedDriver(this));
+            scheduler.AddAnimators(_host, order: 0, stepAnimationView: true);
+            scheduler.Add(new CombinedObserver(this));
+        }
+
+        public override void OnStart(IGameContext context)
+        {
+            base.OnStart(context);
+            Assert(!context.Assets.IsResident(_rigidMeshGuid, AssetLoadKind.Mesh), "rigidMesh must NOT be resident at start");
+            _host.Attach(_hero, _graph);
+        }
+
+        private sealed class CombinedDriver : IGameSystem
+        {
+            private readonly M54LiveCombinedModule _m;
+            public CombinedDriver(M54LiveCombinedModule m) => _m = m;
+            public string Name => "CombinedDriver";
+            public SystemPhase Phase => SystemPhase.FixedPrePhysics;
+            public void OnTick(IGameContext context, float deltaTime)
+            {
+                if (context.TickCount < 30)
+                {
+                    if (context.TickCount == 6 || context.TickCount == 18) _m._host.SetTrigger(_m._hero, _m._pWave);
+                    return;
+                }
+
+                if (context.TickCount == 30)
+                {
+                    AssetLoadHandle hImmediateCancel = context.Assets.LoadMeshAsync(MissingGuid);
+                    _ = context.Assets.Cancel(hImmediateCancel);
+                    _m._hLoad = context.Assets.LoadMeshAsync(_m._rigidMeshGuid, cancelOnSceneSwitch: true);
+                    _m._hFail = context.Assets.LoadMeshAsync(MissingGuid, cancelOnSceneSwitch: true);
+                    _m.AsyncPhase = 1;
+                    _m._phaseFrames = 0;
+                    return;
+                }
+
+                _m._phaseFrames++;
+                if (_m.AsyncPhase == 1)
+                {
+                    if (context.Assets.GetStatus(_m._hLoad) == AssetLoadStatus.Ready &&
+                        context.Assets.GetStatus(_m._hFail) == AssetLoadStatus.Failed)
+                    {
+                        Assert(context.Assets.IsResident(_m._rigidMeshGuid, AssetLoadKind.Mesh), "rigidMesh must be resident when Ready");
+                        _m._spawnedProp = context.Commands.Spawn(new TransformData(new Vector3(0.6f, 0.0f, 0.0f), Vector3.Zero, Vector3.One),
+                            meshAsset: _m._rigidMeshGuid, active: true);
+                        _m.AsyncPhase = 2;
+                        _m._phaseFrames = 0;
+                    }
+                }
+                else if (_m.AsyncPhase == 2 && _m._phaseFrames == 1)
+                {
+                    Assert(context.Animations.GetClipCount(_m._spawnedProp) >= 1u, "async-loaded mesh companion animation missing");
+                    context.Animations.Play(_m._spawnedProp, "Slide", loop: true, speed: 1.0f);
+                    context.Animations.Step(deltaTime);
+                    Assert(context.Animations.GetState(_m._spawnedProp).Playing, "async-loaded mesh animation failed to play");
+                    _m.AsyncPhase = 3;
+                    _m._phaseFrames = 0;
+                }
+                else if (_m.AsyncPhase == 3 && _m._phaseFrames >= 2)
+                {
+                    context.Commands.Destroy(_m._spawnedProp);
+                    _m.AsyncPhase = 4;
+                    _m._phaseFrames = 0;
+                }
+                else if (_m.AsyncPhase == 4 && _m._phaseFrames >= 1)
+                {
+                    Assert(context.Assets.Release(_m._hLoad) && context.Assets.GetStatus(_m._hLoad) == AssetLoadStatus.Released, "live Release(_hLoad) failed");
+                    Assert(!context.Assets.IsResident(_m._rigidMeshGuid, AssetLoadKind.Mesh), "unreferenced mesh must evict after final Release");
+                    _m._hSceneB = context.Assets.PreloadSceneAsync(_m._sceneBGuid);
+                    _m._hAutoCancel = context.Assets.LoadMeshAsync(_m._rigidMeshGuid, cancelOnSceneSwitch: true);
+                    _m.AsyncPhase = 5;
+                    _m._phaseFrames = 0;
+                }
+                else if (_m.AsyncPhase == 5)
+                {
+                    if (context.Assets.GetStatus(_m._hSceneB) == AssetLoadStatus.Ready)
+                    {
+                        Assert(context.Assets.IsResident(_m._sceneBGuid, AssetLoadKind.Scene), "preloaded sceneB must report resident");
+                        context.Scenes.LoadScene(_m._sceneBGuid);
+                        _m.AsyncPhase = 6;
+                        _m._phaseFrames = 0;
+                    }
+                }
+                else if (_m.AsyncPhase == 6 && _m._phaseFrames >= 2)
+                {
+                    Assert(context.Scenes.CurrentSceneGuid == _m._sceneBGuid && context.Scenes.SceneGeneration >= 1UL, "sceneB switch did not commit");
+                    AssetLoadStatus acSt = context.Assets.GetStatus(_m._hAutoCancel);
+                    Assert(acSt == AssetLoadStatus.Cancelled || acSt == AssetLoadStatus.Released,
+                        $"scene-scoped handle must be Cancelled or Released after swap, got {acSt}");
+                    Assert(context.Assets.GetStatus(_m._hSceneB) == AssetLoadStatus.Ready, "preloaded sceneB handle must stay Ready across switch");
+                    Assert(context.Assets.Release(_m._hSceneB), "final release of sceneB handle failed");
+                    _m.PassedAsyncChecks = true;
+                    context.RequestExit();
+                }
+            }
+        }
+
+        private sealed class CombinedObserver : IGameSystem
+        {
+            private readonly M54LiveCombinedModule _m;
+            public CombinedObserver(M54LiveCombinedModule m) => _m = m;
+            public string Name => "CombinedObserver";
+            public SystemPhase Phase => SystemPhase.FixedPostPhysics;
+            public int Order => 10;
+            public void OnTick(IGameContext context, float deltaTime)
+            {
+                if (context.TickCount >= 30) return;
+                ReadOnlySpan<AnimationStateChangedEvent> sc = context.Events.Read<AnimationStateChangedEvent>();
+                for (int i = 0; i < sc.Length; ++i)
+                    _m._scLog.Append(context.TickCount).Append(':').Append(sc[i].FromStateIndex).Append('>').Append(sc[i].ToStateIndex).Append(';');
+                ReadOnlySpan<AnimationEvent> ev = context.Events.Read<AnimationEvent>();
+                for (int i = 0; i < ev.Length; ++i)
+                    _m._evLog.Append(context.TickCount).Append(':').Append(ev[i].EventId).Append('/').Append(ev[i].Payload).Append(';');
+                if (_m._host.TryGetState(_m._hero, out AnimatorSnapshot snap)) _m.FinalSnapshot = snap;
+                if (context.TickCount == 29) _m.ParityCaptured = true;
             }
         }
     }

@@ -1513,6 +1513,14 @@ Since [Spec 0231](../specs/0231-m5-entity-behaviour-and-gameplay-profiler.md) an
 per-system `GameplayProfiler` (`SystemScheduler.Profiler` / `SystemGameModule.Profiler`,
 emitting `atlantis.gameplay_profile/1` JSON with slow-frame culprit attribution)
 strictly inside `Atlantis.Engine` (zero C++/C ABI/protocol changes).
+Since [Spec 0232](../specs/0232-m5-animation-state-machine-and-async-assets.md) and
+[ADR 0273](../adr/0273-animation-state-machine-and-two-stage-async-asset-loading.md),
+`Atlantis.Engine` adds reflection-free `AnimationGraph`/`AnimatorHost`
+(`SystemScheduler.AddAnimators`, syncing `Exists|Active` once/tick via
+`GetEntityStates`, publishing zero-alloc `AnimationEvent`/`AnimationStateChangedEvent`
+onto `IGameContext.Events`, `0 B/tick` steady state) and `IAssetLoader` on
+`IGameContext.Assets` (`LiveAssetLoader` over C ABI v1.7 with budgeted between-frame
+commits and lazy deterministic `HeadlessAssetLoader` in `ReplayRunner`).
 
 ---
 
@@ -2166,6 +2174,15 @@ exports (`get_entity_generation`, `get_entity_active`, `set_entity_active`,
 `atlantis_runtime_capi` bumps additively to v1.6 (`1.6.0`), routing transform
 reads/writes through the direct owner fast path and exporting
 `atlantis_rt_get_entity_states` and `atlantis_rt_execute_lifecycle_batch`.
+Since [Spec 0232](../specs/0232-m5-animation-state-machine-and-async-assets.md) and
+[ADR 0273](../adr/0273-animation-state-machine-and-two-stage-async-asset-loading.md),
+`Atlantis::RuntimeHost` adds lazy two-stage `AsyncAssetLoader` (off-thread read-only
+`AssetSystem` CPU decode for `Mesh` + `.askin`/`.aanim`/pick geometry, `Material` +
+`.atex` textures, and `Scene` preload; budgeted frame-thread GPU commit, dynamic pin
+ref-counting, scene-switch auto-cancel, preloaded-scene reuse, safe unreferenced
+eviction, and pre-`waitIdle` worker join; dynamic-entity lookup in `AnimationHost`),
+and `atlantis_runtime_capi` bumps additively to v1.7 (`1.7.0`) exporting the six
+`atlantis_rt_asset_*` functions.
 
 ---
 

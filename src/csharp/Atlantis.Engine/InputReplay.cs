@@ -222,10 +222,11 @@ public static class ReplayRunner
         string? componentsRootDirectory = null,
         SceneComponentBinderRegistry? componentBinders = null,
         TextWriter? errorWriter = null,
-        Func<AssetGuid, bool>? sceneSwapHook = null) =>
+        Func<AssetGuid, bool>? sceneSwapHook = null,
+        IAssetLoader? assets = null) =>
         RunHeadlessCore(
             module, world, replay, collectTiming: false, out _, actions, components, animations, hud, audio, scenes, saves,
-            componentsManifest, componentsRootDirectory, componentBinders, errorWriter, sceneSwapHook);
+            componentsManifest, componentsRootDirectory, componentBinders, errorWriter, sceneSwapHook, assets);
 
     // Zero-GPU deterministic headless replay returning timing and GC attribution (Specs 0207/0225 R1).
     public static ulong RunHeadless(
@@ -244,10 +245,11 @@ public static class ReplayRunner
         string? componentsRootDirectory = null,
         SceneComponentBinderRegistry? componentBinders = null,
         TextWriter? errorWriter = null,
-        Func<AssetGuid, bool>? sceneSwapHook = null) =>
+        Func<AssetGuid, bool>? sceneSwapHook = null,
+        IAssetLoader? assets = null) =>
         RunHeadlessCore(
             module, world, replay, collectTiming: true, out timing, actions, components, animations, hud, audio, scenes, saves,
-            componentsManifest, componentsRootDirectory, componentBinders, errorWriter, sceneSwapHook);
+            componentsManifest, componentsRootDirectory, componentBinders, errorWriter, sceneSwapHook, assets);
 
     private static ulong RunHeadlessCore(
         IGameModule module,
@@ -266,7 +268,8 @@ public static class ReplayRunner
         string? componentsRootDirectory,
         SceneComponentBinderRegistry? componentBinders,
         TextWriter? errorWriter,
-        Func<AssetGuid, bool>? sceneSwapHook)
+        Func<AssetGuid, bool>? sceneSwapHook,
+        IAssetLoader? assets)
     {
         timing = default;
         var input = new SnapshotInputState();
@@ -279,7 +282,7 @@ public static class ReplayRunner
         IEntityLifecycleBackend backend = world as IEntityLifecycleBackend ?? new FallbackWorldLifecycleBackend(world);
         var commands = new EntityCommandBuffer();
         var events = new EventBus();
-        var ctx = new HeadlessContext(world, commands, animations ?? new HeadlessAnimationView(), activeHud, audio ?? new HeadlessAudioView(), activeScenes, activeSaves, input, actionEval, activeComponents, events, replay.FixedDeltaTime);
+        var ctx = new HeadlessContext(world, commands, animations ?? new HeadlessAnimationView(), activeHud, audio ?? new HeadlessAudioView(), activeScenes, activeSaves, input, actionEval, activeComponents, events, assets, replay.FixedDeltaTime);
 
         if (componentsManifest is not null)
         {
@@ -325,6 +328,7 @@ public static class ReplayRunner
                 long frameStart = collectTiming ? Stopwatch.GetTimestamp() : 0;
                 input.Update(playback.SampleTick(tick));
                 events.AdvanceTick();
+                ctx.PumpHeadlessAssetsIfCreated();
                 long t0 = collectTiming ? Stopwatch.GetTimestamp() : 0;
                 module.OnFixedTick(ctx, replay.FixedDeltaTime);
                 ctx.TickCount = tick + 1;
@@ -448,6 +452,7 @@ public static class ReplayRunner
             SceneTransitionInfo info = hs.CommitTransition(target, kind);
             commands.ResetForSceneTransition();
             events.ClearAll();
+            ctx.NotifyHeadlessAssetsSceneCommitted();
             if (world is HeadlessWorldView hw && sceneSwapHook is null) hw.ResetForScene();
             if (componentsManifest is not null) SeedHeadlessSceneTransforms(world, componentsManifest, target);
             components.SwapFrom(preparedStore);
@@ -477,7 +482,8 @@ public static class ReplayRunner
     private sealed class HeadlessContext : IGameContext
     {
         private readonly float _fixedDt;
-        public HeadlessContext(IWorldView world, IEntityCommands commands, IAnimationView animations, IHudView hud, IAudioView audio, ISceneManager scenes, ISaveStore saves, IInputState input, IInputActions actions, ComponentStore components, IEventBus events, float fixedDt)
+        private IAssetLoader? _assets;
+        public HeadlessContext(IWorldView world, IEntityCommands commands, IAnimationView animations, IHudView hud, IAudioView audio, ISceneManager scenes, ISaveStore saves, IInputState input, IInputActions actions, ComponentStore components, IEventBus events, IAssetLoader? assets, float fixedDt)
         {
             World = world;
             Commands = commands;
@@ -490,6 +496,7 @@ public static class ReplayRunner
             Actions = actions;
             Components = components;
             Events = events;
+            _assets = assets;
             _fixedDt = fixedDt;
         }
         public IWorldView World { get; }
@@ -503,6 +510,9 @@ public static class ReplayRunner
         public IInputActions Actions { get; }
         public ComponentStore Components { get; }
         public IEventBus Events { get; }
+        public IAssetLoader Assets => _assets ??= new HeadlessAssetLoader();
+        internal void PumpHeadlessAssetsIfCreated() { if (_assets is HeadlessAssetLoader ha) ha.Pump(); }
+        internal void NotifyHeadlessAssetsSceneCommitted() { if (_assets is HeadlessAssetLoader ha) ha.OnSceneTransitionCommitted(); }
         public ulong TickCount { get; set; }
         public double ElapsedFixedTime => TickCount * (double)_fixedDt;
         public float InterpolationAlpha => 0.0f;

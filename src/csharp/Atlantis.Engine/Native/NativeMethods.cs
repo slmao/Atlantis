@@ -10,7 +10,7 @@ internal static unsafe partial class NativeMethods
 {
     internal const string LibraryName = "atlantis_runtime_capi";
     internal const uint ExpectedAbiMajor = 1u;
-    internal const uint ExpectedAbiMinor = 6u;
+    internal const uint ExpectedAbiMinor = 7u;
 
     private static readonly object s_resolverLock = new();
     private static bool s_resolverRegistered;
@@ -195,4 +195,24 @@ internal static unsafe partial class NativeMethods
     [LibraryImport(LibraryName)]
     internal static partial int atlantis_rt_execute_lifecycle_batch(nint runtime, NativeLifecycleCommand* commands,
                                                                     byte* outApplied, uint count);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_asset_load_async(nint runtime, in NativeGuid assetGuid, uint kind,
+                                                             byte cancelOnSceneSwitch, out ulong requestId);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_asset_pump_loads(nint runtime, uint maxCommits, out uint committedCount);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_asset_get_status(nint runtime, ulong requestId, out uint status);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_asset_cancel(nint runtime, ulong requestId, out byte cancelled);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_asset_release(nint runtime, ulong requestId, out byte released);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_asset_is_resident(nint runtime, in NativeGuid assetGuid, uint kind,
+                                                              out byte resident);
 }

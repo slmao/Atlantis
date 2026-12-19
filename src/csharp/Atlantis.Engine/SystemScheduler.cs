@@ -148,6 +148,13 @@ public sealed class SystemScheduler
         return this;
     }
 
+    public SystemScheduler AddAnimators(AnimatorHost host, int order = 0, bool stepAnimationView = true)
+    {
+        if (host is null) throw new ArgumentNullException(nameof(host));
+        Add(new AnimatorSystem(host, order, stepAnimationView));
+        return this;
+    }
+
     public SystemExecutionPlan Build()
     {
         if (_plan is not null) return _plan;

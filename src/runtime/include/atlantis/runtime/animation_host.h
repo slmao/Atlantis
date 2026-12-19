@@ -42,30 +42,39 @@ class AnimationHost {
  public:
   void clear() noexcept;
   void removeEntity(atlantis::world::ecs::EntityId entity) noexcept;
+  void registerMeshResource(atlantis::asset_system::AssetId meshAsset,
+                            std::optional<atlantis::asset_system::SkinAssetData> skin,
+                            std::optional<atlantis::asset_system::StaticMeshAssetData> bindPoseMesh,
+                            atlantis::asset_system::AnimationClipSet clips);
+  void unregisterMeshResource(atlantis::asset_system::AssetId meshAsset) noexcept;
 
   // Opportunistically loads sibling .askin/.aanim files for meshes in loadedMeshes (fast no-op for static scenes).
   void loadForScene(const std::string& assetCatalogPath,
                     const std::unordered_map<atlantis::asset_system::AssetId, atlantis::renderer::Mesh>& loadedMeshes);
 
   [[nodiscard]] std::uint32_t clipCountForEntity(const atlantis::world::BakedScene& scene,
-                                                 const atlantis::asset_system::EntityGuid& entityGuid) const noexcept;
+                                                 const atlantis::asset_system::EntityGuid& entityGuid,
+                                                 std::optional<atlantis::world::ecs::EntityId> resolvedEntity = {}) const noexcept;
 
   [[nodiscard]] std::optional<RuntimeAnimationClipInfo> clipInfoForEntity(
       const atlantis::world::BakedScene& scene, const atlantis::asset_system::EntityGuid& entityGuid,
-      std::uint32_t clipIndex) const;
+      std::uint32_t clipIndex, std::optional<atlantis::world::ecs::EntityId> resolvedEntity = {}) const;
 
   [[nodiscard]] bool playAnimation(atlantis::world::BakedScene& scene, atlantis::rhi::Device& device,
                                    const atlantis::rhi::VertexInputLayout& vertexLayout,
                                    const atlantis::asset_system::EntityGuid& entityGuid,
-                                   std::string_view clipName, bool loop, float speed, float blendDurationSeconds);
+                                   std::string_view clipName, bool loop, float speed, float blendDurationSeconds,
+                                   std::optional<atlantis::world::ecs::EntityId> resolvedEntity = {});
 
   [[nodiscard]] bool stopAnimation(const atlantis::world::BakedScene& scene,
-                                   const atlantis::asset_system::EntityGuid& entityGuid) noexcept;
+                                   const atlantis::asset_system::EntityGuid& entityGuid,
+                                   std::optional<atlantis::world::ecs::EntityId> resolvedEntity = {}) noexcept;
 
   void stepAnimations(atlantis::world::BakedScene& scene, float deltaSeconds);
 
   [[nodiscard]] std::optional<RuntimeAnimationState> animationStateForEntity(
-      const atlantis::world::BakedScene& scene, const atlantis::asset_system::EntityGuid& entityGuid) const noexcept;
+      const atlantis::world::BakedScene& scene, const atlantis::asset_system::EntityGuid& entityGuid,
+      std::optional<atlantis::world::ecs::EntityId> resolvedEntity = {}) const noexcept;
 
   // O(1) hot-path check returning per-entity skinned Mesh* or nullptr for static meshes.
   [[nodiscard]] const atlantis::renderer::Mesh* skinnedMeshForEntity(
@@ -111,6 +120,7 @@ class AnimationHost {
 
   [[nodiscard]] const MeshAnimationResource* resourceForEntity(
       const atlantis::world::BakedScene& scene, const atlantis::asset_system::EntityGuid& entityGuid,
+      std::optional<atlantis::world::ecs::EntityId> resolvedEntity,
       atlantis::world::ecs::EntityId* outEntity = nullptr,
       atlantis::asset_system::AssetId* outMeshAsset = nullptr) const noexcept;
 
