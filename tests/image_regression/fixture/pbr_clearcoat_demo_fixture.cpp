@@ -401,7 +401,7 @@ atlantis::Result<PbrClearcoatDemoFixture, PbrClearcoatDemoSetupError> setUpPbrCl
                            .wordCount = fixture.outputTransformUnormFragmentSpirv.size()},
        .vertexInputLayout = fixture.outputTransformUnormVertexInputLayout,
        .colorFormat = kPbrClearcoatDemoColorFormat,
-       .pushConstantSizeBytes = 4,  // Plan 0031
+       .pushConstantSizeBytes = 32,  // Spec 0220 (was 4, Plan 0031)
        .sampledTextureBindingCount = 1,
        .hasCameraUniformBinding = false,
        .hasDepthAttachment = false});

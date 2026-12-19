@@ -4,7 +4,16 @@ struct VertexInput { [[vk::location(0)]] float2 clipPosition; };
 struct Varying { float4 position : SV_Position; float2 uv; };
 
 [[vk::binding(0, 0)]] Sampler2D hdrColorSampler;
-struct ExposurePushConstants { float exposureMultiplier; };
+struct ExposurePushConstants {
+    float exposureMultiplier;
+    float vignetteK;
+    float vignetteSmoothnessExp;
+    float vignetteRoundnessExp;
+    float vignetteRounded;
+    float caAmount;
+    float screenWidth;
+    float screenHeight;
+};
 [[vk::push_constant]] ConstantBuffer<ExposurePushConstants> exposurePushConstants;
 
 [shader("vertex")]

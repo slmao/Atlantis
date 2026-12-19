@@ -430,7 +430,7 @@ struct PbrTestRig {
                            .wordCount = outputTransformFragmentSpirv->size()},
        .vertexInputLayout = *outputTransformVertexInputLayout,
        .colorFormat = finalFormat,
-       .pushConstantSizeBytes = 4,  // Plan 0031
+       .pushConstantSizeBytes = 32,  // Spec 0220 (was 4, Plan 0031)
        .sampledTextureBindingCount = 1,
        .hasCameraUniformBinding = false,
        .hasDepthAttachment = false});
@@ -1616,4 +1616,219 @@ TEST_CASE("Spec 0217: premultiplied alpha=0 Blend quad adds zero height-fog in-s
   }
   INFO("max RGB diff with alpha=0 fogged quad vs empty = " << maxDiff);
   CHECK(maxDiff <= 1);
+}
+
+TEST_CASE("Spec 0220: output_transform kApplyLens vignette, chromatic aberration, and off-path invariance",
+          "[runtime][gpu][pbr][spec0220]") {
+  auto rigOpt = setUpPbrTestRig("Atlantis Spec 0220 lens output_transform");
+  REQUIRE(rigOpt.has_value());
+  auto& rig = *rigOpt;
+
+  const auto outDir = std::string(ATLANTIS_RUNTIME_OUTPUT_TRANSFORM_UNORM_SHADER_DIR);
+  const auto outVert = loadSpirvFile(outDir + "/output_transform_unorm.vert.spv");
+  const auto outFrag = loadSpirvFile(outDir + "/output_transform_unorm.frag.spv");
+  auto outRefl = loadReflectionMetadata(outDir + "/output_transform_unorm.vert.refl.json");
+  REQUIRE((outVert.has_value() && outFrag.has_value() && outRefl.isOk()));
+  const auto outLayout = outputTransformVertexLayout(outRefl.value());
+  REQUIRE(outLayout.has_value());
+
+  const std::array<atlantis::rhi::SpecializationConstant, 2> lensOffSpec = {
+      atlantis::rhi::SpecializationConstant{.constantId = 0, .value = 1U},
+      atlantis::rhi::SpecializationConstant{.constantId = 2, .value = 0U},
+  };
+  const std::array<atlantis::rhi::SpecializationConstant, 2> lensOnSpec = {
+      atlantis::rhi::SpecializationConstant{.constantId = 0, .value = 1U},
+      atlantis::rhi::SpecializationConstant{.constantId = 2, .value = 1U},
+  };
+  auto offPipeRes = rig.device->createPipeline({
+      .vertexShader = {outVert->data(), outVert->size()},
+      .fragmentShader = {outFrag->data(), outFrag->size()},
+      .vertexInputLayout = *outLayout,
+      .colorFormat = kColorFormat,
+      .pushConstantSizeBytes = 32U,
+      .sampledTextureBindingCount = 1,
+      .hasCameraUniformBinding = false,
+      .hasDepthAttachment = false,
+      .fragmentSpecializationConstants = lensOffSpec,
+  });
+  auto onPipeRes = rig.device->createPipeline({
+      .vertexShader = {outVert->data(), outVert->size()},
+      .fragmentShader = {outFrag->data(), outFrag->size()},
+      .vertexInputLayout = *outLayout,
+      .colorFormat = kColorFormat,
+      .pushConstantSizeBytes = 32U,
+      .sampledTextureBindingCount = 1,
+      .hasCameraUniformBinding = false,
+      .hasDepthAttachment = false,
+      .fragmentSpecializationConstants = lensOnSpec,
+  });
+  REQUIRE((offPipeRes.isOk() && onPipeRes.isOk()));
+
+  auto samplerRes = rig.device->createSampler({.filter = Filter::Linear, .addressMode = AddressMode::ClampToEdge});
+  auto hdrRes = rig.device->createHdrColorTarget({.extent = kExtent, .format = HdrFormat::Rgba16Float});
+  auto targetRes = rig.device->createOffscreenTarget({.extent = kExtent, .format = kColorFormat});
+  auto depthRes = rig.device->createTexture({.extent = kExtent, .format = DepthFormat::D32Sfloat});
+  auto shadowMapRes = rig.device->createShadowMap({.extent = {1024, 1024}});
+  auto shadowSampRes = rig.device->createSampler({.filter = Filter::Nearest, .addressMode = AddressMode::ClampToEdge});
+  auto shadowBufRes = rig.device->createBuffer(
+      {.purpose = BufferPurpose::Uniform, .sizeBytes = sizeof(float) * 32});
+  auto camBufRes = rig.device->createBuffer(
+      {.purpose = BufferPurpose::Uniform, .sizeBytes = atlantis::runtime::kCameraUniformBufferSizeBytes});
+  auto rbRes = rig.device->createBuffer(
+      {.purpose = BufferPurpose::Readback,
+       .sizeBytes = static_cast<std::size_t>(kExtent.width) * kExtent.height * 4});
+  REQUIRE((samplerRes.isOk() && hdrRes.isOk() && targetRes.isOk() && depthRes.isOk() && shadowMapRes.isOk() &&
+           shadowSampRes.isOk() && shadowBufRes.isOk() && camBufRes.isOk() && rbRes.isOk()));
+  writeCameraBuffer(*camBufRes.value(), kIdentityMatrix, kIdentityMatrix, FrameLightingData{},
+                    CameraWorldPositionData{0.0f, 0.0f, 5.0f, 0.0f});
+
+  const auto shadowVert =
+      loadSpirvFile(std::string(ATLANTIS_RUNTIME_SHADOW_CAST_SHADER_DIR) + "/shadow_cast.vert.spv");
+  const auto shadowFrag =
+      loadSpirvFile(std::string(ATLANTIS_RUNTIME_SHADOW_CAST_SHADER_DIR) + "/shadow_cast.frag.spv");
+  auto shadowRefl =
+      loadReflectionMetadata(std::string(ATLANTIS_RUNTIME_SHADOW_CAST_SHADER_DIR) + "/shadow_cast.vert.refl.json");
+  REQUIRE((shadowVert.has_value() && shadowFrag.has_value() && shadowRefl.isOk()));
+  auto shadowPipeRes = rig.device->createPipeline({
+      .vertexShader = {shadowVert->data(), shadowVert->size()},
+      .fragmentShader = {shadowFrag->data(), shadowFrag->size()},
+      .vertexInputLayout = *shadowCastVertexLayout(shadowRefl.value()),
+      .depthFormat = DepthFormat::D32Sfloat,
+      .pushConstantSizeBytes = sizeof(float) * 16,
+      .sampledTextureBindingCount = 0,
+      .hasCameraUniformBinding = true,
+      .hasDepthAttachment = true,
+      .depthWriteEnabled = true,
+      .hasColorAttachment = false,
+  });
+  REQUIRE(shadowPipeRes.isOk());
+
+  constexpr float kTriVerts[6] = {-1.0f, -1.0f, 3.0f, -1.0f, -1.0f, 3.0f};
+  constexpr std::uint16_t kTriIdx[3] = {0, 1, 2};
+  auto fsVb = rig.device->createBuffer({.purpose = BufferPurpose::Vertex, .sizeBytes = sizeof(kTriVerts)});
+  auto fsIb = rig.device->createBuffer({.purpose = BufferPurpose::Index, .sizeBytes = sizeof(kTriIdx)});
+  REQUIRE((fsVb.isOk() && fsIb.isOk()));
+  std::memcpy(fsVb.value()->mappedData(), kTriVerts, sizeof(kTriVerts));
+  std::memcpy(fsIb.value()->mappedData(), kTriIdx, sizeof(kTriIdx));
+
+  const auto run = [&](atlantis::rhi::Pipeline& outPipe, const std::vector<DrawItem>& items,
+                       const atlantis::renderer::LensOutput* lens) {
+    auto cmdRes = rig.device->createCommandList();
+    REQUIRE(cmdRes.isOk());
+    auto targetAttach = targetRes.value()->acquireTarget();
+    REQUIRE(targetAttach.isOk());
+    Renderer renderer;
+    renderer.drawFrame(*cmdRes.value(), atlantis::renderer::FrameRenderParams{
+        .colorTarget = *targetAttach.value(),
+        .depthTarget = *depthRes.value(),
+        .cameraUniformBuffer = *camBufRes.value(),
+        .drawItems = items,
+        .finalColorState = atlantis::rhi::ResourceState::TransferSource,
+        .hdrColorTarget = *hdrRes.value(),
+        .fullscreenTriangleVertexBuffer = *fsVb.value(),
+        .fullscreenTriangleIndexBuffer = *fsIb.value(),
+        .outputTransformPipeline = outPipe,
+        .outputTransformSampler = *samplerRes.value(),
+        .outputTransformExposureCompensationEv = 0.0f,
+        .shadowMap = *shadowMapRes.value(),
+        .shadowMapSampler = *shadowSampRes.value(),
+        .shadowCastPipeline = *shadowPipeRes.value(),
+        .shadowLightSpaceBuffer = *shadowBufRes.value(),
+        .cameraWorldPosition = std::array<float, 3>{0.0f, 0.0f, 5.0f},
+        .lens = lens,
+        .blackSkyBackground = true,
+    });
+    atlantis::render_graph::RenderGraphBuilder cb;
+    const auto cr = cb.declareResource("copy");
+    const auto cp = cb.declarePass("copy");
+    cb.writes(cp, cr, atlantis::rhi::ResourceState::TransferSource);
+    cb.setExecute(cp, [&](CommandList& cmd) { cmd.copyRenderTargetToBuffer(*targetAttach.value(), *rbRes.value()); });
+    auto comp = cb.compile();
+    REQUIRE(comp.isOk());
+    atlantis::render_graph::execute(
+        comp.value(),
+        {{.resource = comp.value().resourceAt(0),
+          .target = targetAttach.value().get(),
+          .incomingState = atlantis::rhi::ResourceState::TransferSource}},
+        *cmdRes.value());
+    REQUIRE(rig.device->submit(std::move(cmdRes.value()), *targetAttach.value()).isOk());
+    REQUIRE(rig.device->waitIdle().isOk());
+    const auto* ptr = static_cast<const std::uint8_t*>(rbRes.value()->mappedData());
+    return std::vector<std::uint8_t>(ptr, ptr + static_cast<std::size_t>(kExtent.width) * kExtent.height * 4);
+  };
+
+  // Full-screen flat emissive (1,1,1) quad -> exposed=1.0 -> center sRGB(0.5)*255, corner sRGB(0.7192/1.7192)*255.
+  constexpr Vertex kFullQuad[4] = {
+      {{-1.0f, -1.0f, 0.0f}, {0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f, 1.0f}},
+      {{1.0f, -1.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f, 1.0f}},
+      {{1.0f, 1.0f, 0.0f}, {1.0f, 1.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f, 1.0f}},
+      {{-1.0f, 1.0f, 0.0f}, {0.0f, 1.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f, 1.0f}},
+  };
+  constexpr std::uint16_t kFullIdx[6] = {0, 1, 2, 0, 2, 3};
+  auto fullMesh = createMesh(*rig.device, meshPositionLayout(), kFullQuad, sizeof(kFullQuad), kFullIdx, 6);
+  // Half-screen white bar on right edge for CA R-vs-B fringe test.
+  constexpr Vertex kEdgeQuad[4] = {
+      {{0.75f, -1.0f, 0.0f}, {0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f, 1.0f}},
+      {{1.0f, -1.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f, 1.0f}},
+      {{1.0f, 1.0f, 0.0f}, {1.0f, 1.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f, 1.0f}},
+      {{0.75f, 1.0f, 0.0f}, {0.0f, 1.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f, 1.0f}},
+  };
+  auto edgeMesh = createMesh(*rig.device, meshPositionLayout(), kEdgeQuad, sizeof(kEdgeQuad), kFullIdx, 6);
+  auto whiteTex = uploadRgba8Texture(*rig.device, 1, 1, {255, 255, 255, 255});
+  auto flatMat = createMaterial(
+      *rig.device,
+      {.vertexShader = {rig.pbrVertexSpirv.data(), rig.pbrVertexSpirv.size()},
+       .fragmentShader = {rig.pbrFragmentSpirv.data(), rig.pbrFragmentSpirv.size()},
+       .vertexInputLayout = rig.pbrLayout,
+       .colorFormat = HdrFormat::Rgba16Float,
+       .depthFormat = DepthFormat::D32Sfloat,
+       .pushConstantSizeBytes = sizeof(atlantis::renderer::PbrPushConstants),
+       .sampledTextureBindingCount = 3},
+      rig.texture.get(), rig.sampler.get(), MaterialPushConstantLayout::PbrDirectLit,
+      {0.0f, 0.0f, 0.0f, 1.0f}, 0.0f, 1.0f, atlantis::renderer::MaterialEnvironmentBinding::None,
+      nullptr, 0.0f, 0.0f, {}, 0.0f, 0.0f, 0.0f, {1.0f, 1.0f, 1.0f}, atlantis::renderer::MaterialAlphaMode::Opaque, 0.0f,
+      whiteTex.get());
+  REQUIRE((fullMesh.isOk() && edgeMesh.isOk() && flatMat.isOk()));
+
+  DrawItem fullItem{.mesh = &fullMesh.value(), .material = &flatMat.value(), .objectToWorld = kIdentityMatrix};
+  DrawItem edgeItem{.mesh = &edgeMesh.value(), .material = &flatMat.value(), .objectToWorld = kIdentityMatrix};
+
+  // Off-path byte-identical check: kApplyLens=0 vs kApplyLens=1 with zero lens.
+  const auto offPx = run(*offPipeRes.value(), {fullItem}, nullptr);
+  const auto zeroLensPx = run(*onPipeRes.value(), {fullItem}, nullptr);
+  CHECK(offPx == zeroLensPx);
+
+  // Analytic vignette check: intensity=0.25, smoothness=0.2, roundness=1, rounded=0.
+  const atlantis::renderer::LensOutput vigOnly{.vignetteIntensity = 0.25f, .vignetteSmoothness = 0.2f,
+                                               .vignetteRoundness = 1.0f, .vignetteRounded = false,
+                                               .chromaticAberrationIntensity = 0.0f};
+  const auto vigPx = run(*onPipeRes.value(), {fullItem}, &vigOnly);
+  const auto toSrgb8 = [](float v) {
+    return static_cast<int>(std::lround((v <= 0.0031308f ? v * 12.92f : 1.055f * std::pow(v, 1.0f / 2.4f) - 0.055f) *
+                                        255.0f));
+  };
+  const int expCenter = toSrgb8(0.5f);
+  const int expCorner = toSrgb8(0.7192f / 1.7192f);
+  const auto cCenter = readPixel(vigPx, kExtent.width / 2, kExtent.height / 2);
+  const auto cCorner = readPixel(vigPx, 0, 0);
+  INFO("center=(" << int(cCenter[0]) << ") exp=" << expCenter << " corner=(" << int(cCorner[0])
+                  << ") exp=" << expCorner);
+  CHECK(std::abs(int(cCenter[0]) - expCenter) <= 1);
+  CHECK(std::abs(int(cCorner[0]) - expCorner) <= 1);
+
+  // CA R-vs-B fringe check near the right edge.
+  const atlantis::renderer::LensOutput caOnly{.vignetteIntensity = 0.0f, .vignetteSmoothness = 0.2f,
+                                              .vignetteRoundness = 1.0f, .vignetteRounded = false,
+                                              .chromaticAberrationIntensity = 1.0f};
+  const auto edgeOff = run(*offPipeRes.value(), {edgeItem}, nullptr);
+  const auto edgeCa = run(*onPipeRes.value(), {edgeItem}, &caOnly);
+  int maxRbOff = 0;
+  int maxRbCa = 0;
+  for (std::size_t i = 0; i < edgeCa.size(); i += 4) {
+    maxRbOff = std::max(maxRbOff, std::abs(int(edgeOff[i]) - int(edgeOff[i + 2])));
+    maxRbCa = std::max(maxRbCa, std::abs(int(edgeCa[i]) - int(edgeCa[i + 2])));
+  }
+  INFO("edge max|R-B| off=" << maxRbOff << " ca=" << maxRbCa);
+  CHECK(maxRbOff == 0);
+  CHECK(maxRbCa > 20);
 }

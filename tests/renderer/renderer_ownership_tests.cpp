@@ -340,11 +340,11 @@ TEST_CASE("Renderer::drawFrame() records a full bind/draw sequence per DrawItem 
   REQUIRE(firstAsFloats[12] == 5.0f);
   REQUIRE(secondAsFloats[12] == -5.0f);
 
-  // Plan 0031: the output-transform pass's own new push constant, at
-  // index [2] -- exactly sizeof(ExposurePushConstants) (4 bytes),
+  // Plan 0031 / Spec 0220: the output-transform pass's own push constant, at
+  // index [2] -- exactly sizeof(ExposurePushConstants) (32 bytes),
   // decoding to computeExposureMultiplier(0.0f) == 1.0f (this call
   // site passes 0.0f).
-  REQUIRE(commandList.pushConstantData[2].size() == 4);
+  REQUIRE(commandList.pushConstantData[2].size() == 32);
   const float outputTransformMultiplier =
       *reinterpret_cast<const float*>(commandList.pushConstantData[2].data());
   REQUIRE(outputTransformMultiplier == 1.0f);
