@@ -175,7 +175,7 @@ constexpr FieldFlags kAssetRef = FieldFlags::Serializable | FieldFlags::AssetRef
 }  // namespace
 
 TEST_CASE("asset system schema: listing order and table check", "[asset_system][schema]") {
-  constexpr std::array<std::string_view, 26> kExpected{
+  constexpr std::array<std::string_view, 27> kExpected{
       "asset_system::MaterialAssetData",     "asset_system::MaterialKind",
       "asset_system::MaterialAlphaMode",     "asset_system::MaterialSamplerFilter",
       "asset_system::MaterialSamplerAddressMode", "asset_system::EntityRef",
@@ -184,6 +184,7 @@ TEST_CASE("asset system schema: listing order and table check", "[asset_system][
       "asset_system::scene::Transform",          "asset_system::scene::Camera",
       "asset_system::scene::CameraDepthOfField", "asset_system::scene::DepthOfFieldSwitch",
       "asset_system::scene::CameraLens",         "asset_system::scene::VignetteRoundedSwitch",
+      "asset_system::scene::CameraAmbientOcclusion",
       "asset_system::scene::CameraShadowGrade",  "asset_system::scene::ShadowGradeSwitch",
       "asset_system::scene::AmbientOcclusionSwitch", "asset_system::scene::TemporalAntialiasingSwitch",
       "asset_system::scene::ScreenSpaceDiffuseGiSwitch",
@@ -200,7 +201,7 @@ TEST_CASE("asset system schema: listing order and table check", "[asset_system][
   for (std::size_t i = 0; i < kExpected.size(); ++i) {
     CHECK(schema[i].name == kExpected[i]);
     const auto name = schema[i].name;
-    const auto version = name == "asset_system::scene::Camera" ? 6U :
+    const auto version = name == "asset_system::scene::Camera" ? 7U :
         name == "asset_system::scene::Light" ? 4U :
         (name == "asset_system::scene::Renderable" || name == "asset_system::MaterialAssetData") ? 2U : 1U;
     CHECK(schema[i].schemaVersion == version);

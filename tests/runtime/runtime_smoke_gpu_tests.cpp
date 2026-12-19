@@ -346,9 +346,11 @@ struct RuntimeSmokeTestAccess {
     REQUIRE(app.scene_->world.set(*app.scene_->activeCamera, settings).isOk());
   }
 
-  static void setAmbientOcclusionCamera(RuntimeApplication& app, bool enable) {
+  static void setAmbientOcclusionCamera(RuntimeApplication& app, bool enable,
+                                        atlantis::world::CameraAmbientOcclusion params = {}) {
     auto settings = collectActiveCamera(*app.scene_)->camera;
     settings.ambientOcclusion = enable;
+    settings.ambientOcclusionParams = params;
     REQUIRE(app.scene_->activeCamera);
     REQUIRE(app.scene_->world.set(*app.scene_->activeCamera, settings).isOk());
   }
@@ -2177,6 +2179,101 @@ TEST_CASE("Spec 0214 R1/R2: Dual-scale GTAO neutrality, concave occlusion, and m
          << " meanLoRatio=" << meanLoRatio);
     CHECK(meanHiRatio > meanLoRatio + 0.04);
   }
+
+  REQUIRE(app.shutdown() == RuntimeExitReason::Success);
+}
+
+TEST_CASE("Spec 0224 R3/R4: Authorable HDRP GTAO intensity monotonicity, radius reach, and sky invariance under Fatal VVL",
+          "[runtime][gpu][deferred][ao][spec0224]") {
+  namespace fs = std::filesystem;
+  auto config = buildSmokeConfig();
+  config.renderPath = atlantis::runtime::RenderPath::Deferred;
+  config.deferredShaderDirectory =
+      (fs::path(ATLANTIS_RUNTIME_SHADER_DIR).parent_path() / "deferred_opaque_probe").string();
+
+  auto result = createRuntimeApplication(config);
+  REQUIRE(result.isOk());
+  auto app = std::move(result.value());
+  FakeOverlay overlay;
+  overlay.extent = {640, 360};
+  REQUIRE(app.attachOverlay(overlay, overlayShaders()).isOk());
+
+  RuntimeSmokeTestAccess::setRenderPath(app, atlantis::runtime::RenderPath::Deferred);
+  const auto captureAo = [&](float intensity, float radius, float maxRadiusPx) {
+    RuntimeSmokeTestAccess::setAmbientOcclusionCamera(app, true, {intensity, radius, maxRadiusPx});
+    app.runFrame();
+    app.runFrame();
+    REQUIRE(app.shouldContinue());
+    REQUIRE(RuntimeSmokeTestAccess::hasActiveDeferredResolve(app));
+    return std::pair{RuntimeSmokeTestAccess::readDeferredAoFull(app), RuntimeSmokeTestAccess::readViewport(app)};
+  };
+
+  const auto [aoLow, vpLow] = captureAo(0.5f, 2.5f, 80.0f);
+  const auto [aoHigh, vpHigh] = captureAo(2.0f, 2.5f, 80.0f);
+  const auto [aoSmallR, vpSmallR] = captureAo(1.0f, 0.25f, 80.0f);
+  const auto [aoLargeR, vpLargeR] = captureAo(1.0f, 4.0f, 80.0f);
+  REQUIRE(aoLow.extent.width == 640);
+  REQUIRE(aoLow.extent.height == 360);
+
+  // Sky rows stay 255 across all parameter sets.
+  for (const auto* ao : {&aoLow, &aoHigh, &aoSmallR, &aoLargeR}) {
+    int skyMin = 255;
+    for (std::uint32_t y = 0; y < 20; ++y) {
+      for (std::uint32_t x = 0; x < 640; ++x) {
+        skyMin = std::min(skyMin, int{ao->pixels[(static_cast<std::size_t>(y) * 640 + x) * 4]});
+      }
+    }
+    CHECK(skyMin == 255);
+  }
+
+  // Intensity monotonicity: intensity=2.0 strictly darkens occluded crevices vs intensity=0.5.
+  double sumLow = 0.0;
+  double sumHigh = 0.0;
+  std::size_t creviceCount = 0;
+  std::size_t invertedCount = 0;
+  double sumSmallR = 0.0;
+  double sumLargeR = 0.0;
+  std::size_t smallROcc = 0;
+  std::size_t largeROcc = 0;
+  std::size_t vpDarkened = 0;
+  std::size_t vpBrightened = 0;
+  for (std::uint32_t y = 180; y < 360; ++y) {
+    for (std::uint32_t x = 0; x < 640; ++x) {
+      const std::size_t idx = (static_cast<std::size_t>(y) * 640 + x) * 4;
+      const int vLow = aoLow.pixels[idx];
+      const int vHigh = aoHigh.pixels[idx];
+      if (vLow < 245) {
+        sumLow += vLow;
+        sumHigh += vHigh;
+        ++creviceCount;
+        if (vHigh > vLow + 2) ++invertedCount;
+      }
+      const int sLow = int{vpLow.pixels[idx]} + int{vpLow.pixels[idx + 1]} + int{vpLow.pixels[idx + 2]};
+      const int sHigh = int{vpHigh.pixels[idx]} + int{vpHigh.pixels[idx + 1]} + int{vpHigh.pixels[idx + 2]};
+      if (sHigh + 6 < sLow) ++vpDarkened;
+      if (sHigh > sLow + 6) ++vpBrightened;
+
+      const int vSR = aoSmallR.pixels[idx];
+      const int vLR = aoLargeR.pixels[idx];
+      sumSmallR += vSR;
+      sumLargeR += vLR;
+      if (vSR <= 230) ++smallROcc;
+      if (vLR <= 230) ++largeROcc;
+    }
+  }
+  REQUIRE(creviceCount > 500);
+  const double meanLow = sumLow / static_cast<double>(creviceCount);
+  const double meanHigh = sumHigh / static_cast<double>(creviceCount);
+  INFO("Spec 0224 intensity: crevices=" << creviceCount << " meanLow=" << meanLow << " meanHigh=" << meanHigh
+       << " inverted=" << invertedCount << " vpDarkened=" << vpDarkened << " vpBrightened=" << vpBrightened
+       << " radius: smallROcc=" << smallROcc << " largeROcc=" << largeROcc
+       << " meanSmallR=" << (sumSmallR / (180.0 * 640.0)) << " meanLargeR=" << (sumLargeR / (180.0 * 640.0)));
+  CHECK(meanHigh < meanLow - 15.0);
+  CHECK(invertedCount == 0);
+  CHECK(vpDarkened > 300);
+  CHECK(vpBrightened == 0);
+  CHECK(largeROcc > smallROcc);
+  CHECK(sumLargeR < sumSmallR);
 
   REQUIRE(app.shutdown() == RuntimeExitReason::Success);
 }

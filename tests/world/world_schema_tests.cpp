@@ -155,10 +155,11 @@ void expectEnum(const TypeDescriptor& type, ProbeFn probeOf) {
 
 TEST_CASE("world schema: listing order and table check", "[world][schema]") {
   // Plan 0051 M1: 7 -> 8, WorldMatrix appended.
-  constexpr std::array<std::string_view, 14> kExpected{
+  constexpr std::array<std::string_view, 15> kExpected{
       "world::Transform", "world::CameraFog", "world::CameraBloom", "world::Camera",
       "world::CameraDepthOfField", "world::DepthOfFieldSwitch",
       "world::CameraLens", "world::VignetteRoundedSwitch",
+      "world::CameraAmbientOcclusion",
       "world::CameraShadowGrade", "world::ShadowGradeSwitch",
       "world::Light",     "world::LightKind", "world::Renderable",  "world::WorldMatrix",
   };
@@ -166,7 +167,7 @@ TEST_CASE("world schema: listing order and table check", "[world][schema]") {
   REQUIRE(schema.size() == kExpected.size());
   for (std::size_t i = 0; i < kExpected.size(); ++i) {
     CHECK(schema[i].name == kExpected[i]);
-    CHECK(schema[i].schemaVersion == (schema[i].name == "world::Camera" ? 4U : 1U));
+    CHECK(schema[i].schemaVersion == (schema[i].name == "world::Camera" ? 5U : 1U));
   }
   CHECK(atlantis::schema::isWellFormed(schema));
 }
@@ -201,21 +202,23 @@ TEST_CASE("world schema: CameraBloom", "[world][schema]") {
 
 TEST_CASE("world schema: Camera", "[world][schema]") {
   [[maybe_unused]] const auto& [fovYRadians, nearZ, farZ, exposureCompensationEv, fog, bloom, shadowGrade, ambientOcclusion, temporalAntialiasing,
-                              screenSpaceDiffuseGi, lookLutAsset, lookLutStrength, depthOfField, lens] = Camera{};
+                              screenSpaceDiffuseGi, lookLutAsset, lookLutStrength, depthOfField, lens, ambientOcclusionParams] = Camera{};
   const TypeDescriptor& type = requireType("world::Camera");
-  CHECK(type.fields.size() == 9);
+  CHECK(type.fields.size() == 10);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, fovYRadians), kComponent);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, nearZ), kComponent);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, farZ), kComponent);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, exposureCompensationEv), kComponent);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, fog), kComponent);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, bloom), kComponent);
-  CHECK(type.fields[type.fields.size() - 3].name == "shadowGrade");
-  CHECK(type.fields[type.fields.size() - 2].name == "depthOfField");
-  CHECK(type.fields.back().name == "lens");
-  CHECK(type.fields[type.fields.size() - 3].type == atlantis::schema::typeId("world::CameraShadowGrade"));
-  CHECK(type.fields[type.fields.size() - 2].type == atlantis::schema::typeId("world::CameraDepthOfField"));
-  CHECK(type.fields.back().type == atlantis::schema::typeId("world::CameraLens"));
+  CHECK(type.fields[type.fields.size() - 4].name == "shadowGrade");
+  CHECK(type.fields[type.fields.size() - 3].name == "depthOfField");
+  CHECK(type.fields[type.fields.size() - 2].name == "lens");
+  CHECK(type.fields.back().name == "ambientOcclusionParams");
+  CHECK(type.fields[type.fields.size() - 4].type == atlantis::schema::typeId("world::CameraShadowGrade"));
+  CHECK(type.fields[type.fields.size() - 3].type == atlantis::schema::typeId("world::CameraDepthOfField"));
+  CHECK(type.fields[type.fields.size() - 2].type == atlantis::schema::typeId("world::CameraLens"));
+  CHECK(type.fields.back().type == atlantis::schema::typeId("world::CameraAmbientOcclusion"));
 }
 
 TEST_CASE("world schema: Light and LightKind", "[world][schema]") {
