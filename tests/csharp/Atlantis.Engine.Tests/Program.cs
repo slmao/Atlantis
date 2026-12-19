@@ -133,6 +133,12 @@ internal static class Program
                 case "live-query-scheduler-events":
                     TestLiveQuerySchedulerAndEventBus(opts);
                     break;
+                case "behaviour-profiler":
+                    TestBehaviourAndProfiler();
+                    break;
+                case "live-behaviour-profiler":
+                    TestLiveBehaviourAndProfiler(opts);
+                    break;
                 case "animation-headless":
                     TestAnimationHeadless();
                     break;
@@ -4810,5 +4816,605 @@ internal static class Program
         }
 
         public void OnShutdown(IGameContext context) { }
+    }
+
+    // Spec 0231 (M5-3): EntityBehaviour lifecycle, batched GetEntityStates, GameplayProfiler & 0 B steady-state checks.
+    private static void TestBehaviourAndProfiler()
+    {
+        AssetGuid sceneA = AssetGuid.Parse("23100000-0000-4000-8000-000000000001");
+        AssetGuid sceneB = AssetGuid.Parse("23100000-0000-4000-8000-000000000002");
+        EntityGuid e1 = EntityGuid.Parse("23100001-0000-4000-8000-000000000001");
+        EntityGuid e2 = EntityGuid.Parse("23100001-0000-4000-8000-000000000002");
+        EntityGuid e3 = EntityGuid.Parse("23100001-0000-4000-8000-000000000003");
+        EntityGuid e4 = EntityGuid.Parse("23100001-0000-4000-8000-000000000004");
+
+        // 1. Negative validation on BehaviourHost.Attach.
+        var guardHost = new BehaviourHost();
+        bool threwNil = false;
+        try { guardHost.Attach(default, new LifecycleTraceBehaviour("nil", 0, new List<string>())); }
+        catch (ArgumentException) { threwNil = true; }
+        Assert(threwNil, "Attach with nil EntityGuid must throw ArgumentException");
+
+        bool threwNull = false;
+        try { guardHost.Attach<LifecycleTraceBehaviour>(e1, null!); }
+        catch (ArgumentNullException) { threwNull = true; }
+        Assert(threwNull, "Attach with null behaviour must throw ArgumentNullException");
+
+        var dupBeh = new LifecycleTraceBehaviour("dup", 0, new List<string>());
+        guardHost.Attach(e1, dupBeh);
+        bool threwDup = false;
+        try { guardHost.Attach(e1, dupBeh); }
+        catch (InvalidOperationException) { threwDup = true; }
+        Assert(threwDup, "Double Attach on same behaviour instance must throw InvalidOperationException");
+
+        // 2. Deterministic lifecycle order, Enabled/SetActive/Destroy sync, mid-tick Attach/Detach, scene transition & shutdown.
+        var world = new HeadlessWorldView();
+        world.SeedEntity(e1, TransformData.Identity, active: true);
+        world.SeedEntity(e2, TransformData.Identity, active: true);
+        world.SeedEntity(e3, TransformData.Identity, active: true);
+        world.SeedEntity(e4, TransformData.Identity, active: true);
+        var scenes = new HeadlessSceneManager(sceneA, new[] { sceneB });
+        var lifecycleMod = new BehaviourLifecycleScenarioModule(e1, e2, e3, e4, sceneB);
+        var lifecycleReplay = new InputReplay(sceneA, 1.0f / 60.0f, 7, Array.Empty<InputReplayEvent>());
+        ReplayRunner.RunHeadless(lifecycleMod, world, lifecycleReplay, scenes: scenes);
+        lifecycleMod.VerifyAll();
+
+        // 3. Single batched GetEntityStates call per tick (0 single-entity probes) for 10 behaviours across 5 entities.
+        var batchInner = new HeadlessWorldView();
+        var batchGuids = new EntityGuid[5];
+        for (int i = 0; i < batchGuids.Length; ++i)
+        {
+            batchGuids[i] = EntityGuid.Parse($"23100002-0000-4000-8000-{i + 1:x12}");
+            batchInner.SeedEntity(batchGuids[i], TransformData.Identity, active: true);
+        }
+        var countingWorld = new CountingPhysicsWorldView(batchInner);
+        var batchMod = new BatchedSyncProbeModule(batchGuids, countingWorld);
+        ReplayRunner.RunHeadless(batchMod, countingWorld, new InputReplay(sceneA, 1.0f / 60.0f, 11, Array.Empty<InputReplayEvent>()));
+        Assert(countingWorld.GetEntityStatesCalls == 10 && countingWorld.SingleProbeCalls == 0,
+            $"BehaviourHost batched sync expected 10 GetEntityStates and 0 single probes, got batch={countingWorld.GetEntityStatesCalls} single={countingWorld.SingleProbeCalls}");
+
+        // 4. GameplayProfiler: per-system timings/alloc attribution, slow-frame culprit, JSON/Save/Summary, and 0 B steady state.
+        var profWorld = new HeadlessWorldView();
+        for (int i = 0; i < 4; ++i)
+            profWorld.SeedEntity(EntityGuid.Parse($"23100003-0000-4000-8000-{i + 1:x12}"), TransformData.Identity, active: true);
+
+        var profMod = new ProfilerScenarioModule();
+        var profiler = new GameplayProfiler(slowFrameThresholdMs: 1.5, maxSlowFrames: 8);
+        profMod.Profiler = profiler;
+        var profReplay = new InputReplay(sceneA, 1.0f / 60.0f, 80, Array.Empty<InputReplayEvent>());
+        ReplayRunner.RunHeadless(profMod, profWorld, profReplay);
+
+        Assert(profMod.SteadyAllocBytes == 0,
+            $"BehaviourHost + GameplayProfiler steady-state allocated {profMod.SteadyAllocBytes} B across 45 ticks (expected 0 B)");
+
+        GameplayProfileReport report = profiler.BuildReport();
+        Assert(report.Schema == GameplayProfileReport.SchemaId, $"unexpected schema {report.Schema}");
+        Assert(report.FixedTicks == 80 && report.UpdatePasses == 80, $"unexpected counts fixed={report.FixedTicks} upd={report.UpdatePasses}");
+        Assert(report.Systems.Count == 5, $"expected 5 profiled systems, got {report.Systems.Count}");
+
+        double pctSum = 0.0;
+        GameplaySystemProfile? spikeProfile = null;
+        GameplaySystemProfile? behFixedProfile = null;
+        for (int i = 0; i < report.Systems.Count; ++i)
+        {
+            GameplaySystemProfile s = report.Systems[i];
+            Assert(s.Invocations == 80, $"system {s.Name} expected 80 invocations, got {s.Invocations}");
+            Assert(s.TotalMs >= 0.0 && s.MaxMs >= s.P95Ms && s.P95Ms >= s.P50Ms && s.P50Ms >= 0.0,
+                $"system {s.Name} invalid percentile ordering");
+            pctSum += s.PercentOfTotal;
+            if (s.Name == "SpikeAlloc") spikeProfile = s;
+            if (s.Name == "Atlantis.BehaviourFixed") behFixedProfile = s;
+        }
+        Assert(pctSum >= 99.5 && pctSum <= 100.5, $"PercentOfTotal sum out of bounds: {pctSum}");
+        Assert(spikeProfile is not null && spikeProfile.TotalAllocatedBytes >= 8192 && spikeProfile.MaxAllocatedBytes >= 8192,
+            $"SpikeAlloc allocation attribution mismatch: total={spikeProfile?.TotalAllocatedBytes} max={spikeProfile?.MaxAllocatedBytes}");
+        Assert(behFixedProfile is not null, "Atlantis.BehaviourFixed missing from profile report");
+
+        bool foundSpikeSlowFrame = false;
+        for (int i = 0; i < report.SlowFrames.Count; ++i)
+        {
+            GameplaySlowFrame sf = report.SlowFrames[i];
+            if (sf.Tick == 15 && sf.PhaseGroup == "FixedTick" && sf.TotalMs > 1.5 && sf.TopSystemName == "SpikeAlloc")
+                foundSpikeSlowFrame = true;
+        }
+        Assert(foundSpikeSlowFrame, $"SlowFrames failed to attribute tick 15 spike to SpikeAlloc (count={report.SlowFrames.Count})");
+
+        string json = report.ToJson();
+        using (JsonDocument doc = JsonDocument.Parse(json))
+        {
+            JsonElement root = doc.RootElement;
+            Assert(root.GetProperty("schema").GetString() == "atlantis.gameplay_profile/1", "JSON schema mismatch");
+            Assert(root.GetProperty("fixedTicks").GetUInt64() == 80UL, "JSON fixedTicks mismatch");
+            Assert(root.GetProperty("systems").GetArrayLength() == 5, "JSON systems length mismatch");
+            Assert(root.GetProperty("slowFrames").GetArrayLength() >= 1, "JSON slowFrames empty");
+        }
+
+        string tmpJson = Path.Combine(Path.GetTempPath(), $"atlantis_m53_profile_{Environment.ProcessId}.json");
+        try
+        {
+            report.Save(tmpJson);
+            string saved = File.ReadAllText(tmpJson);
+            Assert(saved == json, "GameplayProfileReport.Save content mismatch");
+        }
+        finally
+        {
+            try { if (File.Exists(tmpJson)) File.Delete(tmpJson); } catch { }
+        }
+
+        string md = report.FormatSummary();
+        Assert(md.Contains("SpikeAlloc", StringComparison.Ordinal) &&
+               md.Contains("Atlantis.BehaviourFixed", StringComparison.Ordinal) &&
+               md.Contains("Slow passes", StringComparison.Ordinal),
+            "FormatSummary missing expected sections");
+
+        profiler.Reset();
+        GameplayProfileReport afterReset = profiler.BuildReport();
+        Assert(afterReset.FixedTicks == 0 && afterReset.UpdatePasses == 0 && afterReset.SlowFrames.Count == 0,
+            "GameplayProfiler.Reset did not clear metrics");
+    }
+
+    private static void TestLiveBehaviourAndProfiler(Dictionary<string, string> opts)
+    {
+        AssetGuid sceneGuid = AssetGuid.Parse(opts["--scene-guid"]);
+        EntityGuid existingCube = EntityGuid.Parse("05a37f62-c177-43db-a171-5a974592ae42");
+        var replay = new InputReplay(sceneGuid, 1.0f / 60.0f, 12, Array.Empty<InputReplayEvent>());
+        string tmpReplay = Path.Combine(Path.GetTempPath(), $"atlantis_m53_live_{Environment.ProcessId}.jsonl");
+        try
+        {
+            replay.Save(tmpReplay);
+
+            var headlessWorld = new HeadlessWorldView();
+            headlessWorld.SeedEntity(existingCube, TransformData.Identity, active: true);
+            var headlessMod = new M53LiveParityModule(existingCube);
+            var headlessProfiler = new GameplayProfiler(slowFrameThresholdMs: 100.0, maxSlowFrames: 8);
+            headlessMod.Profiler = headlessProfiler;
+            ReplayRunner.RunHeadless(headlessMod, headlessWorld, replay);
+
+            var liveMod = new M53LiveParityModule(existingCube);
+            var liveProfiler = new GameplayProfiler(slowFrameThresholdMs: 100.0, maxSlowFrames: 8);
+            liveMod.Profiler = liveProfiler;
+            var hostOpts = new GameHostOptions
+            {
+                ApplicationName = "Atlantis M5-3 Live Behaviour & Profiler Parity Test",
+                CatalogPath = opts["--catalog"],
+                SceneGuid = sceneGuid,
+                ShaderManifestPath = opts["--shader-manifest"],
+                DefaultEnvironmentPath = opts["--env"],
+                DefaultEnvironmentMetaPath = opts["--env-meta"],
+                EnableValidationLayers = true,
+                PlaybackReplayPath = tmpReplay,
+                MaxFrames = 16,
+            };
+            using (var err = new StringWriter())
+            {
+                int rc = GameHost.Run(liveMod, hostOpts, err);
+                string errText = err.ToString();
+                Assert(rc == GameHost.ExitOk, $"live M5-3 parity failed rc={rc}: {errText}");
+                Assert(!errText.Contains("VUID-", StringComparison.Ordinal) && !errText.Contains("Validation Error", StringComparison.Ordinal),
+                    $"Vulkan validation error in M5-3 live test: {errText}");
+            }
+
+            Assert(liveMod.TicksRun == headlessMod.TicksRun &&
+                   liveMod.BehaviourChecksum == headlessMod.BehaviourChecksum &&
+                   liveMod.ComponentChecksum == headlessMod.ComponentChecksum &&
+                   liveMod.EventChecksum == headlessMod.EventChecksum &&
+                   liveMod.LifecycleLog == headlessMod.LifecycleLog,
+                $"Headless vs Live M5-3 divergence: ticks={headlessMod.TicksRun}/{liveMod.TicksRun} beh={headlessMod.BehaviourChecksum}/{liveMod.BehaviourChecksum} comp={headlessMod.ComponentChecksum}/{liveMod.ComponentChecksum} ev={headlessMod.EventChecksum}/{liveMod.EventChecksum} log='{headlessMod.LifecycleLog}' vs '{liveMod.LifecycleLog}'");
+
+            GameplayProfileReport liveReport = liveProfiler.BuildReport();
+            Assert(liveReport.Schema == GameplayProfileReport.SchemaId && liveReport.FixedTicks == 12 && liveReport.UpdatePasses >= 1,
+                $"Live profile report invalid: fixed={liveReport.FixedTicks} upd={liveReport.UpdatePasses}");
+            using JsonDocument doc = JsonDocument.Parse(liveReport.ToJson());
+            Assert(doc.RootElement.GetProperty("systems").GetArrayLength() >= 4, "Live profile missing expected systems");
+        }
+        finally
+        {
+            try { if (File.Exists(tmpReplay)) File.Delete(tmpReplay); } catch { }
+        }
+    }
+
+    private sealed class LifecycleTraceBehaviour : EntityBehaviour
+    {
+        private readonly string _tag;
+        private readonly int _order;
+        private readonly List<string> _log;
+        public Action<IGameContext, LifecycleTraceBehaviour>? FixedHook;
+        public int EnableCount;
+        public int StartCount;
+        public int FixedCount;
+        public int UpdateCount;
+        public int DisableCount;
+        public int DestroyCount;
+
+        public LifecycleTraceBehaviour(string tag, int order, List<string> log)
+        {
+            _tag = tag;
+            _order = order;
+            _log = log;
+        }
+
+        public override int ExecutionOrder => _order;
+        public override void OnEnable(IGameContext context) { EnableCount++; _log.Add($"{_tag}:OnEnable"); }
+        public override void OnStart(IGameContext context) { StartCount++; _log.Add($"{_tag}:OnStart"); }
+        public override void OnFixedUpdate(IGameContext context, float fixedDeltaTime)
+        {
+            FixedCount++;
+            _log.Add($"{_tag}:Fixed@{context.TickCount}");
+            FixedHook?.Invoke(context, this);
+        }
+        public override void OnUpdate(IGameContext context, float deltaTime) { UpdateCount++; _log.Add($"{_tag}:Update@{context.TickCount}"); }
+        public override void OnDisable(IGameContext context) { DisableCount++; _log.Add($"{_tag}:OnDisable"); }
+        public override void OnDestroy(IGameContext context) { DestroyCount++; _log.Add($"{_tag}:OnDestroy"); }
+    }
+
+    private sealed class BehaviourLifecycleScenarioModule : SystemGameModule
+    {
+        private readonly EntityGuid _e1, _e2, _e3, _e4;
+        private readonly AssetGuid _sceneB;
+        private readonly BehaviourHost _host = new();
+        private readonly List<string> _log = new();
+        private readonly LifecycleTraceBehaviour _bLate;
+        private readonly LifecycleTraceBehaviour _bEarlyA;
+        private readonly LifecycleTraceBehaviour _bEarlyB;
+        private readonly LifecycleTraceBehaviour _bSib;
+        private readonly LifecycleTraceBehaviour _bMid;
+        private readonly LifecycleTraceBehaviour _bPostScene;
+        private bool _verifiedGetBehaviours;
+        private bool _verifiedReuseRefusal;
+        private bool _verifiedSceneCleared;
+
+        public BehaviourLifecycleScenarioModule(EntityGuid e1, EntityGuid e2, EntityGuid e3, EntityGuid e4, AssetGuid sceneB)
+        {
+            _e1 = e1; _e2 = e2; _e3 = e3; _e4 = e4; _sceneB = sceneB;
+            _bLate = new LifecycleTraceBehaviour("Late", 10, _log);
+            _bEarlyA = new LifecycleTraceBehaviour("EarlyA", -5, _log);
+            _bEarlyB = new LifecycleTraceBehaviour("EarlyB", -5, _log);
+            _bSib = new LifecycleTraceBehaviour("Sib", 0, _log);
+            _bMid = new LifecycleTraceBehaviour("Mid", 1, _log);
+            _bPostScene = new LifecycleTraceBehaviour("Post", 0, _log);
+        }
+
+        protected override void ConfigureSystems(SystemScheduler scheduler)
+        {
+            scheduler.Add(new ScenarioDriverSystem(this));
+            scheduler.AddBehaviours(_host, fixedOrder: 10, updateOrder: 10);
+        }
+
+        public override void OnStart(IGameContext context)
+        {
+            base.OnStart(context);
+            // Attach out of order to prove deterministic (ExecutionOrder, AttachSequence) sorting.
+            _host.Attach(_e1, _bLate);
+            _host.Attach(_e4, _bEarlyA);
+            _host.Attach(_e2, _bEarlyB);
+            _host.Attach(_e1, _bSib);
+
+            _bEarlyA.FixedHook = (ctx, _) =>
+            {
+                if (ctx.TickCount == 1)
+                {
+                    // Mid-iteration Attach on e3 and deferred native SetActive(e2, false).
+                    _host.Attach(_e3, _bMid);
+                    ctx.Commands.SetActive(_e2, false);
+                }
+                else if (ctx.TickCount == 3)
+                {
+                    ctx.Commands.SetActive(_e2, true);
+                    ctx.Commands.Destroy(_e3);
+                    _host.Detach(_bSib);
+                }
+            };
+        }
+
+        public override void OnSceneLoaded(IGameContext context, SceneTransitionInfo transition)
+        {
+            base.OnSceneLoaded(context, transition);
+            _verifiedSceneCleared = _host.Count == 0 && _bEarlyA.IsDestroyed && _bEarlyB.IsDestroyed;
+            if (transition.CurrentSceneGuid == _sceneB)
+            {
+                EntityGuid post = context.Commands.Spawn(TransformData.Identity, active: true);
+                _host.Attach(post, _bPostScene);
+            }
+        }
+
+        public void VerifyAll()
+        {
+            // Verify tick-0 deterministic order: EarlyA -> EarlyB -> Sib -> Late.
+            int idxEA = _log.IndexOf("EarlyA:Fixed@0");
+            int idxEB = _log.IndexOf("EarlyB:Fixed@0");
+            int idxSib = _log.IndexOf("Sib:Fixed@0");
+            int idxLate = _log.IndexOf("Late:Fixed@0");
+            Assert(idxEA >= 0 && idxEA < idxEB && idxEB < idxSib && idxSib < idxLate,
+                $"Deterministic (Order, AttachSeq) failed: {string.Join(", ", _log)}");
+            Assert(_log.IndexOf("EarlyA:OnEnable") < _log.IndexOf("EarlyA:OnStart") &&
+                   _log.IndexOf("EarlyA:OnStart") < idxEA &&
+                   idxEA < _log.IndexOf("EarlyA:Update@1"),
+                $"Lifecycle hook ordering Enable->Start->Fixed->Update violated: {string.Join(", ", _log)}");
+            Assert(_bEarlyA.EntityRef.IsValid && _bEarlyA.EntityRef.Generation >= 1UL, "EntityRef generation not populated");
+
+            // bMid attached during tick 1 FixedUpdate must NOT run Update@2 before OnEnable/OnStart on tick 2.
+            Assert(_log.IndexOf("Mid:Update@2") < 0 && _log.IndexOf("Mid:OnEnable") >= 0 &&
+                   _log.IndexOf("Mid:OnEnable") < _log.IndexOf("Mid:Fixed@2") &&
+                   _log.IndexOf("Mid:Fixed@2") < _log.IndexOf("Mid:Update@3"),
+                $"Mid-iteration attached behaviour ran prematurely: {string.Join(", ", _log)}");
+            // bSib disabled on tick 1, re-enabled on tick 2 (StartCount stays 1), detached on tick 3.
+            Assert(_bSib.EnableCount == 2 && _bSib.StartCount == 1 && _bSib.DisableCount == 2 &&
+                   _bSib.DestroyCount == 1 && _bSib.IsDestroyed,
+                $"bSib lifecycle counts mismatch: en={_bSib.EnableCount} st={_bSib.StartCount} dis={_bSib.DisableCount} des={_bSib.DestroyCount}");
+            // bEarlyB deactivated via native SetActive(false) on tick 2, re-activated on tick 4 (StartCount stays 1).
+            Assert(_bEarlyB.EnableCount == 2 && _bEarlyB.StartCount == 1 && _bEarlyB.DisableCount == 2 && _bEarlyB.DestroyCount == 1,
+                $"bEarlyB native SetActive sync mismatch: en={_bEarlyB.EnableCount} st={_bEarlyB.StartCount} dis={_bEarlyB.DisableCount} des={_bEarlyB.DestroyCount}");
+            // bMid torn down automatically on native Destroy(e3).
+            Assert(_bMid.DestroyCount == 1 && _bMid.DisableCount == 1 && _bMid.IsDestroyed,
+                $"bMid native Destroy teardown mismatch: dis={_bMid.DisableCount} des={_bMid.DestroyCount}");
+            // bLate detached by DetachAll(e1) on tick 4.
+            Assert(_bLate.DestroyCount == 1 && _bLate.IsDestroyed, "bLate DetachAll teardown failed");
+            // Post-scene behaviour torn down cleanly by OnShutdown.
+            Assert(_verifiedGetBehaviours && _verifiedReuseRefusal && _verifiedSceneCleared &&
+                   _bPostScene.DestroyCount == 1 && _host.Count == 0,
+                $"Lifecycle assertions failed: get={_verifiedGetBehaviours} reuse={_verifiedReuseRefusal} sceneClr={_verifiedSceneCleared} postDes={_bPostScene.DestroyCount} count={_host.Count}");
+        }
+
+        private sealed class ScenarioDriverSystem : IGameSystem
+        {
+            private readonly BehaviourLifecycleScenarioModule _m;
+            private readonly List<EntityBehaviour> _scratch = new(4);
+            public ScenarioDriverSystem(BehaviourLifecycleScenarioModule m) => _m = m;
+            public string Name => "ScenarioDriver";
+            public SystemPhase Phase => SystemPhase.FixedPrePhysics;
+            public void OnTick(IGameContext context, float deltaTime)
+            {
+                if (context.TickCount == 1)
+                {
+                    _m._bSib.Enabled = false;
+                }
+                else if (context.TickCount == 2)
+                {
+                    _m._bSib.Enabled = true;
+                    _m._host.GetBehaviours(_m._e1, _scratch);
+                    _m._verifiedGetBehaviours = _scratch.Count == 2 &&
+                        ReferenceEquals(_scratch[0], _m._bSib) && ReferenceEquals(_scratch[1], _m._bLate);
+                }
+                else if (context.TickCount == 4)
+                {
+                    bool threwReuse = false;
+                    try { _m._host.Attach(_m._e4, _m._bSib); }
+                    catch (InvalidOperationException) { threwReuse = true; }
+                    _m._verifiedReuseRefusal = threwReuse;
+                    int detached = _m._host.DetachAll(_m._e1);
+                    Assert(detached == 1, $"expected DetachAll(e1) to detach 1 remaining behaviour (bLate), got {detached}");
+                }
+                else if (context.TickCount == 5)
+                {
+                    context.Scenes.LoadScene(_m._sceneB);
+                }
+            }
+        }
+    }
+
+    private sealed class BatchedSyncProbeModule : SystemGameModule
+    {
+        private readonly EntityGuid[] _guids;
+        private readonly CountingPhysicsWorldView _world;
+        private readonly BehaviourHost _host = new();
+
+        public BatchedSyncProbeModule(EntityGuid[] guids, CountingPhysicsWorldView world)
+        {
+            _guids = guids;
+            _world = world;
+        }
+
+        protected override void ConfigureSystems(SystemScheduler scheduler)
+        {
+            scheduler.Add(new CounterResetSystem(_world));
+            scheduler.AddBehaviours(_host);
+        }
+
+        public override void OnStart(IGameContext context)
+        {
+            base.OnStart(context);
+            for (int i = 0; i < _guids.Length; ++i)
+            {
+                _host.Attach(_guids[i], new SteadyCounterBehaviour());
+                _host.Attach(_guids[i], new SteadyCounterBehaviour());
+            }
+        }
+
+        private sealed class CounterResetSystem : IGameSystem
+        {
+            private readonly CountingPhysicsWorldView _world;
+            public CounterResetSystem(CountingPhysicsWorldView world) => _world = world;
+            public string Name => "CounterReset";
+            public SystemPhase Phase => SystemPhase.FixedPrePhysics;
+            public void OnTick(IGameContext context, float deltaTime)
+            {
+                if (context.TickCount == 1)
+                {
+                    _world.GetEntityStatesCalls = 0;
+                    _world.SingleProbeCalls = 0;
+                }
+            }
+        }
+    }
+
+    private sealed class SteadyCounterBehaviour : EntityBehaviour
+    {
+        public int FixedTicks;
+        public int UpdateTicks;
+        public override void OnFixedUpdate(IGameContext context, float fixedDeltaTime) => FixedTicks++;
+        public override void OnUpdate(IGameContext context, float deltaTime) => UpdateTicks++;
+    }
+
+    private sealed class ProfilerScenarioModule : SystemGameModule
+    {
+        private readonly BehaviourHost _host = new();
+        private long _allocBeforeSteady;
+        public long SteadyAllocBytes { get; private set; }
+        public long Sink;
+
+        protected override void ConfigureSystems(SystemScheduler scheduler)
+        {
+            scheduler.Add(new FastSimSystem(this));
+            scheduler.Add(new SpikeAllocSystem(this));
+            scheduler.AddBehaviours(_host, fixedOrder: 5, updateOrder: 5);
+            scheduler.Add(new SteadyObserverSystem(this));
+        }
+
+        public override void OnStart(IGameContext context)
+        {
+            base.OnStart(context);
+            for (int i = 0; i < 4; ++i)
+            {
+                EntityGuid g = EntityGuid.Parse($"23100003-0000-4000-8000-{i + 1:x12}");
+                context.Components.Set(g, new QueryCompA { Value = i + 1 });
+                _host.Attach(g, new SteadyComponentMutatorBehaviour());
+            }
+        }
+
+        private sealed class SteadyComponentMutatorBehaviour : EntityBehaviour
+        {
+            public override void OnFixedUpdate(IGameContext context, float fixedDeltaTime)
+            {
+                ref QueryCompA c = ref GetComponentRef<QueryCompA>(context);
+                c.Value++;
+            }
+        }
+
+        private sealed class FastSimSystem : IGameSystem
+        {
+            private readonly ProfilerScenarioModule _m;
+            public FastSimSystem(ProfilerScenarioModule m) => _m = m;
+            public string Name => "FastSim";
+            public SystemPhase Phase => SystemPhase.FixedPrePhysics;
+            public void OnTick(IGameContext context, float deltaTime)
+            {
+                if (context.TickCount == 30) _m._allocBeforeSteady = GC.GetAllocatedBytesForCurrentThread();
+                _m.Sink += (long)context.TickCount;
+            }
+        }
+
+        private sealed class SpikeAllocSystem : IGameSystem
+        {
+            private readonly ProfilerScenarioModule _m;
+            private byte[]? _keep;
+            public SpikeAllocSystem(ProfilerScenarioModule m) => _m = m;
+            public string Name => "SpikeAlloc";
+            public SystemPhase Phase => SystemPhase.FixedSimulation;
+            public void OnTick(IGameContext context, float deltaTime)
+            {
+                if (context.TickCount == 15)
+                {
+                    long target = Stopwatch.GetTimestamp() + (long)(Stopwatch.Frequency * 0.0025);
+                    while (Stopwatch.GetTimestamp() < target) _m.Sink++;
+                }
+                else if (context.TickCount == 16)
+                {
+                    _keep = new byte[8192];
+                    _m.Sink += _keep.Length;
+                }
+            }
+        }
+
+        private sealed class SteadyObserverSystem : IGameSystem
+        {
+            private readonly ProfilerScenarioModule _m;
+            public SteadyObserverSystem(ProfilerScenarioModule m) => _m = m;
+            public string Name => "SteadyObserver";
+            public SystemPhase Phase => SystemPhase.RenderUpdate;
+            public void OnTick(IGameContext context, float deltaTime)
+            {
+                if (context.TickCount == 75)
+                    _m.SteadyAllocBytes = GC.GetAllocatedBytesForCurrentThread() - _m._allocBeforeSteady;
+            }
+        }
+    }
+
+    private sealed class M53LiveParityModule : SystemGameModule
+    {
+        private readonly EntityGuid _cubeGuid;
+        private readonly BehaviourHost _host = new();
+        private readonly StringBuilder _log = new();
+        private EntityGuid _spawnedGuid;
+        public int TicksRun { get; private set; }
+        public long BehaviourChecksum { get; private set; }
+        public long ComponentChecksum { get; private set; }
+        public long EventChecksum { get; private set; }
+        public string LifecycleLog => _log.ToString();
+
+        public M53LiveParityModule(EntityGuid cubeGuid) => _cubeGuid = cubeGuid;
+
+        protected override void ConfigureSystems(SystemScheduler scheduler)
+        {
+            scheduler.Add(new ParityPrepSystem(this));
+            scheduler.AddBehaviours(_host, fixedOrder: 5, updateOrder: 5);
+            scheduler.Add(new ParityPostSystem(this));
+        }
+
+        public override void OnStart(IGameContext context)
+        {
+            base.OnStart(context);
+            context.Components.Set(_cubeGuid, new QueryCompA { Value = 10 });
+            context.Components.Set(_cubeGuid, new QueryCompB { Scale = 2.0f });
+            _host.Attach(_cubeGuid, new ParityEntityBehaviour(this, "Cube", 1));
+
+            _spawnedGuid = context.Commands.Spawn(TransformData.Identity, active: true);
+            context.Commands.SetComponent(_spawnedGuid, new QueryCompA { Value = 5 });
+            context.Commands.SetComponent(_spawnedGuid, new QueryCompB { Scale = 3.0f });
+            _host.Attach(_spawnedGuid, new ParityEntityBehaviour(this, "Spawned", 2));
+        }
+
+        private sealed class ParityEntityBehaviour : EntityBehaviour
+        {
+            private readonly M53LiveParityModule _m;
+            private readonly string _label;
+            private readonly int _order;
+            public ParityEntityBehaviour(M53LiveParityModule m, string label, int order)
+            {
+                _m = m; _label = label; _order = order;
+            }
+            public override int ExecutionOrder => _order;
+            public override void OnEnable(IGameContext context) => _m._log.Append(_label).Append(":En;");
+            public override void OnStart(IGameContext context) => _m._log.Append(_label).Append(":St;");
+            public override void OnFixedUpdate(IGameContext context, float fixedDeltaTime)
+            {
+                ref QueryCompA a = ref GetComponentRef<QueryCompA>(context);
+                a.Value += _order;
+                _m.BehaviourChecksum += a.Value;
+                var ev = new TestTickEvent(_order, a.Value);
+                context.Events.Publish(in ev);
+            }
+            public override void OnDisable(IGameContext context) => _m._log.Append(_label).Append(":Dis;");
+            public override void OnDestroy(IGameContext context) => _m._log.Append(_label).Append(":Des;");
+        }
+
+        private sealed class ParityPrepSystem : IGameSystem
+        {
+            private readonly M53LiveParityModule _m;
+            public ParityPrepSystem(M53LiveParityModule m) => _m = m;
+            public string Name => "ParityPrep";
+            public SystemPhase Phase => SystemPhase.FixedPrePhysics;
+            public void OnTick(IGameContext context, float deltaTime)
+            {
+                if (context.TickCount == 4) context.Commands.SetActive(_m._spawnedGuid, false);
+                else if (context.TickCount == 6) context.Commands.SetActive(_m._spawnedGuid, true);
+                else if (context.TickCount == 8) context.Commands.Destroy(_m._spawnedGuid);
+            }
+        }
+
+        private sealed class ParityPostSystem : IGameSystem
+        {
+            private readonly M53LiveParityModule _m;
+            public ParityPostSystem(M53LiveParityModule m) => _m = m;
+            public string Name => "ParityPost";
+            public SystemPhase Phase => SystemPhase.FixedPostPhysics;
+            public void OnTick(IGameContext context, float deltaTime)
+            {
+                ReadOnlySpan<TestTickEvent> evs = context.Events.Read<TestTickEvent>();
+                for (int i = 0; i < evs.Length; ++i) _m.EventChecksum += evs[i].Seq * 100 + evs[i].Delta;
+                foreach (var row in context.Components.Query<QueryCompA, QueryCompB>())
+                    _m.ComponentChecksum += row.First.Value * (int)row.Second.Scale;
+                _m.TicksRun++;
+            }
+        }
     }
 }

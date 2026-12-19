@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Text;
 
 namespace Atlantis.Engine;
@@ -115,12 +116,16 @@ public sealed class SystemScheduler
 {
     private const int PhaseCount = 4;
 
+    private static readonly double s_ticksToMs = 1000.0 / Stopwatch.Frequency;
+
     private readonly List<IGameSystem> _registered = new();
     private readonly IGameSystem[][] _phaseSystems = new IGameSystem[PhaseCount][];
+    private readonly int[][] _phaseExecutionIndices = new int[PhaseCount][];
     private IGameSystem[] _allOrdered = Array.Empty<IGameSystem>();
     private SystemExecutionPlan? _plan;
 
     public bool IsBuilt => _plan is not null;
+    public GameplayProfiler? Profiler { get; set; }
 
     public SystemExecutionPlan Plan =>
         _plan ?? throw new InvalidOperationException("SystemScheduler.Build() must be called before inspecting Plan.");
@@ -131,6 +136,15 @@ public sealed class SystemScheduler
         if (_plan is not null)
             throw new InvalidOperationException("Cannot add systems after SystemScheduler.Build() has completed.");
         _registered.Add(system);
+        return this;
+    }
+
+    // Registers BehaviourHost fixed and render-update adapters on this scheduler (Spec 0231 R1).
+    public SystemScheduler AddBehaviours(BehaviourHost host, int fixedOrder = 0, int updateOrder = 0)
+    {
+        if (host is null) throw new ArgumentNullException(nameof(host));
+        Add(new BehaviourFixedSystem(host, fixedOrder));
+        Add(new BehaviourUpdateSystem(host, updateOrder));
         return this;
     }
 
@@ -257,18 +271,21 @@ public sealed class SystemScheduler
             }
 
             var phaseArr = new IGameSystem[sortedIndices.Count];
+            var phaseExecIdx = new int[sortedIndices.Count];
             var phaseEntryList = new SystemScheduleEntry[sortedIndices.Count];
             for (int j = 0; j < sortedIndices.Count; ++j)
             {
                 int idx = sortedIndices[j];
                 IGameSystem sys = _registered[idx];
                 SystemAccessBuilder acc = accesses[idx];
+                int execIdx = allEntries.Count;
                 phaseArr[j] = sys;
+                phaseExecIdx[j] = execIdx;
                 var entry = new SystemScheduleEntry(
                     Name: sys.Name,
                     Phase: sys.Phase,
                     Order: sys.Order,
-                    ExecutionIndex: allEntries.Count,
+                    ExecutionIndex: execIdx,
                     ReadsWorld: acc.ReadsWorldFlag,
                     WritesWorld: acc.WritesWorldFlag,
                     UsesCommands: acc.UsesCommandsFlag,
@@ -284,6 +301,7 @@ public sealed class SystemScheduler
             }
 
             _phaseSystems[p] = phaseArr;
+            _phaseExecutionIndices[p] = phaseExecIdx;
             entriesByPhase[p] = phaseEntryList;
         }
 
@@ -309,15 +327,47 @@ public sealed class SystemScheduler
     public void RunFixedTick(IGameContext context, float fixedDeltaTime)
     {
         EnsureBuilt();
-        RunPhase(_phaseSystems[(int)SystemPhase.FixedPrePhysics], context, fixedDeltaTime);
-        RunPhase(_phaseSystems[(int)SystemPhase.FixedSimulation], context, fixedDeltaTime);
-        RunPhase(_phaseSystems[(int)SystemPhase.FixedPostPhysics], context, fixedDeltaTime);
+        GameplayProfiler? profiler = Profiler;
+        if (profiler is null)
+        {
+            RunPhase(_phaseSystems[(int)SystemPhase.FixedPrePhysics], context, fixedDeltaTime);
+            RunPhase(_phaseSystems[(int)SystemPhase.FixedSimulation], context, fixedDeltaTime);
+            RunPhase(_phaseSystems[(int)SystemPhase.FixedPostPhysics], context, fixedDeltaTime);
+            return;
+        }
+        profiler.EnsureBound(_plan!);
+        profiler.BeginPass(context.TickCount, isFixed: true);
+        try
+        {
+            RunPhaseProfiled(SystemPhase.FixedPrePhysics, context, fixedDeltaTime, profiler);
+            RunPhaseProfiled(SystemPhase.FixedSimulation, context, fixedDeltaTime, profiler);
+            RunPhaseProfiled(SystemPhase.FixedPostPhysics, context, fixedDeltaTime, profiler);
+        }
+        finally
+        {
+            profiler.EndPass();
+        }
     }
 
     public void RunUpdate(IGameContext context, float deltaTime)
     {
         EnsureBuilt();
-        RunPhase(_phaseSystems[(int)SystemPhase.RenderUpdate], context, deltaTime);
+        GameplayProfiler? profiler = Profiler;
+        if (profiler is null)
+        {
+            RunPhase(_phaseSystems[(int)SystemPhase.RenderUpdate], context, deltaTime);
+            return;
+        }
+        profiler.EnsureBound(_plan!);
+        profiler.BeginPass(context.TickCount, isFixed: false);
+        try
+        {
+            RunPhaseProfiled(SystemPhase.RenderUpdate, context, deltaTime, profiler);
+        }
+        finally
+        {
+            profiler.EndPass();
+        }
     }
 
     public void RunShutdown(IGameContext context)
@@ -335,6 +385,30 @@ public sealed class SystemScheduler
     private static void RunPhase(IGameSystem[] systems, IGameContext context, float deltaTime)
     {
         for (int i = 0; i < systems.Length; ++i) systems[i].OnTick(context, deltaTime);
+    }
+
+    private void RunPhaseProfiled(SystemPhase phase, IGameContext context, float deltaTime, GameplayProfiler profiler)
+    {
+        IGameSystem[] systems = _phaseSystems[(int)phase];
+        int[] execIndices = _phaseExecutionIndices[(int)phase];
+        for (int i = 0; i < systems.Length; ++i)
+        {
+            long alloc0 = GC.GetAllocatedBytesForCurrentThread();
+            int gc0 = GC.CollectionCount(0);
+            int gc1 = GC.CollectionCount(1);
+            int gc2 = GC.CollectionCount(2);
+            long t0 = Stopwatch.GetTimestamp();
+            systems[i].OnTick(context, deltaTime);
+            double elapsedMs = (Stopwatch.GetTimestamp() - t0) * s_ticksToMs;
+            long allocDelta = GC.GetAllocatedBytesForCurrentThread() - alloc0;
+            profiler.RecordSystem(
+                execIndices[i],
+                elapsedMs,
+                allocDelta,
+                GC.CollectionCount(0) - gc0,
+                GC.CollectionCount(1) - gc1,
+                GC.CollectionCount(2) - gc2);
+        }
     }
 
     private static int ComparePriority(IGameSystem a, IGameSystem b)
@@ -369,6 +443,7 @@ public class SystemGameModule : IGameModule
     }
 
     public SystemScheduler Scheduler => _scheduler;
+    public GameplayProfiler? Profiler { get => _scheduler.Profiler; set => _scheduler.Profiler = value; }
 
     public SystemExecutionPlan EnsureBuilt()
     {
