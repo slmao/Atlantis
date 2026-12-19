@@ -148,6 +148,141 @@ public sealed class SceneComponentBinderRegistry
     }
 }
 
+// Built-in pure-value engine component layouts, schema merging, and reflection-free binders (Spec 0221 R1/R2).
+public static class BuiltInComponents
+{
+    public const string BoxColliderTypeName = "Atlantis.Engine.BoxCollider";
+    public const string TriggerBoxTypeName = "Atlantis.Engine.TriggerBox";
+
+    public static ComponentLayoutDescriptor BoxColliderLayout { get; } = ComponentLayout.ComputeC11Layout(
+        BoxColliderTypeName,
+        new ComponentFieldSpec[]
+        {
+            new("LocalCenter", ComponentFieldKind.Vector3, 12, 4),
+            new("LocalHalfExtents", ComponentFieldKind.Vector3, 12, 4),
+            new("LayerMask", ComponentFieldKind.UInt32, 4, 4),
+            new("InheritScale", ComponentFieldKind.UInt8, 1, 1),
+            new("InheritRotation", ComponentFieldKind.UInt8, 1, 1),
+            new("Enabled", ComponentFieldKind.UInt8, 1, 1),
+        });
+
+    public static ComponentLayoutDescriptor TriggerBoxLayout { get; } = ComponentLayout.ComputeC11Layout(
+        TriggerBoxTypeName,
+        new ComponentFieldSpec[]
+        {
+            new("LocalCenter", ComponentFieldKind.Vector3, 12, 4),
+            new("LocalHalfExtents", ComponentFieldKind.Vector3, 12, 4),
+            new("LayerMask", ComponentFieldKind.UInt32, 4, 4),
+            new("TagId", ComponentFieldKind.UInt32, 4, 4),
+            new("InheritScale", ComponentFieldKind.UInt8, 1, 1),
+            new("InheritRotation", ComponentFieldKind.UInt8, 1, 1),
+            new("Enabled", ComponentFieldKind.UInt8, 1, 1),
+        });
+
+    public static IReadOnlyList<ComponentLayoutDescriptor> Layouts { get; } =
+        new[] { BoxColliderLayout, TriggerBoxLayout };
+
+    public static GameplaySchemaDocument SchemaDocument { get; } =
+        new(ComponentLayout.SchemaId, Layouts);
+
+    public static void VerifyAllLayouts()
+    {
+        ComponentLayout.VerifyLayout<BoxCollider>(BoxColliderLayout);
+        ComponentLayout.VerifyLayout<TriggerBox>(TriggerBoxLayout);
+    }
+
+    public static void RegisterAll(SceneComponentBinderRegistry registry)
+    {
+        if (registry is null) throw new ArgumentNullException(nameof(registry));
+        if (!registry.TryGet(BoxColliderTypeName, out _, out _))
+            registry.Register(BoxColliderLayout, BindBoxCollider);
+        if (!registry.TryGet(TriggerBoxTypeName, out _, out _))
+            registry.Register(TriggerBoxLayout, BindTriggerBox);
+    }
+
+    public static SceneComponentBinderRegistry CreateDefaultRegistry()
+    {
+        var registry = new SceneComponentBinderRegistry();
+        RegisterAll(registry);
+        return registry;
+    }
+
+    public static GameplaySchemaDocument MergeIntoSchema(GameplaySchemaDocument? userSchema)
+    {
+        var merged = new List<ComponentLayoutDescriptor>();
+        var seenByName = new Dictionary<string, ComponentLayoutDescriptor>(StringComparer.Ordinal);
+        var seenIds = new Dictionary<ulong, string>();
+
+        void AddUnique(ComponentLayoutDescriptor layout, bool ignoreIdenticalBuiltIn)
+        {
+            if (seenByName.TryGetValue(layout.TypeName, out ComponentLayoutDescriptor? prev))
+            {
+                if (ignoreIdenticalBuiltIn && LayoutsMatch(prev, layout)) return;
+                throw new InvalidOperationException($"Duplicate component schema entry '{layout.TypeName}'.");
+            }
+            if (seenIds.TryGetValue(layout.TypeId, out string? existing))
+                throw new InvalidOperationException($"Component TypeId collision between '{existing}' and '{layout.TypeName}'.");
+            seenByName[layout.TypeName] = layout;
+            seenIds[layout.TypeId] = layout.TypeName;
+            merged.Add(layout);
+        }
+
+        if (userSchema is not null)
+        {
+            for (int i = 0; i < userSchema.Components.Count; ++i) AddUnique(userSchema.Components[i], false);
+        }
+        for (int i = 0; i < Layouts.Count; ++i) AddUnique(Layouts[i], true);
+
+        merged.Sort(static (a, b) => string.CompareOrdinal(a.TypeName, b.TypeName));
+        return new GameplaySchemaDocument(ComponentLayout.SchemaId, merged);
+    }
+
+    private static bool LayoutsMatch(ComponentLayoutDescriptor a, ComponentLayoutDescriptor b)
+    {
+        if (a.TypeId != b.TypeId || a.SizeBytes != b.SizeBytes || a.AlignmentBytes != b.AlignmentBytes ||
+            a.Fields.Count != b.Fields.Count)
+            return false;
+        for (int i = 0; i < a.Fields.Count; ++i)
+        {
+            ComponentFieldDescriptor fa = a.Fields[i];
+            ComponentFieldDescriptor fb = b.Fields[i];
+            if (fa.Name != fb.Name || fa.Kind != fb.Kind || fa.OffsetBytes != fb.OffsetBytes ||
+                fa.SizeBytes != fb.SizeBytes || fa.AlignmentBytes != fb.AlignmentBytes)
+                return false;
+        }
+        return true;
+    }
+
+    private static void BindBoxCollider(ComponentStore target, EntityGuid entity, in ValidatedComponentFields fields)
+    {
+        var value = new BoxCollider
+        {
+            LocalCenter = fields.ReadVector3("LocalCenter"),
+            LocalHalfExtents = fields.ReadVector3("LocalHalfExtents"),
+            LayerMask = fields.ReadUInt32("LayerMask"),
+            InheritScale = fields.ReadUInt8("InheritScale"),
+            InheritRotation = fields.ReadUInt8("InheritRotation"),
+            Enabled = fields.ReadUInt8("Enabled"),
+        };
+        target.Set(entity, in value);
+    }
+
+    private static void BindTriggerBox(ComponentStore target, EntityGuid entity, in ValidatedComponentFields fields)
+    {
+        var value = new TriggerBox
+        {
+            LocalCenter = fields.ReadVector3("LocalCenter"),
+            LocalHalfExtents = fields.ReadVector3("LocalHalfExtents"),
+            LayerMask = fields.ReadUInt32("LayerMask"),
+            TagId = fields.ReadUInt32("TagId"),
+            InheritScale = fields.ReadUInt8("InheritScale"),
+            InheritRotation = fields.ReadUInt8("InheritRotation"),
+            Enabled = fields.ReadUInt8("Enabled"),
+        };
+        target.Set(entity, in value);
+    }
+}
+
 public sealed record SceneComponentInstance(string TypeName, IReadOnlyDictionary<string, SceneComponentFieldValue> Fields);
 public sealed record SceneEntityComponents(EntityGuid EntityGuid, IReadOnlyList<SceneComponentInstance> Components);
 public sealed record SceneComponentsDocument(AssetGuid SceneGuid, IReadOnlyList<SceneEntityComponents> Entities);
@@ -474,6 +609,20 @@ public static class SceneComponents
                     }
                 }
 
+                // Semantic domain validation for built-in physics components (Spec 0221 R2).
+                if (typeName == BuiltInComponents.BoxColliderTypeName || typeName == BuiltInComponents.TriggerBoxTypeName)
+                {
+                    if (parsedFields.TryGetValue("LocalHalfExtents", out SceneComponentFieldValue he) &&
+                        (he.VectorValue.X < 0.0f || he.VectorValue.Y < 0.0f || he.VectorValue.Z < 0.0f))
+                    {
+                        diags.Add(Diag("GSC005", logicalPath, sceneStr, entityStr, typeName, $"{cPtr}/fields/LocalHalfExtents",
+                            "Field 'LocalHalfExtents' must have non-negative components."));
+                    }
+                    ValidateBinaryFlag(parsedFields, "InheritScale", logicalPath, sceneStr, entityStr, typeName, cPtr, diags);
+                    ValidateBinaryFlag(parsedFields, "InheritRotation", logicalPath, sceneStr, entityStr, typeName, cPtr, diags);
+                    ValidateBinaryFlag(parsedFields, "Enabled", logicalPath, sceneStr, entityStr, typeName, cPtr, diags);
+                }
+
                 compInstances.Add(new SceneComponentInstance(typeName, parsedFields));
             }
 
@@ -785,6 +934,17 @@ public static class SceneComponents
         if (text is null || text.Length != 36) return false;
         if (text[8] != '-' || text[13] != '-' || text[18] != '-' || text[23] != '-') return false;
         return Guid.TryParseExact(text, "D", out guid);
+    }
+
+    private static void ValidateBinaryFlag(
+        Dictionary<string, SceneComponentFieldValue> fields, string name, string path, string? scene,
+        string? entity, string component, string compPointer, List<SceneComponentDiagnostic> diags)
+    {
+        if (fields.TryGetValue(name, out SceneComponentFieldValue v) && v.UIntValue > 1UL)
+        {
+            diags.Add(Diag("GSC005", path, scene, entity, component, $"{compPointer}/fields/{name}",
+                $"Field '{name}' must be 0 or 1."));
+        }
     }
 
     private static bool TryParseFieldValue(

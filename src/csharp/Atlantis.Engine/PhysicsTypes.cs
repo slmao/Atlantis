@@ -1,5 +1,6 @@
 using System;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Atlantis.Gameplay;
 
 namespace Atlantis.Engine;
@@ -87,6 +88,31 @@ public readonly record struct Aabb(Vector3 Min, Vector3 Max)
 public readonly record struct StaticCollider(EntityGuid Entity, Aabb Bounds, uint LayerMask, bool Enabled);
 
 public readonly record struct TriggerVolume(EntityGuid Entity, Aabb Bounds, uint LayerMask, string Tag, bool Enabled);
+
+// Scene-persisted C11-blittable static box collider component (32B, Spec 0221 R1).
+[StructLayout(LayoutKind.Sequential)]
+public struct BoxCollider
+{
+    public Vector3 LocalCenter;
+    public Vector3 LocalHalfExtents;
+    public uint LayerMask;
+    public byte InheritScale;
+    public byte InheritRotation;
+    public byte Enabled;
+}
+
+// Scene-persisted C11-blittable trigger volume component (36B, Spec 0221 R1).
+[StructLayout(LayoutKind.Sequential)]
+public struct TriggerBox
+{
+    public Vector3 LocalCenter;
+    public Vector3 LocalHalfExtents;
+    public uint LayerMask;
+    public uint TagId;
+    public byte InheritScale;
+    public byte InheritRotation;
+    public byte Enabled;
+}
 
 public enum TriggerEventKind : byte
 {

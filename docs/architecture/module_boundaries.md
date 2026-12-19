@@ -1452,7 +1452,15 @@ backward-compatible `IWorldView` generation/liveness/active queries,
 `RemoveComponent<T>`) flushed at safe phase boundaries in `GameHost` and
 `ReplayRunner` with automatic `ComponentStore.RemoveAll` on destroy, scene-switch
 command discard, zero allocations when empty, and v1.5 lifecycle P/Invokes
-quarantined under `Native/`.
+quarantined under `Native/`. Since
+[Spec 0221](../specs/0221-m4-scene-driven-colliders-and-triggers.md) and
+[ADR 0262](../adr/0262-builtin-scene-physics-components-and-transform-sync.md),
+`Atlantis.Engine` also owns built-in C11-blittable `BoxCollider` (32B) and
+`TriggerBox` (36B) components (`BuiltInComponents`, merged automatically into
+`AtlantisGeneratedComponents.CreateBinderRegistry()`, `SceneComponents`, and
+`Atlantis.ComponentsCli`) plus zero-allocation batched
+`PhysicsWorld.SyncFromScene` with ADR-0050 tight AABB and active-state sync
+(zero C++ or C ABI v1.5 changes).
 
 ---
 

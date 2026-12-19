@@ -38,6 +38,7 @@ public sealed class RuinsAdventureModule : IGameModule
     private readonly TransformData[] _syncTransforms = new TransformData[3 + RuinsAdventureLevel.TotalCrystals];
     private readonly bool[] _collected = new bool[RuinsAdventureLevel.TotalCrystals];
     private readonly float[] _spinPhases = new float[RuinsAdventureLevel.TotalCrystals];
+    private readonly Vector3[] _crystalBasePositions = new Vector3[RuinsAdventureLevel.TotalCrystals];
     private readonly string? _audioRootOverride;
 
     private CharacterController _controller = new(Vector3.Zero);
@@ -211,7 +212,8 @@ public sealed class RuinsAdventureModule : IGameModule
 
     private void InitializeLevel(IGameContext context, SaveData? restore)
     {
-        RuinsAdventureLevel.BuildPhysics(_physics);
+        _physics.Clear();
+        _physics.SyncFromScene(context.World, context.Components, RuinsAdventureLevel.ResolveTriggerTag);
         Array.Clear(_collected);
         for (int i = 0; i < RuinsAdventureLevel.TotalCrystals; ++i) _spinPhases[i] = 0.4f + i * 0.25f;
 
@@ -282,6 +284,9 @@ public sealed class RuinsAdventureModule : IGameModule
         for (int i = 0; i < RuinsAdventureLevel.TotalCrystals; ++i)
         {
             EntityGuid crystalEntity = RuinsAdventureLevel.CrystalEntities[i];
+            _crystalBasePositions[i] = context.World.Exists(crystalEntity)
+                ? context.World.GetTransform(crystalEntity).Position
+                : new Vector3(0.0f, RuinsAdventureLevel.CrystalY, 0.0f);
             context.Components.Set(crystalEntity, new AdventureCrystal
             {
                 Index = i,
@@ -340,6 +345,7 @@ public sealed class RuinsAdventureModule : IGameModule
         }
 
         PlayTimeSeconds += fixedDeltaTime;
+        _physics.SyncFromScene(context.World, context.Components, RuinsAdventureLevel.ResolveTriggerTag);
         Vector2 move = context.Actions.ReadAxis2D("Move");
         bool jumpPressed = context.Actions.WasActionJustPressed("Jump");
         bool jumpHeld = context.Actions.IsActionPressed("Jump");
@@ -515,7 +521,7 @@ public sealed class RuinsAdventureModule : IGameModule
         for (int i = 0; i < RuinsAdventureLevel.TotalCrystals; ++i)
         {
             _syncTransforms[3 + i] = new TransformData(
-                new Vector3(RuinsAdventureLevel.CrystalX[i], RuinsAdventureLevel.CrystalY, 0.0f),
+                _crystalBasePositions[i],
                 new Vector3(0.0f, _spinPhases[i], 0.0f),
                 CrystalScale);
         }

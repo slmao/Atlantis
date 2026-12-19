@@ -1,10 +1,8 @@
-using System.Numerics;
-using Atlantis.Engine;
 using Atlantis.Gameplay;
 
 namespace RuinsAdventure.GameLogic;
 
-// Static catalog GUIDs, geometry bounds, and physics layout for Ruins Adventure (Spec 0216 R1).
+// Static catalog GUIDs and trigger tag mapping for Ruins Adventure (Spec 0216 R1, Spec 0221 R4).
 public static class RuinsAdventureLevel
 {
     public const string SaveSlotName = "ruins";
@@ -13,6 +11,11 @@ public static class RuinsAdventureLevel
     public const float GateClosedY = 1.5f;
     public const float GateOpenY = 4.6f;
     public const float GateOpenDurationSeconds = 0.6f;
+
+    public const uint TriggerTagCheckpoint = 1u;
+    public const uint TriggerTagCrystal = 2u;
+    public const uint TriggerTagHazard = 3u;
+    public const uint TriggerTagExit = 4u;
 
     public static readonly AssetGuid TitleSceneGuid = AssetGuid.Parse("21600000-0000-4000-8000-000000000001");
     public static readonly AssetGuid RuinsLevelSceneGuid = AssetGuid.Parse("21600000-0000-4000-8000-000000000002");
@@ -44,31 +47,12 @@ public static class RuinsAdventureLevel
         EntityGuid.Parse("21600000-0000-4000-8000-00000000020a"),
     };
 
-    public static readonly float[] CrystalX =
+    public static string ResolveTriggerTag(uint tagId) => tagId switch
     {
-        3.8f, 6.2f, 8.6f, 11.0f,
-        18.0f, 20.4f, 22.8f, 25.2f,
-        32.0f, 34.4f,
+        TriggerTagCheckpoint => "Checkpoint",
+        TriggerTagCrystal => "Crystal",
+        TriggerTagHazard => "Hazard",
+        TriggerTagExit => "Exit",
+        _ => string.Empty,
     };
-
-    public static void BuildPhysics(PhysicsWorld physics)
-    {
-        physics.Clear();
-        // Four platforms along +X separated by 2.2 m, 2.2 m, and 2.0 m jump gaps; top at y = 0.0.
-        physics.AddStaticBox(StartBridgeEntity, new Aabb(new Vector3(-4.0f, -0.5f, -1.5f), new Vector3(0.0f, 0.0f, 1.5f)));
-        physics.AddStaticBox(CrystalPlazaEntity, new Aabb(new Vector3(2.2f, -0.5f, -1.5f), new Vector3(14.2f, 0.0f, 1.5f)));
-        physics.AddStaticBox(UpperRuinsEntity, new Aabb(new Vector3(16.4f, -0.5f, -1.5f), new Vector3(28.4f, 0.0f, 1.5f)));
-        physics.AddStaticBox(SanctuaryExitEntity, new Aabb(new Vector3(30.4f, -0.5f, -1.5f), new Vector3(40.4f, 0.0f, 1.5f)));
-
-        physics.AddTriggerBox(CheckpointAEntity, new Aabb(new Vector3(-3.1f, 0.0f, -0.9f), new Vector3(-1.9f, 2.0f, 0.9f)), tag: "Checkpoint");
-        physics.AddTriggerBox(CheckpointBEntity, new Aabb(new Vector3(12.2f, 0.0f, -0.9f), new Vector3(13.4f, 2.0f, 0.9f)), tag: "Checkpoint");
-        physics.AddTriggerBox(HazardTriggerEntity, new Aabb(new Vector3(-20.0f, -20.0f, -20.0f), new Vector3(60.0f, -2.5f, 20.0f)), tag: "Hazard");
-        physics.AddTriggerBox(ExitTriggerEntity, new Aabb(new Vector3(37.0f, 0.0f, -1.2f), new Vector3(39.2f, 2.4f, 1.2f)), tag: "Exit");
-
-        for (int i = 0; i < TotalCrystals; ++i)
-        {
-            float cx = CrystalX[i];
-            physics.AddTriggerBox(CrystalEntities[i], new Aabb(new Vector3(cx - 0.55f, 0.0f, -0.7f), new Vector3(cx + 0.55f, 1.8f, 0.7f)), tag: "Crystal");
-        }
-    }
 }
