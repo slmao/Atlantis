@@ -225,6 +225,8 @@ namespace fs = std::filesystem;
           !std::isfinite(parsedNode.light->colorB) || !std::isfinite(parsedNode.light->intensity) ||
           !std::isfinite(parsedNode.light->range) ||
           (parsedNode.light->shadowPcf && parsedNode.light->kind != DecodedLightKind::Directional) ||
+          !isValidDirectionalShadowCascadeDistance(parsedNode.light->shadowCascadeDistance,
+                                                   parsedNode.light->kind == DecodedLightKind::Directional) ||
           !isValidDirectionalShadowWidth(parsedNode.light->shadowWidth,
                                          parsedNode.light->kind == DecodedLightKind::Directional) ||
           !isValidDirectionalShadowDepthOffset(parsedNode.light->shadowDepthOffset,
@@ -285,6 +287,8 @@ namespace fs = std::filesystem;
     return node.camera && node.camera->screenSpaceDiffuseGi;
   });
   const bool shadowPcf = std::ranges::any_of(nodes, [](const auto& node) { return node.light && node.light->shadowPcf; });
+  const bool shadowCascades =
+      std::ranges::any_of(nodes, [](const auto& node) { return node.light && node.light->shadowCascadeDistance != 0.0f; });
   const bool cameraLens = std::ranges::any_of(parsed.nodes, [](const auto& node) {
     return node.camera && !node.camera->lens.isDefault();
   });
@@ -298,7 +302,7 @@ namespace fs = std::filesystem;
     return node.light && node.light->shadowDepthOffset != 0.0f;
   });
   metadata.schemaVersion = sceneArtifactSchema(parsed.environment.has_value(), localShadow, planarReflection,
-                                               shadowGrade, shadowDepthOffset, ambientOcclusion, temporalAntialiasing, screenSpaceDiffuseGi, lookLut, depthOfField, shadowCoverage, parsed.blackSkyBackground, shadowPcf, cameraLens, ambientOcclusionParams);
+                                               shadowGrade, shadowDepthOffset, ambientOcclusion, temporalAntialiasing, screenSpaceDiffuseGi, lookLut, depthOfField, shadowCoverage, parsed.blackSkyBackground, shadowPcf, cameraLens, ambientOcclusionParams, shadowCascades);
   metadata.nodeCount = static_cast<std::uint32_t>(nodes.size());
   cooked.metadataText = serializeSceneMetadata(metadata);
 

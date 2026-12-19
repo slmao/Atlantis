@@ -112,6 +112,7 @@ struct Light {
   float shadowDepthOffset = 0.0f;
   float shadowWidth = 16.0f;
   ShadowPcfSwitch shadowPcf = ShadowPcfSwitch::Off;
+  float shadowCascadeDistance = 0.0f;
   friend bool operator==(const Light&, const Light&) = default;
 };
 

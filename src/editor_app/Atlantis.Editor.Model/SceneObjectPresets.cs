@@ -106,6 +106,8 @@ public static class SceneObjectPresets
                 if (off is null) return null;
                 Value("Light.shadowPcf", PropertyValue.FromEnum(off.Value));
             }
+            if (lightType?.Fields.Any(f => f.Name == "shadowCascadeDistance") == true)
+                Float("Light.shadowCascadeDistance", 0);
         }
         else if (Mesh(preset) is AssetGuid mesh)
         {
@@ -131,15 +133,20 @@ public static class SceneObjectPresets
                     // The native component already supplies them when the node is created.
                     PropertyValue? defaultValue = leaf.Path switch
                     {
-                        "Camera.screenSpaceDiffuseGi" or "Camera.temporalAntialiasing" or "Camera.ambientOcclusion" or "Camera.shadowGrade.mode" or "Camera.depthOfField.mode" or "Light.castLocalShadow" or "Renderable.planarReflection"
+                        "Camera.screenSpaceDiffuseGi" or "Camera.temporalAntialiasing" or "Camera.ambientOcclusion" or "Camera.shadowGrade.mode" or "Camera.depthOfField.mode" or "Camera.lens.vignetteRounded" or "Light.castLocalShadow" or "Renderable.planarReflection"
                             => PropertyValue.FromEnum(0), // Off
-                        "Camera.shadowGrade.strength" or "Camera.lookLutStrength" => PropertyValue.FromFloat32(0),
+                        "Camera.shadowGrade.strength" or "Camera.lookLutStrength" or "Camera.lens.vignetteIntensity" or "Camera.lens.chromaticAberrationIntensity"
+                            => PropertyValue.FromFloat32(0),
                         "Camera.lookLutAsset" => PropertyValue.Absent,
                         "Camera.shadowGrade.lower" => PropertyValue.FromFloat32(0.030f),
                         "Camera.shadowGrade.upper" => PropertyValue.FromFloat32(0.110f),
                         "Camera.depthOfField.focusDistance" => PropertyValue.FromFloat32(6.0f),
                         "Camera.depthOfField.farTransition" => PropertyValue.FromFloat32(0.15f),
                         "Camera.depthOfField.farBlurRadius" => PropertyValue.FromFloat32(1.32f),
+                        "Camera.lens.vignetteSmoothness" => PropertyValue.FromFloat32(0.2f),
+                        "Camera.lens.vignetteRoundness" or "Camera.ambientOcclusionParams.intensity" => PropertyValue.FromFloat32(1.0f),
+                        "Camera.ambientOcclusionParams.radius" => PropertyValue.FromFloat32(2.5f),
+                        "Camera.ambientOcclusionParams.maxRadiusPixels" => PropertyValue.FromFloat32(80.0f),
                         _ => null
                     };
                     if (defaultValue is not PropertyValue value) return null;

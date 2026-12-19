@@ -196,6 +196,11 @@ class GuidIndex {
             node.light->shadowPcf != scene::ShadowPcfSwitch::Off)
           return ac::Error::FieldOutOfDomain;
       return std::nullopt;
+    case scene::Constraint::DirectionalShadowCascadeDistance:
+      for (const auto& node : document.nodes)
+        if (node.light && node.light->kind == scene::LightKind::Point && node.light->shadowCascadeDistance != 0.0f)
+          return ac::Error::FieldOutOfDomain;
+      return std::nullopt;
     case scene::Constraint::DirectionalShadowWidth:
       for (const auto& node : document.nodes)
         if (node.light && node.light->kind == scene::LightKind::Point && node.light->shadowWidth != 16.0f)

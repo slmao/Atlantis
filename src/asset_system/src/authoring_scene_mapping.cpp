@@ -97,7 +97,7 @@ namespace {
           l.intensity,
           l.range,
           l.castLocalShadow ? LocalShadowSwitch::On : LocalShadowSwitch::Off, l.shadowDepthOffset, l.shadowWidth,
-          l.shadowPcf ? ShadowPcfSwitch::On : ShadowPcfSwitch::Off};
+          l.shadowPcf ? ShadowPcfSwitch::On : ShadowPcfSwitch::Off, l.shadowCascadeDistance};
 }
 
 [[nodiscard]] DecodedLight toDecoded(const Light& l) {
@@ -112,6 +112,7 @@ namespace {
   out.shadowDepthOffset = l.shadowDepthOffset;
   out.shadowWidth = l.shadowWidth;
   out.shadowPcf = l.shadowPcf == ShadowPcfSwitch::On;
+  out.shadowCascadeDistance = l.shadowCascadeDistance;
   return out;
 }
 
