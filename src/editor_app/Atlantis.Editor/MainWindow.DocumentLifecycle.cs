@@ -610,14 +610,7 @@ public sealed partial class MainWindow
         worker.HistoryChanged += history =>
         {
             if (!ReferenceEquals(_worker, worker)) return;
-            _undo.IsEnabled = history.CanUndo;
-            _redo.IsEnabled = history.CanRedo;
-            _undo.Content = history.CanUndo ? "Undo " + history.UndoLabel : "Undo";
-            _redo.Content = history.CanRedo ? "Redo " + history.RedoLabel : "Redo";
-            AutomationProperties.SetName(_undo, _undo.Content?.ToString());
-            AutomationProperties.SetName(_redo, _redo.Content?.ToString());
-            ToolTip.SetTip(_undo, _undo.Content);
-            ToolTip.SetTip(_redo, _redo.Content);
+            ObserveSceneHistoryForCombinedUndo(history);
         };
         worker.GizmoChanged += snapshot =>
         {
@@ -710,6 +703,7 @@ public sealed partial class MainWindow
             CloseWorkspaceMenus();
             CancelAlignment("Document reopened.");
             ++_pickRequest;
+            ReloadGameplayComponentsForCurrentScene();
             ClearBatchInspector();
             if (_selection.Nodes.Count > 0) SetSelection(null, false);
             ResetHierarchyView();
@@ -918,9 +912,10 @@ public sealed partial class MainWindow
         ObserveBookmarkDocument(previous, state);
         ObserveSceneStatistics();
         UpdateViewportNavigationActions();
+        EnsureGameplayComponentsLoaded(state.State?.Source, forceReload: false);
         bool draft = _sceneInput is not null || _batchDraft is not null || _postProcessingDraft is not null ||
             _leaveInput is not null && !_leaveInputStale;
-        bool dirty = state.State?.Dirty == true;
+        bool dirty = state.State?.Dirty == true || IsGameplayComponentsDirty;
         if (_activeSavedScene is null && _options.Scene is null &&
             SceneNameFromSource(state.State?.Source) is { } resolvedName && resolvedName != _sceneDisplayName)
         {
@@ -931,7 +926,7 @@ public sealed partial class MainWindow
         }
         UpdateTitleDirtyIndicator(dirty);
         _statusDirtyDot.IsVisible = dirty || draft || _draftProtection.Stale is not null || _postProcessingStale is not null;
-        _documentLine.Text = state.Title + (draft ? " · Unsubmitted input" : "") +
+        _documentLine.Text = state.Title + (IsGameplayComponentsDirty ? " · Components modified" : "") + (draft ? " · Unsubmitted input" : "") +
             (_draftProtection.Stale is not null || _postProcessingStale is not null ? " · Stale input" : "");
         ToolTip.SetTip(_documentLine, state.State?.Source ?? state.Diagnostic);
         _reopen.Content = state.State is null && state.Diagnostic is null && state.Availability == DocumentAvailability.Known
@@ -1107,7 +1102,7 @@ public sealed partial class MainWindow
             while (Current())
             {
                 if (reopen && reviewed.Availability == DocumentAvailability.Legacy) break;
-                bool prompt = mustConfirm || _postProcessingStale is not null ||
+                bool prompt = mustConfirm || _postProcessingStale is not null || IsGameplayComponentsDirty ||
                     _draftProtection.RequiresConfirmation(reviewed, _leaveInput is not null && !_leaveInputStale);
                 var choice = LeaveChoice.Discard;
                 if (prompt)
@@ -1133,7 +1128,7 @@ public sealed partial class MainWindow
                             : "Closing leaves the attached Runtime and shared document running.";
                     string summary = (reviewed.State?.Source is string source ? source + "\n" : "") + reviewed.Title + "\n" + consequence;
                     choice = await dialog.Ask(summary, notice ?? reviewed.Diagnostic, LeaveDraftSummary(),
-                        canWrite && reviewed.Writable && reviewed.State?.Dirty == true, canContinue,
+                        (canWrite && reviewed.Writable && reviewed.State?.Dirty == true) || IsGameplayComponentsDirty, canContinue,
                         worker is not null, reopen, anyway, switching: transfer is not null);
                     if (!Current() || choice == LeaveChoice.Cancel)
                     {
@@ -1175,29 +1170,38 @@ public sealed partial class MainWindow
 
                 if (choice == LeaveChoice.Save)
                 {
-                    if (worker is null || latest.State is not { } target) break;
-                    var save = await worker.SaveOrReopen(target, saving: true);
-                    if (!Current()) break;
-                    if (save.State is null)
+                    if (!TrySaveGameplayComponentsIfDirty(out string? gpErr))
                     {
-                        (unknown, checkedUnknown, attempted, attemptedSave) = (save.Unknown, false, target, true);
-                        notice = save.Diagnostic ?? "Save refused: " + save.Refusal;
-                        reviewed = await Read();
+                        notice = gpErr ?? "Gameplay component validation failed.";
                         mustConfirm = true;
                         continue;
                     }
-                    reviewed = new(DocumentAvailability.Known, save.State);
-                    savedForSwitch = transfer is not null;
-                    if (!reopen)
+                    if (latest.State?.Dirty == true)
                     {
-                        latest = await Read();
+                        if (worker is null || latest.State is not { } target) break;
+                        var save = await worker.SaveOrReopen(target, saving: true);
                         if (!Current()) break;
-                        if (transfer is not null ? latest != reviewed : !latest.Matches(reviewed))
+                        if (save.State is null)
                         {
-                            reviewed = latest;
-                            notice = "Saved the reviewed changes. The document changed before closing.";
+                            (unknown, checkedUnknown, attempted, attemptedSave) = (save.Unknown, false, target, true);
+                            notice = save.Diagnostic ?? "Save refused: " + save.Refusal;
+                            reviewed = await Read();
                             mustConfirm = true;
                             continue;
+                        }
+                        reviewed = new(DocumentAvailability.Known, save.State);
+                        savedForSwitch = transfer is not null;
+                        if (!reopen)
+                        {
+                            latest = await Read();
+                            if (!Current()) break;
+                            if (transfer is not null ? latest != reviewed : !latest.Matches(reviewed))
+                            {
+                                reviewed = latest;
+                                notice = "Saved the reviewed changes. The document changed before closing.";
+                                mustConfirm = true;
+                                continue;
+                            }
                         }
                     }
                 }

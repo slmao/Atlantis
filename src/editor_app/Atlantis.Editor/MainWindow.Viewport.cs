@@ -1052,11 +1052,11 @@ public sealed partial class MainWindow
                 return false;
             case EditorShortcutCommand.Undo:
                 if (!_undo.IsEffectivelyEnabled) return false;
-                _worker?.Undo();
+                ExecuteWorkspaceUndo();
                 return true;
             case EditorShortcutCommand.Redo:
                 if (!_redo.IsEffectivelyEnabled) return false;
-                _worker?.Redo();
+                ExecuteWorkspaceRedo();
                 return true;
             case EditorShortcutCommand.Cancel:
                 return CancelAxisScrub() || CancelGizmoGesture() || CancelMarquee() || CancelAlignment() || CancelGroupGesture() || CancelViewportNavigation();

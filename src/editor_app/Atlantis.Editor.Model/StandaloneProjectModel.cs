@@ -31,6 +31,61 @@ public sealed record StandaloneProjectManifest(
     public string CookedCatalogPath => Path.GetFullPath(Path.Combine(CookedDirPath, "asset_catalog.txt"));
     public string EntryScenePath => ResolveProjectRelative(ProjectRoot, EntryScene);
 
+    public string ResolveSceneComponentsPath(AssetGuid sceneGuid) =>
+        Path.GetFullPath(Path.Combine(ProjectRoot, "gameplay", "scenes", $"{sceneGuid.ToString().ToLowerInvariant()}.components.json"));
+
+    // Maps an open scene source path back to its project AssetGuid via assets/asset_catalog.txt (Spec 0222 R1).
+    public AssetGuid TryResolveSceneGuidForSource(string? sourcePath)
+    {
+        if (string.IsNullOrWhiteSpace(sourcePath)) return EntrySceneGuid;
+        string targetFull;
+        try { targetFull = Path.GetFullPath(sourcePath); }
+        catch (Exception) { return EntrySceneGuid; }
+
+        if (string.Equals(targetFull, EntryScenePath, StringComparison.OrdinalIgnoreCase))
+            return EntrySceneGuid;
+
+        if (File.Exists(CatalogSourcePath))
+        {
+            try
+            {
+                foreach (string rawLine in File.ReadLines(CatalogSourcePath))
+                {
+                    string line = rawLine.Trim();
+                    if (!line.StartsWith("asset:", StringComparison.Ordinal)) continue;
+                    string? guidToken = null;
+                    string? typeToken = null;
+                    string? rootToken = null;
+                    string? pathToken = null;
+                    foreach (string tok in line.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        if (tok.StartsWith("guid=", StringComparison.Ordinal)) guidToken = tok[5..];
+                        else if (tok.StartsWith("type=", StringComparison.Ordinal)) typeToken = tok[5..];
+                        else if (tok.StartsWith("root=", StringComparison.Ordinal)) rootToken = tok[5..];
+                        else if (tok.StartsWith("path=", StringComparison.Ordinal)) pathToken = tok[5..];
+                    }
+                    if (!string.Equals(typeToken, "scene", StringComparison.Ordinal) ||
+                        string.IsNullOrWhiteSpace(guidToken) || string.IsNullOrWhiteSpace(pathToken) ||
+                        !IsSafeRelativePath(pathToken) ||
+                        (!string.IsNullOrWhiteSpace(rootToken) && !IsSafeRelativePath(rootToken)))
+                        continue;
+
+                    string combined = string.IsNullOrWhiteSpace(rootToken)
+                        ? ResolveProjectRelative(ProjectRoot, pathToken)
+                        : ResolveProjectRelative(ProjectRoot, rootToken + "/" + pathToken);
+                    if (string.Equals(combined, targetFull, StringComparison.OrdinalIgnoreCase) &&
+                        AssetGuid.TryParse(guidToken, out AssetGuid resolved) && !resolved.IsNil)
+                    {
+                        return resolved;
+                    }
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+        return EntrySceneGuid;
+    }
+
     // Locates the newest built GameLogic DLL across Debug/Release outputs without loading it.
     public string? ResolveGameplayLogicAssemblyPath()
     {

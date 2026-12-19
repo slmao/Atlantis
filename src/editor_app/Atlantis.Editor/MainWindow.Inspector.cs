@@ -701,6 +701,7 @@ public sealed partial class MainWindow
             AddInspectorStructureButton(addButton);
             _inspectorPanel.Children.Add(addButton);
         }
+        AppendGameplayComponentsInspector(subject);
         if (_locateMaterialFocus is SceneAddress locatedField && locatedField.Node == subject)
         {
             _locateMaterialFocus = null;
