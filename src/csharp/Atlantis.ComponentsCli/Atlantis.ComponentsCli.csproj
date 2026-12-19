@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Zero-NuGet managed validator/canonicalizer invoked by atlantis_project for atlantis.scene_components/1 (Spec 0218 R2/R5). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Atlantis.ComponentsCli</RootNamespace>
+    <AssemblyName>Atlantis.ComponentsCli</AssemblyName>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <DebugType>portable</DebugType>
+    <DebugSymbols>true</DebugSymbols>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Atlantis.Engine/Atlantis.Engine.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -74,22 +74,38 @@ public sealed class HeadlessSceneManager : ISceneManager
         _pendingKind = SceneTransitionKind.Reload;
     }
 
-    internal bool TryApplyPendingTransition(out SceneTransitionInfo info)
+    internal bool TryConsumePending(out AssetGuid target, out SceneTransitionKind kind)
     {
         if (!_pendingSceneGuid.HasValue)
+        {
+            target = default;
+            kind = default;
+            return false;
+        }
+        target = _pendingSceneGuid.Value;
+        kind = _pendingKind;
+        _pendingSceneGuid = null;
+        return true;
+    }
+
+    internal SceneTransitionInfo CommitTransition(AssetGuid next, SceneTransitionKind kind)
+    {
+        AssetGuid prev = CurrentSceneGuid;
+        CurrentSceneGuid = next;
+        SceneGeneration++;
+        var info = new SceneTransitionInfo(prev, next, SceneGeneration, kind);
+        _onApplyTransition?.Invoke(info);
+        return info;
+    }
+
+    internal bool TryApplyPendingTransition(out SceneTransitionInfo info)
+    {
+        if (!TryConsumePending(out AssetGuid next, out SceneTransitionKind kind))
         {
             info = default;
             return false;
         }
-        AssetGuid prev = CurrentSceneGuid;
-        AssetGuid next = _pendingSceneGuid.Value;
-        SceneTransitionKind kind = _pendingKind;
-        _pendingSceneGuid = null;
-
-        CurrentSceneGuid = next;
-        SceneGeneration++;
-        info = new SceneTransitionInfo(prev, next, SceneGeneration, kind);
-        _onApplyTransition?.Invoke(info);
+        info = CommitTransition(next, kind);
         return true;
     }
 }

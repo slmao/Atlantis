@@ -83,10 +83,35 @@ struct ProjectReferenceReport {
 [[nodiscard]] std::vector<AssetReferenceUsage> queryDeletionImpact(
     const ProjectReferenceReport& report, std::string_view guidOrPath);
 
-// Serializes the report (and optional deletion-impact slice) as deterministic atlantis.project_diagnostics/1 JSON.
+// Per-node GUID and initial transform extracted for offline component validation and headless parity (Spec 0218 R2/R6).
+struct SceneNodeIndexEntry {
+  atlantis::asset_system::EntityGuid guid;
+  float position[3] = {0.0f, 0.0f, 0.0f};
+  float rotation[3] = {0.0f, 0.0f, 0.0f};
+  float scale[3] = {1.0f, 1.0f, 1.0f};
+};
+
+struct SceneEntityIndexEntry {
+  atlantis::asset_system::AssetGuid sceneGuid;
+  std::vector<SceneNodeIndexEntry> entities;
+};
+
+// Collects authoritative per-scene entity GUIDs and initial transforms from source and optional cooked catalog.
+[[nodiscard]] atlantis::Result<std::vector<SceneEntityIndexEntry>, std::string> collectProjectSceneEntityIndices(
+    const std::filesystem::path& projectRoot,
+    const ProjectManifest& manifest,
+    const std::optional<std::filesystem::path>& cookedCatalogPath = std::nullopt);
+
+// Serializes the per-scene entity index for consumption by Atlantis.ComponentsCli.
+[[nodiscard]] std::string serializeSceneEntityIndexJson(const std::vector<SceneEntityIndexEntry>& scenes);
+
+// Serializes the report (and optional deletion-impact / component diagnostics slices) as atlantis.project_diagnostics/1 JSON.
 [[nodiscard]] std::string serializeDiagnosticsJson(
     const ProjectReferenceReport& report,
     std::optional<std::string_view> impactQuery = std::nullopt,
-    const std::vector<AssetReferenceUsage>* impactMatches = nullptr);
+    const std::vector<AssetReferenceUsage>* impactMatches = nullptr,
+    bool componentsHealthy = true,
+    std::optional<std::string_view> componentDiagnosticsArrayJson = std::nullopt,
+    std::optional<std::string_view> componentImpactsArrayJson = std::nullopt);
 
 }  // namespace atlantis::tools::project_model

@@ -152,6 +152,7 @@ ResultType parseSdkManifest(std::string_view jsonText) {
   if (!readRequiredSafePath(*tools, "gltfImporter", manifest.tools.gltfImporter, err)) return ResultType::Err(err);
   if (!readRequiredSafePath(*tools, "doctor", manifest.tools.doctor, err)) return ResultType::Err(err);
   if (!readOptionalSafePath(*tools, "editor", manifest.tools.editor, err)) return ResultType::Err(err);
+  if (!readOptionalSafePath(*tools, "componentsTool", manifest.tools.componentsTool, err)) return ResultType::Err(err);
 
   const JsonValue* assets = requireObject(root, "assets", err);
   if (assets == nullptr) return ResultType::Err(err);
@@ -216,6 +217,9 @@ DiskResult validateSdkOnDisk(const std::filesystem::path& sdkRoot, const SdkMani
   if (auto e = checkPath(manifest.tools.doctor, false)) return DiskResult::Err(*e);
   if (manifest.tools.editor.has_value()) {
     if (auto e = checkPath(*manifest.tools.editor, false)) return DiskResult::Err(*e);
+  }
+  if (manifest.tools.componentsTool.has_value()) {
+    if (auto e = checkPath(*manifest.tools.componentsTool, false)) return DiskResult::Err(*e);
   }
   if (auto e = checkPath(manifest.assets.minimalCube, false)) return DiskResult::Err(*e);
   if (auto e = checkPath(manifest.assets.minimalCubeMeta, false)) return DiskResult::Err(*e);

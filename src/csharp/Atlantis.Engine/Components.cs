@@ -188,8 +188,8 @@ public delegate void ComponentVisitor<T>(EntityGuid entity, ref T component) whe
 // Dense unmanaged per-entity component storage (zero boxing, zero reflection, deterministic order, Spec 0208 R1).
 public sealed class ComponentStore
 {
-    private readonly Dictionary<Type, IPool> _pools = new();
-    private readonly List<IPool> _poolList = new();
+    private Dictionary<Type, IPool> _pools = new();
+    private List<IPool> _poolList = new();
 
     public void Set<T>(EntityGuid entity, in T value) where T : unmanaged => GetOrCreatePool<T>().Set(entity, in value);
 
@@ -222,6 +222,13 @@ public sealed class ComponentStore
     public void Clear()
     {
         for (int i = 0; i < _poolList.Count; ++i) _poolList[i].Clear();
+    }
+
+    // O(1) allocation-free pool swap preserving ComponentStore identity on atomic scene commit (Spec 0218 R4).
+    internal void SwapFrom(ComponentStore prepared)
+    {
+        _pools = prepared._pools;
+        _poolList = prepared._poolList;
     }
 
     private Pool<T> GetOrCreatePool<T>() where T : unmanaged

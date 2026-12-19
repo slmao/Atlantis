@@ -299,6 +299,26 @@ TEST_CASE("analyzeProjectReferences detects deleted assets, broken references, a
   auto manifest = loadProjectManifest(root / "atlantis.project.json");
   REQUIRE(manifest.isOk());
 
+  // Spec 0218 R2/R5: extract authoritative per-scene entity GUIDs and initial transforms offline.
+  auto sceneIdx = collectProjectSceneEntityIndices(root, manifest.value());
+  REQUIRE(sceneIdx.isOk());
+  REQUIRE(sceneIdx.value().size() == 1u);
+  CHECK(atlantis::asset_system::toString(sceneIdx.value()[0].sceneGuid) == sceneGuid);
+  REQUIRE(sceneIdx.value()[0].entities.size() == 2u);
+  CHECK(atlantis::asset_system::toString(sceneIdx.value()[0].entities[1].guid) ==
+        "20900000-0000-4000-8000-000000000102");
+  CHECK(sceneIdx.value()[0].entities[1].position[0] == 2.0f);
+  const std::string idxJson = serializeSceneEntityIndexJson(sceneIdx.value());
+  CHECK(idxJson.find("20900000-0000-4000-8000-000000000102") != std::string::npos);
+
+  auto report = analyzeProjectReferences(root, manifest.value());
+  REQUIRE(report.isOk());
+  const std::string withCompDiag = serializeDiagnosticsJson(
+      report.value(), std::nullopt, nullptr, false,
+      R"([{"code":"GSC005","message":"bad field"}])", std::nullopt);
+  CHECK(withCompDiag.find("\"ok\":false") != std::string::npos);
+  CHECK(withCompDiag.find("\"componentDiagnostics\":[{\"code\":\"GSC005\"") != std::string::npos);
+
   // 1. Healthy project + transitive glTF deletion-impact query.
   auto okRep = analyzeProjectReferences(root, manifest.value());
   REQUIRE(okRep.isOk());
