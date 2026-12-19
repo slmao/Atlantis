@@ -103,7 +103,7 @@ if(ATLANTIS_CSHARP_ENABLED)
     set_tests_properties("csharp: component probe ${_clower}" PROPERTIES LABELS csharp RUN_SERIAL TRUE TIMEOUT 300)
   endforeach()
 
-  foreach(suite IN ITEMS fixed-step game-module actions-replay components-physics animation-headless hud-audio-headless save-scene-headless)
+  foreach(suite IN ITEMS fixed-step game-module actions-replay components-physics scene-components animation-headless hud-audio-headless save-scene-headless)
     add_test(NAME "csharp: engine ${suite}"
       COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" ${suite})
     set_tests_properties("csharp: engine ${suite}" PROPERTIES LABELS csharp TIMEOUT 300)

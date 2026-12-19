@@ -24,3 +24,13 @@ atlantis_add_dotnet_project(
   SOURCE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Engine.Generators"
   DEPENDS atlantis_csharp_engine)
 set(ATLANTIS_CSHARP_ENGINE_GENERATORS_DLL "${atlantis_csharp_engine_generators_DLL}" PARENT_SCOPE)
+
+# Spec 0218 / ADR 0259: zero-NuGet managed validator/canonicalizer for atlantis.scene_components/1.
+atlantis_add_dotnet_project(
+  NAME atlantis_csharp_components_cli
+  PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.ComponentsCli/Atlantis.ComponentsCli.csproj"
+  SOURCE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.ComponentsCli"
+              "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Engine"
+              "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Gameplay"
+  DEPENDS atlantis_csharp_engine)
+set(ATLANTIS_CSHARP_COMPONENTS_CLI_DLL "${atlantis_csharp_components_cli_DLL}" PARENT_SCOPE)

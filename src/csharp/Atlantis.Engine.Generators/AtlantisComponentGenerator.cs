@@ -138,7 +138,9 @@ public sealed class AtlantisComponentGenerator : IIncrementalGenerator
                 OffsetBytes: offset,
                 SizeBytes: size,
                 AlignmentBytes: align,
-                IsImplicit: field.IsImplicitlyDeclared));
+                IsImplicit: field.IsImplicitlyDeclared,
+                IsReadOnly: field.IsReadOnly,
+                IsEnum: field.Type.TypeKind == TypeKind.Enum));
             offset += size;
             if (align > maxAlign) maxAlign = align;
         }
@@ -364,6 +366,24 @@ public sealed class AtlantisComponentGenerator : IIncrementalGenerator
         }
         sb.Append(body).Append("}\n");
 
+        if (CanEmitBinder(m))
+        {
+            sb.Append('\n');
+            sb.Append(body).Append("public static void BindAtlantisComponent(global::Atlantis.Engine.ComponentStore target, global::Atlantis.Gameplay.EntityGuid entity, in global::Atlantis.Engine.ValidatedComponentFields fields)\n");
+            sb.Append(body).Append("{\n");
+            sb.Append(vbody).Append("var value = new ").Append(m.Name).Append("\n");
+            sb.Append(vbody).Append("{\n");
+            foreach (FieldInfo f in m.Fields)
+            {
+                string readExpr = $"fields.Read{f.KindName}(\"{Escape(f.Name)}\")";
+                if (f.IsEnum) readExpr = $"({f.DisplayType}){readExpr}";
+                sb.Append(vbody).Append("    ").Append(f.Name).Append(" = ").Append(readExpr).Append(",\n");
+            }
+            sb.Append(vbody).Append("};\n");
+            sb.Append(vbody).Append("target.Set(entity, in value);\n");
+            sb.Append(body).Append("}\n");
+        }
+
         sb.Append(indent).Append("}\n");
         for (int i = m.EnclosingTypes.Count - 1; i >= 0; --i)
         {
@@ -401,7 +421,20 @@ public sealed class AtlantisComponentGenerator : IIncrementalGenerator
         }
         sb.Append("        }\n\n");
         sb.Append("        public static string ExportSchemaJson() =>\n");
-        sb.Append("            global::Atlantis.Engine.ComponentLayout.ExportGameplaySchemaJson(All);\n");
+        sb.Append("            global::Atlantis.Engine.ComponentLayout.ExportGameplaySchemaJson(All);\n\n");
+        sb.Append("        public static global::Atlantis.Engine.SceneComponentBinderRegistry CreateBinderRegistry()\n");
+        sb.Append("        {\n");
+        sb.Append("            var registry = new global::Atlantis.Engine.SceneComponentBinderRegistry();\n");
+        foreach (ComponentModel m in valid)
+        {
+            if (CanEmitBinder(m))
+            {
+                sb.Append("            registry.Register(global::").Append(m.FullName)
+                  .Append(".AtlantisLayout, global::").Append(m.FullName).Append(".BindAtlantisComponent);\n");
+            }
+        }
+        sb.Append("            return registry;\n");
+        sb.Append("        }\n");
         sb.Append("    }\n}\n");
 
         spc.AddSource("AtlantisGeneratedComponents.g.cs", sb.ToString());
@@ -452,10 +485,13 @@ public sealed class AtlantisComponentGenerator : IIncrementalGenerator
 
     private static int AlignUp(int value, int alignment) => (value + (alignment - 1)) & ~(alignment - 1);
 
+    private static bool CanEmitBinder(ComponentModel m) =>
+        !m.IsReadOnly && m.Fields.All(static f => !f.IsImplicit && !f.IsReadOnly && f.KindName != "Struct");
+
     private static string Escape(string s) => s.Replace("\\", "\\\\").Replace("\"", "\\\"");
 
     private sealed record EnclosingTypeInfo(string Keywords, string Name);
-    private sealed record FieldInfo(string Name, string DisplayType, string KindName, int OffsetBytes, int SizeBytes, int AlignmentBytes, bool IsImplicit);
+    private sealed record FieldInfo(string Name, string DisplayType, string KindName, int OffsetBytes, int SizeBytes, int AlignmentBytes, bool IsImplicit, bool IsReadOnly, bool IsEnum);
     private sealed record ComponentModel(
         string FullName,
         string Namespace,

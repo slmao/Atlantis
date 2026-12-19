@@ -29,3 +29,11 @@ public partial struct AdventureCheckpoint
     public Vector3 SpawnPosition;
     public int Index;
 }
+
+// Scene-persisted checkpoint design parameters bound from gameplay/scenes/<guid>.components.json (Spec 0218 R6).
+[AtlantisComponent]
+public partial struct CheckpointConfig
+{
+    public int Index;
+    public Vector3 RespawnOffset;
+}

@@ -94,6 +94,10 @@ public static class Program
             {
                 options.SaveDirectory = args[++i];
             }
+            else if (arg == "--components-manifest" && i + 1 < args.Length)
+            {
+                options.ComponentsManifestPath = args[++i];
+            }
             else if (arg == "--input-actions" && i + 1 < args.Length)
             {
                 options.InputActions = null;
@@ -149,5 +153,9 @@ public static class Program
         string devCatalog = Path.Combine(projectRoot, ".atlantis", "cooked", "asset_catalog.txt");
         if (File.Exists(packagedCatalog)) options.CatalogPath = packagedCatalog;
         else if (File.Exists(devCatalog)) options.CatalogPath = devCatalog;
+        string packagedComponents = Path.Combine(projectRoot, "cooked", "scene_components_manifest.json");
+        string devComponents = Path.Combine(projectRoot, ".atlantis", "cooked", "scene_components_manifest.json");
+        if (File.Exists(packagedComponents)) options.ComponentsManifestPath = packagedComponents;
+        else if (File.Exists(devComponents)) options.ComponentsManifestPath = devComponents;
     }
 }

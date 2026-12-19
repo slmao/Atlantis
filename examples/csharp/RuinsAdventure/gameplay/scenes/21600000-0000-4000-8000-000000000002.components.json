@@ -1,0 +1,30 @@
+{
+  "schema": "atlantis.scene_components/1",
+  "scene": "21600000-0000-4000-8000-000000000002",
+  "entities": [
+    {
+      "entity": "21600000-0000-4000-8000-000000000105",
+      "components": [
+        {
+          "type": "RuinsAdventure.GameLogic.CheckpointConfig",
+          "fields": {
+            "Index": 0,
+            "RespawnOffset": [0, -0.05, 0]
+          }
+        }
+      ]
+    },
+    {
+      "entity": "21600000-0000-4000-8000-000000000106",
+      "components": [
+        {
+          "type": "RuinsAdventure.GameLogic.CheckpointConfig",
+          "fields": {
+            "Index": 1,
+            "RespawnOffset": [0, -0.05, 0]
+          }
+        }
+      ]
+    }
+  ]
+}

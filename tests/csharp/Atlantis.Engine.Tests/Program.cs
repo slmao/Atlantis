@@ -29,6 +29,53 @@ public partial struct MixedLayoutComponent
     public byte Flags;
 }
 
+public enum SampleComponentMode : byte
+{
+    Idle = 0,
+    Active = 1,
+    Locked = 2,
+}
+
+[AtlantisComponent]
+public partial struct AllKindsComponent
+{
+    public sbyte I8;
+    public byte U8;
+    public short I16;
+    public ushort U16;
+    public int I32;
+    public uint U32;
+    public long I64;
+    public ulong U64;
+    public float F32;
+    public double F64;
+    public Vector2 V2;
+    public Vector3 V3;
+    public Vector4 V4;
+    public Quaternion Q;
+    public EntityGuid RefEntity;
+    public AssetGuid RefAsset;
+    public SampleComponentMode Mode;
+}
+
+[AtlantisComponent]
+public partial struct NestedStructComponent
+{
+    public CheckpointConfig Inner;
+}
+
+public static class StaticCtorCanary
+{
+    public static bool Triggered;
+}
+
+[AtlantisComponent]
+public partial struct StaticCtorCanaryComponent
+{
+    public int Marker;
+    static StaticCtorCanaryComponent() => StaticCtorCanary.Triggered = true;
+}
+
 internal static class Program
 {
     private static readonly EntityGuid[] ShowcaseBatchGuids =
@@ -67,6 +114,9 @@ internal static class Program
                 case "components-physics":
                     TestComponentsPhysicsAndController();
                     break;
+                case "scene-components":
+                    TestSceneComponentsMatrix();
+                    break;
                 case "animation-headless":
                     TestAnimationHeadless();
                     break;
@@ -102,6 +152,12 @@ internal static class Program
                     break;
                 case "ruins-adventure-live":
                     TestRuinsAdventureLive(opts);
+                    break;
+                case "ruins-adventure-live-offset":
+                    TestRuinsAdventureLiveOffsetChild(opts);
+                    break;
+                case "ruins-adventure-live-rollback":
+                    TestRuinsAdventureLiveRollbackChild(opts);
                     break;
                 case "live-clean":
                     TestLiveHostCleanRun(opts);
@@ -1971,57 +2027,149 @@ internal static class Program
         return w;
     }
 
+    // Parses .scene.txt nodes directly from disk so headless and live share one coordinate source (Spec 0218 R6).
+    private static List<SceneManifestEntityEntry> ParseSceneTextEntities(string sceneFilePath)
+    {
+        var list = new List<SceneManifestEntityEntry>();
+        foreach (string rawLine in File.ReadAllLines(sceneFilePath))
+        {
+            string line = rawLine.Trim();
+            if (!line.StartsWith("node:", StringComparison.Ordinal)) continue;
+            string[] tokens = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            EntityGuid guid = default;
+            Vector3 pos = Vector3.Zero, rot = Vector3.Zero, scl = Vector3.One;
+            for (int i = 0; i < tokens.Length; ++i)
+            {
+                if (tokens[i].StartsWith("guid=", StringComparison.Ordinal))
+                    guid = EntityGuid.Parse(tokens[i].Substring(5));
+                else if (tokens[i].StartsWith("position=", StringComparison.Ordinal) && i + 2 < tokens.Length)
+                    pos = new Vector3(
+                        float.Parse(tokens[i].Substring(9), System.Globalization.CultureInfo.InvariantCulture),
+                        float.Parse(tokens[i + 1], System.Globalization.CultureInfo.InvariantCulture),
+                        float.Parse(tokens[i + 2], System.Globalization.CultureInfo.InvariantCulture));
+                else if (tokens[i].StartsWith("rotation=", StringComparison.Ordinal) && i + 2 < tokens.Length)
+                    rot = new Vector3(
+                        float.Parse(tokens[i].Substring(9), System.Globalization.CultureInfo.InvariantCulture),
+                        float.Parse(tokens[i + 1], System.Globalization.CultureInfo.InvariantCulture),
+                        float.Parse(tokens[i + 2], System.Globalization.CultureInfo.InvariantCulture));
+                else if (tokens[i].StartsWith("scale=", StringComparison.Ordinal) && i + 2 < tokens.Length)
+                    scl = new Vector3(
+                        float.Parse(tokens[i].Substring(6), System.Globalization.CultureInfo.InvariantCulture),
+                        float.Parse(tokens[i + 1], System.Globalization.CultureInfo.InvariantCulture),
+                        float.Parse(tokens[i + 2], System.Globalization.CultureInfo.InvariantCulture));
+            }
+            if (!guid.IsNil) list.Add(new SceneManifestEntityEntry(guid, new TransformData(pos, rot, scl)));
+        }
+        return list;
+    }
+
+    private static (SceneComponentsManifest Manifest, string RootDir, string ManifestPath) StageRuinsAdventureManifest(
+        string sampleDir, string targetRootDir, string? levelSidecarOverrideJson = null)
+    {
+        var binders = Atlantis.Generated.AtlantisGeneratedComponents.CreateBinderRegistry();
+        string titleScene = Path.Combine(sampleDir, "assets", "scenes", "title.scene.txt");
+        string levelScene = Path.Combine(sampleDir, "assets", "scenes", "ruins_level.scene.txt");
+        string srcSidecar = Path.Combine(sampleDir, "gameplay", "scenes", "21600000-0000-4000-8000-000000000002.components.json");
+        string sidecarText = levelSidecarOverrideJson ?? File.ReadAllText(srcSidecar, Encoding.UTF8);
+
+        List<SceneManifestEntityEntry> titleEnts = ParseSceneTextEntities(titleScene);
+        List<SceneManifestEntityEntry> levelEnts = ParseSceneTextEntities(levelScene);
+
+        string relSidecar = "gameplay/scenes/21600000-0000-4000-8000-000000000002.components.json";
+        string dstSidecar = Path.Combine(targetRootDir, "gameplay", "scenes", "21600000-0000-4000-8000-000000000002.components.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(dstSidecar)!);
+        byte[] sidecarBytes = Encoding.UTF8.GetBytes(sidecarText);
+        File.WriteAllBytes(dstSidecar, sidecarBytes);
+        string sidecarHash = SceneComponents.ComputeSha256Hex(sidecarBytes);
+
+        var usedTypes = new[] { "RuinsAdventure.GameLogic.CheckpointConfig" };
+        Assert(binders.TryComputeSchemaSignature(usedTypes, out string sig, out _), "failed to compute schema signature");
+
+        var manifest = new SceneComponentsManifest(
+            SceneComponentsManifest.SchemaId,
+            sig,
+            usedTypes,
+            new[]
+            {
+                new SceneComponentsManifestScene(RuinsAdventureLevel.TitleSceneGuid, null, null, titleEnts),
+                new SceneComponentsManifestScene(RuinsAdventureLevel.RuinsLevelSceneGuid, relSidecar, sidecarHash, levelEnts),
+            });
+
+        string manifestPath = Path.Combine(targetRootDir, "cooked", "scene_components_manifest.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(manifestPath)!);
+        File.WriteAllText(manifestPath, SceneComponents.WriteManifestJson(manifest), new UTF8Encoding(false));
+        return (manifest, targetRootDir, manifestPath);
+    }
+
     private static InputReplay RecordScriptedRuinsRun(
+        string sampleDir,
         MemorySaveStore saves,
         Func<RuinsAdventureModule, ulong, InputSnapshot?> decideInput,
         ulong maxTicks = 900)
     {
         const float dt = 1.0f / 60.0f;
-        var world = CreateRuinsAdventureWorld();
-        var scenes = new ScriptedSceneManager(RuinsAdventureLevel.TitleSceneGuid, RuinsAdventureLevel.RuinsLevelSceneGuid);
-        var hud = new HeadlessHudView();
-        var audio = new HeadlessAudioView();
-        var comps = new ComponentStore();
-        var input = new ScriptedInputState();
-        var actions = RuinsAdventureModule.CreateDefaultInputActions().CreateEvaluator(input);
-        var ctx = new ScriptedHeadlessContext(world, new HeadlessAnimationView(), hud, audio, scenes, saves, input, actions, comps, dt);
-        var mod = new RuinsAdventureModule();
-        var writer = new InputReplayWriter(RuinsAdventureLevel.TitleSceneGuid, dt);
-
-        mod.OnStart(ctx);
-        FlushScriptedTransitions(mod, ctx, scenes, hud, comps);
+        string tmpStage = Path.Combine(Path.GetTempPath(), $"atlantis_ruins_rec_{Environment.ProcessId}_{Guid.NewGuid():N}");
         try
         {
-            for (ulong tick = 0; tick < maxTicks && !ctx.ExitRequested; ++tick)
+            var (manifest, rootDir, _) = StageRuinsAdventureManifest(sampleDir, tmpStage);
+            var binders = Atlantis.Generated.AtlantisGeneratedComponents.CreateBinderRegistry();
+            var world = CreateRuinsAdventureWorld();
+            var scenes = new ScriptedSceneManager(RuinsAdventureLevel.TitleSceneGuid, RuinsAdventureLevel.RuinsLevelSceneGuid);
+            var hud = new HeadlessHudView();
+            var audio = new HeadlessAudioView();
+            var comps = new ComponentStore();
+            var input = new ScriptedInputState();
+            var actions = RuinsAdventureModule.CreateDefaultInputActions().CreateEvaluator(input);
+            var ctx = new ScriptedHeadlessContext(world, new HeadlessAnimationView(), hud, audio, scenes, saves, input, actions, comps, dt);
+            var mod = new RuinsAdventureModule();
+            var writer = new InputReplayWriter(RuinsAdventureLevel.TitleSceneGuid, dt);
+
+            mod.OnStart(ctx);
+            FlushScriptedTransitions(mod, ctx, world, scenes, hud, comps, manifest, rootDir, binders);
+            try
             {
-                InputSnapshot? next = decideInput(mod, tick);
-                if (!next.HasValue) break;
-                InputSnapshot snap = next.Value;
-                writer.RecordTick(tick, in snap);
-                input.Update(in snap);
-                mod.OnFixedTick(ctx, dt);
-                ctx.TickCount = tick + 1;
-                if (ctx.ExitRequested) break;
-                FlushScriptedTransitions(mod, ctx, scenes, hud, comps);
-                if (ctx.ExitRequested) break;
-                ((IGameModule)mod).OnUpdate(ctx, dt);
-                if (ctx.ExitRequested) break;
-                FlushScriptedTransitions(mod, ctx, scenes, hud, comps);
+                for (ulong tick = 0; tick < maxTicks && !ctx.ExitRequested; ++tick)
+                {
+                    InputSnapshot? next = decideInput(mod, tick);
+                    if (!next.HasValue) break;
+                    InputSnapshot snap = next.Value;
+                    writer.RecordTick(tick, in snap);
+                    input.Update(in snap);
+                    mod.OnFixedTick(ctx, dt);
+                    ctx.TickCount = tick + 1;
+                    if (ctx.ExitRequested) break;
+                    FlushScriptedTransitions(mod, ctx, world, scenes, hud, comps, manifest, rootDir, binders);
+                    if (ctx.ExitRequested) break;
+                    ((IGameModule)mod).OnUpdate(ctx, dt);
+                    if (ctx.ExitRequested) break;
+                    FlushScriptedTransitions(mod, ctx, world, scenes, hud, comps, manifest, rootDir, binders);
+                }
             }
+            finally
+            {
+                mod.OnShutdown(ctx);
+            }
+            return writer.Build();
         }
         finally
         {
-            mod.OnShutdown(ctx);
+            try { Directory.Delete(tmpStage, recursive: true); } catch { }
         }
-        return writer.Build();
     }
 
     private static void FlushScriptedTransitions(
-        IGameModule mod, ScriptedHeadlessContext ctx, ScriptedSceneManager scenes, HeadlessHudView hud, ComponentStore comps)
+        IGameModule mod, ScriptedHeadlessContext ctx, MockWorld world, ScriptedSceneManager scenes, HeadlessHudView hud,
+        ComponentStore comps, SceneComponentsManifest manifest, string rootDir, SceneComponentBinderRegistry binders)
     {
         while (!ctx.ExitRequested && scenes.TryApplyPending(out SceneTransitionInfo info))
         {
-            comps.Clear();
+            PreparedSceneComponents prep = SceneComponents.PrepareFromManifest(manifest, rootDir, info.CurrentSceneGuid, binders);
+            Assert(prep.IsOk, "scripted prepare failed");
+            if (manifest.TryGetScene(info.CurrentSceneGuid, out SceneComponentsManifestScene entry))
+            {
+                foreach (SceneManifestEntityEntry e in entry.Entities) world.SetTransform(e.Guid, e.InitialTransform);
+            }
+            prep.CommitTo(comps);
             hud.Clear();
             mod.OnSceneLoaded(ctx, info);
         }
@@ -2108,7 +2256,7 @@ internal static class Program
         {
             bool prevD = false, prevSpace = false;
             int victoryWait = 0, postRestartTicks = 0;
-            InputReplay fullClear = RecordScriptedRuinsRun(new MemorySaveStore(), (mod, tick) =>
+            InputReplay fullClear = RecordScriptedRuinsRun(sampleDir, new MemorySaveStore(), (mod, tick) =>
             {
                 if (mod.Screen == AdventureScreen.Title)
                 {
@@ -2141,7 +2289,7 @@ internal static class Program
             bool prevD = false, prevSpace = false;
             int pauseStep = 0, postTitleTicks = 0;
             bool openedPause = false;
-            InputReplay saveQuit = RecordScriptedRuinsRun(sharedSaves, (mod, tick) =>
+            InputReplay saveQuit = RecordScriptedRuinsRun(sampleDir, sharedSaves, (mod, tick) =>
             {
                 if (mod.Screen == AdventureScreen.Title)
                 {
@@ -2172,7 +2320,7 @@ internal static class Program
         {
             bool prevD = false, prevSpace = false;
             int postVictoryTicks = 0;
-            InputReplay cont = RecordScriptedRuinsRun(sharedSaves, (mod, tick) =>
+            InputReplay cont = RecordScriptedRuinsRun(sampleDir, sharedSaves, (mod, tick) =>
             {
                 if (mod.Screen == AdventureScreen.Title)
                 {
@@ -2188,6 +2336,40 @@ internal static class Program
             });
             cont.Save(Path.Combine(replayDir, "continue.atlantis-replay.jsonl"));
         }
+
+        // 4. checkpoint_b_fall: reach Checkpoint B, intentionally walk off gap 2 into hazard, respawn at B (Spec 0218 R6 / T12).
+        {
+            bool prevD = false, prevSpace = false;
+            int postRespawnTicks = 0;
+            InputReplay bFall = RecordScriptedRuinsRun(sampleDir, new MemorySaveStore(), (mod, tick) =>
+            {
+                if (mod.Screen == AdventureScreen.Title)
+                {
+                    prevD = false; prevSpace = false;
+                    return tick == 1
+                        ? InputSnapshot.WithKeys(new[] { KeyCode.Enter }, pressed: new[] { KeyCode.Enter })
+                        : InputSnapshot.Empty;
+                }
+                if (mod.RetryCount >= 1)
+                {
+                    if (++postRespawnTicks > 2) return null;
+                    return InputSnapshot.Empty;
+                }
+                // Jump gap 1 cleanly; after reaching checkpoint_b, walk right off gap 2 without jumping so Hazard fires.
+                float x = mod.PlayerPosition.X;
+                bool wantSpace = x >= -0.55f && x <= 0.15f;
+                var down = wantSpace ? new[] { KeyCode.D, KeyCode.Space } : new[] { KeyCode.D };
+                var pressed = new List<KeyCode>(2);
+                var released = new List<KeyCode>(2);
+                if (!prevD) pressed.Add(KeyCode.D);
+                if (wantSpace && !prevSpace) pressed.Add(KeyCode.Space);
+                if (!wantSpace && prevSpace) released.Add(KeyCode.Space);
+                prevD = true;
+                prevSpace = wantSpace;
+                return InputSnapshot.WithKeys(down, pressed.ToArray(), released.ToArray());
+            });
+            bFall.Save(Path.Combine(replayDir, "checkpoint_b_fall.atlantis-replay.jsonl"));
+        }
         Console.WriteLine($"Generated Ruins Adventure replays in {replayDir}");
     }
 
@@ -2198,59 +2380,103 @@ internal static class Program
         InputReplay fullClear = InputReplay.Load(Path.Combine(replayDir, "full_clear.atlantis-replay.jsonl"));
         InputReplay saveQuit = InputReplay.Load(Path.Combine(replayDir, "save_quit.atlantis-replay.jsonl"));
         InputReplay cont = InputReplay.Load(Path.Combine(replayDir, "continue.atlantis-replay.jsonl"));
+        InputReplay bFall = InputReplay.Load(Path.Combine(replayDir, "checkpoint_b_fall.atlantis-replay.jsonl"));
         InputActionMap actions = RuinsAdventureModule.CreateDefaultInputActions();
+        var binders = Atlantis.Generated.AtlantisGeneratedComponents.CreateBinderRegistry();
 
-        // 1. Run full_clear twice to prove bit-identical determinism (fall+retry -> 10/10 -> Victory -> Play Again reset).
-        var modA = new RuinsAdventureModule();
-        var modB = new RuinsAdventureModule();
-        var worldA = CreateRuinsAdventureWorld();
-        var worldB = CreateRuinsAdventureWorld();
-        var scenesA = new HeadlessSceneManager(RuinsAdventureLevel.TitleSceneGuid, new[] { RuinsAdventureLevel.RuinsLevelSceneGuid });
-        var scenesB = new HeadlessSceneManager(RuinsAdventureLevel.TitleSceneGuid, new[] { RuinsAdventureLevel.RuinsLevelSceneGuid });
-        var hudA = new HeadlessHudView();
-        ulong ticksA = ReplayRunner.RunHeadless(modA, worldA, fullClear, actions, hud: hudA, scenes: scenesA, saves: new MemorySaveStore());
-        ulong ticksB = ReplayRunner.RunHeadless(modB, worldB, fullClear, actions, scenes: scenesB, saves: new MemorySaveStore());
-
-        Assert(ticksA == fullClear.TickCount && ticksB == fullClear.TickCount, $"full_clear tick mismatch: {ticksA}/{ticksB}");
-        Assert(modA.VictoriesCount == 1, $"expected 1 victory before Play Again, got {modA.VictoriesCount}");
-        Assert(modA.CleanRestartsCount == 1, $"expected 1 clean restart, got {modA.CleanRestartsCount}");
-        Assert(modA.Screen == AdventureScreen.Playing && modA.CrystalsCollected == 0 && modA.RetryCount == 0 &&
-               modA.CheckpointId == "checkpoint_a" && !modA.HasSaveSlot,
-            $"expected clean 0/10 restart state, got screen={modA.Screen} crystals={modA.CrystalsCollected} retries={modA.RetryCount} cp={modA.CheckpointId}");
-        Assert(modA.PlayerPosition == modB.PlayerPosition &&
-               worldA.Entities[RuinsAdventureLevel.PlayerEntity] == worldB.Entities[RuinsAdventureLevel.PlayerEntity],
-            "headless full_clear runs must be bit-identical");
-
-        // 2. Run save_quit -> continue sharing one MemorySaveStore.
-        var sharedSaves = new MemorySaveStore();
-        var modSave = new RuinsAdventureModule();
-        var scenesSave = new HeadlessSceneManager(RuinsAdventureLevel.TitleSceneGuid, new[] { RuinsAdventureLevel.RuinsLevelSceneGuid });
-        ReplayRunner.RunHeadless(modSave, CreateRuinsAdventureWorld(), saveQuit, actions, scenes: scenesSave, saves: sharedSaves);
-        Assert(modSave.Screen == AdventureScreen.Title && modSave.HasSaveSlot && sharedSaves.Exists(RuinsAdventureLevel.SaveSlotName),
-            $"save_quit must return to Title with saved slot, got screen={modSave.Screen}");
-        SaveLoadResult saved = sharedSaves.Load(RuinsAdventureLevel.SaveSlotName);
-        Assert(saved.Status == SaveStatus.Ok && saved.Data!.CollectedEntities.Count == 4 && saved.Data.CheckpointId == "checkpoint_b",
-            $"expected 4 crystals & checkpoint_b in save, got {saved.Status} count={saved.Data?.CollectedEntities.Count} cp={saved.Data?.CheckpointId}");
-
-        var modCont = new RuinsAdventureModule();
-        var scenesCont = new HeadlessSceneManager(RuinsAdventureLevel.TitleSceneGuid, new[] { RuinsAdventureLevel.RuinsLevelSceneGuid });
-        ReplayRunner.RunHeadless(modCont, CreateRuinsAdventureWorld(), cont, actions, scenes: scenesCont, saves: sharedSaves);
-        Assert(modCont.RestoredFromSaveCount == 1, $"expected RestoredFromSaveCount=1, got {modCont.RestoredFromSaveCount}");
-        Assert(modCont.CrystalsCollected == 10 && modCont.VictoriesCount == 1 && modCont.Screen == AdventureScreen.Victory,
-            $"continue must restore 4 crystals and clear to Victory, got crystals={modCont.CrystalsCollected} screen={modCont.Screen}");
-
-        // 3. Zero-P/Invoke & zero-pointer IL audit on RuinsAdventure GameLogic types.
-        foreach (Type t in new[] { typeof(RuinsAdventureModule), typeof(RuinsAdventureLevel), typeof(AdventureProgress), typeof(AdventureCrystal), typeof(AdventureCheckpoint) })
+        string tmpStage = Path.Combine(Path.GetTempPath(), $"atlantis_ruins_adv_h_{Environment.ProcessId}_{Guid.NewGuid():N}");
+        try
         {
-            const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static |
-                                       BindingFlags.Instance | BindingFlags.DeclaredOnly;
-            foreach (MethodInfo m in t.GetMethods(flags))
+            var (manifest, rootDir, _) = StageRuinsAdventureManifest(sampleDir, tmpStage);
+
+            // 1. Run full_clear twice to prove bit-identical determinism (fall+retry -> 10/10 -> Victory -> Play Again reset).
+            var modA = new RuinsAdventureModule();
+            var modB = new RuinsAdventureModule();
+            var worldA = CreateRuinsAdventureWorld();
+            var worldB = CreateRuinsAdventureWorld();
+            var scenesA = new HeadlessSceneManager(RuinsAdventureLevel.TitleSceneGuid, new[] { RuinsAdventureLevel.RuinsLevelSceneGuid });
+            var scenesB = new HeadlessSceneManager(RuinsAdventureLevel.TitleSceneGuid, new[] { RuinsAdventureLevel.RuinsLevelSceneGuid });
+            var hudA = new HeadlessHudView();
+            ulong ticksA = ReplayRunner.RunHeadless(modA, worldA, fullClear, actions, hud: hudA, scenes: scenesA, saves: new MemorySaveStore(),
+                componentsManifest: manifest, componentsRootDirectory: rootDir, componentBinders: binders);
+            ulong ticksB = ReplayRunner.RunHeadless(modB, worldB, fullClear, actions, scenes: scenesB, saves: new MemorySaveStore(),
+                componentsManifest: manifest, componentsRootDirectory: rootDir, componentBinders: binders);
+
+            Assert(ticksA == fullClear.TickCount && ticksB == fullClear.TickCount, $"full_clear tick mismatch: {ticksA}/{ticksB}");
+            Assert(modA.VictoriesCount == 1, $"expected 1 victory before Play Again, got {modA.VictoriesCount}");
+            Assert(modA.CleanRestartsCount == 1, $"expected 1 clean restart, got {modA.CleanRestartsCount}");
+            Assert(modA.Screen == AdventureScreen.Playing && modA.CrystalsCollected == 0 && modA.RetryCount == 0 &&
+                   modA.CheckpointId == "checkpoint_a" && !modA.HasSaveSlot,
+                $"expected clean 0/10 restart state, got screen={modA.Screen} crystals={modA.CrystalsCollected} retries={modA.RetryCount} cp={modA.CheckpointId}");
+            Assert(modA.PlayerPosition == modB.PlayerPosition &&
+                   worldA.Entities[RuinsAdventureLevel.PlayerEntity] == worldB.Entities[RuinsAdventureLevel.PlayerEntity],
+                "headless full_clear runs must be bit-identical");
+
+            // 2. Run save_quit -> continue sharing one MemorySaveStore.
+            var sharedSaves = new MemorySaveStore();
+            var modSave = new RuinsAdventureModule();
+            var scenesSave = new HeadlessSceneManager(RuinsAdventureLevel.TitleSceneGuid, new[] { RuinsAdventureLevel.RuinsLevelSceneGuid });
+            ReplayRunner.RunHeadless(modSave, CreateRuinsAdventureWorld(), saveQuit, actions, scenes: scenesSave, saves: sharedSaves,
+                componentsManifest: manifest, componentsRootDirectory: rootDir, componentBinders: binders);
+            Assert(modSave.Screen == AdventureScreen.Title && modSave.HasSaveSlot && sharedSaves.Exists(RuinsAdventureLevel.SaveSlotName),
+                $"save_quit must return to Title with saved slot, got screen={modSave.Screen}");
+            SaveLoadResult saved = sharedSaves.Load(RuinsAdventureLevel.SaveSlotName);
+            Assert(saved.Status == SaveStatus.Ok && saved.Data!.CollectedEntities.Count == 4 && saved.Data.CheckpointId == "checkpoint_b",
+                $"expected 4 crystals & checkpoint_b in save, got {saved.Status} count={saved.Data?.CollectedEntities.Count} cp={saved.Data?.CheckpointId}");
+
+            var modCont = new RuinsAdventureModule();
+            var scenesCont = new HeadlessSceneManager(RuinsAdventureLevel.TitleSceneGuid, new[] { RuinsAdventureLevel.RuinsLevelSceneGuid });
+            ReplayRunner.RunHeadless(modCont, CreateRuinsAdventureWorld(), cont, actions, scenes: scenesCont, saves: sharedSaves,
+                componentsManifest: manifest, componentsRootDirectory: rootDir, componentBinders: binders);
+            Assert(modCont.RestoredFromSaveCount == 1, $"expected RestoredFromSaveCount=1, got {modCont.RestoredFromSaveCount}");
+            Assert(modCont.CrystalsCollected == 10 && modCont.VictoriesCount == 1 && modCont.Screen == AdventureScreen.Victory,
+                $"continue must restore 4 crystals and clear to Victory, got crystals={modCont.CrystalsCollected} screen={modCont.Screen}");
+
+            // 3. T12 data-only offset experiment: shift Checkpoint B RespawnOffset.Y by +0.25 without changing GameLogic.
+            var modBaseFall = new RuinsAdventureModule();
+            var scenesBaseFall = new HeadlessSceneManager(RuinsAdventureLevel.TitleSceneGuid, new[] { RuinsAdventureLevel.RuinsLevelSceneGuid });
+            ReplayRunner.RunHeadless(modBaseFall, CreateRuinsAdventureWorld(), bFall, actions, scenes: scenesBaseFall, saves: new MemorySaveStore(),
+                componentsManifest: manifest, componentsRootDirectory: rootDir, componentBinders: binders);
+            Assert(modBaseFall.CheckpointId == "checkpoint_b" && modBaseFall.RetryCount == 1,
+                $"expected checkpoint_b fall retry, got cp={modBaseFall.CheckpointId} retries={modBaseFall.RetryCount}");
+            Assert(MathF.Abs(modBaseFall.LastRespawnTarget.Y - 0.0f) < 1e-4f,
+                $"baseline B respawn Y mismatch: {modBaseFall.LastRespawnTarget}");
+
+            string srcSidecar = File.ReadAllText(Path.Combine(sampleDir, "gameplay", "scenes", "21600000-0000-4000-8000-000000000002.components.json"), Encoding.UTF8);
+            int idxB = srcSidecar.IndexOf("21600000-0000-4000-8000-000000000106", StringComparison.Ordinal);
+            Assert(idxB > 0, "Checkpoint B GUID not found in sidecar");
+            string modSidecar = srcSidecar.Substring(0, idxB) + srcSidecar.Substring(idxB).Replace("[0, -0.05, 0]", "[0, 0.2, 0]");
+            string tmpOffset = Path.Combine(tmpStage, "offset");
+            var (offsetManifest, offsetRoot, _) = StageRuinsAdventureManifest(sampleDir, tmpOffset, modSidecar);
+
+            var modOffsetFall = new RuinsAdventureModule();
+            var scenesOffsetFall = new HeadlessSceneManager(RuinsAdventureLevel.TitleSceneGuid, new[] { RuinsAdventureLevel.RuinsLevelSceneGuid });
+            var offsetComps = new ComponentStore();
+            ReplayRunner.RunHeadless(modOffsetFall, CreateRuinsAdventureWorld(), bFall, actions, components: offsetComps, scenes: scenesOffsetFall, saves: new MemorySaveStore(),
+                componentsManifest: offsetManifest, componentsRootDirectory: offsetRoot, componentBinders: binders);
+            Assert(MathF.Abs(modOffsetFall.LastRespawnTarget.Y - 0.25f) < 1e-4f,
+                $"offset B respawn Y expected 0.25, got {modOffsetFall.LastRespawnTarget}");
+            Assert(offsetComps.TryGet(RuinsAdventureLevel.CheckpointAEntity, out CheckpointConfig cpA) &&
+                   MathF.Abs(cpA.RespawnOffset.Y - (-0.05f)) < 1e-4f,
+                $"Checkpoint A must remain unchanged, got {cpA.RespawnOffset}");
+
+            // 4. Zero-P/Invoke & zero-pointer IL audit on RuinsAdventure GameLogic types (including CheckpointConfig).
+            foreach (Type t in new[] { typeof(RuinsAdventureModule), typeof(RuinsAdventureLevel), typeof(AdventureProgress), typeof(AdventureCrystal), typeof(AdventureCheckpoint), typeof(CheckpointConfig) })
             {
-                Assert((m.Attributes & MethodAttributes.PinvokeImpl) == 0, $"PinvokeImpl forbidden in {t.FullName}.{m.Name}");
-                Assert(!m.ReturnType.IsPointer, $"Pointer return forbidden in {t.FullName}.{m.Name}");
-                foreach (ParameterInfo p in m.GetParameters())
-                    Assert(!p.ParameterType.IsPointer, $"Pointer parameter forbidden in {t.FullName}.{m.Name}({p.Name})");
+                const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static |
+                                           BindingFlags.Instance | BindingFlags.DeclaredOnly;
+                foreach (MethodInfo m in t.GetMethods(flags))
+                {
+                    Assert((m.Attributes & MethodAttributes.PinvokeImpl) == 0, $"PinvokeImpl forbidden in {t.FullName}.{m.Name}");
+                    Assert(!m.ReturnType.IsPointer, $"Pointer return forbidden in {t.FullName}.{m.Name}");
+                    foreach (ParameterInfo p in m.GetParameters())
+                        Assert(!p.ParameterType.IsPointer, $"Pointer parameter forbidden in {t.FullName}.{m.Name}({p.Name})");
+                }
             }
+        }
+        finally
+        {
+            try { Directory.Delete(tmpStage, recursive: true); } catch { }
         }
     }
 
@@ -2259,6 +2485,7 @@ internal static class Program
         string sampleDir = opts["--sample-dir"];
         string cookerExe = opts["--cooker"];
         string replayPath = Path.Combine(sampleDir, "replays", "full_clear.atlantis-replay.jsonl");
+        string bFallPath = Path.Combine(sampleDir, "replays", "checkpoint_b_fall.atlantis-replay.jsonl");
         string audioDir = Path.Combine(sampleDir, "assets", "audio");
         string tmpDir = Path.Combine(Path.GetTempPath(), $"atlantis_ruins_adv_live_{Environment.ProcessId}");
         string cookedDir = Path.Combine(tmpDir, "cooked");
@@ -2284,6 +2511,9 @@ internal static class Program
             File.WriteAllText(fragPath, string.Join("\n", frags) + "\n", new UTF8Encoding(false));
             RunCooker(cookerExe, $"--kind=assemble-catalog --catalog-source=\"{catalogSource}\" --declarations=\"{declPath}\" --fragment-list=\"{fragPath}\" --out=\"{cookedCatalog}\"");
 
+            var (manifest, rootDir, manifestPath) = StageRuinsAdventureManifest(sampleDir, tmpDir);
+            var binders = Atlantis.Generated.AtlantisGeneratedComponents.CreateBinderRegistry();
+
             var liveMod = new RuinsAdventureModule(audioDir);
             var liveOpts = new GameHostOptions
             {
@@ -2298,6 +2528,8 @@ internal static class Program
                 PlaybackReplayPath = replayPath,
                 TimingReportPath = timingPath,
                 SaveDirectory = saveDir,
+                ComponentsManifestPath = manifestPath,
+                ComponentBinders = binders,
             };
 
             using (var err = new StringWriter())
@@ -2311,18 +2543,560 @@ internal static class Program
             InputReplay replay = InputReplay.Load(replayPath);
             var headlessMod = new RuinsAdventureModule();
             var headlessScenes = new HeadlessSceneManager(RuinsAdventureLevel.TitleSceneGuid, new[] { RuinsAdventureLevel.RuinsLevelSceneGuid });
-            ReplayRunner.RunHeadless(headlessMod, CreateRuinsAdventureWorld(), replay, RuinsAdventureModule.CreateDefaultInputActions(), scenes: headlessScenes);
+            ReplayRunner.RunHeadless(headlessMod, CreateRuinsAdventureWorld(), replay, RuinsAdventureModule.CreateDefaultInputActions(),
+                scenes: headlessScenes, componentsManifest: manifest, componentsRootDirectory: rootDir, componentBinders: binders);
 
             Assert(liveMod.VictoriesCount == 1 && liveMod.CleanRestartsCount == 1 && liveMod.CrystalsCollected == 0 && liveMod.RetryCount == 0,
                 $"live RuinsAdventure end state mismatch: victories={liveMod.VictoriesCount} restarts={liveMod.CleanRestartsCount} crystals={liveMod.CrystalsCollected}");
             Assert(liveMod.PlayerPosition == headlessMod.PlayerPosition,
                 $"live vs headless RuinsAdventure diverged: live={liveMod.PlayerPosition}, headless={headlessMod.PlayerPosition}");
             Assert(File.Exists(timingPath), "timing json missing");
+
+            // T12 live (child process): modify only Checkpoint B RespawnOffset.Y by +0.25 without changing code, verify +0.25 respawn Y on Vulkan.
+            string srcSidecar = File.ReadAllText(Path.Combine(sampleDir, "gameplay", "scenes", "21600000-0000-4000-8000-000000000002.components.json"), Encoding.UTF8);
+            int idxB = srcSidecar.IndexOf("21600000-0000-4000-8000-000000000106", StringComparison.Ordinal);
+            string modSidecar = srcSidecar.Substring(0, idxB) + srcSidecar.Substring(idxB).Replace("[0, -0.05, 0]", "[0, 0.2, 0]");
+            string offsetDir = Path.Combine(tmpDir, "offset_live");
+            var (_, _, offsetManifestPath) = StageRuinsAdventureManifest(sampleDir, offsetDir, modSidecar);
+
+            RunChildLiveTest("ruins-adventure-live-offset", new[]
+            {
+                "--catalog", cookedCatalog,
+                "--replay", bFallPath,
+                "--audio-dir", audioDir,
+                "--components-manifest", offsetManifestPath,
+                "--save-dir", Path.Combine(tmpDir, "saves_offset"),
+                "--shader-manifest", opts["--shader-manifest"],
+                "--env", opts["--env"],
+                "--env-meta", opts["--env-meta"],
+            });
+
+            // T07 live: tampered sidecar SHA-256 refuses startup before native init or OnStart (GSC006).
+            string tamperFile = Path.Combine(offsetDir, "gameplay", "scenes", "21600000-0000-4000-8000-000000000002.components.json");
+            File.AppendAllText(tamperFile, " ");
+            var tamperProbe = new StartupGuardProbeModule();
+            var tamperOpts = new GameHostOptions
+            {
+                ApplicationName = "RuinsAdventure Tamper Live Test",
+                CatalogPath = cookedCatalog,
+                SceneGuid = RuinsAdventureLevel.RuinsLevelSceneGuid,
+                ShaderManifestPath = opts["--shader-manifest"],
+                DefaultEnvironmentPath = opts["--env"],
+                DefaultEnvironmentMetaPath = opts["--env-meta"],
+                EnableValidationLayers = true,
+                MaxFrames = 2,
+                ComponentsManifestPath = offsetManifestPath,
+                ComponentBinders = binders,
+            };
+            using (var err = new StringWriter())
+            {
+                int rc = GameHost.Run(tamperProbe, tamperOpts, err);
+                Assert(rc == GameHost.ExitInitOrConfigError, $"expected ExitInitOrConfigError on tampered sidecar, got {rc}");
+                Assert(!tamperProbe.StartCalled, "OnStart must not execute when initial component preparation fails");
+                Assert(err.ToString().Contains("GSC006", StringComparison.Ordinal), $"expected GSC006 in error output: {err}");
+            }
+
+            // T08 live (child process): transition from valid Title -> tampered Level keeps Title scene, generation, and continues ticking (GSC007).
+            RunChildLiveTest("ruins-adventure-live-rollback", new[]
+            {
+                "--catalog", cookedCatalog,
+                "--components-manifest", offsetManifestPath,
+                "--shader-manifest", opts["--shader-manifest"],
+                "--env", opts["--env"],
+                "--env-meta", opts["--env-meta"],
+            });
         }
         finally
         {
             try { Directory.Delete(tmpDir, recursive: true); } catch { }
         }
+    }
+
+    private static void RunChildLiveTest(string subSuite, string[] extraArgs)
+    {
+        string assemblyPath = Assembly.GetExecutingAssembly().Location;
+        var psi = new ProcessStartInfo("dotnet")
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        psi.ArgumentList.Add(assemblyPath);
+        psi.ArgumentList.Add(subSuite);
+        foreach (string a in extraArgs) psi.ArgumentList.Add(a);
+
+        using Process? child = Process.Start(psi);
+        Assert(child is not null, $"failed starting {subSuite} child process");
+        string childOut = child!.StandardOutput.ReadToEnd();
+        string childErr = child.StandardError.ReadToEnd();
+        Assert(child.WaitForExit(60_000), $"{subSuite} timed out");
+        Assert(child.ExitCode == 0, $"{subSuite} failed rc={child.ExitCode}\nSTDOUT:\n{childOut}\nSTDERR:\n{childErr}");
+        Assert(!childOut.Contains("VUID-", StringComparison.Ordinal) &&
+               !childErr.Contains("VUID-", StringComparison.Ordinal) &&
+               !childOut.Contains("Validation Error", StringComparison.Ordinal) &&
+               !childErr.Contains("Validation Error", StringComparison.Ordinal),
+            $"VVL error detected in {subSuite}:\n{childOut}\n{childErr}");
+    }
+
+    private static void TestRuinsAdventureLiveOffsetChild(Dictionary<string, string> opts)
+    {
+        var liveOffsetMod = new RuinsAdventureModule(opts["--audio-dir"]);
+        var liveOffsetOpts = new GameHostOptions
+        {
+            ApplicationName = "RuinsAdventure Offset Live Test",
+            CatalogPath = opts["--catalog"],
+            SceneGuid = RuinsAdventureLevel.TitleSceneGuid,
+            ShaderManifestPath = opts["--shader-manifest"],
+            DefaultEnvironmentPath = opts["--env"],
+            DefaultEnvironmentMetaPath = opts["--env-meta"],
+            EnableValidationLayers = true,
+            InputActions = RuinsAdventureModule.CreateDefaultInputActions(),
+            PlaybackReplayPath = opts["--replay"],
+            SaveDirectory = opts["--save-dir"],
+            ComponentsManifestPath = opts["--components-manifest"],
+            ComponentBinders = Atlantis.Generated.AtlantisGeneratedComponents.CreateBinderRegistry(),
+        };
+        using (var err = new StringWriter())
+        {
+            int rc = GameHost.Run(liveOffsetMod, liveOffsetOpts, err);
+            Assert(rc == GameHost.ExitOk, $"live offset replay failed rc={rc}: {err}");
+        }
+        Assert(MathF.Abs(liveOffsetMod.LastRespawnTarget.Y - 0.25f) < 1e-4f,
+            $"live offset B respawn Y expected 0.25, got {liveOffsetMod.LastRespawnTarget}");
+    }
+
+    private static void TestRuinsAdventureLiveRollbackChild(Dictionary<string, string> opts)
+    {
+        var rollbackMod = new LiveTransitionRollbackProbeModule(RuinsAdventureLevel.RuinsLevelSceneGuid);
+        var rollbackOpts = new GameHostOptions
+        {
+            ApplicationName = "RuinsAdventure Rollback Live Test",
+            CatalogPath = opts["--catalog"],
+            SceneGuid = RuinsAdventureLevel.TitleSceneGuid,
+            ShaderManifestPath = opts["--shader-manifest"],
+            DefaultEnvironmentPath = opts["--env"],
+            DefaultEnvironmentMetaPath = opts["--env-meta"],
+            EnableValidationLayers = true,
+            MaxFrames = 5,
+            ComponentsManifestPath = opts["--components-manifest"],
+            ComponentBinders = Atlantis.Generated.AtlantisGeneratedComponents.CreateBinderRegistry(),
+        };
+        using (var err = new StringWriter())
+        {
+            int rc = GameHost.Run(rollbackMod, rollbackOpts, err);
+            Assert(rc == GameHost.ExitOk, $"expected live rollback recovery rc=0, got {rc}: {err}");
+            Assert(rollbackMod.ContinuedAfterFailedSwitch, "next tick must continue after failed scene transition");
+            Assert(rollbackMod.SceneLoadedCalls == 0, $"OnSceneLoaded must not fire on failed prepare, got {rollbackMod.SceneLoadedCalls}");
+            Assert(err.ToString().Contains("GSC007", StringComparison.Ordinal), $"expected GSC007 on failed live transition: {err}");
+        }
+    }
+
+    private sealed class StartupGuardProbeModule : IGameModule
+    {
+        public bool StartCalled { get; private set; }
+        public void OnStart(IGameContext context) => StartCalled = true;
+        public void OnFixedTick(IGameContext context, float fixedDeltaTime) { }
+        public void OnShutdown(IGameContext context) { }
+    }
+
+    private sealed class LiveTransitionRollbackProbeModule : IGameModule
+    {
+        private readonly AssetGuid _badTarget;
+        private AssetGuid _startScene;
+        private ulong _startGen;
+        private ComponentStore? _initialStoreRef;
+        private readonly EntityGuid _markerEntity = EntityGuid.Parse("21600000-0000-4000-8000-000000000105");
+        private bool _requested;
+        public int SceneLoadedCalls { get; private set; }
+        public bool ContinuedAfterFailedSwitch { get; private set; }
+
+        public LiveTransitionRollbackProbeModule(AssetGuid badTarget) => _badTarget = badTarget;
+
+        public void OnStart(IGameContext context)
+        {
+            _startScene = context.Scenes.CurrentSceneGuid;
+            _startGen = context.Scenes.SceneGeneration;
+            _initialStoreRef = context.Components;
+            context.Components.Set(_markerEntity, new CheckpointConfig { Index = 42, RespawnOffset = new Vector3(1, 2, 3) });
+        }
+
+        public void OnFixedTick(IGameContext context, float fixedDeltaTime)
+        {
+            if (!_requested)
+            {
+                _requested = true;
+                context.Scenes.LoadScene(_badTarget);
+                return;
+            }
+            Assert(context.Scenes.CurrentSceneGuid == _startScene, "current scene changed after failed transition");
+            Assert(context.Scenes.SceneGeneration == _startGen, "generation incremented after failed transition");
+            Assert(ReferenceEquals(context.Components, _initialStoreRef), "ComponentStore reference changed");
+            Assert(context.Components.TryGet(_markerEntity, out CheckpointConfig cfg) && cfg.Index == 42, "old component lost after failed transition");
+            ContinuedAfterFailedSwitch = true;
+            context.RequestExit();
+        }
+
+        public void OnSceneLoaded(IGameContext context, SceneTransitionInfo transition) => SceneLoadedCalls++;
+        public void OnShutdown(IGameContext context) { }
+    }
+
+    // Comprehensive T01-T10, T14, generator determinism, and 1K/10K scale suite for Spec 0218.
+    private static void TestSceneComponentsMatrix()
+    {
+        // T06: zero-load PE schema read MUST NOT trigger StaticCtorCanaryComponent static constructor.
+        string selfAsm = typeof(Program).Assembly.Location;
+        GameplaySchemaDocument peSchema = GameplaySchemaReader.ReadFromAssemblyPe(selfAsm);
+        Assert(peSchema.Components.Count >= 6, $"expected generated components in PE schema, got {peSchema.Components.Count}");
+        Assert(!StaticCtorCanary.Triggered, "T06 violated: GameplaySchemaReader triggered static constructor");
+
+        // Generator determinism snapshot: PE schema matches runtime ExportSchemaJson component names/order.
+        var binders = Atlantis.Generated.AtlantisGeneratedComponents.CreateBinderRegistry();
+        Assert(binders.TryGet("RuinsAdventure.GameLogic.CheckpointConfig", out _, out _), "CheckpointConfig binder missing");
+        Assert(binders.TryGet("Atlantis.Engine.Tests.AllKindsComponent", out _, out _), "AllKindsComponent binder missing");
+        Assert(!binders.TryGet("Atlantis.Engine.Tests.NestedStructComponent", out _, out _), "NestedStructComponent must remain runtime-only");
+
+        AssetGuid sceneA = AssetGuid.Parse("21800000-0000-4000-8000-000000000001");
+        AssetGuid sceneB = AssetGuid.Parse("21800000-0000-4000-8000-000000000002");
+        AssetGuid sceneEmpty = AssetGuid.Parse("21800000-0000-4000-8000-000000000003");
+        EntityGuid e1 = EntityGuid.Parse("21800000-0000-4000-8000-000000000101");
+        EntityGuid e2 = EntityGuid.Parse("21800000-0000-4000-8000-000000000102");
+        EntityGuid eOutside = EntityGuid.Parse("21800000-0000-4000-8000-000000000999");
+        AssetGuid assetRef = AssetGuid.Parse("21800000-0000-4000-8000-000000000555");
+        var sceneAEntities = new HashSet<EntityGuid> { e1, e2 };
+
+        // T02 & T05: multi-component on e1 + forward EntityGuid ref e1 -> e2 + second CheckpointConfig on e2 + all v1 kinds.
+        string shuffledJson = $@"{{
+          ""entities"": [
+            {{
+              ""components"": [
+                {{ ""fields"": {{ ""RespawnOffset"": [-0.0, 0.5, -1.25], ""Index"": 1 }}, ""type"": ""RuinsAdventure.GameLogic.CheckpointConfig"" }}
+              ],
+              ""entity"": ""{e2.ToString().ToUpperInvariant()}""
+            }},
+            {{
+              ""entity"": ""{e1}"",
+              ""components"": [
+                {{ ""type"": ""RuinsAdventure.GameLogic.CheckpointConfig"", ""fields"": {{ ""Index"": 0, ""RespawnOffset"": [0, -0.05, 0] }} }},
+                {{
+                  ""type"": ""Atlantis.Engine.Tests.AllKindsComponent"",
+                  ""fields"": {{
+                    ""Mode"": 2, ""RefAsset"": ""{assetRef}"", ""RefEntity"": ""{e2}"",
+                    ""Q"": [0, 0, 0, 1], ""V4"": [1, 2, 3, 4], ""V3"": [-0.0, 2.5, -3.5], ""V2"": [0.25, -0.75],
+                    ""F64"": 3.141592653589793, ""F32"": -0.125,
+                    ""U64"": 18446744073709551615, ""I64"": -9223372036854775808,
+                    ""U32"": 4294967295, ""I32"": -2147483648,
+                    ""U16"": 65535, ""I16"": -32768, ""U8"": 255, ""I8"": -128
+                  }}
+                }}
+              ]
+            }}
+          ],
+          ""scene"": ""{sceneA}"",
+          ""schema"": ""atlantis.scene_components/1""
+        }}";
+
+        SceneComponentParseResult okRes = SceneComponents.ParseAndValidate(shuffledJson, "gameplay/scenes/a.components.json", peSchema, sceneAEntities, sceneA);
+        Assert(okRes.IsOk, $"T02 valid document rejected: {string.Join("; ", okRes.Diagnostics)}");
+        PreparedSceneComponents prep = SceneComponents.PrepareFromDocument(okRes.Document!, binders);
+        Assert(prep.IsOk && prep.EntityCount == 2 && prep.ComponentCount == 3, "T02 prepare counts mismatch");
+        var boundStore = new ComponentStore();
+        prep.CommitTo(boundStore);
+        Assert(boundStore.TryGet(e1, out CheckpointConfig c1) && c1.Index == 0 && MathF.Abs(c1.RespawnOffset.Y - (-0.05f)) < 1e-6f, "T02 e1 CheckpointConfig mismatch");
+        Assert(boundStore.TryGet(e2, out CheckpointConfig c2) && c2.Index == 1 && c2.RespawnOffset == new Vector3(0.0f, 0.5f, -1.25f), "T02 e2 CheckpointConfig mismatch");
+        Assert(boundStore.TryGet(e1, out AllKindsComponent ak) && ak.I8 == sbyte.MinValue && ak.U8 == byte.MaxValue &&
+               ak.I16 == short.MinValue && ak.U16 == ushort.MaxValue && ak.I32 == int.MinValue && ak.U32 == uint.MaxValue &&
+               ak.I64 == long.MinValue && ak.U64 == ulong.MaxValue && ak.RefEntity == e2 && ak.RefAsset == assetRef &&
+               ak.Mode == SampleComponentMode.Locked, "T02 AllKindsComponent boundary values mismatch");
+
+        // T05 entity reference collection.
+        var refs = SceneComponents.CollectEntityReferences(okRes.Document!, "gameplay/scenes/a.components.json");
+        Assert(refs.Count == 1 && refs[0].OwnerEntity == e1 && refs[0].FieldName == "RefEntity" && refs[0].TargetEntity == e2, "T05 entity ref mismatch");
+
+        // T03: locale & order canonical determinism (dot vs comma decimal separator + double round-trip byte equality, -0 normalized to 0).
+        var savedCulture = System.Globalization.CultureInfo.CurrentCulture;
+        string canonDot, canonComma, canonTwice;
+        try
+        {
+            var commaCulture = (System.Globalization.CultureInfo)System.Globalization.CultureInfo.InvariantCulture.Clone();
+            commaCulture.NumberFormat.NumberDecimalSeparator = ",";
+            System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
+            canonDot = SceneComponents.WriteCanonicalJson(okRes.Document!);
+            System.Globalization.CultureInfo.CurrentCulture = commaCulture;
+            canonComma = SceneComponents.WriteCanonicalJson(okRes.Document!);
+            SceneComponentParseResult reparsed = SceneComponents.ParseAndValidate(canonComma, "a.json", peSchema, sceneAEntities, sceneA);
+            Assert(reparsed.IsOk, "T03 reparsing canonical JSON failed");
+            canonTwice = SceneComponents.WriteCanonicalJson(reparsed.Document!);
+        }
+        finally
+        {
+            System.Globalization.CultureInfo.CurrentCulture = savedCulture;
+        }
+        Assert(canonDot == canonComma && canonDot == canonTwice, "T03 canonical JSON must be locale- and order-invariant");
+        Assert(!canonDot.Contains("[-0,", StringComparison.Ordinal), "T03 negative zero in vector must normalize to 0");
+
+        // T04 & T05 negative validation matrix (GSC001 - GSC005).
+        void ExpectCode(string label, string badJson, string code, string? ptrPart = null)
+        {
+            SceneComponentParseResult r = SceneComponents.ParseAndValidate(badJson, "bad.json", peSchema, sceneAEntities, sceneA);
+            Assert(!r.IsOk, $"T04({label}) unexpectedly succeeded");
+            bool found = false;
+            foreach (var d in r.Diagnostics)
+            {
+                if (d.Code == code && (ptrPart is null || (d.Pointer?.Contains(ptrPart, StringComparison.Ordinal) ?? false)))
+                {
+                    found = true;
+                    break;
+                }
+            }
+            Assert(found, $"T04({label}) expected {code}({ptrPart}), got: {string.Join("; ", r.Diagnostics)}");
+        }
+
+        ExpectCode("duplicate-key", $"{{\"schema\":\"atlantis.scene_components/1\",\"scene\":\"{sceneA}\",\"scene\":\"{sceneA}\",\"entities\":[]}}", "GSC001");
+        ExpectCode("comment", $"/* c */ {{\"schema\":\"atlantis.scene_components/1\",\"scene\":\"{sceneA}\",\"entities\":[]}}", "GSC001");
+        ExpectCode("trailing-comma", $"{{\"schema\":\"atlantis.scene_components/1\",\"scene\":\"{sceneA}\",\"entities\":[],}}", "GSC001");
+        ExpectCode("future-schema", $"{{\"schema\":\"atlantis.scene_components/99\",\"scene\":\"{sceneA}\",\"entities\":[]}}", "GSC001");
+        ExpectCode("unknown-root-prop", $"{{\"schema\":\"atlantis.scene_components/1\",\"scene\":\"{sceneA}\",\"entities\":[],\"extra\":1}}", "GSC001");
+        ExpectCode("wrong-scene-guid", $"{{\"schema\":\"atlantis.scene_components/1\",\"scene\":\"{sceneB}\",\"entities\":[]}}", "GSC002");
+        ExpectCode("unknown-entity", $"{{\"schema\":\"atlantis.scene_components/1\",\"scene\":\"{sceneA}\",\"entities\":[{{\"entity\":\"{eOutside}\",\"components\":[]}}]}}", "GSC002");
+        ExpectCode("dup-entity", $"{{\"schema\":\"atlantis.scene_components/1\",\"scene\":\"{sceneA}\",\"entities\":[{{\"entity\":\"{e1}\",\"components\":[]}},{{\"entity\":\"{e1}\",\"components\":[]}}]}}", "GSC003");
+        ExpectCode("dup-component", $"{{\"schema\":\"atlantis.scene_components/1\",\"scene\":\"{sceneA}\",\"entities\":[{{\"entity\":\"{e1}\",\"components\":[{{\"type\":\"RuinsAdventure.GameLogic.CheckpointConfig\",\"fields\":{{\"Index\":0,\"RespawnOffset\":[0,0,0]}}}},{{\"type\":\"RuinsAdventure.GameLogic.CheckpointConfig\",\"fields\":{{\"Index\":1,\"RespawnOffset\":[0,0,0]}}}}]}}]}}", "GSC003");
+        ExpectCode("unknown-type", $"{{\"schema\":\"atlantis.scene_components/1\",\"scene\":\"{sceneA}\",\"entities\":[{{\"entity\":\"{e1}\",\"components\":[{{\"type\":\"No.Such.Type\",\"fields\":{{}}}}]}}]}}", "GSC004");
+        ExpectCode("nested-struct", $"{{\"schema\":\"atlantis.scene_components/1\",\"scene\":\"{sceneA}\",\"entities\":[{{\"entity\":\"{e1}\",\"components\":[{{\"type\":\"Atlantis.Engine.Tests.NestedStructComponent\",\"fields\":{{\"Inner\":0}}}}]}}]}}", "GSC004");
+        ExpectCode("missing-field", $"{{\"schema\":\"atlantis.scene_components/1\",\"scene\":\"{sceneA}\",\"entities\":[{{\"entity\":\"{e1}\",\"components\":[{{\"type\":\"RuinsAdventure.GameLogic.CheckpointConfig\",\"fields\":{{\"Index\":0}}}}]}}]}}", "GSC005", "RespawnOffset");
+        ExpectCode("unknown-field", $"{{\"schema\":\"atlantis.scene_components/1\",\"scene\":\"{sceneA}\",\"entities\":[{{\"entity\":\"{e1}\",\"components\":[{{\"type\":\"RuinsAdventure.GameLogic.CheckpointConfig\",\"fields\":{{\"Index\":0,\"RespawnOffset\":[0,0,0],\"Extra\":1}}}}]}}]}}", "GSC005", "Extra");
+        ExpectCode("float-as-int", $"{{\"schema\":\"atlantis.scene_components/1\",\"scene\":\"{sceneA}\",\"entities\":[{{\"entity\":\"{e1}\",\"components\":[{{\"type\":\"RuinsAdventure.GameLogic.CheckpointConfig\",\"fields\":{{\"Index\":1.5,\"RespawnOffset\":[0,0,0]}}}}]}}]}}", "GSC005", "Index");
+        ExpectCode("overflow-int", $"{{\"schema\":\"atlantis.scene_components/1\",\"scene\":\"{sceneA}\",\"entities\":[{{\"entity\":\"{e1}\",\"components\":[{{\"type\":\"RuinsAdventure.GameLogic.CheckpointConfig\",\"fields\":{{\"Index\":99999999999999,\"RespawnOffset\":[0,0,0]}}}}]}}]}}", "GSC005", "Index");
+        ExpectCode("short-vec3", $"{{\"schema\":\"atlantis.scene_components/1\",\"scene\":\"{sceneA}\",\"entities\":[{{\"entity\":\"{e1}\",\"components\":[{{\"type\":\"RuinsAdventure.GameLogic.CheckpointConfig\",\"fields\":{{\"Index\":0,\"RespawnOffset\":[1,2]}}}}]}}]}}", "GSC005", "RespawnOffset");
+        ExpectCode("nonfinite-float", $"{{\"schema\":\"atlantis.scene_components/1\",\"scene\":\"{sceneA}\",\"entities\":[{{\"entity\":\"{e1}\",\"components\":[{{\"type\":\"RuinsAdventure.GameLogic.CheckpointConfig\",\"fields\":{{\"Index\":0,\"RespawnOffset\":[1e40,0,0]}}}}]}}]}}", "GSC005", "RespawnOffset");
+        ExpectCode("cross-scene-ref", shuffledJson.Replace($"\"RefEntity\": \"{e2}\"", $"\"RefEntity\": \"{eOutside}\""), "GSC002", "RefEntity");
+
+        // T01, T07, T08, T09, T10, T14 lifecycle tests via ReplayRunner.
+        string tmpRoot = Path.Combine(Path.GetTempPath(), $"atlantis_sc_matrix_{Environment.ProcessId}_{Guid.NewGuid():N}");
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(tmpRoot, "gameplay", "scenes"));
+            string sidecarA = $"{{\"schema\":\"atlantis.scene_components/1\",\"scene\":\"{sceneA}\",\"entities\":[{{\"entity\":\"{e1}\",\"components\":[{{\"type\":\"RuinsAdventure.GameLogic.CheckpointConfig\",\"fields\":{{\"Index\":7,\"RespawnOffset\":[0,1,0]}}}}]}}]}}";
+            string sidecarB = $"{{\"schema\":\"atlantis.scene_components/1\",\"scene\":\"{sceneB}\",\"entities\":[{{\"entity\":\"{e2}\",\"components\":[{{\"type\":\"RuinsAdventure.GameLogic.CheckpointConfig\",\"fields\":{{\"Index\":9,\"RespawnOffset\":[0,2,0]}}}}]}}]}}";
+            string pathA = Path.Combine(tmpRoot, "gameplay", "scenes", $"{sceneA}.components.json");
+            string pathB = Path.Combine(tmpRoot, "gameplay", "scenes", $"{sceneB}.components.json");
+            byte[] bytesA = Encoding.UTF8.GetBytes(sidecarA);
+            byte[] bytesB = Encoding.UTF8.GetBytes(sidecarB);
+            File.WriteAllBytes(pathA, bytesA);
+            File.WriteAllBytes(pathB, bytesB);
+            var used = new[] { "RuinsAdventure.GameLogic.CheckpointConfig" };
+            Assert(binders.TryComputeSchemaSignature(used, out string sig, out _), "sig failed");
+
+            var manifest = new SceneComponentsManifest(
+                SceneComponentsManifest.SchemaId, sig, used,
+                new[]
+                {
+                    new SceneComponentsManifestScene(sceneA, $"gameplay/scenes/{sceneA}.components.json", SceneComponents.ComputeSha256Hex(bytesA), new[] { new SceneManifestEntityEntry(e1, TransformData.Identity) }),
+                    new SceneComponentsManifestScene(sceneB, $"gameplay/scenes/{sceneB}.components.json", SceneComponents.ComputeSha256Hex(bytesB), new[] { new SceneManifestEntityEntry(e2, TransformData.Identity) }),
+                    new SceneComponentsManifestScene(sceneEmpty, null, null, Array.Empty<SceneManifestEntityEntry>()),
+                });
+
+            // T01: legacy run without manifest works with empty store.
+            var legacyMod = new MatrixLifecycleModule(e1, e2, sceneB, sceneEmpty, mode: 0);
+            ReplayRunner.RunHeadless(legacyMod, new MockWorld(), new InputReplay(sceneA, 1f / 60f, 3, Array.Empty<InputReplayEvent>()));
+            Assert(legacyMod.StartSawEmpty, "T01 legacy must start with empty store");
+
+            // T09: mutate + runtime component -> ReloadCurrentScene restores Index=7 & clears runtime comp -> switch to empty clears all.
+            var restartMod = new MatrixLifecycleModule(e1, e2, sceneB, sceneEmpty, mode: 1);
+            var restartScenes = new HeadlessSceneManager(sceneA, new[] { sceneB, sceneEmpty });
+            ReplayRunner.RunHeadless(restartMod, new MockWorld(), new InputReplay(sceneA, 1f / 60f, 6, Array.Empty<InputReplayEvent>()),
+                scenes: restartScenes, componentsManifest: manifest, componentsRootDirectory: tmpRoot, componentBinders: binders);
+            Assert(restartMod.VerifiedRestartAndClear, "T09 restart/clear verification failed");
+
+            // T08a: injected native swap failure preserves Scene A, Generation, and ComponentStore.
+            var swapFailMod = new MatrixLifecycleModule(e1, e2, sceneB, sceneEmpty, mode: 2);
+            var swapFailScenes = new HeadlessSceneManager(sceneA, new[] { sceneB, sceneEmpty });
+            using (var swErr = new StringWriter())
+            {
+                ReplayRunner.RunHeadless(swapFailMod, new MockWorld(), new InputReplay(sceneA, 1f / 60f, 5, Array.Empty<InputReplayEvent>()),
+                    scenes: swapFailScenes, componentsManifest: manifest, componentsRootDirectory: tmpRoot, componentBinders: binders,
+                    errorWriter: swErr, sceneSwapHook: _ => false);
+                Assert(swapFailMod.VerifiedRollback, "T08 swap-failure rollback failed");
+                Assert(swErr.ToString().Contains("GSC007", StringComparison.Ordinal), "T08 missing GSC007");
+            }
+
+            // T08b: corrupted target sidecar B preserves Scene A, Generation, and ComponentStore.
+            File.WriteAllText(pathB, "{corrupt", Encoding.UTF8);
+            var prepFailMod = new MatrixLifecycleModule(e1, e2, sceneB, sceneEmpty, mode: 2);
+            var prepFailScenes = new HeadlessSceneManager(sceneA, new[] { sceneB, sceneEmpty });
+            using (var swErr = new StringWriter())
+            {
+                ReplayRunner.RunHeadless(prepFailMod, new MockWorld(), new InputReplay(sceneA, 1f / 60f, 5, Array.Empty<InputReplayEvent>()),
+                    scenes: prepFailScenes, componentsManifest: manifest, componentsRootDirectory: tmpRoot, componentBinders: binders,
+                    errorWriter: swErr);
+                Assert(prepFailMod.VerifiedRollback, "T08 corrupt-target rollback failed");
+                Assert(swErr.ToString().Contains("GSC007", StringComparison.Ordinal), "T08 corrupt-target missing GSC007");
+            }
+
+            // T07: startup on corrupted Scene B refuses before OnStart.
+            var startupFailMod = new StartupGuardProbeModule();
+            bool threwStartup = false;
+            try
+            {
+                ReplayRunner.RunHeadless(startupFailMod, new MockWorld(), new InputReplay(sceneB, 1f / 60f, 2, Array.Empty<InputReplayEvent>()),
+                    scenes: new HeadlessSceneManager(sceneB), componentsManifest: manifest, componentsRootDirectory: tmpRoot, componentBinders: binders);
+            }
+            catch (InvalidDataException ex)
+            {
+                threwStartup = ex.Message.Contains("GSC006", StringComparison.Ordinal);
+            }
+            Assert(threwStartup && !startupFailMod.StartCalled, "T07 startup corruption must throw GSC006 before OnStart");
+
+            // Restore B for T10 & T14.
+            File.WriteAllBytes(pathB, bytesB);
+
+            // T10: exception thrown inside OnSceneLoaded after commit propagates cleanly.
+            var throwCbMod = new MatrixLifecycleModule(e1, e2, sceneB, sceneEmpty, mode: 3);
+            bool caughtUserBoom = false;
+            try
+            {
+                ReplayRunner.RunHeadless(throwCbMod, new MockWorld(), new InputReplay(sceneA, 1f / 60f, 4, Array.Empty<InputReplayEvent>()),
+                    scenes: new HeadlessSceneManager(sceneA, new[] { sceneB }), componentsManifest: manifest, componentsRootDirectory: tmpRoot, componentBinders: binders);
+            }
+            catch (InvalidOperationException ex)
+            {
+                caughtUserBoom = ex.Message.Contains("IntentionalOnSceneLoadedBoom", StringComparison.Ordinal);
+            }
+            Assert(caughtUserBoom, "T10 post-commit user exception must propagate");
+
+            // T14: 100x scene switch stability + steady-state zero-alloc check.
+            var loopMod = new MatrixLifecycleModule(e1, e2, sceneB, sceneEmpty, mode: 4);
+            var loopScenes = new HeadlessSceneManager(sceneA, new[] { sceneB, sceneEmpty });
+            ReplayRunner.RunHeadless(loopMod, new MockWorld(), new InputReplay(sceneA, 1f / 60f, 110, Array.Empty<InputReplayEvent>()),
+                scenes: loopScenes, componentsManifest: manifest, componentsRootDirectory: tmpRoot, componentBinders: binders);
+            Assert(loopMod.SwitchCount == 100 && loopMod.SteadyTickAllocBytes == 0,
+                $"T14 expected 100 switches and 0 steady-tick allocs, got switches={loopMod.SwitchCount} alloc={loopMod.SteadyTickAllocBytes}");
+
+            // Scale measurement report: 1K and 10K component instances (Spec 0218 Verification Plan).
+            foreach (int n in new[] { 1000, 10000 })
+            {
+                var scaleEnts = new HashSet<EntityGuid>(n);
+                var sb = new StringBuilder(n * 160);
+                sb.Append("{\"schema\":\"atlantis.scene_components/1\",\"scene\":\"").Append(sceneA).Append("\",\"entities\":[");
+                for (int i = 0; i < n; ++i)
+                {
+                    if (i > 0) sb.Append(',');
+                    EntityGuid eg = EntityGuid.Parse($"21810000-0000-4000-8000-{i + 1:x12}");
+                    scaleEnts.Add(eg);
+                    sb.Append("{\"entity\":\"").Append(eg).Append("\",\"components\":[{\"type\":\"RuinsAdventure.GameLogic.CheckpointConfig\",\"fields\":{\"Index\":").Append(i).Append(",\"RespawnOffset\":[0,0.25,0]}}]}");
+                }
+                sb.Append("]}");
+                string payload = sb.ToString();
+                var swParse = Stopwatch.StartNew();
+                SceneComponentParseResult pr = SceneComponents.ParseAndValidate(payload, $"scale_{n}.json", peSchema, scaleEnts, sceneA);
+                swParse.Stop();
+                Assert(pr.IsOk, $"scale {n} parse failed");
+                long memBefore = GC.GetTotalMemory(false);
+                PreparedSceneComponents sp = SceneComponents.PrepareFromDocument(pr.Document!, binders);
+                long memDelta = Math.Max(0L, GC.GetTotalMemory(false) - memBefore);
+                Assert(sp.IsOk && sp.ComponentCount == n, $"scale {n} bind failed");
+                Console.WriteLine($"[Spec0218 Scale] count={n} bytes={Encoding.UTF8.GetByteCount(payload)} parseMs={swParse.Elapsed.TotalMilliseconds:F2} bindMs={sp.PrepareMs:F2} memDeltaBytes={memDelta}");
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(tmpRoot, recursive: true); } catch { }
+        }
+    }
+
+    private sealed class MatrixLifecycleModule : IGameModule
+    {
+        private readonly EntityGuid _e1, _e2;
+        private readonly AssetGuid _sceneB, _sceneEmpty;
+        private readonly int _mode;
+        private ComponentStore? _storeRef;
+        private AssetGuid _startScene;
+        private ulong _startGen;
+        private int _step;
+        public bool StartSawEmpty { get; private set; }
+        public bool VerifiedRestartAndClear { get; private set; }
+        public bool VerifiedRollback { get; private set; }
+        public int SwitchCount { get; private set; }
+        public long SteadyTickAllocBytes { get; private set; }
+
+        public MatrixLifecycleModule(EntityGuid e1, EntityGuid e2, AssetGuid sceneB, AssetGuid sceneEmpty, int mode)
+        {
+            _e1 = e1; _e2 = e2; _sceneB = sceneB; _sceneEmpty = sceneEmpty; _mode = mode;
+        }
+
+        public void OnStart(IGameContext context)
+        {
+            _storeRef = context.Components;
+            _startScene = context.Scenes.CurrentSceneGuid;
+            _startGen = context.Scenes.SceneGeneration;
+            StartSawEmpty = context.Components.Count<CheckpointConfig>() == 0;
+            if (_mode >= 1)
+            {
+                Assert(context.Components.TryGet(_e1, out CheckpointConfig c) && c.Index == 7, "OnStart missing initial bound component");
+            }
+        }
+
+        public void OnFixedTick(IGameContext context, float fixedDeltaTime)
+        {
+            _step++;
+            if (_mode == 1)
+            {
+                if (_step == 1)
+                {
+                    context.Components.Set(_e1, new CheckpointConfig { Index = 99, RespawnOffset = Vector3.Zero });
+                    context.Components.Set(_e1, new AdventureProgress { RetryCount = 5 });
+                    context.Scenes.ReloadCurrentScene();
+                }
+                else if (_step == 2)
+                {
+                    Assert(ReferenceEquals(context.Components, _storeRef), "T09 store identity changed on reload");
+                    Assert(context.Components.TryGet(_e1, out CheckpointConfig c) && c.Index == 7, "T09 reload must restore Index=7");
+                    Assert(!context.Components.Has<AdventureProgress>(_e1), "T09 reload must clear runtime-only components");
+                    context.Scenes.LoadScene(_sceneEmpty);
+                }
+                else if (_step == 3)
+                {
+                    Assert(context.Components.Count<CheckpointConfig>() == 0, "T09 empty scene must have 0 components");
+                    VerifiedRestartAndClear = true;
+                }
+            }
+            else if (_mode == 2)
+            {
+                if (_step == 1) context.Scenes.LoadScene(_sceneB);
+                else if (_step == 2)
+                {
+                    Assert(context.Scenes.CurrentSceneGuid == _startScene && context.Scenes.SceneGeneration == _startGen, "T08 scene/gen mutated");
+                    Assert(ReferenceEquals(context.Components, _storeRef), "T08 store ref mutated");
+                    Assert(context.Components.TryGet(_e1, out CheckpointConfig c) && c.Index == 7, "T08 old component lost");
+                    VerifiedRollback = true;
+                }
+            }
+            else if (_mode == 3 && _step == 1)
+            {
+                context.Scenes.LoadScene(_sceneB);
+            }
+            else if (_mode == 4)
+            {
+                if (SwitchCount < 100)
+                {
+                    context.Scenes.LoadScene(SwitchCount % 2 == 0 ? _sceneB : _startScene);
+                }
+                else if (_step == 105)
+                {
+                    long b = GC.GetTotalAllocatedBytes(false);
+                    _ = context.Components.TryGet(_e1, out CheckpointConfig _);
+                    SteadyTickAllocBytes = Math.Max(0L, GC.GetTotalAllocatedBytes(false) - b);
+                }
+            }
+        }
+
+        public void OnSceneLoaded(IGameContext context, SceneTransitionInfo transition)
+        {
+            if (_mode == 2) Assert(false, "T08 OnSceneLoaded must not run on failed switch");
+            if (_mode == 3) throw new InvalidOperationException("IntentionalOnSceneLoadedBoom");
+            if (_mode == 4) SwitchCount++;
+        }
+
+        public void OnShutdown(IGameContext context) { }
     }
 
     private sealed class ScriptedHeadlessContext : IGameContext

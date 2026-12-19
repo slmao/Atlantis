@@ -206,7 +206,22 @@ public sealed class InputReplayReader
 // Zero-GPU deterministic headless replay runner for fast unit and CI replay verification (Spec 0207 R4).
 public static class ReplayRunner
 {
-    public static ulong RunHeadless(IGameModule module, IWorldView world, InputReplay replay, InputActionMap? actions = null, ComponentStore? components = null, IAnimationView? animations = null, IHudView? hud = null, IAudioView? audio = null, ISceneManager? scenes = null, ISaveStore? saves = null)
+    public static ulong RunHeadless(
+        IGameModule module,
+        IWorldView world,
+        InputReplay replay,
+        InputActionMap? actions = null,
+        ComponentStore? components = null,
+        IAnimationView? animations = null,
+        IHudView? hud = null,
+        IAudioView? audio = null,
+        ISceneManager? scenes = null,
+        ISaveStore? saves = null,
+        SceneComponentsManifest? componentsManifest = null,
+        string? componentsRootDirectory = null,
+        SceneComponentBinderRegistry? componentBinders = null,
+        TextWriter? errorWriter = null,
+        Func<AssetGuid, bool>? sceneSwapHook = null)
     {
         var input = new SnapshotInputState();
         IInputActions actionEval = (actions ?? new InputActionMap()).CreateEvaluator(input);
@@ -217,8 +232,29 @@ public static class ReplayRunner
         ISaveStore activeSaves = saves ?? new MemorySaveStore();
         var ctx = new HeadlessContext(world, animations ?? new HeadlessAnimationView(), activeHud, audio ?? new HeadlessAudioView(), activeScenes, activeSaves, input, actionEval, activeComponents, replay.FixedDeltaTime);
 
+        if (componentsManifest is not null)
+        {
+            string rootDir = componentsRootDirectory ?? string.Empty;
+            PreparedSceneComponents initialPrep = SceneComponents.PrepareFromManifest(
+                componentsManifest, rootDir, activeScenes.CurrentSceneGuid, componentBinders);
+            if (!initialPrep.IsOk)
+            {
+                var msg = new StringBuilder();
+                foreach (SceneComponentDiagnostic d in initialPrep.Diagnostics)
+                {
+                    string line = $"[{d.Code}] {d.Path}{d.Pointer}: {d.Message}";
+                    errorWriter?.WriteLine(line);
+                    msg.AppendLine(line);
+                }
+                throw new InvalidDataException(msg.ToString().TrimEnd());
+            }
+            activeComponents.SwapFrom(initialPrep.Store!);
+            SeedHeadlessSceneTransforms(world, componentsManifest, activeScenes.CurrentSceneGuid);
+        }
+
         module.OnStart(ctx);
-        ApplyHeadlessSceneTransitions(module, ctx, activeScenes, activeHud, activeComponents);
+        ApplyHeadlessSceneTransitions(module, ctx, world, activeScenes, activeHud, activeComponents,
+            componentsManifest, componentsRootDirectory, componentBinders, errorWriter, sceneSwapHook);
         try
         {
             for (ulong tick = 0; tick < replay.TickCount && !ctx.ExitRequested; ++tick)
@@ -227,11 +263,13 @@ public static class ReplayRunner
                 module.OnFixedTick(ctx, replay.FixedDeltaTime);
                 ctx.TickCount = tick + 1;
                 if (ctx.ExitRequested) break;
-                ApplyHeadlessSceneTransitions(module, ctx, activeScenes, activeHud, activeComponents);
+                ApplyHeadlessSceneTransitions(module, ctx, world, activeScenes, activeHud, activeComponents,
+                    componentsManifest, componentsRootDirectory, componentBinders, errorWriter, sceneSwapHook);
                 if (ctx.ExitRequested) break;
                 module.OnUpdate(ctx, replay.FixedDeltaTime);
                 if (ctx.ExitRequested) break;
-                ApplyHeadlessSceneTransitions(module, ctx, activeScenes, activeHud, activeComponents);
+                ApplyHeadlessSceneTransitions(module, ctx, world, activeScenes, activeHud, activeComponents,
+                    componentsManifest, componentsRootDirectory, componentBinders, errorWriter, sceneSwapHook);
             }
         }
         finally
@@ -241,17 +279,58 @@ public static class ReplayRunner
         return ctx.TickCount;
     }
 
+    private static void SeedHeadlessSceneTransforms(IWorldView world, SceneComponentsManifest manifest, AssetGuid sceneGuid)
+    {
+        if (!manifest.TryGetScene(sceneGuid, out SceneComponentsManifestScene entry)) return;
+        for (int i = 0; i < entry.Entities.Count; ++i)
+        {
+            SceneManifestEntityEntry e = entry.Entities[i];
+            world.SetTransform(e.Guid, e.InitialTransform);
+        }
+    }
+
     private static void ApplyHeadlessSceneTransitions(
-        IGameModule module, HeadlessContext ctx, ISceneManager scenes, IHudView hud, ComponentStore components)
+        IGameModule module, HeadlessContext ctx, IWorldView world, ISceneManager scenes, IHudView hud, ComponentStore components,
+        SceneComponentsManifest? componentsManifest, string? componentsRootDir, SceneComponentBinderRegistry? componentBinders,
+        TextWriter? errorWriter, Func<AssetGuid, bool>? sceneSwapHook)
     {
         if (scenes is not HeadlessSceneManager hs) return;
         const int maxChained = 4;
         int count = 0;
-        while (!ctx.ExitRequested && hs.TryApplyPendingTransition(out SceneTransitionInfo info))
+        while (!ctx.ExitRequested && hs.TryConsumePending(out AssetGuid target, out SceneTransitionKind kind))
         {
             if (++count > maxChained)
                 throw new InvalidOperationException("Headless scene transition chain exceeded limit.");
-            components.Clear();
+
+            AssetGuid previous = hs.CurrentSceneGuid;
+            ComponentStore preparedStore;
+            if (componentsManifest is not null)
+            {
+                PreparedSceneComponents prep = SceneComponents.PrepareFromManifest(
+                    componentsManifest, componentsRootDir ?? string.Empty, target, componentBinders);
+                if (!prep.IsOk)
+                {
+                    errorWriter?.WriteLine($"[GSC007] Headless component preparation failed ({previous} -> {target}); keeping current scene.");
+                    foreach (SceneComponentDiagnostic d in prep.Diagnostics)
+                        errorWriter?.WriteLine($"[{d.Code}] {d.Path}{d.Pointer}: {d.Message}");
+                    continue;
+                }
+                preparedStore = prep.Store!;
+            }
+            else
+            {
+                preparedStore = new ComponentStore();
+            }
+
+            if (sceneSwapHook is not null && !sceneSwapHook(target))
+            {
+                errorWriter?.WriteLine($"[GSC007] Headless scene swap hook failed ({previous} -> {target}); keeping current scene.");
+                continue;
+            }
+
+            SceneTransitionInfo info = hs.CommitTransition(target, kind);
+            if (componentsManifest is not null) SeedHeadlessSceneTransforms(world, componentsManifest, target);
+            components.SwapFrom(preparedStore);
             hud.Clear();
             module.OnSceneLoaded(ctx, info);
         }

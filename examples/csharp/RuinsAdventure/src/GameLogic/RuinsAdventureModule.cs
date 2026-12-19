@@ -40,7 +40,8 @@ public sealed class RuinsAdventureModule : IGameModule
     private readonly float[] _spinPhases = new float[RuinsAdventureLevel.TotalCrystals];
     private readonly string? _audioRootOverride;
 
-    private CharacterController _controller = new(RuinsAdventureLevel.CheckpointAPosition);
+    private CharacterController _controller = new(Vector3.Zero);
+    private EntityGuid _activeCheckpointEntity;
     private MenuScreen _titleMenu = new("RUINS ADVENTURE", "COLLECT 10 CRYSTALS TO UNLOCK EXIT", new MenuButton("start", "START"), new MenuButton("quit", "QUIT"));
     private MenuScreen _pauseMenu = new("PAUSED", "ESC TO RESUME", new MenuButton("resume", "RESUME"), new MenuButton("restart", "RESTART"), new MenuButton("save_quit", "SAVE AND QUIT"));
     private MenuScreen _victoryMenu = new("VICTORY!", "RUINS CLEARED", new MenuButton("play_again", "PLAY AGAIN"), new MenuButton("title", "TITLE"));
@@ -70,6 +71,7 @@ public sealed class RuinsAdventureModule : IGameModule
     public float GateOpenProgress { get; private set; }
     public double PlayTimeSeconds { get; private set; }
     public Vector3 PlayerPosition => _controller.Position;
+    public Vector3 LastRespawnTarget { get; private set; }
     public int VictoriesCount { get; private set; }
     public int CleanRestartsCount { get; private set; }
     public int RestoredFromSaveCount { get; private set; }
@@ -199,14 +201,34 @@ public sealed class RuinsAdventureModule : IGameModule
         _ = _titleMenu.UpdateAndDraw(context.Hud, EmptyInput);
     }
 
+    private static Vector3 ResolveRespawn(IGameContext context, EntityGuid checkpoint)
+    {
+        if (!context.Components.TryGet(checkpoint, out CheckpointConfig config))
+            throw new InvalidOperationException($"Missing CheckpointConfig on {checkpoint}");
+        TransformData anchor = context.World.GetTransform(checkpoint);
+        return anchor.Position + config.RespawnOffset;
+    }
+
     private void InitializeLevel(IGameContext context, SaveData? restore)
     {
         RuinsAdventureLevel.BuildPhysics(_physics);
         Array.Clear(_collected);
         for (int i = 0; i < RuinsAdventureLevel.TotalCrystals; ++i) _spinPhases[i] = 0.4f + i * 0.25f;
 
-        Vector3 spawnPos = RuinsAdventureLevel.CheckpointAPosition;
-        Vector3 checkpointPos = RuinsAdventureLevel.CheckpointAPosition;
+        // Derive runtime checkpoint positions strictly from scene-bound CheckpointConfig + World Transform (Spec 0218 R6).
+        var checkpointsByIndex = new SortedDictionary<int, (EntityGuid Entity, Vector3 SpawnPos)>();
+        context.Components.ForEach<CheckpointConfig>((EntityGuid entity, ref CheckpointConfig cfg) =>
+        {
+            if (checkpointsByIndex.ContainsKey(cfg.Index))
+                throw new InvalidOperationException($"Duplicate CheckpointConfig.Index {cfg.Index} on {entity}.");
+            checkpointsByIndex[cfg.Index] = (entity, ResolveRespawn(context, entity));
+        });
+        if (!checkpointsByIndex.TryGetValue(0, out var startCp) || !checkpointsByIndex.TryGetValue(1, out var plazaCp))
+            throw new InvalidOperationException("RuinsAdventure requires scene-bound CheckpointConfig for Index 0 and Index 1.");
+
+        EntityGuid activeCpEntity = startCp.Entity;
+        Vector3 spawnPos = startCp.SpawnPos;
+        Vector3 checkpointPos = startCp.SpawnPos;
         int checkpointIdx = 0;
         CheckpointId = "checkpoint_a";
         CrystalsCollected = 0;
@@ -223,7 +245,8 @@ public sealed class RuinsAdventureModule : IGameModule
             if (restore.CheckpointId == "checkpoint_b")
             {
                 checkpointIdx = 1;
-                checkpointPos = RuinsAdventureLevel.CheckpointBPosition;
+                activeCpEntity = plazaCp.Entity;
+                checkpointPos = plazaCp.SpawnPos;
                 CheckpointId = "checkpoint_b";
             }
             spawnPos = restore.TryGetVector("player_pos", out Vector3 savedPos) ? savedPos : checkpointPos;
@@ -238,6 +261,7 @@ public sealed class RuinsAdventureModule : IGameModule
             if (CrystalsCollected >= RuinsAdventureLevel.TotalCrystals) GateOpenProgress = 1.0f;
         }
 
+        _activeCheckpointEntity = activeCpEntity;
         context.Components.Set(RuinsAdventureLevel.PlayerEntity, new AdventureProgress
         {
             ActiveCheckpoint = checkpointPos,
@@ -247,16 +271,14 @@ public sealed class RuinsAdventureModule : IGameModule
             GateOpen = GateOpenProgress >= 1.0f ? (byte)1 : (byte)0,
             LastGrounded = 1,
         });
-        context.Components.Set(RuinsAdventureLevel.CheckpointAEntity, new AdventureCheckpoint
+        foreach (var kv in checkpointsByIndex)
         {
-            SpawnPosition = RuinsAdventureLevel.CheckpointAPosition,
-            Index = 0,
-        });
-        context.Components.Set(RuinsAdventureLevel.CheckpointBEntity, new AdventureCheckpoint
-        {
-            SpawnPosition = RuinsAdventureLevel.CheckpointBPosition,
-            Index = 1,
-        });
+            context.Components.Set(kv.Value.Entity, new AdventureCheckpoint
+            {
+                SpawnPosition = kv.Value.SpawnPos,
+                Index = kv.Key,
+            });
+        }
         for (int i = 0; i < RuinsAdventureLevel.TotalCrystals; ++i)
         {
             context.Components.Set(RuinsAdventureLevel.CrystalEntities[i], new AdventureCrystal
@@ -339,14 +361,21 @@ public sealed class RuinsAdventureModule : IGameModule
                 cp.Index >= progress.CheckpointIndex)
             {
                 progress.CheckpointIndex = cp.Index;
-                progress.ActiveCheckpoint = cp.SpawnPosition;
+                progress.ActiveCheckpoint = ResolveRespawn(context, ev.TriggerEntity);
+                _activeCheckpointEntity = ev.TriggerEntity;
                 CheckpointId = cp.Index == 0 ? "checkpoint_a" : "checkpoint_b";
             }
             else if (ev.Tag == "Hazard" && ev.Kind == TriggerEventKind.Enter)
             {
                 progress.RetryCount++;
                 RetryCount = progress.RetryCount;
-                _controller.Teleport(progress.ActiveCheckpoint);
+                Vector3 respawn = ResolveRespawn(context, _activeCheckpointEntity);
+                progress.ActiveCheckpoint = respawn;
+                LastRespawnTarget = respawn;
+                context.LogInfo(string.Format(CultureInfo.InvariantCulture,
+                    "[RuinsAdventure] Respawn checkpoint={0} target=({1:G},{2:G},{3:G})",
+                    CheckpointId, respawn.X, respawn.Y, respawn.Z));
+                _controller.Teleport(respawn);
             }
             else if (ev.Tag == "Crystal" && ev.Kind == TriggerEventKind.Enter &&
                      context.Components.TryGet(ev.TriggerEntity, out AdventureCrystal crystal) &&
