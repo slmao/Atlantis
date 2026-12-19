@@ -3686,7 +3686,7 @@ Result<std::uint64_t, EntityLifecycleError> RuntimeApplication::spawnEntity(
     return R::Err(EntityLifecycleError::InvalidArgument);
   }
   if (!worldAccess_ || !scene_ || !device_ || !renderPipeline_) return R::Err(EntityLifecycleError::RuntimeError);
-  if (worldAccess_->hasPending()) (void)worldAccess_->applyPending();
+  if (worldAccess_->hasPending()) applyPendingWorldCommands();
   if (worldAccess_->findEntity(guid)) return R::Err(EntityLifecycleError::Refused);
 
   if (meshGuid.has_value()) {
@@ -3696,68 +3696,32 @@ Result<std::uint64_t, EntityLifecycleError> RuntimeApplication::spawnEntity(
     if (auto res = ensureCatalogMaterialLoaded(*materialGuid); res.isErr()) return R::Err(res.error());
   }
 
-  std::unordered_set<world::ecs::EntityId, EntityIdHash> beforeIds;
-  scene_->world.query<const world::Transform>(
-      [&beforeIds](world::ecs::EntityId id, const world::Transform&) { beforeIds.insert(id); });
-
-  const auto transformType = schema::typeId("world::Transform");
-  const auto matrixType = schema::typeId("world::WorldMatrix");
-  const auto mat = composeLifecycleTrsColumnMajor(transform);
-  using world::access::AddComponent;
-  using world::access::Command;
-  using world::access::CreateEntity;
-  using world::access::SetProperty;
-
-  std::vector<Command> tx;
-  tx.reserve(meshGuid.has_value() ? 13u : 10u);
-  tx.emplace_back(CreateEntity{guid});
-  tx.emplace_back(AddComponent{guid, transformType});
-  tx.emplace_back(AddComponent{guid, matrixType});
-  tx.emplace_back(SetProperty{{guid, transformType, schema::fieldId("world::Transform", "localPosition")},
-                              std::array<float, 3>{transform.localPosition.x, transform.localPosition.y,
-                                                   transform.localPosition.z}});
-  tx.emplace_back(SetProperty{{guid, transformType, schema::fieldId("world::Transform", "localEulerAnglesRadians")},
-                              std::array<float, 3>{transform.localEulerAnglesRadians.x,
-                                                   transform.localEulerAnglesRadians.y,
-                                                   transform.localEulerAnglesRadians.z}});
-  tx.emplace_back(SetProperty{{guid, transformType, schema::fieldId("world::Transform", "localScale")},
-                              std::array<float, 3>{transform.localScale.x, transform.localScale.y,
-                                                   transform.localScale.z}});
-  tx.emplace_back(SetProperty{{guid, matrixType, schema::fieldId("world::WorldMatrix", "column0")},
-                              std::array<float, 4>{mat[0], mat[1], mat[2], mat[3]}});
-  tx.emplace_back(SetProperty{{guid, matrixType, schema::fieldId("world::WorldMatrix", "column1")},
-                              std::array<float, 4>{mat[4], mat[5], mat[6], mat[7]}});
-  tx.emplace_back(SetProperty{{guid, matrixType, schema::fieldId("world::WorldMatrix", "column2")},
-                              std::array<float, 4>{mat[8], mat[9], mat[10], mat[11]}});
-  tx.emplace_back(SetProperty{{guid, matrixType, schema::fieldId("world::WorldMatrix", "column3")},
-                              std::array<float, 4>{mat[12], mat[13], mat[14], mat[15]}});
+  // O(1) owner spawn via ecs::createEntities + RuntimeWorldAccess index registration (Spec 0227 R2).
+  auto created = world::ecs::createEntities(scene_->world, std::span<const asset_system::EntityGuid>{&guid, 1});
+  if (created.isErr() || created.value().entries().size() != 1u) {
+    return R::Err(EntityLifecycleError::RuntimeError);
+  }
+  const world::ecs::EntityId spawnedId = created.value().entries()[0].second;
+  const world::WorldMatrix worldMat = world::toWorldMatrix(composeLifecycleTrsColumnMajor(transform));
+  if (scene_->world.add<world::Transform>(spawnedId, transform).isErr() ||
+      scene_->world.add<world::WorldMatrix>(spawnedId, worldMat).isErr()) {
+    (void)scene_->world.destroyEntity(spawnedId);
+    return R::Err(EntityLifecycleError::RuntimeError);
+  }
   if (meshGuid.has_value()) {
-    const auto renderableType = schema::typeId("world::Renderable");
-    tx.emplace_back(AddComponent{guid, renderableType});
-    tx.emplace_back(SetProperty{{guid, renderableType, schema::fieldId("world::Renderable", "meshAsset")},
-                                static_cast<std::uint64_t>(asset_system::assetKey(*meshGuid))});
-    if (materialGuid.has_value()) {
-      tx.emplace_back(SetProperty{{guid, renderableType, schema::fieldId("world::Renderable", "materialAsset")},
-                                  static_cast<std::uint64_t>(asset_system::assetKey(*materialGuid))});
+    world::Renderable rend{};
+    rend.meshAsset = asset_system::assetKey(*meshGuid);
+    if (materialGuid.has_value()) rend.materialAsset = asset_system::assetKey(*materialGuid);
+    if (scene_->world.add<world::Renderable>(spawnedId, rend).isErr()) {
+      (void)scene_->world.destroyEntity(spawnedId);
+      return R::Err(EntityLifecycleError::RuntimeError);
     }
   }
 
-  const auto ticket = worldAccess_->submitTransaction(std::move(tx));
-  const auto report = worldAccess_->applyPending();
-  for (const auto& f : report.failures) {
-    if (ticket.contains(f.ticket)) return R::Err(EntityLifecycleError::Refused);
-  }
-  if (!worldAccess_->findEntity(guid)) return R::Err(EntityLifecycleError::RuntimeError);
-
-  std::optional<world::ecs::EntityId> spawnedId;
-  scene_->world.query<const world::Transform>([&](world::ecs::EntityId id, const world::Transform&) {
-    if (!beforeIds.contains(id)) spawnedId = id;
-  });
-  if (!spawnedId.has_value()) return R::Err(EntityLifecycleError::RuntimeError);
-
+  worldAccess_->registerOwnerEntities(world::OwnerEntityBindings{&created.value()});
   const std::uint64_t generation = nextEntityGeneration_++;
-  entityLifecycle_[guid] = EntityLifecycleRecord{*spawnedId, generation};
-  if (!active) inactiveEntities_.insert(*spawnedId);
+  entityLifecycle_[guid] = EntityLifecycleRecord{spawnedId, generation};
+  if (!active) inactiveEntities_.insert(spawnedId);
   return R::Ok(generation);
 }
 
@@ -3766,7 +3730,7 @@ Result<std::monostate, EntityLifecycleError> RuntimeApplication::destroyEntity(
   using R = Result<std::monostate, EntityLifecycleError>;
   if (guid == asset_system::EntityGuid{}) return R::Err(EntityLifecycleError::InvalidArgument);
   if (!worldAccess_ || !scene_) return R::Err(EntityLifecycleError::RuntimeError);
-  if (worldAccess_->hasPending()) (void)worldAccess_->applyPending();
+  if (worldAccess_->hasPending()) applyPendingWorldCommands();
   if (!worldAccess_->findEntity(guid)) return R::Err(EntityLifecycleError::NotFound);
 
   const auto it = entityLifecycle_.find(guid);
@@ -3779,15 +3743,222 @@ Result<std::monostate, EntityLifecycleError> RuntimeApplication::destroyEntity(
   }
 
   const world::ecs::EntityId entityId = it->second.entityId;
-  const auto ticket = worldAccess_->submit(world::access::DestroyEntity{guid});
-  const auto report = worldAccess_->applyPending();
-  for (const auto& f : report.failures) {
-    if (f.ticket == ticket) return R::Err(EntityLifecycleError::Refused);
-  }
   if (animationHost_.skinnedMeshForEntity(entityId) != nullptr && device_) (void)device_->waitIdle();
   animationHost_.removeEntity(entityId);
   inactiveEntities_.erase(entityId);
   entityLifecycle_.erase(it);
+  (void)scene_->world.destroyEntity(entityId);
+  worldAccess_->unregisterOwnerEntities(std::span<const asset_system::EntityGuid>{&guid, 1});
+  return R::Ok(std::monostate{});
+}
+
+namespace {
+
+[[nodiscard]] EntityLifecycleError mapAccessError(world::access::AccessError err) noexcept {
+  switch (err) {
+    case world::access::AccessError::NilGuid:
+    case world::access::AccessError::NonFiniteValue:
+      return EntityLifecycleError::InvalidArgument;
+    case world::access::AccessError::UnknownEntity:
+    case world::access::AccessError::ComponentMissing:
+      return EntityLifecycleError::NotFound;
+    default:
+      return EntityLifecycleError::Refused;
+  }
+}
+
+}  // namespace
+
+Result<std::monostate, EntityLifecycleError> RuntimeApplication::getEntityTransformsBatch(
+    std::span<const asset_system::EntityGuid> guids,
+    std::span<world::access::BulkTransformValue> outTransforms) const {
+  using R = Result<std::monostate, EntityLifecycleError>;
+  if (guids.size() != outTransforms.size()) return R::Err(EntityLifecycleError::InvalidArgument);
+  if (guids.empty()) return R::Ok(std::monostate{});
+  if (!worldAccess_ || !scene_) return R::Err(EntityLifecycleError::RuntimeError);
+  const auto res = worldAccess_->getTransformsDirect(guids, outTransforms);
+  if (res.isErr()) return R::Err(mapAccessError(res.error()));
+  return R::Ok(std::monostate{});
+}
+
+Result<std::monostate, EntityLifecycleError> RuntimeApplication::setEntityTransformsBatch(
+    std::span<const asset_system::EntityGuid> guids,
+    std::span<const world::access::BulkTransformValue> transforms) {
+  using R = Result<std::monostate, EntityLifecycleError>;
+  if (guids.size() != transforms.size()) return R::Err(EntityLifecycleError::InvalidArgument);
+  if (guids.empty()) return R::Ok(std::monostate{});
+  if (!worldAccess_ || !scene_) return R::Err(EntityLifecycleError::RuntimeError);
+  if (worldAccess_->hasPending()) applyPendingWorldCommands();
+  const auto res = worldAccess_->setTransformsDirect(guids, transforms);
+  if (res.isErr()) return R::Err(mapAccessError(res.error()));
+  return R::Ok(std::monostate{});
+}
+
+Result<std::monostate, EntityLifecycleError> RuntimeApplication::getEntityStatesBatch(
+    std::span<const asset_system::EntityGuid> guids, std::span<std::uint8_t> outFlags,
+    std::span<world::access::BulkTransformValue> outTransforms) const {
+  using R = Result<std::monostate, EntityLifecycleError>;
+  if (guids.size() != outFlags.size()) return R::Err(EntityLifecycleError::InvalidArgument);
+  if (!outTransforms.empty() && outTransforms.size() != guids.size()) {
+    return R::Err(EntityLifecycleError::InvalidArgument);
+  }
+  if (guids.empty()) return R::Ok(std::monostate{});
+  if (!worldAccess_ || !scene_) return R::Err(EntityLifecycleError::RuntimeError);
+
+  const bool wantTransforms = !outTransforms.empty();
+  for (std::size_t i = 0; i < guids.size(); ++i) {
+    const auto& guid = guids[i];
+    if (guid == asset_system::EntityGuid{}) return R::Err(EntityLifecycleError::InvalidArgument);
+    const auto it = entityLifecycle_.find(guid);
+    if (it != entityLifecycle_.end() && scene_->world.isValid(it->second.entityId)) {
+      const bool active = !inactiveEntities_.contains(it->second.entityId);
+      outFlags[i] = active ? 3u : 1u;
+      if (wantTransforms) {
+        const auto tr = scene_->world.get<world::Transform>(it->second.entityId);
+        if (tr.isOk()) {
+          const auto& v = tr.value();
+          outTransforms[i] = world::access::BulkTransformValue{
+              .localPosition = {v.localPosition.x, v.localPosition.y, v.localPosition.z},
+              .localEulerAnglesRadians = {v.localEulerAnglesRadians.x, v.localEulerAnglesRadians.y,
+                                          v.localEulerAnglesRadians.z},
+              .localScale = {v.localScale.x, v.localScale.y, v.localScale.z},
+          };
+        } else {
+          outTransforms[i] = world::access::BulkTransformValue{};
+        }
+      }
+    } else if (worldAccess_->findEntity(guid)) {
+      outFlags[i] = 3u;
+      if (wantTransforms) {
+        if (worldAccess_->getTransformsDirect(std::span{&guid, 1}, std::span{&outTransforms[i], 1}).isErr()) {
+          outTransforms[i] = world::access::BulkTransformValue{};
+        }
+      }
+    } else {
+      outFlags[i] = 0u;
+      if (wantTransforms) outTransforms[i] = world::access::BulkTransformValue{};
+    }
+  }
+  return R::Ok(std::monostate{});
+}
+
+Result<std::monostate, EntityLifecycleError> RuntimeApplication::executeLifecycleBatch(
+    std::span<const LifecycleBatchOp> ops, std::span<std::uint8_t> outApplied) {
+  using R = Result<std::monostate, EntityLifecycleError>;
+  if (ops.size() != outApplied.size()) return R::Err(EntityLifecycleError::InvalidArgument);
+  if (ops.empty()) return R::Ok(std::monostate{});
+  if (!worldAccess_ || !scene_ || !device_ || !renderPipeline_) return R::Err(EntityLifecycleError::RuntimeError);
+  if (worldAccess_->hasPending()) applyPendingWorldCommands();
+
+  std::fill(outApplied.begin(), outApplied.end(), std::uint8_t{0});
+  std::vector<asset_system::EntityGuid> batchGuids;
+  std::vector<std::size_t> batchIndices;
+  std::unordered_set<asset_system::EntityGuid, EntityGuidHash> seenInRun;
+  std::vector<world::ecs::EntityId> destroyIds;
+
+  std::size_t i = 0;
+  while (i < ops.size()) {
+    const LifecycleBatchOpKind kind = ops[i].kind;
+    if (kind == LifecycleBatchOpKind::Spawn) {
+      std::size_t j = i;
+      while (j < ops.size() && ops[j].kind == LifecycleBatchOpKind::Spawn) ++j;
+      batchGuids.clear();
+      batchIndices.clear();
+      seenInRun.clear();
+      for (std::size_t k = i; k < j; ++k) {
+        const LifecycleBatchOp& op = ops[k];
+        if (op.entity == asset_system::EntityGuid{} || !isFiniteTransform(op.transform) ||
+            (!op.meshGuid.has_value() && op.materialGuid.has_value())) {
+          return R::Err(EntityLifecycleError::InvalidArgument);
+        }
+        if (worldAccess_->findEntity(op.entity) || seenInRun.contains(op.entity)) continue;
+        if (op.meshGuid.has_value() && ensureCatalogMeshLoaded(*op.meshGuid).isErr()) continue;
+        if (op.materialGuid.has_value() && ensureCatalogMaterialLoaded(*op.materialGuid).isErr()) continue;
+        seenInRun.insert(op.entity);
+        batchGuids.push_back(op.entity);
+        batchIndices.push_back(k);
+      }
+      if (!batchGuids.empty()) {
+        auto created = world::ecs::createEntities(scene_->world, batchGuids);
+        if (created.isErr()) return R::Err(EntityLifecycleError::RuntimeError);
+        const auto& map = created.value();
+        entityLifecycle_.reserve(entityLifecycle_.size() + batchGuids.size());
+        for (std::size_t idx = 0; idx < batchGuids.size(); ++idx) {
+          const LifecycleBatchOp& op = ops[batchIndices[idx]];
+          const auto foundId = map.find(op.entity);
+          if (!foundId.has_value()) return R::Err(EntityLifecycleError::RuntimeError);
+          const world::ecs::EntityId id = *foundId;
+          const world::WorldMatrix wm = world::toWorldMatrix(composeLifecycleTrsColumnMajor(op.transform));
+          if (scene_->world.add<world::Transform>(id, op.transform).isErr() ||
+              scene_->world.add<world::WorldMatrix>(id, wm).isErr()) {
+            return R::Err(EntityLifecycleError::RuntimeError);
+          }
+          if (op.meshGuid.has_value()) {
+            world::Renderable rend{};
+            rend.meshAsset = asset_system::assetKey(*op.meshGuid);
+            if (op.materialGuid.has_value()) rend.materialAsset = asset_system::assetKey(*op.materialGuid);
+            if (scene_->world.add<world::Renderable>(id, rend).isErr()) {
+              return R::Err(EntityLifecycleError::RuntimeError);
+            }
+          }
+          const std::uint64_t gen = nextEntityGeneration_++;
+          entityLifecycle_[op.entity] = EntityLifecycleRecord{id, gen};
+          if (!op.active) inactiveEntities_.insert(id);
+          outApplied[batchIndices[idx]] = 1u;
+        }
+        worldAccess_->registerOwnerEntities(world::OwnerEntityBindings{&map});
+      }
+      i = j;
+    } else if (kind == LifecycleBatchOpKind::Destroy) {
+      std::size_t j = i;
+      while (j < ops.size() && ops[j].kind == LifecycleBatchOpKind::Destroy) ++j;
+      batchGuids.clear();
+      destroyIds.clear();
+      bool anySkinned = false;
+      for (std::size_t k = i; k < j; ++k) {
+        const LifecycleBatchOp& op = ops[k];
+        if (op.entity == asset_system::EntityGuid{}) return R::Err(EntityLifecycleError::InvalidArgument);
+        const auto it = entityLifecycle_.find(op.entity);
+        if (it == entityLifecycle_.end()) continue;
+        if (op.expectedGeneration != 0 && it->second.generation != op.expectedGeneration) continue;
+        if (scene_->activeCamera.has_value() && *scene_->activeCamera == it->second.entityId) continue;
+        const world::ecs::EntityId id = it->second.entityId;
+        if (animationHost_.skinnedMeshForEntity(id) != nullptr) anySkinned = true;
+        batchGuids.push_back(op.entity);
+        destroyIds.push_back(id);
+        entityLifecycle_.erase(it);
+        outApplied[k] = 1u;
+      }
+      if (!destroyIds.empty()) {
+        if (anySkinned && device_) (void)device_->waitIdle();
+        for (const world::ecs::EntityId id : destroyIds) {
+          animationHost_.removeEntity(id);
+          inactiveEntities_.erase(id);
+          (void)scene_->world.destroyEntity(id);
+        }
+        worldAccess_->unregisterOwnerEntities(batchGuids);
+      }
+      i = j;
+    } else if (kind == LifecycleBatchOpKind::SetActive) {
+      const LifecycleBatchOp& op = ops[i];
+      if (op.entity == asset_system::EntityGuid{}) return R::Err(EntityLifecycleError::InvalidArgument);
+      const auto it = entityLifecycle_.find(op.entity);
+      if (it != entityLifecycle_.end() &&
+          (op.expectedGeneration == 0 || it->second.generation == op.expectedGeneration)) {
+        if (op.active) inactiveEntities_.erase(it->second.entityId);
+        else inactiveEntities_.insert(it->second.entityId);
+        outApplied[i] = 1u;
+      }
+      ++i;
+    } else if (kind == LifecycleBatchOpKind::CheckExists) {
+      const LifecycleBatchOp& op = ops[i];
+      if (op.entity == asset_system::EntityGuid{}) return R::Err(EntityLifecycleError::InvalidArgument);
+      outApplied[i] = worldAccess_->findEntity(op.entity) ? 1u : 0u;
+      ++i;
+    } else {
+      return R::Err(EntityLifecycleError::InvalidArgument);
+    }
+  }
   return R::Ok(std::monostate{});
 }
 

@@ -193,3 +193,29 @@ internal struct NativeSpawnEntityDesc
     public NativeGuid MeshGuid;
     public NativeGuid MaterialGuid;
 }
+
+internal enum NativeLifecycleCommandKind : uint
+{
+    Spawn = 0u,
+    Destroy = 1u,
+    SetActive = 2u,
+    CheckExists = 3u,
+}
+
+// 112-byte sequential layout matching AtlantisLifecycleCommand in atlantis_runtime_capi.h (Spec 0227 R2).
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeLifecycleCommand
+{
+    public uint StructSize;
+    public uint Kind;
+    public NativeGuid EntityGuid;
+    public ulong ExpectedGeneration;
+    public NativeTransform Transform;
+    public byte HasMesh;
+    public byte HasMaterial;
+    public byte Active;
+    public byte Reserved;
+    public NativeGuid MeshGuid;
+    public NativeGuid MaterialGuid;
+    public uint TailPadding;
+}

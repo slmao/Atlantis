@@ -21,6 +21,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -100,33 +101,6 @@ int32_t failWith(AtlantisResult code, std::string message) {
     }
   }
   return std::nullopt;
-}
-
-// Exact ADR-0050 column-major TRS matrix: T * Ry(yaw) * Rx(pitch) * Rz(roll) * S.
-using Mat4 = std::array<float, 16>;
-
-[[nodiscard]] Mat4 mulMat4(const Mat4& a, const Mat4& b) noexcept {
-  Mat4 r{};
-  for (int col = 0; col < 4; ++col) {
-    for (int row = 0; row < 4; ++row) {
-      float sum = 0.0f;
-      for (int k = 0; k < 4; ++k) sum += a[static_cast<std::size_t>(k * 4 + row)] * b[static_cast<std::size_t>(col * 4 + k)];
-      r[static_cast<std::size_t>(col * 4 + row)] = sum;
-    }
-  }
-  return r;
-}
-
-[[nodiscard]] Mat4 composeTrsColumnMajor(const AtlantisTransform& t) noexcept {
-  Mat4 tr{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, t.position[0], t.position[1], t.position[2], 1};
-  Mat4 sc{t.scale[0], 0, 0, 0, 0, t.scale[1], 0, 0, 0, 0, t.scale[2], 0, 0, 0, 0, 1};
-  const float cx = std::cos(t.euler_radians[0]), sx = std::sin(t.euler_radians[0]);
-  const float cy = std::cos(t.euler_radians[1]), sy = std::sin(t.euler_radians[1]);
-  const float cz = std::cos(t.euler_radians[2]), sz = std::sin(t.euler_radians[2]);
-  const Mat4 rx{1, 0, 0, 0, 0, cx, sx, 0, 0, -sx, cx, 0, 0, 0, 0, 1};
-  const Mat4 ry{cy, 0, -sy, 0, 0, 1, 0, 0, sy, 0, cy, 0, 0, 0, 0, 1};
-  const Mat4 rz{cz, sz, 0, 0, -sz, cz, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-  return mulMat4(tr, mulMat4(mulMat4(ry, mulMat4(rx, rz)), sc));
 }
 
 [[nodiscard]] bool finite3(const float v[3]) noexcept {
@@ -218,6 +192,9 @@ struct AtlantisRuntime {
   bool hasParentWindow = false;
   bool shutDown = false;
   InputTracker input;
+  mutable std::vector<atlantis::asset_system::EntityGuid> guidScratch;
+  mutable std::vector<atlantis::world::access::BulkTransformValue> transformScratch;
+  std::vector<atlantis::runtime::LifecycleBatchOp> lifecycleScratch;
 
   [[nodiscard]] bool onOwnerThread() const noexcept { return std::this_thread::get_id() == ownerThread; }
 };
@@ -491,42 +468,7 @@ int32_t atlantis_rt_find_entity(const AtlantisRuntime* rt, const AtlantisGuid* g
 
 int32_t atlantis_rt_get_entity_transform(const AtlantisRuntime* rt, const AtlantisGuid* guid,
                                          AtlantisTransform* out_transform) {
-  clearLastError();
-  try {
-    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
-    if (out_transform == nullptr || out_transform->struct_size != sizeof(AtlantisTransform)) {
-      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "out_transform is null or struct_size mismatch");
-    }
-    auto entity = parseGuidArg(guid);
-    if (entity.isErr()) return entity.error();
-    if (!rt->connection->findEntity(entity.value())) return failWith(ATLANTIS_RESULT_NOT_FOUND, "entity not found");
-
-    const auto typeId = atlantis::schema::typeId("world::Transform");
-    const auto readVec3 = [&](std::string_view fieldName, float dst[3]) -> int32_t {
-      const auto res = rt->connection->getProperty(
-          {entity.value(), typeId, atlantis::schema::fieldId("world::Transform", fieldName)});
-      if (res.isErr()) {
-        return failWith(ATLANTIS_RESULT_NOT_FOUND,
-                        "failed to read Transform." + std::string(fieldName) + ": " +
-                            std::string(atlantis::world::access::toString(res.error())));
-      }
-      const auto* vec = std::get_if<std::array<float, 3>>(&res.value());
-      if (vec == nullptr) return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unexpected Transform property type");
-      std::memcpy(dst, vec->data(), sizeof(float) * 3);
-      return ATLANTIS_RESULT_OK;
-    };
-
-    if (int32_t rc = readVec3("localPosition", out_transform->position); rc != ATLANTIS_RESULT_OK) return rc;
-    if (int32_t rc = readVec3("localEulerAnglesRadians", out_transform->euler_radians); rc != ATLANTIS_RESULT_OK) {
-      return rc;
-    }
-    if (int32_t rc = readVec3("localScale", out_transform->scale); rc != ATLANTIS_RESULT_OK) return rc;
-    return ATLANTIS_RESULT_OK;
-  } catch (const std::exception& e) {
-    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
-  } catch (...) {
-    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_get_entity_transform");
-  }
+  return atlantis_rt_get_entity_transforms(rt, guid, out_transform, 1u);
 }
 
 int32_t atlantis_rt_set_entity_transform(AtlantisRuntime* rt, const AtlantisGuid* guid,
@@ -544,38 +486,33 @@ int32_t atlantis_rt_get_entity_transforms(const AtlantisRuntime* rt, const Atlan
       return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "guids or out_transforms is null");
     }
 
-    const auto typeId = atlantis::schema::typeId("world::Transform");
-    const auto posField = atlantis::schema::fieldId("world::Transform", "localPosition");
-    const auto rotField = atlantis::schema::fieldId("world::Transform", "localEulerAnglesRadians");
-    const auto scaleField = atlantis::schema::fieldId("world::Transform", "localScale");
-
-    std::vector<AtlantisTransform> staged(count);
+    rt->guidScratch.resize(count);
+    rt->transformScratch.resize(count);
     for (uint32_t i = 0; i < count; ++i) {
       if (out_transforms[i].struct_size != sizeof(AtlantisTransform)) {
         return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "out_transforms[" + std::to_string(i) + "] struct_size mismatch");
       }
       auto entity = parseGuidArg(&guids[i]);
       if (entity.isErr()) return entity.error();
-      if (!rt->connection->findEntity(entity.value())) {
-        return failWith(ATLANTIS_RESULT_NOT_FOUND, "entity not found at index " + std::to_string(i));
-      }
-      const auto readVec3 = [&](atlantis::schema::FieldId field, float dst[3]) -> int32_t {
-        const auto res = rt->connection->getProperty({entity.value(), typeId, field});
-        if (res.isErr()) {
-          return failWith(ATLANTIS_RESULT_NOT_FOUND,
-                          "failed to read Transform field: " + std::string(atlantis::world::access::toString(res.error())));
-        }
-        const auto* vec = std::get_if<std::array<float, 3>>(&res.value());
-        if (vec == nullptr) return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unexpected Transform property type");
-        std::memcpy(dst, vec->data(), sizeof(float) * 3);
-        return ATLANTIS_RESULT_OK;
-      };
-      staged[i].struct_size = sizeof(AtlantisTransform);
-      if (int32_t rc = readVec3(posField, staged[i].position); rc != ATLANTIS_RESULT_OK) return rc;
-      if (int32_t rc = readVec3(rotField, staged[i].euler_radians); rc != ATLANTIS_RESULT_OK) return rc;
-      if (int32_t rc = readVec3(scaleField, staged[i].scale); rc != ATLANTIS_RESULT_OK) return rc;
+      rt->guidScratch[i] = entity.value();
     }
-    std::memcpy(out_transforms, staged.data(), sizeof(AtlantisTransform) * count);
+
+    const auto res = rt->app->getEntityTransformsBatch(rt->guidScratch, rt->transformScratch);
+    if (res.isErr()) {
+      const auto err = res.error();
+      const std::string msg = "getEntityTransformsBatch failed: " + std::string(atlantis::runtime::toString(err));
+      if (err == atlantis::runtime::EntityLifecycleError::InvalidArgument) return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, msg);
+      if (err == atlantis::runtime::EntityLifecycleError::NotFound) return failWith(ATLANTIS_RESULT_NOT_FOUND, msg);
+      return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, msg);
+    }
+
+    for (uint32_t i = 0; i < count; ++i) {
+      const auto& src = rt->transformScratch[i];
+      out_transforms[i].struct_size = sizeof(AtlantisTransform);
+      std::memcpy(out_transforms[i].position, src.localPosition.data(), sizeof(float) * 3);
+      std::memcpy(out_transforms[i].euler_radians, src.localEulerAnglesRadians.data(), sizeof(float) * 3);
+      std::memcpy(out_transforms[i].scale, src.localScale.data(), sizeof(float) * 3);
+    }
     return ATLANTIS_RESULT_OK;
   } catch (const std::exception& e) {
     return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
@@ -594,19 +531,8 @@ int32_t atlantis_rt_set_entity_transforms(AtlantisRuntime* rt, const AtlantisGui
       return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "guids or transforms is null");
     }
 
-    const auto transformType = atlantis::schema::typeId("world::Transform");
-    const auto matrixType = atlantis::schema::typeId("world::WorldMatrix");
-    const auto posField = atlantis::schema::fieldId("world::Transform", "localPosition");
-    const auto rotField = atlantis::schema::fieldId("world::Transform", "localEulerAnglesRadians");
-    const auto scaleField = atlantis::schema::fieldId("world::Transform", "localScale");
-    const auto col0Field = atlantis::schema::fieldId("world::WorldMatrix", "column0");
-    const auto col1Field = atlantis::schema::fieldId("world::WorldMatrix", "column1");
-    const auto col2Field = atlantis::schema::fieldId("world::WorldMatrix", "column2");
-    const auto col3Field = atlantis::schema::fieldId("world::WorldMatrix", "column3");
-
-    // Validate all inputs up front so partial failures never submit any World mutation.
-    std::vector<atlantis::asset_system::EntityGuid> entities;
-    entities.reserve(count);
+    rt->guidScratch.resize(count);
+    rt->transformScratch.resize(count);
     for (uint32_t i = 0; i < count; ++i) {
       if (transforms[i].struct_size != sizeof(AtlantisTransform)) {
         return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "transforms[" + std::to_string(i) + "] struct_size mismatch");
@@ -616,32 +542,24 @@ int32_t atlantis_rt_set_entity_transforms(AtlantisRuntime* rt, const AtlantisGui
       }
       auto entity = parseGuidArg(&guids[i]);
       if (entity.isErr()) return entity.error();
-      if (!rt->connection->findEntity(entity.value())) {
-        return failWith(ATLANTIS_RESULT_NOT_FOUND, "entity not found at index " + std::to_string(i));
-      }
-      entities.push_back(entity.value());
+      rt->guidScratch[i] = entity.value();
+      rt->transformScratch[i] = atlantis::world::access::BulkTransformValue{
+          .localPosition = {transforms[i].position[0], transforms[i].position[1], transforms[i].position[2]},
+          .localEulerAnglesRadians = {transforms[i].euler_radians[0], transforms[i].euler_radians[1],
+                                      transforms[i].euler_radians[2]},
+          .localScale = {transforms[i].scale[0], transforms[i].scale[1], transforms[i].scale[2]},
+      };
     }
 
-    using atlantis::world::access::Command;
-    using atlantis::world::access::SetProperty;
-    std::vector<Command> tx;
-    tx.reserve(static_cast<std::size_t>(count) * 7u);
-    for (uint32_t i = 0; i < count; ++i) {
-      const AtlantisTransform& t = transforms[i];
-      const Mat4 mat = composeTrsColumnMajor(t);
-      const auto& entity = entities[i];
-      tx.emplace_back(SetProperty{{entity, transformType, posField},
-                                  std::array<float, 3>{t.position[0], t.position[1], t.position[2]}});
-      tx.emplace_back(SetProperty{{entity, transformType, rotField},
-                                  std::array<float, 3>{t.euler_radians[0], t.euler_radians[1], t.euler_radians[2]}});
-      tx.emplace_back(SetProperty{{entity, transformType, scaleField},
-                                  std::array<float, 3>{t.scale[0], t.scale[1], t.scale[2]}});
-      tx.emplace_back(SetProperty{{entity, matrixType, col0Field}, std::array<float, 4>{mat[0], mat[1], mat[2], mat[3]}});
-      tx.emplace_back(SetProperty{{entity, matrixType, col1Field}, std::array<float, 4>{mat[4], mat[5], mat[6], mat[7]}});
-      tx.emplace_back(SetProperty{{entity, matrixType, col2Field}, std::array<float, 4>{mat[8], mat[9], mat[10], mat[11]}});
-      tx.emplace_back(SetProperty{{entity, matrixType, col3Field}, std::array<float, 4>{mat[12], mat[13], mat[14], mat[15]}});
+    const auto res = rt->app->setEntityTransformsBatch(rt->guidScratch, rt->transformScratch);
+    if (res.isErr()) {
+      const auto err = res.error();
+      const std::string msg = "setEntityTransformsBatch failed: " + std::string(atlantis::runtime::toString(err));
+      if (err == atlantis::runtime::EntityLifecycleError::InvalidArgument) return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, msg);
+      if (err == atlantis::runtime::EntityLifecycleError::NotFound) return failWith(ATLANTIS_RESULT_NOT_FOUND, msg);
+      if (err == atlantis::runtime::EntityLifecycleError::Refused) return failWith(ATLANTIS_RESULT_REFUSED, msg);
+      return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, msg);
     }
-    (void)rt->connection->submitTransaction(std::move(tx));
     return ATLANTIS_RESULT_OK;
   } catch (const std::exception& e) {
     return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
@@ -1273,6 +1191,115 @@ int32_t atlantis_rt_destroy_entity(AtlantisRuntime* rt, const AtlantisGuid* guid
     return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
   } catch (...) {
     return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_destroy_entity");
+  }
+}
+
+int32_t atlantis_rt_get_entity_states(const AtlantisRuntime* rt, const AtlantisGuid* guids, uint8_t* out_flags,
+                                      AtlantisTransform* out_transforms, uint32_t count) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (count == 0u) return ATLANTIS_RESULT_OK;
+    if (guids == nullptr || out_flags == nullptr) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "guids or out_flags is null");
+    }
+
+    rt->guidScratch.resize(count);
+    for (uint32_t i = 0; i < count; ++i) {
+      if (out_transforms != nullptr && out_transforms[i].struct_size != sizeof(AtlantisTransform)) {
+        return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "out_transforms[" + std::to_string(i) + "] struct_size mismatch");
+      }
+      auto entity = parseGuidArg(&guids[i]);
+      if (entity.isErr()) return entity.error();
+      rt->guidScratch[i] = entity.value();
+    }
+
+    std::span<atlantis::world::access::BulkTransformValue> trSpan;
+    if (out_transforms != nullptr) {
+      rt->transformScratch.resize(count);
+      trSpan = rt->transformScratch;
+    }
+    const auto res = rt->app->getEntityStatesBatch(rt->guidScratch, std::span{out_flags, count}, trSpan);
+    if (res.isErr()) return mapLifecycleError(res.error(), "getEntityStatesBatch failed");
+
+    if (out_transforms != nullptr) {
+      for (uint32_t i = 0; i < count; ++i) {
+        const auto& src = rt->transformScratch[i];
+        out_transforms[i].struct_size = sizeof(AtlantisTransform);
+        std::memcpy(out_transforms[i].position, src.localPosition.data(), sizeof(float) * 3);
+        std::memcpy(out_transforms[i].euler_radians, src.localEulerAnglesRadians.data(), sizeof(float) * 3);
+        std::memcpy(out_transforms[i].scale, src.localScale.data(), sizeof(float) * 3);
+      }
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_get_entity_states");
+  }
+}
+
+int32_t atlantis_rt_execute_lifecycle_batch(AtlantisRuntime* rt, const AtlantisLifecycleCommand* commands,
+                                            uint8_t* out_applied, uint32_t count) {
+  static_assert(sizeof(AtlantisLifecycleCommand) == 112u, "AtlantisLifecycleCommand C11/C# layout size mismatch");
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (count == 0u) return ATLANTIS_RESULT_OK;
+    if (commands == nullptr || out_applied == nullptr) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "commands or out_applied is null");
+    }
+
+    rt->lifecycleScratch.clear();
+    rt->lifecycleScratch.reserve(count);
+    for (uint32_t i = 0; i < count; ++i) {
+      const AtlantisLifecycleCommand& c = commands[i];
+      if (c.struct_size != sizeof(AtlantisLifecycleCommand)) {
+        return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "commands[" + std::to_string(i) + "] struct_size mismatch");
+      }
+      if (c.kind > static_cast<uint32_t>(ATLANTIS_LIFECYCLE_CHECK_EXISTS)) {
+        return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "invalid lifecycle command kind");
+      }
+      auto entity = parseGuidArg(&c.entity_guid);
+      if (entity.isErr()) return entity.error();
+
+      atlantis::runtime::LifecycleBatchOp op{};
+      op.kind = static_cast<atlantis::runtime::LifecycleBatchOpKind>(c.kind);
+      op.entity = entity.value();
+      op.expectedGeneration = c.expected_generation;
+      op.active = c.active != 0u;
+      if (op.kind == atlantis::runtime::LifecycleBatchOpKind::Spawn) {
+        if (c.transform.struct_size != sizeof(AtlantisTransform) || !finite3(c.transform.position) ||
+            !finite3(c.transform.euler_radians) || !finite3(c.transform.scale)) {
+          return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "spawn transform invalid or non-finite");
+        }
+        op.transform = atlantis::world::Transform{
+            .localPosition = {c.transform.position[0], c.transform.position[1], c.transform.position[2]},
+            .localEulerAnglesRadians = {c.transform.euler_radians[0], c.transform.euler_radians[1],
+                                        c.transform.euler_radians[2]},
+            .localScale = {c.transform.scale[0], c.transform.scale[1], c.transform.scale[2]},
+        };
+        if (c.has_mesh != 0u) {
+          auto parsed = atlantis::asset_system::assetGuidFromBytes(toGuidBytes(c.mesh_guid));
+          if (parsed.isErr()) return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "spawn mesh_guid is nil");
+          op.meshGuid = parsed.value();
+        }
+        if (c.has_material != 0u) {
+          auto parsed = atlantis::asset_system::assetGuidFromBytes(toGuidBytes(c.material_guid));
+          if (parsed.isErr()) return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "spawn material_guid is nil");
+          op.materialGuid = parsed.value();
+        }
+      }
+      rt->lifecycleScratch.push_back(op);
+    }
+
+    const auto res = rt->app->executeLifecycleBatch(rt->lifecycleScratch, std::span{out_applied, count});
+    if (res.isErr()) return mapLifecycleError(res.error(), "executeLifecycleBatch failed");
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_execute_lifecycle_batch");
   }
 }
 

@@ -18,7 +18,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 5u
+#define ATLANTIS_CAPI_VERSION_MINOR 6u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -141,6 +141,33 @@ typedef struct AtlantisSpawnEntityDesc {
   AtlantisGuid material_guid;
 } AtlantisSpawnEntityDesc;
 
+typedef enum AtlantisEntityStateFlags {
+  ATLANTIS_ENTITY_STATE_EXISTS = 1u << 0,
+  ATLANTIS_ENTITY_STATE_ACTIVE = 1u << 1
+} AtlantisEntityStateFlags;
+
+typedef enum AtlantisLifecycleCommandKind {
+  ATLANTIS_LIFECYCLE_SPAWN = 0,
+  ATLANTIS_LIFECYCLE_DESTROY = 1,
+  ATLANTIS_LIFECYCLE_SET_ACTIVE = 2,
+  ATLANTIS_LIFECYCLE_CHECK_EXISTS = 3
+} AtlantisLifecycleCommandKind;
+
+typedef struct AtlantisLifecycleCommand {
+  uint32_t struct_size;
+  uint32_t kind;
+  AtlantisGuid entity_guid;
+  uint64_t expected_generation;
+  AtlantisTransform transform;
+  uint8_t has_mesh;
+  uint8_t has_material;
+  uint8_t active;
+  uint8_t reserved;
+  AtlantisGuid mesh_guid;
+  AtlantisGuid material_guid;
+  uint32_t tail_padding;
+} AtlantisLifecycleCommand;
+
 typedef struct AtlantisRuntimeConfig {
   uint32_t struct_size;
   const char* application_name;
@@ -228,6 +255,12 @@ ATLANTIS_CAPI_API int32_t atlantis_rt_spawn_entity(AtlantisRuntime* rt, const At
                                                    uint64_t* out_generation);
 ATLANTIS_CAPI_API int32_t atlantis_rt_destroy_entity(AtlantisRuntime* rt, const AtlantisGuid* guid,
                                                      uint64_t expected_generation);
+ATLANTIS_CAPI_API int32_t atlantis_rt_get_entity_states(const AtlantisRuntime* rt, const AtlantisGuid* guids,
+                                                        uint8_t* out_flags, AtlantisTransform* out_transforms,
+                                                        uint32_t count);
+ATLANTIS_CAPI_API int32_t atlantis_rt_execute_lifecycle_batch(AtlantisRuntime* rt,
+                                                              const AtlantisLifecycleCommand* commands,
+                                                              uint8_t* out_applied, uint32_t count);
 
 #ifdef __cplusplus
 }

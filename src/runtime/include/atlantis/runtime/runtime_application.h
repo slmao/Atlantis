@@ -115,6 +115,24 @@ enum class EntityLifecycleError : std::uint8_t {
 
 [[nodiscard]] const char* toString(EntityLifecycleError error) noexcept;
 
+// Batched FIFO native lifecycle command payload for O(N) owner execution (Spec 0227 R2).
+enum class LifecycleBatchOpKind : std::uint8_t {
+  Spawn = 0,
+  Destroy = 1,
+  SetActive = 2,
+  CheckExists = 3,
+};
+
+struct LifecycleBatchOp {
+  LifecycleBatchOpKind kind = LifecycleBatchOpKind::Spawn;
+  atlantis::asset_system::EntityGuid entity{};
+  std::uint64_t expectedGeneration = 0;
+  atlantis::world::Transform transform{};
+  std::optional<atlantis::asset_system::AssetGuid> meshGuid;
+  std::optional<atlantis::asset_system::AssetGuid> materialGuid;
+  bool active = true;
+};
+
 // Plan 0066 P4 (ADR-0132 D4; J11): where the Viewport overlay's three compiled
 // shader pairs are -- each directory holds <name>.vert.spv and <name>.frag.spv
 // (viewport_overlay, selection_mask, selection_outline). Only paths: the
@@ -392,6 +410,18 @@ class RuntimeApplication {
       std::optional<atlantis::asset_system::AssetGuid> materialGuid = std::nullopt, bool active = true);
   [[nodiscard]] atlantis::Result<std::monostate, EntityLifecycleError> destroyEntity(
       const atlantis::asset_system::EntityGuid& guid, std::uint64_t expectedGeneration = 0);
+  // Owner-side direct bulk transform, state, and FIFO lifecycle batch paths (Spec 0227 R1-R3).
+  [[nodiscard]] atlantis::Result<std::monostate, EntityLifecycleError> getEntityTransformsBatch(
+      std::span<const atlantis::asset_system::EntityGuid> guids,
+      std::span<atlantis::world::access::BulkTransformValue> outTransforms) const;
+  [[nodiscard]] atlantis::Result<std::monostate, EntityLifecycleError> setEntityTransformsBatch(
+      std::span<const atlantis::asset_system::EntityGuid> guids,
+      std::span<const atlantis::world::access::BulkTransformValue> transforms);
+  [[nodiscard]] atlantis::Result<std::monostate, EntityLifecycleError> getEntityStatesBatch(
+      std::span<const atlantis::asset_system::EntityGuid> guids, std::span<std::uint8_t> outFlags,
+      std::span<atlantis::world::access::BulkTransformValue> outTransforms) const;
+  [[nodiscard]] atlantis::Result<std::monostate, EntityLifecycleError> executeLifecycleBatch(
+      std::span<const LifecycleBatchOp> ops, std::span<std::uint8_t> outApplied);
   [[nodiscard]] std::size_t lastDrawItemCount() const noexcept { return lastDrawItemCount_; }
 
   // Skeletal skinning & scene-node animation controls (Spec 0211 R3).

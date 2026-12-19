@@ -80,6 +80,11 @@ struct BakedScene {
   std::optional<ecs::EntityId> activeCamera;
 };
 
+// Owner-side creation batch handed to RuntimeWorldAccess without exposing ECS handles in access headers (Spec 0227 R2).
+struct OwnerEntityBindings {
+  const ecs::EntityGuidMap* created = nullptr;
+};
+
 // The bake: instantiateScene() and one updateTransforms() form the authoring
 // stage -- so every world matrix is bit-identical to the one that solver
 // computes -- then each node becomes an entity and the authoring world is

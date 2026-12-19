@@ -10,7 +10,7 @@ internal static unsafe partial class NativeMethods
 {
     internal const string LibraryName = "atlantis_runtime_capi";
     internal const uint ExpectedAbiMajor = 1u;
-    internal const uint ExpectedAbiMinor = 5u;
+    internal const uint ExpectedAbiMinor = 6u;
 
     private static readonly object s_resolverLock = new();
     private static bool s_resolverRegistered;
@@ -187,4 +187,12 @@ internal static unsafe partial class NativeMethods
 
     [LibraryImport(LibraryName)]
     internal static partial int atlantis_rt_destroy_entity(nint runtime, in NativeGuid guid, ulong expectedGeneration);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_get_entity_states(nint runtime, NativeGuid* guids, byte* outFlags,
+                                                              NativeTransform* outTransforms, uint count);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_execute_lifecycle_batch(nint runtime, NativeLifecycleCommand* commands,
+                                                                    byte* outApplied, uint count);
 }

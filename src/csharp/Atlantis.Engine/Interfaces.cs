@@ -4,6 +4,13 @@ using Atlantis.Gameplay;
 
 namespace Atlantis.Engine;
 
+// Packed bit flags returned by IWorldView.GetEntityStates (Spec 0227 R3).
+public static class EntityStateFlags
+{
+    public const byte Exists = 1;
+    public const byte Active = 2;
+}
+
 public interface IWorldView
 {
     bool Exists(EntityGuid entity);
@@ -23,6 +30,31 @@ public interface IWorldView
         if (entities.Length != transforms.Length)
             throw new ArgumentException("entities and transforms spans must have equal length.");
         for (int i = 0; i < entities.Length; ++i) SetTransform(entities[i], transforms[i]);
+    }
+
+    // Batched existence, active-state, and optional transform query (Spec 0227 R3).
+    void GetEntityStates(ReadOnlySpan<EntityGuid> entities, Span<byte> outFlags, Span<TransformData> outTransforms)
+    {
+        if (entities.Length != outFlags.Length)
+            throw new ArgumentException("entities and outFlags spans must have equal length.");
+        if (!outTransforms.IsEmpty && outTransforms.Length != entities.Length)
+            throw new ArgumentException("outTransforms must be empty or match entities length.");
+        for (int i = 0; i < entities.Length; ++i)
+        {
+            EntityGuid g = entities[i];
+            if (Exists(g))
+            {
+                outFlags[i] = IsActive(g)
+                    ? (byte)(EntityStateFlags.Exists | EntityStateFlags.Active)
+                    : EntityStateFlags.Exists;
+                if (!outTransforms.IsEmpty) outTransforms[i] = GetTransform(g);
+            }
+            else
+            {
+                outFlags[i] = 0;
+                if (!outTransforms.IsEmpty) outTransforms[i] = TransformData.Identity;
+            }
+        }
     }
 
     // Backward-compatible generation and active-state queries (Spec 0219 R3).

@@ -35,12 +35,36 @@ public interface IEntityCommands
     void RemoveComponent<T>(EntityGuid entity) where T : unmanaged;
 }
 
+internal enum LifecycleBatchOpKind : uint
+{
+    Spawn = 0u,
+    Destroy = 1u,
+    SetActive = 2u,
+    CheckExists = 3u,
+}
+
+internal struct LifecycleBatchItem
+{
+    public LifecycleBatchOpKind Kind;
+    public EntityGuid Entity;
+    public ulong ExpectedGeneration;
+    public TransformData Transform;
+    public AssetGuid MeshAsset;
+    public AssetGuid MaterialAsset;
+    public bool HasMesh;
+    public bool HasMaterial;
+    public bool Active;
+}
+
 internal interface IEntityLifecycleBackend
 {
     bool Exists(EntityGuid entity);
     bool TrySpawn(EntityGuid entity, in TransformData transform, AssetGuid? meshAsset, AssetGuid? materialAsset, bool active);
     bool TrySetActive(EntityGuid entity, bool active, ulong expectedGeneration);
     bool TryDestroy(EntityGuid entity, ulong expectedGeneration);
+    bool SupportsBatchLifecycle => false;
+    void ExecuteLifecycleBatch(ReadOnlySpan<LifecycleBatchItem> items, Span<byte> outApplied) =>
+        throw new NotSupportedException();
 }
 
 // Zero-boxing FIFO deferred command queue with zero allocations on steady ticks when empty (Spec 0219 R4).
@@ -49,6 +73,9 @@ internal sealed class EntityCommandBuffer : IEntityCommands
     private readonly List<CommandEntry> _commands = new(16);
     private readonly Dictionary<Type, IComponentCommandQueue> _componentQueues = new();
     private readonly List<IComponentCommandQueue> _componentQueueList = new();
+    private LifecycleBatchItem[] _batchScratch = Array.Empty<LifecycleBatchItem>();
+    private byte[] _appliedScratch = Array.Empty<byte>();
+    private int[] _cmdToBatchIndex = Array.Empty<int>();
     private ulong _nextSpawnSequence = 1UL;
 
     public bool IsEmpty => _commands.Count == 0;
@@ -151,6 +178,11 @@ internal sealed class EntityCommandBuffer : IEntityCommands
         if (count == 0) return;
         try
         {
+            if (backend.SupportsBatchLifecycle)
+            {
+                FlushBatched(backend, components, count);
+                return;
+            }
             for (int i = 0; i < count; ++i)
             {
                 CommandEntry cmd = _commands[i];
@@ -184,6 +216,92 @@ internal sealed class EntityCommandBuffer : IEntityCommands
         finally
         {
             ClearQueued();
+        }
+    }
+
+    // Packs all native lifecycle ops and existence checks into one FIFO C ABI batch (Spec 0227 R2).
+    private void FlushBatched(IEntityLifecycleBackend backend, ComponentStore components, int count)
+    {
+        if (_cmdToBatchIndex.Length < count) _cmdToBatchIndex = new int[Math.Max(count, Math.Max(16, _cmdToBatchIndex.Length * 2))];
+        if (_batchScratch.Length < count)
+        {
+            int next = Math.Max(count, Math.Max(16, _batchScratch.Length * 2));
+            _batchScratch = new LifecycleBatchItem[next];
+            _appliedScratch = new byte[next];
+        }
+
+        int batchCount = 0;
+        for (int i = 0; i < count; ++i)
+        {
+            CommandEntry cmd = _commands[i];
+            switch (cmd.Kind)
+            {
+                case CommandKind.Spawn:
+                    _cmdToBatchIndex[i] = batchCount;
+                    _batchScratch[batchCount++] = new LifecycleBatchItem
+                    {
+                        Kind = LifecycleBatchOpKind.Spawn,
+                        Entity = cmd.Entity,
+                        Transform = cmd.Transform,
+                        MeshAsset = cmd.MeshAsset,
+                        MaterialAsset = cmd.MaterialAsset,
+                        HasMesh = cmd.HasMesh,
+                        HasMaterial = cmd.HasMaterial,
+                        Active = cmd.Active,
+                    };
+                    break;
+                case CommandKind.Destroy:
+                    _cmdToBatchIndex[i] = batchCount;
+                    _batchScratch[batchCount++] = new LifecycleBatchItem
+                    {
+                        Kind = LifecycleBatchOpKind.Destroy,
+                        Entity = cmd.Entity,
+                        ExpectedGeneration = cmd.ExpectedGeneration,
+                    };
+                    break;
+                case CommandKind.SetActive:
+                    _cmdToBatchIndex[i] = batchCount;
+                    _batchScratch[batchCount++] = new LifecycleBatchItem
+                    {
+                        Kind = LifecycleBatchOpKind.SetActive,
+                        Entity = cmd.Entity,
+                        ExpectedGeneration = cmd.ExpectedGeneration,
+                        Active = cmd.Active,
+                    };
+                    break;
+                case CommandKind.SetComponent:
+                    _cmdToBatchIndex[i] = batchCount;
+                    _batchScratch[batchCount++] = new LifecycleBatchItem
+                    {
+                        Kind = LifecycleBatchOpKind.CheckExists,
+                        Entity = cmd.Entity,
+                    };
+                    break;
+                default:
+                    _cmdToBatchIndex[i] = -1;
+                    break;
+            }
+        }
+
+        if (batchCount > 0)
+            backend.ExecuteLifecycleBatch(_batchScratch.AsSpan(0, batchCount), _appliedScratch.AsSpan(0, batchCount));
+
+        for (int i = 0; i < count; ++i)
+        {
+            CommandEntry cmd = _commands[i];
+            int bIdx = _cmdToBatchIndex[i];
+            if (cmd.Kind == CommandKind.Destroy)
+            {
+                if (bIdx >= 0 && _appliedScratch[bIdx] != 0) components.RemoveAll(cmd.Entity);
+            }
+            else if (cmd.Kind == CommandKind.SetComponent)
+            {
+                if (bIdx >= 0 && _appliedScratch[bIdx] != 0) cmd.ComponentQueue!.ApplySet(cmd.ComponentIndex, cmd.Entity, components);
+            }
+            else if (cmd.Kind == CommandKind.RemoveComponent)
+            {
+                cmd.ComponentQueue!.ApplyRemove(cmd.Entity, components);
+            }
         }
     }
 
@@ -346,6 +464,30 @@ public sealed class HeadlessWorldView : IWorldView, IEntityLifecycleBackend
             return;
         }
         _entities[entity] = new EntityState(transform, _nextGeneration++, true, null, null, false);
+    }
+
+    public void GetEntityStates(ReadOnlySpan<EntityGuid> entities, Span<byte> outFlags, Span<TransformData> outTransforms)
+    {
+        if (entities.Length != outFlags.Length)
+            throw new ArgumentException("entities and outFlags spans must have equal length.");
+        bool wantTransforms = !outTransforms.IsEmpty;
+        if (wantTransforms && outTransforms.Length != entities.Length)
+            throw new ArgumentException("outTransforms must be empty or match entities length.");
+        for (int i = 0; i < entities.Length; ++i)
+        {
+            if (_entities.TryGetValue(entities[i], out EntityState st))
+            {
+                outFlags[i] = st.Active
+                    ? (byte)(EntityStateFlags.Exists | EntityStateFlags.Active)
+                    : EntityStateFlags.Exists;
+                if (wantTransforms) outTransforms[i] = st.Transform;
+            }
+            else
+            {
+                outFlags[i] = 0;
+                if (wantTransforms) outTransforms[i] = TransformData.Identity;
+            }
+        }
     }
 
     public bool TryGetRenderableAssets(EntityGuid entity, out AssetGuid? meshAsset, out AssetGuid? materialAsset)

@@ -146,9 +146,9 @@ flowchart TD
 
 18. **[Spec 0226](specs/0226-m4-external-timed-racing-validation.md) (M4-7, Merged)** — Standalone second-genre `TimedRacing` sample strictly on frozen public SDK (`src/` untouched), [sdk-quickstart.md](sdk-quickstart.md), `50.34 s` relocated-SDK walkthrough, zero-SDK published ship parity (`VVL=0`, `0` GC), and M5 friction log, completing **M4 (Phase 01)**.
 
-19. **[Spec 0227](specs/0227-m5-batched-native-boundary-and-streaming-sidecar.md) (M5-1, Proposed)** — O(1) `RuntimeWorldAccess` hash index & owner direct bulk transforms, additive C ABI v1.6 FIFO lifecycle batch (`ecs::createEntities`) & batched `get_entity_states`, and single-pass streaming `Utf8JsonReader` sidecar decoding addressing M4-6/M4-7 bottlenecks.
+19. **[Spec 0227](specs/0227-m5-batched-native-boundary-and-streaming-sidecar.md) (M5-1, Implementing)** — O(1) `RuntimeWorldAccess` hash index & owner direct bulk transforms (`live_batch_transform_10k` `166.1 -> 1.25 ms/f`), additive C ABI v1.6 FIFO lifecycle batch (`live_spawn_destroy_1k` `1,923 -> 0.94 ms/f`) & batched `get_entity_states` (`TimedRacing` `boundaryMs` `21.6 -> 5.18 ms`), and single-pass streaming `Utf8JsonReader` sidecar decoding (`scene_components_10k` `186.6 ms / 114.6 MB -> 27.4 ms / 16.3 MB`, `0` GCs).
 
-Next up for **M5**: [Spec 0227](specs/0227-m5-batched-native-boundary-and-streaming-sidecar.md) (M5-1) → M5-2 (`Query`/`IGameSystem`/zero-alloc `EventBus`) → M5-3 (`EntityBehaviour` & Gameplay Profiler) → M5-4 (Animation State Machine & Async Asset Loading) → M5-5 (SDK polish & Phase 02 readiness) → M5-6 (Android C# Host & APK).
+Next up for **M5**: M5-2 (`Query`/`IGameSystem`/zero-alloc `EventBus`) → M5-3 (`EntityBehaviour` & Gameplay Profiler) → M5-4 (Animation State Machine & Async Asset Loading) → M5-5 (SDK polish & Phase 02 readiness) → M5-6 (Android C# Host & APK).
 
 ---
 

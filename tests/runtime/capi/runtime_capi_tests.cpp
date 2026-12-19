@@ -106,6 +106,11 @@ TEST_CASE("C11 header conformance and ABI validation errors", "[runtime_capi]") 
   CHECK(atlantis_rt_set_entity_active(nullptr, &sampleGuid, 0u, 0u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
   CHECK(atlantis_rt_spawn_entity(nullptr, &spawnDesc, &gen) == ATLANTIS_RESULT_INVALID_ARGUMENT);
   CHECK(atlantis_rt_destroy_entity(nullptr, &sampleGuid, 0u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  uint8_t stateFlag = 0u;
+  AtlantisLifecycleCommand lcCmd{};
+  lcCmd.struct_size = sizeof(AtlantisLifecycleCommand);
+  CHECK(atlantis_rt_get_entity_states(nullptr, &sampleGuid, &stateFlag, nullptr, 1u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_execute_lifecycle_batch(nullptr, &lcCmd, &stateFlag, 1u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
 }
 
 TEST_CASE("live Vulkan runtime lifecycle, atomic Transform+WorldMatrix, input, remote, and thread guard",
@@ -837,6 +842,60 @@ TEST_CASE("live Vulkan runtime C ABI v1.5 entity lifecycle, active state, and ge
   CHECK(active == 1u);
   CHECK(atlantis_rt_set_entity_active(rt, &existingEntity, 0u, initialGen) == ATLANTIS_RESULT_REFUSED);
   REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+
+  // Spec 0227 R2/R3: v1.6 batched FIFO lifecycle (Spawn -> CheckExists -> SetActive -> Destroy -> Re-Spawn) & state query.
+  const AtlantisGuid batchSpawnA = makeGuid("22700000-0000-4000-8000-000000000001");
+  const AtlantisGuid batchSpawnB = makeGuid("22700000-0000-4000-8000-000000000002");
+  AtlantisTransform batchTr{};
+  batchTr.struct_size = sizeof(AtlantisTransform);
+  batchTr.position[0] = 3.0f;
+  batchTr.position[1] = 1.5f;
+  batchTr.position[2] = -2.0f;
+  batchTr.scale[0] = 1.0f;
+  batchTr.scale[1] = 1.0f;
+  batchTr.scale[2] = 1.0f;
+
+  AtlantisLifecycleCommand batchOps[7]{};
+  for (auto& op : batchOps) op.struct_size = sizeof(AtlantisLifecycleCommand);
+  batchOps[0].kind = ATLANTIS_LIFECYCLE_SPAWN;
+  batchOps[0].entity_guid = batchSpawnA;
+  batchOps[0].transform = batchTr;
+  batchOps[0].active = 1u;
+  batchOps[1].kind = ATLANTIS_LIFECYCLE_SPAWN;
+  batchOps[1].entity_guid = batchSpawnB;
+  batchOps[1].transform = batchTr;
+  batchOps[1].active = 0u;
+  batchOps[2].kind = ATLANTIS_LIFECYCLE_CHECK_EXISTS;
+  batchOps[2].entity_guid = batchSpawnA;
+  batchOps[3].kind = ATLANTIS_LIFECYCLE_DESTROY;
+  batchOps[3].entity_guid = batchSpawnA;
+  batchOps[4].kind = ATLANTIS_LIFECYCLE_CHECK_EXISTS;
+  batchOps[4].entity_guid = batchSpawnA;
+  batchOps[5].kind = ATLANTIS_LIFECYCLE_DESTROY;
+  batchOps[5].entity_guid = activeCam;  // protected active camera must be refused
+  batchOps[6].kind = ATLANTIS_LIFECYCLE_SET_ACTIVE;
+  batchOps[6].entity_guid = batchSpawnB;
+  batchOps[6].active = 1u;
+
+  uint8_t applied[7]{};
+  REQUIRE(atlantis_rt_execute_lifecycle_batch(rt, batchOps, applied, 7u) == ATLANTIS_RESULT_OK);
+  CHECK(applied[0] == 1u);
+  CHECK(applied[1] == 1u);
+  CHECK(applied[2] == 1u);
+  CHECK(applied[3] == 1u);
+  CHECK(applied[4] == 0u);
+  CHECK(applied[5] == 0u);
+  CHECK(applied[6] == 1u);
+
+  const AtlantisGuid stateGuids[3] = {batchSpawnA, batchSpawnB, existingEntity};
+  uint8_t stateFlags[3]{};
+  AtlantisTransform stateTrs[3]{};
+  for (auto& t : stateTrs) t.struct_size = sizeof(AtlantisTransform);
+  REQUIRE(atlantis_rt_get_entity_states(rt, stateGuids, stateFlags, stateTrs, 3u) == ATLANTIS_RESULT_OK);
+  CHECK(stateFlags[0] == 0u);
+  CHECK(stateFlags[1] == (ATLANTIS_ENTITY_STATE_EXISTS | ATLANTIS_ENTITY_STATE_ACTIVE));
+  CHECK(stateTrs[1].position[0] == Catch::Approx(3.0f).margin(1e-5f));
+  CHECK(stateFlags[2] == (ATLANTIS_ENTITY_STATE_EXISTS | ATLANTIS_ENTITY_STATE_ACTIVE));
 
   REQUIRE(atlantis_rt_request_close(rt) == ATLANTIS_RESULT_OK);
   REQUIRE(atlantis_rt_shutdown(rt) == ATLANTIS_RESULT_OK);

@@ -3007,11 +3007,38 @@ internal static class Program
         world.SeedEntity(ePlat, new TransformData(new Vector3(0.0f, -0.5f, 0.0f), Vector3.Zero, new Vector3(4.0f, 1.0f, 4.0f)));
         world.SeedEntity(eTrig, new TransformData(new Vector3(0.0f, 0.0f, 0.0f), Vector3.Zero, Vector3.One));
 
+        // Verify Spec 0227 R3 batched GetEntityStates path (<= 2 calls, zero per-entity Exists/IsActive).
+        var countingWorld = new CountingPhysicsWorldView(world);
+        var batchPhysics = new PhysicsWorld();
+        batchPhysics.SyncFromScene(countingWorld, store);
+        Assert(countingWorld.GetEntityStatesCalls == 2 && countingWorld.SingleProbeCalls == 0,
+            $"Spec 0227 R3 expected 2 batched GetEntityStates calls and 0 single probes, got batch={countingWorld.GetEntityStatesCalls} single={countingWorld.SingleProbeCalls}");
+
         var probeWriter = new InputReplayWriter(sceneId, 1.0f / 60.0f);
         for (ulong t = 0; t < 6; ++t) probeWriter.RecordTick(t, InputSnapshot.Empty);
         var probeMod = new ScenePhysicsLifecycleProbeModule(ePlat, eTrig);
         ReplayRunner.RunHeadless(probeMod, world, probeWriter.Build(), new InputActionMap(), components: store);
         Assert(probeMod.PassedAllChecks, "ScenePhysicsLifecycleProbeModule did not complete all checks");
+    }
+
+    private sealed class CountingPhysicsWorldView : IWorldView
+    {
+        private readonly IWorldView _inner;
+        public int GetEntityStatesCalls;
+        public int SingleProbeCalls;
+
+        public CountingPhysicsWorldView(IWorldView inner) => _inner = inner;
+        public bool Exists(EntityGuid entity) { SingleProbeCalls++; return _inner.Exists(entity); }
+        public bool IsActive(EntityGuid entity) { SingleProbeCalls++; return _inner.IsActive(entity); }
+        public TransformData GetTransform(EntityGuid entity) { SingleProbeCalls++; return _inner.GetTransform(entity); }
+        public void SetTransform(EntityGuid entity, TransformData transform) => _inner.SetTransform(entity, transform);
+        public void GetTransforms(ReadOnlySpan<EntityGuid> entities, Span<TransformData> transforms) => _inner.GetTransforms(entities, transforms);
+        public void SetTransforms(ReadOnlySpan<EntityGuid> entities, ReadOnlySpan<TransformData> transforms) => _inner.SetTransforms(entities, transforms);
+        public void GetEntityStates(ReadOnlySpan<EntityGuid> entities, Span<byte> flags, Span<TransformData> transforms)
+        {
+            GetEntityStatesCalls++;
+            _inner.GetEntityStates(entities, flags, transforms);
+        }
     }
 
     private sealed class ScenePhysicsLifecycleProbeModule : IGameModule
@@ -3256,6 +3283,18 @@ internal static class Program
                ak.I64 == long.MinValue && ak.U64 == ulong.MaxValue && ak.RefEntity == e2 && ak.RefAsset == assetRef &&
                ak.Mode == SampleComponentMode.Locked, "T02 AllKindsComponent boundary values mismatch");
 
+        // Spec 0227 R4: direct streaming PrepareFromUtf8 matches ParseAndValidate + PrepareFromDocument on shuffled input.
+        PreparedSceneComponents directPrep = SceneComponents.PrepareFromUtf8(
+            Encoding.UTF8.GetBytes(shuffledJson), "gameplay/scenes/a.components.json", sceneAEntities, binders, sceneA);
+        Assert(directPrep.IsOk && directPrep.EntityCount == 2 && directPrep.ComponentCount == 3,
+            $"PrepareFromUtf8 failed: {string.Join("; ", directPrep.Diagnostics)}");
+        var directStore = new ComponentStore();
+        directPrep.CommitTo(directStore);
+        Assert(directStore.TryGet(e1, out CheckpointConfig dc1) && dc1.Index == c1.Index && dc1.RespawnOffset == c1.RespawnOffset &&
+               directStore.TryGet(e2, out CheckpointConfig dc2) && dc2.Index == c2.Index && dc2.RespawnOffset == c2.RespawnOffset &&
+               directStore.TryGet(e1, out AllKindsComponent dak) && dak.U64 == ak.U64 && dak.RefEntity == ak.RefEntity && dak.RefAsset == ak.RefAsset,
+            "PrepareFromUtf8 bound values diverged from PrepareFromDocument");
+
         // T05 entity reference collection.
         var refs = SceneComponents.CollectEntityReferences(okRes.Document!, "gameplay/scenes/a.components.json");
         Assert(refs.Count == 1 && refs[0].OwnerEntity == e1 && refs[0].FieldName == "RefEntity" && refs[0].TargetEntity == e2, "T05 entity ref mismatch");
@@ -3317,6 +3356,12 @@ internal static class Program
         ExpectCode("short-vec3", $"{{\"schema\":\"atlantis.scene_components/1\",\"scene\":\"{sceneA}\",\"entities\":[{{\"entity\":\"{e1}\",\"components\":[{{\"type\":\"RuinsAdventure.GameLogic.CheckpointConfig\",\"fields\":{{\"Index\":0,\"RespawnOffset\":[1,2]}}}}]}}]}}", "GSC005", "RespawnOffset");
         ExpectCode("nonfinite-float", $"{{\"schema\":\"atlantis.scene_components/1\",\"scene\":\"{sceneA}\",\"entities\":[{{\"entity\":\"{e1}\",\"components\":[{{\"type\":\"RuinsAdventure.GameLogic.CheckpointConfig\",\"fields\":{{\"Index\":0,\"RespawnOffset\":[1e40,0,0]}}}}]}}]}}", "GSC005", "RespawnOffset");
         ExpectCode("cross-scene-ref", shuffledJson.Replace($"\"RefEntity\": \"{e2}\"", $"\"RefEntity\": \"{eOutside}\""), "GSC002", "RefEntity");
+        ExpectCode("dup-key-in-skipped-unknown", $"{{\"schema\":\"atlantis.scene_components/1\",\"scene\":\"{sceneA}\",\"extra\":{{\"k\":1,\"k\":2}},\"entities\":[]}}", "GSC001", "/extra/k");
+        PreparedSceneComponents directFail = SceneComponents.PrepareFromUtf8(
+            Encoding.UTF8.GetBytes($"{{\"schema\":\"atlantis.scene_components/1\",\"scene\":\"{sceneA}\",\"entities\":[{{\"entity\":\"{e1}\",\"components\":[{{\"type\":\"RuinsAdventure.GameLogic.CheckpointConfig\",\"fields\":{{\"Index\":0}}}}]}}]}}"),
+            "bad.json", sceneAEntities, binders, sceneA);
+        Assert(!directFail.IsOk && directFail.Diagnostics.Count > 0 && directFail.Diagnostics[0].Code == "GSC005",
+            "PrepareFromUtf8 must fail atomically with GSC005 on missing field");
 
         // T01, T07, T08, T09, T10, T14 lifecycle tests via ReplayRunner.
         string tmpRoot = Path.Combine(Path.GetTempPath(), $"atlantis_sc_matrix_{Environment.ProcessId}_{Guid.NewGuid():N}");
