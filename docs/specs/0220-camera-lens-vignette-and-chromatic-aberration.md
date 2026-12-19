@@ -1,11 +1,11 @@
 # Spec 0220 — Camera Lens Vignette and Chromatic Aberration
 
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Antigravity
 - **Created:** 2026-12-19
 - **Related Plan(s):** [Plan 0220](../plans/0220-camera-lens-vignette-and-chromatic-aberration.md)
-- **Approval:** Pending joint human review
-- **Related ADR(s):** [ADR 0261](../adr/0261-camera-lens-post-effects-in-output-transform.md), Proposed
+- **Approval:** Approved via joint human review (Design [PR #612](https://github.com/slmao/Atlantis/pull/612) merged as `95ed4511`)
+- **Related ADR(s):** [ADR 0261](../adr/0261-camera-lens-post-effects-in-output-transform.md), Accepted
 
 ## Summary
 
