@@ -139,6 +139,17 @@ struct LookLutOutput {
   float strength;
 };
 
+struct LensOutput {
+  float vignetteIntensity = 0.0f;
+  float vignetteSmoothness = 0.2f;
+  float vignetteRoundness = 1.0f;
+  bool vignetteRounded = false;
+  float chromaticAberrationIntensity = 0.0f;
+  [[nodiscard]] bool active() const noexcept {
+    return vignetteIntensity > 0.0f || chromaticAberrationIntensity > 0.0f;
+  }
+};
+
 struct ShadowGradeOutput {
   rhi::Pipeline* pipeline;
   float strength;
@@ -198,6 +209,7 @@ struct FrameRenderParams {
   const LookLutOutput* lookLut = nullptr;
   const DepthOfFieldInput* depthOfField = nullptr;
   const DeferredFrameInput* deferred = nullptr;
+  const LensOutput* lens = nullptr;
   // ADR 0234. Only the primary clear/sky changes. Preserve lighting and secondary views.
   bool blackSkyBackground = false;
   // Opaque-only Forward draw (used by the ADR 0222 opaque probe comparison).

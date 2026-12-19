@@ -520,6 +520,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   const LookLutOutput* lookLut = params.lookLut;
   const DepthOfFieldInput* depthOfField = params.depthOfField;
   const DeferredFrameInput* opaqueProbe = params.deferred;
+  const LensOutput* lens = params.lens;
   const bool blackSkyBackground = params.blackSkyBackground;
   const bool opaqueOnly = params.opaqueOnly;
   ATL_PROFILE_SCOPE("Renderer");
@@ -1129,28 +1130,55 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     builder.reads(outputTransformPass, table, rhi::ResourceState::ShaderRead);
   }
   builder.writes(outputTransformPass, finalColorResource, atlantis::rhi::ResourceState::ColorAttachmentOutput);
+  const auto colorExtent = colorTarget.extent();
+  const bool lensActive = lens != nullptr && lens->active();
+  const std::array<float, 7> lensPayload =
+      lensActive
+          ? std::array<float, 7>{
+                lens->vignetteIntensity * 3.0f,
+                lens->vignetteSmoothness * 5.0f,
+                (1.0f - lens->vignetteRoundness) * 6.0f + lens->vignetteRoundness,
+                lens->vignetteRounded ? 1.0f : 0.0f,
+                lens->chromaticAberrationIntensity * 0.05f,
+                static_cast<float>(colorExtent.width),
+                static_cast<float>(colorExtent.height),
+            }
+          : std::array<float, 7>{0.0f, 1.0f, 1.0f, 0.0f, 0.0f, static_cast<float>(colorExtent.width),
+                                 static_cast<float>(colorExtent.height)};
   builder.setExecute(outputTransformPass, [postColor, &fullscreenTriangleVertexBuffer,
                                             &fullscreenTriangleIndexBuffer, &outputTransformPipeline,
-                                            &outputTransformSampler, exposureMultiplier, bloom, bloomOn, shadowGrade, lookLut](
+                                            &outputTransformSampler, exposureMultiplier, bloom, bloomOn, shadowGrade,
+                                            lookLut, lensPayload](
                                                atlantis::rhi::CommandList& cmd) {
     if (lookLut) {
       cmd.bindPipeline(lookLut->pipeline);
-      const std::array payload{
+      const std::array<float, 12> payload{
           exposureMultiplier,
           shadowGrade ? shadowGrade->strength : 0.0f,
           shadowGrade ? shadowGrade->lower : 0.0f,
           shadowGrade ? shadowGrade->upper : 0.0f,
           lookLut->strength,
+          lensPayload[0], lensPayload[1], lensPayload[2], lensPayload[3],
+          lensPayload[4], lensPayload[5], lensPayload[6],
       };
       cmd.pushConstant(payload.data(), sizeof(payload));
       cmd.bindTexture(1, lookLut->texture, outputTransformSampler);
     } else if (shadowGrade) {
       cmd.bindPipeline(*shadowGrade->pipeline);
-      const std::array payload{exposureMultiplier, shadowGrade->strength, shadowGrade->lower, shadowGrade->upper};
+      const std::array<float, 11> payload{
+          exposureMultiplier,
+          shadowGrade->strength, shadowGrade->lower, shadowGrade->upper,
+          lensPayload[0], lensPayload[1], lensPayload[2], lensPayload[3],
+          lensPayload[4], lensPayload[5], lensPayload[6],
+      };
       cmd.pushConstant(payload.data(), sizeof(payload));
     } else {
       cmd.bindPipeline(outputTransformPipeline);
-      const ExposurePushConstants payload{exposureMultiplier};
+      const ExposurePushConstants payload{
+          exposureMultiplier,
+          lensPayload[0], lensPayload[1], lensPayload[2], lensPayload[3],
+          lensPayload[4], lensPayload[5], lensPayload[6],
+      };
       cmd.pushConstant(&payload, sizeof(payload));
     }
     cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);

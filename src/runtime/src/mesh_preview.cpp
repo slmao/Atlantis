@@ -319,7 +319,7 @@ PreviewPngExecution renderPreviewPng(rhi::Device& device, const BootstrapConfig&
   r.shadowPipeline = std::move(shadowPipeline.value());
   auto outputParams = outputShader->parameters();
   outputParams.colorFormat = rhi::Format::Rgba8Unorm;
-  outputParams.pushConstantSizeBytes = sizeof(float);
+  outputParams.pushConstantSizeBytes = 32U;
   outputParams.sampledTextureBindingCount = 1;
   outputParams.hasCameraUniformBinding = false;
   outputParams.hasDepthAttachment = false;

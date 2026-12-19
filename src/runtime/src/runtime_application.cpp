@@ -1452,6 +1452,9 @@ renderer::ViewEffectsSettings RuntimeApplication::toRendererEffects(
       .lookLutStrength = camera.lookLutStrength,
       .lookLutTexture = lookLutTexture,
       .blackSkyBackground = blackSkyBackground,
+      .lens = {camera.lens.vignetteIntensity, camera.lens.vignetteSmoothness, camera.lens.vignetteRoundness,
+               camera.lens.vignetteRounded == world::VignetteRoundedSwitch::On,
+               camera.lens.chromaticAberrationIntensity},
   };
 }
 
@@ -1574,7 +1577,7 @@ std::optional<renderer::LookLutOutput> RuntimeApplication::prepareLookLutOutput(
   const auto* texture = resolveLookLutTexture(camera);
   if (!texture || !renderPipeline_) return std::nullopt;
   return renderPipeline_->prepareLookLutOutput(format, *texture, camera.lookLutStrength,
-                                               camera.shadowGrade.active());
+                                               camera.shadowGrade.active(), camera.lens.active());
 }
 
 void RuntimeApplication::applyPendingWorldCommands() {

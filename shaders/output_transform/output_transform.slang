@@ -4,7 +4,9 @@
 // - constant_id(0) kEncodeSrgb selects manual piecewise sRGB encode (for *_Unorm
 //   targets) vs linear pass-through (for hardware-encoded *_Srgb targets).
 // - constant_id(1) kApplyShadowGrade (under ATLANTIS_LOOK_LUT) toggles shadow
-//   grading inside the unified 20-byte LUT output variant.
+//   grading inside the unified 48-byte LUT output variant.
+// - constant_id(2) kApplyLens toggles linear-HDR chromatic aberration and
+//   procedural vignette before exposure, tone mapping, and look LUT (Spec 0220).
 
 #ifndef ATLANTIS_OUTPUT_ENCODE_SRGB_DEFAULT
 #define ATLANTIS_OUTPUT_ENCODE_SRGB_DEFAULT 0
@@ -15,6 +17,8 @@
 #if defined(ATLANTIS_LOOK_LUT)
 [[vk::constant_id(1)]] const bool kApplyShadowGrade = false;
 #endif
+
+[[vk::constant_id(2)]] const bool kApplyLens = false;
 
 struct Varying {
     float4 position : SV_Position;
@@ -46,6 +50,13 @@ struct ExposurePushConstants {
 #if defined(ATLANTIS_LOOK_LUT)
     float lookLutStrength;
 #endif
+    float vignetteK;
+    float vignetteSmoothnessExp;
+    float vignetteRoundnessExp;
+    float vignetteRounded;
+    float caAmount;
+    float screenWidth;
+    float screenHeight;
 };
 [[vk::push_constant]]
 ConstantBuffer<ExposurePushConstants> exposurePushConstants;
@@ -58,10 +69,42 @@ Varying vertexMain(VertexInput input) {
     return output;
 }
 
+float3 sampleChromaticAberration(float2 uv, float caAmount, float2 screenSize) {
+    float2 coords = 2.0 * uv - 1.0;
+    float2 diff = -coords * dot(coords, coords) * caAmount;
+    int samples = clamp(int(length(screenSize * diff * 0.5)), 3, 6);
+    float3 sum = float3(0.0, 0.0, 0.0);
+    float3 filterSum = float3(0.0, 0.0, 0.0);
+    for (int i = 0; i < samples; ++i) {
+        float t = (float(i) + 0.5) / float(samples);
+        float p = clamp(t * 3.0 - 0.5, 0.0, 2.0);
+        float3 filter = float3(saturate(1.0 - p), saturate(1.0 - abs(p - 1.0)), saturate(p - 1.0));
+        float2 pos = uv + diff * (float(i) / float(samples));
+        float3 s = max(hdrColorSampler.SampleLevel(pos, 0.0).rgb, float3(0.0, 0.0, 0.0));
+        sum += s * filter;
+        filterSum += filter;
+    }
+    return sum / max(filterSum, float3(1e-8, 1e-8, 1e-8));
+}
+
 [shader("fragment")]
 float4 fragmentMain(Varying input) : SV_Target {
     float4 hdrColor = hdrColorSampler.Sample(input.uv);
     float3 linearColor = max(hdrColor.rgb, float3(0.0, 0.0, 0.0));
+    if (kApplyLens) {
+        float2 screenSize = float2(exposurePushConstants.screenWidth, exposurePushConstants.screenHeight);
+        if (exposurePushConstants.caAmount > 0.0) {
+            linearColor = sampleChromaticAberration(input.uv, exposurePushConstants.caAmount, screenSize);
+        }
+        if (exposurePushConstants.vignetteK > 0.0) {
+            float aspect = screenSize.x / max(screenSize.y, 1.0);
+            float2 d = abs(input.uv - float2(0.5, 0.5)) * exposurePushConstants.vignetteK;
+            d.x *= lerp(1.0, aspect, exposurePushConstants.vignetteRounded);
+            d = pow(saturate(d), exposurePushConstants.vignetteRoundnessExp);
+            float vfactor = pow(saturate(1.0 - dot(d, d)), exposurePushConstants.vignetteSmoothnessExp);
+            linearColor *= vfactor;
+        }
+    }
     float3 exposedColor = linearColor * exposurePushConstants.exposureMultiplier;
     float3 tonemapped = exposedColor / (float3(1.0, 1.0, 1.0) + exposedColor);
 #if defined(ATLANTIS_LOOK_LUT)

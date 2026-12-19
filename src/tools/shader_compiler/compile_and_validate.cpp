@@ -396,14 +396,16 @@ void logDiagnostics(const std::string& toolLabel, const std::string& diagnostics
     // expected stays empty -- the sky's own fullscreen triangle needs no
     // per-draw transform either (Plan 0026 Milestone 4).
   } else if (expectedContract == "output-transform-unorm" || expectedContract == "output-transform-srgb") {
-    expected = {PushConstantRange{.offsetBytes = 0, .sizeBytes = 4, .stage = ShaderStage::Vertex}};
+    expected = {PushConstantRange{.offsetBytes = 0, .sizeBytes = 32, .stage = ShaderStage::Vertex}};
   } else if (expectedContract == "look_lut" || expectedContract == "shadow_look_lut") {
-    const std::uint32_t size = expectedContract == "look_lut" ? 8 : 20;
+    const std::uint32_t size = expectedContract == "look_lut" ? 36 : 48;
     expected = {PushConstantRange{.offsetBytes = 0, .sizeBytes = size, .stage = ShaderStage::Vertex}};
   } else if (expectedContract == "shadow-grade-output" || expectedContract == "bloom-downsample" ||
              expectedContract == "bloom-upsample" || expectedContract == "bloom-composite") {
     // Plan 0044 Milestone 1: renderer::Bloom*PushConstants, 16 bytes each.
-    expected = {PushConstantRange{.offsetBytes = 0, .sizeBytes = 16, .stage = ShaderStage::Vertex}};
+    // Spec 0220: shadow-grade-output appends 28-byte lens params (16 -> 44).
+    const std::uint32_t size = expectedContract == "shadow-grade-output" ? 44U : 16U;
+    expected = {PushConstantRange{.offsetBytes = 0, .sizeBytes = size, .stage = ShaderStage::Vertex}};
   } else if (expectedContract == "taa_resolve") {
     expected = {PushConstantRange{.offsetBytes = 0, .sizeBytes = 112, .stage = ShaderStage::Vertex}};
   } else if (expectedContract == "ssgi_trace" || expectedContract == "ssgi_compose") {
@@ -755,7 +757,7 @@ int compileAndValidate(const CompileAndValidateRequest& request) {
       validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 128);
     } else if (validationOk &&
                (layoutContract == "output-transform-unorm" || layoutContract == "output-transform-srgb")) {
-      validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 4);
+      validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 32);
     } else if (validationOk && layoutContract == "taa_resolve") {
       validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 112);
     } else if (validationOk && (layoutContract == "ssgi_trace" || layoutContract == "ssgi_compose")) {
@@ -766,9 +768,9 @@ int compileAndValidate(const CompileAndValidateRequest& request) {
       validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 32);
     } else if (validationOk && (layoutContract == "look_lut" || layoutContract == "shadow_look_lut")) {
       validationOk =
-          validatePushConstantsForFragmentStage(fragmentResult->metadata, layoutContract == "look_lut" ? 8 : 20);
+          validatePushConstantsForFragmentStage(fragmentResult->metadata, layoutContract == "look_lut" ? 36 : 48);
     } else if (validationOk && layoutContract == "shadow-grade-output") {
-      validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 16);
+      validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 44);
     } else if (validationOk && layoutContract == "editor-ui") {
       validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 16);
     } else if (validationOk && layoutContract == "selection-outline") {
