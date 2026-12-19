@@ -14,6 +14,7 @@ using Atlantis.Gameplay.Remote;
 using BlankProject.GameLogic;
 using RuinsAdventure.GameLogic;
 using RuinsPrototype.GameLogic;
+using TimedRacing.GameLogic;
 
 namespace Atlantis.Engine.Tests;
 
@@ -170,6 +171,18 @@ internal static class Program
                     break;
                 case "ruins-adventure-live-platform-shift":
                     TestRuinsAdventureLivePlatformShiftChild(opts);
+                    break;
+                case "generate-timed-racing-replays":
+                    GenerateTimedRacingReplays(opts);
+                    break;
+                case "timed-racing-headless":
+                    TestTimedRacingHeadless(opts);
+                    break;
+                case "timed-racing-live":
+                    TestTimedRacingLive(opts);
+                    break;
+                case "timed-racing-live-tuned":
+                    TestTimedRacingLiveTunedChild(opts);
                     break;
                 case "live-clean":
                     TestLiveHostCleanRun(opts);
@@ -3865,5 +3878,472 @@ internal static class Program
         }
 
         public void OnShutdown(IGameContext context) { }
+    }
+
+    // Spec 0226 R1/R3: standalone TimedRacing headless world, manifest staging, replay generation, and headless/live parity suites.
+    private static HeadlessWorldView CreateTimedRacingWorld(string sampleDir)
+    {
+        var w = new HeadlessWorldView();
+        string circuitScene = Path.Combine(sampleDir, "assets", "scenes", "circuit.scene.txt");
+        foreach (SceneManifestEntityEntry e in ParseSceneTextEntities(circuitScene))
+            w.SeedEntity(e.Guid, e.InitialTransform, isActiveCamera: e.Guid == TimedRacingLevel.CameraEntity);
+        return w;
+    }
+
+    private static (SceneComponentsManifest Manifest, string RootDir, string ManifestPath) StageTimedRacingManifest(
+        string sampleDir, string targetRootDir, string? circuitSidecarOverrideJson = null)
+    {
+        var binders = Atlantis.Generated.AtlantisGeneratedComponents.CreateBinderRegistry();
+        string titleScene = Path.Combine(sampleDir, "assets", "scenes", "title.scene.txt");
+        string circuitScene = Path.Combine(sampleDir, "assets", "scenes", "circuit.scene.txt");
+        string srcSidecar = Path.Combine(sampleDir, "gameplay", "scenes", "22600000-0000-4000-8000-000000000002.components.json");
+        string sidecarText = circuitSidecarOverrideJson ?? File.ReadAllText(srcSidecar, Encoding.UTF8);
+
+        List<SceneManifestEntityEntry> titleEnts = ParseSceneTextEntities(titleScene);
+        List<SceneManifestEntityEntry> circuitEnts = ParseSceneTextEntities(circuitScene);
+
+        string relSidecar = "gameplay/scenes/22600000-0000-4000-8000-000000000002.components.json";
+        string dstSidecar = Path.Combine(targetRootDir, "gameplay", "scenes", "22600000-0000-4000-8000-000000000002.components.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(dstSidecar)!);
+        byte[] sidecarBytes = Encoding.UTF8.GetBytes(sidecarText);
+        File.WriteAllBytes(dstSidecar, sidecarBytes);
+        string sidecarHash = SceneComponents.ComputeSha256Hex(sidecarBytes);
+
+        var usedTypes = new[]
+        {
+            BuiltInComponents.BoxColliderTypeName,
+            BuiltInComponents.TriggerBoxTypeName,
+            "TimedRacing.GameLogic.RaceGateConfig",
+            "TimedRacing.GameLogic.RacerTuningConfig",
+        };
+        Assert(binders.TryComputeSchemaSignature(usedTypes, out string sig, out _), "failed to compute TimedRacing schema signature");
+
+        var manifest = new SceneComponentsManifest(
+            SceneComponentsManifest.SchemaId,
+            sig,
+            usedTypes,
+            new[]
+            {
+                new SceneComponentsManifestScene(TimedRacingLevel.TitleSceneGuid, null, null, titleEnts),
+                new SceneComponentsManifestScene(TimedRacingLevel.CircuitSceneGuid, relSidecar, sidecarHash, circuitEnts),
+            });
+
+        string manifestPath = Path.Combine(targetRootDir, "cooked", "scene_components_manifest.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(manifestPath)!);
+        File.WriteAllText(manifestPath, SceneComponents.WriteManifestJson(manifest), new UTF8Encoding(false));
+        return (manifest, targetRootDir, manifestPath);
+    }
+
+    private static InputReplay RecordScriptedTimedRacingRun(
+        string sampleDir,
+        MemorySaveStore saves,
+        Func<TimedRacingModule, ulong, InputSnapshot?> decideInput,
+        ulong maxTicks = 2400)
+    {
+        const float dt = 1.0f / 60.0f;
+        string tmpStage = Path.Combine(Path.GetTempPath(), $"atlantis_race_rec_{Environment.ProcessId}_{Guid.NewGuid():N}");
+        try
+        {
+            var (manifest, rootDir, _) = StageTimedRacingManifest(sampleDir, tmpStage);
+            var binders = Atlantis.Generated.AtlantisGeneratedComponents.CreateBinderRegistry();
+            var world = CreateTimedRacingWorld(sampleDir);
+            var scenes = new ScriptedSceneManager(TimedRacingLevel.TitleSceneGuid, TimedRacingLevel.CircuitSceneGuid);
+            var hud = new HeadlessHudView();
+            var audio = new HeadlessAudioView();
+            var comps = new ComponentStore();
+            var input = new ScriptedInputState();
+            var actions = TimedRacingModule.CreateDefaultInputActions().CreateEvaluator(input);
+            var ctx = new ScriptedHeadlessContext(world, new HeadlessAnimationView(), hud, audio, scenes, saves, input, actions, comps, dt);
+            var mod = new TimedRacingModule();
+            var writer = new InputReplayWriter(TimedRacingLevel.TitleSceneGuid, dt);
+
+            mod.OnStart(ctx);
+            FlushScriptedTransitions(mod, ctx, world, scenes, hud, comps, manifest, rootDir, binders);
+            try
+            {
+                for (ulong tick = 0; tick < maxTicks && !ctx.ExitRequested; ++tick)
+                {
+                    InputSnapshot? next = decideInput(mod, tick);
+                    if (!next.HasValue) break;
+                    InputSnapshot snap = next.Value;
+                    writer.RecordTick(tick, in snap);
+                    input.Update(in snap);
+                    mod.OnFixedTick(ctx, dt);
+                    ctx.TickCount = tick + 1;
+                    if (ctx.ExitRequested) break;
+                    FlushScriptedTransitions(mod, ctx, world, scenes, hud, comps, manifest, rootDir, binders);
+                    if (ctx.ExitRequested) break;
+                    ((IGameModule)mod).OnUpdate(ctx, dt);
+                    if (ctx.ExitRequested) break;
+                    FlushScriptedTransitions(mod, ctx, world, scenes, hud, comps, manifest, rootDir, binders);
+                }
+            }
+            finally
+            {
+                mod.OnShutdown(ctx);
+            }
+            return writer.Build();
+        }
+        finally
+        {
+            try { Directory.Delete(tmpStage, recursive: true); } catch { }
+        }
+    }
+
+    private static InputSnapshot DriveCircuitLap(
+        TimedRacingModule mod,
+        bool coastOnFinalStraight,
+        ref bool prevW,
+        ref bool prevA,
+        ref int stage,
+        ref int turnTicksLeft,
+        ref int coastTicksLeft)
+    {
+        Vector3 pos = mod.RacerPosition;
+        if (stage == 0 && pos.Z <= -33.5f) { stage = 1; turnTicksLeft = 39; }
+        else if (stage == 2 && pos.X <= -25.5f) { stage = 3; turnTicksLeft = 39; }
+        else if (stage == 4 && pos.Z >= -2.5f) { stage = 5; turnTicksLeft = 39; }
+
+        bool wantA = false;
+        bool wantW = true;
+        if (stage is 1 or 3 or 5)
+        {
+            wantA = true;
+            if (--turnTicksLeft <= 0)
+            {
+                stage++;
+                if (stage == 6 && coastOnFinalStraight) coastTicksLeft = 45;
+            }
+        }
+        else if (stage == 6 && coastTicksLeft > 0)
+        {
+            wantW = false;
+            coastTicksLeft--;
+        }
+
+        var down = new List<KeyCode>(2);
+        var pressed = new List<KeyCode>(2);
+        var released = new List<KeyCode>(2);
+        if (wantW) down.Add(KeyCode.W);
+        if (wantA) down.Add(KeyCode.A);
+        if (wantW && !prevW) pressed.Add(KeyCode.W);
+        if (!wantW && prevW) released.Add(KeyCode.W);
+        if (wantA && !prevA) pressed.Add(KeyCode.A);
+        if (!wantA && prevA) released.Add(KeyCode.A);
+        prevW = wantW;
+        prevA = wantA;
+        return InputSnapshot.WithKeys(down.ToArray(), pressed.ToArray(), released.ToArray());
+    }
+
+    private static void GenerateTimedRacingReplays(Dictionary<string, string> opts)
+    {
+        string sampleDir = opts["--sample-dir"];
+        string replayDir = Path.Combine(sampleDir, "replays");
+        Directory.CreateDirectory(replayDir);
+
+        // 1. complete_lap: Title -> Start -> Gates 0..3 + Boost -> Finish (New Record saved).
+        {
+            bool prevW = false, prevA = false;
+            int stage = 0, turnTicks = 0, coastTicks = 0, postFinishTicks = 0;
+            InputReplay completeLap = RecordScriptedTimedRacingRun(sampleDir, new MemorySaveStore(), (mod, tick) =>
+            {
+                if (mod.Screen == RaceScreen.Title)
+                {
+                    prevW = false; prevA = false; stage = 0; turnTicks = 0; coastTicks = 0;
+                    return tick == 1
+                        ? InputSnapshot.WithKeys(new[] { KeyCode.Enter }, pressed: new[] { KeyCode.Enter })
+                        : InputSnapshot.Empty;
+                }
+                if (mod.Screen == RaceScreen.Finished)
+                {
+                    prevW = false; prevA = false;
+                    return ++postFinishTicks <= 3 ? InputSnapshot.Empty : (InputSnapshot?)null;
+                }
+                return DriveCircuitLap(mod, coastOnFinalStraight: false, ref prevW, ref prevA, ref stage, ref turnTicks, ref coastTicks);
+            });
+            completeLap.Save(Path.Combine(replayDir, "complete_lap.atlantis-replay.jsonl"));
+        }
+
+        // 2. reset_and_beat_record: Gate 0 -> Reset (R) -> Lap 1 (coasted slower) -> Race Again -> Lap 2 (full speed, beats record).
+        {
+            bool prevW = false, prevA = false, sentReset = false;
+            int stage = 0, turnTicks = 0, coastTicks = 0, finishWait = 0, postLap2Ticks = 0;
+            InputReplay resetBeat = RecordScriptedTimedRacingRun(sampleDir, new MemorySaveStore(), (mod, tick) =>
+            {
+                if (mod.Screen == RaceScreen.Title)
+                {
+                    prevW = false; prevA = false; stage = 0; turnTicks = 0; coastTicks = 0;
+                    return tick == 1
+                        ? InputSnapshot.WithKeys(new[] { KeyCode.Enter }, pressed: new[] { KeyCode.Enter })
+                        : InputSnapshot.Empty;
+                }
+                if (mod.Screen == RaceScreen.Finished)
+                {
+                    prevW = false; prevA = false; stage = 0; turnTicks = 0; coastTicks = 0;
+                    if (mod.LapsCompleted >= 2)
+                        return ++postLap2Ticks <= 3 ? InputSnapshot.Empty : (InputSnapshot?)null;
+                    finishWait++;
+                    return finishWait == 3
+                        ? InputSnapshot.WithKeys(new[] { KeyCode.Enter }, pressed: new[] { KeyCode.Enter })
+                        : InputSnapshot.Empty;
+                }
+                if (!sentReset && mod.NextGateIndex >= 1)
+                {
+                    sentReset = true;
+                    prevW = false; prevA = false; stage = 0; turnTicks = 0; coastTicks = 0;
+                    return InputSnapshot.WithKeys(new[] { KeyCode.R }, pressed: new[] { KeyCode.R });
+                }
+                return DriveCircuitLap(mod, coastOnFinalStraight: mod.LapsCompleted == 0, ref prevW, ref prevA, ref stage, ref turnTicks, ref coastTicks);
+            });
+            resetBeat.Save(Path.Combine(replayDir, "reset_and_beat_record.atlantis-replay.jsonl"));
+        }
+        Console.WriteLine($"Generated TimedRacing replays in {replayDir}");
+    }
+
+    private static InputReplay BuildOutOfOrderFinishProbeReplay()
+    {
+        const float dt = 1.0f / 60.0f;
+        var writer = new InputReplayWriter(TimedRacingLevel.CircuitSceneGuid, dt);
+        bool prevW = false, prevA = false;
+        // Turn 90 deg left from StartPad (0,0) and drive straight -X into Finish Gate (-4.5,0) without hitting Gates 0..3.
+        for (ulong tick = 0; tick < 80; ++tick)
+        {
+            bool wantA = tick < 39;
+            bool wantW = tick >= 39;
+            var down = new List<KeyCode>(2);
+            var pressed = new List<KeyCode>(2);
+            var released = new List<KeyCode>(2);
+            if (wantW) down.Add(KeyCode.W);
+            if (wantA) down.Add(KeyCode.A);
+            if (wantW && !prevW) pressed.Add(KeyCode.W);
+            if (!wantW && prevW) released.Add(KeyCode.W);
+            if (wantA && !prevA) pressed.Add(KeyCode.A);
+            if (!wantA && prevA) released.Add(KeyCode.A);
+            prevW = wantW;
+            prevA = wantA;
+            InputSnapshot snap = InputSnapshot.WithKeys(down.ToArray(), pressed.ToArray(), released.ToArray());
+            writer.RecordTick(tick, in snap);
+        }
+        return writer.Build();
+    }
+
+    private static void TestTimedRacingHeadless(Dictionary<string, string> opts)
+    {
+        string sampleDir = opts["--sample-dir"];
+        string replayDir = Path.Combine(sampleDir, "replays");
+        InputReplay completeLap = InputReplay.Load(Path.Combine(replayDir, "complete_lap.atlantis-replay.jsonl"));
+        InputReplay resetBeat = InputReplay.Load(Path.Combine(replayDir, "reset_and_beat_record.atlantis-replay.jsonl"));
+        InputActionMap actions = TimedRacingModule.CreateDefaultInputActions();
+        var binders = Atlantis.Generated.AtlantisGeneratedComponents.CreateBinderRegistry();
+
+        string tmpStage = Path.Combine(Path.GetTempPath(), $"atlantis_race_h_{Environment.ProcessId}_{Guid.NewGuid():N}");
+        try
+        {
+            var (manifest, rootDir, _) = StageTimedRacingManifest(sampleDir, tmpStage);
+
+            // 1. Determinism & complete lap: Gates 0..3 + Boost -> Finish, best_lap persisted, bit-identical across runs.
+            var savesA = new MemorySaveStore();
+            var modA = new TimedRacingModule();
+            var modB = new TimedRacingModule();
+            var worldA = CreateTimedRacingWorld(sampleDir);
+            var worldB = CreateTimedRacingWorld(sampleDir);
+            var scenesA = new HeadlessSceneManager(TimedRacingLevel.TitleSceneGuid, new[] { TimedRacingLevel.CircuitSceneGuid });
+            var scenesB = new HeadlessSceneManager(TimedRacingLevel.TitleSceneGuid, new[] { TimedRacingLevel.CircuitSceneGuid });
+            ulong ticksA = ReplayRunner.RunHeadless(modA, worldA, completeLap, actions, scenes: scenesA, saves: savesA,
+                componentsManifest: manifest, componentsRootDirectory: rootDir, componentBinders: binders);
+            ulong ticksB = ReplayRunner.RunHeadless(modB, worldB, completeLap, actions, scenes: scenesB, saves: new MemorySaveStore(),
+                componentsManifest: manifest, componentsRootDirectory: rootDir, componentBinders: binders);
+
+            Assert(ticksA == completeLap.TickCount && ticksB == completeLap.TickCount, $"complete_lap tick mismatch: {ticksA}/{ticksB}");
+            Assert(modA.Screen == RaceScreen.Finished && modA.LapsCompleted == 1 && modA.NextGateIndex == 4 &&
+                   modA.BoostsTriggered >= 1 && modA.IsNewRecord && modA.HasBestLap,
+                $"expected completed lap with boost & record, got screen={modA.Screen} laps={modA.LapsCompleted} gates={modA.NextGateIndex} boosts={modA.BoostsTriggered}");
+            Assert(modA.LastLapTimeSeconds == modB.LastLapTimeSeconds && modA.RacerPosition == modB.RacerPosition &&
+                   modA.RacerYaw == modB.RacerYaw &&
+                   worldA.GetTransform(TimedRacingLevel.RacerEntity) == worldB.GetTransform(TimedRacingLevel.RacerEntity),
+                "headless complete_lap runs must be bit-identical");
+            SaveLoadResult savedBest = savesA.Load(TimedRacingLevel.SaveSlotName);
+            Assert(savedBest.Status == SaveStatus.Ok && savedBest.Data!.TryGetFloat("best_lap_seconds", out double persistedBest) &&
+                   Math.Abs(persistedBest - modA.BestLapTimeSeconds) < 1e-6,
+                $"best_lap save mismatch: status={savedBest.Status}");
+
+            // 2. Out-of-order rejection: crossing Finish Gate directly from Start without Gates 0..3 must be ignored.
+            var modOoo = new TimedRacingModule();
+            var scenesOoo = new HeadlessSceneManager(TimedRacingLevel.CircuitSceneGuid, new[] { TimedRacingLevel.TitleSceneGuid });
+            ReplayRunner.RunHeadless(modOoo, CreateTimedRacingWorld(sampleDir), BuildOutOfOrderFinishProbeReplay(), actions,
+                scenes: scenesOoo, saves: new MemorySaveStore(),
+                componentsManifest: manifest, componentsRootDirectory: rootDir, componentBinders: binders);
+            Assert(modOoo.Screen == RaceScreen.Playing && modOoo.LapsCompleted == 0 && modOoo.NextGateIndex == 0 &&
+                   modOoo.IgnoredOutOfOrderHits >= 1,
+                $"expected out-of-order finish rejection, got screen={modOoo.Screen} laps={modOoo.LapsCompleted} ignored={modOoo.IgnoredOutOfOrderHits}");
+
+            // 3. Reset & beat best-lap record: Gate 0 -> R reset clears gates -> slow Lap 1 -> Race Again -> faster Lap 2 beats record.
+            var resetSaves = new MemorySaveStore();
+            var modReset = new TimedRacingModule();
+            var scenesReset = new HeadlessSceneManager(TimedRacingLevel.TitleSceneGuid, new[] { TimedRacingLevel.CircuitSceneGuid });
+            ReplayRunner.RunHeadless(modReset, CreateTimedRacingWorld(sampleDir), resetBeat, actions,
+                scenes: scenesReset, saves: resetSaves,
+                componentsManifest: manifest, componentsRootDirectory: rootDir, componentBinders: binders);
+            Assert(modReset.Screen == RaceScreen.Finished && modReset.CleanRestartsCount == 2 && modReset.LapsCompleted == 2 &&
+                   modReset.IsNewRecord && modReset.HasBestLap &&
+                   Math.Abs(modReset.BestLapTimeSeconds - modReset.LastLapTimeSeconds) < 1e-6,
+                $"reset_and_beat_record failed: screen={modReset.Screen} restarts={modReset.CleanRestartsCount} laps={modReset.LapsCompleted} newRec={modReset.IsNewRecord}");
+
+            // 4. Data-only tuning (Spec 0226 R3): raise RacerTuningConfig.MaxSpeed 18 -> 24 in sidecar only, verify faster lap with same replay.
+            string srcSidecar = File.ReadAllText(Path.Combine(sampleDir, "gameplay", "scenes", "22600000-0000-4000-8000-000000000002.components.json"), Encoding.UTF8);
+            string tunedSidecar = srcSidecar.Replace("\"MaxSpeed\": 18,", "\"MaxSpeed\": 24,");
+            Assert(tunedSidecar != srcSidecar, "RacerTuningConfig.MaxSpeed token not found in sidecar");
+            var (tunedManifest, tunedRoot, _) = StageTimedRacingManifest(sampleDir, Path.Combine(tmpStage, "tuned"), tunedSidecar);
+            var modTuned = new TimedRacingModule();
+            var scenesTuned = new HeadlessSceneManager(TimedRacingLevel.TitleSceneGuid, new[] { TimedRacingLevel.CircuitSceneGuid });
+            ReplayRunner.RunHeadless(modTuned, CreateTimedRacingWorld(sampleDir), completeLap, actions,
+                scenes: scenesTuned, saves: new MemorySaveStore(),
+                componentsManifest: tunedManifest, componentsRootDirectory: tunedRoot, componentBinders: binders);
+            Assert(MathF.Abs(modTuned.ActiveTuning.MaxSpeed - 24.0f) < 1e-4f && modTuned.LapsCompleted == 1 &&
+                   modTuned.LastLapTimeSeconds < modA.LastLapTimeSeconds - 0.15,
+                $"expected faster tuned lap: base={modA.LastLapTimeSeconds:F4}s tuned={modTuned.LastLapTimeSeconds:F4}s maxSpeed={modTuned.ActiveTuning.MaxSpeed}");
+
+            // 5. Zero-P/Invoke & zero-pointer IL audit on TimedRacing GameLogic types.
+            foreach (Type t in new[] { typeof(TimedRacingModule), typeof(TimedRacingLevel), typeof(RaceGateConfig), typeof(RacerTuningConfig) })
+            {
+                const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static |
+                                           BindingFlags.Instance | BindingFlags.DeclaredOnly;
+                foreach (MethodInfo m in t.GetMethods(flags))
+                {
+                    Assert((m.Attributes & MethodAttributes.PinvokeImpl) == 0, $"PinvokeImpl forbidden in {t.FullName}.{m.Name}");
+                    Assert(!m.ReturnType.IsPointer, $"Pointer return forbidden in {t.FullName}.{m.Name}");
+                    foreach (ParameterInfo p in m.GetParameters())
+                        Assert(!p.ParameterType.IsPointer, $"Pointer parameter forbidden in {t.FullName}.{m.Name}({p.Name})");
+                }
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(tmpStage, recursive: true); } catch { }
+        }
+    }
+
+    private static void TestTimedRacingLive(Dictionary<string, string> opts)
+    {
+        string sampleDir = opts["--sample-dir"];
+        string cookerExe = opts["--cooker"];
+        string replayPath = Path.Combine(sampleDir, "replays", "complete_lap.atlantis-replay.jsonl");
+        string audioDir = Path.Combine(sampleDir, "assets", "audio");
+        string tmpDir = Path.Combine(Path.GetTempPath(), $"atlantis_race_live_{Environment.ProcessId}");
+        string cookedDir = Path.Combine(tmpDir, "cooked");
+        string saveDir = Path.Combine(tmpDir, "saves");
+        string timingPath = Path.Combine(tmpDir, "timing.json");
+        Directory.CreateDirectory(cookedDir);
+        try
+        {
+            string assetsRoot = Path.Combine(sampleDir, "assets");
+            string catalogSource = Path.Combine(assetsRoot, "asset_catalog.txt");
+            RunCooker(cookerExe, $"--kind=mesh --source=\"{Path.Combine(assetsRoot, "meshes", "block.mesh.txt")}\" --asset-root=\"{assetsRoot}\" --output-dir=\"{cookedDir}\" --catalog-source=\"{catalogSource}\"");
+            RunCooker(cookerExe, $"--kind=scene --source=\"{Path.Combine(assetsRoot, "scenes", "circuit.scene.txt")}\" --asset-root=\"{assetsRoot}\" --output-dir=\"{cookedDir}\" --catalog-source=\"{catalogSource}\"");
+            RunCooker(cookerExe, $"--kind=scene --source=\"{Path.Combine(assetsRoot, "scenes", "title.scene.txt")}\" --asset-root=\"{assetsRoot}\" --output-dir=\"{cookedDir}\" --catalog-source=\"{catalogSource}\"");
+
+            string declPath = Path.Combine(cookedDir, "declarations.txt");
+            string fragPath = Path.Combine(cookedDir, "fragments.txt");
+            string cookedCatalog = Path.Combine(cookedDir, "asset_catalog.txt");
+            File.WriteAllText(declPath,
+                "mesh\tassets\tmeshes/block.mesh.txt\nscene\tassets\tscenes/circuit.scene.txt\nscene\tassets\tscenes/title.scene.txt\n",
+                new UTF8Encoding(false));
+            string[] frags = Directory.GetFiles(cookedDir, "*.catalog.txt", SearchOption.AllDirectories);
+            Array.Sort(frags, StringComparer.Ordinal);
+            File.WriteAllText(fragPath, string.Join("\n", frags) + "\n", new UTF8Encoding(false));
+            RunCooker(cookerExe, $"--kind=assemble-catalog --catalog-source=\"{catalogSource}\" --declarations=\"{declPath}\" --fragment-list=\"{fragPath}\" --out=\"{cookedCatalog}\"");
+
+            var (manifest, rootDir, manifestPath) = StageTimedRacingManifest(sampleDir, tmpDir);
+            var binders = Atlantis.Generated.AtlantisGeneratedComponents.CreateBinderRegistry();
+
+            var liveMod = new TimedRacingModule(audioDir);
+            var liveOpts = new GameHostOptions
+            {
+                ApplicationName = "TimedRacing Live Test",
+                CatalogPath = cookedCatalog,
+                SceneGuid = TimedRacingLevel.TitleSceneGuid,
+                ShaderManifestPath = opts["--shader-manifest"],
+                DefaultEnvironmentPath = opts["--env"],
+                DefaultEnvironmentMetaPath = opts["--env-meta"],
+                EnableValidationLayers = true,
+                InputActions = TimedRacingModule.CreateDefaultInputActions(),
+                PlaybackReplayPath = replayPath,
+                TimingReportPath = timingPath,
+                SaveDirectory = saveDir,
+                ComponentsManifestPath = manifestPath,
+                ComponentBinders = binders,
+            };
+
+            using (var err = new StringWriter())
+            {
+                int rc = GameHost.Run(liveMod, liveOpts, out FrameTimingSummary timing, err);
+                Assert(rc == GameHost.ExitOk, $"live TimedRacing replay failed rc={rc}: {err}");
+                Assert(timing.StartupMs > 0.0 && timing.FrameP50Ms > 0.0 && timing.FrameP99Ms >= timing.FrameP50Ms &&
+                       timing.PeakWorkingSetBytes > 0, $"invalid timing metrics: {timing}");
+            }
+
+            InputReplay replay = InputReplay.Load(replayPath);
+            var headlessMod = new TimedRacingModule();
+            var headlessScenes = new HeadlessSceneManager(TimedRacingLevel.TitleSceneGuid, new[] { TimedRacingLevel.CircuitSceneGuid });
+            ReplayRunner.RunHeadless(headlessMod, CreateTimedRacingWorld(sampleDir), replay, TimedRacingModule.CreateDefaultInputActions(),
+                scenes: headlessScenes, componentsManifest: manifest, componentsRootDirectory: rootDir, componentBinders: binders);
+
+            Assert(liveMod.Screen == RaceScreen.Finished && liveMod.LapsCompleted == 1 && liveMod.IsNewRecord,
+                $"live TimedRacing end state mismatch: screen={liveMod.Screen} laps={liveMod.LapsCompleted}");
+            Assert(liveMod.LastLapTimeSeconds == headlessMod.LastLapTimeSeconds && liveMod.RacerPosition == headlessMod.RacerPosition,
+                $"live vs headless TimedRacing diverged: live=({liveMod.LastLapTimeSeconds:F4}s,{liveMod.RacerPosition}) headless=({headlessMod.LastLapTimeSeconds:F4}s,{headlessMod.RacerPosition})");
+            Assert(File.Exists(timingPath), "timing json missing");
+            Assert(File.Exists(Path.Combine(saveDir, TimedRacingLevel.SaveSlotName + ".json")), "best_lap.json save missing");
+
+            // Child live process: verify data-only RacerTuningConfig.MaxSpeed=24 produces a faster lap on live Vulkan with VVL=0.
+            string srcSidecar = File.ReadAllText(Path.Combine(sampleDir, "gameplay", "scenes", "22600000-0000-4000-8000-000000000002.components.json"), Encoding.UTF8);
+            string tunedSidecar = srcSidecar.Replace("\"MaxSpeed\": 18,", "\"MaxSpeed\": 24,");
+            var (_, _, tunedManifestPath) = StageTimedRacingManifest(sampleDir, Path.Combine(tmpDir, "tuned_live"), tunedSidecar);
+            RunChildLiveTest("timed-racing-live-tuned", new[]
+            {
+                "--catalog", cookedCatalog,
+                "--replay", replayPath,
+                "--audio-dir", audioDir,
+                "--components-manifest", tunedManifestPath,
+                "--save-dir", Path.Combine(tmpDir, "saves_tuned"),
+                "--baseline-lap", liveMod.LastLapTimeSeconds.ToString("R", System.Globalization.CultureInfo.InvariantCulture),
+                "--shader-manifest", opts["--shader-manifest"],
+                "--env", opts["--env"],
+                "--env-meta", opts["--env-meta"],
+            });
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, recursive: true); } catch { }
+        }
+    }
+
+    private static void TestTimedRacingLiveTunedChild(Dictionary<string, string> opts)
+    {
+        double baselineLap = double.Parse(opts["--baseline-lap"], System.Globalization.CultureInfo.InvariantCulture);
+        var mod = new TimedRacingModule(opts["--audio-dir"]);
+        var hostOpts = new GameHostOptions
+        {
+            ApplicationName = "TimedRacing Tuned Live Test",
+            CatalogPath = opts["--catalog"],
+            SceneGuid = TimedRacingLevel.TitleSceneGuid,
+            ShaderManifestPath = opts["--shader-manifest"],
+            DefaultEnvironmentPath = opts["--env"],
+            DefaultEnvironmentMetaPath = opts["--env-meta"],
+            EnableValidationLayers = true,
+            InputActions = TimedRacingModule.CreateDefaultInputActions(),
+            PlaybackReplayPath = opts["--replay"],
+            SaveDirectory = opts["--save-dir"],
+            ComponentsManifestPath = opts["--components-manifest"],
+            ComponentBinders = Atlantis.Generated.AtlantisGeneratedComponents.CreateBinderRegistry(),
+        };
+        using (var err = new StringWriter())
+        {
+            int rc = GameHost.Run(mod, hostOpts, err);
+            Assert(rc == GameHost.ExitOk, $"live tuned TimedRacing replay failed rc={rc}: {err}");
+        }
+        Assert(mod.LapsCompleted == 1 && MathF.Abs(mod.ActiveTuning.MaxSpeed - 24.0f) < 1e-4f &&
+               mod.LastLapTimeSeconds < baselineLap - 0.15,
+            $"live tuned lap expected faster than {baselineLap:F4}s, got {mod.LastLapTimeSeconds:F4}s (MaxSpeed={mod.ActiveTuning.MaxSpeed})");
     }
 }

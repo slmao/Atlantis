@@ -20,6 +20,9 @@
     <Compile Include="../../../examples/csharp/RuinsAdventure/src/GameLogic/RuinsAdventureComponents.cs" Link="RuinsAdventureComponents.cs" />
     <Compile Include="../../../examples/csharp/RuinsAdventure/src/GameLogic/RuinsAdventureLevel.cs" Link="RuinsAdventureLevel.cs" />
     <Compile Include="../../../examples/csharp/RuinsAdventure/src/GameLogic/RuinsAdventureModule.cs" Link="RuinsAdventureModule.cs" />
+    <Compile Include="../../../examples/csharp/TimedRacing/src/GameLogic/TimedRacingComponents.cs" Link="TimedRacingComponents.cs" />
+    <Compile Include="../../../examples/csharp/TimedRacing/src/GameLogic/TimedRacingLevel.cs" Link="TimedRacingLevel.cs" />
+    <Compile Include="../../../examples/csharp/TimedRacing/src/GameLogic/TimedRacingModule.cs" Link="TimedRacingModule.cs" />
   </ItemGroup>
 
 </Project>
