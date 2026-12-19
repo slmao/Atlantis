@@ -98,6 +98,8 @@ public interface IGameContext
     IInputState Input { get; }
     IInputActions Actions { get; }
     ComponentStore Components { get; }
+    // Host-owned zero-allocation typed event queue advanced before each FixedTick and cleared on scene swap (Spec 0229 R3).
+    IEventBus Events => EmptyEventBus.Instance;
     ulong TickCount { get; }
     double ElapsedFixedTime { get; }
     float InterpolationAlpha { get; }
