@@ -51,13 +51,13 @@ TEST_CASE("All output-transform variants' real reflection matches the shared C++
           "[shader_system][output_transform][reflection]") {
   const std::array variants = {
       ShaderVariant{"unorm", ATLANTIS_OUTPUT_TRANSFORM_UNORM_SHADER_DIR, "output_transform_unorm",
-                    ATLANTIS_OUTPUT_TRANSFORM_UNORM_SHADER_DIR, "output_transform_unorm", 4, 4, false, 1},
+                    ATLANTIS_OUTPUT_TRANSFORM_UNORM_SHADER_DIR, "output_transform_unorm", 32, 32, false, 2},
       ShaderVariant{"srgb", ATLANTIS_OUTPUT_TRANSFORM_SRGB_SHADER_DIR, "output_transform_srgb",
-                    ATLANTIS_OUTPUT_TRANSFORM_SRGB_SHADER_DIR, "output_transform_srgb", 4, 4, false, 1},
+                    ATLANTIS_OUTPUT_TRANSFORM_SRGB_SHADER_DIR, "output_transform_srgb", 32, 32, false, 2},
       ShaderVariant{"shadow_grade", ATLANTIS_OUTPUT_TRANSFORM_UNORM_SHADER_DIR, "output_transform_unorm",
-                    ATLANTIS_OUTPUT_TRANSFORM_SHADER_DIR, "output_transform_shadow_grade", 4, 16, false, 1},
+                    ATLANTIS_OUTPUT_TRANSFORM_SHADER_DIR, "output_transform_shadow_grade", 32, 44, false, 2},
       ShaderVariant{"look_lut", ATLANTIS_OUTPUT_TRANSFORM_UNORM_SHADER_DIR, "output_transform_unorm",
-                    ATLANTIS_OUTPUT_TRANSFORM_SHADER_DIR, "output_transform_look_lut", 4, 20, true, 2},
+                    ATLANTIS_OUTPUT_TRANSFORM_SHADER_DIR, "output_transform_look_lut", 32, 48, true, 3},
   };
 
   const std::vector<DescriptorBinding> vertexContract = contractForStage(ShaderStage::Vertex);

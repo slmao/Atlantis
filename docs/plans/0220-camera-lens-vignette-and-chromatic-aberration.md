@@ -1,9 +1,9 @@
 # Plan 0220 — Camera Lens Vignette and Chromatic Aberration
 
 - **Spec:** [Spec 0220](../specs/0220-camera-lens-vignette-and-chromatic-aberration.md)
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Antigravity
-- **Joint Human Review:** Pending
+- **Joint Human Review:** Approved (Design [PR #612](https://github.com/slmao/Atlantis/pull/612) merged as `95ed4511`)
 
 ## Objective
 

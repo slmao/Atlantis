@@ -58,9 +58,13 @@ SceneInstance instantiateScene(const atlantis::asset_system::ValidatedSceneData&
       camera.screenSpaceDiffuseGi = n.camera->screenSpaceDiffuseGi;
       if (n.camera->lookLutAsset) camera.lookLutAsset = asset_system::assetKey(*n.camera->lookLutAsset);
       camera.lookLutStrength = n.camera->lookLutStrength;
-      const auto& lens = n.camera->depthOfField;
-      camera.depthOfField = {lens.enabled ? DepthOfFieldSwitch::On : DepthOfFieldSwitch::Off,
-                             lens.focusDistance, lens.farTransition, lens.farBlurRadius};
+      const auto& dof = n.camera->depthOfField;
+      camera.depthOfField = {dof.enabled ? DepthOfFieldSwitch::On : DepthOfFieldSwitch::Off,
+                             dof.focusDistance, dof.farTransition, dof.farBlurRadius};
+      const auto& lens = n.camera->lens;
+      camera.lens = {lens.vignetteIntensity, lens.vignetteSmoothness, lens.vignetteRoundness,
+                     lens.vignetteRounded ? VignetteRoundedSwitch::On : VignetteRoundedSwitch::Off,
+                     lens.chromaticAberrationIntensity};
       const auto& grade = n.camera->shadowGrade;
       camera.shadowGrade = {grade.enabled ? ShadowGradeSwitch::On : ShadowGradeSwitch::Off,
                             grade.strength, grade.lower, grade.upper};

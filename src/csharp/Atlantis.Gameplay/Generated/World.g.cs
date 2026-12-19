@@ -17,6 +17,12 @@ public enum DepthOfFieldSwitch : long
     On = 1,
 }
 
+public enum VignetteRoundedSwitch : long
+{
+    Off = 0,
+    On = 1,
+}
+
 public enum ShadowGradeSwitch : long
 {
     Off = 0,
@@ -89,6 +95,7 @@ public record struct Camera : global::Atlantis.Gameplay.IEditableComponent<Camer
     public global::Atlantis.Gameplay.World.CameraBloom Bloom;
     public global::Atlantis.Gameplay.World.CameraShadowGrade ShadowGrade;
     public global::Atlantis.Gameplay.World.CameraDepthOfField DepthOfField;
+    public global::Atlantis.Gameplay.World.CameraLens Lens;
 
     private static readonly global::Atlantis.Gameplay.FieldId[] LeafIds =
     {
@@ -111,6 +118,11 @@ public record struct Camera : global::Atlantis.Gameplay.IEditableComponent<Camer
         new(0x761AC1E78C64D435UL),  // Camera.depthOfField.focusDistance
         new(0xA698F4E64C07A448UL),  // Camera.depthOfField.farTransition
         new(0x8F64F2B7779599A0UL),  // Camera.depthOfField.farBlurRadius
+        new(0xA318718A5909F341UL),  // Camera.lens.vignetteIntensity
+        new(0xA94CB49EE648EF05UL),  // Camera.lens.vignetteSmoothness
+        new(0xFA31F6F8DC75A583UL),  // Camera.lens.vignetteRoundness
+        new(0x550974A48B8BF499UL),  // Camera.lens.vignetteRounded
+        new(0xC474920E0A3DFCACUL),  // Camera.lens.chromaticAberrationIntensity
     };
 
     static global::Atlantis.Gameplay.TypeBinding global::Atlantis.Gameplay.IComponent<Camera>.Binding => Bindings.Types[3];
@@ -139,6 +151,11 @@ public record struct Camera : global::Atlantis.Gameplay.IEditableComponent<Camer
         output[16] = global::Atlantis.Gameplay.Leaf.F32(value.DepthOfField.FocusDistance);
         output[17] = global::Atlantis.Gameplay.Leaf.F32(value.DepthOfField.FarTransition);
         output[18] = global::Atlantis.Gameplay.Leaf.F32(value.DepthOfField.FarBlurRadius);
+        output[19] = global::Atlantis.Gameplay.Leaf.F32(value.Lens.VignetteIntensity);
+        output[20] = global::Atlantis.Gameplay.Leaf.F32(value.Lens.VignetteSmoothness);
+        output[21] = global::Atlantis.Gameplay.Leaf.F32(value.Lens.VignetteRoundness);
+        output[22] = global::Atlantis.Gameplay.Leaf.Enum<global::Atlantis.Gameplay.World.VignetteRoundedSwitch>(value.Lens.VignetteRounded);
+        output[23] = global::Atlantis.Gameplay.Leaf.F32(value.Lens.ChromaticAberrationIntensity);
     }
 
     static bool global::Atlantis.Gameplay.IComponent<Camera>.TryRead(global::System.ReadOnlySpan<global::Atlantis.Gameplay.PropertyValue> input, out Camera value)
@@ -163,6 +180,11 @@ public record struct Camera : global::Atlantis.Gameplay.IEditableComponent<Camer
         if (!global::Atlantis.Gameplay.Leaf.TryF32(input[16], out value.DepthOfField.FocusDistance)) return false;
         if (!global::Atlantis.Gameplay.Leaf.TryF32(input[17], out value.DepthOfField.FarTransition)) return false;
         if (!global::Atlantis.Gameplay.Leaf.TryF32(input[18], out value.DepthOfField.FarBlurRadius)) return false;
+        if (!global::Atlantis.Gameplay.Leaf.TryF32(input[19], out value.Lens.VignetteIntensity)) return false;
+        if (!global::Atlantis.Gameplay.Leaf.TryF32(input[20], out value.Lens.VignetteSmoothness)) return false;
+        if (!global::Atlantis.Gameplay.Leaf.TryF32(input[21], out value.Lens.VignetteRoundness)) return false;
+        if (!global::Atlantis.Gameplay.Leaf.TryEnum<global::Atlantis.Gameplay.World.VignetteRoundedSwitch>(input[22], out value.Lens.VignetteRounded)) return false;
+        if (!global::Atlantis.Gameplay.Leaf.TryF32(input[23], out value.Lens.ChromaticAberrationIntensity)) return false;
         return true;
     }
 }
@@ -173,6 +195,15 @@ public record struct CameraDepthOfField
     public float FocusDistance;
     public float FarTransition;
     public float FarBlurRadius;
+}
+
+public record struct CameraLens
+{
+    public float VignetteIntensity;
+    public float VignetteSmoothness;
+    public float VignetteRoundness;
+    public global::Atlantis.Gameplay.World.VignetteRoundedSwitch VignetteRounded;
+    public float ChromaticAberrationIntensity;
 }
 
 public record struct CameraShadowGrade
@@ -198,7 +229,7 @@ public record struct Light : global::Atlantis.Gameplay.IEditableComponent<Light>
         new(0xAA7C73E95660D0C6UL),  // Light.range
     };
 
-    static global::Atlantis.Gameplay.TypeBinding global::Atlantis.Gameplay.IComponent<Light>.Binding => Bindings.Types[8];
+    static global::Atlantis.Gameplay.TypeBinding global::Atlantis.Gameplay.IComponent<Light>.Binding => Bindings.Types[10];
     static global::Atlantis.Gameplay.TypeBinding[] global::Atlantis.Gameplay.IComponent<Light>.Module => Bindings.Types;
     static global::Atlantis.Gameplay.FieldId[] global::Atlantis.Gameplay.IComponent<Light>.Leaves => LeafIds;
     static bool global::Atlantis.Gameplay.IComponent<Light>.AllEditable => true;
@@ -233,7 +264,7 @@ public record struct Renderable : global::Atlantis.Gameplay.IEditableComponent<R
         new(0x145FEC67680BBB4AUL),  // Renderable.materialAsset
     };
 
-    static global::Atlantis.Gameplay.TypeBinding global::Atlantis.Gameplay.IComponent<Renderable>.Binding => Bindings.Types[10];
+    static global::Atlantis.Gameplay.TypeBinding global::Atlantis.Gameplay.IComponent<Renderable>.Binding => Bindings.Types[12];
     static global::Atlantis.Gameplay.TypeBinding[] global::Atlantis.Gameplay.IComponent<Renderable>.Module => Bindings.Types;
     static global::Atlantis.Gameplay.FieldId[] global::Atlantis.Gameplay.IComponent<Renderable>.Leaves => LeafIds;
     static bool global::Atlantis.Gameplay.IComponent<Renderable>.AllEditable => true;
@@ -268,7 +299,7 @@ public record struct WorldMatrix : global::Atlantis.Gameplay.IEditableComponent<
         new(0x89FF1163E5B30AA1UL),  // WorldMatrix.column3
     };
 
-    static global::Atlantis.Gameplay.TypeBinding global::Atlantis.Gameplay.IComponent<WorldMatrix>.Binding => Bindings.Types[11];
+    static global::Atlantis.Gameplay.TypeBinding global::Atlantis.Gameplay.IComponent<WorldMatrix>.Binding => Bindings.Types[13];
     static global::Atlantis.Gameplay.TypeBinding[] global::Atlantis.Gameplay.IComponent<WorldMatrix>.Module => Bindings.Types;
     static global::Atlantis.Gameplay.FieldId[] global::Atlantis.Gameplay.IComponent<WorldMatrix>.Leaves => LeafIds;
     static bool global::Atlantis.Gameplay.IComponent<WorldMatrix>.AllEditable => true;
@@ -358,6 +389,19 @@ public static class Fields
             public static readonly global::Atlantis.Gameplay.Field<global::Atlantis.Gameplay.World.Camera, float> FarBlurRadius =
                 new(new global::Atlantis.Gameplay.TypeId(0x8EEDA43EA50D5544UL), new global::Atlantis.Gameplay.FieldId(0x8F64F2B7779599A0UL), "Camera.depthOfField.farBlurRadius", global::Atlantis.Gameplay.Leaf.F32, global::Atlantis.Gameplay.Leaf.TryF32);
         }
+        public static class Lens
+        {
+            public static readonly global::Atlantis.Gameplay.Field<global::Atlantis.Gameplay.World.Camera, float> VignetteIntensity =
+                new(new global::Atlantis.Gameplay.TypeId(0x8EEDA43EA50D5544UL), new global::Atlantis.Gameplay.FieldId(0xA318718A5909F341UL), "Camera.lens.vignetteIntensity", global::Atlantis.Gameplay.Leaf.F32, global::Atlantis.Gameplay.Leaf.TryF32);
+            public static readonly global::Atlantis.Gameplay.Field<global::Atlantis.Gameplay.World.Camera, float> VignetteSmoothness =
+                new(new global::Atlantis.Gameplay.TypeId(0x8EEDA43EA50D5544UL), new global::Atlantis.Gameplay.FieldId(0xA94CB49EE648EF05UL), "Camera.lens.vignetteSmoothness", global::Atlantis.Gameplay.Leaf.F32, global::Atlantis.Gameplay.Leaf.TryF32);
+            public static readonly global::Atlantis.Gameplay.Field<global::Atlantis.Gameplay.World.Camera, float> VignetteRoundness =
+                new(new global::Atlantis.Gameplay.TypeId(0x8EEDA43EA50D5544UL), new global::Atlantis.Gameplay.FieldId(0xFA31F6F8DC75A583UL), "Camera.lens.vignetteRoundness", global::Atlantis.Gameplay.Leaf.F32, global::Atlantis.Gameplay.Leaf.TryF32);
+            public static readonly global::Atlantis.Gameplay.Field<global::Atlantis.Gameplay.World.Camera, global::Atlantis.Gameplay.World.VignetteRoundedSwitch> VignetteRounded =
+                new(new global::Atlantis.Gameplay.TypeId(0x8EEDA43EA50D5544UL), new global::Atlantis.Gameplay.FieldId(0x550974A48B8BF499UL), "Camera.lens.vignetteRounded", global::Atlantis.Gameplay.Leaf.Enum<global::Atlantis.Gameplay.World.VignetteRoundedSwitch>, global::Atlantis.Gameplay.Leaf.TryEnum<global::Atlantis.Gameplay.World.VignetteRoundedSwitch>);
+            public static readonly global::Atlantis.Gameplay.Field<global::Atlantis.Gameplay.World.Camera, float> ChromaticAberrationIntensity =
+                new(new global::Atlantis.Gameplay.TypeId(0x8EEDA43EA50D5544UL), new global::Atlantis.Gameplay.FieldId(0xC474920E0A3DFCACUL), "Camera.lens.chromaticAberrationIntensity", global::Atlantis.Gameplay.Leaf.F32, global::Atlantis.Gameplay.Leaf.TryF32);
+        }
     }
 
     public static class Light
@@ -427,7 +471,7 @@ public static class Bindings
             },
             global::System.Array.Empty<global::Atlantis.Gameplay.EnumConstantBinding>(),
             false),
-        new("world::Camera", new global::Atlantis.Gameplay.TypeId(0x8EEDA43EA50D5544UL), global::Atlantis.Gameplay.TypeKind.Struct, 3u,
+        new("world::Camera", new global::Atlantis.Gameplay.TypeId(0x8EEDA43EA50D5544UL), global::Atlantis.Gameplay.TypeKind.Struct, 4u,
             new global::Atlantis.Gameplay.FieldBinding[]
             {
                 new("fovYRadians", new global::Atlantis.Gameplay.FieldId(0xCAFC291D84EC892EUL), global::Atlantis.Gameplay.TypeKind.Primitive, global::Atlantis.Gameplay.PrimitiveKind.Float32, new global::Atlantis.Gameplay.TypeId(0x0000000000000000UL), false, true),
@@ -438,6 +482,7 @@ public static class Bindings
                 new("bloom", new global::Atlantis.Gameplay.FieldId(0x3380A8B790C54669UL), global::Atlantis.Gameplay.TypeKind.Struct, global::Atlantis.Gameplay.PrimitiveKind.UInt64, new global::Atlantis.Gameplay.TypeId(0x51F9E89DD8AADCB7UL), false, true),
                 new("shadowGrade", new global::Atlantis.Gameplay.FieldId(0x8057521AAC829291UL), global::Atlantis.Gameplay.TypeKind.Struct, global::Atlantis.Gameplay.PrimitiveKind.UInt64, new global::Atlantis.Gameplay.TypeId(0x954BE34A2CC11EF7UL), false, true),
                 new("depthOfField", new global::Atlantis.Gameplay.FieldId(0x2D4C17F215A78FBEUL), global::Atlantis.Gameplay.TypeKind.Struct, global::Atlantis.Gameplay.PrimitiveKind.UInt64, new global::Atlantis.Gameplay.TypeId(0x165544F464127070UL), false, true),
+                new("lens", new global::Atlantis.Gameplay.FieldId(0x59812E845035CE02UL), global::Atlantis.Gameplay.TypeKind.Struct, global::Atlantis.Gameplay.PrimitiveKind.UInt64, new global::Atlantis.Gameplay.TypeId(0x0E9CB746801EF9A8UL), false, true),
             },
             global::System.Array.Empty<global::Atlantis.Gameplay.EnumConstantBinding>(),
             false),
@@ -452,6 +497,25 @@ public static class Bindings
             global::System.Array.Empty<global::Atlantis.Gameplay.EnumConstantBinding>(),
             false),
         new("world::DepthOfFieldSwitch", new global::Atlantis.Gameplay.TypeId(0x2C3A08780E41BD1FUL), global::Atlantis.Gameplay.TypeKind.Enum, 1u,
+            global::System.Array.Empty<global::Atlantis.Gameplay.FieldBinding>(),
+            new global::Atlantis.Gameplay.EnumConstantBinding[]
+            {
+                new("Off", 0L),
+                new("On", 1L),
+            },
+            true),
+        new("world::CameraLens", new global::Atlantis.Gameplay.TypeId(0x0E9CB746801EF9A8UL), global::Atlantis.Gameplay.TypeKind.Struct, 1u,
+            new global::Atlantis.Gameplay.FieldBinding[]
+            {
+                new("vignetteIntensity", new global::Atlantis.Gameplay.FieldId(0xA318718A5909F341UL), global::Atlantis.Gameplay.TypeKind.Primitive, global::Atlantis.Gameplay.PrimitiveKind.Float32, new global::Atlantis.Gameplay.TypeId(0x0000000000000000UL), false, true),
+                new("vignetteSmoothness", new global::Atlantis.Gameplay.FieldId(0xA94CB49EE648EF05UL), global::Atlantis.Gameplay.TypeKind.Primitive, global::Atlantis.Gameplay.PrimitiveKind.Float32, new global::Atlantis.Gameplay.TypeId(0x0000000000000000UL), false, true),
+                new("vignetteRoundness", new global::Atlantis.Gameplay.FieldId(0xFA31F6F8DC75A583UL), global::Atlantis.Gameplay.TypeKind.Primitive, global::Atlantis.Gameplay.PrimitiveKind.Float32, new global::Atlantis.Gameplay.TypeId(0x0000000000000000UL), false, true),
+                new("vignetteRounded", new global::Atlantis.Gameplay.FieldId(0x550974A48B8BF499UL), global::Atlantis.Gameplay.TypeKind.Enum, global::Atlantis.Gameplay.PrimitiveKind.UInt64, new global::Atlantis.Gameplay.TypeId(0x65DE00BC4B907142UL), false, true),
+                new("chromaticAberrationIntensity", new global::Atlantis.Gameplay.FieldId(0xC474920E0A3DFCACUL), global::Atlantis.Gameplay.TypeKind.Primitive, global::Atlantis.Gameplay.PrimitiveKind.Float32, new global::Atlantis.Gameplay.TypeId(0x0000000000000000UL), false, true),
+            },
+            global::System.Array.Empty<global::Atlantis.Gameplay.EnumConstantBinding>(),
+            false),
+        new("world::VignetteRoundedSwitch", new global::Atlantis.Gameplay.TypeId(0x65DE00BC4B907142UL), global::Atlantis.Gameplay.TypeKind.Enum, 1u,
             global::System.Array.Empty<global::Atlantis.Gameplay.FieldBinding>(),
             new global::Atlantis.Gameplay.EnumConstantBinding[]
             {

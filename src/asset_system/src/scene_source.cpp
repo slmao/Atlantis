@@ -43,6 +43,9 @@ constexpr std::string_view kLookLutPrefix = "look_lut=";
 constexpr std::string_view kScreenSpaceDiffuseGiPrefix = "screen_space_diffuse_gi=";
 constexpr std::string_view kBlackSkyVersionLine = "atlantis_scene_source_version: 22";
 constexpr std::string_view kShadowPcfVersionLine = "atlantis_scene_source_version: 23";
+constexpr std::string_view kLensVersionLine = "atlantis_scene_source_version: 24";
+constexpr std::string_view kVignettePrefix = "vignette=";
+constexpr std::string_view kChromaticAberrationPrefix = "chromatic_aberration=";
 constexpr std::string_view kShadowPcfToken = "shadow_pcf=1";
 constexpr std::string_view kBlackSkyLine = "sky_background: black";
 constexpr std::string_view kShadowCoverageVersionLine = "atlantis_scene_source_version: 21";
@@ -221,12 +224,14 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
                                   lines[lineIndex] != kLookLutVersionLine &&
                                   lines[lineIndex] != kDepthOfFieldVersionLine &&
                                   lines[lineIndex] != kShadowCoverageVersionLine && lines[lineIndex] != kBlackSkyVersionLine &&
-                                  lines[lineIndex] != kShadowPcfVersionLine)) {
+                                  lines[lineIndex] != kShadowPcfVersionLine && lines[lineIndex] != kLensVersionLine)) {
     return ResultT::Err(SceneSourceParseError::UnknownSourceVersion);
   }
   const bool legacy = lines[lineIndex] == kLegacyVersionLine;
   const bool hasEnvironment = lines[lineIndex] == kEnvironmentVersionLine;
-  const bool supportsShadowPcf = lines[lineIndex] == kShadowPcfVersionLine;
+  const bool supportsLens = lines[lineIndex] == kLensVersionLine;
+  const bool requiresShadowPcf = lines[lineIndex] == kShadowPcfVersionLine;
+  const bool supportsShadowPcf = supportsLens || requiresShadowPcf;
   const bool requiresBlackSky = lines[lineIndex] == kBlackSkyVersionLine;
   const bool supportsShadowCoverage = requiresBlackSky || supportsShadowPcf || lines[lineIndex] == kShadowCoverageVersionLine;
   const bool supportsDepthOfField = supportsShadowCoverage || lines[lineIndex] == kDepthOfFieldVersionLine;
@@ -395,11 +400,13 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
     std::optional<AssetGuid> lookLutAsset;
     std::optional<float> lookLutStrength;
     std::optional<DecodedCameraDepthOfField> depthOfField;
+    std::optional<DecodedCameraLens> cameraLens;
     for (std::size_t t = 11; t < tokens.size(); ++t) {
       if (!hasPrefix(tokens[t], kFogPrefix) && !hasPrefix(tokens[t], kBloomPrefix) &&
           !hasPrefix(tokens[t], kShadowGradePrefix) && !hasPrefix(tokens[t], kAmbientOcclusionPrefix) &&
           !hasPrefix(tokens[t], kTemporalAntialiasingPrefix) && !hasPrefix(tokens[t], kScreenSpaceDiffuseGiPrefix) &&
-          !hasPrefix(tokens[t], kLookLutPrefix) && !hasPrefix(tokens[t], kDepthOfFieldPrefix)) continue;
+          !hasPrefix(tokens[t], kLookLutPrefix) && !hasPrefix(tokens[t], kDepthOfFieldPrefix) &&
+          !hasPrefix(tokens[t], kVignettePrefix) && !hasPrefix(tokens[t], kChromaticAberrationPrefix)) continue;
       std::size_t cursor = t;
       if (hasPrefix(tokens[cursor], kFogPrefix)) {
         if (tokens.size() - cursor < kFogGroupTokenCount) {
@@ -469,6 +476,31 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
             !parseFloatToken(tokens[cursor++], lens.farBlurRadius) || !lens.isValid())
           return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
         depthOfField = lens;
+      }
+      if (cursor < tokens.size() && hasPrefix(tokens[cursor], kVignettePrefix)) {
+        if (!supportsLens || tokens.size() - cursor < 4)
+          return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
+        DecodedCameraLens lens = cameraLens.value_or(DecodedCameraLens{});
+        if (!consumePrefixedFloat(tokens[cursor++], kVignettePrefix, lens.vignetteIntensity) ||
+            !parseFloatToken(tokens[cursor++], lens.vignetteSmoothness) ||
+            !parseFloatToken(tokens[cursor++], lens.vignetteRoundness))
+          return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
+        const std::string_view roundedTok = tokens[cursor++];
+        if (roundedTok != "0" && roundedTok != "1")
+          return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
+        lens.vignetteRounded = roundedTok == "1";
+        if (!lens.isVignetteValid())
+          return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
+        cameraLens = lens;
+      }
+      if (cursor < tokens.size() && hasPrefix(tokens[cursor], kChromaticAberrationPrefix)) {
+        if (!supportsLens)
+          return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
+        DecodedCameraLens lens = cameraLens.value_or(DecodedCameraLens{});
+        if (!consumePrefixedFloat(tokens[cursor++], kChromaticAberrationPrefix, lens.chromaticAberrationIntensity) ||
+            !lens.isChromaticAberrationValid())
+          return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
+        cameraLens = lens;
       }
       if (cursor != tokens.size()) return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
       tokens.resize(t);
@@ -731,6 +763,10 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
       if (!node.camera) return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
       node.camera->depthOfField = *depthOfField;
     }
+    if (cameraLens) {
+      if (!node.camera) return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
+      node.camera->lens = *cameraLens;
+    }
     parsed.nodes.push_back(std::move(node));
     ++lineIndex;
   }
@@ -758,8 +794,12 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
   }
   if (std::ranges::count_if(parsed.nodes, [](const auto& node) { return node.planarReflection; }) > 1)
     return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
-  if (supportsShadowPcf && !std::ranges::any_of(parsed.nodes, [](const auto& node) {
+  if (requiresShadowPcf && !std::ranges::any_of(parsed.nodes, [](const auto& node) {
         return node.light && node.light->shadowPcf;
+      }))
+    return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
+  if (supportsLens && !std::ranges::any_of(parsed.nodes, [](const auto& node) {
+        return node.camera && !node.camera->lens.isDefault();
       }))
     return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
   if (localShadowCount > 1) return ResultT::Err(SceneSourceParseError::InvalidLocalShadowSelection);
@@ -771,7 +811,9 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
 
 std::string serializeSceneSource(const ParsedSceneSource& source) {
   std::string out;
-  if (std::ranges::any_of(source.nodes, [](const auto& node) { return node.light && node.light->shadowPcf; }))
+  if (std::ranges::any_of(source.nodes, [](const auto& node) { return node.camera && !node.camera->lens.isDefault(); }))
+    out += kLensVersionLine;
+  else if (std::ranges::any_of(source.nodes, [](const auto& node) { return node.light && node.light->shadowPcf; }))
     out += kShadowPcfVersionLine;
   else if (source.blackSkyBackground)
     out += kBlackSkyVersionLine;
@@ -907,6 +949,15 @@ std::string serializeSceneSource(const ParsedSceneSource& source) {
         out += " " + std::string(kDepthOfFieldPrefix) +
                (lens.enabled ? "on" : "off") + ' ' + formatFloat(lens.focusDistance) + ' ' +
                formatFloat(lens.farTransition) + ' ' + formatFloat(lens.farBlurRadius);
+      }
+      const auto& camLens = node.camera->lens;
+      if (!camLens.isVignetteDefault()) {
+        out += " " + std::string(kVignettePrefix) + formatFloat(camLens.vignetteIntensity) + ' ' +
+               formatFloat(camLens.vignetteSmoothness) + ' ' + formatFloat(camLens.vignetteRoundness) + ' ' +
+               (camLens.vignetteRounded ? "1" : "0");
+      }
+      if (!camLens.isChromaticAberrationDefault()) {
+        out += " " + std::string(kChromaticAberrationPrefix) + formatFloat(camLens.chromaticAberrationIntensity);
       }
     } else if (node.light.has_value()) {
       out += ' ';

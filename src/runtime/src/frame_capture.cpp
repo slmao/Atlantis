@@ -659,13 +659,17 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     const auto add = [&](rhi::Pipeline* p) {
       if (p && distinct.insert(p).second) variant.pipelines.push_back(p);
     };
+    const bool lensActive = variant.camera.camera.lens.active();
     const auto lookLut = prepareLookLutOutput(*lastSeenFormat_, variant.camera.camera);
     if (lookLut) {
       add(&lookLut->pipeline);
     } else if (variant.camera.camera.shadowGrade.active()) {
-      const auto graded = renderPipeline_->prepareShadowGradeOutput(*lastSeenFormat_, variantEffects.shadowGrade);
+      const auto graded =
+          renderPipeline_->prepareShadowGradeOutput(*lastSeenFormat_, variantEffects.shadowGrade, lensActive);
       if (!graded) return E::CaptureFailed;
       add(graded->pipeline);
+    } else if (lensActive) {
+      add(renderPipeline_->prepareLensOutputPipeline(*lastSeenFormat_));
     } else {
       add(output);
     }
@@ -997,9 +1001,19 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     const auto localShadow =
         localLight ? renderPipeline_->localShadowInput(*localLight, scratch->localShadow.get(), localCasters)
                    : std::nullopt;
+    const bool activeLensOn = active.camera.lens.active();
+    const std::optional<renderer::LensOutput> activeLens =
+        activeLensOn ? std::optional(renderer::LensOutput{
+                           .vignetteIntensity = active.camera.lens.vignetteIntensity,
+                           .vignetteSmoothness = active.camera.lens.vignetteSmoothness,
+                           .vignetteRoundness = active.camera.lens.vignetteRoundness,
+                           .vignetteRounded = active.camera.lens.vignetteRounded == world::VignetteRoundedSwitch::On,
+                           .chromaticAberrationIntensity = active.camera.lens.chromaticAberrationIntensity,
+                       })
+                     : std::nullopt;
     std::optional<renderer::ShadowGradeOutput> shadowGrade;
     if (active.camera.shadowGrade.active()) {
-      shadowGrade = renderPipeline_->prepareShadowGradeOutput(*lastSeenFormat_, activeEffects.shadowGrade);
+      shadowGrade = renderPipeline_->prepareShadowGradeOutput(*lastSeenFormat_, activeEffects.shadowGrade, activeLensOn);
       if (!shadowGrade) return E::CaptureFailed;
     }
     std::optional<renderer::TemporalAntialiasingInput> temporal;
@@ -1079,6 +1093,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
 #ifdef ATLANTIS_DEFERRED_FRAME
         .deferred = deferred ? &*deferred : nullptr,
 #endif
+        .lens = activeLens ? &*activeLens : nullptr,
         .blackSkyBackground = blackSkyBackground_,
         .primaryFrustumClip = primaryClip,
         .shadowFrustumClip = casters.empty() ? std::nullopt : shadowClip,
@@ -1787,9 +1802,19 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
   // Plan 0062 P4 (Spec 0062 ruling Q3, F-a): the camera the frame drew.
   if (overlay_ || controlCamera_) activeCamera = viewportFrameCamera(*activeCamera);
   const auto activeEffects = toRendererEffects(activeCamera->camera, nullptr, blackSkyBackground_);
+  const bool activeLensOn = activeCamera->camera.lens.active();
+  const std::optional<renderer::LensOutput> activeLens =
+      activeLensOn ? std::optional(renderer::LensOutput{
+                         .vignetteIntensity = activeCamera->camera.lens.vignetteIntensity,
+                         .vignetteSmoothness = activeCamera->camera.lens.vignetteSmoothness,
+                         .vignetteRoundness = activeCamera->camera.lens.vignetteRoundness,
+                         .vignetteRounded = activeCamera->camera.lens.vignetteRounded == world::VignetteRoundedSwitch::On,
+                         .chromaticAberrationIntensity = activeCamera->camera.lens.chromaticAberrationIntensity,
+                     })
+                   : std::nullopt;
   std::optional<renderer::ShadowGradeOutput> shadowGrade;
   if (activeCamera->camera.shadowGrade.active()) {
-    shadowGrade = renderPipeline_->prepareShadowGradeOutput(*lastSeenFormat_, activeEffects.shadowGrade);
+    shadowGrade = renderPipeline_->prepareShadowGradeOutput(*lastSeenFormat_, activeEffects.shadowGrade, activeLensOn);
     if (!shadowGrade) return ResultT::Err(connection::ControlError::CaptureFailed);
   }
   const float aspect =
@@ -1944,6 +1969,11 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
       temporal ? renderer::temporalFrustumClip(captureClip, static_cast<float>(extent.width),
                                                static_cast<float>(extent.height))
                : captureClip;
+  if (activeLensOn) {
+    if (auto* lensPipe = renderPipeline_->prepareLensOutputPipeline(*lastSeenFormat_)) {
+      outputTransformPipeline = lensPipe;
+    }
+  }
   const atlantis::renderer::FrameEndStates sceneEnd = renderPipeline_->renderer().drawFrame(
       *commandList.value(), renderer::FrameRenderParams{
       .colorTarget = *target,
@@ -1974,6 +2004,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
       .diffuseGi = gi ? &*gi : nullptr,
       .lookLut = lookLut ? &*lookLut : nullptr,
       .depthOfField = dof ? &*dof : nullptr,
+      .lens = activeLens ? &*activeLens : nullptr,
       .blackSkyBackground = blackSkyBackground_,
       .primaryFrustumClip = primaryClip,
       .shadowFrustumClip = hasDirectionalLight

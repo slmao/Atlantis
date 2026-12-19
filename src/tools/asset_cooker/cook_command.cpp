@@ -534,7 +534,11 @@ constexpr std::uint32_t kOcclusionMaterialSourceSchema = 12;
   const bool depthOfField = std::ranges::any_of(parsed.value().nodes, [](const auto& node) {
     return node.camera && !node.camera->depthOfField.isDefault();
   });
-  const auto sourceSchema = shadowPcf ? kSceneShadowPcfSourceVersion
+  const bool cameraLens = std::ranges::any_of(parsed.value().nodes, [](const auto& node) {
+    return node.camera && !node.camera->lens.isDefault();
+  });
+  const auto sourceSchema = cameraLens ? kSceneLensSourceVersion
+                          : shadowPcf ? kSceneShadowPcfSourceVersion
                           : parsed.value().blackSkyBackground ? kSceneBlackSkySourceVersion
                           : shadowCoverage ? kSceneShadowCoverageSourceVersion
                            : depthOfField ? kSceneDepthOfFieldSourceVersion : lookLut ? kSceneLookLutSourceVersion : screenSpaceDiffuseGi ? kSceneScreenSpaceDiffuseGiSourceVersion
@@ -544,7 +548,7 @@ constexpr std::uint32_t kOcclusionMaterialSourceSchema = 12;
       : shadowGrade ? kSceneShadowGradeSourceVersion : planarReflection ? kScenePlanarReflectionSourceVersion : localShadow ? kSceneLocalShadowSourceVersion
       : (environment ? kSceneEnvironmentSourceVersion : kSceneSourceSchema);
   if (!writeCookFragment(request, CatalogAssetType::Scene, *guid, artifactPath, metadataPath,
-                         sceneArtifactSchema(environment.has_value(), localShadow, planarReflection, shadowGrade, shadowDepthOffset, ambientOcclusion, temporalAntialiasing, screenSpaceDiffuseGi, lookLut, depthOfField, shadowCoverage, parsed.value().blackSkyBackground, shadowPcf),
+                         sceneArtifactSchema(environment.has_value(), localShadow, planarReflection, shadowGrade, shadowDepthOffset, ambientOcclusion, temporalAntialiasing, screenSpaceDiffuseGi, lookLut, depthOfField, shadowCoverage, parsed.value().blackSkyBackground, shadowPcf, cameraLens),
                          sourceSchema,
                          sceneDependencies(parsed.value()))) {
     return 1;

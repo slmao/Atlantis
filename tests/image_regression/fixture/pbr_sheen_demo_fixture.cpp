@@ -396,7 +396,7 @@ atlantis::Result<PbrSheenDemoFixture, PbrSheenDemoSetupError> setUpPbrSheenDemoF
                            .wordCount = fixture.outputTransformUnormFragmentSpirv.size()},
        .vertexInputLayout = fixture.outputTransformUnormVertexInputLayout,
        .colorFormat = kPbrSheenDemoColorFormat,
-       .pushConstantSizeBytes = 4,  // Plan 0031
+       .pushConstantSizeBytes = 32,  // Spec 0220 (was 4, Plan 0031)
        .sampledTextureBindingCount = 1,
        .hasCameraUniformBinding = false,
        .hasDepthAttachment = false});

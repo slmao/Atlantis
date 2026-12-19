@@ -1,9 +1,9 @@
 # ADR 0261: Camera Lens Vignette and Chromatic Aberration in `output_transform`
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-19
 - **Deciders:** slmao
-- **Acceptance:** Pending
+- **Acceptance:** Accepted via joint human review (Design [PR #612](https://github.com/slmao/Atlantis/pull/612) merged as `95ed4511`)
 - **Related Spec:** [Spec 0220](../specs/0220-camera-lens-vignette-and-chromatic-aberration.md)
 
 ## Context

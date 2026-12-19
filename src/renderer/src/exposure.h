@@ -26,9 +26,16 @@ inline constexpr float kExposureCompensationEvMax = 16.0f;
 // production consumer.
 struct alignas(4) ExposurePushConstants {
   float exposureMultiplier = 1.0f;
+  float vignetteK = 0.0f;
+  float vignetteSmoothnessExp = 1.0f;
+  float vignetteRoundnessExp = 1.0f;
+  float vignetteRounded = 0.0f;
+  float caAmount = 0.0f;
+  float screenWidth = 1.0f;
+  float screenHeight = 1.0f;
 };
 static_assert(std::is_standard_layout_v<ExposurePushConstants>);
 static_assert(alignof(ExposurePushConstants) == 4);
-static_assert(sizeof(ExposurePushConstants) == 4);
+static_assert(sizeof(ExposurePushConstants) == 32);
 
 }  // namespace atlantis::renderer

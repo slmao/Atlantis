@@ -49,6 +49,7 @@ inline constexpr std::uint32_t kSceneDepthOfFieldArtifactSchemaVersion = 17;
 inline constexpr std::uint32_t kSceneShadowCoverageArtifactSchemaVersion = 18;
 inline constexpr std::uint32_t kSceneBlackSkyArtifactSchemaVersion = 19;
 inline constexpr std::uint32_t kSceneShadowPcfArtifactSchemaVersion = 20;
+inline constexpr std::uint32_t kSceneLensArtifactSchemaVersion = 21;
 [[nodiscard]] constexpr std::uint32_t sceneArtifactSchema(bool hasEnvironment, bool hasLocalShadow,
                                                             bool hasPlanarReflection = false,
                                                             bool hasShadowGrade = false,
@@ -59,7 +60,9 @@ inline constexpr std::uint32_t kSceneShadowPcfArtifactSchemaVersion = 20;
                                                             bool hasDepthOfField = false,
                                                             bool hasShadowCoverage = false,
                                                             bool blackSkyBackground = false,
-                                                            bool hasShadowPcf = false) noexcept {
+                                                            bool hasShadowPcf = false,
+                                                            bool hasLens = false) noexcept {
+  if (hasLens) return kSceneLensArtifactSchemaVersion;
   if (hasShadowPcf) return kSceneShadowPcfArtifactSchemaVersion;
   if (blackSkyBackground) return kSceneBlackSkyArtifactSchemaVersion;
   if (hasShadowCoverage) return kSceneShadowCoverageArtifactSchemaVersion;
@@ -78,7 +81,7 @@ inline constexpr std::uint32_t kSceneShadowPcfArtifactSchemaVersion = 20;
 // artifact format projects -- see scene::kSemanticVersion. Independent of
 // the format version above: a layout-only change leaves it alone.
 // Spec 0069: semantic2 projects authoring names away; format7 bytes are unchanged.
-inline constexpr std::uint32_t kSceneArtifactSemanticVersion = 12;
+inline constexpr std::uint32_t kSceneArtifactSemanticVersion = 13;
 inline constexpr std::size_t kSceneArtifactHeaderSizeBytes = 24;
 // position(12) + rotation(12) + scale(12) + has_camera(4) +
 // fov_y/near_z/far_z(12) + exposure_compensation_ev(4) +

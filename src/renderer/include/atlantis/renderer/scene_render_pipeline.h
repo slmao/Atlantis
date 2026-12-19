@@ -31,6 +31,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -146,6 +147,17 @@ struct ViewDepthOfFieldSettings {
   float farBlurRadius = 0.0f;
 };
 
+struct ViewLensSettings {
+  float vignetteIntensity = 0.0f;
+  float vignetteSmoothness = 0.2f;
+  float vignetteRoundness = 1.0f;
+  bool vignetteRounded = false;
+  float chromaticAberrationIntensity = 0.0f;
+  [[nodiscard]] bool active() const noexcept {
+    return vignetteIntensity > 0.0f || chromaticAberrationIntensity > 0.0f;
+  }
+};
+
 struct ViewEffectsSettings {
   float exposureCompensationEv = 0.0f;
   ViewBloomSettings bloom{};
@@ -157,6 +169,7 @@ struct ViewEffectsSettings {
   float lookLutStrength = 0.0f;
   const rhi::SampledTexture* lookLutTexture = nullptr;
   bool blackSkyBackground = false;
+  ViewLensSettings lens{};
 };
 
 struct ViewLocalShadowLight {
@@ -471,6 +484,8 @@ struct PreparedLiveView {
   std::optional<BloomInput> bloom;
   std::optional<ShadowGradeOutput> shadowGrade;
   std::optional<LookLutOutput> lookLut;
+  std::optional<LensOutput> lens;
+  rhi::Pipeline* lensOutputPipeline = nullptr;
   DeferredFrameConstants deferredConstants{};
   ScreenSpaceDiffuseGiConstants deferredGiConstants{};
   bool deferredHasGi = false;
@@ -549,10 +564,12 @@ class SceneRenderPipeline {
   [[nodiscard]] std::unique_ptr<rhi::Pipeline> createOutputTransformPipeline(rhi::Format format);
   void commitOutputTransformPipeline(rhi::Format format, std::unique_ptr<rhi::Pipeline> pipeline);
   [[nodiscard]] std::optional<ShadowGradeOutput> prepareShadowGradeOutput(rhi::Format format,
-                                                                          const ViewShadowGradeSettings& grade);
+                                                                          const ViewShadowGradeSettings& grade,
+                                                                          bool lensActive = false);
   [[nodiscard]] std::optional<LookLutOutput> prepareLookLutOutput(rhi::Format format,
                                                                   const rhi::SampledTexture& texture, float strength,
-                                                                  bool shadowGradeActive);
+                                                                  bool shadowGradeActive, bool lensActive = false);
+  [[nodiscard]] rhi::Pipeline* prepareLensOutputPipeline(rhi::Format format);
   [[nodiscard]] std::optional<BloomPipelineArray> createBloomPipelinesFromBlobs(const ShaderPairBlob& downsample,
                                                                                 const ShaderPairBlob& upsample,
                                                                                 const ShaderPairBlob& composite,
@@ -655,8 +672,9 @@ class SceneRenderPipeline {
   std::unique_ptr<rhi::Sampler> outputTransformSampler_;
   std::unique_ptr<rhi::Pipeline> outputTransformUnormPipeline_;
   std::unique_ptr<rhi::Pipeline> outputTransformSrgbPipeline_;
-  std::map<rhi::Format, std::unique_ptr<rhi::Pipeline>> shadowGradePipelines_;
-  std::map<std::pair<rhi::Format, bool>, std::unique_ptr<rhi::Pipeline>> lookLutPipelines_;
+  std::map<rhi::Format, std::unique_ptr<rhi::Pipeline>> outputTransformLensPipelines_;
+  std::map<std::pair<rhi::Format, bool>, std::unique_ptr<rhi::Pipeline>> shadowGradePipelines_;
+  std::map<std::tuple<rhi::Format, bool, bool>, std::unique_ptr<rhi::Pipeline>> lookLutPipelines_;
 
   std::unique_ptr<rhi::Pipeline> skyPipeline_;
   std::unique_ptr<rhi::ShadowMap> shadowMap_;

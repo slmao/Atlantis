@@ -221,7 +221,7 @@ std::unique_ptr<rhi::Pipeline> SceneRenderPipeline::createOutputTransformPipelin
       .fragmentShader = {pair.fragmentSpirv.data(), pair.fragmentSpirv.size()},
       .vertexInputLayout = pair.layout,
       .colorFormat = format,
-      .pushConstantSizeBytes = 4,
+      .pushConstantSizeBytes = 32U,
       .sampledTextureBindingCount = 1,
       .hasCameraUniformBinding = false,
       .hasDepthAttachment = false,
@@ -238,9 +238,36 @@ void SceneRenderPipeline::commitOutputTransformPipeline(rhi::Format format, std:
   }
 }
 
+rhi::Pipeline* SceneRenderPipeline::prepareLensOutputPipeline(rhi::Format format) {
+  auto [entry, inserted] = outputTransformLensPipelines_.try_emplace(format);
+  if (inserted) {
+    const bool srgb = isSrgbFormat(format);
+    const ShaderPairBlob& pair = srgb ? shaders_.outputTransformSrgb : shaders_.outputTransformUnorm;
+    const std::array<rhi::SpecializationConstant, 2> spec = {
+        rhi::SpecializationConstant{.constantId = 0, .value = srgb ? 0U : 1U},
+        rhi::SpecializationConstant{.constantId = 2, .value = 1U},
+    };
+    auto pipeline = device_->createPipeline({
+        .vertexShader = {pair.vertexSpirv.data(), pair.vertexSpirv.size()},
+        .fragmentShader = {pair.fragmentSpirv.data(), pair.fragmentSpirv.size()},
+        .vertexInputLayout = pair.layout,
+        .colorFormat = format,
+        .pushConstantSizeBytes = 32U,
+        .sampledTextureBindingCount = 1,
+        .hasCameraUniformBinding = false,
+        .hasDepthAttachment = false,
+        .fragmentSpecializationConstants = spec,
+        .debugName = ATL_DEBUG_NAME("pipeline:output_transform:lens"),
+    });
+    if (pipeline.isOk()) entry->second = std::move(pipeline.value());
+  }
+  return entry->second.get();
+}
+
 std::optional<ShadowGradeOutput> SceneRenderPipeline::prepareShadowGradeOutput(
-    rhi::Format format, const ViewShadowGradeSettings& grade) {
-  auto existing = shadowGradePipelines_.find(format);
+    rhi::Format format, const ViewShadowGradeSettings& grade, bool lensActive) {
+  const auto key = std::pair{format, lensActive};
+  auto existing = shadowGradePipelines_.find(key);
   if (existing == shadowGradePipelines_.end()) {
     const bool srgb = isSrgbFormat(format);
     const auto* artifact = shaders_.findArtifact("output_transform_shadow_grade");
@@ -254,38 +281,42 @@ std::optional<ShadowGradeOutput> SceneRenderPipeline::prepareShadowGradeOutput(
       return std::nullopt;
     }
     const ShaderPairBlob& outPair = srgb ? shaders_.outputTransformSrgb : shaders_.outputTransformUnorm;
-    const std::array<rhi::SpecializationConstant, 1> spec = {
-        rhi::SpecializationConstant{.constantId = 0, .value = srgb ? 0U : 1U}};
+    const std::array<rhi::SpecializationConstant, 2> spec = {
+        rhi::SpecializationConstant{.constantId = 0, .value = srgb ? 0U : 1U},
+        rhi::SpecializationConstant{.constantId = 2, .value = lensActive ? 1U : 0U},
+    };
     auto pipeline = device_->createPipeline({
         .vertexShader = {outPair.vertexSpirv.data(), outPair.vertexSpirv.size()},
         .fragmentShader = {fragment->data(), fragment->size()},
         .vertexInputLayout = outPair.layout,
         .colorFormat = format,
-        .pushConstantSizeBytes = 16,
+        .pushConstantSizeBytes = 44U,
         .sampledTextureBindingCount = 1,
         .hasCameraUniformBinding = false,
         .hasDepthAttachment = false,
         .fragmentSpecializationConstants = spec,
-        .debugName = ATL_DEBUG_NAME("pipeline:output_transform:shadow_grade"),
+        .debugName = ATL_DEBUG_NAME(lensActive ? "pipeline:output_transform:shadow_grade:lens"
+                                               : "pipeline:output_transform:shadow_grade"),
     });
     if (pipeline.isErr()) {
       ATLANTIS_LOG_ERROR("Failed to create camera shadow grade output pipeline");
       return std::nullopt;
     }
-    existing = shadowGradePipelines_.try_emplace(format, std::move(pipeline.value())).first;
+    existing = shadowGradePipelines_.try_emplace(key, std::move(pipeline.value())).first;
   }
   return ShadowGradeOutput{existing->second.get(), grade.strength, grade.lower, grade.upper};
 }
 
 std::optional<LookLutOutput> SceneRenderPipeline::prepareLookLutOutput(
-    rhi::Format format, const rhi::SampledTexture& texture, float strength, bool shadowGradeActive) {
-  const auto key = std::pair{format, shadowGradeActive};
+    rhi::Format format, const rhi::SampledTexture& texture, float strength, bool shadowGradeActive, bool lensActive) {
+  const auto key = std::tuple{format, shadowGradeActive, lensActive};
   auto [entry, inserted] = lookLutPipelines_.try_emplace(key);
   if (inserted) {
     const bool srgb = isSrgbFormat(format);
     const auto* artifact = shaders_.findArtifact("output_transform_look_lut");
     const std::string shaderName =
-        std::string(shadowGradeActive ? "shadow_look_lut_" : "look_lut_") + (srgb ? "srgb" : "unorm");
+        std::string(shadowGradeActive ? "shadow_look_lut_" : "look_lut_") + (lensActive ? "lens_" : "") +
+        (srgb ? "srgb" : "unorm");
     std::optional<std::vector<std::uint32_t>> fragment;
     if (artifact) {
       fragment = readSpirvFile(artifact->fragmentSpirv);
@@ -297,16 +328,17 @@ std::optional<LookLutOutput> SceneRenderPipeline::prepareLookLutOutput(
     }
     if (fragment) {
       const ShaderPairBlob& outPair = srgb ? shaders_.outputTransformSrgb : shaders_.outputTransformUnorm;
-      const std::array<rhi::SpecializationConstant, 2> spec = {
+      const std::array<rhi::SpecializationConstant, 3> spec = {
           rhi::SpecializationConstant{.constantId = 0, .value = srgb ? 0U : 1U},
           rhi::SpecializationConstant{.constantId = 1, .value = shadowGradeActive ? 1U : 0U},
+          rhi::SpecializationConstant{.constantId = 2, .value = lensActive ? 1U : 0U},
       };
       auto pipeline = device_->createPipeline({
           .vertexShader = {outPair.vertexSpirv.data(), outPair.vertexSpirv.size()},
           .fragmentShader = {fragment->data(), fragment->size()},
           .vertexInputLayout = outPair.layout,
           .colorFormat = format,
-          .pushConstantSizeBytes = 20U,
+          .pushConstantSizeBytes = 48U,
           .sampledTextureBindingCount = 2,
           .hasCameraUniformBinding = false,
           .hasDepthAttachment = false,
@@ -908,8 +940,19 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
     for (std::size_t i = 0; i < bloomPipelines_.size(); ++i) out.bloom->pipelines[i] = bloomPipelines_[i].get();
   }
 
+  const bool lensActive = input.effects.lens.active();
+  if (lensActive) {
+    out.lens.emplace(LensOutput{
+        .vignetteIntensity = input.effects.lens.vignetteIntensity,
+        .vignetteSmoothness = input.effects.lens.vignetteSmoothness,
+        .vignetteRoundness = input.effects.lens.vignetteRoundness,
+        .vignetteRounded = input.effects.lens.vignetteRounded,
+        .chromaticAberrationIntensity = input.effects.lens.chromaticAberrationIntensity,
+    });
+  }
+
   if (input.effects.shadowGrade.active()) {
-    out.shadowGrade = prepareShadowGradeOutput(input.targetFormat, input.effects.shadowGrade);
+    out.shadowGrade = prepareShadowGradeOutput(input.targetFormat, input.effects.shadowGrade, lensActive);
     if (!out.shadowGrade) {
       out.shadowGradeFailed = true;
       return out;
@@ -918,9 +961,13 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
 
   if (input.effects.lookLutTexture && input.effects.lookLutStrength > 0.0f) {
     if (auto prepared = prepareLookLutOutput(input.targetFormat, *input.effects.lookLutTexture,
-                                             input.effects.lookLutStrength, input.effects.shadowGrade.active())) {
+                                             input.effects.lookLutStrength, input.effects.shadowGrade.active(),
+                                             lensActive)) {
       out.lookLut.emplace(*prepared);
     }
+  }
+  if (lensActive && !out.lookLut && !out.shadowGrade) {
+    out.lensOutputPipeline = prepareLensOutputPipeline(input.targetFormat);
   }
 
   if (input.enableDeferredPath && deferredFrame) {
@@ -977,7 +1024,8 @@ FrameEndStates SceneRenderPipeline::recordLiveView(SceneRenderView& view, const 
       .hdrColorTarget = *view.hdrColorTarget,
       .fullscreenTriangleVertexBuffer = *fullscreenTriangleVertexBuffer_,
       .fullscreenTriangleIndexBuffer = *fullscreenTriangleIndexBuffer_,
-      .outputTransformPipeline = bindings.outputTransformPipeline,
+      .outputTransformPipeline = prepared.lensOutputPipeline ? *prepared.lensOutputPipeline
+                                                             : bindings.outputTransformPipeline,
       .outputTransformSampler = *outputTransformSampler_,
       .outputTransformExposureCompensationEv = bindings.exposureCompensationEv,
       .environmentLighting = bindings.environmentLighting,
@@ -998,6 +1046,7 @@ FrameEndStates SceneRenderPipeline::recordLiveView(SceneRenderView& view, const 
       .lookLut = prepared.lookLut ? &*prepared.lookLut : nullptr,
       .depthOfField = prepared.depthOfField ? &*prepared.depthOfField : nullptr,
       .deferred = deferredInput,
+      .lens = prepared.lens ? &*prepared.lens : nullptr,
       .blackSkyBackground = bindings.blackSkyBackground,
       .opaqueOnly = bindings.opaqueOnly,
       .primaryFrustumClip = prepared.primaryFrustumClip,

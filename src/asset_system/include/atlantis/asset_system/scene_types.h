@@ -84,6 +84,45 @@ struct DecodedCameraDepthOfField {
   }
 };
 
+struct DecodedCameraLens {
+  float vignetteIntensity = 0.0f;
+  float vignetteSmoothness = 0.2f;
+  float vignetteRoundness = 1.0f;
+  bool vignetteRounded = false;
+  float chromaticAberrationIntensity = 0.0f;
+
+  [[nodiscard]] bool isVignetteDefault() const noexcept {
+    const DecodedCameraLens defaults{};
+    return std::bit_cast<std::uint32_t>(vignetteIntensity) == 0 &&
+           std::bit_cast<std::uint32_t>(vignetteSmoothness) == std::bit_cast<std::uint32_t>(defaults.vignetteSmoothness) &&
+           std::bit_cast<std::uint32_t>(vignetteRoundness) == std::bit_cast<std::uint32_t>(defaults.vignetteRoundness) &&
+           vignetteRounded == defaults.vignetteRounded;
+  }
+
+  [[nodiscard]] bool isChromaticAberrationDefault() const noexcept {
+    return std::bit_cast<std::uint32_t>(chromaticAberrationIntensity) == 0;
+  }
+
+  [[nodiscard]] bool isDefault() const noexcept {
+    return isVignetteDefault() && isChromaticAberrationDefault();
+  }
+
+  [[nodiscard]] bool isVignetteValid() const noexcept {
+    return std::isfinite(vignetteIntensity) && vignetteIntensity >= 0.0f && vignetteIntensity <= 1.0f &&
+           std::isfinite(vignetteSmoothness) && vignetteSmoothness > 0.0f && vignetteSmoothness <= 1.0f &&
+           std::isfinite(vignetteRoundness) && vignetteRoundness >= 0.0f && vignetteRoundness <= 1.0f;
+  }
+
+  [[nodiscard]] bool isChromaticAberrationValid() const noexcept {
+    return std::isfinite(chromaticAberrationIntensity) && chromaticAberrationIntensity >= 0.0f &&
+           chromaticAberrationIntensity <= 1.0f;
+  }
+
+  [[nodiscard]] bool isValid() const noexcept {
+    return isVignetteValid() && isChromaticAberrationValid();
+  }
+};
+
 struct DecodedCamera {
   float fovYRadians = 0.0f;
   float nearZ = 0.0f;
@@ -98,6 +137,7 @@ struct DecodedCamera {
   std::optional<AssetGuid> lookLutAsset;
   float lookLutStrength = 0.0f;
   DecodedCameraDepthOfField depthOfField;
+  DecodedCameraLens lens;
 
   [[nodiscard]] bool hasLookLutSettings() const noexcept {
     return lookLutAsset.has_value() || std::bit_cast<std::uint32_t>(lookLutStrength) != 0;

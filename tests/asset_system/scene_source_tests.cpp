@@ -289,7 +289,7 @@ TEST_CASE("parseSceneSource rejects the superseded version 2 outright, with no d
 }
 
 TEST_CASE("parseSceneSource rejects an unrecognized future version line", "[asset_system][scene]") {
-  const auto result = parseSceneSource("atlantis_scene_source_version: 24\n");
+  const auto result = parseSceneSource("atlantis_scene_source_version: 25\n");
   REQUIRE(result.isErr());
   CHECK(result.error() == SceneSourceParseError::UnknownSourceVersion);
 }
@@ -1306,4 +1306,73 @@ TEST_CASE("Depth of field camera groups preserve authored Off values and legacy 
                               "depth_of_field=on 6 0.15 3", "depth_of_field=off 6 0.15 -1"}) {
     CHECK(parseSceneSource(withGroup(invalid)).isErr());
   }
+}
+
+TEST_CASE("scene source v24 and artifact v21 round-trip camera lens vignette and chromatic aberration",
+          "[asset_system][scene][spec0220]") {
+  const AssetGuid scene = parseAssetGuid("10000000-0000-4000-8000-000000000220").value();
+  const auto withLens = [](std::string_view groups, bool withPcfAndBlackSky = false) {
+    std::string text = "atlantis_scene_source_version: 24\nnode_count: 2\nactive_camera: 2\n";
+    if (withPcfAndBlackSky) text += "sky_background: black\n";
+    text += "node: node_id=1 guid=10000000-0000-4000-8000-000000000221 parent=none position=0 0 0 rotation=0 0 0 scale=1 1 1 "
+            "light=directional color=1 1 1 intensity=1";
+    if (withPcfAndBlackSky) text += " shadow_pcf=1";
+    text += "\nnode: node_id=2 guid=10000000-0000-4000-8000-000000000222 parent=none position=0 0 0 rotation=0 0 0 scale=1 1 1 "
+            "camera_fov_y=1 camera_near_z=0.1 camera_far_z=10";
+    if (!groups.empty()) text += std::string(" ") + std::string(groups);
+    return text + "\n";
+  };
+
+  // Default omission: v23 scene without lens stays v23 when serialized.
+  const std::string v23Text =
+      "atlantis_scene_source_version: 23\nnode_count: 2\nactive_camera: 2\n"
+      "node: node_id=1 guid=10000000-0000-4000-8000-000000000221 parent=none position=0 0 0 rotation=0 0 0 scale=1 1 1 "
+      "light=directional color=1 1 1 intensity=1 shadow_pcf=1\n"
+      "node: node_id=2 guid=10000000-0000-4000-8000-000000000222 parent=none position=0 0 0 rotation=0 0 0 scale=1 1 1 "
+      "camera_fov_y=1 camera_near_z=0.1 camera_far_z=10\n";
+  const auto v23Parsed = parseSceneSource(v23Text);
+  REQUIRE(v23Parsed.isOk());
+  const auto v23Serialized = serializeSceneSource(v23Parsed.value());
+  CHECK(v23Serialized.find("atlantis_scene_source_version: 23") == 0);
+  CHECK(v23Serialized.find("vignette=") == std::string::npos);
+  CHECK(v23Serialized.find("chromatic_aberration=") == std::string::npos);
+
+  // Full v24 round-trip combined with shadow_pcf=1 and sky_background: black.
+  const auto parsed = parseSceneSource(withLens("vignette=0.25 0.2 1 0 chromatic_aberration=0.07", true));
+  REQUIRE(parsed.isOk());
+  const auto serialized = serializeSceneSource(parsed.value());
+  CHECK(serialized.find("atlantis_scene_source_version: 24") == 0);
+  CHECK(serialized.find("vignette=0.25 0.2 1 0") != std::string::npos);
+  CHECK(serialized.find("chromatic_aberration=0.07") != std::string::npos);
+  CHECK(serialized.find("shadow_pcf=1") != std::string::npos);
+  CHECK(serialized.find("sky_background: black") != std::string::npos);
+
+  const auto cooked = cookSceneSource(serialized, scene);
+  REQUIRE(cooked.isOk());
+  const auto decoded = decodeScene(cooked.value());
+  REQUIRE(decoded.isOk());
+  CHECK(decoded.value().blackSkyBackground());
+  CHECK(decoded.value().hasShadowPcf());
+  CHECK(decoded.value().hasLensSettings());
+  const auto& lens = decoded.value().node(1).camera->lens;
+  CHECK(lens.vignetteIntensity == 0.25f);
+  CHECK(lens.vignetteSmoothness == 0.2f);
+  CHECK(lens.vignetteRoundness == 1.0f);
+  CHECK_FALSE(lens.vignetteRounded);
+  CHECK(lens.chromaticAberrationIntensity == 0.07f);
+
+  // Domain refusals.
+  for (const auto* bad : {"vignette=1.5 0.2 1 0", "vignette=0.25 0 1 0", "vignette=0.25 0.2 1 2",
+                          "vignette=0.25 0.2", "chromatic_aberration=1.5", "chromatic_aberration=-0.1",
+                          "vignette=nan 0.2 1 0", "chromatic_aberration=nan"}) {
+    CHECK(parseSceneSource(withLens(bad)).isErr());
+  }
+  // v24 without any non-default lens group is refused.
+  CHECK(parseSceneSource(withLens("")).isErr());
+  // v23 rejects lens groups.
+  CHECK(parseSceneSource(
+            "atlantis_scene_source_version: 23\nnode_count: 1\nactive_camera: 1\n"
+            "node: node_id=1 guid=10000000-0000-4000-8000-000000000222 parent=none position=0 0 0 rotation=0 0 0 scale=1 1 1 "
+            "camera_fov_y=1 camera_near_z=0.1 camera_far_z=10 vignette=0.25 0.2 1 0\n")
+            .isErr());
 }

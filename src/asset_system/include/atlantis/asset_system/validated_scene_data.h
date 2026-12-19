@@ -92,6 +92,11 @@ class ValidatedSceneData {
       return node.camera && !node.camera->depthOfField.isDefault();
     });
   }
+  [[nodiscard]] bool hasLensSettings() const noexcept {
+    return std::ranges::any_of(nodes_, [](const auto& node) {
+      return node.camera && !node.camera->lens.isDefault();
+    });
+  }
   [[nodiscard]] bool hasLookLutSettings() const noexcept {
     return std::ranges::any_of(nodes_, [](const auto& node) {
       return node.camera && node.camera->hasLookLutSettings();

@@ -291,7 +291,7 @@ atlantis_declare_base_shader(
   ID output_transform_unorm NAME output_transform_unorm SUBDIR output_transform_unorm
   SOURCE "${_atlantis_output_transform_src}"
   DEFINES ATLANTIS_OUTPUT_ENCODE_SRGB_DEFAULT=1
-  UNIFORM_STAGES none SAMPLER_COUNT 1 VERTEX_PUSH_BYTES 4 FRAGMENT_PUSH_BYTES 4
+  UNIFORM_STAGES none SAMPLER_COUNT 1 VERTEX_PUSH_BYTES 32 FRAGMENT_PUSH_BYTES 32
   GROUPS core runtime android
 )
 
@@ -299,7 +299,7 @@ atlantis_declare_base_shader(
   ID output_transform_srgb NAME output_transform_srgb SUBDIR output_transform_srgb
   SOURCE "${_atlantis_output_transform_src}"
   DEFINES ATLANTIS_OUTPUT_ENCODE_SRGB_DEFAULT=0
-  UNIFORM_STAGES none SAMPLER_COUNT 1 VERTEX_PUSH_BYTES 4 FRAGMENT_PUSH_BYTES 4
+  UNIFORM_STAGES none SAMPLER_COUNT 1 VERTEX_PUSH_BYTES 32 FRAGMENT_PUSH_BYTES 32
   GROUPS core runtime android
 )
 
@@ -308,7 +308,7 @@ atlantis_declare_fragment_variant(
   SOURCE "${_atlantis_output_transform_src}"
   VERTEX_ID output_transform_unorm
   DEFINES ATLANTIS_SHADOW_GRADE=1
-  UNIFORM_STAGES none SAMPLER_COUNT 1 FRAGMENT_PUSH_BYTES 16
+  UNIFORM_STAGES none SAMPLER_COUNT 1 FRAGMENT_PUSH_BYTES 44
   SOURCE_DEPENDENCY "${_atlantis_common_grade}"
   GROUPS core runtime android
 )
@@ -318,7 +318,7 @@ atlantis_declare_fragment_variant(
   SOURCE "${_atlantis_output_transform_src}"
   VERTEX_ID output_transform_unorm
   DEFINES ATLANTIS_LOOK_LUT=1
-  UNIFORM_STAGES none SAMPLER_COUNT 2 FRAGMENT_PUSH_BYTES 20
+  UNIFORM_STAGES none SAMPLER_COUNT 2 FRAGMENT_PUSH_BYTES 48
   SOURCE_DEPENDENCY "${_atlantis_common_grade}" "${_atlantis_common_lut}"
   GROUPS core runtime android
 )
