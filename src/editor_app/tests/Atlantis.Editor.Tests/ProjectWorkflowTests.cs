@@ -171,6 +171,39 @@ public static partial class Program
             Check(!badReceipt.AllRestored && !badReceipt.SceneSourceUnchanged && !badReceipt.DocumentRevisionUnchanged &&
                   badReceipt.ScriptDiagnostics.Any(l => l.Contains("GameLogic.cs:line 42", StringComparison.Ordinal)),
                 "project playtest: detects Edit-state mismatch and extracts C# file:line diagnostics");
+
+            // Spec 0223 R3: Structured ScriptDiagnostic, ProjectIterationReport, and safe project source path resolution.
+            string sampleRaw =
+                "  C:\\proj\\src\\GameLogic\\Hero.cs(18,9): error CS1002: ; expected [C:\\proj\\src\\GameLogic\\GameLogic.csproj]\n" +
+                "  C:\\proj\\src\\GameLogic\\Hero.cs(18,9): error CS1002: ; expected [C:\\proj\\src\\GameLogic\\GameLogic.csproj]\n" +
+                "[Atlantis] Unhandled exception in OnStart: System.InvalidOperationException: m45_boom\n" +
+                "   at Atlantis.Engine.GameHost.Run() in D:\\sdk\\Atlantis.Engine\\GameHost.cs:line 10\n" +
+                "   at MyGame.Hero.OnStart() in C:\\proj\\src\\GameLogic\\Hero.cs:line 31\n";
+            IReadOnlyList<ScriptDiagnostic> parsedScript = ProjectPlaytestModel.ParseScriptDiagnostics(sampleRaw);
+            Check(parsedScript.Count == 2 &&
+                  parsedScript[0] is { Kind: "compiler", Severity: "error", Code: "CS1002", Line: 18, Column: 9, Message: "; expected" } &&
+                  parsedScript[1] is { Kind: "runtime", Severity: "error", Code: "InvalidOperationException", Line: 31, Message: "m45_boom" } &&
+                  parsedScript[1].FilePath!.EndsWith("Hero.cs", StringComparison.OrdinalIgnoreCase),
+                "project playtest: ParseScriptDiagnostics extracts deduplicated MSBuild & user runtime frames");
+
+            const string iterJson = """{"schema":"atlantis.iteration_report/1","command":"build","ok":true,"project":"MyGame","config":"Debug","cookMs":1.10,"buildMs":740.00,"componentsMs":2.50,"launchMs":0.00,"totalMs":744.00,"cookCached":true,"buildCached":false,"noRestoreUsed":true,"componentsCached":true,"diagnostics":[{"kind":"compiler","severity":"warning","code":"CS0219","message":"unused","file":"src/GameLogic/Hero.cs","line":12,"column":5,"raw":"raw"}]}""";
+            ProjectIterationReport iter = ProjectPlaytestModel.ParseIterationReportJson(iterJson);
+            Check(iter.Ok && iter.CookCached && !iter.BuildCached && iter.NoRestoreUsed && iter.ComponentsCached &&
+                  iter.Diagnostics.Count == 1 && iter.Diagnostics[0].IsWarning &&
+                  iter.FormatTimingSummary().Contains("cook cached", StringComparison.Ordinal) &&
+                  iter.FormatTimingSummary().Contains("--no-restore", StringComparison.Ordinal),
+                "project playtest: parses atlantis.iteration_report/1 and formats timing summary");
+
+            string safeSrc = Path.Combine(projDir, "src", "GameLogic", "Hero.cs");
+            Directory.CreateDirectory(Path.GetDirectoryName(safeSrc)!);
+            File.WriteAllText(safeSrc, "// ok\n");
+            string outsideSrc = Path.Combine(tmp, "outside.cs");
+            File.WriteAllText(outsideSrc, "// outside\n");
+            Check(ProjectPlaytestModel.TryResolveProjectSourcePath(safeSrc, projDir, out string resolvedSafe) &&
+                  string.Equals(resolvedSafe, safeSrc, StringComparison.OrdinalIgnoreCase) &&
+                  !ProjectPlaytestModel.TryResolveProjectSourcePath(outsideSrc, projDir, out _) &&
+                  !ProjectPlaytestModel.TryResolveProjectSourcePath("../outside.cs", projDir, out _),
+                "project playtest: TryResolveProjectSourcePath restricts Open File strictly inside projectRoot");
         }
         finally
         {

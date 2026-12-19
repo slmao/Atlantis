@@ -9,7 +9,7 @@ using Atlantis.Editor.Model;
 
 namespace Atlantis.Editor;
 
-public sealed record ProjectCliResult(int ExitCode, string StdOut, string StdErr)
+public sealed record ProjectCliResult(int ExitCode, string StdOut, string StdErr, ProjectIterationReport? IterationReport = null)
 {
     public bool Succeeded => ExitCode == 0;
     public string CombinedOutput => string.IsNullOrWhiteSpace(StdErr) ? StdOut : (string.IsNullOrWhiteSpace(StdOut) ? StdErr : StdOut + "\n" + StdErr);
@@ -106,15 +106,25 @@ public sealed class IsolatedPlaytestProcess : IDisposable
 // Off-UI-thread process runner delegating build, check, import-gltf, and isolated run to atlantis_project.exe (Spec 0210 R1/R3/R4).
 public static class ProjectWorkflowRunner
 {
-    public static Task<ProjectCliResult> RunBuildAsync(
+    public static async Task<ProjectCliResult> RunBuildAsync(
         StandaloneProjectManifest manifest,
         string projectCliPath,
         string config = "Debug",
         CancellationToken ct = default)
     {
-        var args = new List<string> { "build", "--project", manifest.ProjectRoot, "--config", config };
+        var args = new List<string> { "build", "--project", manifest.ProjectRoot, "--config", config, "--json" };
         AppendSdkArgIfFound(args, projectCliPath);
-        return RunCliAsync(projectCliPath, manifest.ProjectRoot, args, ct);
+        ProjectCliResult res = await RunCliAsync(projectCliPath, manifest.ProjectRoot, args, ct).ConfigureAwait(false);
+        string payload = ExtractJsonLine(res.StdOut);
+        if (!string.IsNullOrWhiteSpace(payload))
+        {
+            try
+            {
+                return res with { IterationReport = ProjectPlaytestModel.ParseIterationReportJson(payload) };
+            }
+            catch (Exception) { }
+        }
+        return res;
     }
 
     public static async Task<ProjectCheckOutcome> RunCheckAsync(
@@ -189,7 +199,8 @@ public static class ProjectWorkflowRunner
         bool skipBuild = false,
         string config = "Debug",
         Action<string>? onOutput = null,
-        Action<int, bool, string>? onExited = null)
+        Action<int, bool, string>? onExited = null,
+        string? iterationTimingJsonPath = null)
     {
         if (!File.Exists(projectCliPath))
             throw new FileNotFoundException("atlantis_project not found", projectCliPath);
@@ -208,6 +219,11 @@ public static class ProjectWorkflowRunner
         {
             args.Add("--max-frames");
             args.Add(frames.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+        if (!string.IsNullOrWhiteSpace(iterationTimingJsonPath))
+        {
+            args.Add("--iteration-timing-json");
+            args.Add(iterationTimingJsonPath);
         }
         AppendSdkArgIfFound(args, projectCliPath);
         foreach (string arg in args) start.ArgumentList.Add(arg);

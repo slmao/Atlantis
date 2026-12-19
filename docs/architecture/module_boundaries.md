@@ -1578,11 +1578,21 @@ schemas with the PE reader, edits/validates/atomically saves per-scene
 protection, and coordinates local component undo with remote `EditHistory` via
 `CombinedUndoRouter`, while `Atlantis.Editor` renders the `--project`
 Inspector **"Gameplay Components"** section with unified `Ctrl+S`/dirty/leave
-safety (zero C++, protocol, `Atlantis.Engine`, or NuGet changes). See
+safety (zero C++, protocol, `Atlantis.Engine`, or NuGet changes). Since
+[Spec 0223](../specs/0223-m4-fast-iteration-and-script-diagnostics.md)
+([ADR 0264](../adr/0264-incremental-project-cache-and-structured-iteration-diagnostics.md)),
+`Atlantis.Editor.Model` also parses `atlantis.iteration_report/1` and structured
+MSBuild/runtime `ScriptDiagnostic` records (`file:line:col`) with project-scoped
+source path guards, while `Atlantis.Editor` runs `atlantis_project build --json`
+and optional Playtest `--iteration-timing-json`, displaying script/Playtest
+diagnostics and iteration timing inside `ProjectIssuesPanel` with Copy
+`file:line` and safe Open File actions (auto-opening on script build failure or
+Playtest exception). See
 [ADR-0202](../adr/0202-editor-owned-scene-handoff.md),
 [ADR-0235](../adr/0235-runtime-dynamic-catalog-and-scene-loading.md),
-[ADR 0251](../adr/0251-editor-project-workflow-zero-load-schema-and-isolated-playtest.md), and
-[ADR 0263](../adr/0263-editor-gameplay-component-sidecar-editing-and-undo.md).
+[ADR 0251](../adr/0251-editor-project-workflow-zero-load-schema-and-isolated-playtest.md),
+[ADR 0263](../adr/0263-editor-gameplay-component-sidecar-editing-and-undo.md), and
+[ADR 0264](../adr/0264-incremental-project-cache-and-structured-iteration-diagnostics.md).
 
 
 ## Atlantis MCP
@@ -2187,5 +2197,15 @@ and initial transform indices via `Atlantis::ProjectModel` and delegates
 `gameplay/scenes/<scene-guid>.components.json` validation and canonical manifest
 staging to SDK-staged `Atlantis.ComponentsCli` (`sdk_manifest.json` optional
 `tools.componentsTool`), skipping redundant `dotnet build` when only component
-JSON changes and staging `publish` outputs atomically. `atlantis.exe` (`src/cli/`)
-stays strictly unchanged as the `atlantis.remote/1` machine client.
+JSON changes and staging `publish` outputs atomically. Since
+[Spec 0223](../specs/0223-m4-fast-iteration-and-script-diagnostics.md) and
+[ADR 0264](../adr/0264-incremental-project-cache-and-structured-iteration-diagnostics.md),
+`atlantis_project build|run|test` also uses deterministic dev input stamps
+(`.atlantis_cook_stamp`, `.atlantis_build_stamp_<config>`,
+`.atlantis_components_stamp`, bypassed by `--force-cook`, while `publish` and
+`import-gltf` always cook fresh), runs `dotnet build --no-restore` when
+`project.assets.json` is fresh (auto-falling back on `NETSDK1004`), and emits
+structured `atlantis.iteration_report/1` timing and compiler/runtime `file:line`
+diagnostics (`build --json`, `--iteration-timing-json <path>`, and additive
+`timing`/`diagnostics` in `test --json`). `atlantis.exe` (`src/cli/`) stays
+strictly unchanged as the `atlantis.remote/1` machine client.
