@@ -1442,7 +1442,17 @@ parser, canonicalizer, `GSC001`–`GSC007` validator, `atlantis.scene_components
 codec, and prepare-then-commit `ComponentStore` binding shared by `GameHost`,
 `ReplayRunner`, and the SDK-staged zero-NuGet `Atlantis.ComponentsCli` validator,
 while `Atlantis.Engine.Generators` emits deterministic AOT-safe static binder
-registries (`CreateBinderRegistry()`) with zero C ABI v1.4 changes.
+registries (`CreateBinderRegistry()`) with zero C ABI v1.4 changes. Since
+[Spec 0219](../specs/0219-m4-entity-lifecycle-and-deferred-commands.md) and
+[ADR 0260](../adr/0260-runtime-entity-lifecycle-active-state-and-deferred-commands.md),
+`Atlantis.Engine` adds pure-value `EntityRef(EntityGuid, ulong Generation)`,
+backward-compatible `IWorldView` generation/liveness/active queries,
+`HeadlessWorldView`, and deterministic FIFO deferred `IGameContext.Commands`
+(`IEntityCommands`: `Spawn`, `Destroy`, `SetActive`, `SetComponent<T>`,
+`RemoveComponent<T>`) flushed at safe phase boundaries in `GameHost` and
+`ReplayRunner` with automatic `ComponentStore.RemoveAll` on destroy, scene-switch
+command discard, zero allocations when empty, and v1.5 lifecycle P/Invokes
+quarantined under `Native/`.
 
 ---
 
@@ -2055,7 +2065,18 @@ transactional `performSceneSwap()` core adding `hasCatalogScene()` and
 incrementing `sceneGeneration_`, clearing `HudHost`, reloading `AnimationHost`,
 and leaving `AudioHost` intact), and `atlantis_runtime_capi` bumps additively
 to v1.4 (`1.4.0`) with `atlantis_rt_get_scene_state`, `atlantis_rt_has_scene`,
-and `atlantis_rt_load_scene`.
+and `atlantis_rt_load_scene`. Since
+[Spec 0219](../specs/0219-m4-entity-lifecycle-and-deferred-commands.md) and
+[ADR 0260](../adr/0260-runtime-entity-lifecycle-active-state-and-deferred-commands.md),
+`Atlantis::RuntimeHost` tracks runtime-owned inactive entities (excluded from
+renderable, light, and picking extraction without altering `worldSchema()`) and
+monotonic per-entity `uint64_t` incarnation generations with validated
+`spawnEntity` (reusing loaded meshes or lazily loading catalog `Mesh`/`Material`),
+`destroyEntity` (refusing active-camera destruction and clearing `AnimationHost`
+per-entity state), and `setEntityActive`, while `atlantis_runtime_capi` bumps
+additively to v1.5 (`1.5.0`) with `AtlantisSpawnEntityDesc` and five lifecycle
+exports (`get_entity_generation`, `get_entity_active`, `set_entity_active`,
+`spawn_entity`, `destroy_entity`).
 
 ---
 

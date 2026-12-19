@@ -41,6 +41,7 @@ struct RuntimeAnimationState {
 class AnimationHost {
  public:
   void clear() noexcept;
+  void removeEntity(atlantis::world::ecs::EntityId entity) noexcept;
 
   // Opportunistically loads sibling .askin/.aanim files for meshes in loadedMeshes (fast no-op for static scenes).
   void loadForScene(const std::string& assetCatalogPath,

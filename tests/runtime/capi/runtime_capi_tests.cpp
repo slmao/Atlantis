@@ -94,6 +94,18 @@ TEST_CASE("C11 header conformance and ABI validation errors", "[runtime_capi]") 
   CHECK(atlantis_rt_audio_stop_bgm(nullptr) == ATLANTIS_RESULT_INVALID_ARGUMENT);
   CHECK(atlantis_rt_audio_set_bus_volume(nullptr, ATLANTIS_AUDIO_BUS_MASTER, 0.5f) == ATLANTIS_RESULT_INVALID_ARGUMENT);
   CHECK(atlantis_rt_audio_get_status(nullptr, &audSt) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+
+  // Spec 0219 R2: v1.5 entity lifecycle ABI validation errors on null handles.
+  uint8_t alive = 0u, active = 0u;
+  uint64_t gen = 0u;
+  AtlantisSpawnEntityDesc spawnDesc{};
+  spawnDesc.struct_size = sizeof(AtlantisSpawnEntityDesc);
+  spawnDesc.transform.struct_size = sizeof(AtlantisTransform);
+  CHECK(atlantis_rt_get_entity_generation(nullptr, &sampleGuid, &alive, &gen) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_get_entity_active(nullptr, &sampleGuid, &active) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_set_entity_active(nullptr, &sampleGuid, 0u, 0u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_spawn_entity(nullptr, &spawnDesc, &gen) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_destroy_entity(nullptr, &sampleGuid, 0u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
 }
 
 TEST_CASE("live Vulkan runtime lifecycle, atomic Transform+WorldMatrix, input, remote, and thread guard",
@@ -670,6 +682,160 @@ TEST_CASE("live Vulkan runtime C ABI v1.4 catalog scene switch and clean restart
   CHECK(st.generation == 3u);
   REQUIRE(atlantis_rt_get_entity_transform(rt, &entityA, &restored) == ATLANTIS_RESULT_OK);
   CHECK(restored.position[0] == Catch::Approx(-1.3f).margin(1e-4f));
+  REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+
+  REQUIRE(atlantis_rt_request_close(rt) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_shutdown(rt) == ATLANTIS_RESULT_OK);
+  atlantis_rt_destroy(rt);
+}
+
+TEST_CASE("live Vulkan runtime C ABI v1.5 entity lifecycle, active state, and generation checks",
+          "[runtime_capi][gpu][entity_lifecycle]") {
+  const AtlantisGuid sceneA = makeGuid(ATLANTIS_CAPI_DEFAULT_SCENE_GUID);
+  const AtlantisGuid existingEntity = makeGuid("05a37f62-c177-43db-a171-5a974592ae42");
+  const AtlantisGuid missingEntity = makeGuid("21900000-0000-4000-8000-00000000dead");
+  const AtlantisGuid spawnedGuid = makeGuid("21900000-0000-4000-8000-000000000001");
+  const AtlantisGuid inactiveSpawnGuid = makeGuid("21900000-0000-4000-8000-000000000002");
+
+  // Locate a valid Mesh AssetGuid from the catalog and the scene's active camera EntityGuid.
+  const auto catalog = atlantis::asset_system::loadAssetCatalog(ATLANTIS_ASSET_CATALOG_PATH);
+  REQUIRE(catalog.isOk());
+  AtlantisGuid catalogMeshGuid{};
+  bool foundMesh = false;
+  for (const auto& rec : catalog.value().records()) {
+    if (rec.type == atlantis::asset_system::CatalogAssetType::Mesh) {
+      for (std::size_t i = 0; i < 16; ++i) catalogMeshGuid.bytes[i] = static_cast<uint8_t>(rec.guid.bytes[i]);
+      foundMesh = true;
+      break;
+    }
+  }
+  REQUIRE(foundMesh);
+
+  AtlantisRuntimeConfig cfg{};
+  cfg.struct_size = sizeof(AtlantisRuntimeConfig);
+  cfg.application_name = "Atlantis CAPI Lifecycle v1.5 Test";
+  cfg.catalog_path = ATLANTIS_ASSET_CATALOG_PATH;
+  cfg.scene_guid = sceneA;
+  cfg.shader_manifest_path = ATLANTIS_CAPI_SHADER_MANIFEST_PATH;
+  cfg.default_environment_path = ATLANTIS_CAPI_ENV_ARTIFACT_PATH;
+  cfg.default_environment_meta_path = ATLANTIS_CAPI_ENV_METADATA_PATH;
+  cfg.enable_validation_layers = 1u;
+
+  AtlantisRuntime* rt = nullptr;
+  REQUIRE(atlantis_rt_create(&cfg, &rt) == ATLANTIS_RESULT_OK);
+
+  // Initial seeded entity has generation >= 1 and active == 1; unknown entity is not alive.
+  uint8_t alive = 0u, active = 0u;
+  uint64_t initialGen = 0u;
+  REQUIRE(atlantis_rt_get_entity_generation(rt, &existingEntity, &alive, &initialGen) == ATLANTIS_RESULT_OK);
+  CHECK(alive == 1u);
+  CHECK(initialGen >= 1u);
+  REQUIRE(atlantis_rt_get_entity_active(rt, &existingEntity, &active) == ATLANTIS_RESULT_OK);
+  CHECK(active == 1u);
+
+  uint64_t missingGen = 99u;
+  REQUIRE(atlantis_rt_get_entity_generation(rt, &missingEntity, &alive, &missingGen) == ATLANTIS_RESULT_OK);
+  CHECK(alive == 0u);
+  CHECK(missingGen == 0u);
+  CHECK(atlantis_rt_get_entity_active(rt, &missingEntity, &active) == ATLANTIS_RESULT_NOT_FOUND);
+
+  // Active toggle validates generation and skips inactive renderables cleanly during Vulkan frames.
+  CHECK(atlantis_rt_set_entity_active(rt, &existingEntity, 0u, initialGen + 99u) == ATLANTIS_RESULT_REFUSED);
+  REQUIRE(atlantis_rt_set_entity_active(rt, &existingEntity, 0u, initialGen) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_get_entity_active(rt, &existingEntity, &active) == ATLANTIS_RESULT_OK);
+  CHECK(active == 0u);
+  REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_set_entity_active(rt, &existingEntity, 1u, 0u) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_get_entity_active(rt, &existingEntity, &active) == ATLANTIS_RESULT_OK);
+  CHECK(active == 1u);
+  REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+
+  // Spawn dynamic mesh entity, verify transform, active state, and Vulkan frame rendering.
+  AtlantisSpawnEntityDesc desc{};
+  desc.struct_size = sizeof(AtlantisSpawnEntityDesc);
+  desc.entity_guid = spawnedGuid;
+  desc.transform.struct_size = sizeof(AtlantisTransform);
+  desc.transform.position[0] = 1.25f;
+  desc.transform.position[1] = 0.75f;
+  desc.transform.position[2] = -0.5f;
+  desc.transform.scale[0] = 1.0f;
+  desc.transform.scale[1] = 1.0f;
+  desc.transform.scale[2] = 1.0f;
+  desc.has_mesh = 1u;
+  desc.active = 1u;
+  desc.mesh_guid = catalogMeshGuid;
+
+  uint64_t spawnGen1 = 0u;
+  REQUIRE(atlantis_rt_spawn_entity(rt, &desc, &spawnGen1) == ATLANTIS_RESULT_OK);
+  CHECK(spawnGen1 > initialGen);
+  REQUIRE(atlantis_rt_get_entity_generation(rt, &spawnedGuid, &alive, &missingGen) == ATLANTIS_RESULT_OK);
+  CHECK(alive == 1u);
+  CHECK(missingGen == spawnGen1);
+  REQUIRE(atlantis_rt_get_entity_active(rt, &spawnedGuid, &active) == ATLANTIS_RESULT_OK);
+  CHECK(active == 1u);
+  AtlantisTransform spawnedTr{};
+  spawnedTr.struct_size = sizeof(AtlantisTransform);
+  REQUIRE(atlantis_rt_get_entity_transform(rt, &spawnedGuid, &spawnedTr) == ATLANTIS_RESULT_OK);
+  CHECK(spawnedTr.position[0] == Catch::Approx(1.25f).margin(1e-5f));
+  REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+
+  // Duplicate GUID, unknown catalog mesh, and bad struct_size must be refused without mutating state.
+  CHECK(atlantis_rt_spawn_entity(rt, &desc, &missingGen) == ATLANTIS_RESULT_REFUSED);
+  AtlantisSpawnEntityDesc badMeshDesc = desc;
+  badMeshDesc.entity_guid = makeGuid("21900000-0000-4000-8000-000000000099");
+  badMeshDesc.mesh_guid = missingEntity;
+  CHECK(atlantis_rt_spawn_entity(rt, &badMeshDesc, &missingGen) == ATLANTIS_RESULT_NOT_FOUND);
+  REQUIRE(atlantis_rt_get_entity_generation(rt, &badMeshDesc.entity_guid, &alive, &missingGen) == ATLANTIS_RESULT_OK);
+  CHECK(alive == 0u);
+
+  // Spawn an initially inactive entity, verify inactive flag, then activate it.
+  AtlantisSpawnEntityDesc inactiveDesc = desc;
+  inactiveDesc.entity_guid = inactiveSpawnGuid;
+  inactiveDesc.active = 0u;
+  uint64_t inactiveGen = 0u;
+  REQUIRE(atlantis_rt_spawn_entity(rt, &inactiveDesc, &inactiveGen) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_get_entity_active(rt, &inactiveSpawnGuid, &active) == ATLANTIS_RESULT_OK);
+  CHECK(active == 0u);
+  REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+
+  // Destroy rejects stale generation, succeeds on matching generation, and re-spawn increments generation.
+  CHECK(atlantis_rt_destroy_entity(rt, &spawnedGuid, spawnGen1 + 1u) == ATLANTIS_RESULT_REFUSED);
+  REQUIRE(atlantis_rt_destroy_entity(rt, &spawnedGuid, spawnGen1) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_get_entity_generation(rt, &spawnedGuid, &alive, &missingGen) == ATLANTIS_RESULT_OK);
+  CHECK(alive == 0u);
+  CHECK(missingGen == 0u);
+  CHECK(atlantis_rt_destroy_entity(rt, &spawnedGuid, 0u) == ATLANTIS_RESULT_NOT_FOUND);
+
+  uint64_t spawnGen2 = 0u;
+  REQUIRE(atlantis_rt_spawn_entity(rt, &desc, &spawnGen2) == ATLANTIS_RESULT_OK);
+  CHECK(spawnGen2 > spawnGen1);
+  // Stale handle (spawnGen1) must not mutate or destroy the new entity sharing spawnedGuid.
+  CHECK(atlantis_rt_set_entity_active(rt, &spawnedGuid, 0u, spawnGen1) == ATLANTIS_RESULT_REFUSED);
+  CHECK(atlantis_rt_destroy_entity(rt, &spawnedGuid, spawnGen1) == ATLANTIS_RESULT_REFUSED);
+  REQUIRE(atlantis_rt_get_entity_active(rt, &spawnedGuid, &active) == ATLANTIS_RESULT_OK);
+  CHECK(active == 1u);
+
+  // Refusal to destroy active camera entity (node 8 of integrated_showcase_demo).
+  const AtlantisGuid activeCam = makeGuid("49cb0605-ee2a-4a3b-a0e7-2e1139d11828");
+  uint8_t camAlive = 0u;
+  uint64_t camGen = 0u;
+  REQUIRE(atlantis_rt_get_entity_generation(rt, &activeCam, &camAlive, &camGen) == ATLANTIS_RESULT_OK);
+  REQUIRE(camAlive == 1u);
+  CHECK(atlantis_rt_destroy_entity(rt, &activeCam, 0u) == ATLANTIS_RESULT_REFUSED);
+  CHECK(atlantis_rt_destroy_entity(rt, &activeCam, camGen) == ATLANTIS_RESULT_REFUSED);
+  REQUIRE(atlantis_rt_get_entity_generation(rt, &activeCam, &camAlive, &camGen) == ATLANTIS_RESULT_OK);
+  CHECK(camAlive == 1u);
+
+  // Scene reload resets inactive state and retires pre-reload generations.
+  REQUIRE(atlantis_rt_set_entity_active(rt, &existingEntity, 0u, 0u) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_load_scene(rt, &sceneA) == ATLANTIS_RESULT_OK);
+  uint64_t reloadedGen = 0u;
+  REQUIRE(atlantis_rt_get_entity_generation(rt, &existingEntity, &alive, &reloadedGen) == ATLANTIS_RESULT_OK);
+  CHECK(alive == 1u);
+  CHECK(reloadedGen > spawnGen2);
+  REQUIRE(atlantis_rt_get_entity_active(rt, &existingEntity, &active) == ATLANTIS_RESULT_OK);
+  CHECK(active == 1u);
+  CHECK(atlantis_rt_set_entity_active(rt, &existingEntity, 0u, initialGen) == ATLANTIS_RESULT_REFUSED);
   REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
 
   REQUIRE(atlantis_rt_request_close(rt) == ATLANTIS_RESULT_OK);

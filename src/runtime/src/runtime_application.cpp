@@ -5,9 +5,12 @@
 #include <atlantis/runtime/runtime_application.h>
 
 #include <atlantis/assert.h>
-#include <atlantis/asset_system/mesh_artifact.h>
+#include <atlantis/asset_system/load.h>
 #include <atlantis/asset_system/load_environment.h>
+#include <atlantis/asset_system/load_material.h>
 #include <atlantis/asset_system/load_texture.h>
+#include <atlantis/asset_system/material_artifact.h>
+#include <atlantis/asset_system/mesh_artifact.h>
 #include <atlantis/asset_system/texture_artifact.h>
 #include <atlantis/log.h>
 #include <atlantis/platform/platform.h>
@@ -1053,6 +1056,7 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
   planarReceiver_ = outcome.planarReceiver;
   liveView_.planarResources = {};
   worldAccess_.emplace(std::move(access));  // Plan 0052 P9: the client boundary over scene_
+  seedEntityLifecycleState();
   meshResourceMap_ = std::move(outcome.meshResourceMap);
   materialDataMap_ = std::move(outcome.materialDataMap);
   textureDataMap_ = std::move(outcome.textureDataMap);
@@ -1377,6 +1381,7 @@ Result<std::uint64_t, SceneSwitchError> RuntimeApplication::performSceneSwap(
   localShadowLight_ = outcome.localShadowLight;
   planarReceiver_ = outcome.planarReceiver;
   if (endpoint_.endpoint) endpoint_.endpoint->attach(*worldAccess_);
+  seedEntityLifecycleState();
 
   const std::unordered_set<atlantis::asset_system::AssetId> meshes(outcome.meshes.begin(), outcome.meshes.end());
   const std::unordered_set<atlantis::asset_system::AssetId> materials(outcome.materials.begin(),
@@ -1818,7 +1823,10 @@ void RuntimeApplication::runFrame() {
   // next successful frame reaching this point -- collectLights() is a live,
   // uncached query; local-Transform and parent edits are not (the baked
   // world has no hierarchy).
-  const std::vector<LightExtractionInput> lightInputs = collectLights(*scene_, localShadowLight_);
+  const std::vector<LightExtractionInput> lightInputs =
+      inactiveEntities_.empty()
+          ? collectLights(*scene_, localShadowLight_)
+          : collectLights(*scene_, localShadowLight_, [this](auto entity) { return !isEntityInactive(entity); });
   float shadowDepthOffset = 0.0f;
   float shadowWidth = 16.0f;
   const auto lightingResult = extractFrameLightingData(lightInputs, &shadowDepthOffset, &shadowWidth);
@@ -2091,8 +2099,12 @@ void RuntimeApplication::runFrame() {
   ATL_PROFILE_SCOPE_NAMED(extractionZone3, "RenderExtraction");
   std::vector<DrawItem> drawItems;
   // Realize resources from the full scene above so ordinary captures remain complete.
-  const auto visible = !gameView && filteredViewportDraw()
-      ? std::optional{collectVisibleRenderables(*scene_, [this](auto entity) { return viewportVisible(entity); })}
+  const bool filterViewport = !gameView && filteredViewportDraw();
+  const bool filterInactive = !inactiveEntities_.empty();
+  const auto visible = (filterViewport || filterInactive)
+      ? std::optional{collectVisibleRenderables(*scene_, [this, filterViewport, filterInactive](auto entity) {
+          return (!filterViewport || viewportVisible(entity)) && (!filterInactive || !isEntityInactive(entity));
+        })}
       : std::nullopt;
   const auto appendDrawItems = [&]<bool selectReceiver>() {
     for (const RenderableExtractionInput& renderable : visible ? *visible : renderables) {
@@ -2179,6 +2191,7 @@ void RuntimeApplication::runFrame() {
   } else {
     appendDrawItems.template operator()<false>();
   }
+  lastDrawItemCount_ = drawItems.size();
 
   std::optional<renderer::PlanarSurface> planarSurface;
   if (planarReceiver_) planarSurface = toRendererPlanarSurface(planarReceiver_->surface);
@@ -2841,6 +2854,9 @@ connection::ViewportNavigationResult RuntimeApplication::viewportNavigation(
 std::vector<detail::PickInstance> RuntimeApplication::pickInstances(bool alignment, bool useVisibility) const {
   if (!scene_ || !worldAccess_ || pickGeometry_.empty()) return {};
   auto instances = detail::collectPickInstances(*worldAccess_, *scene_);
+  if (!inactiveEntities_.empty()) {
+    std::erase_if(instances, [this](const detail::PickInstance& instance) { return isEntityGuidInactive(instance.entity); });
+  }
   if (useVisibility && visibility_) {
     std::erase_if(instances, [this](const detail::PickInstance& instance) { return !viewportPickable(instance.entity); });
   }
@@ -3057,7 +3073,7 @@ connection::ViewportRectangleResult RuntimeApplication::pickViewportRectangle(
   connection::ViewportRectanglePick result{request, {}};
   const auto& [view, projection] = matrices.value();
   for (const auto& [guid, entity] : entries) {
-    if (!scene_->world.isValid(entity) || !viewportPickable(guid)) continue;
+    if (!scene_->world.isValid(entity) || isEntityInactive(entity) || !viewportPickable(guid)) continue;
     const auto renderable = scene_->world.get<world::Renderable>(entity);
     if (renderable.isErr()) continue;
     const auto geometry = pickGeometry_.find(renderable.value().meshAsset);
@@ -3243,7 +3259,7 @@ std::optional<atlantis::renderer::ViewportOverlayDrawList> RuntimeApplication::v
   if (scene_) {
     for (const atlantis::asset_system::EntityGuid& guid : overlay.selection) {
       const std::optional<atlantis::world::ecs::EntityId> entity = scene_->entities.find(guid);
-      if (!entity.has_value() || !scene_->world.isValid(*entity) ||
+      if (!entity.has_value() || !scene_->world.isValid(*entity) || isEntityInactive(*entity) ||
           (useVisibility && !viewportVisible(*entity))) continue;
       const auto renderable = scene_->world.get<atlantis::world::Renderable>(*entity);
       const auto worldMatrix = scene_->world.get<atlantis::world::WorldMatrix>(*entity);
@@ -3460,5 +3476,314 @@ void RuntimeApplication::stopAudioBgm() { audioHost_.stopBgm(); }
 bool RuntimeApplication::setAudioBusVolume(AudioBus bus, float volume) { return audioHost_.setBusVolume(bus, volume); }
 
 RuntimeAudioStatus RuntimeApplication::audioStatus() const noexcept { return audioHost_.status(); }
+
+const char* toString(EntityLifecycleError error) noexcept {
+  switch (error) {
+    case EntityLifecycleError::InvalidArgument: return "InvalidArgument";
+    case EntityLifecycleError::NotFound: return "NotFound";
+    case EntityLifecycleError::Refused: return "Refused";
+    case EntityLifecycleError::RuntimeError: return "RuntimeError";
+  }
+  return "Unknown";
+}
+
+namespace {
+
+[[nodiscard]] std::array<float, 16> composeLifecycleTrsColumnMajor(const atlantis::world::Transform& t) noexcept {
+  const float cx = std::cos(t.localEulerAnglesRadians.x), sx = std::sin(t.localEulerAnglesRadians.x);
+  const float cy = std::cos(t.localEulerAnglesRadians.y), sy = std::sin(t.localEulerAnglesRadians.y);
+  const float cz = std::cos(t.localEulerAnglesRadians.z), sz = std::sin(t.localEulerAnglesRadians.z);
+  const float r00 = cy * cz + sy * sx * sz;
+  const float r01 = -cy * sz + sy * sx * cz;
+  const float r02 = sy * cx;
+  const float r10 = cx * sz;
+  const float r11 = cx * cz;
+  const float r12 = -sx;
+  const float r20 = -sy * cz + cy * sx * sz;
+  const float r21 = sy * sz + cy * sx * cz;
+  const float r22 = cy * cx;
+  return {
+      r00 * t.localScale.x, r10 * t.localScale.x, r20 * t.localScale.x, 0.0f,
+      r01 * t.localScale.y, r11 * t.localScale.y, r21 * t.localScale.y, 0.0f,
+      r02 * t.localScale.z, r12 * t.localScale.z, r22 * t.localScale.z, 0.0f,
+      t.localPosition.x, t.localPosition.y, t.localPosition.z, 1.0f,
+  };
+}
+
+[[nodiscard]] bool isFiniteTransform(const atlantis::world::Transform& t) noexcept {
+  return std::isfinite(t.localPosition.x) && std::isfinite(t.localPosition.y) && std::isfinite(t.localPosition.z) &&
+         std::isfinite(t.localEulerAnglesRadians.x) && std::isfinite(t.localEulerAnglesRadians.y) &&
+         std::isfinite(t.localEulerAnglesRadians.z) && std::isfinite(t.localScale.x) &&
+         std::isfinite(t.localScale.y) && std::isfinite(t.localScale.z);
+}
+
+}  // namespace
+
+void RuntimeApplication::seedEntityLifecycleState() {
+  entityLifecycle_.clear();
+  inactiveEntities_.clear();
+  if (!scene_) return;
+  const auto rawEntries = scene_->entities.entries();
+  std::vector<std::pair<atlantis::asset_system::EntityGuid, atlantis::world::ecs::EntityId>> entries(
+      rawEntries.begin(), rawEntries.end());
+  std::stable_sort(entries.begin(), entries.end(),
+                   [](const auto& lhs, const auto& rhs) { return lhs.second.index() < rhs.second.index(); });
+  for (const auto& [guid, id] : entries) {
+    if (!scene_->world.isValid(id)) continue;
+    entityLifecycle_.emplace(guid, EntityLifecycleRecord{id, nextEntityGeneration_++});
+  }
+}
+
+bool RuntimeApplication::isEntityInactive(atlantis::world::ecs::EntityId entity) const noexcept {
+  return !inactiveEntities_.empty() && inactiveEntities_.contains(entity);
+}
+
+bool RuntimeApplication::isEntityGuidInactive(const atlantis::asset_system::EntityGuid& guid) const noexcept {
+  if (inactiveEntities_.empty()) return false;
+  const auto it = entityLifecycle_.find(guid);
+  return it != entityLifecycle_.end() && inactiveEntities_.contains(it->second.entityId);
+}
+
+std::optional<std::uint64_t> RuntimeApplication::entityGeneration(
+    const atlantis::asset_system::EntityGuid& guid) const noexcept {
+  if (!worldAccess_ || !scene_ || !worldAccess_->findEntity(guid)) return std::nullopt;
+  const auto it = entityLifecycle_.find(guid);
+  return it != entityLifecycle_.end() ? std::optional{it->second.generation} : std::nullopt;
+}
+
+std::optional<bool> RuntimeApplication::isEntityActive(
+    const atlantis::asset_system::EntityGuid& guid) const noexcept {
+  if (!worldAccess_ || !scene_ || !worldAccess_->findEntity(guid)) return std::nullopt;
+  const auto it = entityLifecycle_.find(guid);
+  if (it == entityLifecycle_.end()) return true;
+  return !inactiveEntities_.contains(it->second.entityId);
+}
+
+Result<std::monostate, EntityLifecycleError> RuntimeApplication::setEntityActive(
+    const atlantis::asset_system::EntityGuid& guid, bool active, std::uint64_t expectedGeneration) {
+  using R = Result<std::monostate, EntityLifecycleError>;
+  if (guid == asset_system::EntityGuid{}) return R::Err(EntityLifecycleError::InvalidArgument);
+  if (!worldAccess_ || !scene_ || !worldAccess_->findEntity(guid)) return R::Err(EntityLifecycleError::NotFound);
+  const auto it = entityLifecycle_.find(guid);
+  if (it == entityLifecycle_.end()) return R::Err(EntityLifecycleError::NotFound);
+  if (expectedGeneration != 0 && it->second.generation != expectedGeneration) {
+    return R::Err(EntityLifecycleError::Refused);
+  }
+  if (active) {
+    inactiveEntities_.erase(it->second.entityId);
+  } else {
+    inactiveEntities_.insert(it->second.entityId);
+  }
+  return R::Ok(std::monostate{});
+}
+
+Result<std::monostate, EntityLifecycleError> RuntimeApplication::ensureCatalogMeshLoaded(
+    const asset_system::AssetGuid& meshGuid) {
+  using R = Result<std::monostate, EntityLifecycleError>;
+  if (meshGuid == asset_system::AssetGuid{}) return R::Err(EntityLifecycleError::InvalidArgument);
+  const asset_system::AssetId meshId = asset_system::assetKey(meshGuid);
+  if (meshResourceMap_.contains(meshId)) return R::Ok(std::monostate{});
+  if (assetCatalogPath_.empty() || !device_ || !renderPipeline_) return R::Err(EntityLifecycleError::RuntimeError);
+  const auto catalog = asset_system::loadAssetCatalog(assetCatalogPath_);
+  if (catalog.isErr()) return R::Err(EntityLifecycleError::RuntimeError);
+  const auto* record = catalog.value().find(meshGuid);
+  if (record == nullptr || record->type != asset_system::CatalogAssetType::Mesh) {
+    return R::Err(EntityLifecycleError::NotFound);
+  }
+  auto loaded = asset_system::loadStaticMeshAsset(record->artifact, record->metadata);
+  if (loaded.isErr()) return R::Err(EntityLifecycleError::RuntimeError);
+  const auto& meshData = loaded.value();
+  const auto& layout = renderPipeline_->shaders().minimalMesh.layout;
+  auto created = meshData.indexType() == asset_system::MeshIndexType::Uint32
+                     ? renderer::createMesh(*device_, layout, meshData.vertexBytes().data(),
+                                            meshData.vertexBytes().size(), meshData.indices32().data(),
+                                            static_cast<std::uint32_t>(meshData.indices32().size()),
+                                            ATL_DEBUG_NAME("mesh:" + asset_system::toHexString(meshId)))
+                     : renderer::createMesh(*device_, layout, meshData.vertexBytes().data(),
+                                            meshData.vertexBytes().size(), meshData.indices().data(),
+                                            static_cast<std::uint32_t>(meshData.indices().size()),
+                                            ATL_DEBUG_NAME("mesh:" + asset_system::toHexString(meshId)));
+  if (created.isErr()) return R::Err(EntityLifecycleError::RuntimeError);
+  meshResourceMap_.emplace(meshId, std::move(created.value()));
+  if (pickGeometryRetained_) {
+    auto pick = meshData.indexType() == asset_system::MeshIndexType::Uint32
+                    ? detail::buildPickGeometry(layout, meshData.vertexBytes(), meshData.indices32())
+                    : detail::buildPickGeometry(layout, meshData.vertexBytes(), meshData.indices());
+    pick.assetGuid = record->guid;
+    pickGeometry_.emplace(meshId, std::move(pick));
+  }
+  return R::Ok(std::monostate{});
+}
+
+Result<std::monostate, EntityLifecycleError> RuntimeApplication::ensureCatalogMaterialLoaded(
+    const asset_system::AssetGuid& materialGuid) {
+  using R = Result<std::monostate, EntityLifecycleError>;
+  if (materialGuid == asset_system::AssetGuid{}) return R::Err(EntityLifecycleError::InvalidArgument);
+  const asset_system::AssetId matId = asset_system::assetKey(materialGuid);
+  if (materialDataMap_.contains(matId)) return R::Ok(std::monostate{});
+  if (assetCatalogPath_.empty()) return R::Err(EntityLifecycleError::RuntimeError);
+  const auto catalog = asset_system::loadAssetCatalog(assetCatalogPath_);
+  if (catalog.isErr()) return R::Err(EntityLifecycleError::RuntimeError);
+  const auto* record = catalog.value().find(materialGuid);
+  if (record == nullptr || record->type != asset_system::CatalogAssetType::Material) {
+    return R::Err(EntityLifecycleError::NotFound);
+  }
+  auto loadedMat = asset_system::loadMaterialAsset(record->artifact, record->metadata, record);
+  if (loadedMat.isErr()) return R::Err(EntityLifecycleError::RuntimeError);
+  const auto& matData = loadedMat.value();
+
+  std::unordered_map<asset_system::AssetId, asset_system::TextureAssetData> stagedTextures;
+  const auto stageTexture = [&](asset_system::AssetId texId, bool usePreviewLoader)
+      -> std::optional<EntityLifecycleError> {
+    if (texId == 0 || sampledTextureResourceMap_.contains(texId) || textureDataMap_.contains(texId) ||
+        stagedTextures.contains(texId)) {
+      return std::nullopt;
+    }
+    const auto* texRec = catalog.value().find(texId);
+    if (texRec == nullptr || texRec->type != asset_system::CatalogAssetType::Texture) {
+      return EntityLifecycleError::NotFound;
+    }
+    if (usePreviewLoader) {
+      auto texData = asset_system::loadPreviewBaseColorTexture(*texRec);
+      if (texData.isErr()) return EntityLifecycleError::RuntimeError;
+      stagedTextures.emplace(texId, std::move(texData.value()));
+    } else {
+      auto texData = asset_system::loadTextureAsset(texRec->artifact, texRec->metadata);
+      if (texData.isErr()) return EntityLifecycleError::RuntimeError;
+      stagedTextures.emplace(texId, std::move(texData.value()));
+    }
+    return std::nullopt;
+  };
+  const std::array<std::pair<asset_system::AssetId, bool>, 5> slots{{
+      {matData.textureAsset, false},
+      {matData.normalMapTexture, false},
+      {matData.emissiveTexture, false},
+      {matData.metallicRoughnessMap, true},
+      {matData.occlusionMap, true},
+  }};
+  for (const auto& [texId, preview] : slots) {
+    if (const auto err = stageTexture(texId, preview); err.has_value()) return R::Err(*err);
+  }
+  for (auto& [id, tex] : stagedTextures) textureDataMap_.emplace(id, std::move(tex));
+  materialDataMap_.emplace(matId, matData);
+  return R::Ok(std::monostate{});
+}
+
+Result<std::uint64_t, EntityLifecycleError> RuntimeApplication::spawnEntity(
+    const asset_system::EntityGuid& guid, const world::Transform& transform,
+    std::optional<asset_system::AssetGuid> meshGuid, std::optional<asset_system::AssetGuid> materialGuid,
+    bool active) {
+  using R = Result<std::uint64_t, EntityLifecycleError>;
+  if (guid == asset_system::EntityGuid{} || !isFiniteTransform(transform)) {
+    return R::Err(EntityLifecycleError::InvalidArgument);
+  }
+  if (!meshGuid.has_value() && materialGuid.has_value()) {
+    return R::Err(EntityLifecycleError::InvalidArgument);
+  }
+  if (!worldAccess_ || !scene_ || !device_ || !renderPipeline_) return R::Err(EntityLifecycleError::RuntimeError);
+  if (worldAccess_->hasPending()) (void)worldAccess_->applyPending();
+  if (worldAccess_->findEntity(guid)) return R::Err(EntityLifecycleError::Refused);
+
+  if (meshGuid.has_value()) {
+    if (auto res = ensureCatalogMeshLoaded(*meshGuid); res.isErr()) return R::Err(res.error());
+  }
+  if (materialGuid.has_value()) {
+    if (auto res = ensureCatalogMaterialLoaded(*materialGuid); res.isErr()) return R::Err(res.error());
+  }
+
+  std::unordered_set<world::ecs::EntityId, EntityIdHash> beforeIds;
+  scene_->world.query<const world::Transform>(
+      [&beforeIds](world::ecs::EntityId id, const world::Transform&) { beforeIds.insert(id); });
+
+  const auto transformType = schema::typeId("world::Transform");
+  const auto matrixType = schema::typeId("world::WorldMatrix");
+  const auto mat = composeLifecycleTrsColumnMajor(transform);
+  using world::access::AddComponent;
+  using world::access::Command;
+  using world::access::CreateEntity;
+  using world::access::SetProperty;
+
+  std::vector<Command> tx;
+  tx.reserve(meshGuid.has_value() ? 13u : 10u);
+  tx.emplace_back(CreateEntity{guid});
+  tx.emplace_back(AddComponent{guid, transformType});
+  tx.emplace_back(AddComponent{guid, matrixType});
+  tx.emplace_back(SetProperty{{guid, transformType, schema::fieldId("world::Transform", "localPosition")},
+                              std::array<float, 3>{transform.localPosition.x, transform.localPosition.y,
+                                                   transform.localPosition.z}});
+  tx.emplace_back(SetProperty{{guid, transformType, schema::fieldId("world::Transform", "localEulerAnglesRadians")},
+                              std::array<float, 3>{transform.localEulerAnglesRadians.x,
+                                                   transform.localEulerAnglesRadians.y,
+                                                   transform.localEulerAnglesRadians.z}});
+  tx.emplace_back(SetProperty{{guid, transformType, schema::fieldId("world::Transform", "localScale")},
+                              std::array<float, 3>{transform.localScale.x, transform.localScale.y,
+                                                   transform.localScale.z}});
+  tx.emplace_back(SetProperty{{guid, matrixType, schema::fieldId("world::WorldMatrix", "column0")},
+                              std::array<float, 4>{mat[0], mat[1], mat[2], mat[3]}});
+  tx.emplace_back(SetProperty{{guid, matrixType, schema::fieldId("world::WorldMatrix", "column1")},
+                              std::array<float, 4>{mat[4], mat[5], mat[6], mat[7]}});
+  tx.emplace_back(SetProperty{{guid, matrixType, schema::fieldId("world::WorldMatrix", "column2")},
+                              std::array<float, 4>{mat[8], mat[9], mat[10], mat[11]}});
+  tx.emplace_back(SetProperty{{guid, matrixType, schema::fieldId("world::WorldMatrix", "column3")},
+                              std::array<float, 4>{mat[12], mat[13], mat[14], mat[15]}});
+  if (meshGuid.has_value()) {
+    const auto renderableType = schema::typeId("world::Renderable");
+    tx.emplace_back(AddComponent{guid, renderableType});
+    tx.emplace_back(SetProperty{{guid, renderableType, schema::fieldId("world::Renderable", "meshAsset")},
+                                static_cast<std::uint64_t>(asset_system::assetKey(*meshGuid))});
+    if (materialGuid.has_value()) {
+      tx.emplace_back(SetProperty{{guid, renderableType, schema::fieldId("world::Renderable", "materialAsset")},
+                                  static_cast<std::uint64_t>(asset_system::assetKey(*materialGuid))});
+    }
+  }
+
+  const auto ticket = worldAccess_->submitTransaction(std::move(tx));
+  const auto report = worldAccess_->applyPending();
+  for (const auto& f : report.failures) {
+    if (ticket.contains(f.ticket)) return R::Err(EntityLifecycleError::Refused);
+  }
+  if (!worldAccess_->findEntity(guid)) return R::Err(EntityLifecycleError::RuntimeError);
+
+  std::optional<world::ecs::EntityId> spawnedId;
+  scene_->world.query<const world::Transform>([&](world::ecs::EntityId id, const world::Transform&) {
+    if (!beforeIds.contains(id)) spawnedId = id;
+  });
+  if (!spawnedId.has_value()) return R::Err(EntityLifecycleError::RuntimeError);
+
+  const std::uint64_t generation = nextEntityGeneration_++;
+  entityLifecycle_[guid] = EntityLifecycleRecord{*spawnedId, generation};
+  if (!active) inactiveEntities_.insert(*spawnedId);
+  return R::Ok(generation);
+}
+
+Result<std::monostate, EntityLifecycleError> RuntimeApplication::destroyEntity(
+    const asset_system::EntityGuid& guid, std::uint64_t expectedGeneration) {
+  using R = Result<std::monostate, EntityLifecycleError>;
+  if (guid == asset_system::EntityGuid{}) return R::Err(EntityLifecycleError::InvalidArgument);
+  if (!worldAccess_ || !scene_) return R::Err(EntityLifecycleError::RuntimeError);
+  if (worldAccess_->hasPending()) (void)worldAccess_->applyPending();
+  if (!worldAccess_->findEntity(guid)) return R::Err(EntityLifecycleError::NotFound);
+
+  const auto it = entityLifecycle_.find(guid);
+  if (it == entityLifecycle_.end()) return R::Err(EntityLifecycleError::NotFound);
+  if (expectedGeneration != 0 && it->second.generation != expectedGeneration) {
+    return R::Err(EntityLifecycleError::Refused);
+  }
+  if (scene_->activeCamera.has_value() && *scene_->activeCamera == it->second.entityId) {
+    return R::Err(EntityLifecycleError::Refused);
+  }
+
+  const world::ecs::EntityId entityId = it->second.entityId;
+  const auto ticket = worldAccess_->submit(world::access::DestroyEntity{guid});
+  const auto report = worldAccess_->applyPending();
+  for (const auto& f : report.failures) {
+    if (f.ticket == ticket) return R::Err(EntityLifecycleError::Refused);
+  }
+  if (animationHost_.skinnedMeshForEntity(entityId) != nullptr && device_) (void)device_->waitIdle();
+  animationHost_.removeEntity(entityId);
+  inactiveEntities_.erase(entityId);
+  entityLifecycle_.erase(it);
+  return R::Ok(std::monostate{});
+}
 
 }  // namespace atlantis::runtime

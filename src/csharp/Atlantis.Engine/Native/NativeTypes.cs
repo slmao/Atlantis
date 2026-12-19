@@ -179,3 +179,17 @@ internal struct NativeSceneState
     public NativeGuid SceneGuid;
     public ulong Generation;
 }
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeSpawnEntityDesc
+{
+    public uint StructSize;
+    public NativeGuid EntityGuid;
+    public NativeTransform Transform;
+    public byte HasMesh;
+    public byte HasMaterial;
+    public byte Active;
+    public byte Reserved;
+    public NativeGuid MeshGuid;
+    public NativeGuid MaterialGuid;
+}

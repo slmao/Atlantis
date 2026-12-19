@@ -117,6 +117,12 @@ internal static class Program
                 case "scene-components":
                     TestSceneComponentsMatrix();
                     break;
+                case "entity-lifecycle-headless":
+                    TestEntityLifecycleHeadless();
+                    break;
+                case "live-entity-lifecycle":
+                    TestLiveEntityLifecycle(opts);
+                    break;
                 case "animation-headless":
                     TestAnimationHeadless();
                     break;
@@ -1438,6 +1444,7 @@ internal static class Program
             Actions = (actions ?? new InputActionMap()).CreateEvaluator(input);
         }
         public IWorldView World { get; }
+        public IEntityCommands Commands { get; } = new NoOpEntityCommands();
         public IAnimationView Animations { get; } = new HeadlessAnimationView();
         public IHudView Hud { get; } = new HeadlessHudView();
         public IAudioView Audio { get; } = new HeadlessAudioView();
@@ -2016,14 +2023,14 @@ internal static class Program
         public void OnShutdown(IGameContext context) { }
     }
 
-    private static MockWorld CreateRuinsAdventureWorld()
+    private static HeadlessWorldView CreateRuinsAdventureWorld()
     {
-        var w = new MockWorld();
-        w.Entities[RuinsAdventureLevel.PlayerEntity] = TransformData.Identity;
-        w.Entities[RuinsAdventureLevel.ExitGateEntity] = TransformData.Identity;
-        w.Entities[RuinsAdventureLevel.CameraEntity] = TransformData.Identity;
+        var w = new HeadlessWorldView();
+        w.SeedEntity(RuinsAdventureLevel.PlayerEntity, TransformData.Identity);
+        w.SeedEntity(RuinsAdventureLevel.ExitGateEntity, TransformData.Identity);
+        w.SeedEntity(RuinsAdventureLevel.CameraEntity, TransformData.Identity, isActiveCamera: true);
         for (int i = 0; i < RuinsAdventureLevel.TotalCrystals; ++i)
-            w.Entities[RuinsAdventureLevel.CrystalEntities[i]] = TransformData.Identity;
+            w.SeedEntity(RuinsAdventureLevel.CrystalEntities[i], TransformData.Identity);
         return w;
     }
 
@@ -2158,7 +2165,7 @@ internal static class Program
     }
 
     private static void FlushScriptedTransitions(
-        IGameModule mod, ScriptedHeadlessContext ctx, MockWorld world, ScriptedSceneManager scenes, HeadlessHudView hud,
+        IGameModule mod, ScriptedHeadlessContext ctx, IWorldView world, ScriptedSceneManager scenes, HeadlessHudView hud,
         ComponentStore comps, SceneComponentsManifest manifest, string rootDir, SceneComponentBinderRegistry binders)
     {
         while (!ctx.ExitRequested && scenes.TryApplyPending(out SceneTransitionInfo info))
@@ -2409,8 +2416,16 @@ internal static class Program
                    modA.CheckpointId == "checkpoint_a" && !modA.HasSaveSlot,
                 $"expected clean 0/10 restart state, got screen={modA.Screen} crystals={modA.CrystalsCollected} retries={modA.RetryCount} cp={modA.CheckpointId}");
             Assert(modA.PlayerPosition == modB.PlayerPosition &&
-                   worldA.Entities[RuinsAdventureLevel.PlayerEntity] == worldB.Entities[RuinsAdventureLevel.PlayerEntity],
+                   worldA.GetTransform(RuinsAdventureLevel.PlayerEntity) == worldB.GetTransform(RuinsAdventureLevel.PlayerEntity),
                 "headless full_clear runs must be bit-identical");
+            // Spec 0219 R5: Play Again reactivates all 10 crystals at Y = 0.85 (never -1000).
+            for (int i = 0; i < RuinsAdventureLevel.TotalCrystals; ++i)
+            {
+                EntityGuid c = RuinsAdventureLevel.CrystalEntities[i];
+                Assert(worldA.IsActive(c), $"expected crystal {i} active after Play Again");
+                Assert(MathF.Abs(worldA.GetTransform(c).Position.Y - RuinsAdventureLevel.CrystalY) < 1e-4f,
+                    $"expected crystal {i} Y={RuinsAdventureLevel.CrystalY}, got {worldA.GetTransform(c).Position.Y}");
+            }
 
             // 2. Run save_quit -> continue sharing one MemorySaveStore.
             var sharedSaves = new MemorySaveStore();
@@ -2425,12 +2440,21 @@ internal static class Program
                 $"expected 4 crystals & checkpoint_b in save, got {saved.Status} count={saved.Data?.CollectedEntities.Count} cp={saved.Data?.CheckpointId}");
 
             var modCont = new RuinsAdventureModule();
+            var worldCont = CreateRuinsAdventureWorld();
             var scenesCont = new HeadlessSceneManager(RuinsAdventureLevel.TitleSceneGuid, new[] { RuinsAdventureLevel.RuinsLevelSceneGuid });
-            ReplayRunner.RunHeadless(modCont, CreateRuinsAdventureWorld(), cont, actions, scenes: scenesCont, saves: sharedSaves,
+            ReplayRunner.RunHeadless(modCont, worldCont, cont, actions, scenes: scenesCont, saves: sharedSaves,
                 componentsManifest: manifest, componentsRootDirectory: rootDir, componentBinders: binders);
             Assert(modCont.RestoredFromSaveCount == 1, $"expected RestoredFromSaveCount=1, got {modCont.RestoredFromSaveCount}");
             Assert(modCont.CrystalsCollected == 10 && modCont.VictoriesCount == 1 && modCont.Screen == AdventureScreen.Victory,
                 $"continue must restore 4 crystals and clear to Victory, got crystals={modCont.CrystalsCollected} screen={modCont.Screen}");
+            // Spec 0219 R5: collected crystals are deactivated via SetActive(false) while staying at Y = 0.85.
+            for (int i = 0; i < RuinsAdventureLevel.TotalCrystals; ++i)
+            {
+                EntityGuid c = RuinsAdventureLevel.CrystalEntities[i];
+                Assert(!worldCont.IsActive(c), $"expected collected crystal {i} inactive at Victory");
+                Assert(MathF.Abs(worldCont.GetTransform(c).Position.Y - RuinsAdventureLevel.CrystalY) < 1e-4f,
+                    $"expected collected crystal {i} Y={RuinsAdventureLevel.CrystalY}, got {worldCont.GetTransform(c).Position.Y}");
+            }
 
             // 3. T12 data-only offset experiment: shift Checkpoint B RespawnOffset.Y by +0.25 without changing GameLogic.
             var modBaseFall = new RuinsAdventureModule();
@@ -2515,6 +2539,7 @@ internal static class Program
             var binders = Atlantis.Generated.AtlantisGeneratedComponents.CreateBinderRegistry();
 
             var liveMod = new RuinsAdventureModule(audioDir);
+            var liveObserver = new RuinsCrystalActiveObserver(liveMod);
             var liveOpts = new GameHostOptions
             {
                 ApplicationName = "RuinsAdventure Live Test",
@@ -2534,10 +2559,12 @@ internal static class Program
 
             using (var err = new StringWriter())
             {
-                int rc = GameHost.Run(liveMod, liveOpts, out FrameTimingSummary timing, err);
+                int rc = GameHost.Run(liveObserver, liveOpts, out FrameTimingSummary timing, err);
                 Assert(rc == GameHost.ExitOk, $"live RuinsAdventure replay failed rc={rc}: {err}");
                 Assert(timing.StartupMs > 0.0 && timing.FrameP50Ms > 0.0 && timing.FrameP99Ms >= timing.FrameP50Ms &&
                        timing.PeakWorkingSetBytes > 0, $"invalid additive timing metrics: {timing}");
+                Assert(liveObserver.VerifiedAllInactiveAtVictory, "expected all 10 crystals inactive at Victory on live Vulkan");
+                Assert(liveObserver.VerifiedAllActiveAfterRestart, "expected all 10 crystals active after Play Again on live Vulkan");
             }
 
             InputReplay replay = InputReplay.Load(replayPath);
@@ -3109,6 +3136,7 @@ internal static class Program
             Scenes = scenes; Saves = saves; Input = input; Actions = actions; Components = components; _fixedDt = fixedDt;
         }
         public IWorldView World { get; }
+        public IEntityCommands Commands { get; } = new NoOpEntityCommands();
         public IAnimationView Animations { get; }
         public IHudView Hud { get; }
         public IAudioView Audio { get; }
@@ -3124,5 +3152,310 @@ internal static class Program
         public void RequestExit() => ExitRequested = true;
         public void LogInfo(string message) { }
         public void LogError(string message) { }
+    }
+
+    private sealed class NoOpEntityCommands : IEntityCommands
+    {
+        private ulong _seq = 1;
+        public EntityGuid Spawn(TransformData transform, AssetGuid? meshAsset = null, AssetGuid? materialAsset = null, bool active = true) =>
+            EntityGuid.Parse($"21900000-0000-4000-8000-{_seq++:x12}");
+        public EntityGuid Spawn(EntityGuid explicitGuid, TransformData transform, AssetGuid? meshAsset = null, AssetGuid? materialAsset = null, bool active = true) =>
+            explicitGuid;
+        public void Destroy(EntityGuid entity) { }
+        public void Destroy(EntityRef entity) { }
+        public void SetActive(EntityGuid entity, bool active) { }
+        public void SetActive(EntityRef entity, bool active) { }
+        public void SetComponent<T>(EntityGuid entity, in T value) where T : unmanaged { }
+        public void RemoveComponent<T>(EntityGuid entity) where T : unmanaged { }
+    }
+
+    private sealed class RuinsCrystalActiveObserver : IGameModule
+    {
+        private readonly RuinsAdventureModule _inner;
+        public RuinsCrystalActiveObserver(RuinsAdventureModule inner) => _inner = inner;
+        public bool VerifiedAllInactiveAtVictory { get; private set; }
+        public bool VerifiedAllActiveAfterRestart { get; private set; }
+
+        public void OnStart(IGameContext context) => _inner.OnStart(context);
+        public void OnSceneLoaded(IGameContext context, SceneTransitionInfo transition) => _inner.OnSceneLoaded(context, transition);
+        public void OnShutdown(IGameContext context) => _inner.OnShutdown(context);
+
+        public void OnFixedTick(IGameContext context, float fixedDeltaTime)
+        {
+            if (_inner.Screen == AdventureScreen.Victory && _inner.VictoriesCount == 1 && !VerifiedAllInactiveAtVictory)
+            {
+                for (int i = 0; i < RuinsAdventureLevel.TotalCrystals; ++i)
+                {
+                    EntityGuid c = RuinsAdventureLevel.CrystalEntities[i];
+                    Assert(!context.World.IsActive(c), $"live crystal {i} must be inactive at Victory");
+                    Assert(MathF.Abs(context.World.GetTransform(c).Position.Y - RuinsAdventureLevel.CrystalY) < 1e-4f,
+                        $"live crystal {i} Y must remain {RuinsAdventureLevel.CrystalY}");
+                }
+                VerifiedAllInactiveAtVictory = true;
+            }
+            if (_inner.Screen == AdventureScreen.Playing && _inner.CleanRestartsCount == 1 && !VerifiedAllActiveAfterRestart)
+            {
+                for (int i = 0; i < RuinsAdventureLevel.TotalCrystals; ++i)
+                {
+                    EntityGuid c = RuinsAdventureLevel.CrystalEntities[i];
+                    Assert(context.World.IsActive(c), $"live crystal {i} must be active after Play Again");
+                    Assert(MathF.Abs(context.World.GetTransform(c).Position.Y - RuinsAdventureLevel.CrystalY) < 1e-4f,
+                        $"live crystal {i} Y must remain {RuinsAdventureLevel.CrystalY}");
+                }
+                VerifiedAllActiveAfterRestart = true;
+            }
+            _inner.OnFixedTick(context, fixedDeltaTime);
+        }
+    }
+
+    // Spec 0219 R3/R4: headless verification of Spawn, Destroy, SetActive, generation checks, FIFO order, scene discard, and 0 steady allocs.
+    private static void TestEntityLifecycleHeadless()
+    {
+        AssetGuid sceneA = AssetGuid.Parse("21900000-0000-4000-8000-00000000aaaa");
+        AssetGuid sceneB = AssetGuid.Parse("21900000-0000-4000-8000-00000000bbbb");
+        EntityGuid cameraGuid = EntityGuid.Parse("21900000-0000-4000-8000-00000000ca01");
+
+        var world = new HeadlessWorldView();
+        world.SeedEntity(cameraGuid, TransformData.Identity, active: true, isActiveCamera: true);
+        var comps = new ComponentStore();
+        var scenes = new HeadlessSceneManager(sceneA, new[] { sceneB });
+        var mod = new HeadlessLifecycleTestModule(cameraGuid, sceneB);
+        var replay = new InputReplay(sceneA, 1.0f / 60.0f, 10UL, Array.Empty<InputReplayEvent>());
+
+        ulong ticks = ReplayRunner.RunHeadless(mod, world, replay, components: comps, scenes: scenes);
+        Assert(ticks == 10UL && mod.PassedAllPhases, $"entity-lifecycle-headless failed: ticks={ticks} passed={mod.PassedAllPhases}");
+
+        // Verify steady-state empty command queue performs negligible/zero per-tick allocations.
+        var emptyWorld = new HeadlessWorldView();
+        var emptyMod = new EmptyLifecycleTickModule();
+        var warmupReplay = new InputReplay(sceneA, 1.0f / 60.0f, 4UL, Array.Empty<InputReplayEvent>());
+        ReplayRunner.RunHeadless(emptyMod, emptyWorld, warmupReplay);
+        var steadyReplay = new InputReplay(sceneA, 1.0f / 60.0f, 120UL, Array.Empty<InputReplayEvent>());
+        var steadyWorld = new HeadlessWorldView();
+        var steadyComps = new ComponentStore();
+        var steadyScenes = new HeadlessSceneManager(sceneA);
+        var steadyHud = new HeadlessHudView();
+        var steadyAnim = new HeadlessAnimationView();
+        var steadyAudio = new HeadlessAudioView();
+        var steadySaves = new MemorySaveStore();
+        var steadyActions = new InputActionMap();
+        long allocBefore = GC.GetTotalAllocatedBytes(false);
+        ReplayRunner.RunHeadless(emptyMod, steadyWorld, steadyReplay, steadyActions, steadyComps, steadyAnim, steadyHud, steadyAudio, steadyScenes, steadySaves);
+        long allocAfter = GC.GetTotalAllocatedBytes(false);
+        Assert(allocAfter - allocBefore < 4096, $"excessive empty-queue headless allocation: {allocAfter - allocBefore} bytes");
+    }
+
+    private sealed class EmptyLifecycleTickModule : IGameModule
+    {
+        public void OnStart(IGameContext context) { }
+        public void OnFixedTick(IGameContext context, float fixedDeltaTime) { }
+        public void OnShutdown(IGameContext context) { }
+    }
+
+    private sealed class HeadlessLifecycleTestModule : IGameModule
+    {
+        private static readonly EntityGuid ExplicitGuid = EntityGuid.Parse("21900000-0000-4000-8000-00000000e001");
+        private static readonly EntityGuid FifoGuid = EntityGuid.Parse("21900000-0000-4000-8000-00000000f001");
+        private static readonly EntityGuid DiscardedGuid = EntityGuid.Parse("21900000-0000-4000-8000-00000000d001");
+
+        private readonly EntityGuid _cameraGuid;
+        private readonly AssetGuid _sceneB;
+        private EntityGuid _autoGuid;
+        private EntityRef _autoRef1;
+        private EntityRef _autoRef2;
+        private bool _switchedToB;
+
+        public HeadlessLifecycleTestModule(EntityGuid cameraGuid, AssetGuid sceneB)
+        {
+            _cameraGuid = cameraGuid;
+            _sceneB = sceneB;
+        }
+
+        public bool PassedAllPhases { get; private set; }
+
+        public void OnStart(IGameContext context)
+        {
+            _autoGuid = context.Commands.Spawn(new TransformData(new Vector3(1, 2, 3), Vector3.Zero, Vector3.One));
+            Assert(_autoGuid == EntityGuid.Parse("21900000-0000-4000-8000-000000000001"), $"unexpected auto GUID {_autoGuid}");
+            Assert(!context.World.Exists(_autoGuid), "Spawn must be deferred until phase boundary flush");
+            context.Commands.SetComponent(_autoGuid, new MixedLayoutComponent { Tag = 7, Flags = 3 });
+            context.Commands.Spawn(ExplicitGuid, new TransformData(new Vector3(4, 5, 6), Vector3.Zero, Vector3.One), active: false);
+        }
+
+        public void OnFixedTick(IGameContext context, float fixedDeltaTime)
+        {
+            ulong t = context.TickCount;
+            if (t == 0)
+            {
+                Assert(context.World.Exists(_autoGuid) && context.World.IsActive(_autoGuid), "auto entity must exist and be active after OnStart flush");
+                Assert(context.World.GetTransform(_autoGuid).Position == new Vector3(1, 2, 3), "auto entity transform mismatch");
+                Assert(context.Components.TryGet(_autoGuid, out MixedLayoutComponent c) && c.Tag == 7 && c.Flags == 3, "deferred SetComponent mismatch");
+                Assert(context.World.Exists(ExplicitGuid) && !context.World.IsActive(ExplicitGuid), "explicit entity must start inactive");
+
+                _autoRef1 = context.World.GetRef(_autoGuid);
+                Assert(_autoRef1.IsValid && context.World.IsAlive(_autoRef1) && context.World.IsActive(_autoRef1), "EntityRef must be alive & active");
+                context.Commands.SetActive(_autoRef1, false);
+                context.Commands.SetActive(ExplicitGuid, true);
+                context.Commands.Destroy(_cameraGuid);
+            }
+            else if (t == 1)
+            {
+                Assert(context.World.IsAlive(_autoRef1) && !context.World.IsActive(_autoRef1), "auto entity must be inactive yet alive");
+                Assert(context.World.IsActive(ExplicitGuid), "explicit entity must now be active");
+                Assert(context.World.Exists(_cameraGuid), "active camera must refuse destruction");
+                context.Commands.Destroy(_autoRef1);
+            }
+            else if (t == 2)
+            {
+                Assert(!context.World.Exists(_autoGuid) && !context.World.IsAlive(_autoRef1) && context.World.GetGeneration(_autoGuid) == 0UL,
+                    "destroyed entity must be dead with generation 0");
+                Assert(!context.Components.Has<MixedLayoutComponent>(_autoGuid), "Destroy must auto-remove ComponentStore entries");
+                context.Commands.Spawn(_autoGuid, new TransformData(new Vector3(9, 8, 7), Vector3.Zero, Vector3.One), active: true);
+                context.Commands.SetComponent(_autoGuid, new MixedLayoutComponent { Tag = 42, Flags = 9 });
+            }
+            else if (t == 3)
+            {
+                _autoRef2 = context.World.GetRef(_autoGuid);
+                Assert(_autoRef2.IsValid && _autoRef2.Generation > _autoRef1.Generation, "re-spawn must strictly increment generation");
+                Assert(context.World.IsAlive(_autoRef2) && !context.World.IsAlive(_autoRef1), "stale EntityRef must report dead");
+                context.Commands.SetActive(_autoRef1, false);
+                context.Commands.Destroy(_autoRef1);
+                context.Commands.Spawn(FifoGuid, TransformData.Identity, active: true);
+                context.Commands.SetComponent(FifoGuid, new MixedLayoutComponent { Tag = 99 });
+                context.Commands.SetActive(FifoGuid, false);
+                context.Commands.Destroy(FifoGuid);
+            }
+            else if (t == 4)
+            {
+                Assert(context.World.IsAlive(_autoRef2) && context.World.IsActive(_autoRef2), "stale EntityRef must not mutate/destroy new entity");
+                Assert(context.Components.TryGet(_autoGuid, out MixedLayoutComponent c) && c.Tag == 42, "new entity component must remain intact");
+                Assert(!context.World.Exists(FifoGuid) && !context.Components.Has<MixedLayoutComponent>(FifoGuid), "FIFO Spawn->Destroy must leave no residue");
+
+                context.Commands.Spawn(DiscardedGuid, TransformData.Identity);
+                context.Scenes.LoadScene(_sceneB);
+            }
+            else if (t == 5)
+            {
+                Assert(_switchedToB, "expected OnSceneLoaded for sceneB");
+                Assert(!context.World.Exists(DiscardedGuid), "unflushed Spawn before scene switch must be discarded");
+                EntityGuid seqReset = context.Commands.Spawn(TransformData.Identity);
+                Assert(seqReset == EntityGuid.Parse("21900000-0000-4000-8000-000000000001"),
+                    $"expected spawn sequence reset after scene switch, got {seqReset}");
+            }
+            else if (t == 6)
+            {
+                Assert(context.World.Exists(EntityGuid.Parse("21900000-0000-4000-8000-000000000001")), "post-switch spawned entity must exist");
+                PassedAllPhases = true;
+            }
+        }
+
+        public void OnSceneLoaded(IGameContext context, SceneTransitionInfo transition)
+        {
+            if (transition.CurrentSceneGuid == _sceneB) _switchedToB = true;
+        }
+
+        public void OnShutdown(IGameContext context) { }
+    }
+
+    // Spec 0219 R1-R4: live Vulkan test of Spawn, SetActive, Destroy, ComponentStore auto-cleanup, stale EntityRef, and active-camera refusal.
+    private static void TestLiveEntityLifecycle(Dictionary<string, string> opts)
+    {
+        var mod = new LiveEntityLifecycleModule();
+        var hostOpts = new GameHostOptions
+        {
+            ApplicationName = "Atlantis Live Entity Lifecycle Test",
+            CatalogPath = opts["--catalog"],
+            SceneGuid = AssetGuid.Parse(opts["--scene-guid"]),
+            ShaderManifestPath = opts["--shader-manifest"],
+            DefaultEnvironmentPath = opts["--env"],
+            DefaultEnvironmentMetaPath = opts["--env-meta"],
+            EnableValidationLayers = true,
+            MaxFrames = 12,
+        };
+        using var err = new StringWriter();
+        int rc = GameHost.Run(mod, hostOpts, err);
+        Assert(rc == GameHost.ExitOk, $"live-entity-lifecycle failed rc={rc}: {err}");
+        Assert(mod.PassedAllChecks, "live-entity-lifecycle did not complete all lifecycle checks");
+    }
+
+    private sealed class LiveEntityLifecycleModule : IGameModule
+    {
+        private static readonly EntityGuid ExistingCube = EntityGuid.Parse("05a37f62-c177-43db-a171-5a974592ae42");
+        private static readonly EntityGuid ActiveCamera = EntityGuid.Parse("49cb0605-ee2a-4a3b-a0e7-2e1139d11828");
+        private static readonly AssetGuid CubeMesh = AssetGuid.Parse("da09198f-d590-44f3-9049-ba5b43fe76cd");
+        private static readonly AssetGuid CubeMaterial = AssetGuid.Parse("1542b95d-74b5-48ba-82be-eddbe2843129");
+
+        private EntityGuid _spawnedGuid;
+        private EntityRef _ref1;
+        private EntityRef _ref2;
+        private int _phase;
+
+        public bool PassedAllChecks { get; private set; }
+
+        public void OnStart(IGameContext context)
+        {
+            Assert(context.World.Exists(ExistingCube) && context.World.IsActive(ExistingCube), "existing cube must be alive and active");
+            Assert(context.World.GetGeneration(ExistingCube) >= 1UL, "existing cube must have generation >= 1");
+            _spawnedGuid = context.Commands.Spawn(
+                new TransformData(new Vector3(0.0f, 2.2f, 0.0f), Vector3.Zero, Vector3.One),
+                meshAsset: CubeMesh,
+                materialAsset: CubeMaterial,
+                active: true);
+            Assert(_spawnedGuid == EntityGuid.Parse("21900000-0000-4000-8000-000000000001"), "deterministic auto spawn GUID mismatch");
+            context.Commands.SetComponent(_spawnedGuid, new MixedLayoutComponent { Tag = 11 });
+            context.Commands.SetActive(ExistingCube, false);
+        }
+
+        public void OnFixedTick(IGameContext context, float fixedDeltaTime)
+        {
+            _phase++;
+            if (_phase == 1)
+            {
+                Assert(context.World.Exists(_spawnedGuid) && context.World.IsActive(_spawnedGuid), "spawned entity must be alive & active");
+                Assert(context.Components.TryGet(_spawnedGuid, out MixedLayoutComponent c) && c.Tag == 11, "spawned component missing");
+                Assert(context.World.Exists(ExistingCube) && !context.World.IsActive(ExistingCube), "existing cube must be inactive yet alive");
+                _ref1 = context.World.GetRef(_spawnedGuid);
+                Assert(_ref1.IsValid && context.World.IsAlive(_ref1), "ref1 must be valid & alive");
+                context.Commands.SetActive(_ref1, false);
+                context.Commands.SetActive(ExistingCube, true);
+                context.Commands.Destroy(ActiveCamera);
+            }
+            else if (_phase == 2)
+            {
+                Assert(context.World.IsAlive(_ref1) && !context.World.IsActive(_ref1), "ref1 must be inactive yet alive");
+                Assert(context.World.IsActive(ExistingCube), "existing cube must be restored active");
+                Assert(context.World.Exists(ActiveCamera), "active camera destroy must be refused");
+                context.Commands.Destroy(_ref1);
+            }
+            else if (_phase == 3)
+            {
+                Assert(!context.World.Exists(_spawnedGuid) && !context.World.IsAlive(_ref1), "destroyed entity must be dead");
+                Assert(!context.Components.Has<MixedLayoutComponent>(_spawnedGuid), "Destroy must auto-remove ComponentStore entries on live host");
+                context.Commands.Spawn(
+                    _spawnedGuid,
+                    new TransformData(new Vector3(0.5f, 2.5f, 0.0f), Vector3.Zero, Vector3.One),
+                    meshAsset: CubeMesh,
+                    materialAsset: CubeMaterial,
+                    active: true);
+                context.Commands.SetComponent(_spawnedGuid, new MixedLayoutComponent { Tag = 77 });
+            }
+            else if (_phase == 4)
+            {
+                _ref2 = context.World.GetRef(_spawnedGuid);
+                Assert(_ref2.IsValid && _ref2.Generation > _ref1.Generation, "re-spawn must strictly increment native generation");
+                Assert(!context.World.IsAlive(_ref1) && context.World.IsAlive(_ref2), "stale ref1 must not match ref2");
+                context.Commands.SetActive(_ref1, false);
+                context.Commands.Destroy(_ref1);
+            }
+            else if (_phase == 5)
+            {
+                Assert(context.World.IsAlive(_ref2) && context.World.IsActive(_ref2), "stale ref1 must not mutate or destroy ref2 on live host");
+                Assert(context.Components.TryGet(_spawnedGuid, out MixedLayoutComponent c) && c.Tag == 77, "ref2 component must stay intact");
+                PassedAllChecks = true;
+                context.RequestExit();
+            }
+        }
+
+        public void OnShutdown(IGameContext context) { }
     }
 }

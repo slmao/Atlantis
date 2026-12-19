@@ -18,7 +18,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 4u
+#define ATLANTIS_CAPI_VERSION_MINOR 5u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -129,6 +129,18 @@ typedef struct AtlantisSceneState {
   uint64_t generation;
 } AtlantisSceneState;
 
+typedef struct AtlantisSpawnEntityDesc {
+  uint32_t struct_size;
+  AtlantisGuid entity_guid;
+  AtlantisTransform transform;
+  uint8_t has_mesh;
+  uint8_t has_material;
+  uint8_t active;
+  uint8_t reserved;
+  AtlantisGuid mesh_guid;
+  AtlantisGuid material_guid;
+} AtlantisSpawnEntityDesc;
+
 typedef struct AtlantisRuntimeConfig {
   uint32_t struct_size;
   const char* application_name;
@@ -205,6 +217,17 @@ ATLANTIS_CAPI_API int32_t atlantis_rt_get_scene_state(const AtlantisRuntime* rt,
 ATLANTIS_CAPI_API int32_t atlantis_rt_has_scene(const AtlantisRuntime* rt, const AtlantisGuid* scene_guid,
                                                 uint8_t* out_found);
 ATLANTIS_CAPI_API int32_t atlantis_rt_load_scene(AtlantisRuntime* rt, const AtlantisGuid* scene_guid);
+
+ATLANTIS_CAPI_API int32_t atlantis_rt_get_entity_generation(const AtlantisRuntime* rt, const AtlantisGuid* guid,
+                                                            uint8_t* out_alive, uint64_t* out_generation);
+ATLANTIS_CAPI_API int32_t atlantis_rt_get_entity_active(const AtlantisRuntime* rt, const AtlantisGuid* guid,
+                                                        uint8_t* out_active);
+ATLANTIS_CAPI_API int32_t atlantis_rt_set_entity_active(AtlantisRuntime* rt, const AtlantisGuid* guid, uint8_t active,
+                                                        uint64_t expected_generation);
+ATLANTIS_CAPI_API int32_t atlantis_rt_spawn_entity(AtlantisRuntime* rt, const AtlantisSpawnEntityDesc* desc,
+                                                   uint64_t* out_generation);
+ATLANTIS_CAPI_API int32_t atlantis_rt_destroy_entity(AtlantisRuntime* rt, const AtlantisGuid* guid,
+                                                     uint64_t expected_generation);
 
 #ifdef __cplusplus
 }

@@ -123,6 +123,7 @@ public static class GameHost
         var input = new ReplayRunner.SnapshotInputState();
         IInputActions actions = actionMap.CreateEvaluator(input);
         var world = new LiveWorldView(bridge);
+        var commands = new EntityCommandBuffer();
         var animations = new LiveAnimationView(bridge);
         var hud = new LiveHudView(bridge);
         var audio = new LiveAudioView(bridge);
@@ -133,7 +134,7 @@ public static class GameHost
         var saves = new FileSaveStore(saveDir);
         var components = new ComponentStore();
         if (initialPreparedStore is not null) components.SwapFrom(initialPreparedStore);
-        var context = new LiveGameContext(bridge, world, animations, hud, audio, scenes, saves, input, actions, components, loop);
+        var context = new LiveGameContext(bridge, world, commands, animations, hud, audio, scenes, saves, input, actions, components, loop);
         InputReplayWriter? replayWriter = hasRecord ? new InputReplayWriter(options.SceneGuid, loop.FixedDeltaTime) : null;
 
         int exitCode = ExitOk;
@@ -167,7 +168,8 @@ public static class GameHost
                 input.Update(in initialSnap);
                 module.OnStart(context);
                 bridge.ApplyWorldCommands();
-                ApplyPendingSceneTransitions(module, context, bridge, scenes, hud, components, loop,
+                if (!scenes.HasPendingTransition) commands.Flush(world, components);
+                ApplyPendingSceneTransitions(module, context, bridge, world, commands, scenes, hud, components, loop,
                     componentsManifest, componentsRootDir, options.ComponentBinders, err, ref exitCode);
             }
             catch (Exception ex)
@@ -204,9 +206,9 @@ public static class GameHost
                     InputSnapshot snap = replayReader.SampleTick(currentTick);
                     context.SetInterpolationAlpha(0.0f);
 
-                    RunFixedTickPhase(module, context, bridge, input, loop, in snap, ref managedTickTicks, err, ref exitCode);
+                    RunFixedTickPhase(module, context, bridge, world, commands, scenes, components, input, loop, in snap, ref managedTickTicks, err, ref exitCode);
                     if (exitCode == ExitOk && !context.ExitRequested)
-                        ApplyPendingSceneTransitions(module, context, bridge, scenes, hud, components, loop,
+                        ApplyPendingSceneTransitions(module, context, bridge, world, commands, scenes, hud, components, loop,
                             componentsManifest, componentsRootDir, options.ComponentBinders, err, ref exitCode);
                     if (exitCode != ExitOk || context.ExitRequested)
                     {
@@ -214,9 +216,9 @@ public static class GameHost
                         break;
                     }
 
-                    RunUpdatePhase(module, context, bridge, loop.FixedDeltaTime, ref managedUpdateTicks, err, ref exitCode);
+                    RunUpdatePhase(module, context, bridge, world, commands, scenes, components, loop.FixedDeltaTime, ref managedUpdateTicks, err, ref exitCode);
                     if (exitCode == ExitOk && !context.ExitRequested)
-                        ApplyPendingSceneTransitions(module, context, bridge, scenes, hud, components, loop,
+                        ApplyPendingSceneTransitions(module, context, bridge, world, commands, scenes, hud, components, loop,
                             componentsManifest, componentsRootDir, options.ComponentBinders, err, ref exitCode);
                 }
                 else
@@ -238,11 +240,11 @@ public static class GameHost
                     for (int step = 0; step < steps && exitCode == ExitOk && !context.ExitRequested; ++step)
                     {
                         ulong tickIndex = loop.TickCount;
-                        RunLiveFixedTickPhase(module, context, bridge, input, loop, replayWriter, tickIndex, step == 0,
+                        RunLiveFixedTickPhase(module, context, bridge, world, commands, scenes, components, input, loop, replayWriter, tickIndex, step == 0,
                             ref managedTickTicks, err, ref exitCode);
                         if (exitCode == ExitOk && !context.ExitRequested && scenes.HasPendingTransition)
                         {
-                            ApplyPendingSceneTransitions(module, context, bridge, scenes, hud, components, loop,
+                            ApplyPendingSceneTransitions(module, context, bridge, world, commands, scenes, hud, components, loop,
                                 componentsManifest, componentsRootDir, options.ComponentBinders, err, ref exitCode);
                             break;
                         }
@@ -256,9 +258,9 @@ public static class GameHost
 
                     float alpha = Math.Clamp((float)(loop.Accumulator / loop.FixedDeltaTime), 0.0f, 0.999999f);
                     context.SetInterpolationAlpha(alpha);
-                    RunUpdatePhase(module, context, bridge, (float)clampedDelta, ref managedUpdateTicks, err, ref exitCode);
+                    RunUpdatePhase(module, context, bridge, world, commands, scenes, components, (float)clampedDelta, ref managedUpdateTicks, err, ref exitCode);
                     if (exitCode == ExitOk && !context.ExitRequested)
-                        ApplyPendingSceneTransitions(module, context, bridge, scenes, hud, components, loop,
+                        ApplyPendingSceneTransitions(module, context, bridge, world, commands, scenes, hud, components, loop,
                             componentsManifest, componentsRootDir, options.ComponentBinders, err, ref exitCode);
                 }
 
@@ -369,7 +371,8 @@ public static class GameHost
     }
 
     private static void RunFixedTickPhase(
-        IGameModule module, LiveGameContext context, NativeRuntimeBridge bridge,
+        IGameModule module, LiveGameContext context, NativeRuntimeBridge bridge, LiveWorldView world,
+        EntityCommandBuffer commands, LiveSceneManager scenes, ComponentStore components,
         ReplayRunner.SnapshotInputState input, FixedStepLoop loop, in InputSnapshot snap,
         ref long managedTicks, TextWriter err, ref int exitCode)
     {
@@ -381,6 +384,7 @@ public static class GameHost
             module.OnFixedTick(context, loop.FixedDeltaTime);
             loop.RecordCompletedTick();
             bridge.ApplyWorldCommands();
+            if (!scenes.HasPendingTransition) commands.Flush(world, components);
         }
         catch (Exception ex)
         {
@@ -394,7 +398,8 @@ public static class GameHost
     }
 
     private static void RunLiveFixedTickPhase(
-        IGameModule module, LiveGameContext context, NativeRuntimeBridge bridge,
+        IGameModule module, LiveGameContext context, NativeRuntimeBridge bridge, LiveWorldView world,
+        EntityCommandBuffer commands, LiveSceneManager scenes, ComponentStore components,
         ReplayRunner.SnapshotInputState input, FixedStepLoop loop, InputReplayWriter? replayWriter,
         ulong tickIndex, bool consumeEdges, ref long managedTicks, TextWriter err, ref int exitCode)
     {
@@ -408,6 +413,7 @@ public static class GameHost
             module.OnFixedTick(context, loop.FixedDeltaTime);
             loop.RecordCompletedTick();
             bridge.ApplyWorldCommands();
+            if (!scenes.HasPendingTransition) commands.Flush(world, components);
         }
         catch (Exception ex)
         {
@@ -421,7 +427,8 @@ public static class GameHost
     }
 
     private static void RunUpdatePhase(
-        IGameModule module, LiveGameContext context, NativeRuntimeBridge bridge, float deltaTime,
+        IGameModule module, LiveGameContext context, NativeRuntimeBridge bridge, LiveWorldView world,
+        EntityCommandBuffer commands, LiveSceneManager scenes, ComponentStore components, float deltaTime,
         ref long managedTicks, TextWriter err, ref int exitCode)
     {
         long boundaryBefore = bridge.BoundaryTicks;
@@ -430,6 +437,7 @@ public static class GameHost
         {
             module.OnUpdate(context, deltaTime);
             bridge.ApplyWorldCommands();
+            if (!scenes.HasPendingTransition) commands.Flush(world, components);
         }
         catch (Exception ex)
         {
@@ -491,9 +499,9 @@ public static class GameHost
     }
 
     private static void ApplyPendingSceneTransitions(
-        IGameModule module, LiveGameContext context, NativeRuntimeBridge bridge, LiveSceneManager scenes,
-        LiveHudView hud, ComponentStore components, FixedStepLoop loop,
-        SceneComponentsManifest? componentsManifest, string? componentsRootDir,
+        IGameModule module, LiveGameContext context, NativeRuntimeBridge bridge, LiveWorldView world,
+        EntityCommandBuffer commands, LiveSceneManager scenes, LiveHudView hud, ComponentStore components,
+        FixedStepLoop loop, SceneComponentsManifest? componentsManifest, string? componentsRootDir,
         SceneComponentBinderRegistry? componentBinders, TextWriter err, ref int exitCode)
     {
         const int maxChained = 4;
@@ -548,7 +556,8 @@ public static class GameHost
                 continue;
             }
 
-            // Step 3: O(1) zero-allocation commit, refresh scene view, and invoke gameplay callback.
+            // Step 3: Discard prior-scene commands, swap components, refresh scene view, and invoke OnSceneLoaded.
+            commands.ResetForSceneTransition();
             components.SwapFrom(preparedStore);
             scenes.RefreshFromBridge();
             hud.Clear();
@@ -558,12 +567,26 @@ public static class GameHost
                 var transition = new SceneTransitionInfo(previous, scenes.CurrentSceneGuid, scenes.SceneGeneration, kind);
                 module.OnSceneLoaded(context, transition);
                 bridge.ApplyWorldCommands();
+                if (!scenes.HasPendingTransition) commands.Flush(world, components);
             }
             catch (Exception ex)
             {
                 ReportException("OnSceneLoaded", ex, err);
                 exitCode = ExitGameplayError;
                 return;
+            }
+        }
+
+        if (exitCode == ExitOk && !context.ExitRequested && !commands.IsEmpty && !scenes.HasPendingTransition)
+        {
+            try
+            {
+                commands.Flush(world, components);
+            }
+            catch (Exception ex)
+            {
+                ReportException("FlushCommands", ex, err);
+                exitCode = ExitGameplayError;
             }
         }
     }
@@ -575,7 +598,7 @@ public static class GameHost
         NativeRuntimeBridge.Log(NativeLogLevel.Error, formatted);
     }
 
-    private sealed class LiveWorldView : IWorldView
+    private sealed class LiveWorldView : IWorldView, IEntityLifecycleBackend
     {
         private readonly NativeRuntimeBridge _bridge;
         public LiveWorldView(NativeRuntimeBridge bridge) => _bridge = bridge;
@@ -584,6 +607,17 @@ public static class GameHost
         public void SetTransform(EntityGuid entity, TransformData transform) => _bridge.SetTransform(entity, transform);
         public void GetTransforms(ReadOnlySpan<EntityGuid> entities, Span<TransformData> destination) => _bridge.GetTransforms(entities, destination);
         public void SetTransforms(ReadOnlySpan<EntityGuid> entities, ReadOnlySpan<TransformData> transforms) => _bridge.SetTransforms(entities, transforms);
+        public ulong GetGeneration(EntityGuid entity) => _bridge.GetEntityGeneration(entity);
+        public EntityRef GetRef(EntityGuid entity) => new(entity, _bridge.GetEntityGeneration(entity));
+        public bool IsAlive(EntityRef entity) => entity.IsValid && _bridge.GetEntityGeneration(entity.Guid) == entity.Generation;
+        public bool IsActive(EntityGuid entity) => _bridge.IsEntityActive(entity);
+        public bool IsActive(EntityRef entity) => IsAlive(entity) && _bridge.IsEntityActive(entity.Guid);
+        bool IEntityLifecycleBackend.TrySpawn(EntityGuid entity, in TransformData transform, AssetGuid? meshAsset, AssetGuid? materialAsset, bool active) =>
+            _bridge.TrySpawnEntity(entity, in transform, meshAsset, materialAsset, active);
+        bool IEntityLifecycleBackend.TrySetActive(EntityGuid entity, bool active, ulong expectedGeneration) =>
+            _bridge.TrySetEntityActive(entity, active, expectedGeneration);
+        bool IEntityLifecycleBackend.TryDestroy(EntityGuid entity, ulong expectedGeneration) =>
+            _bridge.TryDestroyEntity(entity, expectedGeneration);
     }
 
     private sealed class LiveAnimationView : IAnimationView
@@ -715,10 +749,11 @@ public static class GameHost
         private readonly NativeRuntimeBridge _bridge;
         private readonly FixedStepLoop _loop;
 
-        public LiveGameContext(NativeRuntimeBridge bridge, IWorldView world, IAnimationView animations, IHudView hud, IAudioView audio, ISceneManager scenes, ISaveStore saves, IInputState input, IInputActions actions, ComponentStore components, FixedStepLoop loop)
+        public LiveGameContext(NativeRuntimeBridge bridge, IWorldView world, IEntityCommands commands, IAnimationView animations, IHudView hud, IAudioView audio, ISceneManager scenes, ISaveStore saves, IInputState input, IInputActions actions, ComponentStore components, FixedStepLoop loop)
         {
             _bridge = bridge;
             World = world;
+            Commands = commands;
             Animations = animations;
             Hud = hud;
             Audio = audio;
@@ -732,6 +767,7 @@ public static class GameHost
 
         public bool ExitRequested { get; private set; }
         public IWorldView World { get; }
+        public IEntityCommands Commands { get; }
         public IAnimationView Animations { get; }
         public IHudView Hud { get; }
         public IAudioView Audio { get; }

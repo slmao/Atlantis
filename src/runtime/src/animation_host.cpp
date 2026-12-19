@@ -60,6 +60,11 @@ void AnimationHost::clear() noexcept {
   meshResources_.clear();
 }
 
+void AnimationHost::removeEntity(atlantis::world::ecs::EntityId entity) noexcept {
+  animators_.erase(entity);
+  skinnedInstances_.erase(entity);
+}
+
 void AnimationHost::loadForScene(
     const std::string& assetCatalogPath,
     const std::unordered_map<AssetId, atlantis::renderer::Mesh>& loadedMeshes) {

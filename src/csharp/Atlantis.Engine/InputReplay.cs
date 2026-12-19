@@ -230,7 +230,9 @@ public static class ReplayRunner
         ComponentStore activeComponents = components ?? new ComponentStore();
         ISceneManager activeScenes = scenes ?? new HeadlessSceneManager(replay.SceneGuid);
         ISaveStore activeSaves = saves ?? new MemorySaveStore();
-        var ctx = new HeadlessContext(world, animations ?? new HeadlessAnimationView(), activeHud, audio ?? new HeadlessAudioView(), activeScenes, activeSaves, input, actionEval, activeComponents, replay.FixedDeltaTime);
+        IEntityLifecycleBackend backend = world as IEntityLifecycleBackend ?? new FallbackWorldLifecycleBackend(world);
+        var commands = new EntityCommandBuffer();
+        var ctx = new HeadlessContext(world, commands, animations ?? new HeadlessAnimationView(), activeHud, audio ?? new HeadlessAudioView(), activeScenes, activeSaves, input, actionEval, activeComponents, replay.FixedDeltaTime);
 
         if (componentsManifest is not null)
         {
@@ -253,7 +255,8 @@ public static class ReplayRunner
         }
 
         module.OnStart(ctx);
-        ApplyHeadlessSceneTransitions(module, ctx, world, activeScenes, activeHud, activeComponents,
+        if (!activeScenes.HasPendingTransition) commands.Flush(backend, activeComponents);
+        ApplyHeadlessSceneTransitions(module, ctx, world, backend, commands, activeScenes, activeHud, activeComponents,
             componentsManifest, componentsRootDirectory, componentBinders, errorWriter, sceneSwapHook);
         try
         {
@@ -263,12 +266,14 @@ public static class ReplayRunner
                 module.OnFixedTick(ctx, replay.FixedDeltaTime);
                 ctx.TickCount = tick + 1;
                 if (ctx.ExitRequested) break;
-                ApplyHeadlessSceneTransitions(module, ctx, world, activeScenes, activeHud, activeComponents,
+                if (!activeScenes.HasPendingTransition) commands.Flush(backend, activeComponents);
+                ApplyHeadlessSceneTransitions(module, ctx, world, backend, commands, activeScenes, activeHud, activeComponents,
                     componentsManifest, componentsRootDirectory, componentBinders, errorWriter, sceneSwapHook);
                 if (ctx.ExitRequested) break;
                 module.OnUpdate(ctx, replay.FixedDeltaTime);
                 if (ctx.ExitRequested) break;
-                ApplyHeadlessSceneTransitions(module, ctx, world, activeScenes, activeHud, activeComponents,
+                if (!activeScenes.HasPendingTransition) commands.Flush(backend, activeComponents);
+                ApplyHeadlessSceneTransitions(module, ctx, world, backend, commands, activeScenes, activeHud, activeComponents,
                     componentsManifest, componentsRootDirectory, componentBinders, errorWriter, sceneSwapHook);
             }
         }
@@ -290,7 +295,8 @@ public static class ReplayRunner
     }
 
     private static void ApplyHeadlessSceneTransitions(
-        IGameModule module, HeadlessContext ctx, IWorldView world, ISceneManager scenes, IHudView hud, ComponentStore components,
+        IGameModule module, HeadlessContext ctx, IWorldView world, IEntityLifecycleBackend backend,
+        EntityCommandBuffer commands, ISceneManager scenes, IHudView hud, ComponentStore components,
         SceneComponentsManifest? componentsManifest, string? componentsRootDir, SceneComponentBinderRegistry? componentBinders,
         TextWriter? errorWriter, Func<AssetGuid, bool>? sceneSwapHook)
     {
@@ -329,11 +335,17 @@ public static class ReplayRunner
             }
 
             SceneTransitionInfo info = hs.CommitTransition(target, kind);
+            commands.ResetForSceneTransition();
+            if (world is HeadlessWorldView hw && sceneSwapHook is null) hw.ResetForScene();
             if (componentsManifest is not null) SeedHeadlessSceneTransforms(world, componentsManifest, target);
             components.SwapFrom(preparedStore);
             hud.Clear();
             module.OnSceneLoaded(ctx, info);
+            if (!scenes.HasPendingTransition) commands.Flush(backend, components);
         }
+
+        if (!ctx.ExitRequested && !commands.IsEmpty && !scenes.HasPendingTransition)
+            commands.Flush(backend, components);
     }
 
     internal sealed class SnapshotInputState : IInputState
@@ -353,9 +365,10 @@ public static class ReplayRunner
     private sealed class HeadlessContext : IGameContext
     {
         private readonly float _fixedDt;
-        public HeadlessContext(IWorldView world, IAnimationView animations, IHudView hud, IAudioView audio, ISceneManager scenes, ISaveStore saves, IInputState input, IInputActions actions, ComponentStore components, float fixedDt)
+        public HeadlessContext(IWorldView world, IEntityCommands commands, IAnimationView animations, IHudView hud, IAudioView audio, ISceneManager scenes, ISaveStore saves, IInputState input, IInputActions actions, ComponentStore components, float fixedDt)
         {
             World = world;
+            Commands = commands;
             Animations = animations;
             Hud = hud;
             Audio = audio;
@@ -367,6 +380,7 @@ public static class ReplayRunner
             _fixedDt = fixedDt;
         }
         public IWorldView World { get; }
+        public IEntityCommands Commands { get; }
         public IAnimationView Animations { get; }
         public IHudView Hud { get; }
         public IAudioView Audio { get; }

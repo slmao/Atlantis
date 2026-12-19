@@ -1132,4 +1132,148 @@ int32_t atlantis_rt_load_scene(AtlantisRuntime* rt, const AtlantisGuid* scene_gu
   }
 }
 
+namespace {
+
+[[nodiscard]] int32_t mapLifecycleError(atlantis::runtime::EntityLifecycleError err, std::string_view context) {
+  const std::string msg = std::string(context) + ": " + atlantis::runtime::toString(err);
+  switch (err) {
+    case atlantis::runtime::EntityLifecycleError::InvalidArgument:
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, msg);
+    case atlantis::runtime::EntityLifecycleError::NotFound:
+      return failWith(ATLANTIS_RESULT_NOT_FOUND, msg);
+    case atlantis::runtime::EntityLifecycleError::Refused:
+      return failWith(ATLANTIS_RESULT_REFUSED, msg);
+    case atlantis::runtime::EntityLifecycleError::RuntimeError:
+      return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, msg);
+  }
+  return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, msg);
+}
+
+}  // namespace
+
+int32_t atlantis_rt_get_entity_generation(const AtlantisRuntime* rt, const AtlantisGuid* guid, uint8_t* out_alive,
+                                          uint64_t* out_generation) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (out_alive == nullptr || out_generation == nullptr) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "out_alive or out_generation is null");
+    }
+    auto entity = parseGuidArg(guid);
+    if (entity.isErr()) return entity.error();
+    const auto gen = rt->app->entityGeneration(entity.value());
+    if (gen.has_value()) {
+      *out_alive = 1u;
+      *out_generation = *gen;
+    } else {
+      *out_alive = 0u;
+      *out_generation = 0u;
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_get_entity_generation");
+  }
+}
+
+int32_t atlantis_rt_get_entity_active(const AtlantisRuntime* rt, const AtlantisGuid* guid, uint8_t* out_active) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (out_active == nullptr) return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "out_active is null");
+    auto entity = parseGuidArg(guid);
+    if (entity.isErr()) return entity.error();
+    const auto active = rt->app->isEntityActive(entity.value());
+    if (!active.has_value()) return failWith(ATLANTIS_RESULT_NOT_FOUND, "entity not found");
+    *out_active = *active ? 1u : 0u;
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_get_entity_active");
+  }
+}
+
+int32_t atlantis_rt_set_entity_active(AtlantisRuntime* rt, const AtlantisGuid* guid, uint8_t active,
+                                      uint64_t expected_generation) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    auto entity = parseGuidArg(guid);
+    if (entity.isErr()) return entity.error();
+    const auto res = rt->app->setEntityActive(entity.value(), active != 0u, expected_generation);
+    if (res.isErr()) return mapLifecycleError(res.error(), "setEntityActive failed");
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_set_entity_active");
+  }
+}
+
+int32_t atlantis_rt_spawn_entity(AtlantisRuntime* rt, const AtlantisSpawnEntityDesc* desc, uint64_t* out_generation) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (desc == nullptr || desc->struct_size != sizeof(AtlantisSpawnEntityDesc)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "desc is null or struct_size mismatch");
+    }
+    if (desc->transform.struct_size != sizeof(AtlantisTransform)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "desc.transform.struct_size mismatch");
+    }
+    if (!finite3(desc->transform.position) || !finite3(desc->transform.euler_radians) ||
+        !finite3(desc->transform.scale)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "spawn transform contains non-finite values");
+    }
+    auto entity = parseGuidArg(&desc->entity_guid);
+    if (entity.isErr()) return entity.error();
+
+    std::optional<atlantis::asset_system::AssetGuid> meshGuid;
+    if (desc->has_mesh != 0u) {
+      auto parsed = atlantis::asset_system::assetGuidFromBytes(toGuidBytes(desc->mesh_guid));
+      if (parsed.isErr()) return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "spawn mesh_guid is nil");
+      meshGuid = parsed.value();
+    }
+    std::optional<atlantis::asset_system::AssetGuid> materialGuid;
+    if (desc->has_material != 0u) {
+      auto parsed = atlantis::asset_system::assetGuidFromBytes(toGuidBytes(desc->material_guid));
+      if (parsed.isErr()) return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "spawn material_guid is nil");
+      materialGuid = parsed.value();
+    }
+
+    const atlantis::world::Transform transform{
+        .localPosition = {desc->transform.position[0], desc->transform.position[1], desc->transform.position[2]},
+        .localEulerAnglesRadians = {desc->transform.euler_radians[0], desc->transform.euler_radians[1],
+                                    desc->transform.euler_radians[2]},
+        .localScale = {desc->transform.scale[0], desc->transform.scale[1], desc->transform.scale[2]},
+    };
+    const auto spawned =
+        rt->app->spawnEntity(entity.value(), transform, meshGuid, materialGuid, desc->active != 0u);
+    if (spawned.isErr()) return mapLifecycleError(spawned.error(), "spawnEntity failed");
+    if (out_generation != nullptr) *out_generation = spawned.value();
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_spawn_entity");
+  }
+}
+
+int32_t atlantis_rt_destroy_entity(AtlantisRuntime* rt, const AtlantisGuid* guid, uint64_t expected_generation) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    auto entity = parseGuidArg(guid);
+    if (entity.isErr()) return entity.error();
+    const auto res = rt->app->destroyEntity(entity.value(), expected_generation);
+    if (res.isErr()) return mapLifecycleError(res.error(), "destroyEntity failed");
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_destroy_entity");
+  }
+}
+
 }  // extern "C"

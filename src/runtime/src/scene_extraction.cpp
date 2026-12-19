@@ -661,12 +661,15 @@ std::optional<ActiveCameraInput> collectActiveCamera(const atlantis::world::Bake
   return ActiveCameraInput{camera.value(), atlantis::world::toColumnMajor(worldMatrix.value())};
 }
 
-std::vector<LightExtractionInput> collectLights(atlantis::world::BakedScene& scene,
-                                              std::optional<atlantis::world::ecs::EntityId> localShadowLight) {
+std::vector<LightExtractionInput> collectLights(
+    atlantis::world::BakedScene& scene, std::optional<atlantis::world::ecs::EntityId> localShadowLight,
+    const std::function<bool(atlantis::world::ecs::EntityId)>& activeFilter) {
   std::vector<std::pair<atlantis::world::ecs::EntityId, LightExtractionInput>> collected;
   scene.world.query<const atlantis::world::Light, const atlantis::world::WorldMatrix>(
-      [&collected, localShadowLight](atlantis::world::ecs::EntityId id, const atlantis::world::Light& light,
-                   const atlantis::world::WorldMatrix& worldMatrix) {
+      [&collected, localShadowLight, &activeFilter](atlantis::world::ecs::EntityId id,
+                                                    const atlantis::world::Light& light,
+                                                    const atlantis::world::WorldMatrix& worldMatrix) {
+        if (activeFilter && !activeFilter(id)) return;
         collected.push_back({id, LightExtractionInput{light, atlantis::world::toColumnMajor(worldMatrix),
                                                       id == localShadowLight}});
       });
