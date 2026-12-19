@@ -613,6 +613,12 @@ atlantis::Result<RealizedMaterialCandidate, MaterialRealizationError> realizeOne
     colorLayout = atlantis::rhi::ColorAttachmentLayout::ThreeHdr;
   }
 #endif
+  std::array<atlantis::rhi::SpecializationConstant, 1> fragmentSpecConstants{};
+  std::span<const atlantis::rhi::SpecializationConstant> fragmentSpecSpan{};
+  if (alphaRealization.premultiplyDiffuseAlpha && colorLayout == atlantis::rhi::ColorAttachmentLayout::Default) {
+    fragmentSpecConstants[0] = atlantis::rhi::SpecializationConstant{.constantId = 1U, .value = 1U};
+    fragmentSpecSpan = fragmentSpecConstants;
+  }
   auto materialResult = createMaterial(
       device,
       {.vertexShader = {.spirvWords = shaderPair.vertexSpirv->data(), .wordCount = shaderPair.vertexSpirv->size()},
@@ -626,10 +632,12 @@ atlantis::Result<RealizedMaterialCandidate, MaterialRealizationError> realizeOne
        .depthFormat = DepthFormat::D32Sfloat,
        .pushConstantSizeBytes = pushConstantSizeBytesFor(materialData.kind),
        .sampledTextureBindingCount = samplerCount,
-       // Plan 0042 Milestone 1 (ADR-0090 Decisions 1/3).
+       // Plan 0042 Milestone 1 (ADR-0090 Decisions 1/3); ADR 0258 D1/D3.
        .depthWriteEnabled = alphaRealization.depthWriteEnabled,
        .colorBlendMode = alphaRealization.colorBlendMode,
+       .cullMode = alphaRealization.cullMode,
        .colorAttachmentLayout = colorLayout,
+       .fragmentSpecializationConstants = fragmentSpecSpan,
        .debugName = ATL_DEBUG_NAME("pipeline:material:" + atlantis::asset_system::toHexString(materialAssetId))},
       sampledTexturePtr, candidate.sampler.get(), pushConstantLayoutFor(materialData.kind),
       {materialData.baseColorFactor[0], materialData.baseColorFactor[1], materialData.baseColorFactor[2],
@@ -1079,8 +1087,10 @@ AlphaModeRealization alphaModeRealizationFor(atlantis::asset_system::MaterialAlp
               .depthWriteEnabled = true,
               .rendererAlphaMode = atlantis::renderer::MaterialAlphaMode::Mask};
     case atlantis::asset_system::MaterialAlphaMode::Blend:
-      return {.colorBlendMode = atlantis::rhi::ColorBlendMode::AlphaBlend,
+      return {.colorBlendMode = atlantis::rhi::ColorBlendMode::PremultipliedAlpha,
               .depthWriteEnabled = false,
+              .cullMode = atlantis::rhi::CullMode::Back,
+              .premultiplyDiffuseAlpha = true,
               .rendererAlphaMode = atlantis::renderer::MaterialAlphaMode::Blend};
   }
   ATLANTIS_CHECK_MSG(false, "alphaModeRealizationFor(): unreachable -- MaterialAlphaMode's closed switch is exhaustive");

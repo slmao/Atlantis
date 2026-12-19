@@ -134,6 +134,7 @@ Sampler2D metallicRoughnessSampler;
 #endif
 
 static const float kPointLightDistanceEpsilon = 1e-4;
+[[vk::constant_id(1)]] const bool kPremultiplyDiffuseAlpha = false;
 #include "../common/pbr_surface.slang"
 
 #include "../common/directional_shadow.slang"
@@ -266,16 +267,22 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input, bool frontFacing : SV_IsFrontFa
     surface.emissive = float3(0.0);
     float3 V = normalize(camera.cameraWorldPosition - input.worldPosition);
     float3 accumulated = float3(0.0, 0.0, 0.0);  // no ambient term, matching every other MaterialKind
+    float3 premultDiffuse = float3(0.0, 0.0, 0.0);
 
     for (uint i = 0; i < camera.directionalLightCount; ++i) {
         float3 L = -camera.directionalLights[i].direction;
         float NdotL = max(dot(N, L), 0.0);
         if (NdotL > 0.0) {
             float3 radiance = camera.directionalLights[i].color * camera.directionalLights[i].intensity;
-            float3 brdf = evaluatePbrDirect(surface, V, L, NdotL, alpha, F0, diffuseColor, float3(1.0));
+            PbrDirectTerms brdfTerms =
+                evaluatePbrDirectSplit(surface, V, L, NdotL, alpha, F0, diffuseColor, float3(1.0));
+            float3 brdf = brdfTerms.diffuse + brdfTerms.specular;
 
             float shadowFactor = computeShadowFactor(input.worldPosition);
             accumulated += shadowFactor * brdf * radiance * NdotL;
+            if (kPremultiplyDiffuseAlpha) {
+                premultDiffuse += shadowFactor * brdfTerms.diffuse * radiance * NdotL;
+            }
         }
     }
 
@@ -301,9 +308,14 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input, bool frontFacing : SV_IsFrontFa
                 atten *= pointShadowVisibility(camera._pad1.x, j, -toLight, camera.pointLights[j].range, NdotL);
                 #endif
                 float3 radiance = camera.pointLights[j].color * camera.pointLights[j].intensity * atten;
-                float3 brdf = evaluatePbrDirect(surface, V, L, NdotL, alpha, F0, diffuseColor, float3(1.0));
+                PbrDirectTerms brdfTerms =
+                    evaluatePbrDirectSplit(surface, V, L, NdotL, alpha, F0, diffuseColor, float3(1.0));
+                float3 brdf = brdfTerms.diffuse + brdfTerms.specular;
 
                 accumulated += brdf * radiance * NdotL;
+                if (kPremultiplyDiffuseAlpha) {
+                    premultDiffuse += brdfTerms.diffuse * radiance * NdotL;
+                }
             }
         }
     }
@@ -323,10 +335,14 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input, bool frontFacing : SV_IsFrontFa
 #endif
     surface.emissive = evaluatePbrEmission(pushConstants.emissiveFactor, emissiveSampler.Sample(input.uv).rgb);
     float3 color = accumulated + surface.emissive;
+    if (kPremultiplyDiffuseAlpha) {
+        color -= premultDiffuse * (1.0 - surface.coverageAlpha);
+    }
     float fog = 0.0;
     if (camera.fog.density > 0.0) {
         fog = heightFogAmount(input.worldPosition);
-        color = color * (1.0 - fog) + camera.fog.color * fog;
+        float scatter = kPremultiplyDiffuseAlpha ? surface.coverageAlpha : 1.0;
+        color = color * (1.0 - fog) + camera.fog.color * (fog * scatter);
     }
 #if defined(ATLANTIS_SSGI)
     float depth = -mul(camera.view, float4(input.worldPosition, 1.0)).z;

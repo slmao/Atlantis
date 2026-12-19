@@ -135,6 +135,7 @@ Sampler2D emissiveSampler;
 static const float kPi = 3.14159265358979323846;
 static const float kMinDot = 1e-4;
 static const float kSpecularMipCount = 9.0;
+[[vk::constant_id(1)]] const bool kPremultiplyDiffuseAlpha = false;
 
 // BEGIN cofactorNormal -- ADR-0134 D1 (Spec 0067 R1). Byte-identical in all
 // eleven lit vertex shaders, held to tests/renderer/cofactor_normal_reference.slang
@@ -204,13 +205,13 @@ float fogHeightIntegral(float x) {
 
 // tau = density * d * e^(-heightFalloff * h) * g(heightFalloff * dy);
 // f = min(1 - e^-tau, maxOpacity); rgb = lit * (1 - f) + color * f.
-float3 applyHeightFog(float3 lit, float3 worldPosition) {
+float3 applyHeightFog(float3 lit, float3 worldPosition, float scatter) {
     float3 toPoint = worldPosition - camera.cameraWorldPosition;
     float h = camera.cameraWorldPosition.y - camera.fog.height;
     float tau = camera.fog.density * length(toPoint) * exp(-camera.fog.heightFalloff * h) *
                 fogHeightIntegral(camera.fog.heightFalloff * toPoint.y);
     float f = min(1.0 - exp(-tau), camera.fog.maxOpacity);
-    return lit * (1.0 - f) + camera.fog.color * f;
+    return lit * (1.0 - f) + camera.fog.color * (f * scatter);
 }
 
 #include "../common/diffuse_gi_output.slang"
@@ -270,8 +271,11 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input) ATLANTIS_GI_TARGET {
     // Plan 0046 Milestone 1 (ADR-0096): the factor scaled by the emissive
     // texture -- white x factor is the factor exactly.
     float3 color = accumulated + pushConstants.emissiveFactor * emissiveSampler.Sample(input.uv).rgb;
+    if (kPremultiplyDiffuseAlpha) {
+        color -= diffuseIbl * (1.0 - alphaOut);
+    }
     if (camera.fog.density > 0.0) {
-        color = applyHeightFog(color, input.worldPosition);
+        color = applyHeightFog(color, input.worldPosition, kPremultiplyDiffuseAlpha ? alphaOut : 1.0);
     }
     return ATLANTIS_GI_CLEAR(float4(color, alphaOut));
 }

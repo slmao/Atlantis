@@ -1408,3 +1408,212 @@ TEST_CASE("Emissive texture (ADR-0096): a synthetic mask scales emissiveFactor p
   CHECK(readPixel(factorPixels, 37, kRow) == readPixel(factorPixels, 27, kRow));  // the default is uniform
   CHECK(blackSide != whiteSide);
 }
+
+TEST_CASE("Spec 0217: PremultipliedAlpha preserves clear-glass specular over straight AlphaBlend",
+          "[runtime][gpu][pbr][spec0217]") {
+  auto rigOpt = setUpPbrTestRig("Atlantis Spec 0217 clear-glass specular");
+  REQUIRE(rigOpt.has_value());
+  auto& rig = *rigOpt;
+
+  const auto defaultTex = uploadRgba8Texture(*rig.device, 1, 1, {255, 255, 255, 255});
+  const std::array<atlantis::rhi::SpecializationConstant, 1> premultSpec = {
+      atlantis::rhi::SpecializationConstant{.constantId = 1U, .value = 1U}};
+  const auto makeGlass = [&](atlantis::rhi::ColorBlendMode blendMode,
+                             std::span<const atlantis::rhi::SpecializationConstant> spec) -> Material {
+    auto mat = createMaterial(
+        *rig.device,
+        {.vertexShader = {.spirvWords = rig.pbrVertexSpirv.data(), .wordCount = rig.pbrVertexSpirv.size()},
+         .fragmentShader = {.spirvWords = rig.pbrFragmentSpirv.data(), .wordCount = rig.pbrFragmentSpirv.size()},
+         .vertexInputLayout = rig.pbrLayout,
+         .colorFormat = HdrFormat::Rgba16Float,
+         .depthFormat = DepthFormat::D32Sfloat,
+         .pushConstantSizeBytes = sizeof(atlantis::renderer::PbrPushConstants),
+         .sampledTextureBindingCount = 3,
+         .depthWriteEnabled = false,
+         .colorBlendMode = blendMode,
+         .cullMode = atlantis::rhi::CullMode::None,
+         .fragmentSpecializationConstants = spec},
+        rig.texture.get(), rig.sampler.get(), MaterialPushConstantLayout::PbrDirectLit,
+        {1.0f, 1.0f, 1.0f, 0.06f}, 0.0f, 0.35f, atlantis::renderer::MaterialEnvironmentBinding::None,
+        nullptr, 0.0f, 0.0f, {}, 0.0f, 0.0f, 0.0f, {}, atlantis::renderer::MaterialAlphaMode::Blend, 0.0f, defaultTex.get());
+    REQUIRE(mat.isOk());
+    return std::move(mat.value());
+  };
+
+  Material straight = makeGlass(atlantis::rhi::ColorBlendMode::AlphaBlend, {});
+  Material premult = makeGlass(atlantis::rhi::ColorBlendMode::PremultipliedAlpha, premultSpec);
+
+  auto cameraBuffer = rig.device->createBuffer(
+      {.purpose = BufferPurpose::Uniform, .sizeBytes = atlantis::runtime::kCameraUniformBufferSizeBytes});
+  REQUIRE(cameraBuffer.isOk());
+  // Light directly aligned with V=(0,0,1) and N=(0,0,1) produces a strong specular peak below ACES saturation.
+  const FrameLightingData lighting = oneDirectionalLight(1.0f);
+  writeCameraBuffer(*cameraBuffer.value(), kIdentityMatrix, kIdentityMatrix, lighting,
+                    CameraWorldPositionData{0.0f, 0.0f, 5.0f, 0.0f});
+
+  const auto render = [&](Material& mat) {
+    DrawItem item;
+    item.mesh = &rig.mesh;
+    item.material = &mat;
+    item.objectToWorld = kIdentityMatrix;
+    auto px = renderOneFrame(*rig.device, *cameraBuffer.value(), {item}, kColorFormat, 0.0f,
+                             std::array<float, 3>{0.0f, 0.0f, 5.0f});
+    REQUIRE(px.has_value());
+    return std::move(*px);
+  };
+  const auto straightPx = render(straight);
+  const auto premultPx = render(premult);
+
+  const auto cStraight = readPixel(straightPx, 32, 32);
+  const auto cPremult = readPixel(premultPx, 32, 32);
+  INFO("straight=(" << int(cStraight[0]) << "," << int(cStraight[1]) << "," << int(cStraight[2])
+                    << ") premult=(" << int(cPremult[0]) << "," << int(cPremult[1]) << "," << int(cPremult[2]) << ")");
+  CHECK(cPremult[0] > cStraight[0] + 40);
+  CHECK(cPremult[1] > cStraight[1] + 40);
+  CHECK(cPremult[2] > cStraight[2] + 40);
+  for (std::size_t i = 0; i < premultPx.size(); i += 4) {
+    CHECK(premultPx[i + 0] >= straightPx[i + 0]);
+    CHECK(premultPx[i + 1] >= straightPx[i + 1]);
+    CHECK(premultPx[i + 2] >= straightPx[i + 2]);
+  }
+}
+
+TEST_CASE("Spec 0217: CullMode::Back keeps CCW front faces under perspective projection and culls reversed winding",
+          "[runtime][gpu][pbr][spec0217]") {
+  auto rigOpt = setUpPbrTestRig("Atlantis Spec 0217 cull winding");
+  REQUIRE(rigOpt.has_value());
+  auto& rig = *rigOpt;
+
+  const auto defaultTex = uploadRgba8Texture(*rig.device, 1, 1, {255, 255, 255, 255});
+  constexpr Vertex kQuadVerts[4] = {
+      {{-0.5f, -0.5f, 0.0f}, {0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f, 1.0f}},
+      {{0.5f, -0.5f, 0.0f}, {1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f, 1.0f}},
+      {{0.5f, 0.5f, 0.0f}, {1.0f, 1.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f, 1.0f}},
+      {{-0.5f, 0.5f, 0.0f}, {0.0f, 1.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f, 1.0f}},
+  };
+  constexpr std::uint16_t kCcwIndices[6] = {0, 1, 2, 0, 2, 3};
+  constexpr std::uint16_t kCwIndices[6] = {0, 2, 1, 0, 3, 2};
+  auto ccwMesh = createMesh(*rig.device, meshPositionLayout(), kQuadVerts, sizeof(kQuadVerts), kCcwIndices, 6);
+  auto cwMesh = createMesh(*rig.device, meshPositionLayout(), kQuadVerts, sizeof(kQuadVerts), kCwIndices, 6);
+  REQUIRE((ccwMesh.isOk() && cwMesh.isOk()));
+
+  const std::array<atlantis::rhi::SpecializationConstant, 1> premultSpec = {
+      atlantis::rhi::SpecializationConstant{.constantId = 1U, .value = 1U}};
+  const auto makeMat = [&](atlantis::rhi::CullMode cull) -> Material {
+    auto mat = createMaterial(
+        *rig.device,
+        {.vertexShader = {.spirvWords = rig.pbrVertexSpirv.data(), .wordCount = rig.pbrVertexSpirv.size()},
+         .fragmentShader = {.spirvWords = rig.pbrFragmentSpirv.data(), .wordCount = rig.pbrFragmentSpirv.size()},
+         .vertexInputLayout = rig.pbrLayout,
+         .colorFormat = HdrFormat::Rgba16Float,
+         .depthFormat = DepthFormat::D32Sfloat,
+         .pushConstantSizeBytes = sizeof(atlantis::renderer::PbrPushConstants),
+         .sampledTextureBindingCount = 3,
+         .depthWriteEnabled = false,
+         .colorBlendMode = atlantis::rhi::ColorBlendMode::PremultipliedAlpha,
+         .cullMode = cull,
+         .fragmentSpecializationConstants = premultSpec},
+        rig.texture.get(), rig.sampler.get(), MaterialPushConstantLayout::PbrDirectLit,
+        {1.0f, 1.0f, 1.0f, 0.5f}, 0.0f, 0.5f, atlantis::renderer::MaterialEnvironmentBinding::None,
+        nullptr, 0.0f, 0.0f, {}, 0.0f, 0.0f, 0.0f, {0.8f, 0.2f, 0.1f}, atlantis::renderer::MaterialAlphaMode::Blend, 0.0f,
+        defaultTex.get());
+    REQUIRE(mat.isOk());
+    return std::move(mat.value());
+  };
+
+  Material backCulled = makeMat(atlantis::rhi::CullMode::Back);
+  Material unculled = makeMat(atlantis::rhi::CullMode::None);
+
+  auto cameraBuffer = rig.device->createBuffer(
+      {.purpose = BufferPurpose::Uniform, .sizeBytes = atlantis::runtime::kCameraUniformBufferSizeBytes});
+  REQUIRE(cameraBuffer.isOk());
+  // Real Atlantis perspective projection (Y flipped, right-handed) looking along -Z from (0,0,2).
+  const auto projection = atlantis::runtime::perspectiveMatrix(1.0f, 1.0f, 0.1f, 100.0f);
+  std::array<float, 16> view = kIdentityMatrix;
+  view[14] = -2.0f;
+  writeCameraBuffer(*cameraBuffer.value(), view, projection, FrameLightingData{},
+                    CameraWorldPositionData{0.0f, 0.0f, 2.0f, 0.0f});
+
+  const auto render = [&](Mesh& mesh, Material& mat) {
+    DrawItem item;
+    item.mesh = &mesh;
+    item.material = &mat;
+    item.objectToWorld = kIdentityMatrix;
+    auto px = renderOneFrame(*rig.device, *cameraBuffer.value(), {item}, kColorFormat, 0.0f,
+                             std::array<float, 3>{0.0f, 0.0f, 2.0f});
+    REQUIRE(px.has_value());
+    return std::move(*px);
+  };
+  const auto bg = readPixel(render(ccwMesh.value(), backCulled), 0, 0);
+  const auto backCcw = readPixel(render(ccwMesh.value(), backCulled), 32, 32);
+  const auto backCw = readPixel(render(cwMesh.value(), backCulled), 32, 32);
+  const auto noneCcw = readPixel(render(ccwMesh.value(), unculled), 32, 32);
+  const auto noneCw = readPixel(render(cwMesh.value(), unculled), 32, 32);
+  INFO("bg=(" << int(bg[0]) << "," << int(bg[1]) << "," << int(bg[2]) << ")"
+              << " backCcw=(" << int(backCcw[0]) << "," << int(backCcw[1]) << "," << int(backCcw[2]) << ")"
+              << " backCw=(" << int(backCw[0]) << "," << int(backCw[1]) << "," << int(backCw[2]) << ")");
+  CHECK(backCcw[0] > bg[0] + 40);
+  CHECK(backCw == bg);
+  CHECK(noneCcw[0] > bg[0] + 40);
+  CHECK(noneCw[0] > bg[0] + 40);
+}
+
+TEST_CASE("Spec 0217: premultiplied alpha=0 Blend quad adds zero height-fog in-scattering",
+          "[runtime][gpu][pbr][spec0217]") {
+  auto rigOpt = setUpPbrTestRig("Atlantis Spec 0217 fog conservation");
+  REQUIRE(rigOpt.has_value());
+  auto& rig = *rigOpt;
+
+  const auto defaultTex = uploadRgba8Texture(*rig.device, 1, 1, {255, 255, 255, 255});
+  const std::array<atlantis::rhi::SpecializationConstant, 1> premultSpec = {
+      atlantis::rhi::SpecializationConstant{.constantId = 1U, .value = 1U}};
+  auto clearMat = createMaterial(
+      *rig.device,
+      {.vertexShader = {.spirvWords = rig.pbrVertexSpirv.data(), .wordCount = rig.pbrVertexSpirv.size()},
+       .fragmentShader = {.spirvWords = rig.pbrFragmentSpirv.data(), .wordCount = rig.pbrFragmentSpirv.size()},
+       .vertexInputLayout = rig.pbrLayout,
+       .colorFormat = HdrFormat::Rgba16Float,
+       .depthFormat = DepthFormat::D32Sfloat,
+       .pushConstantSizeBytes = sizeof(atlantis::renderer::PbrPushConstants),
+       .sampledTextureBindingCount = 3,
+       .depthWriteEnabled = false,
+       .colorBlendMode = atlantis::rhi::ColorBlendMode::PremultipliedAlpha,
+       .cullMode = atlantis::rhi::CullMode::None,
+       .fragmentSpecializationConstants = premultSpec},
+      rig.texture.get(), rig.sampler.get(), MaterialPushConstantLayout::PbrDirectLit,
+      {1.0f, 1.0f, 1.0f, 0.0f}, 0.0f, 1.0f, atlantis::renderer::MaterialEnvironmentBinding::None,
+      nullptr, 0.0f, 0.0f, {}, 0.0f, 0.0f, 0.0f, {0.0f, 0.0f, 0.0f}, atlantis::renderer::MaterialAlphaMode::Blend, 0.0f,
+      defaultTex.get());
+  REQUIRE(clearMat.isOk());
+
+  auto cameraBuffer = rig.device->createBuffer(
+      {.purpose = BufferPurpose::Uniform, .sizeBytes = atlantis::runtime::kCameraUniformBufferSizeBytes});
+  REQUIRE(cameraBuffer.isOk());
+  writeCameraBuffer(*cameraBuffer.value(), kIdentityMatrix, kIdentityMatrix, FrameLightingData{},
+                    CameraWorldPositionData{0.0f, 0.0f, 5.0f, 0.0f});
+  // Strong bright fog so un-premultiplied in-scattering would clearly light up the alpha=0 triangle.
+  const atlantis::runtime::FogData fogOn{
+      .color = {1.0f, 0.8f, 0.4f}, .density = 0.5f, .height = 0.0f, .heightFalloff = 0.0f, .maxOpacity = 1.0f};
+  std::memcpy(static_cast<std::byte*>(cameraBuffer.value()->mappedData()) +
+                  atlantis::runtime::kCameraUniformFogOffsetBytes,
+              &fogOn, sizeof(fogOn));
+
+  const auto emptyPx = renderOneFrame(*rig.device, *cameraBuffer.value(), {}, kColorFormat, 0.0f,
+                                      std::array<float, 3>{0.0f, 0.0f, 5.0f});
+  DrawItem item;
+  item.mesh = &rig.mesh;
+  item.material = &clearMat.value();
+  item.objectToWorld = kIdentityMatrix;
+  const auto quadPx = renderOneFrame(*rig.device, *cameraBuffer.value(), {item}, kColorFormat, 0.0f,
+                                     std::array<float, 3>{0.0f, 0.0f, 5.0f});
+  REQUIRE((emptyPx.has_value() && quadPx.has_value()));
+
+  int maxDiff = 0;
+  for (std::size_t i = 0; i < emptyPx->size(); i += 4) {
+    for (std::size_t c = 0; c < 3; ++c) {
+      maxDiff = std::max(maxDiff, std::abs(int((*quadPx)[i + c]) - int((*emptyPx)[i + c])));
+    }
+  }
+  INFO("max RGB diff with alpha=0 fogged quad vs empty = " << maxDiff);
+  CHECK(maxDiff <= 1);
+}

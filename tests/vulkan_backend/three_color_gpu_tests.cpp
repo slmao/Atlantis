@@ -92,6 +92,8 @@ TEST_CASE("Three HDR attachments clear, draw and remain ordered when sampled thr
   invalidParams = writerParams;
   invalidParams.colorBlendMode = ColorBlendMode::AlphaBlend;
   CHECK(gpu.createPipeline(invalidParams).isErr());
+  invalidParams.colorBlendMode = ColorBlendMode::PremultipliedAlpha;
+  CHECK(gpu.createPipeline(invalidParams).isErr());
   auto reader = gpu.createPipeline({
       .vertexShader = {.spirvWords = readVertex.data(), .wordCount = readVertex.size()},
       .fragmentShader = {.spirvWords = readFragment.data(), .wordCount = readFragment.size()},

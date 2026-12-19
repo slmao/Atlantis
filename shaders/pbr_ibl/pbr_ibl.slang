@@ -79,7 +79,8 @@ struct PushConstants {
     float4 baseColorFactor;
     float metallicFactor;
     float roughnessFactor;
-    float2 _pad;
+    float _pad;
+    float mirrorBackfaceNormal;
     // Plan 0041 Milestone 2 (Spec 0041 R5): last field, as in the C++ struct.
     float3 emissiveFactor;
     // Plan 0042 Milestone 2 (Spec 0042 R6): the C++ struct's former tail pad.
@@ -133,6 +134,7 @@ Sampler2D emissiveSampler;
 // Spec 0197 / ADR 0238 D1: specialization constant replacing the 46
 // without_specular_* compile-time shader pairs.
 [[vk::constant_id(0)]] const bool kOmitEnvironmentSpecular = false;
+[[vk::constant_id(1)]] const bool kPremultiplyDiffuseAlpha = false;
 
 static const float kPointLightDistanceEpsilon = 1e-4;
 #if defined(ATLANTIS_SCREEN_AO)
@@ -273,7 +275,7 @@ uint computeClusterIndex(float3 worldPosition) {
 #include "../common/diffuse_gi_output.slang"
 
 [shader("fragment")]
-ATLANTIS_GI_FRAGMENT fragmentMain(Varying input) ATLANTIS_GI_TARGET {
+ATLANTIS_GI_FRAGMENT fragmentMain(Varying input, bool frontFacing : SV_IsFrontFace) ATLANTIS_GI_TARGET {
     float4 texColor = baseColorSampler.Sample(input.uv);
     PbrSurface surface;
     float4 base = evaluatePbrBaseColor(texColor, pushConstants.baseColorFactor);
@@ -296,7 +298,9 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input) ATLANTIS_GI_TARGET {
     float3 F0 = lerp(float3(0.04, 0.04, 0.04), surface.baseColor, surface.metallic);
     float3 diffuseColor = surface.baseColor * (1.0 - surface.metallic);
 
-    surface.normal = normalize(input.worldNormal);
+    float3 N_geo = normalize(input.worldNormal);
+    if (!frontFacing && pushConstants.mirrorBackfaceNormal == 1.0) N_geo = -N_geo;
+    surface.normal = N_geo;
     float3 N = surface.normal;
     surface.materialVisibility = 1.0;
     surface.emissive = float3(0.0);
@@ -305,19 +309,25 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input) ATLANTIS_GI_TARGET {
     float2 dfg = dfgLutSampler.SampleLevel(float2(NdotV, surface.roughness), 0.0).rg;
     float3 energyComp = evaluatePbrSpecularEnergyCompensation(F0, dfg);
     float3 accumulated = float3(0.0, 0.0, 0.0);
+    float3 premultDiffuse = float3(0.0, 0.0, 0.0);
 
     for (uint i = 0; i < camera.directionalLightCount; ++i) {
         float3 L = -camera.directionalLights[i].direction;
         float NdotL = max(dot(N, L), 0.0);
         if (NdotL > 0.0) {
             float3 radiance = camera.directionalLights[i].color * camera.directionalLights[i].intensity;
-            float3 brdf = evaluatePbrDirect(surface, V, L, NdotL, alpha, F0, diffuseColor, energyComp);
+            PbrDirectTerms brdfTerms =
+                evaluatePbrDirectSplit(surface, V, L, NdotL, alpha, F0, diffuseColor, energyComp);
+            float3 brdf = brdfTerms.diffuse + brdfTerms.specular;
 
             // Plan 0027 Milestone 5 (ADR-0072 D-5): multiplies only this
             // loop's own accumulated contribution -- point lights and
             // every IBL term below are untouched.
             float shadowFactor = computeShadowFactor(input.worldPosition);
             accumulated += shadowFactor * brdf * radiance * NdotL;
+            if (kPremultiplyDiffuseAlpha) {
+                premultDiffuse += shadowFactor * brdfTerms.diffuse * radiance * NdotL;
+            }
         }
     }
 
@@ -343,9 +353,14 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input) ATLANTIS_GI_TARGET {
                 atten *= pointShadowVisibility(camera._pad1.x, j, -toLight, camera.pointLights[j].range, NdotL);
                 #endif
                 float3 radiance = camera.pointLights[j].color * camera.pointLights[j].intensity * atten;
-                float3 brdf = evaluatePbrDirect(surface, V, L, NdotL, alpha, F0, diffuseColor, energyComp);
+                PbrDirectTerms brdfTerms =
+                    evaluatePbrDirectSplit(surface, V, L, NdotL, alpha, F0, diffuseColor, energyComp);
+                float3 brdf = brdfTerms.diffuse + brdfTerms.specular;
 
                 accumulated += brdf * radiance * NdotL;
+                if (kPremultiplyDiffuseAlpha) {
+                    premultDiffuse += brdfTerms.diffuse * radiance * NdotL;
+                }
             }
         }
     }
@@ -379,14 +394,23 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input) ATLANTIS_GI_TARGET {
     float specularVisibility =
         min(surface.materialVisibility, evaluatePbrSpecularOcclusion(NdotV, aoVis, surface.roughness));
     accumulated += diffuseVisibility * diffuseIbl + specularVisibility * specularIbl;
+    if (kPremultiplyDiffuseAlpha) {
+        premultDiffuse += diffuseVisibility * diffuseIbl;
+    }
 #else
     #ifdef ATLANTIS_OCCLUSION
     surface.materialVisibility = occlusionSampler.Sample(input.uv).r;
     float3 diffuseVisibility = float3(surface.materialVisibility);
     accumulated += surface.materialVisibility * (diffuseIbl + specularIbl);
+    if (kPremultiplyDiffuseAlpha) {
+        premultDiffuse += surface.materialVisibility * diffuseIbl;
+    }
     #else
     const float3 diffuseVisibility = float3(surface.materialVisibility);
     accumulated += diffuseIbl + specularIbl;
+    if (kPremultiplyDiffuseAlpha) {
+        premultDiffuse += diffuseIbl;
+    }
     #endif
 #endif
 
@@ -400,10 +424,14 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input) ATLANTIS_GI_TARGET {
     // texture -- white x factor is the factor exactly.
     surface.emissive = evaluatePbrEmission(pushConstants.emissiveFactor, emissiveSampler.Sample(input.uv).rgb);
     float3 color = accumulated + surface.emissive;
+    if (kPremultiplyDiffuseAlpha) {
+        color -= premultDiffuse * (1.0 - surface.coverageAlpha);
+    }
     float fog = 0.0;
     if (camera.fog.density > 0.0) {
         fog = heightFogAmount(input.worldPosition);
-        color = color * (1.0 - fog) + camera.fog.color * fog;
+        float scatter = kPremultiplyDiffuseAlpha ? surface.coverageAlpha : 1.0;
+        color = color * (1.0 - fog) + camera.fog.color * (fog * scatter);
     }
 #if defined(ATLANTIS_SSGI)
     float depth = -mul(camera.view, float4(input.worldPosition, 1.0)).z;
