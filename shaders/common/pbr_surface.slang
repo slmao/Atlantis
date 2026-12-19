@@ -67,9 +67,15 @@ float3 evaluatePbrMultiBounceAo(float aoVisibility, float3 baseColor) {
     return clamp(max(x, ((x * a + b) * x + c) * x), float3(0.0, 0.0, 0.0), float3(1.0, 1.0, 1.0));
 }
 
-// Height-correlated Smith-GGX direct BRDF with caller-supplied multi-scatter compensation (ADR 0253 D1).
-float3 evaluatePbrDirect(PbrSurface surface, float3 view, float3 light, float normalDotLight,
-                         float alpha, float3 f0, float3 diffuseColor, float3 specularEnergyCompensation) {
+struct PbrDirectTerms {
+    float3 diffuse;
+    float3 specular;
+};
+
+// Height-correlated Smith-GGX direct BRDF split into diffuse and specular terms (ADR 0253 D1; ADR 0258 D2).
+PbrDirectTerms evaluatePbrDirectSplit(PbrSurface surface, float3 view, float3 light, float normalDotLight,
+                                      float alpha, float3 f0, float3 diffuseColor,
+                                      float3 specularEnergyCompensation) {
     float normalDotView = max(dot(surface.normal, view), kMinDot);
     float3 halfway = normalize(light + view);
     float normalDotHalfway = max(dot(surface.normal, halfway), 0.0);
@@ -84,7 +90,18 @@ float3 evaluatePbrDirect(PbrSurface surface, float3 view, float3 light, float no
     float3 fresnel = f0 + (float3(1.0, 1.0, 1.0) - f0) * pow(1.0 - viewDotHalfway, 5.0);
     float3 specular = distribution * visibility * fresnel * specularEnergyCompensation;
     float3 diffuseWeight = (float3(1.0, 1.0, 1.0) - fresnel) * (1.0 - surface.metallic);
-    return diffuseWeight * diffuseColor / kPi + specular;
+    PbrDirectTerms terms;
+    terms.diffuse = diffuseWeight * diffuseColor / kPi;
+    terms.specular = specular;
+    return terms;
+}
+
+float3 evaluatePbrDirect(PbrSurface surface, float3 view, float3 light, float normalDotLight,
+                         float alpha, float3 f0, float3 diffuseColor, float3 specularEnergyCompensation) {
+    PbrDirectTerms terms =
+        evaluatePbrDirectSplit(surface, view, light, normalDotLight, alpha, f0, diffuseColor,
+                               specularEnergyCompensation);
+    return terms.diffuse + terms.specular;
 }
 
 #endif

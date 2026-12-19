@@ -486,6 +486,8 @@ struct DefaultEmissiveTexture {
 struct AlphaModeRealization {
   atlantis::rhi::ColorBlendMode colorBlendMode = atlantis::rhi::ColorBlendMode::Disabled;
   bool depthWriteEnabled = true;
+  atlantis::rhi::CullMode cullMode = atlantis::rhi::CullMode::None;
+  bool premultiplyDiffuseAlpha = false;
   atlantis::renderer::MaterialAlphaMode rendererAlphaMode = atlantis::renderer::MaterialAlphaMode::Opaque;
 };
 [[nodiscard]] AlphaModeRealization alphaModeRealizationFor(atlantis::asset_system::MaterialAlphaMode alphaMode);

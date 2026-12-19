@@ -150,6 +150,9 @@ bool SceneRenderPipeline::prepareLocalShadowPipelines(SceneRenderView& view, std
     if (item.omitEnvironmentSpecular && ibl && !lit) {
       spec.push_back(rhi::SpecializationConstant{.constantId = 0, .value = 1U});
     }
+    if (blend && !lit) {
+      spec.push_back(rhi::SpecializationConstant{.constantId = 1, .value = 1U});
+    }
     auto pipeline = device_->createPipeline({
         .vertexShader = {vertex->data(), vertex->size()},
         .fragmentShader = {fragment->data(), fragment->size()},
@@ -159,7 +162,9 @@ bool SceneRenderPipeline::prepareLocalShadowPipelines(SceneRenderView& view, std
         .pushConstantSizeBytes = lit ? 64U : 112U,
         .sampledTextureBindingCount = atlasBinding,
         .depthWriteEnabled = !blend,
-        .colorBlendMode = blend ? rhi::ColorBlendMode::AlphaBlend : rhi::ColorBlendMode::Disabled,
+        .colorBlendMode = blend ? (lit ? rhi::ColorBlendMode::AlphaBlend : rhi::ColorBlendMode::PremultipliedAlpha)
+                                : rhi::ColorBlendMode::Disabled,
+        .cullMode = (blend && !lit) ? rhi::CullMode::Back : rhi::CullMode::None,
         .isolatedBindingsOnly = &cache == isolatedReceivers,
         .fragmentSpecializationConstants = spec,
         .debugName = ATL_DEBUG_NAME("pipeline:local_shadow:" + shader),

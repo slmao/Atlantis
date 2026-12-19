@@ -1,9 +1,9 @@
 # Plan 0217 — Physical Transparent Rendering: Backface Culling, Front-Face Normal Parity, and Premultiplied-Alpha Specular Preservation
 
 - **Spec:** [Spec 0217](../specs/0217-physical-transparent-rendering-culling-and-premultiplied-alpha.md)
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Antigravity
-- **Joint Human Review:** Pending (reviewing PR to be linked upon approval)
+- **Joint Human Review:** Approved (Design [PR #607](https://github.com/slmao/Atlantis/pull/607) merged as `22069cdf`; implementation PR pending)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 Describe ordered changes, file scope, and verification. Keep complete source
