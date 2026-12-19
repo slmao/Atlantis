@@ -1429,7 +1429,14 @@ VulkanDevice::createPipeline(const atlantis::rhi::PipelineCreateParams& params) 
   VkPipelineRasterizationStateCreateInfo rasterizationState{};
   rasterizationState.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
   rasterizationState.polygonMode = VK_POLYGON_MODE_FILL;
-  rasterizationState.cullMode = VK_CULL_MODE_NONE;
+  switch (params.cullMode) {
+    case atlantis::rhi::CullMode::None:
+      rasterizationState.cullMode = VK_CULL_MODE_NONE;
+      break;
+    case atlantis::rhi::CullMode::Back:
+      rasterizationState.cullMode = VK_CULL_MODE_BACK_BIT;
+      break;
+  }
   rasterizationState.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
   rasterizationState.lineWidth = 1.0f;
 
@@ -1471,6 +1478,17 @@ VulkanDevice::createPipeline(const atlantis::rhi::PipelineCreateParams& params) 
       // alpha src * 1 + dst * (1 - srcA).
       colorBlendAttachment.blendEnable = VK_TRUE;
       colorBlendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+      colorBlendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+      colorBlendAttachment.colorBlendOp = VK_BLEND_OP_ADD;
+      colorBlendAttachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+      colorBlendAttachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+      colorBlendAttachment.alphaBlendOp = VK_BLEND_OP_ADD;
+      break;
+    case atlantis::rhi::ColorBlendMode::PremultipliedAlpha:
+      // Premultiplied-alpha "over" (ADR 0258 D1): RGB is premultiplied in
+      // shader so specular/emissive survive at low coverage alpha.
+      colorBlendAttachment.blendEnable = VK_TRUE;
+      colorBlendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
       colorBlendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
       colorBlendAttachment.colorBlendOp = VK_BLEND_OP_ADD;
       colorBlendAttachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;

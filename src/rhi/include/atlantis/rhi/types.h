@@ -99,15 +99,21 @@ enum class DepthFormat {
               // per the Vulkan spec's mandatory format support table; no capability query needed.
 };
 
-// Plan 0042 Milestone 1 (ADR-0090 Decision 1): a Pipeline's colour-blend
-// expression. Closed, extended only by a future decision (the
-// BufferPurpose/IndexType discipline, ADR-0086). Disabled is every
-// Pipeline's state before this enum existed. AlphaBlend is the
-// straight-alpha "over" operator: colour src * srcAlpha + dst * (1 -
-// srcAlpha), alpha src * 1 + dst * (1 - srcAlpha).
+// Closed colour-blend expression (ADR-0090 D1; ADR 0258 D1).
+// AlphaBlend is straight-alpha "over" (UI/HUD/overlays). PremultipliedAlpha
+// expects RGB already premultiplied by alpha (PBR transparent materials):
+// colour src * 1 + dst * (1 - srcAlpha), alpha src * 1 + dst * (1 - srcAlpha).
 enum class ColorBlendMode {
   Disabled,
   AlphaBlend,
+  PremultipliedAlpha,
+};
+
+// Closed triangle face-culling mode (ADR 0258 D1). None preserves legacy
+// double-sided rasterization; Back culls back faces under CCW frontFace.
+enum class CullMode {
+  None,
+  Back,
 };
 
 // Spec 0007's vertex attributes (position, one per-vertex color attribute
@@ -456,9 +462,10 @@ struct PipelineCreateParams {
   // Plan 0042 Milestone 1 (ADR-0090 Decision 1): meaningful only when
   // hasColorAttachment == true. Disabled (default) reproduces every
   // existing Pipeline's blend state exactly -- zero source change at any
-  // existing call site. A transparent (Blend) material's Pipeline pairs
-  // AlphaBlend with depthWriteEnabled == false (ADR-0090 Decision 3).
+  // A transparent (Blend) PBR material pairs PremultipliedAlpha with
+  // depthWriteEnabled == false and CullMode::Back (ADR 0258 D1/D3).
   ColorBlendMode colorBlendMode = ColorBlendMode::Disabled;
+  CullMode cullMode = CullMode::None;
   // ADR-0192: private capture pipelines require isolated command lists.
   bool isolatedBindingsOnly = false;
   // ADR 0214: add two ordered RGBA16F colour records to the opaque HDR output.

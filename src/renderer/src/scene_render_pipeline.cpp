@@ -509,6 +509,10 @@ std::unique_ptr<rhi::Pipeline> SceneRenderPipeline::buildMaterialVariantPipeline
   }
 
   if (vertex->empty() || fragment->empty()) return {};
+  const bool premultipliedPlanar = request.planarReceiver && material.alphaMode() == MaterialAlphaMode::Blend;
+  if (premultipliedPlanar) {
+    fragmentSpecConstants.push_back(rhi::SpecializationConstant{.constantId = 1, .value = 1U});
+  }
   auto pipeline = device_->createPipeline({
       .vertexShader = {vertex->data(), vertex->size()},
       .fragmentShader = {fragment->data(), fragment->size()},
@@ -518,7 +522,10 @@ std::unique_ptr<rhi::Pipeline> SceneRenderPipeline::buildMaterialVariantPipeline
       .pushConstantSizeBytes = push,
       .sampledTextureBindingCount = count,
       .depthWriteEnabled = !request.planarReceiver,
-      .colorBlendMode = request.planarReceiver ? rhi::ColorBlendMode::AlphaBlend : rhi::ColorBlendMode::Disabled,
+      .colorBlendMode = premultipliedPlanar
+                            ? rhi::ColorBlendMode::PremultipliedAlpha
+                            : (request.planarReceiver ? rhi::ColorBlendMode::AlphaBlend : rhi::ColorBlendMode::Disabled),
+      .cullMode = premultipliedPlanar ? rhi::CullMode::Back : rhi::CullMode::None,
       .isolatedBindingsOnly = request.isolated,
       .hasDiffuseGiAttachments = request.diffuseGi.has_value(),
       .colorAttachmentLayout =

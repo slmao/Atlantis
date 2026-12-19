@@ -1,11 +1,11 @@
 # Spec 0217 — Physical Transparent Rendering: Backface Culling, Front-Face Normal Parity, and Premultiplied-Alpha Specular Preservation
 
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Antigravity
 - **Created:** 2026-12-19
 - **Related Plan(s):** [Plan 0217](../plans/0217-physical-transparent-rendering-culling-and-premultiplied-alpha.md)
-- **Approval:** Pending joint human review
-- **Related ADR(s):** [ADR 0258](../adr/0258-physical-transparent-rendering-backface-culling-and-premultiplied-alpha.md), Proposed (supersedes [ADR-0090](../adr/0090-transparency-blend-state-draw-order-and-depth-write.md) Decisions 1 and 4 in part for PBR `Blend` materials; retains ADR-0090 Decisions 2 and 3 and straight-alpha `ColorBlendMode::AlphaBlend` unchanged)
+- **Approval:** Approved (joint review, Design [PR #607](https://github.com/slmao/Atlantis/pull/607) merged as `22069cdf`; implementation PR pending)
+- **Related ADR(s):** [ADR 0258](../adr/0258-physical-transparent-rendering-backface-culling-and-premultiplied-alpha.md), Accepted (supersedes [ADR-0090](../adr/0090-transparency-blend-state-draw-order-and-depth-write.md) Decisions 1 and 4 in part for PBR `Blend` materials; retains ADR-0090 Decisions 2 and 3 and straight-alpha `ColorBlendMode::AlphaBlend` unchanged)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 State each requirement once; link ADR rationale and map verification to the
