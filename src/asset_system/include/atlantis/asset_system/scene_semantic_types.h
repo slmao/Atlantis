@@ -62,6 +62,17 @@ struct CameraShadowGrade {
   friend bool operator==(const CameraShadowGrade&, const CameraShadowGrade&) = default;
 };
 
+enum class VignetteRoundedSwitch { Off, On };
+
+struct CameraLens {
+  float vignetteIntensity = 0.0f;
+  float vignetteSmoothness = 0.2f;
+  float vignetteRoundness = 1.0f;
+  VignetteRoundedSwitch vignetteRounded = VignetteRoundedSwitch::Off;
+  float chromaticAberrationIntensity = 0.0f;
+  friend bool operator==(const CameraLens&, const CameraLens&) = default;
+};
+
 struct Camera {
   float fovYRadians = 0.0f;
   float nearZ = 0.0f;
@@ -76,6 +87,7 @@ struct Camera {
   std::optional<AssetGuid> lookLutAsset;
   float lookLutStrength = 0.0f;
   CameraDepthOfField depthOfField;
+  CameraLens lens;
   friend bool operator==(const Camera&, const Camera&) = default;
 };
 

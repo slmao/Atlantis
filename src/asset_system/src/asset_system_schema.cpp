@@ -145,6 +145,8 @@ constexpr std::string_view kSceneCamera = "asset_system::scene::Camera";
 constexpr std::string_view kSceneCameraFog = "asset_system::scene::CameraFog";
 constexpr std::string_view kSceneDepthOfField = "asset_system::scene::CameraDepthOfField";
 constexpr std::string_view kDepthOfFieldSwitch = "asset_system::scene::DepthOfFieldSwitch";
+constexpr std::string_view kSceneCameraLens = "asset_system::scene::CameraLens";
+constexpr std::string_view kVignetteRoundedSwitch = "asset_system::scene::VignetteRoundedSwitch";
 constexpr std::string_view kSceneShadowGrade = "asset_system::scene::CameraShadowGrade";
 constexpr std::string_view kShadowGradeSwitch = "asset_system::scene::ShadowGradeSwitch";
 constexpr std::string_view kAmbientOcclusionSwitch = "asset_system::scene::AmbientOcclusionSwitch";
@@ -185,6 +187,7 @@ constexpr std::array kSceneCameraFields{
               offsetof(scene::Camera, lookLutAsset), "texture"),
     primitive(kSceneCamera, "lookLutStrength", PrimitiveKind::Float32, kData, offsetof(scene::Camera, lookLutStrength)),
     structField(kSceneCamera, "depthOfField", kSceneDepthOfField, offsetof(scene::Camera, depthOfField)),
+    structField(kSceneCamera, "lens", kSceneCameraLens, offsetof(scene::Camera, lens)),
 };
 
 constexpr std::array kSceneCameraFogFields{
@@ -204,6 +207,21 @@ constexpr std::array kDepthOfFieldFields{
 };
 constexpr std::array kDepthOfFieldConstants{
     constant("Off", scene::DepthOfFieldSwitch::Off), constant("On", scene::DepthOfFieldSwitch::On),
+};
+constexpr std::array kCameraLensFields{
+    primitive(kSceneCameraLens, "vignetteIntensity", PrimitiveKind::Float32, kData,
+              offsetof(scene::CameraLens, vignetteIntensity)),
+    primitive(kSceneCameraLens, "vignetteSmoothness", PrimitiveKind::Float32, kData,
+              offsetof(scene::CameraLens, vignetteSmoothness)),
+    primitive(kSceneCameraLens, "vignetteRoundness", PrimitiveKind::Float32, kData,
+              offsetof(scene::CameraLens, vignetteRoundness)),
+    enumField(kSceneCameraLens, "vignetteRounded", kVignetteRoundedSwitch,
+              offsetof(scene::CameraLens, vignetteRounded)),
+    primitive(kSceneCameraLens, "chromaticAberrationIntensity", PrimitiveKind::Float32, kData,
+              offsetof(scene::CameraLens, chromaticAberrationIntensity)),
+};
+constexpr std::array kVignetteRoundedConstants{
+    constant("Off", scene::VignetteRoundedSwitch::Off), constant("On", scene::VignetteRoundedSwitch::On),
 };
 constexpr std::array kShadowGradeFields{
     enumField(kSceneShadowGrade, "mode", kShadowGradeSwitch, offsetof(scene::CameraShadowGrade, mode)),
@@ -278,9 +296,11 @@ constexpr std::array kAssetSystemSchema{
     enumType(kAddressMode, kAddressModeConstants),
     structType(kEntityRef, kEntityRefFields),
     structType(kSceneTransform, kSceneTransformFields),
-    structType(kSceneCamera, kSceneCameraFields, 5),
+    structType(kSceneCamera, kSceneCameraFields, 6),
     structType(kSceneDepthOfField, kDepthOfFieldFields),
     enumType(kDepthOfFieldSwitch, kDepthOfFieldConstants),
+    structType(kSceneCameraLens, kCameraLensFields),
+    enumType(kVignetteRoundedSwitch, kVignetteRoundedConstants),
     structType(kSceneShadowGrade, kShadowGradeFields),
     enumType(kShadowGradeSwitch, kShadowGradeConstants),
     enumType(kAmbientOcclusionSwitch, kAmbientOcclusionConstants),

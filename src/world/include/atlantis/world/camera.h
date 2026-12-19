@@ -53,6 +53,30 @@ struct CameraDepthOfField {
   }
 };
 
+enum class VignetteRoundedSwitch { Off, On };
+
+struct CameraLens {
+  float vignetteIntensity = 0.0f;
+  float vignetteSmoothness = 0.2f;
+  float vignetteRoundness = 1.0f;
+  VignetteRoundedSwitch vignetteRounded = VignetteRoundedSwitch::Off;
+  float chromaticAberrationIntensity = 0.0f;
+
+  [[nodiscard]] bool vignetteActive() const noexcept {
+    return vignetteIntensity > 0.0f && vignetteIntensity <= 1.0f &&
+           vignetteSmoothness > 0.0f && vignetteSmoothness <= 1.0f &&
+           vignetteRoundness >= 0.0f && vignetteRoundness <= 1.0f;
+  }
+
+  [[nodiscard]] bool chromaticAberrationActive() const noexcept {
+    return chromaticAberrationIntensity > 0.0f && chromaticAberrationIntensity <= 1.0f;
+  }
+
+  [[nodiscard]] bool active() const noexcept {
+    return vignetteActive() || chromaticAberrationActive();
+  }
+};
+
 struct Camera {
   float fovYRadians = 0.0f;
   float nearZ = 0.0f;
@@ -67,6 +91,7 @@ struct Camera {
   asset_system::AssetId lookLutAsset{};
   float lookLutStrength = 0.0f;
   CameraDepthOfField depthOfField;
+  CameraLens lens;
 };
 
 }  // namespace atlantis::world

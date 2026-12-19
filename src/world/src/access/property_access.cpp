@@ -42,7 +42,8 @@ static_assert(sizeof(AssetGuid) == schema::primitiveSize(PrimitiveKind::AssetGui
 static_assert(sizeof(EntityGuid) == schema::primitiveSize(PrimitiveKind::EntityGuid));
 
 constexpr std::array kInt32Enums{schema::typeId("world::LightKind"), schema::typeId("world::ShadowGradeSwitch"),
-                                 schema::typeId("world::DepthOfFieldSwitch")};
+                                 schema::typeId("world::DepthOfFieldSwitch"),
+                                 schema::typeId("world::VignetteRoundedSwitch")};
 
 PropertyValue readMaterialAsset(const std::byte* component) {
   const auto& renderable = *reinterpret_cast<const Renderable*>(component);
