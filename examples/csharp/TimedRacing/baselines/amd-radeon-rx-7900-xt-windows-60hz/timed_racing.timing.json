@@ -1,0 +1,20 @@
+{
+  "schema": "atlantis.game_timing/1",
+  "frames": 473,
+  "fixedTicks": 473,
+  "managedTickMs": 26.1050,
+  "managedUpdateMs": 0.0878,
+  "boundaryMs": 21.6393,
+  "boundaryCrossings": 13157,
+  "nativeFrameMs": 7853.2856,
+  "totalAllocatedBytes": 310928,
+  "startupMs": 716.9084,
+  "frameP50Ms": 16.7000,
+  "frameP95Ms": 17.5000,
+  "frameP99Ms": 17.9000,
+  "frameMaxMs": 87.8102,
+  "peakWorkingSetBytes": 210325504,
+  "gcGen0Collections": 0,
+  "gcGen1Collections": 0,
+  "gcGen2Collections": 0
+}

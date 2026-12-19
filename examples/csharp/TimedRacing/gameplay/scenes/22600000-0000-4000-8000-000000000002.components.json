@@ -1,0 +1,250 @@
+{
+  "schema": "atlantis.scene_components/1",
+  "scene": "22600000-0000-4000-8000-000000000002",
+  "entities": [
+    {
+      "entity": "22600000-0000-4000-8000-000000000105",
+      "components": [
+        {
+          "type": "Atlantis.Engine.BoxCollider",
+          "fields": {
+            "Enabled": 1,
+            "InheritRotation": 1,
+            "InheritScale": 1,
+            "LayerMask": 1,
+            "LocalCenter": [0, 0, 0],
+            "LocalHalfExtents": [0.5, 0.5, 0.5]
+          }
+        }
+      ]
+    },
+    {
+      "entity": "22600000-0000-4000-8000-000000000106",
+      "components": [
+        {
+          "type": "Atlantis.Engine.BoxCollider",
+          "fields": {
+            "Enabled": 1,
+            "InheritRotation": 1,
+            "InheritScale": 1,
+            "LayerMask": 1,
+            "LocalCenter": [0, 0, 0],
+            "LocalHalfExtents": [0.5, 0.5, 0.5]
+          }
+        }
+      ]
+    },
+    {
+      "entity": "22600000-0000-4000-8000-000000000107",
+      "components": [
+        {
+          "type": "Atlantis.Engine.BoxCollider",
+          "fields": {
+            "Enabled": 1,
+            "InheritRotation": 1,
+            "InheritScale": 1,
+            "LayerMask": 1,
+            "LocalCenter": [0, 0, 0],
+            "LocalHalfExtents": [0.5, 0.5, 0.5]
+          }
+        }
+      ]
+    },
+    {
+      "entity": "22600000-0000-4000-8000-000000000108",
+      "components": [
+        {
+          "type": "Atlantis.Engine.BoxCollider",
+          "fields": {
+            "Enabled": 1,
+            "InheritRotation": 1,
+            "InheritScale": 1,
+            "LayerMask": 1,
+            "LocalCenter": [0, 0, 0],
+            "LocalHalfExtents": [0.5, 0.5, 0.5]
+          }
+        }
+      ]
+    },
+    {
+      "entity": "22600000-0000-4000-8000-000000000109",
+      "components": [
+        {
+          "type": "Atlantis.Engine.BoxCollider",
+          "fields": {
+            "Enabled": 1,
+            "InheritRotation": 1,
+            "InheritScale": 1,
+            "LayerMask": 1,
+            "LocalCenter": [0, 0, 0],
+            "LocalHalfExtents": [0.5, 0.5, 0.5]
+          }
+        }
+      ]
+    },
+    {
+      "entity": "22600000-0000-4000-8000-00000000010b",
+      "components": [
+        {
+          "type": "TimedRacing.GameLogic.RacerTuningConfig",
+          "fields": {
+            "Acceleration": 26,
+            "Drag": 6,
+            "MaxSpeed": 18,
+            "SteeringRate": 2.4
+          }
+        }
+      ]
+    },
+    {
+      "entity": "22600000-0000-4000-8000-000000000201",
+      "components": [
+        {
+          "type": "Atlantis.Engine.TriggerBox",
+          "fields": {
+            "Enabled": 1,
+            "InheritRotation": 0,
+            "InheritScale": 0,
+            "LayerMask": 2,
+            "LocalCenter": [0, -1.6, 0],
+            "LocalHalfExtents": [4, 1.8, 1.2],
+            "TagId": 1
+          }
+        },
+        {
+          "type": "TimedRacing.GameLogic.RaceGateConfig",
+          "fields": {
+            "BoostImpulse": 0,
+            "GateIndex": 0,
+            "IsFinish": 0
+          }
+        }
+      ]
+    },
+    {
+      "entity": "22600000-0000-4000-8000-000000000202",
+      "components": [
+        {
+          "type": "Atlantis.Engine.TriggerBox",
+          "fields": {
+            "Enabled": 1,
+            "InheritRotation": 0,
+            "InheritScale": 0,
+            "LayerMask": 2,
+            "LocalCenter": [0, -1.6, 0],
+            "LocalHalfExtents": [1.2, 1.8, 4],
+            "TagId": 1
+          }
+        },
+        {
+          "type": "TimedRacing.GameLogic.RaceGateConfig",
+          "fields": {
+            "BoostImpulse": 0,
+            "GateIndex": 1,
+            "IsFinish": 0
+          }
+        }
+      ]
+    },
+    {
+      "entity": "22600000-0000-4000-8000-000000000203",
+      "components": [
+        {
+          "type": "Atlantis.Engine.TriggerBox",
+          "fields": {
+            "Enabled": 1,
+            "InheritRotation": 0,
+            "InheritScale": 0,
+            "LayerMask": 2,
+            "LocalCenter": [0, -1.6, 0],
+            "LocalHalfExtents": [4, 1.8, 1.2],
+            "TagId": 1
+          }
+        },
+        {
+          "type": "TimedRacing.GameLogic.RaceGateConfig",
+          "fields": {
+            "BoostImpulse": 0,
+            "GateIndex": 2,
+            "IsFinish": 0
+          }
+        }
+      ]
+    },
+    {
+      "entity": "22600000-0000-4000-8000-000000000204",
+      "components": [
+        {
+          "type": "Atlantis.Engine.TriggerBox",
+          "fields": {
+            "Enabled": 1,
+            "InheritRotation": 0,
+            "InheritScale": 0,
+            "LayerMask": 2,
+            "LocalCenter": [0, -1.6, 0],
+            "LocalHalfExtents": [1.2, 1.8, 4],
+            "TagId": 1
+          }
+        },
+        {
+          "type": "TimedRacing.GameLogic.RaceGateConfig",
+          "fields": {
+            "BoostImpulse": 0,
+            "GateIndex": 3,
+            "IsFinish": 0
+          }
+        }
+      ]
+    },
+    {
+      "entity": "22600000-0000-4000-8000-000000000205",
+      "components": [
+        {
+          "type": "Atlantis.Engine.TriggerBox",
+          "fields": {
+            "Enabled": 1,
+            "InheritRotation": 0,
+            "InheritScale": 0,
+            "LayerMask": 2,
+            "LocalCenter": [0, -1.8, 0],
+            "LocalHalfExtents": [1.1, 2, 4],
+            "TagId": 2
+          }
+        },
+        {
+          "type": "TimedRacing.GameLogic.RaceGateConfig",
+          "fields": {
+            "BoostImpulse": 0,
+            "GateIndex": 4,
+            "IsFinish": 1
+          }
+        }
+      ]
+    },
+    {
+      "entity": "22600000-0000-4000-8000-000000000206",
+      "components": [
+        {
+          "type": "Atlantis.Engine.TriggerBox",
+          "fields": {
+            "Enabled": 1,
+            "InheritRotation": 0,
+            "InheritScale": 0,
+            "LayerMask": 2,
+            "LocalCenter": [0, 0.8, 0],
+            "LocalHalfExtents": [2.2, 1, 2],
+            "TagId": 3
+          }
+        },
+        {
+          "type": "TimedRacing.GameLogic.RaceGateConfig",
+          "fields": {
+            "BoostImpulse": 8,
+            "GateIndex": -1,
+            "IsFinish": 0
+          }
+        }
+      ]
+    }
+  ]
+}

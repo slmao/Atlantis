@@ -1471,7 +1471,14 @@ zero-allocation additive `gcGen0Collections`/`gcGen1Collections`/
 scale stress matrix (`atlantis.gameplay_benchmark/1`, guarded by
 `csharp: engine gameplay-bench-smoke`) with report-only Release baselines under
 `tests/csharp/baselines/` (separate from `tests/performance/baselines/`, zero
-C++/C ABI changes).
+C++/C ABI changes). Since
+[Spec 0226](../specs/0226-m4-external-timed-racing-validation.md) and
+[ADR 0267](../adr/0267-m4-external-sdk-validation-and-second-genre-contract.md),
+the frozen public M1–M4 SDK contract is independently validated by a second
+game genre (`examples/csharp/TimedRacing/`, built exclusively against
+`ATLANTIS_SDK_ROOT/sdk/dotnet/Atlantis.Sdk.props` with zero changes under
+`src/`), accompanied by [docs/sdk-quickstart.md](../sdk-quickstart.md) and
+`timed-racing-headless`/`timed-racing-live` CTests.
 
 ---
 
