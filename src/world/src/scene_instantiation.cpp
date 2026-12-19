@@ -65,6 +65,8 @@ SceneInstance instantiateScene(const atlantis::asset_system::ValidatedSceneData&
       camera.lens = {lens.vignetteIntensity, lens.vignetteSmoothness, lens.vignetteRoundness,
                      lens.vignetteRounded ? VignetteRoundedSwitch::On : VignetteRoundedSwitch::Off,
                      lens.chromaticAberrationIntensity};
+      const auto& aoParams = n.camera->ambientOcclusionParams;
+      camera.ambientOcclusionParams = {aoParams.intensity, aoParams.radius, aoParams.maxRadiusPixels};
       const auto& grade = n.camera->shadowGrade;
       camera.shadowGrade = {grade.enabled ? ShadowGradeSwitch::On : ShadowGradeSwitch::Off,
                             grade.strength, grade.lower, grade.upper};

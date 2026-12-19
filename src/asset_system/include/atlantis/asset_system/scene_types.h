@@ -123,6 +123,25 @@ struct DecodedCameraLens {
   }
 };
 
+struct DecodedCameraAmbientOcclusion {
+  float intensity = 1.0f;
+  float radius = 2.5f;
+  float maxRadiusPixels = 80.0f;
+
+  [[nodiscard]] bool isDefault() const noexcept {
+    const DecodedCameraAmbientOcclusion defaults{};
+    return std::bit_cast<std::uint32_t>(intensity) == std::bit_cast<std::uint32_t>(defaults.intensity) &&
+           std::bit_cast<std::uint32_t>(radius) == std::bit_cast<std::uint32_t>(defaults.radius) &&
+           std::bit_cast<std::uint32_t>(maxRadiusPixels) == std::bit_cast<std::uint32_t>(defaults.maxRadiusPixels);
+  }
+
+  [[nodiscard]] bool isValid() const noexcept {
+    return std::isfinite(intensity) && intensity > 0.0f && intensity <= 4.0f &&
+           std::isfinite(radius) && radius >= 0.25f && radius <= 16.0f &&
+           std::isfinite(maxRadiusPixels) && maxRadiusPixels >= 16.0f && maxRadiusPixels <= 256.0f;
+  }
+};
+
 struct DecodedCamera {
   float fovYRadians = 0.0f;
   float nearZ = 0.0f;
@@ -138,6 +157,7 @@ struct DecodedCamera {
   float lookLutStrength = 0.0f;
   DecodedCameraDepthOfField depthOfField;
   DecodedCameraLens lens;
+  DecodedCameraAmbientOcclusion ambientOcclusionParams;
 
   [[nodiscard]] bool hasLookLutSettings() const noexcept {
     return lookLutAsset.has_value() || std::bit_cast<std::uint32_t>(lookLutStrength) != 0;

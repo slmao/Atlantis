@@ -29,6 +29,7 @@ static_assert(std::is_standard_layout_v<Transform>);
 static_assert(std::is_standard_layout_v<CameraFog>);
 static_assert(std::is_standard_layout_v<CameraBloom>);
 static_assert(std::is_standard_layout_v<CameraShadowGrade>);
+static_assert(std::is_standard_layout_v<CameraAmbientOcclusion>);
 static_assert(std::is_standard_layout_v<Camera>);
 static_assert(std::is_standard_layout_v<Light>);
 static_assert(std::is_standard_layout_v<Renderable>);
@@ -68,6 +69,7 @@ constexpr std::string_view kDepthOfField = "world::CameraDepthOfField";
 constexpr std::string_view kDepthOfFieldSwitch = "world::DepthOfFieldSwitch";
 constexpr std::string_view kCameraLens = "world::CameraLens";
 constexpr std::string_view kVignetteRoundedSwitch = "world::VignetteRoundedSwitch";
+constexpr std::string_view kCameraAmbientOcclusion = "world::CameraAmbientOcclusion";
 constexpr std::string_view kShadowGrade = "world::CameraShadowGrade";
 constexpr std::string_view kShadowGradeSwitch = "world::ShadowGradeSwitch";
 constexpr std::string_view kCameraBloom = "world::CameraBloom";
@@ -119,6 +121,14 @@ constexpr std::array kVignetteRoundedConstants{
     EnumConstantDescriptor{"Off", static_cast<std::int64_t>(VignetteRoundedSwitch::Off)},
     EnumConstantDescriptor{"On", static_cast<std::int64_t>(VignetteRoundedSwitch::On)},
 };
+constexpr std::array kCameraAmbientOcclusionFields{
+    primitive(kCameraAmbientOcclusion, "intensity", PrimitiveKind::Float32, kComponent,
+              offsetof(CameraAmbientOcclusion, intensity)),
+    primitive(kCameraAmbientOcclusion, "radius", PrimitiveKind::Float32, kComponent,
+              offsetof(CameraAmbientOcclusion, radius)),
+    primitive(kCameraAmbientOcclusion, "maxRadiusPixels", PrimitiveKind::Float32, kComponent,
+              offsetof(CameraAmbientOcclusion, maxRadiusPixels)),
+};
 
 constexpr std::array kShadowGradeFields{
     reference(kShadowGrade, "mode", TypeKind::Enum, kShadowGradeSwitch, kComponent, offsetof(CameraShadowGrade, mode)),
@@ -147,6 +157,8 @@ constexpr std::array kCameraFields{
     reference(kCamera, "shadowGrade", TypeKind::Struct, kShadowGrade, kComponent, offsetof(Camera, shadowGrade)),
     reference(kCamera, "depthOfField", TypeKind::Struct, kDepthOfField, kComponent, offsetof(Camera, depthOfField)),
     reference(kCamera, "lens", TypeKind::Struct, kCameraLens, kComponent, offsetof(Camera, lens)),
+    reference(kCamera, "ambientOcclusionParams", TypeKind::Struct, kCameraAmbientOcclusion, kComponent,
+              offsetof(Camera, ambientOcclusionParams)),
 };
 
 constexpr std::array kLightFields{
@@ -180,9 +192,10 @@ constexpr std::array kWorldMatrixFields{
 
 constexpr std::array kWorldSchema{
     structType(kTransform, kTransformFields),   structType(kCameraFog, kCameraFogFields),
-    structType(kCameraBloom, kCameraBloomFields), structType(kCamera, kCameraFields, 4),
+    structType(kCameraBloom, kCameraBloomFields), structType(kCamera, kCameraFields, 5),
     structType(kDepthOfField, kDepthOfFieldFields), enumType(kDepthOfFieldSwitch, kDepthOfFieldConstants),
     structType(kCameraLens, kCameraLensFields), enumType(kVignetteRoundedSwitch, kVignetteRoundedConstants),
+    structType(kCameraAmbientOcclusion, kCameraAmbientOcclusionFields),
     structType(kShadowGrade, kShadowGradeFields), enumType(kShadowGradeSwitch, kShadowGradeConstants),
     structType(kLight, kLightFields),           enumType(kLightKind, kLightKindConstants),
     structType(kRenderable, kRenderableFields), structType(kWorldMatrix, kWorldMatrixFields),

@@ -73,6 +73,13 @@ struct CameraLens {
   friend bool operator==(const CameraLens&, const CameraLens&) = default;
 };
 
+struct CameraAmbientOcclusion {
+  float intensity = 1.0f;
+  float radius = 2.5f;
+  float maxRadiusPixels = 80.0f;
+  friend bool operator==(const CameraAmbientOcclusion&, const CameraAmbientOcclusion&) = default;
+};
+
 struct Camera {
   float fovYRadians = 0.0f;
   float nearZ = 0.0f;
@@ -88,6 +95,7 @@ struct Camera {
   float lookLutStrength = 0.0f;
   CameraDepthOfField depthOfField;
   CameraLens lens;
+  CameraAmbientOcclusion ambientOcclusionParams;
   friend bool operator==(const Camera&, const Camera&) = default;
 };
 

@@ -207,6 +207,7 @@ namespace fs = std::filesystem;
         return ResultT::Err(SceneCookError::NonFiniteValue);
       }
       if (!parsedNode.camera->depthOfField.isValid() || !parsedNode.camera->lens.isValid() ||
+          !parsedNode.camera->ambientOcclusionParams.isValid() ||
           !parsedNode.camera->validLookLutStrength() ||
           (parsedNode.camera->lookLutAsset && *parsedNode.camera->lookLutAsset == AssetGuid{})) {
         return ResultT::Err(SceneCookError::NonFiniteValue);
@@ -287,6 +288,9 @@ namespace fs = std::filesystem;
   const bool cameraLens = std::ranges::any_of(parsed.nodes, [](const auto& node) {
     return node.camera && !node.camera->lens.isDefault();
   });
+  const bool ambientOcclusionParams = std::ranges::any_of(parsed.nodes, [](const auto& node) {
+    return node.camera && !node.camera->ambientOcclusionParams.isDefault();
+  });
   const bool shadowCoverage = std::ranges::any_of(nodes, [](const auto& node) {
     return node.light && node.light->needsShadowCoverageVersion();
   });
@@ -294,7 +298,7 @@ namespace fs = std::filesystem;
     return node.light && node.light->shadowDepthOffset != 0.0f;
   });
   metadata.schemaVersion = sceneArtifactSchema(parsed.environment.has_value(), localShadow, planarReflection,
-                                               shadowGrade, shadowDepthOffset, ambientOcclusion, temporalAntialiasing, screenSpaceDiffuseGi, lookLut, depthOfField, shadowCoverage, parsed.blackSkyBackground, shadowPcf, cameraLens);
+                                               shadowGrade, shadowDepthOffset, ambientOcclusion, temporalAntialiasing, screenSpaceDiffuseGi, lookLut, depthOfField, shadowCoverage, parsed.blackSkyBackground, shadowPcf, cameraLens, ambientOcclusionParams);
   metadata.nodeCount = static_cast<std::uint32_t>(nodes.size());
   cooked.metadataText = serializeSceneMetadata(metadata);
 

@@ -402,7 +402,9 @@ constexpr std::array<std::string_view, kFieldCount> kFieldKeys = {
        scene.sourceSchema == kSceneShadowCoverageSourceVersion) ||
       (scene.artifactSchema == kSceneBlackSkyArtifactSchemaVersion && scene.sourceSchema == kSceneBlackSkySourceVersion) ||
       (scene.artifactSchema == kSceneShadowPcfArtifactSchemaVersion && scene.sourceSchema == kSceneShadowPcfSourceVersion) ||
-      (scene.artifactSchema == kSceneLensArtifactSchemaVersion && scene.sourceSchema == kSceneLensSourceVersion);
+      (scene.artifactSchema == kSceneLensArtifactSchemaVersion && scene.sourceSchema == kSceneLensSourceVersion) ||
+      (scene.artifactSchema == kSceneAmbientOcclusionParamsArtifactSchemaVersion &&
+       scene.sourceSchema == kSceneAmbientOcclusionParamsSourceVersion);
   if (!supported) return false;
   const auto* entry = source.find(table.guid);
   return entry && entry->type == table.type && entry->root == table.source.root && entry->path == table.source.path;
@@ -412,7 +414,8 @@ constexpr std::array<std::string_view, kFieldCount> kFieldKeys = {
   const auto decoded = decodeScene(owner.artifact, owner.metadata);
   if (decoded.isErr()) return {};
   const auto& scene = decoded.value();
-  const auto schema = scene.hasLensSettings() ? kSceneLensArtifactSchemaVersion
+  const auto schema = scene.hasAmbientOcclusionParams() ? kSceneAmbientOcclusionParamsArtifactSchemaVersion
+                    : scene.hasLensSettings() ? kSceneLensArtifactSchemaVersion
                     : scene.hasShadowPcf() ? kSceneShadowPcfArtifactSchemaVersion
                     : scene.blackSkyBackground() ? kSceneBlackSkyArtifactSchemaVersion
                     : scene.hasShadowCoverage() ? kSceneShadowCoverageArtifactSchemaVersion
