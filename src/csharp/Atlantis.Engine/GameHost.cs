@@ -145,6 +145,9 @@ public static class GameHost
         long managedUpdateTicks = 0;
         long nativeFrameTicks = 0;
         long loopAllocatedBytes = 0;
+        int gc0Delta = 0;
+        int gc1Delta = 0;
+        int gc2Delta = 0;
         var frameHistogram = new FrameTimeHistogram();
         double preLoopProcessAgeMs = 0.0;
         try
@@ -180,6 +183,9 @@ public static class GameHost
 
             bridge.ResetTimingCounters();
             long allocBeforeLoop = GC.GetTotalAllocatedBytes(false);
+            int gc0Before = GC.CollectionCount(0);
+            int gc1Before = GC.CollectionCount(1);
+            int gc2Before = GC.CollectionCount(2);
             long previousTimestamp = Stopwatch.GetTimestamp();
             double invFreq = 1.0 / Stopwatch.Frequency;
             double ticksToMsLoop = 1000.0 * invFreq;
@@ -293,6 +299,9 @@ public static class GameHost
             }
 
             loopAllocatedBytes = Math.Max(0L, GC.GetTotalAllocatedBytes(false) - allocBeforeLoop);
+            gc0Delta = Math.Max(0, GC.CollectionCount(0) - gc0Before);
+            gc1Delta = Math.Max(0, GC.CollectionCount(1) - gc1Before);
+            gc2Delta = Math.Max(0, GC.CollectionCount(2) - gc2Before);
         }
         finally
         {
@@ -321,6 +330,9 @@ public static class GameHost
                 FrameP99Ms = frameHistogram.Percentile(0.99),
                 FrameMaxMs = frameHistogram.MaxMs,
                 PeakWorkingSetBytes = peakWorkingSetBytes,
+                GcGen0 = gc0Delta,
+                GcGen1 = gc1Delta,
+                GcGen2 = gc2Delta,
             };
 
             if (started && !inShutdown)

@@ -24,6 +24,9 @@ public readonly record struct FrameTimingSummary(
     public double FrameP99Ms { get; init; }
     public double FrameMaxMs { get; init; }
     public long PeakWorkingSetBytes { get; init; }
+    public int GcGen0 { get; init; }
+    public int GcGen1 { get; init; }
+    public int GcGen2 { get; init; }
 
     public string ToJson()
     {
@@ -34,7 +37,8 @@ public readonly record struct FrameTimingSummary(
                $"\"nativeFrameMs\":{F(NativeFrameMs)},\"totalAllocatedBytes\":{TotalAllocatedBytes}," +
                $"\"startupMs\":{F(StartupMs)},\"frameP50Ms\":{F(FrameP50Ms)}," +
                $"\"frameP95Ms\":{F(FrameP95Ms)},\"frameP99Ms\":{F(FrameP99Ms)}," +
-               $"\"frameMaxMs\":{F(FrameMaxMs)},\"peakWorkingSetBytes\":{PeakWorkingSetBytes}}}\n";
+               $"\"frameMaxMs\":{F(FrameMaxMs)},\"peakWorkingSetBytes\":{PeakWorkingSetBytes}," +
+               $"\"gcGen0Collections\":{GcGen0},\"gcGen1Collections\":{GcGen1},\"gcGen2Collections\":{GcGen2}}}\n";
     }
 
     public void Save(string path)

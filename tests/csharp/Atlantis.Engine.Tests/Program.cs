@@ -186,6 +186,9 @@ internal static class Program
                 case "live-replay-verify":
                     TestLiveReplayEquivalence(opts);
                     break;
+                case "gameplay-bench":
+                    GameplayBenchmarks.Run(opts);
+                    break;
                 default:
                     Console.Error.WriteLine($"Unknown test suite: {suite}");
                     return 2;
@@ -1191,6 +1194,9 @@ internal static class Program
             Assert(root.GetProperty("frameP99Ms").GetDouble() >= root.GetProperty("frameP95Ms").GetDouble(), "bad frameP99Ms");
             Assert(root.GetProperty("frameMaxMs").GetDouble() >= root.GetProperty("frameP99Ms").GetDouble() - 0.051, "bad frameMaxMs");
             Assert(root.GetProperty("peakWorkingSetBytes").GetInt64() > 0, "bad peakWorkingSetBytes");
+            Assert(root.GetProperty("gcGen0Collections").GetInt32() >= 0, "bad gcGen0Collections");
+            Assert(root.GetProperty("gcGen1Collections").GetInt32() >= 0, "bad gcGen1Collections");
+            Assert(root.GetProperty("gcGen2Collections").GetInt32() >= 0, "bad gcGen2Collections");
         }
         finally
         {

@@ -1460,7 +1460,18 @@ quarantined under `Native/`. Since
 `AtlantisGeneratedComponents.CreateBinderRegistry()`, `SceneComponents`, and
 `Atlantis.ComponentsCli`) plus zero-allocation batched
 `PhysicsWorld.SyncFromScene` with ADR-0050 tight AABB and active-state sync
-(zero C++ or C ABI v1.5 changes).
+(zero C++ or C ABI v1.5 changes). Since
+[Spec 0225](../specs/0225-m4-gameplay-scale-stress-benchmarks-and-attribution.md)
+and
+[ADR 0266](../adr/0266-reproducible-gameplay-stress-benchmark-harness-and-report-schema.md),
+`Atlantis.Engine` extends `FrameTimingSummary` (`atlantis.game_timing/1`) with
+zero-allocation additive `gcGen0Collections`/`gcGen1Collections`/
+`gcGen2Collections` deltas in `GameHost` and `ReplayRunner`, while
+`Atlantis.Engine.Tests` hosts the zero-NuGet deterministic `gameplay-bench`
+scale stress matrix (`atlantis.gameplay_benchmark/1`, guarded by
+`csharp: engine gameplay-bench-smoke`) with report-only Release baselines under
+`tests/csharp/baselines/` (separate from `tests/performance/baselines/`, zero
+C++/C ABI changes).
 
 ---
 

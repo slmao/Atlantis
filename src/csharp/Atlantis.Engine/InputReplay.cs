@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Numerics;
@@ -221,8 +222,53 @@ public static class ReplayRunner
         string? componentsRootDirectory = null,
         SceneComponentBinderRegistry? componentBinders = null,
         TextWriter? errorWriter = null,
-        Func<AssetGuid, bool>? sceneSwapHook = null)
+        Func<AssetGuid, bool>? sceneSwapHook = null) =>
+        RunHeadlessCore(
+            module, world, replay, collectTiming: false, out _, actions, components, animations, hud, audio, scenes, saves,
+            componentsManifest, componentsRootDirectory, componentBinders, errorWriter, sceneSwapHook);
+
+    // Zero-GPU deterministic headless replay returning timing and GC attribution (Specs 0207/0225 R1).
+    public static ulong RunHeadless(
+        IGameModule module,
+        IWorldView world,
+        InputReplay replay,
+        out FrameTimingSummary timing,
+        InputActionMap? actions = null,
+        ComponentStore? components = null,
+        IAnimationView? animations = null,
+        IHudView? hud = null,
+        IAudioView? audio = null,
+        ISceneManager? scenes = null,
+        ISaveStore? saves = null,
+        SceneComponentsManifest? componentsManifest = null,
+        string? componentsRootDirectory = null,
+        SceneComponentBinderRegistry? componentBinders = null,
+        TextWriter? errorWriter = null,
+        Func<AssetGuid, bool>? sceneSwapHook = null) =>
+        RunHeadlessCore(
+            module, world, replay, collectTiming: true, out timing, actions, components, animations, hud, audio, scenes, saves,
+            componentsManifest, componentsRootDirectory, componentBinders, errorWriter, sceneSwapHook);
+
+    private static ulong RunHeadlessCore(
+        IGameModule module,
+        IWorldView world,
+        InputReplay replay,
+        bool collectTiming,
+        out FrameTimingSummary timing,
+        InputActionMap? actions,
+        ComponentStore? components,
+        IAnimationView? animations,
+        IHudView? hud,
+        IAudioView? audio,
+        ISceneManager? scenes,
+        ISaveStore? saves,
+        SceneComponentsManifest? componentsManifest,
+        string? componentsRootDirectory,
+        SceneComponentBinderRegistry? componentBinders,
+        TextWriter? errorWriter,
+        Func<AssetGuid, bool>? sceneSwapHook)
     {
+        timing = default;
         var input = new SnapshotInputState();
         IInputActions actionEval = (actions ?? new InputActionMap()).CreateEvaluator(input);
         var playback = new InputReplayReader(replay);
@@ -258,27 +304,90 @@ public static class ReplayRunner
         if (!activeScenes.HasPendingTransition) commands.Flush(backend, activeComponents);
         ApplyHeadlessSceneTransitions(module, ctx, world, backend, commands, activeScenes, activeHud, activeComponents,
             componentsManifest, componentsRootDirectory, componentBinders, errorWriter, sceneSwapHook);
+
+        FrameTimeHistogram? frameHistogram = collectTiming ? new FrameTimeHistogram() : null;
+        double ticksToMs = 1000.0 / Stopwatch.Frequency;
+        long managedTickTicks = 0;
+        long managedUpdateTicks = 0;
+        long loopAllocatedBytes = 0;
+        int gc0Delta = 0;
+        int gc1Delta = 0;
+        int gc2Delta = 0;
+        long allocBefore = collectTiming ? GC.GetTotalAllocatedBytes(false) : 0;
+        int gc0Before = collectTiming ? GC.CollectionCount(0) : 0;
+        int gc1Before = collectTiming ? GC.CollectionCount(1) : 0;
+        int gc2Before = collectTiming ? GC.CollectionCount(2) : 0;
         try
         {
             for (ulong tick = 0; tick < replay.TickCount && !ctx.ExitRequested; ++tick)
             {
+                long frameStart = collectTiming ? Stopwatch.GetTimestamp() : 0;
                 input.Update(playback.SampleTick(tick));
+                long t0 = collectTiming ? Stopwatch.GetTimestamp() : 0;
                 module.OnFixedTick(ctx, replay.FixedDeltaTime);
                 ctx.TickCount = tick + 1;
-                if (ctx.ExitRequested) break;
-                if (!activeScenes.HasPendingTransition) commands.Flush(backend, activeComponents);
-                ApplyHeadlessSceneTransitions(module, ctx, world, backend, commands, activeScenes, activeHud, activeComponents,
-                    componentsManifest, componentsRootDirectory, componentBinders, errorWriter, sceneSwapHook);
-                if (ctx.ExitRequested) break;
+                if (!ctx.ExitRequested && !activeScenes.HasPendingTransition) commands.Flush(backend, activeComponents);
+                if (!ctx.ExitRequested)
+                    ApplyHeadlessSceneTransitions(module, ctx, world, backend, commands, activeScenes, activeHud, activeComponents,
+                        componentsManifest, componentsRootDirectory, componentBinders, errorWriter, sceneSwapHook);
+                if (collectTiming) managedTickTicks += Stopwatch.GetTimestamp() - t0;
+                if (ctx.ExitRequested)
+                {
+                    frameHistogram?.Record((Stopwatch.GetTimestamp() - frameStart) * ticksToMs);
+                    break;
+                }
+                long u0 = collectTiming ? Stopwatch.GetTimestamp() : 0;
                 module.OnUpdate(ctx, replay.FixedDeltaTime);
-                if (ctx.ExitRequested) break;
-                if (!activeScenes.HasPendingTransition) commands.Flush(backend, activeComponents);
-                ApplyHeadlessSceneTransitions(module, ctx, world, backend, commands, activeScenes, activeHud, activeComponents,
-                    componentsManifest, componentsRootDirectory, componentBinders, errorWriter, sceneSwapHook);
+                if (!ctx.ExitRequested && !activeScenes.HasPendingTransition) commands.Flush(backend, activeComponents);
+                if (!ctx.ExitRequested)
+                    ApplyHeadlessSceneTransitions(module, ctx, world, backend, commands, activeScenes, activeHud, activeComponents,
+                        componentsManifest, componentsRootDirectory, componentBinders, errorWriter, sceneSwapHook);
+                if (collectTiming)
+                {
+                    managedUpdateTicks += Stopwatch.GetTimestamp() - u0;
+                    frameHistogram!.Record((Stopwatch.GetTimestamp() - frameStart) * ticksToMs);
+                }
+            }
+            if (collectTiming)
+            {
+                loopAllocatedBytes = Math.Max(0L, GC.GetTotalAllocatedBytes(false) - allocBefore);
+                gc0Delta = Math.Max(0, GC.CollectionCount(0) - gc0Before);
+                gc1Delta = Math.Max(0, GC.CollectionCount(1) - gc1Before);
+                gc2Delta = Math.Max(0, GC.CollectionCount(2) - gc2Before);
             }
         }
         finally
         {
+            if (collectTiming)
+            {
+                long peakWs = 0;
+                try
+                {
+                    using Process proc = Process.GetCurrentProcess();
+                    proc.Refresh();
+                    peakWs = proc.PeakWorkingSet64;
+                }
+                catch { }
+                timing = new FrameTimingSummary(
+                    Frames: ctx.TickCount,
+                    FixedTicks: ctx.TickCount,
+                    ManagedTickMs: managedTickTicks * ticksToMs,
+                    ManagedUpdateMs: managedUpdateTicks * ticksToMs,
+                    BoundaryMs: 0.0,
+                    BoundaryCrossings: 0,
+                    NativeFrameMs: 0.0,
+                    TotalAllocatedBytes: loopAllocatedBytes)
+                {
+                    FrameP50Ms = frameHistogram!.Percentile(0.50),
+                    FrameP95Ms = frameHistogram.Percentile(0.95),
+                    FrameP99Ms = frameHistogram.Percentile(0.99),
+                    FrameMaxMs = frameHistogram.MaxMs,
+                    PeakWorkingSetBytes = peakWs,
+                    GcGen0 = gc0Delta,
+                    GcGen1 = gc1Delta,
+                    GcGen2 = gc2Delta,
+                };
+            }
             module.OnShutdown(ctx);
         }
         return ctx.TickCount;

@@ -119,6 +119,10 @@ if(ATLANTIS_CSHARP_ENABLED)
             --sample-dir "${CMAKE_SOURCE_DIR}/examples/csharp/RuinsAdventure")
   set_tests_properties("csharp: engine ruins-adventure-headless" PROPERTIES LABELS csharp TIMEOUT 300)
 
+  add_test(NAME "csharp: engine gameplay-bench-smoke"
+    COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" gameplay-bench --mode smoke)
+  set_tests_properties("csharp: engine gameplay-bench-smoke" PROPERTIES LABELS csharp TIMEOUT 120)
+
   if(WIN32 AND TARGET atlantis_runtime_capi)
     add_custom_target(atlantis_csharp_engine_tests_native ALL
       COMMAND ${CMAKE_COMMAND} -E copy_if_different
