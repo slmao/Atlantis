@@ -91,14 +91,7 @@ struct alignas(16) FrameLightingData {
   std::uint32_t directionalLightCount = 0;  // offset 0
   std::uint32_t pointLightCount = 0;        // offset 4
   std::uint32_t localShadowPointSlot = 0;  // offset 8 -- point index + 1
-  std::uint32_t _pad1 = 0;                 // offset 12 -- explicit padding,
-                                             // never relied on as an implicit
-                                             // compiler-inserted gap (std140's
-                                             // own vec3-array alignment rule;
-                                             // float[3] alone only demands
-                                             // 4-byte C++ alignment, so this
-                                             // gap would NOT appear without
-                                             // this explicit field)
+  std::uint32_t directionalShadowCascadeCount = 0;  // offset 12 -- 0/1 = legacy single map, 4 = 4-cascade CSM
   struct alignas(16) DirectionalLightGpu {
     float direction[3] = {};  // offset 0 (within this 32-byte element)
     float shadowPcf = 0.0f;   // offset 12, 0 or 1
@@ -119,7 +112,7 @@ static_assert(alignof(FrameLightingData) == 16);
 static_assert(offsetof(FrameLightingData, directionalLightCount) == 0);
 static_assert(offsetof(FrameLightingData, pointLightCount) == 4);
 static_assert(offsetof(FrameLightingData, localShadowPointSlot) == 8);
-static_assert(offsetof(FrameLightingData, _pad1) == 12);
+static_assert(offsetof(FrameLightingData, directionalShadowCascadeCount) == 12);
 static_assert(offsetof(FrameLightingData, directionalLights) == 16);
 static_assert(offsetof(FrameLightingData, pointLights) == 48);
 static_assert(offsetof(FrameLightingData::DirectionalLightGpu, direction) == 0);
@@ -222,6 +215,27 @@ static_assert(sizeof(ClusterLightData) == 32 + 8 * kClusterCount);
 // no writer carries a hand-computed float index (the Runtime and the PBR
 // fixtures wrote at cameraData + 32 + 44 / + 80 / + 116 until the
 // 4 -> 64 widening moved every one of them by 1920 bytes).
+inline constexpr std::uint32_t kDirectionalShadowCascadeCount = 4;
+inline constexpr std::array<float, kDirectionalShadowCascadeCount> kDirectionalShadowSplitRatios{0.05f, 0.15f, 0.30f,
+                                                                                                  1.0f};
+
+// Spec 0230 / ADR 0271: 4-cascade directional shadow tail appended after ClusterLightData.
+struct alignas(16) DirectionalShadowCascadeData {
+  Mat4 viewProjection[kDirectionalShadowCascadeCount]{};  // offset 0 (256 bytes)
+  float splits[4] = {};                                   // offset 256: view-space far split distances [s0..s3]
+  float texelWorldSize[4] = {};                           // offset 272: world meters per shadow texel per cascade
+  float depthSpan[4] = {};                                // offset 288: ortho depth span per cascade (meters)
+  float params[4] = {};                                   // offset 304: {tileSizePx, invAtlasSize, 0, 0}
+};
+static_assert(std::is_standard_layout_v<DirectionalShadowCascadeData>);
+static_assert(alignof(DirectionalShadowCascadeData) == 16);
+static_assert(offsetof(DirectionalShadowCascadeData, viewProjection) == 0);
+static_assert(offsetof(DirectionalShadowCascadeData, splits) == 256);
+static_assert(offsetof(DirectionalShadowCascadeData, texelWorldSize) == 272);
+static_assert(offsetof(DirectionalShadowCascadeData, depthSpan) == 288);
+static_assert(offsetof(DirectionalShadowCascadeData, params) == 304);
+static_assert(sizeof(DirectionalShadowCascadeData) == 320);
+
 inline constexpr std::size_t kCameraUniformLightingOffsetBytes = sizeof(CameraMatrices);
 inline constexpr std::size_t kCameraUniformWorldPositionOffsetBytes =
     kCameraUniformLightingOffsetBytes + sizeof(FrameLightingData);
@@ -232,7 +246,10 @@ inline constexpr std::size_t kCameraUniformLightSpaceOffsetBytes =
 inline constexpr std::size_t kCameraUniformFogOffsetBytes =
     kCameraUniformLightSpaceOffsetBytes + 128 /* light-space view + projection */;
 inline constexpr std::size_t kCameraUniformClusterOffsetBytes = kCameraUniformFogOffsetBytes + sizeof(FogData);
-inline constexpr std::size_t kCameraUniformBufferSizeBytes = kCameraUniformClusterOffsetBytes + sizeof(ClusterLightData);
+inline constexpr std::size_t kCameraUniformShadowCascadeOffsetBytes =
+    kCameraUniformClusterOffsetBytes + sizeof(ClusterLightData);
+inline constexpr std::size_t kCameraUniformBufferSizeBytes =
+    kCameraUniformShadowCascadeOffsetBytes + sizeof(DirectionalShadowCascadeData);
 // Plan 0040: 128 / 2224 / 2240 / 2384 at N = 64 (lit_textured's shorter
 // block ends at 2224); Plan 0043: FogData at 2512, total 2544.
 // pbr_reflection_cross_check_tests.cpp proves each against live slangc
@@ -243,10 +260,12 @@ static_assert(kCameraUniformIrradianceShOffsetBytes == 2240);
 static_assert(kCameraUniformLightSpaceOffsetBytes == 2384);
 static_assert(kCameraUniformFogOffsetBytes == 2512);
 static_assert(kCameraUniformClusterOffsetBytes == 2544);
-// Plan 0061 Stage 2: the cluster region at 2544; at 12x7x16 the block is 13,328 bytes.
-static_assert(kCameraUniformBufferSizeBytes == 2544 + 32 + 8 * kClusterCount);
-// ADR-0122 D2: the whole block within the Vulkan-guaranteed maxUniformBufferRange (Android).
-static_assert(kCameraUniformBufferSizeBytes <= 16384, "the camera block must fit the guaranteed 16 KB uniform range");
+static_assert(kCameraUniformShadowCascadeOffsetBytes == 2544 + 32 + 8 * kClusterCount);
+// Spec 0230: 13,328 + 320 = 13,648 bytes (+16 B planarScreenToUv = 13,664 <= 16,384).
+static_assert(kCameraUniformBufferSizeBytes == 13648);
+// ADR-0122 D2: the whole block (and planar receiver +16 B) within Vulkan-guaranteed 16 KB UBO range (Android).
+static_assert(kCameraUniformBufferSizeBytes + 16 <= 16384,
+              "the camera block must fit the guaranteed 16 KB uniform range");
 
 // Plan 0061 Stage 2 (ADR-0122 D1, D4): builds the frame's cluster masks on the
 // frame thread from the same lighting and camera matrices the frame uploads.
@@ -293,7 +312,7 @@ struct LightExtractionInput {
 // or out-of-bounds write.
 [[nodiscard]] atlantis::Result<FrameLightingData, SceneExtractionError> extractFrameLightingData(
     const std::vector<LightExtractionInput>& lights, float* directionalShadowDepthOffset = nullptr,
-    float* directionalShadowWidth = nullptr);
+    float* directionalShadowWidth = nullptr, float* directionalShadowCascadeDistance = nullptr);
 
 // ADR-0134 D2 (Spec 0067 R2): the one predicate that decides which lit
 // (LitTextured- or PbrDirectLit-bound) entities the frame skips -- called
@@ -403,6 +422,12 @@ inline constexpr float kMinDot = 1e-4f;
 // Defaults preserve the origin-centered 16 m square and 0.1 to 30 m clip planes.
 [[nodiscard]] CameraMatrices computeShadowLightSpaceMatrices(const Vec3& direction, float depthOffset = 0.0f,
                                                              float width = 16.0f);
+
+// Spec 0230 / ADR 0271: 4-cascade camera-frustum-fitted texel-snapped directional shadow matrices
+// derived from the unjittered active camera and light travel direction.
+[[nodiscard]] DirectionalShadowCascadeData computeDirectionalShadowCascades(
+    const CameraMatrices& unjitteredCamera, const Vec3& lightDirection, float maxShadowDistance,
+    std::uint32_t tileResolution);
 
 // Plan 0023 Milestone 2 (ADR-0062's own Accepted Amendment): a small,
 // separate function -- never a widening of extractCameraMatrices()'s

@@ -97,6 +97,119 @@ bool canIntersectFace(const MeshLocalBounds& bounds, const ShadowMatrix& clip) {
   return overlapsClipBox(clip, bounds);
 }
 
+[[nodiscard]] bool isBlended(const DrawItem& item) { return item.material->alphaMode() == MaterialAlphaMode::Blend; }
+
+template <class Key>
+[[nodiscard]] std::uint32_t firstSeenRank(std::unordered_map<const Key*, std::uint32_t>& ranks, const Key* key) {
+  const auto [it, inserted] = ranks.try_emplace(key, static_cast<std::uint32_t>(ranks.size()));
+  return it->second;
+}
+
+struct MaskShadowPushConstants {
+  std::array<float, 16> objectToClip{};
+  float alphaCutoff = 0.0f;
+  float baseColorAlpha = 1.0f;
+  float padding[2] = {};
+};
+static_assert(sizeof(MaskShadowPushConstants) == 80);
+
+struct CascadeCasterBatch {
+  std::vector<std::uint32_t> opaqueOrder;
+  std::vector<std::uint32_t> maskOrder;
+};
+
+[[nodiscard]] std::array<CascadeCasterBatch, 4> buildDirectionalCascadeBatches(
+    const DirectionalShadowCascadeInput& cascades, std::span<const DrawItem> items, FrameDrawStats& stats) {
+  std::array<CascadeCasterBatch, 4> batches{};
+  for (std::uint32_t c = 0; c < 4; ++c) {
+    auto& batch = batches[c];
+    const auto& clip = cascades.cascadeViewProjections[c];
+    std::vector<ShadowCasterSortInput> opaqueSort(items.size());
+    std::unordered_map<const Mesh*, std::uint32_t> opaqueMeshRanks;
+    std::vector<std::uint32_t> maskIndices;
+    for (std::size_t i = 0; i < items.size(); ++i) {
+      const DrawItem& item = items[i];
+      if (isBlended(item)) {
+        opaqueSort[i].visible = false;
+        continue;
+      }
+      if (!overlapsViewFrustum(clip, item)) {
+        opaqueSort[i].visible = false;
+        ++stats.shadowCasterCulled;
+        continue;
+      }
+      if (item.material->alphaMode() == MaterialAlphaMode::Mask) {
+        opaqueSort[i].visible = false;
+        if (i < cascades.maskPipelinesByDrawItem.size() && cascades.maskPipelinesByDrawItem[i] != nullptr &&
+            item.material->sampledTexture() != nullptr && item.material->sampler() != nullptr) {
+          ++stats.shadowCasterDrawn;
+          maskIndices.push_back(static_cast<std::uint32_t>(i));
+        } else if (item.material->baseColorFactor()[3] >= item.material->alphaCutoff()) {
+          opaqueSort[i].visible = true;
+          ++stats.shadowCasterDrawn;
+          opaqueSort[i].meshRank = firstSeenRank(opaqueMeshRanks, item.mesh);
+        }
+        continue;
+      }
+      ++stats.shadowCasterDrawn;
+      opaqueSort[i].meshRank = firstSeenRank(opaqueMeshRanks, item.mesh);
+    }
+    batch.opaqueOrder = computeShadowCasterOrder(opaqueSort);
+    std::stable_sort(maskIndices.begin(), maskIndices.end(), [&](std::uint32_t a, std::uint32_t b) {
+      const auto* pa = cascades.maskPipelinesByDrawItem[a];
+      const auto* pb = cascades.maskPipelinesByDrawItem[b];
+      if (pa != pb) return pa < pb;
+      return items[a].mesh < items[b].mesh;
+    });
+    batch.maskOrder = std::move(maskIndices);
+  }
+  return batches;
+}
+
+void drawDirectionalCascades(const DirectionalShadowCascadeInput& cascades, std::span<const DrawItem> items,
+                             const std::array<CascadeCasterBatch, 4>& batches, rhi::CommandList& cmd) {
+  const std::uint32_t tileSize = cascades.tileSize;
+  for (std::uint32_t c = 0; c < 4; ++c) {
+    const rhi::Rect2D tile{static_cast<std::int32_t>((c & 1U) * tileSize),
+                           static_cast<std::int32_t>((c >> 1U) * tileSize),
+                           {tileSize, tileSize}};
+    cmd.setViewport(tile);
+    cmd.setScissor(tile);
+    const auto& viewProj = cascades.cascadeViewProjections[c];
+    const auto& batch = batches[c];
+    if (!batch.opaqueOrder.empty()) {
+      cmd.bindPipeline(cascades.opaquePipeline);
+      for (const std::uint32_t index : batch.opaqueOrder) {
+        const DrawItem& item = items[index];
+        const auto objectToClip = multiplyShadowMatrix(viewProj, item.objectToWorld);
+        cmd.bindVertexBuffer(item.mesh->vertexBuffer());
+        cmd.bindIndexBuffer(item.mesh->indexBuffer());
+        cmd.pushConstant(objectToClip.data(), sizeof(objectToClip));
+        cmd.drawIndexed(item.mesh->indexCount());
+      }
+    }
+    if (!batch.maskOrder.empty()) {
+      const rhi::Pipeline* boundPipeline = nullptr;
+      for (const std::uint32_t index : batch.maskOrder) {
+        const DrawItem& item = items[index];
+        rhi::Pipeline* pipeline = cascades.maskPipelinesByDrawItem[index];
+        if (pipeline != boundPipeline) {
+          cmd.bindPipeline(*pipeline);
+          cmd.bindTexture(0, *item.material->sampledTexture(), *item.material->sampler());
+          boundPipeline = pipeline;
+        }
+        const MaskShadowPushConstants push{multiplyShadowMatrix(viewProj, item.objectToWorld),
+                                           item.material->alphaCutoff(), item.material->baseColorFactor()[3],
+                                           {0.0f, 0.0f}};
+        cmd.bindVertexBuffer(item.mesh->vertexBuffer());
+        cmd.bindIndexBuffer(item.mesh->indexBuffer());
+        cmd.pushConstant(&push, sizeof(push));
+        cmd.drawIndexed(item.mesh->indexCount());
+      }
+    }
+  }
+}
+
 void drawLocalShadow(const LocalShadowInput& light, rhi::CommandList& cmd) {
   cmd.bindPipeline(light.casterPipeline);
   std::vector<const DrawItem*> casters;
@@ -182,19 +295,11 @@ class DrawRegions {
 // future spec may expose it).
 constexpr atlantis::rhi::ClearColorValue kBackgroundClearColor{0.05f, 0.05f, 0.08f, 1.0f};
 
-[[nodiscard]] bool isBlended(const DrawItem& item) { return item.material->alphaMode() == MaterialAlphaMode::Blend; }
-
 // objectToWorld is column-major (translation at [12..14]), the layout
 // every caller writes it in.
 [[nodiscard]] std::array<float, 3> transformPoint(const std::array<float, 16>& m, const std::array<float, 3>& p) {
   return {m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12], m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13],
           m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14]};
-}
-
-template <class Key>
-[[nodiscard]] std::uint32_t firstSeenRank(std::unordered_map<const Key*, std::uint32_t>& ranks, const Key* key) {
-  const auto [it, inserted] = ranks.try_emplace(key, static_cast<std::uint32_t>(ranks.size()));
-  return it->second;
 }
 
 [[nodiscard]] const rhi::Pipeline* effectivePrimaryPipeline(
@@ -504,7 +609,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   const float outputTransformExposureCompensationEv = params.outputTransformExposureCompensationEv;
   const EnvironmentLighting* environmentLighting = params.environmentLighting;
   atlantis::rhi::Pipeline* skyPipeline = params.skyPipeline;
-  auto& shadowMap = params.shadowMap;
+  const DirectionalShadowCascadeInput* directionalCascades = params.directionalCascades;
+  auto& shadowMap = directionalCascades ? directionalCascades->atlas : params.shadowMap;
   auto& shadowMapSampler = params.shadowMapSampler;
   auto& shadowCastPipeline = params.shadowCastPipeline;
   auto& shadowLightSpaceBuffer = params.shadowLightSpaceBuffer;
@@ -552,8 +658,13 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   std::vector<std::uint32_t> drawOrder =
       drawOrderFor(drawItems, cameraWorldPosition, params.primaryFrustumClip, localShadow, planar, ambientOcclusion,
                    diffuseGi, opaqueProbe, drawStats);
-  std::vector<std::uint32_t> shadowOrder =
-      shadowCasterOrderFor(shadowCasterDrawItems, params.shadowFrustumClip, drawStats);
+  std::vector<std::uint32_t> shadowOrder;
+  std::array<CascadeCasterBatch, 4> cascadeBatches{};
+  if (directionalCascades) {
+    cascadeBatches = buildDirectionalCascadeBatches(*directionalCascades, shadowCasterDrawItems, drawStats);
+  } else {
+    shadowOrder = shadowCasterOrderFor(shadowCasterDrawItems, params.shadowFrustumClip, drawStats);
+  }
 
   atlantis::render_graph::RenderGraphBuilder builder;
   // Plan 0024 Milestone 5 (ADR-0068 D-1/D-3): the existing single "draw"
@@ -579,8 +690,13 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
 
   const auto shadowPass = builder.declarePass("shadow");
   builder.writes(shadowPass, shadowMapResource, atlantis::rhi::ResourceState::DepthAttachmentReadWrite);
-  builder.setExecute(shadowPass, [&shadowCastPipeline, &shadowLightSpaceBuffer,
-                                  shadowCasterDrawItems, &shadowOrder](atlantis::rhi::CommandList& cmd) {
+  builder.setExecute(shadowPass, [directionalCascades, &shadowCastPipeline, &shadowLightSpaceBuffer,
+                                  shadowCasterDrawItems, &shadowOrder,
+                                  &cascadeBatches](atlantis::rhi::CommandList& cmd) {
+    if (directionalCascades) {
+      drawDirectionalCascades(*directionalCascades, shadowCasterDrawItems, cascadeBatches, cmd);
+      return;
+    }
     cmd.bindPipeline(shadowCastPipeline);
     cmd.bindUniformBuffer(shadowLightSpaceBuffer);
     for (const std::uint32_t index : shadowOrder) {

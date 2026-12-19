@@ -1053,6 +1053,7 @@ FrameEndStates SceneRenderPipeline::recordLiveView(SceneRenderView& view, const 
       .opaqueOnly = bindings.opaqueOnly,
       .primaryFrustumClip = prepared.primaryFrustumClip,
       .shadowFrustumClip = bindings.shadowFrustumClip,
+      .directionalCascades = bindings.directionalCascades,
   });
 }
 
@@ -1081,7 +1082,8 @@ void SceneRenderPipeline::commitLiveView(SceneRenderView& view, const PreparedLi
 }
 
 bool SceneRenderPipeline::resetViewForSceneReload(SceneRenderView& view, bool hasLocalShadowLight,
-                                                  std::optional<BloomTargets> newBloomTargets, bool wantsBloom) {
+                                                  std::optional<BloomTargets> newBloomTargets, bool wantsBloom,
+                                                  bool keepDirectionalCascades) {
   if (!restoreForwardMaterials(view)) return false;
   view.deferredFallbackDepthBytes = std::max(view.deferredFallbackDepthBytes, view.deferredLive.depthBytes);
   view.deferredLive.retire();
@@ -1092,12 +1094,19 @@ bool SceneRenderPipeline::resetViewForSceneReload(SceneRenderView& view, bool ha
   view.localShadowUnavailable = false;
   view.localShadowFailureLogged = false;
   view.localShadowReceivers.clear();
+  view.maskShadowCasters.clear();
+  view.maskShadowPipelinesByDrawItem.clear();
+  view.directionalCascadeUnavailable = false;
   view.ambientOcclusion.retire();
   view.diffuseGi = {};
   view.diffuseGiDraws.clear();
   if (!hasLocalShadowLight) {
     view.localShadowAtlas.reset();
-    localShadowCaster_.reset();
+    if (!keepDirectionalCascades) localShadowCaster_.reset();
+  }
+  if (!keepDirectionalCascades) {
+    view.directionalCascadeAtlas.reset();
+    view.directionalCascadeTileSize = 0;
   }
   if (newBloomTargets.has_value()) {
     view.bloomTargets.reset();
@@ -1119,6 +1128,8 @@ void SceneRenderPipeline::shutdown() noexcept {
   fullscreenTriangleVertexBuffer_.reset();
   shadowLightSpaceBuffer_.reset();
   localShadowCaster_.reset();
+  maskShadowVertexSpirv_.clear();
+  maskShadowFragmentSpirv_.clear();
   temporalResolve_.reset();
   temporalComposite_.reset();
   depthOfFieldGather_.reset();

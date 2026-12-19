@@ -48,6 +48,12 @@ struct CameraUniform {
     uint4 clusterGrid;
     float4 clusterSlicing;
     uint4 clusterMasks[672];
+    // Spec 0230 / ADR 0271: 4-cascade directional shadow tail (320 bytes at offset 13328).
+    float4x4 shadowCascadeViewProjection[4];
+    float4 shadowCascadeSplits;
+    float4 shadowCascadeTexelWorldSize;
+    float4 shadowCascadeDepthSpan;
+    float4 shadowCascadeParams;
 #ifdef ATLANTIS_PLANAR_REFLECTION
     float4 planarScreenToUv;
 #endif

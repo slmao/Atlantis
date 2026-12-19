@@ -75,6 +75,97 @@ std::unique_ptr<rhi::ShadowMap> SceneRenderPipeline::createLocalShadowAtlas(std:
   return atlas.isOk() ? std::move(atlas.value()) : nullptr;
 }
 
+bool SceneRenderPipeline::ensureLocalShadowCaster() {
+  if (localShadowCaster_) return true;
+  const auto* casterArtifact = shaders_.findArtifact("local_shadow/cast");
+  if (!casterArtifact) return false;
+  const auto vertex = readSpirvFile(casterArtifact->vertexSpirv);
+  const auto fragment = readSpirvFile(casterArtifact->fragmentSpirv);
+  if (!vertex || !fragment) return false;
+  auto pipeline = device_->createPipeline({
+      .vertexShader = {vertex->data(), vertex->size()},
+      .fragmentShader = {fragment->data(), fragment->size()},
+      .vertexInputLayout = shaders_.shadowCast.layout,
+      .depthFormat = rhi::DepthFormat::D32Sfloat,
+      .pushConstantSizeBytes = sizeof(float) * 16,
+      .hasCameraUniformBinding = false,
+      .hasDepthAttachment = true,
+      .depthWriteEnabled = true,
+      .hasColorAttachment = false,
+      .debugName = ATL_DEBUG_NAME("pipeline:local_shadow_cast"),
+  });
+  if (pipeline.isErr()) return false;
+  localShadowCaster_ = std::move(pipeline.value());
+  return true;
+}
+
+std::pair<std::unique_ptr<rhi::ShadowMap>, std::uint32_t> SceneRenderPipeline::createDirectionalCascadeAtlas(
+    std::string_view name) {
+#if !defined(__ANDROID__)
+  {
+    auto atlas = device_->createShadowMap({.extent = {4096, 4096}, .debugName = name});
+    if (atlas.isOk()) return {std::move(atlas.value()), 2048U};
+  }
+#endif
+  auto fallback = device_->createShadowMap({.extent = {2048, 2048}, .debugName = name});
+  if (fallback.isOk()) return {std::move(fallback.value()), 1024U};
+  return {nullptr, 0U};
+}
+
+bool SceneRenderPipeline::prepareDirectionalCascadePipelines(MaskShadowCasterCache& cache,
+                                                             std::span<const DrawItem> items,
+                                                             std::vector<rhi::Pipeline*>& outMaskPipelines) {
+  outMaskPipelines.assign(items.size(), nullptr);
+  if (!ensureLocalShadowCaster()) return false;
+
+  bool needsMaskShader = false;
+  for (const DrawItem& item : items) {
+    if (item.material->alphaMode() == MaterialAlphaMode::Mask && item.material->sampledTexture() != nullptr &&
+        item.material->sampler() != nullptr) {
+      needsMaskShader = true;
+      break;
+    }
+  }
+  if (!needsMaskShader) return true;
+
+  if (maskShadowVertexSpirv_.empty() || maskShadowFragmentSpirv_.empty()) {
+    const auto* artifact = shaders_.findArtifact("shadow_cast/mask");
+    if (!artifact) return true;  // gracefully fall back to opaque casting if mask shader not packaged
+    const auto vertex = readSpirvFile(artifact->vertexSpirv);
+    const auto fragment = readSpirvFile(artifact->fragmentSpirv);
+    if (!vertex || !fragment) return true;
+    maskShadowVertexSpirv_ = *vertex;
+    maskShadowFragmentSpirv_ = *fragment;
+  }
+
+  for (std::size_t i = 0; i < items.size(); ++i) {
+    const auto& material = *items[i].material;
+    if (material.alphaMode() != MaterialAlphaMode::Mask || !material.sampledTexture() || !material.sampler()) continue;
+    const MaskShadowCasterKey key{material.sampledTexture(), material.sampler()};
+    auto it = cache.find(key);
+    if (it == cache.end()) {
+      auto pipeline = device_->createPipeline({
+          .vertexShader = {maskShadowVertexSpirv_.data(), maskShadowVertexSpirv_.size()},
+          .fragmentShader = {maskShadowFragmentSpirv_.data(), maskShadowFragmentSpirv_.size()},
+          .vertexInputLayout = shaders_.unlitTextured.layout,
+          .depthFormat = rhi::DepthFormat::D32Sfloat,
+          .pushConstantSizeBytes = 80,
+          .sampledTextureBindingCount = 1,
+          .hasCameraUniformBinding = false,
+          .hasDepthAttachment = true,
+          .depthWriteEnabled = true,
+          .hasColorAttachment = false,
+          .cullMode = rhi::CullMode::None,
+          .debugName = ATL_DEBUG_NAME("pipeline:shadow_cast_mask"),
+      });
+      if (pipeline.isErr()) continue;
+      it = cache.emplace(key, std::move(pipeline.value())).first;
+    }
+    outMaskPipelines[i] = it->second.get();
+  }
+  return true;
+}
+
 std::optional<LocalShadowInput> SceneRenderPipeline::localShadowInput(
     const ViewLocalShadowLight& light, rhi::ShadowMap* atlas, std::span<const DrawItem> casters) const {
   if (!atlas || !localShadowCaster_) return std::nullopt;
@@ -84,27 +175,7 @@ std::optional<LocalShadowInput> SceneRenderPipeline::localShadowInput(
 bool SceneRenderPipeline::prepareLocalShadowPipelines(SceneRenderView& view, std::span<DrawItem> items,
                                                       const ViewLocalShadowLight& light,
                                                       LocalShadowReceivers* isolatedReceivers, bool isolatedCapture) {
-  if (!localShadowCaster_) {
-    const auto* casterArtifact = shaders_.findArtifact("local_shadow/cast");
-    if (!casterArtifact) return false;
-    const auto vertex = readSpirvFile(casterArtifact->vertexSpirv);
-    const auto fragment = readSpirvFile(casterArtifact->fragmentSpirv);
-    if (!vertex || !fragment) return false;
-    auto pipeline = device_->createPipeline({
-        .vertexShader = {vertex->data(), vertex->size()},
-        .fragmentShader = {fragment->data(), fragment->size()},
-        .vertexInputLayout = shaders_.shadowCast.layout,
-        .depthFormat = rhi::DepthFormat::D32Sfloat,
-        .pushConstantSizeBytes = sizeof(float) * 16,
-        .hasCameraUniformBinding = false,
-        .hasDepthAttachment = true,
-        .depthWriteEnabled = true,
-        .hasColorAttachment = false,
-        .debugName = ATL_DEBUG_NAME("pipeline:local_shadow_cast"),
-    });
-    if (pipeline.isErr()) return false;
-    localShadowCaster_ = std::move(pipeline.value());
-  }
+  if (!ensureLocalShadowCaster()) return false;
 
   const auto cacheFor = [&](const DrawItem& item) -> LocalShadowReceivers& {
     return (item.omitEnvironmentSpecular || isolatedCapture) && isolatedReceivers ? *isolatedReceivers
