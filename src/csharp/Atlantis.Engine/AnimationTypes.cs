@@ -39,6 +39,7 @@ public sealed class HeadlessAnimationView : IAnimationView
         public float TimeSeconds;
         public float DurationSeconds;
         public float Speed = 1.0f;
+        public float BlendRemainingSeconds;
     }
 
     public void RegisterClip(EntityGuid entity, AnimationClipInfo clip)
@@ -70,24 +71,37 @@ public sealed class HeadlessAnimationView : IAnimationView
         if (!_clips.TryGetValue(entity, out List<AnimationClipInfo>? list))
             throw new KeyNotFoundException($"No animation clips registered for entity {entity}.");
 
-        int idx = list.FindIndex(c => string.Equals(c.Name, clipName, StringComparison.Ordinal));
+        int idx = -1;
+        for (int i = 0; i < list.Count; ++i)
+        {
+            if (string.Equals(list[i].Name, clipName, StringComparison.Ordinal)) { idx = i; break; }
+        }
         if (idx < 0)
             throw new KeyNotFoundException($"Animation clip '{clipName}' not found for entity {entity}.");
 
-        _animators[entity] = new AnimatorEntry
+        // Reuse AnimatorEntry in place for zero-allocation steady-state clip transitions (Spec 0232 R1).
+        if (!_animators.TryGetValue(entity, out AnimatorEntry? entry))
         {
-            Playing = true,
-            Looping = loop,
-            ClipIndex = (uint)idx,
-            TimeSeconds = 0.0f,
-            DurationSeconds = list[idx].DurationSeconds,
-            Speed = speed,
-        };
+            entry = new AnimatorEntry();
+            _animators[entity] = entry;
+        }
+        bool wasPlaying = entry.Playing;
+        entry.Playing = true;
+        entry.Looping = loop;
+        entry.ClipIndex = (uint)idx;
+        entry.TimeSeconds = 0.0f;
+        entry.DurationSeconds = list[idx].DurationSeconds;
+        entry.Speed = speed;
+        entry.BlendRemainingSeconds = wasPlaying && blendDurationSeconds > 0.0f ? blendDurationSeconds : 0.0f;
     }
 
     public void Stop(EntityGuid entity)
     {
-        if (_animators.TryGetValue(entity, out AnimatorEntry? entry)) entry.Playing = false;
+        if (_animators.TryGetValue(entity, out AnimatorEntry? entry))
+        {
+            entry.Playing = false;
+            entry.BlendRemainingSeconds = 0.0f;
+        }
     }
 
     public void Step(float deltaSeconds)
@@ -98,6 +112,8 @@ public sealed class HeadlessAnimationView : IAnimationView
         {
             if (!entry.Playing) continue;
             entry.TimeSeconds += deltaSeconds * entry.Speed;
+            if (entry.BlendRemainingSeconds > 0.0f)
+                entry.BlendRemainingSeconds = MathF.Max(0.0f, entry.BlendRemainingSeconds - deltaSeconds);
             if (entry.Looping && entry.DurationSeconds > 0.0f)
             {
                 float wrapped = entry.TimeSeconds % entry.DurationSeconds;

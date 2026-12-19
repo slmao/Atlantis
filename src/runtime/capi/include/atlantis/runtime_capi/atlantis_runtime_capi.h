@@ -18,7 +18,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 6u
+#define ATLANTIS_CAPI_VERSION_MINOR 7u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -168,6 +168,22 @@ typedef struct AtlantisLifecycleCommand {
   uint32_t tail_padding;
 } AtlantisLifecycleCommand;
 
+typedef enum AtlantisAsyncAssetKind {
+  ATLANTIS_ASYNC_ASSET_MESH = 0,
+  ATLANTIS_ASYNC_ASSET_MATERIAL = 1,
+  ATLANTIS_ASYNC_ASSET_SCENE = 2
+} AtlantisAsyncAssetKind;
+
+typedef enum AtlantisAssetLoadStatus {
+  ATLANTIS_ASSET_LOAD_INVALID = 0,
+  ATLANTIS_ASSET_LOAD_PENDING = 1,
+  ATLANTIS_ASSET_LOAD_LOADING = 2,
+  ATLANTIS_ASSET_LOAD_READY = 3,
+  ATLANTIS_ASSET_LOAD_FAILED = 4,
+  ATLANTIS_ASSET_LOAD_CANCELLED = 5,
+  ATLANTIS_ASSET_LOAD_RELEASED = 6
+} AtlantisAssetLoadStatus;
+
 typedef struct AtlantisRuntimeConfig {
   uint32_t struct_size;
   const char* application_name;
@@ -261,6 +277,18 @@ ATLANTIS_CAPI_API int32_t atlantis_rt_get_entity_states(const AtlantisRuntime* r
 ATLANTIS_CAPI_API int32_t atlantis_rt_execute_lifecycle_batch(AtlantisRuntime* rt,
                                                               const AtlantisLifecycleCommand* commands,
                                                               uint8_t* out_applied, uint32_t count);
+
+ATLANTIS_CAPI_API int32_t atlantis_rt_asset_load_async(AtlantisRuntime* rt, const AtlantisGuid* asset_guid,
+                                                       uint32_t kind, uint8_t cancel_on_scene_switch,
+                                                       uint64_t* out_request_id);
+ATLANTIS_CAPI_API int32_t atlantis_rt_asset_pump_loads(AtlantisRuntime* rt, uint32_t max_commits,
+                                                       uint32_t* out_committed_count);
+ATLANTIS_CAPI_API int32_t atlantis_rt_asset_get_status(const AtlantisRuntime* rt, uint64_t request_id,
+                                                       uint32_t* out_status);
+ATLANTIS_CAPI_API int32_t atlantis_rt_asset_cancel(AtlantisRuntime* rt, uint64_t request_id, uint8_t* out_cancelled);
+ATLANTIS_CAPI_API int32_t atlantis_rt_asset_release(AtlantisRuntime* rt, uint64_t request_id, uint8_t* out_released);
+ATLANTIS_CAPI_API int32_t atlantis_rt_asset_is_resident(const AtlantisRuntime* rt, const AtlantisGuid* asset_guid,
+                                                        uint32_t kind, uint8_t* out_resident);
 
 #ifdef __cplusplus
 }

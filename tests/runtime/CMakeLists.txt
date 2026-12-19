@@ -74,6 +74,7 @@ add_executable(atlantis_runtime_tests
   scene_picking_tests.cpp
   hud_audio_tests.cpp
   scene_switch_tests.cpp
+  async_asset_loader_tests.cpp
 )
 target_compile_definitions(atlantis_runtime_tests PRIVATE
   ATLANTIS_REBUILD_TEST_CMAKE="${CMAKE_COMMAND}"

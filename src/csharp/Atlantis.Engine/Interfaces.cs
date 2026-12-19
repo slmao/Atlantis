@@ -100,6 +100,8 @@ public interface IGameContext
     ComponentStore Components { get; }
     // Host-owned zero-allocation typed event queue advanced before each FixedTick and cleared on scene swap (Spec 0229 R3).
     IEventBus Events => EmptyEventBus.Instance;
+    // Asynchronous background asset loader pumped between frames/ticks (Spec 0232 R2).
+    IAssetLoader Assets => EmptyAssetLoader.Instance;
     ulong TickCount { get; }
     double ElapsedFixedTime { get; }
     float InterpolationAlpha { get; }

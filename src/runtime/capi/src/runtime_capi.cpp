@@ -1303,4 +1303,108 @@ int32_t atlantis_rt_execute_lifecycle_batch(AtlantisRuntime* rt, const AtlantisL
   }
 }
 
+int32_t atlantis_rt_asset_load_async(AtlantisRuntime* rt, const AtlantisGuid* asset_guid, uint32_t kind,
+                                     uint8_t cancel_on_scene_switch, uint64_t* out_request_id) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (asset_guid == nullptr || out_request_id == nullptr) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "asset_guid or out_request_id is null");
+    }
+    if (kind > static_cast<uint32_t>(ATLANTIS_ASYNC_ASSET_SCENE)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "invalid async asset kind");
+    }
+    auto parsed = atlantis::asset_system::assetGuidFromBytes(toGuidBytes(*asset_guid));
+    if (parsed.isErr()) return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "asset_guid is nil");
+    const auto res = rt->app->beginAsyncAssetLoad(
+        parsed.value(), static_cast<atlantis::runtime::AsyncAssetKind>(kind), cancel_on_scene_switch != 0u);
+    if (res.isErr()) return mapLifecycleError(res.error(), "beginAsyncAssetLoad failed");
+    *out_request_id = res.value();
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_asset_load_async");
+  }
+}
+
+int32_t atlantis_rt_asset_pump_loads(AtlantisRuntime* rt, uint32_t max_commits, uint32_t* out_committed_count) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    const uint32_t committed = rt->app->pumpAsyncAssetLoads(max_commits);
+    if (out_committed_count != nullptr) *out_committed_count = committed;
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_asset_pump_loads");
+  }
+}
+
+int32_t atlantis_rt_asset_get_status(const AtlantisRuntime* rt, uint64_t request_id, uint32_t* out_status) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (out_status == nullptr) return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "out_status is null");
+    *out_status = static_cast<uint32_t>(rt->app->asyncAssetLoadStatus(request_id));
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_asset_get_status");
+  }
+}
+
+int32_t atlantis_rt_asset_cancel(AtlantisRuntime* rt, uint64_t request_id, uint8_t* out_cancelled) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    const bool cancelled = rt->app->cancelAsyncAssetLoad(request_id);
+    if (out_cancelled != nullptr) *out_cancelled = cancelled ? 1u : 0u;
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_asset_cancel");
+  }
+}
+
+int32_t atlantis_rt_asset_release(AtlantisRuntime* rt, uint64_t request_id, uint8_t* out_released) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    const bool released = rt->app->releaseAsyncAsset(request_id);
+    if (out_released != nullptr) *out_released = released ? 1u : 0u;
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_asset_release");
+  }
+}
+
+int32_t atlantis_rt_asset_is_resident(const AtlantisRuntime* rt, const AtlantisGuid* asset_guid, uint32_t kind,
+                                      uint8_t* out_resident) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (asset_guid == nullptr || out_resident == nullptr) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "asset_guid or out_resident is null");
+    }
+    if (kind > static_cast<uint32_t>(ATLANTIS_ASYNC_ASSET_SCENE)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "invalid async asset kind");
+    }
+    auto parsed = atlantis::asset_system::assetGuidFromBytes(toGuidBytes(*asset_guid));
+    if (parsed.isErr()) return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "asset_guid is nil");
+    *out_resident =
+        rt->app->isAssetResident(parsed.value(), static_cast<atlantis::runtime::AsyncAssetKind>(kind)) ? 1u : 0u;
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_asset_is_resident");
+  }
+}
+
 }  // extern "C"

@@ -1253,6 +1253,13 @@ Result<std::uint64_t, SceneSwitchError> RuntimeApplication::switchToCatalogScene
   }
   if (assetCatalogPath_.empty()) return R::Err(SceneSwitchError::NotFound);
 
+  // Reuse preloaded scene payload when available to avoid synchronous disk/decode hitches (Spec 0232 R2).
+  if (const auto preIt = preloadedScenes_.find(asset_system::assetKey(targetSceneGuid));
+      preIt != preloadedScenes_.end()) {
+    atlantis::asset_system::ValidatedSceneData preloadedCopy = preIt->second;
+    return performSceneSwap(std::move(preloadedCopy), targetSceneGuid, std::nullopt, true);
+  }
+
   const auto catalog = asset_system::loadAssetCatalog(assetCatalogPath_);
   if (catalog.isErr()) {
     ATLANTIS_LOG_ERROR("scene switch failed: cannot load asset catalog '{}'", assetCatalogPath_);
@@ -1389,11 +1396,20 @@ Result<std::uint64_t, SceneSwitchError> RuntimeApplication::performSceneSwap(
   planarReceiver_ = outcome.planarReceiver;
   if (endpoint_.endpoint) endpoint_.endpoint->attach(*worldAccess_);
   seedEntityLifecycleState();
+  cancelSceneScopedAsyncLoadsOnSwap();
 
-  const std::unordered_set<atlantis::asset_system::AssetId> meshes(outcome.meshes.begin(), outcome.meshes.end());
-  const std::unordered_set<atlantis::asset_system::AssetId> materials(outcome.materials.begin(),
-                                                                      outcome.materials.end());
-  const std::unordered_set<atlantis::asset_system::AssetId> textures(outcome.textures.begin(), outcome.textures.end());
+  std::unordered_set<atlantis::asset_system::AssetId> meshes(outcome.meshes.begin(), outcome.meshes.end());
+  std::unordered_set<atlantis::asset_system::AssetId> materials(outcome.materials.begin(), outcome.materials.end());
+  std::unordered_set<atlantis::asset_system::AssetId> textures(outcome.textures.begin(), outcome.textures.end());
+  for (const auto& [id, count] : dynamicMeshPins_) {
+    if (count > 0u) meshes.insert(id);
+  }
+  for (const auto& [id, count] : dynamicMaterialPins_) {
+    if (count > 0u) materials.insert(id);
+  }
+  for (const auto& [id, count] : dynamicTexturePins_) {
+    if (count > 0u) textures.insert(id);
+  }
   const auto unreferenced = [](const auto& kept) {
     return [&kept](const auto& entry) { return !kept.contains(entry.first); };
   };
@@ -3397,6 +3413,17 @@ RuntimeExitReason RuntimeApplication::shutdown() {
   bool hadFailure = (lifecycle_.state() == RuntimeLifecycleState::Failed);
   lifecycle_.beginShutdown();
 
+  // Join background async asset decode worker before waitIdle() and GPU teardown (Spec 0232 R2).
+  if (asyncAssetLoader_) {
+    asyncAssetLoader_->stop();
+    asyncAssetLoader_.reset();
+  }
+  asyncRequests_.clear();
+  dynamicMeshPins_.clear();
+  dynamicMaterialPins_.clear();
+  dynamicTexturePins_.clear();
+  preloadedScenes_.clear();
+
   // Frames and between-frame capture/preview work require a Running
   // application. Drain outstanding submissions before releasing their resources.
   if (device_ && (lifecycle_.hasEverRun() || incompleteEnvironmentUpload_)) {
@@ -3473,25 +3500,33 @@ RuntimeExitReason RuntimeApplication::shutdown() {
 
 std::uint32_t RuntimeApplication::animationClipCount(const atlantis::asset_system::EntityGuid& entityGuid) const noexcept {
   if (!scene_) return 0u;
-  return animationHost_.clipCountForEntity(*scene_, entityGuid);
+  std::optional<world::ecs::EntityId> resolved;
+  if (const auto it = entityLifecycle_.find(entityGuid); it != entityLifecycle_.end()) resolved = it->second.entityId;
+  return animationHost_.clipCountForEntity(*scene_, entityGuid, resolved);
 }
 
 std::optional<RuntimeAnimationClipInfo> RuntimeApplication::animationClipInfo(
     const atlantis::asset_system::EntityGuid& entityGuid, std::uint32_t clipIndex) const {
   if (!scene_) return std::nullopt;
-  return animationHost_.clipInfoForEntity(*scene_, entityGuid, clipIndex);
+  std::optional<world::ecs::EntityId> resolved;
+  if (const auto it = entityLifecycle_.find(entityGuid); it != entityLifecycle_.end()) resolved = it->second.entityId;
+  return animationHost_.clipInfoForEntity(*scene_, entityGuid, clipIndex, resolved);
 }
 
 bool RuntimeApplication::playAnimation(const atlantis::asset_system::EntityGuid& entityGuid, std::string_view clipName,
                                        bool loop, float speed, float blendDurationSeconds) {
   if (!scene_ || !device_ || !renderPipeline_) return false;
+  std::optional<world::ecs::EntityId> resolved;
+  if (const auto it = entityLifecycle_.find(entityGuid); it != entityLifecycle_.end()) resolved = it->second.entityId;
   return animationHost_.playAnimation(*scene_, *device_, renderPipeline_->shaders().minimalMesh.layout, entityGuid,
-                                      clipName, loop, speed, blendDurationSeconds);
+                                      clipName, loop, speed, blendDurationSeconds, resolved);
 }
 
 bool RuntimeApplication::stopAnimation(const atlantis::asset_system::EntityGuid& entityGuid) noexcept {
   if (!scene_) return false;
-  return animationHost_.stopAnimation(*scene_, entityGuid);
+  std::optional<world::ecs::EntityId> resolved;
+  if (const auto it = entityLifecycle_.find(entityGuid); it != entityLifecycle_.end()) resolved = it->second.entityId;
+  return animationHost_.stopAnimation(*scene_, entityGuid, resolved);
 }
 
 void RuntimeApplication::stepAnimations(float deltaSeconds) {
@@ -3502,7 +3537,9 @@ void RuntimeApplication::stepAnimations(float deltaSeconds) {
 std::optional<RuntimeAnimationState> RuntimeApplication::animationState(
     const atlantis::asset_system::EntityGuid& entityGuid) const noexcept {
   if (!scene_) return std::nullopt;
-  return animationHost_.animationStateForEntity(*scene_, entityGuid);
+  std::optional<world::ecs::EntityId> resolved;
+  if (const auto it = entityLifecycle_.find(entityGuid); it != entityLifecycle_.end()) resolved = it->second.entityId;
+  return animationHost_.animationStateForEntity(*scene_, entityGuid, resolved);
 }
 
 void RuntimeApplication::setHudCommands(std::vector<HudCommand> commands) { hudHost_.setCommands(std::move(commands)); }
@@ -4005,6 +4042,405 @@ Result<std::monostate, EntityLifecycleError> RuntimeApplication::executeLifecycl
     }
   }
   return R::Ok(std::monostate{});
+}
+
+void RuntimeApplication::pinMaterialTextures(const asset_system::MaterialAssetData& mat, AsyncAssetRequestRecord& rec) {
+  const std::array<asset_system::AssetId, 5> slots{
+      mat.textureAsset, mat.normalMapTexture, mat.emissiveTexture, mat.metallicRoughnessMap, mat.occlusionMap};
+  std::unordered_set<asset_system::AssetId> seen;
+  for (const asset_system::AssetId texId : slots) {
+    if (texId == 0 || !seen.insert(texId).second) continue;
+    dynamicTexturePins_[texId]++;
+    rec.pinnedTextures.push_back(texId);
+  }
+}
+
+bool RuntimeApplication::commitDecodedMesh(DecodedMeshPayload& payload, AsyncAssetRequestRecord& rec) {
+  if (!device_ || !renderPipeline_ || !payload.mesh.has_value()) return false;
+  const asset_system::AssetId meshId = payload.assetId;
+  if (!meshResourceMap_.contains(meshId)) {
+    const auto& meshData = *payload.mesh;
+    const auto& layout = renderPipeline_->shaders().minimalMesh.layout;
+    auto created = meshData.indexType() == asset_system::MeshIndexType::Uint32
+                       ? renderer::createMesh(*device_, layout, meshData.vertexBytes().data(),
+                                              meshData.vertexBytes().size(), meshData.indices32().data(),
+                                              static_cast<std::uint32_t>(meshData.indices32().size()),
+                                              ATL_DEBUG_NAME("async_mesh:" + asset_system::toHexString(meshId)))
+                       : renderer::createMesh(*device_, layout, meshData.vertexBytes().data(),
+                                              meshData.vertexBytes().size(), meshData.indices().data(),
+                                              static_cast<std::uint32_t>(meshData.indices().size()),
+                                              ATL_DEBUG_NAME("async_mesh:" + asset_system::toHexString(meshId)));
+    if (created.isErr()) return false;
+    meshResourceMap_.emplace(meshId, std::move(created.value()));
+    if (pickGeometryRetained_ && payload.pickGeometry.has_value()) {
+      pickGeometry_.emplace(meshId, std::move(*payload.pickGeometry));
+    }
+    if (payload.skin.has_value() || !payload.clips.clips.empty()) {
+      std::optional<asset_system::StaticMeshAssetData> bindMesh;
+      if (payload.skin.has_value()) bindMesh = std::move(payload.mesh);
+      animationHost_.registerMeshResource(meshId, std::move(payload.skin), std::move(bindMesh),
+                                          std::move(payload.clips));
+    }
+  }
+  dynamicMeshPins_[meshId]++;
+  rec.pinnedMeshes.push_back(meshId);
+  return true;
+}
+
+void RuntimeApplication::commitDecodedMaterial(DecodedMaterialPayload& payload, AsyncAssetRequestRecord& rec) {
+  const asset_system::AssetId matId = payload.assetId;
+  for (auto& [texId, texData] : payload.textures) {
+    if (!sampledTextureResourceMap_.contains(texId) && !textureDataMap_.contains(texId)) {
+      textureDataMap_.emplace(texId, std::move(texData));
+    }
+  }
+  if (!materialDataMap_.contains(matId)) materialDataMap_.emplace(matId, payload.material);
+  dynamicMaterialPins_[matId]++;
+  rec.pinnedMaterials.push_back(matId);
+  pinMaterialTextures(payload.material, rec);
+}
+
+Result<std::uint64_t, EntityLifecycleError> RuntimeApplication::beginAsyncAssetLoad(
+    const asset_system::AssetGuid& assetGuid, AsyncAssetKind kind, bool cancelOnSceneSwitch) {
+  using R = Result<std::uint64_t, EntityLifecycleError>;
+  if (assetGuid == asset_system::AssetGuid{}) return R::Err(EntityLifecycleError::InvalidArgument);
+  if (lifecycle_.state() == RuntimeLifecycleState::Failed || !device_ || !renderPipeline_ ||
+      assetCatalogPath_.empty()) {
+    return R::Err(EntityLifecycleError::RuntimeError);
+  }
+
+  const std::uint64_t reqId = nextAsyncRequestId_++;
+  AsyncAssetRequestRecord rec{};
+  rec.kind = kind;
+  rec.guid = assetGuid;
+  rec.sceneGeneration = sceneGeneration_;
+  rec.cancelOnSceneSwitch = cancelOnSceneSwitch;
+
+  const asset_system::AssetId assetId = asset_system::assetKey(assetGuid);
+  switch (kind) {
+    case AsyncAssetKind::Mesh:
+      if (meshResourceMap_.contains(assetId)) {
+        rec.status = AsyncAssetLoadStatus::Ready;
+        dynamicMeshPins_[assetId]++;
+        rec.pinnedMeshes.push_back(assetId);
+        asyncRequests_.emplace(reqId, std::move(rec));
+        return R::Ok(reqId);
+      }
+      break;
+    case AsyncAssetKind::Material:
+      if (const auto it = materialDataMap_.find(assetId); it != materialDataMap_.end()) {
+        rec.status = AsyncAssetLoadStatus::Ready;
+        dynamicMaterialPins_[assetId]++;
+        rec.pinnedMaterials.push_back(assetId);
+        pinMaterialTextures(it->second, rec);
+        asyncRequests_.emplace(reqId, std::move(rec));
+        return R::Ok(reqId);
+      }
+      break;
+    case AsyncAssetKind::Scene:
+      if (const auto preIt = preloadedScenes_.find(assetId); preIt != preloadedScenes_.end()) {
+        rec.status = AsyncAssetLoadStatus::Ready;
+        std::unordered_set<asset_system::AssetId> seenM, seenMat;
+        for (std::size_t i = 0; i < preIt->second.nodeCount(); ++i) {
+          const auto& node = preIt->second.node(i);
+          if (!node.renderable.has_value()) continue;
+          const asset_system::AssetId mId = node.renderable->meshAsset;
+          if (seenM.insert(mId).second && meshResourceMap_.contains(mId)) {
+            dynamicMeshPins_[mId]++;
+            rec.pinnedMeshes.push_back(mId);
+          }
+          if (node.renderable->materialAsset.has_value()) {
+            const asset_system::AssetId matId = *node.renderable->materialAsset;
+            if (seenMat.insert(matId).second) {
+              if (const auto matIt = materialDataMap_.find(matId); matIt != materialDataMap_.end()) {
+                dynamicMaterialPins_[matId]++;
+                rec.pinnedMaterials.push_back(matId);
+                pinMaterialTextures(matIt->second, rec);
+              }
+            }
+          }
+        }
+        asyncRequests_.emplace(reqId, std::move(rec));
+        return R::Ok(reqId);
+      }
+      break;
+  }
+
+  if (!asyncAssetLoader_) {
+    std::optional<rhi::VertexInputLayout> pickLayout;
+    if (pickGeometryRetained_) pickLayout = renderPipeline_->shaders().minimalMesh.layout;
+    asyncAssetLoader_ = std::make_unique<AsyncAssetLoader>(assetCatalogPath_, std::move(pickLayout));
+  }
+  rec.status = AsyncAssetLoadStatus::Pending;
+  asyncRequests_.emplace(reqId, std::move(rec));
+  asyncAssetLoader_->enqueue(reqId, kind, assetGuid, sceneGeneration_, cancelOnSceneSwitch);
+  return R::Ok(reqId);
+}
+
+std::uint32_t RuntimeApplication::pumpAsyncAssetLoads(std::uint32_t maxCommits) {
+  if (!asyncAssetLoader_) return 0u;
+  std::uint32_t committed = 0u;
+  const std::uint32_t limit = maxCommits == 0u ? 1024u : maxCommits;
+  while (committed < limit) {
+    auto batch = asyncAssetLoader_->popCompleted(1u);
+    if (batch.empty()) break;
+    CompletedAsyncAssetJob& job = batch[0];
+    const auto it = asyncRequests_.find(job.requestId);
+    if (it == asyncRequests_.end()) continue;
+    AsyncAssetRequestRecord& rec = it->second;
+    if (rec.status == AsyncAssetLoadStatus::Cancelled || rec.status == AsyncAssetLoadStatus::Released) continue;
+    if (job.cancelled || (rec.cancelOnSceneSwitch && rec.sceneGeneration != sceneGeneration_)) {
+      rec.status = AsyncAssetLoadStatus::Cancelled;
+      continue;
+    }
+    if (!job.succeeded) {
+      ATLANTIS_LOG_WARN("async asset load {} failed: {}", job.requestId, job.errorMessage);
+      rec.status = AsyncAssetLoadStatus::Failed;
+      continue;
+    }
+
+    bool ok = false;
+    switch (job.kind) {
+      case AsyncAssetKind::Mesh:
+        if (job.meshPayload.has_value()) ok = commitDecodedMesh(*job.meshPayload, rec);
+        break;
+      case AsyncAssetKind::Material:
+        if (job.materialPayload.has_value()) {
+          commitDecodedMaterial(*job.materialPayload, rec);
+          ok = true;
+        }
+        break;
+      case AsyncAssetKind::Scene:
+        if (job.scenePayload.has_value() && job.scenePayload->scene.has_value()) {
+          ok = true;
+          for (auto& mp : job.scenePayload->meshes) {
+            if (!commitDecodedMesh(mp, rec)) {
+              ok = false;
+              break;
+            }
+          }
+          if (ok) {
+            for (auto& matp : job.scenePayload->materials) commitDecodedMaterial(matp, rec);
+            preloadedScenes_.insert_or_assign(asset_system::assetKey(job.guid), std::move(*job.scenePayload->scene));
+          } else {
+            releaseAsyncPinsAndEvictUnused(rec);
+          }
+        }
+        break;
+    }
+    rec.status = ok ? AsyncAssetLoadStatus::Ready : AsyncAssetLoadStatus::Failed;
+    if (ok) ++committed;
+  }
+  return committed;
+}
+
+AsyncAssetLoadStatus RuntimeApplication::asyncAssetLoadStatus(std::uint64_t requestId) const noexcept {
+  const auto it = asyncRequests_.find(requestId);
+  if (it == asyncRequests_.end()) return AsyncAssetLoadStatus::Invalid;
+  const AsyncAssetLoadStatus st = it->second.status;
+  if (st == AsyncAssetLoadStatus::Pending && asyncAssetLoader_ && asyncAssetLoader_->isInFlightLoading(requestId)) {
+    return AsyncAssetLoadStatus::Loading;
+  }
+  return st;
+}
+
+bool RuntimeApplication::cancelAsyncAssetLoad(std::uint64_t requestId) {
+  const auto it = asyncRequests_.find(requestId);
+  if (it == asyncRequests_.end()) return false;
+  AsyncAssetRequestRecord& rec = it->second;
+  if (rec.status != AsyncAssetLoadStatus::Pending && rec.status != AsyncAssetLoadStatus::Loading) return false;
+  if (asyncAssetLoader_) (void)asyncAssetLoader_->cancelInFlight(requestId);
+  rec.status = AsyncAssetLoadStatus::Cancelled;
+  return true;
+}
+
+void RuntimeApplication::releaseAsyncPinsAndEvictUnused(AsyncAssetRequestRecord& rec) {
+  std::vector<asset_system::AssetId> candidateMeshes;
+  for (const asset_system::AssetId id : rec.pinnedMeshes) {
+    if (auto it = dynamicMeshPins_.find(id); it != dynamicMeshPins_.end()) {
+      if (it->second <= 1u) {
+        dynamicMeshPins_.erase(it);
+        candidateMeshes.push_back(id);
+      } else {
+        --(it->second);
+      }
+    }
+  }
+  rec.pinnedMeshes.clear();
+
+  std::vector<asset_system::AssetId> candidateMaterials;
+  for (const asset_system::AssetId id : rec.pinnedMaterials) {
+    if (auto it = dynamicMaterialPins_.find(id); it != dynamicMaterialPins_.end()) {
+      if (it->second <= 1u) {
+        dynamicMaterialPins_.erase(it);
+        candidateMaterials.push_back(id);
+      } else {
+        --(it->second);
+      }
+    }
+  }
+  rec.pinnedMaterials.clear();
+
+  std::vector<asset_system::AssetId> candidateTextures;
+  for (const asset_system::AssetId id : rec.pinnedTextures) {
+    if (auto it = dynamicTexturePins_.find(id); it != dynamicTexturePins_.end()) {
+      if (it->second <= 1u) {
+        dynamicTexturePins_.erase(it);
+        candidateTextures.push_back(id);
+      } else {
+        --(it->second);
+      }
+    }
+  }
+  rec.pinnedTextures.clear();
+
+  if (candidateMeshes.empty() && candidateMaterials.empty() && candidateTextures.empty()) return;
+
+  // Never evict an asset still referenced by a live Renderable entity in the current scene.
+  std::unordered_set<asset_system::AssetId> liveMeshes;
+  std::unordered_set<asset_system::AssetId> liveMaterials;
+  if (scene_) {
+    for (const auto& [guid, life] : entityLifecycle_) {
+      if (!scene_->world.isValid(life.entityId)) continue;
+      if (const auto rend = scene_->world.get<world::Renderable>(life.entityId); rend.isOk()) {
+        liveMeshes.insert(rend.value().meshAsset);
+        if (rend.value().materialAsset.has_value()) liveMaterials.insert(*rend.value().materialAsset);
+      }
+    }
+  }
+
+  std::vector<asset_system::AssetId> evictMeshes;
+  for (const asset_system::AssetId id : candidateMeshes) {
+    if (!dynamicMeshPins_.contains(id) && !liveMeshes.contains(id) && meshResourceMap_.contains(id)) {
+      evictMeshes.push_back(id);
+    }
+  }
+  std::vector<asset_system::AssetId> evictMaterials;
+  for (const asset_system::AssetId id : candidateMaterials) {
+    if (!dynamicMaterialPins_.contains(id) && !liveMaterials.contains(id) &&
+        (materialDataMap_.contains(id) || materialResourceMap_.contains(id))) {
+      evictMaterials.push_back(id);
+    }
+  }
+
+  // Wait GPU idle only when actually destroying resident GPU resources.
+  bool touchesGpu = !evictMeshes.empty();
+  for (const asset_system::AssetId id : evictMaterials) {
+    if (materialResourceMap_.contains(id) || samplerResourceMap_.contains(id)) touchesGpu = true;
+  }
+  std::vector<asset_system::AssetId> evictTextures;
+  if (!candidateTextures.empty()) {
+    std::unordered_set<asset_system::AssetId> evictedMatSet(evictMaterials.begin(), evictMaterials.end());
+    std::unordered_set<asset_system::AssetId> keptTextures;
+    for (const auto& [matId, mat] : materialDataMap_) {
+      if (evictedMatSet.contains(matId)) continue;
+      if (mat.textureAsset != 0) keptTextures.insert(mat.textureAsset);
+      if (mat.normalMapTexture != 0) keptTextures.insert(mat.normalMapTexture);
+      if (mat.emissiveTexture != 0) keptTextures.insert(mat.emissiveTexture);
+      if (mat.metallicRoughnessMap != 0) keptTextures.insert(mat.metallicRoughnessMap);
+      if (mat.occlusionMap != 0) keptTextures.insert(mat.occlusionMap);
+    }
+    for (const asset_system::AssetId id : candidateTextures) {
+      if (!dynamicTexturePins_.contains(id) && !keptTextures.contains(id) &&
+          (textureDataMap_.contains(id) || sampledTextureResourceMap_.contains(id))) {
+        evictTextures.push_back(id);
+        if (sampledTextureResourceMap_.contains(id)) touchesGpu = true;
+      }
+    }
+  }
+
+  if (touchesGpu && device_) (void)device_->waitIdle();
+  for (const asset_system::AssetId id : evictMaterials) {
+    materialResourceMap_.erase(id);
+    samplerResourceMap_.erase(id);
+    materialDataMap_.erase(id);
+  }
+  for (const asset_system::AssetId id : evictTextures) {
+    sampledTextureResourceMap_.erase(id);
+    textureDataMap_.erase(id);
+  }
+  for (const asset_system::AssetId id : evictMeshes) {
+    animationHost_.unregisterMeshResource(id);
+    pickGeometry_.erase(id);
+    meshResourceMap_.erase(id);
+  }
+}
+
+bool RuntimeApplication::releaseAsyncAsset(std::uint64_t requestId) {
+  const auto it = asyncRequests_.find(requestId);
+  if (it == asyncRequests_.end()) return false;
+  AsyncAssetRequestRecord& rec = it->second;
+  if (rec.status == AsyncAssetLoadStatus::Released) return false;
+  if (rec.status == AsyncAssetLoadStatus::Pending || rec.status == AsyncAssetLoadStatus::Loading) {
+    if (asyncAssetLoader_) (void)asyncAssetLoader_->cancelInFlight(requestId);
+    rec.status = AsyncAssetLoadStatus::Released;
+    return true;
+  }
+  if (rec.status == AsyncAssetLoadStatus::Ready) {
+    if (rec.kind == AsyncAssetKind::Scene) {
+      const asset_system::AssetId sceneId = asset_system::assetKey(rec.guid);
+      bool stillPinnedByOther = false;
+      for (const auto& [otherId, other] : asyncRequests_) {
+        if (otherId != requestId && other.kind == AsyncAssetKind::Scene &&
+            other.status == AsyncAssetLoadStatus::Ready && other.guid == rec.guid) {
+          stillPinnedByOther = true;
+          break;
+        }
+      }
+      if (!stillPinnedByOther) preloadedScenes_.erase(sceneId);
+    }
+    releaseAsyncPinsAndEvictUnused(rec);
+  }
+  rec.status = AsyncAssetLoadStatus::Released;
+  return true;
+}
+
+void RuntimeApplication::cancelSceneScopedAsyncLoadsOnSwap() {
+  for (auto& [id, rec] : asyncRequests_) {
+    if (!rec.cancelOnSceneSwitch) continue;
+    if (rec.status == AsyncAssetLoadStatus::Pending || rec.status == AsyncAssetLoadStatus::Loading) {
+      if (asyncAssetLoader_) (void)asyncAssetLoader_->cancelInFlight(id);
+      rec.status = AsyncAssetLoadStatus::Cancelled;
+    } else if (rec.status == AsyncAssetLoadStatus::Ready) {
+      for (const asset_system::AssetId mid : rec.pinnedMeshes) {
+        if (auto it = dynamicMeshPins_.find(mid); it != dynamicMeshPins_.end()) {
+          if (it->second <= 1u) dynamicMeshPins_.erase(it);
+          else --(it->second);
+        }
+      }
+      for (const asset_system::AssetId mid : rec.pinnedMaterials) {
+        if (auto it = dynamicMaterialPins_.find(mid); it != dynamicMaterialPins_.end()) {
+          if (it->second <= 1u) dynamicMaterialPins_.erase(it);
+          else --(it->second);
+        }
+      }
+      for (const asset_system::AssetId tid : rec.pinnedTextures) {
+        if (auto it = dynamicTexturePins_.find(tid); it != dynamicTexturePins_.end()) {
+          if (it->second <= 1u) dynamicTexturePins_.erase(it);
+          else --(it->second);
+        }
+      }
+      rec.pinnedMeshes.clear();
+      rec.pinnedMaterials.clear();
+      rec.pinnedTextures.clear();
+      rec.status = AsyncAssetLoadStatus::Released;
+    }
+  }
+}
+
+bool RuntimeApplication::isAssetResident(const asset_system::AssetGuid& assetGuid,
+                                         AsyncAssetKind kind) const noexcept {
+  if (assetGuid == asset_system::AssetGuid{}) return false;
+  const asset_system::AssetId id = asset_system::assetKey(assetGuid);
+  switch (kind) {
+    case AsyncAssetKind::Mesh:
+      return meshResourceMap_.contains(id);
+    case AsyncAssetKind::Material:
+      return materialDataMap_.contains(id);
+    case AsyncAssetKind::Scene:
+      return preloadedScenes_.contains(id) || sceneGuid_ == assetGuid;
+  }
+  return false;
 }
 
 }  // namespace atlantis::runtime

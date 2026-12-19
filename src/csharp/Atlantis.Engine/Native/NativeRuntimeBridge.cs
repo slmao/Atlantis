@@ -649,6 +649,76 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
         _lifecycleAppliedScratch.AsSpan(0, count).CopyTo(outApplied);
     }
 
+    internal ulong BeginAsyncAssetLoad(AssetGuid assetGuid, AssetLoadKind kind, bool cancelOnSceneSwitch)
+    {
+        var guid = NativeGuid.FromAsset(assetGuid);
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_asset_load_async(
+            _handle, in guid, (uint)kind, cancelOnSceneSwitch ? (byte)1 : (byte)0, out ulong requestId);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"BeginAsyncAssetLoad({assetGuid}, {kind}) failed ({(NativeResult)rc}): {LastError()}");
+        return requestId;
+    }
+
+    internal uint PumpAsyncAssetLoads(uint maxCommits)
+    {
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_asset_pump_loads(_handle, maxCommits, out uint committed);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"PumpAsyncAssetLoads failed ({(NativeResult)rc}): {LastError()}");
+        return committed;
+    }
+
+    internal AssetLoadStatus GetAsyncAssetStatus(ulong requestId)
+    {
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_asset_get_status(_handle, requestId, out uint status);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"GetAsyncAssetStatus({requestId}) failed ({(NativeResult)rc}): {LastError()}");
+        return status <= (uint)AssetLoadStatus.Released ? (AssetLoadStatus)status : AssetLoadStatus.Invalid;
+    }
+
+    internal bool CancelAsyncAssetLoad(ulong requestId)
+    {
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_asset_cancel(_handle, requestId, out byte cancelled);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"CancelAsyncAssetLoad({requestId}) failed ({(NativeResult)rc}): {LastError()}");
+        return cancelled != 0;
+    }
+
+    internal bool ReleaseAsyncAsset(ulong requestId)
+    {
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_asset_release(_handle, requestId, out byte released);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"ReleaseAsyncAsset({requestId}) failed ({(NativeResult)rc}): {LastError()}");
+        return released != 0;
+    }
+
+    internal bool IsAssetResident(AssetGuid assetGuid, AssetLoadKind kind)
+    {
+        if (assetGuid.IsNil) return false;
+        var guid = NativeGuid.FromAsset(assetGuid);
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_asset_is_resident(_handle, in guid, (uint)kind, out byte resident);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"IsAssetResident({assetGuid}, {kind}) failed ({(NativeResult)rc}): {LastError()}");
+        return resident != 0;
+    }
+
     public void Dispose()
     {
         if (_handle == nint.Zero) return;

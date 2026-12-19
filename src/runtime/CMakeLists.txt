@@ -17,6 +17,7 @@ add_library(atlantis_runtime_host STATIC
   src/material_realization.cpp
   src/environment_realization.cpp
   src/animation_host.cpp
+  src/async_asset_loader.cpp
   src/hud_host.cpp
   src/audio_host.cpp
   src/runtime_application.cpp

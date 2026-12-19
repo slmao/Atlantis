@@ -135,7 +135,8 @@ public static class GameHost
         var components = new ComponentStore();
         if (initialPreparedStore is not null) components.SwapFrom(initialPreparedStore);
         var events = new EventBus();
-        var context = new LiveGameContext(bridge, world, commands, animations, hud, audio, scenes, saves, input, actions, components, events, loop);
+        var assets = new LiveAssetLoader(bridge);
+        var context = new LiveGameContext(bridge, world, commands, animations, hud, audio, scenes, saves, input, actions, components, events, assets, loop);
         InputReplayWriter? replayWriter = hasRecord ? new InputReplayWriter(options.SceneGuid, loop.FixedDeltaTime) : null;
 
         int exitCode = ExitOk;
@@ -200,6 +201,9 @@ public static class GameHost
                     bridge.RequestClose();
                     break;
                 }
+
+                // Budgeted between-frame async asset commit (0 P/Invoke crossings when no loads are in flight, Spec 0232 R2).
+                assets.PumpIfInFlight(options.MaxAssetCommitsPerFrame);
 
                 if (replayReader is not null)
                 {
@@ -765,12 +769,90 @@ public static class GameHost
         }
     }
 
+    private sealed class LiveAssetLoader : IAssetLoader
+    {
+        private readonly NativeRuntimeBridge _bridge;
+        private readonly System.Collections.Generic.List<ulong> _inFlightIds = new(8);
+
+        public LiveAssetLoader(NativeRuntimeBridge bridge) => _bridge = bridge;
+
+        public AssetLoadHandle LoadMeshAsync(AssetGuid meshGuid, bool cancelOnSceneSwitch = true) =>
+            Enqueue(meshGuid, AssetLoadKind.Mesh, cancelOnSceneSwitch);
+
+        public AssetLoadHandle LoadMaterialAsync(AssetGuid materialGuid, bool cancelOnSceneSwitch = true) =>
+            Enqueue(materialGuid, AssetLoadKind.Material, cancelOnSceneSwitch);
+
+        public AssetLoadHandle PreloadSceneAsync(AssetGuid sceneGuid) =>
+            Enqueue(sceneGuid, AssetLoadKind.Scene, cancelOnSceneSwitch: false);
+
+        public AssetLoadStatus GetStatus(AssetLoadHandle handle) =>
+            handle.Id == 0UL ? AssetLoadStatus.Invalid : _bridge.GetAsyncAssetStatus(handle.Id);
+
+        public bool Cancel(AssetLoadHandle handle)
+        {
+            if (handle.Id == 0UL) return false;
+            bool ok = _bridge.CancelAsyncAssetLoad(handle.Id);
+            if (ok) RemoveInFlight(handle.Id);
+            return ok;
+        }
+
+        public bool Release(AssetLoadHandle handle)
+        {
+            if (handle.Id == 0UL) return false;
+            bool ok = _bridge.ReleaseAsyncAsset(handle.Id);
+            RemoveInFlight(handle.Id);
+            return ok;
+        }
+
+        public bool IsResident(AssetGuid assetGuid, AssetLoadKind kind) =>
+            _bridge.IsAssetResident(assetGuid, kind);
+
+        public int Pump(int maxCommits = 4)
+        {
+            uint budget = maxCommits <= 0 ? 0u : (uint)maxCommits;
+            uint committed = _bridge.PumpAsyncAssetLoads(budget);
+            PruneCompletedInFlight();
+            return (int)committed;
+        }
+
+        internal void PumpIfInFlight(int maxCommits)
+        {
+            if (_inFlightIds.Count == 0) return;
+            _ = Pump(maxCommits);
+        }
+
+        private AssetLoadHandle Enqueue(AssetGuid guid, AssetLoadKind kind, bool cancelOnSceneSwitch)
+        {
+            if (guid.IsNil) throw new ArgumentException("Asset GUID must not be nil.", nameof(guid));
+            ulong id = _bridge.BeginAsyncAssetLoad(guid, kind, cancelOnSceneSwitch);
+            _inFlightIds.Add(id);
+            return new AssetLoadHandle(id, guid, kind);
+        }
+
+        private void RemoveInFlight(ulong id)
+        {
+            for (int i = _inFlightIds.Count - 1; i >= 0; --i)
+            {
+                if (_inFlightIds[i] == id) _inFlightIds.RemoveAt(i);
+            }
+        }
+
+        private void PruneCompletedInFlight()
+        {
+            for (int i = _inFlightIds.Count - 1; i >= 0; --i)
+            {
+                AssetLoadStatus st = _bridge.GetAsyncAssetStatus(_inFlightIds[i]);
+                if (st != AssetLoadStatus.Pending && st != AssetLoadStatus.Loading) _inFlightIds.RemoveAt(i);
+            }
+        }
+    }
+
     private sealed class LiveGameContext : IGameContext
     {
         private readonly NativeRuntimeBridge _bridge;
         private readonly FixedStepLoop _loop;
 
-        public LiveGameContext(NativeRuntimeBridge bridge, IWorldView world, IEntityCommands commands, IAnimationView animations, IHudView hud, IAudioView audio, ISceneManager scenes, ISaveStore saves, IInputState input, IInputActions actions, ComponentStore components, IEventBus events, FixedStepLoop loop)
+        public LiveGameContext(NativeRuntimeBridge bridge, IWorldView world, IEntityCommands commands, IAnimationView animations, IHudView hud, IAudioView audio, ISceneManager scenes, ISaveStore saves, IInputState input, IInputActions actions, ComponentStore components, IEventBus events, IAssetLoader assets, FixedStepLoop loop)
         {
             _bridge = bridge;
             World = world;
@@ -784,6 +866,7 @@ public static class GameHost
             Actions = actions;
             Components = components;
             Events = events;
+            Assets = assets;
             _loop = loop;
         }
 
@@ -799,6 +882,7 @@ public static class GameHost
         public IInputActions Actions { get; }
         public ComponentStore Components { get; }
         public IEventBus Events { get; }
+        public IAssetLoader Assets { get; }
         public ulong TickCount => _loop.TickCount;
         public double ElapsedFixedTime => _loop.ElapsedFixedTime;
         public float InterpolationAlpha { get; private set; }

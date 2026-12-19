@@ -65,6 +65,20 @@ void AnimationHost::removeEntity(atlantis::world::ecs::EntityId entity) noexcept
   skinnedInstances_.erase(entity);
 }
 
+void AnimationHost::registerMeshResource(AssetId meshAsset, std::optional<SkinAssetData> skin,
+                                         std::optional<StaticMeshAssetData> bindPoseMesh, AnimationClipSet clips) {
+  if (!skin.has_value() && clips.clips.empty()) return;
+  MeshAnimationResource res;
+  res.skin = std::move(skin);
+  res.bindPoseMesh = std::move(bindPoseMesh);
+  res.clips = std::move(clips);
+  meshResources_.insert_or_assign(meshAsset, std::move(res));
+}
+
+void AnimationHost::unregisterMeshResource(AssetId meshAsset) noexcept {
+  meshResources_.erase(meshAsset);
+}
+
 void AnimationHost::loadForScene(
     const std::string& assetCatalogPath,
     const std::unordered_map<AssetId, atlantis::renderer::Mesh>& loadedMeshes) {
@@ -127,8 +141,9 @@ void AnimationHost::loadForScene(
 
 const AnimationHost::MeshAnimationResource* AnimationHost::resourceForEntity(
     const atlantis::world::BakedScene& scene, const EntityGuid& entityGuid,
+    std::optional<atlantis::world::ecs::EntityId> resolvedEntity,
     atlantis::world::ecs::EntityId* outEntity, AssetId* outMeshAsset) const noexcept {
-  const auto entityOpt = scene.entities.find(entityGuid);
+  const auto entityOpt = resolvedEntity.has_value() ? resolvedEntity : scene.entities.find(entityGuid);
   if (!entityOpt.has_value() || !scene.world.isValid(*entityOpt)) return nullptr;
   const auto rend = scene.world.get<atlantis::world::Renderable>(*entityOpt);
   if (rend.isErr()) return nullptr;
@@ -140,14 +155,16 @@ const AnimationHost::MeshAnimationResource* AnimationHost::resourceForEntity(
 }
 
 std::uint32_t AnimationHost::clipCountForEntity(const atlantis::world::BakedScene& scene,
-                                                const EntityGuid& entityGuid) const noexcept {
-  const MeshAnimationResource* res = resourceForEntity(scene, entityGuid);
+                                                const EntityGuid& entityGuid,
+                                                std::optional<atlantis::world::ecs::EntityId> resolvedEntity) const noexcept {
+  const MeshAnimationResource* res = resourceForEntity(scene, entityGuid, resolvedEntity);
   return res != nullptr ? static_cast<std::uint32_t>(res->clips.clips.size()) : 0u;
 }
 
 std::optional<RuntimeAnimationClipInfo> AnimationHost::clipInfoForEntity(
-    const atlantis::world::BakedScene& scene, const EntityGuid& entityGuid, std::uint32_t clipIndex) const {
-  const MeshAnimationResource* res = resourceForEntity(scene, entityGuid);
+    const atlantis::world::BakedScene& scene, const EntityGuid& entityGuid, std::uint32_t clipIndex,
+    std::optional<atlantis::world::ecs::EntityId> resolvedEntity) const {
+  const MeshAnimationResource* res = resourceForEntity(scene, entityGuid, resolvedEntity);
   if (res == nullptr || clipIndex >= res->clips.clips.size()) return std::nullopt;
   const AnimationClip& clip = res->clips.clips[clipIndex];
   RuntimeAnimationClipInfo info;
@@ -161,11 +178,12 @@ std::optional<RuntimeAnimationClipInfo> AnimationHost::clipInfoForEntity(
 bool AnimationHost::playAnimation(atlantis::world::BakedScene& scene, atlantis::rhi::Device& device,
                                   const atlantis::rhi::VertexInputLayout& vertexLayout,
                                   const EntityGuid& entityGuid, std::string_view clipName,
-                                  bool loop, float speed, float blendDurationSeconds) {
+                                  bool loop, float speed, float blendDurationSeconds,
+                                  std::optional<atlantis::world::ecs::EntityId> resolvedEntity) {
   if (!std::isfinite(speed) || !std::isfinite(blendDurationSeconds) || blendDurationSeconds < 0.0f) return false;
   atlantis::world::ecs::EntityId entity{};
   AssetId meshAsset = 0;
-  const MeshAnimationResource* res = resourceForEntity(scene, entityGuid, &entity, &meshAsset);
+  const MeshAnimationResource* res = resourceForEntity(scene, entityGuid, resolvedEntity, &entity, &meshAsset);
   if (res == nullptr || res->clips.clips.empty()) return false;
 
   std::optional<std::uint32_t> clipIndex;
@@ -216,8 +234,9 @@ bool AnimationHost::playAnimation(atlantis::world::BakedScene& scene, atlantis::
   return true;
 }
 
-bool AnimationHost::stopAnimation(const atlantis::world::BakedScene& scene, const EntityGuid& entityGuid) noexcept {
-  const auto entityOpt = scene.entities.find(entityGuid);
+bool AnimationHost::stopAnimation(const atlantis::world::BakedScene& scene, const EntityGuid& entityGuid,
+                                  std::optional<atlantis::world::ecs::EntityId> resolvedEntity) noexcept {
+  const auto entityOpt = resolvedEntity.has_value() ? resolvedEntity : scene.entities.find(entityGuid);
   if (!entityOpt.has_value()) return false;
   const auto it = animators_.find(*entityOpt);
   if (it == animators_.end()) return false;
@@ -313,8 +332,9 @@ void AnimationHost::evaluateAnimator(atlantis::world::BakedScene& scene, EntityA
 }
 
 std::optional<RuntimeAnimationState> AnimationHost::animationStateForEntity(
-    const atlantis::world::BakedScene& scene, const EntityGuid& entityGuid) const noexcept {
-  const auto entityOpt = scene.entities.find(entityGuid);
+    const atlantis::world::BakedScene& scene, const EntityGuid& entityGuid,
+    std::optional<atlantis::world::ecs::EntityId> resolvedEntity) const noexcept {
+  const auto entityOpt = resolvedEntity.has_value() ? resolvedEntity : scene.entities.find(entityGuid);
   if (!entityOpt.has_value()) return std::nullopt;
   const auto it = animators_.find(*entityOpt);
   if (it == animators_.end()) return std::nullopt;

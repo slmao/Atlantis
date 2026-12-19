@@ -1,0 +1,815 @@
+using System;
+using System.Collections.Generic;
+using Atlantis.Gameplay;
+
+namespace Atlantis.Engine;
+
+public enum AnimationParamKind : byte
+{
+    Bool = 0,
+    Int = 1,
+    Float = 2,
+    Trigger = 3,
+}
+
+public readonly record struct AnimationParamId(int Index, AnimationParamKind Kind);
+
+public readonly record struct AnimationStateId(int Index);
+
+public enum AnimationConditionOp : byte
+{
+    IsTrue = 0,
+    IsFalse = 1,
+    Equals = 2,
+    NotEquals = 3,
+    Greater = 4,
+    Less = 5,
+    GreaterOrEqual = 6,
+    LessOrEqual = 7,
+    Triggered = 8,
+}
+
+public readonly record struct AnimationCondition(
+    AnimationParamId Param,
+    AnimationConditionOp Op,
+    float ThresholdFloat = 0.0f,
+    int ThresholdInt = 0)
+{
+    public static AnimationCondition IsTrue(AnimationParamId p) => new(p, AnimationConditionOp.IsTrue);
+    public static AnimationCondition IsFalse(AnimationParamId p) => new(p, AnimationConditionOp.IsFalse);
+    public static AnimationCondition Triggered(AnimationParamId p) => new(p, AnimationConditionOp.Triggered);
+    public static AnimationCondition EqualsInt(AnimationParamId p, int v) => new(p, AnimationConditionOp.Equals, 0.0f, v);
+    public static AnimationCondition NotEqualsInt(AnimationParamId p, int v) => new(p, AnimationConditionOp.NotEquals, 0.0f, v);
+    public static AnimationCondition Greater(AnimationParamId p, float v) => new(p, AnimationConditionOp.Greater, v, 0);
+    public static AnimationCondition Less(AnimationParamId p, float v) => new(p, AnimationConditionOp.Less, v, 0);
+    public static AnimationCondition GreaterOrEqual(AnimationParamId p, float v) => new(p, AnimationConditionOp.GreaterOrEqual, v, 0);
+    public static AnimationCondition LessOrEqual(AnimationParamId p, float v) => new(p, AnimationConditionOp.LessOrEqual, v, 0);
+}
+
+public readonly record struct AnimationTimelineEventDef(float NormalizedTime, int EventId, int Payload = 0);
+
+public sealed record AnimationStateDef(
+    int Index,
+    string Name,
+    string ClipName,
+    bool Loop,
+    float Speed,
+    IReadOnlyList<AnimationTimelineEventDef> Events);
+
+public sealed record AnimationTransitionDef(
+    int FromStateIndex,
+    int ToStateIndex,
+    float BlendDurationSeconds,
+    bool HasExitTime,
+    float ExitTimeNormalized,
+    int Priority,
+    bool CanTransitionToSelf,
+    IReadOnlyList<AnimationCondition> Conditions);
+
+public readonly record struct AnimationEvent(EntityGuid Entity, int StateIndex, int EventId, int Payload);
+
+public readonly record struct AnimationStateChangedEvent(EntityGuid Entity, int FromStateIndex, int ToStateIndex);
+
+public readonly record struct AnimatorSnapshot(
+    int StateIndex,
+    float NormalizedTime,
+    float StateTimeSeconds,
+    float ClipDurationSeconds,
+    bool IsPlaying);
+
+// Immutable, reflection-free animation state-machine graph reusable across entities (Spec 0232 R1).
+public sealed class AnimationGraph
+{
+    public const int AnyStateIndex = -1;
+
+    internal readonly AnimationParamKind[] ParamKinds;
+    internal readonly int[] DefaultInts;
+    internal readonly float[] DefaultFloats;
+    internal readonly AnimationStateDef[] StateArray;
+    internal readonly AnimationTimelineEventDef[][] StateEvents;
+    internal readonly AnimationTransitionDef[] AnyTransitions;
+    internal readonly AnimationTransitionDef[][] StateTransitions;
+    internal readonly Dictionary<string, AnimationParamId> ParamsByName;
+    internal readonly Dictionary<string, AnimationStateId> StatesByName;
+
+    internal AnimationGraph(
+        int defaultStateIndex,
+        AnimationParamKind[] paramKinds,
+        int[] defaultInts,
+        float[] defaultFloats,
+        AnimationStateDef[] states,
+        AnimationTimelineEventDef[][] stateEvents,
+        AnimationTransitionDef[] anyTransitions,
+        AnimationTransitionDef[][] stateTransitions,
+        Dictionary<string, AnimationParamId> paramsByName,
+        Dictionary<string, AnimationStateId> statesByName)
+    {
+        DefaultStateIndex = defaultStateIndex;
+        ParamKinds = paramKinds;
+        DefaultInts = defaultInts;
+        DefaultFloats = defaultFloats;
+        StateArray = states;
+        StateEvents = stateEvents;
+        AnyTransitions = anyTransitions;
+        StateTransitions = stateTransitions;
+        ParamsByName = paramsByName;
+        StatesByName = statesByName;
+    }
+
+    public int DefaultStateIndex { get; }
+    public int ParameterCount => ParamKinds.Length;
+    public IReadOnlyList<AnimationStateDef> States => StateArray;
+
+    public bool TryGetParameter(string name, out AnimationParamId id) => ParamsByName.TryGetValue(name, out id);
+    public bool TryGetState(string name, out AnimationStateId id) => StatesByName.TryGetValue(name, out id);
+}
+
+// Fail-fast builder producing an immutable AnimationGraph (Spec 0232 R1).
+public sealed class AnimationGraphBuilder
+{
+    private readonly List<(string Name, AnimationParamKind Kind, int DefaultInt, float DefaultFloat)> _params = new();
+    private readonly Dictionary<string, AnimationParamId> _paramsByName = new(StringComparer.Ordinal);
+    private readonly List<(string Name, string ClipName, bool Loop, float Speed, AnimationTimelineEventDef[] Events)> _states = new();
+    private readonly Dictionary<string, AnimationStateId> _statesByName = new(StringComparer.Ordinal);
+    private readonly List<(AnimationTransitionDef Def, int Order)> _transitions = new();
+    private int _defaultState = -1;
+
+    public AnimationParamId AddBool(string name, bool defaultValue = false) =>
+        AddParam(name, AnimationParamKind.Bool, defaultValue ? 1 : 0, 0.0f);
+
+    public AnimationParamId AddInt(string name, int defaultValue = 0) =>
+        AddParam(name, AnimationParamKind.Int, defaultValue, 0.0f);
+
+    public AnimationParamId AddFloat(string name, float defaultValue = 0.0f)
+    {
+        if (!float.IsFinite(defaultValue)) throw new ArgumentOutOfRangeException(nameof(defaultValue));
+        return AddParam(name, AnimationParamKind.Float, 0, defaultValue);
+    }
+
+    public AnimationParamId AddTrigger(string name) =>
+        AddParam(name, AnimationParamKind.Trigger, 0, 0.0f);
+
+    public AnimationStateId AddState(
+        string name,
+        string clipName,
+        bool loop = true,
+        float speed = 1.0f,
+        ReadOnlySpan<AnimationTimelineEventDef> events = default,
+        bool isDefault = false)
+    {
+        if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("State name is required.", nameof(name));
+        if (string.IsNullOrWhiteSpace(clipName)) throw new ArgumentException("Clip name is required.", nameof(clipName));
+        if (!float.IsFinite(speed) || speed < 0.0f) throw new ArgumentOutOfRangeException(nameof(speed));
+        if (_statesByName.ContainsKey(name)) throw new InvalidOperationException($"Duplicate animation state '{name}'.");
+
+        var evArr = new AnimationTimelineEventDef[events.Length];
+        for (int i = 0; i < events.Length; ++i)
+        {
+            float nt = events[i].NormalizedTime;
+            if (!float.IsFinite(nt) || nt < 0.0f || nt > 1.0f)
+                throw new ArgumentOutOfRangeException(nameof(events), "Event NormalizedTime must be in [0, 1].");
+            evArr[i] = events[i];
+        }
+        Array.Sort(evArr, static (a, b) => a.NormalizedTime.CompareTo(b.NormalizedTime));
+
+        int idx = _states.Count;
+        _states.Add((name, clipName, loop, speed, evArr));
+        var id = new AnimationStateId(idx);
+        _statesByName[name] = id;
+        if (isDefault || _defaultState < 0) _defaultState = idx;
+        return id;
+    }
+
+    public AnimationGraphBuilder AddTransition(
+        AnimationStateId fromState,
+        AnimationStateId toState,
+        float blendDurationSeconds = 0.0f,
+        bool hasExitTime = false,
+        float exitTimeNormalized = 1.0f,
+        int priority = 0,
+        bool canTransitionToSelf = false,
+        params AnimationCondition[] conditions)
+    {
+        return AddTransitionCore(fromState.Index, toState.Index, blendDurationSeconds, hasExitTime, exitTimeNormalized,
+            priority, canTransitionToSelf, conditions);
+    }
+
+    public AnimationGraphBuilder AddAnyStateTransition(
+        AnimationStateId toState,
+        float blendDurationSeconds = 0.0f,
+        int priority = 0,
+        bool canTransitionToSelf = false,
+        params AnimationCondition[] conditions)
+    {
+        return AddTransitionCore(AnimationGraph.AnyStateIndex, toState.Index, blendDurationSeconds, false, 1.0f,
+            priority, canTransitionToSelf, conditions);
+    }
+
+    public AnimationGraph Build()
+    {
+        if (_states.Count == 0)
+            throw new InvalidOperationException("AnimationGraph must contain at least one state.");
+
+        int pCount = _params.Count;
+        var paramKinds = new AnimationParamKind[pCount];
+        var defaultInts = new int[pCount];
+        var defaultFloats = new float[pCount];
+        for (int i = 0; i < pCount; ++i)
+        {
+            paramKinds[i] = _params[i].Kind;
+            defaultInts[i] = _params[i].DefaultInt;
+            defaultFloats[i] = _params[i].DefaultFloat;
+        }
+
+        int sCount = _states.Count;
+        var stateDefs = new AnimationStateDef[sCount];
+        var stateEvents = new AnimationTimelineEventDef[sCount][];
+        for (int i = 0; i < sCount; ++i)
+        {
+            var s = _states[i];
+            stateDefs[i] = new AnimationStateDef(i, s.Name, s.ClipName, s.Loop, s.Speed, s.Events);
+            stateEvents[i] = s.Events;
+        }
+
+        var anyList = new List<(AnimationTransitionDef Def, int Order)>();
+        var perStateLists = new List<(AnimationTransitionDef Def, int Order)>[sCount];
+        for (int i = 0; i < sCount; ++i) perStateLists[i] = new List<(AnimationTransitionDef, int)>();
+
+        for (int i = 0; i < _transitions.Count; ++i)
+        {
+            var t = _transitions[i];
+            if (t.Def.ToStateIndex < 0 || t.Def.ToStateIndex >= sCount)
+                throw new InvalidOperationException($"Transition target state index {t.Def.ToStateIndex} out of range.");
+            if (t.Def.FromStateIndex != AnimationGraph.AnyStateIndex &&
+                (t.Def.FromStateIndex < 0 || t.Def.FromStateIndex >= sCount))
+                throw new InvalidOperationException($"Transition source state index {t.Def.FromStateIndex} out of range.");
+
+            for (int c = 0; c < t.Def.Conditions.Count; ++c)
+                ValidateCondition(t.Def.Conditions[c], paramKinds);
+
+            if (t.Def.FromStateIndex == AnimationGraph.AnyStateIndex) anyList.Add(t);
+            else perStateLists[t.Def.FromStateIndex].Add(t);
+        }
+
+        static int CompareTrans((AnimationTransitionDef Def, int Order) a, (AnimationTransitionDef Def, int Order) b)
+        {
+            int c = a.Def.Priority.CompareTo(b.Def.Priority);
+            return c != 0 ? c : a.Order.CompareTo(b.Order);
+        }
+
+        anyList.Sort(CompareTrans);
+        var anyArr = new AnimationTransitionDef[anyList.Count];
+        for (int i = 0; i < anyList.Count; ++i) anyArr[i] = anyList[i].Def;
+
+        var stateTrans = new AnimationTransitionDef[sCount][];
+        for (int s = 0; s < sCount; ++s)
+        {
+            perStateLists[s].Sort(CompareTrans);
+            var arr = new AnimationTransitionDef[perStateLists[s].Count];
+            for (int j = 0; j < arr.Length; ++j) arr[j] = perStateLists[s][j].Def;
+            stateTrans[s] = arr;
+        }
+
+        return new AnimationGraph(
+            _defaultState,
+            paramKinds,
+            defaultInts,
+            defaultFloats,
+            stateDefs,
+            stateEvents,
+            anyArr,
+            stateTrans,
+            new Dictionary<string, AnimationParamId>(_paramsByName, StringComparer.Ordinal),
+            new Dictionary<string, AnimationStateId>(_statesByName, StringComparer.Ordinal));
+    }
+
+    private AnimationParamId AddParam(string name, AnimationParamKind kind, int defInt, float defFloat)
+    {
+        if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("Parameter name is required.", nameof(name));
+        if (_paramsByName.ContainsKey(name)) throw new InvalidOperationException($"Duplicate animation parameter '{name}'.");
+        var id = new AnimationParamId(_params.Count, kind);
+        _params.Add((name, kind, defInt, defFloat));
+        _paramsByName[name] = id;
+        return id;
+    }
+
+    private AnimationGraphBuilder AddTransitionCore(
+        int fromState,
+        int toState,
+        float blendDurationSeconds,
+        bool hasExitTime,
+        float exitTimeNormalized,
+        int priority,
+        bool canTransitionToSelf,
+        AnimationCondition[]? conditions)
+    {
+        if (!float.IsFinite(blendDurationSeconds) || blendDurationSeconds < 0.0f)
+            throw new ArgumentOutOfRangeException(nameof(blendDurationSeconds));
+        if (!float.IsFinite(exitTimeNormalized) || exitTimeNormalized < 0.0f || exitTimeNormalized > 1.0f)
+            throw new ArgumentOutOfRangeException(nameof(exitTimeNormalized));
+        AnimationCondition[] condArr = conditions is { Length: > 0 } ? (AnimationCondition[])conditions.Clone() : Array.Empty<AnimationCondition>();
+        var def = new AnimationTransitionDef(
+            fromState, toState, blendDurationSeconds, hasExitTime, exitTimeNormalized, priority, canTransitionToSelf, condArr);
+        _transitions.Add((def, _transitions.Count));
+        return this;
+    }
+
+    private static void ValidateCondition(in AnimationCondition cond, AnimationParamKind[] paramKinds)
+    {
+        if ((uint)cond.Param.Index >= (uint)paramKinds.Length)
+            throw new InvalidOperationException($"Animation condition references unknown parameter index {cond.Param.Index}.");
+        AnimationParamKind actual = paramKinds[cond.Param.Index];
+        if (actual != cond.Param.Kind)
+            throw new InvalidOperationException($"Animation condition parameter kind mismatch ({cond.Param.Kind} vs {actual}).");
+        bool ok = actual switch
+        {
+            AnimationParamKind.Bool => cond.Op is AnimationConditionOp.IsTrue or AnimationConditionOp.IsFalse,
+            AnimationParamKind.Trigger => cond.Op == AnimationConditionOp.Triggered,
+            AnimationParamKind.Int => cond.Op is AnimationConditionOp.Equals or AnimationConditionOp.NotEquals
+                or AnimationConditionOp.Greater or AnimationConditionOp.Less
+                or AnimationConditionOp.GreaterOrEqual or AnimationConditionOp.LessOrEqual,
+            AnimationParamKind.Float => cond.Op is AnimationConditionOp.Greater or AnimationConditionOp.Less
+                or AnimationConditionOp.GreaterOrEqual or AnimationConditionOp.LessOrEqual,
+            _ => false,
+        };
+        if (!ok)
+            throw new InvalidOperationException($"Operator {cond.Op} is incompatible with parameter kind {actual}.");
+        if (actual == AnimationParamKind.Float && !float.IsFinite(cond.ThresholdFloat))
+            throw new InvalidOperationException("Float condition threshold must be finite.");
+    }
+}
+
+// Batched zero-alloc host driving per-entity AnimationGraphs over IAnimationView and EventBus (Spec 0232 R1).
+public sealed class AnimatorHost
+{
+    private sealed class AnimatorInstance
+    {
+        public readonly EntityGuid Entity;
+        public readonly AnimationGraph Graph;
+        public readonly int[] IntParams;
+        public readonly float[] FloatParams;
+        public readonly float[] ClipDurations;
+        public int CurrentState;
+        public float StateTimeSeconds;
+        public bool Started;
+        public bool Playing;
+        public bool ClipDurationsLoaded;
+        public int ForcedState = -1;
+        public float ForcedBlend;
+
+        public AnimatorInstance(EntityGuid entity, AnimationGraph graph)
+        {
+            Entity = entity;
+            Graph = graph;
+            int n = graph.ParameterCount;
+            IntParams = new int[n];
+            FloatParams = new float[n];
+            if (n > 0)
+            {
+                Array.Copy(graph.DefaultInts, IntParams, n);
+                Array.Copy(graph.DefaultFloats, FloatParams, n);
+            }
+            ClipDurations = new float[graph.StateArray.Length];
+            CurrentState = graph.DefaultStateIndex;
+        }
+    }
+
+    private readonly List<AnimatorInstance> _entries = new(16);
+    private readonly Dictionary<EntityGuid, int> _indexByEntity = new(16);
+    private EntityGuid[] _queryGuids = new EntityGuid[16];
+    private byte[] _queryFlags = new byte[16];
+
+    public int Count => _entries.Count;
+
+    public void Attach(EntityGuid entity, AnimationGraph graph)
+    {
+        if (entity.IsNil) throw new ArgumentException("Entity GUID must not be nil.", nameof(entity));
+        if (graph is null) throw new ArgumentNullException(nameof(graph));
+        if (_indexByEntity.ContainsKey(entity))
+            throw new InvalidOperationException($"Entity {entity} already has an animator attached.");
+        _indexByEntity[entity] = _entries.Count;
+        _entries.Add(new AnimatorInstance(entity, graph));
+    }
+
+    public bool Detach(EntityGuid entity)
+    {
+        if (!_indexByEntity.TryGetValue(entity, out int idx)) return false;
+        RemoveAtSwap(idx);
+        return true;
+    }
+
+    public void SetBool(EntityGuid entity, AnimationParamId param, bool value)
+    {
+        AnimatorInstance inst = RequireInstance(entity);
+        RequireParamKind(inst.Graph, param, AnimationParamKind.Bool);
+        inst.IntParams[param.Index] = value ? 1 : 0;
+    }
+
+    public void SetBool(EntityGuid entity, string name, bool value) =>
+        SetBool(entity, RequireParamByName(entity, name, AnimationParamKind.Bool), value);
+
+    public bool GetBool(EntityGuid entity, AnimationParamId param)
+    {
+        AnimatorInstance inst = RequireInstance(entity);
+        RequireParamKind(inst.Graph, param, AnimationParamKind.Bool);
+        return inst.IntParams[param.Index] != 0;
+    }
+
+    public void SetInt(EntityGuid entity, AnimationParamId param, int value)
+    {
+        AnimatorInstance inst = RequireInstance(entity);
+        RequireParamKind(inst.Graph, param, AnimationParamKind.Int);
+        inst.IntParams[param.Index] = value;
+    }
+
+    public void SetInt(EntityGuid entity, string name, int value) =>
+        SetInt(entity, RequireParamByName(entity, name, AnimationParamKind.Int), value);
+
+    public int GetInt(EntityGuid entity, AnimationParamId param)
+    {
+        AnimatorInstance inst = RequireInstance(entity);
+        RequireParamKind(inst.Graph, param, AnimationParamKind.Int);
+        return inst.IntParams[param.Index];
+    }
+
+    public void SetFloat(EntityGuid entity, AnimationParamId param, float value)
+    {
+        if (!float.IsFinite(value)) throw new ArgumentOutOfRangeException(nameof(value));
+        AnimatorInstance inst = RequireInstance(entity);
+        RequireParamKind(inst.Graph, param, AnimationParamKind.Float);
+        inst.FloatParams[param.Index] = value;
+    }
+
+    public void SetFloat(EntityGuid entity, string name, float value) =>
+        SetFloat(entity, RequireParamByName(entity, name, AnimationParamKind.Float), value);
+
+    public float GetFloat(EntityGuid entity, AnimationParamId param)
+    {
+        AnimatorInstance inst = RequireInstance(entity);
+        RequireParamKind(inst.Graph, param, AnimationParamKind.Float);
+        return inst.FloatParams[param.Index];
+    }
+
+    public void SetTrigger(EntityGuid entity, AnimationParamId param)
+    {
+        AnimatorInstance inst = RequireInstance(entity);
+        RequireParamKind(inst.Graph, param, AnimationParamKind.Trigger);
+        inst.IntParams[param.Index] = 1;
+    }
+
+    public void SetTrigger(EntityGuid entity, string name) =>
+        SetTrigger(entity, RequireParamByName(entity, name, AnimationParamKind.Trigger));
+
+    public void ResetTrigger(EntityGuid entity, AnimationParamId param)
+    {
+        AnimatorInstance inst = RequireInstance(entity);
+        RequireParamKind(inst.Graph, param, AnimationParamKind.Trigger);
+        inst.IntParams[param.Index] = 0;
+    }
+
+    public void ForceState(EntityGuid entity, AnimationStateId state, float blendDurationSeconds = 0.0f)
+    {
+        if (!float.IsFinite(blendDurationSeconds) || blendDurationSeconds < 0.0f)
+            throw new ArgumentOutOfRangeException(nameof(blendDurationSeconds));
+        AnimatorInstance inst = RequireInstance(entity);
+        if ((uint)state.Index >= (uint)inst.Graph.StateArray.Length)
+            throw new ArgumentOutOfRangeException(nameof(state));
+        inst.ForcedState = state.Index;
+        inst.ForcedBlend = blendDurationSeconds;
+    }
+
+    public bool TryGetState(EntityGuid entity, out AnimatorSnapshot snapshot)
+    {
+        if (!_indexByEntity.TryGetValue(entity, out int idx))
+        {
+            snapshot = default;
+            return false;
+        }
+        AnimatorInstance inst = _entries[idx];
+        float dur = inst.ClipDurations[inst.CurrentState];
+        float norm = dur > 0.0f ? Math.Clamp(inst.StateTimeSeconds / dur, 0.0f, 1.0f) : 0.0f;
+        snapshot = new AnimatorSnapshot(inst.CurrentState, norm, inst.StateTimeSeconds, dur, inst.Playing);
+        return true;
+    }
+
+    public void Step(IGameContext context, float fixedDeltaTime)
+    {
+        int count = _entries.Count;
+        if (count == 0) return;
+
+        if (_queryGuids.Length < count)
+        {
+            int next = 16;
+            while (next < count) next *= 2;
+            _queryGuids = new EntityGuid[next];
+            _queryFlags = new byte[next];
+        }
+        for (int i = 0; i < count; ++i) _queryGuids[i] = _entries[i].Entity;
+        context.World.GetEntityStates(_queryGuids.AsSpan(0, count), _queryFlags.AsSpan(0, count), Span<TransformData>.Empty);
+
+        // Process in reverse when compacting dead entities; iterate forward first to keep deterministic event order.
+        bool anyDead = false;
+        for (int i = 0; i < count; ++i)
+        {
+            byte flags = _queryFlags[i];
+            if ((flags & EntityStateFlags.Exists) == 0)
+            {
+                anyDead = true;
+                continue;
+            }
+            if ((flags & EntityStateFlags.Active) == 0) continue;
+            StepInstance(_entries[i], context, fixedDeltaTime);
+        }
+
+        if (anyDead)
+        {
+            for (int i = count - 1; i >= 0; --i)
+            {
+                if ((_queryFlags[i] & EntityStateFlags.Exists) == 0) RemoveAtSwap(i);
+            }
+        }
+    }
+
+    public void ResetForSceneTransition() => ClearAll();
+    public void Shutdown() => ClearAll();
+
+    private void ClearAll()
+    {
+        _entries.Clear();
+        _indexByEntity.Clear();
+    }
+
+    private void StepInstance(AnimatorInstance inst, IGameContext context, float dt)
+    {
+        AnimationGraph graph = inst.Graph;
+        if (!inst.ClipDurationsLoaded)
+        {
+            CacheClipDurations(inst, context.Animations);
+            inst.ClipDurationsLoaded = true;
+        }
+
+        if (!inst.Started)
+        {
+            int initial = inst.ForcedState >= 0 ? inst.ForcedState : inst.CurrentState;
+            inst.ForcedState = -1;
+            inst.Started = true;
+            EnterState(inst, context, fromState: -1, toState: initial, blendDuration: 0.0f);
+            AdvanceClockAndEmitEvents(inst, context, dt);
+            return;
+        }
+
+        if (inst.ForcedState >= 0)
+        {
+            int target = inst.ForcedState;
+            float blend = inst.ForcedBlend;
+            inst.ForcedState = -1;
+            int prev = inst.CurrentState;
+            EnterState(inst, context, prev, target, blend);
+            AdvanceClockAndEmitEvents(inst, context, dt);
+            return;
+        }
+
+        AnimationStateDef curDef = graph.StateArray[inst.CurrentState];
+        float curDur = inst.ClipDurations[inst.CurrentState];
+        float curNorm = curDur > 0.0f ? Math.Clamp(inst.StateTimeSeconds / curDur, 0.0f, 1.0f) : 1.0f;
+
+        // Evaluate AnyState transitions first, then current-state transitions (at most 1 transition/tick).
+        AnimationTransitionDef? chosen = FindMatchingTransition(inst, graph.AnyTransitions, curNorm);
+        if (chosen is null)
+            chosen = FindMatchingTransition(inst, graph.StateTransitions[inst.CurrentState], curNorm);
+
+        if (chosen is not null)
+        {
+            ConsumeTriggers(inst, chosen);
+            int prev = inst.CurrentState;
+            EnterState(inst, context, prev, chosen.ToStateIndex, chosen.BlendDurationSeconds);
+            AdvanceClockAndEmitEvents(inst, context, dt);
+            return;
+        }
+
+        AdvanceClockAndEmitEvents(inst, context, dt);
+    }
+
+    private static void CacheClipDurations(AnimatorInstance inst, IAnimationView anims)
+    {
+        AnimationStateDef[] states = inst.Graph.StateArray;
+        uint clipCount = anims.GetClipCount(inst.Entity);
+        for (int s = 0; s < states.Length; ++s) inst.ClipDurations[s] = 1.0f;
+        for (uint c = 0; c < clipCount; ++c)
+        {
+            AnimationClipInfo info = anims.GetClipInfo(inst.Entity, c);
+            for (int s = 0; s < states.Length; ++s)
+            {
+                if (string.Equals(states[s].ClipName, info.Name, StringComparison.Ordinal))
+                    inst.ClipDurations[s] = info.DurationSeconds > 0.0f ? info.DurationSeconds : 1.0f;
+            }
+        }
+    }
+
+    private static void EnterState(AnimatorInstance inst, IGameContext context, int fromState, int toState, float blendDuration)
+    {
+        inst.CurrentState = toState;
+        inst.StateTimeSeconds = 0.0f;
+        inst.Playing = true;
+        AnimationStateDef state = inst.Graph.StateArray[toState];
+        context.Animations.Play(inst.Entity, state.ClipName, state.Loop, state.Speed, blendDuration);
+        if (fromState >= 0)
+        {
+            var changed = new AnimationStateChangedEvent(inst.Entity, fromState, toState);
+            context.Events.Publish(in changed);
+        }
+        EmitEventsInRange(inst, context, toState, minInclusive: 0.0f, maxInclusive: 0.0f, includeMin: true);
+    }
+
+    private static void AdvanceClockAndEmitEvents(AnimatorInstance inst, IGameContext context, float dt)
+    {
+        if (!inst.Playing || dt <= 0.0f) return;
+        AnimationStateDef state = inst.Graph.StateArray[inst.CurrentState];
+        float dur = inst.ClipDurations[inst.CurrentState];
+        if (dur <= 0.0f || state.Speed <= 0.0f) return;
+
+        float prevTime = inst.StateTimeSeconds;
+        float prevNorm = Math.Clamp(prevTime / dur, 0.0f, 1.0f);
+        float nextTime = prevTime + dt * state.Speed;
+
+        if (state.Loop)
+        {
+            if (nextTime < dur)
+            {
+                inst.StateTimeSeconds = nextTime;
+                float currNorm = Math.Clamp(nextTime / dur, 0.0f, 1.0f);
+                EmitEventsInRange(inst, context, inst.CurrentState, prevNorm, currNorm, includeMin: false);
+            }
+            else
+            {
+                // Crossed end of loop: fire remaining tail (prevNorm, 1.0], wrap, then fire [0.0, currNorm].
+                EmitEventsInRange(inst, context, inst.CurrentState, prevNorm, 1.0f, includeMin: false);
+                float wrapped = nextTime % dur;
+                if (wrapped < 0.0f) wrapped += dur;
+                inst.StateTimeSeconds = wrapped;
+                float currNorm = Math.Clamp(wrapped / dur, 0.0f, 1.0f);
+                EmitEventsInRange(inst, context, inst.CurrentState, 0.0f, currNorm, includeMin: true);
+            }
+        }
+        else
+        {
+            if (nextTime >= dur)
+            {
+                inst.StateTimeSeconds = dur;
+                inst.Playing = false;
+                EmitEventsInRange(inst, context, inst.CurrentState, prevNorm, 1.0f, includeMin: false);
+            }
+            else
+            {
+                inst.StateTimeSeconds = nextTime;
+                float currNorm = Math.Clamp(nextTime / dur, 0.0f, 1.0f);
+                EmitEventsInRange(inst, context, inst.CurrentState, prevNorm, currNorm, includeMin: false);
+            }
+        }
+    }
+
+    private static void EmitEventsInRange(
+        AnimatorInstance inst, IGameContext context, int stateIndex, float minInclusive, float maxInclusive, bool includeMin)
+    {
+        AnimationTimelineEventDef[] events = inst.Graph.StateEvents[stateIndex];
+        for (int i = 0; i < events.Length; ++i)
+        {
+            float nt = events[i].NormalizedTime;
+            bool afterMin = includeMin ? nt >= minInclusive : nt > minInclusive;
+            if (afterMin && nt <= maxInclusive)
+            {
+                var ev = new AnimationEvent(inst.Entity, stateIndex, events[i].EventId, events[i].Payload);
+                context.Events.Publish(in ev);
+            }
+        }
+    }
+
+    private static AnimationTransitionDef? FindMatchingTransition(
+        AnimatorInstance inst, AnimationTransitionDef[] candidates, float currentNormalizedTime)
+    {
+        for (int i = 0; i < candidates.Length; ++i)
+        {
+            AnimationTransitionDef t = candidates[i];
+            if (!t.CanTransitionToSelf && t.ToStateIndex == inst.CurrentState) continue;
+            if (t.HasExitTime && currentNormalizedTime < t.ExitTimeNormalized) continue;
+            if (AreConditionsMet(inst, t)) return t;
+        }
+        return null;
+    }
+
+    private static bool AreConditionsMet(AnimatorInstance inst, AnimationTransitionDef t)
+    {
+        IReadOnlyList<AnimationCondition> conds = t.Conditions;
+        for (int i = 0; i < conds.Count; ++i)
+        {
+            AnimationCondition c = conds[i];
+            int idx = c.Param.Index;
+            bool ok = c.Param.Kind switch
+            {
+                AnimationParamKind.Bool => c.Op == AnimationConditionOp.IsTrue ? inst.IntParams[idx] != 0 : inst.IntParams[idx] == 0,
+                AnimationParamKind.Trigger => inst.IntParams[idx] != 0,
+                AnimationParamKind.Int => EvalInt(inst.IntParams[idx], c.Op, c.ThresholdInt),
+                AnimationParamKind.Float => EvalFloat(inst.FloatParams[idx], c.Op, c.ThresholdFloat),
+                _ => false,
+            };
+            if (!ok) return false;
+        }
+        return true;
+    }
+
+    private static bool EvalInt(int v, AnimationConditionOp op, int threshold) => op switch
+    {
+        AnimationConditionOp.Equals => v == threshold,
+        AnimationConditionOp.NotEquals => v != threshold,
+        AnimationConditionOp.Greater => v > threshold,
+        AnimationConditionOp.Less => v < threshold,
+        AnimationConditionOp.GreaterOrEqual => v >= threshold,
+        AnimationConditionOp.LessOrEqual => v <= threshold,
+        _ => false,
+    };
+
+    private static bool EvalFloat(float v, AnimationConditionOp op, float threshold) => op switch
+    {
+        AnimationConditionOp.Greater => v > threshold,
+        AnimationConditionOp.Less => v < threshold,
+        AnimationConditionOp.GreaterOrEqual => v >= threshold,
+        AnimationConditionOp.LessOrEqual => v <= threshold,
+        _ => false,
+    };
+
+    private static void ConsumeTriggers(AnimatorInstance inst, AnimationTransitionDef t)
+    {
+        IReadOnlyList<AnimationCondition> conds = t.Conditions;
+        for (int i = 0; i < conds.Count; ++i)
+        {
+            if (conds[i].Param.Kind == AnimationParamKind.Trigger)
+                inst.IntParams[conds[i].Param.Index] = 0;
+        }
+    }
+
+    private AnimatorInstance RequireInstance(EntityGuid entity)
+    {
+        if (!_indexByEntity.TryGetValue(entity, out int idx))
+            throw new KeyNotFoundException($"No animator attached to entity {entity}.");
+        return _entries[idx];
+    }
+
+    private AnimationParamId RequireParamByName(EntityGuid entity, string name, AnimationParamKind expected)
+    {
+        AnimatorInstance inst = RequireInstance(entity);
+        if (!inst.Graph.TryGetParameter(name, out AnimationParamId id))
+            throw new KeyNotFoundException($"Animation parameter '{name}' not found.");
+        RequireParamKind(inst.Graph, id, expected);
+        return id;
+    }
+
+    private static void RequireParamKind(AnimationGraph graph, AnimationParamId param, AnimationParamKind expected)
+    {
+        if ((uint)param.Index >= (uint)graph.ParamKinds.Length || graph.ParamKinds[param.Index] != expected || param.Kind != expected)
+            throw new ArgumentException($"Invalid parameter {param} for expected kind {expected}.");
+    }
+
+    private void RemoveAtSwap(int idx)
+    {
+        int last = _entries.Count - 1;
+        EntityGuid removed = _entries[idx].Entity;
+        if (idx != last)
+        {
+            AnimatorInstance moved = _entries[last];
+            _entries[idx] = moved;
+            _indexByEntity[moved.Entity] = idx;
+        }
+        _entries.RemoveAt(last);
+        _indexByEntity.Remove(removed);
+    }
+}
+
+internal sealed class AnimatorSystem : IGameSystem
+{
+    private readonly AnimatorHost _host;
+    private readonly bool _stepAnimationView;
+
+    public AnimatorSystem(AnimatorHost host, int order, bool stepAnimationView)
+    {
+        _host = host;
+        Order = order;
+        _stepAnimationView = stepAnimationView;
+    }
+
+    public string Name => "Atlantis.Animator";
+    public SystemPhase Phase => SystemPhase.FixedPostPhysics;
+    public int Order { get; }
+
+    public void ConfigureAccess(SystemAccessBuilder access) =>
+        access.ReadWorld().PublishEvent<AnimationEvent>().PublishEvent<AnimationStateChangedEvent>();
+
+    public void OnSceneLoaded(IGameContext context, SceneTransitionInfo transition) => _host.ResetForSceneTransition();
+
+    public void OnTick(IGameContext context, float deltaTime)
+    {
+        _host.Step(context, deltaTime);
+        if (_stepAnimationView) context.Animations.Step(deltaTime);
+    }
+
+    public void OnShutdown(IGameContext context) => _host.Shutdown();
+}

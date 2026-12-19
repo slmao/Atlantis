@@ -30,6 +30,7 @@
 #include <atlantis/rhi/texture.h>
 #include <atlantis/rhi/types.h>
 #include <atlantis/runtime/animation_host.h>
+#include <atlantis/runtime/async_asset_loader.h>
 #include <atlantis/runtime/audio_host.h>
 #include <atlantis/runtime/bootstrap_config.h>
 #include <atlantis/runtime/hud_host.h>
@@ -434,6 +435,16 @@ class RuntimeApplication {
   void stepAnimations(float deltaSeconds);
   [[nodiscard]] std::optional<RuntimeAnimationState> animationState(
       const atlantis::asset_system::EntityGuid& entityGuid) const noexcept;
+
+  // Two-stage async asset loading, budgeted frame-thread commit, cancel & ref-counted release (Spec 0232 R2).
+  [[nodiscard]] atlantis::Result<std::uint64_t, EntityLifecycleError> beginAsyncAssetLoad(
+      const atlantis::asset_system::AssetGuid& assetGuid, AsyncAssetKind kind, bool cancelOnSceneSwitch);
+  [[nodiscard]] std::uint32_t pumpAsyncAssetLoads(std::uint32_t maxCommits);
+  [[nodiscard]] AsyncAssetLoadStatus asyncAssetLoadStatus(std::uint64_t requestId) const noexcept;
+  [[nodiscard]] bool cancelAsyncAssetLoad(std::uint64_t requestId);
+  [[nodiscard]] bool releaseAsyncAsset(std::uint64_t requestId);
+  [[nodiscard]] bool isAssetResident(const atlantis::asset_system::AssetGuid& assetGuid,
+                                     AsyncAssetKind kind) const noexcept;
 
   // 2D HUD overlay and Windows SFX/BGM audio controls (Spec 0213 R1-R2).
   void setHudCommands(std::vector<HudCommand> commands);
@@ -906,6 +917,29 @@ class RuntimeApplication {
   bool closeRequested_ = false;
   PlatformEventCallback platformEventObserver_ = nullptr;
   void* platformEventUserData_ = nullptr;
+  struct AsyncAssetRequestRecord {
+    AsyncAssetKind kind = AsyncAssetKind::Mesh;
+    atlantis::asset_system::AssetGuid guid{};
+    std::uint64_t sceneGeneration = 0;
+    bool cancelOnSceneSwitch = true;
+    AsyncAssetLoadStatus status = AsyncAssetLoadStatus::Pending;
+    std::vector<atlantis::asset_system::AssetId> pinnedMeshes;
+    std::vector<atlantis::asset_system::AssetId> pinnedMaterials;
+    std::vector<atlantis::asset_system::AssetId> pinnedTextures;
+  };
+  [[nodiscard]] bool commitDecodedMesh(DecodedMeshPayload& payload, AsyncAssetRequestRecord& rec);
+  void commitDecodedMaterial(DecodedMaterialPayload& payload, AsyncAssetRequestRecord& rec);
+  void pinMaterialTextures(const atlantis::asset_system::MaterialAssetData& mat, AsyncAssetRequestRecord& rec);
+  void releaseAsyncPinsAndEvictUnused(AsyncAssetRequestRecord& rec);
+  void cancelSceneScopedAsyncLoadsOnSwap();
+  std::unique_ptr<AsyncAssetLoader> asyncAssetLoader_;
+  std::uint64_t nextAsyncRequestId_ = 1;
+  std::unordered_map<std::uint64_t, AsyncAssetRequestRecord> asyncRequests_;
+  std::unordered_map<atlantis::asset_system::AssetId, std::uint32_t> dynamicMeshPins_;
+  std::unordered_map<atlantis::asset_system::AssetId, std::uint32_t> dynamicMaterialPins_;
+  std::unordered_map<atlantis::asset_system::AssetId, std::uint32_t> dynamicTexturePins_;
+  std::unordered_map<atlantis::asset_system::AssetId, atlantis::asset_system::ValidatedSceneData> preloadedScenes_;
+
   std::optional<atlantis::rhi::Format> lastSeenFormat_;
   std::optional<atlantis::platform::NativeWindowHandle> windowHandle_;  // Spec 0064 / ADR-0126 D3
 };
