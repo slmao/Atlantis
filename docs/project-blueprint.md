@@ -148,9 +148,11 @@ flowchart TD
 
 19. **[Spec 0227](specs/0227-m5-batched-native-boundary-and-streaming-sidecar.md) (M5-1, Merged)** — O(1) `RuntimeWorldAccess` hash index & owner direct bulk transforms (`live_batch_transform_10k` `166.1 -> 1.25 ms/f`), additive C ABI v1.6 FIFO lifecycle batch (`live_spawn_destroy_1k` `1,923 -> 0.94 ms/f`) & batched `get_entity_states` (`TimedRacing` `boundaryMs` `21.6 -> 5.18 ms`), and single-pass streaming `Utf8JsonReader` sidecar decoding (`scene_components_10k` `186.6 ms / 114.6 MB -> 27.4 ms / 16.3 MB`, `0` GCs).
 
-20. **[Spec 0229](specs/0229-m5-queries-system-scheduler-and-event-bus.md) (M5-2, Implementing)** — Pure-managed integer-slot sparse-set `ComponentStore` with zero-alloc `Query<T1..T4>` / `.Without<T>` (`headless_multicomp_query_100k` `11.80 -> 0.248 ms/f`, `0 B`), deterministic serial `IGameSystem` / `SystemScheduler` / `SystemGameModule`, and host-owned zero-alloc `IEventBus` (`IGameContext.Events`, `0 B/tick`) with zero C++/C ABI changes.
+20. **[Spec 0229](specs/0229-m5-queries-system-scheduler-and-event-bus.md) (M5-2, Merged)** — Pure-managed integer-slot sparse-set `ComponentStore` with zero-alloc `Query<T1..T4>` / `.Without<T>` (`headless_multicomp_query_100k` `11.80 -> 0.248 ms/f`, `0 B`), deterministic serial `IGameSystem` / `SystemScheduler` / `SystemGameModule`, and host-owned zero-alloc `IEventBus` (`IGameContext.Events`, `0 B/tick`) with zero C++/C ABI changes.
 
-Next up for **M5**: M5-3 (`EntityBehaviour` & Gameplay Profiler) → M5-4 (Animation State Machine & Async Asset Loading) → M5-5 (SDK polish & Phase 02 readiness) → M5-6 (Android C# Host & APK).
+21. **[Spec 0231](specs/0231-m5-entity-behaviour-and-gameplay-profiler.md) (M5-3, Proposed)** — Reflection-free `EntityBehaviour` + batched `BehaviourHost` layered over `SystemScheduler` (`GetEntityStates` 1 call/tick, deterministic teardown) and opt-in zero-alloc per-system `GameplayProfiler` emitting `atlantis.gameplay_profile/1` with slow-frame hotspot attribution (zero C++/C ABI changes).
+
+Next up for **M5**: [Spec 0231](specs/0231-m5-entity-behaviour-and-gameplay-profiler.md) (M5-3) → M5-4 (Animation State Machine & Async Asset Loading) → M5-5 (SDK polish & Phase 02 readiness) → M5-6 (Android C# Host & APK).
 
 ---
 
