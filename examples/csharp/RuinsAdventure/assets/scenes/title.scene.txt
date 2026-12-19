@@ -1,0 +1,8 @@
+atlantis_scene_source_version: 7
+node_count: 5
+active_camera: 5
+node: node_id=1 guid=21600000-0000-4000-8000-000000000010 parent=none position=0.0 -0.5 0.0 rotation=0.0 0.0 0.0 scale=12.0 1.0 6.0 mesh=21600000-0000-4000-8000-000000000003
+node: node_id=2 guid=21600000-0000-4000-8000-000000000011 parent=none position=-3.5 1.5 -1.5 rotation=0.0 0.0 0.0 scale=1.0 4.0 1.0 mesh=21600000-0000-4000-8000-000000000003
+node: node_id=3 guid=21600000-0000-4000-8000-000000000012 parent=none position=3.5 1.5 -1.5 rotation=0.0 0.0 0.0 scale=1.0 4.0 1.0 mesh=21600000-0000-4000-8000-000000000003
+node: node_id=4 guid=21600000-0000-4000-8000-000000000013 parent=none position=0.0 0.0 0.0 rotation=-0.65 2.4 0.0 scale=1.0 1.0 1.0 light=directional color=1.0 0.96 0.9 intensity=3.0
+node: node_id=5 guid=21600000-0000-4000-8000-000000000014 parent=none position=0.0 2.2 8.5 rotation=-0.18 0.0 0.0 scale=1.0 1.0 1.0 camera_fov_y=1.04719758 camera_near_z=0.1 camera_far_z=100.0

@@ -134,6 +134,17 @@ public static class GameHost
         long managedUpdateTicks = 0;
         long nativeFrameTicks = 0;
         long loopAllocatedBytes = 0;
+        var frameHistogram = new FrameTimeHistogram();
+        double preLoopProcessAgeMs = 0.0;
+        try
+        {
+            using Process proc = Process.GetCurrentProcess();
+            preLoopProcessAgeMs = Math.Max(0.0, (DateTime.UtcNow - proc.StartTime.ToUniversalTime()).TotalMilliseconds);
+        }
+        catch { }
+        long preLoopAnchorTimestamp = Stopwatch.GetTimestamp();
+        double startupMs = 0.0;
+        bool startupRecorded = false;
 
         try
         {
@@ -158,10 +169,12 @@ public static class GameHost
             long allocBeforeLoop = GC.GetTotalAllocatedBytes(false);
             long previousTimestamp = Stopwatch.GetTimestamp();
             double invFreq = 1.0 / Stopwatch.Frequency;
+            double ticksToMsLoop = 1000.0 * invFreq;
             ulong playbackTick = 0;
 
             while (exitCode == ExitOk && !context.ExitRequested && bridge.ShouldContinue)
             {
+                long frameStartTimestamp = Stopwatch.GetTimestamp();
                 if (options.MaxFrames.HasValue && (options.MaxFrames.Value <= 0 || framesRun >= (ulong)options.MaxFrames.Value))
                 {
                     bridge.RequestClose();
@@ -252,6 +265,13 @@ public static class GameHost
                     exitCode = ExitGameplayError;
                     break;
                 }
+                long frameEndTimestamp = Stopwatch.GetTimestamp();
+                if (!startupRecorded)
+                {
+                    startupRecorded = true;
+                    startupMs = preLoopProcessAgeMs + (frameEndTimestamp - preLoopAnchorTimestamp) * ticksToMsLoop;
+                }
+                frameHistogram.Record((frameEndTimestamp - frameStartTimestamp) * ticksToMsLoop);
                 framesRun++;
             }
 
@@ -260,6 +280,14 @@ public static class GameHost
         finally
         {
             double ticksToMs = 1000.0 / Stopwatch.Frequency;
+            long peakWorkingSetBytes = 0;
+            try
+            {
+                using Process proc = Process.GetCurrentProcess();
+                proc.Refresh();
+                peakWorkingSetBytes = proc.PeakWorkingSet64;
+            }
+            catch { }
             timing = new FrameTimingSummary(
                 Frames: framesRun,
                 FixedTicks: loop.TickCount,
@@ -268,7 +296,15 @@ public static class GameHost
                 BoundaryMs: bridge.BoundaryTicks * ticksToMs,
                 BoundaryCrossings: bridge.BoundaryCrossings,
                 NativeFrameMs: nativeFrameTicks * ticksToMs,
-                TotalAllocatedBytes: loopAllocatedBytes);
+                TotalAllocatedBytes: loopAllocatedBytes)
+            {
+                StartupMs = startupMs,
+                FrameP50Ms = frameHistogram.Percentile(0.50),
+                FrameP95Ms = frameHistogram.Percentile(0.95),
+                FrameP99Ms = frameHistogram.Percentile(0.99),
+                FrameMaxMs = frameHistogram.MaxMs,
+                PeakWorkingSetBytes = peakWorkingSetBytes,
+            };
 
             if (started && !inShutdown)
             {

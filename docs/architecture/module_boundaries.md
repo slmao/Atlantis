@@ -1427,6 +1427,14 @@ AOT-safe `atlantis.save/1` `SaveData` with SHA-256 digest, atomic `.tmp`/`.bak`
 `FileSaveStore`, and `MemorySaveStore`), and optional `IGameModule.OnSceneLoaded`
 invoked at safe frame boundaries (clearing `Components`/`Hud` while keeping
 `TickCount` monotonic), with v1.4 scene P/Invokes quarantined under `Native/`.
+Since
+[Spec 0216](../specs/0216-m3-ruins-adventure-sample-replay-and-baselines.md) and
+[ADR 0257](../adr/0257-ruins-adventure-sample-local-replay-gate-and-additive-game-timing.md),
+`Atlantis.Engine` extends `FrameTimingSummary` (`atlantis.game_timing/1`) with
+allocation-free additive startup, frame-time percentile (`p50`/`p95`/`p99`/`max`),
+and peak working set fields, backed by the standalone `examples/csharp/RuinsAdventure/`
+vertical-slice sample and local CTest replay suites (`ruins-adventure-headless`,
+`ruins-adventure-live`).
 
 ---
 
