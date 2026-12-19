@@ -262,3 +262,62 @@ TEST_CASE("FrameRenderParams matches legacy positional drawFrame and supports De
   // 1 opaque record draw (6), 1 DeferredResolve fullscreen (3), 1 output_transform fullscreen (3).
   CHECK(deferredCmd.drawIndexedCounts == std::vector<std::uint32_t>{6, 3, 3});
 }
+
+TEST_CASE("Spec 0228 R1/R2: classifyDeferredAo includes Mask PbrDirectLit+Ibl on Main depth",
+          "[renderer][pipeline][deferred][ao][spec0228]") {
+  FakeSampledTexture tex("t");
+  FakeSampler sampler("s");
+  Mesh mesh(std::make_unique<FakeBuffer>(atlantis::rhi::BufferPurpose::Vertex, 64),
+            std::make_unique<FakeBuffer>(atlantis::rhi::BufferPurpose::Index, 24), 6);
+
+  Material opaqueIbl(std::make_unique<FakePipeline>(), MaterialPushConstantLayout::PbrDirectLit, &tex, &sampler,
+                     {1, 1, 1, 1}, 0.0f, 0.5f, MaterialEnvironmentBinding::Ibl, nullptr, 0, 0, {0, 0, 0}, 0, 0, 0,
+                     {0, 0, 0}, MaterialAlphaMode::Opaque, 0.0f);
+  Material maskIbl(std::make_unique<FakePipeline>(), MaterialPushConstantLayout::PbrDirectLit, &tex, &sampler,
+                   {1, 1, 1, 1}, 0.0f, 0.5f, MaterialEnvironmentBinding::Ibl, nullptr, 0, 0, {0, 0, 0}, 0, 0, 0,
+                   {0, 0, 0}, MaterialAlphaMode::Mask, 0.5f);
+  Material blendIbl(std::make_unique<FakePipeline>(), MaterialPushConstantLayout::PbrDirectLit, &tex, &sampler,
+                    {1, 1, 1, 0.5f}, 0.0f, 0.5f, MaterialEnvironmentBinding::Ibl, nullptr, 0, 0, {0, 0, 0}, 0, 0, 0,
+                    {0, 0, 0}, MaterialAlphaMode::Blend, 0.0f);
+  Material clearcoat(std::make_unique<FakePipeline>(), MaterialPushConstantLayout::PbrClearcoat, &tex, &sampler,
+                     {1, 1, 1, 1}, 0.0f, 0.5f, MaterialEnvironmentBinding::Ibl, nullptr, 1.0f, 0.1f, {0, 0, 0}, 0, 0,
+                     0, {0, 0, 0}, MaterialAlphaMode::Opaque, 0.0f);
+
+  atlantis::renderer::ViewCameraState camera{};
+  camera.view = kIdentity;
+  camera.projection = kIdentity;
+  camera.worldMatrix = kIdentity;
+
+  atlantis::renderer::DeferredAoDraws draws;
+
+  // 1. Opaque + Mask + Blend PbrDirectLit+Ibl: Opaque and Mask receive AO; Blend does not; Main depth reused.
+  const std::array<DrawItem, 3> opaqueMaskBlend{{
+      {.mesh = &mesh, .material = &opaqueIbl, .objectToWorld = kIdentity},
+      {.mesh = &mesh, .material = &maskIbl, .objectToWorld = kIdentity},
+      {.mesh = &mesh, .material = &blendIbl, .objectToWorld = kIdentity},
+  }};
+  SceneRenderPipeline::classifyDeferredAo(draws, opaqueMaskBlend, camera, false);
+  CHECK(draws.receivers == std::vector<std::uint8_t>{1, 1, 0});
+  CHECK(draws.depthMode == atlantis::renderer::DeferredAoDepth::Main);
+  CHECK(draws.depthCasters.empty());
+
+  // 2. Mask-only PbrDirectLit+Ibl scene still receives AO on Main depth.
+  const std::array<DrawItem, 1> maskOnly{{
+      {.mesh = &mesh, .material = &maskIbl, .objectToWorld = kIdentity},
+  }};
+  SceneRenderPipeline::classifyDeferredAo(draws, maskOnly, camera, false);
+  CHECK(draws.receivers == std::vector<std::uint8_t>{1});
+  CHECK(draws.depthMode == atlantis::renderer::DeferredAoDepth::Main);
+  CHECK(draws.depthCasters.empty());
+
+  // 3. Visible non-PbrDirectLit passthrough keeps Filtered depth with Opaque-only casters (position-only prepass).
+  const std::array<DrawItem, 3> withPassthrough{{
+      {.mesh = &mesh, .material = &opaqueIbl, .objectToWorld = kIdentity},
+      {.mesh = &mesh, .material = &maskIbl, .objectToWorld = kIdentity},
+      {.mesh = &mesh, .material = &clearcoat, .objectToWorld = kIdentity},
+  }};
+  SceneRenderPipeline::classifyDeferredAo(draws, withPassthrough, camera, false);
+  CHECK(draws.receivers == std::vector<std::uint8_t>{1, 1, 0});
+  CHECK(draws.depthMode == atlantis::renderer::DeferredAoDepth::Filtered);
+  CHECK(draws.depthCasters == std::vector<std::uint32_t>{0, 2});
+}
