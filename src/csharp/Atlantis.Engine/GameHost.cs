@@ -619,11 +619,16 @@ public static class GameHost
         public void SetTransform(EntityGuid entity, TransformData transform) => _bridge.SetTransform(entity, transform);
         public void GetTransforms(ReadOnlySpan<EntityGuid> entities, Span<TransformData> destination) => _bridge.GetTransforms(entities, destination);
         public void SetTransforms(ReadOnlySpan<EntityGuid> entities, ReadOnlySpan<TransformData> transforms) => _bridge.SetTransforms(entities, transforms);
+        public void GetEntityStates(ReadOnlySpan<EntityGuid> entities, Span<byte> outFlags, Span<TransformData> outTransforms) =>
+            _bridge.GetEntityStates(entities, outFlags, outTransforms);
         public ulong GetGeneration(EntityGuid entity) => _bridge.GetEntityGeneration(entity);
         public EntityRef GetRef(EntityGuid entity) => new(entity, _bridge.GetEntityGeneration(entity));
         public bool IsAlive(EntityRef entity) => entity.IsValid && _bridge.GetEntityGeneration(entity.Guid) == entity.Generation;
         public bool IsActive(EntityGuid entity) => _bridge.IsEntityActive(entity);
         public bool IsActive(EntityRef entity) => IsAlive(entity) && _bridge.IsEntityActive(entity.Guid);
+        bool IEntityLifecycleBackend.SupportsBatchLifecycle => true;
+        void IEntityLifecycleBackend.ExecuteLifecycleBatch(ReadOnlySpan<LifecycleBatchItem> items, Span<byte> outApplied) =>
+            _bridge.ExecuteLifecycleBatch(items, outApplied);
         bool IEntityLifecycleBackend.TrySpawn(EntityGuid entity, in TransformData transform, AssetGuid? meshAsset, AssetGuid? materialAsset, bool active) =>
             _bridge.TrySpawnEntity(entity, in transform, meshAsset, materialAsset, active);
         bool IEntityLifecycleBackend.TrySetActive(EntityGuid entity, bool active, ulong expectedGeneration) =>

@@ -26,9 +26,9 @@ public sealed class PhysicsWorld
     private EntityGuid[] _triggerSyncGuids = new EntityGuid[16];
     private TriggerBox[] _triggerSyncData = new TriggerBox[16];
     private TransformData[] _syncTransforms = new TransformData[16];
+    private byte[] _syncFlags = new byte[16];
     private int _colliderSyncCount;
     private int _triggerSyncCount;
-    private IWorldView? _activeSyncWorld;
 
     public PhysicsWorld()
     {
@@ -148,95 +148,98 @@ public sealed class PhysicsWorld
         return Aabb.FromCenterHalfExtents(wc, wh);
     }
 
-    // Batched zero-allocation sync of BoxCollider and TriggerBox components with world Transforms and IsActive (Spec 0221 R3).
+    // Batched zero-allocation sync of BoxCollider and TriggerBox via GetEntityStates (Spec 0221 R3, Spec 0227 R3).
     public void SyncFromScene(IWorldView world, ComponentStore components, Func<uint, string>? resolveTriggerTag = null)
     {
         if (world is null) throw new ArgumentNullException(nameof(world));
         if (components is null) throw new ArgumentNullException(nameof(components));
 
-        _activeSyncWorld = world;
-        try
+        // 1. Sync BoxCollider static colliders via one batched GetEntityStates call.
+        _colliderSyncCount = 0;
+        _seenScratch.Clear();
+        components.ForEach(_collectBoxColliderVisitor);
+
+        if (_colliderSyncCount > 0)
         {
-            // 1. Sync BoxCollider static colliders via one batched GetTransforms call.
-            _colliderSyncCount = 0;
-            _seenScratch.Clear();
-            components.ForEach(_collectBoxColliderVisitor);
-
-            if (_syncedColliders.Count > 0)
+            EnsureTransformScratch(_colliderSyncCount);
+            world.GetEntityStates(
+                _colliderSyncGuids.AsSpan(0, _colliderSyncCount),
+                _syncFlags.AsSpan(0, _colliderSyncCount),
+                _syncTransforms.AsSpan(0, _colliderSyncCount));
+            for (int i = 0; i < _colliderSyncCount; ++i)
             {
-                _staleScratch.Clear();
-                foreach (EntityGuid prev in _syncedColliders)
-                {
-                    if (!_seenScratch.Contains(prev)) _staleScratch.Add(prev);
-                }
-                for (int i = 0; i < _staleScratch.Count; ++i)
-                {
-                    EntityGuid gone = _staleScratch[i];
-                    _syncedColliders.Remove(gone);
-                    _ = RemoveStaticCollider(gone);
-                }
-            }
-
-            if (_colliderSyncCount > 0)
-            {
-                EnsureTransformScratch(_colliderSyncCount);
-                world.GetTransforms(_colliderSyncGuids.AsSpan(0, _colliderSyncCount), _syncTransforms.AsSpan(0, _colliderSyncCount));
-                for (int i = 0; i < _colliderSyncCount; ++i)
-                {
-                    EntityGuid entity = _colliderSyncGuids[i];
-                    BoxCollider c = _colliderSyncData[i];
-                    Aabb bounds = ComputeWorldAabb(in _syncTransforms[i], c.LocalCenter, c.LocalHalfExtents, c.InheritScale != 0, c.InheritRotation != 0);
-                    bool enabled = c.Enabled != 0 && world.IsActive(entity);
-                    UpsertStaticCollider(entity, bounds, c.LayerMask, enabled);
-                    _syncedColliders.Add(entity);
-                }
-            }
-
-            // 2. Sync TriggerBox trigger volumes via one batched GetTransforms call.
-            _triggerSyncCount = 0;
-            _seenScratch.Clear();
-            components.ForEach(_collectTriggerBoxVisitor);
-
-            if (_syncedTriggers.Count > 0)
-            {
-                _staleScratch.Clear();
-                foreach (EntityGuid prev in _syncedTriggers)
-                {
-                    if (!_seenScratch.Contains(prev)) _staleScratch.Add(prev);
-                }
-                for (int i = 0; i < _staleScratch.Count; ++i)
-                {
-                    EntityGuid gone = _staleScratch[i];
-                    _syncedTriggers.Remove(gone);
-                    _ = RemoveTrigger(gone);
-                }
-            }
-
-            if (_triggerSyncCount > 0)
-            {
-                EnsureTransformScratch(_triggerSyncCount);
-                world.GetTransforms(_triggerSyncGuids.AsSpan(0, _triggerSyncCount), _syncTransforms.AsSpan(0, _triggerSyncCount));
-                for (int i = 0; i < _triggerSyncCount; ++i)
-                {
-                    EntityGuid entity = _triggerSyncGuids[i];
-                    TriggerBox t = _triggerSyncData[i];
-                    Aabb bounds = ComputeWorldAabb(in _syncTransforms[i], t.LocalCenter, t.LocalHalfExtents, t.InheritScale != 0, t.InheritRotation != 0);
-                    bool enabled = t.Enabled != 0 && world.IsActive(entity);
-                    string tag = resolveTriggerTag is not null ? (resolveTriggerTag(t.TagId) ?? string.Empty) : string.Empty;
-                    UpsertTrigger(entity, bounds, tag, t.LayerMask, enabled);
-                    _syncedTriggers.Add(entity);
-                }
+                byte flags = _syncFlags[i];
+                if ((flags & EntityStateFlags.Exists) == 0) continue;
+                EntityGuid entity = _colliderSyncGuids[i];
+                BoxCollider c = _colliderSyncData[i];
+                Aabb bounds = ComputeWorldAabb(in _syncTransforms[i], c.LocalCenter, c.LocalHalfExtents, c.InheritScale != 0, c.InheritRotation != 0);
+                bool enabled = c.Enabled != 0 && (flags & EntityStateFlags.Active) != 0;
+                UpsertStaticCollider(entity, bounds, c.LayerMask, enabled);
+                _seenScratch.Add(entity);
+                _syncedColliders.Add(entity);
             }
         }
-        finally
+
+        if (_syncedColliders.Count > 0)
         {
-            _activeSyncWorld = null;
+            _staleScratch.Clear();
+            foreach (EntityGuid prev in _syncedColliders)
+            {
+                if (!_seenScratch.Contains(prev)) _staleScratch.Add(prev);
+            }
+            for (int i = 0; i < _staleScratch.Count; ++i)
+            {
+                EntityGuid gone = _staleScratch[i];
+                _syncedColliders.Remove(gone);
+                _ = RemoveStaticCollider(gone);
+            }
+        }
+
+        // 2. Sync TriggerBox trigger volumes via one batched GetEntityStates call.
+        _triggerSyncCount = 0;
+        _seenScratch.Clear();
+        components.ForEach(_collectTriggerBoxVisitor);
+
+        if (_triggerSyncCount > 0)
+        {
+            EnsureTransformScratch(_triggerSyncCount);
+            world.GetEntityStates(
+                _triggerSyncGuids.AsSpan(0, _triggerSyncCount),
+                _syncFlags.AsSpan(0, _triggerSyncCount),
+                _syncTransforms.AsSpan(0, _triggerSyncCount));
+            for (int i = 0; i < _triggerSyncCount; ++i)
+            {
+                byte flags = _syncFlags[i];
+                if ((flags & EntityStateFlags.Exists) == 0) continue;
+                EntityGuid entity = _triggerSyncGuids[i];
+                TriggerBox t = _triggerSyncData[i];
+                Aabb bounds = ComputeWorldAabb(in _syncTransforms[i], t.LocalCenter, t.LocalHalfExtents, t.InheritScale != 0, t.InheritRotation != 0);
+                bool enabled = t.Enabled != 0 && (flags & EntityStateFlags.Active) != 0;
+                string tag = resolveTriggerTag is not null ? (resolveTriggerTag(t.TagId) ?? string.Empty) : string.Empty;
+                UpsertTrigger(entity, bounds, tag, t.LayerMask, enabled);
+                _seenScratch.Add(entity);
+                _syncedTriggers.Add(entity);
+            }
+        }
+
+        if (_syncedTriggers.Count > 0)
+        {
+            _staleScratch.Clear();
+            foreach (EntityGuid prev in _syncedTriggers)
+            {
+                if (!_seenScratch.Contains(prev)) _staleScratch.Add(prev);
+            }
+            for (int i = 0; i < _staleScratch.Count; ++i)
+            {
+                EntityGuid gone = _staleScratch[i];
+                _syncedTriggers.Remove(gone);
+                _ = RemoveTrigger(gone);
+            }
         }
     }
 
     private void CollectBoxCollider(EntityGuid entity, ref BoxCollider c)
     {
-        if (!_activeSyncWorld!.Exists(entity)) return;
         if (_colliderSyncCount == _colliderSyncGuids.Length)
         {
             int next = _colliderSyncGuids.Length * 2;
@@ -246,12 +249,10 @@ public sealed class PhysicsWorld
         _colliderSyncGuids[_colliderSyncCount] = entity;
         _colliderSyncData[_colliderSyncCount] = c;
         _colliderSyncCount++;
-        _seenScratch.Add(entity);
     }
 
     private void CollectTriggerBox(EntityGuid entity, ref TriggerBox t)
     {
-        if (!_activeSyncWorld!.Exists(entity)) return;
         if (_triggerSyncCount == _triggerSyncGuids.Length)
         {
             int next = _triggerSyncGuids.Length * 2;
@@ -261,13 +262,16 @@ public sealed class PhysicsWorld
         _triggerSyncGuids[_triggerSyncCount] = entity;
         _triggerSyncData[_triggerSyncCount] = t;
         _triggerSyncCount++;
-        _seenScratch.Add(entity);
     }
 
     private void EnsureTransformScratch(int count)
     {
         if (_syncTransforms.Length < count)
-            _syncTransforms = new TransformData[Math.Max(count, _syncTransforms.Length * 2)];
+        {
+            int next = Math.Max(count, _syncTransforms.Length * 2);
+            _syncTransforms = new TransformData[next];
+            _syncFlags = new byte[next];
+        }
     }
 
     private void UpsertStaticCollider(EntityGuid entity, Aabb bounds, uint layerMask, bool enabled)

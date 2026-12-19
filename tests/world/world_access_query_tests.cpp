@@ -9,6 +9,7 @@
 #include <atlantis/world/scene_instantiation.h>
 #include <atlantis/world/world_schema.h>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
@@ -260,4 +261,61 @@ TEST_CASE("world access query: the public headers name no ECS handle, archetype 
     }
   }
   CHECK(scanned == 2);
+}
+
+TEST_CASE("world access direct bulk transforms and owner entity registration (Spec 0227 R1/R2)", "[world][access]") {
+  const ValidatedSceneData scene = cookAndDecodeScene(kSceneSource);
+  atlantis::world::BakedScene baked = atlantis::world::bakeScene(scene);
+  access::RuntimeWorldAccess boundary(baked);
+
+  const std::array<EntityGuid, 2> guids{scene.entityGuid(0), scene.entityGuid(1)};
+  std::array<access::BulkTransformValue, 2> readBack{};
+  REQUIRE(boundary.getTransformsDirect(guids, readBack).isOk());
+  CHECK(readBack[0].localScale[0] == Catch::Approx(1.0f));
+
+  std::array<access::BulkTransformValue, 2> updates = readBack;
+  updates[0].localPosition = {3.5f, 1.25f, -2.0f};
+  updates[0].localEulerAnglesRadians = {0.0f, 1.57079632679f, 0.0f};
+  updates[0].localScale = {2.0f, 1.0f, 1.0f};
+  updates[1].localPosition = {-1.0f, 4.0f, 5.0f};
+  REQUIRE(boundary.setTransformsDirect(guids, updates).isOk());
+  CHECK(boundary.drainEvents().empty());
+
+  std::array<access::BulkTransformValue, 2> verified{};
+  REQUIRE(boundary.getTransformsDirect(guids, verified).isOk());
+  CHECK(verified[0].localPosition[0] == Catch::Approx(3.5f));
+  CHECK(verified[1].localPosition[2] == Catch::Approx(5.0f));
+
+  const auto col0 = boundary.getProperty(
+      {guids[0], atlantis::world::ecs::componentTypeId<atlantis::world::WorldMatrix>(),
+       atlantis::schema::fieldId("world::WorldMatrix", "column0")});
+  REQUIRE(col0.isOk());
+  const auto& c0 = std::get<std::array<float, 4>>(col0.value());
+  CHECK(c0[0] == Catch::Approx(0.0f).margin(1e-5f));
+  CHECK(c0[2] == Catch::Approx(-2.0f).margin(1e-5f));
+
+  // Atomic rollback: invalid second element leaves first entity untouched.
+  const EntityGuid missing = atlantis::asset_system::parseEntityGuid("52052052-ffff-4052-8052-00000000fffe").value();
+  const std::array<EntityGuid, 2> badGuids{guids[0], missing};
+  std::array<access::BulkTransformValue, 2> badUpdates = verified;
+  badUpdates[0].localPosition[0] = 99.0f;
+  CHECK(boundary.setTransformsDirect(badGuids, badUpdates).error() == access::AccessError::UnknownEntity);
+  REQUIRE(boundary.getTransformsDirect(guids, verified).isOk());
+  CHECK(verified[0].localPosition[0] == Catch::Approx(3.5f));
+
+  // Owner batch registration + sorted listEntities() + unregistration.
+  const std::array<EntityGuid, 2> spawnedGuids{
+      atlantis::asset_system::parseEntityGuid("52052052-0000-4052-8052-000000000099").value(),
+      atlantis::asset_system::parseEntityGuid("52052052-0000-4052-8052-000000000010").value(),
+  };
+  auto created = atlantis::world::ecs::createEntities(baked.world, spawnedGuids);
+  REQUIRE(created.isOk());
+  boundary.registerOwnerEntities(atlantis::world::OwnerEntityBindings{&created.value()});
+  CHECK(boundary.findEntity(spawnedGuids[0]));
+  CHECK(boundary.findEntity(spawnedGuids[1]));
+  const auto listed = boundary.listEntities();
+  CHECK(std::is_sorted(listed.begin(), listed.end()));
+  boundary.unregisterOwnerEntities(spawnedGuids);
+  CHECK_FALSE(boundary.findEntity(spawnedGuids[0]));
+  CHECK_FALSE(boundary.findEntity(spawnedGuids[1]));
 }

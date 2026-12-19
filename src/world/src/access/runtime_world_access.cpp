@@ -12,7 +12,9 @@
 #include <algorithm>
 #include <array>
 #include <bitset>
+#include <cmath>
 #include <cstddef>
+#include <cstring>
 #include <functional>
 #include <concepts>
 #include <cstdint>
@@ -20,6 +22,7 @@
 #include <optional>
 #include <tuple>
 #include <type_traits>
+#include <unordered_map>
 #include <utility>
 #include <variant>
 
@@ -59,6 +62,53 @@ void requireEcs(bool ok, const char* what) {
 template <typename T>
 constexpr schema::TypeId typeOf() {
   return ecs::componentTypeId<T>();
+}
+
+struct EntityGuidHash {
+  [[nodiscard]] std::size_t operator()(const EntityGuid& guid) const noexcept {
+    std::uint64_t a = 0;
+    std::uint64_t b = 0;
+    std::memcpy(&a, guid.bytes.data(), sizeof(a));
+    std::memcpy(&b, guid.bytes.data() + sizeof(a), sizeof(b));
+    std::uint64_t h = a ^ (b + 0x9e3779b97f4a7c15ULL + (a << 6) + (a >> 2));
+    h ^= h >> 30;
+    h *= 0xbf58476d1ce4e5b9ULL;
+    h ^= h >> 27;
+    h *= 0x94d049bb133111ebULL;
+    h ^= h >> 31;
+    return static_cast<std::size_t>(h);
+  }
+};
+
+[[nodiscard]] bool finite3(const std::array<float, 3>& v) noexcept {
+  return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]);
+}
+
+[[nodiscard]] WorldMatrix composeTrsWorldMatrix(const BulkTransformValue& t) noexcept {
+  const float cx = std::cos(t.localEulerAnglesRadians[0]);
+  const float sx = std::sin(t.localEulerAnglesRadians[0]);
+  const float cy = std::cos(t.localEulerAnglesRadians[1]);
+  const float sy = std::sin(t.localEulerAnglesRadians[1]);
+  const float cz = std::cos(t.localEulerAnglesRadians[2]);
+  const float sz = std::sin(t.localEulerAnglesRadians[2]);
+  const float r00 = cy * cz + sy * sx * sz;
+  const float r01 = -cy * sz + sy * sx * cz;
+  const float r02 = sy * cx;
+  const float r10 = cx * sz;
+  const float r11 = cx * cz;
+  const float r12 = -sx;
+  const float r20 = -sy * cz + cy * sx * sz;
+  const float r21 = sy * sz + cy * sx * cz;
+  const float r22 = cy * cx;
+  const float sxv = t.localScale[0];
+  const float syv = t.localScale[1];
+  const float szv = t.localScale[2];
+  return WorldMatrix{
+      .column0 = {r00 * sxv, r10 * sxv, r20 * sxv, 0.0f},
+      .column1 = {r01 * syv, r11 * syv, r21 * syv, 0.0f},
+      .column2 = {r02 * szv, r12 * szv, r22 * szv, 0.0f},
+      .column3 = {t.localPosition[0], t.localPosition[1], t.localPosition[2], 1.0f},
+  };
 }
 
 }  // namespace
@@ -311,11 +361,13 @@ static_assert(WorldStateView<ProjectedWorldState>);
 
 struct RuntimeWorldAccess::Impl {
   explicit Impl(BakedScene& baked) : scene(&baked) {
+    index.reserve(baked.entities.size());
     for (const auto& [guid, entity] : baked.entities.entries()) index.emplace(guid, entity);
   }
 
   BakedScene* scene;
-  std::map<EntityGuid, ecs::EntityId> index;  // Spec 0052 ruling Q1 (a)
+  std::unordered_map<EntityGuid, ecs::EntityId, EntityGuidHash> index;  // O(1) GUID index (Spec 0227 R1)
+  mutable std::vector<ecs::EntityId> bulkIdScratch;
   // A single command, or a transaction's commands (Plan 0053 P5); `first` is
   // the (first) command's ticket.
   struct PendingEntry {
@@ -497,10 +549,10 @@ bool RuntimeWorldAccess::findEntity(const EntityGuid& entity) const { return imp
 std::vector<EntityGuid> RuntimeWorldAccess::listEntities() const {
   std::vector<EntityGuid> entities;
   entities.reserve(impl_->index.size());
-  // The index is a std::map keyed by GUID, so it is already in GUID order.
   for (const auto& [guid, entity] : impl_->index) {
     if (impl_->world().isValid(entity)) entities.push_back(guid);
   }
+  std::sort(entities.begin(), entities.end());
   return entities;
 }
 
@@ -584,5 +636,82 @@ ApplyReport RuntimeWorldAccess::applyPending() {
 std::vector<Event> RuntimeWorldAccess::drainEvents() { return std::exchange(impl_->events, {}); }
 
 std::vector<CommandFailure> RuntimeWorldAccess::drainFailures() { return std::exchange(impl_->failures, {}); }
+
+atlantis::Result<std::monostate, AccessError> RuntimeWorldAccess::getTransformsDirect(
+    std::span<const EntityGuid> entities, std::span<BulkTransformValue> outTransforms) const {
+  using R = atlantis::Result<std::monostate, AccessError>;
+  ATLANTIS_CHECK_MSG(entities.size() == outTransforms.size(), "getTransformsDirect: span size mismatch");
+  if (entities.empty()) return R::Ok(std::monostate{});
+
+  auto& ids = impl_->bulkIdScratch;
+  ids.resize(entities.size());
+  for (std::size_t i = 0; i < entities.size(); ++i) {
+    if (entities[i] == EntityGuid{}) return R::Err(AccessError::NilGuid);
+    const auto id = impl_->lookup(entities[i]);
+    if (id.isErr()) return R::Err(id.error());
+    if (!impl_->has<Transform>(id.value())) return R::Err(AccessError::ComponentMissing);
+    ids[i] = id.value();
+  }
+  for (std::size_t i = 0; i < ids.size(); ++i) {
+    const auto tr = impl_->world().get<Transform>(ids[i]);
+    requireEcs(tr.isOk(), "getTransformsDirect: get<Transform>() failed on validated entity");
+    const Transform& v = tr.value();
+    outTransforms[i] = BulkTransformValue{
+        .localPosition = {v.localPosition.x, v.localPosition.y, v.localPosition.z},
+        .localEulerAnglesRadians = {v.localEulerAnglesRadians.x, v.localEulerAnglesRadians.y,
+                                    v.localEulerAnglesRadians.z},
+        .localScale = {v.localScale.x, v.localScale.y, v.localScale.z},
+    };
+  }
+  return R::Ok(std::monostate{});
+}
+
+atlantis::Result<std::monostate, AccessError> RuntimeWorldAccess::setTransformsDirect(
+    std::span<const EntityGuid> entities, std::span<const BulkTransformValue> transforms) {
+  using R = atlantis::Result<std::monostate, AccessError>;
+  ATLANTIS_CHECK_MSG(entities.size() == transforms.size(), "setTransformsDirect: span size mismatch");
+  if (entities.empty()) return R::Ok(std::monostate{});
+
+  auto& ids = impl_->bulkIdScratch;
+  ids.resize(entities.size());
+  for (std::size_t i = 0; i < entities.size(); ++i) {
+    if (entities[i] == EntityGuid{}) return R::Err(AccessError::NilGuid);
+    const BulkTransformValue& t = transforms[i];
+    if (!finite3(t.localPosition) || !finite3(t.localEulerAnglesRadians) || !finite3(t.localScale)) {
+      return R::Err(AccessError::NonFiniteValue);
+    }
+    const auto id = impl_->lookup(entities[i]);
+    if (id.isErr()) return R::Err(id.error());
+    if (!impl_->has<Transform>(id.value()) || !impl_->has<WorldMatrix>(id.value())) {
+      return R::Err(AccessError::ComponentMissing);
+    }
+    ids[i] = id.value();
+  }
+  for (std::size_t i = 0; i < ids.size(); ++i) {
+    const BulkTransformValue& t = transforms[i];
+    const Transform tr{
+        .localPosition = {t.localPosition[0], t.localPosition[1], t.localPosition[2]},
+        .localEulerAnglesRadians = {t.localEulerAnglesRadians[0], t.localEulerAnglesRadians[1],
+                                    t.localEulerAnglesRadians[2]},
+        .localScale = {t.localScale[0], t.localScale[1], t.localScale[2]},
+    };
+    const WorldMatrix wm = composeTrsWorldMatrix(t);
+    requireEcs(impl_->world().set<Transform>(ids[i], tr).isOk(), "setTransformsDirect: set<Transform>() failed");
+    requireEcs(impl_->world().set<WorldMatrix>(ids[i], wm).isOk(), "setTransformsDirect: set<WorldMatrix>() failed");
+  }
+  return R::Ok(std::monostate{});
+}
+
+void RuntimeWorldAccess::registerOwnerEntities(const OwnerEntityBindings& bindings) {
+  if (bindings.created == nullptr) return;
+  impl_->index.reserve(impl_->index.size() + bindings.created->size());
+  for (const auto& [guid, id] : bindings.created->entries()) {
+    if (impl_->world().isValid(id)) impl_->index.insert_or_assign(guid, id);
+  }
+}
+
+void RuntimeWorldAccess::unregisterOwnerEntities(std::span<const EntityGuid> destroyed) {
+  for (const auto& guid : destroyed) impl_->index.erase(guid);
+}
 
 }  // namespace atlantis::world::access

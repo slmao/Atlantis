@@ -1,9 +1,12 @@
 using System;
+using System.Buffers.Text;
+using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -23,40 +26,64 @@ public sealed record SceneComponentDiagnostic(
 
 public readonly struct SceneComponentFieldValue
 {
-    private SceneComponentFieldValue(ComponentFieldKind kind, long i, ulong u, double d, Vector4 v, EntityGuid e, AssetGuid a)
+    private readonly ulong _scalar;
+    private readonly Vector4 _vector;
+    private readonly Guid _guid;
+
+    private SceneComponentFieldValue(ComponentFieldKind kind, ulong scalar, Vector4 v, Guid g)
     {
         Kind = kind;
-        IntValue = i;
-        UIntValue = u;
-        FloatValue = d;
-        VectorValue = v;
-        EntityGuidValue = e;
-        AssetGuidValue = a;
+        _scalar = scalar;
+        _vector = v;
+        _guid = g;
     }
 
     public ComponentFieldKind Kind { get; }
-    public long IntValue { get; }
-    public ulong UIntValue { get; }
-    public double FloatValue { get; }
-    public Vector4 VectorValue { get; }
-    public EntityGuid EntityGuidValue { get; }
-    public AssetGuid AssetGuidValue { get; }
+    public long IntValue => Kind is ComponentFieldKind.Int8 or ComponentFieldKind.Int16 or ComponentFieldKind.Int32 or ComponentFieldKind.Int64 ? unchecked((long)_scalar) : 0L;
+    public ulong UIntValue => Kind is ComponentFieldKind.UInt8 or ComponentFieldKind.UInt16 or ComponentFieldKind.UInt32 or ComponentFieldKind.UInt64 ? _scalar : 0UL;
+    public double FloatValue => Kind is ComponentFieldKind.Float32 or ComponentFieldKind.Float64 ? BitConverter.UInt64BitsToDouble(_scalar) : 0.0;
+    public Vector4 VectorValue => _vector;
+    public EntityGuid EntityGuidValue => Kind == ComponentFieldKind.EntityGuid ? new EntityGuid(_guid) : default;
+    public AssetGuid AssetGuidValue => Kind == ComponentFieldKind.AssetGuid ? new AssetGuid(_guid) : default;
 
-    public static SceneComponentFieldValue FromInt(ComponentFieldKind kind, long value) => new(kind, value, 0, 0, default, default, default);
-    public static SceneComponentFieldValue FromUInt(ComponentFieldKind kind, ulong value) => new(kind, 0, value, 0, default, default, default);
-    public static SceneComponentFieldValue FromFloat(ComponentFieldKind kind, double value) => new(kind, 0, 0, value == 0.0 ? 0.0 : value, default, default, default);
-    public static SceneComponentFieldValue FromVector(ComponentFieldKind kind, Vector4 value) => new(kind, 0, 0, 0, new Vector4(Norm(value.X), Norm(value.Y), Norm(value.Z), Norm(value.W)), default, default);
-    public static SceneComponentFieldValue FromEntityGuid(EntityGuid value) => new(ComponentFieldKind.EntityGuid, 0, 0, 0, default, value, default);
-    public static SceneComponentFieldValue FromAssetGuid(AssetGuid value) => new(ComponentFieldKind.AssetGuid, 0, 0, 0, default, default, value);
+    public static SceneComponentFieldValue FromInt(ComponentFieldKind kind, long value) => new(kind, unchecked((ulong)value), default, default);
+    public static SceneComponentFieldValue FromUInt(ComponentFieldKind kind, ulong value) => new(kind, value, default, default);
+    public static SceneComponentFieldValue FromFloat(ComponentFieldKind kind, double value) => new(kind, BitConverter.DoubleToUInt64Bits(value == 0.0 ? 0.0 : value), default, default);
+    public static SceneComponentFieldValue FromVector(ComponentFieldKind kind, Vector4 value) => new(kind, 0, new Vector4(Norm(value.X), Norm(value.Y), Norm(value.Z), Norm(value.W)), default);
+    public static SceneComponentFieldValue FromEntityGuid(EntityGuid value) => new(ComponentFieldKind.EntityGuid, 0, default, value.Value);
+    public static SceneComponentFieldValue FromAssetGuid(AssetGuid value) => new(ComponentFieldKind.AssetGuid, 0, default, value.Value);
 
     private static float Norm(float f) => f == 0.0f ? 0.0f : f;
 }
 
 public readonly struct ValidatedComponentFields
 {
-    private readonly IReadOnlyDictionary<string, SceneComponentFieldValue> _values;
+    private readonly IReadOnlyDictionary<string, SceneComponentFieldValue>? _values;
+    private readonly SceneComponents.SchemaTypePlan? _plan;
+    private readonly SceneComponentFieldValue[]? _indexed;
 
-    internal ValidatedComponentFields(IReadOnlyDictionary<string, SceneComponentFieldValue> values) => _values = values;
+    internal ValidatedComponentFields(IReadOnlyDictionary<string, SceneComponentFieldValue> values)
+    {
+        if (values is SceneComponents.IndexedComponentFields indexed)
+        {
+            _plan = indexed.Plan;
+            _indexed = indexed.ValuesArray;
+            _values = null;
+        }
+        else
+        {
+            _values = values;
+            _plan = null;
+            _indexed = null;
+        }
+    }
+
+    internal ValidatedComponentFields(SceneComponents.SchemaTypePlan plan, SceneComponentFieldValue[] indexed)
+    {
+        _plan = plan;
+        _indexed = indexed;
+        _values = null;
+    }
 
     public sbyte ReadInt8(string name) => checked((sbyte)Require(name, ComponentFieldKind.Int8).IntValue);
     public byte ReadUInt8(string name) => checked((byte)Require(name, ComponentFieldKind.UInt8).UIntValue);
@@ -75,11 +102,21 @@ public readonly struct ValidatedComponentFields
     public EntityGuid ReadEntityGuid(string name) => Require(name, ComponentFieldKind.EntityGuid).EntityGuidValue;
     public AssetGuid ReadAssetGuid(string name) => Require(name, ComponentFieldKind.AssetGuid).AssetGuidValue;
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private SceneComponentFieldValue Require(string name, ComponentFieldKind expected)
     {
-        if (_values is null || !_values.TryGetValue(name, out SceneComponentFieldValue val) || val.Kind != expected)
+        if (_plan is not null && _indexed is not null)
+        {
+            if (_plan.TryGetFieldIndex(name, out int idx))
+            {
+                SceneComponentFieldValue val = _indexed[idx];
+                if (val.Kind == expected) return val;
+            }
             throw new InvalidOperationException($"Missing or mismatched validated field '{name}' ({expected}).");
-        return val;
+        }
+        if (_values is null || !_values.TryGetValue(name, out SceneComponentFieldValue dval) || dval.Kind != expected)
+            throw new InvalidOperationException($"Missing or mismatched validated field '{name}' ({expected}).");
+        return dval;
     }
 }
 
@@ -409,241 +446,65 @@ public static class SceneComponents
         IReadOnlySet<EntityGuid> sceneEntities,
         AssetGuid? expectedSceneGuid = null)
     {
-        var diags = new List<SceneComponentDiagnostic>();
         if (jsonText is null)
         {
-            diags.Add(Diag("GSC001", logicalPath, null, null, null, "", "Component JSON input is null."));
+            var diags = new List<SceneComponentDiagnostic> { Diag("GSC001", logicalPath, null, null, null, "", "Component JSON input is null.") };
             return new SceneComponentParseResult(null, diags);
         }
 
         byte[] utf8 = Encoding.UTF8.GetBytes(jsonText);
-        if (!TryParseStrictJson(utf8, logicalPath, diags, out StrictJsonValue? rootObj) || rootObj is null)
-        {
-            SortDiagnostics(diags);
-            return new SceneComponentParseResult(null, diags);
-        }
+        return ParseAndValidateUtf8(utf8, logicalPath, schema, sceneEntities, expectedSceneGuid);
+    }
 
-        if (rootObj.Kind != StrictJsonKind.Object)
-        {
-            diags.Add(Diag("GSC001", logicalPath, null, null, null, "", "Root JSON value must be an object."));
-            return new SceneComponentParseResult(null, diags);
-        }
-
-        // Validate root keys strictly (reject unknown properties).
-        foreach (string k in rootObj.Properties!.Keys)
-        {
-            if (k != "schema" && k != "scene" && k != "entities")
-                diags.Add(Diag("GSC001", logicalPath, null, null, null, "/" + EscapePointer(k), $"Unknown top-level property '{k}'."));
-        }
-
-        // schema
-        if (!rootObj.Properties.TryGetValue("schema", out StrictJsonValue? schemaVal) || schemaVal.Kind != StrictJsonKind.String)
-        {
-            diags.Add(Diag("GSC001", logicalPath, null, null, null, "/schema", $"Missing or invalid required string 'schema' (expected '{SchemaId}')."));
-        }
-        else if (!string.Equals(schemaVal.StringValue, SchemaId, StringComparison.Ordinal))
-        {
-            diags.Add(Diag("GSC001", logicalPath, null, null, null, "/schema", $"Unsupported schema '{schemaVal.StringValue}'; expected '{SchemaId}'."));
-            SortDiagnostics(diags);
-            return new SceneComponentParseResult(null, diags);
-        }
-
-        // scene
-        AssetGuid parsedScene = default;
-        string? sceneStr = null;
-        if (!rootObj.Properties.TryGetValue("scene", out StrictJsonValue? sceneVal) || sceneVal.Kind != StrictJsonKind.String ||
-            !TryParseStrictGuid(sceneVal.StringValue!, out Guid rawScene) || rawScene == Guid.Empty)
-        {
-            diags.Add(Diag("GSC002", logicalPath, null, null, null, "/scene", "Field 'scene' must be a non-nil canonical D-format GUID."));
-        }
-        else
-        {
-            parsedScene = AssetGuid.Parse(rawScene.ToString("D"));
-            sceneStr = parsedScene.ToString();
-            if (expectedSceneGuid.HasValue && parsedScene != expectedSceneGuid.Value)
-            {
-                diags.Add(Diag("GSC002", logicalPath, sceneStr, null, null, "/scene",
-                    $"Scene GUID '{sceneStr}' does not match expected scene '{expectedSceneGuid.Value}'."));
-            }
-        }
-
-        // Index schema types and detect type ID collisions.
-        var schemaByName = new Dictionary<string, ComponentLayoutDescriptor>(StringComparer.Ordinal);
-        var typeIdOwner = new Dictionary<ulong, string>();
-        for (int i = 0; i < schema.Components.Count; ++i)
-        {
-            ComponentLayoutDescriptor c = schema.Components[i];
-            if (typeIdOwner.TryGetValue(c.TypeId, out string? prev) && !string.Equals(prev, c.TypeName, StringComparison.Ordinal))
-            {
-                diags.Add(Diag("GSC004", logicalPath, sceneStr, null, c.TypeName, "",
-                    $"Component TypeId collision (0x{c.TypeId:x16}) between '{prev}' and '{c.TypeName}'."));
-            }
-            else
-            {
-                typeIdOwner[c.TypeId] = c.TypeName;
-            }
-            schemaByName[c.TypeName] = c;
-        }
-
-        // entities
-        if (!rootObj.Properties.TryGetValue("entities", out StrictJsonValue? entitiesVal) || entitiesVal.Kind != StrictJsonKind.Array)
-        {
-            diags.Add(Diag("GSC001", logicalPath, sceneStr, null, null, "/entities", "Missing or invalid required array 'entities'."));
-            SortDiagnostics(diags);
-            return new SceneComponentParseResult(null, diags);
-        }
-
-        var seenEntities = new HashSet<EntityGuid>();
-        var entityEntries = new List<SceneEntityComponents>(entitiesVal.Items!.Count);
-
-        for (int ei = 0; ei < entitiesVal.Items.Count; ++ei)
-        {
-            string ePtr = $"/entities/{ei}";
-            StrictJsonValue eObj = entitiesVal.Items[ei];
-            if (eObj.Kind != StrictJsonKind.Object)
-            {
-                diags.Add(Diag("GSC001", logicalPath, sceneStr, null, null, ePtr, "Entity entry must be a JSON object."));
-                continue;
-            }
-
-            foreach (string k in eObj.Properties!.Keys)
-            {
-                if (k != "entity" && k != "components")
-                    diags.Add(Diag("GSC001", logicalPath, sceneStr, null, null, $"{ePtr}/{EscapePointer(k)}", $"Unknown entity property '{k}'."));
-            }
-
-            EntityGuid entityGuid = default;
-            string? entityStr = null;
-            bool validEntityGuid = false;
-            if (!eObj.Properties.TryGetValue("entity", out StrictJsonValue? egVal) || egVal.Kind != StrictJsonKind.String ||
-                !TryParseStrictGuid(egVal.StringValue!, out Guid rawEnt) || rawEnt == Guid.Empty)
-            {
-                diags.Add(Diag("GSC002", logicalPath, sceneStr, null, null, $"{ePtr}/entity", "Entity GUID must be a non-nil canonical D-format GUID."));
-            }
-            else
-            {
-                entityGuid = EntityGuid.Parse(rawEnt.ToString("D"));
-                entityStr = entityGuid.ToString();
-                validEntityGuid = true;
-                if (!seenEntities.Add(entityGuid))
-                    diags.Add(Diag("GSC003", logicalPath, sceneStr, entityStr, null, $"{ePtr}/entity", $"Duplicate entity entry '{entityStr}'."));
-                if (!sceneEntities.Contains(entityGuid))
-                    diags.Add(Diag("GSC002", logicalPath, sceneStr, entityStr, null, $"{ePtr}/entity", $"Entity '{entityStr}' does not exist in target scene."));
-            }
-
-            if (!eObj.Properties.TryGetValue("components", out StrictJsonValue? compsVal) || compsVal.Kind != StrictJsonKind.Array)
-            {
-                diags.Add(Diag("GSC001", logicalPath, sceneStr, entityStr, null, $"{ePtr}/components", "Missing or invalid required array 'components'."));
-                continue;
-            }
-
-            var seenComps = new HashSet<string>(StringComparer.Ordinal);
-            var compInstances = new List<SceneComponentInstance>(compsVal.Items!.Count);
-
-            for (int ci = 0; ci < compsVal.Items.Count; ++ci)
-            {
-                string cPtr = $"{ePtr}/components/{ci}";
-                StrictJsonValue cObj = compsVal.Items[ci];
-                if (cObj.Kind != StrictJsonKind.Object)
-                {
-                    diags.Add(Diag("GSC001", logicalPath, sceneStr, entityStr, null, cPtr, "Component entry must be a JSON object."));
-                    continue;
-                }
-
-                foreach (string k in cObj.Properties!.Keys)
-                {
-                    if (k != "type" && k != "fields")
-                        diags.Add(Diag("GSC001", logicalPath, sceneStr, entityStr, null, $"{cPtr}/{EscapePointer(k)}", $"Unknown component property '{k}'."));
-                }
-
-                if (!cObj.Properties.TryGetValue("type", out StrictJsonValue? typeVal) || typeVal.Kind != StrictJsonKind.String || string.IsNullOrWhiteSpace(typeVal.StringValue))
-                {
-                    diags.Add(Diag("GSC004", logicalPath, sceneStr, entityStr, null, $"{cPtr}/type", "Component missing required string 'type'."));
-                    continue;
-                }
-                string typeName = typeVal.StringValue!;
-                if (!seenComps.Add(typeName))
-                    diags.Add(Diag("GSC003", logicalPath, sceneStr, entityStr, typeName, $"{cPtr}/type", $"Duplicate component '{typeName}' on entity '{entityStr}'."));
-
-                if (!schemaByName.TryGetValue(typeName, out ComponentLayoutDescriptor? layout))
-                {
-                    diags.Add(Diag("GSC004", logicalPath, sceneStr, entityStr, typeName, $"{cPtr}/type", $"Unknown component type '{typeName}' not present in gameplay schema."));
-                    continue;
-                }
-
-                if (!cObj.Properties.TryGetValue("fields", out StrictJsonValue? fieldsVal) || fieldsVal.Kind != StrictJsonKind.Object)
-                {
-                    diags.Add(Diag("GSC005", logicalPath, sceneStr, entityStr, typeName, $"{cPtr}/fields", "Component missing required object 'fields'."));
-                    continue;
-                }
-
-                var fieldMap = new Dictionary<string, ComponentFieldDescriptor>(StringComparer.Ordinal);
-                foreach (ComponentFieldDescriptor fd in layout.Fields) fieldMap[fd.Name] = fd;
-
-                // Reject unknown fields.
-                foreach (string fk in fieldsVal.Properties!.Keys)
-                {
-                    if (!fieldMap.ContainsKey(fk))
-                        diags.Add(Diag("GSC005", logicalPath, sceneStr, entityStr, typeName, $"{cPtr}/fields/{EscapePointer(fk)}", $"Unknown field '{fk}' on component '{typeName}'."));
-                }
-
-                var parsedFields = new Dictionary<string, SceneComponentFieldValue>(layout.Fields.Count, StringComparer.Ordinal);
-                foreach (ComponentFieldDescriptor fd in layout.Fields)
-                {
-                    string fPtr = $"{cPtr}/fields/{EscapePointer(fd.Name)}";
-                    if (!IsPersistedFieldKindSupported(fd.Kind))
-                    {
-                        diags.Add(Diag("GSC004", logicalPath, sceneStr, entityStr, typeName, fPtr,
-                            $"Field '{fd.Name}' kind '{fd.Kind}' is not supported for scene persistence in v1."));
-                        continue;
-                    }
-                    if (!fieldsVal.Properties.TryGetValue(fd.Name, out StrictJsonValue? rawFieldVal))
-                    {
-                        diags.Add(Diag("GSC005", logicalPath, sceneStr, entityStr, typeName, fPtr,
-                            $"Missing required field '{fd.Name}' ({fd.Kind}) on component '{typeName}'."));
-                        continue;
-                    }
-                    if (TryParseFieldValue(rawFieldVal, fd, logicalPath, sceneStr, entityStr, typeName, fPtr, sceneEntities, diags, out SceneComponentFieldValue typedVal))
-                    {
-                        parsedFields[fd.Name] = typedVal;
-                    }
-                }
-
-                // Semantic domain validation for built-in physics components (Spec 0221 R2).
-                if (typeName == BuiltInComponents.BoxColliderTypeName || typeName == BuiltInComponents.TriggerBoxTypeName)
-                {
-                    if (parsedFields.TryGetValue("LocalHalfExtents", out SceneComponentFieldValue he) &&
-                        (he.VectorValue.X < 0.0f || he.VectorValue.Y < 0.0f || he.VectorValue.Z < 0.0f))
-                    {
-                        diags.Add(Diag("GSC005", logicalPath, sceneStr, entityStr, typeName, $"{cPtr}/fields/LocalHalfExtents",
-                            "Field 'LocalHalfExtents' must have non-negative components."));
-                    }
-                    ValidateBinaryFlag(parsedFields, "InheritScale", logicalPath, sceneStr, entityStr, typeName, cPtr, diags);
-                    ValidateBinaryFlag(parsedFields, "InheritRotation", logicalPath, sceneStr, entityStr, typeName, cPtr, diags);
-                    ValidateBinaryFlag(parsedFields, "Enabled", logicalPath, sceneStr, entityStr, typeName, cPtr, diags);
-                }
-
-                compInstances.Add(new SceneComponentInstance(typeName, parsedFields));
-            }
-
-            if (validEntityGuid)
-            {
-                compInstances.Sort(static (a, b) => string.CompareOrdinal(a.TypeName, b.TypeName));
-                entityEntries.Add(new SceneEntityComponents(entityGuid, compInstances));
-            }
-        }
+    // Single-pass streaming UTF-8 validator and document builder (Spec 0227 R4).
+    public static SceneComponentParseResult ParseAndValidateUtf8(
+        ReadOnlySpan<byte> utf8Json,
+        string logicalPath,
+        GameplaySchemaDocument schema,
+        IReadOnlySet<EntityGuid> sceneEntities,
+        AssetGuid? expectedSceneGuid = null)
+    {
+        var diags = new List<SceneComponentDiagnostic>();
+        ParseStreamingCore(
+            utf8Json, logicalPath, schema, sceneEntities, expectedSceneGuid,
+            buildDocument: true, directTarget: null, directBinders: null, diags,
+            out AssetGuid parsedScene, out List<SceneEntityComponents>? entityEntries, out bool entitiesSorted, out _, out _);
 
         SortDiagnostics(diags);
-        if (diags.Count > 0) return new SceneComponentParseResult(null, diags);
+        if (diags.Count > 0 || entityEntries is null) return new SceneComponentParseResult(null, diags);
 
-        entityEntries.Sort(static (a, b) => string.CompareOrdinal(a.EntityGuid.ToString(), b.EntityGuid.ToString()));
+        if (!entitiesSorted)
+            entityEntries.Sort(static (a, b) => CompareGuidOrdinal(a.EntityGuid.Value, b.EntityGuid.Value));
         return new SceneComponentParseResult(new SceneComponentsDocument(parsedScene, entityEntries), diags);
+    }
+
+    // Single-pass streaming UTF-8 validator that binds directly into a ComponentStore without DOM or document trees (Spec 0227 R4).
+    public static PreparedSceneComponents PrepareFromUtf8(
+        ReadOnlySpan<byte> utf8Json,
+        string logicalPath,
+        IReadOnlySet<EntityGuid> sceneEntities,
+        SceneComponentBinderRegistry binders,
+        AssetGuid? expectedSceneGuid = null)
+    {
+        var sw = Stopwatch.StartNew();
+        var diags = new List<SceneComponentDiagnostic>();
+        var temp = new ComponentStore();
+
+        ParseStreamingCore(
+            utf8Json, logicalPath, binders.ToSchemaDocument(), sceneEntities, expectedSceneGuid,
+            buildDocument: false, directTarget: temp, directBinders: binders, diags,
+            out _, out _, out _, out int entityCount, out int componentCount);
+
+        SortDiagnostics(diags);
+        sw.Stop();
+        if (diags.Count > 0) return new PreparedSceneComponents(null, diags, 0, 0, sw.Elapsed.TotalMilliseconds);
+        return new PreparedSceneComponents(temp, diags, entityCount, componentCount, sw.Elapsed.TotalMilliseconds);
     }
 
     public static string WriteCanonicalJson(SceneComponentsDocument doc)
     {
         var entities = new List<SceneEntityComponents>(doc.Entities);
-        entities.Sort(static (a, b) => string.CompareOrdinal(a.EntityGuid.ToString(), b.EntityGuid.ToString()));
+        entities.Sort(static (a, b) => CompareGuidOrdinal(a.EntityGuid.Value, b.EntityGuid.Value));
 
         var sb = new StringBuilder();
         sb.Append("{\n");
@@ -806,25 +667,43 @@ public static class SceneComponents
         return new SceneComponentsManifest(SceneComponentsManifest.SchemaId, sig, usedTypes, scenes);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static PreparedSceneComponents PrepareFromDocument(SceneComponentsDocument doc, SceneComponentBinderRegistry binders)
     {
         var sw = Stopwatch.StartNew();
         var diags = new List<SceneComponentDiagnostic>();
         var temp = new ComponentStore();
         int compCount = 0;
+        string? cachedType = null;
+        ComponentBinderAction? cachedBind = null;
 
-        foreach (SceneEntityComponents ent in doc.Entities)
+        IReadOnlyList<SceneEntityComponents> entities = doc.Entities;
+        for (int ei = 0; ei < entities.Count; ++ei)
         {
-            foreach (SceneComponentInstance comp in ent.Components)
+            SceneEntityComponents ent = entities[ei];
+            IReadOnlyList<SceneComponentInstance> comps = ent.Components;
+            for (int ci = 0; ci < comps.Count; ++ci)
             {
-                if (!binders.TryGet(comp.TypeName, out _, out ComponentBinderAction bind))
+                SceneComponentInstance comp = comps[ci];
+                ComponentBinderAction? bind;
+                if (ReferenceEquals(comp.TypeName, cachedType))
+                {
+                    bind = cachedBind;
+                }
+                else if (binders.TryGet(comp.TypeName, out _, out ComponentBinderAction found))
+                {
+                    cachedType = comp.TypeName;
+                    cachedBind = found;
+                    bind = found;
+                }
+                else
                 {
                     diags.Add(Diag("GSC006", "", doc.SceneGuid.ToString(), ent.EntityGuid.ToString(), comp.TypeName, null,
                         $"No registered component binder for '{comp.TypeName}'."));
                     continue;
                 }
                 var validated = new ValidatedComponentFields(comp.Fields);
-                bind(temp, ent.EntityGuid, in validated);
+                bind!(temp, ent.EntityGuid, in validated);
                 compCount++;
             }
         }
@@ -904,15 +783,7 @@ public static class SceneComponents
         var entitySet = new HashSet<EntityGuid>(sceneEntry.Entities.Count);
         for (int i = 0; i < sceneEntry.Entities.Count; ++i) entitySet.Add(sceneEntry.Entities[i].Guid);
 
-        string text = Encoding.UTF8.GetString(rawBytes);
-        SceneComponentParseResult parsed = ParseAndValidate(text, sceneEntry.ComponentsPath, binders.ToSchemaDocument(), entitySet, sceneGuid);
-        if (!parsed.IsOk)
-        {
-            sw.Stop();
-            return new PreparedSceneComponents(null, parsed.Diagnostics, 0, 0, sw.Elapsed.TotalMilliseconds);
-        }
-
-        PreparedSceneComponents bound = PrepareFromDocument(parsed.Document!, binders);
+        PreparedSceneComponents bound = PrepareFromUtf8(rawBytes, sceneEntry.ComponentsPath, entitySet, binders, sceneGuid);
         sw.Stop();
         return new PreparedSceneComponents(bound.Store, bound.Diagnostics, bound.EntityCount, bound.ComponentCount, sw.Elapsed.TotalMilliseconds);
     }
@@ -936,25 +807,1078 @@ public static class SceneComponents
         return Guid.TryParseExact(text, "D", out guid);
     }
 
-    private static void ValidateBinaryFlag(
-        Dictionary<string, SceneComponentFieldValue> fields, string name, string path, string? scene,
-        string? entity, string component, string compPointer, List<SceneComponentDiagnostic> diags)
+    private static readonly JsonReaderOptions StrictReaderOptions = new()
     {
-        if (fields.TryGetValue(name, out SceneComponentFieldValue v) && v.UIntValue > 1UL)
+        CommentHandling = JsonCommentHandling.Disallow,
+        AllowTrailingCommas = false,
+        MaxDepth = 32,
+    };
+
+    private static ReadOnlySpan<byte> SchemaIdUtf8 => "atlantis.scene_components/1"u8;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CompareGuidOrdinal(Guid a, Guid b)
+    {
+        Span<byte> ba = stackalloc byte[16];
+        Span<byte> bb = stackalloc byte[16];
+        a.TryWriteBytes(ba, bigEndian: true, out _);
+        b.TryWriteBytes(bb, bigEndian: true, out _);
+        return ba.SequenceCompareTo(bb);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ulong HashUtf8(ReadOnlySpan<byte> bytes)
+    {
+        ulong h = 14695981039346656037UL;
+        for (int i = 0; i < bytes.Length; ++i)
+            h = (h ^ bytes[i]) * 1099511628211UL;
+        return h;
+    }
+
+    internal sealed class SchemaTypePlan
+    {
+        public readonly string TypeName;
+        public readonly byte[] TypeNameUtf8;
+        public readonly ComponentFieldDescriptor[] Fields;
+        public readonly string[] FieldNames;
+        public readonly byte[][] FieldNamesUtf8;
+        public readonly ComponentBinderAction? Binder;
+        public readonly bool HasUnsupportedFields;
+        public readonly bool IsBuiltInPhysics;
+        public readonly int LocalHalfExtentsIndex = -1;
+        public readonly int InheritScaleIndex = -1;
+        public readonly int InheritRotationIndex = -1;
+        public readonly int EnabledIndex = -1;
+        private readonly int[] _utf8Slots;
+        private readonly int[] _nameSlots;
+        private readonly int _mask;
+
+        public SchemaTypePlan(ComponentLayoutDescriptor layout, ComponentBinderAction? binder)
         {
-            diags.Add(Diag("GSC005", path, scene, entity, component, $"{compPointer}/fields/{name}",
-                $"Field '{name}' must be 0 or 1."));
+            TypeName = layout.TypeName;
+            TypeNameUtf8 = Encoding.UTF8.GetBytes(layout.TypeName);
+            Binder = binder;
+            IsBuiltInPhysics = TypeName == BuiltInComponents.BoxColliderTypeName || TypeName == BuiltInComponents.TriggerBoxTypeName;
+            int n = layout.Fields.Count;
+            Fields = new ComponentFieldDescriptor[n];
+            FieldNames = new string[n];
+            FieldNamesUtf8 = new byte[n][];
+
+            int cap = 4;
+            while (cap < n * 2) cap <<= 1;
+            _mask = cap - 1;
+            _utf8Slots = new int[cap];
+            _nameSlots = new int[cap];
+            Array.Fill(_utf8Slots, -1);
+            Array.Fill(_nameSlots, -1);
+
+            for (int i = 0; i < n; ++i)
+            {
+                ComponentFieldDescriptor fd = layout.Fields[i];
+                Fields[i] = fd;
+                FieldNames[i] = fd.Name;
+                byte[] utf8 = Encoding.UTF8.GetBytes(fd.Name);
+                FieldNamesUtf8[i] = utf8;
+                if (!IsPersistedFieldKindSupported(fd.Kind)) HasUnsupportedFields = true;
+                if (IsBuiltInPhysics)
+                {
+                    if (fd.Name == "LocalHalfExtents") LocalHalfExtentsIndex = i;
+                    else if (fd.Name == "InheritScale") InheritScaleIndex = i;
+                    else if (fd.Name == "InheritRotation") InheritRotationIndex = i;
+                    else if (fd.Name == "Enabled") EnabledIndex = i;
+                }
+
+                int us = (int)(HashUtf8(utf8) & (ulong)_mask);
+                while (_utf8Slots[us] != -1) us = (us + 1) & _mask;
+                _utf8Slots[us] = i;
+
+                int ns = fd.Name.GetHashCode() & _mask;
+                while (_nameSlots[ns] != -1) ns = (ns + 1) & _mask;
+                _nameSlots[ns] = i;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool TryGetFieldIndexUtf8(ReadOnlySpan<byte> utf8, out int index)
+        {
+            int slot = (int)(HashUtf8(utf8) & (ulong)_mask);
+            while (_utf8Slots[slot] != -1)
+            {
+                int idx = _utf8Slots[slot];
+                if (utf8.SequenceEqual(FieldNamesUtf8[idx])) { index = idx; return true; }
+                slot = (slot + 1) & _mask;
+            }
+            index = -1;
+            return false;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool TryGetFieldIndex(string name, out int index)
+        {
+            int slot = name.GetHashCode() & _mask;
+            while (_nameSlots[slot] != -1)
+            {
+                int idx = _nameSlots[slot];
+                string candidate = FieldNames[idx];
+                if (ReferenceEquals(candidate, name) || string.Equals(candidate, name, StringComparison.Ordinal)) { index = idx; return true; }
+                slot = (slot + 1) & _mask;
+            }
+            index = -1;
+            return false;
         }
     }
 
-    private static bool TryParseFieldValue(
-        StrictJsonValue val,
+    private sealed class SchemaIndex
+    {
+        private readonly SchemaTypePlan[] _plans;
+        private readonly int[] _utf8Slots;
+        private readonly int[] _nameSlots;
+        private readonly int _mask;
+        public readonly int MaxFieldCount;
+
+        public SchemaIndex(
+            GameplaySchemaDocument schema,
+            SceneComponentBinderRegistry? binders,
+            string logicalPath,
+            string? sceneStr,
+            List<SceneComponentDiagnostic> diags)
+        {
+            int n = schema.Components.Count;
+            var plans = new List<SchemaTypePlan>(n);
+            var indexByName = new Dictionary<string, int>(n, StringComparer.Ordinal);
+            var typeIdOwner = new Dictionary<ulong, string>(n);
+            int maxFields = 0;
+
+            for (int i = 0; i < n; ++i)
+            {
+                ComponentLayoutDescriptor c = schema.Components[i];
+                if (typeIdOwner.TryGetValue(c.TypeId, out string? prev) && !string.Equals(prev, c.TypeName, StringComparison.Ordinal))
+                {
+                    diags.Add(Diag("GSC004", logicalPath, sceneStr, null, c.TypeName, "",
+                        $"Component TypeId collision (0x{c.TypeId:x16}) between '{prev}' and '{c.TypeName}'."));
+                }
+                else
+                {
+                    typeIdOwner[c.TypeId] = c.TypeName;
+                }
+
+                ComponentBinderAction? bind = null;
+                if (binders is not null && binders.TryGet(c.TypeName, out _, out ComponentBinderAction b)) bind = b;
+                var plan = new SchemaTypePlan(c, bind);
+                if (c.Fields.Count > maxFields) maxFields = c.Fields.Count;
+                if (indexByName.TryGetValue(c.TypeName, out int existingIdx))
+                {
+                    plans[existingIdx] = plan;
+                }
+                else
+                {
+                    indexByName[c.TypeName] = plans.Count;
+                    plans.Add(plan);
+                }
+            }
+
+            MaxFieldCount = maxFields;
+            _plans = plans.ToArray();
+            int cap = 4;
+            while (cap < _plans.Length * 2) cap <<= 1;
+            _mask = cap - 1;
+            _utf8Slots = new int[cap];
+            _nameSlots = new int[cap];
+            Array.Fill(_utf8Slots, -1);
+            Array.Fill(_nameSlots, -1);
+
+            for (int i = 0; i < _plans.Length; ++i)
+            {
+                int us = (int)(HashUtf8(_plans[i].TypeNameUtf8) & (ulong)_mask);
+                while (_utf8Slots[us] != -1) us = (us + 1) & _mask;
+                _utf8Slots[us] = i;
+
+                int ns = StringComparer.Ordinal.GetHashCode(_plans[i].TypeName) & _mask;
+                while (_nameSlots[ns] != -1) ns = (ns + 1) & _mask;
+                _nameSlots[ns] = i;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool TryGetTypeUtf8(ReadOnlySpan<byte> utf8, out SchemaTypePlan? plan)
+        {
+            int slot = (int)(HashUtf8(utf8) & (ulong)_mask);
+            while (_utf8Slots[slot] != -1)
+            {
+                SchemaTypePlan p = _plans[_utf8Slots[slot]];
+                if (utf8.SequenceEqual(p.TypeNameUtf8)) { plan = p; return true; }
+                slot = (slot + 1) & _mask;
+            }
+            plan = null;
+            return false;
+        }
+
+        public bool TryGetTypeName(string name, out SchemaTypePlan? plan)
+        {
+            int slot = StringComparer.Ordinal.GetHashCode(name) & _mask;
+            while (_nameSlots[slot] != -1)
+            {
+                SchemaTypePlan p = _plans[_nameSlots[slot]];
+                if (string.Equals(p.TypeName, name, StringComparison.Ordinal)) { plan = p; return true; }
+                slot = (slot + 1) & _mask;
+            }
+            plan = null;
+            return false;
+        }
+    }
+
+    // Compact read-only field map backed by a shared SchemaTypePlan and dense value array (zero Dictionary buckets per component).
+    internal sealed class IndexedComponentFields : IReadOnlyDictionary<string, SceneComponentFieldValue>
+    {
+        internal readonly SchemaTypePlan Plan;
+        internal readonly SceneComponentFieldValue[] ValuesArray;
+
+        public IndexedComponentFields(SchemaTypePlan plan, SceneComponentFieldValue[] values)
+        {
+            Plan = plan;
+            ValuesArray = values;
+        }
+
+        public int Count => ValuesArray.Length;
+        public IEnumerable<string> Keys => Plan.FieldNames;
+        public IEnumerable<SceneComponentFieldValue> Values => ValuesArray;
+
+        public SceneComponentFieldValue this[string key] =>
+            Plan.TryGetFieldIndex(key, out int idx) ? ValuesArray[idx] : throw new KeyNotFoundException(key);
+
+        public bool ContainsKey(string key) => Plan.TryGetFieldIndex(key, out _);
+
+        public bool TryGetValue(string key, out SceneComponentFieldValue value)
+        {
+            if (Plan.TryGetFieldIndex(key, out int idx))
+            {
+                value = ValuesArray[idx];
+                return true;
+            }
+            value = default;
+            return false;
+        }
+
+        public IEnumerator<KeyValuePair<string, SceneComponentFieldValue>> GetEnumerator()
+        {
+            for (int i = 0; i < ValuesArray.Length; ++i)
+                yield return new KeyValuePair<string, SceneComponentFieldValue>(Plan.FieldNames[i], ValuesArray[i]);
+        }
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    private static void ParseStreamingCore(
+        ReadOnlySpan<byte> utf8,
+        string logicalPath,
+        GameplaySchemaDocument schema,
+        IReadOnlySet<EntityGuid> sceneEntities,
+        AssetGuid? expectedSceneGuid,
+        bool buildDocument,
+        ComponentStore? directTarget,
+        SceneComponentBinderRegistry? directBinders,
+        List<SceneComponentDiagnostic> diags,
+        out AssetGuid parsedSceneOut,
+        out List<SceneEntityComponents>? entityEntriesOut,
+        out bool entitiesSortedOut,
+        out int boundEntityCount,
+        out int boundComponentCount)
+    {
+        parsedSceneOut = default;
+        entityEntriesOut = null;
+        entitiesSortedOut = true;
+        boundEntityCount = 0;
+        boundComponentCount = 0;
+
+        try
+        {
+            var reader = new Utf8JsonReader(utf8, StrictReaderOptions);
+            if (!reader.Read())
+            {
+                diags.Add(Diag("GSC001", logicalPath, null, null, null, "", "Empty JSON document."));
+                return;
+            }
+            if (reader.TokenType != JsonTokenType.StartObject)
+            {
+                diags.Add(Diag("GSC001", logicalPath, null, null, null, "", "Root JSON value must be an object."));
+                return;
+            }
+
+            const byte SeenSchema = 1;
+            const byte SeenScene = 2;
+            const byte SeenEntities = 4;
+
+            byte seenRoot = 0;
+            HashSet<string>? unknownRootKeys = null;
+            bool schemaUnsupported = false;
+            AssetGuid parsedScene = default;
+            string? sceneStr = null;
+            bool entitiesDeferred = false;
+            bool entitiesNotArray = false;
+            int deferredEntitiesStart = 0;
+            int deferredEntitiesLen = 0;
+            SchemaIndex? schemaIndex = null;
+            HashSet<EntityGuid>? seenEntities = null;
+            HashSet<string>? seenCompsScratch = null;
+            SceneComponentFieldValue[]? fieldScratch = null;
+
+            while (reader.Read())
+            {
+                if (reader.TokenType == JsonTokenType.EndObject) break;
+                if (reader.TokenType != JsonTokenType.PropertyName)
+                    throw new JsonException("Expected property name.");
+
+                if (reader.ValueTextEquals("schema"u8))
+                {
+                    if (!reader.Read()) throw new JsonException("Unexpected EOF after property name.");
+                    if ((seenRoot & SeenSchema) != 0)
+                    {
+                        diags.Add(Diag("GSC001", logicalPath, null, null, null, "/schema", "Duplicate JSON key 'schema'."));
+                        SkipAndCheckDuplicateKeys(ref reader, logicalPath, "/schema", diags);
+                        continue;
+                    }
+                    seenRoot |= SeenSchema;
+                    if (reader.TokenType != JsonTokenType.String)
+                    {
+                        diags.Add(Diag("GSC001", logicalPath, null, null, null, "/schema", $"Missing or invalid required string 'schema' (expected '{SchemaId}')."));
+                        SkipAndCheckDuplicateKeys(ref reader, logicalPath, "/schema", diags);
+                    }
+                    else if (!reader.ValueTextEquals(SchemaIdUtf8))
+                    {
+                        schemaUnsupported = true;
+                        diags.Add(Diag("GSC001", logicalPath, null, null, null, "/schema", $"Unsupported schema '{reader.GetString()}'; expected '{SchemaId}'."));
+                    }
+                }
+                else if (reader.ValueTextEquals("scene"u8))
+                {
+                    if (!reader.Read()) throw new JsonException("Unexpected EOF after property name.");
+                    if ((seenRoot & SeenScene) != 0)
+                    {
+                        diags.Add(Diag("GSC001", logicalPath, null, null, null, "/scene", "Duplicate JSON key 'scene'."));
+                        SkipAndCheckDuplicateKeys(ref reader, logicalPath, "/scene", diags);
+                        continue;
+                    }
+                    seenRoot |= SeenScene;
+                    if (reader.TokenType != JsonTokenType.String || !TryReadStrictGuid(ref reader, out Guid rawScene) || rawScene == Guid.Empty)
+                    {
+                        diags.Add(Diag("GSC002", logicalPath, null, null, null, "/scene", "Field 'scene' must be a non-nil canonical D-format GUID."));
+                        if (reader.TokenType is JsonTokenType.StartObject or JsonTokenType.StartArray)
+                            SkipAndCheckDuplicateKeys(ref reader, logicalPath, "/scene", diags);
+                    }
+                    else
+                    {
+                        parsedScene = new AssetGuid(rawScene);
+                        sceneStr = parsedScene.ToString();
+                        if (expectedSceneGuid.HasValue && parsedScene != expectedSceneGuid.Value)
+                        {
+                            diags.Add(Diag("GSC002", logicalPath, sceneStr, null, null, "/scene",
+                                $"Scene GUID '{sceneStr}' does not match expected scene '{expectedSceneGuid.Value}'."));
+                        }
+                    }
+                }
+                else if (reader.ValueTextEquals("entities"u8))
+                {
+                    if (!reader.Read()) throw new JsonException("Unexpected EOF after property name.");
+                    if ((seenRoot & SeenEntities) != 0)
+                    {
+                        diags.Add(Diag("GSC001", logicalPath, null, null, null, "/entities", "Duplicate JSON key 'entities'."));
+                        SkipAndCheckDuplicateKeys(ref reader, logicalPath, "/entities", diags);
+                        continue;
+                    }
+                    seenRoot |= SeenEntities;
+                    if (reader.TokenType != JsonTokenType.StartArray)
+                    {
+                        entitiesNotArray = true;
+                        SkipAndCheckDuplicateKeys(ref reader, logicalPath, "/entities", diags);
+                    }
+                    else if (schemaUnsupported)
+                    {
+                        SkipAndCheckDuplicateKeys(ref reader, logicalPath, "/entities", diags);
+                    }
+                    else if ((seenRoot & (SeenSchema | SeenScene)) == (SeenSchema | SeenScene))
+                    {
+                        schemaIndex ??= new SchemaIndex(schema, directBinders, logicalPath, sceneStr, diags);
+                        seenEntities ??= new HashSet<EntityGuid>(sceneEntities.Count);
+                        fieldScratch ??= new SceneComponentFieldValue[Math.Max(1, schemaIndex.MaxFieldCount)];
+                        if (buildDocument) entityEntriesOut ??= new List<SceneEntityComponents>(sceneEntities.Count);
+                        ParseEntitiesArray(
+                            ref reader, utf8, logicalPath, sceneStr, schemaIndex, sceneEntities, seenEntities,
+                            ref seenCompsScratch, fieldScratch, buildDocument, entityEntriesOut, directTarget, diags,
+                            ref entitiesSortedOut, ref boundEntityCount, ref boundComponentCount);
+                    }
+                    else
+                    {
+                        CaptureSlice(ref reader, out deferredEntitiesStart, out deferredEntitiesLen);
+                        entitiesDeferred = true;
+                    }
+                }
+                else
+                {
+                    string k = reader.GetString()!;
+                    string ptr = "/" + EscapePointer(k);
+                    unknownRootKeys ??= new HashSet<string>(StringComparer.Ordinal);
+                    if (!unknownRootKeys.Add(k))
+                        diags.Add(Diag("GSC001", logicalPath, null, null, null, ptr, $"Duplicate JSON key '{k}'."));
+                    diags.Add(Diag("GSC001", logicalPath, null, null, null, ptr, $"Unknown top-level property '{k}'."));
+                    if (!reader.Read()) throw new JsonException("Unexpected EOF after property name.");
+                    SkipAndCheckDuplicateKeys(ref reader, logicalPath, ptr, diags);
+                }
+            }
+
+            if (reader.Read())
+            {
+                diags.Add(Diag("GSC001", logicalPath, null, null, null, "", "Unexpected trailing tokens after root JSON value."));
+                return;
+            }
+
+            if (schemaUnsupported) return;
+
+            if ((seenRoot & SeenSchema) == 0)
+                diags.Add(Diag("GSC001", logicalPath, null, null, null, "/schema", $"Missing or invalid required string 'schema' (expected '{SchemaId}')."));
+            if ((seenRoot & SeenScene) == 0)
+                diags.Add(Diag("GSC002", logicalPath, null, null, null, "/scene", "Field 'scene' must be a non-nil canonical D-format GUID."));
+
+            schemaIndex ??= new SchemaIndex(schema, directBinders, logicalPath, sceneStr, diags);
+
+            if ((seenRoot & SeenEntities) == 0 || entitiesNotArray)
+            {
+                diags.Add(Diag("GSC001", logicalPath, sceneStr, null, null, "/entities", "Missing or invalid required array 'entities'."));
+                return;
+            }
+
+            if (entitiesDeferred)
+            {
+                ReadOnlySpan<byte> entSlice = utf8.Slice(deferredEntitiesStart, deferredEntitiesLen);
+                var entReader = new Utf8JsonReader(entSlice, StrictReaderOptions);
+                if (!entReader.Read() || entReader.TokenType != JsonTokenType.StartArray)
+                    throw new JsonException("Expected deferred entities array.");
+                seenEntities ??= new HashSet<EntityGuid>(sceneEntities.Count);
+                fieldScratch ??= new SceneComponentFieldValue[Math.Max(1, schemaIndex.MaxFieldCount)];
+                if (buildDocument) entityEntriesOut ??= new List<SceneEntityComponents>(sceneEntities.Count);
+                ParseEntitiesArray(
+                    ref entReader, entSlice, logicalPath, sceneStr, schemaIndex, sceneEntities, seenEntities,
+                    ref seenCompsScratch, fieldScratch, buildDocument, entityEntriesOut, directTarget, diags,
+                    ref entitiesSortedOut, ref boundEntityCount, ref boundComponentCount);
+            }
+
+            parsedSceneOut = parsedScene;
+        }
+        catch (JsonException ex)
+        {
+            diags.Add(Diag("GSC001", logicalPath, null, null, null, "", $"JSON syntax error at byte {ex.BytePositionInLine} line {ex.LineNumber}: {ex.Message}"));
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static void ParseEntitiesArray(
+        ref Utf8JsonReader reader,
+        ReadOnlySpan<byte> readerBuffer,
+        string logicalPath,
+        string? sceneStr,
+        SchemaIndex schemaIndex,
+        IReadOnlySet<EntityGuid> sceneEntities,
+        HashSet<EntityGuid> seenEntities,
+        ref HashSet<string>? seenCompsScratch,
+        SceneComponentFieldValue[] fieldScratch,
+        bool buildDocument,
+        List<SceneEntityComponents>? entityEntries,
+        ComponentStore? directTarget,
+        List<SceneComponentDiagnostic> diags,
+        ref bool entitiesSorted,
+        ref int boundEntityCount,
+        ref int boundComponentCount)
+    {
+        const byte SeenEntity = 1;
+        const byte SeenComponents = 2;
+
+        int ei = 0;
+        bool hasPrevEntity = false;
+        Guid prevEntityGuid = default;
+        while (reader.Read())
+        {
+            if (reader.TokenType == JsonTokenType.EndArray) return;
+            if (reader.TokenType != JsonTokenType.StartObject)
+            {
+                string ePtr = $"/entities/{ei}";
+                diags.Add(Diag("GSC001", logicalPath, sceneStr, null, null, ePtr, "Entity entry must be a JSON object."));
+                SkipAndCheckDuplicateKeys(ref reader, logicalPath, ePtr, diags);
+                ei++;
+                continue;
+            }
+
+            byte seenEnt = 0;
+            HashSet<string>? unknownEntKeys = null;
+            EntityGuid entityGuid = default;
+            string? entityStr = null;
+            bool validEntityGuid = false;
+            bool compsDeferred = false;
+            bool compsNotArray = false;
+            int compsStart = 0;
+            int compsLen = 0;
+            SceneComponentInstance? singleComp = null;
+            List<SceneComponentInstance>? multiComps = null;
+
+            while (reader.Read())
+            {
+                if (reader.TokenType == JsonTokenType.EndObject) break;
+                if (reader.TokenType != JsonTokenType.PropertyName)
+                    throw new JsonException("Expected property name.");
+
+                if (reader.ValueTextEquals("entity"u8))
+                {
+                    if (!reader.Read()) throw new JsonException("Unexpected EOF after property name.");
+                    if ((seenEnt & SeenEntity) != 0)
+                    {
+                        string ptr = $"/entities/{ei}/entity";
+                        diags.Add(Diag("GSC001", logicalPath, null, null, null, ptr, "Duplicate JSON key 'entity'."));
+                        SkipAndCheckDuplicateKeys(ref reader, logicalPath, ptr, diags);
+                        continue;
+                    }
+                    seenEnt |= SeenEntity;
+                    if (reader.TokenType != JsonTokenType.String || !TryReadStrictGuid(ref reader, out Guid rawEnt) || rawEnt == Guid.Empty)
+                    {
+                        string ptr = $"/entities/{ei}/entity";
+                        diags.Add(Diag("GSC002", logicalPath, sceneStr, null, null, ptr, "Entity GUID must be a non-nil canonical D-format GUID."));
+                        if (reader.TokenType is JsonTokenType.StartObject or JsonTokenType.StartArray)
+                            SkipAndCheckDuplicateKeys(ref reader, logicalPath, ptr, diags);
+                    }
+                    else
+                    {
+                        entityGuid = new EntityGuid(rawEnt);
+                        validEntityGuid = true;
+                        if (!seenEntities.Add(entityGuid))
+                        {
+                            entityStr ??= entityGuid.ToString();
+                            diags.Add(Diag("GSC003", logicalPath, sceneStr, entityStr, null, $"/entities/{ei}/entity", $"Duplicate entity entry '{entityStr}'."));
+                        }
+                        if (!sceneEntities.Contains(entityGuid))
+                        {
+                            entityStr ??= entityGuid.ToString();
+                            diags.Add(Diag("GSC002", logicalPath, sceneStr, entityStr, null, $"/entities/{ei}/entity", $"Entity '{entityStr}' does not exist in target scene."));
+                        }
+                    }
+                }
+                else if (reader.ValueTextEquals("components"u8))
+                {
+                    if (!reader.Read()) throw new JsonException("Unexpected EOF after property name.");
+                    if ((seenEnt & SeenComponents) != 0)
+                    {
+                        string ptr = $"/entities/{ei}/components";
+                        diags.Add(Diag("GSC001", logicalPath, null, null, null, ptr, "Duplicate JSON key 'components'."));
+                        SkipAndCheckDuplicateKeys(ref reader, logicalPath, ptr, diags);
+                        continue;
+                    }
+                    seenEnt |= SeenComponents;
+                    if (reader.TokenType != JsonTokenType.StartArray)
+                    {
+                        compsNotArray = true;
+                        SkipAndCheckDuplicateKeys(ref reader, logicalPath, $"/entities/{ei}/components", diags);
+                    }
+                    else if ((seenEnt & SeenEntity) != 0)
+                    {
+                        ParseComponentsArray(
+                            ref reader, readerBuffer, logicalPath, sceneStr, entityGuid, validEntityGuid, ref entityStr,
+                            ei, schemaIndex, sceneEntities, ref seenCompsScratch, fieldScratch, buildDocument,
+                            ref singleComp, ref multiComps, directTarget, diags, ref boundComponentCount);
+                    }
+                    else
+                    {
+                        CaptureSlice(ref reader, out compsStart, out compsLen);
+                        compsDeferred = true;
+                    }
+                }
+                else
+                {
+                    string k = reader.GetString()!;
+                    string ptr = $"/entities/{ei}/{EscapePointer(k)}";
+                    unknownEntKeys ??= new HashSet<string>(StringComparer.Ordinal);
+                    if (!unknownEntKeys.Add(k))
+                        diags.Add(Diag("GSC001", logicalPath, null, null, null, ptr, $"Duplicate JSON key '{k}'."));
+                    diags.Add(Diag("GSC001", logicalPath, sceneStr, null, null, ptr, $"Unknown entity property '{k}'."));
+                    if (!reader.Read()) throw new JsonException("Unexpected EOF after property name.");
+                    SkipAndCheckDuplicateKeys(ref reader, logicalPath, ptr, diags);
+                }
+            }
+
+            if ((seenEnt & SeenEntity) == 0)
+                diags.Add(Diag("GSC002", logicalPath, sceneStr, null, null, $"/entities/{ei}/entity", "Entity GUID must be a non-nil canonical D-format GUID."));
+
+            if ((seenEnt & SeenComponents) == 0 || compsNotArray)
+            {
+                diags.Add(Diag("GSC001", logicalPath, sceneStr, validEntityGuid ? (entityStr ??= entityGuid.ToString()) : null, null,
+                    $"/entities/{ei}/components", "Missing or invalid required array 'components'."));
+                ei++;
+                continue;
+            }
+
+            if (compsDeferred)
+            {
+                ReadOnlySpan<byte> cSlice = readerBuffer.Slice(compsStart, compsLen);
+                var cReader = new Utf8JsonReader(cSlice, StrictReaderOptions);
+                if (!cReader.Read() || cReader.TokenType != JsonTokenType.StartArray)
+                    throw new JsonException("Expected deferred components array.");
+                ParseComponentsArray(
+                    ref cReader, cSlice, logicalPath, sceneStr, entityGuid, validEntityGuid, ref entityStr,
+                    ei, schemaIndex, sceneEntities, ref seenCompsScratch, fieldScratch, buildDocument,
+                    ref singleComp, ref multiComps, directTarget, diags, ref boundComponentCount);
+            }
+
+            if (validEntityGuid && diags.Count == 0)
+            {
+                if (buildDocument && entityEntries is not null)
+                {
+                    IReadOnlyList<SceneComponentInstance> compsList;
+                    if (multiComps is not null)
+                    {
+                        multiComps.Sort(static (a, b) => string.CompareOrdinal(a.TypeName, b.TypeName));
+                        compsList = multiComps;
+                    }
+                    else if (singleComp is not null)
+                    {
+                        compsList = new[] { singleComp };
+                    }
+                    else
+                    {
+                        compsList = Array.Empty<SceneComponentInstance>();
+                    }
+                    if (hasPrevEntity && entitiesSorted && CompareGuidOrdinal(prevEntityGuid, entityGuid.Value) > 0)
+                        entitiesSorted = false;
+                    prevEntityGuid = entityGuid.Value;
+                    hasPrevEntity = true;
+                    entityEntries.Add(new SceneEntityComponents(entityGuid, compsList));
+                }
+                if (directTarget is not null) boundEntityCount++;
+            }
+            ei++;
+        }
+        throw new JsonException("Unterminated JSON array.");
+    }
+
+    private static void ParseComponentsArray(
+        ref Utf8JsonReader reader,
+        ReadOnlySpan<byte> readerBuffer,
+        string logicalPath,
+        string? sceneStr,
+        EntityGuid entityGuid,
+        bool validEntityGuid,
+        ref string? entityStr,
+        int ei,
+        SchemaIndex schemaIndex,
+        IReadOnlySet<EntityGuid> sceneEntities,
+        ref HashSet<string>? seenCompsScratch,
+        SceneComponentFieldValue[] fieldScratch,
+        bool buildDocument,
+        ref SceneComponentInstance? singleComp,
+        ref List<SceneComponentInstance>? multiComps,
+        ComponentStore? directTarget,
+        List<SceneComponentDiagnostic> diags,
+        ref int boundComponentCount)
+    {
+        const byte SeenType = 1;
+        const byte SeenFields = 2;
+
+        string? firstCompType = null;
+        bool usedSeenCompsSet = false;
+        int ci = 0;
+
+        while (reader.Read())
+        {
+            if (reader.TokenType == JsonTokenType.EndArray) return;
+            if (reader.TokenType != JsonTokenType.StartObject)
+            {
+                string cPtr = $"/entities/{ei}/components/{ci}";
+                diags.Add(Diag("GSC001", logicalPath, sceneStr, validEntityGuid ? (entityStr ??= entityGuid.ToString()) : null, null, cPtr,
+                    "Component entry must be a JSON object."));
+                SkipAndCheckDuplicateKeys(ref reader, logicalPath, cPtr, diags);
+                ci++;
+                continue;
+            }
+
+            byte seenComp = 0;
+            HashSet<string>? unknownCompKeys = null;
+            SchemaTypePlan? plan = null;
+            bool fieldsDeferred = false;
+            bool fieldsNotObject = false;
+            int fieldsStart = 0;
+            int fieldsLen = 0;
+            bool fieldsParsed = false;
+            SceneComponentFieldValue[]? parsedValues = null;
+
+            while (reader.Read())
+            {
+                if (reader.TokenType == JsonTokenType.EndObject) break;
+                if (reader.TokenType != JsonTokenType.PropertyName)
+                    throw new JsonException("Expected property name.");
+
+                if (reader.ValueTextEquals("type"u8))
+                {
+                    if (!reader.Read()) throw new JsonException("Unexpected EOF after property name.");
+                    if ((seenComp & SeenType) != 0)
+                    {
+                        string ptr = $"/entities/{ei}/components/{ci}/type";
+                        diags.Add(Diag("GSC001", logicalPath, null, null, null, ptr, "Duplicate JSON key 'type'."));
+                        SkipAndCheckDuplicateKeys(ref reader, logicalPath, ptr, diags);
+                        continue;
+                    }
+                    seenComp |= SeenType;
+                    if (reader.TokenType != JsonTokenType.String)
+                    {
+                        string ptr = $"/entities/{ei}/components/{ci}/type";
+                        diags.Add(Diag("GSC004", logicalPath, sceneStr, validEntityGuid ? (entityStr ??= entityGuid.ToString()) : null, null, ptr,
+                            "Component missing required string 'type'."));
+                        SkipAndCheckDuplicateKeys(ref reader, logicalPath, ptr, diags);
+                    }
+                    else if (!reader.ValueIsEscaped && schemaIndex.TryGetTypeUtf8(reader.ValueSpan, out SchemaTypePlan? foundPlan) && foundPlan is not null)
+                    {
+                        plan = foundPlan;
+                        CheckDuplicateComponent(plan.TypeName, ref firstCompType, ref usedSeenCompsSet, ref seenCompsScratch,
+                            logicalPath, sceneStr, entityGuid, validEntityGuid, ref entityStr, ei, ci, diags);
+                    }
+                    else
+                    {
+                        string tName = reader.GetString()!;
+                        if (string.IsNullOrWhiteSpace(tName))
+                        {
+                            diags.Add(Diag("GSC004", logicalPath, sceneStr, validEntityGuid ? (entityStr ??= entityGuid.ToString()) : null, null,
+                                $"/entities/{ei}/components/{ci}/type", "Component missing required string 'type'."));
+                        }
+                        else
+                        {
+                            CheckDuplicateComponent(tName, ref firstCompType, ref usedSeenCompsSet, ref seenCompsScratch,
+                                logicalPath, sceneStr, entityGuid, validEntityGuid, ref entityStr, ei, ci, diags);
+                            if (schemaIndex.TryGetTypeName(tName, out SchemaTypePlan? byName) && byName is not null)
+                            {
+                                plan = byName;
+                            }
+                            else
+                            {
+                                diags.Add(Diag("GSC004", logicalPath, sceneStr, validEntityGuid ? (entityStr ??= entityGuid.ToString()) : null, tName,
+                                    $"/entities/{ei}/components/{ci}/type", $"Unknown component type '{tName}' not present in gameplay schema."));
+                            }
+                        }
+                    }
+                }
+                else if (reader.ValueTextEquals("fields"u8))
+                {
+                    if (!reader.Read()) throw new JsonException("Unexpected EOF after property name.");
+                    if ((seenComp & SeenFields) != 0)
+                    {
+                        string ptr = $"/entities/{ei}/components/{ci}/fields";
+                        diags.Add(Diag("GSC001", logicalPath, null, null, null, ptr, "Duplicate JSON key 'fields'."));
+                        SkipAndCheckDuplicateKeys(ref reader, logicalPath, ptr, diags);
+                        continue;
+                    }
+                    seenComp |= SeenFields;
+                    if (reader.TokenType != JsonTokenType.StartObject)
+                    {
+                        fieldsNotObject = true;
+                        SkipAndCheckDuplicateKeys(ref reader, logicalPath, $"/entities/{ei}/components/{ci}/fields", diags);
+                    }
+                    else if ((seenComp & SeenType) != 0)
+                    {
+                        if (plan is not null)
+                        {
+                            parsedValues = ParseFieldsObject(
+                                ref reader, plan, buildDocument, fieldScratch, logicalPath, sceneStr,
+                                entityGuid, validEntityGuid, ref entityStr, ei, ci, sceneEntities, diags);
+                            fieldsParsed = true;
+                        }
+                        else
+                        {
+                            SkipAndCheckDuplicateKeys(ref reader, logicalPath, $"/entities/{ei}/components/{ci}/fields", diags);
+                        }
+                    }
+                    else
+                    {
+                        CaptureSlice(ref reader, out fieldsStart, out fieldsLen);
+                        fieldsDeferred = true;
+                    }
+                }
+                else
+                {
+                    string k = reader.GetString()!;
+                    string ptr = $"/entities/{ei}/components/{ci}/{EscapePointer(k)}";
+                    unknownCompKeys ??= new HashSet<string>(StringComparer.Ordinal);
+                    if (!unknownCompKeys.Add(k))
+                        diags.Add(Diag("GSC001", logicalPath, null, null, null, ptr, $"Duplicate JSON key '{k}'."));
+                    diags.Add(Diag("GSC001", logicalPath, sceneStr, validEntityGuid ? (entityStr ??= entityGuid.ToString()) : null, null, ptr,
+                        $"Unknown component property '{k}'."));
+                    if (!reader.Read()) throw new JsonException("Unexpected EOF after property name.");
+                    SkipAndCheckDuplicateKeys(ref reader, logicalPath, ptr, diags);
+                }
+            }
+
+            if ((seenComp & SeenType) == 0)
+            {
+                diags.Add(Diag("GSC004", logicalPath, sceneStr, validEntityGuid ? (entityStr ??= entityGuid.ToString()) : null, null,
+                    $"/entities/{ei}/components/{ci}/type", "Component missing required string 'type'."));
+                if (fieldsDeferred) ValidateDeferredSliceForDuplicateKeys(readerBuffer.Slice(fieldsStart, fieldsLen), logicalPath, $"/entities/{ei}/components/{ci}/fields", diags);
+                ci++;
+                continue;
+            }
+
+            if (plan is null)
+            {
+                if (fieldsDeferred) ValidateDeferredSliceForDuplicateKeys(readerBuffer.Slice(fieldsStart, fieldsLen), logicalPath, $"/entities/{ei}/components/{ci}/fields", diags);
+                ci++;
+                continue;
+            }
+
+            if ((seenComp & SeenFields) == 0 || fieldsNotObject)
+            {
+                diags.Add(Diag("GSC005", logicalPath, sceneStr, validEntityGuid ? (entityStr ??= entityGuid.ToString()) : null, plan.TypeName,
+                    $"/entities/{ei}/components/{ci}/fields", "Component missing required object 'fields'."));
+                ci++;
+                continue;
+            }
+
+            if (fieldsDeferred)
+            {
+                ReadOnlySpan<byte> fSlice = readerBuffer.Slice(fieldsStart, fieldsLen);
+                var fReader = new Utf8JsonReader(fSlice, StrictReaderOptions);
+                if (!fReader.Read() || fReader.TokenType != JsonTokenType.StartObject)
+                    throw new JsonException("Expected deferred fields object.");
+                parsedValues = ParseFieldsObject(
+                    ref fReader, plan, buildDocument, fieldScratch, logicalPath, sceneStr,
+                    entityGuid, validEntityGuid, ref entityStr, ei, ci, sceneEntities, diags);
+                fieldsParsed = true;
+            }
+
+            if (fieldsParsed && diags.Count == 0 && parsedValues is not null)
+            {
+                if (buildDocument)
+                {
+                    var inst = new SceneComponentInstance(plan.TypeName, new IndexedComponentFields(plan, parsedValues));
+                    if (multiComps is not null)
+                    {
+                        multiComps.Add(inst);
+                    }
+                    else if (singleComp is null)
+                    {
+                        singleComp = inst;
+                    }
+                    else
+                    {
+                        multiComps = new List<SceneComponentInstance>(4) { singleComp, inst };
+                        singleComp = null;
+                    }
+                }
+                if (directTarget is not null && validEntityGuid)
+                {
+                    if (plan.Binder is null)
+                    {
+                        diags.Add(Diag("GSC006", logicalPath, sceneStr, entityStr ??= entityGuid.ToString(), plan.TypeName, null,
+                            $"No registered component binder for '{plan.TypeName}'."));
+                    }
+                    else
+                    {
+                        var validated = new ValidatedComponentFields(plan, parsedValues);
+                        plan.Binder(directTarget, entityGuid, in validated);
+                        boundComponentCount++;
+                    }
+                }
+            }
+            ci++;
+        }
+        throw new JsonException("Unterminated JSON array.");
+    }
+
+    private static void CheckDuplicateComponent(
+        string typeName,
+        ref string? firstCompType,
+        ref bool usedSeenCompsSet,
+        ref HashSet<string>? seenCompsScratch,
+        string logicalPath,
+        string? sceneStr,
+        EntityGuid entityGuid,
+        bool validEntityGuid,
+        ref string? entityStr,
+        int ei,
+        int ci,
+        List<SceneComponentDiagnostic> diags)
+    {
+        if (firstCompType is null)
+        {
+            firstCompType = typeName;
+            return;
+        }
+        if (!usedSeenCompsSet)
+        {
+            if (string.Equals(firstCompType, typeName, StringComparison.Ordinal))
+            {
+                string? eStr = validEntityGuid ? (entityStr ??= entityGuid.ToString()) : null;
+                diags.Add(Diag("GSC003", logicalPath, sceneStr, eStr, typeName, $"/entities/{ei}/components/{ci}/type",
+                    $"Duplicate component '{typeName}' on entity '{eStr}'."));
+                return;
+            }
+            seenCompsScratch ??= new HashSet<string>(StringComparer.Ordinal);
+            seenCompsScratch.Clear();
+            seenCompsScratch.Add(firstCompType);
+            seenCompsScratch.Add(typeName);
+            usedSeenCompsSet = true;
+            return;
+        }
+        if (!seenCompsScratch!.Add(typeName))
+        {
+            string? eStr = validEntityGuid ? (entityStr ??= entityGuid.ToString()) : null;
+            diags.Add(Diag("GSC003", logicalPath, sceneStr, eStr, typeName, $"/entities/{ei}/components/{ci}/type",
+                $"Duplicate component '{typeName}' on entity '{eStr}'."));
+        }
+    }
+
+    private static SceneComponentFieldValue[] ParseFieldsObject(
+        ref Utf8JsonReader reader,
+        SchemaTypePlan plan,
+        bool buildDocument,
+        SceneComponentFieldValue[] scratchValues,
+        string logicalPath,
+        string? sceneStr,
+        EntityGuid entityGuid,
+        bool validEntityGuid,
+        ref string? entityStr,
+        int ei,
+        int ci,
+        IReadOnlySet<EntityGuid> sceneEntities,
+        List<SceneComponentDiagnostic> diags)
+    {
+        int fieldCount = plan.Fields.Length;
+        SceneComponentFieldValue[] targetValues = (buildDocument && diags.Count == 0)
+            ? new SceneComponentFieldValue[fieldCount]
+            : scratchValues;
+
+        ulong seenLo = 0;
+        bool[]? seenOverflow = fieldCount > 64 ? new bool[fieldCount] : null;
+        int seenUniqueKnown = 0;
+        HashSet<string>? unknownKeys = null;
+
+        while (reader.Read())
+        {
+            if (reader.TokenType == JsonTokenType.EndObject) break;
+            if (reader.TokenType != JsonTokenType.PropertyName)
+                throw new JsonException("Expected property name.");
+
+            int fieldIdx = -1;
+            bool found = !reader.ValueIsEscaped && plan.TryGetFieldIndexUtf8(reader.ValueSpan, out fieldIdx);
+            string? unknownName = null;
+            if (!found)
+            {
+                string keyStr = reader.GetString()!;
+                if (plan.TryGetFieldIndex(keyStr, out fieldIdx)) found = true;
+                else unknownName = keyStr;
+            }
+
+            if (!reader.Read()) throw new JsonException("Unexpected EOF after property name.");
+
+            if (!found)
+            {
+                unknownKeys ??= new HashSet<string>(StringComparer.Ordinal);
+                string fPtr = FieldPtr(ei, ci, unknownName!);
+                if (!unknownKeys.Add(unknownName!))
+                    diags.Add(Diag("GSC001", logicalPath, null, null, null, fPtr, $"Duplicate JSON key '{unknownName}'."));
+                diags.Add(Diag("GSC005", logicalPath, sceneStr, validEntityGuid ? (entityStr ??= entityGuid.ToString()) : null, plan.TypeName, fPtr,
+                    $"Unknown field '{unknownName}' on component '{plan.TypeName}'."));
+                SkipAndCheckDuplicateKeys(ref reader, logicalPath, fPtr, diags);
+                continue;
+            }
+
+            bool alreadySeen = fieldIdx < 64 ? ((seenLo & (1UL << fieldIdx)) != 0UL) : seenOverflow![fieldIdx];
+            if (alreadySeen)
+            {
+                string fPtr = FieldPtr(ei, ci, plan.Fields[fieldIdx].Name);
+                diags.Add(Diag("GSC001", logicalPath, null, null, null, fPtr, $"Duplicate JSON key '{plan.Fields[fieldIdx].Name}'."));
+                SkipAndCheckDuplicateKeys(ref reader, logicalPath, fPtr, diags);
+                continue;
+            }
+            if (fieldIdx < 64) seenLo |= 1UL << fieldIdx;
+            else seenOverflow![fieldIdx] = true;
+            seenUniqueKnown++;
+
+            ComponentFieldDescriptor fd = plan.Fields[fieldIdx];
+            if (!IsPersistedFieldKindSupported(fd.Kind))
+            {
+                SkipAndCheckDuplicateKeys(ref reader, logicalPath, FieldPtr(ei, ci, fd.Name), diags);
+                continue;
+            }
+
+            if (TryReadFieldValueStreaming(
+                    ref reader, fd, logicalPath, sceneStr, entityGuid, validEntityGuid, ref entityStr,
+                    plan.TypeName, ei, ci, sceneEntities, diags, out SceneComponentFieldValue typedVal))
+            {
+                targetValues[fieldIdx] = typedVal;
+            }
+        }
+
+        if (seenUniqueKnown != fieldCount || plan.HasUnsupportedFields)
+        {
+            for (int i = 0; i < fieldCount; ++i)
+            {
+                ComponentFieldDescriptor fd = plan.Fields[i];
+                if (!IsPersistedFieldKindSupported(fd.Kind))
+                {
+                    diags.Add(Diag("GSC004", logicalPath, sceneStr, validEntityGuid ? (entityStr ??= entityGuid.ToString()) : null, plan.TypeName,
+                        FieldPtr(ei, ci, fd.Name), $"Field '{fd.Name}' kind '{fd.Kind}' is not supported for scene persistence in v1."));
+                    continue;
+                }
+                bool wasSeen = i < 64 ? ((seenLo & (1UL << i)) != 0UL) : seenOverflow![i];
+                if (!wasSeen)
+                {
+                    diags.Add(Diag("GSC005", logicalPath, sceneStr, validEntityGuid ? (entityStr ??= entityGuid.ToString()) : null, plan.TypeName,
+                        FieldPtr(ei, ci, fd.Name), $"Missing required field '{fd.Name}' ({fd.Kind}) on component '{plan.TypeName}'."));
+                }
+            }
+        }
+
+        // Semantic domain validation for built-in physics components (Spec 0221 R2).
+        if (plan.IsBuiltInPhysics)
+        {
+            if (plan.LocalHalfExtentsIndex >= 0 && IsSeen(plan.LocalHalfExtentsIndex, seenLo, seenOverflow))
+            {
+                SceneComponentFieldValue he = targetValues[plan.LocalHalfExtentsIndex];
+                if (he.Kind == ComponentFieldKind.Vector3 &&
+                    (he.VectorValue.X < 0.0f || he.VectorValue.Y < 0.0f || he.VectorValue.Z < 0.0f))
+                {
+                    diags.Add(Diag("GSC005", logicalPath, sceneStr, validEntityGuid ? (entityStr ??= entityGuid.ToString()) : null, plan.TypeName,
+                        FieldPtr(ei, ci, "LocalHalfExtents"), "Field 'LocalHalfExtents' must have non-negative components."));
+                }
+            }
+            ValidateBinaryFlagIndexed(targetValues, plan.InheritScaleIndex, seenLo, seenOverflow, "InheritScale", logicalPath, sceneStr, entityGuid, validEntityGuid, ref entityStr, plan.TypeName, ei, ci, diags);
+            ValidateBinaryFlagIndexed(targetValues, plan.InheritRotationIndex, seenLo, seenOverflow, "InheritRotation", logicalPath, sceneStr, entityGuid, validEntityGuid, ref entityStr, plan.TypeName, ei, ci, diags);
+            ValidateBinaryFlagIndexed(targetValues, plan.EnabledIndex, seenLo, seenOverflow, "Enabled", logicalPath, sceneStr, entityGuid, validEntityGuid, ref entityStr, plan.TypeName, ei, ci, diags);
+        }
+
+        return targetValues;
+    }
+
+    private static bool IsSeen(int idx, ulong seenLo, bool[]? seenOverflow) =>
+        idx < 64 ? ((seenLo & (1UL << idx)) != 0UL) : seenOverflow![idx];
+
+    private static void ValidateBinaryFlagIndexed(
+        SceneComponentFieldValue[] values, int idx, ulong seenLo, bool[]? seenOverflow, string name,
+        string path, string? scene, EntityGuid entityGuid, bool validEntityGuid, ref string? entityStr,
+        string component, int ei, int ci, List<SceneComponentDiagnostic> diags)
+    {
+        if (idx >= 0 && IsSeen(idx, seenLo, seenOverflow) &&
+            values[idx].Kind == ComponentFieldKind.UInt8 && values[idx].UIntValue > 1UL)
+        {
+            diags.Add(Diag("GSC005", path, scene, validEntityGuid ? (entityStr ??= entityGuid.ToString()) : null, component,
+                FieldPtr(ei, ci, name), $"Field '{name}' must be 0 or 1."));
+        }
+    }
+
+    private static string FieldPtr(int ei, int ci, string fieldName) =>
+        $"/entities/{ei}/components/{ci}/fields/{EscapePointer(fieldName)}";
+
+    private static bool TryReadFieldValueStreaming(
+        ref Utf8JsonReader reader,
         ComponentFieldDescriptor fd,
         string path,
         string? scene,
-        string? entity,
+        EntityGuid entityGuid,
+        bool validEntityGuid,
+        ref string? entityStr,
         string component,
-        string pointer,
+        int ei,
+        int ci,
         IReadOnlySet<EntityGuid> sceneEntities,
         List<SceneComponentDiagnostic> diags,
         out SceneComponentFieldValue result)
@@ -963,151 +1887,272 @@ public static class SceneComponents
         switch (fd.Kind)
         {
             case ComponentFieldKind.Int8:
-                if (TryReadSignedInt(val, sbyte.MinValue, sbyte.MaxValue, out long i8)) { result = SceneComponentFieldValue.FromInt(fd.Kind, i8); return true; }
-                diags.Add(Diag("GSC005", path, scene, entity, component, pointer, $"Field '{fd.Name}' expects Int8 integer in [{sbyte.MinValue}, {sbyte.MaxValue}]."));
-                return false;
+                if (TryReadSignedInt(ref reader, sbyte.MinValue, sbyte.MaxValue, out long i8)) { result = SceneComponentFieldValue.FromInt(fd.Kind, i8); return true; }
+                return FailScalar(ref reader, path, scene, entityGuid, validEntityGuid, ref entityStr, component, ei, ci, fd.Name, $"Field '{fd.Name}' expects Int8 integer in [{sbyte.MinValue}, {sbyte.MaxValue}].", diags);
             case ComponentFieldKind.UInt8:
-                if (TryReadUnsignedInt(val, byte.MaxValue, out ulong u8)) { result = SceneComponentFieldValue.FromUInt(fd.Kind, u8); return true; }
-                diags.Add(Diag("GSC005", path, scene, entity, component, pointer, $"Field '{fd.Name}' expects UInt8 integer in [0, {byte.MaxValue}]."));
-                return false;
+                if (TryReadUnsignedInt(ref reader, byte.MaxValue, out ulong u8)) { result = SceneComponentFieldValue.FromUInt(fd.Kind, u8); return true; }
+                return FailScalar(ref reader, path, scene, entityGuid, validEntityGuid, ref entityStr, component, ei, ci, fd.Name, $"Field '{fd.Name}' expects UInt8 integer in [0, {byte.MaxValue}].", diags);
             case ComponentFieldKind.Int16:
-                if (TryReadSignedInt(val, short.MinValue, short.MaxValue, out long i16)) { result = SceneComponentFieldValue.FromInt(fd.Kind, i16); return true; }
-                diags.Add(Diag("GSC005", path, scene, entity, component, pointer, $"Field '{fd.Name}' expects Int16 integer in [{short.MinValue}, {short.MaxValue}]."));
-                return false;
+                if (TryReadSignedInt(ref reader, short.MinValue, short.MaxValue, out long i16)) { result = SceneComponentFieldValue.FromInt(fd.Kind, i16); return true; }
+                return FailScalar(ref reader, path, scene, entityGuid, validEntityGuid, ref entityStr, component, ei, ci, fd.Name, $"Field '{fd.Name}' expects Int16 integer in [{short.MinValue}, {short.MaxValue}].", diags);
             case ComponentFieldKind.UInt16:
-                if (TryReadUnsignedInt(val, ushort.MaxValue, out ulong u16)) { result = SceneComponentFieldValue.FromUInt(fd.Kind, u16); return true; }
-                diags.Add(Diag("GSC005", path, scene, entity, component, pointer, $"Field '{fd.Name}' expects UInt16 integer in [0, {ushort.MaxValue}]."));
-                return false;
+                if (TryReadUnsignedInt(ref reader, ushort.MaxValue, out ulong u16)) { result = SceneComponentFieldValue.FromUInt(fd.Kind, u16); return true; }
+                return FailScalar(ref reader, path, scene, entityGuid, validEntityGuid, ref entityStr, component, ei, ci, fd.Name, $"Field '{fd.Name}' expects UInt16 integer in [0, {ushort.MaxValue}].", diags);
             case ComponentFieldKind.Int32:
-                if (TryReadSignedInt(val, int.MinValue, int.MaxValue, out long i32)) { result = SceneComponentFieldValue.FromInt(fd.Kind, i32); return true; }
-                diags.Add(Diag("GSC005", path, scene, entity, component, pointer, $"Field '{fd.Name}' expects Int32 integer in [{int.MinValue}, {int.MaxValue}]."));
-                return false;
+                if (TryReadSignedInt(ref reader, int.MinValue, int.MaxValue, out long i32)) { result = SceneComponentFieldValue.FromInt(fd.Kind, i32); return true; }
+                return FailScalar(ref reader, path, scene, entityGuid, validEntityGuid, ref entityStr, component, ei, ci, fd.Name, $"Field '{fd.Name}' expects Int32 integer in [{int.MinValue}, {int.MaxValue}].", diags);
             case ComponentFieldKind.UInt32:
-                if (TryReadUnsignedInt(val, uint.MaxValue, out ulong u32)) { result = SceneComponentFieldValue.FromUInt(fd.Kind, u32); return true; }
-                diags.Add(Diag("GSC005", path, scene, entity, component, pointer, $"Field '{fd.Name}' expects UInt32 integer in [0, {uint.MaxValue}]."));
-                return false;
+                if (TryReadUnsignedInt(ref reader, uint.MaxValue, out ulong u32)) { result = SceneComponentFieldValue.FromUInt(fd.Kind, u32); return true; }
+                return FailScalar(ref reader, path, scene, entityGuid, validEntityGuid, ref entityStr, component, ei, ci, fd.Name, $"Field '{fd.Name}' expects UInt32 integer in [0, {uint.MaxValue}].", diags);
             case ComponentFieldKind.Int64:
-                if (TryReadSignedInt(val, long.MinValue, long.MaxValue, out long i64)) { result = SceneComponentFieldValue.FromInt(fd.Kind, i64); return true; }
-                diags.Add(Diag("GSC005", path, scene, entity, component, pointer, $"Field '{fd.Name}' expects Int64 integer."));
-                return false;
+                if (TryReadSignedInt(ref reader, long.MinValue, long.MaxValue, out long i64)) { result = SceneComponentFieldValue.FromInt(fd.Kind, i64); return true; }
+                return FailScalar(ref reader, path, scene, entityGuid, validEntityGuid, ref entityStr, component, ei, ci, fd.Name, $"Field '{fd.Name}' expects Int64 integer.", diags);
             case ComponentFieldKind.UInt64:
-                if (TryReadUnsignedInt(val, ulong.MaxValue, out ulong u64)) { result = SceneComponentFieldValue.FromUInt(fd.Kind, u64); return true; }
-                diags.Add(Diag("GSC005", path, scene, entity, component, pointer, $"Field '{fd.Name}' expects UInt64 integer."));
-                return false;
+                if (TryReadUnsignedInt(ref reader, ulong.MaxValue, out ulong u64)) { result = SceneComponentFieldValue.FromUInt(fd.Kind, u64); return true; }
+                return FailScalar(ref reader, path, scene, entityGuid, validEntityGuid, ref entityStr, component, ei, ci, fd.Name, $"Field '{fd.Name}' expects UInt64 integer.", diags);
             case ComponentFieldKind.Float32:
-                if (TryReadFiniteFloat32(val, out float f32)) { result = SceneComponentFieldValue.FromFloat(fd.Kind, f32); return true; }
-                diags.Add(Diag("GSC005", path, scene, entity, component, pointer, $"Field '{fd.Name}' expects a finite Float32 number."));
-                return false;
+                if (TryReadFiniteFloat32(ref reader, out float f32)) { result = SceneComponentFieldValue.FromFloat(fd.Kind, f32); return true; }
+                return FailScalar(ref reader, path, scene, entityGuid, validEntityGuid, ref entityStr, component, ei, ci, fd.Name, $"Field '{fd.Name}' expects a finite Float32 number.", diags);
             case ComponentFieldKind.Float64:
-                if (TryReadFiniteFloat64(val, out double f64)) { result = SceneComponentFieldValue.FromFloat(fd.Kind, f64); return true; }
-                diags.Add(Diag("GSC005", path, scene, entity, component, pointer, $"Field '{fd.Name}' expects a finite Float64 number."));
-                return false;
+                if (TryReadFiniteFloat64(ref reader, out double f64)) { result = SceneComponentFieldValue.FromFloat(fd.Kind, f64); return true; }
+                return FailScalar(ref reader, path, scene, entityGuid, validEntityGuid, ref entityStr, component, ei, ci, fd.Name, $"Field '{fd.Name}' expects a finite Float64 number.", diags);
             case ComponentFieldKind.Vector2:
-                return TryReadVectorField(val, fd, 2, path, scene, entity, component, pointer, diags, out result);
+                return TryReadVectorFieldStreaming(ref reader, fd, 2, path, scene, entityGuid, validEntityGuid, ref entityStr, component, ei, ci, diags, out result);
             case ComponentFieldKind.Vector3:
-                return TryReadVectorField(val, fd, 3, path, scene, entity, component, pointer, diags, out result);
+                return TryReadVectorFieldStreaming(ref reader, fd, 3, path, scene, entityGuid, validEntityGuid, ref entityStr, component, ei, ci, diags, out result);
             case ComponentFieldKind.Vector4:
             case ComponentFieldKind.Quaternion:
-                return TryReadVectorField(val, fd, 4, path, scene, entity, component, pointer, diags, out result);
+                return TryReadVectorFieldStreaming(ref reader, fd, 4, path, scene, entityGuid, validEntityGuid, ref entityStr, component, ei, ci, diags, out result);
             case ComponentFieldKind.EntityGuid:
-                if (val.Kind != StrictJsonKind.String || !TryParseStrictGuid(val.StringValue!, out Guid egRaw) || egRaw == Guid.Empty)
-                {
-                    diags.Add(Diag("GSC005", path, scene, entity, component, pointer, $"Field '{fd.Name}' expects a non-nil canonical EntityGuid string."));
-                    return false;
-                }
-                EntityGuid eg = EntityGuid.Parse(egRaw.ToString("D"));
+                if (reader.TokenType != JsonTokenType.String || !TryReadStrictGuid(ref reader, out Guid egRaw) || egRaw == Guid.Empty)
+                    return FailScalar(ref reader, path, scene, entityGuid, validEntityGuid, ref entityStr, component, ei, ci, fd.Name, $"Field '{fd.Name}' expects a non-nil canonical EntityGuid string.", diags);
+                var eg = new EntityGuid(egRaw);
                 if (!sceneEntities.Contains(eg))
                 {
-                    diags.Add(Diag("GSC002", path, scene, entity, component, pointer,
+                    diags.Add(Diag("GSC002", path, scene, validEntityGuid ? (entityStr ??= entityGuid.ToString()) : null, component, FieldPtr(ei, ci, fd.Name),
                         $"EntityGuid field '{fd.Name}' references '{eg}', which does not exist in scene '{scene}'."));
                     return false;
                 }
                 result = SceneComponentFieldValue.FromEntityGuid(eg);
                 return true;
             case ComponentFieldKind.AssetGuid:
-                if (val.Kind != StrictJsonKind.String || !TryParseStrictGuid(val.StringValue!, out Guid agRaw) || agRaw == Guid.Empty)
-                {
-                    diags.Add(Diag("GSC005", path, scene, entity, component, pointer, $"Field '{fd.Name}' expects a non-nil canonical AssetGuid string."));
-                    return false;
-                }
-                result = SceneComponentFieldValue.FromAssetGuid(AssetGuid.Parse(agRaw.ToString("D")));
+                if (reader.TokenType != JsonTokenType.String || !TryReadStrictGuid(ref reader, out Guid agRaw) || agRaw == Guid.Empty)
+                    return FailScalar(ref reader, path, scene, entityGuid, validEntityGuid, ref entityStr, component, ei, ci, fd.Name, $"Field '{fd.Name}' expects a non-nil canonical AssetGuid string.", diags);
+                result = SceneComponentFieldValue.FromAssetGuid(new AssetGuid(agRaw));
                 return true;
             default:
-                diags.Add(Diag("GSC004", path, scene, entity, component, pointer, $"Unsupported field kind '{fd.Kind}'."));
+                string ptr = FieldPtr(ei, ci, fd.Name);
+                diags.Add(Diag("GSC004", path, scene, validEntityGuid ? (entityStr ??= entityGuid.ToString()) : null, component, ptr, $"Unsupported field kind '{fd.Kind}'."));
+                SkipAndCheckDuplicateKeys(ref reader, path, ptr, diags);
                 return false;
         }
     }
 
-    private static bool TryReadVectorField(
-        StrictJsonValue val, ComponentFieldDescriptor fd, int arity, string path, string? scene, string? entity, string component, string pointer,
+    private static bool FailScalar(
+        ref Utf8JsonReader reader, string path, string? scene, EntityGuid entityGuid, bool validEntityGuid,
+        ref string? entityStr, string component, int ei, int ci, string fieldName, string message,
+        List<SceneComponentDiagnostic> diags)
+    {
+        string ptr = FieldPtr(ei, ci, fieldName);
+        diags.Add(Diag("GSC005", path, scene, validEntityGuid ? (entityStr ??= entityGuid.ToString()) : null, component, ptr, message));
+        if (reader.TokenType is JsonTokenType.StartObject or JsonTokenType.StartArray)
+            SkipAndCheckDuplicateKeys(ref reader, path, ptr, diags);
+        return false;
+    }
+
+    private static bool TryReadVectorFieldStreaming(
+        ref Utf8JsonReader reader, ComponentFieldDescriptor fd, int arity, string path, string? scene,
+        EntityGuid entityGuid, bool validEntityGuid, ref string? entityStr, string component, int ei, int ci,
         List<SceneComponentDiagnostic> diags, out SceneComponentFieldValue result)
     {
         result = default;
-        if (val.Kind != StrictJsonKind.Array || val.Items!.Count != arity)
+        if (reader.TokenType != JsonTokenType.StartArray)
         {
-            diags.Add(Diag("GSC005", path, scene, entity, component, pointer,
-                $"Field '{fd.Name}' ({fd.Kind}) expects an array of {arity} finite numbers (actual={(val.Kind == StrictJsonKind.Array ? val.Items!.Count.ToString(CultureInfo.InvariantCulture) : val.Kind.ToString())})."));
+            string ptr = FieldPtr(ei, ci, fd.Name);
+            diags.Add(Diag("GSC005", path, scene, validEntityGuid ? (entityStr ??= entityGuid.ToString()) : null, component, ptr,
+                $"Field '{fd.Name}' ({fd.Kind}) expects an array of {arity} finite numbers (actual={reader.TokenType})."));
+            if (reader.TokenType == JsonTokenType.StartObject)
+                SkipAndCheckDuplicateKeys(ref reader, path, ptr, diags);
             return false;
         }
+
         Span<float> c = stackalloc float[4];
-        for (int i = 0; i < arity; ++i)
+        int count = 0;
+        int badIdx = -1;
+        while (reader.Read())
         {
-            if (!TryReadFiniteFloat32(val.Items[i], out c[i]))
+            if (reader.TokenType == JsonTokenType.EndArray) break;
+            if (count < arity && badIdx < 0)
             {
-                diags.Add(Diag("GSC005", path, scene, entity, component, $"{pointer}/{i}",
-                    $"Component {i} of '{fd.Name}' must be a finite Float32 number."));
-                return false;
+                if (TryReadFiniteFloat32(ref reader, out float val))
+                {
+                    c[count] = val;
+                }
+                else
+                {
+                    badIdx = count;
+                    if (reader.TokenType is JsonTokenType.StartObject or JsonTokenType.StartArray)
+                        SkipAndCheckDuplicateKeys(ref reader, path, $"{FieldPtr(ei, ci, fd.Name)}/{count}", diags);
+                }
             }
+            else if (reader.TokenType is JsonTokenType.StartObject or JsonTokenType.StartArray)
+            {
+                SkipAndCheckDuplicateKeys(ref reader, path, $"{FieldPtr(ei, ci, fd.Name)}/{count}", diags);
+            }
+            count++;
         }
+
+        if (count != arity)
+        {
+            diags.Add(Diag("GSC005", path, scene, validEntityGuid ? (entityStr ??= entityGuid.ToString()) : null, component, FieldPtr(ei, ci, fd.Name),
+                $"Field '{fd.Name}' ({fd.Kind}) expects an array of {arity} finite numbers (actual={count})."));
+            return false;
+        }
+        if (badIdx >= 0)
+        {
+            diags.Add(Diag("GSC005", path, scene, validEntityGuid ? (entityStr ??= entityGuid.ToString()) : null, component, $"{FieldPtr(ei, ci, fd.Name)}/{badIdx}",
+                $"Component {badIdx} of '{fd.Name}' must be a finite Float32 number."));
+            return false;
+        }
+
         result = SceneComponentFieldValue.FromVector(fd.Kind, new Vector4(c[0], c[1], c[2], c[3]));
         return true;
     }
 
-    private static bool TryReadSignedInt(StrictJsonValue val, long min, long max, out long value)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool TryReadStrictGuid(ref Utf8JsonReader reader, out Guid guid)
     {
-        value = 0;
-        if (val.Kind != StrictJsonKind.Number || !IsStrictIntegerToken(val.RawNumber!)) return false;
-        return long.TryParse(val.RawNumber, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out value) && value >= min && value <= max;
-    }
-
-    private static bool TryReadUnsignedInt(StrictJsonValue val, ulong max, out ulong value)
-    {
-        value = 0;
-        if (val.Kind != StrictJsonKind.Number || !IsStrictIntegerToken(val.RawNumber!)) return false;
-        if (val.RawNumber!.StartsWith('-')) return false;
-        return ulong.TryParse(val.RawNumber, NumberStyles.None, CultureInfo.InvariantCulture, out value) && value <= max;
-    }
-
-    private static bool IsStrictIntegerToken(string raw)
-    {
-        if (string.IsNullOrEmpty(raw)) return false;
-        int start = raw[0] == '-' ? 1 : 0;
-        if (start >= raw.Length) return false;
-        for (int i = start; i < raw.Length; ++i)
+        guid = Guid.Empty;
+        if (reader.TokenType != JsonTokenType.String) return false;
+        if (!reader.ValueIsEscaped)
         {
-            if (raw[i] < '0' || raw[i] > '9') return false;
+            ReadOnlySpan<byte> span = reader.ValueSpan;
+            if (span.Length != 36 || span[8] != (byte)'-' || span[13] != (byte)'-' || span[18] != (byte)'-' || span[23] != (byte)'-')
+                return false;
+            return Utf8Parser.TryParse(span, out guid, out int consumed, 'D') && consumed == 36;
+        }
+        return TryParseStrictGuid(reader.GetString()!, out guid);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool TryReadSignedInt(ref Utf8JsonReader reader, long min, long max, out long value)
+    {
+        value = 0;
+        if (reader.TokenType != JsonTokenType.Number) return false;
+        ReadOnlySpan<byte> span = reader.ValueSpan;
+        if (span.Length == 1)
+        {
+            uint d = (uint)(span[0] - (byte)'0');
+            if (d <= 9u) { value = d; return value >= min && value <= max; }
+            return false;
+        }
+        if (!IsStrictIntegerUtf8(span)) return false;
+        return Utf8Parser.TryParse(span, out value, out int consumed) && consumed == span.Length && value >= min && value <= max;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool TryReadUnsignedInt(ref Utf8JsonReader reader, ulong max, out ulong value)
+    {
+        value = 0;
+        if (reader.TokenType != JsonTokenType.Number) return false;
+        ReadOnlySpan<byte> span = reader.ValueSpan;
+        if (span.Length == 1)
+        {
+            uint d = (uint)(span[0] - (byte)'0');
+            if (d <= 9u) { value = d; return value <= max; }
+            return false;
+        }
+        if (!IsStrictIntegerUtf8(span) || span[0] == (byte)'-') return false;
+        return Utf8Parser.TryParse(span, out value, out int consumed) && consumed == span.Length && value <= max;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool IsStrictIntegerUtf8(ReadOnlySpan<byte> span)
+    {
+        if (span.IsEmpty) return false;
+        int start = span[0] == (byte)'-' ? 1 : 0;
+        if (start >= span.Length) return false;
+        for (int i = start; i < span.Length; ++i)
+        {
+            if (span[i] < (byte)'0' || span[i] > (byte)'9') return false;
         }
         return true;
     }
 
-    private static bool TryReadFiniteFloat32(StrictJsonValue val, out float value)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool TryReadFiniteFloat32(ref Utf8JsonReader reader, out float value)
     {
         value = 0;
-        if (val.Kind != StrictJsonKind.Number) return false;
-        if (!float.TryParse(val.RawNumber, NumberStyles.Float, CultureInfo.InvariantCulture, out value)) return false;
-        if (!float.IsFinite(value)) return false;
+        if (reader.TokenType != JsonTokenType.Number) return false;
+        ReadOnlySpan<byte> span = reader.ValueSpan;
+        if (span.Length == 1)
+        {
+            uint d = (uint)(span[0] - (byte)'0');
+            if (d <= 9u) { value = d; return true; }
+            return false;
+        }
+        if (!Utf8Parser.TryParse(span, out value, out int consumed) || consumed != span.Length || !float.IsFinite(value))
+            return false;
         if (value == 0.0f) value = 0.0f;
         return true;
     }
 
-    private static bool TryReadFiniteFloat64(StrictJsonValue val, out double value)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool TryReadFiniteFloat64(ref Utf8JsonReader reader, out double value)
     {
         value = 0;
-        if (val.Kind != StrictJsonKind.Number) return false;
-        if (!double.TryParse(val.RawNumber, NumberStyles.Float, CultureInfo.InvariantCulture, out value)) return false;
-        if (!double.IsFinite(value)) return false;
+        if (reader.TokenType != JsonTokenType.Number) return false;
+        ReadOnlySpan<byte> span = reader.ValueSpan;
+        if (!Utf8Parser.TryParse(span, out value, out int consumed) || consumed != span.Length || !double.IsFinite(value))
+            return false;
         if (value == 0.0) value = 0.0;
         return true;
+    }
+
+    private static void CaptureSlice(ref Utf8JsonReader reader, out int start, out int length)
+    {
+        start = checked((int)reader.TokenStartIndex);
+        if (reader.TokenType is JsonTokenType.StartObject or JsonTokenType.StartArray)
+            reader.Skip();
+        length = checked((int)reader.BytesConsumed) - start;
+    }
+
+    private static void ValidateDeferredSliceForDuplicateKeys(ReadOnlySpan<byte> slice, string path, string pointer, List<SceneComponentDiagnostic> diags)
+    {
+        var r = new Utf8JsonReader(slice, StrictReaderOptions);
+        if (r.Read()) SkipAndCheckDuplicateKeys(ref r, path, pointer, diags);
+    }
+
+    private static void SkipAndCheckDuplicateKeys(ref Utf8JsonReader reader, string path, string pointer, List<SceneComponentDiagnostic> diags)
+    {
+        if (reader.TokenType == JsonTokenType.StartObject)
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            while (reader.Read())
+            {
+                if (reader.TokenType == JsonTokenType.EndObject) return;
+                if (reader.TokenType != JsonTokenType.PropertyName)
+                    throw new JsonException("Expected property name.");
+                string key = reader.GetString()!;
+                string childPtr = $"{pointer}/{EscapePointer(key)}";
+                if (!seen.Add(key))
+                    diags.Add(Diag("GSC001", path, null, null, null, childPtr, $"Duplicate JSON key '{key}'."));
+                if (!reader.Read()) throw new JsonException("Unexpected EOF after property name.");
+                SkipAndCheckDuplicateKeys(ref reader, path, childPtr, diags);
+            }
+            throw new JsonException("Unterminated JSON object.");
+        }
+        if (reader.TokenType == JsonTokenType.StartArray)
+        {
+            int idx = 0;
+            while (reader.Read())
+            {
+                if (reader.TokenType == JsonTokenType.EndArray) return;
+                SkipAndCheckDuplicateKeys(ref reader, path, $"{pointer}/{idx}", diags);
+                idx++;
+            }
+            throw new JsonException("Unterminated JSON array.");
+        }
     }
 
     private static void AppendFieldValueJson(StringBuilder sb, SceneComponentFieldValue val)
@@ -1185,97 +2230,5 @@ public static class SceneComponents
             c = string.CompareOrdinal(a.Component ?? "", b.Component ?? "");
             return c != 0 ? c : string.CompareOrdinal(a.Message, b.Message);
         });
-    }
-
-    private enum StrictJsonKind : byte { Object, Array, String, Number, Bool, Null }
-
-    private sealed class StrictJsonValue
-    {
-        public StrictJsonKind Kind { get; init; }
-        public Dictionary<string, StrictJsonValue>? Properties { get; init; }
-        public List<StrictJsonValue>? Items { get; init; }
-        public string? StringValue { get; init; }
-        public string? RawNumber { get; init; }
-    }
-
-    // Recursive-descent strict UTF-8 JSON parser rejecting comments, trailing commas, and duplicate keys (Spec 0218 R1).
-    private static bool TryParseStrictJson(ReadOnlySpan<byte> utf8, string path, List<SceneComponentDiagnostic> diags, out StrictJsonValue? root)
-    {
-        root = null;
-        try
-        {
-            var reader = new Utf8JsonReader(utf8, new JsonReaderOptions
-            {
-                CommentHandling = JsonCommentHandling.Disallow,
-                AllowTrailingCommas = false,
-                MaxDepth = 32,
-            });
-            if (!reader.Read())
-            {
-                diags.Add(Diag("GSC001", path, null, null, null, "", "Empty JSON document."));
-                return false;
-            }
-            root = ReadStrictValue(ref reader, path, "", diags);
-            if (reader.Read())
-            {
-                diags.Add(Diag("GSC001", path, null, null, null, "", "Unexpected trailing tokens after root JSON value."));
-                return false;
-            }
-            return diags.Count == 0;
-        }
-        catch (JsonException ex)
-        {
-            diags.Add(Diag("GSC001", path, null, null, null, "", $"JSON syntax error at byte {ex.BytePositionInLine} line {ex.LineNumber}: {ex.Message}"));
-            return false;
-        }
-    }
-
-    private static StrictJsonValue ReadStrictValue(ref Utf8JsonReader reader, string path, string pointer, List<SceneComponentDiagnostic> diags)
-    {
-        switch (reader.TokenType)
-        {
-            case JsonTokenType.StartObject:
-            {
-                var props = new Dictionary<string, StrictJsonValue>(StringComparer.Ordinal);
-                while (reader.Read())
-                {
-                    if (reader.TokenType == JsonTokenType.EndObject)
-                        return new StrictJsonValue { Kind = StrictJsonKind.Object, Properties = props };
-                    if (reader.TokenType != JsonTokenType.PropertyName)
-                        throw new JsonException("Expected property name.");
-                    string key = reader.GetString()!;
-                    string childPtr = $"{pointer}/{EscapePointer(key)}";
-                    if (!reader.Read()) throw new JsonException("Unexpected EOF after property name.");
-                    StrictJsonValue val = ReadStrictValue(ref reader, path, childPtr, diags);
-                    if (!props.TryAdd(key, val))
-                        diags.Add(Diag("GSC001", path, null, null, null, childPtr, $"Duplicate JSON key '{key}'."));
-                }
-                throw new JsonException("Unterminated JSON object.");
-            }
-            case JsonTokenType.StartArray:
-            {
-                var items = new List<StrictJsonValue>();
-                int idx = 0;
-                while (reader.Read())
-                {
-                    if (reader.TokenType == JsonTokenType.EndArray)
-                        return new StrictJsonValue { Kind = StrictJsonKind.Array, Items = items };
-                    items.Add(ReadStrictValue(ref reader, path, $"{pointer}/{idx}", diags));
-                    idx++;
-                }
-                throw new JsonException("Unterminated JSON array.");
-            }
-            case JsonTokenType.String:
-                return new StrictJsonValue { Kind = StrictJsonKind.String, StringValue = reader.GetString()! };
-            case JsonTokenType.Number:
-                return new StrictJsonValue { Kind = StrictJsonKind.Number, RawNumber = Encoding.UTF8.GetString(reader.ValueSpan) };
-            case JsonTokenType.True:
-            case JsonTokenType.False:
-                return new StrictJsonValue { Kind = StrictJsonKind.Bool };
-            case JsonTokenType.Null:
-                return new StrictJsonValue { Kind = StrictJsonKind.Null };
-            default:
-                throw new JsonException($"Unexpected JSON token '{reader.TokenType}'.");
-        }
     }
 }

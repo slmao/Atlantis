@@ -11,11 +11,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <variant>
 #include <vector>
 
 namespace atlantis::world {
 struct BakedScene;
+struct OwnerEntityBindings;
 }
 
 namespace atlantis::world::access {
@@ -141,6 +143,14 @@ struct ApplyReport {
   std::vector<CommandFailure> failures;  // in submission order; one per aborted transaction
 };
 
+// Value-only TRS payload for owner direct bulk transform reads and writes (Spec 0227 R1).
+struct BulkTransformValue {
+  std::array<float, 3> localPosition{0.0f, 0.0f, 0.0f};
+  std::array<float, 3> localEulerAnglesRadians{0.0f, 0.0f, 0.0f};
+  std::array<float, 3> localScale{1.0f, 1.0f, 1.0f};
+  friend bool operator==(const BulkTransformValue&, const BulkTransformValue&) = default;
+};
+
 // The boundary over one Runtime World (rulings Q3, Q5; ADR-0103 D5, D7).
 //
 // Ownership: it borrows the BakedScene its owner (Runtime) holds and must not
@@ -216,6 +226,15 @@ class RuntimeWorldAccess {
   // its queue.
   [[nodiscard]] std::vector<Event> drainEvents();
   [[nodiscard]] std::vector<CommandFailure> drainFailures();
+
+  // Owner-only direct bulk transforms and GUID index sync (Spec 0227 R1/R2, ADR 0268).
+  [[nodiscard]] atlantis::Result<std::monostate, AccessError> getTransformsDirect(
+      std::span<const atlantis::asset_system::EntityGuid> entities, std::span<BulkTransformValue> outTransforms) const;
+  [[nodiscard]] atlantis::Result<std::monostate, AccessError> setTransformsDirect(
+      std::span<const atlantis::asset_system::EntityGuid> entities,
+      std::span<const BulkTransformValue> transforms);
+  void registerOwnerEntities(const OwnerEntityBindings& bindings);
+  void unregisterOwnerEntities(std::span<const atlantis::asset_system::EntityGuid> destroyed);
 
  private:
   struct Impl;

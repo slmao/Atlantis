@@ -894,8 +894,15 @@ neither replaces nor wraps `World`.
     `PropertyValue` variant. No ECS handle, archetype or component C++ type
     crosses it.
   - **Ownership.** It borrows the owner's `BakedScene` and keeps its own
-    `EntityGuid → EntityId` index, seeded from `EntityGuidMap::entries()`, so
-    the ECS still stores no GUID.
+    `EntityGuid → EntityId` index (O(1) hash map since Spec 0227 /
+    [ADR 0268](../adr/0268-owner-bulk-world-fast-path-and-streaming-sidecar-decoding.md);
+    `listEntities()` sorts on demand), seeded from `EntityGuidMap::entries()`,
+    so the ECS still stores no GUID. Since Spec 0227, `RuntimeWorldAccess` also
+    exposes owner-only value bulk transform reads/writes (`getTransformsDirect`,
+    `setTransformsDirect`, atomic validation, direct ECS `Transform`/`WorldMatrix`
+    writes with zero client events) and owner batch registration
+    (`registerOwnerEntities(const OwnerEntityBindings&)`, `unregisterOwnerEntities`),
+    keeping `runtime_world_access.h` free of `ecs::EntityId`.
   - **Field access.** Reads and writes go through the descriptors
     (`byteOffset`), the accessor layer ADR-0099 D5 deferred.
   - **Commands** are submitted, then applied by the owner one by one; a
@@ -1478,7 +1485,15 @@ the frozen public M1–M4 SDK contract is independently validated by a second
 game genre (`examples/csharp/TimedRacing/`, built exclusively against
 `ATLANTIS_SDK_ROOT/sdk/dotnet/Atlantis.Sdk.props` with zero changes under
 `src/`), accompanied by [docs/sdk-quickstart.md](../sdk-quickstart.md) and
-`timed-racing-headless`/`timed-racing-live` CTests.
+`timed-racing-headless`/`timed-racing-live` CTests. Since
+[Spec 0227](../specs/0227-m5-batched-native-boundary-and-streaming-sidecar.md) and
+[ADR 0268](../adr/0268-owner-bulk-world-fast-path-and-streaming-sidecar-decoding.md),
+`Atlantis.Engine` consumes additive C ABI v1.6 (`ExpectedAbiMinor = 6u`) for
+single-crossing FIFO `EntityCommandBuffer.Flush` (`atlantis_rt_execute_lifecycle_batch`)
+and batched `IWorldView.GetEntityStates` (`atlantis_rt_get_entity_states`,
+used by `PhysicsWorld.SyncFromScene` with `0 B` steady-state allocations), and
+replaces `SceneComponents`'s DOM tree with a single-pass streaming `Utf8JsonReader`
+parser plus direct `PrepareFromUtf8` binding while preserving `GSC001`–`GSC007`.
 
 ---
 
@@ -2122,7 +2137,16 @@ monotonic per-entity `uint64_t` incarnation generations with validated
 per-entity state), and `setEntityActive`, while `atlantis_runtime_capi` bumps
 additively to v1.5 (`1.5.0`) with `AtlantisSpawnEntityDesc` and five lifecycle
 exports (`get_entity_generation`, `get_entity_active`, `set_entity_active`,
-`spawn_entity`, `destroy_entity`).
+`spawn_entity`, `destroy_entity`). Since
+[Spec 0227](../specs/0227-m5-batched-native-boundary-and-streaming-sidecar.md) and
+[ADR 0268](../adr/0268-owner-bulk-world-fast-path-and-streaming-sidecar-decoding.md),
+`Atlantis::RuntimeHost` adds O(N) `getEntityTransformsBatch`,
+`setEntityTransformsBatch`, `getEntityStatesBatch`, and FIFO
+`executeLifecycleBatch` (coalescing `Spawn` via `ecs::createEntities` +
+`registerOwnerEntities` and `Destroy` via `unregisterOwnerEntities`), while
+`atlantis_runtime_capi` bumps additively to v1.6 (`1.6.0`), routing transform
+reads/writes through the direct owner fast path and exporting
+`atlantis_rt_get_entity_states` and `atlantis_rt_execute_lifecycle_batch`.
 
 ---
 

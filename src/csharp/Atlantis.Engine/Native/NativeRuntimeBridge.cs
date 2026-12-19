@@ -13,6 +13,9 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
     private nint _handle;
     private NativeGuid[] _guidScratch = Array.Empty<NativeGuid>();
     private NativeTransform[] _transformScratch = Array.Empty<NativeTransform>();
+    private byte[] _flagScratch = Array.Empty<byte>();
+    private NativeLifecycleCommand[] _lifecycleScratch = Array.Empty<NativeLifecycleCommand>();
+    private byte[] _lifecycleAppliedScratch = Array.Empty<byte>();
     private NativeHudCommand[] _hudScratch = Array.Empty<NativeHudCommand>();
     private long _boundaryTicks;
     private long _boundaryCrossings;
@@ -563,6 +566,89 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
         throw new InvalidOperationException($"DestroyEntity({entity}) failed ({(NativeResult)rc}): {LastError()}");
     }
 
+    internal void GetEntityStates(ReadOnlySpan<EntityGuid> entities, Span<byte> outFlags, Span<TransformData> outTransforms)
+    {
+        if (entities.Length != outFlags.Length)
+            throw new ArgumentException("entities and outFlags spans must have equal length.");
+        bool wantTransforms = !outTransforms.IsEmpty;
+        if (wantTransforms && outTransforms.Length != entities.Length)
+            throw new ArgumentException("outTransforms must be empty or match entities length.");
+        int count = entities.Length;
+        if (count == 0) return;
+
+        EnsureScratchCapacity(count);
+        uint trSize = (uint)sizeof(NativeTransform);
+        for (int i = 0; i < count; ++i)
+        {
+            _guidScratch[i] = NativeGuid.FromEntity(entities[i]);
+            if (wantTransforms) _transformScratch[i].StructSize = trSize;
+        }
+
+        int rc;
+        long t0 = Stopwatch.GetTimestamp();
+        fixed (NativeGuid* gPtr = _guidScratch)
+        fixed (byte* fPtr = _flagScratch)
+        fixed (NativeTransform* tPtr = _transformScratch)
+        {
+            rc = NativeMethods.atlantis_rt_get_entity_states(
+                _handle, gPtr, fPtr, wantTransforms ? tPtr : null, (uint)count);
+        }
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"GetEntityStates(count={count}) failed ({(NativeResult)rc}): {LastError()}");
+        _flagScratch.AsSpan(0, count).CopyTo(outFlags);
+        if (wantTransforms)
+        {
+            for (int i = 0; i < count; ++i) outTransforms[i] = ToManaged(in _transformScratch[i]);
+        }
+    }
+
+    internal void ExecuteLifecycleBatch(ReadOnlySpan<LifecycleBatchItem> items, Span<byte> outApplied)
+    {
+        if (items.Length != outApplied.Length)
+            throw new ArgumentException("items and outApplied spans must have equal length.");
+        int count = items.Length;
+        if (count == 0) return;
+
+        EnsureLifecycleScratchCapacity(count);
+        uint cmdSize = (uint)sizeof(NativeLifecycleCommand);
+        for (int i = 0; i < count; ++i)
+        {
+            ref readonly LifecycleBatchItem item = ref items[i];
+            _lifecycleScratch[i] = new NativeLifecycleCommand
+            {
+                StructSize = cmdSize,
+                Kind = (uint)item.Kind,
+                EntityGuid = NativeGuid.FromEntity(item.Entity),
+                ExpectedGeneration = item.ExpectedGeneration,
+                Transform = item.Kind == LifecycleBatchOpKind.Spawn ? ToNative(in item.Transform) : default,
+                HasMesh = item.HasMesh ? (byte)1 : (byte)0,
+                HasMaterial = item.HasMaterial ? (byte)1 : (byte)0,
+                Active = item.Active ? (byte)1 : (byte)0,
+                Reserved = 0,
+                MeshGuid = item.HasMesh ? NativeGuid.FromAsset(item.MeshAsset) : default,
+                MaterialGuid = item.HasMaterial ? NativeGuid.FromAsset(item.MaterialAsset) : default,
+                TailPadding = 0u,
+            };
+        }
+
+        int rc;
+        long t0 = Stopwatch.GetTimestamp();
+        fixed (NativeLifecycleCommand* cmdPtr = _lifecycleScratch)
+        fixed (byte* appPtr = _lifecycleAppliedScratch)
+        {
+            rc = NativeMethods.atlantis_rt_execute_lifecycle_batch(_handle, cmdPtr, appPtr, (uint)count);
+        }
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"ExecuteLifecycleBatch(count={count}) failed ({(NativeResult)rc}): {LastError()}");
+        _lifecycleAppliedScratch.AsSpan(0, count).CopyTo(outApplied);
+    }
+
     public void Dispose()
     {
         if (_handle == nint.Zero) return;
@@ -579,6 +665,17 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
             int next = Math.Max(count, Math.Max(16, _guidScratch.Length * 2));
             _guidScratch = new NativeGuid[next];
             _transformScratch = new NativeTransform[next];
+            _flagScratch = new byte[next];
+        }
+    }
+
+    private void EnsureLifecycleScratchCapacity(int count)
+    {
+        if (_lifecycleScratch.Length < count)
+        {
+            int next = Math.Max(count, Math.Max(16, _lifecycleScratch.Length * 2));
+            _lifecycleScratch = new NativeLifecycleCommand[next];
+            _lifecycleAppliedScratch = new byte[next];
         }
     }
 
