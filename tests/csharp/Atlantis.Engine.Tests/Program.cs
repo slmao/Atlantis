@@ -127,6 +127,12 @@ internal static class Program
                 case "live-entity-lifecycle":
                     TestLiveEntityLifecycle(opts);
                     break;
+                case "query-scheduler-events":
+                    TestQuerySchedulerAndEventBus();
+                    break;
+                case "live-query-scheduler-events":
+                    TestLiveQuerySchedulerAndEventBus(opts);
+                    break;
                 case "animation-headless":
                     TestAnimationHeadless();
                     break;
@@ -4390,5 +4396,419 @@ internal static class Program
         Assert(mod.LapsCompleted == 1 && MathF.Abs(mod.ActiveTuning.MaxSpeed - 24.0f) < 1e-4f &&
                mod.LastLapTimeSeconds < baselineLap - 0.15,
             $"live tuned lap expected faster than {baselineLap:F4}s, got {mod.LastLapTimeSeconds:F4}s (MaxSpeed={mod.ActiveTuning.MaxSpeed})");
+    }
+
+    // Spec 0229 (M5-2): sparse-set ComponentStore queries, deterministic SystemScheduler, and zero-alloc EventBus.
+    private struct QueryCompA { public int Value; }
+    private struct QueryCompB { public float Scale; }
+    private struct QueryCompC { public int Tag; }
+    private struct QueryCompD { public int Weight; }
+    private struct QueryFrozenTag { public byte Flag; }
+    private struct QueryHiddenTag { public byte Flag; }
+    private readonly struct TestTickEvent
+    {
+        public readonly int Seq;
+        public readonly int Delta;
+        public TestTickEvent(int seq, int delta) { Seq = seq; Delta = delta; }
+    }
+    private readonly struct TestNextTickEvent
+    {
+        public readonly int Token;
+        public TestNextTickEvent(int token) => Token = token;
+    }
+
+    private static void TestQuerySchedulerAndEventBus()
+    {
+        // 1. Sparse-set CRUD, GetRef<T>, slot recycling, SwapFrom, and multi-component Query/Without/ForEach.
+        var store = new ComponentStore();
+        var guids = new EntityGuid[64];
+        for (int i = 0; i < guids.Length; ++i)
+            guids[i] = EntityGuid.Parse($"22900000-0000-4000-8000-{i + 1:x12}");
+
+        // Slot reuse churn: 2000 add/remove cycles stay consistent.
+        for (int cycle = 0; cycle < 2000; ++cycle)
+        {
+            EntityGuid g = EntityGuid.Parse($"22900001-0000-4000-8000-{cycle + 1:x12}");
+            store.Set(g, new QueryCompA { Value = cycle });
+            store.Set(g, new QueryCompB { Scale = 2.0f });
+            Assert(store.GetRef<QueryCompA>(g).Value == cycle, "GetRef mismatch during churn");
+            store.RemoveAll(g);
+            Assert(!store.Has<QueryCompA>(g) && !store.Has<QueryCompB>(g), "RemoveAll failed during churn");
+        }
+        Assert(store.Count<QueryCompA>() == 0 && store.Count<QueryCompB>() == 0, "expected empty pools after churn");
+
+        bool threwMissingRef = false;
+        try { _ = store.GetRef<QueryCompA>(guids[0]); }
+        catch (KeyNotFoundException) { threwMissingRef = true; }
+        Assert(threwMissingRef, "GetRef on missing entity must throw KeyNotFoundException");
+
+        // Populate overlapping pools (64 A, 16 B, 8 C, 4 D, 2 Frozen, 1 Hidden).
+        for (int i = 0; i < 64; ++i) store.Set(guids[i], new QueryCompA { Value = i + 1 });
+        for (int i = 0; i < 16; ++i) store.Set(guids[i], new QueryCompB { Scale = 0.5f * (i + 1) });
+        for (int i = 0; i < 8; ++i) store.Set(guids[i], new QueryCompC { Tag = i + 10 });
+        for (int i = 0; i < 4; ++i) store.Set(guids[i], new QueryCompD { Weight = i + 100 });
+        store.Set(guids[1], new QueryFrozenTag { Flag = 1 });
+        store.Set(guids[3], new QueryFrozenTag { Flag = 1 });
+        store.Set(guids[2], new QueryHiddenTag { Flag = 1 });
+
+        // Query<A, B, C, D> mutates in place; Without<Frozen>().Without<Hidden>() leaves only guids[0].
+        int q4Count = 0;
+        foreach (var row in store.Query<QueryCompA, QueryCompB, QueryCompC, QueryCompD>())
+        {
+            row.First.Value += row.Fourth.Weight;
+            row.Second.Scale += 1.0f;
+            row.Third.Tag += 1;
+            q4Count++;
+        }
+        Assert(q4Count == 4 && store.GetRef<QueryCompA>(guids[0]).Value == 101 &&
+               store.GetRef<QueryCompC>(guids[0]).Tag == 11, "Query<T1..T4> mutation mismatch");
+
+        int filteredCount = 0;
+        EntityGuid onlyMatch = default;
+        foreach (var row in store.Query<QueryCompA, QueryCompB, QueryCompC, QueryCompD>().Without<QueryFrozenTag>().Without<QueryHiddenTag>())
+        {
+            filteredCount++;
+            onlyMatch = row.Entity;
+        }
+        Assert(filteredCount == 1 && onlyMatch == guids[0], $"expected only guids[0] after Without filters, got count={filteredCount}");
+
+        // ForEach<T1, T2> and ForEach<T1, T2, T3> smallest-pool join parity.
+        int fe2 = 0;
+        store.ForEach((EntityGuid _, ref QueryCompA a, ref QueryCompB b) => { fe2++; a.Value += (int)b.Scale; });
+        int fe3 = 0;
+        store.ForEach((EntityGuid _, ref QueryCompA a, ref QueryCompB b, ref QueryCompC c) => { fe3++; c.Tag += 2; });
+        Assert(fe2 == 16 && fe3 == 8, $"ForEach join counts expected 16/8, got {fe2}/{fe3}");
+
+        // Zero-allocation verification on steady-state multi-component Query iteration.
+        for (int warm = 0; warm < 4; ++warm)
+        {
+            foreach (var row in store.Query<QueryCompA, QueryCompB, QueryCompC>().Without<QueryFrozenTag>())
+                row.First.Value ^= row.Third.Tag;
+        }
+        long qAlloc0 = GC.GetTotalAllocatedBytes(false);
+        for (int rep = 0; rep < 100; ++rep)
+        {
+            foreach (var row in store.Query<QueryCompA, QueryCompB, QueryCompC>().Without<QueryFrozenTag>())
+                row.First.Value ^= row.Third.Tag;
+        }
+        long qAllocDelta = GC.GetTotalAllocatedBytes(false) - qAlloc0;
+        Assert(qAllocDelta == 0, $"ComponentStore.Query steady-state allocated {qAllocDelta} B");
+
+        // 2. SystemScheduler topological sort, phase order, access plan, and fail-fast diagnostics.
+        var trace = new List<string>();
+        var sched = new SystemScheduler();
+        sched.Add(new TraceSystem("RenderHud", SystemPhase.RenderUpdate, 0, trace, null));
+        sched.Add(new TraceSystem("PostCleanup", SystemPhase.FixedPostPhysics, 0, trace, null));
+        sched.Add(new TraceSystem("SimLate", SystemPhase.FixedSimulation, 0, trace, b => b.Read<QueryCompA>().RunAfter("SimCore").ConsumeEvent<TestTickEvent>()));
+        sched.Add(new TraceSystem("SimTieB", SystemPhase.FixedSimulation, 5, trace, null));
+        sched.Add(new TraceSystem("SimTieA", SystemPhase.FixedSimulation, 5, trace, null));
+        sched.Add(new TraceSystem("SimCore", SystemPhase.FixedSimulation, 1, trace, b => b.Write<QueryCompA>().PublishEvent<TestTickEvent>().RunBefore("SimTieA")));
+        sched.Add(new TraceSystem("PreInput", SystemPhase.FixedPrePhysics, 0, trace, b => b.ReadWorld().WriteWorld().UseCommands()));
+        SystemExecutionPlan plan = sched.Build();
+
+        Assert(plan.Entries.Count == 7, $"expected 7 scheduled entries, got {plan.Entries.Count}");
+        Assert(plan.Entries[0].Name == "PreInput" && plan.Entries[0].ReadsWorld && plan.Entries[0].WritesWorld && plan.Entries[0].UsesCommands, "PreInput metadata mismatch");
+        var simPhase = plan.GetPhaseEntries(SystemPhase.FixedSimulation);
+        Assert(simPhase.Count == 4 && simPhase[0].Name == "SimCore" && simPhase[1].Name == "SimLate" &&
+               simPhase[2].Name == "SimTieA" && simPhase[3].Name == "SimTieB",
+            $"unexpected FixedSimulation topological order: {string.Join(",", simPhase)}");
+        Assert(simPhase[0].WriteComponents.Count == 1 && simPhase[0].WriteComponents[0] == typeof(QueryCompA) &&
+               simPhase[0].PublishedEvents.Count == 1 && simPhase[0].PublishedEvents[0] == typeof(TestTickEvent),
+            "SimCore access metadata mismatch");
+
+        // Fail-fast negative scheduler validation: duplicate, unknown target, cross-phase, and cycle.
+        static void ExpectSchedulerFail(Action action, string expectedSubstr, string label)
+        {
+            bool failed = false;
+            string msg = "";
+            try { action(); }
+            catch (InvalidOperationException ex) { failed = true; msg = ex.Message; }
+            Assert(failed && msg.Contains(expectedSubstr, StringComparison.Ordinal),
+                $"Scheduler validation '{label}' expected '{expectedSubstr}', got failed={failed} msg='{msg}'");
+        }
+
+        ExpectSchedulerFail(() =>
+        {
+            var s = new SystemScheduler();
+            s.Add(new TraceSystem("Dup", SystemPhase.FixedSimulation, 0, trace, null));
+            s.Add(new TraceSystem("Dup", SystemPhase.FixedSimulation, 1, trace, null));
+            s.Build();
+        }, "Duplicate", "duplicate-name");
+
+        ExpectSchedulerFail(() =>
+        {
+            var s = new SystemScheduler();
+            s.Add(new TraceSystem("A", SystemPhase.FixedSimulation, 0, trace, b => b.RunBefore("Missing")));
+            s.Build();
+        }, "unknown system", "unknown-target");
+
+        ExpectSchedulerFail(() =>
+        {
+            var s = new SystemScheduler();
+            s.Add(new TraceSystem("Pre", SystemPhase.FixedPrePhysics, 0, trace, b => b.RunBefore("Sim")));
+            s.Add(new TraceSystem("Sim", SystemPhase.FixedSimulation, 0, trace, null));
+            s.Build();
+        }, "Cross-phase", "cross-phase");
+
+        ExpectSchedulerFail(() =>
+        {
+            var s = new SystemScheduler();
+            s.Add(new TraceSystem("C1", SystemPhase.FixedSimulation, 0, trace, b => b.RunBefore("C2")));
+            s.Add(new TraceSystem("C2", SystemPhase.FixedSimulation, 0, trace, b => b.RunBefore("C3")));
+            s.Add(new TraceSystem("C3", SystemPhase.FixedSimulation, 0, trace, b => b.RunBefore("C1")));
+            s.Build();
+        }, "Dependency cycle", "3-node-cycle");
+
+        // 3. SystemGameModule + IGameContext.Events FIFO, deferred promotion, OnUpdate visibility, scene clear/rollback, and 0 B steady-state.
+        AssetGuid sceneA = AssetGuid.Parse("22900000-0000-4000-8000-000000000001");
+        AssetGuid sceneB = AssetGuid.Parse("22900000-0000-4000-8000-000000000002");
+        var parityMod = new M52SystemParityModule(sceneB);
+        var replay = new InputReplay(sceneA, 1.0f / 60.0f, 80, Array.Empty<InputReplayEvent>());
+        var scenes = new HeadlessSceneManager(sceneA, new[] { sceneB });
+        ReplayRunner.RunHeadless(parityMod, new HeadlessWorldView(), replay, out FrameTimingSummary timing, scenes: scenes);
+        Assert(parityMod.TicksRun == 80 && parityMod.UpdateEventsSeen == 80 && parityMod.DeferredPromotionsSeen == 79 &&
+               parityMod.SteadyAllocBytes == 0 && parityMod.ShutdownCount == 4,
+            $"M52SystemParityModule failed: ticks={parityMod.TicksRun} updEv={parityMod.UpdateEventsSeen} def={parityMod.DeferredPromotionsSeen} alloc={parityMod.SteadyAllocBytes} shut={parityMod.ShutdownCount}");
+
+        // Scene swap clears active+deferred events atomically; failed swap preserves events.
+        var rollbackMod = new EventSceneBoundaryProbeModule(sceneB, failFirstSwap: true);
+        var rbScenes = new HeadlessSceneManager(sceneA, new[] { sceneB });
+        int swapAttempt = 0;
+        ReplayRunner.RunHeadless(rollbackMod, new HeadlessWorldView(), new InputReplay(sceneA, 1.0f / 60.0f, 6, Array.Empty<InputReplayEvent>()),
+            scenes: rbScenes, sceneSwapHook: _ => ++swapAttempt > 1);
+        Assert(rollbackMod.VerifiedRollbackPreservedEvents && rollbackMod.VerifiedCommitClearedEvents,
+            $"EventBus scene boundary check failed: rollback={rollbackMod.VerifiedRollbackPreservedEvents} commit={rollbackMod.VerifiedCommitClearedEvents}");
+    }
+
+    private static void TestLiveQuerySchedulerAndEventBus(Dictionary<string, string> opts)
+    {
+        AssetGuid sceneGuid = AssetGuid.Parse(opts["--scene-guid"]);
+        var replay = new InputReplay(sceneGuid, 1.0f / 60.0f, 12, Array.Empty<InputReplayEvent>());
+        string tmpReplay = Path.Combine(Path.GetTempPath(), $"atlantis_m52_live_{Environment.ProcessId}.jsonl");
+        try
+        {
+            replay.Save(tmpReplay);
+            var headlessMod = new M52SystemParityModule(sceneGuid);
+            ReplayRunner.RunHeadless(headlessMod, new HeadlessWorldView(), replay);
+
+            var liveMod = new M52SystemParityModule(sceneGuid);
+            var hostOpts = new GameHostOptions
+            {
+                ApplicationName = "Atlantis M5-2 Live Parity Test",
+                CatalogPath = opts["--catalog"],
+                SceneGuid = sceneGuid,
+                ShaderManifestPath = opts["--shader-manifest"],
+                DefaultEnvironmentPath = opts["--env"],
+                DefaultEnvironmentMetaPath = opts["--env-meta"],
+                EnableValidationLayers = true,
+                PlaybackReplayPath = tmpReplay,
+                MaxFrames = 16,
+            };
+            using (var err = new StringWriter())
+            {
+                int rc = GameHost.Run(liveMod, hostOpts, err);
+                string errText = err.ToString();
+                Assert(rc == GameHost.ExitOk, $"live M5-2 parity failed rc={rc}: {errText}");
+                Assert(!errText.Contains("VUID-", StringComparison.Ordinal) && !errText.Contains("Validation Error", StringComparison.Ordinal),
+                    $"Vulkan validation error in M5-2 live test: {errText}");
+            }
+
+            Assert(liveMod.TicksRun == headlessMod.TicksRun &&
+                   liveMod.EventChecksum == headlessMod.EventChecksum &&
+                   liveMod.ComponentChecksum == headlessMod.ComponentChecksum &&
+                   liveMod.UpdateEventsSeen == headlessMod.UpdateEventsSeen &&
+                   liveMod.DeferredPromotionsSeen == headlessMod.DeferredPromotionsSeen,
+                $"Headless vs Live M5-2 divergence: ticks={headlessMod.TicksRun}/{liveMod.TicksRun} ev={headlessMod.EventChecksum}/{liveMod.EventChecksum} comp={headlessMod.ComponentChecksum}/{liveMod.ComponentChecksum}");
+        }
+        finally
+        {
+            try { if (File.Exists(tmpReplay)) File.Delete(tmpReplay); } catch { }
+        }
+    }
+
+    private sealed class TraceSystem : IGameSystem
+    {
+        private readonly List<string> _trace;
+        private readonly Action<SystemAccessBuilder>? _configure;
+        public TraceSystem(string name, SystemPhase phase, int order, List<string> trace, Action<SystemAccessBuilder>? configure)
+        {
+            Name = name;
+            Phase = phase;
+            Order = order;
+            _trace = trace;
+            _configure = configure;
+        }
+        public string Name { get; }
+        public SystemPhase Phase { get; }
+        public int Order { get; }
+        public void ConfigureAccess(SystemAccessBuilder access) => _configure?.Invoke(access);
+        public void OnTick(IGameContext context, float deltaTime) => _trace.Add(Name);
+    }
+
+    private sealed class M52SystemParityModule : SystemGameModule
+    {
+        private static readonly EntityGuid E1 = EntityGuid.Parse("22900002-0000-4000-8000-000000000001");
+        private static readonly EntityGuid E2 = EntityGuid.Parse("22900002-0000-4000-8000-000000000002");
+        private static readonly EntityGuid E3 = EntityGuid.Parse("22900002-0000-4000-8000-000000000003");
+        private long _allocBeforeSteady;
+        public int TicksRun { get; private set; }
+        public int UpdateEventsSeen { get; private set; }
+        public int DeferredPromotionsSeen { get; private set; }
+        public long EventChecksum { get; private set; }
+        public long ComponentChecksum { get; private set; }
+        public long SteadyAllocBytes { get; private set; }
+        public int ShutdownCount { get; private set; }
+
+        public M52SystemParityModule(AssetGuid unusedScene) { }
+
+        protected override void ConfigureSystems(SystemScheduler scheduler)
+        {
+            scheduler
+                .Add(new RenderObserveSystem(this))
+                .Add(new PostChecksumSystem(this))
+                .Add(new SimConsumeSystem(this))
+                .Add(new PreEmitSystem(this));
+        }
+
+        private sealed class PreEmitSystem : IGameSystem
+        {
+            private readonly M52SystemParityModule _owner;
+            public PreEmitSystem(M52SystemParityModule owner) => _owner = owner;
+            public string Name => "PreEmit";
+            public SystemPhase Phase => SystemPhase.FixedPrePhysics;
+            public void ConfigureAccess(SystemAccessBuilder access) => access.Write<QueryCompA>().PublishEvent<TestTickEvent>().PublishEvent<TestNextTickEvent>();
+            public void OnStart(IGameContext context)
+            {
+                context.Components.Set(E1, new QueryCompA { Value = 10 });
+                context.Components.Set(E1, new QueryCompB { Scale = 2.0f });
+                context.Components.Set(E2, new QueryCompA { Value = 20 });
+                context.Components.Set(E2, new QueryCompB { Scale = 3.0f });
+                context.Components.Set(E3, new QueryCompA { Value = 30 });
+                context.Components.Set(E3, new QueryCompB { Scale = 4.0f });
+                context.Components.Set(E3, new QueryFrozenTag { Flag = 1 });
+            }
+            public void OnTick(IGameContext context, float deltaTime)
+            {
+                if (_owner.TicksRun == 20) _owner._allocBeforeSteady = GC.GetTotalAllocatedBytes(false);
+                ReadOnlySpan<TestNextTickEvent> promoted = context.Events.Read<TestNextTickEvent>();
+                for (int i = 0; i < promoted.Length; ++i)
+                {
+                    _owner.DeferredPromotionsSeen++;
+                    _owner.EventChecksum += promoted[i].Token;
+                }
+                var ev = new TestTickEvent(_owner.TicksRun + 1, 7);
+                context.Events.Publish(in ev);
+                var next = new TestNextTickEvent(_owner.TicksRun + 100);
+                context.Events.PublishDeferred(in next);
+            }
+            public void OnShutdown(IGameContext context) => _owner.ShutdownCount++;
+        }
+
+        private sealed class SimConsumeSystem : IGameSystem
+        {
+            private readonly M52SystemParityModule _owner;
+            public SimConsumeSystem(M52SystemParityModule owner) => _owner = owner;
+            public string Name => "SimConsume";
+            public SystemPhase Phase => SystemPhase.FixedSimulation;
+            public void ConfigureAccess(SystemAccessBuilder access) => access.Write<QueryCompA>().Read<QueryCompB>().ConsumeEvent<TestTickEvent>();
+            public void OnTick(IGameContext context, float deltaTime)
+            {
+                ReadOnlySpan<TestTickEvent> evs = context.Events.Read<TestTickEvent>();
+                int deltaSum = 0;
+                for (int i = 0; i < evs.Length; ++i)
+                {
+                    deltaSum += evs[i].Delta;
+                    _owner.EventChecksum += evs[i].Seq;
+                }
+                foreach (var row in context.Components.Query<QueryCompA, QueryCompB>().Without<QueryFrozenTag>())
+                    row.First.Value += deltaSum + (int)row.Second.Scale;
+            }
+            public void OnShutdown(IGameContext context) => _owner.ShutdownCount++;
+        }
+
+        private sealed class PostChecksumSystem : IGameSystem
+        {
+            private readonly M52SystemParityModule _owner;
+            public PostChecksumSystem(M52SystemParityModule owner) => _owner = owner;
+            public string Name => "PostChecksum";
+            public SystemPhase Phase => SystemPhase.FixedPostPhysics;
+            public void OnTick(IGameContext context, float deltaTime)
+            {
+                foreach (var row in context.Components.Query<QueryCompA, QueryCompB>().Without<QueryFrozenTag>())
+                    _owner.ComponentChecksum += row.First.Value;
+                _owner.TicksRun++;
+                if (_owner.TicksRun == 75)
+                    _owner.SteadyAllocBytes = GC.GetTotalAllocatedBytes(false) - _owner._allocBeforeSteady;
+            }
+            public void OnShutdown(IGameContext context) => _owner.ShutdownCount++;
+        }
+
+        private sealed class RenderObserveSystem : IGameSystem
+        {
+            private readonly M52SystemParityModule _owner;
+            public RenderObserveSystem(M52SystemParityModule owner) => _owner = owner;
+            public string Name => "RenderObserve";
+            public SystemPhase Phase => SystemPhase.RenderUpdate;
+            public void OnTick(IGameContext context, float deltaTime)
+            {
+                if (context.Events.Count<TestTickEvent>() == 1) _owner.UpdateEventsSeen++;
+            }
+            public void OnShutdown(IGameContext context) => _owner.ShutdownCount++;
+        }
+    }
+
+    private sealed class EventSceneBoundaryProbeModule : IGameModule
+    {
+        private readonly AssetGuid _targetScene;
+        private readonly bool _failFirstSwap;
+        private int _tick;
+        public bool VerifiedRollbackPreservedEvents { get; private set; }
+        public bool VerifiedCommitClearedEvents { get; private set; }
+
+        public EventSceneBoundaryProbeModule(AssetGuid targetScene, bool failFirstSwap)
+        {
+            _targetScene = targetScene;
+            _failFirstSwap = failFirstSwap;
+        }
+
+        public void OnStart(IGameContext context) { }
+
+        public void OnFixedTick(IGameContext context, float fixedDeltaTime)
+        {
+            _tick++;
+            if (_tick == 1 && _failFirstSwap)
+            {
+                var ev = new TestTickEvent(1, 99);
+                context.Events.Publish(in ev);
+                var def = new TestNextTickEvent(777);
+                context.Events.PublishDeferred(in def);
+                context.Scenes.LoadScene(_targetScene);
+            }
+            else if (_tick == 2)
+            {
+                // Failed swap at end of tick 1 must NOT have cleared deferred event (promoted for tick 2).
+                ReadOnlySpan<TestNextTickEvent> promoted = context.Events.Read<TestNextTickEvent>();
+                VerifiedRollbackPreservedEvents = promoted.Length == 1 && promoted[0].Token == 777;
+                var ev = new TestTickEvent(2, 55);
+                context.Events.Publish(in ev);
+                var def = new TestNextTickEvent(888);
+                context.Events.PublishDeferred(in def);
+                context.Scenes.LoadScene(_targetScene);
+            }
+            else if (_tick == 3)
+            {
+                // Committed swap at end of tick 2 cleared both active and deferred queues before OnSceneLoaded.
+                if (context.Events.Count<TestNextTickEvent>() == 0 && context.Events.Count<TestTickEvent>() == 0)
+                    VerifiedCommitClearedEvents = true;
+            }
+        }
+
+        public void OnSceneLoaded(IGameContext context, SceneTransitionInfo transition)
+        {
+            Assert(context.Events.Count<TestTickEvent>() == 0 && context.Events.Count<TestNextTickEvent>() == 0,
+                "EventBus must be empty when OnSceneLoaded runs");
+        }
+
+        public void OnShutdown(IGameContext context) { }
     }
 }

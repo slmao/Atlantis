@@ -1494,6 +1494,16 @@ and batched `IWorldView.GetEntityStates` (`atlantis_rt_get_entity_states`,
 used by `PhysicsWorld.SyncFromScene` with `0 B` steady-state allocations), and
 replaces `SceneComponents`'s DOM tree with a single-pass streaming `Utf8JsonReader`
 parser plus direct `PrepareFromUtf8` binding while preserving `GSC001`–`GSC007`.
+Since [Spec 0229](../specs/0229-m5-queries-system-scheduler-and-event-bus.md) and
+[ADR 0270](../adr/0270-sparse-set-queries-deterministic-system-scheduler-and-event-bus.md),
+`Atlantis.Engine` upgrades `ComponentStore` to an integer-slot sparse-set with
+zero-allocation C# 11 `ref struct` `Query<T1..T4>()` (supporting `.Without<T>()`
+and `ForEach<T1..T4>`, driving from the smallest pool) plus `GetRef<T>`, adds
+reflection-free deterministic serial scheduling (`SystemPhase`, `IGameSystem`,
+`SystemAccessBuilder`, `SystemScheduler`, `SystemGameModule`), and exposes a
+host-owned zero-allocation typed `IEventBus` (`EventBus`) on `IGameContext.Events`
+advanced before `OnFixedTick` and cleared atomically on committed scene swaps in
+both `GameHost` and `ReplayRunner` (zero C++/C ABI/protocol changes).
 
 ---
 

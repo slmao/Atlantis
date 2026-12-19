@@ -283,17 +283,15 @@ internal static class GameplayBenchmarks
         }
 
         float checksum = 0f;
-        ComponentVisitor<BenchVelocity> visitor = (EntityGuid entity, ref BenchVelocity vel) =>
+        void Step()
         {
-            if (store.TryGet(entity, out BenchHealth hp) && store.TryGet(entity, out BenchDecision dec))
+            foreach (ComponentRow<BenchVelocity, BenchHealth, BenchDecision> row in store.Query<BenchVelocity, BenchHealth, BenchDecision>())
             {
-                vel.Lifetime -= FixedDt;
-                vel.Velocity += (dec.Target - vel.Velocity) * (0.05f * FixedDt);
-                if (hp.Current > 0f) checksum += vel.Velocity.X;
+                row.First.Lifetime -= FixedDt;
+                row.First.Velocity += (row.Third.Target - row.First.Velocity) * (0.05f * FixedDt);
+                if (row.Second.Current > 0f) checksum += row.First.Velocity.X;
             }
-        };
-
-        void Step() => store.ForEach(visitor);
+        }
         BenchmarkCaseResult res = MeasureLoop($"headless_multicomp_query_{FormatScale(count)}", "headless_logic", count, warmup, frames, Step);
         if (float.IsNaN(checksum)) throw new InvalidOperationException("NaN in multicomp query");
         return res;
@@ -418,18 +416,23 @@ internal static class GameplayBenchmarks
 
     private static BenchmarkCaseResult RunHeadlessEvents(int eventCount, int warmup, int frames, uint seed)
     {
-        var buffer = new BenchEvent[eventCount];
+        var bus = new EventBus();
         EntityGuid src = MakeBenchGuid(7u, 1u);
         EntityGuid dst = MakeBenchGuid(7u, 2u);
         double accum = 0.0;
 
         void Step()
         {
-            for (int i = 0; i < eventCount; ++i)
-                buffer[i] = new BenchEvent(src, dst, (uint)(i & 7), i * 0.001f);
+            bus.AdvanceTick();
             for (int i = 0; i < eventCount; ++i)
             {
-                ref readonly BenchEvent ev = ref buffer[i];
+                var ev = new BenchEvent(src, dst, (uint)(i & 7), i * 0.001f);
+                bus.Publish(in ev);
+            }
+            ReadOnlySpan<BenchEvent> events = bus.Read<BenchEvent>();
+            for (int i = 0; i < events.Length; ++i)
+            {
+                ref readonly BenchEvent ev = ref events[i];
                 if ((ev.Kind & 1u) == 0u) accum += ev.Value;
                 else accum -= ev.Value * 0.5;
             }

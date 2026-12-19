@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using Atlantis.Gameplay;
 
 namespace Atlantis.Engine;
@@ -184,35 +185,82 @@ public static class ComponentLayout
 }
 
 public delegate void ComponentVisitor<T>(EntityGuid entity, ref T component) where T : unmanaged;
+public delegate void ComponentVisitor<T1, T2>(EntityGuid entity, ref T1 c1, ref T2 c2) where T1 : unmanaged where T2 : unmanaged;
+public delegate void ComponentVisitor<T1, T2, T3>(EntityGuid entity, ref T1 c1, ref T2 c2, ref T3 c3) where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged;
+public delegate void ComponentVisitor<T1, T2, T3, T4>(EntityGuid entity, ref T1 c1, ref T2 c2, ref T3 c3, ref T4 c4) where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged;
 
-// Dense unmanaged per-entity component storage (zero boxing, zero reflection, deterministic order, Spec 0208 R1).
-public sealed class ComponentStore
+// Sparse-set unmanaged per-entity component storage with O(1) slot joins and zero boxing/reflection (Specs 0208/0229).
+public sealed partial class ComponentStore
 {
-    private Dictionary<Type, IPool> _pools = new();
-    private List<IPool> _poolList = new();
+    private static int s_nextPoolTypeId;
 
-    public void Set<T>(EntityGuid entity, in T value) where T : unmanaged => GetOrCreatePool<T>().Set(entity, in value);
+    private static class PoolTypeId<T> where T : unmanaged
+    {
+        public static readonly int Id = Interlocked.Increment(ref s_nextPoolTypeId) - 1;
+    }
+
+    private IPool?[] _poolsById = new IPool?[16];
+    private List<IPool> _poolList = new();
+    private Dictionary<EntityGuid, int> _entitySlots = new();
+    private int[] _slotRefCounts = new int[16];
+    private int[] _freeSlots = new int[16];
+    private int _freeSlotCount;
+    private int _nextSlot;
+
+    public void Set<T>(EntityGuid entity, in T value) where T : unmanaged
+    {
+        Pool<T> pool = GetOrCreatePool<T>();
+        if (!_entitySlots.TryGetValue(entity, out int slot))
+            slot = AllocateSlot(entity);
+        if (pool.Set(slot, entity, in value))
+            _slotRefCounts[slot]++;
+    }
 
     public bool TryGet<T>(EntityGuid entity, out T value) where T : unmanaged
     {
-        if (TryGetPool<T>(out Pool<T>? pool)) return pool!.TryGet(entity, out value);
+        if (TryGetPool<T>(out Pool<T>? pool) && _entitySlots.TryGetValue(entity, out int slot))
+            return pool!.TryGet(slot, out value);
         value = default;
         return false;
     }
 
-    public bool Has<T>(EntityGuid entity) where T : unmanaged =>
-        TryGetPool<T>(out Pool<T>? pool) && pool!.Has(entity);
+    // Returns a direct mutable reference to an existing component or throws KeyNotFoundException (Spec 0229 R1).
+    public ref T GetRef<T>(EntityGuid entity) where T : unmanaged
+    {
+        if (TryGetPool<T>(out Pool<T>? pool) && _entitySlots.TryGetValue(entity, out int slot))
+        {
+            int idx = pool!.GetDenseIndex(slot);
+            if (idx >= 0) return ref pool._values[idx];
+        }
+        throw new KeyNotFoundException($"Entity '{entity}' does not have component '{typeof(T).FullName}'.");
+    }
 
-    public bool Remove<T>(EntityGuid entity) where T : unmanaged =>
-        TryGetPool<T>(out Pool<T>? pool) && pool!.Remove(entity);
+    public bool Has<T>(EntityGuid entity) where T : unmanaged =>
+        TryGetPool<T>(out Pool<T>? pool) && _entitySlots.TryGetValue(entity, out int slot) && pool!.GetDenseIndex(slot) >= 0;
+
+    public bool Remove<T>(EntityGuid entity) where T : unmanaged
+    {
+        if (!TryGetPool<T>(out Pool<T>? pool) || !_entitySlots.TryGetValue(entity, out int slot))
+            return false;
+        if (!pool!.Remove(slot)) return false;
+        if (--_slotRefCounts[slot] == 0)
+        {
+            _entitySlots.Remove(entity);
+            ReleaseSlot(slot);
+        }
+        return true;
+    }
 
     public void RemoveAll(EntityGuid entity)
     {
-        for (int i = 0; i < _poolList.Count; ++i) _poolList[i].RemoveEntity(entity);
+        if (!_entitySlots.Remove(entity, out int slot)) return;
+        for (int i = 0; i < _poolList.Count; ++i) _poolList[i].RemoveSlot(slot);
+        _slotRefCounts[slot] = 0;
+        ReleaseSlot(slot);
     }
 
     public int Count<T>() where T : unmanaged =>
-        TryGetPool<T>(out Pool<T>? pool) ? pool!.Count : 0;
+        TryGetPool<T>(out Pool<T>? pool) ? pool!._count : 0;
 
     public void ForEach<T>(ComponentVisitor<T> visitor) where T : unmanaged
     {
@@ -222,31 +270,79 @@ public sealed class ComponentStore
     public void Clear()
     {
         for (int i = 0; i < _poolList.Count; ++i) _poolList[i].Clear();
+        _entitySlots.Clear();
+        Array.Clear(_slotRefCounts, 0, _nextSlot);
+        _freeSlotCount = 0;
+        _nextSlot = 0;
     }
 
     // O(1) allocation-free pool swap preserving ComponentStore identity on atomic scene commit (Spec 0218 R4).
     internal void SwapFrom(ComponentStore prepared)
     {
-        _pools = prepared._pools;
+        _poolsById = prepared._poolsById;
         _poolList = prepared._poolList;
+        _entitySlots = prepared._entitySlots;
+        _slotRefCounts = prepared._slotRefCounts;
+        _freeSlots = prepared._freeSlots;
+        _freeSlotCount = prepared._freeSlotCount;
+        _nextSlot = prepared._nextSlot;
     }
 
+    private int AllocateSlot(EntityGuid entity)
+    {
+        int slot;
+        if (_freeSlotCount > 0)
+        {
+            slot = _freeSlots[--_freeSlotCount];
+        }
+        else
+        {
+            slot = _nextSlot++;
+            if (slot == _slotRefCounts.Length)
+                Array.Resize(ref _slotRefCounts, _slotRefCounts.Length * 2);
+        }
+        _slotRefCounts[slot] = 0;
+        _entitySlots[entity] = slot;
+        return slot;
+    }
+
+    private void ReleaseSlot(int slot)
+    {
+        if (_freeSlotCount == _freeSlots.Length)
+            Array.Resize(ref _freeSlots, _freeSlots.Length * 2);
+        _freeSlots[_freeSlotCount++] = slot;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private Pool<T> GetOrCreatePool<T>() where T : unmanaged
     {
-        Type key = typeof(T);
-        if (_pools.TryGetValue(key, out IPool? existing)) return (Pool<T>)existing;
+        int id = PoolTypeId<T>.Id;
+        if (id >= _poolsById.Length)
+        {
+            int next = _poolsById.Length;
+            while (next <= id) next *= 2;
+            Array.Resize(ref _poolsById, next);
+        }
+        IPool? existing = _poolsById[id];
+        if (existing is not null) return (Pool<T>)existing;
         var created = new Pool<T>();
-        _pools[key] = created;
+        _poolsById[id] = created;
         _poolList.Add(created);
         return created;
     }
 
-    private bool TryGetPool<T>(out Pool<T>? pool) where T : unmanaged
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool TryGetPool<T>(out Pool<T>? pool) where T : unmanaged
     {
-        if (_pools.TryGetValue(typeof(T), out IPool? existing))
+        int id = PoolTypeId<T>.Id;
+        if ((uint)id < (uint)_poolsById.Length)
         {
-            pool = (Pool<T>)existing;
-            return true;
+            IPool? existing = _poolsById[id];
+            if (existing is not null)
+            {
+                pool = (Pool<T>)existing;
+                return true;
+            }
         }
         pool = null;
         return false;
@@ -254,41 +350,61 @@ public sealed class ComponentStore
 
     private interface IPool
     {
-        void RemoveEntity(EntityGuid entity);
+        void RemoveSlot(int slot);
         void Clear();
     }
 
-    private sealed class Pool<T> : IPool where T : unmanaged
+    internal sealed class Pool<T> : IPool where T : unmanaged
     {
-        private readonly Dictionary<EntityGuid, int> _indexByEntity = new();
-        private EntityGuid[] _entities = new EntityGuid[8];
-        private T[] _values = new T[8];
-        private int _count;
+        internal int[] _sparse = Array.Empty<int>();
+        internal int[] _denseSlots = new int[8];
+        internal EntityGuid[] _denseEntities = new EntityGuid[8];
+        internal T[] _values = new T[8];
+        internal int _count;
 
-        public int Count => _count;
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal int GetDenseIndex(int slot) => (uint)slot < (uint)_sparse.Length ? _sparse[slot] : -1;
 
-        public void Set(EntityGuid entity, in T value)
+        public bool Set(int slot, EntityGuid entity, in T value)
         {
-            if (_indexByEntity.TryGetValue(entity, out int idx))
+            if ((uint)slot < (uint)_sparse.Length)
             {
-                _values[idx] = value;
-                return;
+                int existing = _sparse[slot];
+                if (existing >= 0)
+                {
+                    _values[existing] = value;
+                    return false;
+                }
             }
+            else
+            {
+                int oldLen = _sparse.Length;
+                int next = oldLen == 0 ? 16 : oldLen * 2;
+                while (next <= slot) next *= 2;
+                Array.Resize(ref _sparse, next);
+                Array.Fill(_sparse, -1, oldLen, next - oldLen);
+            }
+
             if (_count == _values.Length)
             {
                 int next = _values.Length * 2;
-                Array.Resize(ref _entities, next);
+                Array.Resize(ref _denseSlots, next);
+                Array.Resize(ref _denseEntities, next);
                 Array.Resize(ref _values, next);
             }
-            _entities[_count] = entity;
+            _denseSlots[_count] = slot;
+            _denseEntities[_count] = entity;
             _values[_count] = value;
-            _indexByEntity[entity] = _count;
+            _sparse[slot] = _count;
             _count++;
+            return true;
         }
 
-        public bool TryGet(EntityGuid entity, out T value)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool TryGet(int slot, out T value)
         {
-            if (_indexByEntity.TryGetValue(entity, out int idx))
+            int idx = GetDenseIndex(slot);
+            if (idx >= 0)
             {
                 value = _values[idx];
                 return true;
@@ -297,18 +413,20 @@ public sealed class ComponentStore
             return false;
         }
 
-        public bool Has(EntityGuid entity) => _indexByEntity.ContainsKey(entity);
-
-        public bool Remove(EntityGuid entity)
+        public bool Remove(int slot)
         {
-            if (!_indexByEntity.Remove(entity, out int idx)) return false;
+            if ((uint)slot >= (uint)_sparse.Length) return false;
+            int idx = _sparse[slot];
+            if (idx < 0) return false;
+            _sparse[slot] = -1;
             int last = _count - 1;
             if (idx != last)
             {
-                EntityGuid moved = _entities[last];
-                _entities[idx] = moved;
+                int movedSlot = _denseSlots[last];
+                _denseSlots[idx] = movedSlot;
+                _denseEntities[idx] = _denseEntities[last];
                 _values[idx] = _values[last];
-                _indexByEntity[moved] = idx;
+                _sparse[movedSlot] = idx;
             }
             _count = last;
             return true;
@@ -316,14 +434,14 @@ public sealed class ComponentStore
 
         public void ForEach(ComponentVisitor<T> visitor)
         {
-            for (int i = 0; i < _count; ++i) visitor(_entities[i], ref _values[i]);
+            for (int i = 0; i < _count; ++i) visitor(_denseEntities[i], ref _values[i]);
         }
 
-        public void RemoveEntity(EntityGuid entity) => _ = Remove(entity);
+        public void RemoveSlot(int slot) => _ = Remove(slot);
 
         public void Clear()
         {
-            _indexByEntity.Clear();
+            for (int i = 0; i < _count; ++i) _sparse[_denseSlots[i]] = -1;
             _count = 0;
         }
     }
