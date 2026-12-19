@@ -1,10 +1,11 @@
 # Spec 0228 — Deferred AO Alpha-Cutout (`Mask`) Inclusion and Main-Depth Reuse
 
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Antigravity
 - **Created:** 2026-12-19
 - **Related Plan(s):** [Plan 0228](../plans/0228-deferred-ao-alpha-cutout-inclusion-and-main-depth-reuse.md)
-- **Related ADR(s):** [ADR 0269](../adr/0269-deferred-ao-alpha-cutout-inclusion-and-main-depth-reuse.md) (Proposed)
+- **Approval:** Approved in PR #628 (`b84409f4`)
+- **Related ADR(s):** [ADR 0269](../adr/0269-deferred-ao-alpha-cutout-inclusion-and-main-depth-reuse.md) (Accepted)
 
 ## Summary
 
