@@ -90,6 +90,10 @@ public static class Program
             {
                 options.TimingReportPath = args[++i];
             }
+            else if (arg == "--save-dir" && i + 1 < args.Length)
+            {
+                options.SaveDirectory = args[++i];
+            }
             else if (arg == "--input-actions" && i + 1 < args.Length)
             {
                 options.InputActions = null;

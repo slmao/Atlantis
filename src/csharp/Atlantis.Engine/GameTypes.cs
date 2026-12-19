@@ -123,4 +123,5 @@ public sealed class GameHostOptions
     public string? RecordReplayPath { get; set; }
     public string? PlaybackReplayPath { get; set; }
     public string? TimingReportPath { get; set; }
+    public string? SaveDirectory { get; set; }
 }

@@ -1222,14 +1222,71 @@ RuntimeApplication::uploadSceneEnvironment(const asset_system::EnvironmentAssetD
   return UploadResult::Ok(std::move(candidate.value().resources));
 }
 
+const char* toString(SceneSwitchError error) noexcept {
+  switch (error) {
+    case SceneSwitchError::NotFound: return "NotFound";
+    case SceneSwitchError::Busy: return "Busy";
+    case SceneSwitchError::PreparationFailed: return "PreparationFailed";
+    case SceneSwitchError::DeviceFailed: return "DeviceFailed";
+  }
+  return "Unknown";
+}
+
+bool RuntimeApplication::hasCatalogScene(const atlantis::asset_system::AssetGuid& targetSceneGuid) const {
+  if (assetCatalogPath_.empty()) return false;
+  const auto catalog = asset_system::loadAssetCatalog(assetCatalogPath_);
+  if (catalog.isErr()) return false;
+  const auto* record = catalog.value().find(targetSceneGuid);
+  return record != nullptr && record->type == asset_system::CatalogAssetType::Scene;
+}
+
+Result<std::uint64_t, SceneSwitchError> RuntimeApplication::switchToCatalogScene(
+    const atlantis::asset_system::AssetGuid& targetSceneGuid) {
+  using R = Result<std::uint64_t, SceneSwitchError>;
+  if (lifecycle_.state() == RuntimeLifecycleState::Failed) return R::Err(SceneSwitchError::DeviceFailed);
+  if (!worldAccess_ || !device_ || !renderPipeline_ || reloadsStopped_ || pendingReloadId_ || pendingSceneReload_) {
+    return R::Err(SceneSwitchError::Busy);
+  }
+  if (assetCatalogPath_.empty()) return R::Err(SceneSwitchError::NotFound);
+
+  const auto catalog = asset_system::loadAssetCatalog(assetCatalogPath_);
+  if (catalog.isErr()) {
+    ATLANTIS_LOG_ERROR("scene switch failed: cannot load asset catalog '{}'", assetCatalogPath_);
+    return R::Err(SceneSwitchError::PreparationFailed);
+  }
+  const auto* record = catalog.value().find(targetSceneGuid);
+  if (record == nullptr || record->type != asset_system::CatalogAssetType::Scene) {
+    return R::Err(SceneSwitchError::NotFound);
+  }
+  auto decoded = decodeCatalogScene(catalog.value(), targetSceneGuid);
+  if (decoded.isErr()) {
+    const auto err = decoded.error();
+    ATLANTIS_LOG_ERROR("scene switch decode failed for {}: {}", asset_system::toString(targetSceneGuid), toString(err));
+    if (err == RuntimeInitError::SceneNotInCatalog || err == RuntimeInitError::DependencyTypeMismatch) {
+      return R::Err(SceneSwitchError::NotFound);
+    }
+    return R::Err(SceneSwitchError::PreparationFailed);
+  }
+  return performSceneSwap(std::move(decoded.value()), targetSceneGuid, std::nullopt, true);
+}
+
 void RuntimeApplication::performPendingSceneReload() {
-  ATL_PROFILE_SCOPE("SceneReload");
   const atlantis::asset_system::ValidatedSceneData scene = std::move(*pendingSceneReload_);
   pendingSceneReload_.reset();
   const auto applyId = std::exchange(pendingReloadId_, std::nullopt);
+  (void)performSceneSwap(std::move(scene), std::nullopt, applyId, false);
+}
+
+Result<std::uint64_t, SceneSwitchError> RuntimeApplication::performSceneSwap(
+    atlantis::asset_system::ValidatedSceneData scene,
+    std::optional<atlantis::asset_system::AssetGuid> newSceneGuid,
+    std::optional<connection::authoring::ApplyId> applyId,
+    bool clearHud) {
+  ATL_PROFILE_SCOPE("SceneReload");
+  using R = Result<std::uint64_t, SceneSwitchError>;
   namespace ac = connection::authoring;
   const auto failed = [&](ac::ReloadError error, std::string_view detail,
-                          std::optional<ac::SceneEnvironmentApplyDetail> environmentDetail = {}) {
+                          std::optional<ac::SceneEnvironmentApplyDetail> environmentDetail = {}) -> R {
     if (applyId) {
       reloadResult_.emplace(*applyId, Result<std::uint64_t, ac::ReloadError>::Err(error), environmentDetail);
       ATLANTIS_LOG_ERROR("apply {} failed ({}): {}", connection::authoring::toString(*applyId),
@@ -1237,55 +1294,48 @@ void RuntimeApplication::performPendingSceneReload() {
     } else {
       ATLANTIS_LOG_ERROR("scene reload failed: {}", detail);
     }
+    return R::Err(error == ac::ReloadError::RuntimeStopped ? SceneSwitchError::DeviceFailed
+                                                           : SceneSwitchError::PreparationFailed);
   };
 
   const auto selected = scene.environment();
   auto environment = selected && sceneEnvironmentCatalog_ ? selectSceneEnvironment(*sceneEnvironmentCatalog_, *selected)
                                                            : startupEnvironment_;
-  const auto environmentFailed = [&](ac::SceneEnvironmentFailure reason, ac::ReloadError error) {
+  const auto environmentFailed = [&](ac::SceneEnvironmentFailure reason, ac::ReloadError error) -> R {
     const auto guid = selected ? asset_system::toString(*selected) : std::string("Inherit");
     ATLANTIS_LOG_ERROR("scene environment {} Apply: {}", guid, ac::toString(reason));
-    failed(error, ac::toString(reason), ac::SceneEnvironmentApplyDetail{{selected}, reason});
+    return failed(error, ac::toString(reason), ac::SceneEnvironmentApplyDetail{{selected}, reason});
   };
   if (selected && (!environment || !environment->asset)) {
-    environmentFailed(ac::SceneEnvironmentFailure::Unavailable, ac::ReloadError::ScenePreparationFailed);
-    return;
+    return environmentFailed(ac::SceneEnvironmentFailure::Unavailable, ac::ReloadError::ScenePreparationFailed);
   }
   if (activeEnvironment_.has_value() != environment.has_value()) {
-    environmentFailed(ac::SceneEnvironmentFailure::BuildOpenRequired, ac::ReloadError::RenderPreparationFailed);
-    return;
+    return environmentFailed(ac::SceneEnvironmentFailure::BuildOpenRequired, ac::ReloadError::RenderPreparationFailed);
   }
   const bool switching = environment != activeEnvironment_;
 
-  // Resolve, load what is missing and bake -- nothing of this application is
-  // touched yet, so any failure leaves the current World as it was.
+  // Resolve, load what is missing and bake -- nothing of this application is touched yet.
   const LoadedSceneResources loaded{meshResourceMap_, materialDataMap_, textureDataMap_};
   auto loadResult = loadSceneForReload(assetCatalogPath_, scene, loaded, device_.get(),
                                        renderPipeline_->shaders().minimalMesh.layout, pickGeometryRetained_);
   if (loadResult.isErr()) {
-    failed(connection::authoring::ReloadError::ScenePreparationFailed, toString(loadResult.error()));
-    return;
+    return failed(connection::authoring::ReloadError::ScenePreparationFailed, toString(loadResult.error()));
   }
   SceneReloadOutcome& outcome = loadResult.value();
 
-  // Plan 0044 P9: a scene whose active camera turns bloom on needs the bloom
-  // Pipelines, and its targets at the current extent, as a fresh start
-  // builds them.
   bool wantsBloom = false;
   if (const auto activeCamera = collectActiveCamera(outcome.scene); activeCamera.has_value()) {
     wantsBloom = activeCamera->camera.bloom.strength > 0.0f;
   }
   if (wantsBloom && !renderPipeline_->hasBloomPipelines()) {
-    failed(connection::authoring::ReloadError::RenderPreparationFailed,
-           "its camera turns bloom on, but no bloom shader paths are configured");
-    return;
+    return failed(connection::authoring::ReloadError::RenderPreparationFailed,
+                  "its camera turns bloom on, but no bloom shader paths are configured");
   }
   std::optional<atlantis::renderer::BloomTargets> newBloomTargets;
   if (wantsBloom && !liveView_.bloomTargets.has_value() && liveView_.lastSeenExtent.has_value()) {
     auto created = atlantis::renderer::createBloomTargets(*device_, *liveView_.lastSeenExtent);
     if (created.isErr()) {
-      failed(connection::authoring::ReloadError::RenderPreparationFailed, "createBloomTargets() failed");
-      return;
+      return failed(connection::authoring::ReloadError::RenderPreparationFailed, "createBloomTargets() failed");
     }
     newBloomTargets.emplace(std::move(created.value()));
   }
@@ -1293,18 +1343,15 @@ void RuntimeApplication::performPendingSceneReload() {
   std::optional<EnvironmentLightingResources> newEnvironment;
   if (switching) {
     if (incompleteRenderLook_ || incompleteEnvironmentUpload_) {
-      environmentFailed(ac::SceneEnvironmentFailure::PreparationFailed, ac::ReloadError::RuntimeStopped);
-      return;
+      return environmentFailed(ac::SceneEnvironmentFailure::PreparationFailed, ac::ReloadError::RuntimeStopped);
     }
     auto data = loadSceneEnvironment(*environment, assetCatalogPath_);
     if (!data) {
-      environmentFailed(ac::SceneEnvironmentFailure::Unavailable, ac::ReloadError::ScenePreparationFailed);
-      return;
+      return environmentFailed(ac::SceneEnvironmentFailure::Unavailable, ac::ReloadError::ScenePreparationFailed);
     }
     auto uploaded = uploadSceneEnvironment(*data);
     if (uploaded.isErr()) {
-      environmentFailed(ac::SceneEnvironmentFailure::PreparationFailed, uploaded.error());
-      return;
+      return environmentFailed(ac::SceneEnvironmentFailure::PreparationFailed, uploaded.error());
     }
     newEnvironment.emplace(std::move(uploaded.value()));
   }
@@ -1312,24 +1359,18 @@ void RuntimeApplication::performPendingSceneReload() {
   auto bakedScene = std::make_unique<atlantis::world::BakedScene>(std::move(outcome.scene));
   atlantis::world::access::RuntimeWorldAccess access(*bakedScene);
 
-  // The GPU finishes every frame that used what is about to be released (the
-  // SurfaceDestroyed teardown's pattern).
   if (device_->waitIdle().isErr()) {
-    failed(connection::authoring::ReloadError::RuntimeStopped,
-           "waitIdle() failed at the scene reload swap -- treated as fatal");
     lifecycle_.markFailed();
-    return;
+    return failed(connection::authoring::ReloadError::RuntimeStopped,
+                  "waitIdle() failed at the scene reload swap -- treated as fatal");
   }
 
   if (!renderPipeline_->resetViewForSceneReload(liveView_, outcome.localShadowLight.has_value(),
                                                 std::move(newBloomTargets), wantsBloom)) {
-    failed(connection::authoring::ReloadError::RuntimeStopped, "cannot restore the Forward material table");
     lifecycle_.markFailed();
-    return;
+    return failed(connection::authoring::ReloadError::RuntimeStopped, "cannot restore the Forward material table");
   }
 
-  // The swap: the World and its access together, every open connection
-  // re-bound to the new access (ADR-0131 D4).
   if (endpoint_.endpoint) endpoint_.endpoint->detach();
   worldAccess_ = std::move(access);
   scene_ = std::move(bakedScene);
@@ -1337,8 +1378,6 @@ void RuntimeApplication::performPendingSceneReload() {
   planarReceiver_ = outcome.planarReceiver;
   if (endpoint_.endpoint) endpoint_.endpoint->attach(*worldAccess_);
 
-  // Release what the new scene no longer references, then adopt what it
-  // newly loaded: the maps then hold exactly what a fresh start would load.
   const std::unordered_set<atlantis::asset_system::AssetId> meshes(outcome.meshes.begin(), outcome.meshes.end());
   const std::unordered_set<atlantis::asset_system::AssetId> materials(outcome.materials.begin(),
                                                                       outcome.materials.end());
@@ -1347,6 +1386,7 @@ void RuntimeApplication::performPendingSceneReload() {
     return [&kept](const auto& entry) { return !kept.contains(entry.first); };
   };
   animationHost_.clear();
+  if (clearHud) hudHost_.setCommands({});
   std::erase_if(meshResourceMap_, unreferenced(meshes));
   std::erase_if(pickGeometry_, unreferenced(meshes));
   std::erase_if(materialDataMap_, unreferenced(materials));
@@ -1368,12 +1408,18 @@ void RuntimeApplication::performPendingSceneReload() {
   sceneWantsBloom_ = wantsBloom;
   clearViewportVisibility();
   blackSkyBackground_ = scene.blackSkyBackground();
+  if (newSceneGuid) sceneGuid_ = *newSceneGuid;
   ++sceneGeneration_;
   if (applyId) {
     reloadResult_.emplace(*applyId, Result<std::uint64_t, connection::authoring::ReloadError>::Ok(sceneGeneration_));
     ATLANTIS_LOG_INFO("apply {} applied generation {}", connection::authoring::toString(*applyId), sceneGeneration_);
   }
-  ATLANTIS_LOG_INFO("scene reload swapped in: generation {}", sceneGeneration_);
+  if (newSceneGuid) {
+    ATLANTIS_LOG_INFO("scene switched to {}: generation {}", asset_system::toString(*newSceneGuid), sceneGeneration_);
+  } else {
+    ATLANTIS_LOG_INFO("scene reload swapped in: generation {}", sceneGeneration_);
+  }
+  return R::Ok(sceneGeneration_);
 }
 
 bool RuntimeApplication::isPlanarReceiver(const RenderableExtractionInput& input) const {

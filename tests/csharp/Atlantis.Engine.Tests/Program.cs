@@ -78,6 +78,15 @@ internal static class Program
                 case "live-hud-audio":
                     TestLiveHudAndAudio(opts);
                     break;
+                case "save-scene-headless":
+                    TestSaveAndSceneHeadless();
+                    break;
+                case "live-save-scene":
+                    TestLiveSaveAndSceneSwitch(opts);
+                    break;
+                case "live-save-scene-restore":
+                    TestLiveSaveAndSceneRestore(opts);
+                    break;
                 case "m2a-prototype-headless":
                     TestM2APrototypeHeadless(opts);
                     break;
@@ -1360,6 +1369,8 @@ internal static class Program
         public IAnimationView Animations { get; } = new HeadlessAnimationView();
         public IHudView Hud { get; } = new HeadlessHudView();
         public IAudioView Audio { get; } = new HeadlessAudioView();
+        public ISceneManager Scenes { get; } = new HeadlessSceneManager(AssetGuid.Parse("20500000-0000-4000-8000-000000000001"));
+        public ISaveStore Saves { get; } = new MemorySaveStore();
         public IInputState Input { get; }
         public IInputActions Actions { get; }
         public ComponentStore Components { get; } = new();
@@ -1558,6 +1569,374 @@ internal static class Program
                 context.Audio.Unload(_clip);
                 context.Hud.Clear();
                 VerifiedHudCleared = true;
+                context.RequestExit();
+            }
+        }
+
+        public void OnShutdown(IGameContext context) { }
+    }
+
+    private static void TestSaveAndSceneHeadless()
+    {
+        AssetGuid sceneA = AssetGuid.Parse("215a0000-0000-4000-8000-000000000001");
+        AssetGuid sceneB = AssetGuid.Parse("215a0000-0000-4000-8000-000000000002");
+        EntityGuid crystal2 = EntityGuid.Parse("215a0000-0000-4000-8000-000000000102");
+        EntityGuid crystal1 = EntityGuid.Parse("215a0000-0000-4000-8000-000000000101");
+
+        // 1. Canonical SaveData round-trip (atlantis.save/1) with SHA-256 verification and sorted collections.
+        var save = new SaveData(sceneA, gameVersion: 2)
+        {
+            CheckpointId = "bridge_far",
+            PlayTimeSeconds = 42.5,
+        };
+        Assert(save.AddCollectedEntity(crystal2), "first add should succeed");
+        Assert(save.AddCollectedEntity(crystal1), "second add should succeed");
+        Assert(!save.AddCollectedEntity(crystal1), "duplicate collected entity must be deduplicated");
+        save.SetFlag("exit_unlocked", true);
+        save.SetInt("retries", 3);
+        save.SetFloat("best_time", 19.75);
+        save.SetVector("player_pos", new Vector3(4.25f, 1.5f, -0.5f));
+        save.SetString("mode", "adventure");
+
+        string json1 = save.ToJson();
+        string json2 = save.ToJson();
+        Assert(json1 == json2, "SaveData.ToJson() must be byte-for-byte deterministic");
+        Assert(SaveData.TryParse(json1, out SaveData? parsed, out SaveStatus parseStatus, out string? parseErr) &&
+               parseStatus == SaveStatus.Ok && parsed is not null,
+            $"SaveData.TryParse failed: {parseStatus} {parseErr}");
+        Assert(parsed!.SceneGuid == sceneA && parsed.GameVersion == 2 && parsed.CheckpointId == "bridge_far",
+            "SaveData header fields mismatch");
+        Assert(parsed.CollectedEntities.Count == 2 && parsed.CollectedEntities[0] == crystal1 && parsed.CollectedEntities[1] == crystal2,
+            "CollectedEntities must round-trip sorted");
+        Assert(parsed.TryGetFlag("exit_unlocked", out bool fl) && fl, "flag mismatch");
+        Assert(parsed.TryGetInt("retries", out long retries) && retries == 3, "int mismatch");
+        Assert(parsed.TryGetFloat("best_time", out double bt) && Math.Abs(bt - 19.75) < 1e-9, "float mismatch");
+        Assert(parsed.TryGetVector("player_pos", out Vector3 pv) && Vector3.Distance(pv, new Vector3(4.25f, 1.5f, -0.5f)) < 1e-5f,
+            "vector mismatch");
+        Assert(parsed.TryGetString("mode", out string mode) && mode == "adventure", "string mismatch");
+
+        // 2. Tamper detection (SHA-256) & unsupported formatVersion.
+        string tampered = json1.Replace("\"retries\":3", "\"retries\":9", StringComparison.Ordinal);
+        Assert(!SaveData.TryParse(tampered, out _, out SaveStatus tamperStatus, out _) && tamperStatus == SaveStatus.Corrupted,
+            $"expected Corrupted on tampered payload, got {tamperStatus}");
+        string futureVer = json1.Replace("\"formatVersion\":1", "\"formatVersion\":99", StringComparison.Ordinal);
+        Assert(!SaveData.TryParse(futureVer, out _, out SaveStatus verStatus, out _) && verStatus == SaveStatus.UnsupportedVersion,
+            $"expected UnsupportedVersion, got {verStatus}");
+
+        // 3. FileSaveStore atomic replace, .bak backup recovery, and slot traversal refusal.
+        string tmpDir = Path.Combine(Path.GetTempPath(), $"atlantis_save_store_test_{Environment.ProcessId}");
+        if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, recursive: true);
+        try
+        {
+            var store = new FileSaveStore(tmpDir);
+            foreach (string badSlot in new[] { "", "../escape", "a/b", "CON", "slot.1", new string('a', 65) })
+            {
+                bool threw = false;
+                try { _ = store.Exists(badSlot); } catch (ArgumentException) { threw = true; }
+                Assert(threw, $"slot '{badSlot}' must be rejected");
+            }
+
+            Assert(store.Load("slot1").Status == SaveStatus.NotFound, "missing slot must return NotFound");
+            Assert(store.Save("slot1", save) == SaveStatus.Ok, "initial save must succeed");
+            Assert(store.Exists("slot1") && store.ListSlots().Count == 1 && store.ListSlots()[0] == "slot1",
+                "saved slot must appear in Exists and ListSlots");
+
+            // Second write rotates v1 into .bak.
+            var saveV2 = new SaveData(sceneB, gameVersion: 2) { CheckpointId = "exit_gate" };
+            Assert(store.Save("slot1", saveV2) == SaveStatus.Ok, "overwrite save must succeed");
+            Assert(File.Exists(store.GetBackupPath("slot1")), "overwrite must produce .bak backup");
+            SaveLoadResult loadedV2 = store.Load("slot1");
+            Assert(loadedV2.Status == SaveStatus.Ok && loadedV2.Data!.CheckpointId == "exit_gate",
+                "overwrite save must load latest payload");
+
+            // Corrupt primary file: strict Load reports Corrupted, backup fallback restores v1 cleanly.
+            File.WriteAllText(store.GetPrimaryPath("slot1"), "{corrupted");
+            Assert(store.Load("slot1", allowBackupFallback: false).Status == SaveStatus.Corrupted,
+                "strict load must report Corrupted");
+            SaveLoadResult recovered = store.Load("slot1", allowBackupFallback: true);
+            Assert(recovered.Status == SaveStatus.RestoredFromBackup && recovered.Data!.CheckpointId == "bridge_far",
+                $"expected RestoredFromBackup(bridge_far), got {recovered.Status}");
+
+            Assert(store.Delete("slot1") && !store.Exists("slot1") && !File.Exists(store.GetBackupPath("slot1")),
+                "Delete must remove both primary and backup files");
+        }
+        finally
+        {
+            try { if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, recursive: true); } catch { }
+        }
+
+        // 4. Headless ReplayRunner multi-scene switch, clean restart, and cross-session MemorySaveStore reload.
+        var memSaves = new MemorySaveStore();
+        var replay = new InputReplay(sceneA, 1.0f / 60.0f, 6ul, Array.Empty<InputReplayEvent>());
+        var sceneMgr1 = new HeadlessSceneManager(sceneA, new[] { sceneB });
+        var hud1 = new HeadlessHudView();
+        var comps1 = new ComponentStore();
+        var mod1 = new HeadlessSaveSceneModule(sceneA, sceneB, crystal1, isRestoreSession: false);
+        ulong ticks1 = ReplayRunner.RunHeadless(mod1, new MockWorld(), replay, components: comps1, hud: hud1, scenes: sceneMgr1, saves: memSaves);
+        Assert(ticks1 == 6ul, $"expected monotonic 6 ticks across scene transitions, got {ticks1}");
+        Assert(mod1.Transitions.Count == 2, $"expected 2 scene transitions (Switch + Reload), got {mod1.Transitions.Count}");
+        Assert(mod1.Transitions[0].Kind == SceneTransitionKind.Switch && mod1.Transitions[0].CurrentSceneGuid == sceneB,
+            "first transition must switch to sceneB");
+        Assert(mod1.Transitions[1].Kind == SceneTransitionKind.Reload && mod1.Transitions[1].CurrentSceneGuid == sceneB,
+            "second transition must cleanly reload sceneB");
+        Assert(mod1.ObservedCleanResetOnTransition, "Components and Hud must be cleared before OnSceneLoaded");
+
+        // Second headless session restores progress from MemorySaveStore and transitions to saved scene.
+        var sceneMgr2 = new HeadlessSceneManager(sceneA, new[] { sceneB });
+        var mod2 = new HeadlessSaveSceneModule(sceneA, sceneB, crystal1, isRestoreSession: true);
+        _ = ReplayRunner.RunHeadless(mod2, new MockWorld(), replay, scenes: sceneMgr2, saves: memSaves);
+        Assert(mod2.RestoredCrystal && mod2.Transitions.Count == 1 && mod2.Transitions[0].CurrentSceneGuid == sceneB,
+            "second session must restore saved crystal and transition to saved sceneB");
+    }
+
+    private static void TestLiveSaveAndSceneSwitch(Dictionary<string, string> opts)
+    {
+        AssetGuid sceneA = AssetGuid.Parse(opts["--scene-guid"]);
+        AssetGuid sceneB = AssetGuid.Parse("263b35a6-e487-4380-aa77-5591d9911611");  // scenes/emissive_demo.scene.txt
+        EntityGuid entityA = EntityGuid.Parse("05a37f62-c177-43db-a171-5a974592ae42");
+        EntityGuid entityB = EntityGuid.Parse("4212ffad-ebb0-48b8-a406-94896199afd0");
+        string saveDir = Path.Combine(Path.GetTempPath(), $"atlantis_live_save_scene_{Environment.ProcessId}");
+        if (Directory.Exists(saveDir)) Directory.Delete(saveDir, recursive: true);
+
+        try
+        {
+            // Session 1: mutate entityA, save progress pointing to sceneB, reload sceneA (clean restart -> pristine transform), then switch to sceneB.
+            var session1 = new LiveSaveSceneSession1Module(sceneA, sceneB, entityA, entityB);
+            var opts1 = BuildLiveOptions(opts, "Atlantis Live Save+Scene Session 1", 20);
+            opts1.SaveDirectory = saveDir;
+            using (var err = new StringWriter())
+            {
+                int rc = GameHost.Run(session1, opts1, err);
+                Assert(rc == GameHost.ExitOk, $"live save/scene session 1 failed rc={rc}: {err}");
+            }
+            Assert(session1.VerifiedCleanRestart && session1.VerifiedSceneSwitch,
+                "session 1 did not verify both clean restart and catalog scene switch");
+
+            // Session 2: launch a fresh child process proving real cross-process quit + reload + saved scene switch.
+            string assemblyPath = Assembly.GetExecutingAssembly().Location;
+            var psi = new ProcessStartInfo("dotnet")
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            psi.ArgumentList.Add(assemblyPath);
+            psi.ArgumentList.Add("live-save-scene-restore");
+            psi.ArgumentList.Add("--catalog"); psi.ArgumentList.Add(opts["--catalog"]);
+            psi.ArgumentList.Add("--scene-guid"); psi.ArgumentList.Add(opts["--scene-guid"]);
+            psi.ArgumentList.Add("--shader-manifest"); psi.ArgumentList.Add(opts["--shader-manifest"]);
+            psi.ArgumentList.Add("--env"); psi.ArgumentList.Add(opts["--env"]);
+            psi.ArgumentList.Add("--env-meta"); psi.ArgumentList.Add(opts["--env-meta"]);
+            psi.ArgumentList.Add("--save-dir"); psi.ArgumentList.Add(saveDir);
+
+            using Process? child = Process.Start(psi);
+            Assert(child is not null, "failed starting live-save-scene-restore child process");
+            string childOut = child!.StandardOutput.ReadToEnd();
+            string childErr = child.StandardError.ReadToEnd();
+            Assert(child.WaitForExit(60_000), "live-save-scene-restore timed out");
+            Assert(child.ExitCode == 0,
+                $"live-save-scene-restore failed rc={child.ExitCode}\nSTDOUT:\n{childOut}\nSTDERR:\n{childErr}");
+            Assert(!childOut.Contains("VUID-", StringComparison.Ordinal) &&
+                   !childErr.Contains("VUID-", StringComparison.Ordinal) &&
+                   !childOut.Contains("Validation Error", StringComparison.Ordinal) &&
+                   !childErr.Contains("Validation Error", StringComparison.Ordinal),
+                $"VVL error detected in live-save-scene-restore:\n{childOut}\n{childErr}");
+        }
+        finally
+        {
+            try { if (Directory.Exists(saveDir)) Directory.Delete(saveDir, recursive: true); } catch { }
+        }
+    }
+
+    private static void TestLiveSaveAndSceneRestore(Dictionary<string, string> opts)
+    {
+        AssetGuid sceneB = AssetGuid.Parse("263b35a6-e487-4380-aa77-5591d9911611");
+        EntityGuid entityA = EntityGuid.Parse("05a37f62-c177-43db-a171-5a974592ae42");
+        EntityGuid entityB = EntityGuid.Parse("4212ffad-ebb0-48b8-a406-94896199afd0");
+        string saveDir = opts["--save-dir"];
+
+        var session2 = new LiveSaveSceneSession2Module(sceneB, entityA, entityB);
+        var opts2 = BuildLiveOptions(opts, "Atlantis Live Save+Scene Session 2", 4);
+        opts2.SaveDirectory = saveDir;
+        using var err = new StringWriter();
+        int rc = GameHost.Run(session2, opts2, err);
+        Assert(rc == GameHost.ExitOk, $"live save/scene session 2 failed rc={rc}: {err}");
+        Assert(session2.VerifiedRestoredSession, "session 2 did not verify cross-session save load + scene switch");
+    }
+
+    private sealed class HeadlessSaveSceneModule : IGameModule
+    {
+        private readonly AssetGuid _sceneA;
+        private readonly AssetGuid _sceneB;
+        private readonly EntityGuid _crystal;
+        private readonly bool _isRestoreSession;
+
+        public List<SceneTransitionInfo> Transitions { get; } = new();
+        public bool ObservedCleanResetOnTransition { get; private set; }
+        public bool RestoredCrystal { get; private set; }
+
+        public HeadlessSaveSceneModule(AssetGuid sceneA, AssetGuid sceneB, EntityGuid crystal, bool isRestoreSession)
+        {
+            _sceneA = sceneA;
+            _sceneB = sceneB;
+            _crystal = crystal;
+            _isRestoreSession = isRestoreSession;
+        }
+
+        public void OnStart(IGameContext context)
+        {
+            if (_isRestoreSession)
+            {
+                SaveLoadResult loaded = context.Saves.Load("slot1");
+                Assert(loaded.Status == SaveStatus.Ok && loaded.Data is not null, "expected saved slot1");
+                RestoredCrystal = loaded.Data!.HasCollectedEntity(_crystal);
+                if (loaded.Data.SceneGuid != context.Scenes.CurrentSceneGuid)
+                    context.Scenes.LoadScene(loaded.Data.SceneGuid);
+                return;
+            }
+            context.Components.Set(_crystal, new CrystalPickup { Value = 1, Collected = 1 });
+            context.Hud.DrawText(10, 10, "DIRTY HUD", HudColor.White);
+            var data = new SaveData(_sceneB, gameVersion: 1) { CheckpointId = "cp1" };
+            data.AddCollectedEntity(_crystal);
+            Assert(context.Saves.Save("slot1", data) == SaveStatus.Ok, "headless save failed");
+        }
+
+        public void OnFixedTick(IGameContext context, float fixedDeltaTime)
+        {
+            if (_isRestoreSession) return;
+            if (context.TickCount == 1ul) context.Scenes.LoadScene(_sceneB);
+            else if (context.TickCount == 3ul) context.Scenes.ReloadCurrentScene();
+        }
+
+        public void OnSceneLoaded(IGameContext context, SceneTransitionInfo transition)
+        {
+            Transitions.Add(transition);
+            if (!_isRestoreSession && Transitions.Count == 1)
+            {
+                ObservedCleanResetOnTransition = context.Components.Count<CrystalPickup>() == 0;
+            }
+        }
+
+        public void OnShutdown(IGameContext context) { }
+    }
+
+    private sealed class LiveSaveSceneSession1Module : IGameModule
+    {
+        private readonly AssetGuid _sceneA;
+        private readonly AssetGuid _sceneB;
+        private readonly EntityGuid _entityA;
+        private readonly EntityGuid _entityB;
+        private int _stage;
+
+        public bool VerifiedCleanRestart { get; private set; }
+        public bool VerifiedSceneSwitch { get; private set; }
+
+        public LiveSaveSceneSession1Module(AssetGuid sceneA, AssetGuid sceneB, EntityGuid entityA, EntityGuid entityB)
+        {
+            _sceneA = sceneA;
+            _sceneB = sceneB;
+            _entityA = entityA;
+            _entityB = entityB;
+        }
+
+        public void OnStart(IGameContext context)
+        {
+            Assert(context.Scenes.CurrentSceneGuid == _sceneA && context.Scenes.SceneGeneration == 0ul,
+                "expected initial sceneA gen 0");
+            Assert(context.Scenes.HasScene(_sceneA) && context.Scenes.HasScene(_sceneB),
+                "expected both scenes in active catalog");
+            context.Components.Set(_entityA, new CrystalPickup { Value = 1, Collected = 1 });
+            context.World.SetTransform(_entityA, new TransformData(new Vector3(9.5f, 4.0f, -2.0f), Vector3.Zero, Vector3.One));
+
+            var save = new SaveData(_sceneB, gameVersion: 1) { CheckpointId = "bridge_far", PlayTimeSeconds = 12.25 };
+            save.AddCollectedEntity(_entityA);
+            save.SetInt("crystals", 1);
+            Assert(context.Saves.Save("main", save) == SaveStatus.Ok, "failed writing main save slot");
+        }
+
+        public void OnFixedTick(IGameContext context, float fixedDeltaTime)
+        {
+            if (_stage == 0)
+            {
+                _stage = 1;
+                context.Scenes.ReloadCurrentScene();
+            }
+            else if (_stage == 2)
+            {
+                _stage = 3;
+                context.Scenes.LoadScene(_sceneB);
+            }
+            else if (_stage == 4)
+            {
+                context.RequestExit();
+            }
+        }
+
+        public void OnSceneLoaded(IGameContext context, SceneTransitionInfo transition)
+        {
+            if (_stage == 1)
+            {
+                Assert(transition.Kind == SceneTransitionKind.Reload && transition.CurrentSceneGuid == _sceneA &&
+                       transition.Generation == 1ul, $"unexpected reload transition: {transition}");
+                Assert(context.Components.Count<CrystalPickup>() == 0, "components must clear on clean restart");
+                TransformData tr = context.World.GetTransform(_entityA);
+                Assert(Vector3.Distance(tr.Position, new Vector3(-1.3f, 1.0f, 1.3f)) < 1e-3f,
+                    $"clean restart must restore authored position, got {tr.Position}");
+                VerifiedCleanRestart = true;
+                _stage = 2;
+            }
+            else if (_stage == 3)
+            {
+                Assert(transition.Kind == SceneTransitionKind.Switch && transition.CurrentSceneGuid == _sceneB &&
+                       transition.Generation == 2ul, $"unexpected switch transition: {transition}");
+                Assert(!context.World.Exists(_entityA) && context.World.Exists(_entityB),
+                    "sceneB entities mismatch after switch");
+                VerifiedSceneSwitch = true;
+                _stage = 4;
+            }
+        }
+
+        public void OnShutdown(IGameContext context) { }
+    }
+
+    private sealed class LiveSaveSceneSession2Module : IGameModule
+    {
+        private readonly AssetGuid _expectedSceneB;
+        private readonly EntityGuid _collectedEntityA;
+        private readonly EntityGuid _entityB;
+        private bool _switchedToSavedScene;
+
+        public bool VerifiedRestoredSession { get; private set; }
+
+        public LiveSaveSceneSession2Module(AssetGuid expectedSceneB, EntityGuid collectedEntityA, EntityGuid entityB)
+        {
+            _expectedSceneB = expectedSceneB;
+            _collectedEntityA = collectedEntityA;
+            _entityB = entityB;
+        }
+
+        public void OnStart(IGameContext context)
+        {
+            SaveLoadResult loaded = context.Saves.Load("main");
+            Assert(loaded.Status == SaveStatus.Ok && loaded.Data is not null, $"expected main save: {loaded.Status}");
+            Assert(loaded.Data!.CheckpointId == "bridge_far" && loaded.Data.HasCollectedEntity(_collectedEntityA),
+                "restored save payload mismatch");
+            Assert(loaded.Data.TryGetInt("crystals", out long crystals) && crystals == 1, "restored crystal count mismatch");
+            context.Scenes.LoadScene(loaded.Data.SceneGuid);
+        }
+
+        public void OnSceneLoaded(IGameContext context, SceneTransitionInfo transition)
+        {
+            Assert(transition.Kind == SceneTransitionKind.Switch && transition.CurrentSceneGuid == _expectedSceneB &&
+                   context.World.Exists(_entityB), $"unexpected restored scene transition: {transition}");
+            _switchedToSavedScene = true;
+        }
+
+        public void OnFixedTick(IGameContext context, float fixedDeltaTime)
+        {
+            if (_switchedToSavedScene)
+            {
+                VerifiedRestoredSession = true;
                 context.RequestExit();
             }
         }

@@ -206,14 +206,19 @@ public sealed class InputReplayReader
 // Zero-GPU deterministic headless replay runner for fast unit and CI replay verification (Spec 0207 R4).
 public static class ReplayRunner
 {
-    public static ulong RunHeadless(IGameModule module, IWorldView world, InputReplay replay, InputActionMap? actions = null, ComponentStore? components = null, IAnimationView? animations = null, IHudView? hud = null, IAudioView? audio = null)
+    public static ulong RunHeadless(IGameModule module, IWorldView world, InputReplay replay, InputActionMap? actions = null, ComponentStore? components = null, IAnimationView? animations = null, IHudView? hud = null, IAudioView? audio = null, ISceneManager? scenes = null, ISaveStore? saves = null)
     {
         var input = new SnapshotInputState();
         IInputActions actionEval = (actions ?? new InputActionMap()).CreateEvaluator(input);
         var playback = new InputReplayReader(replay);
-        var ctx = new HeadlessContext(world, animations ?? new HeadlessAnimationView(), hud ?? new HeadlessHudView(), audio ?? new HeadlessAudioView(), input, actionEval, components ?? new ComponentStore(), replay.FixedDeltaTime);
+        IHudView activeHud = hud ?? new HeadlessHudView();
+        ComponentStore activeComponents = components ?? new ComponentStore();
+        ISceneManager activeScenes = scenes ?? new HeadlessSceneManager(replay.SceneGuid);
+        ISaveStore activeSaves = saves ?? new MemorySaveStore();
+        var ctx = new HeadlessContext(world, animations ?? new HeadlessAnimationView(), activeHud, audio ?? new HeadlessAudioView(), activeScenes, activeSaves, input, actionEval, activeComponents, replay.FixedDeltaTime);
 
         module.OnStart(ctx);
+        ApplyHeadlessSceneTransitions(module, ctx, activeScenes, activeHud, activeComponents);
         try
         {
             for (ulong tick = 0; tick < replay.TickCount && !ctx.ExitRequested; ++tick)
@@ -222,7 +227,11 @@ public static class ReplayRunner
                 module.OnFixedTick(ctx, replay.FixedDeltaTime);
                 ctx.TickCount = tick + 1;
                 if (ctx.ExitRequested) break;
+                ApplyHeadlessSceneTransitions(module, ctx, activeScenes, activeHud, activeComponents);
+                if (ctx.ExitRequested) break;
                 module.OnUpdate(ctx, replay.FixedDeltaTime);
+                if (ctx.ExitRequested) break;
+                ApplyHeadlessSceneTransitions(module, ctx, activeScenes, activeHud, activeComponents);
             }
         }
         finally
@@ -230,6 +239,22 @@ public static class ReplayRunner
             module.OnShutdown(ctx);
         }
         return ctx.TickCount;
+    }
+
+    private static void ApplyHeadlessSceneTransitions(
+        IGameModule module, HeadlessContext ctx, ISceneManager scenes, IHudView hud, ComponentStore components)
+    {
+        if (scenes is not HeadlessSceneManager hs) return;
+        const int maxChained = 4;
+        int count = 0;
+        while (!ctx.ExitRequested && hs.TryApplyPendingTransition(out SceneTransitionInfo info))
+        {
+            if (++count > maxChained)
+                throw new InvalidOperationException("Headless scene transition chain exceeded limit.");
+            components.Clear();
+            hud.Clear();
+            module.OnSceneLoaded(ctx, info);
+        }
     }
 
     internal sealed class SnapshotInputState : IInputState
@@ -249,12 +274,14 @@ public static class ReplayRunner
     private sealed class HeadlessContext : IGameContext
     {
         private readonly float _fixedDt;
-        public HeadlessContext(IWorldView world, IAnimationView animations, IHudView hud, IAudioView audio, IInputState input, IInputActions actions, ComponentStore components, float fixedDt)
+        public HeadlessContext(IWorldView world, IAnimationView animations, IHudView hud, IAudioView audio, ISceneManager scenes, ISaveStore saves, IInputState input, IInputActions actions, ComponentStore components, float fixedDt)
         {
             World = world;
             Animations = animations;
             Hud = hud;
             Audio = audio;
+            Scenes = scenes;
+            Saves = saves;
             Input = input;
             Actions = actions;
             Components = components;
@@ -264,6 +291,8 @@ public static class ReplayRunner
         public IAnimationView Animations { get; }
         public IHudView Hud { get; }
         public IAudioView Audio { get; }
+        public ISceneManager Scenes { get; }
+        public ISaveStore Saves { get; }
         public IInputState Input { get; }
         public IInputActions Actions { get; }
         public ComponentStore Components { get; }

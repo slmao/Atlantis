@@ -586,3 +586,93 @@ TEST_CASE("live Vulkan runtime C ABI v1.3 HUD overlay and WAV audio playback", "
   atlantis_rt_destroy(rt);
   fs::remove_all(tmpDir, ec);
 }
+
+TEST_CASE("live Vulkan runtime C ABI v1.4 catalog scene switch and clean restart", "[runtime_capi][gpu][scene_switch]") {
+  const AtlantisGuid sceneA = makeGuid(ATLANTIS_CAPI_DEFAULT_SCENE_GUID);
+  const AtlantisGuid sceneB = makeGuid("263b35a6-e487-4380-aa77-5591d9911611");  // scenes/emissive_demo.scene.txt
+  const AtlantisGuid unknownScene = makeGuid("21500000-0000-4000-8000-00000000dead");
+  const AtlantisGuid entityA = makeGuid("05a37f62-c177-43db-a171-5a974592ae42");  // initial (-1.3, 1.0, 1.3)
+  const AtlantisGuid entityB = makeGuid("4212ffad-ebb0-48b8-a406-94896199afd0");  // initial (-4.4, 0.0, 0.0)
+
+  AtlantisRuntimeConfig cfg{};
+  cfg.struct_size = sizeof(AtlantisRuntimeConfig);
+  cfg.application_name = "Atlantis CAPI Scene Switch v1.4 Test";
+  cfg.catalog_path = ATLANTIS_ASSET_CATALOG_PATH;
+  cfg.scene_guid = sceneA;
+  cfg.shader_manifest_path = ATLANTIS_CAPI_SHADER_MANIFEST_PATH;
+  cfg.default_environment_path = ATLANTIS_CAPI_ENV_ARTIFACT_PATH;
+  cfg.default_environment_meta_path = ATLANTIS_CAPI_ENV_METADATA_PATH;
+  cfg.enable_validation_layers = 1u;
+
+  AtlantisRuntime* rt = nullptr;
+  REQUIRE(atlantis_rt_create(&cfg, &rt) == ATLANTIS_RESULT_OK);
+
+  AtlantisSceneState st{};
+  st.struct_size = sizeof(AtlantisSceneState);
+  REQUIRE(atlantis_rt_get_scene_state(rt, &st) == ATLANTIS_RESULT_OK);
+  CHECK(std::memcmp(st.scene_guid.bytes, sceneA.bytes, 16) == 0);
+  CHECK(st.generation == 0u);
+
+  // Struct-size and catalog membership validation.
+  AtlantisSceneState badSt{};
+  badSt.struct_size = 4u;
+  CHECK(atlantis_rt_get_scene_state(rt, &badSt) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  uint8_t found = 0u;
+  REQUIRE(atlantis_rt_has_scene(rt, &sceneA, &found) == ATLANTIS_RESULT_OK);
+  CHECK(found == 1u);
+  REQUIRE(atlantis_rt_has_scene(rt, &sceneB, &found) == ATLANTIS_RESULT_OK);
+  CHECK(found == 1u);
+  REQUIRE(atlantis_rt_has_scene(rt, &unknownScene, &found) == ATLANTIS_RESULT_OK);
+  CHECK(found == 0u);
+
+  // Mutate Scene A entity, draw a frame, then switch to Scene B.
+  AtlantisTransform moved{};
+  moved.struct_size = sizeof(AtlantisTransform);
+  moved.position[0] = 9.5f; moved.position[1] = 4.0f; moved.position[2] = -2.0f;
+  moved.scale[0] = 1.0f; moved.scale[1] = 1.0f; moved.scale[2] = 1.0f;
+  REQUIRE(atlantis_rt_set_entity_transform(rt, &entityA, &moved) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_apply_world_commands(rt) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+
+  REQUIRE(atlantis_rt_load_scene(rt, &sceneB) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_get_scene_state(rt, &st) == ATLANTIS_RESULT_OK);
+  CHECK(std::memcmp(st.scene_guid.bytes, sceneB.bytes, 16) == 0);
+  CHECK(st.generation == 1u);
+  REQUIRE(atlantis_rt_find_entity(rt, &entityA, &found) == ATLANTIS_RESULT_OK);
+  CHECK(found == 0u);
+  REQUIRE(atlantis_rt_find_entity(rt, &entityB, &found) == ATLANTIS_RESULT_OK);
+  CHECK(found == 1u);
+  REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+
+  // Failed switch must leave Scene B intact with generation unchanged.
+  CHECK(atlantis_rt_load_scene(rt, &unknownScene) == ATLANTIS_RESULT_NOT_FOUND);
+  REQUIRE(atlantis_rt_get_scene_state(rt, &st) == ATLANTIS_RESULT_OK);
+  CHECK(std::memcmp(st.scene_guid.bytes, sceneB.bytes, 16) == 0);
+  CHECK(st.generation == 1u);
+
+  // Switch back to Scene A and verify pristine authored position restored.
+  REQUIRE(atlantis_rt_load_scene(rt, &sceneA) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_get_scene_state(rt, &st) == ATLANTIS_RESULT_OK);
+  CHECK(std::memcmp(st.scene_guid.bytes, sceneA.bytes, 16) == 0);
+  CHECK(st.generation == 2u);
+  AtlantisTransform restored{};
+  restored.struct_size = sizeof(AtlantisTransform);
+  REQUIRE(atlantis_rt_get_entity_transform(rt, &entityA, &restored) == ATLANTIS_RESULT_OK);
+  CHECK(restored.position[0] == Catch::Approx(-1.3f).margin(1e-4f));
+  CHECK(restored.position[1] == Catch::Approx(1.0f).margin(1e-4f));
+  CHECK(restored.position[2] == Catch::Approx(1.3f).margin(1e-4f));
+
+  // Mutate again and perform clean restart (reload same Scene A).
+  REQUIRE(atlantis_rt_set_entity_transform(rt, &entityA, &moved) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_apply_world_commands(rt) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_load_scene(rt, &sceneA) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_get_scene_state(rt, &st) == ATLANTIS_RESULT_OK);
+  CHECK(st.generation == 3u);
+  REQUIRE(atlantis_rt_get_entity_transform(rt, &entityA, &restored) == ATLANTIS_RESULT_OK);
+  CHECK(restored.position[0] == Catch::Approx(-1.3f).margin(1e-4f));
+  REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+
+  REQUIRE(atlantis_rt_request_close(rt) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_shutdown(rt) == ATLANTIS_RESULT_OK);
+  atlantis_rt_destroy(rt);
+}

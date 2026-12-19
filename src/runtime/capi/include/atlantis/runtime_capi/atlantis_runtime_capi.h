@@ -18,7 +18,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 3u
+#define ATLANTIS_CAPI_VERSION_MINOR 4u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -122,6 +122,13 @@ typedef struct AtlantisAudioStatus {
   float bgm_volume;
 } AtlantisAudioStatus;
 
+typedef struct AtlantisSceneState {
+  uint32_t struct_size;
+  uint32_t reserved;
+  AtlantisGuid scene_guid;
+  uint64_t generation;
+} AtlantisSceneState;
+
 typedef struct AtlantisRuntimeConfig {
   uint32_t struct_size;
   const char* application_name;
@@ -193,6 +200,11 @@ ATLANTIS_CAPI_API int32_t atlantis_rt_audio_play_bgm(AtlantisRuntime* rt, uint32
 ATLANTIS_CAPI_API int32_t atlantis_rt_audio_stop_bgm(AtlantisRuntime* rt);
 ATLANTIS_CAPI_API int32_t atlantis_rt_audio_set_bus_volume(AtlantisRuntime* rt, uint32_t bus, float volume);
 ATLANTIS_CAPI_API int32_t atlantis_rt_audio_get_status(const AtlantisRuntime* rt, AtlantisAudioStatus* out_status);
+
+ATLANTIS_CAPI_API int32_t atlantis_rt_get_scene_state(const AtlantisRuntime* rt, AtlantisSceneState* out_state);
+ATLANTIS_CAPI_API int32_t atlantis_rt_has_scene(const AtlantisRuntime* rt, const AtlantisGuid* scene_guid,
+                                                uint8_t* out_found);
+ATLANTIS_CAPI_API int32_t atlantis_rt_load_scene(AtlantisRuntime* rt, const AtlantisGuid* scene_guid);
 
 #ifdef __cplusplus
 }

@@ -53,6 +53,8 @@ public interface IGameContext
     IAnimationView Animations { get; }
     IHudView Hud { get; }
     IAudioView Audio { get; }
+    ISceneManager Scenes { get; }
+    ISaveStore Saves { get; }
     IInputState Input { get; }
     IInputActions Actions { get; }
     ComponentStore Components { get; }
@@ -70,5 +72,7 @@ public interface IGameModule
     void OnFixedTick(IGameContext context, float fixedDeltaTime);
     // Optional render-rate hook executed after FixedTick steps and before presentation (Spec 0207 R2).
     void OnUpdate(IGameContext context, float deltaTime) { }
+    // Optional hook invoked at a safe frame boundary right after a catalog scene switch or clean restart (Spec 0215 R4).
+    void OnSceneLoaded(IGameContext context, SceneTransitionInfo transition) { }
     void OnShutdown(IGameContext context);
 }
