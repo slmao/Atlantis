@@ -14,9 +14,11 @@
 #include <charconv>
 #include <chrono>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <set>
 #include <sstream>
+#include <tuple>
 
 namespace atlantis::tools::project_cli {
 
@@ -196,14 +198,46 @@ struct LoadedContext {
   return R::Ok(std::move(uris));
 }
 
-[[nodiscard]] atlantis::Result<std::size_t, std::string> cookProjectAssets(const LoadedContext& ctx,
-                                                                           const fs::path& cookedOutDir,
-                                                                           bool captureOutput,
-                                                                           std::string& capturedLog) {
-  using R = atlantis::Result<std::size_t, std::string>;
+using Clock = std::chrono::steady_clock;
+
+[[nodiscard]] double elapsedMs(Clock::time_point start) noexcept {
+  return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+}
+
+[[nodiscard]] std::string fileStampToken(const fs::path& p) {
+  std::error_code ec;
+  if (!fs::is_regular_file(p, ec)) return "missing";
+  const auto sz = fs::file_size(p, ec);
+  if (ec) return "err";
+  const auto mt = fs::last_write_time(p, ec);
+  if (ec) return "err";
+  const auto ticks = std::chrono::duration_cast<std::chrono::nanoseconds>(mt.time_since_epoch()).count();
+  return std::to_string(sz) + ":" + std::to_string(ticks);
+}
+
+struct CookResult {
+  std::size_t assetCount = 0;
+  bool cached = false;
+};
+
+enum class CookCacheMode { Incremental, ForceRecookAndStamp, FreshNoStamp };
+
+[[nodiscard]] atlantis::Result<CookResult, std::string> cookProjectAssets(
+    const LoadedContext& ctx,
+    const fs::path& cookedOutDir,
+    bool captureOutput,
+    std::string& capturedLog,
+    CookCacheMode cacheMode = CookCacheMode::FreshNoStamp) {
+  using R = atlantis::Result<CookResult, std::string>;
   auto planRes = buildCookPlan(ctx.projectRoot, ctx.project);
   if (planRes.isErr()) return R::Err(planRes.error());
   const auto& steps = planRes.value();
+
+  const std::string stamp =
+      computeCookCacheStamp(ctx.projectRoot, ctx.project, ctx.sdkRoot, ctx.sdk, steps);
+  if (cacheMode == CookCacheMode::Incremental && isCookCacheFresh(cookedOutDir, stamp)) {
+    return R::Ok(CookResult{steps.size(), true});
+  }
 
   std::error_code ec;
   fs::remove_all(cookedOutDir, ec);
@@ -308,22 +342,87 @@ struct LoadedContext {
   if (assemble.exitCode != 0) {
     return R::Err("atlantis_asset_cooker assemble-catalog failed (exit " + std::to_string(assemble.exitCode) + ")");
   }
-  return R::Ok(steps.size());
+  if (cacheMode != CookCacheMode::FreshNoStamp) {
+    (void)writeFileText(cookedOutDir / ".atlantis_cook_stamp", stamp);
+  }
+  return R::Ok(CookResult{steps.size(), false});
 }
 
-[[nodiscard]] atlantis::Result<std::monostate, std::string> buildManagedProject(const LoadedContext& ctx,
-                                                                                std::string_view config,
-                                                                                bool captureOutput,
-                                                                                std::string& capturedLog) {
-  using R = atlantis::Result<std::monostate, std::string>;
+[[nodiscard]] fs::path managedBuildStampPath(const LoadedContext& ctx, std::string_view config) {
+  return (ctx.projectRoot / fs::path(ctx.project.cookedDir)).parent_path() /
+         (".atlantis_build_stamp_" + std::string(config));
+}
+
+[[nodiscard]] std::string computeManagedBuildStamp(const LoadedContext& ctx, std::string_view config) {
+  std::ostringstream ss;
+  ss << "managed_build_stamp_v1\n";
+  ss << "config=" << config << '\n';
+  ss << "manifest=" << fileStampToken(ctx.projectRoot / "atlantis.project.json") << '\n';
+  ss << "sdk_props=" << fileStampToken(ctx.sdkRoot / "sdk" / "dotnet" / "Atlantis.Sdk.props") << '\n';
+  ss << "engine=" << fileStampToken(ctx.sdkRoot / "sdk" / "dotnet" / "Atlantis.Engine.dll") << '\n';
+  ss << "gen=" << fileStampToken(ctx.sdkRoot / "sdk" / "dotnet" / "Atlantis.Engine.Generators.dll") << '\n';
+  ss << "gp=" << fileStampToken(ctx.sdkRoot / "sdk" / "dotnet" / "Atlantis.Gameplay.dll") << '\n';
+
+  std::error_code ec;
+  std::vector<fs::path> inputs;
+  const fs::path srcDir = ctx.projectRoot / "src";
+  if (fs::is_directory(srcDir, ec)) {
+    for (fs::recursive_directory_iterator it(srcDir, ec), end; it != end && !ec; it.increment(ec)) {
+      if (it->is_directory(ec)) {
+        const std::string name = it->path().filename().generic_string();
+        if (name == "bin" || name == "obj") it.disable_recursion_pending();
+        continue;
+      }
+      const std::string ext = it->path().extension().generic_string();
+      if (ext == ".cs" || ext == ".csproj" || ext == ".props" || ext == ".targets") {
+        inputs.push_back(it->path());
+      }
+    }
+  }
+  std::sort(inputs.begin(), inputs.end());
+  for (const fs::path& p : inputs) {
+    ss << "src=" << p.lexically_relative(ctx.projectRoot).generic_string() << '|' << fileStampToken(p) << '\n';
+  }
+  return ss.str();
+}
+
+[[nodiscard]] atlantis::Result<bool, std::string> buildManagedProject(const LoadedContext& ctx,
+                                                                      std::string_view config,
+                                                                      bool suppressConsoleOutput,
+                                                                      std::string& capturedLog,
+                                                                      std::ostream* consoleOut = nullptr) {
+  using R = atlantis::Result<bool, std::string>;
   const fs::path launcher = ctx.projectRoot / fs::path(ctx.project.gameplay.launcherProject);
-  const std::vector<std::string> args = {"build", launcher.generic_string(), "-c", std::string(config), "--nologo"};
   const std::vector<std::pair<std::string, std::string>> env = {{"ATLANTIS_SDK_ROOT", ctx.sdkRoot.string()}};
-  const auto proc = detail::runChildProcess("dotnet", args, ctx.projectRoot, env, captureOutput);
+
+  const bool tryNoRestore = isNoRestoreEligible(ctx.projectRoot, ctx.project, ctx.sdkRoot);
+  auto runDotnet = [&](bool noRestore) {
+    std::vector<std::string> args = {"build", launcher.generic_string(), "-c", std::string(config), "--nologo"};
+    if (noRestore) args.push_back("--no-restore");
+    return detail::runChildProcess("dotnet", args, ctx.projectRoot, env, true);
+  };
+
+  auto proc = runDotnet(tryNoRestore);
+  bool usedNoRestore = tryNoRestore;
+  if (tryNoRestore && proc.started && proc.exitCode != 0 &&
+      (proc.output.find("NETSDK1004") != std::string::npos ||
+       proc.output.find("project.assets.json") != std::string::npos)) {
+    proc = runDotnet(false);
+    usedNoRestore = false;
+  }
+
   capturedLog += proc.output;
+  if (!suppressConsoleOutput && consoleOut != nullptr && !proc.output.empty()) {
+    (*consoleOut) << proc.output;
+  }
   if (!proc.started) return R::Err(proc.launchError);
   if (proc.exitCode != 0) return R::Err("dotnet build failed (exit " + std::to_string(proc.exitCode) + ")");
-  return R::Ok(std::monostate{});
+
+  std::error_code ec;
+  const fs::path stampFile = managedBuildStampPath(ctx, config);
+  fs::create_directories(stampFile.parent_path(), ec);
+  (void)writeFileText(stampFile, computeManagedBuildStamp(ctx, config));
+  return R::Ok(usedNoRestore);
 }
 
 [[nodiscard]] fs::path builtExecutablePath(const LoadedContext& ctx, std::string_view config) {
@@ -350,12 +449,17 @@ struct LoadedContext {
   return findBuiltGameLogicDll(projectRoot, project, "Release");
 }
 
-// Skips redundant dotnet build when only component JSON sidecars changed (Spec 0218 R5 / T12).
+// Skips redundant dotnet build when C# inputs are unchanged (Spec 0218 R5, Spec 0223 R1).
 [[nodiscard]] bool isManagedProjectUpToDate(const LoadedContext& ctx, std::string_view config) {
   std::error_code ec;
   const fs::path exe = builtExecutablePath(ctx, config);
   const fs::path logicDll = findBuiltGameLogicDll(ctx.projectRoot, ctx.project, config);
   if (!fs::is_regular_file(exe, ec) || !fs::is_regular_file(logicDll, ec)) return false;
+
+  const fs::path stampFile = managedBuildStampPath(ctx, config);
+  if (fs::is_regular_file(stampFile, ec)) {
+    return readFileText(stampFile) == computeManagedBuildStamp(ctx, config);
+  }
 
   const auto exeTime = fs::last_write_time(exe, ec);
   if (ec) return false;
@@ -371,8 +475,10 @@ struct LoadedContext {
   };
 
   if (isNewer(ctx.projectRoot / "atlantis.project.json")) return false;
+  if (isNewer(ctx.sdkRoot / "sdk" / "dotnet" / "Atlantis.Sdk.props")) return false;
   if (isNewer(ctx.sdkRoot / "sdk" / "dotnet" / "Atlantis.Engine.dll")) return false;
   if (isNewer(ctx.sdkRoot / "sdk" / "dotnet" / "Atlantis.Engine.Generators.dll")) return false;
+  if (isNewer(ctx.sdkRoot / "sdk" / "dotnet" / "Atlantis.Gameplay.dll")) return false;
 
   const fs::path srcDir = ctx.projectRoot / "src";
   if (fs::is_directory(srcDir, ec)) {
@@ -383,7 +489,9 @@ struct LoadedContext {
         continue;
       }
       const std::string ext = it->path().extension().generic_string();
-      if ((ext == ".cs" || ext == ".csproj" || ext == ".props") && isNewer(it->path())) return false;
+      if ((ext == ".cs" || ext == ".csproj" || ext == ".props" || ext == ".targets") && isNewer(it->path())) {
+        return false;
+      }
     }
   }
   return true;
@@ -419,6 +527,7 @@ struct LoadedContext {
 
 struct ComponentCliResult {
   bool ok = true;
+  bool cached = false;
   std::string diagnosticsArray = "[]";
   std::string impactsArray = "[]";
   std::string rawOutput;
@@ -433,7 +542,8 @@ struct ComponentCliResult {
     const fs::path& schemaAssembly,
     const std::optional<fs::path>& stageRoot,
     const std::optional<fs::path>& manifestOut,
-    const std::optional<std::string>& impactQuery) {
+    const std::optional<std::string>& impactQuery,
+    CookCacheMode cacheMode = CookCacheMode::FreshNoStamp) {
   using R = atlantis::Result<ComponentCliResult, std::string>;
   if (!sdk.tools.componentsTool.has_value()) {
     return R::Ok(ComponentCliResult{});
@@ -442,6 +552,19 @@ struct ComponentCliResult {
   std::error_code ec;
   if (!fs::is_regular_file(toolDll, ec)) {
     return R::Err("SDK componentsTool not found: " + toolDll.generic_string());
+  }
+
+  std::string compStamp;
+  if (cacheMode != CookCacheMode::FreshNoStamp && cookedCatalog.has_value() && stageRoot.has_value() &&
+      manifestOut.has_value() && !impactQuery.has_value()) {
+    compStamp = computeComponentsCacheStamp(sdkRoot, sdk, projectRoot, *cookedCatalog, schemaAssembly);
+    if (cacheMode == CookCacheMode::Incremental &&
+        isComponentsCacheFresh(projectRoot, *stageRoot, *manifestOut, compStamp)) {
+      ComponentCliResult cached;
+      cached.ok = true;
+      cached.cached = true;
+      return R::Ok(std::move(cached));
+    }
   }
 
   auto sceneIndices = pm::collectProjectSceneEntityIndices(projectRoot, project, cookedCatalog);
@@ -486,6 +609,9 @@ struct ComponentCliResult {
   res.rawOutput = proc.output;
   res.diagnosticsArray = extractJsonArrayField(proc.output, "diagnostics");
   res.impactsArray = extractJsonArrayField(proc.output, "impacts");
+  if (res.ok && cacheMode != CookCacheMode::FreshNoStamp && !compStamp.empty() && manifestOut.has_value()) {
+    (void)writeFileText(manifestOut->parent_path() / ".atlantis_components_stamp", compStamp);
+  }
   return R::Ok(std::move(res));
 }
 
@@ -536,7 +662,339 @@ struct ComponentCliResult {
   return R::Ok(std::monostate{});
 }
 
+[[nodiscard]] std::string trimView(std::string_view s) {
+  std::size_t a = 0;
+  while (a < s.size() && std::isspace(static_cast<unsigned char>(s[a]))) ++a;
+  std::size_t b = s.size();
+  while (b > a && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
+  return std::string(s.substr(a, b - a));
+}
+
+[[nodiscard]] std::string formatFixed2(double ms) {
+  std::ostringstream ss;
+  ss << std::fixed << std::setprecision(2) << ms;
+  return ss.str();
+}
+
+[[nodiscard]] std::string formatDiagnosticSummary(const ScriptDiagnostic& d) {
+  std::ostringstream ss;
+  if (!d.file.empty()) {
+    ss << d.file;
+    if (d.line > 0) {
+      ss << '(' << d.line;
+      if (d.column > 0) ss << ',' << d.column;
+      ss << ')';
+    }
+    ss << ": ";
+  }
+  if (!d.code.empty()) ss << d.code << ": ";
+  ss << d.message;
+  return ss.str();
+}
+
+void appendDiagnosticsJson(std::ostream& out, const std::vector<ScriptDiagnostic>& diagnostics) {
+  out << '[';
+  for (std::size_t i = 0; i < diagnostics.size(); ++i) {
+    if (i > 0) out << ',';
+    const ScriptDiagnostic& d = diagnostics[i];
+    out << "{\"kind\":\"" << jsonEscape(d.kind) << "\",\"severity\":\"" << jsonEscape(d.severity)
+        << "\",\"code\":\"" << jsonEscape(d.code) << "\",\"message\":\"" << jsonEscape(d.message)
+        << "\",\"file\":\"" << jsonEscape(d.file) << "\",\"line\":" << d.line
+        << ",\"column\":" << d.column << ",\"raw\":\"" << jsonEscape(d.raw) << "\"}";
+  }
+  out << ']';
+}
+
+void writeIterationReportIfRequested(const ParsedCommand& command, const IterationTimingReport& report) {
+  if (!command.iterationTimingJsonPath.has_value()) return;
+  std::error_code ec;
+  fs::path target = fs::absolute(*command.iterationTimingJsonPath, ec);
+  if (ec) target = *command.iterationTimingJsonPath;
+  fs::create_directories(target.parent_path(), ec);
+  (void)writeFileText(target, serializeIterationReportJson(report));
+}
+
 }  // namespace
+
+std::string computeCookCacheStamp(const fs::path& projectRoot,
+                                  const pm::ProjectManifest& project,
+                                  const fs::path& sdkRoot,
+                                  const pm::SdkManifest& sdk,
+                                  const std::vector<CookStep>& steps) {
+  std::ostringstream ss;
+  ss << "cook_stamp_v1\n";
+  ss << "sdk=" << pm::toString(sdk.engineVersion) << '\n';
+  ss << "manifest=" << fileStampToken(projectRoot / "atlantis.project.json") << '\n';
+  ss << "catalog=" << fileStampToken(projectRoot / fs::path(project.catalogSource)) << '\n';
+  ss << "cooker=" << fileStampToken(sdkRoot / fs::path(sdk.tools.assetCooker)) << '\n';
+  ss << "importer=" << fileStampToken(sdkRoot / fs::path(sdk.tools.gltfImporter)) << '\n';
+
+  std::vector<const CookStep*> sorted;
+  sorted.reserve(steps.size());
+  for (const CookStep& s : steps) sorted.push_back(&s);
+  std::sort(sorted.begin(), sorted.end(), [](const CookStep* a, const CookStep* b) {
+    return std::tie(a->kind, a->rootToken, a->logicalPath) < std::tie(b->kind, b->rootToken, b->logicalPath);
+  });
+
+  for (const CookStep* step : sorted) {
+    ss << "step=" << step->kind << '|' << step->rootToken << '|' << step->logicalPath << '|'
+       << fileStampToken(step->sourcePath) << '\n';
+    if (step->kind == "gltf_import") {
+      const std::string gltfText = readFileText(step->sourcePath);
+      if (auto uris = extractGltfExternalUris(gltfText); uris.isOk()) {
+        std::vector<std::string> sortedUris = uris.value();
+        std::sort(sortedUris.begin(), sortedUris.end());
+        const fs::path parent = step->sourcePath.parent_path();
+        for (const std::string& u : sortedUris) {
+          ss << "  uri=" << u << '|' << fileStampToken(parent / fs::path(u)) << '\n';
+        }
+      }
+    }
+  }
+  return ss.str();
+}
+
+bool isCookCacheFresh(const fs::path& cookedOutDir, std::string_view expectedStamp) {
+  std::error_code ec;
+  const fs::path stampFile = cookedOutDir / ".atlantis_cook_stamp";
+  const fs::path catalogFile = cookedOutDir / "asset_catalog.txt";
+  if (!fs::is_regular_file(stampFile, ec) || !fs::is_regular_file(catalogFile, ec)) return false;
+  if (readFileText(stampFile) != expectedStamp) return false;
+
+  const std::string catText = readFileText(catalogFile);
+  auto records = as::parseAssetCatalogRecords(catText);
+  if (records.isErr() || records.value().empty()) return false;
+  for (const as::AssetCatalogRecord& rec : records.value()) {
+    if (!rec.artifact.empty() && !fs::is_regular_file(cookedOutDir / fs::path(rec.artifact), ec)) return false;
+    if (!rec.metadata.empty() && !fs::is_regular_file(cookedOutDir / fs::path(rec.metadata), ec)) return false;
+  }
+  return true;
+}
+
+bool isNoRestoreEligible(const fs::path& projectRoot,
+                         const pm::ProjectManifest& project,
+                         const fs::path& sdkRoot) {
+  std::error_code ec;
+  const fs::path launcherAssets =
+      (projectRoot / fs::path(project.gameplay.launcherProject)).parent_path() / "obj" / "project.assets.json";
+  if (!fs::is_regular_file(launcherAssets, ec)) return false;
+  auto oldest = fs::last_write_time(launcherAssets, ec);
+  if (ec) return false;
+
+  if (!project.gameplay.logicProject.empty()) {
+    const fs::path logicAssets =
+        (projectRoot / fs::path(project.gameplay.logicProject)).parent_path() / "obj" / "project.assets.json";
+    if (!fs::is_regular_file(logicAssets, ec)) return false;
+    const auto lt = fs::last_write_time(logicAssets, ec);
+    if (ec) return false;
+    if (lt < oldest) oldest = lt;
+  }
+
+  const auto isNewer = [&](const fs::path& p) -> bool {
+    std::error_code tec;
+    if (!fs::is_regular_file(p, tec)) return false;
+    const auto t = fs::last_write_time(p, tec);
+    return !tec && t > oldest;
+  };
+
+  if (isNewer(projectRoot / "atlantis.project.json")) return false;
+  if (isNewer(sdkRoot / "sdk" / "dotnet" / "Atlantis.Sdk.props")) return false;
+  if (isNewer(sdkRoot / "sdk" / "dotnet" / "Atlantis.Engine.dll")) return false;
+  if (isNewer(sdkRoot / "sdk" / "dotnet" / "Atlantis.Engine.Generators.dll")) return false;
+  if (isNewer(sdkRoot / "sdk" / "dotnet" / "Atlantis.Gameplay.dll")) return false;
+
+  const fs::path srcDir = projectRoot / "src";
+  if (fs::is_directory(srcDir, ec)) {
+    for (fs::recursive_directory_iterator it(srcDir, ec), end; it != end && !ec; it.increment(ec)) {
+      if (it->is_directory(ec)) {
+        const std::string name = it->path().filename().generic_string();
+        if (name == "bin" || name == "obj") it.disable_recursion_pending();
+        continue;
+      }
+      const std::string ext = it->path().extension().generic_string();
+      if ((ext == ".csproj" || ext == ".props" || ext == ".targets") && isNewer(it->path())) return false;
+    }
+  }
+  return true;
+}
+
+std::string computeComponentsCacheStamp(const fs::path& sdkRoot,
+                                        const pm::SdkManifest& sdk,
+                                        const fs::path& projectRoot,
+                                        const fs::path& cookedCatalog,
+                                        const fs::path& schemaAssembly) {
+  std::ostringstream ss;
+  ss << "components_stamp_v1\n";
+  ss << "catalog=" << fileStampToken(cookedCatalog) << '\n';
+  ss << "cook_stamp=" << fileStampToken(cookedCatalog.parent_path() / ".atlantis_cook_stamp") << '\n';
+  ss << "logic=" << schemaAssembly.generic_string() << '|' << fileStampToken(schemaAssembly) << '\n';
+  if (sdk.tools.componentsTool.has_value()) {
+    ss << "tool=" << fileStampToken(sdkRoot / fs::path(*sdk.tools.componentsTool)) << '\n';
+  }
+  std::error_code ec;
+  const fs::path scenesDir = projectRoot / "gameplay" / "scenes";
+  std::vector<std::string> names;
+  if (fs::is_directory(scenesDir, ec)) {
+    for (const auto& entry : fs::directory_iterator(scenesDir, ec)) {
+      if (entry.is_regular_file(ec)) names.push_back(entry.path().filename().generic_string());
+    }
+  }
+  std::sort(names.begin(), names.end());
+  for (const std::string& name : names) {
+    ss << "sidecar=" << name << '|' << fileStampToken(scenesDir / name) << '\n';
+  }
+  return ss.str();
+}
+
+bool isComponentsCacheFresh(const fs::path& projectRoot,
+                            const fs::path& stageRoot,
+                            const fs::path& manifestOut,
+                            std::string_view expectedStamp) {
+  std::error_code ec;
+  const fs::path stampFile = manifestOut.parent_path() / ".atlantis_components_stamp";
+  if (!fs::is_regular_file(manifestOut, ec) || !fs::is_regular_file(stampFile, ec)) return false;
+  if (readFileText(stampFile) != expectedStamp) return false;
+
+  const fs::path scenesDir = projectRoot / "gameplay" / "scenes";
+  if (fs::is_directory(scenesDir, ec)) {
+    for (const auto& entry : fs::directory_iterator(scenesDir, ec)) {
+      if (!entry.is_regular_file(ec)) continue;
+      const fs::path staged = stageRoot / "gameplay" / "scenes" / entry.path().filename();
+      if (!fs::is_regular_file(staged, ec)) return false;
+    }
+  }
+  return true;
+}
+
+std::vector<ScriptDiagnostic> parseScriptDiagnostics(std::string_view rawOutput) {
+  std::vector<ScriptDiagnostic> out;
+  if (rawOutput.empty()) return out;
+
+  std::vector<std::string> lines;
+  std::size_t pos = 0;
+  while (pos <= rawOutput.size()) {
+    const std::size_t nl = rawOutput.find('\n', pos);
+    const std::string_view slice = (nl == std::string_view::npos) ? rawOutput.substr(pos) : rawOutput.substr(pos, nl - pos);
+    lines.push_back(trimView(slice));
+    if (nl == std::string_view::npos) break;
+    pos = nl + 1;
+  }
+
+  std::set<std::string> seenKeys;
+  const auto pushUnique = [&](ScriptDiagnostic d) {
+    if (out.size() >= 32) return;
+    const std::string key = d.kind + '|' + d.severity + '|' + d.code + '|' + d.file + '|' +
+                            std::to_string(d.line) + '|' + std::to_string(d.column) + '|' + d.message;
+    if (seenKeys.insert(key).second) out.push_back(std::move(d));
+  };
+
+  for (std::size_t i = 0; i < lines.size(); ++i) {
+    const std::string& line = lines[i];
+    if (line.empty()) continue;
+
+    // 1. MSBuild C# compiler diagnostic: "<file>(<line>,<col>): error|warning <CODE>: <msg> [proj]"
+    const std::size_t errPos = line.find("): error ");
+    const std::size_t warnPos = (errPos == std::string::npos) ? line.find("): warning ") : std::string::npos;
+    const std::size_t marker = (errPos != std::string::npos) ? errPos : warnPos;
+    if (marker != std::string::npos) {
+      const bool isErr = (errPos != std::string::npos);
+      const std::size_t openParen = line.rfind('(', marker);
+      if (openParen != std::string::npos && openParen > 0) {
+        const std::string file = trimView(std::string_view(line).substr(0, openParen));
+        const std::string_view loc = std::string_view(line).substr(openParen + 1, marker - openParen - 1);
+        int lineNum = 0;
+        int colNum = 0;
+        const std::size_t comma = loc.find(',');
+        const bool okLoc = (comma == std::string_view::npos)
+                               ? parsePositiveInt(loc, lineNum, 1)
+                               : (parsePositiveInt(loc.substr(0, comma), lineNum, 1) &&
+                                  parsePositiveInt(loc.substr(comma + 1), colNum, 1));
+        if (okLoc) {
+          const std::size_t codeStart = marker + (isErr ? 9 : 11);
+          const std::size_t colon = line.find(':', codeStart);
+          if (colon != std::string::npos && colon > codeStart) {
+            std::string code = trimView(std::string_view(line).substr(codeStart, colon - codeStart));
+            std::string msg = trimView(std::string_view(line).substr(colon + 1));
+            if (!msg.empty() && msg.back() == ']') {
+              const std::size_t br = msg.rfind(" [");
+              if (br != std::string::npos) msg = trimView(std::string_view(msg).substr(0, br));
+            }
+            pushUnique(ScriptDiagnostic{"compiler", isErr ? "error" : "warning", std::move(code), std::move(msg), file,
+                                        lineNum, colNum, line});
+            continue;
+          }
+        }
+      }
+    }
+
+    // 2. Atlantis.Engine / .NET unhandled runtime exception + first user stack frame ("in <file>:line <N>").
+    const bool isRuntimeExc =
+        line.find("[Atlantis] Unhandled exception") != std::string::npos ||
+        line.find("Unhandled exception.") != std::string::npos ||
+        (line.find("Exception:") != std::string::npos && !line.starts_with("at "));
+    if (isRuntimeExc) {
+      std::string code = "RuntimeException";
+      std::string msg = line;
+      const std::size_t excPos = line.find("Exception:");
+      if (excPos != std::string::npos) {
+        std::size_t typeStart = excPos;
+        while (typeStart > 0) {
+          const char c = line[typeStart - 1];
+          const unsigned char u = static_cast<unsigned char>(c);
+          if (std::isalnum(u) || c == '.' || c == '_') --typeStart;
+          else break;
+        }
+        std::string fullType = line.substr(typeStart, excPos + 9 - typeStart);
+        const std::size_t dot = fullType.rfind('.');
+        code = (dot != std::string::npos && dot + 1 < fullType.size()) ? fullType.substr(dot + 1) : fullType;
+        msg = trimView(std::string_view(line).substr(excPos + 10));
+        if (msg.empty()) msg = fullType;
+      }
+
+      std::string frameFile;
+      int frameLine = 0;
+      for (std::size_t j = i + 1; j < lines.size() && j <= i + 14; ++j) {
+        const std::string& fl = lines[j];
+        const std::size_t inPos = fl.find(" in ");
+        const std::size_t lineTag = (inPos != std::string::npos) ? fl.rfind(":line ") : std::string::npos;
+        if (inPos == std::string::npos || lineTag == std::string::npos || lineTag <= inPos + 4) continue;
+        int parsedLine = 0;
+        if (!parsePositiveInt(std::string_view(fl).substr(lineTag + 6), parsedLine, 1)) continue;
+        std::string candidateFile = trimView(std::string_view(fl).substr(inPos + 4, lineTag - (inPos + 4)));
+        const bool isEngineFrame = candidateFile.find("Atlantis.Engine") != std::string::npos;
+        if (frameFile.empty() || !isEngineFrame) {
+          frameFile = std::move(candidateFile);
+          frameLine = parsedLine;
+          if (!isEngineFrame) break;
+        }
+      }
+      pushUnique(ScriptDiagnostic{"runtime", "error", std::move(code), std::move(msg), std::move(frameFile), frameLine,
+                                  0, line});
+    }
+  }
+  return out;
+}
+
+std::string serializeIterationReportJson(const IterationTimingReport& report) {
+  std::ostringstream ss;
+  ss << "{\"schema\":\"atlantis.iteration_report/1\",\"command\":\"" << jsonEscape(report.command)
+     << "\",\"ok\":" << (report.ok ? "true" : "false")
+     << ",\"project\":\"" << jsonEscape(report.project)
+     << "\",\"config\":\"" << jsonEscape(report.config)
+     << "\",\"cookMs\":" << formatFixed2(report.cookMs)
+     << ",\"buildMs\":" << formatFixed2(report.buildMs)
+     << ",\"componentsMs\":" << formatFixed2(report.componentsMs)
+     << ",\"launchMs\":" << formatFixed2(report.launchMs)
+     << ",\"totalMs\":" << formatFixed2(report.totalMs)
+     << ",\"cookCached\":" << (report.cookCached ? "true" : "false")
+     << ",\"buildCached\":" << (report.buildCached ? "true" : "false")
+     << ",\"noRestoreUsed\":" << (report.noRestoreUsed ? "true" : "false")
+     << ",\"componentsCached\":" << (report.componentsCached ? "true" : "false")
+     << ",\"diagnostics\":";
+  appendDiagnosticsJson(ss, report.diagnostics);
+  ss << "}\n";
+  return ss.str();
+}
 
 bool isValidProjectName(std::string_view name) noexcept {
   if (name.empty() || name.size() > 64) return false;
@@ -564,13 +1022,16 @@ std::string usageText() {
          "commands:\n"
          "  create <name> --out <dir> [--template blank_csharp] [--sdk <dir>]\n"
          "  build [--project <dir>] [--config Debug|Release] [--sdk <dir>]\n"
+         "        [--force-cook] [--iteration-timing-json <path>] [--json]\n"
          "  run [--project <dir>] [--config Debug|Release] [--sdk <dir>]\n"
          "      [--max-frames <n>] [--remote-port <p>] [--session-file <path>]\n"
          "      [--record-replay <path> | --replay <path>] [--timing-json <path>]\n"
-         "      [--save-dir <dir>] [--no-validation] [--skip-build]\n"
+         "      [--iteration-timing-json <path>] [--save-dir <dir>] [--no-validation]\n"
+         "      [--skip-build] [--force-cook]\n"
          "  test [--project <dir>] [--config Debug|Release] [--sdk <dir>]\n"
-         "       [--frames <n> | --replay <path>] [--timing-json <path>] [--save-dir <dir>]\n"
-         "       [--no-validation] [--json]\n"
+         "       [--frames <n> | --replay <path>] [--timing-json <path>]\n"
+         "       [--iteration-timing-json <path>] [--save-dir <dir>] [--no-validation]\n"
+         "       [--force-cook] [--json]\n"
          "  publish [--project <dir>] [--out <dir>] [--config Release|Debug] [--sdk <dir>] [--self-contained]\n"
          "  import-gltf <file.gltf> [--project <dir>] [--name <slug>] [--reimport] [--sdk <dir>] [--json]\n"
          "  check [--project <dir>] [--impact <guid-or-path>] [--json]\n";
@@ -685,6 +1146,11 @@ atlantis::Result<ParsedCommand, std::string> parseProjectCliArgs(std::span<const
       auto v = needValue(idx, a);
       if (v.isErr()) return R::Err(v.error());
       cmd.timingJsonPath = fs::path(std::string(v.value()));
+    } else if (a == "--iteration-timing-json" &&
+               (cmd.kind == CommandKind::Build || cmd.kind == CommandKind::Run || cmd.kind == CommandKind::Test)) {
+      auto v = needValue(idx, a);
+      if (v.isErr()) return R::Err(v.error());
+      cmd.iterationTimingJsonPath = fs::path(std::string(v.value()));
     } else if (a == "--save-dir" && (cmd.kind == CommandKind::Run || cmd.kind == CommandKind::Test)) {
       auto v = needValue(idx, a);
       if (v.isErr()) return R::Err(v.error());
@@ -693,8 +1159,12 @@ atlantis::Result<ParsedCommand, std::string> parseProjectCliArgs(std::span<const
       cmd.noValidation = true;
     } else if (a == "--skip-build" && cmd.kind == CommandKind::Run) {
       cmd.skipBuild = true;
+    } else if (a == "--force-cook" &&
+               (cmd.kind == CommandKind::Build || cmd.kind == CommandKind::Run || cmd.kind == CommandKind::Test)) {
+      cmd.forceCook = true;
     } else if (a == "--json" &&
-               (cmd.kind == CommandKind::Test || cmd.kind == CommandKind::ImportGltf || cmd.kind == CommandKind::Check)) {
+               (cmd.kind == CommandKind::Build || cmd.kind == CommandKind::Test || cmd.kind == CommandKind::ImportGltf ||
+                cmd.kind == CommandKind::Check)) {
       cmd.json = true;
     } else if (a == "--name" && cmd.kind == CommandKind::ImportGltf) {
       auto v = needValue(idx, a);
@@ -1073,7 +1543,7 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
     }
 
     std::string cookLog;
-    auto cooked = cookProjectAssets(ctx, cookedDir, command.json, cookLog);
+    auto cooked = cookProjectAssets(ctx, cookedDir, command.json, cookLog, CookCacheMode::ForceRecookAndStamp);
     if (cooked.isErr()) {
       err << "atlantis_project: " << cooked.error() << '\n';
       if (!cookLog.empty()) err << cookLog;
@@ -1142,67 +1612,145 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
   }
 
   if (command.kind == CommandKind::Build) {
-    std::string log;
-    const fs::path cookedDir = ctx.projectRoot / fs::path(ctx.project.cookedDir);
-    auto cooked = cookProjectAssets(ctx, cookedDir, false, log);
-    if (cooked.isErr()) {
-      err << "atlantis_project: " << cooked.error() << '\n';
-      return kExitCommandFailed;
-    }
-    if (!isManagedProjectUpToDate(ctx, command.config)) {
-      auto built = buildManagedProject(ctx, command.config, false, log);
-      if (built.isErr()) {
-        err << "atlantis_project: " << built.error() << '\n';
-        return kExitCommandFailed;
+    const auto totalStart = Clock::now();
+    IterationTimingReport report;
+    report.command = "build";
+    report.project = ctx.project.name;
+    report.config = command.config;
+
+    const auto finishBuild = [&](bool ok, std::size_t assetCount, const std::string& errMsg) -> int {
+      report.ok = ok;
+      report.totalMs = elapsedMs(totalStart);
+      if (!ok && report.diagnostics.empty() && !errMsg.empty()) {
+        report.diagnostics.push_back(ScriptDiagnostic{"tool", "error", "BUILD", errMsg, "", 0, 0, errMsg});
       }
+      writeIterationReportIfRequested(command, report);
+      if (command.json) {
+        out << serializeIterationReportJson(report);
+      } else if (ok) {
+        out << "Built '" << ctx.project.name << "' (" << command.config << ", " << assetCount << " asset(s)"
+            << (report.cookCached ? ", cook cached" : "")
+            << (report.buildCached ? ", csharp cached" : (report.noRestoreUsed ? ", --no-restore" : ""))
+            << (report.componentsCached ? ", components cached" : "") << ", " << formatFixed2(report.totalMs) << " ms)\n";
+      } else if (!errMsg.empty()) {
+        err << "atlantis_project: " << errMsg << '\n';
+      }
+      return ok ? kExitOk : kExitCommandFailed;
+    };
+
+    std::string cookLog;
+    const fs::path cookedDir = ctx.projectRoot / fs::path(ctx.project.cookedDir);
+    const CookCacheMode cacheMode =
+        command.forceCook ? CookCacheMode::ForceRecookAndStamp : CookCacheMode::Incremental;
+    const auto cookStart = Clock::now();
+    auto cooked = cookProjectAssets(ctx, cookedDir, command.json, cookLog, cacheMode);
+    report.cookMs = elapsedMs(cookStart);
+    if (cooked.isErr()) return finishBuild(false, 0, cooked.error());
+    report.cookCached = cooked.value().cached;
+
+    const auto buildStart = Clock::now();
+    if (isManagedProjectUpToDate(ctx, command.config)) {
+      report.buildCached = true;
+      report.buildMs = elapsedMs(buildStart);
+    } else {
+      std::string buildLog;
+      auto built = buildManagedProject(ctx, command.config, command.json, buildLog, command.json ? nullptr : &out);
+      report.buildMs = elapsedMs(buildStart);
+      auto parsedDiags = parseScriptDiagnostics(buildLog);
+      report.diagnostics.insert(report.diagnostics.end(), parsedDiags.begin(), parsedDiags.end());
+      if (built.isErr()) {
+        std::string msg = built.error();
+        if (!parsedDiags.empty()) msg += " -- " + formatDiagnosticSummary(parsedDiags.front());
+        return finishBuild(false, cooked.value().assetCount, msg);
+      }
+      report.noRestoreUsed = built.value();
     }
+
+    const auto compStart = Clock::now();
     const fs::path stageRoot = cookedDir.parent_path();
     const fs::path logicDll = findBuiltGameLogicDll(ctx.projectRoot, ctx.project, command.config);
     auto compRes = runComponentsCliValidate(ctx.sdkRoot, ctx.sdk, ctx.projectRoot, ctx.project,
                                             cookedDir / "asset_catalog.txt", logicDll, stageRoot,
-                                            cookedDir / "scene_components_manifest.json", std::nullopt);
+                                            cookedDir / "scene_components_manifest.json", std::nullopt,
+                                            cacheMode);
+    report.componentsMs = elapsedMs(compStart);
     if (compRes.isErr() || !compRes.value().ok) {
-      err << "atlantis_project: component validation failed: "
-          << (compRes.isErr() ? compRes.error() : compRes.value().diagnosticsArray) << '\n';
-      return kExitCommandFailed;
+      const std::string detail = compRes.isErr() ? compRes.error() : compRes.value().diagnosticsArray;
+      report.diagnostics.push_back(ScriptDiagnostic{"component", "error", "GSC", detail, "", 0, 0, detail});
+      return finishBuild(false, cooked.value().assetCount, "component validation failed: " + detail);
     }
-    out << "Built '" << ctx.project.name << "' (" << command.config << ", " << cooked.value() << " asset(s))\n";
-    return kExitOk;
+    report.componentsCached = compRes.value().cached;
+    return finishBuild(true, cooked.value().assetCount, "");
   }
 
   if (command.kind == CommandKind::Run) {
+    const auto totalStart = Clock::now();
+    IterationTimingReport report;
+    report.command = "run";
+    report.project = ctx.project.name;
+    report.config = command.config;
+
+    const CookCacheMode cacheMode =
+        command.forceCook ? CookCacheMode::ForceRecookAndStamp : CookCacheMode::Incremental;
     const fs::path cookedDir = ctx.projectRoot / fs::path(ctx.project.cookedDir);
     if (!command.skipBuild) {
-      std::string log;
-      auto cooked = cookProjectAssets(ctx, cookedDir, false, log);
+      std::string cookLog;
+      const auto cookStart = Clock::now();
+      auto cooked = cookProjectAssets(ctx, cookedDir, false, cookLog, cacheMode);
+      report.cookMs = elapsedMs(cookStart);
       if (cooked.isErr()) {
+        report.totalMs = elapsedMs(totalStart);
+        report.diagnostics.push_back(ScriptDiagnostic{"tool", "error", "COOK", cooked.error(), "", 0, 0, cooked.error()});
+        writeIterationReportIfRequested(command, report);
         err << "atlantis_project: " << cooked.error() << '\n';
         return kExitCommandFailed;
       }
-      if (!isManagedProjectUpToDate(ctx, command.config)) {
-        auto built = buildManagedProject(ctx, command.config, false, log);
+      report.cookCached = cooked.value().cached;
+
+      const auto buildStart = Clock::now();
+      if (isManagedProjectUpToDate(ctx, command.config)) {
+        report.buildCached = true;
+        report.buildMs = elapsedMs(buildStart);
+      } else {
+        std::string buildLog;
+        auto built = buildManagedProject(ctx, command.config, false, buildLog, &out);
+        report.buildMs = elapsedMs(buildStart);
+        auto parsedDiags = parseScriptDiagnostics(buildLog);
+        report.diagnostics.insert(report.diagnostics.end(), parsedDiags.begin(), parsedDiags.end());
         if (built.isErr()) {
+          report.totalMs = elapsedMs(totalStart);
+          writeIterationReportIfRequested(command, report);
           err << "atlantis_project: " << built.error() << '\n';
           return kExitCommandFailed;
         }
+        report.noRestoreUsed = built.value();
       }
     }
     if (!command.skipBuild || hasProjectComponentSidecars(ctx.projectRoot)) {
+      const auto compStart = Clock::now();
       const fs::path stageRoot = cookedDir.parent_path();
       const fs::path logicDll = findBuiltGameLogicDll(ctx.projectRoot, ctx.project, command.config);
       auto compRes = runComponentsCliValidate(ctx.sdkRoot, ctx.sdk, ctx.projectRoot, ctx.project,
                                               cookedDir / "asset_catalog.txt", logicDll, stageRoot,
-                                              cookedDir / "scene_components_manifest.json", std::nullopt);
+                                              cookedDir / "scene_components_manifest.json", std::nullopt,
+                                              cacheMode);
+      report.componentsMs = elapsedMs(compStart);
       if (compRes.isErr() || !compRes.value().ok) {
-        err << "atlantis_project: component validation failed: "
-            << (compRes.isErr() ? compRes.error() : compRes.value().diagnosticsArray) << '\n';
+        const std::string detail = compRes.isErr() ? compRes.error() : compRes.value().diagnosticsArray;
+        report.totalMs = elapsedMs(totalStart);
+        report.diagnostics.push_back(ScriptDiagnostic{"component", "error", "GSC", detail, "", 0, 0, detail});
+        writeIterationReportIfRequested(command, report);
+        err << "atlantis_project: component validation failed: " << detail << '\n';
         return kExitCommandFailed;
       }
+      report.componentsCached = compRes.value().cached;
     }
 
     const fs::path exe = builtExecutablePath(ctx, command.config);
     std::error_code ec;
     if (!fs::is_regular_file(exe, ec)) {
+      report.totalMs = elapsedMs(totalStart);
+      writeIterationReportIfRequested(command, report);
       err << "atlantis_project: built executable not found: " << exe.generic_string() << '\n';
       return kExitCommandFailed;
     }
@@ -1243,7 +1791,12 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
     if (command.noValidation) runArgs.push_back("--no-validation");
 
     const std::vector<std::pair<std::string, std::string>> env = {{"ATLANTIS_SDK_ROOT", ctx.sdkRoot.string()}};
+    const auto launchStart = Clock::now();
     const auto proc = detail::runChildProcess(exe, runArgs, ctx.projectRoot, env, false);
+    report.launchMs = elapsedMs(launchStart);
+    report.totalMs = elapsedMs(totalStart);
+    report.ok = proc.started && proc.exitCode == 0;
+    writeIterationReportIfRequested(command, report);
     if (!proc.started) {
       err << "atlantis_project: " << proc.launchError << '\n';
       return kExitCommandFailed;
@@ -1252,6 +1805,12 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
   }
 
   if (command.kind == CommandKind::Test) {
+    const auto totalStart = Clock::now();
+    IterationTimingReport report;
+    report.command = "test";
+    report.project = ctx.project.name;
+    report.config = command.config;
+
     struct Stage {
       std::string name;
       bool passed = false;
@@ -1261,6 +1820,9 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
     bool allOk = true;
 
     const auto emitSummary = [&]() {
+      report.ok = allOk;
+      report.totalMs = elapsedMs(totalStart);
+      writeIterationReportIfRequested(command, report);
       if (command.json) {
         out << "{\"ok\":" << (allOk ? "true" : "false") << ",\"project\":\"" << jsonEscape(ctx.project.name)
             << "\",\"stages\":[";
@@ -1270,7 +1832,18 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
               << "\",\"passed\":" << (stages[i].passed ? "true" : "false") << ",\"detail\":\""
               << jsonEscape(stages[i].detail) << "\"}";
         }
-        out << "]}\n";
+        out << "],\"timing\":{\"cookMs\":" << formatFixed2(report.cookMs)
+            << ",\"buildMs\":" << formatFixed2(report.buildMs)
+            << ",\"componentsMs\":" << formatFixed2(report.componentsMs)
+            << ",\"launchMs\":" << formatFixed2(report.launchMs)
+            << ",\"totalMs\":" << formatFixed2(report.totalMs)
+            << ",\"cookCached\":" << (report.cookCached ? "true" : "false")
+            << ",\"buildCached\":" << (report.buildCached ? "true" : "false")
+            << ",\"noRestoreUsed\":" << (report.noRestoreUsed ? "true" : "false")
+            << ",\"componentsCached\":" << (report.componentsCached ? "true" : "false")
+            << "},\"diagnostics\":";
+        appendDiagnosticsJson(out, report.diagnostics);
+        out << "}\n";
       } else {
         for (const Stage& s : stages) {
           out << (s.passed ? "[PASS] " : "[FAIL] ") << s.name << ": " << s.detail << '\n';
@@ -1291,43 +1864,67 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
     stages.push_back({"doctor", true, "SDK, Vulkan, .NET, and project manifest healthy"});
 
     // Stage 2: cook
+    const CookCacheMode cacheMode =
+        command.forceCook ? CookCacheMode::ForceRecookAndStamp : CookCacheMode::Incremental;
     std::string cookLog;
     const fs::path cookedDir = ctx.projectRoot / fs::path(ctx.project.cookedDir);
-    auto cooked = cookProjectAssets(ctx, cookedDir, true, cookLog);
+    const auto cookStart = Clock::now();
+    auto cooked = cookProjectAssets(ctx, cookedDir, true, cookLog, cacheMode);
+    report.cookMs = elapsedMs(cookStart);
     if (cooked.isErr()) {
       allOk = false;
       stages.push_back({"cook", false, cooked.error()});
       emitSummary();
       return kExitCommandFailed;
     }
-    stages.push_back({"cook", true, std::to_string(cooked.value()) + " asset(s) cooked"});
+    report.cookCached = cooked.value().cached;
+    stages.push_back({"cook", true,
+                      std::to_string(cooked.value().assetCount) + " asset(s) " +
+                          (report.cookCached ? "cached" : "cooked")});
 
     // Stage 3: build (+ component validation & manifest staging)
-    std::string buildLog;
-    if (!isManagedProjectUpToDate(ctx, command.config)) {
+    const auto buildStart = Clock::now();
+    if (isManagedProjectUpToDate(ctx, command.config)) {
+      report.buildCached = true;
+      report.buildMs = elapsedMs(buildStart);
+    } else {
+      std::string buildLog;
       auto built = buildManagedProject(ctx, command.config, true, buildLog);
+      report.buildMs = elapsedMs(buildStart);
+      auto parsedDiags = parseScriptDiagnostics(buildLog);
+      report.diagnostics.insert(report.diagnostics.end(), parsedDiags.begin(), parsedDiags.end());
       if (built.isErr()) {
         allOk = false;
-        stages.push_back({"build", false, built.error()});
+        std::string detail = built.error();
+        if (!parsedDiags.empty()) detail += ": " + formatDiagnosticSummary(parsedDiags.front());
+        stages.push_back({"build", false, detail});
         emitSummary();
         return kExitCommandFailed;
       }
+      report.noRestoreUsed = built.value();
     }
     {
+      const auto compStart = Clock::now();
       const fs::path stageRoot = cookedDir.parent_path();
       const fs::path logicDll = findBuiltGameLogicDll(ctx.projectRoot, ctx.project, command.config);
       auto compRes = runComponentsCliValidate(ctx.sdkRoot, ctx.sdk, ctx.projectRoot, ctx.project,
                                               cookedDir / "asset_catalog.txt", logicDll, stageRoot,
-                                              cookedDir / "scene_components_manifest.json", std::nullopt);
+                                              cookedDir / "scene_components_manifest.json", std::nullopt,
+                                              cacheMode);
+      report.componentsMs = elapsedMs(compStart);
       if (compRes.isErr() || !compRes.value().ok) {
         allOk = false;
-        stages.push_back({"components", false,
-                          compRes.isErr() ? compRes.error() : compRes.value().diagnosticsArray});
+        const std::string detail = compRes.isErr() ? compRes.error() : compRes.value().diagnosticsArray;
+        report.diagnostics.push_back(ScriptDiagnostic{"component", "error", "GSC", detail, "", 0, 0, detail});
+        stages.push_back({"components", false, detail});
         emitSummary();
         return kExitCommandFailed;
       }
+      report.componentsCached = compRes.value().cached;
     }
-    stages.push_back({"build", true, "dotnet build (" + command.config + ") succeeded"});
+    stages.push_back({"build", true,
+                      "dotnet build (" + command.config + ") " +
+                          (report.buildCached ? "cached" : (report.noRestoreUsed ? "succeeded (--no-restore)" : "succeeded"))});
 
     // Stage 4: live Vulkan smoke or deterministic replay
     const fs::path exe = builtExecutablePath(ctx, command.config);
@@ -1356,16 +1953,25 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
     }
     if (command.noValidation) smokeArgs.push_back("--no-validation");
     const std::vector<std::pair<std::string, std::string>> env = {{"ATLANTIS_SDK_ROOT", ctx.sdkRoot.string()}};
+    const auto launchStart = Clock::now();
     const auto smokeProc = detail::runChildProcess(exe, smokeArgs, ctx.projectRoot, env, true);
+    report.launchMs = elapsedMs(launchStart);
+    auto runtimeDiags = parseScriptDiagnostics(smokeProc.output);
+    report.diagnostics.insert(report.diagnostics.end(), runtimeDiags.begin(), runtimeDiags.end());
+
     if (!smokeProc.started) {
       allOk = false;
       stages.push_back({"smoke", false, smokeProc.launchError});
     } else if (smokeProc.exitCode != 0) {
       allOk = false;
-      stages.push_back({"smoke", false, "game exited with code " + std::to_string(smokeProc.exitCode)});
+      std::string detail = "game exited with code " + std::to_string(smokeProc.exitCode);
+      if (!runtimeDiags.empty()) detail += ": " + formatDiagnosticSummary(runtimeDiags.front());
+      stages.push_back({"smoke", false, detail});
     } else if (hasValidationOrRuntimeError(smokeProc.output)) {
       allOk = false;
-      stages.push_back({"smoke", false, "Vulkan validation or runtime error detected in log"});
+      std::string detail = "Vulkan validation or runtime error detected in log";
+      if (!runtimeDiags.empty()) detail += ": " + formatDiagnosticSummary(runtimeDiags.front());
+      stages.push_back({"smoke", false, detail});
     } else if (command.replayPath.has_value()) {
       stages.push_back({"smoke", true, "replayed " + command.replayPath->filename().generic_string() + " cleanly"});
     } else {
@@ -1400,9 +2006,9 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
       return kExitCommandFailed;
     };
 
-    // 1. Cook project assets directly into <staging>/cooked/.
+    // 1. Cook project assets directly into <staging>/cooked/ (always fresh, no dev stamp).
     std::string log;
-    auto cooked = cookProjectAssets(ctx, stagingDir / "cooked", false, log);
+    auto cooked = cookProjectAssets(ctx, stagingDir / "cooked", false, log, CookCacheMode::FreshNoStamp);
     if (cooked.isErr()) return failPublish("publish cook failed: " + cooked.error());
 
     // 2. Publish managed Launcher + GameLogic + Atlantis.Engine + Atlantis.Gameplay.

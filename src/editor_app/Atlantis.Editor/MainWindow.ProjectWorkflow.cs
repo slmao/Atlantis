@@ -28,6 +28,7 @@ public sealed partial class MainWindow
     private ProjectPlaytestPhase _projectPlaytestPhase;
     private IsolatedPlaytestProcess? _projectPlaytestProcess;
     private EditStateSnapshot? _projectPlaytestSnapshot;
+    private string? _projectPlaytestTimingPath;
     private Action? _projectPlaytestAfterStop;
 
     private bool HasStandaloneProject => _options.ProjectManifest is not null;
@@ -136,11 +137,17 @@ public sealed partial class MainWindow
                 RefreshGameplaySchema();
                 if (!res.Succeeded || !File.Exists(manifest.CookedCatalogPath))
                 {
-                    _runtimeLine = "Project cook failed: " + res.CombinedOutput.Trim();
+                    IReadOnlyList<ScriptDiagnostic> diags = ExtractBuildDiagnostics(res);
+                    string summary = diags.Count > 0 ? diags[0].DisplayLabel : res.CombinedOutput.Trim();
+                    _projectIssuesPanel?.ShowScriptDiagnostics(diags, res.IterationReport, manifest.ProjectRoot, "Project auto-cook failed.");
+                    UpdateProjectIssuesToggle(autoOpen: true);
+                    _runtimeLine = "Project cook failed: " + summary;
                     _log.Write("project auto-cook failed: " + res.CombinedOutput);
                     UpdateStatus();
                     return;
                 }
+                if (res.IterationReport is not null)
+                    _projectIssuesPanel?.ShowScriptDiagnostics(res.IterationReport.Diagnostics, res.IterationReport, manifest.ProjectRoot);
                 OnViewportWindow(window);
                 _ = RunStandaloneProjectCheckAsync(null);
             });
@@ -158,15 +165,38 @@ public sealed partial class MainWindow
         {
             ProjectCliResult res = await ProjectWorkflowRunner.RunBuildAsync(manifest, _options.ProjectCliPath!);
             RefreshGameplaySchema();
+            IReadOnlyList<ScriptDiagnostic> diags = ExtractBuildDiagnostics(res);
+            string timing = res.IterationReport is not null ? " · " + res.IterationReport.FormatTimingSummary() : "";
             string msg = res.Succeeded
-                ? "Project build succeeded (Gameplay Schema refreshed)."
-                : "Project build failed: " + (ProjectPlaytestModel.ExtractScriptDiagnostics(res.CombinedOutput).FirstOrDefault() ?? res.CombinedOutput.Trim());
+                ? "Project build succeeded (Gameplay Schema refreshed)" + timing + "."
+                : "Project build failed: " + (diags.Count > 0 ? diags[0].DisplayLabel : res.CombinedOutput.Trim());
+            _projectIssuesPanel?.ShowScriptDiagnostics(diags, res.IterationReport, manifest.ProjectRoot, msg);
+            UpdateProjectIssuesToggle(autoOpen: !res.Succeeded || diags.Any(d => !d.IsWarning));
             _gameplaySchemaPanel?.SetBusy(false, msg);
             _projectIssuesPanel?.SetBusy(false, msg);
             _log.Write("project build: " + msg);
             await RunStandaloneProjectCheckAsync(null);
         }
         finally { _projectWorkflowBusy = false; }
+    }
+
+    private static IReadOnlyList<ScriptDiagnostic> ExtractBuildDiagnostics(ProjectCliResult res)
+    {
+        if (res.IterationReport is { Diagnostics.Count: > 0 } rep) return rep.Diagnostics;
+        IReadOnlyList<ScriptDiagnostic> parsed = ProjectPlaytestModel.ParseScriptDiagnostics(res.CombinedOutput);
+        if (parsed.Count > 0 || res.Succeeded) return parsed;
+        string raw = res.CombinedOutput.Trim();
+        return raw.Length > 0
+            ? [new ScriptDiagnostic("tool", "error", "BUILD", raw, null, null, null, raw)]
+            : Array.Empty<ScriptDiagnostic>();
+    }
+
+    private void UpdateProjectIssuesToggle(bool autoOpen)
+    {
+        if (_projectIssuesToggle is null || _projectIssuesPanel is null) return;
+        int count = _projectIssuesPanel.TotalIssueCount;
+        _projectIssuesToggle.Content = count > 0 ? $"Project Issues ({count})" : "Project Issues";
+        if (autoOpen) _projectIssuesToggle.IsChecked = true;
     }
 
     private async Task RunStandaloneProjectCheckAsync(string? impactQuery)
@@ -180,15 +210,7 @@ public sealed partial class MainWindow
             {
                 _projectIssuesPanel?.ShowReport(report,
                     report.Ok ? "Project check clean." : $"{report.IssueCount} reference issue(s) found.");
-                if (!report.Ok && _projectIssuesToggle is not null)
-                {
-                    _projectIssuesToggle.Content = $"Project Issues ({report.IssueCount})";
-                    _projectIssuesToggle.IsChecked = true;
-                }
-                else if (_projectIssuesToggle is not null)
-                {
-                    _projectIssuesToggle.Content = "Project Issues";
-                }
+                UpdateProjectIssuesToggle(autoOpen: !report.Ok);
             }
             else
             {
@@ -286,11 +308,13 @@ public sealed partial class MainWindow
 
         try
         {
+            _projectPlaytestTimingPath = Path.Combine(Path.GetTempPath(), $"atlantis_iter_{Guid.NewGuid():N}.json");
             _projectPlaytestProcess = ProjectWorkflowRunner.StartIsolatedPlaytest(
                 manifest,
                 _options.ProjectCliPath!,
                 onExited: (code, stopped, output) =>
-                    Dispatcher.UIThread.Post(() => FinishStandaloneProjectPlaytest(code, stopped, output)));
+                    Dispatcher.UIThread.Post(() => FinishStandaloneProjectPlaytest(code, stopped, output)),
+                iterationTimingJsonPath: _projectPlaytestTimingPath);
             _log.Write($"standalone playtest started pid={_projectPlaytestProcess.Pid}");
         }
         catch (Exception e)
@@ -357,13 +381,26 @@ public sealed partial class MainWindow
                 TransportRestored: true);
             PlaytestRestoreReceipt receipt = ProjectPlaytestModel.VerifyEditStateRestoration(
                 before, post, exitCode, stoppedByUser, rawOutput);
+            ProjectIterationReport? iterReport = ConsumePlaytestIterationReport();
+            var scriptDiags = new List<ScriptDiagnostic>();
+            if (iterReport is not null) scriptDiags.AddRange(iterReport.Diagnostics);
+            foreach (ScriptDiagnostic d in ProjectPlaytestModel.ParseScriptDiagnostics(rawOutput))
+            {
+                if (!scriptDiags.Any(x => x.Code == d.Code && x.FilePath == d.FilePath && x.Line == d.Line && x.Message == d.Message))
+                    scriptDiags.Add(d);
+            }
+            bool failedRun = (!stoppedByUser && exitCode is int ec && ec != 0) || scriptDiags.Any(d => !d.IsWarning);
+            _projectIssuesPanel?.ShowScriptDiagnostics(scriptDiags, iterReport, _options.ProjectManifest?.ProjectRoot,
+                failedRun ? "Playtest reported script/runtime error(s)." : null);
+            UpdateProjectIssuesToggle(autoOpen: failedRun && scriptDiags.Count > 0);
             _log.Write("standalone playtest restore: " + receipt.Summary);
             foreach (string diag in receipt.ScriptDiagnostics)
                 _log.Write("standalone playtest script: " + diag);
-            string feedback = receipt.ScriptDiagnostics.Count > 0
-                ? receipt.Summary + " · " + receipt.ScriptDiagnostics[0]
-                : receipt.Summary;
-            SetPlaytestFeedback(feedback);
+            string timing = iterReport is not null ? " · " + iterReport.FormatTimingSummary() : "";
+            string firstDiag = scriptDiags.Count > 0
+                ? " · " + scriptDiags[0].DisplayLabel
+                : (receipt.ScriptDiagnostics.Count > 0 ? " · " + receipt.ScriptDiagnostics[0] : "");
+            SetPlaytestFeedback(receipt.Summary + timing + firstDiag);
             RefreshGameplaySchema();
         }
 
@@ -371,6 +408,23 @@ public sealed partial class MainWindow
         Action? after = _projectPlaytestAfterStop;
         _projectPlaytestAfterStop = null;
         after?.Invoke();
+    }
+
+    private ProjectIterationReport? ConsumePlaytestIterationReport()
+    {
+        string? path = _projectPlaytestTimingPath;
+        _projectPlaytestTimingPath = null;
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
+        try
+        {
+            string json = File.ReadAllText(path);
+            return ProjectPlaytestModel.ParseIterationReportJson(json);
+        }
+        catch (Exception) { return null; }
+        finally
+        {
+            try { File.Delete(path); } catch (Exception) { }
+        }
     }
 
     private void ShutdownStandaloneProjectWorkflow()
@@ -381,6 +435,7 @@ public sealed partial class MainWindow
             _projectPlaytestProcess.Dispose();
             _projectPlaytestProcess = null;
         }
+        _ = ConsumePlaytestIterationReport();
         _projectPlaytestPhase = ProjectPlaytestPhase.Idle;
         _projectPlaytestSnapshot = null;
     }

@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -84,26 +85,35 @@ TEST_CASE("CLI argument parsing matrix and error cases", "[project_cli]") {
   CHECK(parse({"create", "GoodName"}).isErr());
   CHECK(parse({"create", "GoodName", "--out", "x", "--template", "../evil"}).isErr());
 
-  auto build = parse({"build", "--project", "D:/p", "--config", "Release"});
+  auto build = parse({"build", "--project", "D:/p", "--config", "Release", "--force-cook", "--json",
+                      "--iteration-timing-json", "out/iter.json"});
   REQUIRE(build.isOk());
   CHECK(build.value().kind == pcli::CommandKind::Build);
   CHECK(build.value().config == "Release");
+  CHECK(build.value().forceCook);
+  CHECK(build.value().json);
+  CHECK(build.value().iterationTimingJsonPath == fs::path("out/iter.json"));
   CHECK(parse({"build", "--config", "RelWithDebInfo"}).isErr());
 
   auto run = parse({"run", "--max-frames", "12", "--remote-port", "0", "--record-replay", "out/rec.jsonl",
-                    "--timing-json", "out/timing.json", "--save-dir", "out/saves", "--no-validation", "--skip-build"});
+                    "--timing-json", "out/timing.json", "--iteration-timing-json", "out/iter_run.json",
+                    "--save-dir", "out/saves", "--no-validation", "--skip-build", "--force-cook"});
   REQUIRE(run.isOk());
   CHECK(run.value().maxFrames == 12);
   CHECK(run.value().remotePort == std::uint16_t{0});
   CHECK(run.value().recordReplayPath == fs::path("out/rec.jsonl"));
   CHECK(run.value().timingJsonPath == fs::path("out/timing.json"));
+  CHECK(run.value().iterationTimingJsonPath == fs::path("out/iter_run.json"));
   CHECK(run.value().saveDir == fs::path("out/saves"));
   CHECK(run.value().noValidation);
   CHECK(run.value().skipBuild);
+  CHECK(run.value().forceCook);
   CHECK(parse({"run", "--max-frames", "-1"}).isErr());
   CHECK(parse({"run", "--replay", "a.jsonl", "--record-replay", "b.jsonl"}).isErr());
   CHECK(parse({"build", "--save-dir", "out/saves"}).isErr());
-  CHECK(parse({"test", "--frames", "3", "--save-dir", "out/saves"}).isOk());
+  CHECK(parse({"test", "--frames", "3", "--save-dir", "out/saves", "--force-cook",
+               "--iteration-timing-json", "out/iter_test.json"}).isOk());
+  CHECK(parse({"publish", "--force-cook"}).isErr());
 
   auto runReplay = parse({"run", "--replay", "in/rec.jsonl"});
   REQUIRE(runReplay.isOk());
@@ -254,6 +264,142 @@ TEST_CASE("check fails cleanly if gameplay/scenes sidecars exist without SDK com
   std::ostringstream outFail, errFail;
   CHECK(pcli::runProjectCli(cmd, {}, outFail, errFail) == pcli::kExitCommandFailed);
   CHECK(errFail.str().find("gameplay/scenes") != std::string::npos);
+}
+
+TEST_CASE("incremental cook/components cache stamps and --no-restore eligibility (Spec 0223 R1)", "[project_cli]") {
+  TempDir tmp("cache_0223");
+  const fs::path proj = tmp.path / "Demo";
+  const fs::path sdkRoot = tmp.path / "sdk";
+  REQUIRE(pcli::scaffoldProjectFromTemplate(ATLANTIS_BLANK_CSHARP_TEMPLATE_DIR, proj, "Demo", pm::SemVer{0, 1, 0})
+              .isOk());
+  auto manifestRes = pm::loadProjectManifest(proj / "atlantis.project.json");
+  REQUIRE(manifestRes.isOk());
+  const pm::ProjectManifest& manifest = manifestRes.value();
+
+  pm::SdkManifest sdk;
+  sdk.engineVersion = pm::SemVer{0, 1, 0};
+  sdk.tools.assetCooker = "bin/atlantis_asset_cooker.exe";
+  sdk.tools.gltfImporter = "bin/atlantis_gltf_importer.exe";
+  sdk.tools.componentsTool = "sdk/dotnet/Atlantis.ComponentsCli.dll";
+  REQUIRE(writeFile(sdkRoot / "bin/atlantis_asset_cooker.exe", "cooker"));
+  REQUIRE(writeFile(sdkRoot / "bin/atlantis_gltf_importer.exe", "importer"));
+  REQUIRE(writeFile(sdkRoot / "sdk/dotnet/Atlantis.ComponentsCli.dll", "cli"));
+  REQUIRE(writeFile(sdkRoot / "sdk/dotnet/Atlantis.Sdk.props", "<Project/>"));
+  REQUIRE(writeFile(sdkRoot / "sdk/dotnet/Atlantis.Engine.dll", "engine"));
+  REQUIRE(writeFile(sdkRoot / "sdk/dotnet/Atlantis.Engine.Generators.dll", "gen"));
+  REQUIRE(writeFile(sdkRoot / "sdk/dotnet/Atlantis.Gameplay.dll", "gp"));
+
+  auto plan = pcli::buildCookPlan(proj, manifest);
+  REQUIRE(plan.isOk());
+  const std::string stamp1 = pcli::computeCookCacheStamp(proj, manifest, sdkRoot, sdk, plan.value());
+  const fs::path cookedDir = proj / ".atlantis/cooked";
+  const std::string fakeCatalog =
+      "atlantis_asset_catalog_version: 1\n"
+      "record_count: 1\n"
+      "record: guid=20300000-0000-4000-8000-000000000001 asset_id=0123456789abcdef type=scene "
+      "source=assets:scenes/main.scene.txt artifact=scenes/main.ascene metadata=scenes/main.ascene.meta "
+      "artifact_schema=1 source_schema=7 tool=atlantis_asset_cooker deps=0\n";
+  REQUIRE(writeFile(cookedDir / "asset_catalog.txt", fakeCatalog));
+  REQUIRE(writeFile(cookedDir / "scenes/main.ascene", "bin"));
+  REQUIRE(writeFile(cookedDir / "scenes/main.ascene.meta", "meta"));
+  REQUIRE(writeFile(cookedDir / ".atlantis_cook_stamp", stamp1));
+  CHECK(pcli::isCookCacheFresh(cookedDir, stamp1));
+
+  // Missing cooked artifact invalidates cache.
+  fs::remove(cookedDir / "scenes/main.ascene");
+  CHECK_FALSE(pcli::isCookCacheFresh(cookedDir, stamp1));
+  REQUIRE(writeFile(cookedDir / "scenes/main.ascene", "bin"));
+  CHECK(pcli::isCookCacheFresh(cookedDir, stamp1));
+
+  // Editing a declared source asset changes stamp and invalidates cache.
+  REQUIRE(writeFile(plan.value()[0].sourcePath, readFile(plan.value()[0].sourcePath) + "\n# edited\n"));
+  const std::string stamp2 = pcli::computeCookCacheStamp(proj, manifest, sdkRoot, sdk, plan.value());
+  CHECK(stamp2 != stamp1);
+  CHECK_FALSE(pcli::isCookCacheFresh(cookedDir, stamp2));
+
+  // --no-restore eligibility requires fresh project.assets.json for both Launcher and GameLogic.
+  CHECK_FALSE(pcli::isNoRestoreEligible(proj, manifest, sdkRoot));
+  const fs::path launcherAssets =
+      (proj / fs::path(manifest.gameplay.launcherProject)).parent_path() / "obj/project.assets.json";
+  const fs::path logicAssets =
+      (proj / fs::path(manifest.gameplay.logicProject)).parent_path() / "obj/project.assets.json";
+  REQUIRE(writeFile(launcherAssets, "{}"));
+  REQUIRE(writeFile(logicAssets, "{}"));
+  const auto futureTime = fs::file_time_type::clock::now() + std::chrono::seconds(10);
+  fs::last_write_time(launcherAssets, futureTime);
+  fs::last_write_time(logicAssets, futureTime);
+  CHECK(pcli::isNoRestoreEligible(proj, manifest, sdkRoot));
+  fs::last_write_time(proj / fs::path(manifest.gameplay.logicProject), futureTime + std::chrono::seconds(5));
+  CHECK_FALSE(pcli::isNoRestoreEligible(proj, manifest, sdkRoot));
+
+  // Components cache stamp hit and sidecar-edit invalidation.
+  const fs::path logicDll = proj / "src/GameLogic/bin/Debug/net10.0/DemoLogic.dll";
+  const fs::path sidecar = proj / "gameplay/scenes/20300000-0000-4000-8000-000000000001.components.json";
+  const fs::path stageRoot = proj / ".atlantis";
+  const fs::path manifestOut = cookedDir / "scene_components_manifest.json";
+  REQUIRE(writeFile(logicDll, "dll"));
+  REQUIRE(writeFile(sidecar, "{\"version\":1}"));
+  REQUIRE(writeFile(stageRoot / "gameplay/scenes/20300000-0000-4000-8000-000000000001.components.json", "{}"));
+  REQUIRE(writeFile(manifestOut, "{}"));
+  const std::string cstamp1 =
+      pcli::computeComponentsCacheStamp(sdkRoot, sdk, proj, cookedDir / "asset_catalog.txt", logicDll);
+  REQUIRE(writeFile(cookedDir / ".atlantis_components_stamp", cstamp1));
+  CHECK(pcli::isComponentsCacheFresh(proj, stageRoot, manifestOut, cstamp1));
+  REQUIRE(writeFile(sidecar, "{\"version\":1,\"changed\":true}"));
+  const std::string cstamp2 =
+      pcli::computeComponentsCacheStamp(sdkRoot, sdk, proj, cookedDir / "asset_catalog.txt", logicDll);
+  CHECK(cstamp2 != cstamp1);
+  CHECK_FALSE(pcli::isComponentsCacheFresh(proj, stageRoot, manifestOut, cstamp2));
+}
+
+TEST_CASE("parseScriptDiagnostics and serializeIterationReportJson (Spec 0223 R2)", "[project_cli]") {
+  const std::string raw =
+      "  D:\\proj\\src\\GameLogic\\RuinsAdventureModule.cs(42,17): error CS1002: ; expected [D:\\proj\\src\\GameLogic\\GameLogic.csproj]\n"
+      "  D:\\proj\\src\\GameLogic\\RuinsAdventureModule.cs(42,17): error CS1002: ; expected [D:\\proj\\src\\GameLogic\\GameLogic.csproj]\n"
+      "  D:\\proj\\src\\GameLogic\\RuinsAdventureModule.cs(88,9): warning CS0219: The variable 'x' is assigned [D:\\proj\\src\\GameLogic\\GameLogic.csproj]\n"
+      "[Atlantis] Unhandled exception in OnFixedTick: System.InvalidOperationException: m45_fault_probe\n"
+      "   at Atlantis.Engine.GameHost.DispatchTick() in D:\\Atlantis\\src\\csharp\\Atlantis.Engine\\GameHost.cs:line 190\n"
+      "   at RuinsAdventure.RuinsAdventureModule.OnStart() in D:\\proj\\src\\GameLogic\\RuinsAdventureModule.cs:line 64\n";
+
+  const auto diags = pcli::parseScriptDiagnostics(raw);
+  REQUIRE(diags.size() == 3);
+  CHECK(diags[0].kind == "compiler");
+  CHECK(diags[0].severity == "error");
+  CHECK(diags[0].code == "CS1002");
+  CHECK(diags[0].message == "; expected");
+  CHECK(diags[0].file == "D:\\proj\\src\\GameLogic\\RuinsAdventureModule.cs");
+  CHECK(diags[0].line == 42);
+  CHECK(diags[0].column == 17);
+
+  CHECK(diags[1].kind == "compiler");
+  CHECK(diags[1].severity == "warning");
+  CHECK(diags[1].code == "CS0219");
+  CHECK(diags[1].line == 88);
+
+  CHECK(diags[2].kind == "runtime");
+  CHECK(diags[2].severity == "error");
+  CHECK(diags[2].code == "InvalidOperationException");
+  CHECK(diags[2].message == "m45_fault_probe");
+  CHECK(diags[2].file == "D:\\proj\\src\\GameLogic\\RuinsAdventureModule.cs");
+  CHECK(diags[2].line == 64);
+
+  pcli::IterationTimingReport report;
+  report.command = "build";
+  report.ok = false;
+  report.project = "RuinsAdventure";
+  report.config = "Debug";
+  report.cookMs = 1.25;
+  report.buildMs = 812.5;
+  report.totalMs = 815.0;
+  report.cookCached = true;
+  report.noRestoreUsed = true;
+  report.diagnostics = diags;
+  const std::string json = pcli::serializeIterationReportJson(report);
+  CHECK(json.find("\"schema\":\"atlantis.iteration_report/1\"") != std::string::npos);
+  CHECK(json.find("\"cookCached\":true") != std::string::npos);
+  CHECK(json.find("\"noRestoreUsed\":true") != std::string::npos);
+  CHECK(json.find("\"code\":\"CS1002\"") != std::string::npos);
+  CHECK(json.find("\"line\":64") != std::string::npos);
 }
 
 TEST_CASE("src/tools/project_cli respects Atlantis Tools module boundaries", "[project_cli][module_boundary]") {

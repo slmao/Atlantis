@@ -36,10 +36,12 @@ struct ParsedCommand {
   std::optional<std::filesystem::path> replayPath;
   std::optional<std::filesystem::path> recordReplayPath;
   std::optional<std::filesystem::path> timingJsonPath;
+  std::optional<std::filesystem::path> iterationTimingJsonPath;
   std::optional<std::filesystem::path> saveDir;
   std::optional<std::string> impactQuery;
   bool noValidation = false;
   bool skipBuild = false;
+  bool forceCook = false;
   bool json = false;
   bool selfContained = false;
   bool reimport = false;
@@ -52,6 +54,36 @@ struct CookStep {
   std::filesystem::path sourcePath;
 };
 
+// Structured compiler, runtime, component, or tool diagnostic (Spec 0223 R2).
+struct ScriptDiagnostic {
+  std::string kind;      // "compiler", "runtime", "component", "tool"
+  std::string severity;  // "error", "warning"
+  std::string code;
+  std::string message;
+  std::string file;
+  int line = 0;
+  int column = 0;
+  std::string raw;
+};
+
+// Per-stage iteration timing and diagnostics report (atlantis.iteration_report/1, Spec 0223 R2).
+struct IterationTimingReport {
+  std::string command;
+  bool ok = false;
+  std::string project;
+  std::string config;
+  double cookMs = 0.0;
+  double buildMs = 0.0;
+  double componentsMs = 0.0;
+  double launchMs = 0.0;
+  double totalMs = 0.0;
+  bool cookCached = false;
+  bool buildCached = false;
+  bool noRestoreUsed = false;
+  bool componentsCached = false;
+  std::vector<ScriptDiagnostic> diagnostics;
+};
+
 // Validates a C# / project identifier: ^[A-Za-z][A-Za-z0-9_]{0,63}$.
 [[nodiscard]] bool isValidProjectName(std::string_view name) noexcept;
 // Validates a safe single-segment template folder name.
@@ -59,6 +91,29 @@ struct CookStep {
 [[nodiscard]] std::string usageText();
 [[nodiscard]] atlantis::Result<ParsedCommand, std::string> parseProjectCliArgs(
     std::span<const std::string_view> args);
+
+// Parses MSBuild C# compiler diagnostics and Atlantis.Engine runtime exception frames (Spec 0223 R2).
+[[nodiscard]] std::vector<ScriptDiagnostic> parseScriptDiagnostics(std::string_view rawOutput);
+// Serializes atlantis.iteration_report/1 compact JSON (Spec 0223 R2).
+[[nodiscard]] std::string serializeIterationReportJson(const IterationTimingReport& report);
+
+// Incremental cache stamp & --no-restore eligibility helpers (Spec 0223 R1).
+[[nodiscard]] std::string computeCookCacheStamp(
+    const std::filesystem::path& projectRoot, const atlantis::tools::project_model::ProjectManifest& project,
+    const std::filesystem::path& sdkRoot, const atlantis::tools::project_model::SdkManifest& sdk,
+    const std::vector<CookStep>& steps);
+[[nodiscard]] bool isCookCacheFresh(const std::filesystem::path& cookedOutDir, std::string_view expectedStamp);
+[[nodiscard]] bool isNoRestoreEligible(const std::filesystem::path& projectRoot,
+                                       const atlantis::tools::project_model::ProjectManifest& project,
+                                       const std::filesystem::path& sdkRoot);
+[[nodiscard]] std::string computeComponentsCacheStamp(
+    const std::filesystem::path& sdkRoot, const atlantis::tools::project_model::SdkManifest& sdk,
+    const std::filesystem::path& projectRoot, const std::filesystem::path& cookedCatalog,
+    const std::filesystem::path& schemaAssembly);
+[[nodiscard]] bool isComponentsCacheFresh(const std::filesystem::path& projectRoot,
+                                          const std::filesystem::path& stageRoot,
+                                          const std::filesystem::path& manifestOut,
+                                          std::string_view expectedStamp);
 
 // Plans offline asset-cook steps from a project's committed asset_catalog.txt (including content/ gltf_import).
 [[nodiscard]] atlantis::Result<std::vector<CookStep>, std::string> buildCookPlan(
