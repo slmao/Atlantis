@@ -607,8 +607,8 @@ class SceneRenderPipeline {
                                                       DeferredAoDepth ao, std::uint64_t ordinaryDepthBytes);
   [[nodiscard]] std::uint64_t prepareDeferredGi(DeferredGiResources& target, rhi::Extent2D extent, std::uint64_t room,
                                                 bool ao, bool isolated);
-  void classifyDeferredAo(DeferredAoDraws& draws, std::span<const DrawItem> items, const ViewCameraState& camera,
-                          bool localShadow, rhi::Extent2D jitterExtent = {});
+  static void classifyDeferredAo(DeferredAoDraws& draws, std::span<const DrawItem> items, const ViewCameraState& camera,
+                                 bool localShadow, rhi::Extent2D jitterExtent = {});
   [[nodiscard]] bool prepareDeferredLive(SceneRenderView& view, const ViewEffectsSettings& effects,
                                          rhi::Extent2D extent, std::span<const DrawItem> items, unsigned lighting,
                                          bool materialsAdded, bool missingLocalShadow, const ViewCameraState& camera,
