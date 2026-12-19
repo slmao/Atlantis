@@ -126,14 +126,19 @@ public static class Program
             }
             else if (!GameplaySchemaReader.TryReadRawSchemaFromAssemblyPe(schemaAssembly, out string? rawSchema) || string.IsNullOrWhiteSpace(rawSchema))
             {
-                diags.Add(new SceneComponentDiagnostic("GSC006", "error", schemaAssembly, null, null, null, "",
-                    $"Assembly '{schemaAssembly}' is missing PE AssemblyMetadata(\"Atlantis.GameplaySchema\"); ensure [AtlantisComponent] types compile with Atlantis.Engine.Generators."));
+                // Built assembly without user [AtlantisComponent] types still supports built-in engine components (Spec 0221 R2).
+                schemaDoc = BuiltInComponents.SchemaDocument;
             }
             else
             {
                 try
                 {
-                    schemaDoc = GameplaySchemaReader.Parse(rawSchema!);
+                    schemaDoc = BuiltInComponents.MergeIntoSchema(GameplaySchemaReader.Parse(rawSchema!));
+                }
+                catch (InvalidOperationException ex)
+                {
+                    diags.Add(new SceneComponentDiagnostic("GSC004", "error", schemaAssembly, null, null, null, "",
+                        $"Schema collision with built-in engine components in '{schemaAssembly}': {ex.Message}"));
                 }
                 catch (Exception ex)
                 {

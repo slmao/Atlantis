@@ -415,6 +415,7 @@ public sealed class AtlantisComponentGenerator : IIncrementalGenerator
         }
         sb.Append("            };\n\n");
         sb.Append("        public static void VerifyAllLayouts()\n        {\n");
+        sb.Append("            global::Atlantis.Engine.BuiltInComponents.VerifyAllLayouts();\n");
         foreach (ComponentModel m in valid)
         {
             sb.Append("            global::").Append(m.FullName).Append(".VerifyAtlantisLayout();\n");
@@ -425,6 +426,7 @@ public sealed class AtlantisComponentGenerator : IIncrementalGenerator
         sb.Append("        public static global::Atlantis.Engine.SceneComponentBinderRegistry CreateBinderRegistry()\n");
         sb.Append("        {\n");
         sb.Append("            var registry = new global::Atlantis.Engine.SceneComponentBinderRegistry();\n");
+        sb.Append("            global::Atlantis.Engine.BuiltInComponents.RegisterAll(registry);\n");
         foreach (ComponentModel m in valid)
         {
             if (CanEmitBinder(m))

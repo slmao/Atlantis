@@ -117,6 +117,9 @@ internal static class Program
                 case "scene-components":
                     TestSceneComponentsMatrix();
                     break;
+                case "scene-physics-headless":
+                    TestScenePhysicsHeadless();
+                    break;
                 case "entity-lifecycle-headless":
                     TestEntityLifecycleHeadless();
                     break;
@@ -164,6 +167,9 @@ internal static class Program
                     break;
                 case "ruins-adventure-live-rollback":
                     TestRuinsAdventureLiveRollbackChild(opts);
+                    break;
+                case "ruins-adventure-live-platform-shift":
+                    TestRuinsAdventureLivePlatformShiftChild(opts);
                     break;
                 case "live-clean":
                     TestLiveHostCleanRun(opts);
@@ -2071,11 +2077,11 @@ internal static class Program
     }
 
     private static (SceneComponentsManifest Manifest, string RootDir, string ManifestPath) StageRuinsAdventureManifest(
-        string sampleDir, string targetRootDir, string? levelSidecarOverrideJson = null)
+        string sampleDir, string targetRootDir, string? levelSidecarOverrideJson = null, string? levelSceneOverridePath = null)
     {
         var binders = Atlantis.Generated.AtlantisGeneratedComponents.CreateBinderRegistry();
         string titleScene = Path.Combine(sampleDir, "assets", "scenes", "title.scene.txt");
-        string levelScene = Path.Combine(sampleDir, "assets", "scenes", "ruins_level.scene.txt");
+        string levelScene = levelSceneOverridePath ?? Path.Combine(sampleDir, "assets", "scenes", "ruins_level.scene.txt");
         string srcSidecar = Path.Combine(sampleDir, "gameplay", "scenes", "21600000-0000-4000-8000-000000000002.components.json");
         string sidecarText = levelSidecarOverrideJson ?? File.ReadAllText(srcSidecar, Encoding.UTF8);
 
@@ -2089,7 +2095,12 @@ internal static class Program
         File.WriteAllBytes(dstSidecar, sidecarBytes);
         string sidecarHash = SceneComponents.ComputeSha256Hex(sidecarBytes);
 
-        var usedTypes = new[] { "RuinsAdventure.GameLogic.CheckpointConfig" };
+        var usedTypes = new[]
+        {
+            BuiltInComponents.BoxColliderTypeName,
+            BuiltInComponents.TriggerBoxTypeName,
+            "RuinsAdventure.GameLogic.CheckpointConfig",
+        };
         Assert(binders.TryComputeSchemaSignature(usedTypes, out string sig, out _), "failed to compute schema signature");
 
         var manifest = new SceneComponentsManifest(
@@ -2484,6 +2495,32 @@ internal static class Program
                    MathF.Abs(cpA.RespawnOffset.Y - (-0.05f)) < 1e-4f,
                 $"Checkpoint A must remain unchanged, got {cpA.RespawnOffset}");
 
+            // 3b. Spec 0221 R4 data-only platform elevation: raise CrystalPlaza Y by +0.5 in .scene.txt ONLY (unchanged GameLogic & sidecar).
+            InputReplay jumpReplay = BuildPlatformJumpReplay();
+            var modFlat = new RuinsAdventureModule();
+            var scenesFlat = new HeadlessSceneManager(RuinsAdventureLevel.RuinsLevelSceneGuid, new[] { RuinsAdventureLevel.TitleSceneGuid });
+            ReplayRunner.RunHeadless(modFlat, CreateRuinsAdventureWorld(), jumpReplay, actions, scenes: scenesFlat, saves: new MemorySaveStore(),
+                componentsManifest: manifest, componentsRootDirectory: rootDir, componentBinders: binders);
+            Assert(modFlat.PlayerPosition.X > 2.5f && modFlat.PlayerPosition.X < 13.5f && MathF.Abs(modFlat.PlayerPosition.Y - 0.0f) < 1e-4f,
+                $"baseline platform jump expected X in (2.5,13.5) and Y=0.0, got {modFlat.PlayerPosition}");
+
+            string baseLevelTxt = File.ReadAllText(Path.Combine(sampleDir, "assets", "scenes", "ruins_level.scene.txt"), Encoding.UTF8);
+            const string plazaOld = "guid=21600000-0000-4000-8000-000000000102 parent=none position=8.2 -0.25 0.0";
+            const string plazaNew = "guid=21600000-0000-4000-8000-000000000102 parent=none position=8.2 0.25 0.0";
+            Assert(baseLevelTxt.Contains(plazaOld, StringComparison.Ordinal), "CrystalPlaza line not found in ruins_level.scene.txt");
+            string raisedDir = Path.Combine(tmpStage, "raised_platform");
+            Directory.CreateDirectory(raisedDir);
+            string raisedScenePath = Path.Combine(raisedDir, "ruins_level.scene.txt");
+            File.WriteAllText(raisedScenePath, baseLevelTxt.Replace(plazaOld, plazaNew), new UTF8Encoding(false));
+            var (raisedManifest, raisedRoot, _) = StageRuinsAdventureManifest(sampleDir, raisedDir, levelSceneOverridePath: raisedScenePath);
+
+            var modRaised = new RuinsAdventureModule();
+            var scenesRaised = new HeadlessSceneManager(RuinsAdventureLevel.RuinsLevelSceneGuid, new[] { RuinsAdventureLevel.TitleSceneGuid });
+            ReplayRunner.RunHeadless(modRaised, CreateRuinsAdventureWorld(), jumpReplay, actions, scenes: scenesRaised, saves: new MemorySaveStore(),
+                componentsManifest: raisedManifest, componentsRootDirectory: raisedRoot, componentBinders: binders);
+            Assert(modRaised.PlayerPosition.X > 2.5f && modRaised.PlayerPosition.X < 13.5f && MathF.Abs(modRaised.PlayerPosition.Y - 0.5f) < 1e-4f,
+                $"raised platform jump expected X in (2.5,13.5) and Y=0.5, got {modRaised.PlayerPosition}");
+
             // 4. Zero-P/Invoke & zero-pointer IL audit on RuinsAdventure GameLogic types (including CheckpointConfig).
             foreach (Type t in new[] { typeof(RuinsAdventureModule), typeof(RuinsAdventureLevel), typeof(AdventureProgress), typeof(AdventureCrystal), typeof(AdventureCheckpoint), typeof(CheckpointConfig) })
             {
@@ -2632,6 +2669,54 @@ internal static class Program
                 "--env", opts["--env"],
                 "--env-meta", opts["--env-meta"],
             });
+
+            // Spec 0221 R4 live (child process): raise CrystalPlaza Y by +0.5 in .scene.txt ONLY (unchanged GameLogic & sidecar), verify player lands at Y=0.5 on Vulkan.
+            string raisedLiveDir = Path.Combine(tmpDir, "raised_live");
+            string raisedAssetsRoot = Path.Combine(raisedLiveDir, "assets");
+            string raisedCookedDir = Path.Combine(raisedLiveDir, "cooked");
+            Directory.CreateDirectory(Path.Combine(raisedAssetsRoot, "meshes"));
+            Directory.CreateDirectory(Path.Combine(raisedAssetsRoot, "scenes"));
+            Directory.CreateDirectory(raisedCookedDir);
+            File.Copy(Path.Combine(assetsRoot, "asset_catalog.txt"), Path.Combine(raisedAssetsRoot, "asset_catalog.txt"), overwrite: true);
+            File.Copy(Path.Combine(assetsRoot, "meshes", "block.mesh.txt"), Path.Combine(raisedAssetsRoot, "meshes", "block.mesh.txt"), overwrite: true);
+            File.Copy(Path.Combine(assetsRoot, "scenes", "title.scene.txt"), Path.Combine(raisedAssetsRoot, "scenes", "title.scene.txt"), overwrite: true);
+            string baseSceneTxt = File.ReadAllText(Path.Combine(assetsRoot, "scenes", "ruins_level.scene.txt"), Encoding.UTF8);
+            string raisedSceneTxtPath = Path.Combine(raisedAssetsRoot, "scenes", "ruins_level.scene.txt");
+            File.WriteAllText(
+                raisedSceneTxtPath,
+                baseSceneTxt.Replace(
+                    "guid=21600000-0000-4000-8000-000000000102 parent=none position=8.2 -0.25 0.0",
+                    "guid=21600000-0000-4000-8000-000000000102 parent=none position=8.2 0.25 0.0"),
+                new UTF8Encoding(false));
+            string raisedCatalogSource = Path.Combine(raisedAssetsRoot, "asset_catalog.txt");
+            RunCooker(cookerExe, $"--kind=mesh --source=\"{Path.Combine(raisedAssetsRoot, "meshes", "block.mesh.txt")}\" --asset-root=\"{raisedAssetsRoot}\" --output-dir=\"{raisedCookedDir}\" --catalog-source=\"{raisedCatalogSource}\"");
+            RunCooker(cookerExe, $"--kind=scene --source=\"{raisedSceneTxtPath}\" --asset-root=\"{raisedAssetsRoot}\" --output-dir=\"{raisedCookedDir}\" --catalog-source=\"{raisedCatalogSource}\"");
+            RunCooker(cookerExe, $"--kind=scene --source=\"{Path.Combine(raisedAssetsRoot, "scenes", "title.scene.txt")}\" --asset-root=\"{raisedAssetsRoot}\" --output-dir=\"{raisedCookedDir}\" --catalog-source=\"{raisedCatalogSource}\"");
+            string raisedDeclPath = Path.Combine(raisedCookedDir, "declarations.txt");
+            string raisedFragPath = Path.Combine(raisedCookedDir, "fragments.txt");
+            string raisedCookedCatalog = Path.Combine(raisedCookedDir, "asset_catalog.txt");
+            File.WriteAllText(raisedDeclPath,
+                "mesh\tassets\tmeshes/block.mesh.txt\nscene\tassets\tscenes/ruins_level.scene.txt\nscene\tassets\tscenes/title.scene.txt\n",
+                new UTF8Encoding(false));
+            string[] raisedFrags = Directory.GetFiles(raisedCookedDir, "*.catalog.txt", SearchOption.AllDirectories);
+            Array.Sort(raisedFrags, StringComparer.Ordinal);
+            File.WriteAllText(raisedFragPath, string.Join("\n", raisedFrags) + "\n", new UTF8Encoding(false));
+            RunCooker(cookerExe, $"--kind=assemble-catalog --catalog-source=\"{raisedCatalogSource}\" --declarations=\"{raisedDeclPath}\" --fragment-list=\"{raisedFragPath}\" --out=\"{raisedCookedCatalog}\"");
+            var (_, _, raisedManifestPath) = StageRuinsAdventureManifest(sampleDir, raisedLiveDir, levelSceneOverridePath: raisedSceneTxtPath);
+            string jumpReplayPath = Path.Combine(raisedLiveDir, "platform_jump.atlantis-replay.jsonl");
+            BuildPlatformJumpReplay().Save(jumpReplayPath);
+
+            RunChildLiveTest("ruins-adventure-live-platform-shift", new[]
+            {
+                "--catalog", raisedCookedCatalog,
+                "--replay", jumpReplayPath,
+                "--audio-dir", audioDir,
+                "--components-manifest", raisedManifestPath,
+                "--save-dir", Path.Combine(raisedLiveDir, "saves"),
+                "--shader-manifest", opts["--shader-manifest"],
+                "--env", opts["--env"],
+                "--env-meta", opts["--env-meta"],
+            });
         }
         finally
         {
@@ -2716,6 +2801,323 @@ internal static class Program
             Assert(rollbackMod.SceneLoadedCalls == 0, $"OnSceneLoaded must not fire on failed prepare, got {rollbackMod.SceneLoadedCalls}");
             Assert(err.ToString().Contains("GSC007", StringComparison.Ordinal), $"expected GSC007 on failed live transition: {err}");
         }
+    }
+
+    private static InputReplay BuildPlatformJumpReplay()
+    {
+        var writer = new InputReplayWriter(RuinsAdventureLevel.RuinsLevelSceneGuid, 1.0f / 60.0f);
+        for (ulong t = 0; t < 95; ++t)
+        {
+            InputSnapshot snap;
+            if (t == 0)
+                snap = InputSnapshot.WithKeys(new[] { KeyCode.D }, new[] { KeyCode.D }, Array.Empty<KeyCode>());
+            else if (t < 21)
+                snap = InputSnapshot.WithKeys(new[] { KeyCode.D }, Array.Empty<KeyCode>(), Array.Empty<KeyCode>());
+            else if (t == 21)
+                snap = InputSnapshot.WithKeys(new[] { KeyCode.D, KeyCode.Space }, new[] { KeyCode.Space }, Array.Empty<KeyCode>());
+            else if (t < 36)
+                snap = InputSnapshot.WithKeys(new[] { KeyCode.D, KeyCode.Space }, Array.Empty<KeyCode>(), Array.Empty<KeyCode>());
+            else if (t == 36)
+                snap = InputSnapshot.WithKeys(new[] { KeyCode.D }, Array.Empty<KeyCode>(), new[] { KeyCode.Space });
+            else if (t < 75)
+                snap = InputSnapshot.WithKeys(new[] { KeyCode.D }, Array.Empty<KeyCode>(), Array.Empty<KeyCode>());
+            else if (t == 75)
+                snap = InputSnapshot.WithKeys(Array.Empty<KeyCode>(), Array.Empty<KeyCode>(), new[] { KeyCode.D });
+            else
+                snap = InputSnapshot.Empty;
+            writer.RecordTick(t, in snap);
+        }
+        return writer.Build();
+    }
+
+    private static void TestRuinsAdventureLivePlatformShiftChild(Dictionary<string, string> opts)
+    {
+        var mod = new RuinsAdventureModule(opts["--audio-dir"]);
+        var hostOpts = new GameHostOptions
+        {
+            ApplicationName = "RuinsAdventure Platform Shift Live Test",
+            CatalogPath = opts["--catalog"],
+            SceneGuid = RuinsAdventureLevel.RuinsLevelSceneGuid,
+            ShaderManifestPath = opts["--shader-manifest"],
+            DefaultEnvironmentPath = opts["--env"],
+            DefaultEnvironmentMetaPath = opts["--env-meta"],
+            EnableValidationLayers = true,
+            InputActions = RuinsAdventureModule.CreateDefaultInputActions(),
+            PlaybackReplayPath = opts["--replay"],
+            SaveDirectory = opts["--save-dir"],
+            ComponentsManifestPath = opts["--components-manifest"],
+            ComponentBinders = Atlantis.Generated.AtlantisGeneratedComponents.CreateBinderRegistry(),
+        };
+        using (var err = new StringWriter())
+        {
+            int rc = GameHost.Run(mod, hostOpts, err);
+            Assert(rc == GameHost.ExitOk, $"live platform shift replay failed rc={rc}: {err}");
+        }
+        Assert(mod.PlayerPosition.X > 2.5f && mod.PlayerPosition.X < 13.5f && MathF.Abs(mod.PlayerPosition.Y - 0.5f) < 1e-4f,
+            $"live raised CrystalPlaza expected X in (2.5,13.5) and Y=0.5, got {mod.PlayerPosition}");
+    }
+
+    // Spec 0221 R1-R3: built-in BoxCollider/TriggerBox layouts, schema/binder sync, ADR-0050 tight AABB, lifecycle sync, and 0 steady allocs.
+    private static void TestScenePhysicsHeadless()
+    {
+        // 1. Built-in C11 layouts, generated binder auto-registration, and schema merge/collision checks.
+        BuiltInComponents.VerifyAllLayouts();
+        Assert(BuiltInComponents.BoxColliderLayout.SizeBytes == 32 && BuiltInComponents.BoxColliderLayout.AlignmentBytes == 4,
+            $"BoxCollider C11 layout mismatch: size={BuiltInComponents.BoxColliderLayout.SizeBytes} align={BuiltInComponents.BoxColliderLayout.AlignmentBytes}");
+        Assert(BuiltInComponents.TriggerBoxLayout.SizeBytes == 36 && BuiltInComponents.TriggerBoxLayout.AlignmentBytes == 4,
+            $"TriggerBox C11 layout mismatch: size={BuiltInComponents.TriggerBoxLayout.SizeBytes} align={BuiltInComponents.TriggerBoxLayout.AlignmentBytes}");
+
+        var genBinders = Atlantis.Generated.AtlantisGeneratedComponents.CreateBinderRegistry();
+        Assert(genBinders.TryGet(BuiltInComponents.BoxColliderTypeName, out _, out _), "generated registry missing BoxCollider");
+        Assert(genBinders.TryGet(BuiltInComponents.TriggerBoxTypeName, out _, out _), "generated registry missing TriggerBox");
+        BuiltInComponents.RegisterAll(genBinders);
+
+        GameplaySchemaDocument builtInOnly = BuiltInComponents.MergeIntoSchema(null);
+        Assert(builtInOnly.Components.Count == 2, $"expected 2 built-in layouts, got {builtInOnly.Components.Count}");
+        GameplaySchemaDocument idempotent = BuiltInComponents.MergeIntoSchema(builtInOnly);
+        Assert(idempotent.Components.Count == 2, "MergeIntoSchema must be idempotent");
+
+        var collidingLayout = ComponentLayout.ComputeC11Layout(
+            BuiltInComponents.BoxColliderTypeName,
+            new ComponentFieldSpec[] { new("Value", ComponentFieldKind.Int32, 4, 4) });
+        bool threwCollision = false;
+        try { _ = BuiltInComponents.MergeIntoSchema(new GameplaySchemaDocument(ComponentLayout.SchemaId, new[] { collidingLayout })); }
+        catch (InvalidOperationException) { threwCollision = true; }
+        Assert(threwCollision, "MergeIntoSchema must reject colliding user layout for built-in name");
+
+        // 2. Sidecar parse, bind, and GSC005 domain validation against built-in-only schema (zero user components).
+        AssetGuid sceneId = AssetGuid.Parse("22100000-0000-4000-8000-000000000001");
+        EntityGuid ePlat = EntityGuid.Parse("22100000-0000-4000-8000-000000000101");
+        EntityGuid eTrig = EntityGuid.Parse("22100000-0000-4000-8000-000000000102");
+        var sceneEntities = new HashSet<EntityGuid> { ePlat, eTrig };
+        string validSidecar = $$"""
+            {
+              "schema": "atlantis.scene_components/1",
+              "scene": "{{sceneId}}",
+              "entities": [
+                {
+                  "entity": "{{ePlat}}",
+                  "components": [
+                    {
+                      "type": "Atlantis.Engine.BoxCollider",
+                      "fields": {
+                        "Enabled": 1,
+                        "InheritRotation": 1,
+                        "InheritScale": 1,
+                        "LayerMask": 1,
+                        "LocalCenter": [0, 0, 0],
+                        "LocalHalfExtents": [0.5, 0.5, 0.5]
+                      }
+                    }
+                  ]
+                },
+                {
+                  "entity": "{{eTrig}}",
+                  "components": [
+                    {
+                      "type": "Atlantis.Engine.TriggerBox",
+                      "fields": {
+                        "Enabled": 1,
+                        "InheritRotation": 0,
+                        "InheritScale": 0,
+                        "LayerMask": 2,
+                        "LocalCenter": [0, 1, 0],
+                        "LocalHalfExtents": [0.75, 1, 0.75],
+                        "TagId": 7
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+            """;
+        SceneComponentParseResult ok = SceneComponents.ParseAndValidate(validSidecar, "gameplay/scenes/p.components.json", builtInOnly, sceneEntities, sceneId);
+        Assert(ok.IsOk, $"valid built-in sidecar failed: {string.Join("; ", ok.Diagnostics)}");
+        PreparedSceneComponents prep = SceneComponents.PrepareFromDocument(ok.Document!, BuiltInComponents.CreateDefaultRegistry());
+        Assert(prep.IsOk && prep.EntityCount == 2 && prep.ComponentCount == 2, "built-in PrepareFromDocument failed");
+        var store = new ComponentStore();
+        prep.CommitTo(store);
+        Assert(store.TryGet(ePlat, out BoxCollider bc) && bc.LocalHalfExtents == new Vector3(0.5f, 0.5f, 0.5f) && bc.Enabled == 1, "bound BoxCollider mismatch");
+        Assert(store.TryGet(eTrig, out TriggerBox tb) && tb.TagId == 7u && tb.LocalCenter == new Vector3(0.0f, 1.0f, 0.0f), "bound TriggerBox mismatch");
+
+        static bool HasDiag(IReadOnlyList<SceneComponentDiagnostic> list, string code)
+        {
+            for (int i = 0; i < list.Count; ++i)
+                if (list[i].Code == code) return true;
+            return false;
+        }
+
+        string negHalfJson = validSidecar.Replace("[0.5, 0.5, 0.5]", "[-0.1, 0.5, 0.5]");
+        SceneComponentParseResult negRes = SceneComponents.ParseAndValidate(negHalfJson, "gameplay/scenes/p.components.json", builtInOnly, sceneEntities, sceneId);
+        Assert(!negRes.IsOk && HasDiag(negRes.Diagnostics, "GSC005"), "negative LocalHalfExtents must fail GSC005");
+
+        string badFlagJson = validSidecar.Replace("\"Enabled\": 1", "\"Enabled\": 2");
+        SceneComponentParseResult flagRes = SceneComponents.ParseAndValidate(badFlagJson, "gameplay/scenes/p.components.json", builtInOnly, sceneEntities, sceneId);
+        Assert(!flagRes.IsOk && HasDiag(flagRes.Diagnostics, "GSC005"), "Enabled=2 must fail GSC005");
+
+        // 3. ADR-0050 ComputeWorldAabb math (identity, scaled, negative scale, 90°/45° Y rotation, InheritRotation=false).
+        var tId = new TransformData(new Vector3(1.0f, 2.0f, 3.0f), Vector3.Zero, Vector3.One);
+        Aabb aId = PhysicsWorld.ComputeWorldAabb(in tId, new Vector3(0.5f, -0.5f, 0.0f), new Vector3(1.0f, 2.0f, 3.0f), true, true);
+        Assert(Vector3.Distance(aId.Center, new Vector3(1.5f, 1.5f, 3.0f)) < 1e-5f &&
+               Vector3.Distance(aId.HalfExtents, new Vector3(1.0f, 2.0f, 3.0f)) < 1e-5f, $"identity AABB mismatch: {aId}");
+
+        var tScale = new TransformData(new Vector3(8.2f, -0.25f, 0.0f), Vector3.Zero, new Vector3(-12.0f, 0.5f, 3.0f));
+        Aabb aScaled = PhysicsWorld.ComputeWorldAabb(in tScale, Vector3.Zero, new Vector3(0.5f, 0.5f, 0.5f), inheritScale: true, inheritRotation: true);
+        Assert(Vector3.Distance(aScaled.Min, new Vector3(2.2f, -0.5f, -1.5f)) < 1e-4f &&
+               Vector3.Distance(aScaled.Max, new Vector3(14.2f, 0.0f, 1.5f)) < 1e-4f, $"scaled AABB mismatch: {aScaled}");
+        Aabb aUnscaled = PhysicsWorld.ComputeWorldAabb(in tScale, Vector3.Zero, new Vector3(0.5f, 0.5f, 0.5f), inheritScale: false, inheritRotation: true);
+        Assert(Vector3.Distance(aUnscaled.HalfExtents, new Vector3(0.5f, 0.5f, 0.5f)) < 1e-5f, $"unscaled AABB mismatch: {aUnscaled}");
+
+        var tRot90 = new TransformData(new Vector3(10.0f, 0.0f, 0.0f), new Vector3(0.0f, MathF.PI * 0.5f, 0.0f), Vector3.One);
+        Aabb aRot90 = PhysicsWorld.ComputeWorldAabb(in tRot90, new Vector3(2.0f, 0.0f, 0.0f), new Vector3(3.0f, 1.0f, 0.5f), true, true);
+        Assert(Vector3.Distance(aRot90.Center, new Vector3(10.0f, 0.0f, -2.0f)) < 1e-4f &&
+               Vector3.Distance(aRot90.HalfExtents, new Vector3(0.5f, 1.0f, 3.0f)) < 1e-4f, $"90deg Y rotated AABB mismatch: {aRot90}");
+
+        var tRot45 = new TransformData(Vector3.Zero, new Vector3(0.0f, MathF.PI * 0.25f, 0.0f), Vector3.One);
+        Aabb aRot45 = PhysicsWorld.ComputeWorldAabb(in tRot45, Vector3.Zero, new Vector3(1.0f, 0.5f, 1.0f), true, true);
+        float sqrt2 = MathF.Sqrt(2.0f);
+        Assert(Vector3.Distance(aRot45.HalfExtents, new Vector3(sqrt2, 0.5f, sqrt2)) < 1e-4f, $"45deg Y tight AABB mismatch: {aRot45}");
+
+        var tSpin = new TransformData(new Vector3(3.0f, 1.0f, 0.0f), new Vector3(0.7f, 1.2f, -0.4f), new Vector3(2.0f, 3.0f, 4.0f));
+        Aabb aNoRot = PhysicsWorld.ComputeWorldAabb(in tSpin, new Vector3(0.0f, 0.5f, 0.0f), new Vector3(1.0f, 1.0f, 1.0f), inheritScale: false, inheritRotation: false);
+        Assert(Vector3.Distance(aNoRot.Center, new Vector3(3.0f, 1.5f, 0.0f)) < 1e-5f &&
+               Vector3.Distance(aNoRot.HalfExtents, Vector3.One) < 1e-5f, $"InheritRotation=false must ignore spin: {aNoRot}");
+
+        // 4. SyncFromScene via IGameContext.Commands: move, SetActive(false/true) with Exit, Destroy with Exit, dynamic Spawn+SetComponent, and 0 steady allocs.
+        var world = new HeadlessWorldView();
+        world.SeedEntity(ePlat, new TransformData(new Vector3(0.0f, -0.5f, 0.0f), Vector3.Zero, new Vector3(4.0f, 1.0f, 4.0f)));
+        world.SeedEntity(eTrig, new TransformData(new Vector3(0.0f, 0.0f, 0.0f), Vector3.Zero, Vector3.One));
+
+        var probeWriter = new InputReplayWriter(sceneId, 1.0f / 60.0f);
+        for (ulong t = 0; t < 6; ++t) probeWriter.RecordTick(t, InputSnapshot.Empty);
+        var probeMod = new ScenePhysicsLifecycleProbeModule(ePlat, eTrig);
+        ReplayRunner.RunHeadless(probeMod, world, probeWriter.Build(), new InputActionMap(), components: store);
+        Assert(probeMod.PassedAllChecks, "ScenePhysicsLifecycleProbeModule did not complete all checks");
+    }
+
+    private sealed class ScenePhysicsLifecycleProbeModule : IGameModule
+    {
+        private readonly EntityGuid _plat;
+        private readonly EntityGuid _trig;
+        private readonly EntityGuid _actor = EntityGuid.Parse("22100000-0000-4000-8000-000000000199");
+        private readonly PhysicsWorld _physics = new();
+        private readonly List<TriggerEvent> _events = new(4);
+        private readonly Func<uint, string> _tagResolver = ResolveTestTag;
+        private EntityGuid _dynPlat;
+        private EntityGuid _dynTrig;
+        private int _tick;
+
+        public ScenePhysicsLifecycleProbeModule(EntityGuid plat, EntityGuid trig)
+        {
+            _plat = plat;
+            _trig = trig;
+        }
+
+        public bool PassedAllChecks { get; private set; }
+
+        private static string ResolveTestTag(uint id) => id == 7u ? "Zone" : string.Empty;
+
+        public void OnStart(IGameContext context)
+        {
+            _physics.SyncFromScene(context.World, context.Components, _tagResolver);
+            Assert(_physics.StaticColliders.Count == 1 && _physics.Triggers.Count == 1, "initial sync volume counts mismatch");
+            Assert(_physics.Raycast(new Vector3(0.0f, 2.0f, 0.0f), -Vector3.UnitY, 5.0f, PhysicsLayers.World, out RaycastHit hit0) &&
+                   hit0.Entity == _plat && MathF.Abs(hit0.Point.Y - 0.0f) < 1e-4f, "initial synced platform raycast failed");
+
+            // Move platform up by +1.0 -> raycast hits Y = 1.0.
+            context.World.SetTransform(_plat, new TransformData(new Vector3(0.0f, 0.5f, 0.0f), Vector3.Zero, new Vector3(4.0f, 1.0f, 4.0f)));
+            _physics.SyncFromScene(context.World, context.Components, _tagResolver);
+            Assert(_physics.Raycast(new Vector3(0.0f, 3.0f, 0.0f), -Vector3.UnitY, 5.0f, PhysicsLayers.World, out RaycastHit hit1) &&
+                   MathF.Abs(hit1.Point.Y - 1.0f) < 1e-4f, $"moved platform expected hit Y=1.0, got {hit1.Point}");
+
+            Aabb actorBox = Aabb.FromFeetCapsule(new Vector3(0.0f, 0.2f, 0.0f), 0.35f, 1.6f);
+            Assert(_physics.EvaluateTriggers(_actor, in actorBox, PhysicsLayers.Player, _events) == 1 &&
+                   _events[0].Kind == TriggerEventKind.Enter && _events[0].Tag == "Zone", "synced trigger Enter failed");
+
+            context.Commands.SetActive(_plat, false);
+            context.Commands.SetActive(_trig, false);
+        }
+
+        public void OnFixedTick(IGameContext context, float fixedDeltaTime)
+        {
+            _tick++;
+            Aabb actorBox = Aabb.FromFeetCapsule(new Vector3(0.0f, 0.2f, 0.0f), 0.35f, 1.6f);
+            if (_tick == 1)
+            {
+                _physics.SyncFromScene(context.World, context.Components, _tagResolver);
+                Assert(!_physics.Raycast(new Vector3(0.0f, 3.0f, 0.0f), -Vector3.UnitY, 5.0f, PhysicsLayers.World, out _),
+                    "inactive platform must not block raycast");
+                Assert(_physics.EvaluateTriggers(_actor, in actorBox, PhysicsLayers.Player, _events) == 1 &&
+                       _events[0].Kind == TriggerEventKind.Exit && _events[0].Tag == "Zone", "inactive trigger must emit Exit");
+                context.Commands.SetActive(_trig, true);
+            }
+            else if (_tick == 2)
+            {
+                _physics.SyncFromScene(context.World, context.Components, _tagResolver);
+                Assert(_physics.EvaluateTriggers(_actor, in actorBox, PhysicsLayers.Player, _events) == 1 &&
+                       _events[0].Kind == TriggerEventKind.Enter, "reactivated trigger must emit Enter");
+                context.Commands.Destroy(_plat);
+                context.Commands.Destroy(_trig);
+            }
+            else if (_tick == 3)
+            {
+                _physics.SyncFromScene(context.World, context.Components, _tagResolver);
+                Assert(_physics.StaticColliders.Count == 0 && _physics.Triggers.Count == 0, "destroyed entities must be removed from PhysicsWorld");
+                Assert(_physics.EvaluateTriggers(_actor, in actorBox, PhysicsLayers.Player, _events) == 1 &&
+                       _events[0].Kind == TriggerEventKind.Exit && _events[0].Tag == "Zone", "destroyed trigger must emit Exit");
+
+                _dynPlat = context.Commands.Spawn(new TransformData(new Vector3(5.0f, -0.5f, 0.0f), Vector3.Zero, new Vector3(2.0f, 1.0f, 2.0f)));
+                context.Commands.SetComponent(_dynPlat, new BoxCollider
+                {
+                    LocalCenter = Vector3.Zero,
+                    LocalHalfExtents = new Vector3(0.5f, 0.5f, 0.5f),
+                    LayerMask = PhysicsLayers.World,
+                    InheritScale = 1,
+                    InheritRotation = 1,
+                    Enabled = 1,
+                });
+                _dynTrig = context.Commands.Spawn(new TransformData(new Vector3(5.0f, 0.0f, 0.0f), Vector3.Zero, Vector3.One));
+                context.Commands.SetComponent(_dynTrig, new TriggerBox
+                {
+                    LocalCenter = new Vector3(0.0f, 1.0f, 0.0f),
+                    LocalHalfExtents = new Vector3(1.0f, 1.0f, 1.0f),
+                    LayerMask = PhysicsLayers.Player,
+                    TagId = 7u,
+                    InheritScale = 0,
+                    InheritRotation = 0,
+                    Enabled = 1,
+                });
+                for (int i = 0; i < 4; ++i)
+                {
+                    EntityGuid p = context.Commands.Spawn(new TransformData(new Vector3(10.0f + i * 3.0f, 0.0f, 0.0f), Vector3.Zero, Vector3.One));
+                    context.Commands.SetComponent(p, new BoxCollider { LocalHalfExtents = Vector3.One, LayerMask = PhysicsLayers.World, InheritScale = 1, InheritRotation = 1, Enabled = 1 });
+                }
+                for (int i = 0; i < 10; ++i)
+                {
+                    EntityGuid tr = context.Commands.Spawn(new TransformData(new Vector3(10.0f + i * 2.0f, 1.0f, 0.0f), Vector3.Zero, Vector3.One));
+                    context.Commands.SetComponent(tr, new TriggerBox { LocalHalfExtents = Vector3.One, LayerMask = PhysicsLayers.Player, TagId = 7u, Enabled = 1 });
+                }
+            }
+            else if (_tick == 4)
+            {
+                _physics.SyncFromScene(context.World, context.Components, _tagResolver);
+                Assert(_physics.Raycast(new Vector3(5.0f, 2.0f, 0.0f), -Vector3.UnitY, 5.0f, PhysicsLayers.World, out RaycastHit dynHit) &&
+                       dynHit.Entity == _dynPlat, "dynamically spawned BoxCollider not synced");
+                Aabb dynActorBox = Aabb.FromFeetCapsule(new Vector3(5.0f, 0.2f, 0.0f), 0.35f, 1.6f);
+                Assert(_physics.EvaluateTriggers(_actor, in dynActorBox, PhysicsLayers.Player, _events) == 1 &&
+                       _events[0].TriggerEntity == _dynTrig && _events[0].Kind == TriggerEventKind.Enter, "dynamically spawned TriggerBox not synced");
+
+                // 5. Steady-state SyncFromScene must allocate 0 bytes across 120 ticks.
+                for (int i = 0; i < 5; ++i) _physics.SyncFromScene(context.World, context.Components, _tagResolver);
+                long allocBefore = GC.GetAllocatedBytesForCurrentThread();
+                for (int i = 0; i < 120; ++i) _physics.SyncFromScene(context.World, context.Components, _tagResolver);
+                long allocAfter = GC.GetAllocatedBytesForCurrentThread();
+                Assert(allocAfter - allocBefore == 0, $"steady-state PhysicsWorld.SyncFromScene allocated {allocAfter - allocBefore} bytes across 120 ticks");
+                PassedAllChecks = true;
+            }
+        }
+
+        public void OnShutdown(IGameContext context) { }
     }
 
     private sealed class StartupGuardProbeModule : IGameModule
