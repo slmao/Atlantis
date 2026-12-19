@@ -44,6 +44,7 @@
 #include <atlantis/world/access/runtime_world_access.h>
 #include <atlantis/world/ecs/entity_id.h>
 #include <atlantis/world/scene_instantiation.h>
+#include <atlantis/world/transform.h>
 
 #include <array>
 #include <map>
@@ -54,6 +55,7 @@
 #include <string>
 #include <utility>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace atlantis::asset_system {
@@ -102,6 +104,16 @@ enum class SceneSwitchError : std::uint8_t {
 };
 
 [[nodiscard]] const char* toString(SceneSwitchError error) noexcept;
+
+// Error taxonomy for RuntimeApplication entity lifecycle operations (Spec 0219 R1).
+enum class EntityLifecycleError : std::uint8_t {
+  InvalidArgument = 0,
+  NotFound,
+  Refused,
+  RuntimeError,
+};
+
+[[nodiscard]] const char* toString(EntityLifecycleError error) noexcept;
 
 // Plan 0066 P4 (ADR-0132 D4; J11): where the Viewport overlay's three compiled
 // shader pairs are -- each directory holds <name>.vert.spv and <name>.frag.spv
@@ -367,6 +379,20 @@ class RuntimeApplication {
   [[nodiscard]] bool hasCatalogScene(const atlantis::asset_system::AssetGuid& targetSceneGuid) const;
   [[nodiscard]] atlantis::Result<std::uint64_t, SceneSwitchError> switchToCatalogScene(
       const atlantis::asset_system::AssetGuid& targetSceneGuid);
+
+  // Runtime entity lifecycle, active state, and monotonic generation controls (Spec 0219 R1).
+  [[nodiscard]] std::optional<std::uint64_t> entityGeneration(
+      const atlantis::asset_system::EntityGuid& guid) const noexcept;
+  [[nodiscard]] std::optional<bool> isEntityActive(const atlantis::asset_system::EntityGuid& guid) const noexcept;
+  [[nodiscard]] atlantis::Result<std::monostate, EntityLifecycleError> setEntityActive(
+      const atlantis::asset_system::EntityGuid& guid, bool active, std::uint64_t expectedGeneration = 0);
+  [[nodiscard]] atlantis::Result<std::uint64_t, EntityLifecycleError> spawnEntity(
+      const atlantis::asset_system::EntityGuid& guid, const atlantis::world::Transform& transform,
+      std::optional<atlantis::asset_system::AssetGuid> meshGuid = std::nullopt,
+      std::optional<atlantis::asset_system::AssetGuid> materialGuid = std::nullopt, bool active = true);
+  [[nodiscard]] atlantis::Result<std::monostate, EntityLifecycleError> destroyEntity(
+      const atlantis::asset_system::EntityGuid& guid, std::uint64_t expectedGeneration = 0);
+  [[nodiscard]] std::size_t lastDrawItemCount() const noexcept { return lastDrawItemCount_; }
 
   // Skeletal skinning & scene-node animation controls (Spec 0211 R3).
   [[nodiscard]] std::uint32_t animationClipCount(const atlantis::asset_system::EntityGuid& entityGuid) const noexcept;
@@ -816,6 +842,34 @@ class RuntimeApplication {
   void clearViewportVisibility();
 
   std::uint64_t sceneGeneration_ = 0;
+  struct EntityIdHash {
+    [[nodiscard]] std::size_t operator()(const atlantis::world::ecs::EntityId& id) const noexcept {
+      const std::uint64_t h = (static_cast<std::uint64_t>(id.index()) << 32u) ^ id.generation();
+      return static_cast<std::size_t>(h ^ (h >> 33u));
+    }
+  };
+  struct EntityGuidHash {
+    [[nodiscard]] std::size_t operator()(const atlantis::asset_system::EntityGuid& guid) const noexcept {
+      std::uint64_t h = 14695981039346656037ULL;
+      for (const std::byte b : guid.bytes) h = (h ^ static_cast<std::uint8_t>(b)) * 1099511628211ULL;
+      return static_cast<std::size_t>(h);
+    }
+  };
+  struct EntityLifecycleRecord {
+    atlantis::world::ecs::EntityId entityId{};
+    std::uint64_t generation = 0;
+  };
+  void seedEntityLifecycleState();
+  [[nodiscard]] bool isEntityInactive(atlantis::world::ecs::EntityId entity) const noexcept;
+  [[nodiscard]] bool isEntityGuidInactive(const atlantis::asset_system::EntityGuid& guid) const noexcept;
+  [[nodiscard]] atlantis::Result<std::monostate, EntityLifecycleError> ensureCatalogMeshLoaded(
+      const atlantis::asset_system::AssetGuid& meshGuid);
+  [[nodiscard]] atlantis::Result<std::monostate, EntityLifecycleError> ensureCatalogMaterialLoaded(
+      const atlantis::asset_system::AssetGuid& materialGuid);
+  std::unordered_map<atlantis::asset_system::EntityGuid, EntityLifecycleRecord, EntityGuidHash> entityLifecycle_;
+  std::unordered_set<atlantis::world::ecs::EntityId, EntityIdHash> inactiveEntities_;
+  std::uint64_t nextEntityGeneration_ = 1;
+  std::size_t lastDrawItemCount_ = 0;
   std::optional<atlantis::world::ecs::EntityId> activeCameraEntity_;  // cached for logging only; scene_ is the source of truth
   RuntimeLifecycleTracker lifecycle_;
   RuntimeExitReason lastExitReason_ = RuntimeExitReason::Success;

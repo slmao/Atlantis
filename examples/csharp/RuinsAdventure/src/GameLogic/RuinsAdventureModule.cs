@@ -281,12 +281,15 @@ public sealed class RuinsAdventureModule : IGameModule
         }
         for (int i = 0; i < RuinsAdventureLevel.TotalCrystals; ++i)
         {
-            context.Components.Set(RuinsAdventureLevel.CrystalEntities[i], new AdventureCrystal
+            EntityGuid crystalEntity = RuinsAdventureLevel.CrystalEntities[i];
+            context.Components.Set(crystalEntity, new AdventureCrystal
             {
                 Index = i,
                 Collected = _collected[i] ? (byte)1 : (byte)0,
                 SpinPhase = _spinPhases[i],
             });
+            if (context.World.Exists(crystalEntity))
+                context.Commands.SetActive(crystalEntity, !_collected[i]);
         }
 
         _controller = new CharacterController(spawnPos);
@@ -384,6 +387,7 @@ public sealed class RuinsAdventureModule : IGameModule
                 crystal.Collected = 1;
                 _collected[crystal.Index] = true;
                 context.Components.Set(ev.TriggerEntity, in crystal);
+                context.Commands.SetActive(ev.TriggerEntity, false);
                 progress.CrystalsCollected++;
                 CrystalsCollected = progress.CrystalsCollected;
                 if (_pickupClip.IsValid) context.Audio.PlaySfx(_pickupClip, volume: 0.85f, pitch: 1.0f);
@@ -510,9 +514,10 @@ public sealed class RuinsAdventureModule : IGameModule
 
         for (int i = 0; i < RuinsAdventureLevel.TotalCrystals; ++i)
         {
-            float cy = _collected[i] ? RuinsAdventureLevel.HiddenCrystalY : 0.85f;
-            float cx = _collected[i] ? 0.0f : RuinsAdventureLevel.CrystalX[i];
-            _syncTransforms[3 + i] = new TransformData(new Vector3(cx, cy, 0.0f), new Vector3(0.0f, _spinPhases[i], 0.0f), CrystalScale);
+            _syncTransforms[3 + i] = new TransformData(
+                new Vector3(RuinsAdventureLevel.CrystalX[i], RuinsAdventureLevel.CrystalY, 0.0f),
+                new Vector3(0.0f, _spinPhases[i], 0.0f),
+                CrystalScale);
         }
         context.World.SetTransforms(_syncGuids, _syncTransforms);
     }

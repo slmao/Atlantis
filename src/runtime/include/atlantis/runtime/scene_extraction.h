@@ -469,7 +469,8 @@ struct RenderableExtractionInput {
 
 // Every entity with a Light, in node order -- extractFrameLightingData()'s input.
 [[nodiscard]] std::vector<LightExtractionInput> collectLights(
-    atlantis::world::BakedScene& scene, std::optional<atlantis::world::ecs::EntityId> localShadowLight = {});
+    atlantis::world::BakedScene& scene, std::optional<atlantis::world::ecs::EntityId> localShadowLight = {},
+    const std::function<bool(atlantis::world::ecs::EntityId)>& activeFilter = {});
 
 // Every entity with a Renderable, in node order. One call per frame feeds both
 // the referenced-material list and the DrawItem walk.

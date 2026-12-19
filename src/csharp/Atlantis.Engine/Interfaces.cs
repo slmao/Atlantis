@@ -24,6 +24,13 @@ public interface IWorldView
             throw new ArgumentException("entities and transforms spans must have equal length.");
         for (int i = 0; i < entities.Length; ++i) SetTransform(entities[i], transforms[i]);
     }
+
+    // Backward-compatible generation and active-state queries (Spec 0219 R3).
+    ulong GetGeneration(EntityGuid entity) => Exists(entity) ? 1UL : 0UL;
+    EntityRef GetRef(EntityGuid entity) => new(entity, GetGeneration(entity));
+    bool IsAlive(EntityRef entity) => entity.IsValid && GetGeneration(entity.Guid) == entity.Generation;
+    bool IsActive(EntityGuid entity) => Exists(entity);
+    bool IsActive(EntityRef entity) => IsAlive(entity) && IsActive(entity.Guid);
 }
 
 public interface IInputState
@@ -50,6 +57,7 @@ public interface IInputActions
 public interface IGameContext
 {
     IWorldView World { get; }
+    IEntityCommands Commands { get; }
     IAnimationView Animations { get; }
     IHudView Hud { get; }
     IAudioView Audio { get; }

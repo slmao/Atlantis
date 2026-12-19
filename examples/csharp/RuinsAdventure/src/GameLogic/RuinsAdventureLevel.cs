@@ -9,7 +9,7 @@ public static class RuinsAdventureLevel
 {
     public const string SaveSlotName = "ruins";
     public const int TotalCrystals = 10;
-    public const float HiddenCrystalY = -1000.0f;
+    public const float CrystalY = 0.85f;
     public const float GateClosedY = 1.5f;
     public const float GateOpenY = 4.6f;
     public const float GateOpenDurationSeconds = 0.6f;

@@ -482,6 +482,87 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
             throw new InvalidOperationException($"LoadScene({sceneGuid}) failed ({(NativeResult)rc}): {LastError()}");
     }
 
+    internal ulong GetEntityGeneration(EntityGuid entity)
+    {
+        if (entity.IsNil) return 0UL;
+        var guid = NativeGuid.FromEntity(entity);
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_get_entity_generation(_handle, in guid, out byte alive, out ulong gen);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"GetEntityGeneration({entity}) failed ({(NativeResult)rc}): {LastError()}");
+        return alive != 0 ? gen : 0UL;
+    }
+
+    internal bool IsEntityActive(EntityGuid entity)
+    {
+        if (entity.IsNil) return false;
+        var guid = NativeGuid.FromEntity(entity);
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_get_entity_active(_handle, in guid, out byte active);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc == (int)NativeResult.NotFound) return false;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"IsEntityActive({entity}) failed ({(NativeResult)rc}): {LastError()}");
+        return active != 0;
+    }
+
+    internal bool TrySetEntityActive(EntityGuid entity, bool active, ulong expectedGeneration)
+    {
+        if (entity.IsNil) return false;
+        var guid = NativeGuid.FromEntity(entity);
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_set_entity_active(_handle, in guid, active ? (byte)1 : (byte)0, expectedGeneration);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc == (int)NativeResult.Ok) return true;
+        if (rc == (int)NativeResult.NotFound || rc == (int)NativeResult.Refused) return false;
+        throw new InvalidOperationException($"SetEntityActive({entity}) failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal bool TrySpawnEntity(
+        EntityGuid entity, in TransformData transform, AssetGuid? meshAsset, AssetGuid? materialAsset, bool active)
+    {
+        var desc = new NativeSpawnEntityDesc
+        {
+            StructSize = (uint)sizeof(NativeSpawnEntityDesc),
+            EntityGuid = NativeGuid.FromEntity(entity),
+            Transform = ToNative(in transform),
+            HasMesh = meshAsset.HasValue ? (byte)1 : (byte)0,
+            HasMaterial = materialAsset.HasValue ? (byte)1 : (byte)0,
+            Active = active ? (byte)1 : (byte)0,
+            Reserved = 0,
+            MeshGuid = meshAsset.HasValue ? NativeGuid.FromAsset(meshAsset.Value) : default,
+            MaterialGuid = materialAsset.HasValue ? NativeGuid.FromAsset(materialAsset.Value) : default,
+        };
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_spawn_entity(_handle, in desc, out _);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc == (int)NativeResult.Ok) return true;
+        if (rc == (int)NativeResult.NotFound || rc == (int)NativeResult.Refused)
+        {
+            Log(NativeLogLevel.Warn, $"[Atlantis.GameHost] Spawn({entity}) skipped ({(NativeResult)rc}): {LastError()}");
+            return false;
+        }
+        throw new InvalidOperationException($"SpawnEntity({entity}) failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal bool TryDestroyEntity(EntityGuid entity, ulong expectedGeneration)
+    {
+        if (entity.IsNil) return false;
+        var guid = NativeGuid.FromEntity(entity);
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_destroy_entity(_handle, in guid, expectedGeneration);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc == (int)NativeResult.Ok) return true;
+        if (rc == (int)NativeResult.NotFound || rc == (int)NativeResult.Refused) return false;
+        throw new InvalidOperationException($"DestroyEntity({entity}) failed ({(NativeResult)rc}): {LastError()}");
+    }
+
     public void Dispose()
     {
         if (_handle == nint.Zero) return;
