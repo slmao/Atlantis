@@ -97,6 +97,15 @@ public static class GameHost
             return ExitInitOrConfigError;
         }
 
+        // Load optional scene_components_manifest.json and prepare initial scene components before starting native host (Spec 0218 R3/R4).
+        SceneComponentsManifest? componentsManifest = null;
+        string? componentsRootDir = null;
+        ComponentStore? initialPreparedStore = null;
+        if (!TryLoadAndPrepareInitialComponents(options, err, out componentsManifest, out componentsRootDir, out initialPreparedStore))
+        {
+            return ExitInitOrConfigError;
+        }
+
         var (bridge, createError) = NativeRuntimeBridge.Create(options);
         if (bridge is null)
         {
@@ -123,6 +132,7 @@ public static class GameHost
             : options.SaveDirectory;
         var saves = new FileSaveStore(saveDir);
         var components = new ComponentStore();
+        if (initialPreparedStore is not null) components.SwapFrom(initialPreparedStore);
         var context = new LiveGameContext(bridge, world, animations, hud, audio, scenes, saves, input, actions, components, loop);
         InputReplayWriter? replayWriter = hasRecord ? new InputReplayWriter(options.SceneGuid, loop.FixedDeltaTime) : null;
 
@@ -157,7 +167,8 @@ public static class GameHost
                 input.Update(in initialSnap);
                 module.OnStart(context);
                 bridge.ApplyWorldCommands();
-                ApplyPendingSceneTransitions(module, context, bridge, scenes, hud, components, loop, err, ref exitCode);
+                ApplyPendingSceneTransitions(module, context, bridge, scenes, hud, components, loop,
+                    componentsManifest, componentsRootDir, options.ComponentBinders, err, ref exitCode);
             }
             catch (Exception ex)
             {
@@ -195,7 +206,8 @@ public static class GameHost
 
                     RunFixedTickPhase(module, context, bridge, input, loop, in snap, ref managedTickTicks, err, ref exitCode);
                     if (exitCode == ExitOk && !context.ExitRequested)
-                        ApplyPendingSceneTransitions(module, context, bridge, scenes, hud, components, loop, err, ref exitCode);
+                        ApplyPendingSceneTransitions(module, context, bridge, scenes, hud, components, loop,
+                            componentsManifest, componentsRootDir, options.ComponentBinders, err, ref exitCode);
                     if (exitCode != ExitOk || context.ExitRequested)
                     {
                         bridge.RequestClose();
@@ -204,7 +216,8 @@ public static class GameHost
 
                     RunUpdatePhase(module, context, bridge, loop.FixedDeltaTime, ref managedUpdateTicks, err, ref exitCode);
                     if (exitCode == ExitOk && !context.ExitRequested)
-                        ApplyPendingSceneTransitions(module, context, bridge, scenes, hud, components, loop, err, ref exitCode);
+                        ApplyPendingSceneTransitions(module, context, bridge, scenes, hud, components, loop,
+                            componentsManifest, componentsRootDir, options.ComponentBinders, err, ref exitCode);
                 }
                 else
                 {
@@ -229,7 +242,8 @@ public static class GameHost
                             ref managedTickTicks, err, ref exitCode);
                         if (exitCode == ExitOk && !context.ExitRequested && scenes.HasPendingTransition)
                         {
-                            ApplyPendingSceneTransitions(module, context, bridge, scenes, hud, components, loop, err, ref exitCode);
+                            ApplyPendingSceneTransitions(module, context, bridge, scenes, hud, components, loop,
+                                componentsManifest, componentsRootDir, options.ComponentBinders, err, ref exitCode);
                             break;
                         }
                     }
@@ -244,7 +258,8 @@ public static class GameHost
                     context.SetInterpolationAlpha(alpha);
                     RunUpdatePhase(module, context, bridge, (float)clampedDelta, ref managedUpdateTicks, err, ref exitCode);
                     if (exitCode == ExitOk && !context.ExitRequested)
-                        ApplyPendingSceneTransitions(module, context, bridge, scenes, hud, components, loop, err, ref exitCode);
+                        ApplyPendingSceneTransitions(module, context, bridge, scenes, hud, components, loop,
+                            componentsManifest, componentsRootDir, options.ComponentBinders, err, ref exitCode);
                 }
 
                 if (exitCode != ExitOk || context.ExitRequested)
@@ -427,9 +442,59 @@ public static class GameHost
         }
     }
 
+    private static bool TryLoadAndPrepareInitialComponents(
+        GameHostOptions options,
+        TextWriter err,
+        out SceneComponentsManifest? manifest,
+        out string? rootDir,
+        out ComponentStore? preparedStore)
+    {
+        manifest = null;
+        rootDir = null;
+        preparedStore = null;
+
+        string? manifestPath = options.ComponentsManifestPath;
+        bool explicitPath = !string.IsNullOrWhiteSpace(manifestPath);
+        if (!explicitPath && !string.IsNullOrWhiteSpace(options.CatalogPath))
+        {
+            string? catalogDir = Path.GetDirectoryName(Path.GetFullPath(options.CatalogPath));
+            if (!string.IsNullOrWhiteSpace(catalogDir))
+            {
+                string candidate = Path.Combine(catalogDir, "scene_components_manifest.json");
+                if (File.Exists(candidate)) manifestPath = candidate;
+            }
+        }
+        if (string.IsNullOrWhiteSpace(manifestPath)) return true;
+
+        try
+        {
+            string fullManifest = Path.GetFullPath(manifestPath);
+            manifest = SceneComponents.LoadManifest(fullManifest);
+            string cookedDir = Path.GetDirectoryName(fullManifest)!;
+            rootDir = Path.GetDirectoryName(cookedDir) ?? cookedDir;
+        }
+        catch (Exception ex)
+        {
+            err.WriteLine($"[Atlantis.GameHost] [GSC006] Failed to load scene components manifest '{manifestPath}': {ex.Message}");
+            return false;
+        }
+
+        PreparedSceneComponents prep = SceneComponents.PrepareFromManifest(manifest, rootDir, options.SceneGuid, options.ComponentBinders);
+        if (!prep.IsOk)
+        {
+            foreach (SceneComponentDiagnostic d in prep.Diagnostics)
+                err.WriteLine($"[Atlantis.GameHost] [{d.Code}] {d.Path}{d.Pointer}: {d.Message}");
+            return false;
+        }
+        preparedStore = prep.Store;
+        return true;
+    }
+
     private static void ApplyPendingSceneTransitions(
         IGameModule module, LiveGameContext context, NativeRuntimeBridge bridge, LiveSceneManager scenes,
-        LiveHudView hud, ComponentStore components, FixedStepLoop loop, TextWriter err, ref int exitCode)
+        LiveHudView hud, ComponentStore components, FixedStepLoop loop,
+        SceneComponentsManifest? componentsManifest, string? componentsRootDir,
+        SceneComponentBinderRegistry? componentBinders, TextWriter err, ref int exitCode)
     {
         const int maxChained = 4;
         int count = 0;
@@ -441,14 +506,55 @@ public static class GameHost
                 exitCode = ExitGameplayError;
                 return;
             }
+
+            AssetGuid previous = scenes.CurrentSceneGuid;
+
+            // Step 1: Prepare target components before invoking native scene swap (Spec 0218 R4).
+            ComponentStore preparedStore;
+            if (componentsManifest is not null && componentsRootDir is not null)
+            {
+                PreparedSceneComponents prep = SceneComponents.PrepareFromManifest(
+                    componentsManifest, componentsRootDir, target, componentBinders);
+                if (!prep.IsOk)
+                {
+                    string summary = $"[Atlantis.GameHost] [GSC007] Component preparation failed for transition {previous} -> {target}; keeping current scene.";
+                    err.WriteLine(summary);
+                    NativeRuntimeBridge.Log(NativeLogLevel.Error, summary);
+                    foreach (SceneComponentDiagnostic d in prep.Diagnostics)
+                    {
+                        string detail = $"[Atlantis.GameHost] [{d.Code}] {d.Path}{d.Pointer}: {d.Message}";
+                        err.WriteLine(detail);
+                        NativeRuntimeBridge.Log(NativeLogLevel.Error, detail);
+                    }
+                    continue;
+                }
+                preparedStore = prep.Store!;
+            }
+            else
+            {
+                preparedStore = new ComponentStore();
+            }
+
+            // Step 2: Native transactional scene swap; discard prepared pool on failure so old scene stays intact.
             try
             {
-                AssetGuid previous = scenes.CurrentSceneGuid;
                 bridge.LoadScene(target);
-                scenes.RefreshFromBridge();
-                components.Clear();
-                hud.Clear();
-                loop.ResetAccumulator();
+            }
+            catch (Exception ex)
+            {
+                string msg = $"[Atlantis.GameHost] [GSC007] Native scene swap failed ({previous} -> {target}): {ex.Message}; keeping current scene.";
+                err.WriteLine(msg);
+                NativeRuntimeBridge.Log(NativeLogLevel.Error, msg);
+                continue;
+            }
+
+            // Step 3: O(1) zero-allocation commit, refresh scene view, and invoke gameplay callback.
+            components.SwapFrom(preparedStore);
+            scenes.RefreshFromBridge();
+            hud.Clear();
+            loop.ResetAccumulator();
+            try
+            {
                 var transition = new SceneTransitionInfo(previous, scenes.CurrentSceneGuid, scenes.SceneGeneration, kind);
                 module.OnSceneLoaded(context, transition);
                 bridge.ApplyWorldCommands();

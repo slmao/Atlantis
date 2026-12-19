@@ -57,6 +57,18 @@ file(COPY_FILE "${DEFAULT_ENV_META}" "${DIST_ROOT}/assets/default_environment.ae
 file(COPY_FILE "${GAMEPLAY_DLL}" "${DIST_ROOT}/sdk/dotnet/Atlantis.Gameplay.dll")
 file(COPY_FILE "${ENGINE_DLL}" "${DIST_ROOT}/sdk/dotnet/Atlantis.Engine.dll")
 file(COPY_FILE "${GENERATORS_DLL}" "${DIST_ROOT}/sdk/dotnet/Atlantis.Engine.Generators.dll")
+set(_components_tool_json "null")
+if(DEFINED COMPONENTS_CLI_DLL AND NOT "${COMPONENTS_CLI_DLL}" STREQUAL "" AND EXISTS "${COMPONENTS_CLI_DLL}")
+  get_filename_component(_ccli_dir "${COMPONENTS_CLI_DLL}" DIRECTORY)
+  file(COPY_FILE "${COMPONENTS_CLI_DLL}" "${DIST_ROOT}/sdk/dotnet/Atlantis.ComponentsCli.dll")
+  if(EXISTS "${_ccli_dir}/Atlantis.ComponentsCli.runtimeconfig.json")
+    file(COPY_FILE "${_ccli_dir}/Atlantis.ComponentsCli.runtimeconfig.json" "${DIST_ROOT}/sdk/dotnet/Atlantis.ComponentsCli.runtimeconfig.json")
+  endif()
+  if(EXISTS "${_ccli_dir}/Atlantis.ComponentsCli.deps.json")
+    file(COPY_FILE "${_ccli_dir}/Atlantis.ComponentsCli.deps.json" "${DIST_ROOT}/sdk/dotnet/Atlantis.ComponentsCli.deps.json")
+  endif()
+  set(_components_tool_json "\"sdk/dotnet/Atlantis.ComponentsCli.dll\"")
+endif()
 file(COPY_FILE "${SDK_PROPS}" "${DIST_ROOT}/sdk/dotnet/Atlantis.Sdk.props")
 file(COPY "${TEMPLATE_DIR}" DESTINATION "${DIST_ROOT}/templates")
 
@@ -76,7 +88,8 @@ string(CONCAT _manifest_content "{\n"
   "    \"gltfImporter\": \"bin/atlantis_gltf_importer.exe\",\n"
   "    \"doctor\": \"bin/atlantis_doctor.exe\",\n"
   "    \"projectCli\": \"bin/atlantis_project.exe\",\n"
-  "    \"editor\": ${_editor_json}\n"
+  "    \"editor\": ${_editor_json},\n"
+  "    \"componentsTool\": ${_components_tool_json}\n"
   "  },\n"
   "  \"assets\": {\n"
   "    \"minimalCube\": \"assets/minimal_cube.amesh\",\n"

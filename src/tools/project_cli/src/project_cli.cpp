@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cctype>
 #include <charconv>
+#include <chrono>
 #include <fstream>
 #include <iostream>
 #include <set>
@@ -328,6 +329,174 @@ struct LoadedContext {
 [[nodiscard]] fs::path builtExecutablePath(const LoadedContext& ctx, std::string_view config) {
   const fs::path launcherDir = (ctx.projectRoot / fs::path(ctx.project.gameplay.launcherProject)).parent_path();
   return launcherDir / "bin" / std::string(config) / "net10.0" / (ctx.project.name + ".exe");
+}
+
+[[nodiscard]] fs::path findBuiltGameLogicDll(const fs::path& projectRoot,
+                                             const pm::ProjectManifest& project,
+                                             std::string_view config) {
+  std::error_code ec;
+  const fs::path logicProj = projectRoot / fs::path(project.gameplay.logicProject);
+  const std::string dllName = project.gameplay.logicAssembly + ".dll";
+  const fs::path direct = logicProj.parent_path() / "bin" / std::string(config) / "net10.0" / dllName;
+  if (fs::is_regular_file(direct, ec)) return direct;
+  const fs::path launcherDir = (projectRoot / fs::path(project.gameplay.launcherProject)).parent_path();
+  const fs::path inLauncher = launcherDir / "bin" / std::string(config) / "net10.0" / dllName;
+  if (fs::is_regular_file(inLauncher, ec)) return inLauncher;
+  return {};
+}
+
+[[nodiscard]] fs::path findAnyBuiltGameLogicDll(const fs::path& projectRoot, const pm::ProjectManifest& project) {
+  if (fs::path dbg = findBuiltGameLogicDll(projectRoot, project, "Debug"); !dbg.empty()) return dbg;
+  return findBuiltGameLogicDll(projectRoot, project, "Release");
+}
+
+// Skips redundant dotnet build when only component JSON sidecars changed (Spec 0218 R5 / T12).
+[[nodiscard]] bool isManagedProjectUpToDate(const LoadedContext& ctx, std::string_view config) {
+  std::error_code ec;
+  const fs::path exe = builtExecutablePath(ctx, config);
+  const fs::path logicDll = findBuiltGameLogicDll(ctx.projectRoot, ctx.project, config);
+  if (!fs::is_regular_file(exe, ec) || !fs::is_regular_file(logicDll, ec)) return false;
+
+  const auto exeTime = fs::last_write_time(exe, ec);
+  if (ec) return false;
+  const auto dllTime = fs::last_write_time(logicDll, ec);
+  if (ec) return false;
+  const auto oldestOut = (exeTime < dllTime) ? exeTime : dllTime;
+
+  const auto isNewer = [&](const fs::path& p) -> bool {
+    std::error_code tec;
+    if (!fs::is_regular_file(p, tec)) return false;
+    const auto t = fs::last_write_time(p, tec);
+    return !tec && t > oldestOut;
+  };
+
+  if (isNewer(ctx.projectRoot / "atlantis.project.json")) return false;
+  if (isNewer(ctx.sdkRoot / "sdk" / "dotnet" / "Atlantis.Engine.dll")) return false;
+  if (isNewer(ctx.sdkRoot / "sdk" / "dotnet" / "Atlantis.Engine.Generators.dll")) return false;
+
+  const fs::path srcDir = ctx.projectRoot / "src";
+  if (fs::is_directory(srcDir, ec)) {
+    for (fs::recursive_directory_iterator it(srcDir, ec), end; it != end && !ec; it.increment(ec)) {
+      if (it->is_directory(ec)) {
+        const std::string name = it->path().filename().generic_string();
+        if (name == "bin" || name == "obj") it.disable_recursion_pending();
+        continue;
+      }
+      const std::string ext = it->path().extension().generic_string();
+      if ((ext == ".cs" || ext == ".csproj" || ext == ".props") && isNewer(it->path())) return false;
+    }
+  }
+  return true;
+}
+
+[[nodiscard]] std::string extractJsonArrayField(std::string_view jsonText, std::string_view key) {
+  const std::string needle = "\"" + std::string(key) + "\":[";
+  const std::size_t pos = jsonText.find(needle);
+  if (pos == std::string_view::npos) return "[]";
+  const std::size_t start = pos + needle.size() - 1;
+  int depth = 0;
+  bool inStr = false;
+  bool escape = false;
+  for (std::size_t i = start; i < jsonText.size(); ++i) {
+    const char c = jsonText[i];
+    if (escape) {
+      escape = false;
+      continue;
+    }
+    if (inStr) {
+      if (c == '\\') escape = true;
+      else if (c == '"') inStr = false;
+      continue;
+    }
+    if (c == '"') inStr = true;
+    else if (c == '[') ++depth;
+    else if (c == ']') {
+      if (--depth == 0) return std::string(jsonText.substr(start, i - start + 1));
+    }
+  }
+  return "[]";
+}
+
+struct ComponentCliResult {
+  bool ok = true;
+  std::string diagnosticsArray = "[]";
+  std::string impactsArray = "[]";
+  std::string rawOutput;
+};
+
+[[nodiscard]] atlantis::Result<ComponentCliResult, std::string> runComponentsCliValidate(
+    const fs::path& sdkRoot,
+    const pm::SdkManifest& sdk,
+    const fs::path& projectRoot,
+    const pm::ProjectManifest& project,
+    const std::optional<fs::path>& cookedCatalog,
+    const fs::path& schemaAssembly,
+    const std::optional<fs::path>& stageRoot,
+    const std::optional<fs::path>& manifestOut,
+    const std::optional<std::string>& impactQuery) {
+  using R = atlantis::Result<ComponentCliResult, std::string>;
+  if (!sdk.tools.componentsTool.has_value()) {
+    return R::Ok(ComponentCliResult{});
+  }
+  const fs::path toolDll = sdkRoot / fs::path(*sdk.tools.componentsTool);
+  std::error_code ec;
+  if (!fs::is_regular_file(toolDll, ec)) {
+    return R::Err("SDK componentsTool not found: " + toolDll.generic_string());
+  }
+
+  auto sceneIndices = pm::collectProjectSceneEntityIndices(projectRoot, project, cookedCatalog);
+  if (sceneIndices.isErr()) return R::Err("scene index error: " + sceneIndices.error());
+
+  const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+  const fs::path idxFile = fs::temp_directory_path(ec) / ("atlantis_scene_index_" + std::to_string(stamp) + ".json");
+  if (!writeFileText(idxFile, pm::serializeSceneEntityIndexJson(sceneIndices.value()))) {
+    return R::Err("failed to write temporary scene index: " + idxFile.generic_string());
+  }
+
+  std::vector<std::string> args = {
+      toolDll.generic_string(),
+      "validate",
+      "--project-root", projectRoot.generic_string(),
+      "--scene-index", idxFile.generic_string(),
+      "--json",
+  };
+  if (!schemaAssembly.empty()) {
+    args.push_back("--schema-assembly");
+    args.push_back(schemaAssembly.generic_string());
+  }
+  if (stageRoot.has_value()) {
+    args.push_back("--stage-root");
+    args.push_back(stageRoot->generic_string());
+  }
+  if (manifestOut.has_value()) {
+    args.push_back("--manifest-out");
+    args.push_back(manifestOut->generic_string());
+  }
+  if (impactQuery.has_value()) {
+    args.push_back("--impact");
+    args.push_back(*impactQuery);
+  }
+
+  const auto proc = detail::runChildProcess("dotnet", args, projectRoot, {}, true);
+  fs::remove(idxFile, ec);
+  if (!proc.started) return R::Err("failed to launch Atlantis.ComponentsCli: " + proc.launchError);
+
+  ComponentCliResult res;
+  res.ok = (proc.exitCode == 0);
+  res.rawOutput = proc.output;
+  res.diagnosticsArray = extractJsonArrayField(proc.output, "diagnostics");
+  res.impactsArray = extractJsonArrayField(proc.output, "impacts");
+  return R::Ok(std::move(res));
+}
+
+[[nodiscard]] bool hasProjectComponentSidecars(const fs::path& projectRoot) {
+  std::error_code ec;
+  const fs::path dir = projectRoot / "gameplay" / "scenes";
+  if (!fs::is_directory(dir, ec)) return false;
+  for (const auto& entry : fs::directory_iterator(dir, ec)) {
+    if (entry.is_regular_file(ec)) return true;
+  }
+  return false;
 }
 
 [[nodiscard]] bool hasValidationOrRuntimeError(std::string_view output) noexcept {
@@ -697,10 +866,45 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
       impactView = *command.impactQuery;
     }
 
+    // Validate optional gameplay/scenes/*.components.json sidecars via shared managed validator (Spec 0218 R2).
+    bool componentsHealthy = true;
+    std::optional<std::string> compDiagArr;
+    std::optional<std::string> compImpactArr;
+    std::string compRawOutput;
+    const bool hasSidecars = hasProjectComponentSidecars(projectRoot);
+    auto sdkRootOpt = resolveSdkRoot(command, executablePath);
+    if (sdkRootOpt.isOk()) {
+      auto sdkMan = pm::loadSdkManifest(sdkRootOpt.value() / "sdk_manifest.json");
+      if (sdkMan.isOk() && sdkMan.value().tools.componentsTool.has_value()) {
+        const fs::path logicDll = findAnyBuiltGameLogicDll(projectRoot, projManifest.value());
+        auto compRes = runComponentsCliValidate(sdkRootOpt.value(), sdkMan.value(), projectRoot, projManifest.value(),
+                                                std::nullopt, logicDll, std::nullopt, std::nullopt, command.impactQuery);
+        if (compRes.isErr()) {
+          err << "atlantis_project: component check failed: " << compRes.error() << '\n';
+          return kExitCommandFailed;
+        }
+        componentsHealthy = compRes.value().ok;
+        compDiagArr = compRes.value().diagnosticsArray;
+        compImpactArr = compRes.value().impactsArray;
+        compRawOutput = compRes.value().rawOutput;
+      } else if (hasSidecars) {
+        err << "atlantis_project: SDK componentsTool unavailable for gameplay/scenes validation\n";
+        return kExitCommandFailed;
+      }
+    } else if (hasSidecars) {
+      err << "atlantis_project: gameplay/scenes sidecars found, but SDK could not be resolved (" << sdkRootOpt.error()
+          << ")\n";
+      return kExitCommandFailed;
+    }
+
+    const bool overallHealthy = report.healthy() && componentsHealthy;
     if (command.json) {
-      out << pm::serializeDiagnosticsJson(report, impactView, impactPtr);
+      out << pm::serializeDiagnosticsJson(
+          report, impactView, impactPtr, componentsHealthy,
+          compDiagArr.has_value() ? std::optional<std::string_view>(*compDiagArr) : std::nullopt,
+          compImpactArr.has_value() ? std::optional<std::string_view>(*compImpactArr) : std::nullopt);
     } else {
-      if (report.healthy()) {
+      if (overallHealthy) {
         out << "[OK] '" << report.projectName << "': 0 missing sources, 0 broken references ("
             << report.usages.size() << " reference(s) verified)\n";
       } else {
@@ -713,17 +917,23 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
           if (b.nodeId != 0) out << " node_id=" << b.nodeId << " guid=" << b.nodeGuid;
           out << " field=" << b.field << " target=" << as::toString(b.targetGuid) << " -- " << b.detail << '\n';
         }
+        if (!componentsHealthy) {
+          out << "[ERROR] component-diagnostics: " << (compDiagArr.has_value() ? *compDiagArr : compRawOutput) << '\n';
+        }
       }
       if (command.impactQuery.has_value()) {
-        out << "Impact for '" << *command.impactQuery << "': " << impactMatches.size() << " reference(s)\n";
+        out << "Impact for '" << *command.impactQuery << "': " << impactMatches.size() << " asset reference(s)\n";
         for (const pm::AssetReferenceUsage& u : impactMatches) {
           out << "  - " << u.ownerPath;
           if (u.nodeId != 0) out << " node_id=" << u.nodeId << " guid=" << u.nodeGuid;
           out << " field=" << u.field << " target=" << as::toString(u.targetGuid) << '\n';
         }
+        if (compImpactArr.has_value() && *compImpactArr != "[]") {
+          out << "Component impacts: " << *compImpactArr << '\n';
+        }
       }
     }
-    return report.healthy() ? kExitOk : kExitCommandFailed;
+    return overallHealthy ? kExitOk : kExitCommandFailed;
   }
 
   auto ctxRes = loadSdkAndProject(command, executablePath);
@@ -939,9 +1149,21 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
       err << "atlantis_project: " << cooked.error() << '\n';
       return kExitCommandFailed;
     }
-    auto built = buildManagedProject(ctx, command.config, false, log);
-    if (built.isErr()) {
-      err << "atlantis_project: " << built.error() << '\n';
+    if (!isManagedProjectUpToDate(ctx, command.config)) {
+      auto built = buildManagedProject(ctx, command.config, false, log);
+      if (built.isErr()) {
+        err << "atlantis_project: " << built.error() << '\n';
+        return kExitCommandFailed;
+      }
+    }
+    const fs::path stageRoot = cookedDir.parent_path();
+    const fs::path logicDll = findBuiltGameLogicDll(ctx.projectRoot, ctx.project, command.config);
+    auto compRes = runComponentsCliValidate(ctx.sdkRoot, ctx.sdk, ctx.projectRoot, ctx.project,
+                                            cookedDir / "asset_catalog.txt", logicDll, stageRoot,
+                                            cookedDir / "scene_components_manifest.json", std::nullopt);
+    if (compRes.isErr() || !compRes.value().ok) {
+      err << "atlantis_project: component validation failed: "
+          << (compRes.isErr() ? compRes.error() : compRes.value().diagnosticsArray) << '\n';
       return kExitCommandFailed;
     }
     out << "Built '" << ctx.project.name << "' (" << command.config << ", " << cooked.value() << " asset(s))\n";
@@ -949,17 +1171,31 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
   }
 
   if (command.kind == CommandKind::Run) {
+    const fs::path cookedDir = ctx.projectRoot / fs::path(ctx.project.cookedDir);
     if (!command.skipBuild) {
       std::string log;
-      const fs::path cookedDir = ctx.projectRoot / fs::path(ctx.project.cookedDir);
       auto cooked = cookProjectAssets(ctx, cookedDir, false, log);
       if (cooked.isErr()) {
         err << "atlantis_project: " << cooked.error() << '\n';
         return kExitCommandFailed;
       }
-      auto built = buildManagedProject(ctx, command.config, false, log);
-      if (built.isErr()) {
-        err << "atlantis_project: " << built.error() << '\n';
+      if (!isManagedProjectUpToDate(ctx, command.config)) {
+        auto built = buildManagedProject(ctx, command.config, false, log);
+        if (built.isErr()) {
+          err << "atlantis_project: " << built.error() << '\n';
+          return kExitCommandFailed;
+        }
+      }
+    }
+    if (!command.skipBuild || hasProjectComponentSidecars(ctx.projectRoot)) {
+      const fs::path stageRoot = cookedDir.parent_path();
+      const fs::path logicDll = findBuiltGameLogicDll(ctx.projectRoot, ctx.project, command.config);
+      auto compRes = runComponentsCliValidate(ctx.sdkRoot, ctx.sdk, ctx.projectRoot, ctx.project,
+                                              cookedDir / "asset_catalog.txt", logicDll, stageRoot,
+                                              cookedDir / "scene_components_manifest.json", std::nullopt);
+      if (compRes.isErr() || !compRes.value().ok) {
+        err << "atlantis_project: component validation failed: "
+            << (compRes.isErr() ? compRes.error() : compRes.value().diagnosticsArray) << '\n';
         return kExitCommandFailed;
       }
     }
@@ -1066,14 +1302,30 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
     }
     stages.push_back({"cook", true, std::to_string(cooked.value()) + " asset(s) cooked"});
 
-    // Stage 3: build
+    // Stage 3: build (+ component validation & manifest staging)
     std::string buildLog;
-    auto built = buildManagedProject(ctx, command.config, true, buildLog);
-    if (built.isErr()) {
-      allOk = false;
-      stages.push_back({"build", false, built.error()});
-      emitSummary();
-      return kExitCommandFailed;
+    if (!isManagedProjectUpToDate(ctx, command.config)) {
+      auto built = buildManagedProject(ctx, command.config, true, buildLog);
+      if (built.isErr()) {
+        allOk = false;
+        stages.push_back({"build", false, built.error()});
+        emitSummary();
+        return kExitCommandFailed;
+      }
+    }
+    {
+      const fs::path stageRoot = cookedDir.parent_path();
+      const fs::path logicDll = findBuiltGameLogicDll(ctx.projectRoot, ctx.project, command.config);
+      auto compRes = runComponentsCliValidate(ctx.sdkRoot, ctx.sdk, ctx.projectRoot, ctx.project,
+                                              cookedDir / "asset_catalog.txt", logicDll, stageRoot,
+                                              cookedDir / "scene_components_manifest.json", std::nullopt);
+      if (compRes.isErr() || !compRes.value().ok) {
+        allOk = false;
+        stages.push_back({"components", false,
+                          compRes.isErr() ? compRes.error() : compRes.value().diagnosticsArray});
+        emitSummary();
+        return kExitCommandFailed;
+      }
     }
     stages.push_back({"build", true, "dotnet build (" + command.config + ") succeeded"});
 
@@ -1125,29 +1377,38 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
   }
 
   if (command.kind == CommandKind::Publish) {
-    const fs::path outDir = command.outputDir.empty()
-                                ? (ctx.projectRoot / "dist" / (ctx.project.name + "-win-x64"))
-                                : command.outputDir;
+    fs::path outDir = command.outputDir.empty()
+                          ? (ctx.projectRoot / "dist" / (ctx.project.name + "-win-x64"))
+                          : command.outputDir;
+    outDir = outDir.lexically_normal();
+    if (outDir.filename().empty() && outDir.has_parent_path()) outDir = outDir.parent_path();
     std::error_code ec;
-    fs::remove_all(outDir, ec);
-    fs::create_directories(outDir, ec);
+    const fs::path parentDir = outDir.has_parent_path() ? outDir.parent_path() : fs::current_path(ec);
+    fs::create_directories(parentDir, ec);
+    const fs::path stagingDir = parentDir / (outDir.filename().string() + ".atlantis_staging");
+    const fs::path backupDir = parentDir / (outDir.filename().string() + ".atlantis_backup");
+    fs::remove_all(stagingDir, ec);
+    fs::create_directories(stagingDir, ec);
     if (ec) {
-      err << "atlantis_project: cannot create publish output directory: " << outDir.generic_string() << '\n';
+      err << "atlantis_project: cannot create publish staging directory: " << stagingDir.generic_string() << '\n';
       return kExitCommandFailed;
     }
+    const auto failPublish = [&](const std::string& msg) -> int {
+      std::error_code cec;
+      fs::remove_all(stagingDir, cec);
+      err << "atlantis_project: " << msg << '\n';
+      return kExitCommandFailed;
+    };
 
-    // 1. Cook project assets directly into <out>/cooked/.
+    // 1. Cook project assets directly into <staging>/cooked/.
     std::string log;
-    auto cooked = cookProjectAssets(ctx, outDir / "cooked", false, log);
-    if (cooked.isErr()) {
-      err << "atlantis_project: publish cook failed: " << cooked.error() << '\n';
-      return kExitCommandFailed;
-    }
+    auto cooked = cookProjectAssets(ctx, stagingDir / "cooked", false, log);
+    if (cooked.isErr()) return failPublish("publish cook failed: " + cooked.error());
 
     // 2. Publish managed Launcher + GameLogic + Atlantis.Engine + Atlantis.Gameplay.
     const fs::path launcher = ctx.projectRoot / fs::path(ctx.project.gameplay.launcherProject);
     std::vector<std::string> pubArgs = {"publish", launcher.generic_string(), "-c", command.config, "-o",
-                                        outDir.generic_string(), "--nologo"};
+                                        stagingDir.generic_string(), "--nologo"};
     if (command.selfContained) {
       pubArgs.push_back("-r");
       pubArgs.push_back("win-x64");
@@ -1158,24 +1419,26 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
     }
     const std::vector<std::pair<std::string, std::string>> env = {{"ATLANTIS_SDK_ROOT", ctx.sdkRoot.string()}};
     const auto pubProc = detail::runChildProcess("dotnet", pubArgs, ctx.projectRoot, env, false);
-    if (!pubProc.started || pubProc.exitCode != 0) {
-      err << "atlantis_project: dotnet publish failed\n";
-      return kExitCommandFailed;
+    if (!pubProc.started || pubProc.exitCode != 0) return failPublish("dotnet publish failed");
+
+    // 2b. Validate and stage normalized scene component sidecars + manifest against the exact published assembly (Spec 0218 R5).
+    const std::string logicDllName = ctx.project.gameplay.logicAssembly + ".dll";
+    const fs::path stagedLogicDll = stagingDir / logicDllName;
+    auto compRes = runComponentsCliValidate(
+        ctx.sdkRoot, ctx.sdk, ctx.projectRoot, ctx.project, stagingDir / "cooked" / "asset_catalog.txt",
+        stagedLogicDll, stagingDir, stagingDir / "cooked" / "scene_components_manifest.json", std::nullopt);
+    if (compRes.isErr() || !compRes.value().ok) {
+      return failPublish("component validation failed: " +
+                         (compRes.isErr() ? compRes.error() : compRes.value().diagnosticsArray));
     }
 
     // 3. Stage native C ABI DLL, shaders, fallback assets, and project/package manifests.
     const fs::path capiSrc = ctx.sdkRoot / "bin" / "atlantis_runtime_capi.dll";
-    fs::copy_file(capiSrc, outDir / "atlantis_runtime_capi.dll", fs::copy_options::overwrite_existing, ec);
-    if (ec) {
-      err << "atlantis_project: failed to copy atlantis_runtime_capi.dll from SDK\n";
-      return kExitCommandFailed;
-    }
-    auto shadersCopied = copySdkShadersToPackage(ctx, outDir / "shaders");
-    if (shadersCopied.isErr()) {
-      err << "atlantis_project: " << shadersCopied.error() << '\n';
-      return kExitCommandFailed;
-    }
-    const fs::path dstAssets = outDir / "assets";
+    fs::copy_file(capiSrc, stagingDir / "atlantis_runtime_capi.dll", fs::copy_options::overwrite_existing, ec);
+    if (ec) return failPublish("failed to copy atlantis_runtime_capi.dll from SDK");
+    auto shadersCopied = copySdkShadersToPackage(ctx, stagingDir / "shaders");
+    if (shadersCopied.isErr()) return failPublish(shadersCopied.error());
+    const fs::path dstAssets = stagingDir / "assets";
     fs::create_directories(dstAssets, ec);
     const std::pair<std::string, std::string> assetCopies[] = {
         {ctx.sdk.assets.minimalCube, "minimal_cube.amesh"},
@@ -1185,25 +1448,16 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
     };
     for (const auto& [rel, name] : assetCopies) {
       fs::copy_file(ctx.sdkRoot / fs::path(rel), dstAssets / name, fs::copy_options::overwrite_existing, ec);
-      if (ec) {
-        err << "atlantis_project: failed to copy SDK asset " << rel << '\n';
-        return kExitCommandFailed;
-      }
+      if (ec) return failPublish("failed to copy SDK asset " + rel);
     }
-    fs::copy_file(ctx.projectRoot / "atlantis.project.json", outDir / "atlantis.project.json",
+    fs::copy_file(ctx.projectRoot / "atlantis.project.json", stagingDir / "atlantis.project.json",
                   fs::copy_options::overwrite_existing, ec);
-    if (ec) {
-      err << "atlantis_project: failed to copy atlantis.project.json\n";
-      return kExitCommandFailed;
-    }
+    if (ec) return failPublish("failed to copy atlantis.project.json");
     const fs::path srcAudio = ctx.projectRoot / "assets" / "audio";
     if (fs::is_directory(srcAudio, ec)) {
       fs::copy(srcAudio, dstAssets / "audio",
                fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
-      if (ec) {
-        err << "atlantis_project: failed to copy project assets/audio/\n";
-        return kExitCommandFailed;
-      }
+      if (ec) return failPublish("failed to copy project assets/audio/");
     }
 
     std::ostringstream pkgJson;
@@ -1217,12 +1471,27 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
             << "  \"executable\": \"" << jsonEscape(ctx.project.name) << ".exe\",\n"
             << "  \"entrySceneGuid\": \"" << as::toString(ctx.project.entrySceneGuid) << "\",\n"
             << "  \"catalog\": \"cooked/asset_catalog.txt\",\n"
-            << "  \"shaderManifest\": \"shaders/shader_manifest.json\"\n"
+            << "  \"shaderManifest\": \"shaders/shader_manifest.json\",\n"
+            << "  \"componentsManifest\": \"cooked/scene_components_manifest.json\"\n"
             << "}\n";
-    if (!writeFileText(outDir / "package_manifest.json", pkgJson.str())) {
-      err << "atlantis_project: failed to write package_manifest.json\n";
-      return kExitCommandFailed;
+    if (!writeFileText(stagingDir / "package_manifest.json", pkgJson.str())) {
+      return failPublish("failed to write package_manifest.json");
     }
+
+    // 4. Atomic swap into outDir so failure preserves any prior valid package (Spec 0218 R5 / T15).
+    fs::remove_all(backupDir, ec);
+    const bool hadExisting = fs::exists(outDir, ec);
+    if (hadExisting) {
+      fs::rename(outDir, backupDir, ec);
+      if (ec) return failPublish("failed to move prior package aside: " + ec.message());
+    }
+    fs::rename(stagingDir, outDir, ec);
+    if (ec) {
+      std::error_code rec;
+      if (hadExisting) fs::rename(backupDir, outDir, rec);
+      return failPublish("failed to commit staged package: " + ec.message());
+    }
+    if (hadExisting) fs::remove_all(backupDir, ec);
 
     out << "Published '" << ctx.project.name << "' (" << command.config << ") -> " << outDir.generic_string() << '\n';
     return kExitOk;

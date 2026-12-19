@@ -211,6 +211,51 @@ TEST_CASE("buildCookPlan reads assets and content gltf_import entries and reject
   CHECK(gltfPlan.value()[0].logicalPath == "ruin/pillar.gltf");
 }
 
+TEST_CASE("check fails cleanly if gameplay/scenes sidecars exist without SDK componentsTool", "[project_cli]") {
+  TempDir tmp("check_sidecar_nosdk");
+  const std::string sceneGuid = "21800000-0000-4000-8000-000000000001";
+  const fs::path proj = tmp.path / "SidecarDemo";
+  REQUIRE(writeFile(proj / "atlantis.project.json", R"({
+    "schemaVersion": 1,
+    "name": "SidecarDemo",
+    "engineVersion": "0.1.0",
+    "entryScene": "assets/scenes/main.scene.txt",
+    "entrySceneGuid": ")" + sceneGuid + R"(",
+    "assetsRoot": "assets",
+    "catalogSource": "assets/asset_catalog.txt",
+    "cookedDir": ".atlantis/cooked",
+    "gameplay": {
+      "launcherProject": "src/Launcher/Launcher.csproj",
+      "logicProject": "src/GameLogic/GameLogic.csproj",
+      "logicAssembly": "GameLogic"
+    }
+  })"));
+  REQUIRE(writeFile(proj / "assets/asset_catalog.txt",
+                    "atlantis_asset_catalog_source_version: 1\n"
+                    "entry_count: 1\n"
+                    "asset: guid=" + sceneGuid + " type=scene root=assets path=scenes/main.scene.txt\n"));
+  REQUIRE(writeFile(proj / "assets/scenes/main.scene.txt",
+                    "atlantis_scene_source_version: 7\n"
+                    "node_count: 1\n"
+                    "active_camera: none\n"
+                    "node: node_id=1 guid=21800000-0000-4000-8000-000000000101 parent=none position=0.0 0.0 0.0 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0\n"));
+
+  // Legacy project with no gameplay/scenes/ passes offline check without SDK (T01).
+  pcli::ParsedCommand cmd;
+  cmd.kind = pcli::CommandKind::Check;
+  cmd.projectDir = proj;
+  cmd.json = true;
+  std::ostringstream outOk, errOk;
+  CHECK(pcli::runProjectCli(cmd, {}, outOk, errOk) == pcli::kExitOk);
+  CHECK(outOk.str().find("\"ok\":true") != std::string::npos);
+
+  // Adding a sidecar without resolvable SDK reports missing SDK componentsTool cleanly.
+  REQUIRE(writeFile(proj / "gameplay/scenes" / (sceneGuid + ".components.json"), "{}"));
+  std::ostringstream outFail, errFail;
+  CHECK(pcli::runProjectCli(cmd, {}, outFail, errFail) == pcli::kExitCommandFailed);
+  CHECK(errFail.str().find("gameplay/scenes") != std::string::npos);
+}
+
 TEST_CASE("src/tools/project_cli respects Atlantis Tools module boundaries", "[project_cli][module_boundary]") {
   const fs::path root(ATLANTIS_PROJECT_CLI_SOURCE_DIR);
   const std::vector<std::string_view> allowed = {

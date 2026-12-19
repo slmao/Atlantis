@@ -1434,7 +1434,15 @@ Since
 allocation-free additive startup, frame-time percentile (`p50`/`p95`/`p99`/`max`),
 and peak working set fields, backed by the standalone `examples/csharp/RuinsAdventure/`
 vertical-slice sample and local CTest replay suites (`ruins-adventure-headless`,
-`ruins-adventure-live`).
+`ruins-adventure-live`). Since
+[Spec 0218](../specs/0218-m4-gameplay-component-scene-serialization.md) and
+[ADR 0259](../adr/0259-scene-component-sidecar-and-prepare-commit-binding.md),
+`Atlantis.Engine` owns the pure-managed `atlantis.scene_components/1` sidecar
+parser, canonicalizer, `GSC001`–`GSC007` validator, `atlantis.scene_components_manifest/1`
+codec, and prepare-then-commit `ComponentStore` binding shared by `GameHost`,
+`ReplayRunner`, and the SDK-staged zero-NuGet `Atlantis.ComponentsCli` validator,
+while `Atlantis.Engine.Generators` emits deterministic AOT-safe static binder
+registries (`CreateBinderRegistry()`) with zero C ABI v1.4 changes.
 
 ---
 
@@ -2132,5 +2140,13 @@ leaving non-animated imports byte-identical). Since
 published standalone packages. Since
 [Spec 0215](../specs/0215-m3-runtime-save-load-and-scene-switching.md),
 `atlantis_project run|test` and the `blank_csharp` launcher also accept
-optional `--save-dir <dir>`. `atlantis.exe` (`src/cli/`) stays
-strictly unchanged as the `atlantis.remote/1` machine client.
+optional `--save-dir <dir>`. Since
+[Spec 0218](../specs/0218-m4-gameplay-component-scene-serialization.md) and
+[ADR 0259](../adr/0259-scene-component-sidecar-and-prepare-commit-binding.md),
+`atlantis_project check|build|run|test|publish` exports per-scene entity GUID
+and initial transform indices via `Atlantis::ProjectModel` and delegates
+`gameplay/scenes/<scene-guid>.components.json` validation and canonical manifest
+staging to SDK-staged `Atlantis.ComponentsCli` (`sdk_manifest.json` optional
+`tools.componentsTool`), skipping redundant `dotnet build` when only component
+JSON changes and staging `publish` outputs atomically. `atlantis.exe` (`src/cli/`)
+stays strictly unchanged as the `atlantis.remote/1` machine client.

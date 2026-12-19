@@ -2,11 +2,13 @@
 
 #include <atlantis/asset_system/asset_catalog.h>
 #include <atlantis/asset_system/asset_catalog_source.h>
+#include <atlantis/asset_system/decode_scene.h>
 #include <atlantis/asset_system/material_source.h>
 #include <atlantis/asset_system/scene_source.h>
 
 #include <algorithm>
 #include <fstream>
+#include <locale>
 #include <map>
 #include <set>
 #include <sstream>
@@ -276,12 +278,139 @@ std::vector<AssetReferenceUsage> queryDeletionImpact(
   return impacted;
 }
 
+atlantis::Result<std::vector<SceneEntityIndexEntry>, std::string> collectProjectSceneEntityIndices(
+    const std::filesystem::path& projectRoot,
+    const ProjectManifest& manifest,
+    const std::optional<std::filesystem::path>& cookedCatalogPath) {
+  using R = atlantis::Result<std::vector<SceneEntityIndexEntry>, std::string>;
+  std::error_code ec;
+  const fs::path catalogPath = projectRoot / fs::path(manifest.catalogSource);
+  const auto catalogText = readTextFile(catalogPath);
+  if (!catalogText.has_value()) {
+    return R::Err("cannot read catalog source: " + catalogPath.generic_string());
+  }
+  auto parsedCatalog = as::parseAssetCatalogSource(*catalogText);
+  if (parsedCatalog.isErr()) {
+    return R::Err("failed to parse asset_catalog.txt: " + catalogPath.generic_string());
+  }
+
+  std::map<as::AssetGuid, SceneEntityIndexEntry> byScene;
+  for (const as::CatalogSourceEntry& entry : parsedCatalog.value().entries()) {
+    if (entry.type != as::CatalogAssetType::Scene) continue;
+    const fs::path diskPath = resolveCatalogEntryFile(projectRoot, manifest, entry);
+    if (!fs::is_regular_file(diskPath, ec)) continue;
+    const auto text = readTextFile(diskPath);
+    if (!text.has_value()) continue;
+    auto parsed = as::parseSceneSource(*text);
+    if (parsed.isErr()) continue;
+
+    SceneEntityIndexEntry idx;
+    idx.sceneGuid = entry.guid;
+    idx.entities.reserve(parsed.value().nodes.size());
+    for (const as::ParsedSceneNode& node : parsed.value().nodes) {
+      if (node.entityGuid == as::EntityGuid{}) continue;
+      SceneNodeIndexEntry ne;
+      ne.guid = node.entityGuid;
+      ne.position[0] = node.transform.positionX;
+      ne.position[1] = node.transform.positionY;
+      ne.position[2] = node.transform.positionZ;
+      ne.rotation[0] = node.transform.eulerXRadians;
+      ne.rotation[1] = node.transform.eulerYRadians;
+      ne.rotation[2] = node.transform.eulerZRadians;
+      ne.scale[0] = node.transform.scaleX;
+      ne.scale[1] = node.transform.scaleY;
+      ne.scale[2] = node.transform.scaleZ;
+      idx.entities.push_back(ne);
+    }
+    std::sort(idx.entities.begin(), idx.entities.end(), [](const SceneNodeIndexEntry& a, const SceneNodeIndexEntry& b) {
+      return as::toString(a.guid) < as::toString(b.guid);
+    });
+    byScene[entry.guid] = std::move(idx);
+  }
+
+  // Supplement with any cooked scene artifacts (e.g. glTF-imported scenes) absent from plain .scene.txt entries.
+  const fs::path cookedCatalog = cookedCatalogPath.has_value()
+                                     ? *cookedCatalogPath
+                                     : (projectRoot / fs::path(manifest.cookedDir) / "asset_catalog.txt");
+  if (fs::is_regular_file(cookedCatalog, ec)) {
+    if (const auto cookedText = readTextFile(cookedCatalog)) {
+      if (auto records = as::parseAssetCatalogRecords(*cookedText); records.isOk()) {
+        const fs::path cookedDir = cookedCatalog.parent_path();
+        for (const as::AssetCatalogRecord& rec : records.value()) {
+          if (rec.type != as::CatalogAssetType::Scene || byScene.contains(rec.guid)) continue;
+          const fs::path artPath = cookedDir / fs::path(rec.artifact);
+          const fs::path metaPath = cookedDir / fs::path(rec.metadata);
+          auto decoded = as::decodeScene(artPath.string(), metaPath.string());
+          if (decoded.isErr()) continue;
+          const as::ValidatedSceneData& scene = decoded.value();
+          SceneEntityIndexEntry idx;
+          idx.sceneGuid = rec.guid;
+          idx.entities.reserve(scene.nodeCount());
+          for (std::size_t i = 0; i < scene.nodeCount(); ++i) {
+            const as::ValidatedSceneNode& n = scene.node(i);
+            SceneNodeIndexEntry ne;
+            ne.guid = scene.entityGuid(i);
+            ne.position[0] = n.transform.positionX;
+            ne.position[1] = n.transform.positionY;
+            ne.position[2] = n.transform.positionZ;
+            ne.rotation[0] = n.transform.eulerXRadians;
+            ne.rotation[1] = n.transform.eulerYRadians;
+            ne.rotation[2] = n.transform.eulerZRadians;
+            ne.scale[0] = n.transform.scaleX;
+            ne.scale[1] = n.transform.scaleY;
+            ne.scale[2] = n.transform.scaleZ;
+            idx.entities.push_back(ne);
+          }
+          std::sort(idx.entities.begin(), idx.entities.end(), [](const SceneNodeIndexEntry& a, const SceneNodeIndexEntry& b) {
+            return as::toString(a.guid) < as::toString(b.guid);
+          });
+          byScene[rec.guid] = std::move(idx);
+        }
+      }
+    }
+  }
+
+  std::vector<SceneEntityIndexEntry> result;
+  result.reserve(byScene.size());
+  for (auto& [_, v] : byScene) result.push_back(std::move(v));
+  std::sort(result.begin(), result.end(), [](const SceneEntityIndexEntry& a, const SceneEntityIndexEntry& b) {
+    return as::toString(a.sceneGuid) < as::toString(b.sceneGuid);
+  });
+  return R::Ok(std::move(result));
+}
+
+std::string serializeSceneEntityIndexJson(const std::vector<SceneEntityIndexEntry>& scenes) {
+  std::ostringstream out;
+  out.imbue(std::locale::classic());
+  out.precision(9);
+  out << "{\"scenes\":[";
+  for (std::size_t si = 0; si < scenes.size(); ++si) {
+    if (si > 0) out << ',';
+    const SceneEntityIndexEntry& s = scenes[si];
+    out << "{\"scene\":\"" << as::toString(s.sceneGuid) << "\",\"entities\":[";
+    for (std::size_t ei = 0; ei < s.entities.size(); ++ei) {
+      if (ei > 0) out << ',';
+      const SceneNodeIndexEntry& e = s.entities[ei];
+      out << "{\"guid\":\"" << as::toString(e.guid) << "\",\"position\":[" << e.position[0] << ',' << e.position[1]
+          << ',' << e.position[2] << "],\"rotation\":[" << e.rotation[0] << ',' << e.rotation[1] << ','
+          << e.rotation[2] << "],\"scale\":[" << e.scale[0] << ',' << e.scale[1] << ',' << e.scale[2] << "]}";
+    }
+    out << "]}";
+  }
+  out << "]}\n";
+  return out.str();
+}
+
 std::string serializeDiagnosticsJson(
     const ProjectReferenceReport& report,
     std::optional<std::string_view> impactQuery,
-    const std::vector<AssetReferenceUsage>* impactMatches) {
+    const std::vector<AssetReferenceUsage>* impactMatches,
+    bool componentsHealthy,
+    std::optional<std::string_view> componentDiagnosticsArrayJson,
+    std::optional<std::string_view> componentImpactsArrayJson) {
   std::ostringstream out;
-  out << "{\"schema\":\"" << ProjectReferenceReport::kSchemaId << "\",\"ok\":" << (report.healthy() ? "true" : "false")
+  const bool overallOk = report.healthy() && componentsHealthy;
+  out << "{\"schema\":\"" << ProjectReferenceReport::kSchemaId << "\",\"ok\":" << (overallOk ? "true" : "false")
       << ",\"project\":\"" << jsonEscape(report.projectName) << "\",\"missingSources\":[";
   for (std::size_t i = 0; i < report.missingSources.size(); ++i) {
     if (i > 0) out << ',';
@@ -300,6 +429,9 @@ std::string serializeDiagnosticsJson(
         << "\",\"reason\":\"" << toString(b.reason) << "\",\"detail\":\"" << jsonEscape(b.detail) << "\"}";
   }
   out << "]";
+  if (componentDiagnosticsArrayJson.has_value()) {
+    out << ",\"componentDiagnostics\":" << *componentDiagnosticsArrayJson;
+  }
   if (impactQuery.has_value() && impactMatches != nullptr) {
     out << ",\"impactQuery\":\"" << jsonEscape(*impactQuery) << "\",\"impactedNodes\":[";
     for (std::size_t i = 0; i < impactMatches->size(); ++i) {
@@ -307,6 +439,9 @@ std::string serializeDiagnosticsJson(
       writeUsageJson(out, (*impactMatches)[i]);
     }
     out << "]";
+    if (componentImpactsArrayJson.has_value()) {
+      out << ",\"impactedComponents\":" << *componentImpactsArrayJson;
+    }
   }
   out << "}\n";
   return out.str();

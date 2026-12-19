@@ -30,9 +30,6 @@ public static class RuinsAdventureLevel
     public static readonly EntityGuid HazardTriggerEntity = EntityGuid.Parse("21600000-0000-4000-8000-000000000301");
     public static readonly EntityGuid ExitTriggerEntity = EntityGuid.Parse("21600000-0000-4000-8000-000000000302");
 
-    public static readonly Vector3 CheckpointAPosition = new(-2.5f, 0.0f, 0.0f);
-    public static readonly Vector3 CheckpointBPosition = new(12.8f, 0.0f, 0.0f);
-
     public static readonly EntityGuid[] CrystalEntities =
     {
         EntityGuid.Parse("21600000-0000-4000-8000-000000000201"),

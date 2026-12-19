@@ -124,4 +124,6 @@ public sealed class GameHostOptions
     public string? PlaybackReplayPath { get; set; }
     public string? TimingReportPath { get; set; }
     public string? SaveDirectory { get; set; }
+    public string? ComponentsManifestPath { get; set; }
+    public SceneComponentBinderRegistry? ComponentBinders { get; set; }
 }

@@ -18,6 +18,7 @@ struct SdkToolsPaths {
   std::string gltfImporter;
   std::string doctor;
   std::optional<std::string> editor;
+  std::optional<std::string> componentsTool;
 };
 
 struct SdkAssetsPaths {
