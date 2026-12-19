@@ -75,6 +75,139 @@ public static class GameplaySchemaInspectorModel
 {
     public const string MetadataKey = "Atlantis.GameplaySchema";
     public const string ExpectedSchemaId = "atlantis.gameplay_schema/1";
+    public const string BuiltInBoxColliderTypeName = "Atlantis.Engine.BoxCollider";
+    public const string BuiltInTriggerBoxTypeName = "Atlantis.Engine.TriggerBox";
+
+    public static ulong ComputeTypeId(string fullTypeName)
+    {
+        const ulong offsetBasis = 14695981039346656037UL;
+        const ulong prime = 1099511628211UL;
+        ulong hash = offsetBasis;
+        for (int i = 0; i < fullTypeName.Length; ++i)
+        {
+            hash ^= (byte)fullTypeName[i];
+            hash *= prime;
+        }
+        return hash;
+    }
+
+    // Contract-matched built-in physics component layouts (Spec 0221 R1, Spec 0222 R1, ADR 0262).
+    public static GameplayComponentSchema BuiltInBoxColliderSchema { get; } = CreateBuiltInSchema(
+        BuiltInBoxColliderTypeName,
+        sizeBytes: 32,
+        alignmentBytes: 4,
+        new GameplayFieldSchema[]
+        {
+            new("LocalCenter", "Vector3", 0, 12, 4),
+            new("LocalHalfExtents", "Vector3", 12, 12, 4),
+            new("LayerMask", "UInt32", 24, 4, 4),
+            new("InheritScale", "UInt8", 28, 1, 1),
+            new("InheritRotation", "UInt8", 29, 1, 1),
+            new("Enabled", "UInt8", 30, 1, 1),
+        });
+
+    public static GameplayComponentSchema BuiltInTriggerBoxSchema { get; } = CreateBuiltInSchema(
+        BuiltInTriggerBoxTypeName,
+        sizeBytes: 36,
+        alignmentBytes: 4,
+        new GameplayFieldSchema[]
+        {
+            new("LocalCenter", "Vector3", 0, 12, 4),
+            new("LocalHalfExtents", "Vector3", 12, 12, 4),
+            new("LayerMask", "UInt32", 24, 4, 4),
+            new("TagId", "UInt32", 28, 4, 4),
+            new("InheritScale", "UInt8", 32, 1, 1),
+            new("InheritRotation", "UInt8", 33, 1, 1),
+            new("Enabled", "UInt8", 34, 1, 1),
+        });
+
+    public static IReadOnlyList<GameplayComponentSchema> BuiltInComponents { get; } =
+        new[] { BuiltInBoxColliderSchema, BuiltInTriggerBoxSchema };
+
+    public static bool IsFieldKindPersistable(string kind) =>
+        GameplayComponentsCodec.TryParseKind(kind, out GameplayFieldKind parsed) && parsed != GameplayFieldKind.Struct;
+
+    public static bool IsComponentPersistable(GameplayComponentSchema component) =>
+        component.Fields.Count > 0 && component.Fields.All(f => IsFieldKindPersistable(f.Kind));
+
+    // Merges built-in BoxCollider/TriggerBox layouts with zero-load PE schema so physics components stay authorable (Spec 0222 R1).
+    public static GameplaySchemaSnapshot MergeWithBuiltIns(GameplaySchemaSnapshot snapshot)
+    {
+        if (snapshot.Status is GameplaySchemaStatus.NotAProject or GameplaySchemaStatus.Error) return snapshot;
+
+        var merged = new List<GameplayComponentSchema>();
+        var byName = new Dictionary<string, GameplayComponentSchema>(StringComparer.Ordinal);
+        var byTypeId = new Dictionary<ulong, string>();
+
+        bool TryAdd(GameplayComponentSchema comp, bool allowIdenticalBuiltIn, out string? error)
+        {
+            error = null;
+            if (byName.TryGetValue(comp.Name, out GameplayComponentSchema? existing))
+            {
+                if (allowIdenticalBuiltIn && SchemasMatch(existing, comp)) return true;
+                error = $"Component schema collision on '{comp.Name}'.";
+                return false;
+            }
+            if (byTypeId.TryGetValue(comp.TypeId, out string? prevName))
+            {
+                error = $"Component TypeId collision ({comp.TypeIdHex}) between '{prevName}' and '{comp.Name}'.";
+                return false;
+            }
+            byName[comp.Name] = comp;
+            byTypeId[comp.TypeId] = comp.Name;
+            merged.Add(comp);
+            return true;
+        }
+
+        foreach (GameplayComponentSchema comp in snapshot.Components)
+        {
+            if (!TryAdd(comp, allowIdenticalBuiltIn: false, out string? err))
+                return snapshot with { Status = GameplaySchemaStatus.Error, Components = Array.Empty<GameplayComponentSchema>(), Diagnostic = err };
+        }
+        foreach (GameplayComponentSchema builtIn in BuiltInComponents)
+        {
+            if (!TryAdd(builtIn, allowIdenticalBuiltIn: true, out string? err))
+                return snapshot with { Status = GameplaySchemaStatus.Error, Components = Array.Empty<GameplayComponentSchema>(), Diagnostic = err };
+        }
+
+        merged.Sort(static (a, b) => string.CompareOrdinal(a.Name, b.Name));
+        GameplaySchemaStatus effectiveStatus = snapshot.Status == GameplaySchemaStatus.NoSchemaMetadata
+            ? GameplaySchemaStatus.Loaded
+            : snapshot.Status;
+        string? note = snapshot.Status == GameplaySchemaStatus.AssemblyNotBuilt
+            ? "Built-in physics components available. Build project to author custom [AtlantisComponent] types."
+            : snapshot.Diagnostic;
+        return new GameplaySchemaSnapshot(
+            effectiveStatus,
+            snapshot.AssemblyPath,
+            snapshot.AssemblyTimestampUtc,
+            ExpectedSchemaId,
+            merged,
+            note);
+    }
+
+    private static GameplayComponentSchema CreateBuiltInSchema(
+        string name, int sizeBytes, int alignmentBytes, IReadOnlyList<GameplayFieldSchema> fields)
+    {
+        ulong id = ComputeTypeId(name);
+        return new GameplayComponentSchema(name, $"0x{id:x16}", id, sizeBytes, alignmentBytes, fields);
+    }
+
+    private static bool SchemasMatch(GameplayComponentSchema a, GameplayComponentSchema b)
+    {
+        if (a.TypeId != b.TypeId || a.SizeBytes != b.SizeBytes || a.AlignmentBytes != b.AlignmentBytes ||
+            a.Fields.Count != b.Fields.Count)
+            return false;
+        for (int i = 0; i < a.Fields.Count; ++i)
+        {
+            GameplayFieldSchema fa = a.Fields[i];
+            GameplayFieldSchema fb = b.Fields[i];
+            if (fa.Name != fb.Name || fa.Kind != fb.Kind || fa.OffsetBytes != fb.OffsetBytes ||
+                fa.SizeBytes != fb.SizeBytes || fa.AlignmentBytes != fb.AlignmentBytes)
+                return false;
+        }
+        return true;
+    }
 
     public static bool TryReadRawSchemaFromAssemblyPe(string assemblyPath, out string? schemaJson)
     {

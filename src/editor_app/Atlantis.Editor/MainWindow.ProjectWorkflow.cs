@@ -89,7 +89,8 @@ public sealed partial class MainWindow
         if (_gameplaySchemaPanel is null || _options.ProjectManifest is not { } manifest) return;
         string? dllPath = manifest.ResolveGameplayLogicAssemblyPath();
         GameplaySchemaSnapshot snap = GameplaySchemaInspectorModel.InspectAssembly(dllPath);
-        _gameplaySchemaPanel.Show(snap);
+        _gameplaySchemaPanel.Show(GameplaySchemaInspectorModel.MergeWithBuiltIns(snap));
+        SyncGameplayComponentsSchema(snap);
     }
 
     private Control? BuildProjectIssuesControl(out ToggleButton? toggle)
@@ -262,6 +263,7 @@ public sealed partial class MainWindow
         CloseWorkspaceMenus();
         CancelViewportNavigation();
         bool dirty = _documentState.State?.Dirty == true;
+        bool anyDirty = dirty || IsGameplayComponentsDirty;
         _projectPlaytestSnapshot = new EditStateSnapshot(
             _documentState.State?.Token.DocumentRevision,
             dirty,
@@ -277,8 +279,8 @@ public sealed partial class MainWindow
 
         _projectPlaytestPhase = ProjectPlaytestPhase.Running;
         if (_lastTransportRunning) _worker.Pause();
-        SetPlaytestFeedback(dirty
-            ? "Standalone Playtest running (last saved scene; unsaved edits preserved) · Click Stop to return."
+        SetPlaytestFeedback(anyDirty
+            ? "Standalone Playtest running (last saved scene & components; unsaved edits preserved) · Click Stop to return."
             : "Standalone Playtest running · Click Stop to return to Edit state.");
         UpdatePlaytestControls();
 

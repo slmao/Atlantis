@@ -62,6 +62,8 @@ public static partial class Program
             return RunExternalCatalog0194E2E(extRuntime, extCatalog, extGuid, extCatalogSource, extAssetsRoot);
         if (args is ["--project-workflow-0210-e2e", var sdkRoot0210])
             return RunProjectWorkflow0210E2E(sdkRoot0210);
+        if (args is ["--gameplay-components-0222-e2e", var repo0222, var sdkRoot0222])
+            return RunGameplayComponents0222E2E(repo0222, sdkRoot0222);
         string? repo = null, runtime = null, cli = null, scene = "integrated_showcase_demo";
         bool integration = false, acceptance = false, sceneObjectUi = false, dropApplyReply = false, guideCaptures = false;
         bool hierarchyFilterRace = false, postProcessingRace = false, postProcessingLegacy = false;
@@ -233,6 +235,7 @@ public static partial class Program
             RenderDocLocatorChecks();
             DynamicCatalogCliChecks();
             ProjectWorkflowChecks(repo);
+            GameplayComponentsAuthoringChecks(repo);
             AssetBrowserChecks();
             MeshThumbnailChecks();
             AssetReferencePickerChecks();

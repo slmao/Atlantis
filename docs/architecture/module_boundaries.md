@@ -1569,10 +1569,20 @@ import/reimport, and reference checks off the UI thread), inspects
 `PEReader`/`MetadataReader` inside `Atlantis.Editor.Model` without referencing
 `Atlantis.Engine` or loading user DLLs, and routes `--project` Play/Stop to an
 isolated `atlantis_project run` child process tree with verified
-`EditStateSnapshot` restoration. See
+`EditStateSnapshot` restoration. Since
+[Spec 0222](../specs/0222-m4-editor-inspector-component-authoring.md)
+([ADR 0263](../adr/0263-editor-gameplay-component-sidecar-editing-and-undo.md)),
+`Atlantis.Editor.Model` also merges built-in `BoxCollider`/`TriggerBox`
+schemas with the PE reader, edits/validates/atomically saves per-scene
+`atlantis.scene_components/1` sidecars with read-only malformed/future-file
+protection, and coordinates local component undo with remote `EditHistory` via
+`CombinedUndoRouter`, while `Atlantis.Editor` renders the `--project`
+Inspector **"Gameplay Components"** section with unified `Ctrl+S`/dirty/leave
+safety (zero C++, protocol, `Atlantis.Engine`, or NuGet changes). See
 [ADR-0202](../adr/0202-editor-owned-scene-handoff.md),
-[ADR-0235](../adr/0235-runtime-dynamic-catalog-and-scene-loading.md), and
-[ADR 0251](../adr/0251-editor-project-workflow-zero-load-schema-and-isolated-playtest.md).
+[ADR-0235](../adr/0235-runtime-dynamic-catalog-and-scene-loading.md),
+[ADR 0251](../adr/0251-editor-project-workflow-zero-load-schema-and-isolated-playtest.md), and
+[ADR 0263](../adr/0263-editor-gameplay-component-sidecar-editing-and-undo.md).
 
 
 ## Atlantis MCP

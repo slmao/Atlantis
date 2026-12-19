@@ -808,8 +808,8 @@ public sealed partial class MainWindow : Window
         _prefabName.TextChanged += (_, _) => UpdateSavePrefab();
         _savePrefab.Click += (_, _) => SaveSelectedPrefab();
         ToolTip.SetShowOnDisabled(_duplicate, true);
-        _undo.Click += (_, _) => _worker?.Undo();
-        _redo.Click += (_, _) => _worker?.Redo();
+        _undo.Click += (_, _) => ExecuteWorkspaceUndo();
+        _redo.Click += (_, _) => ExecuteWorkspaceRedo();
         _save.Click += (_, _) => SaveWorkspaceDocument();
         _reopen.AddHandler(PointerPressedEvent, (_, _) => _leaveArmed = true, RoutingStrategies.Tunnel);
         _reopen.AddHandler(PointerReleasedEvent, (_, _) => Dispatcher.UIThread.Post(() => _leaveArmed = false),

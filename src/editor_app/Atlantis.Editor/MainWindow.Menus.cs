@@ -107,9 +107,9 @@ public sealed partial class MainWindow
 
         var edit = MenuBody();
         var undoItem = AddMenuAction(edit, "Undo", () => _undo.IsEffectivelyEnabled,
-            () => { _undo.Focus(); _worker?.Undo(); }, source: _undo, icon: EditorVisuals.Undo, shortcut: "Ctrl+Z");
+            () => { _undo.Focus(); ExecuteWorkspaceUndo(); }, source: _undo, icon: EditorVisuals.Undo, shortcut: "Ctrl+Z");
         var redoItem = AddMenuAction(edit, "Redo", () => _redo.IsEffectivelyEnabled,
-            () => { _redo.Focus(); _worker?.Redo(); }, source: _redo, icon: EditorVisuals.Redo, shortcut: "Ctrl+Y");
+            () => { _redo.Focus(); ExecuteWorkspaceRedo(); }, source: _redo, icon: EditorVisuals.Redo, shortcut: "Ctrl+Y");
         ToolTip.SetTip(undoItem, "Ctrl+Z");
         ToolTip.SetTip(redoItem, "Ctrl+Y / Ctrl+Shift+Z");
         edit.Children.Add(new Separator());
@@ -342,7 +342,9 @@ public sealed partial class MainWindow
     private void SaveWorkspaceDocument()
     {
         SettleInspectorBlur();
-        _worker?.Save();
+        if (!TrySaveGameplayComponentsIfDirty(out _)) return;
+        if (!HasStandaloneProject || _documentState.State?.Dirty == true || _gameplayComponentsSession is null)
+            _worker?.Save();
     }
 
     private static void StyleMenuItem(Button item)
