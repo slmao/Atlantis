@@ -181,9 +181,9 @@ TEST_CASE("scene semantic types: CameraBloom", "[asset_system][schema][scene]") 
 TEST_CASE("scene semantic types: Camera", "[asset_system][schema][scene]") {
   [[maybe_unused]] const auto& [fovYRadians, nearZ, farZ, exposureCompensationEv, fog, bloom, shadowGrade, ambientOcclusion,
                                 temporalAntialiasing, screenSpaceDiffuseGi, lookLutAsset, lookLutStrength, depthOfField,
-                                cameraLens] = Camera{};
+                                cameraLens, ambientOcclusionParams] = Camera{};
   const TypeDescriptor& type = requireType("asset_system::scene::Camera");
-  CHECK(type.fields.size() == 14);
+  CHECK(type.fields.size() == 15);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, fovYRadians), kData);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, nearZ), kData);
   expectField(type, ATLANTIS_SCHEMA_PROBE(Camera, farZ), kData);
@@ -205,7 +205,7 @@ TEST_CASE("scene semantic types: Camera", "[asset_system][schema][scene]") {
   CHECK(depthOfField.focusDistance == 6.0f);
   CHECK(depthOfField.farTransition == 0.15f);
   CHECK(depthOfField.farBlurRadius == 1.32f);
-  const auto& lensField = type.fields.back();
+  const auto& lensField = type.fields[13];
   CHECK(lensField.name == "lens");
   CHECK(lensField.type == atlantis::schema::typeId("asset_system::scene::CameraLens"));
   CHECK(cameraLens.vignetteIntensity == 0.0f);
@@ -213,6 +213,12 @@ TEST_CASE("scene semantic types: Camera", "[asset_system][schema][scene]") {
   CHECK(cameraLens.vignetteRoundness == 1.0f);
   CHECK(cameraLens.vignetteRounded == VignetteRoundedSwitch::Off);
   CHECK(cameraLens.chromaticAberrationIntensity == 0.0f);
+  const auto& aoParamsField = type.fields.back();
+  CHECK(aoParamsField.name == "ambientOcclusionParams");
+  CHECK(aoParamsField.type == atlantis::schema::typeId("asset_system::scene::CameraAmbientOcclusion"));
+  CHECK(ambientOcclusionParams.intensity == 1.0f);
+  CHECK(ambientOcclusionParams.radius == 2.5f);
+  CHECK(ambientOcclusionParams.maxRadiusPixels == 80.0f);
 }
 
 TEST_CASE("scene semantic types: Light and LightKind", "[asset_system][schema][scene]") {
@@ -257,7 +263,7 @@ TEST_CASE("scene semantic types: descriptor versions", "[asset_system][schema][s
         "asset_system::scene::CameraBloom", "asset_system::scene::Renderable", "asset_system::scene::Light",
         "asset_system::scene::LightKind"}) {
     INFO(name);
-    CHECK(requireType(name).schemaVersion == (name == "asset_system::scene::Camera" ? 6U :
+    CHECK(requireType(name).schemaVersion == (name == "asset_system::scene::Camera" ? 7U :
         name == "asset_system::scene::Light" ? 4U : name == "asset_system::scene::Renderable" ? 2U : 1U));
   }
 }

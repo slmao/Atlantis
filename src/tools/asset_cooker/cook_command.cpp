@@ -537,7 +537,11 @@ constexpr std::uint32_t kOcclusionMaterialSourceSchema = 12;
   const bool cameraLens = std::ranges::any_of(parsed.value().nodes, [](const auto& node) {
     return node.camera && !node.camera->lens.isDefault();
   });
-  const auto sourceSchema = cameraLens ? kSceneLensSourceVersion
+  const bool ambientOcclusionParams = std::ranges::any_of(parsed.value().nodes, [](const auto& node) {
+    return node.camera && !node.camera->ambientOcclusionParams.isDefault();
+  });
+  const auto sourceSchema = ambientOcclusionParams ? kSceneAmbientOcclusionParamsSourceVersion
+                          : cameraLens ? kSceneLensSourceVersion
                           : shadowPcf ? kSceneShadowPcfSourceVersion
                           : parsed.value().blackSkyBackground ? kSceneBlackSkySourceVersion
                           : shadowCoverage ? kSceneShadowCoverageSourceVersion
@@ -548,7 +552,7 @@ constexpr std::uint32_t kOcclusionMaterialSourceSchema = 12;
       : shadowGrade ? kSceneShadowGradeSourceVersion : planarReflection ? kScenePlanarReflectionSourceVersion : localShadow ? kSceneLocalShadowSourceVersion
       : (environment ? kSceneEnvironmentSourceVersion : kSceneSourceSchema);
   if (!writeCookFragment(request, CatalogAssetType::Scene, *guid, artifactPath, metadataPath,
-                         sceneArtifactSchema(environment.has_value(), localShadow, planarReflection, shadowGrade, shadowDepthOffset, ambientOcclusion, temporalAntialiasing, screenSpaceDiffuseGi, lookLut, depthOfField, shadowCoverage, parsed.value().blackSkyBackground, shadowPcf, cameraLens),
+                         sceneArtifactSchema(environment.has_value(), localShadow, planarReflection, shadowGrade, shadowDepthOffset, ambientOcclusion, temporalAntialiasing, screenSpaceDiffuseGi, lookLut, depthOfField, shadowCoverage, parsed.value().blackSkyBackground, shadowPcf, cameraLens, ambientOcclusionParams),
                          sourceSchema,
                          sceneDependencies(parsed.value()))) {
     return 1;

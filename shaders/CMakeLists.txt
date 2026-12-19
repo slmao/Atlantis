@@ -377,7 +377,7 @@ atlantis_declare_base_shader(
 atlantis_declare_base_shader(
   ID ambient_occlusion/ao NAME ambient_occlusion SUBDIR ambient_occlusion
   SOURCE "${_atlantis_shader_src_root}/ambient_occlusion/ambient_occlusion.slang"
-  UNIFORM_STAGES none SAMPLER_COUNT 1 VERTEX_PUSH_BYTES 32 FRAGMENT_PUSH_BYTES 32
+  UNIFORM_STAGES none SAMPLER_COUNT 1 VERTEX_PUSH_BYTES 48 FRAGMENT_PUSH_BYTES 48
   GROUPS core runtime
 )
 
@@ -385,7 +385,7 @@ atlantis_declare_fragment_variant(
   ID ambient_occlusion/resolve NAME ambient_occlusion_resolve SUBDIR ambient_occlusion
   SOURCE "${_atlantis_shader_src_root}/ambient_occlusion/ambient_occlusion_resolve.slang"
   VERTEX_ID ambient_occlusion/ao
-  UNIFORM_STAGES none SAMPLER_COUNT 2 FRAGMENT_PUSH_BYTES 32
+  UNIFORM_STAGES none SAMPLER_COUNT 2 FRAGMENT_PUSH_BYTES 48
   SOURCE_DEPENDENCY "${_atlantis_shader_src_root}/ambient_occlusion/ambient_occlusion.slang"
   GROUPS core runtime
 )
@@ -409,7 +409,7 @@ atlantis_declare_fragment_variant(
   ID depth_of_field NAME depth_of_field SUBDIR depth_of_field
   SOURCE "${_atlantis_shader_src_root}/depth_of_field/depth_of_field.slang"
   VERTEX_ID ambient_occlusion/ao
-  UNIFORM_STAGES none SAMPLER_COUNT 2 FRAGMENT_PUSH_BYTES 32
+  UNIFORM_STAGES none SAMPLER_COUNT 2 FRAGMENT_PUSH_BYTES 48
   GROUPS core runtime
 )
 
@@ -661,7 +661,7 @@ foreach(spec IN LISTS _atlantis_pbr_variants)
     atlantis_declare_fragment_variant(
       ID "ao/${stem}" NAME "ao_${stem}" SUBDIR ambient_occlusion
       SOURCE "${src_path}" VERTEX_ID "${v_id}"
-      DEFINES ${base_defines} ATLANTIS_SCREEN_AO=1 ATLANTIS_SCREEN_AO_STRENGTH=0.88
+      DEFINES ${base_defines} ATLANTIS_SCREEN_AO=1 ATLANTIS_SCREEN_AO_STRENGTH=1.0
       UNIFORM_STAGES vertex+fragment SAMPLER_COUNT ${samplers_plus1} FRAGMENT_PUSH_BYTES 112
       SOURCE_DEPENDENCY "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}"
       GROUPS core runtime
@@ -669,7 +669,7 @@ foreach(spec IN LISTS _atlantis_pbr_variants)
     atlantis_declare_fragment_variant(
       ID "ssgi/ao/${stem}" NAME "ssgi_ao_${stem}" SUBDIR screen_space_diffuse_gi
       SOURCE "${src_path}" VERTEX_ID "${v_id}"
-      DEFINES ${base_defines} ATLANTIS_SSGI=1 ATLANTIS_SCREEN_AO=1 ATLANTIS_SCREEN_AO_STRENGTH=0.88
+      DEFINES ${base_defines} ATLANTIS_SSGI=1 ATLANTIS_SCREEN_AO=1 ATLANTIS_SCREEN_AO_STRENGTH=1.0
       UNIFORM_STAGES vertex+fragment SAMPLER_COUNT ${samplers_plus1} FRAGMENT_PUSH_BYTES 112
       SOURCE_DEPENDENCY "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}"
       GROUPS core runtime
@@ -679,7 +679,7 @@ foreach(spec IN LISTS _atlantis_pbr_variants)
       atlantis_declare_fragment_variant(
         ID "ao/local_shadow/${stem}" NAME "ao_local_shadow_${stem}" SUBDIR ambient_occlusion
         SOURCE "${src_path}" VERTEX_ID "${v_id}"
-        DEFINES ${base_defines} ATLANTIS_SCREEN_AO=1 ATLANTIS_SCREEN_AO_STRENGTH=0.88 ATLANTIS_LOCAL_SHADOW=1
+        DEFINES ${base_defines} ATLANTIS_SCREEN_AO=1 ATLANTIS_SCREEN_AO_STRENGTH=1.0 ATLANTIS_LOCAL_SHADOW=1
         UNIFORM_STAGES vertex+fragment SAMPLER_COUNT ${samplers_plus2} FRAGMENT_PUSH_BYTES 112
         SOURCE_DEPENDENCY "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}" "${_atlantis_common_ls}"
         GROUPS core runtime
@@ -687,7 +687,7 @@ foreach(spec IN LISTS _atlantis_pbr_variants)
       atlantis_declare_fragment_variant(
         ID "ssgi/ao/local_shadow/${stem}" NAME "ssgi_ao_local_shadow_${stem}" SUBDIR screen_space_diffuse_gi
         SOURCE "${src_path}" VERTEX_ID "${v_id}"
-        DEFINES ${base_defines} ATLANTIS_SSGI=1 ATLANTIS_SCREEN_AO=1 ATLANTIS_SCREEN_AO_STRENGTH=0.88 ATLANTIS_LOCAL_SHADOW=1
+        DEFINES ${base_defines} ATLANTIS_SSGI=1 ATLANTIS_SCREEN_AO=1 ATLANTIS_SCREEN_AO_STRENGTH=1.0 ATLANTIS_LOCAL_SHADOW=1
         UNIFORM_STAGES vertex+fragment SAMPLER_COUNT ${samplers_plus2} FRAGMENT_PUSH_BYTES 112
         SOURCE_DEPENDENCY "${_atlantis_common_directional}" "${_atlantis_common_pbr}" "${_atlantis_common_gi}" "${_atlantis_common_ls}"
         GROUPS core runtime
@@ -804,7 +804,7 @@ if(WIN32)
       SOURCE "${_deferred_src}/resolve.slang"
       VERTEX_ID ambient_occlusion/ao
       DEFINES "PROBE_ENVIRONMENT=${has_env}" "PROBE_LOCAL_SHADOW=${has_ls}" "PROBE_SCREEN_AO=${has_ao}"
-              ATLANTIS_SCREEN_AO_STRENGTH=0.88
+              ATLANTIS_SCREEN_AO_STRENGTH=1.0
       UNIFORM_STAGES fragment SAMPLER_COUNT ${sampled} FRAGMENT_PUSH_BYTES 80
       SOURCE_DEPENDENCY ${_deferred_resolve_deps}
       GROUPS windows_deferred runtime
@@ -825,7 +825,7 @@ if(WIN32)
     ID deferred/ssgi_trace NAME deferred_ssgi_trace SUBDIR deferred_opaque_probe
     SOURCE "${_gi_src}/ssgi_trace.slang"
     VERTEX_ID ambient_occlusion/ao
-    DEFINES ATLANTIS_DEFERRED_SSGI=1 DEFERRED_SSGI_AO=0 ATLANTIS_SCREEN_AO_STRENGTH=0.88
+    DEFINES ATLANTIS_DEFERRED_SSGI=1 DEFERRED_SSGI_AO=0 ATLANTIS_SCREEN_AO_STRENGTH=1.0
     UNIFORM_STAGES fragment SAMPLER_COUNT 4 FRAGMENT_PUSH_BYTES 48
     SOURCE_DEPENDENCY ${_deferred_ssgi_deps}
     GROUPS windows_deferred runtime
@@ -834,7 +834,7 @@ if(WIN32)
     ID deferred/ssgi_compose NAME deferred_ssgi_compose SUBDIR deferred_opaque_probe
     SOURCE "${_gi_src}/ssgi_compose.slang"
     VERTEX_ID ambient_occlusion/ao
-    DEFINES ATLANTIS_DEFERRED_SSGI=1 DEFERRED_SSGI_AO=0 ATLANTIS_SCREEN_AO_STRENGTH=0.88
+    DEFINES ATLANTIS_DEFERRED_SSGI=1 DEFERRED_SSGI_AO=0 ATLANTIS_SCREEN_AO_STRENGTH=1.0
     UNIFORM_STAGES fragment SAMPLER_COUNT 7 FRAGMENT_PUSH_BYTES 48
     SOURCE_DEPENDENCY ${_deferred_ssgi_deps}
     GROUPS windows_deferred runtime
@@ -843,7 +843,7 @@ if(WIN32)
     ID deferred/ssgi_compose_ao NAME deferred_ssgi_compose_ao SUBDIR deferred_opaque_probe
     SOURCE "${_gi_src}/ssgi_compose.slang"
     VERTEX_ID ambient_occlusion/ao
-    DEFINES ATLANTIS_DEFERRED_SSGI=1 DEFERRED_SSGI_AO=1 ATLANTIS_SCREEN_AO_STRENGTH=0.88
+    DEFINES ATLANTIS_DEFERRED_SSGI=1 DEFERRED_SSGI_AO=1 ATLANTIS_SCREEN_AO_STRENGTH=1.0
     UNIFORM_STAGES fragment SAMPLER_COUNT 8 FRAGMENT_PUSH_BYTES 48
     SOURCE_DEPENDENCY ${_deferred_ssgi_deps}
     GROUPS windows_deferred runtime

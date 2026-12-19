@@ -412,7 +412,7 @@ void logDiagnostics(const std::string& toolLabel, const std::string& diagnostics
     expected = {PushConstantRange{.offsetBytes = 0, .sizeBytes = 48, .stage = ShaderStage::Vertex}};
   } else if (expectedContract == "ambient_occlusion" || expectedContract == "ambient_occlusion_resolve" ||
              expectedContract == "depth_of_field") {
-    expected = {PushConstantRange{.offsetBytes = 0, .sizeBytes = 32, .stage = ShaderStage::Vertex}};
+    expected = {PushConstantRange{.offsetBytes = 0, .sizeBytes = 48, .stage = ShaderStage::Vertex}};
   } else if (expectedContract == "editor-ui") {
     // Plan 0056 P5: renderer::UiOverlayPushConstants (ui_overlay.cpp), 16 bytes.
     expected = {PushConstantRange{.offsetBytes = 0, .sizeBytes = 16, .stage = ShaderStage::Vertex}};
@@ -765,7 +765,7 @@ int compileAndValidate(const CompileAndValidateRequest& request) {
     } else if (validationOk &&
                (layoutContract == "ambient_occlusion" || layoutContract == "ambient_occlusion_resolve" ||
                 layoutContract == "depth_of_field")) {
-      validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 32);
+      validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 48);
     } else if (validationOk && (layoutContract == "look_lut" || layoutContract == "shadow_look_lut")) {
       validationOk =
           validatePushConstantsForFragmentStage(fragmentResult->metadata, layoutContract == "look_lut" ? 36 : 48);

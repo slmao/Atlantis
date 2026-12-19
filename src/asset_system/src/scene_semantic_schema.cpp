@@ -24,6 +24,7 @@ constexpr std::string_view kCamera = "asset_system::scene::Camera";
 constexpr std::string_view kCameraFog = "asset_system::scene::CameraFog";
 constexpr std::string_view kDepthOfField = "asset_system::scene::CameraDepthOfField";
 constexpr std::string_view kCameraLens = "asset_system::scene::CameraLens";
+constexpr std::string_view kCameraAmbientOcclusion = "asset_system::scene::CameraAmbientOcclusion";
 constexpr std::string_view kShadowGrade = "asset_system::scene::CameraShadowGrade";
 constexpr std::string_view kCameraBloom = "asset_system::scene::CameraBloom";
 constexpr std::string_view kRenderable = "asset_system::scene::Renderable";
@@ -85,6 +86,9 @@ constexpr std::array kDomains{
     closed(kCameraLens, "vignetteRoundness", 0.0f, 1.0f),
     of(kCameraLens, "vignetteRounded", DomainKind::Enumerated),
     closed(kCameraLens, "chromaticAberrationIntensity", 0.0f, 1.0f),
+    closed(kCameraAmbientOcclusion, "intensity", 0.0f, 4.0f),
+    closed(kCameraAmbientOcclusion, "radius", 0.25f, 16.0f),
+    closed(kCameraAmbientOcclusion, "maxRadiusPixels", 16.0f, 256.0f),
     of(kShadowGrade, "mode", DomainKind::Enumerated),
     closed(kShadowGrade, "strength", 0.0f, 1.0f),
     closed(kShadowGrade, "lower", 0.0f, 1.0f),

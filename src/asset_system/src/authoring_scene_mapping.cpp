@@ -52,6 +52,8 @@ namespace {
   out.lens = {c.lens.vignetteIntensity, c.lens.vignetteSmoothness, c.lens.vignetteRoundness,
               c.lens.vignetteRounded ? VignetteRoundedSwitch::On : VignetteRoundedSwitch::Off,
               c.lens.chromaticAberrationIntensity};
+  out.ambientOcclusionParams = {c.ambientOcclusionParams.intensity, c.ambientOcclusionParams.radius,
+                                c.ambientOcclusionParams.maxRadiusPixels};
   out.shadowGrade = {c.shadowGrade.enabled ? ShadowGradeSwitch::On : ShadowGradeSwitch::Off,
                      c.shadowGrade.strength, c.shadowGrade.lower, c.shadowGrade.upper};
   return out;
@@ -82,6 +84,8 @@ namespace {
   out.lens = {c.lens.vignetteIntensity, c.lens.vignetteSmoothness, c.lens.vignetteRoundness,
               c.lens.vignetteRounded == VignetteRoundedSwitch::On,
               c.lens.chromaticAberrationIntensity};
+  out.ambientOcclusionParams = {c.ambientOcclusionParams.intensity, c.ambientOcclusionParams.radius,
+                                c.ambientOcclusionParams.maxRadiusPixels};
   out.shadowGrade = {c.shadowGrade.mode == ShadowGradeSwitch::On,
                      c.shadowGrade.strength, c.shadowGrade.lower, c.shadowGrade.upper};
   return out;

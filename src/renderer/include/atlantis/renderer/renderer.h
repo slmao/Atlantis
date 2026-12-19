@@ -56,6 +56,15 @@ struct AmbientOcclusionConstants {
 };
 static_assert(sizeof(AmbientOcclusionConstants) == 32);
 
+struct AmbientOcclusionPassConstants {
+  AmbientOcclusionConstants base;
+  float worldRadius = 2.5f;
+  float intensity = 1.0f;
+  float maxRadiusPixels = 80.0f;
+  float padding = 0.0f;
+};
+static_assert(sizeof(AmbientOcclusionPassConstants) == 48);
+
 struct AmbientOcclusionInput {
   // A null filtered depth selects the frame's sampleable main depth.
   rhi::ShadowMap* depth;
@@ -65,7 +74,7 @@ struct AmbientOcclusionInput {
   rhi::Pipeline& evaluate;
   rhi::Pipeline& resolve;
   rhi::Sampler& sampler;
-  AmbientOcclusionConstants constants;
+  AmbientOcclusionPassConstants constants;
   std::span<const AmbientOcclusionReceiver> receivers;
   std::span<const std::uint32_t> depthCasters;
 };
@@ -119,8 +128,9 @@ struct DepthOfFieldConstants {
   float inverseFarTransition;
   float farBlurRadius;
   float unused = 0.0f;
+  std::array<float, 4> padding{};
 };
-static_assert(sizeof(DepthOfFieldConstants) == 32);
+static_assert(sizeof(DepthOfFieldConstants) == 48);
 
 // Borrowed for one frame. The optional continuation is used when TAA does
 // not already supply late Blend storage. Main depth must be sampleable.

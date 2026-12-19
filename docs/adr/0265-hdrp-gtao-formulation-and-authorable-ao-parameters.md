@@ -1,9 +1,9 @@
 # ADR 0265: HDRP-Aligned GTAO Formulation and Authorable Camera AO Parameters
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-19
 - **Deciders:** slmao
-- **Acceptance:** Pending
+- **Acceptance:** Accepted in PR #620 (`a744587f`)
 - **Related Spec:** [Spec 0224](../specs/0224-hdrp-gtao-and-authorable-ao-parameters.md)
 - **Supersedes (in part):** [ADR 0255](0255-multiscale-gtao-multibounce-and-2d-physical-ssgi.md) Decision 1 (Decisions 2–4 unchanged)
 

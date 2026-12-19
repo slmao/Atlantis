@@ -158,11 +158,18 @@ struct ViewLensSettings {
   }
 };
 
+struct ViewAmbientOcclusionSettings {
+  float intensity = 1.0f;
+  float radius = 2.5f;
+  float maxRadiusPixels = 80.0f;
+};
+
 struct ViewEffectsSettings {
   float exposureCompensationEv = 0.0f;
   ViewBloomSettings bloom{};
   ViewShadowGradeSettings shadowGrade{};
   bool ambientOcclusion = false;
+  ViewAmbientOcclusionSettings ambientOcclusionParams{};
   bool temporalAntialiasing = false;
   bool screenSpaceDiffuseGi = false;
   ViewDepthOfFieldSettings depthOfField{};
@@ -614,11 +621,12 @@ class SceneRenderPipeline {
   [[nodiscard]] AmbientOcclusionInput ambientOcclusionInput(AmbientOcclusionResources& resources,
                                                             const ViewCameraState& camera, rhi::Extent2D extent,
                                                             std::span<const AmbientOcclusionReceiver> receivers,
-                                                            std::span<const std::uint32_t> casters);
+                                                            std::span<const std::uint32_t> casters,
+                                                            const ViewAmbientOcclusionSettings& params = {});
   [[nodiscard]] std::optional<AmbientOcclusionInput> prepareAmbientOcclusion(
       AmbientOcclusionResources& resources, AmbientOcclusionDraws& draws, std::span<const DrawItem> items,
       const ViewCameraState& camera, rhi::Extent2D extent, bool localShadow, bool isolated,
-      const std::uint64_t* room = nullptr);
+      const std::uint64_t* room = nullptr, const ViewAmbientOcclusionSettings& params = {});
 
   [[nodiscard]] bool prepareTemporalResources(TemporalResources& resources, std::unique_ptr<rhi::Texture>& depth,
                                               rhi::Extent2D extent, bool blend,

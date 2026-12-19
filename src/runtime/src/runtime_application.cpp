@@ -1445,6 +1445,8 @@ renderer::ViewEffectsSettings RuntimeApplication::toRendererEffects(
       .bloom = {camera.bloom.strength, camera.bloom.threshold},
       .shadowGrade = {camera.shadowGrade.strength, camera.shadowGrade.lower, camera.shadowGrade.upper},
       .ambientOcclusion = camera.ambientOcclusion,
+      .ambientOcclusionParams = {camera.ambientOcclusionParams.intensity, camera.ambientOcclusionParams.radius,
+                                 camera.ambientOcclusionParams.maxRadiusPixels},
       .temporalAntialiasing = camera.temporalAntialiasing,
       .screenSpaceDiffuseGi = camera.screenSpaceDiffuseGi,
       .depthOfField = {camera.depthOfField.active(), camera.depthOfField.focusDistance,

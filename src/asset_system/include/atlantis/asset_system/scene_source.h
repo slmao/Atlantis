@@ -99,7 +99,7 @@ enum class SceneSourceParseError {
 // serializer (source v8, bounded legacy-v7 reader) encodes -- see scene::kSemanticVersion in
 // scene_semantic_schema.h. A semantic bump fails the conformance build until
 // this declaration (and the format, per ADR-0045) follows.
-inline constexpr std::uint32_t kSceneSourceSemanticVersion = 13;
+inline constexpr std::uint32_t kSceneSourceSemanticVersion = 14;
 inline constexpr std::uint32_t kSceneEnvironmentSemanticVersion = 3;
 inline constexpr std::uint32_t kSceneEnvironmentSourceVersion = 11;
 inline constexpr std::uint32_t kSceneLocalShadowSourceVersion = 12;
@@ -115,6 +115,7 @@ inline constexpr std::uint32_t kSceneShadowCoverageSourceVersion = 21;
 inline constexpr std::uint32_t kSceneBlackSkySourceVersion = 22;
 inline constexpr std::uint32_t kSceneShadowPcfSourceVersion = 23;
 inline constexpr std::uint32_t kSceneLensSourceVersion = 24;
+inline constexpr std::uint32_t kSceneAmbientOcclusionParamsSourceVersion = 25;
 
 // Serializes back to the exact grammar parseSceneSource() accepts. Lossless
 // since Plan 0065 P1 (Spec 0065 Correction 2026-10-22; fixes Plan 0049 F5):

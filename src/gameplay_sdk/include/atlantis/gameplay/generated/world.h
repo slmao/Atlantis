@@ -78,6 +78,12 @@ struct CameraLens {
   float chromaticAberrationIntensity{};
 };
 
+struct CameraAmbientOcclusion {
+  float intensity{};
+  float radius{};
+  float maxRadiusPixels{};
+};
+
 struct Camera {
   float fovYRadians{};
   float nearZ{};
@@ -88,6 +94,7 @@ struct Camera {
   ::atlantis::gameplay::world::CameraShadowGrade shadowGrade{};
   ::atlantis::gameplay::world::CameraDepthOfField depthOfField{};
   ::atlantis::gameplay::world::CameraLens lens{};
+  ::atlantis::gameplay::world::CameraAmbientOcclusion ambientOcclusionParams{};
 };
 
 struct Light {
@@ -126,7 +133,7 @@ inline constexpr std::array<::atlantis::gameplay::FieldBinding, 2> kCameraBloom{
     {"strength", ::atlantis::schema::FieldId{0xf32f11e79783fddeULL}, ::atlantis::schema::TypeKind::Primitive, ::atlantis::schema::PrimitiveKind::Float32, ::atlantis::schema::TypeId{0x0000000000000000ULL}, false, true},
     {"threshold", ::atlantis::schema::FieldId{0xcd2769c83352bf16ULL}, ::atlantis::schema::TypeKind::Primitive, ::atlantis::schema::PrimitiveKind::Float32, ::atlantis::schema::TypeId{0x0000000000000000ULL}, false, true},
 }};
-inline constexpr std::array<::atlantis::gameplay::FieldBinding, 9> kCamera{{
+inline constexpr std::array<::atlantis::gameplay::FieldBinding, 10> kCamera{{
     {"fovYRadians", ::atlantis::schema::FieldId{0xcafc291d84ec892eULL}, ::atlantis::schema::TypeKind::Primitive, ::atlantis::schema::PrimitiveKind::Float32, ::atlantis::schema::TypeId{0x0000000000000000ULL}, false, true},
     {"nearZ", ::atlantis::schema::FieldId{0x3a2f37ac77c19396ULL}, ::atlantis::schema::TypeKind::Primitive, ::atlantis::schema::PrimitiveKind::Float32, ::atlantis::schema::TypeId{0x0000000000000000ULL}, false, true},
     {"farZ", ::atlantis::schema::FieldId{0xe5cc37b3f3d423b3ULL}, ::atlantis::schema::TypeKind::Primitive, ::atlantis::schema::PrimitiveKind::Float32, ::atlantis::schema::TypeId{0x0000000000000000ULL}, false, true},
@@ -136,6 +143,7 @@ inline constexpr std::array<::atlantis::gameplay::FieldBinding, 9> kCamera{{
     {"shadowGrade", ::atlantis::schema::FieldId{0x8057521aac829291ULL}, ::atlantis::schema::TypeKind::Struct, ::atlantis::schema::PrimitiveKind::UInt64, ::atlantis::schema::TypeId{0x954be34a2cc11ef7ULL}, false, true},
     {"depthOfField", ::atlantis::schema::FieldId{0x2d4c17f215a78fbeULL}, ::atlantis::schema::TypeKind::Struct, ::atlantis::schema::PrimitiveKind::UInt64, ::atlantis::schema::TypeId{0x165544f464127070ULL}, false, true},
     {"lens", ::atlantis::schema::FieldId{0x59812e845035ce02ULL}, ::atlantis::schema::TypeKind::Struct, ::atlantis::schema::PrimitiveKind::UInt64, ::atlantis::schema::TypeId{0x0e9cb746801ef9a8ULL}, false, true},
+    {"ambientOcclusionParams", ::atlantis::schema::FieldId{0x3d968e85fcde88f5ULL}, ::atlantis::schema::TypeKind::Struct, ::atlantis::schema::PrimitiveKind::UInt64, ::atlantis::schema::TypeId{0xb7193a3076f42c25ULL}, false, true},
 }};
 inline constexpr std::array<::atlantis::gameplay::FieldBinding, 4> kCameraDepthOfField{{
     {"mode", ::atlantis::schema::FieldId{0x511b10de29532181ULL}, ::atlantis::schema::TypeKind::Enum, ::atlantis::schema::PrimitiveKind::UInt64, ::atlantis::schema::TypeId{0x2c3a08780e41bd1fULL}, false, true},
@@ -157,6 +165,11 @@ inline constexpr std::array<::atlantis::gameplay::FieldBinding, 5> kCameraLens{{
 inline constexpr std::array<::atlantis::gameplay::EnumConstantBinding, 2> kVignetteRoundedSwitch{{
     {"Off", 0},
     {"On", 1},
+}};
+inline constexpr std::array<::atlantis::gameplay::FieldBinding, 3> kCameraAmbientOcclusion{{
+    {"intensity", ::atlantis::schema::FieldId{0x83276062dfd10006ULL}, ::atlantis::schema::TypeKind::Primitive, ::atlantis::schema::PrimitiveKind::Float32, ::atlantis::schema::TypeId{0x0000000000000000ULL}, false, true},
+    {"radius", ::atlantis::schema::FieldId{0x64ed556f52f4160fULL}, ::atlantis::schema::TypeKind::Primitive, ::atlantis::schema::PrimitiveKind::Float32, ::atlantis::schema::TypeId{0x0000000000000000ULL}, false, true},
+    {"maxRadiusPixels", ::atlantis::schema::FieldId{0xf93b783ce2e82e56ULL}, ::atlantis::schema::TypeKind::Primitive, ::atlantis::schema::PrimitiveKind::Float32, ::atlantis::schema::TypeId{0x0000000000000000ULL}, false, true},
 }};
 inline constexpr std::array<::atlantis::gameplay::FieldBinding, 4> kCameraShadowGrade{{
     {"mode", ::atlantis::schema::FieldId{0x9128cb5ba9a6bba4ULL}, ::atlantis::schema::TypeKind::Enum, ::atlantis::schema::PrimitiveKind::UInt64, ::atlantis::schema::TypeId{0x10b9aa627e72e726ULL}, false, true},
@@ -190,15 +203,16 @@ inline constexpr std::array<::atlantis::gameplay::FieldBinding, 4> kWorldMatrix{
 }};
 }  // namespace binding_data
 
-inline constexpr std::array<::atlantis::gameplay::TypeBinding, 14> kTypeBindings{{
+inline constexpr std::array<::atlantis::gameplay::TypeBinding, 15> kTypeBindings{{
     {"world::Transform", ::atlantis::schema::TypeId{0x3eeda75ef5cda695ULL}, ::atlantis::schema::TypeKind::Struct, 1, binding_data::kTransform, {}, false},
     {"world::CameraFog", ::atlantis::schema::TypeId{0x05bbcaf7360109c4ULL}, ::atlantis::schema::TypeKind::Struct, 1, binding_data::kCameraFog, {}, false},
     {"world::CameraBloom", ::atlantis::schema::TypeId{0x51f9e89dd8aadcb7ULL}, ::atlantis::schema::TypeKind::Struct, 1, binding_data::kCameraBloom, {}, false},
-    {"world::Camera", ::atlantis::schema::TypeId{0x8eeda43ea50d5544ULL}, ::atlantis::schema::TypeKind::Struct, 4, binding_data::kCamera, {}, false},
+    {"world::Camera", ::atlantis::schema::TypeId{0x8eeda43ea50d5544ULL}, ::atlantis::schema::TypeKind::Struct, 5, binding_data::kCamera, {}, false},
     {"world::CameraDepthOfField", ::atlantis::schema::TypeId{0x165544f464127070ULL}, ::atlantis::schema::TypeKind::Struct, 1, binding_data::kCameraDepthOfField, {}, false},
     {"world::DepthOfFieldSwitch", ::atlantis::schema::TypeId{0x2c3a08780e41bd1fULL}, ::atlantis::schema::TypeKind::Enum, 1, {}, binding_data::kDepthOfFieldSwitch, true},
     {"world::CameraLens", ::atlantis::schema::TypeId{0x0e9cb746801ef9a8ULL}, ::atlantis::schema::TypeKind::Struct, 1, binding_data::kCameraLens, {}, false},
     {"world::VignetteRoundedSwitch", ::atlantis::schema::TypeId{0x65de00bc4b907142ULL}, ::atlantis::schema::TypeKind::Enum, 1, {}, binding_data::kVignetteRoundedSwitch, true},
+    {"world::CameraAmbientOcclusion", ::atlantis::schema::TypeId{0xb7193a3076f42c25ULL}, ::atlantis::schema::TypeKind::Struct, 1, binding_data::kCameraAmbientOcclusion, {}, false},
     {"world::CameraShadowGrade", ::atlantis::schema::TypeId{0x954be34a2cc11ef7ULL}, ::atlantis::schema::TypeKind::Struct, 1, binding_data::kCameraShadowGrade, {}, false},
     {"world::ShadowGradeSwitch", ::atlantis::schema::TypeId{0x10b9aa627e72e726ULL}, ::atlantis::schema::TypeKind::Enum, 1, {}, binding_data::kShadowGradeSwitch, true},
     {"world::Light", ::atlantis::schema::TypeId{0x8325934757106b8dULL}, ::atlantis::schema::TypeKind::Struct, 1, binding_data::kLight, {}, false},
@@ -253,6 +267,11 @@ struct Camera_lensFieldSet {
   ::atlantis::gameplay::Field<::atlantis::gameplay::world::Camera, ::atlantis::gameplay::world::VignetteRoundedSwitch> vignetteRounded;
   ::atlantis::gameplay::Field<::atlantis::gameplay::world::Camera, float> chromaticAberrationIntensity;
 };
+struct Camera_ambientOcclusionParamsFieldSet {
+  ::atlantis::gameplay::Field<::atlantis::gameplay::world::Camera, float> intensity;
+  ::atlantis::gameplay::Field<::atlantis::gameplay::world::Camera, float> radius;
+  ::atlantis::gameplay::Field<::atlantis::gameplay::world::Camera, float> maxRadiusPixels;
+};
 struct CameraFieldSet {
   ::atlantis::gameplay::Field<::atlantis::gameplay::world::Camera, float> fovYRadians;
   ::atlantis::gameplay::Field<::atlantis::gameplay::world::Camera, float> nearZ;
@@ -263,6 +282,7 @@ struct CameraFieldSet {
   Camera_shadowGradeFieldSet shadowGrade;
   Camera_depthOfFieldFieldSet depthOfField;
   Camera_lensFieldSet lens;
+  Camera_ambientOcclusionParamsFieldSet ambientOcclusionParams;
 };
 inline constexpr CameraFieldSet Camera{
     .fovYRadians = {::atlantis::schema::TypeId{0x8eeda43ea50d5544ULL}, ::atlantis::schema::FieldId{0xcafc291d84ec892eULL}, "Camera.fovYRadians"},
@@ -303,6 +323,12 @@ inline constexpr CameraFieldSet Camera{
             .vignetteRoundness = {::atlantis::schema::TypeId{0x8eeda43ea50d5544ULL}, ::atlantis::schema::FieldId{0xfa31f6f8dc75a583ULL}, "Camera.lens.vignetteRoundness"},
             .vignetteRounded = {::atlantis::schema::TypeId{0x8eeda43ea50d5544ULL}, ::atlantis::schema::FieldId{0x550974a48b8bf499ULL}, "Camera.lens.vignetteRounded"},
             .chromaticAberrationIntensity = {::atlantis::schema::TypeId{0x8eeda43ea50d5544ULL}, ::atlantis::schema::FieldId{0xc474920e0a3dfcacULL}, "Camera.lens.chromaticAberrationIntensity"},
+        },
+    .ambientOcclusionParams =
+        {
+            .intensity = {::atlantis::schema::TypeId{0x8eeda43ea50d5544ULL}, ::atlantis::schema::FieldId{0x83276062dfd10006ULL}, "Camera.ambientOcclusionParams.intensity"},
+            .radius = {::atlantis::schema::TypeId{0x8eeda43ea50d5544ULL}, ::atlantis::schema::FieldId{0x64ed556f52f4160fULL}, "Camera.ambientOcclusionParams.radius"},
+            .maxRadiusPixels = {::atlantis::schema::TypeId{0x8eeda43ea50d5544ULL}, ::atlantis::schema::FieldId{0xf93b783ce2e82e56ULL}, "Camera.ambientOcclusionParams.maxRadiusPixels"},
         },
 };
 
@@ -395,39 +421,45 @@ struct BindingOf<::atlantis::gameplay::world::VignetteRoundedSwitch> {
 };
 
 template <>
-struct BindingOf<::atlantis::gameplay::world::CameraShadowGrade> {
+struct BindingOf<::atlantis::gameplay::world::CameraAmbientOcclusion> {
   static constexpr std::span<const TypeBinding> table = ::atlantis::gameplay::world::kTypeBindings;
   static constexpr std::size_t index = 8;
 };
 
 template <>
-struct BindingOf<::atlantis::gameplay::world::ShadowGradeSwitch> {
+struct BindingOf<::atlantis::gameplay::world::CameraShadowGrade> {
   static constexpr std::span<const TypeBinding> table = ::atlantis::gameplay::world::kTypeBindings;
   static constexpr std::size_t index = 9;
 };
 
 template <>
-struct BindingOf<::atlantis::gameplay::world::Light> {
+struct BindingOf<::atlantis::gameplay::world::ShadowGradeSwitch> {
   static constexpr std::span<const TypeBinding> table = ::atlantis::gameplay::world::kTypeBindings;
   static constexpr std::size_t index = 10;
 };
 
 template <>
-struct BindingOf<::atlantis::gameplay::world::LightKind> {
+struct BindingOf<::atlantis::gameplay::world::Light> {
   static constexpr std::span<const TypeBinding> table = ::atlantis::gameplay::world::kTypeBindings;
   static constexpr std::size_t index = 11;
 };
 
 template <>
-struct BindingOf<::atlantis::gameplay::world::Renderable> {
+struct BindingOf<::atlantis::gameplay::world::LightKind> {
   static constexpr std::span<const TypeBinding> table = ::atlantis::gameplay::world::kTypeBindings;
   static constexpr std::size_t index = 12;
 };
 
 template <>
-struct BindingOf<::atlantis::gameplay::world::WorldMatrix> {
+struct BindingOf<::atlantis::gameplay::world::Renderable> {
   static constexpr std::span<const TypeBinding> table = ::atlantis::gameplay::world::kTypeBindings;
   static constexpr std::size_t index = 13;
+};
+
+template <>
+struct BindingOf<::atlantis::gameplay::world::WorldMatrix> {
+  static constexpr std::span<const TypeBinding> table = ::atlantis::gameplay::world::kTypeBindings;
+  static constexpr std::size_t index = 14;
 };
 
 template <>
@@ -454,7 +486,7 @@ struct Codec<::atlantis::gameplay::world::Transform> {
 template <>
 struct Codec<::atlantis::gameplay::world::Camera> {
   static constexpr bool allEditable = true;
-  static constexpr std::array<::atlantis::schema::FieldId, 24> leaves{{
+  static constexpr std::array<::atlantis::schema::FieldId, 27> leaves{{
       ::atlantis::schema::FieldId{0xcafc291d84ec892eULL},  // Camera.fovYRadians
       ::atlantis::schema::FieldId{0x3a2f37ac77c19396ULL},  // Camera.nearZ
       ::atlantis::schema::FieldId{0xe5cc37b3f3d423b3ULL},  // Camera.farZ
@@ -479,6 +511,9 @@ struct Codec<::atlantis::gameplay::world::Camera> {
       ::atlantis::schema::FieldId{0xfa31f6f8dc75a583ULL},  // Camera.lens.vignetteRoundness
       ::atlantis::schema::FieldId{0x550974a48b8bf499ULL},  // Camera.lens.vignetteRounded
       ::atlantis::schema::FieldId{0xc474920e0a3dfcacULL},  // Camera.lens.chromaticAberrationIntensity
+      ::atlantis::schema::FieldId{0x83276062dfd10006ULL},  // Camera.ambientOcclusionParams.intensity
+      ::atlantis::schema::FieldId{0x64ed556f52f4160fULL},  // Camera.ambientOcclusionParams.radius
+      ::atlantis::schema::FieldId{0xf93b783ce2e82e56ULL},  // Camera.ambientOcclusionParams.maxRadiusPixels
   }};
   static void write(const ::atlantis::gameplay::world::Camera& value, std::span<PropertyValue> out) {
     out[0] = toPropertyValue(value.fovYRadians);
@@ -505,6 +540,9 @@ struct Codec<::atlantis::gameplay::world::Camera> {
     out[21] = toPropertyValue(value.lens.vignetteRoundness);
     out[22] = toPropertyValue(value.lens.vignetteRounded);
     out[23] = toPropertyValue(value.lens.chromaticAberrationIntensity);
+    out[24] = toPropertyValue(value.ambientOcclusionParams.intensity);
+    out[25] = toPropertyValue(value.ambientOcclusionParams.radius);
+    out[26] = toPropertyValue(value.ambientOcclusionParams.maxRadiusPixels);
   }
   [[nodiscard]] static bool read(std::span<const PropertyValue> in, ::atlantis::gameplay::world::Camera& value) {
     if (!fromPropertyValue(in[0], value.fovYRadians)) return false;
@@ -531,6 +569,9 @@ struct Codec<::atlantis::gameplay::world::Camera> {
     if (!fromPropertyValue(in[21], value.lens.vignetteRoundness)) return false;
     if (!fromPropertyValue(in[22], value.lens.vignetteRounded)) return false;
     if (!fromPropertyValue(in[23], value.lens.chromaticAberrationIntensity)) return false;
+    if (!fromPropertyValue(in[24], value.ambientOcclusionParams.intensity)) return false;
+    if (!fromPropertyValue(in[25], value.ambientOcclusionParams.radius)) return false;
+    if (!fromPropertyValue(in[26], value.ambientOcclusionParams.maxRadiusPixels)) return false;
     return true;
   }
 };

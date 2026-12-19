@@ -15,6 +15,7 @@ struct Constants {
     float inverseFarTransition;
     float farBlurRadius;
     float unused;
+    float4 padding;
 };
 [[vk::push_constant]] ConstantBuffer<Constants> config;
 

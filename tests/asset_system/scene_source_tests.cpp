@@ -289,7 +289,7 @@ TEST_CASE("parseSceneSource rejects the superseded version 2 outright, with no d
 }
 
 TEST_CASE("parseSceneSource rejects an unrecognized future version line", "[asset_system][scene]") {
-  const auto result = parseSceneSource("atlantis_scene_source_version: 25\n");
+  const auto result = parseSceneSource("atlantis_scene_source_version: 26\n");
   REQUIRE(result.isErr());
   CHECK(result.error() == SceneSourceParseError::UnknownSourceVersion);
 }
@@ -1374,5 +1374,88 @@ TEST_CASE("scene source v24 and artifact v21 round-trip camera lens vignette and
             "atlantis_scene_source_version: 23\nnode_count: 1\nactive_camera: 1\n"
             "node: node_id=1 guid=10000000-0000-4000-8000-000000000222 parent=none position=0 0 0 rotation=0 0 0 scale=1 1 1 "
             "camera_fov_y=1 camera_near_z=0.1 camera_far_z=10 vignette=0.25 0.2 1 0\n")
+            .isErr());
+}
+
+TEST_CASE("scene source v25 and artifact v22 round-trip authorable camera AO parameters",
+          "[asset_system][scene][spec0224]") {
+  const auto scene = parseAssetGuid("10000000-0000-4000-8000-000000000224").value();
+  const auto withAoParams = [](std::string_view extra, bool withLens = false, bool withBlackSky = false) {
+    std::string text = "atlantis_scene_source_version: 25\nnode_count: 2\nactive_camera: 2\n";
+    if (withBlackSky) text += "sky_background: black\n";
+    text += "node: node_id=1 guid=10000000-0000-4000-8000-000000000225 parent=none position=0 0 0 rotation=0 0 0 scale=1 1 1 "
+            "light=directional color=1 1 1 intensity=1 shadow_pcf=1\n"
+            "node: node_id=2 guid=10000000-0000-4000-8000-000000000226 parent=none position=0 0 0 rotation=0 0 0 scale=1 1 1 "
+            "camera_fov_y=1 camera_near_z=0.1 camera_far_z=10 ambient_occlusion=1";
+    if (withLens) text += " vignette=0.25 0.2 1 0 chromatic_aberration=0.07";
+    if (!extra.empty()) {
+      text += ' ';
+      text += extra;
+    }
+    text += '\n';
+    return text;
+  };
+
+  // Default AO parameters stay on v24 and omit ambient_occlusion_params=.
+  const auto v24Parsed = parseSceneSource(
+      "atlantis_scene_source_version: 24\nnode_count: 1\nactive_camera: 1\n"
+      "node: node_id=1 guid=10000000-0000-4000-8000-000000000226 parent=none position=0 0 0 rotation=0 0 0 scale=1 1 1 "
+      "camera_fov_y=1 camera_near_z=0.1 camera_far_z=10 ambient_occlusion=1 chromatic_aberration=0.07\n");
+  REQUIRE(v24Parsed.isOk());
+  const auto v24Serialized = serializeSceneSource(v24Parsed.value());
+  CHECK(v24Serialized.find("atlantis_scene_source_version: 24") == 0);
+  CHECK(v24Serialized.find("ambient_occlusion_params=") == std::string::npos);
+
+  // Full v25 round-trip composed with v24 lens, v23 shadow_pcf=1, and v22 sky_background: black.
+  const auto parsed = parseSceneSource(withAoParams("ambient_occlusion_params=1.63 4 80", true, true));
+  REQUIRE(parsed.isOk());
+  const auto serialized = serializeSceneSource(parsed.value());
+  CHECK(serialized.find("atlantis_scene_source_version: 25") == 0);
+  CHECK(serialized.find("ambient_occlusion_params=1.63 4 80") != std::string::npos);
+  CHECK(serialized.find("vignette=0.25 0.2 1 0") != std::string::npos);
+  CHECK(serialized.find("chromatic_aberration=0.07") != std::string::npos);
+  CHECK(serialized.find("shadow_pcf=1") != std::string::npos);
+  CHECK(serialized.find("sky_background: black") != std::string::npos);
+
+  const auto cooked = cookSceneSource(serialized, scene);
+  REQUIRE(cooked.isOk());
+  const auto decoded = decodeScene(cooked.value());
+  REQUIRE(decoded.isOk());
+  CHECK(decoded.value().blackSkyBackground());
+  CHECK(decoded.value().hasShadowPcf());
+  CHECK(decoded.value().hasLensSettings());
+  CHECK(decoded.value().hasAmbientOcclusionParams());
+  const auto& aoParams = decoded.value().node(1).camera->ambientOcclusionParams;
+  CHECK(aoParams.intensity == 1.63f);
+  CHECK(aoParams.radius == 4.0f);
+  CHECK(aoParams.maxRadiusPixels == 80.0f);
+
+  // v25 without lens groups also round-trips cleanly.
+  const auto noLens = parseSceneSource(withAoParams("ambient_occlusion_params=1.5 3.5 96", false, false));
+  REQUIRE(noLens.isOk());
+  const auto cookedNoLens = cookSceneSource(serializeSceneSource(noLens.value()), scene);
+  REQUIRE(cookedNoLens.isOk());
+  const auto decodedNoLens = decodeScene(cookedNoLens.value());
+  REQUIRE(decodedNoLens.isOk());
+  CHECK_FALSE(decodedNoLens.value().hasLensSettings());
+  CHECK(decodedNoLens.value().hasAmbientOcclusionParams());
+  CHECK(decodedNoLens.value().node(1).camera->ambientOcclusionParams.maxRadiusPixels == 96.0f);
+
+  // Domain refusals.
+  for (const auto* bad : {"ambient_occlusion_params=0 2.5 80", "ambient_occlusion_params=-1 2.5 80",
+                          "ambient_occlusion_params=4.5 2.5 80", "ambient_occlusion_params=1 0.1 80",
+                          "ambient_occlusion_params=1 17 80", "ambient_occlusion_params=1 2.5 8",
+                          "ambient_occlusion_params=1 2.5 300", "ambient_occlusion_params=1 2.5",
+                          "ambient_occlusion_params=nan 2.5 80"}) {
+    CHECK(parseSceneSource(withAoParams(bad)).isErr());
+  }
+  // v25 without any non-default ambient_occlusion_params group is refused.
+  CHECK(parseSceneSource(withAoParams("", true, false)).isErr());
+  CHECK(parseSceneSource(withAoParams("ambient_occlusion_params=1 2.5 80", true, false)).isErr());
+  // v24 rejects ambient_occlusion_params.
+  CHECK(parseSceneSource(
+            "atlantis_scene_source_version: 24\nnode_count: 1\nactive_camera: 1\n"
+            "node: node_id=1 guid=10000000-0000-4000-8000-000000000226 parent=none position=0 0 0 rotation=0 0 0 scale=1 1 1 "
+            "camera_fov_y=1 camera_near_z=0.1 camera_far_z=10 chromatic_aberration=0.07 ambient_occlusion_params=1.63 4 80\n")
             .isErr());
 }

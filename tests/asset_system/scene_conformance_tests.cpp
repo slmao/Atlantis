@@ -165,6 +165,8 @@ struct Cooked {
       d.lens = {c.lens.vignetteIntensity, c.lens.vignetteSmoothness, c.lens.vignetteRoundness,
                 c.lens.vignetteRounded == scene::VignetteRoundedSwitch::On,
                 c.lens.chromaticAberrationIntensity};
+      d.ambientOcclusionParams = {c.ambientOcclusionParams.intensity, c.ambientOcclusionParams.radius,
+                                  c.ambientOcclusionParams.maxRadiusPixels};
       d.fog = {c.fog.color[0], c.fog.color[1], c.fog.color[2], c.fog.density, c.fog.height, c.fog.heightFalloff,
                c.fog.maxOpacity};
       d.bloom = {c.bloom.strength, c.bloom.threshold};
@@ -227,6 +229,9 @@ struct Cooked {
          same(a.lens.vignetteRoundness, b.lens.vignetteRoundness) &&
          a.lens.vignetteRounded == b.lens.vignetteRounded &&
          same(a.lens.chromaticAberrationIntensity, b.lens.chromaticAberrationIntensity) &&
+         same(a.ambientOcclusionParams.intensity, b.ambientOcclusionParams.intensity) &&
+         same(a.ambientOcclusionParams.radius, b.ambientOcclusionParams.radius) &&
+         same(a.ambientOcclusionParams.maxRadiusPixels, b.ambientOcclusionParams.maxRadiusPixels) &&
          a.shadowGrade.enabled == b.shadowGrade.enabled && same(a.shadowGrade.strength, b.shadowGrade.strength) &&
          same(a.shadowGrade.lower, b.shadowGrade.lower) && same(a.shadowGrade.upper, b.shadowGrade.upper);
 }
@@ -384,6 +389,7 @@ struct FieldCase {
   constexpr std::string_view kB = "asset_system::scene::CameraBloom";
   constexpr std::string_view kD = "asset_system::scene::CameraDepthOfField";
   constexpr std::string_view kLn = "asset_system::scene::CameraLens";
+  constexpr std::string_view kAo = "asset_system::scene::CameraAmbientOcclusion";
   constexpr std::string_view kG = "asset_system::scene::CameraShadowGrade";
   constexpr std::string_view kL = "asset_system::scene::Light";
   constexpr std::string_view kR = "asset_system::scene::Renderable";
@@ -466,6 +472,15 @@ struct FieldCase {
       FieldCase{kLn, "chromaticAberrationIntensity", kCameraNode, as::kSceneArtifactNodeRecordSizeBytes, 1,
           [](scene::AuthoringScene& s, std::size_t, float v) { s.nodes[kCameraNode].camera->lens.chromaticAberrationIntensity = v; },
           [](scene::AuthoringScene& s) { s.nodes[kCameraNode].camera->lens.chromaticAberrationIntensity = 0.125f; }, lightGroup},
+      FieldCase{kAo, "intensity", kCameraNode, as::kSceneArtifactNodeRecordSizeBytes, 1,
+          [](scene::AuthoringScene& s, std::size_t, float v) { s.nodes[kCameraNode].camera->ambientOcclusionParams.intensity = v; },
+          [](scene::AuthoringScene& s) { s.nodes[kCameraNode].camera->ambientOcclusionParams.intensity = 1.63f; }, lightGroup},
+      FieldCase{kAo, "radius", kCameraNode, as::kSceneArtifactNodeRecordSizeBytes + 4, 1,
+          [](scene::AuthoringScene& s, std::size_t, float v) { s.nodes[kCameraNode].camera->ambientOcclusionParams.radius = v; },
+          [](scene::AuthoringScene& s) { s.nodes[kCameraNode].camera->ambientOcclusionParams.radius = 4.0f; }, lightGroup},
+      FieldCase{kAo, "maxRadiusPixels", kCameraNode, as::kSceneArtifactNodeRecordSizeBytes + 8, 1,
+          [](scene::AuthoringScene& s, std::size_t, float v) { s.nodes[kCameraNode].camera->ambientOcclusionParams.maxRadiusPixels = v; },
+          [](scene::AuthoringScene& s) { s.nodes[kCameraNode].camera->ambientOcclusionParams.maxRadiusPixels = 96.0f; }, lightGroup},
       FieldCase{kG, "mode", kCameraNode, 168, 0, nullptr,
           [](scene::AuthoringScene& s) { s.nodes[kCameraNode].camera->shadowGrade.mode = scene::ShadowGradeSwitch::On; }, {}},
       FieldCase{kG, "strength", kCameraNode, 172, 1,
@@ -1010,6 +1025,7 @@ TEST_CASE("conformance: every field domain has a case, and violations are reject
         c.owner == "asset_system::scene::CameraLens" && c.field != "chromaticAberrationIntensity";
     const bool caField =
         c.owner == "asset_system::scene::CameraLens" && c.field == "chromaticAberrationIntensity";
+    const bool aoParamsField = c.owner == "asset_system::scene::CameraAmbientOcclusion";
     auto prepared = base;
     if (gradeField) prepared.nodes[kCameraNode].camera->shadowGrade.mode = scene::ShadowGradeSwitch::On;
     if (coverageField) {
@@ -1026,13 +1042,20 @@ TEST_CASE("conformance: every field domain has a case, and violations are reject
       prepared.nodes[kCameraNode].camera->lens.vignetteRoundness = 0.5f;
     }
     if (caField) prepared.nodes[kCameraNode].camera->lens.chromaticAberrationIntensity = 0.125f;
-    const bool extended = gradeField || coverageField || lookStrength || dofField || vignetteField || caField;
+    if (aoParamsField) {
+      prepared.nodes[kCameraNode].camera->ambientOcclusionParams.intensity = 1.63f;
+      prepared.nodes[kCameraNode].camera->ambientOcclusionParams.radius = 4.0f;
+      prepared.nodes[kCameraNode].camera->ambientOcclusionParams.maxRadiusPixels = 96.0f;
+    }
+    const bool extended =
+        gradeField || coverageField || lookStrength || dofField || vignetteField || caField || aoParamsField;
     const auto extendedArtifact = extended ? cook(textOf(prepared)).artifact : std::vector<std::byte>{};
     for (const Probe& p : probes) {
       const bool accepted = p.accepted &&
                             !(gradeField && ((c.field == "lower" && p.value == 1.0f) ||
                                              (c.field == "upper" && p.value == 0.0f))) &&
-                            !(c.field == "vignetteSmoothness" && p.value == 0.0f);
+                            !(c.field == "vignetteSmoothness" && p.value == 0.0f) &&
+                            !(aoParamsField && c.field == "intensity" && p.value == 0.0f);
       INFO("value " << p.value << " component " << p.component);
       REQUIRE(c.set != nullptr);
       // Source side.
@@ -1047,8 +1070,8 @@ TEST_CASE("conformance: every field domain has a case, and violations are reject
       }
       // Decode side: the same value patched into a valid artifact.
       auto bytes = extended ? extendedArtifact : baseCooked.artifact;
-      const std::size_t recordExtension =
-          gradeField ? 16 : coverageField ? 8 : lookStrength ? 20 : dofField ? 13 : vignetteField ? 13 : caField ? 4 : 0;
+      const std::size_t recordExtension = gradeField ? 16 : coverageField ? 8 : lookStrength ? 20 : dofField ? 13
+                                        : vignetteField ? 13 : caField ? 4 : aoParamsField ? 12 : 0;
       const auto offset = recordOffset(c.node, c.artifactOffset + 4 * p.component) + recordExtension * c.node;
       putF32(bytes, offset, p.value);
       const auto decoded = as::decodeSceneArtifact(bytes);

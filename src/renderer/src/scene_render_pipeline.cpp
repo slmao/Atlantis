@@ -759,14 +759,16 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
     if (auto prepared = prepareAmbientOcclusion(
             view.ambientOcclusion, view.ambientOcclusionDraws, input.drawItems, out.beautyCamera, input.extent,
             out.localShadow.has_value(), false,
-            (input.enableDeferredPath && input.renderPathRequest == RenderPath::Deferred) ? &fallbackAoRoom : nullptr)) {
+            (input.enableDeferredPath && input.renderPathRequest == RenderPath::Deferred) ? &fallbackAoRoom : nullptr,
+            input.effects.ambientOcclusionParams)) {
       out.ambientOcclusion.emplace(*prepared);
     }
   }
   if (input.enableDeferredPath) {
     if (deferredFrame && view.deferredLive.ao.halfImage) {
       out.ambientOcclusion.emplace(ambientOcclusionInput(view.deferredLive.ao, out.beautyCamera, input.extent, {},
-                                                         view.deferredAoDraws.depthCasters));
+                                                         view.deferredAoDraws.depthCasters,
+                                                         input.effects.ambientOcclusionParams));
     }
     if (input.renderPathRequest == RenderPath::Deferred) {
       const auto disposition = describeAo(input.effects.ambientOcclusion,
@@ -848,7 +850,7 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
     out.beautyCamera = input.camera;
     out.temporal.emplace(temporalInput(view.temporal, out.beautyCamera));
     const std::array offset{out.beautyCamera.projection[8], out.beautyCamera.projection[9]};
-    if (out.ambientOcclusion) out.ambientOcclusion->constants.projectionOffset = offset;
+    if (out.ambientOcclusion) out.ambientOcclusion->constants.base.projectionOffset = offset;
     if (out.diffuseGi) out.diffuseGi->constants.projection.projectionOffset = offset;
   }
 
