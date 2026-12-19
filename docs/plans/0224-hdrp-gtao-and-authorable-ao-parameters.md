@@ -1,9 +1,9 @@
 # Plan 0224 — HDRP-Aligned GTAO Formulation and Authorable Camera AO Parameters
 
 - **Spec:** [Spec 0224](../specs/0224-hdrp-gtao-and-authorable-ao-parameters.md)
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Antigravity
-- **Joint Human Review:** Pending
+- **Joint Human Review:** Approved in PR #620 (`a744587f`)
 
 ## Objective
 
@@ -43,12 +43,12 @@ Implement Spec 0224 R1–R4: optional lossless `ambient_occlusion_params` camera
 
 ## Verification Checklist
 
-- [ ] Unit tests (R1, R2): v25 grammar round-trip, default omission, domain refusals, v22 cook/decode conformance, World/Authoring schema & generated C++/C# bindings.
-- [ ] GPU tests (R3, R4): `[spec0214]` passes unchanged; `[spec0224]` verifies `intensity` monotonicity, `radius` reach, sky `255` invariance, Fatal VVL clean.
-- [ ] Image regression: `161/161` existing goldens pass unchanged (**zero golden refresh**).
-- [ ] Full non-GPU & GPU CTest pass under Fatal VVL; `shader_manifest.json` stays `149`.
-- [ ] Bistro 5-view live run (`ambient_occlusion_params=1.63 4 80`): 5V MAE `≤ 12.1` (target `≈ 11.5–11.8` from `13.90`), no view regresses `> 0.3` vs P5.26, `0` bad HDR.
-- [ ] Gates: `--gate --applies`, `--gate --scene integrated_showcase_demo --json` (report verdict/exit honestly), Android build status note.
+- [x] Unit tests (R1, R2): v25 grammar round-trip, default omission, domain refusals, v22 cook/decode conformance, World/Authoring schema & generated C++/C# bindings.
+- [x] GPU tests (R3, R4): `[spec0214]` passes unchanged; `[spec0224]` verifies `intensity` monotonicity, `radius` reach, sky `255` invariance, Fatal VVL clean.
+- [x] Image regression: `161/161` existing goldens pass unchanged (**zero golden refresh**).
+- [x] Full non-GPU & GPU CTest pass under Fatal VVL; `shader_manifest.json` stays `149`.
+- [x] Bistro 5-view live run (`ambient_occlusion_params=1.63 4 80`): 5V MAE `≤ 12.1` (target `≈ 11.5–11.8` from `13.90`), no view regresses `> 0.3` vs P5.26, `0` bad HDR.
+- [x] Gates: `--gate --applies`, `--gate --scene integrated_showcase_demo --json` (report verdict/exit honestly), Android build status note.
 
 ## Rollback Plan
 

@@ -1,11 +1,11 @@
 # Spec 0224 — HDRP-Aligned GTAO Formulation and Authorable Camera AO Parameters
 
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Antigravity
 - **Created:** 2026-12-19
 - **Related Plan(s):** [Plan 0224](../plans/0224-hdrp-gtao-and-authorable-ao-parameters.md)
-- **Approval:** Pending joint human review
-- **Related ADR(s):** [ADR 0265](../adr/0265-hdrp-gtao-formulation-and-authorable-ao-parameters.md), Proposed
+- **Approval:** Approved in PR #620 (`a744587f`)
+- **Related ADR(s):** [ADR 0265](../adr/0265-hdrp-gtao-formulation-and-authorable-ao-parameters.md), Accepted
 
 ## Summary
 
