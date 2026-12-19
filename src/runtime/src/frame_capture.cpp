@@ -75,6 +75,9 @@ struct RenderLookResources {
   std::unique_ptr<rhi::Buffer> shadowSpace;
   std::unique_ptr<rhi::ShadowMap> shadow;
   std::unique_ptr<rhi::ShadowMap> localShadow;
+  std::unique_ptr<rhi::ShadowMap> cascadeShadow;
+  std::uint32_t cascadeTileSize = 0;
+  renderer::MaskShadowCasterCache maskShadowCasters;
   std::unique_ptr<rhi::Texture> depth;
   std::unique_ptr<rhi::HdrColorTarget> hdr;
   std::optional<renderer::BloomTargets> bloom;
@@ -110,6 +113,8 @@ struct CaptureVariant {
   std::vector<DrawItem> beforePlanarCulling{};
   float shadowDepthOffset = 0.0f;
   float shadowWidth = 16.0f;
+  float shadowCascadeDistance = 0.0f;
+  std::vector<rhi::Pipeline*> maskShadowPipelines{};
 #ifdef ATLANTIS_DEFERRED_FRAME
   std::vector<const renderer::Material*> originalMaterials;
 #endif
@@ -265,7 +270,7 @@ bool saveDiagnosticOutputs(const std::array<std::string, Count>& paths,
 std::optional<std::array<float, 16>> writeLookUniforms(
     detail::RenderLookResources& scratch, const CameraMatrices& camera, const FrameLightingData& lights,
     const ActiveCameraInput& input, const std::array<float, 36>* irradiance, float shadowDepthOffset,
-    float shadowWidth) {
+    float shadowWidth, const DirectionalShadowCascadeData* cascadeData = nullptr) {
   auto* data = static_cast<std::byte*>(scratch.camera->mappedData());
   const auto position = extractCameraWorldPosition(input.worldMatrix);
   std::memcpy(data, &camera, sizeof(camera));
@@ -286,6 +291,8 @@ std::optional<std::array<float, 16>> writeLookUniforms(
   const auto clusters = buildClusterLightData(lights, camera);
   std::memcpy(data + kCameraUniformFogOffsetBytes, &fog, sizeof(fog));
   std::memcpy(data + kCameraUniformClusterOffsetBytes, &clusters, sizeof(clusters));
+  const DirectionalShadowCascadeData cascades = cascadeData ? *cascadeData : DirectionalShadowCascadeData{};
+  std::memcpy(data + kCameraUniformShadowCascadeOffsetBytes, &cascades, sizeof(cascades));
   return shadowClip;
 }
 
@@ -376,6 +383,32 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     if (!scratch->localShadow) {
       renderPipeline_->logLocalShadowFallback(liveView_, sceneGeneration_);
       for (auto& variant : variants) variant.lighting.localShadowPointSlot = 0;
+    }
+  }
+  if (std::ranges::any_of(variants, [](const auto& variant) {
+        return variant.lighting.directionalLightCount != 0 && variant.shadowCascadeDistance > 0.0f;
+      })) {
+    auto [atlas, tileSize] = renderPipeline_->createDirectionalCascadeAtlas("directional-cascade-capture-atlas");
+    scratch->cascadeShadow = std::move(atlas);
+    scratch->cascadeTileSize = tileSize;
+    if (scratch->cascadeShadow && scratch->cascadeTileSize > 0) {
+      for (auto& variant : variants) {
+        if (variant.lighting.directionalLightCount == 0 || variant.shadowCascadeDistance <= 0.0f) continue;
+        const auto casters = variant.originalShadowCasters.empty() ? std::span<const DrawItem>(variant.items)
+                                                                   : variant.originalShadowCasters;
+        if (!renderPipeline_->prepareDirectionalCascadePipelines(scratch->maskShadowCasters, casters,
+                                                                 variant.maskShadowPipelines)) {
+          scratch->cascadeShadow.reset();
+          scratch->cascadeTileSize = 0;
+          break;
+        }
+      }
+    }
+    if (!scratch->cascadeShadow) {
+      for (auto& variant : variants) {
+        variant.shadowCascadeDistance = 0.0f;
+        variant.maskShadowPipelines.clear();
+      }
     }
   }
   if (wantsBloom && !renderPipeline_->hasBloomPipelines()) {
@@ -685,6 +718,10 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
       if (captureTemporal.composition) add(renderPipeline_->temporalCompositePipeline());
     }
     if (variant.lighting.localShadowPointSlot) add(renderPipeline_->localShadowCaster());
+    if (scratch->cascadeShadow && variant.lighting.directionalLightCount != 0 && variant.shadowCascadeDistance > 0.0f) {
+      add(renderPipeline_->localShadowCaster());
+      for (rhi::Pipeline* maskPipeline : variant.maskShadowPipelines) add(maskPipeline);
+    }
     PreparedAmbientOcclusion* ao = nullptr;
     if (variant.camera.camera.ambientOcclusion) {
       auto& prepared = preparedAo[static_cast<std::size_t>(&variant - variants.data())];
@@ -926,9 +963,21 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
   for (std::size_t i = 0; i < variants.size(); ++i) {
     const auto& variant = variants[i];
     const auto& active = variant.camera;
-    const auto shadowClip = writeLookUniforms(*scratch, camera, variant.lighting, active,
+    FrameLightingData variantLighting = variant.lighting;
+    std::optional<DirectionalShadowCascadeData> cascadeData;
+    if (scratch->cascadeShadow && scratch->cascadeTileSize > 0 && variantLighting.directionalLightCount != 0 &&
+        variant.shadowCascadeDistance > 0.0f) {
+      const auto& dir = variantLighting.directionalLights[0].direction;
+      cascadeData = computeDirectionalShadowCascades(camera, Vec3{dir[0], dir[1], dir[2]},
+                                                     variant.shadowCascadeDistance, scratch->cascadeTileSize);
+      variantLighting.directionalShadowCascadeCount = kDirectionalShadowCascadeCount;
+    } else {
+      variantLighting.directionalShadowCascadeCount = 0;
+    }
+    const auto shadowClip = writeLookUniforms(
+        *scratch, camera, variantLighting, active,
         environmentLightingResources_ ? &environmentLightingResources_->irradianceSh : nullptr,
-        variant.shadowDepthOffset, variant.shadowWidth);
+        variant.shadowDepthOffset, variant.shadowWidth, cascadeData ? &*cascadeData : nullptr);
     std::optional<renderer::PlanarReflectionInput> planar;
     if (planarView) planar.emplace(writePlanarReflection(scratch->planar, *planarView, *scratch->camera));
     auto commands = device_->createIsolatedCommandList(variant.pipelines);
@@ -1057,6 +1106,19 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
         temporal ? renderer::temporalFrustumClip(captureClip, static_cast<float>(extent.width),
                                                  static_cast<float>(extent.height))
                  : captureClip;
+    std::optional<renderer::DirectionalShadowCascadeInput> directionalCascades;
+    if (cascadeData && scratch->cascadeShadow && renderPipeline_->localShadowCaster()) {
+      directionalCascades.emplace(renderer::DirectionalShadowCascadeInput{
+          .atlas = *scratch->cascadeShadow,
+          .opaquePipeline = *renderPipeline_->localShadowCaster(),
+          .cascadeViewProjections = {cascadeData->viewProjection[0], cascadeData->viewProjection[1],
+                                     cascadeData->viewProjection[2], cascadeData->viewProjection[3]},
+          .tileSize = scratch->cascadeTileSize,
+          .maskPipelinesByDrawItem =
+              casters.empty() ? std::span<rhi::Pipeline* const>{}
+                              : std::span<rhi::Pipeline* const>(variant.maskShadowPipelines),
+      });
+    }
 #ifdef ATLANTIS_DEFERRED_FRAME
     const auto finalState = screenshotOverlay ? rhi::ResourceState::ColorAttachmentOutput : rhi::ResourceState::TransferSource;
     const auto sceneEnd =
@@ -1099,6 +1161,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
         .blackSkyBackground = blackSkyBackground_,
         .primaryFrustumClip = primaryClip,
         .shadowFrustumClip = casters.empty() ? std::nullopt : shadowClip,
+        .directionalCascades = directionalCascades ? &*directionalCascades : nullptr,
     });
 #ifdef ATLANTIS_DEFERRED_FRAME
     if (screenshotOverlay) {
@@ -1153,8 +1216,9 @@ connection::RenderLookCaptureResult RuntimeApplication::captureRenderLook(
     const auto active = collectActiveCamera(baked);
     float shadowDepthOffset = 0.0f;
     float shadowWidth = 16.0f;
+    float shadowCascadeDistance = 0.0f;
     const auto lighting = extractFrameLightingData(collectLights(baked, resolveLocalShadowLight(looks[i], baked)),
-                                                   &shadowDepthOffset, &shadowWidth);
+                                                   &shadowDepthOffset, &shadowWidth, &shadowCascadeDistance);
     if (!active || lighting.isErr()) return R::Err(E::InvalidRequest);
     const auto renderables = collectRenderables(baked);
     for (const auto& item : renderables) {
@@ -1168,6 +1232,7 @@ connection::RenderLookCaptureResult RuntimeApplication::captureRenderLook(
     variant.lighting = lighting.value();
     variant.shadowDepthOffset = shadowDepthOffset;
     variant.shadowWidth = shadowWidth;
+    variant.shadowCascadeDistance = shadowCascadeDistance;
     variant.items = assembleCaptureDrawItems(renderables);
   }
 
@@ -1271,7 +1336,9 @@ connection::DirectionalShadowDiagnosticResult RuntimeApplication::captureDirecti
   if (!active || scene_->entities.find(activeCamera) != scene_->activeCamera) return R::Err(E::StaleProjection);
   float shadowDepthOffset = 0.0f;
   float shadowWidth = 16.0f;
-  const auto lighting = extractFrameLightingData(collectLights(*scene_, localShadowLight_), &shadowDepthOffset, &shadowWidth);
+  float shadowCascadeDistance = 0.0f;
+  const auto lighting = extractFrameLightingData(collectLights(*scene_, localShadowLight_), &shadowDepthOffset,
+                                                 &shadowWidth, &shadowCascadeDistance);
   if (lighting.isErr() || lighting.value().directionalLightCount != 1) return R::Err(E::Unavailable);
   const auto& sun = lighting.value().directionalLights[0];
   if (sun.intensity <= 0 || std::ranges::none_of(sun.color, [](float channel) { return channel > 0; }))
@@ -1290,6 +1357,7 @@ connection::DirectionalShadowDiagnosticResult RuntimeApplication::captureDirecti
   detail::CaptureVariant normal{*active, lighting.value(), assembleCaptureDrawItems(renderables), {}};
   normal.shadowDepthOffset = shadowDepthOffset;
   normal.shadowWidth = shadowWidth;
+  normal.shadowCascadeDistance = shadowCascadeDistance;
   std::array variants{normal, normal};
   variants[1].omitDirectionalShadowCasters = true;
   std::array<std::vector<std::uint8_t>, 2> pngs;
@@ -1339,7 +1407,9 @@ Result<detail::MaterialDiagnosticBasis, connection::RenderLookCaptureError> Runt
   const auto active = collectActiveCamera(*scene_);
   float shadowDepthOffset = 0.0f;
   float shadowWidth = 16.0f;
-  const auto lighting = extractFrameLightingData(collectLights(*scene_, localShadowLight_), &shadowDepthOffset, &shadowWidth);
+  float shadowCascadeDistance = 0.0f;
+  const auto lighting = extractFrameLightingData(collectLights(*scene_, localShadowLight_), &shadowDepthOffset,
+                                                 &shadowWidth, &shadowCascadeDistance);
   if (!active || lighting.isErr()) return R::Err(E::Unavailable);
   const auto camera = extractCameraMatrices(observation.worldMatrix, observation.fovYRadians,
       observation.nearZ, observation.farZ, static_cast<float>(extent.width) / static_cast<float>(extent.height));
@@ -1372,6 +1442,7 @@ Result<detail::MaterialDiagnosticBasis, connection::RenderLookCaptureError> Runt
   detail::CaptureVariant variant{view, lighting.value(), std::move(draws), {}};
   variant.shadowDepthOffset = shadowDepthOffset;
   variant.shadowWidth = shadowWidth;
+  variant.shadowCascadeDistance = shadowCascadeDistance;
   return R::Ok({target.front(), &recipe->second, camera.value(), std::move(variant), drawOrdinal});
 }
 
@@ -1825,7 +1896,9 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
                                             activeCamera->camera.nearZ, activeCamera->camera.farZ, aspect);
   float shadowDepthOffset = 0.0f;
   float shadowWidth = 16.0f;
-  auto lighting = extractFrameLightingData(collectLights(*scene_, localShadowLight_), &shadowDepthOffset, &shadowWidth);
+  float shadowCascadeDistance = 0.0f;
+  auto lighting = extractFrameLightingData(collectLights(*scene_, localShadowLight_), &shadowDepthOffset, &shadowWidth,
+                                           &shadowCascadeDistance);
   if (camera.isErr() || lighting.isErr()) return ResultT::Err(connection::ControlError::NotRendering);
 
 #ifdef ATLANTIS_DEFERRED_FRAME
@@ -1835,6 +1908,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
     variant.lighting = lighting.value();
     variant.shadowDepthOffset = shadowDepthOffset;
     variant.shadowWidth = shadowWidth;
+    variant.shadowCascadeDistance = shadowCascadeDistance;
     variant.items = assembleCaptureDrawItems(collectRenderables(*scene_));
     const auto overlayList = overlay ? viewportOverlayDrawList(*overlay, *lastSeenFormat_) : std::nullopt;
     std::vector<std::uint8_t> png;
@@ -1864,6 +1938,36 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
       renderPipeline_->logLocalShadowFallback(liveView_, sceneGeneration_);
     }
   }
+  std::unique_ptr<rhi::ShadowMap> cascadeShadowAtlas;
+  std::uint32_t cascadeTileSize = 0;
+  renderer::MaskShadowCasterCache captureMaskCasters;
+  std::vector<rhi::Pipeline*> captureMaskPipelines;
+  std::optional<renderer::DirectionalShadowCascadeInput> directionalCascades;
+  DirectionalShadowCascadeData cascadeData{};
+  const bool hasDirectionalLight = lighting.value().directionalLightCount > 0;
+  if (hasDirectionalLight && shadowCascadeDistance > 0.0f) {
+    auto [atlas, tileSize] = renderPipeline_->createDirectionalCascadeAtlas("directional-cascade-screenshot-atlas");
+    cascadeShadowAtlas = std::move(atlas);
+    cascadeTileSize = tileSize;
+    if (cascadeShadowAtlas && cascadeTileSize > 0 &&
+        renderPipeline_->prepareDirectionalCascadePipelines(captureMaskCasters, drawItems, captureMaskPipelines)) {
+      const auto& gpuDirection = lighting.value().directionalLights[0].direction;
+      cascadeData = computeDirectionalShadowCascades(
+          camera.value(), Vec3{gpuDirection[0], gpuDirection[1], gpuDirection[2]}, shadowCascadeDistance,
+          cascadeTileSize);
+      lighting.value().directionalShadowCascadeCount = kDirectionalShadowCascadeCount;
+      directionalCascades.emplace(renderer::DirectionalShadowCascadeInput{
+          .atlas = *cascadeShadowAtlas,
+          .opaquePipeline = *renderPipeline_->localShadowCaster(),
+          .cascadeViewProjections = {cascadeData.viewProjection[0], cascadeData.viewProjection[1],
+                                     cascadeData.viewProjection[2], cascadeData.viewProjection[3]},
+          .tileSize = cascadeTileSize,
+          .maskPipelinesByDrawItem = captureMaskPipelines,
+      });
+    } else {
+      lighting.value().directionalShadowCascadeCount = 0;
+    }
+  }
   auto* cameraData = static_cast<float*>(cameraBuffer_->mappedData());
   for (std::size_t i = 0; i < 16; ++i) cameraData[i] = camera.value().view[i];
   for (std::size_t i = 0; i < 16; ++i) cameraData[16 + i] = camera.value().projection[i];
@@ -1874,7 +1978,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
   const std::array<float, 3> cameraWorldPosition{cameraWorldPositionData->x, cameraWorldPositionData->y,
                                                  cameraWorldPositionData->z};
   const auto activeCam = toRendererCameraState(camera.value(), activeCamera->worldMatrix, *cameraWorldPositionData);
-  const bool hasDirectionalLight = lighting.value().directionalLightCount > 0;
+  std::memcpy(cameraData + kCameraUniformShadowCascadeOffsetBytes / sizeof(float), &cascadeData, sizeof(cascadeData));
   Mat4 lightSpaceView = identityMatrix();
   Mat4 lightSpaceProjection = identityMatrix();
   if (hasDirectionalLight) {
@@ -2013,6 +2117,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
       .shadowFrustumClip = hasDirectionalLight
                                ? std::optional(renderer::cameraViewProjection(lightSpaceView, lightSpaceProjection))
                                : std::nullopt,
+      .directionalCascades = directionalCascades ? &*directionalCascades : nullptr,
   });
   if (overlayList) {
     static_cast<void>(drawViewportOverlayInto(*commandList.value(), *target, sceneEnd,

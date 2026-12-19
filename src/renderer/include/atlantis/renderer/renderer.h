@@ -176,6 +176,16 @@ struct LocalShadowInput {
   std::span<const DrawItem> casters;
 };
 
+// Spec 0230 / ADR 0271: 4-cascade directional shadow 2x2 atlas and alpha-tested Mask caster inputs.
+struct DirectionalShadowCascadeInput {
+  rhi::ShadowMap& atlas;
+  rhi::Pipeline& opaquePipeline;
+  std::array<std::array<float, 16>, 4> cascadeViewProjections{};
+  std::uint32_t tileSize = 2048;
+  // Parallel to FrameRenderParams::shadowCasterDrawItems: non-null for textured Mask casters.
+  std::span<rhi::Pipeline* const> maskPipelinesByDrawItem{};
+};
+
 struct PlanarReflectionInput {
   rhi::HdrColorTarget& color;
   rhi::Texture& depth;
@@ -229,6 +239,9 @@ struct FrameRenderParams {
   // preserves unculled submission for legacy callers.
   std::optional<std::array<float, 16>> primaryFrustumClip = std::nullopt;
   std::optional<std::array<float, 16>> shadowFrustumClip = std::nullopt;
+  // Spec 0230 / ADR 0271: when non-null, renders 4 cascades into directionalCascades->atlas
+  // instead of the legacy single shadowMap/shadowCastPipeline pass.
+  const DirectionalShadowCascadeInput* directionalCascades = nullptr;
 };
 
 [[nodiscard]] bool intersectsPointLightRange(const DrawItem& item, const std::array<float, 3>& position,

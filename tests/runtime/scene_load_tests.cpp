@@ -342,6 +342,34 @@ TEST_CASE("loadAndBakeScene checks PCF metadata with and without a black backgro
   }
 }
 
+TEST_CASE("loadAndBakeScene loads v26 directional shadow_cascade_distance and rejects mismatched schema (Spec 0230 R1)",
+          "[runtime][scene][spec0230]") {
+  namespace as = atlantis::asset_system;
+  TempDirGuard dir("scene_shadow_cascades");
+  const auto source = std::string("atlantis_scene_source_version: 26\nnode_count: 2\nactive_camera: 1\n") +
+      "node: node_id=1" + testNodeGuidToken(1) + " parent=none position=0 0 0 rotation=0 0 0 scale=1 1 1"
+      " camera_fov_y=1 camera_near_z=0.1 camera_far_z=300\nnode: node_id=2" + testNodeGuidToken(2) +
+      " parent=none position=0 0 0 rotation=0 0 0 scale=1 1 1 light=directional color=1 1 1 intensity=1"
+      " shadow_depth_offset=8 shadow_width=32 shadow_pcf=1 shadow_cascade_distance=150\n";
+  const auto cooked = as::cookSceneSource(source, testAssetGuid("scene"));
+  REQUIRE(cooked.isOk());
+  const auto artifact = dir.path / "scene.ascene";
+  const auto metadata = dir.path / "scene.ascene.meta.txt";
+  REQUIRE(as::writeCookedScene(cooked.value(), artifact.string(), metadata.string()).isOk());
+  const auto load = [&](std::uint32_t version) {
+    const auto catalog = CatalogBuilder(dir.path).add(CatalogAssetType::Scene, "scene", artifact, metadata, version).write();
+    return loadAndBakeScene(makeConfig(catalog), nullptr, VertexInputLayout{});
+  };
+  auto loaded = load(as::kSceneShadowCascadesArtifactSchemaVersion);
+  REQUIRE(loaded.isOk());
+  const auto lights = collectLights(loaded.value().scene);
+  REQUIRE(lights.size() == 1);
+  CHECK(lights[0].light.shadowCascadeDistance == 150.0f);
+  const auto wrong = load(as::kSceneShadowPcfArtifactSchemaVersion);
+  REQUIRE(wrong.isErr());
+  CHECK(wrong.error() == RuntimeInitError::UnsupportedArtifactSchema);
+}
+
 TEST_CASE("loadAndBakeScene V17: a referenced AssetId with no catalog record fails with "
           "SceneDependencyUnresolved, before any Entity could exist",
           "[runtime][scene]") {

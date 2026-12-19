@@ -1,10 +1,11 @@
 # Spec 0230 — Cascaded Directional Shadows and Alpha-Tested (`Mask`) Shadow Casters
 
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Antigravity
 - **Created:** 2026-12-19
 - **Related Plan(s):** [Plan 0230](../plans/0230-cascaded-directional-shadows-and-mask-casters.md)
-- **Related ADR(s):** [ADR 0271](../adr/0271-cascaded-directional-shadow-atlas-and-alpha-tested-casters.md) (Proposed)
+- **Approval:** Approved in PR #632 (`72443e14`)
+- **Related ADR(s):** [ADR 0271](../adr/0271-cascaded-directional-shadow-atlas-and-alpha-tested-casters.md) (Accepted)
 
 ## Summary
 

@@ -64,7 +64,10 @@ using atlantis::asset_system::CatalogAssetType;
              schema == atlantis::asset_system::kSceneDepthOfFieldArtifactSchemaVersion ||
              schema == atlantis::asset_system::kSceneShadowCoverageArtifactSchemaVersion ||
              schema == atlantis::asset_system::kSceneBlackSkyArtifactSchemaVersion ||
-             schema == atlantis::asset_system::kSceneShadowPcfArtifactSchemaVersion;
+             schema == atlantis::asset_system::kSceneShadowPcfArtifactSchemaVersion ||
+             schema == atlantis::asset_system::kSceneLensArtifactSchemaVersion ||
+             schema == atlantis::asset_system::kSceneAmbientOcclusionParamsArtifactSchemaVersion ||
+             schema == atlantis::asset_system::kSceneShadowCascadesArtifactSchemaVersion;
     case CatalogAssetType::Environment:
       return schema == atlantis::asset_system::kEnvironmentArtifactSchemaVersion;
     case CatalogAssetType::GltfImport:
@@ -490,7 +493,9 @@ Result<asset_system::ValidatedSceneData, RuntimeInitError> decodeCatalogScene(
       sceneResult.value().hasAmbientOcclusion(), sceneResult.value().hasTemporalAntialiasing(),
       sceneResult.value().hasScreenSpaceDiffuseGi(), sceneResult.value().hasLookLutSettings(),
       sceneResult.value().hasDepthOfFieldSettings(), sceneResult.value().hasShadowCoverage(),
-      sceneResult.value().blackSkyBackground(), sceneResult.value().hasShadowPcf());
+      sceneResult.value().blackSkyBackground(), sceneResult.value().hasShadowPcf(),
+      sceneResult.value().hasLensSettings(), sceneResult.value().hasAmbientOcclusionParams(),
+      sceneResult.value().hasShadowCascades());
   if (sceneRecord->artifactSchema != expectedSchema)
     return ResultT::Err(RuntimeInitError::UnsupportedArtifactSchema);
   std::size_t environmentEdges = 0;

@@ -278,6 +278,8 @@ constexpr std::array kSceneLightFields{
     primitive(kSceneLight, "shadowDepthOffset", PrimitiveKind::Float32, kData, offsetof(scene::Light, shadowDepthOffset)),
     primitive(kSceneLight, "shadowWidth", PrimitiveKind::Float32, kData, offsetof(scene::Light, shadowWidth)),
     enumField(kSceneLight, "shadowPcf", kShadowPcfSwitch, offsetof(scene::Light, shadowPcf)),
+    primitive(kSceneLight, "shadowCascadeDistance", PrimitiveKind::Float32, kData,
+              offsetof(scene::Light, shadowCascadeDistance)),
 };
 
 constexpr std::array kSceneLightKindConstants{
@@ -322,7 +324,7 @@ constexpr std::array kAssetSystemSchema{
     structType(kSceneCameraFog, kSceneCameraFogFields),
     structType(kSceneCameraBloom, kSceneCameraBloomFields),
     structType(kSceneRenderable, kSceneRenderableFields, 2),
-    structType(kSceneLight, kSceneLightFields, 4),
+    structType(kSceneLight, kSceneLightFields, 5),
     enumType(kSceneLightKind, kSceneLightKindConstants),
     enumType(kLocalShadowSwitch, kLocalShadowSwitchConstants),
     enumType(kPlanarReflectionSwitch, kPlanarReflectionSwitchConstants),

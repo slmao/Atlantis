@@ -45,10 +45,12 @@ constexpr std::string_view kBlackSkyVersionLine = "atlantis_scene_source_version
 constexpr std::string_view kShadowPcfVersionLine = "atlantis_scene_source_version: 23";
 constexpr std::string_view kLensVersionLine = "atlantis_scene_source_version: 24";
 constexpr std::string_view kAmbientOcclusionParamsVersionLine = "atlantis_scene_source_version: 25";
+constexpr std::string_view kShadowCascadesVersionLine = "atlantis_scene_source_version: 26";
 constexpr std::string_view kVignettePrefix = "vignette=";
 constexpr std::string_view kChromaticAberrationPrefix = "chromatic_aberration=";
 constexpr std::string_view kAmbientOcclusionParamsPrefix = "ambient_occlusion_params=";
 constexpr std::string_view kShadowPcfToken = "shadow_pcf=1";
+constexpr std::string_view kShadowCascadeDistancePrefix = "shadow_cascade_distance=";
 constexpr std::string_view kBlackSkyLine = "sky_background: black";
 constexpr std::string_view kShadowCoverageVersionLine = "atlantis_scene_source_version: 21";
 constexpr std::string_view kShadowWidthPrefix = "shadow_width=";
@@ -227,12 +229,16 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
                                   lines[lineIndex] != kDepthOfFieldVersionLine &&
                                   lines[lineIndex] != kShadowCoverageVersionLine && lines[lineIndex] != kBlackSkyVersionLine &&
                                   lines[lineIndex] != kShadowPcfVersionLine && lines[lineIndex] != kLensVersionLine &&
-                                  lines[lineIndex] != kAmbientOcclusionParamsVersionLine)) {
+                                  lines[lineIndex] != kAmbientOcclusionParamsVersionLine &&
+                                  lines[lineIndex] != kShadowCascadesVersionLine)) {
     return ResultT::Err(SceneSourceParseError::UnknownSourceVersion);
   }
   const bool legacy = lines[lineIndex] == kLegacyVersionLine;
   const bool hasEnvironment = lines[lineIndex] == kEnvironmentVersionLine;
-  const bool supportsAmbientOcclusionParams = lines[lineIndex] == kAmbientOcclusionParamsVersionLine;
+  const bool requiresShadowCascades = lines[lineIndex] == kShadowCascadesVersionLine;
+  const bool supportsShadowCascades = requiresShadowCascades;
+  const bool requiresAmbientOcclusionParams = lines[lineIndex] == kAmbientOcclusionParamsVersionLine;
+  const bool supportsAmbientOcclusionParams = supportsShadowCascades || requiresAmbientOcclusionParams;
   const bool requiresLens = lines[lineIndex] == kLensVersionLine;
   const bool supportsLens = supportsAmbientOcclusionParams || requiresLens;
   const bool requiresShadowPcf = lines[lineIndex] == kShadowPcfVersionLine;
@@ -526,7 +532,8 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
 
     if (tokens.size() != 11 && tokens.size() != 12 && tokens.size() != 13 && tokens.size() != 14 &&
         tokens.size() != 15 && tokens.size() != 16 && tokens.size() != 17 &&
-        !(supportsLocalShadow && tokens.size() == 18) && !(supportsShadowPcf && tokens.size() == 19)) {
+        !(supportsLocalShadow && tokens.size() == 18) && !(supportsShadowPcf && tokens.size() == 19) &&
+        !(supportsShadowCascades && tokens.size() == 20)) {
       return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
     }
 
@@ -633,7 +640,7 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
       }
       node.camera = camera;
     } else if (tokens.size() == 16 || tokens.size() == 17 || (supportsLocalShadow && tokens.size() == 18) ||
-               (supportsShadowPcf && tokens.size() == 19)) {
+               (supportsShadowPcf && tokens.size() == 19) || (supportsShadowCascades && tokens.size() == 20)) {
       // Spec 0019 D3/P3: light=<directional|point> color=<r> <g> <b>
       // intensity=<f> [range=<f>]. Value-domain checks (finite, [0,1]
       // color, non-negative intensity, positive range) are grammar-level
@@ -669,6 +676,13 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
         if (supportsShadowPcf && next < tokens.size() && tokens[next] == kShadowPcfToken) {
           light.shadowPcf = true;
           ++next;
+        }
+        if (supportsShadowCascades && next < tokens.size() &&
+            tokens[next].starts_with(kShadowCascadeDistancePrefix)) {
+          if (!consumePrefixedFloat(tokens[next++], kShadowCascadeDistancePrefix, light.shadowCascadeDistance) ||
+              !isValidDirectionalShadowCascadeDistance(light.shadowCascadeDistance, true) ||
+              light.shadowCascadeDistance == 0.0f)
+            return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
         }
         if (next != tokens.size()) return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
       }
@@ -823,8 +837,12 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
         return node.camera && !node.camera->lens.isDefault();
       }))
     return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
-  if (supportsAmbientOcclusionParams && !std::ranges::any_of(parsed.nodes, [](const auto& node) {
+  if (requiresAmbientOcclusionParams && !std::ranges::any_of(parsed.nodes, [](const auto& node) {
         return node.camera && !node.camera->ambientOcclusionParams.isDefault();
+      }))
+    return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
+  if (requiresShadowCascades && !std::ranges::any_of(parsed.nodes, [](const auto& node) {
+        return node.light && node.light->shadowCascadeDistance != 0.0f;
       }))
     return ResultT::Err(SceneSourceParseError::InvalidComponentGroup);
   if (localShadowCount > 1) return ResultT::Err(SceneSourceParseError::InvalidLocalShadowSelection);
@@ -837,6 +855,10 @@ atlantis::Result<ParsedSceneSource, SceneSourceParseError> parseSceneSource(std:
 std::string serializeSceneSource(const ParsedSceneSource& source) {
   std::string out;
   if (std::ranges::any_of(source.nodes, [](const auto& node) {
+        return node.light && node.light->shadowCascadeDistance != 0.0f;
+      }))
+    out += kShadowCascadesVersionLine;
+  else if (std::ranges::any_of(source.nodes, [](const auto& node) {
         return node.camera && !node.camera->ambientOcclusionParams.isDefault();
       }))
     out += kAmbientOcclusionParamsVersionLine;
@@ -1018,6 +1040,10 @@ std::string serializeSceneSource(const ParsedSceneSource& source) {
       if (node.light->shadowPcf) {
         out += ' ';
         out += kShadowPcfToken;
+      }
+      if (node.light->shadowCascadeDistance != 0.0f) {
+        out += ' ';
+        out += std::string(kShadowCascadeDistancePrefix) + formatFloat(node.light->shadowCascadeDistance);
       }
       if (node.light->castLocalShadow) {
         out += ' ';

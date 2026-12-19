@@ -39,11 +39,13 @@ using atlantis::renderer::PbrClearcoatPushConstants;
 using atlantis::renderer::PbrPushConstants;
 using atlantis::renderer::PbrSheenPushConstants;
 using atlantis::runtime::CameraWorldPositionData;
+using atlantis::runtime::DirectionalShadowCascadeData;
 using atlantis::runtime::FogData;
 using atlantis::runtime::FrameLightingData;
 using atlantis::runtime::ClusterLightData;
 using atlantis::runtime::kCameraUniformBufferSizeBytes;
 using atlantis::runtime::kCameraUniformClusterOffsetBytes;
+using atlantis::runtime::kCameraUniformShadowCascadeOffsetBytes;
 using atlantis::runtime::kClusterCount;
 using atlantis::runtime::kCameraUniformFogOffsetBytes;
 using atlantis::runtime::kCameraUniformIrradianceShOffsetBytes;
@@ -469,7 +471,39 @@ TEST_CASE("CameraUniform: a real slangc reflection of every one of the eleven de
       CHECK(clusterSlicing->size == 16);
       CHECK(clusterMasks->offset == static_cast<long>(kCameraUniformClusterOffsetBytes + offsetof(ClusterLightData, masks)));
       CHECK(clusterMasks->size == static_cast<long>(8 * kClusterCount));
-      CHECK(clusterMasks->offset + clusterMasks->size == static_cast<long>(kCameraUniformBufferSizeBytes));  // 13328
+      CHECK(clusterMasks->offset + clusterMasks->size ==
+            static_cast<long>(kCameraUniformShadowCascadeOffsetBytes));  // 13328
+      // Spec 0230 / ADR 0271: 320-byte DirectionalShadowCascadeData tail closing the camera block at 13648.
+      const auto shadowCascadeViewProjection = findFieldLayout(*jsonText, "shadowCascadeViewProjection");
+      const auto shadowCascadeSplits = findFieldLayout(*jsonText, "shadowCascadeSplits");
+      const auto shadowCascadeTexelSize = findFieldLayout(*jsonText, "shadowCascadeTexelWorldSize");
+      const auto shadowCascadeDepthSpan = findFieldLayout(*jsonText, "shadowCascadeDepthSpan");
+      const auto shadowCascadeParams = findFieldLayout(*jsonText, "shadowCascadeParams");
+      REQUIRE(shadowCascadeViewProjection.has_value());
+      REQUIRE(shadowCascadeSplits.has_value());
+      REQUIRE(shadowCascadeTexelSize.has_value());
+      REQUIRE(shadowCascadeDepthSpan.has_value());
+      REQUIRE(shadowCascadeParams.has_value());
+      CHECK(shadowCascadeViewProjection->offset ==
+            static_cast<long>(kCameraUniformShadowCascadeOffsetBytes +
+                              offsetof(DirectionalShadowCascadeData, viewProjection)));
+      CHECK(shadowCascadeViewProjection->size == 256);
+      CHECK(shadowCascadeSplits->offset ==
+            static_cast<long>(kCameraUniformShadowCascadeOffsetBytes + offsetof(DirectionalShadowCascadeData, splits)));
+      CHECK(shadowCascadeSplits->size == 16);
+      CHECK(shadowCascadeTexelSize->offset ==
+            static_cast<long>(kCameraUniformShadowCascadeOffsetBytes +
+                              offsetof(DirectionalShadowCascadeData, texelWorldSize)));
+      CHECK(shadowCascadeTexelSize->size == 16);
+      CHECK(shadowCascadeDepthSpan->offset ==
+            static_cast<long>(kCameraUniformShadowCascadeOffsetBytes +
+                              offsetof(DirectionalShadowCascadeData, depthSpan)));
+      CHECK(shadowCascadeDepthSpan->size == 16);
+      CHECK(shadowCascadeParams->offset ==
+            static_cast<long>(kCameraUniformShadowCascadeOffsetBytes + offsetof(DirectionalShadowCascadeData, params)));
+      CHECK(shadowCascadeParams->size == 16);
+      CHECK(shadowCascadeParams->offset + shadowCascadeParams->size ==
+            static_cast<long>(kCameraUniformBufferSizeBytes));  // 13648
       ++fogBlocksChecked;
     }
     ++shadersChecked;

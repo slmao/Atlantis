@@ -451,6 +451,57 @@ struct RuntimeSmokeTestAccess {
     return std::nullopt;
   }
 
+  static void setDirectionalLightCascadeDistance(RuntimeApplication& app, float distance) {
+    bool found = false;
+    for (const auto& [guid, entity] : app.scene_->entities.entries()) {
+      auto light = app.scene_->world.get<world::Light>(entity);
+      if (!light.isOk() || light.value().kind != world::LightKind::Directional) continue;
+      auto updated = light.value();
+      updated.shadowCascadeDistance = distance;
+      REQUIRE(app.scene_->world.set(entity, updated).isOk());
+      found = true;
+    }
+    REQUIRE(found);
+    ++app.sceneGeneration_;
+  }
+
+  static void translateAllEntities(RuntimeApplication& app, float dx, float dy, float dz) {
+    for (const auto& [guid, entity] : app.scene_->entities.entries()) {
+      if (auto tf = app.scene_->world.get<world::Transform>(entity); tf.isOk()) {
+        auto updated = tf.value();
+        updated.localPosition.x += dx;
+        updated.localPosition.y += dy;
+        updated.localPosition.z += dz;
+        REQUIRE(app.scene_->world.set(entity, updated).isOk());
+      }
+      if (auto wm = app.scene_->world.get<world::WorldMatrix>(entity); wm.isOk()) {
+        auto updated = wm.value();
+        updated.column3[0] += dx;
+        updated.column3[1] += dy;
+        updated.column3[2] += dz;
+        REQUIRE(app.scene_->world.set(entity, updated).isOk());
+      }
+    }
+    ++app.sceneGeneration_;
+  }
+
+  [[nodiscard]] static bool hasDirectionalCascadeAtlas(const RuntimeApplication& app) {
+    return app.liveView_.directionalCascadeAtlas != nullptr;
+  }
+
+  [[nodiscard]] static std::size_t maskShadowCasterPipelineCount(const RuntimeApplication& app) {
+    return app.liveView_.maskShadowCasters.size();
+  }
+
+  [[nodiscard]] static asset_system::EntityGuid activeCameraGuid(const RuntimeApplication& app) {
+    REQUIRE(app.scene_->activeCamera.has_value());
+    for (const auto& [guid, entity] : app.scene_->entities.entries()) {
+      if (entity == *app.scene_->activeCamera) return guid;
+    }
+    FAIL("active camera entity has no GUID");
+    return {};
+  }
+
   static void checkGiPipelineFallback(RuntimeApplication& app, const std::filesystem::path&) {
     const auto original = app.renderPipeline_->shaders().artifacts;
     app.renderPipeline_->shaders().artifacts.erase("deferred/ssgi_trace");
@@ -2419,6 +2470,163 @@ TEST_CASE("Spec 0228 R1/R2/R3: Deferred Mask surfaces reuse Main depth and recei
   }
   INFO("Spec 0228 Discarded Mask AO: solidOccluded=" << solidOccluded << " discardedOccluded=" << discardedOccluded);
   CHECK(discardedOccluded * 2 < solidOccluded);
+
+  REQUIRE(app.shutdown() == RuntimeExitReason::Success);
+}
+
+TEST_CASE("Spec 0230 R3/R4: Cascaded directional shadows cover >32 m receivers, cast multi-texture Mask shadows, "
+          "and support diagnostic capture under Fatal VVL",
+          "[runtime][gpu][deferred][forward][shadow][mask][spec0230]") {
+  namespace fs = std::filesystem;
+  auto config = buildSmokeConfig();
+  config.renderPath = atlantis::runtime::RenderPath::Deferred;
+  config.deferredShaderDirectory =
+      (fs::path(ATLANTIS_RUNTIME_SHADER_DIR).parent_path() / "deferred_opaque_probe").string();
+
+  auto result = createRuntimeApplication(config);
+  REQUIRE(result.isOk());
+  auto app = std::move(result.value());
+  FakeOverlay overlay;
+  overlay.extent = {640, 360};
+  REQUIRE(app.attachOverlay(overlay, overlayShaders()).isOk());
+
+  // Shift the whole scene +50 m along X so every caster and receiver sits well outside
+  // the legacy origin-centered 16 m directional shadow box [-8, +8].
+  RuntimeSmokeTestAccess::translateAllEntities(app, 50.0f, 0.0f, 0.0f);
+  RuntimeSmokeTestAccess::setAmbientOcclusionCamera(app, false);
+  RuntimeSmokeTestAccess::setDiffuseGiCamera(app, false);
+
+  auto countDarkenedGround = [](const RuntimeSmokeTestAccess::Readback& bright,
+                                const RuntimeSmokeTestAccess::Readback& darker) {
+    REQUIRE(bright.pixels.size() == darker.pixels.size());
+    std::size_t darkened = 0;
+    for (std::uint32_t y = 180; y < 360; ++y) {
+      for (std::uint32_t x = 0; x < 640; ++x) {
+        const std::size_t idx = (static_cast<std::size_t>(y) * 640 + x) * 4;
+        const int sb = int{bright.pixels[idx]} + int{bright.pixels[idx + 1]} + int{bright.pixels[idx + 2]};
+        const int sd = int{darker.pixels[idx]} + int{darker.pixels[idx + 1]} + int{darker.pixels[idx + 2]};
+        if (sd + 18 < sb) ++darkened;
+      }
+    }
+    return darkened;
+  };
+
+  // 1. Forward distant >32 m receiver under Fatal VVL: legacy (distance=0) misses shadow; cascades (distance=150) cast shadow.
+  RuntimeSmokeTestAccess::setRenderPath(app, atlantis::runtime::RenderPath::Forward);
+  RuntimeSmokeTestAccess::setDirectionalLightCascadeDistance(app, 0.0f);
+  app.runFrame();
+  app.runFrame();
+  REQUIRE(app.shouldContinue());
+  CHECK_FALSE(RuntimeSmokeTestAccess::hasDirectionalCascadeAtlas(app));
+  CHECK(RuntimeSmokeTestAccess::lightingPayloadBytes(app).directionalShadowCascadeCount == 0);
+  const auto fwdLegacyFar = RuntimeSmokeTestAccess::readViewport(app);
+
+  RuntimeSmokeTestAccess::setDirectionalLightCascadeDistance(app, 150.0f);
+  app.runFrame();
+  app.runFrame();
+  REQUIRE(app.shouldContinue());
+  CHECK(RuntimeSmokeTestAccess::hasDirectionalCascadeAtlas(app));
+  CHECK(RuntimeSmokeTestAccess::lightingPayloadBytes(app).directionalShadowCascadeCount == 4);
+  const auto fwdCsmFar = RuntimeSmokeTestAccess::readViewport(app);
+  const std::size_t fwdShadowedPixels = countDarkenedGround(fwdLegacyFar, fwdCsmFar);
+  INFO("Spec 0230 Forward distant >32 m shadowed pixels: " << fwdShadowedPixels);
+  CHECK(fwdShadowedPixels > 500);
+
+  // 2. Deferred distant >32 m receiver: legacy (distance=0) misses shadow; cascades (distance=150) cast shadow.
+  RuntimeSmokeTestAccess::setRenderPath(app, atlantis::runtime::RenderPath::Deferred);
+  RuntimeSmokeTestAccess::setDirectionalLightCascadeDistance(app, 0.0f);
+  app.runFrame();
+  app.runFrame();
+  REQUIRE(app.shouldContinue());
+  REQUIRE(RuntimeSmokeTestAccess::hasActiveDeferredResolve(app));
+  CHECK(RuntimeSmokeTestAccess::lightingPayloadBytes(app).directionalShadowCascadeCount == 0);
+  const auto defLegacyFar = RuntimeSmokeTestAccess::readViewport(app);
+
+  RuntimeSmokeTestAccess::setDirectionalLightCascadeDistance(app, 150.0f);
+  app.runFrame();
+  app.runFrame();
+  REQUIRE(app.shouldContinue());
+  REQUIRE(RuntimeSmokeTestAccess::hasActiveDeferredResolve(app));
+  CHECK(RuntimeSmokeTestAccess::hasDirectionalCascadeAtlas(app));
+  CHECK(RuntimeSmokeTestAccess::lightingPayloadBytes(app).directionalShadowCascadeCount == 4);
+  const auto defCsmFar = RuntimeSmokeTestAccess::readViewport(app);
+  const std::size_t defShadowedPixels = countDarkenedGround(defLegacyFar, defCsmFar);
+  INFO("Spec 0230 Deferred distant >32 m shadowed pixels: " << defShadowedPixels);
+  CHECK(defShadowedPixels > 500);
+
+  // 3. Multi-texture alpha-tested Mask shadow casters (Deferred + Fatal VVL):
+  //    alphaScale=1.0 >= cutoff 0.5 casts shadows across >=2 cached per-texture pipelines;
+  //    alphaScale=0.25 < cutoff 0.5 discards all caster texels so sunlight passes through onto the floor.
+  RuntimeSmokeTestAccess::setRenderPath(app, atlantis::runtime::RenderPath::Deferred);
+  const auto groundMat = RuntimeSmokeTestAccess::findGroundMaterialId(app);
+  REQUIRE(groundMat.has_value());
+  REQUIRE(RuntimeSmokeTestAccess::setPbrMaterialsAlphaMode(
+              app, atlantis::asset_system::MaterialAlphaMode::Mask, 0.5f, 1.0f, groundMat) >= 3);
+  app.runFrame();
+  app.runFrame();
+  REQUIRE(app.shouldContinue());
+  CHECK(RuntimeSmokeTestAccess::maskShadowCasterPipelineCount(app) >= 2);
+  const auto defMaskOpaque = RuntimeSmokeTestAccess::readViewport(app);
+  const std::size_t maskOpaqueShadowed = countDarkenedGround(defLegacyFar, defMaskOpaque);
+  INFO("Spec 0230 Mask opaque shadowed pixels: " << maskOpaqueShadowed
+       << " cached pipelines: " << RuntimeSmokeTestAccess::maskShadowCasterPipelineCount(app));
+  CHECK(maskOpaqueShadowed > 500);
+
+  // 4. captureDirectionalShadowDiagnostic with cascades + active Mask casters under Fatal VVL.
+  {
+    const fs::path dir = fs::temp_directory_path() / "atlantis_spec0230_diag" / std::to_string(std::random_device{}());
+    fs::create_directories(dir);
+    const auto pose = app.activeCameraPose();
+    REQUIRE(pose.has_value());
+    atlantis::connection::DirectionalShadowDiagnosticRequest req{};
+    req.generation = RuntimeSmokeTestAccess::sceneGeneration(app);
+    req.camera = {pose->worldMatrix, pose->camera.fovYRadians, pose->camera.nearZ, pose->camera.farZ};
+    req.extent = {320, 180};
+    req.paths = {(dir / "shadowed.png").string(), (dir / "unshadowed.png").string()};
+    const auto diag =
+        app.captureDirectionalShadowDiagnostic(req, RuntimeSmokeTestAccess::activeCameraGuid(app), config);
+    REQUIRE(diag.isOk());
+    const auto shadowedPng = atlantis::image_regression::decodePng(dir / "shadowed.png");
+    const auto unshadowedPng = atlantis::image_regression::decodePng(dir / "unshadowed.png");
+    REQUIRE(shadowedPng.isOk());
+    REQUIRE(unshadowedPng.isOk());
+    std::size_t diagDarkened = 0;
+    const auto& sp = shadowedPng.value().pixels.rgba8;
+    const auto& up = unshadowedPng.value().pixels.rgba8;
+    REQUIRE(sp.size() == up.size());
+    for (std::size_t i = 0; i < sp.size(); i += 4) {
+      const int ss = int{sp[i]} + int{sp[i + 1]} + int{sp[i + 2]};
+      const int us = int{up[i]} + int{up[i + 1]} + int{up[i + 2]};
+      if (ss + 18 < us) ++diagDarkened;
+    }
+    INFO("Spec 0230 diagnostic darkened pixels: " << diagDarkened);
+    CHECK(diagDarkened > 100);
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+  }
+
+  REQUIRE(RuntimeSmokeTestAccess::setPbrMaterialsAlphaMode(
+              app, atlantis::asset_system::MaterialAlphaMode::Mask, 0.5f, 0.25f, groundMat) >= 3);
+  app.runFrame();
+  app.runFrame();
+  REQUIRE(app.shouldContinue());
+  const auto defMaskDiscarded = RuntimeSmokeTestAccess::readViewport(app);
+  const std::size_t maskDiscardedShadowed = countDarkenedGround(defLegacyFar, defMaskDiscarded);
+  std::size_t shadowLiftedPixels = 0;
+  for (std::uint32_t y = 180; y < 360; ++y) {
+    for (std::uint32_t x = 0; x < 640; ++x) {
+      const std::size_t idx = (static_cast<std::size_t>(y) * 640 + x) * 4;
+      const int sLeg = int{defLegacyFar.pixels[idx]} + int{defLegacyFar.pixels[idx + 1]} + int{defLegacyFar.pixels[idx + 2]};
+      const int sOpq = int{defMaskOpaque.pixels[idx]} + int{defMaskOpaque.pixels[idx + 1]} + int{defMaskOpaque.pixels[idx + 2]};
+      const int sDis =
+          int{defMaskDiscarded.pixels[idx]} + int{defMaskDiscarded.pixels[idx + 1]} + int{defMaskDiscarded.pixels[idx + 2]};
+      if (sOpq + 18 < sLeg && sDis > sOpq + 18) ++shadowLiftedPixels;
+    }
+  }
+  INFO("Spec 0230 Mask discarded shadowed pixels: " << maskDiscardedShadowed << " vs opaque: " << maskOpaqueShadowed
+       << " shadowLiftedPixels: " << shadowLiftedPixels);
+  CHECK(maskDiscardedShadowed * 2 < maskOpaqueShadowed);
+  CHECK(shadowLiftedPixels > 2000);
 
   REQUIRE(app.shutdown() == RuntimeExitReason::Success);
 }

@@ -94,7 +94,7 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
         if (ndotl > 0.0) {
             float3 radiance = camera.directionalLights[i].color * camera.directionalLights[i].intensity;
             float3 brdf = evaluatePbrDirect(surface, view, light, ndotl, alpha, f0, diffuseColor, energyComp);
-            accumulated += computeShadowFactor(worldPosition) * brdf * radiance * ndotl;
+            accumulated += computeShadowFactor(worldPosition, normal, ndotl) * brdf * radiance * ndotl;
         }
     }
 

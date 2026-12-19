@@ -80,9 +80,9 @@ TEST_CASE("scene semantic schema: version and fingerprint pin", "[asset_system][
   // Ruling Q2: change only together. A semantic change alters the
   // fingerprint; bump kSemanticVersion, re-pin, and have both serializers
   // declare the new version in the same PR.
-  STATIC_REQUIRE(scene::kSemanticVersion == 14);
+  STATIC_REQUIRE(scene::kSemanticVersion == 15);
   CHECK(scene::sceneSchema().semanticVersion == scene::kSemanticVersion);
-  CHECK(scene::sceneSemanticFingerprint() == 0xdbf96d1f32f9b7c8ULL);
+  CHECK(scene::sceneSemanticFingerprint() == 0x40fa95a90b2d9d04ULL);
 }
 
 TEST_CASE("scene semantic schema: components (ruling J5)", "[asset_system][scene][schema]") {
@@ -187,6 +187,7 @@ TEST_CASE("scene semantic schema: v1 domains are R4's trace rows 11-19 and 23", 
       {kLight, "shadowDepthOffset", K::Closed, 0, as::kMaxDirectionalShadowDepthOffset},
       {kLight, "shadowWidth", K::Closed, 16, 32},
       {kLight, "shadowPcf", K::Enumerated, 0, 0},
+      {kLight, "shadowCascadeDistance", K::Closed, 0, as::kMaxDirectionalShadowCascadeDistance},
       {kRenderable, "meshAsset", K::NonNilGuid, 0, 0},                // row 23
       {kRenderable, "planarReflection", K::Enumerated, 0, 0},
       {kRenderable, "materialAsset", K::NonNilGuid, 0, 0},            // row 23
@@ -217,6 +218,7 @@ TEST_CASE("scene semantic schema: v2 retains v1 constraints and adds the node na
       {C::PlanarReflectionSelection, 0}, {C::ShadowGradeRange, 0}, {C::DirectionalShadowDepthOffset, 0},
       {C::DirectionalShadowWidth, 0},
       {C::DirectionalShadowPcf, 0},
+      {C::DirectionalShadowCascadeDistance, 0},
   };
   std::map<C, std::uint32_t> actual;
   for (const auto& rule : scene::sceneSchema().constraints) {

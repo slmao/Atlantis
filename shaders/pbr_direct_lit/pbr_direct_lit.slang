@@ -90,6 +90,11 @@ struct CameraUniform {
     uint4 clusterGrid;
     float4 clusterSlicing;
     uint4 clusterMasks[672];
+    float4x4 shadowCascadeViewProjection[4];
+    float4 shadowCascadeSplits;
+    float4 shadowCascadeTexelWorldSize;
+    float4 shadowCascadeDepthSpan;
+    float4 shadowCascadeParams;
 #ifdef ATLANTIS_PLANAR_REFLECTION
     float4 planarScreenToUv;
 #endif
@@ -293,7 +298,7 @@ ATLANTIS_GI_FRAGMENT fragmentMain(Varying input, bool frontFacing : SV_IsFrontFa
             // Plan 0027 Milestone 5 (ADR-0072 D-5): multiplies only this
             // loop's own accumulated contribution -- the point-light
             // loop below is untouched.
-            float shadowFactor = computeShadowFactor(input.worldPosition);
+            float shadowFactor = computeShadowFactor(input.worldPosition, N, NdotL);
             accumulated += shadowFactor * brdf * radiance * NdotL;
             if (kPremultiplyDiffuseAlpha) {
                 premultDiffuse += shadowFactor * brdfTerms.diffuse * radiance * NdotL;

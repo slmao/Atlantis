@@ -75,6 +75,11 @@ struct CameraUniform {
     uint4 clusterGrid;
     float4 clusterSlicing;
     uint4 clusterMasks[672];
+    float4x4 shadowCascadeViewProjection[4];
+    float4 shadowCascadeSplits;
+    float4 shadowCascadeTexelWorldSize;
+    float4 shadowCascadeDepthSpan;
+    float4 shadowCascadeParams;
 };
 
 [[vk::binding(0, 0)]]

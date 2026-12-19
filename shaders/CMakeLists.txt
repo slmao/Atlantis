@@ -281,6 +281,13 @@ atlantis_declare_base_shader(
   GROUPS core runtime android
 )
 
+atlantis_declare_base_shader(
+  ID shadow_cast/mask NAME shadow_cast_mask SUBDIR shadow_cast
+  SOURCE "${_atlantis_shader_src_root}/shadow_cast/shadow_cast_mask.slang"
+  UNIFORM_STAGES none SAMPLER_COUNT 1 VERTEX_PUSH_BYTES 80 FRAGMENT_PUSH_BYTES 80
+  GROUPS core runtime android
+)
+
 # =============================================================================
 # 2. Output Transform (unified source + specialization constants) & Post / UI
 # =============================================================================

@@ -101,6 +101,7 @@ constexpr std::array kDomains{
     closed(kLight, "shadowDepthOffset", 0.0f, kMaxDirectionalShadowDepthOffset),
     closed(kLight, "shadowWidth", kDefaultDirectionalShadowWidth, kMaxDirectionalShadowWidth),
     of(kLight, "shadowPcf", DomainKind::Enumerated),
+    closed(kLight, "shadowCascadeDistance", 0.0f, kMaxDirectionalShadowCascadeDistance),
     of(kRenderable, "meshAsset", DomainKind::NonNilGuid),
     of(kRenderable, "materialAsset", DomainKind::NonNilGuid),
     of(kRenderable, "planarReflection", DomainKind::Enumerated),
@@ -127,6 +128,7 @@ constexpr std::array kConstraints{
     ConstraintRule{Constraint::DirectionalShadowDepthOffset},
     ConstraintRule{Constraint::DirectionalShadowWidth},
     ConstraintRule{Constraint::DirectionalShadowPcf},
+    ConstraintRule{Constraint::DirectionalShadowCascadeDistance},
 };
 
 constexpr SceneSchema kSceneSchema{kSemanticVersion, kComponents, kDomains, kConstraints};
@@ -281,6 +283,7 @@ std::string_view toString(Constraint constraint) noexcept {
     case Constraint::ShadowGradeRange: return "ShadowGradeRange";
     case Constraint::DirectionalShadowWidth: return "DirectionalShadowWidth";
     case Constraint::DirectionalShadowPcf: return "DirectionalShadowPcf";
+    case Constraint::DirectionalShadowCascadeDistance: return "DirectionalShadowCascadeDistance";
     case Constraint::DirectionalShadowDepthOffset: return "DirectionalShadowDepthOffset";
     case Constraint::LocalShadowSelection: return "LocalShadowSelection";
     case Constraint::InvalidNodeName: return "InvalidNodeName";

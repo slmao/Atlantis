@@ -126,6 +126,9 @@ std::vector<std::byte> encodeSceneArtifact(const std::vector<ValidatedSceneNode>
   const bool hasShadowPcf = std::ranges::any_of(nodes, [](const auto& node) {
     return node.light && node.light->shadowPcf;
   });
+  const bool hasShadowCascades = std::ranges::any_of(nodes, [](const auto& node) {
+    return node.light && node.light->shadowCascadeDistance != 0.0f;
+  });
   const bool hasShadowCoverage = std::ranges::any_of(nodes, [](const auto& node) {
     return node.light && node.light->needsShadowCoverageVersion();
   });
@@ -140,15 +143,16 @@ std::vector<std::byte> encodeSceneArtifact(const std::vector<ValidatedSceneNode>
   const auto vignetteBytes = hasVignette ? 13U : 0U;
   const auto caBytes = hasChromaticAberration ? 4U : 0U;
   const auto aoParamsBytes = hasAmbientOcclusionParams ? 12U : 0U;
-  const auto stride =
-      recordSize + lookLutBytes + dofBytes + (hasShadowCoverage ? 4U : 0U) + pcfBytes + vignetteBytes + caBytes + aoParamsBytes;
+  const auto cascadesBytes = hasShadowCascades ? 4U : 0U;
+  const auto stride = recordSize + lookLutBytes + dofBytes + (hasShadowCoverage ? 4U : 0U) + pcfBytes + vignetteBytes +
+                      caBytes + aoParamsBytes + cascadesBytes;
   const auto extensionSize = (environment ? environment->bytes.size() : 0) +
       (hasLocalShadow ? 4 : 0) + (hasPlanarReflection ? 4 : 0);
   out.reserve(kSceneArtifactHeaderSizeBytes + extensionSize + nodes.size() * stride);
 
   for (char c : kMagic) out.push_back(static_cast<std::byte>(c));
   const auto schemaVersion = sceneArtifactSchema(environment.has_value(), hasLocalShadow, hasPlanarReflection, hasShadowGrade,
-                                                 hasShadowDepthOffset, hasAmbientOcclusion, hasTemporalAntialiasing, hasScreenSpaceDiffuseGi, hasLookLut, hasDepthOfField, hasShadowCoverage, blackSkyBackground, hasShadowPcf, hasLens, hasAmbientOcclusionParams);
+                                                 hasShadowDepthOffset, hasAmbientOcclusion, hasTemporalAntialiasing, hasScreenSpaceDiffuseGi, hasLookLut, hasDepthOfField, hasShadowCoverage, blackSkyBackground, hasShadowPcf, hasLens, hasAmbientOcclusionParams, hasShadowCascades);
   appendU32LE(out, schemaVersion);
   appendU32LE(out, static_cast<std::uint32_t>(nodes.size()));
   appendU32LE(out, activeCameraIndex.has_value() ? 1U : 0U);
@@ -156,7 +160,7 @@ std::vector<std::byte> encodeSceneArtifact(const std::vector<ValidatedSceneNode>
   // In v9 the header extension word holds the environment-present flag;
   // the required selected node index follows any environment GUID.
   const std::uint32_t flags = (environment ? 1U : 0U) | (hasLocalShadow ? 2U : 0U);
-  const bool lensFlagged = hasLens || hasAmbientOcclusionParams;
+  const bool lensFlagged = hasLens || hasAmbientOcclusionParams || hasShadowCascades;
   const bool explicitCoverage = blackSkyBackground || hasShadowPcf || lensFlagged;
   const bool lensOrLater = hasDepthOfField || hasShadowCoverage || explicitCoverage;
   appendU32LE(out, hasAmbientOcclusion || hasTemporalAntialiasing || hasScreenSpaceDiffuseGi || hasLookLut || lensOrLater
@@ -170,7 +174,8 @@ std::vector<std::byte> encodeSceneArtifact(const std::vector<ValidatedSceneNode>
         (lensFlagged && hasShadowPcf ? 4096U : 0U) |
         (lensFlagged && hasVignette ? 8192U : 0U) |
         (lensFlagged && hasChromaticAberration ? 16384U : 0U) |
-        (hasAmbientOcclusionParams ? 32768U : 0U)
+        (lensFlagged && hasAmbientOcclusionParams ? 32768U : 0U) |
+        (hasShadowCascades ? 65536U : 0U)
       : hasShadowDepthOffset ? flags | (hasPlanarReflection ? 4U : 0U) | (hasShadowGrade ? 8U : 0U)
       : hasShadowGrade ? flags | (hasPlanarReflection ? 4U : 0U)
       : hasPlanarReflection ? flags
@@ -275,6 +280,9 @@ std::vector<std::byte> encodeSceneArtifact(const std::vector<ValidatedSceneNode>
       appendFloatLE(out, aoParams.radius);
       appendFloatLE(out, aoParams.maxRadiusPixels);
     }
+    if (hasShadowCascades) {
+      appendFloatLE(out, node.light ? node.light->shadowCascadeDistance : 0.0f);
+    }
   }
 
   return out;
@@ -293,10 +301,12 @@ atlantis::Result<DecodedSceneArtifact, SceneArtifactDecodeError> decodeSceneArti
   const std::uint32_t schemaVersion = readU32LE(bytes.data() + 4);
   const std::uint32_t extension = readU32LE(bytes.data() + 20);
   // ADR 0234 D1. Only v18 implies a width field in every node record.
+  const bool shadowCascadesVersion = schemaVersion == kSceneShadowCascadesArtifactSchemaVersion;
+  const bool hasShadowCascades = shadowCascadesVersion && (extension & 65536U) != 0;
   const bool aoParamsVersion = schemaVersion == kSceneAmbientOcclusionParamsArtifactSchemaVersion;
-  const bool hasAmbientOcclusionParams = aoParamsVersion && (extension & 32768U) != 0;
+  const bool hasAmbientOcclusionParams = (aoParamsVersion || shadowCascadesVersion) && (extension & 32768U) != 0;
   const bool cameraLensVersion = schemaVersion == kSceneLensArtifactSchemaVersion;
-  const bool lensFlaggedVersion = cameraLensVersion || aoParamsVersion;
+  const bool lensFlaggedVersion = cameraLensVersion || aoParamsVersion || shadowCascadesVersion;
   const bool hasVignette = lensFlaggedVersion && (extension & 8192U) != 0;
   const bool hasChromaticAberration = lensFlaggedVersion && (extension & 16384U) != 0;
   const bool hasShadowPcf = schemaVersion == kSceneShadowPcfArtifactSchemaVersion ||
@@ -336,7 +346,8 @@ atlantis::Result<DecodedSceneArtifact, SceneArtifactDecodeError> decodeSceneArti
       (lensVersion && extension > 511U) || (coverageVersion && extension > 1023U) || (blackSkyVersion && extension > 2047U) ||
       (schemaVersion == kSceneShadowPcfArtifactSchemaVersion && extension > 4095U) ||
       (cameraLensVersion && (extension > 32767U || (!hasVignette && !hasChromaticAberration))) ||
-      (aoParamsVersion && (extension > 65535U || !hasAmbientOcclusionParams))) {
+      (aoParamsVersion && (extension > 65535U || !hasAmbientOcclusionParams)) ||
+      (shadowCascadesVersion && (extension > 131071U || !hasShadowCascades))) {
     return ResultT::Err(SceneArtifactDecodeError::UnknownSchemaVersion);
   }
 
@@ -362,8 +373,9 @@ atlantis::Result<DecodedSceneArtifact, SceneArtifactDecodeError> decodeSceneArti
   const auto vignetteBytes = hasVignette ? 13U : 0U;
   const auto caBytes = hasChromaticAberration ? 4U : 0U;
   const auto aoParamsBytes = hasAmbientOcclusionParams ? 12U : 0U;
-  const auto stride =
-      recordSize + lookLutBytes + dofBytes + (hasShadowCoverage ? 4U : 0U) + pcfBytes + vignetteBytes + caBytes + aoParamsBytes;
+  const auto cascadesBytes = hasShadowCascades ? 4U : 0U;
+  const auto stride = recordSize + lookLutBytes + dofBytes + (hasShadowCoverage ? 4U : 0U) + pcfBytes + vignetteBytes +
+                      caBytes + aoParamsBytes + cascadesBytes;
   const std::uint64_t expectedSize =
       static_cast<std::uint64_t>(headerSize) +
       static_cast<std::uint64_t>(nodeCount) * stride;
@@ -593,6 +605,13 @@ atlantis::Result<DecodedSceneArtifact, SceneArtifactDecodeError> decodeSceneArti
         return ResultT::Err(SceneArtifactDecodeError::NonFiniteValue);
       if (node.camera) node.camera->ambientOcclusionParams = aoParams;
     }
+    if (hasShadowCascades) {
+      const float dist = readFloatLE(record + recordSize + lookLutBytes + dofBytes + (hasShadowCoverage ? 4U : 0U) +
+                                     pcfBytes + vignetteBytes + caBytes + aoParamsBytes);
+      if (!isValidDirectionalShadowCascadeDistance(dist, node.light && node.light->kind == DecodedLightKind::Directional))
+        return ResultT::Err(SceneArtifactDecodeError::NonFiniteValue);
+      if (node.light) node.light->shadowCascadeDistance = dist;
+    }
 
     const std::uint32_t hasParentFlag = readU32LE(record + 144);
     const std::uint32_t parentIndex = readU32LE(record + 148);
@@ -658,6 +677,10 @@ atlantis::Result<DecodedSceneArtifact, SceneArtifactDecodeError> decodeSceneArti
 
   if (hasShadowPcf && !std::ranges::any_of(decoded.nodes, [](const auto& node) {
         return node.light && node.light->shadowPcf;
+      }))
+    return ResultT::Err(SceneArtifactDecodeError::UnknownSchemaVersion);
+  if (hasShadowCascades && !std::ranges::any_of(decoded.nodes, [](const auto& node) {
+        return node.light && node.light->shadowCascadeDistance != 0.0f;
       }))
     return ResultT::Err(SceneArtifactDecodeError::UnknownSchemaVersion);
   if (hasShadowCoverage && !std::ranges::any_of(decoded.nodes, [](const auto& node) {

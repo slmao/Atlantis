@@ -70,6 +70,9 @@ class ValidatedSceneData {
   [[nodiscard]] bool hasShadowPcf() const noexcept {
     return std::ranges::any_of(nodes_, [](const auto& node) { return node.light && node.light->shadowPcf; });
   }
+  [[nodiscard]] bool hasShadowCascades() const noexcept {
+    return std::ranges::any_of(nodes_, [](const auto& node) { return node.light && node.light->shadowCascadeDistance != 0.0f; });
+  }
   [[nodiscard]] bool hasShadowCoverage() const noexcept {
     return std::ranges::any_of(nodes_, [](const auto& node) {
       return node.light && node.light->needsShadowCoverageVersion();

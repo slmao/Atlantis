@@ -226,6 +226,7 @@ inline constexpr float kLegacyMaxDirectionalShadowDepthOffset = 1.5f;
 inline constexpr float kMaxDirectionalShadowDepthOffset = 8.0f;
 inline constexpr float kDefaultDirectionalShadowWidth = 16.0f;
 inline constexpr float kMaxDirectionalShadowWidth = 32.0f;
+inline constexpr float kMaxDirectionalShadowCascadeDistance = 500.0f;
 
 [[nodiscard]] constexpr bool isValidDirectionalShadowWidth(float width, bool directional) noexcept {
   return width >= kDefaultDirectionalShadowWidth && width <= kMaxDirectionalShadowWidth &&
@@ -234,6 +235,11 @@ inline constexpr float kMaxDirectionalShadowWidth = 32.0f;
 
 [[nodiscard]] constexpr bool isValidDirectionalShadowDepthOffset(float offset, bool directional) noexcept {
   return offset >= 0.0f && offset <= kMaxDirectionalShadowDepthOffset && (directional || offset == 0.0f);
+}
+
+[[nodiscard]] inline bool isValidDirectionalShadowCascadeDistance(float distance, bool directional) noexcept {
+  return std::isfinite(distance) && distance >= 0.0f && distance <= kMaxDirectionalShadowCascadeDistance &&
+         (directional || distance == 0.0f);
 }
 
 struct DecodedLight {
@@ -245,6 +251,7 @@ struct DecodedLight {
   float shadowDepthOffset = 0.0f;
   float shadowWidth = kDefaultDirectionalShadowWidth;
   bool shadowPcf = false;
+  float shadowCascadeDistance = 0.0f;
 
   [[nodiscard]] constexpr bool needsShadowCoverageVersion() const noexcept {
     return shadowWidth != kDefaultDirectionalShadowWidth || shadowDepthOffset > kLegacyMaxDirectionalShadowDepthOffset;

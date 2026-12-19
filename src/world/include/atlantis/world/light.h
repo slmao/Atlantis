@@ -21,6 +21,7 @@ struct Light {
   float shadowDepthOffset = 0.0f;
   float shadowWidth = 16.0f;
   bool shadowPcf = false;
+  float shadowCascadeDistance = 0.0f;
 };
 
 }  // namespace atlantis::world

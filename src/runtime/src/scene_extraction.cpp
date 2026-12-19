@@ -216,6 +216,116 @@ CameraMatrices computeShadowLightSpaceMatrices(const Vec3& direction, float dept
   return result;
 }
 
+DirectionalShadowCascadeData computeDirectionalShadowCascades(const CameraMatrices& unjitteredCamera,
+                                                              const Vec3& lightDirection, float maxShadowDistance,
+                                                              std::uint32_t tileResolution) {
+  DirectionalShadowCascadeData out{};
+  const float tileSize = static_cast<float>(std::max(tileResolution, 1U));
+  const float atlasSize = tileSize * 2.0f;
+  out.params[0] = tileSize;
+  out.params[1] = 1.0f / atlasSize;
+  out.params[2] = 0.0f;
+  out.params[3] = 0.0f;
+
+  const Mat4& view = unjitteredCamera.view;
+  const Mat4& proj = unjitteredCamera.projection;
+  const Vec3 camRight{view[0], view[4], view[8]};
+  const Vec3 camUp{view[1], view[5], view[9]};
+  const Vec3 camForward{-view[2], -view[6], -view[10]};
+  const Vec3 eye{
+      camRight.x * (-view[12]) + camUp.x * (-view[13]) + camForward.x * view[14],
+      camRight.y * (-view[12]) + camUp.y * (-view[13]) + camForward.y * view[14],
+      camRight.z * (-view[12]) + camUp.z * (-view[13]) + camForward.z * view[14],
+  };
+
+  const float invProjX = std::abs(proj[0]) > kDegenerateLengthEpsilon ? 1.0f / std::abs(proj[0]) : 1.0f;
+  const float invProjY = std::abs(proj[5]) > kDegenerateLengthEpsilon ? 1.0f / std::abs(proj[5]) : 1.0f;
+  const float nearZ =
+      std::abs(proj[10]) > kDegenerateLengthEpsilon ? std::max(0.01f, proj[14] / proj[10]) : 0.1f;
+  const float farZ = std::abs(proj[10] + 1.0f) > kDegenerateLengthEpsilon
+                         ? std::max(nearZ + 1.0f, proj[14] / (proj[10] + 1.0f))
+                         : std::max(nearZ + 1.0f, maxShadowDistance);
+  const float zMax = std::clamp(maxShadowDistance, nearZ + 0.5f, farZ);
+
+  const float dirLen = length(lightDirection);
+  const Vec3 dir = dirLen >= kDegenerateLengthEpsilon ? normalize(lightDirection, dirLen) : Vec3{0.0f, -1.0f, 0.0f};
+  Vec3 up{0.0f, 1.0f, 0.0f};
+  if (length(cross(dir, up)) < kDegenerateLengthEpsilon) {
+    up = Vec3{0.0f, 0.0f, 1.0f};
+  }
+  const Vec3 right = cross(dir, up);
+  const Vec3 rightUnit = normalize(right, length(right));
+  const Vec3 lightUp = cross(rightUnit, dir);
+
+  const auto multiplyMat4 = [](const Mat4& a, const Mat4& b) {
+    Mat4 r{};
+    for (std::size_t col = 0; col < 4; ++col) {
+      for (std::size_t row = 0; row < 4; ++row) {
+        float sum = 0.0f;
+        for (std::size_t k = 0; k < 4; ++k) sum += a[k * 4 + row] * b[col * 4 + k];
+        r[col * 4 + row] = sum;
+      }
+    }
+    return r;
+  };
+
+  const float kCornerSq = invProjX * invProjX + invProjY * invProjY;
+  float sliceNear = nearZ;
+  for (std::uint32_t c = 0; c < kDirectionalShadowCascadeCount; ++c) {
+    const float sliceFar = nearZ + (zMax - nearZ) * kDirectionalShadowSplitRatios[c];
+    out.splits[c] = sliceFar;
+
+    // Exact closed-form minimal enclosing sphere of frustum slice [sliceNear, sliceFar]
+    // along the camera axis; strictly invariant to camera orientation.
+    float axisDist = 0.5f * (sliceNear + sliceFar) * (1.0f + kCornerSq);
+    if (axisDist > sliceFar) axisDist = sliceFar;
+    const float rawRadius =
+        std::sqrt((sliceFar - axisDist) * (sliceFar - axisDist) + sliceFar * sliceFar * kCornerSq);
+    // Inflate by 2 shadow texels so worst-case XY texel snapping never clips any frustum corner.
+    const float radius = std::max(0.25f, rawRadius * (1.0f + 2.0f / tileSize));
+    const float texelWorldSize = (2.0f * radius) / tileSize;
+
+    const Vec3 center = vecAdd(eye, vecScale(camForward, axisDist));
+    const float cx = std::floor(dot(rightUnit, center) / texelWorldSize) * texelWorldSize;
+    const float cy = std::floor(dot(lightUp, center) / texelWorldSize) * texelWorldSize;
+    const float cz = dot(dir, center);
+    const Vec3 snappedCenter = vecAdd(vecAdd(vecScale(rightUnit, cx), vecScale(lightUp, cy)), vecScale(dir, cz));
+
+    const float pullback = std::max(100.0f, 2.0f * radius);
+    const float backExtent = radius + 16.0f;
+    const float depthSpan = pullback + backExtent;
+    const Vec3 lightEye = vecSub(snappedCenter, vecScale(dir, pullback));
+
+    Mat4 lightView = identityMatrix();
+    lightView[0] = rightUnit.x;
+    lightView[4] = rightUnit.y;
+    lightView[8] = rightUnit.z;
+    lightView[1] = lightUp.x;
+    lightView[5] = lightUp.y;
+    lightView[9] = lightUp.z;
+    lightView[2] = -dir.x;
+    lightView[6] = -dir.y;
+    lightView[10] = -dir.z;
+    lightView[12] = -dot(rightUnit, lightEye);
+    lightView[13] = -dot(lightUp, lightEye);
+    lightView[14] = dot(dir, lightEye);
+
+    Mat4 lightProj{};
+    lightProj[0] = 1.0f / radius;
+    lightProj[5] = -1.0f / radius;
+    lightProj[10] = -1.0f / depthSpan;
+    lightProj[14] = 0.0f;
+    lightProj[15] = 1.0f;
+
+    out.viewProjection[c] = multiplyMat4(lightProj, lightView);
+    out.texelWorldSize[c] = texelWorldSize;
+    out.depthSpan[c] = depthSpan;
+    sliceNear = sliceFar;
+  }
+
+  return out;
+}
+
 CameraWorldPositionData extractCameraWorldPosition(const Mat4& cameraWorldMatrix) {
   // Mirrors extractCameraMatrices()'s own `eye` derivation above (column
   // 3 / indices 12,13,14) -- deliberately independent, not shared
@@ -272,10 +382,12 @@ atlantis::Result<std::monostate, SceneExtractionError> resolveMaterialAsset(
 // both Debug and Release, before either fixed-size array could ever be
 // written past.
 atlantis::Result<FrameLightingData, SceneExtractionError> extractFrameLightingData(
-    const std::vector<LightExtractionInput>& lights, float* directionalShadowDepthOffset, float* directionalShadowWidth) {
+    const std::vector<LightExtractionInput>& lights, float* directionalShadowDepthOffset, float* directionalShadowWidth,
+    float* directionalShadowCascadeDistance) {
   FrameLightingData data{};
   if (directionalShadowDepthOffset) *directionalShadowDepthOffset = 0.0f;
   if (directionalShadowWidth) *directionalShadowWidth = 16.0f;
+  if (directionalShadowCascadeDistance) *directionalShadowCascadeDistance = 0.0f;
 
   for (const LightExtractionInput& input : lights) {
     if (input.light.kind == atlantis::world::LightKind::Directional) {
@@ -317,6 +429,7 @@ atlantis::Result<FrameLightingData, SceneExtractionError> extractFrameLightingDa
       gpu.intensity = input.light.intensity;
       if (directionalShadowDepthOffset) *directionalShadowDepthOffset = input.light.shadowDepthOffset;
       if (directionalShadowWidth) *directionalShadowWidth = input.light.shadowWidth;
+      if (directionalShadowCascadeDistance) *directionalShadowCascadeDistance = input.light.shadowCascadeDistance;
       data.directionalLightCount = 1;
     } else {
       if (data.pointLightCount >= kMaxPointLights) {

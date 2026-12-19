@@ -233,6 +233,25 @@ struct AmbientOcclusionDraws {
   std::vector<std::uint32_t> depthCasters;
 };
 
+// Spec 0230 / ADR 0271: one depth-only alpha-tested Mask caster pipeline per unique (texture, sampler)
+// so each Pipeline's VkDescriptorSet is written at most once per command buffer (Fatal VVL clean).
+struct MaskShadowCasterKey {
+  const rhi::SampledTexture* texture = nullptr;
+  const rhi::Sampler* sampler = nullptr;
+  friend bool operator==(const MaskShadowCasterKey&, const MaskShadowCasterKey&) = default;
+};
+
+struct MaskShadowCasterKeyHash {
+  std::size_t operator()(const MaskShadowCasterKey& key) const noexcept {
+    const auto h1 = std::hash<const void*>{}(key.texture);
+    const auto h2 = std::hash<const void*>{}(key.sampler);
+    return h1 ^ (h2 + 0x9e3779b97f4a7c15ULL + (h1 << 6) + (h1 >> 2));
+  }
+};
+
+using MaskShadowCasterCache =
+    std::unordered_map<MaskShadowCasterKey, std::unique_ptr<rhi::Pipeline>, MaskShadowCasterKeyHash>;
+
 struct DeferredGiResources {
   std::unique_ptr<rhi::HdrColorTarget> trace;
   std::unique_ptr<rhi::HdrColorTarget> composition;
@@ -405,6 +424,12 @@ struct SceneRenderView {
   bool localShadowUnavailable = false;
   bool localShadowFailureLogged = false;
 
+  std::unique_ptr<rhi::ShadowMap> directionalCascadeAtlas;
+  std::uint32_t directionalCascadeTileSize = 0;
+  MaskShadowCasterCache maskShadowCasters;
+  std::vector<rhi::Pipeline*> maskShadowPipelinesByDrawItem;
+  bool directionalCascadeUnavailable = false;
+
   void retire() noexcept {
     bloomTargets.reset();
     planarResources = {};
@@ -412,6 +437,11 @@ struct SceneRenderView {
     localShadowReceivers.clear();
     localShadowUnavailable = false;
     localShadowFailureLogged = false;
+    directionalCascadeAtlas.reset();
+    directionalCascadeTileSize = 0;
+    maskShadowCasters.clear();
+    maskShadowPipelinesByDrawItem.clear();
+    directionalCascadeUnavailable = false;
     temporal = {};
     depthOfField = {};
     diffuseGi = {};
@@ -512,6 +542,7 @@ struct LiveViewRecordBindings {
   bool blackSkyBackground = false;
   bool opaqueOnly = false;
   std::optional<std::array<float, 16>> shadowFrustumClip = std::nullopt;
+  const DirectionalShadowCascadeInput* directionalCascades = nullptr;
 };
 
 // Concrete, move-only, frame-thread-only rendering pipeline orchestrator (Spec 0196 / ADR 0237).
@@ -593,6 +624,11 @@ class SceneRenderPipeline {
 
   // Shared effect & Deferred preparation primitives (used by both live views and isolated captures).
   [[nodiscard]] std::unique_ptr<rhi::ShadowMap> createLocalShadowAtlas(std::string_view name);
+  [[nodiscard]] bool ensureLocalShadowCaster();
+  [[nodiscard]] std::pair<std::unique_ptr<rhi::ShadowMap>, std::uint32_t> createDirectionalCascadeAtlas(
+      std::string_view name);
+  [[nodiscard]] bool prepareDirectionalCascadePipelines(MaskShadowCasterCache& cache, std::span<const DrawItem> items,
+                                                        std::vector<rhi::Pipeline*>& outMaskPipelines);
   [[nodiscard]] bool prepareLocalShadowPipelines(SceneRenderView& view, std::span<DrawItem> items,
                                                  const ViewLocalShadowLight& light,
                                                  LocalShadowReceivers* isolatedReceivers = nullptr,
@@ -660,7 +696,8 @@ class SceneRenderPipeline {
 
   // Scene reload and teardown helpers (caller must have already waited for GPU idle).
   [[nodiscard]] bool resetViewForSceneReload(SceneRenderView& view, bool hasLocalShadowLight,
-                                             std::optional<BloomTargets> newBloomTargets, bool wantsBloom);
+                                             std::optional<BloomTargets> newBloomTargets, bool wantsBloom,
+                                             bool keepDirectionalCascades = false);
   void retireView(SceneRenderView& view) noexcept { view.retire(); }
   void shutdown() noexcept;
 
@@ -692,6 +729,8 @@ class SceneRenderPipeline {
   BloomPipelineArray bloomPipelines_;
 
   std::unique_ptr<rhi::Pipeline> localShadowCaster_;
+  std::vector<std::uint32_t> maskShadowVertexSpirv_;
+  std::vector<std::uint32_t> maskShadowFragmentSpirv_;
   std::unique_ptr<rhi::Pipeline> ambientOcclusionDepthPipeline_;
   std::array<std::unique_ptr<rhi::Pipeline>, 2> ambientOcclusionPipelines_;
   std::unique_ptr<rhi::Pipeline> temporalResolve_;

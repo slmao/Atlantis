@@ -1369,8 +1369,15 @@ Result<std::uint64_t, SceneSwitchError> RuntimeApplication::performSceneSwap(
                   "waitIdle() failed at the scene reload swap -- treated as fatal");
   }
 
+  bool wantsCascades = false;
+  for (const auto& light : collectLights(*bakedScene)) {
+    if (light.light.kind == world::LightKind::Directional && light.light.shadowCascadeDistance > 0.0f) {
+      wantsCascades = true;
+      break;
+    }
+  }
   if (!renderPipeline_->resetViewForSceneReload(liveView_, outcome.localShadowLight.has_value(),
-                                                std::move(newBloomTargets), wantsBloom)) {
+                                                std::move(newBloomTargets), wantsBloom, wantsCascades)) {
     lifecycle_.markFailed();
     return failed(connection::authoring::ReloadError::RuntimeStopped, "cannot restore the Forward material table");
   }
@@ -1507,7 +1514,7 @@ renderer::PlanarReflectionInput RuntimeApplication::writePlanarReflection(
 
 namespace {
 std::uint64_t temporalContent(std::span<const renderer::DrawItem> draws, const FrameLightingData& lights,
-                              float shadowOffset, float shadowWidth, const FogData& fog) {
+                              float shadowOffset, float shadowWidth, float shadowCascadeDistance, const FogData& fog) {
   std::uint64_t digest = 14695981039346656037ULL;
   const auto mix = [&](std::uint64_t value) { digest = (digest ^ value) * 1099511628211ULL; };
   for (const auto& draw : draws) {
@@ -1519,6 +1526,7 @@ std::uint64_t temporalContent(std::span<const renderer::DrawItem> draws, const F
   for (const auto byte : std::as_bytes(std::span(&fog, 1))) mix(std::to_integer<unsigned>(byte));
   mix(std::bit_cast<std::uint32_t>(shadowOffset));
   mix(std::bit_cast<std::uint32_t>(shadowWidth));
+  mix(std::bit_cast<std::uint32_t>(shadowCascadeDistance));
   return digest;
 }
 }  // namespace
@@ -1834,7 +1842,9 @@ void RuntimeApplication::runFrame() {
           : collectLights(*scene_, localShadowLight_, [this](auto entity) { return !isEntityInactive(entity); });
   float shadowDepthOffset = 0.0f;
   float shadowWidth = 16.0f;
-  const auto lightingResult = extractFrameLightingData(lightInputs, &shadowDepthOffset, &shadowWidth);
+  float shadowCascadeDistance = 0.0f;
+  const auto lightingResult =
+      extractFrameLightingData(lightInputs, &shadowDepthOffset, &shadowWidth, &shadowCascadeDistance);
   if (lightingResult.isErr()) {
     // extractFrameLightingData()'s own two real failure modes are not
     // the same kind of thing, precisely: (1) Err(DegenerateLightDirection)
@@ -2234,12 +2244,12 @@ void RuntimeApplication::runFrame() {
   };
   if (cameraComponent.temporalAntialiasing) {
     prepareInput.temporalContentDigest =
-        temporalContent(drawItems, frameLighting, shadowDepthOffset, shadowWidth, *fogData);
+        temporalContent(drawItems, frameLighting, shadowDepthOffset, shadowWidth, shadowCascadeDistance, *fogData);
     if (frameLighting.localShadowPointSlot != 0) {
       FrameLightingData fallbackLighting = frameLighting;
       fallbackLighting.localShadowPointSlot = 0;
       prepareInput.temporalContentDigestFallback =
-          temporalContent(drawItems, fallbackLighting, shadowDepthOffset, shadowWidth, *fogData);
+          temporalContent(drawItems, fallbackLighting, shadowDepthOffset, shadowWidth, shadowCascadeDistance, *fogData);
     } else {
       prepareInput.temporalContentDigestFallback = prepareInput.temporalContentDigest;
     }
@@ -2251,6 +2261,40 @@ void RuntimeApplication::runFrame() {
     return;
   }
   if (!prepared.localShadowActive) frameLighting.localShadowPointSlot = 0;
+
+  std::optional<renderer::DirectionalShadowCascadeInput> directionalCascades;
+  DirectionalShadowCascadeData cascadeData{};
+  if (hasDirectionalLight && shadowCascadeDistance > 0.0f && !liveView_.directionalCascadeUnavailable) {
+    if (!liveView_.directionalCascadeAtlas) {
+      auto [atlas, tileSize] = renderPipeline_->createDirectionalCascadeAtlas("directional-cascade-atlas");
+      liveView_.directionalCascadeAtlas = std::move(atlas);
+      liveView_.directionalCascadeTileSize = tileSize;
+    }
+    if (liveView_.directionalCascadeAtlas && liveView_.directionalCascadeTileSize > 0 &&
+        renderPipeline_->prepareDirectionalCascadePipelines(liveView_.maskShadowCasters, drawItems,
+                                                            liveView_.maskShadowPipelinesByDrawItem)) {
+      const auto& gpuDirection = frameLighting.directionalLights[0].direction;
+      const CameraMatrices unjitteredCam{prepared.unjitteredCamera.view, prepared.unjitteredCamera.projection};
+      cascadeData = computeDirectionalShadowCascades(
+          unjitteredCam, Vec3{gpuDirection[0], gpuDirection[1], gpuDirection[2]}, shadowCascadeDistance,
+          liveView_.directionalCascadeTileSize);
+      frameLighting.directionalShadowCascadeCount = kDirectionalShadowCascadeCount;
+      directionalCascades.emplace(renderer::DirectionalShadowCascadeInput{
+          .atlas = *liveView_.directionalCascadeAtlas,
+          .opaquePipeline = *renderPipeline_->localShadowCaster(),
+          .cascadeViewProjections = {cascadeData.viewProjection[0], cascadeData.viewProjection[1],
+                                     cascadeData.viewProjection[2], cascadeData.viewProjection[3]},
+          .tileSize = liveView_.directionalCascadeTileSize,
+          .maskPipelinesByDrawItem = liveView_.maskShadowPipelinesByDrawItem,
+      });
+    } else {
+      liveView_.directionalCascadeUnavailable = true;
+      frameLighting.directionalShadowCascadeCount = 0;
+    }
+  } else {
+    frameLighting.directionalShadowCascadeCount = 0;
+  }
+  std::memcpy(cameraData + kCameraUniformShadowCascadeOffsetBytes / sizeof(float), &cascadeData, sizeof(cascadeData));
   *lightingData = frameLighting;
   ATL_PROFILE_VALUE("uniform_write_bytes", kCameraUniformBufferSizeBytes + 128);  // camera buffer + light-space buffer
   std::memcpy(cameraData + 16, prepared.beautyCamera.projection.data(), sizeof(Mat4));
@@ -2318,6 +2362,7 @@ void RuntimeApplication::runFrame() {
           .shadowFrustumClip =
               hasDirectionalLight ? std::optional(renderer::cameraViewProjection(lightSpaceView, lightSpaceProjection))
                                   : std::nullopt,
+          .directionalCascades = directionalCascades ? &*directionalCascades : nullptr,
       });
   ATL_PROFILE_VALUE("renderables_drawn", sceneEnd.stats.primaryDrawn);
   ATL_PROFILE_VALUE("renderables_culled", sceneEnd.stats.primaryCulled);
