@@ -1,8 +1,9 @@
 # Plan 0230 — Cascaded Directional Shadows and Alpha-Tested (`Mask`) Shadow Casters
 
-- **Status:** Draft
+- **Status:** Approved
 - **Spec:** [Spec 0230](../specs/0230-cascaded-directional-shadows-and-mask-casters.md)
 - **ADR:** [ADR 0271](../adr/0271-cascaded-directional-shadow-atlas-and-alpha-tested-casters.md)
+- **Approval:** Approved in PR #632 (`72443e14`)
 - **Created:** 2026-12-19
 
 ## Scope & File Map
@@ -37,8 +38,8 @@
 
 ## Verification Checklist (Mapped to Spec 0230)
 
-- [ ] **R1:** Asset System v26/v23 round-trip, rejection, semantic v15, World, Authoring, C++/C# SDK conformance, and Editor App tests pass.
-- [ ] **R2:** Cascade split monotonicity, 8-corner sphere containment, texel-snap translation stability, rotation invariance, and `kCameraUniformBufferSizeBytes == 13648 <= 16384` unit tests pass.
-- [ ] **R3:** `shader_manifest.json` has `150` entries (`shadow_cast/mask` included); `[spec0230]` GPU tests verify distant >32 m occlusion, multi-texture `Mask` alpha discard vs opaque shadow casting, and clean Fatal VVL with zero descriptor-set mutation errors.
-- [ ] **R4:** Deferred, Forward PBR, Planar Reflection, and `captureDirectionalShadowDiagnostic` pass under Fatal VVL; `161/161` existing image regressions pass with **zero golden refresh** (including `cutout_demo`).
-- [ ] **Perf & Bistro:** `--gate --applies` + formal perf gate executed and reported; Bistro P5.29 5-view MAE `< 10.0` with `0` bad HDR pixels and unchanged Interior `04`/`05`.
+- [x] **R1:** Asset System v26/v23 round-trip, rejection, semantic v15, World, Authoring, C++/C# SDK conformance, and Editor App tests pass.
+- [x] **R2:** Cascade split monotonicity, 8-corner sphere containment, texel-snap translation stability, rotation invariance, and `kCameraUniformBufferSizeBytes == 13648 <= 16384` unit tests pass.
+- [x] **R3:** `shader_manifest.json` has `150` entries (`shadow_cast/mask` included); `[spec0230]` GPU tests verify distant >32 m occlusion, multi-texture `Mask` alpha discard vs opaque shadow casting, and clean Fatal VVL with zero descriptor-set mutation errors.
+- [x] **R4:** Deferred, Forward PBR, Planar Reflection, and `captureDirectionalShadowDiagnostic` pass under Fatal VVL; `161/161` existing image regressions pass with **zero golden refresh** (including `cutout_demo`).
+- [x] **Perf & Bistro:** `--gate --applies` + formal perf gate executed and reported; Bistro P5.29 5-view MAE `< 10.0` with `0` bad HDR pixels and unchanged Interior `04`/`05`.

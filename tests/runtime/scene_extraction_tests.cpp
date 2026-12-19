@@ -720,7 +720,7 @@ TEST_CASE("extractFrameLightingData(): a second call with fewer Point lights tha
   // "probably", since it is default-member-initialized identically to
   // every other field.
   CHECK(secondCallResult.value().localShadowPointSlot == 0);
-  CHECK(secondCallResult.value()._pad1 == 0);
+  CHECK(secondCallResult.value().directionalShadowCascadeCount == 0);
 }
 
 TEST_CASE("extractFrameLightingData(): calling it twice with byte-identical input produces byte-identical "
@@ -1368,18 +1368,154 @@ TEST_CASE("FogData: the camera uniform grows by exactly one 32-byte FogData tail
   STATIC_REQUIRE(atlantis::runtime::kCameraUniformClusterOffsetBytes == 2544);
 }
 
-// Plan 0061 Stage 2 (Plan P2, ADR-0122 D2): the cluster region closes the block -- 32 header bytes plus one
-// 64-bit mask per cluster, within the Vulkan-guaranteed 16 KB uniform range; uniform_write_bytes is the block
-// plus the 128-byte light-space buffer (runtime_application.cpp), 13,456 at 12x7x16.
-TEST_CASE("ClusterLightData: the camera uniform ends with the cluster region, within the guaranteed 16 KB",
-          "[runtime][scene_extraction][clustered-lights]") {
+// Plan 0061 Stage 2 (Plan P2, ADR-0122 D2), extended by Spec 0230 / ADR 0271:
+// DirectionalShadowCascadeData (320 B) appends after ClusterLightData (offset 13,328),
+// closing the camera uniform block at 13,648 B (+16 B planar receiver = 13,664 <= 16,384).
+TEST_CASE("ClusterLightData and DirectionalShadowCascadeData: camera uniform fits within the guaranteed 16 KB",
+          "[runtime][scene_extraction][clustered-lights][spec0230]") {
   STATIC_REQUIRE(atlantis::runtime::kClusterCount == 12 * 7 * 16);
   STATIC_REQUIRE(sizeof(atlantis::runtime::ClusterLightData) == 32 + 8 * 1344);
-  STATIC_REQUIRE(atlantis::runtime::kCameraUniformBufferSizeBytes ==
+  STATIC_REQUIRE(atlantis::runtime::kCameraUniformShadowCascadeOffsetBytes ==
                  atlantis::runtime::kCameraUniformClusterOffsetBytes + sizeof(atlantis::runtime::ClusterLightData));
-  STATIC_REQUIRE(atlantis::runtime::kCameraUniformBufferSizeBytes == 13328);
-  STATIC_REQUIRE(atlantis::runtime::kCameraUniformBufferSizeBytes <= 16384);
-  STATIC_REQUIRE(atlantis::runtime::kCameraUniformBufferSizeBytes + 128 == 13456);  // declared uniform_write_bytes
+  STATIC_REQUIRE(atlantis::runtime::kCameraUniformShadowCascadeOffsetBytes == 13328);
+  STATIC_REQUIRE(sizeof(atlantis::runtime::DirectionalShadowCascadeData) == 320);
+  STATIC_REQUIRE(atlantis::runtime::kCameraUniformBufferSizeBytes ==
+                 atlantis::runtime::kCameraUniformShadowCascadeOffsetBytes +
+                     sizeof(atlantis::runtime::DirectionalShadowCascadeData));
+  STATIC_REQUIRE(atlantis::runtime::kCameraUniformBufferSizeBytes == 13648);
+  STATIC_REQUIRE(atlantis::runtime::kCameraUniformBufferSizeBytes + 16 <= 16384);
+  STATIC_REQUIRE(atlantis::runtime::kCameraUniformBufferSizeBytes + 128 == 13776);
+}
+
+TEST_CASE("computeDirectionalShadowCascades(): splits, 8-corner containment, texel snapping, and rotation invariance "
+          "(Spec 0230 R2)",
+          "[runtime][scene_extraction][shadow][spec0230]") {
+  using namespace atlantis::runtime;
+
+  // Verify extractFrameLightingData reports directionalShadowCascadeDistance cleanly.
+  {
+    Light dirLight;
+    dirLight.kind = LightKind::Directional;
+    dirLight.color = {1.0f, 1.0f, 1.0f};
+    dirLight.intensity = 2.0f;
+    dirLight.shadowCascadeDistance = 150.0f;
+    const Mat4 identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    float extractedDistance = -1.0f;
+    const auto extracted =
+        extractFrameLightingData({LightExtractionInput{dirLight, identity}}, nullptr, nullptr, &extractedDistance);
+    REQUIRE(extracted.isOk());
+    CHECK(extractedDistance == Catch::Approx(150.0f));
+    CHECK(extracted.value().directionalShadowCascadeCount == 0);  // populated by caller once cascades are enabled
+  }
+
+  const auto mulMat4Vec4 = [](const Mat4& m, const std::array<float, 4>& v) {
+    std::array<float, 4> out{};
+    for (std::size_t row = 0; row < 4; ++row) {
+      for (std::size_t col = 0; col < 4; ++col) out[row] += m[col * 4 + row] * v[col];
+    }
+    return out;
+  };
+  const auto invertRigidView = [](const Mat4& v) {
+    Mat4 inv{};
+    for (std::size_t r = 0; r < 3; ++r) {
+      for (std::size_t c = 0; c < 3; ++c) inv[c * 4 + r] = v[r * 4 + c];
+    }
+    const float tx = v[12], ty = v[13], tz = v[14];
+    inv[12] = -(inv[0] * tx + inv[4] * ty + inv[8] * tz);
+    inv[13] = -(inv[1] * tx + inv[5] * ty + inv[9] * tz);
+    inv[14] = -(inv[2] * tx + inv[6] * ty + inv[10] * tz);
+    inv[15] = 1.0f;
+    return inv;
+  };
+
+  constexpr float kFovY = 1.0471976f;  // 60 deg
+  constexpr float kAspect = 16.0f / 9.0f;
+  constexpr float kNear = 0.1f;
+  constexpr float kFar = 300.0f;
+  constexpr float kMaxDist = 150.0f;
+  constexpr std::uint32_t kTileRes = 2048;
+
+  const CameraMatrices camBase{lookAtMatrix(4.0f, 2.5f, 10.0f, -2.0f, 1.0f, -15.0f),
+                               perspectiveMatrix(kFovY, kAspect, kNear, kFar)};
+  const Vec3 sunDir = p10CheckOneDirection();
+  const DirectionalShadowCascadeData csm = computeDirectionalShadowCascades(camBase, sunDir, kMaxDist, kTileRes);
+
+  // Monotonic HDRP split distances: near + (maxDistance - near) * [0.05, 0.15, 0.30, 1.00].
+  CHECK(csm.splits[0] == Catch::Approx(kNear + (kMaxDist - kNear) * 0.05f).margin(1e-3f));
+  CHECK(csm.splits[1] == Catch::Approx(kNear + (kMaxDist - kNear) * 0.15f).margin(1e-3f));
+  CHECK(csm.splits[2] == Catch::Approx(kNear + (kMaxDist - kNear) * 0.30f).margin(1e-3f));
+  CHECK(csm.splits[3] == Catch::Approx(kMaxDist).margin(1e-3f));
+  CHECK(csm.splits[0] < csm.splits[1]);
+  CHECK(csm.splits[1] < csm.splits[2]);
+  CHECK(csm.splits[2] < csm.splits[3]);
+  CHECK(csm.params[0] == Catch::Approx(static_cast<float>(kTileRes)));
+  CHECK(csm.params[1] == Catch::Approx(1.0f / static_cast<float>(kTileRes * 2U)));
+
+  // Far-plane clamp: maxDistance > camera farZ clamps splits[3] to camera farZ.
+  const CameraMatrices camShortFar{camBase.view, perspectiveMatrix(kFovY, kAspect, kNear, 80.0f)};
+  const DirectionalShadowCascadeData csmShort = computeDirectionalShadowCascades(camShortFar, sunDir, kMaxDist, kTileRes);
+  CHECK(csmShort.splits[3] == Catch::Approx(80.0f).margin(1e-3f));
+
+  // Every one of the 8 perspective frustum corners of each cascade slice must project strictly inside [-1, 1] x [-1, 1] x [0, 1].
+  const Mat4 invView = invertRigidView(camBase.view);
+  const float tanHalfY = std::tan(kFovY * 0.5f);
+  const float tanHalfX = tanHalfY * kAspect;
+  float sliceNear = kNear;
+  for (std::uint32_t c = 0; c < kDirectionalShadowCascadeCount; ++c) {
+    const float sliceFar = csm.splits[c];
+    CHECK(csm.texelWorldSize[c] > 0.0f);
+    CHECK(csm.depthSpan[c] >= 116.0f);  // pullback >= 100 + backExtent >= R + 16
+    for (float z : {sliceNear, sliceFar}) {
+      const float hx = z * tanHalfX;
+      const float hy = z * tanHalfY;
+      for (float sx : {-1.0f, 1.0f}) {
+        for (float sy : {-1.0f, 1.0f}) {
+          const auto worldCorner = mulMat4Vec4(invView, {sx * hx, sy * hy, -z, 1.0f});
+          const auto clip = mulMat4Vec4(csm.viewProjection[c], worldCorner);
+          REQUIRE(std::abs(clip[3] - 1.0f) < 1e-4f);
+          CHECK(clip[0] >= -1.0f);
+          CHECK(clip[0] <= 1.0f);
+          CHECK(clip[1] >= -1.0f);
+          CHECK(clip[1] <= 1.0f);
+          CHECK(clip[2] >= 0.0f);
+          CHECK(clip[2] <= 1.0f);
+        }
+      }
+    }
+    sliceNear = sliceFar;
+  }
+
+  // Rotation invariance: rotating camera yaw/pitch preserves cascade enclosing sphere radius, texel size, and depth span.
+  const CameraMatrices camRotated{lookAtMatrix(4.0f, 2.5f, 10.0f, 18.0f, 6.0f, 14.0f), camBase.projection};
+  const DirectionalShadowCascadeData csmRotated =
+      computeDirectionalShadowCascades(camRotated, sunDir, kMaxDist, kTileRes);
+  for (std::uint32_t c = 0; c < kDirectionalShadowCascadeCount; ++c) {
+    CHECK(csmRotated.texelWorldSize[c] == Catch::Approx(csm.texelWorldSize[c]).margin(1e-4f));
+    CHECK(csmRotated.depthSpan[c] == Catch::Approx(csm.depthSpan[c]).margin(1e-3f));
+  }
+
+  // Light-space XY texel-snapping translation stability:
+  // Translating camera by a small fraction of a texel along world X/Y/Z keeps the projected shadow-space origin on the
+  // exact integer texel grid (no sub-texel crawl).
+  const CameraMatrices camShifted{lookAtMatrix(4.01f, 2.505f, 10.01f, -1.99f, 1.005f, -14.99f), camBase.projection};
+  const DirectionalShadowCascadeData csmShifted =
+      computeDirectionalShadowCascades(camShifted, sunDir, kMaxDist, kTileRes);
+  for (std::uint32_t c = 0; c < kDirectionalShadowCascadeCount; ++c) {
+    CHECK(csmShifted.texelWorldSize[c] == Catch::Approx(csm.texelWorldSize[c]).margin(1e-5f));
+    const auto o0 = mulMat4Vec4(csm.viewProjection[c], {0.0f, 0.0f, 0.0f, 1.0f});
+    const auto o1 = mulMat4Vec4(csmShifted.viewProjection[c], {0.0f, 0.0f, 0.0f, 1.0f});
+    const float deltaTexelX = (o1[0] - o0[0]) * 0.5f * static_cast<float>(kTileRes);
+    const float deltaTexelY = (o1[1] - o0[1]) * 0.5f * static_cast<float>(kTileRes);
+    CHECK(std::abs(deltaTexelX - std::round(deltaTexelX)) < 1e-3f);
+    CHECK(std::abs(deltaTexelY - std::round(deltaTexelY)) < 1e-3f);
+  }
+
+  // Overhead sun fallback (0, -1, 0) produces finite, non-degenerate matrices.
+  const DirectionalShadowCascadeData csmOverhead =
+      computeDirectionalShadowCascades(camBase, Vec3{0.0f, -1.0f, 0.0f}, kMaxDist, kTileRes);
+  for (std::uint32_t c = 0; c < kDirectionalShadowCascadeCount; ++c) {
+    for (float entry : csmOverhead.viewProjection[c]) CHECK(std::isfinite(entry));
+  }
 }
 
 

@@ -57,7 +57,8 @@ void expectAligned(std::string_view worldName, std::string_view sceneName) {
       return name == "ambientOcclusion" || name == "temporalAntialiasing" ||
           name == "screenSpaceDiffuseGi" || name == "lookLutAsset" || name == "lookLutStrength";
     if (worldName == "world::Light")
-      return name == "castLocalShadow" || name == "shadowDepthOffset" || name == "shadowWidth" || name == "shadowPcf";
+      return name == "castLocalShadow" || name == "shadowDepthOffset" || name == "shadowWidth" || name == "shadowPcf" ||
+             name == "shadowCascadeDistance";
     return worldName == "world::Renderable" && name == "planarReflection";
   };
   for (const auto& w : world.fields) {

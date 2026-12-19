@@ -178,8 +178,9 @@ TEST_CASE("Built shader_manifest.json is complete, portable, and obeys Spec 0197
   CHECK(uniqueVertexSpirv.size() + uniqueFragmentSpirv.size() <= 190);
 
   // Android group closure check: every entry in "android" must resolve cleanly to existing files.
+  // Spec 0230 adds shadow_cast/mask to the android group (40 -> 41).
   const auto androidEntries = manifest.entriesInGroup("android");
-  CHECK(androidEntries.size() == 40);
+  CHECK(androidEntries.size() == 41);
   for (const auto* entry : androidEntries) {
     CHECK(entry->id.find("deferred/") == std::string::npos);
     CHECK(entry->id.find("diagnostic/") == std::string::npos);

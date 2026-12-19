@@ -186,6 +186,9 @@ struct ConstraintCase {
   out.push_back({Constraint::DirectionalShadowPcf,
                  [] { return std::vector<ac::Command>{setLight(3, "shadowPcf", wa::EnumValue{1})}; },
                  ac::Error::FieldOutOfDomain});
+  out.push_back({Constraint::DirectionalShadowCascadeDistance,
+                 [] { return std::vector<ac::Command>{setLight(3, "shadowCascadeDistance", 150.0f)}; },
+                 ac::Error::FieldOutOfDomain});
   out.push_back({Constraint::DirectionalShadowWidth,
                  [] { return std::vector<ac::Command>{setLight(3, "shadowWidth", 24.0f)}; },
                  ac::Error::FieldOutOfDomain});
@@ -285,6 +288,7 @@ struct DomainCase {
       light("range", nan),
       light("shadowDepthOffset", 8.01f),
       light("shadowWidth", 32.1f),
+      light("shadowCascadeDistance", 500.1f),
       DomainCase{field("Renderable", "planarReflection"),
                  address(kMeshNode, kRenderable, field("Renderable", "planarReflection")),
                  wa::EnumValue{2}, ac::Error::EnumValueOutOfRange},

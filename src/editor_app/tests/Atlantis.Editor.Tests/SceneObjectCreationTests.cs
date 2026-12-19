@@ -217,6 +217,11 @@ public static partial class Program
               plan.Expected.Components.SelectMany(c => c.Values).Single(v => v.Address == pcf).Value == PropertyValue.FromEnum(0) &&
               !plan.Edit.Commands.OfType<SetProperty>().Any(command => command.Address == pcf)),
             "new lights keep directional filtering off");
+        var cascades = SceneSchema.AddressOf(schema, node, "Light", "shadowCascadeDistance");
+        Check(cascades is not null && new[] { directional, point }.All(plan =>
+              plan.Expected.Components.SelectMany(c => c.Values).Single(v => v.Address == cascades).Value.AsFloat32() == 0 &&
+              !plan.Edit.Commands.OfType<SetProperty>().Any(command => command.Address == cascades)),
+            "both light presets retain zero shadow cascade distance");
         var mesh = SceneObjectPresets.Mesh(SceneObjectPreset.Cube)!.Value;
         var cube = SceneObjectPresets.Build(schema, SceneObjectPreset.Cube, node, 4, null)!;
         Check(cube.Edit.Commands.OfType<SetProperty>().Single().Value.AsAsset() == mesh &&

@@ -1,8 +1,9 @@
 # ADR 0271: Cascaded Directional Shadow Atlas and Alpha-Tested (`Mask`) Shadow Casters
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-19
 - **Deciders:** slmao
+- **Acceptance:** Accepted in PR #632 (`72443e14`)
 - **Related Spec:** [Spec 0230](../specs/0230-cascaded-directional-shadows-and-mask-casters.md)
 - **Supersedes (partially):** [ADR 0231](0231-authored-directional-shadow-coverage.md) (only when opt-in `shadowCascadeDistance > 0`; default single-map behavior in ADR 0231 and [ADR 0245](0245-directional-shadow-pcf.md) remains unchanged)
 
