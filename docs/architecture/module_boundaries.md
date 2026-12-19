@@ -1504,6 +1504,15 @@ reflection-free deterministic serial scheduling (`SystemPhase`, `IGameSystem`,
 host-owned zero-allocation typed `IEventBus` (`EventBus`) on `IGameContext.Events`
 advanced before `OnFixedTick` and cleared atomically on committed scene swaps in
 both `GameHost` and `ReplayRunner` (zero C++/C ABI/protocol changes).
+Since [Spec 0231](../specs/0231-m5-entity-behaviour-and-gameplay-profiler.md) and
+[ADR 0272](../adr/0272-lightweight-entity-behaviour-and-per-system-gameplay-profiler.md),
+`Atlantis.Engine` layers reflection-free `EntityBehaviour` + batched `BehaviourHost`
+(`SystemScheduler.AddBehaviours`, syncing attached entities via at most one
+`IWorldView.GetEntityStates` call/tick with `0 B/tick` steady state and deterministic
+`(ExecutionOrder, AttachSequence)` lifecycle/teardown) and opt-in zero-allocation
+per-system `GameplayProfiler` (`SystemScheduler.Profiler` / `SystemGameModule.Profiler`,
+emitting `atlantis.gameplay_profile/1` JSON with slow-frame culprit attribution)
+strictly inside `Atlantis.Engine` (zero C++/C ABI/protocol changes).
 
 ---
 
