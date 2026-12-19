@@ -16,6 +16,10 @@ struct Constants {
     float4 projection;
     uint2 extent;
     float2 projectionOffset;
+    float worldRadius;
+    float intensity;
+    float maxRadiusPixels;
+    float padding;
 };
 [[vk::push_constant]]
 ConstantBuffer<Constants> constants;
@@ -96,21 +100,66 @@ float gtaoIntegrateArc(float h1, float h2, float gamma) {
     return 0.25 * (a + b);
 }
 
-// Tangent-plane-referenced GTAO over 4 IGN-jittered slices (ADR 0255 D1).
-float evalGtaoRadius(int2 pixel, float3 center, float3 normal, float3 V,
-                     float worldRadius, float maxScreenPx, int stepsPerSide,
-                     float angleJitter, float stepJitter) {
-    float2 pxPerMeter = 0.5 * float2(constants.extent) / (abs(constants.projection.xy) * max(-center.z, 0.05));
-    float2 screenR = min(worldRadius * pxPerMeter, float2(maxScreenPx, maxScreenPx));
-    if (min(screenR.x, screenR.y) < 1.5) return 1.0;
+// HDRP-aligned GTAO over 4 IGN-rotated slices x 8 uniform steps/side (Spec 0224 / ADR 0265).
+static const float kSliceRotations[4] = {
+    60.0 / 360.0,
+    300.0 / 360.0,
+    180.0 / 360.0,
+    240.0 / 360.0,
+};
+
+float updateHorizon(float maxH, float candidateH, float distSq, float invRadiusSq) {
+    float falloff = saturate(1.0 - distSq * invRadiusSq);
+    return candidateH > maxH ? lerp(maxH, candidateH, falloff) : lerp(maxH, candidateH, 0.03);
+}
+
+float horizonLoop(int2 pixel, float3 center, float3 V, float2 rayDir,
+                  float rayOffset, float rayStep, float invRadiusSq,
+                  int2 minCoord, int2 maxCoord) {
+    float maxH = -1.0;
+    float t = rayOffset * rayStep + rayStep;
+    [unroll]
+    for (int step = 0; step < 8; ++step) {
+        int2 q = clamp(pixel + int2(round(t * rayDir)), minCoord, maxCoord);
+        if (!all(q == pixel)) {
+            float qd = depthAt(q);
+            if (qd >= 1.0) {
+                maxH = lerp(maxH, -1.0, 0.03);
+            } else {
+                float3 delta = viewPosition(q, qd) - center;
+                float distSq = dot(delta, delta);
+                if (distSq > 1e-6) {
+                    float candH = dot(delta, V) * rsqrt(distSq);
+                    maxH = updateHorizon(maxH, candH, distSq, invRadiusSq);
+                }
+            }
+        }
+        t += rayStep;
+    }
+    return maxH;
+}
+
+float evalHdrpGtao(int2 pixel, int2 halfPixel, float3 center, float3 normal, float3 V) {
+    float worldRadius = constants.worldRadius;
+    float invRadiusSq = 1.0 / (worldRadius * worldRadius);
+    float fovCorr = float(constants.extent.y) / max(abs(constants.projection.y), 1e-5) * 0.25;
+    float scaleFactor = (float(constants.extent.x) * float(constants.extent.y)) / (960.0 * 540.0);
+    float radInPx = max(16.0, constants.maxRadiusPixels * sqrt(scaleFactor));
+    float radSS = clamp(worldRadius * fovCorr / max(-center.z, 0.05), 8.0, radInPx);
+    float rayStep = max(1.0, radSS / 9.0);
+
+    int2 maxCoord = max(int2(0, 0), int2(constants.extent) - int2(2, 2));
+    int2 minCoord = min(int2(2, 2), maxCoord);
+
+    float baseNoise = ign(float2(halfPixel));
+    float rayOffset = 0.25 * float((halfPixel.y - halfPixel.x) & 3);
 
     float visSum = 0.0;
     const int kSlices = 4;
-    float falloffSpan = max(worldRadius * 0.55, 0.01);
 
     [unroll]
     for (int s = 0; s < kSlices; ++s) {
-        float phi = (float(s) + angleJitter) * (kPi / float(kSlices));
+        float phi = (baseNoise + kSliceRotations[s]) * kPi;
         float2 omega = float2(cos(phi), sin(phi));
         float3 dirVec = normalize(float3(omega.x * sign(constants.projection.x),
                                          omega.y * sign(constants.projection.y), 0.0));
@@ -131,52 +180,13 @@ float evalGtaoRadius(int2 pixel, float3 center, float3 normal, float3 V,
         float cosGamma = clamp(dot(projNormal, V) / projLen, -1.0, 1.0);
         float gammaSign = dot(projNormal, orthoDir) >= 0.0 ? 1.0 : -1.0;
         float gamma = gammaSign * acos(cosGamma);
-        float sinGamma = sin(gamma);
 
-        float cosTanPos = -sinGamma;
-        float cosTanNeg =  sinGamma;
-        float cosH1 = cosTanPos;
-        float cosH2 = cosTanNeg;
+        float cosHPos = horizonLoop(pixel, center, V,  omega, rayOffset, rayStep, invRadiusSq, minCoord, maxCoord);
+        float cosHNeg = horizonLoop(pixel, center, V, -omega, rayOffset, rayStep, invRadiusSq, minCoord, maxCoord);
 
-        for (int side = 0; side < 2; ++side) {
-            float sgn = side == 0 ? 1.0 : -1.0;
-            float cosTan = side == 0 ? cosTanPos : cosTanNeg;
-            float maxCos = cosTan;
-            [loop]
-            for (int t = 1; t <= stepsPerSide; ++t) {
-                float u = (float(t) - 0.5 + 0.5 * stepJitter) / float(stepsPerSide);
-                float2 off = omega * sgn * screenR * (u * u);
-                if (dot(off, off) < 1.0) off = omega * sgn * 1.25;
-                int2 q = pixel + int2(round(off));
-                if (!inBounds(q) || all(q == pixel)) continue;
-                float qd = depthAt(q);
-                if (qd >= 1.0) continue;
-                float3 delta = viewPosition(q, qd) - center;
-                float dist2 = dot(delta, delta);
-                if (dist2 < 1e-6) continue;
-                float dist = sqrt(dist2);
-                if (dist >= worldRadius) {
-                    maxCos = lerp(maxCos, cosTan, 0.08);
-                    continue;
-                }
-                float cosHorizon = dot(delta, V) / dist;
-                float w = saturate((worldRadius - dist) / falloffSpan);
-                float fgJump = saturate((delta.z - worldRadius * 0.35) / (worldRadius * 0.65));
-                w *= (1.0 - 0.55 * fgJump);
-                float weighted = lerp(cosTan, max(cosHorizon, cosTan), w);
-                if (weighted > maxCos) {
-                    maxCos = weighted;
-                } else {
-                    maxCos = lerp(maxCos, weighted, 0.05);
-                }
-            }
-            if (side == 0) cosH1 = maxCos;
-            else cosH2 = maxCos;
-        }
-
-        float h1 = clamp(-acos(clamp(cosH2, -1.0, 1.0)), gamma - kHalfPi, gamma + kHalfPi);
-        float h2 = clamp( acos(clamp(cosH1, -1.0, 1.0)), gamma - kHalfPi, gamma + kHalfPi);
-        visSum += projLen * gtaoIntegrateArc(h1, h2, gamma);
+        float h1 = clamp(-acos(clamp(cosHNeg, -1.0, 1.0)), gamma - kHalfPi, gamma + kHalfPi);
+        float h2 = clamp( acos(clamp(cosHPos, -1.0, 1.0)), gamma - kHalfPi, gamma + kHalfPi);
+        visSum += gtaoIntegrateArc(h1, h2, gamma);
     }
 
     return saturate(visSum / float(kSlices));
@@ -186,32 +196,18 @@ float evalGtaoRadius(int2 pixel, float3 center, float3 normal, float3 V,
 [shader("fragment")]
 float4 fragmentMain(float4 position : SV_Position) : SV_Target {
     int2 halfPixel = int2(position.xy);
-    int2 basePixel = halfPixel * 2;
-    float depth = 1.0;
-    int index = 0;
-    [unroll] for (int i = 0; i < 4; ++i) {
-        int2 candidate = basePixel + footprintOffset(i);
-        if (!inBounds(candidate)) continue;
-        float value = depthAt(candidate);
-        if (value < depth) {
-            depth = value;
-            index = i;
-        }
-    }
+    int2 pixel = halfPixel * 2;
+    if (!inBounds(pixel)) return float4(1.0, 0.5, 0.5, 0.0);
+    float depth = depthAt(pixel);
     if (depth >= 1.0) return float4(1.0, 0.5, 0.5, 0.0);
-    int2 pixel = basePixel + footprintOffset(index);
     float3 center = viewPosition(pixel, depth);
     float3 normal = normalAt(pixel, center);
     if (dot(normal, normal) < 0.5) return float4(1.0, 0.5, 0.5, 0.0);
     float3 V = normalize(-center);
-    // Static spatial IGN keeps cold captures deterministic without temporal history.
-    float j1 = ign(float2(halfPixel));
-    float j2 = ign(float2(halfPixel) + float2(17.0, 31.0));
 
-    float visNear = evalGtaoRadius(pixel, center, normal, V, 0.55, 64.0, 4, j1, j2);
-    float visFar = evalGtaoRadius(pixel, center, normal, V, 2.5, 220.0, 6, frac(j1 + 0.5), frac(j2 + 0.5));
-    // G/B cache the geometric normal; A stores the representative depth pixel offset.
-    return float4(min(visNear, visFar), encodeNormal(normal), float(index + 1) / 4.0);
+    float vis = evalHdrpGtao(pixel, halfPixel, center, normal, V);
+    // G/B cache the geometric normal; A stores representative offset index 0 (0.25).
+    return float4(vis, encodeNormal(normal), 0.25);
 }
 #else
 [shader("fragment")]
@@ -249,6 +245,8 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
             weights += weight;
         }
     }
-    return float4(weights > 1e-5 ? saturate(total / weights) : 1.0, 0.0, 0.0, 1.0);
+    float resolved = weights > 1e-5 ? saturate(total / weights) : 1.0;
+    float output = resolved > 0.0 ? pow(resolved, constants.intensity) : 0.0;
+    return float4(output, 0.0, 0.0, 1.0);
 }
 #endif

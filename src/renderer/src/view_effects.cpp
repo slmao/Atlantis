@@ -667,7 +667,7 @@ std::string_view SceneRenderPipeline::prepareAmbientOcclusionTargets(AmbientOccl
           .fragmentShader = {fragment->data(), fragment->size()},
           .vertexInputLayout = {sizeof(float) * 2, {{0, 0, rhi::VertexAttributeFormat::Float2}}},
           .colorFormat = rhi::Format::Rgba8Unorm,
-          .pushConstantSizeBytes = sizeof(AmbientOcclusionConstants),
+          .pushConstantSizeBytes = sizeof(AmbientOcclusionPassConstants),
           .sampledTextureBindingCount = static_cast<std::uint32_t>(i + 1),
           .hasCameraUniformBinding = false,
           .hasDepthAttachment = false,
@@ -734,10 +734,16 @@ std::string_view SceneRenderPipeline::prepareAmbientOcclusionTargets(AmbientOccl
 
 AmbientOcclusionInput SceneRenderPipeline::ambientOcclusionInput(
     AmbientOcclusionResources& resources, const ViewCameraState& camera, rhi::Extent2D extent,
-    std::span<const AmbientOcclusionReceiver> receivers, std::span<const std::uint32_t> casters) {
+    std::span<const AmbientOcclusionReceiver> receivers, std::span<const std::uint32_t> casters,
+    const ViewAmbientOcclusionSettings& params) {
   const auto& p = camera.projection;
-  const AmbientOcclusionConstants constants{
-      {1.0f / p[0], 1.0f / p[5], p[10], p[14]}, {extent.width, extent.height}, {p[8], p[9]}};
+  const AmbientOcclusionPassConstants constants{
+      {{1.0f / p[0], 1.0f / p[5], p[10], p[14]}, {extent.width, extent.height}, {p[8], p[9]}},
+      params.radius,
+      params.intensity,
+      params.maxRadiusPixels,
+      0.0f,
+  };
   return {resources.depth.get(),
           *resources.halfTarget,
           *resources.fullTarget,
@@ -752,7 +758,8 @@ AmbientOcclusionInput SceneRenderPipeline::ambientOcclusionInput(
 
 std::optional<AmbientOcclusionInput> SceneRenderPipeline::prepareAmbientOcclusion(
     AmbientOcclusionResources& resources, AmbientOcclusionDraws& draws, std::span<const DrawItem> items,
-    const ViewCameraState& camera, rhi::Extent2D extent, bool localShadow, bool isolated, const std::uint64_t* room) {
+    const ViewCameraState& camera, rhi::Extent2D extent, bool localShadow, bool isolated, const std::uint64_t* room,
+    const ViewAmbientOcclusionSettings& params) {
   if (resources.extent.width != extent.width || resources.extent.height != extent.height) {
     resources.halfTarget.reset();
     resources.fullTarget.reset();
@@ -827,7 +834,7 @@ std::optional<AmbientOcclusionInput> SceneRenderPipeline::prepareAmbientOcclusio
     }
     return fallback();
   }
-  return ambientOcclusionInput(resources, camera, extent, draws.receivers, draws.depthCasters);
+  return ambientOcclusionInput(resources, camera, extent, draws.receivers, draws.depthCasters, params);
 }
 
 }  // namespace atlantis::renderer

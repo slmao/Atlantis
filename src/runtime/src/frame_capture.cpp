@@ -692,11 +692,13 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
       if (scratch->deferred.resolve) {
         if (scratch->deferred.ao.halfImage)
           prepared.input.emplace(renderPipeline_->ambientOcclusionInput(
-              scratch->deferred.ao, variantCam, extent, {}, deferredAoDraws.depthCasters));
+              scratch->deferred.ao, variantCam, extent, {}, deferredAoDraws.depthCasters,
+              variantEffects.ambientOcclusionParams));
       } else {
         const auto input = renderPipeline_->prepareAmbientOcclusion(
             scratch->ao, prepared.draws, variant.items, variantCam, extent,
-            variant.lighting.localShadowPointSlot != 0, true, sceneScreenshot ? &remaining : nullptr);
+            variant.lighting.localShadowPointSlot != 0, true, sceneScreenshot ? &remaining : nullptr,
+            variantEffects.ambientOcclusionParams);
         if (input) prepared.input.emplace(*input);
         if (sceneScreenshot) {
           peakObservedBytes = std::max(peakObservedBytes, peakBudget - remaining + scratch->ao.allocationBytes);
@@ -707,7 +709,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
 #else
       const auto input = renderPipeline_->prepareAmbientOcclusion(
           scratch->ao, prepared.draws, variant.items, variantCam, extent,
-          variant.lighting.localShadowPointSlot != 0, true);
+          variant.lighting.localShadowPointSlot != 0, true, nullptr, variantEffects.ambientOcclusionParams);
       if (input) prepared.input.emplace(*input);
 #endif
       if (prepared.input) {
@@ -1939,7 +1941,8 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
   renderer::AmbientOcclusionDraws aoDraws;
   const auto ao = activeCamera->camera.ambientOcclusion
       ? renderPipeline_->prepareAmbientOcclusion(captureAmbientOcclusion_, aoDraws, drawItems, activeCam, extent,
-                                                 localShadow.has_value(), false)
+                                                 localShadow.has_value(), false, nullptr,
+                                                 activeEffects.ambientOcclusionParams)
       : std::nullopt;
   renderer::TemporalResources captureTemporal;
   std::unique_ptr<rhi::Texture> captureTemporalDepth;
