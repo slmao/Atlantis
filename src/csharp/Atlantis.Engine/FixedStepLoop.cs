@@ -51,4 +51,5 @@ public sealed class FixedStepLoop
     }
 
     public void RecordCompletedTick() => TickCount++;
+    internal void ResetAccumulator() => _accumulator = 0.0;
 }

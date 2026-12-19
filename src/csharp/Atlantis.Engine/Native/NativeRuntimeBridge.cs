@@ -446,6 +446,42 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
             st.MasterVolume, st.SfxVolume, st.BgmVolume);
     }
 
+    internal (AssetGuid SceneGuid, ulong Generation) GetSceneState()
+    {
+        var st = new NativeSceneState { StructSize = (uint)sizeof(NativeSceneState) };
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_get_scene_state(_handle, ref st);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"GetSceneState failed ({(NativeResult)rc}): {LastError()}");
+        return (st.SceneGuid.ToAsset(), st.Generation);
+    }
+
+    internal bool HasScene(AssetGuid sceneGuid)
+    {
+        if (sceneGuid.IsNil) return false;
+        var guid = NativeGuid.FromAsset(sceneGuid);
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_has_scene(_handle, in guid, out byte found);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"HasScene({sceneGuid}) failed ({(NativeResult)rc}): {LastError()}");
+        return found != 0;
+    }
+
+    internal void LoadScene(AssetGuid sceneGuid)
+    {
+        var guid = NativeGuid.FromAsset(sceneGuid);
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_load_scene(_handle, in guid);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"LoadScene({sceneGuid}) failed ({(NativeResult)rc}): {LastError()}");
+    }
+
     public void Dispose()
     {
         if (_handle == nint.Zero) return;

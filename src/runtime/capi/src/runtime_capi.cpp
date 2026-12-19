@@ -1072,4 +1072,64 @@ int32_t atlantis_rt_audio_get_status(const AtlantisRuntime* rt, AtlantisAudioSta
   }
 }
 
+int32_t atlantis_rt_get_scene_state(const AtlantisRuntime* rt, AtlantisSceneState* out_state) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (out_state == nullptr || out_state->struct_size != sizeof(AtlantisSceneState)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "out_state is null or struct_size mismatch");
+    }
+    const auto& guid = rt->app->sceneGuid();
+    out_state->reserved = 0u;
+    for (std::size_t i = 0; i < 16; ++i) out_state->scene_guid.bytes[i] = static_cast<uint8_t>(guid.bytes[i]);
+    out_state->generation = rt->app->sceneGeneration();
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_get_scene_state");
+  }
+}
+
+int32_t atlantis_rt_has_scene(const AtlantisRuntime* rt, const AtlantisGuid* scene_guid, uint8_t* out_found) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (scene_guid == nullptr || out_found == nullptr) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "scene_guid or out_found is null");
+    }
+    auto parsed = atlantis::asset_system::assetGuidFromBytes(toGuidBytes(*scene_guid));
+    if (parsed.isErr()) return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "scene_guid is nil");
+    *out_found = rt->app->hasCatalogScene(parsed.value()) ? 1u : 0u;
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_has_scene");
+  }
+}
+
+int32_t atlantis_rt_load_scene(AtlantisRuntime* rt, const AtlantisGuid* scene_guid) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (scene_guid == nullptr) return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "scene_guid is null");
+    auto parsed = atlantis::asset_system::assetGuidFromBytes(toGuidBytes(*scene_guid));
+    if (parsed.isErr()) return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "scene_guid is nil");
+    auto switched = rt->app->switchToCatalogScene(parsed.value());
+    if (switched.isErr()) {
+      const auto err = switched.error();
+      const std::string msg = std::string("switchToCatalogScene failed: ") + atlantis::runtime::toString(err);
+      if (err == atlantis::runtime::SceneSwitchError::NotFound) return failWith(ATLANTIS_RESULT_NOT_FOUND, msg);
+      if (err == atlantis::runtime::SceneSwitchError::Busy) return failWith(ATLANTIS_RESULT_REFUSED, msg);
+      return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, msg);
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_load_scene");
+  }
+}
+
 }  // extern "C"

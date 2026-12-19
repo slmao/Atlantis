@@ -102,7 +102,7 @@ if(ATLANTIS_CSHARP_ENABLED)
     set_tests_properties("csharp: component probe ${_clower}" PROPERTIES LABELS csharp RUN_SERIAL TRUE TIMEOUT 300)
   endforeach()
 
-  foreach(suite IN ITEMS fixed-step game-module actions-replay components-physics animation-headless hud-audio-headless)
+  foreach(suite IN ITEMS fixed-step game-module actions-replay components-physics animation-headless hud-audio-headless save-scene-headless)
     add_test(NAME "csharp: engine ${suite}"
       COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" ${suite})
     set_tests_properties("csharp: engine ${suite}" PROPERTIES LABELS csharp TIMEOUT 300)
@@ -121,7 +121,7 @@ if(ATLANTIS_CSHARP_ENABLED)
       DEPENDS atlantis_runtime_capi atlantis_csharp_engine_tests atlantis_asset_cooker atlantis_gltf_importer atlantis_runtime_shaders atlantis_asset_catalog
               ${ATLANTIS_ibl_studio_TARGET}
       COMMENT "Staging atlantis_runtime_capi.dll for Atlantis.Engine.Tests")
-    foreach(suite IN ITEMS live-clean live-exception live-update-exception live-batch-record live-replay-verify live-hud-audio)
+    foreach(suite IN ITEMS live-clean live-exception live-update-exception live-batch-record live-replay-verify live-hud-audio live-save-scene)
       add_test(NAME "csharp: engine ${suite}"
         COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" ${suite}
                 --catalog "${ATLANTIS_ASSET_CATALOG_PATH}"

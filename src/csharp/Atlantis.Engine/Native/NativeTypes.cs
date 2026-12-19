@@ -38,6 +38,14 @@ internal unsafe struct NativeGuid
 
     public static NativeGuid FromEntity(EntityGuid id) => FromGuid(id.Value);
     public static NativeGuid FromAsset(AssetGuid id) => FromGuid(id.Value);
+
+    public AssetGuid ToAsset()
+    {
+        fixed (byte* ptr = Bytes)
+        {
+            return new AssetGuid(new Guid(new ReadOnlySpan<byte>(ptr, 16), bigEndian: true));
+        }
+    }
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -161,4 +169,13 @@ internal struct NativeAudioStatus
     public float MasterVolume;
     public float SfxVolume;
     public float BgmVolume;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeSceneState
+{
+    public uint StructSize;
+    public uint Reserved;
+    public NativeGuid SceneGuid;
+    public ulong Generation;
 }

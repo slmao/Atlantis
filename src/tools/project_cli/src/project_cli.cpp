@@ -398,9 +398,10 @@ std::string usageText() {
          "  run [--project <dir>] [--config Debug|Release] [--sdk <dir>]\n"
          "      [--max-frames <n>] [--remote-port <p>] [--session-file <path>]\n"
          "      [--record-replay <path> | --replay <path>] [--timing-json <path>]\n"
-         "      [--no-validation] [--skip-build]\n"
+         "      [--save-dir <dir>] [--no-validation] [--skip-build]\n"
          "  test [--project <dir>] [--config Debug|Release] [--sdk <dir>]\n"
-         "       [--frames <n> | --replay <path>] [--timing-json <path>] [--no-validation] [--json]\n"
+         "       [--frames <n> | --replay <path>] [--timing-json <path>] [--save-dir <dir>]\n"
+         "       [--no-validation] [--json]\n"
          "  publish [--project <dir>] [--out <dir>] [--config Release|Debug] [--sdk <dir>] [--self-contained]\n"
          "  import-gltf <file.gltf> [--project <dir>] [--name <slug>] [--reimport] [--sdk <dir>] [--json]\n"
          "  check [--project <dir>] [--impact <guid-or-path>] [--json]\n";
@@ -515,6 +516,10 @@ atlantis::Result<ParsedCommand, std::string> parseProjectCliArgs(std::span<const
       auto v = needValue(idx, a);
       if (v.isErr()) return R::Err(v.error());
       cmd.timingJsonPath = fs::path(std::string(v.value()));
+    } else if (a == "--save-dir" && (cmd.kind == CommandKind::Run || cmd.kind == CommandKind::Test)) {
+      auto v = needValue(idx, a);
+      if (v.isErr()) return R::Err(v.error());
+      cmd.saveDir = fs::path(std::string(v.value()));
     } else if (a == "--no-validation" && (cmd.kind == CommandKind::Run || cmd.kind == CommandKind::Test)) {
       cmd.noValidation = true;
     } else if (a == "--skip-build" && cmd.kind == CommandKind::Run) {
@@ -995,6 +1000,10 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
       runArgs.push_back("--timing-json");
       runArgs.push_back(fs::absolute(*command.timingJsonPath, ec).generic_string());
     }
+    if (command.saveDir.has_value()) {
+      runArgs.push_back("--save-dir");
+      runArgs.push_back(fs::absolute(*command.saveDir, ec).generic_string());
+    }
     if (command.noValidation) runArgs.push_back("--no-validation");
 
     const std::vector<std::pair<std::string, std::string>> env = {{"ATLANTIS_SDK_ROOT", ctx.sdkRoot.string()}};
@@ -1088,6 +1097,10 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
     if (command.timingJsonPath.has_value()) {
       smokeArgs.push_back("--timing-json");
       smokeArgs.push_back(fs::absolute(*command.timingJsonPath, absEc).generic_string());
+    }
+    if (command.saveDir.has_value()) {
+      smokeArgs.push_back("--save-dir");
+      smokeArgs.push_back(fs::absolute(*command.saveDir, absEc).generic_string());
     }
     if (command.noValidation) smokeArgs.push_back("--no-validation");
     const std::vector<std::pair<std::string, std::string>> env = {{"ATLANTIS_SDK_ROOT", ctx.sdkRoot.string()}};

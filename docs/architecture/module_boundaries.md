@@ -1418,7 +1418,15 @@ quarantined under `Native/`. Since
 `HudViewExtensions`, `HeadlessHudView`, `MenuScreen`/`MenuButton`) and
 `IGameContext.Audio` (`IAudioView`, `HeadlessAudioView`), flushing HUD batches
 once per frame before `RunFrame` via v1.3 P/Invokes quarantined under
-`Native/`.
+`Native/`. Since
+[Spec 0215](../specs/0215-m3-runtime-save-load-and-scene-switching.md) and
+[ADR 0256](../adr/0256-runtime-scene-switching-and-versioned-save-store.md),
+`Atlantis.Engine` also exposes `IGameContext.Scenes` (`ISceneManager`,
+`HeadlessSceneManager`), `IGameContext.Saves` (`ISaveStore`, pure-managed
+AOT-safe `atlantis.save/1` `SaveData` with SHA-256 digest, atomic `.tmp`/`.bak`
+`FileSaveStore`, and `MemorySaveStore`), and optional `IGameModule.OnSceneLoaded`
+invoked at safe frame boundaries (clearing `Components`/`Hud` while keeping
+`TickCount` monotonic), with v1.4 scene P/Invokes quarantined under `Native/`.
 
 ---
 
@@ -2022,7 +2030,16 @@ reusing `editor_ui.slang`, zero cost when empty) and `AudioHost`
 (`audio_host.h/.cpp` — pure C++20 little-endian `.wav` PCM loader + dynamically
 loaded `XAudio2_9.dll` 16-voice SFX / looping BGM / 3-bus volumes with silent
 fallback), and `atlantis_runtime_capi` bumps additively to v1.3 (`1.3.0`) with
-viewport extent, HUD batch, and audio exports.
+viewport extent, HUD batch, and audio exports. Since
+[Spec 0215](../specs/0215-m3-runtime-save-load-and-scene-switching.md) and
+[ADR 0256](../adr/0256-runtime-scene-switching-and-versioned-save-store.md),
+`Atlantis::RuntimeHost` factors `performPendingSceneReload()` into a shared
+transactional `performSceneSwap()` core adding `hasCatalogScene()` and
+`switchToCatalogScene()` (reusing unchanged GPU assets, updating `sceneGuid_`,
+incrementing `sceneGeneration_`, clearing `HudHost`, reloading `AnimationHost`,
+and leaving `AudioHost` intact), and `atlantis_runtime_capi` bumps additively
+to v1.4 (`1.4.0`) with `atlantis_rt_get_scene_state`, `atlantis_rt_has_scene`,
+and `atlantis_rt_load_scene`.
 
 ---
 
@@ -2104,5 +2121,8 @@ offline `check [--impact <guid|path>] [--json]` backed by
 leaving non-animated imports byte-identical). Since
 [Spec 0213](../specs/0213-m3-hud-menus-and-windows-audio.md),
 `atlantis_project publish` also copies optional `<project>/assets/audio/` into
-published standalone packages. `atlantis.exe` (`src/cli/`) stays
+published standalone packages. Since
+[Spec 0215](../specs/0215-m3-runtime-save-load-and-scene-switching.md),
+`atlantis_project run|test` and the `blank_csharp` launcher also accept
+optional `--save-dir <dir>`. `atlantis.exe` (`src/cli/`) stays
 strictly unchanged as the `atlantis.remote/1` machine client.

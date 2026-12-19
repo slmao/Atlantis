@@ -93,6 +93,16 @@ class PlaytestPresentation {
 using PreviewCompletion = atlantis::Result<std::monostate, rhi::SubmitError> (*)(rhi::Device&);
 }
 
+// Error taxonomy for RuntimeApplication::switchToCatalogScene (Spec 0215 R1).
+enum class SceneSwitchError : std::uint8_t {
+  NotFound = 0,
+  Busy,
+  PreparationFailed,
+  DeviceFailed,
+};
+
+[[nodiscard]] const char* toString(SceneSwitchError error) noexcept;
+
 // Plan 0066 P4 (ADR-0132 D4; J11): where the Viewport overlay's three compiled
 // shader pairs are -- each directory holds <name>.vert.spv and <name>.frag.spv
 // (viewport_overlay, selection_mask, selection_outline). Only paths: the
@@ -352,6 +362,11 @@ class RuntimeApplication {
   // Incremented by every reload that swapped (ADR-0131 D5); 0 for the World
   // this application started with.
   [[nodiscard]] std::uint64_t sceneGeneration() const noexcept { return sceneGeneration_; }
+
+  // Checks catalog membership and atomically switches/reloads a catalog scene between frames (Spec 0215 R1).
+  [[nodiscard]] bool hasCatalogScene(const atlantis::asset_system::AssetGuid& targetSceneGuid) const;
+  [[nodiscard]] atlantis::Result<std::uint64_t, SceneSwitchError> switchToCatalogScene(
+      const atlantis::asset_system::AssetGuid& targetSceneGuid);
 
   // Skeletal skinning & scene-node animation controls (Spec 0211 R3).
   [[nodiscard]] std::uint32_t animationClipCount(const atlantis::asset_system::EntityGuid& entityGuid) const noexcept;
@@ -753,6 +768,11 @@ class RuntimeApplication {
   // performed by runFrame()'s swap point; the catalog a reload resolves
   // through (the configured one); and the World's generation.
   void performPendingSceneReload();
+  [[nodiscard]] atlantis::Result<std::uint64_t, SceneSwitchError> performSceneSwap(
+      atlantis::asset_system::ValidatedSceneData scene,
+      std::optional<atlantis::asset_system::AssetGuid> newSceneGuid,
+      std::optional<connection::authoring::ApplyId> applyId,
+      bool clearHud);
   std::optional<atlantis::asset_system::ValidatedSceneData> pendingSceneReload_;
   std::optional<connection::authoring::ApplyId> pendingReloadId_;
   std::optional<ReloadResult> reloadResult_;
