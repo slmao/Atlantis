@@ -1,9 +1,9 @@
 # ADR 0258: Physical Transparent Rendering — Pipeline Backface Culling and Premultiplied-Alpha Specular Preservation
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-19
 - **Deciders:** slmao
-- **Acceptance:** Pending
+- **Acceptance:** Accepted (Design [PR #607](https://github.com/slmao/Atlantis/pull/607) merged as `22069cdf`)
 - **Related Spec:** [Spec 0217](../specs/0217-physical-transparent-rendering-culling-and-premultiplied-alpha.md)
 - **Related ADR(s):**
   - Supersedes [ADR-0090](0090-transparency-blend-state-draw-order-and-depth-write.md) Decisions 1 and 4 in part for PBR `MaterialAlphaMode::Blend` materials (extends `ColorBlendMode` with `PremultipliedAlpha` as reserved in ADR-0090 Decision 1, adds pipeline backface culling, and routes PBR `Blend` materials to premultiplied-alpha compositing). Retains ADR-0090 Decision 2 (CPU back-to-front draw order), Decision 3 (depth test on, depth write off), and straight-alpha `ColorBlendMode::AlphaBlend` unchanged for UI/HUD/overlays.
