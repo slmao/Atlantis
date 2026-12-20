@@ -1,0 +1,39 @@
+{
+  "schema": "atlantis.ui/1",
+  "id": "race-hud",
+  "canvas": {
+    "reference": [
+      1920,
+      1080
+    ],
+    "fit": "contain",
+    "respectSafeArea": true
+  },
+  "theme": "Circuit@2.0.0",
+  "root": {
+    "id": "race",
+    "component": "RaceHUD@1.2.0",
+    "overrides": {
+      "timer": {
+        "anchor": "topLeft",
+        "inset": [
+          24,
+          24
+        ]
+      }
+    },
+    "slots": {
+      "stats": []
+    },
+    "bindings": {
+      "gates.passed": "race.passedGates",
+      "gates.total": "race.totalGates",
+      "timer.seconds": "race.lapSeconds"
+    },
+    "events": {
+      "pause.click": {
+        "action": "race.pause"
+      }
+    }
+  }
+}

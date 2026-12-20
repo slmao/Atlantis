@@ -87,6 +87,8 @@ add_executable(atlantis_image_regression_gpu_tests
   # 362x362 uint32 grid. Needs Atlantis::RHI for the index Buffer's
   # own indexType()/sizeBytes() assertions.
   index_type_gpu_tests.cpp
+  # Spec 0238 R4: 8-slot batched UI RenderGraph pass GPU readback tests.
+  ui_batch_gpu_tests.cpp
 )
 
 target_link_libraries(atlantis_image_regression_gpu_tests
@@ -397,6 +399,7 @@ target_compile_definitions(atlantis_image_regression_gpu_tests PRIVATE
   ATLANTIS_PBR_MATERIALS_SHOWCASE_PBR_ANISOTROPIC_IBL_SHADER_DIR="${ATLANTIS_pbr_anisotropic_ibl_SHADER_OUTPUT_DIR}"
   ATLANTIS_PBR_MATERIALS_SHOWCASE_ENVIRONMENT_ARTIFACT_PATH="${ATLANTIS_warehouse_interior_ARTIFACT_PATH}"
   ATLANTIS_PBR_MATERIALS_SHOWCASE_ENVIRONMENT_METADATA_PATH="${ATLANTIS_warehouse_interior_METADATA_PATH}"
+  ATLANTIS_UI_BATCH_SHADER_DIR="${ATLANTIS_ui_batch_SHADER_OUTPUT_DIR}"
 )
 
 # Plan 0012 Step 6: the asset-sourced GPU test case needs
@@ -442,6 +445,7 @@ add_dependencies(atlantis_image_regression_gpu_tests
   pbr_clearcoat_ibl_normal_map_shaders pbr_sheen_ibl_shaders pbr_sheen_ibl_normal_map_shaders
   pbr_anisotropic_ibl_shaders pbr_anisotropic_ibl_normal_map_shaders
   bloom_downsample_shaders bloom_upsample_shaders bloom_composite_shaders
+  ui_batch_shaders
   ${ATLANTIS_bc7_stringlights_unorm_TARGET} ${ATLANTIS_bc7_stringlights_srgb_TARGET})
 add_custom_command(TARGET atlantis_image_regression_gpu_tests POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E make_directory

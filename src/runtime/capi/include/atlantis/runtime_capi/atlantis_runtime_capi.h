@@ -22,7 +22,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 8u
+#define ATLANTIS_CAPI_VERSION_MINOR 9u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -230,6 +230,59 @@ typedef enum AtlantisLifecycleEventKind {
   ATLANTIS_LIFECYCLE_EVENT_QUIT = 4
 } AtlantisLifecycleEventKind;
 
+/* Batched UI overlay and safe-area C ABI v1.9 types (Spec 0238 / ADR 0279). */
+typedef enum AtlantisUiBlendMode {
+  ATLANTIS_UI_BLEND_ALPHA = 0,
+  ATLANTIS_UI_BLEND_PREMULTIPLIED = 1
+} AtlantisUiBlendMode;
+
+typedef enum AtlantisUiTextureFilter {
+  ATLANTIS_UI_FILTER_LINEAR = 0,
+  ATLANTIS_UI_FILTER_NEAREST = 1
+} AtlantisUiTextureFilter;
+
+typedef struct AtlantisSafeAreaInsets {
+  uint32_t struct_size;
+  float left;
+  float top;
+  float right;
+  float bottom;
+} AtlantisSafeAreaInsets;
+
+typedef struct AtlantisUiVertex {
+  float x;
+  float y;
+  float u;
+  float v;
+  float r;
+  float g;
+  float b;
+  float a;
+} AtlantisUiVertex;
+
+typedef struct AtlantisUiBatchCommand {
+  uint32_t first_index;
+  uint32_t index_count;
+  uint32_t texture_handle;
+  uint32_t blend_mode;
+  int32_t clip_x;
+  int32_t clip_y;
+  uint32_t clip_width;
+  uint32_t clip_height;
+} AtlantisUiBatchCommand;
+
+typedef struct AtlantisUiBatchSubmission {
+  uint32_t struct_size;
+  uint32_t display_width;
+  uint32_t display_height;
+  uint32_t vertex_count;
+  const AtlantisUiVertex* vertices;
+  uint32_t index_count;
+  uint32_t batch_count;
+  const uint32_t* indices;
+  const AtlantisUiBatchCommand* batches;
+} AtlantisUiBatchSubmission;
+
 typedef struct AtlantisRuntimeConfig {
   uint32_t struct_size;
   const char* application_name;
@@ -346,6 +399,18 @@ ATLANTIS_CAPI_API int32_t atlantis_rt_notify_lifecycle(AtlantisRuntime* rt, uint
 ATLANTIS_CAPI_API int32_t atlantis_rt_android_attach_surface(void* jni_env, void* java_surface);
 ATLANTIS_CAPI_API int32_t atlantis_rt_android_surface_changed(uint32_t width, uint32_t height);
 ATLANTIS_CAPI_API int32_t atlantis_rt_android_detach_surface(void);
+
+/* Batched UI rendering & safe-area C ABI v1.9 hooks (Spec 0238 R4). */
+ATLANTIS_CAPI_API int32_t atlantis_rt_ui_upload_texture_rgba8(AtlantisRuntime* rt, uint32_t width, uint32_t height,
+                                                              const uint8_t* rgba_pixels, uint32_t byte_count,
+                                                              uint32_t filter, uint32_t* out_handle);
+ATLANTIS_CAPI_API int32_t atlantis_rt_ui_release_texture(AtlantisRuntime* rt, uint32_t handle);
+ATLANTIS_CAPI_API int32_t atlantis_rt_ui_submit_batches(AtlantisRuntime* rt,
+                                                        const AtlantisUiBatchSubmission* submission);
+ATLANTIS_CAPI_API int32_t atlantis_rt_get_safe_area_insets(const AtlantisRuntime* rt,
+                                                           AtlantisSafeAreaInsets* out_insets);
+ATLANTIS_CAPI_API int32_t atlantis_rt_set_safe_area_insets_override(AtlantisRuntime* rt, uint8_t enabled,
+                                                                    const AtlantisSafeAreaInsets* insets);
 
 #ifdef __cplusplus
 }

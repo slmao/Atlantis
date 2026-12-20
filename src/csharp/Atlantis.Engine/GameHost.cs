@@ -127,6 +127,7 @@ public static class GameHost
         var commands = new EntityCommandBuffer();
         var animations = new LiveAnimationView(bridge);
         var hud = new LiveHudView(bridge);
+        var ui = new LiveUiView(bridge);
         var audio = new LiveAudioView(bridge);
         var scenes = new LiveSceneManager(bridge);
         string saveDir = string.IsNullOrWhiteSpace(options.SaveDirectory)
@@ -143,7 +144,7 @@ public static class GameHost
         PlaytestTrace? activeTrace = !string.IsNullOrWhiteSpace(options.PlaytestTracePath) || options.FailOnAssertionFailure
             ? new PlaytestTrace() : null;
         IPlaytestTrace traceView = activeTrace is not null ? activeTrace : EmptyPlaytestTrace.Instance;
-        var context = new LiveGameContext(bridge, world, commands, animations, hud, audio, scenes, saves, input, actions, components, events, assets, traceView, loop);
+        var context = new LiveGameContext(bridge, world, commands, animations, hud, ui, audio, scenes, saves, input, actions, components, events, assets, traceView, loop);
         InputReplayWriter? replayWriter = hasRecord ? new InputReplayWriter(options.SceneGuid, loop.FixedDeltaTime) : null;
 
         int exitCode = ExitOk;
@@ -972,13 +973,14 @@ public static class GameHost
         private readonly NativeRuntimeBridge _bridge;
         private readonly FixedStepLoop _loop;
 
-        public LiveGameContext(NativeRuntimeBridge bridge, IWorldView world, IEntityCommands commands, IAnimationView animations, IHudView hud, IAudioView audio, ISceneManager scenes, ISaveStore saves, IInputState input, IInputActions actions, ComponentStore components, IEventBus events, IAssetLoader assets, IPlaytestTrace trace, FixedStepLoop loop)
+        public LiveGameContext(NativeRuntimeBridge bridge, IWorldView world, IEntityCommands commands, IAnimationView animations, IHudView hud, IUiView ui, IAudioView audio, ISceneManager scenes, ISaveStore saves, IInputState input, IInputActions actions, ComponentStore components, IEventBus events, IAssetLoader assets, IPlaytestTrace trace, FixedStepLoop loop)
         {
             _bridge = bridge;
             World = world;
             Commands = commands;
             Animations = animations;
             Hud = hud;
+            Ui = ui;
             Audio = audio;
             Scenes = scenes;
             Saves = saves;
@@ -996,6 +998,7 @@ public static class GameHost
         public IEntityCommands Commands { get; }
         public IAnimationView Animations { get; }
         public IHudView Hud { get; }
+        public IUiView Ui { get; }
         public IAudioView Audio { get; }
         public ISceneManager Scenes { get; }
         public ISaveStore Saves { get; }
@@ -1020,5 +1023,22 @@ public static class GameHost
 
         public void LogInfo(string message) => NativeRuntimeBridge.Log(NativeLogLevel.Info, message);
         public void LogError(string message) => NativeRuntimeBridge.Log(NativeLogLevel.Error, message);
+    }
+
+    private sealed class LiveUiView : IUiView
+    {
+        private readonly NativeRuntimeBridge _bridge;
+
+        public LiveUiView(NativeRuntimeBridge bridge) => _bridge = bridge;
+
+        public uint ViewportWidth => _bridge.GetViewportExtent().Width;
+        public uint ViewportHeight => _bridge.GetViewportExtent().Height;
+        public Atlantis.Ui.Core.Layout.SafeAreaInsets SafeArea => _bridge.GetSafeAreaInsets();
+        public uint UploadTextureRgba8(uint width, uint height, ReadOnlySpan<byte> rgbaPixels, bool nearestFilter = false) =>
+            _bridge.UploadUiTextureRgba8(width, height, rgbaPixels, nearestFilter);
+        public bool ReleaseTexture(uint handle) => _bridge.ReleaseUiTexture(handle);
+        public void Submit(Atlantis.Ui.Core.Runtime.UiBatchFrame frame) => _bridge.SubmitUiBatches(frame);
+        public void Clear() => _bridge.SubmitUiBatches(null);
+        public void SetSafeAreaOverride(Atlantis.Ui.Core.Layout.SafeAreaInsets? insets) => _bridge.SetSafeAreaInsetsOverride(insets);
     }
 }

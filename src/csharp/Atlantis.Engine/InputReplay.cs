@@ -12,12 +12,25 @@ namespace Atlantis.Engine;
 
 public readonly record struct InputReplayEvent(ulong Tick, InputSnapshot Snapshot, TouchPoint[]? Touches = null);
 
+// Optional UI replay environment metadata (additive in atlantis.input_replay/1 header, Spec 0238 R3).
+public readonly record struct UiReplayEnvironment(
+    uint ViewportWidth,
+    uint ViewportHeight,
+    float SafeLeft = 0f,
+    float SafeTop = 0f,
+    float SafeRight = 0f,
+    float SafeBottom = 0f,
+    string Locale = "en-US",
+    float Scale = 1f,
+    string FontDigest = "",
+    string PackageDigest = "");
+
 // Sparse line-delimited JSON input replay (schema atlantis.input_replay/1, Spec 0207 R4).
 public sealed class InputReplay
 {
     public const string SchemaId = "atlantis.input_replay/1";
 
-    public InputReplay(AssetGuid sceneGuid, float fixedDeltaTime, ulong tickCount, IReadOnlyList<InputReplayEvent> events)
+    public InputReplay(AssetGuid sceneGuid, float fixedDeltaTime, ulong tickCount, IReadOnlyList<InputReplayEvent> events, UiReplayEnvironment? uiEnvironment = null)
     {
         if (sceneGuid.IsNil) throw new ArgumentException("sceneGuid must be non-nil.", nameof(sceneGuid));
         if (!float.IsFinite(fixedDeltaTime) || fixedDeltaTime <= 0.0f)
@@ -26,12 +39,14 @@ public sealed class InputReplay
         FixedDeltaTime = fixedDeltaTime;
         TickCount = tickCount;
         Events = events ?? Array.Empty<InputReplayEvent>();
+        UiEnvironment = uiEnvironment;
     }
 
     public AssetGuid SceneGuid { get; }
     public float FixedDeltaTime { get; }
     public ulong TickCount { get; }
     public IReadOnlyList<InputReplayEvent> Events { get; }
+    public UiReplayEnvironment? UiEnvironment { get; }
 
     public string ToJsonLines()
     {
@@ -39,7 +54,19 @@ public sealed class InputReplay
         sb.Append("{\"schema\":\"").Append(SchemaId)
           .Append("\",\"sceneGuid\":\"").Append(SceneGuid.ToString())
           .Append("\",\"fixedDeltaTime\":").Append(FixedDeltaTime.ToString("G9", CultureInfo.InvariantCulture))
-          .Append(",\"tickCount\":").Append(TickCount.ToString(CultureInfo.InvariantCulture)).Append("}\n");
+          .Append(",\"tickCount\":").Append(TickCount.ToString(CultureInfo.InvariantCulture));
+        if (UiEnvironment is { } u)
+        {
+            sb.Append(",\"uiEnv\":{\"viewport\":[").Append(u.ViewportWidth).Append(',').Append(u.ViewportHeight)
+              .Append("],\"safeArea\":[").Append(Fmt(u.SafeLeft)).Append(',').Append(Fmt(u.SafeTop)).Append(',')
+              .Append(Fmt(u.SafeRight)).Append(',').Append(Fmt(u.SafeBottom))
+              .Append("],\"locale\":").Append(JsonSerializer.Serialize(u.Locale ?? "en-US"))
+              .Append(",\"scale\":").Append(Fmt(u.Scale))
+              .Append(",\"fontDigest\":").Append(JsonSerializer.Serialize(u.FontDigest ?? string.Empty))
+              .Append(",\"packageDigest\":").Append(JsonSerializer.Serialize(u.PackageDigest ?? string.Empty))
+              .Append('}');
+        }
+        sb.Append("}\n");
 
         foreach (InputReplayEvent ev in Events)
         {
@@ -93,6 +120,7 @@ public sealed class InputReplay
         AssetGuid sceneGuid;
         float fixedDt;
         ulong tickCount;
+        UiReplayEnvironment? uiEnv = null;
         using (JsonDocument hdoc = JsonDocument.Parse(headerLine))
         {
             JsonElement h = hdoc.RootElement;
@@ -101,6 +129,18 @@ public sealed class InputReplay
             sceneGuid = AssetGuid.Parse(h.GetProperty("sceneGuid").GetString() ?? string.Empty);
             fixedDt = h.GetProperty("fixedDeltaTime").GetSingle();
             tickCount = h.GetProperty("tickCount").GetUInt64();
+            if (h.TryGetProperty("uiEnv", out JsonElement ue) && ue.ValueKind == JsonValueKind.Object)
+            {
+                JsonElement vp = ue.GetProperty("viewport");
+                JsonElement sa = ue.GetProperty("safeArea");
+                uiEnv = new UiReplayEnvironment(
+                    vp[0].GetUInt32(), vp[1].GetUInt32(),
+                    sa[0].GetSingle(), sa[1].GetSingle(), sa[2].GetSingle(), sa[3].GetSingle(),
+                    ue.TryGetProperty("locale", out JsonElement loc) ? (loc.GetString() ?? "en-US") : "en-US",
+                    ue.TryGetProperty("scale", out JsonElement sc) ? sc.GetSingle() : 1f,
+                    ue.TryGetProperty("fontDigest", out JsonElement fd) ? (fd.GetString() ?? string.Empty) : string.Empty,
+                    ue.TryGetProperty("packageDigest", out JsonElement pd) ? (pd.GetString() ?? string.Empty) : string.Empty);
+            }
         }
 
         var events = new List<InputReplayEvent>();
@@ -154,7 +194,7 @@ public sealed class InputReplay
             events.Add(new InputReplayEvent(tick, snap, touches));
         }
 
-        return new InputReplay(sceneGuid, fixedDt, tickCount, events);
+        return new InputReplay(sceneGuid, fixedDt, tickCount, events, uiEnv);
     }
 
     private static string Fmt(float v) => v.ToString("G9", CultureInfo.InvariantCulture);

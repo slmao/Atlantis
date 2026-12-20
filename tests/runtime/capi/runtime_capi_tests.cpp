@@ -941,6 +941,43 @@ TEST_CASE("live Vulkan runtime C ABI v1.5 entity lifecycle, active state, and ge
   REQUIRE(atlantis_rt_get_lifecycle_state(rt, &lcFlags) == ATLANTIS_RESULT_OK);
   CHECK((lcFlags & ATLANTIS_LIFECYCLE_PAUSED) == 0u);
 
+  // Spec 0238 R4: live C ABI v1.9 batched UI texture upload, submission, safe-area override, and VVL-clean draw.
+  AtlantisSafeAreaInsets sa{};
+  sa.struct_size = sizeof(AtlantisSafeAreaInsets);
+  REQUIRE(atlantis_rt_get_safe_area_insets(rt, &sa) == ATLANTIS_RESULT_OK);
+  CHECK(sa.left == Catch::Approx(0.0f));
+  AtlantisSafeAreaInsets saOverride{sizeof(AtlantisSafeAreaInsets), 48.0f, 12.0f, 48.0f, 24.0f};
+  REQUIRE(atlantis_rt_set_safe_area_insets_override(rt, 1u, &saOverride) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_get_safe_area_insets(rt, &sa) == ATLANTIS_RESULT_OK);
+  CHECK(sa.left == Catch::Approx(48.0f));
+  CHECK(sa.bottom == Catch::Approx(24.0f));
+  REQUIRE(atlantis_rt_set_safe_area_insets_override(rt, 0u, nullptr) == ATLANTIS_RESULT_OK);
+
+  const uint8_t texPixels[4 * 4 * 4] = {
+      255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+      255, 255, 255, 255, 64,  200, 255, 255, 64,  200, 255, 255, 255, 255, 255, 255,
+      255, 255, 255, 255, 64,  200, 255, 255, 64,  200, 255, 255, 255, 255, 255, 255,
+      255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  };
+  uint32_t uiTex = 0u;
+  REQUIRE(atlantis_rt_ui_upload_texture_rgba8(rt, 4u, 4u, texPixels, sizeof(texPixels), ATLANTIS_UI_FILTER_LINEAR,
+                                              &uiTex) == ATLANTIS_RESULT_OK);
+  REQUIRE(uiTex != 0u);
+  const AtlantisUiVertex uiVerts[4] = {
+      {24.0f, 24.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.9f},
+      {224.0f, 24.0f, 1.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.9f},
+      {224.0f, 84.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.9f},
+      {24.0f, 84.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.9f},
+  };
+  const uint32_t uiIdxs[6] = {0u, 1u, 2u, 0u, 2u, 3u};
+  const AtlantisUiBatchCommand uiBatch = {0u, 6u, uiTex, ATLANTIS_UI_BLEND_ALPHA, 24, 24, 200u, 60u};
+  const AtlantisUiBatchSubmission uiSub = {sizeof(AtlantisUiBatchSubmission), 1280u, 720u, 4u, uiVerts, 6u, 1u, uiIdxs,
+                                           &uiBatch};
+  REQUIRE(atlantis_rt_ui_submit_batches(rt, &uiSub) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_ui_submit_batches(rt, nullptr) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_ui_release_texture(rt, uiTex) == ATLANTIS_RESULT_OK);
+
   REQUIRE(atlantis_rt_request_close(rt) == ATLANTIS_RESULT_OK);
   REQUIRE(atlantis_rt_shutdown(rt) == ATLANTIS_RESULT_OK);
   atlantis_rt_destroy(rt);

@@ -1,0 +1,352 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace Atlantis.Ui.Core;
+
+public sealed record UiPropSchema(
+    string Name,
+    UiPropKind Kind,
+    UiPropValue? DefaultValue = null,
+    double? Min = null,
+    double? Max = null,
+    IReadOnlyList<string>? AllowedEnums = null,
+    bool AllowVec2OrVec4 = false);
+
+public sealed record UiSlotSchema(
+    string Name,
+    int MaxCount = int.MaxValue,
+    IReadOnlyList<string>? AllowedTypes = null);
+
+public sealed record UiWidgetSchema(
+    string TypeName,
+    bool AllowsChildren,
+    IReadOnlyDictionary<string, UiPropSchema> Properties,
+    IReadOnlySet<string> Events,
+    IReadOnlySet<string> ChildControlledProps);
+
+public sealed record UiComponentPartSchema(
+    string PartId,
+    string WidgetType,
+    IReadOnlySet<string> ExposedProps);
+
+public sealed record UiComponentSchema(
+    string Specifier,
+    IReadOnlyDictionary<string, UiPropSchema> Parameters,
+    IReadOnlyDictionary<string, UiComponentPartSchema> Parts,
+    IReadOnlyDictionary<string, UiSlotSchema> Slots,
+    IReadOnlySet<string> RequiredBindings,
+    IReadOnlySet<string> Events);
+
+public sealed record UiDataPortSchema(string Name, UiPropKind Kind, string? Description = null);
+public sealed record UiActionPortSchema(string Name, string? Description = null);
+
+public sealed class UiPortCatalog
+{
+    public Dictionary<string, UiDataPortSchema> DataPorts { get; } = new(StringComparer.Ordinal);
+    public Dictionary<string, UiActionPortSchema> ActionPorts { get; } = new(StringComparer.Ordinal);
+
+    public UiPortCatalog AddData(string name, UiPropKind kind, string? desc = null)
+    {
+        DataPorts[name] = new UiDataPortSchema(name, kind, desc);
+        return this;
+    }
+
+    public UiPortCatalog AddAction(string name, string? desc = null)
+    {
+        ActionPorts[name] = new UiActionPortSchema(name, desc);
+        return this;
+    }
+}
+
+public sealed class UiWidgetCatalog
+{
+    private static readonly string[] AnchorValues =
+        { "topLeft", "topCenter", "topRight", "centerLeft", "center", "centerRight", "bottomLeft", "bottomCenter", "bottomRight", "stretch" };
+    private static readonly string[] DirectionValues = { "horizontal", "vertical" };
+    private static readonly string[] AlignItemsValues = { "start", "center", "end", "stretch" };
+    private static readonly string[] JustifyValues = { "start", "center", "end", "spaceBetween" };
+    private static readonly string[] TextAlignValues = { "left", "center", "right" };
+    private static readonly string[] WrapValues = { "none", "word", "char" };
+    private static readonly string[] BlendValues = { "alpha", "premultiplied" };
+    private static readonly string[] ProgressDirValues = { "leftToRight", "rightToLeft", "bottomToTop", "topToBottom" };
+    private static readonly HashSet<string> StackControlledProps = new(StringComparer.Ordinal) { "anchor", "inset" };
+    private static readonly HashSet<string> EmptySet = new(StringComparer.Ordinal);
+
+    private readonly Dictionary<string, UiWidgetSchema> _widgets = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, UiComponentSchema> _components = new(StringComparer.Ordinal);
+
+    public static UiWidgetCatalog Default { get; } = CreateDefault();
+
+    public IReadOnlyDictionary<string, UiWidgetSchema> Widgets => _widgets;
+    public IReadOnlyDictionary<string, UiComponentSchema> Components => _components;
+
+    public UiWidgetCatalog CloneWithExtensions()
+    {
+        var copy = new UiWidgetCatalog();
+        foreach (var kv in _widgets) copy._widgets[kv.Key] = kv.Value;
+        foreach (var kv in _components) copy._components[kv.Key] = kv.Value;
+        return copy;
+    }
+
+    public void RegisterComponent(UiComponentSchema component) => _components[component.Specifier] = component;
+
+    public bool TryGetWidget(string typeName, out UiWidgetSchema? schema) => _widgets.TryGetValue(typeName, out schema);
+    public bool TryGetComponent(string specifier, out UiComponentSchema? schema) => _components.TryGetValue(specifier, out schema);
+
+    public bool IsLayoutControlledByParent(UiNode parent, string propertyName) =>
+        parent.Type is not null &&
+        _widgets.TryGetValue(parent.Type, out UiWidgetSchema? parentSchema) &&
+        parentSchema.ChildControlledProps.Contains(propertyName);
+
+    public void ValidatePropertyValue(UiPropSchema schema, UiPropValue value, string nodeId, string? partId, List<UiDiagnostic> diagnostics)
+    {
+        bool kindOk = schema.Kind == value.Kind ||
+                      (schema.Kind == UiPropKind.Double && value.Kind == UiPropKind.Int) ||
+                      (schema.AllowVec2OrVec4 && (value.Kind == UiPropKind.Vec2 || value.Kind == UiPropKind.Vec4));
+        if (!kindOk)
+        {
+            diagnostics.Add(UiDiagnostic.Error(
+                UiErrorCode.InvalidPropertyType,
+                $"Property '{schema.Name}' expects {schema.Kind}, got {value.Kind}.",
+                nodeId: nodeId, partId: partId, property: schema.Name));
+            return;
+        }
+
+        if (schema.Kind is UiPropKind.Double or UiPropKind.Int)
+        {
+            double num = value.AsDouble();
+            if ((schema.Min.HasValue && num < schema.Min.Value) || (schema.Max.HasValue && num > schema.Max.Value))
+                diagnostics.Add(UiDiagnostic.Error(
+                    UiErrorCode.PropertyOutOfRange,
+                    $"Property '{schema.Name}' value {num} is out of range [{schema.Min}, {schema.Max}].",
+                    nodeId: nodeId, partId: partId, property: schema.Name));
+        }
+
+        if (schema.AllowedEnums is not null && value.Kind == UiPropKind.String && !schema.AllowedEnums.Contains(value.AsString(), StringComparer.Ordinal))
+        {
+            diagnostics.Add(UiDiagnostic.Error(
+                UiErrorCode.PropertyOutOfRange,
+                $"Property '{schema.Name}' value '{value.AsString()}' is not allowed.",
+                nodeId: nodeId, partId: partId, property: schema.Name,
+                suggestion: $"Use one of: {string.Join(", ", schema.AllowedEnums)}."));
+        }
+
+        if (schema.Name == "size" && value.Kind == UiPropKind.Vec2)
+        {
+            var v = value.AsVec2();
+            if (v[0] < 0 || v[1] < 0)
+                diagnostics.Add(UiDiagnostic.Error(UiErrorCode.PropertyOutOfRange, "size components must be >= 0.", nodeId: nodeId, partId: partId, property: schema.Name));
+        }
+    }
+
+    public IReadOnlyList<UiDiagnostic> ValidateDocument(UiDocument document, UiPortCatalog? ports = null)
+    {
+        var diagnostics = new List<UiDiagnostic>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        ValidateNodeRecursive(document.Root, parent: null, seen, ports, diagnostics);
+        return diagnostics;
+    }
+
+    private void ValidateNodeRecursive(UiNode node, UiNode? parent, HashSet<string> seen, UiPortCatalog? ports, List<UiDiagnostic> diagnostics)
+    {
+        if (!UiDocumentCodec.IsValidNodeId(node.Id))
+            diagnostics.Add(UiDiagnostic.Error(UiErrorCode.InvalidNodeId, $"Invalid node id '{node.Id}'.", nodeId: node.Id));
+        else if (!seen.Add(node.Id))
+            diagnostics.Add(UiDiagnostic.Error(UiErrorCode.DuplicateNodeId, $"Duplicate node id '{node.Id}'.", nodeId: node.Id));
+
+        if (parent is not null)
+        {
+            foreach (string prop in node.Props.Keys)
+            {
+                if (IsLayoutControlledByParent(parent, prop))
+                    diagnostics.Add(UiDiagnostic.Error(
+                        UiErrorCode.LayoutControlledProperty,
+                        $"Property '{prop}' on '{node.Id}' is controlled by parent '{parent.Id}' ({parent.Type}).",
+                        nodeId: node.Id, property: prop,
+                        suggestion: "Adjust parent Stack layout or child margin/grow instead."));
+            }
+        }
+
+        if (node.Type is not null)
+        {
+            if (!_widgets.TryGetValue(node.Type, out UiWidgetSchema? widget))
+                diagnostics.Add(UiDiagnostic.Error(UiErrorCode.UnknownWidgetType, $"Unknown widget type '{node.Type}'.", nodeId: node.Id));
+            else
+            {
+                foreach (var kv in node.Props)
+                {
+                    if (!widget.Properties.TryGetValue(kv.Key, out UiPropSchema? ps))
+                        diagnostics.Add(UiDiagnostic.Error(UiErrorCode.UnknownProperty, $"Unknown property '{kv.Key}' on '{node.Type}'.", nodeId: node.Id, property: kv.Key));
+                    else
+                        ValidatePropertyValue(ps, kv.Value, node.Id, null, diagnostics);
+                }
+                if (!widget.AllowsChildren && node.Children.Count > 0)
+                    diagnostics.Add(UiDiagnostic.Error(UiErrorCode.InvalidHierarchy, $"Widget '{node.Type}' does not accept children.", nodeId: node.Id));
+            }
+        }
+        else if (node.Component is not null)
+        {
+            if (_components.TryGetValue(node.Component.Specifier, out UiComponentSchema? comp))
+            {
+                foreach (var kv in node.Props)
+                {
+                    if (comp.Parameters.TryGetValue(kv.Key, out UiPropSchema? ps))
+                        ValidatePropertyValue(ps, kv.Value, node.Id, null, diagnostics);
+                    else
+                        diagnostics.Add(UiDiagnostic.Error(UiErrorCode.UnknownProperty, $"Unknown parameter '{kv.Key}' on '{comp.Specifier}'.", nodeId: node.Id, property: kv.Key));
+                }
+
+                foreach (var ov in node.Overrides)
+                {
+                    if (!comp.Parts.TryGetValue(ov.Key, out UiComponentPartSchema? part))
+                    {
+                        diagnostics.Add(UiDiagnostic.Error(UiErrorCode.UnknownProperty, $"Unknown part '{ov.Key}' on '{comp.Specifier}'.", nodeId: node.Id, partId: ov.Key));
+                        continue;
+                    }
+                    _widgets.TryGetValue(part.WidgetType, out UiWidgetSchema? partWidget);
+                    foreach (var prop in ov.Value)
+                    {
+                        if (!part.ExposedProps.Contains(prop.Key))
+                            diagnostics.Add(UiDiagnostic.Error(UiErrorCode.UnknownProperty, $"Part '{ov.Key}' does not expose '{prop.Key}'.", nodeId: node.Id, partId: ov.Key, property: prop.Key));
+                        else if (partWidget is not null && partWidget.Properties.TryGetValue(prop.Key, out UiPropSchema? ps))
+                            ValidatePropertyValue(ps, prop.Value, node.Id, ov.Key, diagnostics);
+                    }
+                }
+
+                foreach (var slot in node.Slots)
+                {
+                    if (!comp.Slots.TryGetValue(slot.Key, out UiSlotSchema? slotSchema))
+                    {
+                        diagnostics.Add(UiDiagnostic.Error(UiErrorCode.SlotNotFound, $"Unknown slot '{slot.Key}' on '{comp.Specifier}'.", nodeId: node.Id, slot: slot.Key));
+                        continue;
+                    }
+                    if (slot.Value.Count > slotSchema.MaxCount)
+                        diagnostics.Add(UiDiagnostic.Error(UiErrorCode.SlotOccupied, $"Slot '{slot.Key}' allows at most {slotSchema.MaxCount} child(ren).", nodeId: node.Id, slot: slot.Key));
+                    if (slotSchema.AllowedTypes is not null)
+                    {
+                        foreach (UiNode child in slot.Value)
+                        {
+                            string kind = child.Type ?? child.Component?.Specifier ?? string.Empty;
+                            if (!slotSchema.AllowedTypes.Contains(kind, StringComparer.Ordinal))
+                                diagnostics.Add(UiDiagnostic.Error(UiErrorCode.SlotTypeMismatch, $"Slot '{slot.Key}' does not accept '{kind}'.", nodeId: child.Id, slot: slot.Key));
+                        }
+                    }
+                }
+
+                foreach (string req in comp.RequiredBindings)
+                {
+                    if (!node.Bindings.ContainsKey(req))
+                        diagnostics.Add(UiDiagnostic.Error(UiErrorCode.MissingBinding, $"Missing required binding '{req}' on '{node.Id}'.", nodeId: node.Id, property: req));
+                }
+            }
+        }
+
+        if (ports is not null)
+        {
+            foreach (var b in node.Bindings)
+            {
+                if (!ports.DataPorts.ContainsKey(b.Value))
+                    diagnostics.Add(UiDiagnostic.Error(UiErrorCode.UnknownPort, $"Unknown data port '{b.Value}'.", nodeId: node.Id, property: b.Key));
+            }
+            foreach (var ev in node.Events)
+            {
+                if (!ports.ActionPorts.ContainsKey(ev.Value.Action))
+                    diagnostics.Add(UiDiagnostic.Error(UiErrorCode.UnknownPort, $"Unknown action port '{ev.Value.Action}'.", nodeId: node.Id, property: ev.Key));
+            }
+        }
+
+        foreach (UiNode child in node.Children)
+            ValidateNodeRecursive(child, node, seen, ports, diagnostics);
+        foreach (var slot in node.Slots.Values)
+            foreach (UiNode child in slot)
+                ValidateNodeRecursive(child, node, seen, ports, diagnostics);
+    }
+
+    private static Dictionary<string, UiPropSchema> BaseProps(bool defaultInteractable = false, bool defaultClip = false)
+    {
+        var p = new Dictionary<string, UiPropSchema>(StringComparer.Ordinal);
+        void Add(UiPropSchema s) => p[s.Name] = s;
+        Add(new("anchor", UiPropKind.String, UiPropValue.FromString("topLeft"), AllowedEnums: AnchorValues));
+        Add(new("inset", UiPropKind.Vec2, UiPropValue.FromVec2(0, 0), AllowVec2OrVec4: true));
+        Add(new("size", UiPropKind.Vec2, UiPropValue.FromVec2(0, 0)));
+        Add(new("minSize", UiPropKind.Vec2, UiPropValue.FromVec2(0, 0)));
+        Add(new("maxSize", UiPropKind.Vec2, UiPropValue.FromVec2(0, 0)));
+        Add(new("margin", UiPropKind.Vec4, UiPropValue.FromVec4(0, 0, 0, 0)));
+        Add(new("grow", UiPropKind.Double, UiPropValue.FromDouble(0), Min: 0));
+        Add(new("visible", UiPropKind.Bool, UiPropValue.FromBool(true)));
+        Add(new("interactable", UiPropKind.Bool, UiPropValue.FromBool(defaultInteractable)));
+        Add(new("focusable", UiPropKind.Bool, UiPropValue.FromBool(defaultInteractable)));
+        Add(new("clipContent", UiPropKind.Bool, UiPropValue.FromBool(defaultClip)));
+        Add(new("opacity", UiPropKind.Double, UiPropValue.FromDouble(1.0), Min: 0.0, Max: 1.0));
+        Add(new("zIndex", UiPropKind.Int, UiPropValue.FromInt(0)));
+        Add(new("accessibilityLabel", UiPropKind.String, UiPropValue.FromString(string.Empty)));
+        Add(new("backgroundColor", UiPropKind.Vec4, UiPropValue.FromVec4(0, 0, 0, 0)));
+        Add(new("borderColor", UiPropKind.Vec4, UiPropValue.FromVec4(0, 0, 0, 0)));
+        Add(new("borderWidth", UiPropKind.Double, UiPropValue.FromDouble(0), Min: 0));
+        Add(new("styleToken", UiPropKind.String, UiPropValue.FromString(string.Empty)));
+        return p;
+    }
+
+    private static UiWidgetCatalog CreateDefault()
+    {
+        var cat = new UiWidgetCatalog();
+
+        var panel = BaseProps();
+        cat._widgets["Panel"] = new("Panel", true, panel, new HashSet<string>(StringComparer.Ordinal) { "click", "hover" }, EmptySet);
+
+        var stack = BaseProps();
+        stack["direction"] = new("direction", UiPropKind.String, UiPropValue.FromString("vertical"), AllowedEnums: DirectionValues);
+        stack["padding"] = new("padding", UiPropKind.Vec4, UiPropValue.FromVec4(0, 0, 0, 0));
+        stack["gap"] = new("gap", UiPropKind.Double, UiPropValue.FromDouble(0), Min: 0);
+        stack["alignItems"] = new("alignItems", UiPropKind.String, UiPropValue.FromString("start"), AllowedEnums: AlignItemsValues);
+        stack["justifyContent"] = new("justifyContent", UiPropKind.String, UiPropValue.FromString("start"), AllowedEnums: JustifyValues);
+        cat._widgets["Stack"] = new("Stack", true, stack, EmptySet, StackControlledProps);
+
+        var scroll = BaseProps(defaultClip: true);
+        scroll["scrollX"] = new("scrollX", UiPropKind.Bool, UiPropValue.FromBool(false));
+        scroll["scrollY"] = new("scrollY", UiPropKind.Bool, UiPropValue.FromBool(true));
+        scroll["padding"] = new("padding", UiPropKind.Vec4, UiPropValue.FromVec4(0, 0, 0, 0));
+        cat._widgets["ScrollView"] = new("ScrollView", true, scroll, EmptySet, EmptySet);
+
+        var text = BaseProps();
+        text["text"] = new("text", UiPropKind.String, UiPropValue.FromString(string.Empty));
+        text["textKey"] = new("textKey", UiPropKind.String, UiPropValue.FromString(string.Empty));
+        text["font"] = new("font", UiPropKind.String, UiPropValue.FromString("default"));
+        text["fontSize"] = new("fontSize", UiPropKind.Double, UiPropValue.FromDouble(16), Min: 1);
+        text["color"] = new("color", UiPropKind.Vec4, UiPropValue.FromVec4(1, 1, 1, 1));
+        text["align"] = new("align", UiPropKind.String, UiPropValue.FromString("left"), AllowedEnums: TextAlignValues);
+        text["wrap"] = new("wrap", UiPropKind.String, UiPropValue.FromString("word"), AllowedEnums: WrapValues);
+        text["lineHeight"] = new("lineHeight", UiPropKind.Double, UiPropValue.FromDouble(1.2), Min: 0.5);
+        cat._widgets["Text"] = new("Text", false, text, EmptySet, EmptySet);
+
+        var image = BaseProps();
+        image["source"] = new("source", UiPropKind.String, UiPropValue.FromString(string.Empty));
+        image["tint"] = new("tint", UiPropKind.Vec4, UiPropValue.FromVec4(1, 1, 1, 1));
+        image["sliceInsets"] = new("sliceInsets", UiPropKind.Vec4, UiPropValue.FromVec4(0, 0, 0, 0));
+        image["preserveAspect"] = new("preserveAspect", UiPropKind.Bool, UiPropValue.FromBool(false));
+        image["blendMode"] = new("blendMode", UiPropKind.String, UiPropValue.FromString("alpha"), AllowedEnums: BlendValues);
+        cat._widgets["Image"] = new("Image", false, image, EmptySet, EmptySet);
+
+        var button = BaseProps(defaultInteractable: true);
+        button["label"] = new("label", UiPropKind.String, UiPropValue.FromString(string.Empty));
+        button["labelKey"] = new("labelKey", UiPropKind.String, UiPropValue.FromString(string.Empty));
+        button["font"] = new("font", UiPropKind.String, UiPropValue.FromString("default"));
+        button["fontSize"] = new("fontSize", UiPropKind.Double, UiPropValue.FromDouble(16), Min: 1);
+        button["textColor"] = new("textColor", UiPropKind.Vec4, UiPropValue.FromVec4(1, 1, 1, 1));
+        button["hoverColor"] = new("hoverColor", UiPropKind.Vec4, UiPropValue.FromVec4(0.25, 0.30, 0.38, 1));
+        button["pressedColor"] = new("pressedColor", UiPropKind.Vec4, UiPropValue.FromVec4(0.15, 0.20, 0.28, 1));
+        button["disabledColor"] = new("disabledColor", UiPropKind.Vec4, UiPropValue.FromVec4(0.2, 0.2, 0.2, 0.6));
+        button["disabled"] = new("disabled", UiPropKind.Bool, UiPropValue.FromBool(false));
+        cat._widgets["Button"] = new("Button", true, button, new HashSet<string>(StringComparer.Ordinal) { "click", "focus", "blur" }, EmptySet);
+
+        var progress = BaseProps();
+        progress["value"] = new("value", UiPropKind.Double, UiPropValue.FromDouble(0), Min: 0, Max: 1);
+        progress["fillColor"] = new("fillColor", UiPropKind.Vec4, UiPropValue.FromVec4(0.2, 0.82, 0.96, 1));
+        progress["trackColor"] = new("trackColor", UiPropKind.Vec4, UiPropValue.FromVec4(0.08, 0.1, 0.14, 0.9));
+        progress["direction"] = new("direction", UiPropKind.String, UiPropValue.FromString("leftToRight"), AllowedEnums: ProgressDirValues);
+        cat._widgets["ProgressBar"] = new("ProgressBar", false, progress, EmptySet, EmptySet);
+
+        return cat;
+    }
+}

@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Pure-managed zero-NuGet UI authoring session and loopback protocol (Spec 0237 / ADR 0278). -->
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <RootNamespace>Atlantis.Ui.Authoring</RootNamespace>
+    <AssemblyName>Atlantis.Ui.Authoring</AssemblyName>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <DebugType>portable</DebugType>
+    <DebugSymbols>true</DebugSymbols>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Atlantis.Ui.Core/Atlantis.Ui.Core.csproj" />
+  </ItemGroup>
+
+</Project>

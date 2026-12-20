@@ -60,6 +60,19 @@ foreach(_rule IN ITEMS "*.g.cs text eol=lf" "tests/csharp/conformance/*.jsonl te
   endif()
 endforeach()
 
+# Spec 0237 / ADR 0278 D1: runtime/game projects must never reference Atlantis.Ui.Authoring or Atlantis.Ui.Cli.
+file(GLOB_RECURSE _runtime_projects
+  "${ATLANTIS_SOURCE_DIR}/src/csharp/Atlantis.Engine/*.csproj"
+  "${ATLANTIS_SOURCE_DIR}/src/csharp/Atlantis.Android/*.csproj"
+  "${ATLANTIS_SOURCE_DIR}/examples/csharp/*.csproj"
+  "${ATLANTIS_SOURCE_DIR}/templates/blank_csharp/*.csproj")
+foreach(_file IN LISTS _runtime_projects)
+  file(READ "${_file}" _text)
+  if(_text MATCHES "Atlantis\\.Ui\\.(Authoring|Cli)")
+    string(APPEND _failures "  ${_file}: forbidden authoring reference in runtime/game project (ADR 0278)\n")
+  endif()
+endforeach()
+
 if(_failures)
   message(FATAL_ERROR "C# rules (Plan 0058 J9 / ADR 0246 D3) violated:\n${_failures}")
 endif()
