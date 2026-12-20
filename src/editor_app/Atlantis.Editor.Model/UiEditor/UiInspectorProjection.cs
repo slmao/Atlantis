@@ -4,8 +4,27 @@ using System.Linq;
 using Atlantis.Ui.Authoring;
 using Atlantis.Ui.Core;
 using Atlantis.Ui.Core.Components;
+using Atlantis.Ui.Core.Controllers;
 
 namespace Atlantis.Editor.Model.UiEditor;
+
+public sealed record UiInspectorSlotInfo(
+    string Name,
+    int MaxCount,
+    IReadOnlyList<string>? AllowedTypes,
+    IReadOnlyList<string> ChildIds);
+
+public sealed record UiInspectorPartOverrideInfo(
+    string PartId,
+    string Property,
+    UiPropValue Value);
+
+public sealed record UiInspectorControllerInfo(
+    string FullName,
+    string DisplayName,
+    IReadOnlyList<string> Pages,
+    string ActivePage,
+    int GearCount);
 
 public sealed record UiHierarchyItem(
     string NodeId,
@@ -41,7 +60,14 @@ public sealed record UiInspectorSnapshot(
     IReadOnlyDictionary<string, string> Bindings,
     IReadOnlyDictionary<string, string> Events,
     string? TargetInstanceId = null,
-    string? TargetPartId = null);
+    string? TargetPartId = null,
+    bool IsComponentInstance = false,
+    string? ComponentSpecifier = null,
+    string? ComponentDigest = null,
+    IReadOnlyList<UiInspectorSlotInfo>? Slots = null,
+    IReadOnlyList<UiInspectorPartOverrideInfo>? PartOverrides = null,
+    IReadOnlyList<UiInspectorControllerInfo>? Controllers = null,
+    IReadOnlyList<UiUpgradeReport>? UpgradePreviews = null);
 
 // Pure headless projections of hierarchy rows and schema-driven inspector fields (supporting expanded component parts per Spec 0252 R3).
 public static class UiInspectorProjection
@@ -66,7 +92,8 @@ public static class UiInspectorProjection
         UiLockSet locks,
         UiWidgetCatalog catalog,
         string? nodeId,
-        UiComponentRegistry? components = null)
+        UiComponentRegistry? components = null,
+        IReadOnlyDictionary<string, string>? activeControllerPages = null)
     {
         if (string.IsNullOrEmpty(nodeId)) return null;
         UiNode? node = document.Root.FindNode(nodeId);
@@ -75,6 +102,12 @@ public static class UiInspectorProjection
 
         UiNode? parent = FindParent(document.Root, nodeId);
         var fields = new List<UiInspectorFieldRow>();
+        var slots = new List<UiInspectorSlotInfo>();
+        var partOverrides = new List<UiInspectorPartOverrideInfo>();
+        var ctrlInfos = new List<UiInspectorControllerInfo>();
+        var upgradePreviews = new List<UiUpgradeReport>();
+        string? compSpec = null;
+        string? compDigest = null;
 
         if (node.Type is not null && catalog.TryGetWidget(node.Type, out UiWidgetSchema? schema) && schema is not null)
         {
@@ -101,6 +134,71 @@ public static class UiInspectorProjection
                     ps.AllowedEnums));
             }
         }
+        else if (node.IsComponentInstance && node.Component is not null)
+        {
+            // Project component parameters, slots, part overrides, instance controllers, and diff-based upgrade previews (Spec 0259 R4).
+            compSpec = node.Component.Specifier;
+            UiComponentDefinition? compDef = null;
+            components?.TryGet(compSpec, out compDef);
+            compDigest = node.Component.Digest ?? compDef?.Digest;
+            IReadOnlyDictionary<string, UiPropSchema>? paramMap = compDef?.Parameters;
+            if (paramMap is null && catalog.TryGetComponent(compSpec, out UiComponentSchema? compSchema) && compSchema is not null)
+                paramMap = compSchema.Parameters;
+
+            if (paramMap is not null)
+            {
+                foreach (string paramName in paramMap.Keys.OrderBy(static k => k, StringComparer.Ordinal))
+                {
+                    UiPropSchema ps = paramMap[paramName];
+                    bool isLocal = node.Props.TryGetValue(paramName, out UiPropValue? localVal) && localVal is not null;
+                    UiPropValue effective = isLocal ? localVal! : (ps.DefaultValue ?? DefaultForKind(ps.Kind));
+                    bool controlled = parent is not null && catalog.IsLayoutControlledByParent(parent, paramName);
+                    string? owner = controlled ? $"{parent!.Type} ({parent.Id})" : null;
+                    bool isLocked = locks.IsLockedForProperty(document, nodeId, paramName, out _);
+
+                    fields.Add(new UiInspectorFieldRow(
+                        paramName, ps.Kind, effective, ps.DefaultValue, isLocal, controlled, owner, isLocked, ps.Min, ps.Max, ps.AllowedEnums));
+                }
+            }
+
+            if (compDef is not null)
+            {
+                foreach (var sl in compDef.Slots.OrderBy(static kv => kv.Key, StringComparer.Ordinal))
+                {
+                    var childIds = node.Slots.TryGetValue(sl.Key, out List<UiNode>? list)
+                        ? list.Select(static c => c.Id).ToList()
+                        : new List<string>();
+                    slots.Add(new UiInspectorSlotInfo(sl.Key, sl.Value.MaxCount, sl.Value.AllowedTypes, childIds));
+                }
+                foreach (UiControllerDefinition ctrl in compDef.Controllers)
+                {
+                    string fullCtrl = $"{node.Id}/{ctrl.Name}";
+                    string activePage = activeControllerPages is not null && activeControllerPages.TryGetValue(fullCtrl, out string? ap) ? ap : ctrl.DefaultPage;
+                    ctrlInfos.Add(new UiInspectorControllerInfo(fullCtrl, ctrl.Name, ctrl.Pages.ToList(), activePage, ctrl.Gears.Count));
+                }
+                if (components is not null)
+                {
+                    foreach (UiComponentDefinition other in components.FindByName(compDef.Id))
+                    {
+                        if (string.Equals(other.Specifier, compDef.Specifier, StringComparison.Ordinal)) continue;
+                        upgradePreviews.Add(UiComponentUpgrader.CheckUpgrade(document, node.Id, other, catalog, compDef));
+                    }
+                }
+            }
+
+            foreach (var partOv in node.Overrides.OrderBy(static kv => kv.Key, StringComparer.Ordinal))
+                foreach (var propOv in partOv.Value.OrderBy(static kv => kv.Key, StringComparer.Ordinal))
+                    partOverrides.Add(new UiInspectorPartOverrideInfo(partOv.Key, propOv.Key, propOv.Value.DeepClone()));
+        }
+
+        foreach (UiControllerDefinition docCtrl in document.Controllers)
+        {
+            if (node.Id == document.Root.Id || docCtrl.Gears.Any(g => string.Equals(g.Target, node.Id, StringComparison.Ordinal)))
+            {
+                string activePage = activeControllerPages is not null && activeControllerPages.TryGetValue(docCtrl.Name, out string? ap) ? ap : docCtrl.DefaultPage;
+                ctrlInfos.Add(new UiInspectorControllerInfo(docCtrl.Name, docCtrl.Name, docCtrl.Pages.ToList(), activePage, docCtrl.Gears.Count));
+            }
+        }
 
         // Include any extra props authored on component instances or unknown fields.
         foreach (var kv in node.Props.OrderBy(static kv => kv.Key, StringComparer.Ordinal))
@@ -124,7 +222,14 @@ public static class UiInspectorProjection
             activeLocks,
             fields,
             new Dictionary<string, string>(node.Bindings, StringComparer.Ordinal),
-            events);
+            events,
+            IsComponentInstance: node.IsComponentInstance,
+            ComponentSpecifier: compSpec,
+            ComponentDigest: compDigest,
+            Slots: slots.Count > 0 ? slots : null,
+            PartOverrides: partOverrides.Count > 0 ? partOverrides : null,
+            Controllers: ctrlInfos.Count > 0 ? ctrlInfos : null,
+            UpgradePreviews: upgradePreviews.Count > 0 ? upgradePreviews : null);
     }
 
     private static UiInspectorSnapshot? BuildExpandedPartInspector(

@@ -132,6 +132,30 @@ public static class UiComponentResolver
             w.WriteString("id", def.Id);
             w.WriteString("version", def.Version);
 
+            if (def.Parameters.Count > 0)
+            {
+                w.WritePropertyName("params");
+                w.WriteStartObject();
+                foreach (var kv in def.Parameters.OrderBy(static k => k.Key, StringComparer.Ordinal))
+                {
+                    w.WritePropertyName(kv.Key);
+                    w.WriteStartObject();
+                    w.WriteString("kind", kv.Value.Kind.ToString());
+                    if (kv.Value.DefaultValue is not null) { w.WritePropertyName("default"); kv.Value.DefaultValue.WriteJson(w); }
+                    if (kv.Value.Min.HasValue) w.WriteNumber("min", kv.Value.Min.Value);
+                    if (kv.Value.Max.HasValue) w.WriteNumber("max", kv.Value.Max.Value);
+                    if (kv.Value.AllowedEnums is { Count: > 0 })
+                    {
+                        w.WritePropertyName("allowedEnums");
+                        w.WriteStartArray();
+                        foreach (string ae in kv.Value.AllowedEnums) w.WriteStringValue(ae);
+                        w.WriteEndArray();
+                    }
+                    w.WriteEndObject();
+                }
+                w.WriteEndObject();
+            }
+
             if (def.Parts.Count > 0)
             {
                 w.WritePropertyName("parts");
@@ -187,6 +211,14 @@ public static class UiComponentResolver
                 w.WritePropertyName("events");
                 w.WriteStartArray();
                 foreach (string ev in def.Events.OrderBy(static x => x, StringComparer.Ordinal)) w.WriteStringValue(ev);
+                w.WriteEndArray();
+            }
+
+            if (def.Controllers.Count > 0)
+            {
+                w.WritePropertyName("controllers");
+                w.WriteStartArray();
+                foreach (UiControllerDefinition ctrl in def.Controllers) ctrl.WriteJson(w);
                 w.WriteEndArray();
             }
 
@@ -252,10 +284,28 @@ public static class UiComponentResolver
             UiNode expanded = ExpandTemplateNode(def.Root, fullId, isTemplateRoot: true, components, activeStack, controllers, provenance, diagnostics);
             expanded.ItemKey = node.ItemKey ?? expanded.ItemKey;
 
-            // Merge component parameter defaults and instance parameter props onto template root.
+            // Resolve typed component parameters ($param:<name> substitution across template tree + root widget prop fallback) (Spec 0259 R1).
+            var resolvedParams = new Dictionary<string, UiPropValue>(StringComparer.Ordinal);
+            var instanceProvidedParams = new HashSet<string>(StringComparer.Ordinal);
             foreach (var param in def.Parameters)
             {
-                if (param.Value.DefaultValue is not null && !expanded.Props.ContainsKey(param.Key))
+                if (param.Value.DefaultValue is not null)
+                    resolvedParams[param.Key] = param.Value.DefaultValue.DeepClone();
+            }
+            foreach (var kv in node.Props)
+            {
+                resolvedParams[kv.Key] = kv.Value.DeepClone();
+                instanceProvidedParams.Add(kv.Key);
+            }
+
+            var substitutedParamNames = new HashSet<string>(StringComparer.Ordinal);
+            SubstituteParamsRecursive(expanded, resolvedParams, instanceProvidedParams, substitutedParamNames, provenance);
+
+            UiWidgetCatalog.Default.TryGetWidget(expanded.Type ?? "Panel", out UiWidgetSchema? rootWidgetSchema);
+            foreach (var param in def.Parameters)
+            {
+                if (param.Value.DefaultValue is not null && !substitutedParamNames.Contains(param.Key) &&
+                    !expanded.Props.ContainsKey(param.Key) && rootWidgetSchema is not null && rootWidgetSchema.Properties.ContainsKey(param.Key))
                 {
                     expanded.Props[param.Key] = param.Value.DefaultValue.DeepClone();
                     provenance[$"{expanded.Id}.{param.Key}"] = UiPropProvenance.ComponentDefault;
@@ -263,15 +313,15 @@ public static class UiComponentResolver
             }
             foreach (var kv in node.Props)
             {
+                if (substitutedParamNames.Contains(kv.Key)) continue;
                 if (string.Equals(kv.Key, "label", StringComparison.Ordinal) || string.Equals(kv.Key, "labelKey", StringComparison.Ordinal) ||
                     string.Equals(kv.Key, "text", StringComparison.Ordinal))
                 {
-                    // Propagate common parameter props onto matching part or root.
                     UiNode? labelPart = expanded.FindNode($"{fullId}/label") ?? expanded;
                     labelPart.Props[kv.Key] = kv.Value.DeepClone();
                     provenance[$"{labelPart.Id}.{kv.Key}"] = UiPropProvenance.InstanceOverride;
                 }
-                else
+                else if (rootWidgetSchema is null || rootWidgetSchema.Properties.ContainsKey(kv.Key))
                 {
                     expanded.Props[kv.Key] = kv.Value.DeepClone();
                     provenance[$"{expanded.Id}.{kv.Key}"] = UiPropProvenance.InstanceOverride;
@@ -331,9 +381,16 @@ public static class UiComponentResolver
                 }
             }
 
-            // Route qualified part bindings strictly to declared expanded parts (no silent fallback to root).
+            // Route component-scoped controller.<name> bindings and qualified part bindings cleanly (Spec 0259 R1).
             foreach (var b in node.Bindings)
             {
+                if (b.Key.StartsWith("controller.", StringComparison.Ordinal) && b.Key.Length > "controller.".Length)
+                {
+                    string ctrlName = b.Key.Substring("controller.".Length);
+                    bool isTemplateCtrl = def.Controllers.Any(c => string.Equals(c.Name, ctrlName, StringComparison.Ordinal));
+                    expanded.Bindings[isTemplateCtrl ? $"controller.{fullId}/{ctrlName}" : b.Key] = b.Value;
+                    continue;
+                }
                 int dot = b.Key.IndexOf('.');
                 if (dot > 0)
                 {
@@ -379,11 +436,16 @@ public static class UiComponentResolver
                 }
             }
 
-            // Register template controllers prefixed to this instance.
+            // Register template controllers prefixed to this instance (applying optional matching parameter as initial page).
             foreach (UiControllerDefinition ctrl in def.Controllers)
             {
                 UiControllerDefinition prefixed = ctrl.DeepClone();
                 prefixed.Name = $"{fullId}/{ctrl.Name}";
+                if (resolvedParams.TryGetValue(ctrl.Name, out UiPropValue? initPageVal) && initPageVal.Kind == UiPropKind.String &&
+                    prefixed.Pages.Contains(initPageVal.AsString(), StringComparer.Ordinal))
+                {
+                    prefixed.DefaultPage = initPageVal.AsString();
+                }
                 foreach (UiControllerGear g in prefixed.Gears)
                     g.Target = string.Equals(g.Target, def.Root.Id, StringComparison.Ordinal) ? fullId : $"{fullId}/{g.Target}";
                 controllers.Add(prefixed);
@@ -428,6 +490,39 @@ public static class UiComponentResolver
         foreach (UiNode child in templateNode.Children)
             clone.Children.Add(ExpandTemplateNode(child, instanceId, false, components, activeStack, controllers, provenance, diagnostics));
         return clone;
+    }
+
+    private static void SubstituteParamsRecursive(
+        UiNode node,
+        Dictionary<string, UiPropValue> resolvedParams,
+        HashSet<string> instanceProvidedParams,
+        HashSet<string> usedParamNames,
+        Dictionary<string, UiPropProvenance> provenance)
+    {
+        if (node.Props.Count > 0)
+        {
+            List<string>? keys = null;
+            foreach (var kv in node.Props)
+                if (kv.Value.Kind == UiPropKind.String && kv.Value.AsString().StartsWith("$param:", StringComparison.Ordinal))
+                    (keys ??= new List<string>()).Add(kv.Key);
+            if (keys is not null)
+            {
+                foreach (string propKey in keys)
+                {
+                    string paramName = node.Props[propKey].AsString().Substring("$param:".Length);
+                    if (resolvedParams.TryGetValue(paramName, out UiPropValue? val))
+                    {
+                        node.Props[propKey] = val.DeepClone();
+                        usedParamNames.Add(paramName);
+                        provenance[$"{node.Id}.{propKey}"] = instanceProvidedParams.Contains(paramName)
+                            ? UiPropProvenance.InstanceOverride
+                            : UiPropProvenance.ComponentDefault;
+                    }
+                }
+            }
+        }
+        foreach (UiNode child in node.Children)
+            SubstituteParamsRecursive(child, resolvedParams, instanceProvidedParams, usedParamNames, provenance);
     }
 
     private static UiNode? FindSlotTarget(UiNode node, string slotName)

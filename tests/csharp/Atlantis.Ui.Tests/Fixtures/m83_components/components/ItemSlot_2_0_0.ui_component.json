@@ -1,0 +1,101 @@
+{
+  "schema": "atlantis.ui_component/1",
+  "id": "ItemSlot",
+  "version": "2.0.0",
+  "params": {
+    "slotKind": { "kind": "String", "default": "inventory", "allowedEnums": ["inventory", "equipment"] },
+    "slotLabel": { "kind": "String", "default": "Empty" },
+    "badgeText": { "kind": "String", "default": "" },
+    "slotState": { "kind": "String", "default": "empty", "allowedEnums": ["empty", "selected", "disabled", "equipped"] },
+    "rarityTint": { "kind": "Vec4", "default": [0.2, 0.24, 0.32, 1] }
+  },
+  "parts": {
+    "frame": { "widgetType": "Button", "exposedProps": ["backgroundColor", "borderColor", "borderWidth", "size", "disabled"] },
+    "title": { "widgetType": "Text", "exposedProps": ["text", "color", "fontSize"] },
+    "badge": { "widgetType": "Text", "exposedProps": ["text", "color", "visible"] },
+    "tag": { "widgetType": "Text", "exposedProps": ["text", "color"] }
+  },
+  "slots": {
+    "overlay": { "maxCount": 1, "allowedTypes": ["Text", "Image"] }
+  },
+  "events": ["frame.click"],
+  "controllers": [
+    {
+      "name": "slotState",
+      "pages": ["empty", "selected", "disabled", "equipped"],
+      "defaultPage": "empty",
+      "gears": [
+        { "target": "frame", "property": "disabled", "values": { "empty": false, "selected": false, "disabled": true, "equipped": false } },
+        { "target": "frame", "property": "opacity", "values": { "empty": 0.55, "selected": 1.0, "disabled": 0.35, "equipped": 1.0 } },
+        { "target": "frame", "property": "borderColor", "values": { "empty": [0.24, 0.28, 0.36, 0.85], "selected": [0.24, 0.72, 0.98, 1.0], "disabled": [0.28, 0.28, 0.3, 0.6], "equipped": [0.95, 0.78, 0.24, 1.0] } },
+        { "target": "frame", "property": "borderWidth", "values": { "empty": 1.0, "selected": 3.0, "disabled": 1.0, "equipped": 2.5 } },
+        { "target": "badge", "property": "visible", "values": { "empty": false, "selected": true, "disabled": false, "equipped": true } },
+        { "target": "badge", "property": "text", "values": { "empty": "", "selected": "SEL", "disabled": "", "equipped": "EQP" } }
+      ]
+    }
+  ],
+  "root": {
+    "id": "slotRoot",
+    "type": "Panel",
+    "props": {
+      "size": [156, 86]
+    },
+    "children": [
+      {
+        "id": "frame",
+        "type": "Button",
+        "props": {
+          "anchor": "stretch",
+          "backgroundColor": "$param:rarityTint",
+          "borderColor": [0.24, 0.28, 0.36, 0.85],
+          "borderWidth": 1,
+          "label": ""
+        }
+      },
+      {
+        "id": "title",
+        "type": "Text",
+        "props": {
+          "anchor": "topLeft",
+          "inset": [10, 10],
+          "size": [136, 28],
+          "text": "$param:slotLabel",
+          "fontSize": 14,
+          "color": [0.92, 0.95, 1, 1]
+        }
+      },
+      {
+        "id": "badge",
+        "type": "Text",
+        "props": {
+          "anchor": "bottomLeft",
+          "inset": [10, 8],
+          "size": [64, 18],
+          "text": "$param:badgeText",
+          "fontSize": 11,
+          "color": [0.95, 0.78, 0.24, 1]
+        }
+      },
+      {
+        "id": "tag",
+        "type": "Text",
+        "props": {
+          "anchor": "topRight",
+          "inset": [0, 6, 8, 0],
+          "size": [48, 16],
+          "text": "v2",
+          "fontSize": 10,
+          "color": [0.6, 0.8, 1, 1]
+        }
+      },
+      {
+        "id": "overlayHost",
+        "type": "Panel",
+        "slotTarget": "overlay",
+        "props": {
+          "anchor": "stretch"
+        }
+      }
+    ]
+  }
+}

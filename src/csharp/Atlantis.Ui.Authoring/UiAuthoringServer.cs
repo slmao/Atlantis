@@ -310,20 +310,72 @@ public sealed class UiAuthoringServer : IDisposable
             w.WriteStartObject();
             foreach (var kv in pc.Components.Components.OrderBy(static c => c.Key, StringComparer.Ordinal))
             {
+                var def = kv.Value;
                 w.WritePropertyName(kv.Key);
                 w.WriteStartObject();
+                w.WriteString("version", def.Version);
+                w.WriteString("digest", def.Digest);
+                w.WritePropertyName("parameters");
+                w.WriteStartObject();
+                foreach (var pkv in def.Parameters.OrderBy(static p => p.Key, StringComparer.Ordinal))
+                {
+                    w.WritePropertyName(pkv.Key);
+                    w.WriteStartObject();
+                    w.WriteString("kind", pkv.Value.Kind.ToString());
+                    if (pkv.Value.DefaultValue is not null) { w.WritePropertyName("default"); pkv.Value.DefaultValue.WriteJson(w); }
+                    if (pkv.Value.AllowedEnums is { Count: > 0 })
+                    {
+                        w.WritePropertyName("allowedEnums");
+                        w.WriteStartArray();
+                        foreach (string ae in pkv.Value.AllowedEnums) w.WriteStringValue(ae);
+                        w.WriteEndArray();
+                    }
+                    w.WriteEndObject();
+                }
+                w.WriteEndObject();
                 w.WritePropertyName("requiredBindings");
                 w.WriteStartArray();
-                foreach (string rb in kv.Value.RequiredBindings.OrderBy(static r => r, StringComparer.Ordinal)) w.WriteStringValue(rb);
+                foreach (string rb in def.RequiredBindings.OrderBy(static r => r, StringComparer.Ordinal)) w.WriteStringValue(rb);
                 w.WriteEndArray();
                 w.WritePropertyName("slots");
                 w.WriteStartArray();
-                foreach (string sl in kv.Value.Slots.Keys.OrderBy(static s => s, StringComparer.Ordinal)) w.WriteStringValue(sl);
+                foreach (string sl in def.Slots.Keys.OrderBy(static s => s, StringComparer.Ordinal)) w.WriteStringValue(sl);
                 w.WriteEndArray();
                 w.WritePropertyName("parts");
                 w.WriteStartArray();
-                foreach (string pt in kv.Value.Parts.Keys.OrderBy(static p => p, StringComparer.Ordinal)) w.WriteStringValue(pt);
+                foreach (string pt in def.Parts.Keys.OrderBy(static p => p, StringComparer.Ordinal)) w.WriteStringValue(pt);
                 w.WriteEndArray();
+                if (def.Controllers.Count > 0)
+                {
+                    w.WritePropertyName("controllers");
+                    w.WriteStartArray();
+                    foreach (var ctrl in def.Controllers)
+                    {
+                        w.WriteStartObject();
+                        w.WriteString("name", ctrl.Name);
+                        w.WriteString("defaultPage", ctrl.DefaultPage);
+                        w.WritePropertyName("pages");
+                        w.WriteStartArray();
+                        foreach (string pg in ctrl.Pages) w.WriteStringValue(pg);
+                        w.WriteEndArray();
+                        w.WriteEndObject();
+                    }
+                    w.WriteEndArray();
+                }
+                var upgrades = pc.Components.FindByName(def.Id).Where(c => !string.Equals(c.Specifier, def.Specifier, StringComparison.Ordinal)).ToList();
+                if (upgrades.Count > 0)
+                {
+                    w.WritePropertyName("availableUpgrades");
+                    w.WriteStartArray();
+                    foreach (var up in upgrades)
+                    {
+                        w.WriteStartObject();
+                        w.WriteString("specifier", up.Specifier);
+                        w.WriteString("digest", up.Digest);
+                        w.WriteEndObject();
+                    }
+                    w.WriteEndArray();
+                }
                 w.WriteEndObject();
             }
             w.WriteEndObject();

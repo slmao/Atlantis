@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Atlantis.Ui.Core;
+using Atlantis.Ui.Core.Controllers;
 
 namespace Atlantis.Ui.Authoring;
 
@@ -16,6 +17,9 @@ public enum UiOpKind
     BindAction,
     Unbind,
     SetLock,
+    UpgradeComponent,
+    SetController,
+    RemoveController,
 }
 
 public enum UiActorKind
@@ -56,6 +60,8 @@ public sealed record UiOperation
     public string? UnbindKey { get; init; }
     public UiLockScope? LockScope { get; init; }
     public bool? Locked { get; init; }
+    public string? ControllerName { get; init; }
+    public UiControllerDefinition? Controller { get; init; }
     public IReadOnlyDictionary<string, UiPropValue>? Props { get; init; }
     public IReadOnlyDictionary<string, string>? Bindings { get; init; }
     public IReadOnlyDictionary<string, string>? Events { get; init; }

@@ -36,6 +36,36 @@ public sealed class UiComponentDefinition
             w.WriteStartObject();
             w.WriteString("id", Id);
             w.WriteString("version", Version);
+            if (Parameters.Count > 0)
+            {
+                w.WritePropertyName("params");
+                w.WriteStartObject();
+                foreach (var kv in Parameters.OrderBy(static k => k.Key, StringComparer.Ordinal))
+                {
+                    w.WritePropertyName(kv.Key);
+                    w.WriteStartObject();
+                    w.WriteString("kind", kv.Value.Kind.ToString());
+                    if (kv.Value.DefaultValue is not null) { w.WritePropertyName("default"); kv.Value.DefaultValue.WriteJson(w); }
+                    if (kv.Value.Min.HasValue) w.WriteNumber("min", kv.Value.Min.Value);
+                    if (kv.Value.Max.HasValue) w.WriteNumber("max", kv.Value.Max.Value);
+                    if (kv.Value.AllowedEnums is { Count: > 0 })
+                    {
+                        w.WritePropertyName("allowedEnums");
+                        w.WriteStartArray();
+                        foreach (string ae in kv.Value.AllowedEnums) w.WriteStringValue(ae);
+                        w.WriteEndArray();
+                    }
+                    w.WriteEndObject();
+                }
+                w.WriteEndObject();
+            }
+            if (Controllers.Count > 0)
+            {
+                w.WritePropertyName("controllers");
+                w.WriteStartArray();
+                foreach (UiControllerDefinition c in Controllers) c.WriteJson(w);
+                w.WriteEndArray();
+            }
             w.WritePropertyName("root");
             UiDocumentCodec.WriteNode(w, Root);
             w.WriteEndObject();
@@ -79,7 +109,16 @@ public sealed class UiComponentDefinition
                     UiPropValue? dflt = null;
                     if (p.Value.TryGetProperty("default", out JsonElement dEl) && UiPropValue.TryFromJson(dEl, out UiPropValue? parsedDflt, out _))
                         dflt = parsedDflt;
-                    def.Parameters[p.Name] = new UiPropSchema(p.Name, kind, dflt);
+                    double? min = p.Value.TryGetProperty("min", out JsonElement mnEl) && mnEl.ValueKind == JsonValueKind.Number ? mnEl.GetDouble() : null;
+                    double? max = p.Value.TryGetProperty("max", out JsonElement mxEl) && mxEl.ValueKind == JsonValueKind.Number ? mxEl.GetDouble() : null;
+                    List<string>? enums = null;
+                    if (p.Value.TryGetProperty("allowedEnums", out JsonElement aeEl) && aeEl.ValueKind == JsonValueKind.Array)
+                    {
+                        enums = new List<string>();
+                        foreach (JsonElement item in aeEl.EnumerateArray())
+                            if (item.ValueKind == JsonValueKind.String && item.GetString() is { } sVal) enums.Add(sVal);
+                    }
+                    def.Parameters[p.Name] = new UiPropSchema(p.Name, kind, dflt, min, max, enums);
                 }
             }
 
@@ -149,6 +188,12 @@ public sealed class UiComponentRegistry
     public void Register(UiComponentDefinition component) => _components[component.Specifier] = component;
 
     public bool TryGet(string specifier, out UiComponentDefinition? component) => _components.TryGetValue(specifier, out component);
+
+    public IReadOnlyList<UiComponentDefinition> FindByName(string componentId) =>
+        _components.Values
+            .Where(c => string.Equals(c.Id, componentId, StringComparison.Ordinal))
+            .OrderBy(static c => c.Version, StringComparer.Ordinal)
+            .ToList();
 
     public void RegisterAllInto(UiWidgetCatalog catalog)
     {

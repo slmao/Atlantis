@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text;
 using System.Text.Json;
 using Atlantis.Ui.Core;
+using Atlantis.Ui.Core.Controllers;
 using Atlantis.Ui.Core.Layout;
 
 namespace Atlantis.Ui.Authoring;
@@ -52,6 +53,9 @@ public static class UiAuthoringProtocol
                 UiOpKind.BindAction => "bindAction",
                 UiOpKind.Unbind => "unbind",
                 UiOpKind.SetLock => "setLock",
+                UiOpKind.UpgradeComponent => "upgradeComponent",
+                UiOpKind.SetController => "setController",
+                UiOpKind.RemoveController => "removeController",
                 _ => "unknown",
             });
             if (op.Parent is not null) w.WriteString("parent", op.Parent);
@@ -73,6 +77,8 @@ public static class UiAuthoringProtocol
             if (op.UnbindKey is not null) w.WriteString("key", op.UnbindKey);
             if (op.LockScope.HasValue) w.WriteString("scope", op.LockScope.Value.ToString());
             if (op.Locked.HasValue) w.WriteBoolean("locked", op.Locked.Value);
+            if (op.ControllerName is not null) w.WriteString("controllerName", op.ControllerName);
+            if (op.Controller is not null) { w.WritePropertyName("controller"); op.Controller.WriteJson(w); }
             if (op.Props is { Count: > 0 })
             {
                 w.WritePropertyName("props");
@@ -124,6 +130,9 @@ public static class UiAuthoringProtocol
                 "bindAction" => UiOpKind.BindAction,
                 "unbind" => UiOpKind.Unbind,
                 "setLock" => UiOpKind.SetLock,
+                "upgradeComponent" => UiOpKind.UpgradeComponent,
+                "setController" => UiOpKind.SetController,
+                "removeController" => UiOpKind.RemoveController,
                 _ => throw new FormatException($"Unknown UI operation '{opStr}'."),
             };
 
@@ -169,6 +178,10 @@ public static class UiAuthoringProtocol
             if (scopeStr is not null && Enum.TryParse<UiLockScope>(scopeStr, ignoreCase: true, out UiLockScope ls))
                 lockScope = ls;
 
+            UiControllerDefinition? ctrlDef = null;
+            if (el.TryGetProperty("controller", out JsonElement ctrlEl) && ctrlEl.ValueKind == JsonValueKind.Object)
+                ctrlDef = UiControllerDefinition.ParseJson(ctrlEl, new List<UiDiagnostic>());
+
             list.Add(new UiOperation
             {
                 Op = kind,
@@ -191,6 +204,8 @@ public static class UiAuthoringProtocol
                 UnbindKey = GetString(el, "key"),
                 LockScope = lockScope,
                 Locked = el.TryGetProperty("locked", out JsonElement lkEl) && lkEl.ValueKind is JsonValueKind.True or JsonValueKind.False ? lkEl.GetBoolean() : null,
+                ControllerName = GetString(el, "controllerName"),
+                Controller = ctrlDef,
                 Props = props,
                 Bindings = bindings,
                 Events = events,

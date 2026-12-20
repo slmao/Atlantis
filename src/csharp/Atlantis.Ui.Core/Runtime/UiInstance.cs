@@ -152,7 +152,7 @@ public sealed class UiInstance : IDisposable
     public bool SetControllerPage(string controllerName, string pageName)
     {
         ThrowIfDisposed();
-        if (!_controllers.TrySetPage(controllerName, pageName, _findNode, out bool lc, out bool vc)) return false;
+        if (!_controllers.TrySetPage(controllerName, pageName, _findNode, out bool lc, out bool vc, _setDisabled)) return false;
         if (lc) { MarkLayoutDirty(Root); UpdateLayout(); }
         if (vc) _visualDirty = true;
         if (_inputRouter.EnsureValidFocus(Root)) _visualDirty = true;
@@ -422,7 +422,7 @@ public sealed class UiInstance : IDisposable
         AttachVirtualCollectionsRecursive(Root);
         foreach (UiControllerDefinition ctrl in resolved.EffectiveControllers)
             _controllers.Register(ctrl);
-        _controllers.ApplyAll(_findNode, out _, out _);
+        _controllers.ApplyAll(_findNode, out _, out _, _setDisabled);
 
         _animations.ClearDefinitions();
         foreach (UiAnimationDefinition anim in Document.Animations.Values)

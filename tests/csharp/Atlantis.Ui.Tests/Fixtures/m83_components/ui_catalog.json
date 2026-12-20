@@ -1,0 +1,17 @@
+{
+  "schema": "atlantis.ui_catalog/1",
+  "components": [
+    "components/ItemSlot_1_0_0.ui_component.json",
+    "components/ItemSlot_2_0_0.ui_component.json",
+    "components/ItemSlot_3_0_0.ui_component.json"
+  ],
+  "dataPorts": [
+    { "name": "bag.slot0State", "type": "String", "sample": "selected" },
+    { "name": "bag.slot1State", "type": "String", "sample": "disabled" },
+    { "name": "equip.weaponState", "type": "String", "sample": "equipped" },
+    { "name": "equip.armorState", "type": "String", "sample": "empty" }
+  ],
+  "actions": [
+    { "name": "slot.activate" }
+  ]
+}

@@ -142,7 +142,7 @@ public sealed class UiBindingEvaluator
                         string page = data.GetKind(b.PortId) == UiPropKind.Bool
                             ? (data.GetBool(b.PortId) ? "true" : "false")
                             : data.GetString(b.PortId);
-                        controllers.TrySetPage(b.ControllerName, page, findNode, out bool lc, out bool vc);
+                        controllers.TrySetPage(b.ControllerName, page, findNode, out bool lc, out bool vc, setDisabled);
                         if (lc) layoutDirty = true;
                         if (vc) visualDirty = true;
                     }

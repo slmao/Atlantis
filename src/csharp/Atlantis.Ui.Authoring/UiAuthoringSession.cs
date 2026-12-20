@@ -5,6 +5,8 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using Atlantis.Ui.Core;
+using Atlantis.Ui.Core.Components;
+using Atlantis.Ui.Core.Controllers;
 
 namespace Atlantis.Ui.Authoring;
 
@@ -251,6 +253,17 @@ public sealed class UiAuthoringSession
         state.Revision += 1;
         newRevision = state.Revision;
         return true;
+    }
+
+    public UiUpgradeReport PreviewComponentUpgrade(string documentId, string instanceNodeId, string targetSpecifier, string? expectedDigest = null)
+    {
+        if (!_docs.TryGetValue(documentId, out DocumentState? state))
+            return new(false, instanceNodeId, "", targetSpecifier, Array.Empty<string>(), new[] { UiDiagnostic.Error(UiErrorCode.InvalidDocument, $"Document '{documentId}' is not open.") });
+        if (ProjectCatalog is null || !ProjectCatalog.Components.TryGet(targetSpecifier, out UiComponentDefinition? targetDef) || targetDef is null)
+            return new(false, instanceNodeId, "", targetSpecifier, Array.Empty<string>(), new[] { UiDiagnostic.Error(UiErrorCode.MissingComponent, $"Target component '{targetSpecifier}' is not registered.", nodeId: instanceNodeId, property: "component") });
+        UiNode? inst = state.Document.Root.FindNode(instanceNodeId);
+        UiComponentDefinition? curDef = inst?.Component is not null && ProjectCatalog.Components.TryGet(inst.Component.Specifier, out var cd) ? cd : null;
+        return UiComponentUpgrader.CheckUpgrade(state.Document, instanceNodeId, targetDef, Catalog, curDef, expectedDigest);
     }
 
     public UiProposalResult Propose(UiCommitRequest request)
@@ -830,6 +843,94 @@ public sealed class UiAuthoringSession
                     diff.Add(new("setLock", targetId, $"{ls}={nextLocked}"));
                     resolvedForward.Add(op with { Target = targetId, LockScope = ls, Locked = nextLocked });
                     inverse.Add(new UiOperation { Op = UiOpKind.SetLock, Target = targetId, LockScope = ls, Locked = prevLocked });
+                    break;
+                }
+
+                case UiOpKind.UpgradeComponent:
+                {
+                    string targetId = ResolveId(op.Target);
+                    UiNode? node = draft.Root.FindNode(targetId);
+                    if (node is null || !node.IsComponentInstance || node.Component is null)
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.NodeNotFound, $"Component instance '{targetId}' not found.", nodeId: targetId, currentRevision: state.Revision)); break; }
+                    if (string.IsNullOrWhiteSpace(op.Component))
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.InvalidDocument, "UpgradeComponent requires target 'component' specifier.", nodeId: targetId, currentRevision: state.Revision)); break; }
+                    if (!isUndoOrRedo && (!UiEditScope.AllowsStructure(callerScope, ceilingScope) || !UiEditScope.IsNodeAllowed(draft, targetId, callerScope, ceilingScope)))
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.ScopeViolation, $"Upgrade '{targetId}' is outside allowed scope.", nodeId: targetId, currentRevision: state.Revision)); break; }
+                    if (!isUndoOrRedo && locks.IsNodeOrDescendantLockedForStructure(draft, targetId, out string? lockOwner))
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.LockedTarget, $"Upgrade on '{targetId}' is blocked by lock on '{lockOwner}'.", nodeId: targetId, currentRevision: state.Revision)); break; }
+
+                    if (ProjectCatalog is null || !ProjectCatalog.Components.TryGet(op.Component, out UiComponentDefinition? targetDef) || targetDef is null)
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.MissingComponent, $"Target component '{op.Component}' is not registered.", nodeId: targetId, property: "component", currentRevision: state.Revision)); break; }
+
+                    UiComponentRef prevRef = node.Component;
+                    ProjectCatalog.Components.TryGet(prevRef.Specifier, out UiComponentDefinition? curDef);
+                    UiUpgradeReport report = UiComponentUpgrader.CheckUpgrade(draft, targetId, targetDef, Catalog, curDef, op.Digest);
+                    if (!report.CanUpgrade)
+                    {
+                        foreach (UiDiagnostic c in report.Conflicts) diagnostics.Add(c with { CurrentRevision = state.Revision });
+                        break;
+                    }
+
+                    node.Component = new UiComponentRef(targetDef.Id, targetDef.Version, targetDef.Digest);
+                    touched.Add(new(targetId, null, "component", targetDef.Specifier));
+                    diff.Add(new("upgradeComponent", targetId, $"{prevRef.Specifier}->{targetDef.Specifier}"));
+                    resolvedForward.Add(op with { Target = targetId, Component = targetDef.Specifier, Digest = targetDef.Digest });
+                    inverse.Add(new UiOperation { Op = UiOpKind.UpgradeComponent, Target = targetId, Component = prevRef.Specifier, Digest = prevRef.Digest ?? curDef?.Digest });
+                    break;
+                }
+
+                case UiOpKind.SetController:
+                {
+                    if (op.Controller is null || string.IsNullOrWhiteSpace(op.Controller.Name))
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.InvalidDocument, "SetController requires a named controller definition.", currentRevision: state.Revision)); break; }
+                    if (!isUndoOrRedo && !UiEditScope.AllowsStructure(callerScope, ceilingScope))
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.ScopeViolation, $"SetController '{op.Controller.Name}' is outside allowed scope.", property: op.Controller.Name, currentRevision: state.Revision)); break; }
+                    bool blocked = false;
+                    if (!isUndoOrRedo)
+                    {
+                        foreach (UiControllerGear g in op.Controller.Gears)
+                        {
+                            if (string.IsNullOrEmpty(g.Target)) continue;
+                            if (!UiEditScope.IsNodeAllowed(draft, g.Target, callerScope, ceilingScope))
+                            { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.ScopeViolation, $"Controller gear target '{g.Target}' is outside allowed scope.", nodeId: g.Target, property: g.Property, currentRevision: state.Revision)); blocked = true; break; }
+                            if (locks.IsLockedForProperty(draft, g.Target, g.Property, out string? lOwner))
+                            { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.LockedTarget, $"Controller gear target '{g.Target}.{g.Property}' is locked by '{lOwner}'.", nodeId: g.Target, property: g.Property, currentRevision: state.Revision)); blocked = true; break; }
+                        }
+                    }
+                    if (blocked) break;
+
+                    int existingIdx = draft.Controllers.FindIndex(c => string.Equals(c.Name, op.Controller.Name, StringComparison.Ordinal));
+                    UiControllerDefinition? prevCtrl = existingIdx >= 0 ? draft.Controllers[existingIdx].DeepClone() : null;
+                    UiControllerDefinition nextCtrl = op.Controller.DeepClone();
+                    if (existingIdx >= 0) draft.Controllers[existingIdx] = nextCtrl;
+                    else draft.Controllers.Add(nextCtrl);
+
+                    touched.Add(new(draft.Root.Id, null, "controller", nextCtrl.Name));
+                    diff.Add(new("setController", nextCtrl.Name, $"{nextCtrl.Pages.Count} page(s), {nextCtrl.Gears.Count} gear(s)"));
+                    resolvedForward.Add(op with { Controller = nextCtrl.DeepClone() });
+                    inverse.Add(prevCtrl is not null
+                        ? new UiOperation { Op = UiOpKind.SetController, Controller = prevCtrl }
+                        : new UiOperation { Op = UiOpKind.RemoveController, ControllerName = nextCtrl.Name });
+                    break;
+                }
+
+                case UiOpKind.RemoveController:
+                {
+                    string cName = op.ControllerName ?? op.Target ?? string.Empty;
+                    if (string.IsNullOrWhiteSpace(cName))
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.InvalidDocument, "RemoveController requires 'controllerName'.", currentRevision: state.Revision)); break; }
+                    if (!isUndoOrRedo && !UiEditScope.AllowsStructure(callerScope, ceilingScope))
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.ScopeViolation, $"RemoveController '{cName}' is outside allowed scope.", property: cName, currentRevision: state.Revision)); break; }
+                    int idx = draft.Controllers.FindIndex(c => string.Equals(c.Name, cName, StringComparison.Ordinal));
+                    if (idx < 0)
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.NodeNotFound, $"Controller '{cName}' not found.", property: cName, currentRevision: state.Revision)); break; }
+
+                    UiControllerDefinition prevCtrl = draft.Controllers[idx].DeepClone();
+                    draft.Controllers.RemoveAt(idx);
+                    touched.Add(new(draft.Root.Id, null, "controller", cName));
+                    diff.Add(new("removeController", cName, "removed"));
+                    resolvedForward.Add(op with { ControllerName = cName });
+                    inverse.Add(new UiOperation { Op = UiOpKind.SetController, Controller = prevCtrl });
                     break;
                 }
             }
