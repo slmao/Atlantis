@@ -32,11 +32,11 @@
 
 ## Verification Checklist
 
-- [ ] `R1`: `pbr_surface.slang` implements energy-normalized Burley `DisneyDiffuse` without duplicate `(1 - metallic)` and compiles cleanly across all direct/IBL/deferred targets (`spirv-val` clean).
-- [ ] `R2`: `evaluatePbrSpecularDominantDirection` (`N·V`-aware) and `r * (1.7 - 0.7 * r) * maxMip` are applied consistently across Deferred Resolve, Forward `pbr_ibl*`, and specialized clearcoat/sheen/anisotropic IBL shaders.
-- [ ] `R3`: `tests/asset_system` passes with `.aenv` schema `3`, rejecting schemas `1`, `2`, and `4`; inverse mip curve, Smith-Joint `G` horizon weighting, constant-HDR binary16 identity, determinism, and DFG white-furnace (`±0.005`) all pass; build-time environments re-cook to `artifact_schema=3`.
-- [ ] `R4`: `tests/runtime -L gpu` (Fatal VVL) confirms Forward/Deferred parity, `kOmitEnvironmentSpecular` additivity, and zero non-finite/negative HDR; `tests/image_regression` passes with affected PBR/IBL goldens categorized per ADR 0042 and unaffected goldens unchanged.
-- [ ] `R5`: Official performance gate executed and raw verdict recorded; Bistro 5-view live verification (`P5.31`) confirms `0` badHDR, 5/5 improvement below `9.0` (`~8.81` vs P5.30 `9.1118`), and clean visual inspection.
+- [x] `R1`: `pbr_surface.slang` implements energy-normalized Burley `DisneyDiffuse` without duplicate `(1 - metallic)` and compiles cleanly across all direct/IBL/deferred targets (`spirv-val` clean; `[spec0236]` GPU test `28/28` assertions passes within `±1` sRGB8 of analytic BRDF).
+- [x] `R2`: `evaluatePbrSpecularDominantDirection` (`N·V`-aware) and `r * (1.7 - 0.7 * r) * maxMip` are applied consistently across Deferred Resolve, Forward `pbr_ibl*`, and specialized clearcoat/sheen/anisotropic IBL shaders.
+- [x] `R3`: `tests/asset_system` passes (`660/660`, `23,412` assertions) with `.aenv` schema `3`, rejecting schemas `1`, `2`, and `4`; inverse mip curve, Smith-Joint `G` horizon weighting, constant-HDR binary16 identity, determinism, and DFG white-furnace (`±0.005`) all pass; build-time environments re-cook to `artifact_schema=3`.
+- [x] `R4`: `tests/runtime -L gpu` (`104/104`, Fatal VVL) and `tests/runtime -LE gpu` (`480/480`) pass; `tests/image_regression` passes (`221/221`, `162` GPU tests) with the exact 17 PBR/IBL goldens regenerated against commit `9760cd86` (ADR 0042 category: intentional physically-based shading improvement) and all non-PBR goldens unchanged.
+- [x] `R5`: Windows Release (`1,125/1,125`) and Android `arm64-v8a` (`159/159`, NDK `29.0.14206865`, Clang 21) build cleanly with zero warnings; official `--gate` executed (`conformant: true`, `verdict: "incomparable"`, `exit_code: 5` due to host driver `2.0.424` vs baseline `2.0.416`); Bistro P5.31 live 5-view verification confirms `0` badHDR, 5/5 improvement (`9.1118 → 8.8139`, `−0.2979`, `shift1 5.8097 → 5.5727`, `gradRMS 11.62` vs Unity `11.56`), and clean visual inspection archived under `content/bistro-unity/Alignment/P5.31/`.
 
 ## Rollback Plan
 
