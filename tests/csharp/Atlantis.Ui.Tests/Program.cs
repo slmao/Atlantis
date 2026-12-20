@@ -38,6 +38,12 @@ internal static class Program
                 case "ui-components-themes-bindings":
                     ComponentsThemesBindingsTests.Run();
                     break;
+                case "ui-ai-preview-repair":
+                    AiPreviewRepairTests.Run(fixturesDir, cliDll);
+                    break;
+                case "ui-animations-virtual-list":
+                    AnimationsAndVirtualListTests.Run();
+                    break;
                 default:
                     Console.Error.WriteLine($"Unknown suite '{suite}'.");
                     return 2;

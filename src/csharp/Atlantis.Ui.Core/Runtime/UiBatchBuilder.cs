@@ -140,49 +140,65 @@ public static class UiBatchBuilder
     {
         if (!node.IsVisible || node.ScreenRect.IsEmpty || node.ClipRect.IsEmpty) return;
 
-        float opacity = parentOpacity * (float)UiLayoutEngine.GetDouble(node, "opacity", 1.0);
+        float baseOpacity = (float)UiLayoutEngine.GetDouble(node, "opacity", 1.0);
+        float opacity = parentOpacity * (node.AnimOpacity ?? baseOpacity);
         if (opacity <= 0f) return;
 
         UiRect r = node.ScreenRect;
+        if (node.AnimOffsetX != 0f || node.AnimOffsetY != 0f || MathF.Abs(node.AnimScale - 1f) > 1e-4f)
+        {
+            float sw = r.Width * node.AnimScale;
+            float sh = r.Height * node.AnimScale;
+            float dx = node.AnimOffsetX * transform.ScaleX + (r.Width - sw) * 0.5f;
+            float dy = node.AnimOffsetY * transform.ScaleY + (r.Height - sh) * 0.5f;
+            r = new UiRect(r.X + dx, r.Y + dy, sw, sh);
+        }
         UiRect clip = node.ClipRect;
+        // Skip geometry emission for nodes completely outside clip bounds (O(visible) scroll culling).
+        bool outsideClip = r.Right <= clip.X || r.X >= clip.Right || r.Bottom <= clip.Y || r.Y >= clip.Bottom;
         string type = node.Source.Type ?? "Panel";
 
-        // Background color (with button state colors).
-        (float br, float bg, float bb, float ba) = ResolveBackground(node, type);
-        if (ba > 0f)
-            frame.AddQuad(r.X, r.Y, r.Width, r.Height, 0f, 0f, 0f, 0f, br, bg, bb, ba * opacity, 0u, UiBlendMode.AlphaBlend, clip);
-
-        if (type == "Image")
-            EmitImage(node, r, clip, transform, textures, frame, opacity);
-        else if (type == "ProgressBar")
-            EmitProgressBar(node, r, clip, frame, opacity);
-
-        // Border outline (4 edges).
-        float borderW = (float)UiLayoutEngine.GetDouble(node, "borderWidth", 0.0) * MathF.Min(transform.ScaleX, transform.ScaleY);
-        if (borderW > 0f)
+        if (!outsideClip)
         {
-            (float cr, float cg, float cb, float ca) = UiLayoutEngine.GetVec4(node, "borderColor");
-            if (ca > 0f)
+            // Background color (with button state & visual animation overrides).
+            (float br, float bg, float bb, float ba) = ResolveBackground(node, type);
+            if (ba > 0f)
+                frame.AddQuad(r.X, r.Y, r.Width, r.Height, 0f, 0f, 0f, 0f, br, bg, bb, ba * opacity, 0u, UiBlendMode.AlphaBlend, clip);
+
+            if (type == "Image")
+                EmitImage(node, r, clip, transform, textures, frame, opacity);
+            else if (type == "ProgressBar")
+                EmitProgressBar(node, r, clip, frame, opacity);
+
+            // Border outline (4 edges).
+            float borderW = (float)UiLayoutEngine.GetDouble(node, "borderWidth", 0.0) * MathF.Min(transform.ScaleX, transform.ScaleY);
+            if (borderW > 0f)
             {
-                float a = ca * opacity;
-                frame.AddQuad(r.X, r.Y, r.Width, borderW, 0f, 0f, 0f, 0f, cr, cg, cb, a, 0u, UiBlendMode.AlphaBlend, clip);
-                frame.AddQuad(r.X, r.Bottom - borderW, r.Width, borderW, 0f, 0f, 0f, 0f, cr, cg, cb, a, 0u, UiBlendMode.AlphaBlend, clip);
-                frame.AddQuad(r.X, r.Y + borderW, borderW, MathF.Max(0f, r.Height - borderW * 2f), 0f, 0f, 0f, 0f, cr, cg, cb, a, 0u, UiBlendMode.AlphaBlend, clip);
-                frame.AddQuad(r.Right - borderW, r.Y + borderW, borderW, MathF.Max(0f, r.Height - borderW * 2f), 0f, 0f, 0f, 0f, cr, cg, cb, a, 0u, UiBlendMode.AlphaBlend, clip);
+                (float cr, float cg, float cb, float ca) = UiLayoutEngine.GetVec4(node, "borderColor");
+                if (ca > 0f)
+                {
+                    float a = ca * opacity;
+                    frame.AddQuad(r.X, r.Y, r.Width, borderW, 0f, 0f, 0f, 0f, cr, cg, cb, a, 0u, UiBlendMode.AlphaBlend, clip);
+                    frame.AddQuad(r.X, r.Bottom - borderW, r.Width, borderW, 0f, 0f, 0f, 0f, cr, cg, cb, a, 0u, UiBlendMode.AlphaBlend, clip);
+                    frame.AddQuad(r.X, r.Y + borderW, borderW, MathF.Max(0f, r.Height - borderW * 2f), 0f, 0f, 0f, 0f, cr, cg, cb, a, 0u, UiBlendMode.AlphaBlend, clip);
+                    frame.AddQuad(r.Right - borderW, r.Y + borderW, borderW, MathF.Max(0f, r.Height - borderW * 2f), 0f, 0f, 0f, 0f, cr, cg, cb, a, 0u, UiBlendMode.AlphaBlend, clip);
+                }
             }
+
+            if ((type == "Text" || type == "Button") && node.TextLayout.Glyphs.Count > 0)
+                EmitText(node, type, r, clip, transform, textures, frame, opacity);
         }
 
-        if ((type == "Text" || type == "Button") && node.TextLayout.Glyphs.Count > 0)
-            EmitText(node, type, r, clip, transform, textures, frame, opacity);
-
-        foreach (UiRuntimeNode child in node.Children)
-            EmitRecursive(child, transform, textures, frame, opacity);
+        for (int i = 0; i < node.Children.Count; ++i)
+            EmitRecursive(node.Children[i], transform, textures, frame, opacity);
 
         node.Dirty &= ~UiDirtyFlags.Visual;
     }
 
     private static (float R, float G, float B, float A) ResolveBackground(UiRuntimeNode node, string type)
     {
+        if (node.HasAnimColor && type != "Text")
+            return (node.AnimColorR, node.AnimColorG, node.AnimColorB, node.AnimColorA);
         if (type == "Button")
         {
             if (node.IsDisabled && node.TryGetProp("disabledColor", out UiPropValue? dc) && dc is not null)
@@ -263,9 +279,11 @@ public static class UiBatchBuilder
     private static void EmitText(UiRuntimeNode node, string type, UiRect r, UiRect clip, UiViewportTransform transform, IUiTextureResolver textures, UiBatchFrame frame, float opacity)
     {
         string colorProp = type == "Button" ? "textColor" : "color";
-        (float cr, float cg, float cb, float ca) = node.RuntimeColorOverride is not null && type == "Text"
-            ? ToColor(node.RuntimeColorOverride, 1f, 1f, 1f, 1f)
-            : (node.TryGetProp(colorProp, out UiPropValue? cv) && cv is not null ? ToColor(cv, 1f, 1f, 1f, 1f) : (1f, 1f, 1f, 1f));
+        (float cr, float cg, float cb, float ca) = node.HasAnimColor && type == "Text"
+            ? (node.AnimColorR, node.AnimColorG, node.AnimColorB, node.AnimColorA)
+            : node.RuntimeColorOverride is not null && type == "Text"
+                ? ToColor(node.RuntimeColorOverride, 1f, 1f, 1f, 1f)
+                : (node.TryGetProp(colorProp, out UiPropValue? cv) && cv is not null ? ToColor(cv, 1f, 1f, 1f, 1f) : (1f, 1f, 1f, 1f));
 
         float ox = r.X + (type == "Button" ? 8f * transform.ScaleX : 0f);
         float oy = r.Y + (type == "Button" ? MathF.Max(0f, (r.Height - node.TextLayout.Height * transform.ScaleY) * 0.5f) : 0f);

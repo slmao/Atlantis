@@ -215,6 +215,17 @@ internal static partial class Program
 
     public static async Task<int> Main(string[] args)
     {
+        if (args.Contains("--ui-mcp"))
+        {
+            string? Arg(string name)
+            {
+                int idx = Array.IndexOf(args, name);
+                return idx >= 0 && idx + 1 < args.Length ? args[idx + 1] : null;
+            }
+            return await UiMcpTests.Run(
+                Arg("--host") ?? typeof(ToolRegistry).Assembly.Location,
+                Arg("--repo") ?? Directory.GetCurrentDirectory());
+        }
         if (args.Contains("--integration"))
         {
             string? Argument(string name)

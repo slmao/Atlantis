@@ -27,6 +27,7 @@ if(WIN32 AND NOT ANDROID AND ATLANTIS_CSHARP_ENABLED)
   set(_atlantis_engine_dll "${ATLANTIS_CSHARP_ENGINE_DLL}")
   set(_atlantis_generators_dll "${ATLANTIS_CSHARP_ENGINE_GENERATORS_DLL}")
   set(_atlantis_components_cli_dll "${ATLANTIS_CSHARP_COMPONENTS_CLI_DLL}")
+  set(_atlantis_ui_cli_dll "${ATLANTIS_CSHARP_UI_CLI_DLL}")
   set(_atlantis_editor_dir "")
   set(ATLANTIS_ANDROID_CAPI_SO "" CACHE FILEPATH "Optional prebuilt arm64-v8a libatlantis_runtime_capi.so to stage into the SDK")
   set(_atlantis_android_vvl_so "${CMAKE_SOURCE_DIR}/android/app/src/main/jniLibs/arm64-v8a/libVkLayer_khronos_validation.so")
@@ -44,6 +45,7 @@ if(WIN32 AND NOT ANDROID AND ATLANTIS_CSHARP_ENABLED)
     atlantis_csharp_engine
     atlantis_csharp_engine_generators
     atlantis_csharp_components_cli
+    atlantis_csharp_ui_cli
     ${ATLANTIS_minimal_cube_TARGET}
     ${ATLANTIS_ibl_studio_TARGET}
   )
@@ -77,6 +79,7 @@ if(WIN32 AND NOT ANDROID AND ATLANTIS_CSHARP_ENABLED)
       "-DENGINE_DLL=${_atlantis_engine_dll}"
       "-DGENERATORS_DLL=${_atlantis_generators_dll}"
       "-DCOMPONENTS_CLI_DLL=${_atlantis_components_cli_dll}"
+      "-DUI_CLI_DLL=${_atlantis_ui_cli_dll}"
       "-DSDK_PROPS=${_atlantis_sdk_props}"
       "-DTEMPLATE_DIR=${CMAKE_SOURCE_DIR}/templates/blank_csharp"
       "-DANDROID_HOST_ACTIVITY_CS=${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Android/AtlantisGameActivity.cs"

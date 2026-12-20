@@ -54,8 +54,22 @@ public sealed class UiAuthoringClient : IDisposable
             w.WriteString("requestId", request.RequestId);
             w.WriteString("actor", request.Actor.ToString());
             if (request.Summary is not null) w.WriteString("summary", request.Summary);
+            if (request.Scope is not null) { w.WritePropertyName("scope"); UiAuthoringProtocol.WriteScope(w, request.Scope); }
             w.WritePropertyName("operations");
             UiAuthoringProtocol.WriteOperations(w, request.Operations);
+        });
+        using JsonDocument doc = JsonDocument.Parse(raw);
+        return UiAuthoringProtocol.ParseReceipt(doc.RootElement);
+    }
+
+    public UiCommitReceipt Redo(string documentId, ulong expectedRevision, string requestId, ulong? targetRevision = null)
+    {
+        string raw = CallRaw("ui.redo", w =>
+        {
+            w.WriteString("document", documentId);
+            w.WriteNumber("expectedRevision", expectedRevision);
+            w.WriteString("requestId", requestId);
+            if (targetRevision.HasValue) w.WriteNumber("targetRevision", targetRevision.Value);
         });
         using JsonDocument doc = JsonDocument.Parse(raw);
         return UiAuthoringProtocol.ParseReceipt(doc.RootElement);

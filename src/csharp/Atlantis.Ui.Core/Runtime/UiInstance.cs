@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Atlantis.Ui.Core.Animations;
 using Atlantis.Ui.Core.Bindings;
 using Atlantis.Ui.Core.Components;
 using Atlantis.Ui.Core.Controllers;
@@ -21,6 +22,7 @@ public sealed class UiInstance : IDisposable
     private readonly UiProjectCatalog? _catalog;
     private readonly UiDataContext _data;
     private readonly UiControllerState _controllers = new();
+    private readonly UiAnimationPlayer _animations = new();
     private readonly UiInputRouter _inputRouter = new();
     private readonly UiBatchFrame _cachedBatches = new();
 
@@ -69,6 +71,59 @@ public sealed class UiInstance : IDisposable
     public int BatchRebuildCount { get; private set; }
     public string? FocusedNodeId => _inputRouter.FocusedNodeId;
     public int ActiveTouchCaptureCount => _inputRouter.ActiveTouchCaptureCount;
+    public bool ReducedMotion
+    {
+        get => _animations.ReducedMotion;
+        set => _animations.ReducedMotion = value;
+    }
+
+    public bool PlayAnimation(string animationName)
+    {
+        ThrowIfDisposed();
+        if (_layoutDirty) UpdateLayout();
+        bool started = _animations.Play(animationName, _findNode);
+        if (started) _visualDirty = true;
+        return started;
+    }
+
+    public bool StopAnimation(string animationName)
+    {
+        ThrowIfDisposed();
+        bool stopped = _animations.Stop(animationName);
+        if (stopped) _visualDirty = true;
+        return stopped;
+    }
+
+    public void StopAllAnimations()
+    {
+        ThrowIfDisposed();
+        if (_animations.StopAll()) _visualDirty = true;
+    }
+
+    public bool IsAnimationPlaying(string animationName) => _animations.IsPlaying(animationName);
+
+    public bool AdvanceAnimations(float dtSeconds)
+    {
+        ThrowIfDisposed();
+        bool changed = _animations.Advance(dtSeconds);
+        if (changed) _visualDirty = true;
+        return changed;
+    }
+
+    public void SetScrollOffset(string scrollViewNodeId, float offsetY)
+    {
+        ThrowIfDisposed();
+        if (!_nodesById.TryGetValue(scrollViewNodeId, out UiRuntimeNode? n)) return;
+        float clamped = Math.Clamp(offsetY, 0f, MathF.Max(0f, n.ContentHeight - n.CanvasRect.Height));
+        if (MathF.Abs(clamped - n.ScrollOffsetY) < 0.01f) return;
+        n.ScrollOffsetY = clamped;
+        MarkLayoutDirty(n);
+    }
+
+    public void NotifyExternalVisualChange()
+    {
+        if (!_disposed) _visualDirty = true;
+    }
 
     public void AttachViewport(float width, float height, SafeAreaInsets safeArea = default)
     {
@@ -229,6 +284,7 @@ public sealed class UiInstance : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        _animations.ClearDefinitions();
         _inputRouter.CancelAllCaptures();
         Actions.Clear();
         _resolveDiagnostics.Clear();
@@ -252,6 +308,10 @@ public sealed class UiInstance : IDisposable
         foreach (UiControllerDefinition ctrl in resolved.EffectiveControllers)
             _controllers.Register(ctrl);
         _controllers.ApplyAll(_findNode, out _, out _);
+
+        _animations.ClearDefinitions();
+        foreach (UiAnimationDefinition anim in Document.Animations.Values)
+            _animations.Register(anim);
 
         _bindings = new UiBindingEvaluator(Root, _data, _catalog, _locale, _resolveDiagnostics);
         _diagnostics.AddRange(_resolveDiagnostics);

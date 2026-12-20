@@ -95,8 +95,19 @@
         "type": "Project",
         "dependencies": {
           "Atlantis.Gameplay": "[1.0.0, )",
+          "Atlantis.Ui.Authoring": "[1.0.0, )",
+          "Atlantis.Ui.Core": "[1.0.0, )",
           "ModelContextProtocol": "[2.3.0, 2.3.0]"
         }
+      },
+      "atlantis.ui.authoring": {
+        "type": "Project",
+        "dependencies": {
+          "Atlantis.Ui.Core": "[1.0.0, )"
+        }
+      },
+      "atlantis.ui.core": {
+        "type": "Project"
       },
       "ModelContextProtocol": {
         "type": "CentralTransitive",

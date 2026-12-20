@@ -674,3 +674,38 @@ TEST_CASE("src/tools/project_cli respects Atlantis Tools module boundaries", "[p
   INFO(report);
   CHECK(violations.empty());
 }
+
+TEST_CASE("computeUiCacheStamp, isUiCacheFresh, and iteration_report ui fields (Spec 0245 R4)", "[project_cli]") {
+  TempDir tmp("ui_stamp_test");
+  const fs::path sdkRoot = tmp.path / "sdk";
+  const fs::path projRoot = tmp.path / "proj";
+  const fs::path uiSrc = projRoot / "assets" / "ui";
+  const fs::path uiOut = projRoot / "cooked" / "ui_package";
+  REQUIRE(writeFile(sdkRoot / "sdk" / "dotnet" / "ui_tool" / "Atlantis.Ui.Cli.dll", "tool-v1"));
+  REQUIRE(writeFile(uiSrc / "title.ui.json", "{\"schema\":\"atlantis.ui/1\"}"));
+
+  pm::SdkManifest sdk;
+  sdk.engineVersion = {0, 1, 0};
+  sdk.tools.uiTool = "sdk/dotnet/ui_tool/Atlantis.Ui.Cli.dll";
+
+  const std::string stamp1 = pcli::computeUiCacheStamp(sdkRoot, sdk, projRoot);
+  CHECK_FALSE(pcli::isUiCacheFresh(uiOut, stamp1));
+  REQUIRE(writeFile(uiOut / "ui_package_manifest.json", "{\"schema\":\"atlantis.ui_package/1\"}"));
+  REQUIRE(writeFile(uiOut.parent_path() / ".atlantis_ui_stamp", stamp1));
+  CHECK(pcli::isUiCacheFresh(uiOut, stamp1));
+
+  // Mutating UI source invalidates stamp immediately.
+  REQUIRE(writeFile(uiSrc / "title.ui.json", "{\"schema\":\"atlantis.ui/1\",\"id\":\"changed\"}"));
+  const std::string stamp2 = pcli::computeUiCacheStamp(sdkRoot, sdk, projRoot);
+  CHECK(stamp2 != stamp1);
+  CHECK_FALSE(pcli::isUiCacheFresh(uiOut, stamp2));
+
+  pcli::IterationTimingReport rep;
+  rep.command = "build";
+  rep.ok = true;
+  rep.uiMs = 12.5;
+  rep.uiCached = true;
+  const std::string json = pcli::serializeIterationReportJson(rep);
+  CHECK(json.find("\"uiMs\":12.50") != std::string::npos);
+  CHECK(json.find("\"uiCached\":true") != std::string::npos);
+}

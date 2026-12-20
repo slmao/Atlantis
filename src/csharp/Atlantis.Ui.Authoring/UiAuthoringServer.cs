@@ -129,8 +129,12 @@ public sealed class UiAuthoringServer : IDisposable
                     "ui.open" => HandleOpen(p),
                     "ui.describe" => HandleDescribe(),
                     "ui.read" => HandleRead(p),
+                    "ui.queryLayout" => HandleQueryLayout(p),
+                    "ui.previewDiff" => HandlePreviewDiff(p),
                     "ui.propose" or "ui.validate" => HandlePropose(p),
                     "ui.commit" => HandleCommit(p, out changed),
+                    "ui.validateAndRepair" => HandleValidateAndRepair(p, out changed),
+                    "ui.setLock" => HandleSetLock(p, out changed),
                     "ui.receipt" => HandleReceipt(p),
                     "ui.undo" => HandleUndo(p, out changed),
                     "ui.redo" => HandleRedo(p, out changed),
@@ -185,6 +189,10 @@ public sealed class UiAuthoringServer : IDisposable
         w.WriteStartObject();
         w.WriteBoolean("ok", true);
         w.WriteString("protocol", UiAuthoringProtocol.ProtocolId);
+        w.WritePropertyName("documents");
+        w.WriteStartArray();
+        foreach (string id in _session.ListDocumentIds()) w.WriteStringValue(id);
+        w.WriteEndArray();
         w.WritePropertyName("widgets");
         w.WriteStartArray();
         foreach (string name in _session.Catalog.Widgets.Keys.OrderBy(k => k, StringComparer.Ordinal)) w.WriteStringValue(name);
@@ -193,13 +201,28 @@ public sealed class UiAuthoringServer : IDisposable
         w.WriteStartArray();
         foreach (string name in _session.Catalog.Components.Keys.OrderBy(k => k, StringComparer.Ordinal)) w.WriteStringValue(name);
         w.WriteEndArray();
+        w.WritePropertyName("dataPorts");
+        w.WriteStartArray();
+        if (_session.Ports is not null)
+            foreach (string p in _session.Ports.DataPorts.Keys.OrderBy(k => k, StringComparer.Ordinal)) w.WriteStringValue(p);
+        w.WriteEndArray();
+        w.WritePropertyName("actionPorts");
+        w.WriteStartArray();
+        if (_session.Ports is not null)
+            foreach (string a in _session.Ports.ActionPorts.Keys.OrderBy(k => k, StringComparer.Ordinal)) w.WriteStringValue(a);
+        w.WriteEndArray();
+        w.WritePropertyName("themes");
+        w.WriteStartArray();
+        if (_session.ProjectCatalog is not null)
+            foreach (string t in _session.ProjectCatalog.Themes.Themes.Keys.OrderBy(k => k, StringComparer.Ordinal)) w.WriteStringValue(t);
+        w.WriteEndArray();
         w.WriteEndObject();
     });
 
     private string HandleRead(JsonElement p)
     {
         string id = UiAuthoringProtocol.GetString(p, "document") ?? string.Empty;
-        if (!_session.TryRead(id, out UiDocument? doc, out ulong rev, out _) || doc is null)
+        if (!_session.TryRead(id, out UiDocument? doc, out ulong rev, out UiLockSet? locks) || doc is null)
             return MakeSimpleError("NotFound", $"Document '{id}' is not open.");
         return WriteJson(w =>
         {
@@ -208,8 +231,65 @@ public sealed class UiAuthoringServer : IDisposable
             w.WriteString("document", doc.Id);
             w.WriteNumber("revision", rev);
             w.WriteString("json", doc.IsReadOnlyFutureVersion ? (doc.RawFutureJson ?? string.Empty) : UiDocumentCodec.Serialize(doc));
+            w.WritePropertyName("locks");
+            UiAuthoringProtocol.WriteLocks(w, locks ?? new UiLockSet());
             w.WriteEndObject();
         });
+    }
+
+    private string HandleQueryLayout(JsonElement p)
+    {
+        string id = UiAuthoringProtocol.GetString(p, "document") ?? string.Empty;
+        if (!_session.TryRead(id, out UiDocument? doc, out ulong rev, out _) || doc is null)
+            return MakeSimpleError("NotFound", $"Document '{id}' is not open.");
+        string locale = UiAuthoringProtocol.GetString(p, "locale") ?? "en";
+        var probes = UiPreviewDiffEngine.QueryLayout(doc, _session.ProjectCatalog, UiAuthoringProtocol.ParseViewports(p), locale);
+        return WriteJson(w =>
+        {
+            w.WriteStartObject();
+            w.WriteBoolean("ok", true);
+            w.WriteString("document", doc.Id);
+            w.WriteNumber("revision", rev);
+            w.WritePropertyName("viewports");
+            UiAuthoringProtocol.WriteViewportProbes(w, probes);
+            w.WriteEndObject();
+        });
+    }
+
+    private string HandlePreviewDiff(JsonElement p)
+    {
+        UiCommitRequest req = ParseCommitReq(p);
+        string locale = UiAuthoringProtocol.GetString(p, "locale") ?? "en";
+        UiPreviewDiffResult res = UiPreviewDiffEngine.PreviewTransaction(_session, req, UiAuthoringProtocol.ParseViewports(p), locale);
+        return WriteJson(w => UiAuthoringProtocol.WritePreviewDiff(w, res));
+    }
+
+    private string HandleValidateAndRepair(JsonElement p, out (string Doc, ulong Rev)? changed)
+    {
+        UiCommitRequest req = ParseCommitReq(p);
+        string locale = UiAuthoringProtocol.GetString(p, "locale") ?? "en";
+        int maxAttempts = p.TryGetProperty("maxAttempts", out JsonElement ma) && ma.ValueKind == JsonValueKind.Number ? ma.GetInt32() : 4;
+        int maxOps = p.TryGetProperty("maxOperations", out JsonElement mo) && mo.ValueKind == JsonValueKind.Number ? mo.GetInt32() : 16;
+        bool autoCommit = !p.TryGetProperty("autoCommit", out JsonElement ac) || ac.ValueKind != JsonValueKind.False;
+        var grant = new UiEditGrant(req.Scope, maxAttempts, maxOps, autoCommit);
+        UiAutoRepairResult res = UiAutoRepairEngine.ValidateAndRepair(_session, req, grant, UiAuthoringProtocol.ParseViewports(p), locale);
+        changed = res.Committed && res.Receipt is { ReplayedFromCache: false } ? (req.DocumentId, res.Revision) : null;
+        return WriteJson(w => UiAuthoringProtocol.WriteAutoRepairResult(w, res));
+    }
+
+    private string HandleSetLock(JsonElement p, out (string Doc, ulong Rev)? changed)
+    {
+        string id = UiAuthoringProtocol.GetString(p, "document") ?? string.Empty;
+        ulong expected = p.TryGetProperty("expectedRevision", out JsonElement er) ? er.GetUInt64() : 0;
+        string reqId = UiAuthoringProtocol.GetString(p, "requestId") ?? Guid.NewGuid().ToString("N");
+        string target = UiAuthoringProtocol.GetString(p, "target") ?? string.Empty;
+        string scopeStr = UiAuthoringProtocol.GetString(p, "lockScope") ?? UiAuthoringProtocol.GetString(p, "scope") ?? "subtree";
+        Enum.TryParse<UiLockScope>(scopeStr, ignoreCase: true, out UiLockScope ls);
+        bool locked = !p.TryGetProperty("locked", out JsonElement lk) || lk.ValueKind != JsonValueKind.False;
+        var op = new UiOperation { Op = UiOpKind.SetLock, Target = target, LockScope = ls, Locked = locked };
+        UiCommitReceipt receipt = _session.Commit(new UiCommitRequest(id, expected, reqId, new[] { op }, UiActorKind.Human, $"lock:{target}"));
+        changed = receipt.Ok && !receipt.ReplayedFromCache ? (receipt.DocumentId, receipt.Revision) : null;
+        return WriteJson(w => UiAuthoringProtocol.WriteReceipt(w, receipt));
     }
 
     private string HandlePropose(JsonElement p)
@@ -296,7 +376,8 @@ public sealed class UiAuthoringServer : IDisposable
         string? actorStr = UiAuthoringProtocol.GetString(p, "actor");
         UiActorKind actor = Enum.TryParse<UiActorKind>(actorStr, ignoreCase: true, out UiActorKind a) ? a : UiActorKind.Human;
         var ops = p.TryGetProperty("operations", out JsonElement opsEl) ? UiAuthoringProtocol.ParseOperations(opsEl) : new List<UiOperation>();
-        return new UiCommitRequest(id, expected, reqId, ops, actor, UiAuthoringProtocol.GetString(p, "summary"));
+        UiEditScope? scope = UiAuthoringProtocol.ParseScope(p);
+        return new UiCommitRequest(id, expected, reqId, ops, actor, UiAuthoringProtocol.GetString(p, "summary"), scope);
     }
 
     private static string WriteJson(Action<Utf8JsonWriter> write)

@@ -30,7 +30,8 @@ public readonly record struct UiInputSnapshot(
     bool LeftDown,
     bool WindowFocused,
     UiNavKeys Nav = default,
-    ReadOnlyMemory<UiTouchSample> Touches = default);
+    ReadOnlyMemory<UiTouchSample> Touches = default,
+    float WheelDeltaY = 0f);
 
 public readonly record struct UiInputResult(
     bool ConsumedPointer,
@@ -208,6 +209,25 @@ public sealed class UiInputRouter
         // Mouse pointer routing (strictly ignored outside active content rect).
         UiRuntimeNode? hit = HitTest(transform, input.PointerX, input.PointerY);
         if (hit is not null) hitId ??= hit.Id;
+
+        if (MathF.Abs(input.WheelDeltaY) > 1e-4f && transform.TryScreenToCanvas(input.PointerX, input.PointerY, out _, out _))
+        {
+            for (int i = _paintOrder.Count - 1; i >= 0; --i)
+            {
+                UiRuntimeNode cand = _paintOrder[i];
+                if (!cand.IsVisible || !string.Equals(cand.Source.Type, "ScrollView", StringComparison.Ordinal)) continue;
+                if (!cand.ScreenRect.Contains(input.PointerX, input.PointerY)) continue;
+                float maxS = MathF.Max(0f, cand.ContentHeight - cand.CanvasRect.Height);
+                float nextS = Math.Clamp(cand.ScrollOffsetY - input.WheelDeltaY * 40f, 0f, maxS);
+                if (MathF.Abs(nextS - cand.ScrollOffsetY) > 0.01f)
+                {
+                    cand.ScrollOffsetY = nextS;
+                    visualChanged = true;
+                }
+                consumedPointer = true;
+                break;
+            }
+        }
 
         if (!ReferenceEquals(_hovered, hit))
         {

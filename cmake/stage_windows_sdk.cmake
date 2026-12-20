@@ -72,6 +72,19 @@ if(DEFINED COMPONENTS_CLI_DLL AND NOT "${COMPONENTS_CLI_DLL}" STREQUAL "" AND EX
   endif()
   set(_components_tool_json "\"sdk/dotnet/Atlantis.ComponentsCli.dll\"")
 endif()
+# Stage Atlantis.Ui.Cli + authoring deps in isolated sdk/dotnet/ui_tool/ (Spec 0245 / ADR 0286).
+set(_ui_tool_json "null")
+if(DEFINED UI_CLI_DLL AND NOT "${UI_CLI_DLL}" STREQUAL "" AND EXISTS "${UI_CLI_DLL}")
+  get_filename_component(_uicli_dir "${UI_CLI_DLL}" DIRECTORY)
+  file(MAKE_DIRECTORY "${DIST_ROOT}/sdk/dotnet/ui_tool")
+  foreach(_uf IN ITEMS Atlantis.Ui.Cli.dll Atlantis.Ui.Cli.runtimeconfig.json Atlantis.Ui.Cli.deps.json
+                       Atlantis.Ui.Authoring.dll Atlantis.Ui.Core.dll)
+    if(EXISTS "${_uicli_dir}/${_uf}")
+      file(COPY_FILE "${_uicli_dir}/${_uf}" "${DIST_ROOT}/sdk/dotnet/ui_tool/${_uf}")
+    endif()
+  endforeach()
+  set(_ui_tool_json "\"sdk/dotnet/ui_tool/Atlantis.Ui.Cli.dll\"")
+endif()
 file(COPY_FILE "${SDK_PROPS}" "${DIST_ROOT}/sdk/dotnet/Atlantis.Sdk.props")
 file(COPY "${TEMPLATE_DIR}" DESTINATION "${DIST_ROOT}/templates")
 
@@ -112,7 +125,8 @@ string(CONCAT _manifest_content "{\n"
   "    \"doctor\": \"bin/atlantis_doctor.exe\",\n"
   "    \"projectCli\": \"bin/atlantis_project.exe\",\n"
   "    \"editor\": ${_editor_json},\n"
-  "    \"componentsTool\": ${_components_tool_json}\n"
+  "    \"componentsTool\": ${_components_tool_json},\n"
+  "    \"uiTool\": ${_ui_tool_json}\n"
   "  },\n"
   "  \"assets\": {\n"
   "    \"minimalCube\": \"assets/minimal_cube.amesh\",\n"

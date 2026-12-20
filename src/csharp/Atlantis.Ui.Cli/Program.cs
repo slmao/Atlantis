@@ -13,7 +13,7 @@ internal static class Program
     {
         if (args.Length == 0)
         {
-            Console.Error.WriteLine("Usage: Atlantis.Ui.Cli <validate|new|commit|read|describe|undo|save> [options]");
+            Console.Error.WriteLine("Usage: Atlantis.Ui.Cli <validate|new|commit|read|describe|undo|redo|save|preview-diff|query-layout|validate-repair|lock|check-project|build-package> [options]");
             return 2;
         }
 
@@ -35,8 +35,29 @@ internal static class Program
     private static int RunLocal(string cmd, string[] args)
     {
         var session = new UiAuthoringSession();
+        string? uiDir = GetOption(args, "--ui-dir");
+        if (!string.IsNullOrWhiteSpace(uiDir) && Directory.Exists(uiDir))
+        {
+            var (cat, _) = Atlantis.Ui.Core.Bindings.UiProjectCatalog.LoadFromDirectory(uiDir);
+            if (cat is not null) session.AttachProjectCatalog(cat);
+        }
         switch (cmd)
         {
+            case "check-project":
+            {
+                string dir = GetRequired(args, "--ui-dir");
+                UiProjectCheckResult res = UiProjectPackager.CheckProject(dir);
+                Console.WriteLine(UiProjectPackager.SerializeCheckResult(res));
+                return res.Ok ? 0 : 1;
+            }
+            case "build-package":
+            {
+                string dir = GetRequired(args, "--ui-dir");
+                string outDir = GetRequired(args, "--out");
+                var (ok, json) = UiProjectPackager.BuildPackage(dir, outDir);
+                Console.WriteLine(json);
+                return ok ? 0 : 1;
+            }
             case "new":
             {
                 string id = GetRequired(args, "--id");
@@ -55,10 +76,53 @@ internal static class Program
                     Console.WriteLine(SerializeDiagnostics(false, rev, diags));
                     return 1;
                 }
-                var schemaDiags = session.Catalog.ValidateDocument(doc);
+                var schemaDiags = session.Catalog.ValidateDocument(doc, session.Ports);
                 bool ok = schemaDiags.Count == 0;
                 Console.WriteLine(SerializeDiagnostics(ok, rev, schemaDiags));
                 return ok ? 0 : 1;
+            }
+            case "query-layout":
+            {
+                string path = GetRequired(args, "--file");
+                var (doc, rev, openDiags) = session.OpenFile(path);
+                if (doc is null) { Console.WriteLine(SerializeDiagnostics(false, 0, openDiags)); return 1; }
+                string locale = GetOption(args, "--locale") ?? "en";
+                var probes = UiPreviewDiffEngine.QueryLayout(doc, session.ProjectCatalog, locale: locale);
+                Console.WriteLine(WriteJson(w =>
+                {
+                    w.WriteStartObject();
+                    w.WriteBoolean("ok", true);
+                    w.WriteString("document", doc.Id);
+                    w.WriteNumber("revision", rev);
+                    w.WritePropertyName("viewports");
+                    UiAuthoringProtocol.WriteViewportProbes(w, probes);
+                    w.WriteEndObject();
+                }));
+                return 0;
+            }
+            case "preview-diff":
+            {
+                string path = GetRequired(args, "--file");
+                string txPath = GetRequired(args, "--tx");
+                var (doc, _, openDiags) = session.OpenFile(path);
+                if (doc is null) { Console.WriteLine(SerializeDiagnostics(false, 0, openDiags)); return 1; }
+                UiCommitRequest req = LoadTxRequest(doc.Id, txPath, args);
+                UiPreviewDiffResult preview = UiPreviewDiffEngine.PreviewTransaction(session, req);
+                Console.WriteLine(WriteJson(w => UiAuthoringProtocol.WritePreviewDiff(w, preview)));
+                return preview.Ok ? 0 : 1;
+            }
+            case "validate-repair":
+            {
+                string path = GetRequired(args, "--file");
+                string txPath = GetRequired(args, "--tx");
+                var (doc, _, openDiags) = session.OpenFile(path);
+                if (doc is null) { Console.WriteLine(SerializeDiagnostics(false, 0, openDiags)); return 1; }
+                UiCommitRequest req = LoadTxRequest(doc.Id, txPath, args);
+                UiAutoRepairResult rep = UiAutoRepairEngine.ValidateAndRepair(session, req, new UiEditGrant(req.Scope, AutoCommit: true));
+                if (rep.Committed && HasFlag(args, "--save"))
+                    _ = session.Save(doc.Id, path);
+                Console.WriteLine(WriteJson(w => UiAuthoringProtocol.WriteAutoRepairResult(w, rep)));
+                return rep.Ok ? 0 : 1;
             }
             case "commit":
             {
@@ -66,13 +130,8 @@ internal static class Program
                 string txPath = GetRequired(args, "--tx");
                 var (doc, _, openDiags) = session.OpenFile(path);
                 if (doc is null) { Console.WriteLine(SerializeDiagnostics(false, 0, openDiags)); return 1; }
-
-                using JsonDocument txDoc = JsonDocument.Parse(File.ReadAllText(txPath, Encoding.UTF8));
-                JsonElement r = txDoc.RootElement;
-                ulong expected = r.TryGetProperty("expectedRevision", out JsonElement er) ? er.GetUInt64() : 1;
-                string reqId = r.TryGetProperty("requestId", out JsonElement rq) && rq.ValueKind == JsonValueKind.String ? rq.GetString()! : Guid.NewGuid().ToString("N");
-                var ops = UiAuthoringProtocol.ParseOperations(r.GetProperty("operations"));
-                UiCommitReceipt receipt = session.Commit(new UiCommitRequest(doc.Id, expected, reqId, ops));
+                UiCommitRequest req = LoadTxRequest(doc.Id, txPath, args);
+                UiCommitReceipt receipt = session.Commit(req);
                 if (receipt.Ok && HasFlag(args, "--save"))
                     _ = session.Save(doc.Id, path);
                 Console.WriteLine(SerializeReceipt(receipt));
@@ -84,11 +143,45 @@ internal static class Program
         }
     }
 
+    private static UiCommitRequest LoadTxRequest(string docId, string txPath, string[] args)
+    {
+        using JsonDocument txDoc = JsonDocument.Parse(File.ReadAllText(txPath, Encoding.UTF8));
+        JsonElement r = txDoc.RootElement;
+        ulong expected = r.TryGetProperty("expectedRevision", out JsonElement er) ? er.GetUInt64() : 1;
+        if (GetOption(args, "--expected-revision") is { } erArg && ulong.TryParse(erArg, out ulong parsedEr)) expected = parsedEr;
+        string reqId = GetOption(args, "--request-id") ?? (r.TryGetProperty("requestId", out JsonElement rq) && rq.ValueKind == JsonValueKind.String ? rq.GetString()! : Guid.NewGuid().ToString("N"));
+        var ops = UiAuthoringProtocol.ParseOperations(r.GetProperty("operations"));
+        UiEditScope? scope = UiAuthoringProtocol.ParseScope(r);
+        string? scopeArg = GetOption(args, "--scope");
+        string? allowPropsArg = GetOption(args, "--allow-props");
+        if (!string.IsNullOrWhiteSpace(scopeArg) || !string.IsNullOrWhiteSpace(allowPropsArg))
+        {
+            var nodes = string.IsNullOrWhiteSpace(scopeArg) ? scope?.AllowedNodeIds : new System.Collections.Generic.HashSet<string>(scopeArg.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries), StringComparer.Ordinal);
+            var props = string.IsNullOrWhiteSpace(allowPropsArg) ? scope?.AllowedProperties : new System.Collections.Generic.HashSet<string>(allowPropsArg.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries), StringComparer.Ordinal);
+            scope = new UiEditScope(nodes, props);
+        }
+        return new UiCommitRequest(docId, expected, reqId, ops, UiActorKind.Ai, Scope: scope);
+    }
+
+    private static string WriteJson(Action<Utf8JsonWriter> write)
+    {
+        using var ms = new MemoryStream();
+        using (var w = new Utf8JsonWriter(ms)) write(w);
+        return Encoding.UTF8.GetString(ms.ToArray());
+    }
+
     private static int RunRemote(string cmd, string[] args, string sessionFile)
     {
         UiSessionDiscovery disc = UiAuthoringServer.LoadDiscoveryFile(sessionFile);
         using var client = new UiAuthoringClient(disc);
-        string method = cmd.StartsWith("ui.", StringComparison.Ordinal) ? cmd : $"ui.{cmd}";
+        string method = cmd switch
+        {
+            "preview-diff" => "ui.previewDiff",
+            "query-layout" => "ui.queryLayout",
+            "validate-repair" => "ui.validateAndRepair",
+            "lock" => "ui.setLock",
+            _ => cmd.StartsWith("ui.", StringComparison.Ordinal) ? cmd : $"ui.{cmd}",
+        };
         string? payloadPath = GetOption(args, "--tx");
         string raw = payloadPath is not null
             ? CallWithJsonObject(client, method, File.ReadAllText(payloadPath, Encoding.UTF8))
