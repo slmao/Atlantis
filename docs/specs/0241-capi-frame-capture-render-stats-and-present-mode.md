@@ -1,11 +1,11 @@
 # Spec 0241 — C ABI Frame Capture, Main-View Render Telemetry, and Configurable Swapchain Present Mode
 
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Antigravity
 - **Created:** 2026-12-20
 - **Related Plan(s):** [Plan 0241](../plans/0241-capi-frame-capture-render-stats-and-present-mode.md)
-- **Approval:** pending
-- **Related ADR(s):** [ADR 0282](../adr/0282-configurable-present-mode-frame-gpu-timing-and-capi-v1-10-diagnostics.md) (Proposed); extends [ADR-0016](../adr/0016-presentation-acquire-present-and-recreation-contract.md), [ADR-0115](../adr/0115-rhi-instrumentation-boundary.md), [ADR-0117](../adr/0117-benchmark-host-json-schema-and-baseline-comparison.md), [ADR 0239](../adr/0239-renderer-frustum-culling-deterministic-draw-sorting-and-bind-elision.md), [ADR 0246](../adr/0246-runtime-capi-and-managed-engine-host-boundary.md), [ADR 0274](../adr/0274-structured-playtest-trace-and-sdk-phase02-readiness.md), [ADR 0279](../adr/0279-ui-afont-baking-rendergraph-batching-and-capi-v1-9.md)
+- **Approval:** slmao, 2026-12-20, chat joint sign-off approving Spec 0241, Plan 0241, and ADR 0282 and authorizing implementation through verification and review-ready PR
+- **Related ADR(s):** [ADR 0282](../adr/0282-configurable-present-mode-frame-gpu-timing-and-capi-v1-10-diagnostics.md) (Accepted); extends [ADR-0016](../adr/0016-presentation-acquire-present-and-recreation-contract.md), [ADR-0115](../adr/0115-rhi-instrumentation-boundary.md), [ADR-0117](../adr/0117-benchmark-host-json-schema-and-baseline-comparison.md), [ADR 0239](../adr/0239-renderer-frustum-culling-deterministic-draw-sorting-and-bind-elision.md), [ADR 0246](../adr/0246-runtime-capi-and-managed-engine-host-boundary.md), [ADR 0274](../adr/0274-structured-playtest-trace-and-sdk-phase02-readiness.md), [ADR 0279](../adr/0279-ui-afont-baking-rendergraph-batching-and-capi-v1-9.md)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 

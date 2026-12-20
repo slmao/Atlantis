@@ -2,10 +2,10 @@
 
 - **Spec:** [Spec 0241](../specs/0241-capi-frame-capture-render-stats-and-present-mode.md)
 - **ADR:** [ADR 0282](../adr/0282-configurable-present-mode-frame-gpu-timing-and-capi-v1-10-diagnostics.md)
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Antigravity
 - **Created:** 2026-12-20
-- **Joint Human Review:** pending
+- **Joint Human Review:** slmao, 2026-12-20, chat joint sign-off approving Spec 0241, Plan 0241, and ADR 0282 and authorizing implementation through verification and review-ready PR
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 
