@@ -13,7 +13,7 @@ internal static class Program
     {
         if (args.Length == 0)
         {
-            Console.Error.WriteLine("Usage: Atlantis.Ui.Cli <validate|new|commit|read|describe|undo|redo|save|preview-diff|query-layout|validate-repair|lock> [options]");
+            Console.Error.WriteLine("Usage: Atlantis.Ui.Cli <validate|new|commit|read|describe|undo|redo|save|preview-diff|query-layout|validate-repair|lock|check-project|build-package> [options]");
             return 2;
         }
 
@@ -43,6 +43,21 @@ internal static class Program
         }
         switch (cmd)
         {
+            case "check-project":
+            {
+                string dir = GetRequired(args, "--ui-dir");
+                UiProjectCheckResult res = UiProjectPackager.CheckProject(dir);
+                Console.WriteLine(UiProjectPackager.SerializeCheckResult(res));
+                return res.Ok ? 0 : 1;
+            }
+            case "build-package":
+            {
+                string dir = GetRequired(args, "--ui-dir");
+                string outDir = GetRequired(args, "--out");
+                var (ok, json) = UiProjectPackager.BuildPackage(dir, outDir);
+                Console.WriteLine(json);
+                return ok ? 0 : 1;
+            }
             case "new":
             {
                 string id = GetRequired(args, "--id");

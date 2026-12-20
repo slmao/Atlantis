@@ -41,6 +41,9 @@ internal static class Program
                 case "ui-ai-preview-repair":
                     AiPreviewRepairTests.Run(fixturesDir, cliDll);
                     break;
+                case "ui-animations-virtual-list":
+                    AnimationsAndVirtualListTests.Run();
+                    break;
                 default:
                     Console.Error.WriteLine($"Unknown suite '{suite}'.");
                     return 2;

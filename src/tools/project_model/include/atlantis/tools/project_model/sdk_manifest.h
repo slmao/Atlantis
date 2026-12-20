@@ -19,6 +19,7 @@ struct SdkToolsPaths {
   std::string doctor;
   std::optional<std::string> editor;
   std::optional<std::string> componentsTool;
+  std::optional<std::string> uiTool;
 };
 
 struct SdkAssetsPaths {

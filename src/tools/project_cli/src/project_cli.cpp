@@ -663,6 +663,75 @@ struct ComponentCliResult {
   return false;
 }
 
+[[nodiscard]] bool hasProjectUiAssets(const fs::path& projectRoot) {
+  std::error_code ec;
+  return fs::is_directory(projectRoot / "assets" / "ui", ec);
+}
+
+struct UiCliResult {
+  bool ok = true;
+  bool cached = false;
+  std::string diagnosticsArray = "[]";
+  std::string rawOutput;
+};
+
+[[nodiscard]] atlantis::Result<UiCliResult, std::string> runUiCliCheck(
+    const fs::path& sdkRoot, const pm::SdkManifest& sdk, const fs::path& projectRoot) {
+  using R = atlantis::Result<UiCliResult, std::string>;
+  if (!hasProjectUiAssets(projectRoot)) return R::Ok(UiCliResult{});
+  if (!sdk.tools.uiTool.has_value()) return R::Err("SDK uiTool unavailable for assets/ui validation");
+  const fs::path toolDll = sdkRoot / fs::path(*sdk.tools.uiTool);
+  std::error_code ec;
+  if (!fs::is_regular_file(toolDll, ec)) return R::Err("SDK uiTool not found: " + toolDll.generic_string());
+
+  const std::vector<std::string> args = {
+      toolDll.generic_string(), "check-project", "--ui-dir", (projectRoot / "assets" / "ui").generic_string()};
+  const auto proc = detail::runChildProcess("dotnet", args, projectRoot, {}, true);
+  if (!proc.started) return R::Err("failed to launch Atlantis.Ui.Cli: " + proc.launchError);
+  UiCliResult res;
+  res.ok = (proc.exitCode == 0);
+  res.rawOutput = proc.output;
+  res.diagnosticsArray = extractJsonArrayField(proc.output, "diagnostics");
+  return R::Ok(std::move(res));
+}
+
+[[nodiscard]] atlantis::Result<UiCliResult, std::string> runUiCliBuildPackage(
+    const fs::path& sdkRoot, const pm::SdkManifest& sdk, const fs::path& projectRoot,
+    const fs::path& uiOutDir, CookCacheMode cacheMode = CookCacheMode::FreshNoStamp) {
+  using R = atlantis::Result<UiCliResult, std::string>;
+  if (!hasProjectUiAssets(projectRoot)) return R::Ok(UiCliResult{});
+  if (!sdk.tools.uiTool.has_value()) return R::Err("SDK uiTool unavailable for assets/ui packaging");
+  const fs::path toolDll = sdkRoot / fs::path(*sdk.tools.uiTool);
+  std::error_code ec;
+  if (!fs::is_regular_file(toolDll, ec)) return R::Err("SDK uiTool not found: " + toolDll.generic_string());
+
+  std::string uiStamp;
+  if (cacheMode != CookCacheMode::FreshNoStamp) {
+    uiStamp = computeUiCacheStamp(sdkRoot, sdk, projectRoot);
+    if (cacheMode == CookCacheMode::Incremental && isUiCacheFresh(uiOutDir, uiStamp)) {
+      UiCliResult cached;
+      cached.ok = true;
+      cached.cached = true;
+      return R::Ok(std::move(cached));
+    }
+  }
+
+  const std::vector<std::string> args = {
+      toolDll.generic_string(), "build-package",
+      "--ui-dir", (projectRoot / "assets" / "ui").generic_string(),
+      "--out", uiOutDir.generic_string()};
+  const auto proc = detail::runChildProcess("dotnet", args, projectRoot, {}, true);
+  if (!proc.started) return R::Err("failed to launch Atlantis.Ui.Cli: " + proc.launchError);
+  UiCliResult res;
+  res.ok = (proc.exitCode == 0);
+  res.rawOutput = proc.output;
+  res.diagnosticsArray = extractJsonArrayField(proc.output, "diagnostics");
+  if (res.ok && cacheMode != CookCacheMode::FreshNoStamp && !uiStamp.empty()) {
+    (void)writeFileText(uiOutDir.parent_path() / ".atlantis_ui_stamp", uiStamp);
+  }
+  return R::Ok(std::move(res));
+}
+
 [[nodiscard]] bool hasValidationOrRuntimeError(std::string_view output) noexcept {
   return output.find("[ERROR]") != std::string_view::npos ||
          output.find("Validation Error") != std::string_view::npos ||
@@ -925,6 +994,36 @@ bool isComponentsCacheFresh(const fs::path& projectRoot,
   return true;
 }
 
+std::string computeUiCacheStamp(const fs::path& sdkRoot, const pm::SdkManifest& sdk, const fs::path& projectRoot) {
+  std::ostringstream ss;
+  ss << "ui_stamp_v1\n";
+  ss << "engine=" << pm::toString(sdk.engineVersion) << '\n';
+  if (sdk.tools.uiTool.has_value()) {
+    ss << "tool=" << fileStampToken(sdkRoot / fs::path(*sdk.tools.uiTool)) << '\n';
+  }
+  std::error_code ec;
+  const fs::path uiDir = projectRoot / "assets" / "ui";
+  if (fs::is_directory(uiDir, ec)) {
+    std::vector<fs::path> files;
+    for (const auto& entry : fs::recursive_directory_iterator(uiDir, ec)) {
+      if (entry.is_regular_file(ec)) files.push_back(entry.path());
+    }
+    std::sort(files.begin(), files.end());
+    for (const fs::path& f : files) {
+      ss << "ui=" << fs::relative(f, uiDir, ec).generic_string() << '|' << fileStampToken(f) << '\n';
+    }
+  }
+  return ss.str();
+}
+
+bool isUiCacheFresh(const fs::path& uiOutDir, std::string_view expectedStamp) {
+  std::error_code ec;
+  const fs::path manifest = uiOutDir / "ui_package_manifest.json";
+  const fs::path stampFile = uiOutDir.parent_path() / ".atlantis_ui_stamp";
+  if (!fs::is_regular_file(manifest, ec) || !fs::is_regular_file(stampFile, ec)) return false;
+  return readFileText(stampFile) == expectedStamp;
+}
+
 std::vector<ScriptDiagnostic> parseScriptDiagnostics(std::string_view rawOutput) {
   std::vector<ScriptDiagnostic> out;
   if (rawOutput.empty()) return out;
@@ -1043,12 +1142,14 @@ std::string serializeIterationReportJson(const IterationTimingReport& report) {
      << "\",\"cookMs\":" << formatFixed2(report.cookMs)
      << ",\"buildMs\":" << formatFixed2(report.buildMs)
      << ",\"componentsMs\":" << formatFixed2(report.componentsMs)
+     << ",\"uiMs\":" << formatFixed2(report.uiMs)
      << ",\"launchMs\":" << formatFixed2(report.launchMs)
      << ",\"totalMs\":" << formatFixed2(report.totalMs)
      << ",\"cookCached\":" << (report.cookCached ? "true" : "false")
      << ",\"buildCached\":" << (report.buildCached ? "true" : "false")
      << ",\"noRestoreUsed\":" << (report.noRestoreUsed ? "true" : "false")
      << ",\"componentsCached\":" << (report.componentsCached ? "true" : "false")
+     << ",\"uiCached\":" << (report.uiCached ? "true" : "false")
      << ",\"diagnostics\":";
   appendDiagnosticsJson(ss, report.diagnostics);
   ss << "}\n";
@@ -1517,12 +1618,46 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
       return kExitCommandFailed;
     }
 
-    const bool overallHealthy = report.healthy() && componentsHealthy;
+    // Validate optional assets/ui/ project documents via SDK-staged Atlantis.Ui.Cli (Spec 0244 R4).
+    bool uiHealthy = true;
+    std::string uiDiagArr = "[]";
+    std::string uiRawOutput;
+    const bool hasUi = hasProjectUiAssets(projectRoot);
+    if (hasUi) {
+      if (sdkRootOpt.isErr()) {
+        err << "atlantis_project: assets/ui found, but SDK could not be resolved (" << sdkRootOpt.error() << ")\n";
+        return kExitCommandFailed;
+      }
+      auto sdkMan = pm::loadSdkManifest(sdkRootOpt.value() / "sdk_manifest.json");
+      if (sdkMan.isErr() || !sdkMan.value().tools.uiTool.has_value()) {
+        err << "atlantis_project: SDK uiTool unavailable for assets/ui validation\n";
+        return kExitCommandFailed;
+      }
+      auto uiRes = runUiCliCheck(sdkRootOpt.value(), sdkMan.value(), projectRoot);
+      if (uiRes.isErr()) {
+        err << "atlantis_project: UI check failed: " << uiRes.error() << '\n';
+        return kExitCommandFailed;
+      }
+      uiHealthy = uiRes.value().ok;
+      uiDiagArr = uiRes.value().diagnosticsArray;
+      uiRawOutput = uiRes.value().rawOutput;
+    }
+
+    const bool overallHealthy = report.healthy() && componentsHealthy && uiHealthy;
     if (command.json) {
-      out << pm::serializeDiagnosticsJson(
-          report, impactView, impactPtr, componentsHealthy,
+      std::string diagJson = pm::serializeDiagnosticsJson(
+          report, impactView, impactPtr, componentsHealthy && uiHealthy,
           compDiagArr.has_value() ? std::optional<std::string_view>(*compDiagArr) : std::nullopt,
           compImpactArr.has_value() ? std::optional<std::string_view>(*compImpactArr) : std::nullopt);
+      if (hasUi && diagJson.size() >= 2 && diagJson.rfind("}\n") == diagJson.size() - 2) {
+        diagJson.resize(diagJson.size() - 2);
+        diagJson += ",\"uiHealthy\":";
+        diagJson += (uiHealthy ? "true" : "false");
+        diagJson += ",\"uiDiagnostics\":";
+        diagJson += uiDiagArr;
+        diagJson += "}\n";
+      }
+      out << diagJson;
     } else {
       if (overallHealthy) {
         out << "[OK] '" << report.projectName << "': 0 missing sources, 0 broken references ("
@@ -1539,6 +1674,9 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
         }
         if (!componentsHealthy) {
           out << "[ERROR] component-diagnostics: " << (compDiagArr.has_value() ? *compDiagArr : compRawOutput) << '\n';
+        }
+        if (!uiHealthy) {
+          out << "[ERROR] ui-diagnostics: " << (!uiDiagArr.empty() ? uiDiagArr : uiRawOutput) << '\n';
         }
       }
       if (command.impactQuery.has_value()) {
@@ -1837,6 +1975,18 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
       return finishBuild(false, cooked.value().assetCount, "component validation failed: " + detail);
     }
     report.componentsCached = compRes.value().cached;
+
+    if (hasProjectUiAssets(ctx.projectRoot)) {
+      const auto uiStart = Clock::now();
+      auto uiRes = runUiCliBuildPackage(ctx.sdkRoot, ctx.sdk, ctx.projectRoot, cookedDir / "ui_package", cacheMode);
+      report.uiMs = elapsedMs(uiStart);
+      if (uiRes.isErr() || !uiRes.value().ok) {
+        const std::string detail = uiRes.isErr() ? uiRes.error() : uiRes.value().diagnosticsArray;
+        report.diagnostics.push_back(ScriptDiagnostic{"ui", "error", "UI", detail, "", 0, 0, detail});
+        return finishBuild(false, cooked.value().assetCount, "UI validation/packaging failed: " + detail);
+      }
+      report.uiCached = uiRes.value().cached;
+    }
     return finishBuild(true, cooked.value().assetCount, "");
   }
 
@@ -1901,6 +2051,20 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
         return kExitCommandFailed;
       }
       report.componentsCached = compRes.value().cached;
+    }
+    if (!command.skipBuild && hasProjectUiAssets(ctx.projectRoot)) {
+      const auto uiStart = Clock::now();
+      auto uiRes = runUiCliBuildPackage(ctx.sdkRoot, ctx.sdk, ctx.projectRoot, cookedDir / "ui_package", cacheMode);
+      report.uiMs = elapsedMs(uiStart);
+      if (uiRes.isErr() || !uiRes.value().ok) {
+        const std::string detail = uiRes.isErr() ? uiRes.error() : uiRes.value().diagnosticsArray;
+        report.totalMs = elapsedMs(totalStart);
+        report.diagnostics.push_back(ScriptDiagnostic{"ui", "error", "UI", detail, "", 0, 0, detail});
+        writeIterationReportIfRequested(command, report);
+        err << "atlantis_project: UI validation/packaging failed: " << detail << '\n';
+        return kExitCommandFailed;
+      }
+      report.uiCached = uiRes.value().cached;
     }
 
     const fs::path exe = builtExecutablePath(ctx, command.config);
@@ -2100,6 +2264,20 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
       }
       report.componentsCached = compRes.value().cached;
     }
+    if (hasProjectUiAssets(ctx.projectRoot)) {
+      const auto uiStart = Clock::now();
+      auto uiRes = runUiCliBuildPackage(ctx.sdkRoot, ctx.sdk, ctx.projectRoot, cookedDir / "ui_package", cacheMode);
+      report.uiMs = elapsedMs(uiStart);
+      if (uiRes.isErr() || !uiRes.value().ok) {
+        allOk = false;
+        const std::string detail = uiRes.isErr() ? uiRes.error() : uiRes.value().diagnosticsArray;
+        report.diagnostics.push_back(ScriptDiagnostic{"ui", "error", "UI", detail, "", 0, 0, detail});
+        stages.push_back({"ui", false, detail});
+        emitSummary();
+        return kExitCommandFailed;
+      }
+      report.uiCached = uiRes.value().cached;
+    }
     stages.push_back({"build", true,
                       "dotnet build (" + command.config + ") " +
                           (report.buildCached ? "cached" : (report.noRestoreUsed ? "succeeded (--no-restore)" : "succeeded"))});
@@ -2261,6 +2439,14 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
       if (fs::is_directory(srcAudio, ec)) {
         fs::copy(srcAudio, dstAssets / "audio",
                  fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
+      }
+      if (hasProjectUiAssets(ctx.projectRoot)) {
+        auto uiRes = runUiCliBuildPackage(ctx.sdkRoot, ctx.sdk, ctx.projectRoot, dstAssets / "ui",
+                                          CookCacheMode::FreshNoStamp);
+        if (uiRes.isErr() || !uiRes.value().ok) {
+          return failPublish("UI validation/packaging failed: " +
+                             (uiRes.isErr() ? uiRes.error() : uiRes.value().diagnosticsArray));
+        }
       }
 
       const std::string apkName = ctx.project.name + "-android-arm64.apk";
@@ -2474,6 +2660,22 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
       fs::copy(srcAudio, dstAssets / "audio",
                fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
       if (ec) return failPublish("failed to copy project assets/audio/");
+    }
+    if (hasProjectUiAssets(ctx.projectRoot)) {
+      auto uiRes = runUiCliBuildPackage(ctx.sdkRoot, ctx.sdk, ctx.projectRoot, dstAssets / "ui",
+                                        CookCacheMode::FreshNoStamp);
+      if (uiRes.isErr() || !uiRes.value().ok) {
+        return failPublish("UI validation/packaging failed: " +
+                           (uiRes.isErr() ? uiRes.error() : uiRes.value().diagnosticsArray));
+      }
+    }
+    // Enforce ADR 0278/0285: published standalone games never ship Atlantis.Ui.Authoring or Atlantis.Ui.Cli.
+    for (const auto& entry : fs::recursive_directory_iterator(stagingDir, ec)) {
+      if (!entry.is_regular_file(ec)) continue;
+      const std::string fname = entry.path().filename().string();
+      if (fname.starts_with("Atlantis.Ui.Authoring") || fname.starts_with("Atlantis.Ui.Cli")) {
+        return failPublish("forbidden UI authoring binary found in published package: " + fname);
+      }
     }
 
     std::ostringstream pkgJson;

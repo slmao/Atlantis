@@ -49,6 +49,39 @@ public sealed class UiRuntimeNode
     public UiPropValue? RuntimeColorOverride { get; internal set; }
     public UiPropValue? RuntimeBackgroundColorOverride { get; internal set; }
 
+    // Transient visual-channel animation overrides (never written back to authored JSON).
+    public float? AnimOpacity { get; internal set; }
+    public float AnimOffsetX { get; internal set; }
+    public float AnimOffsetY { get; internal set; }
+    public float AnimScale { get; internal set; } = 1f;
+    public bool HasAnimColor { get; internal set; }
+    public float AnimColorR { get; internal set; }
+    public float AnimColorG { get; internal set; }
+    public float AnimColorB { get; internal set; }
+    public float AnimColorA { get; internal set; }
+
+    // ScrollView & virtualized row state.
+    public float ScrollOffsetY { get; internal set; }
+    public float ContentHeight { get; internal set; }
+    public bool IsVirtualManaged { get; internal set; }
+    public int BoundVirtualIndex { get; internal set; } = -1;
+    public string? RuntimeItemKey { get; set; }
+
+    public void ClearAnimationOverrides()
+    {
+        AnimOpacity = null;
+        AnimOffsetX = 0f;
+        AnimOffsetY = 0f;
+        AnimScale = 1f;
+        HasAnimColor = false;
+    }
+
+    public void SetVirtualRowContent(string text, string? itemKey = null)
+    {
+        RuntimeTextOverride = text;
+        RuntimeItemKey = itemKey;
+    }
+
     public string Id => Source.Id;
 
     public string GetEffectiveText()
@@ -212,6 +245,11 @@ public static class UiLayoutEngine
         {
             ArrangeStackChildren(node, assignedCanvasRect, node.ClipRect, transform, fonts, diagnostics);
         }
+        else if (type == "ScrollView")
+        {
+            if (!node.IsVirtualManaged)
+                ArrangeScrollChildren(node, assignedCanvasRect, node.ClipRect, transform, fonts, diagnostics);
+        }
         else
         {
             foreach (UiRuntimeNode child in node.Children)
@@ -300,6 +338,39 @@ public static class UiLayoutEngine
                 : new UiRect(innerX + crossOffset + ml, innerY + cursor + mt, childCross, childMain);
             ArrangeRecursive(child, rect, clipRect, transform, fonts, diagnostics);
             cursor += childMain + (horizontal ? (ml + mr) : (mt + mb)) + effectiveGap;
+        }
+    }
+
+    private static void ArrangeScrollChildren(
+        UiRuntimeNode scroll,
+        UiRect scrollRect,
+        UiRect clipRect,
+        UiViewportTransform transform,
+        UiFontRegistry fonts,
+        List<UiDiagnostic> diagnostics)
+    {
+        (float pl, float pt, float pr, float pb) = GetVec4(scroll, "padding");
+        float innerW = MathF.Max(0f, scrollRect.Width - pl - pr);
+        float totalH = pt + pb;
+        for (int i = 0; i < scroll.Children.Count; ++i)
+            if (scroll.Children[i].IsVisible) totalH += scroll.Children[i].MeasuredHeight;
+        scroll.ContentHeight = totalH;
+        float maxScroll = MathF.Max(0f, totalH - scrollRect.Height);
+        scroll.ScrollOffsetY = Math.Clamp(scroll.ScrollOffsetY, 0f, maxScroll);
+
+        float cursorY = scrollRect.Y + pt - scroll.ScrollOffsetY;
+        for (int i = 0; i < scroll.Children.Count; ++i)
+        {
+            UiRuntimeNode child = scroll.Children[i];
+            if (!child.IsVisible)
+            {
+                ArrangeRecursive(child, UiRect.Empty, clipRect, transform, fonts, diagnostics);
+                continue;
+            }
+            float w = child.MeasuredWidth > 0f ? MathF.Min(child.MeasuredWidth, innerW) : innerW;
+            var rect = new UiRect(scrollRect.X + pl, cursorY, w, child.MeasuredHeight);
+            ArrangeRecursive(child, rect, clipRect, transform, fonts, diagnostics);
+            cursorY += child.MeasuredHeight;
         }
     }
 
