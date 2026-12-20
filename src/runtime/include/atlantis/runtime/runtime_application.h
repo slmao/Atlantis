@@ -626,7 +626,8 @@ class RuntimeApplication {
   [[nodiscard]] static renderer::ViewCameraState toRendererCameraState(
       const CameraMatrices& camera, const Mat4& worldMatrix, const CameraWorldPositionData& position) noexcept;
   [[nodiscard]] static renderer::ViewEffectsSettings toRendererEffects(
-      const world::Camera& camera, const rhi::SampledTexture* lookLutTexture, bool blackSkyBackground) noexcept;
+      const world::Camera& camera, const rhi::SampledTexture* lookLutTexture, bool blackSkyBackground,
+      DiffuseGiMode diffuseGiMode = DiffuseGiMode::Legacy) noexcept;
   [[nodiscard]] static renderer::PlanarSurface toRendererPlanarSurface(const PlanarSurface& surface) noexcept;
   [[nodiscard]] static std::optional<renderer::ViewLocalShadowLight> toRendererLocalShadowLight(
       const FrameLightingData& lighting) noexcept;
@@ -757,6 +758,7 @@ class RuntimeApplication {
 #endif
 
   std::optional<RenderPath> renderPathRequest_;
+  DiffuseGiMode diffuseGiMode_ = DiffuseGiMode::Legacy;
   std::optional<PlanarReceiver> planarReceiver_;
   bool sceneWantsBloom_ = false;
   friend struct detail::RenderLookResources;

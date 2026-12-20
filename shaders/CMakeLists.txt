@@ -265,7 +265,7 @@ endfunction()
 function(atlantis_declare_fragment_variant)
   set(options EXCLUDE_FROM_ALL)
   set(oneValueArgs ID NAME SUBDIR SOURCE VERTEX_ID FRAGMENT_ENTRY
-                   UNIFORM_STAGES SAMPLER_COUNT FRAGMENT_PUSH_BYTES)
+                   UNIFORM_STAGES SAMPLER_COUNT FRAGMENT_PUSH_BYTES FRAGMENT_STORAGE_BUFFER_COUNT)
   set(multiValueArgs DEFINES SOURCE_DEPENDENCY GROUPS)
   cmake_parse_arguments(ARG "${options}" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
 
@@ -298,6 +298,9 @@ function(atlantis_declare_fragment_variant)
   endif()
   if(DEFINED ARG_FRAGMENT_PUSH_BYTES)
     list(APPEND call_args FRAGMENT_PUSH_BYTES "${ARG_FRAGMENT_PUSH_BYTES}")
+  endif()
+  if(DEFINED ARG_FRAGMENT_STORAGE_BUFFER_COUNT)
+    list(APPEND call_args FRAGMENT_STORAGE_BUFFER_COUNT "${ARG_FRAGMENT_STORAGE_BUFFER_COUNT}")
   endif()
   if(ARG_DEFINES)
     list(APPEND call_args DEFINES ${ARG_DEFINES})
@@ -1293,6 +1296,54 @@ if(WIN32)
     COMPUTE_BINDINGS "0:ro_ssbo,1:rw_ssbo"
     COMPUTE_PUSH_BYTES 8
     GROUPS windows_compute
+  )
+
+  # Spec 0260 / ADR 0297: GPU ROMA rotation, World Probe update, and Deferred fragment composition.
+  set(_diffuse_gi_src "${_atlantis_shader_src_root}/diffuse_gi")
+  atlantis_declare_compute_shader(
+    ID "diffuse_gi/roma_rotate" NAME "diffuse_gi_roma_rotate"
+    SUBDIR diffuse_gi
+    SOURCE "${_diffuse_gi_src}/roma_rotate.comp.slang"
+    COMPUTE_BINDINGS "0:ro_ssbo,1:ro_ssbo,2:rw_ssbo"
+    COMPUTE_PUSH_BYTES 16
+    SOURCE_DEPENDENCY "${_diffuse_gi_src}/roma_common.slang"
+    GROUPS windows_compute runtime
+  )
+  atlantis_declare_compute_shader(
+    ID "diffuse_gi/world_probe_update" NAME "diffuse_gi_world_probe_update"
+    SUBDIR diffuse_gi
+    SOURCE "${_diffuse_gi_src}/world_probe_update.comp.slang"
+    COMPUTE_BINDINGS "0:ro_ssbo,1:ro_ssbo,2:ro_ssbo,3:ro_ssbo,4:ro_ssbo,5:ro_ssbo,6:rw_ssbo"
+    SOURCE_DEPENDENCY
+      "${_diffuse_gi_src}/roma_common.slang"
+      "${_diffuse_gi_src}/roma_trace.slang"
+      "${_diffuse_gi_src}/surface_radiance_cornell.slang"
+    GROUPS windows_compute runtime
+  )
+  set(_world_probe_compose_deps
+    "${_diffuse_gi_src}/roma_common.slang"
+    "${_atlantis_common_pbr}"
+    "${_deferred_src}/camera.slang"
+    "${_deferred_src}/records.slang"
+    "${_deferred_src}/diffuse_lighting.slang"
+  )
+  atlantis_declare_fragment_variant(
+    ID deferred/world_probe_compose NAME deferred_world_probe_compose SUBDIR diffuse_gi
+    SOURCE "${_diffuse_gi_src}/world_probe_compose.frag.slang"
+    VERTEX_ID ambient_occlusion/ao
+    DEFINES WORLD_PROBE_AO=0 ATLANTIS_SCREEN_AO_STRENGTH=1.0
+    UNIFORM_STAGES fragment SAMPLER_COUNT 6 FRAGMENT_PUSH_BYTES 48 FRAGMENT_STORAGE_BUFFER_COUNT 2
+    SOURCE_DEPENDENCY ${_world_probe_compose_deps}
+    GROUPS windows_deferred runtime
+  )
+  atlantis_declare_fragment_variant(
+    ID deferred/world_probe_compose_ao NAME deferred_world_probe_compose_ao SUBDIR diffuse_gi
+    SOURCE "${_diffuse_gi_src}/world_probe_compose.frag.slang"
+    VERTEX_ID ambient_occlusion/ao
+    DEFINES WORLD_PROBE_AO=1 ATLANTIS_SCREEN_AO_STRENGTH=1.0
+    UNIFORM_STAGES fragment SAMPLER_COUNT 7 FRAGMENT_PUSH_BYTES 48 FRAGMENT_STORAGE_BUFFER_COUNT 2
+    SOURCE_DEPENDENCY ${_world_probe_compose_deps}
+    GROUPS windows_deferred runtime
   )
 endif()
 

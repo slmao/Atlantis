@@ -379,6 +379,7 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
   using InitResult = Result<std::monostate, RuntimeInitError>;
   BootstrapConfig config = launch;
   renderPathRequest_ = config.renderPath;
+  diffuseGiMode_ = config.diffuseGiMode;
   renderer::RenderPipelineShaderSet shaderSet{};
   shaderSet.cameraUniformBufferBytes = kCameraUniformBufferSizeBytes;
   bool includeDeferred = false;
@@ -1471,7 +1472,8 @@ renderer::ViewCameraState RuntimeApplication::toRendererCameraState(
 }
 
 renderer::ViewEffectsSettings RuntimeApplication::toRendererEffects(
-    const world::Camera& camera, const rhi::SampledTexture* lookLutTexture, bool blackSkyBackground) noexcept {
+    const world::Camera& camera, const rhi::SampledTexture* lookLutTexture, bool blackSkyBackground,
+    DiffuseGiMode diffuseGiMode) noexcept {
   return {
       .exposureCompensationEv = camera.exposureCompensationEv,
       .bloom = {camera.bloom.strength, camera.bloom.threshold},
@@ -1481,6 +1483,7 @@ renderer::ViewEffectsSettings RuntimeApplication::toRendererEffects(
                                  camera.ambientOcclusionParams.maxRadiusPixels},
       .temporalAntialiasing = camera.temporalAntialiasing,
       .screenSpaceDiffuseGi = camera.screenSpaceDiffuseGi,
+      .diffuseGiMode = diffuseGiMode,
       .depthOfField = {camera.depthOfField.active(), camera.depthOfField.focusDistance,
                        camera.depthOfField.farTransition, camera.depthOfField.farBlurRadius},
       .lookLutStrength = camera.lookLutStrength,
@@ -2299,7 +2302,7 @@ void RuntimeApplication::runFrame() {
       .targetFormat = currentFormat,
       .renderPathRequest = renderPathRequest_,
       .camera = toRendererCameraState(extractionResult.value(), cameraWorldMatrix, *cameraWorldPositionData),
-      .effects = toRendererEffects(cameraComponent, lookLutTexture, blackSkyBackground_),
+      .effects = toRendererEffects(cameraComponent, lookLutTexture, blackSkyBackground_, diffuseGiMode_),
       .hasEnvironment = environmentCandidate.has_value() || environmentLightingResources_.has_value(),
       .environmentUploadingThisFrame = environmentCandidate.has_value(),
       .hasDirectionalLight = hasDirectionalLight,

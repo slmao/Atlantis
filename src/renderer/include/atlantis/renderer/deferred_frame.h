@@ -15,6 +15,7 @@ class Sampler;
 
 namespace atlantis::renderer {
 
+struct DeferredProbeWorldGiInput;
 struct ScreenSpaceDiffuseGiConstants;
 
 enum class RenderPath { Forward, Deferred };
@@ -64,6 +65,7 @@ struct DeferredFrameInput {
   bool mixedMaterials = false;
   std::span<const std::uint8_t> aoReceivers{};
   const DeferredDiffuseGiInput* diffuseGi = nullptr;
+  const DeferredProbeWorldGiInput* probeWorldGi = nullptr;
 };
 
 }  // namespace atlantis::renderer

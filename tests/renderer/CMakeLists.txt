@@ -14,6 +14,7 @@ add_executable(atlantis_renderer_tests
   # Spec 0196 M1 (ADR 0237): Renderer module boundary scan and scene pipeline tests.
   module_boundary_tests.cpp
   scene_render_pipeline_tests.cpp
+  diffuse_gi_tests.cpp
 )
 target_compile_definitions(atlantis_renderer_tests PRIVATE
   ATLANTIS_SHADER_SOURCE_DIR="${CMAKE_SOURCE_DIR}/shaders"

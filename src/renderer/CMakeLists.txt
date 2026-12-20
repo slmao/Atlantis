@@ -1,6 +1,7 @@
 add_library(atlantis_renderer STATIC
   src/bloom.cpp
   src/deferred_frame.cpp
+  src/diffuse_gi.cpp
   src/draw_order.cpp
   src/frustum_culling.cpp
   src/mesh.cpp

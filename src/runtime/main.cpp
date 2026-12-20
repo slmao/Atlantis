@@ -238,6 +238,7 @@ int main(int argc, char** argv) {
                                   : resolveSdkOrFallback("shaders/shader_manifest.json",
                                                          ATLANTIS_RUNTIME_SHADER_MANIFEST_PATH);
   config.renderPath = cliResult.renderPath;
+  config.diffuseGiMode = cliResult.diffuseGiMode.value_or(atlantis::runtime::DiffuseGiMode::Legacy);
 #ifdef ATLANTIS_OPAQUE_PROBE
   config.probeDeferred = probeMode == "--probe-deferred";
   config.probeShaderDirectory = ATLANTIS_OPAQUE_PROBE_SHADER_DIR;

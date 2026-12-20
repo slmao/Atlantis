@@ -1001,7 +1001,19 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
           ao, out.beautyCamera, input.extent, {}, view.deferredAoDraws.depthCasters,
           input.effects.ambientOcclusionParams, prevClipFromView, hasPrevAo));
     }
-    if (view.deferredLive.gi.trace[0]) {
+    if (view.deferredLive.probeWorld.ready()) {
+      const auto& proj = out.beautyCamera.projection;
+      out.probeWorldComposePush = WorldProbeComposePush{
+          .projection = {1.0f / proj[0], 1.0f / proj[5], proj[10], proj[14]},
+          .extent = {input.extent.width, input.extent.height},
+          .projectionOffset = {proj[8], proj[9]},
+          .debugMode = static_cast<std::uint32_t>(WorldProbeDebugMode::Final),
+          .blackEnvironment = input.effects.blackSkyBackground ? 1U : 0U,
+          .exposureScale = std::exp2(input.effects.exposureCompensationEv),
+          .pad = 0,
+      };
+      out.deferredHasProbeWorldGi = true;
+    } else if (view.deferredLive.gi.trace[0]) {
       auto& gi = view.deferredLive.gi;
       if (gi.scene != input.sceneGeneration || gi.cameraIdentity != input.cameraIdentity ||
           (out.temporal && !view.temporal.valid)) {
@@ -1042,9 +1054,12 @@ FrameEndStates SceneRenderPipeline::recordLiveView(SceneRenderView& view, const 
                                                    rhi::CommandList& commandList, rhi::RenderTarget& colorTarget,
                                                    const LiveViewRecordBindings& bindings) {
   std::optional<DeferredDiffuseGiInput> deferredGi;
+  std::optional<DeferredProbeWorldGiInput> deferredProbeWorldGi;
   std::optional<DeferredFrameInput> deferredBuilt;
   if (!bindings.deferredOverride && prepared.deferredActive && view.deferredLive.resolve) {
-    if (prepared.deferredHasGi && view.deferredLive.gi.trace[0]) {
+    if (prepared.deferredHasProbeWorldGi && view.deferredLive.probeWorld.ready()) {
+      deferredProbeWorldGi.emplace(view.deferredLive.probeWorld.makeFrameInput(prepared.probeWorldComposePush));
+    } else if (prepared.deferredHasGi && view.deferredLive.gi.trace[0]) {
       auto& gi = view.deferredLive.gi;
       const std::uint32_t curr = gi.next;
       const std::uint32_t prev = 1U - curr;
@@ -1070,7 +1085,8 @@ FrameEndStates SceneRenderPipeline::recordLiveView(SceneRenderView& view, const 
     deferredBuilt.emplace(DeferredFrameInput{
         records, *view.deferredLive.resolve, *view.deferredLive.sampler, prepared.deferredConstants,
         view.deferredLive.blend.get(), view.deferredLive.copy.get(), true, receivers,
-        deferredGi ? &*deferredGi : nullptr});
+        deferredGi ? &*deferredGi : nullptr,
+        deferredProbeWorldGi ? &*deferredProbeWorldGi : nullptr});
   }
   const DeferredFrameInput* deferredInput =
       bindings.deferredOverride ? bindings.deferredOverride : (deferredBuilt ? &*deferredBuilt : nullptr);
@@ -1140,6 +1156,9 @@ void SceneRenderPipeline::commitLiveView(SceneRenderView& view, const PreparedLi
   } else {
     view.deferredLive.ao.valid = false;
     view.deferredLive.ao.frameIndex = 0;
+  }
+  if (prepared.deferredHasProbeWorldGi && view.deferredLive.probeWorld.ready()) {
+    view.deferredLive.probeWorld.advanceFrame();
   }
   if (prepared.deferredHasGi && view.deferredLive.gi.trace[0]) {
     auto& gi = view.deferredLive.gi;
