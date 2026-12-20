@@ -36,12 +36,12 @@ M1 (`Core`) → M2 (`Authoring`) → M3 (`Loopback` + `Cli`) → M4 (`Engine` pr
 
 ## Verification Checklist
 
-- [ ] `csharp: rules` passes (zero NuGet, zero `unsafe`/P/Invoke in UI projects, `Atlantis.Engine` never references `Atlantis.Ui.Authoring`).
-- [ ] `csharp: ui-codec-schema` (`T01`): byte-identical round-trip & `atlantis.ui/2` read-only refusal.
-- [ ] `csharp: ui-session-concurrency` (`T06`): `r42 → r45` conflict/selective undo, `SlotOccupied`, `LayoutControlledProperty`, `UndoDependencyConflict`.
-- [ ] `csharp: ui-session-atomicity` (`T07` core): atomic rollback, locks, scopes, `requestId` idempotency/`RequestIdConflict`, `ExternalFileModified`.
-- [ ] `csharp: ui-loopback-cli` & `csharp: engine ui-hud-probe`: loopback multi-client concurrency, CLI → probe rendering, full `ctest -L csharp` green.
-- [ ] Performance gate: N/A (zero paths matched by `tests/performance/applicability.txt`).
+- [x] `csharp: rules` passes (zero NuGet, zero `unsafe`/P/Invoke in UI projects, `Atlantis.Engine` never references `Atlantis.Ui.Authoring`).
+- [x] `csharp: ui-codec-schema` (`T01`): byte-identical round-trip & `atlantis.ui/2` read-only refusal.
+- [x] `csharp: ui-session-concurrency` (`T06`): `r42 → r45` conflict/selective undo, `SlotOccupied`, `LayoutControlledProperty`, `UndoDependencyConflict`.
+- [x] `csharp: ui-session-atomicity` (`T07` core): atomic rollback, locks, scopes, `requestId` idempotency/`RequestIdConflict`, `ExternalFileModified`.
+- [x] `csharp: ui-loopback-cli` & `csharp: engine ui-hud-probe`: loopback multi-client concurrency, CLI → probe rendering, full `ctest -L csharp` (`68/68`) green.
+- [x] Performance gate: N/A for M1 alone (zero paths matched by `tests/performance/applicability.txt`; joint M1+M2 gate executed in Plan 0238).
 
 ## Rollback & Definition of Done
 

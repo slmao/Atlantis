@@ -40,10 +40,10 @@ Requires [Spec 0237](0237-ui-document-schema-and-authoring-foundation.md) first.
 
 ## Verification Checklist
 
-- [ ] C++ tests: `atlantis_font_baker_tests`, `atlantis_runtime_ui_render_tests`, `atlantis_runtime_capi_tests`, `capi_header_c11_test` pass 100%.
-- [ ] Headless C# (`T02`, `T03`, `T08` logic): `csharp: rules`, `ui-layout-cjk-input`, `ui-replay-safe-area` pass 100% (`0 B/frame` steady state, 100-cycle dispose clean).
-- [ ] Live Vulkan & Image Regression (`T08`, `T09`): `live-ui-batches`, new UI goldens (`1280×720`, `1920×1080`, `2340×1080` safe area), existing `161/161` goldens & `live-hud-audio` pass with `VVL_HITS=0`.
-- [ ] Performance gate: `atlantis_runtime --gate --json` executed & reported; `runFrame()` diff lines enumerated; `Atlantis.Ui.Authoring.dll` excluded from SDK staging.
+- [x] C++ tests: `atlantis_font_baker_tests` (2/2), `UiRenderHost`/`HudHost` (3/3), `atlantis_runtime_capi_tests` + `capi_header_c11_test` (6/6) pass 100%.
+- [x] Headless C# (`T02`, `T03`, `T08` logic): `csharp: rules`, `ui-layout-cjk-input` (`0 B/frame` steady state, 100-cycle dispose clean), `ui-replay-safe-area` pass 100% (`68/68` `ctest -L csharp`).
+- [x] Live Vulkan & Image Regression (`T08`, `T09`): `live-ui-batches`, `ui_batch_gpu_tests` (`1280×720`, `1920×1080`, `2340×1080` safe area, 9-texture multi-group split, premultiplied alpha, scissor clip), existing `161` goldens (`162 passed, 1 skipped`, `219,510` assertions) & `live-hud-audio` pass with `VVL_HITS=0`.
+- [x] Performance gate: Release `build-prof` (`PROFILING=ON, TRACY=OFF`) `atlantis_runtime --gate --json` executed (`conformant: true`, `verdict: "incomparable"`, `exit_code: 5` due to host driver `2.0.424` vs committed baseline); `runFrame()` 6-line diff enumerated; `Atlantis.Ui.Authoring.dll` excluded from SDK staging.
 
 ## Rollback & Definition of Done
 
