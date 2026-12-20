@@ -73,6 +73,7 @@ add_executable(atlantis_runtime_tests
   # Plan 0062 M3 (ADR-0123 D2): the pick services, GPU-free.
   scene_picking_tests.cpp
   hud_audio_tests.cpp
+  ui_render_tests.cpp
   scene_switch_tests.cpp
   async_asset_loader_tests.cpp
 )

@@ -31,6 +31,9 @@ public interface IPlaytestTrace
     void RecordEvent(string name, string detail = "");
     void RecordMetric(string name, double value, string detail = "");
     bool AssertRule(string ruleName, bool condition, string detail = "");
+    // Records a semantic UI action along with its actual hit-tested node id (Spec 0238 R3).
+    void RecordUiAction(string actionId, string hitNodeId, string detail = "") =>
+        RecordEvent($"ui.action:{actionId}", string.IsNullOrEmpty(detail) ? $"hit={hitNodeId}" : $"hit={hitNodeId}; {detail}");
 }
 
 // Zero-allocation no-op playtest trace used whenever tracing is disabled (Spec 0233 R1).
@@ -44,6 +47,7 @@ public sealed class EmptyPlaytestTrace : IPlaytestTrace
     public void RecordEvent(string name, string detail = "") { }
     public void RecordMetric(string name, double value, string detail = "") { }
     public bool AssertRule(string ruleName, bool condition, string detail = "") => condition;
+    public void RecordUiAction(string actionId, string hitNodeId, string detail = "") { }
 }
 
 // Active deterministic playtest trace capturing tick-indexed events, metrics, and assertions (Spec 0233 R1).
@@ -93,6 +97,9 @@ public sealed class PlaytestTrace : IPlaytestTrace
             _currentTick, _currentElapsedSeconds, PlaytestTraceRecordKind.Assertion, ruleName, condition, detail ?? string.Empty, 0.0));
         return condition;
     }
+
+    public void RecordUiAction(string actionId, string hitNodeId, string detail = "") =>
+        RecordEvent($"ui.action:{actionId}", string.IsNullOrEmpty(detail) ? $"hit={hitNodeId}" : $"hit={hitNodeId}; {detail}");
 
     public void Reset()
     {

@@ -4,6 +4,8 @@ using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Atlantis.Gameplay;
+using Atlantis.Ui.Core.Layout;
+using Atlantis.Ui.Core.Runtime;
 
 namespace Atlantis.Engine.Native;
 
@@ -18,6 +20,9 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
     private byte[] _flagScratch = Array.Empty<byte>();
     private NativeLifecycleCommand[] _lifecycleScratch = Array.Empty<NativeLifecycleCommand>();
     private byte[] _lifecycleAppliedScratch = Array.Empty<byte>();
+    private NativeUiVertex[] _uiVertScratch = Array.Empty<NativeUiVertex>();
+    private uint[] _uiIdxScratch = Array.Empty<uint>();
+    private NativeUiBatchCommand[] _uiBatchScratch = Array.Empty<NativeUiBatchCommand>();
     private NativeHudCommand[] _hudScratch = Array.Empty<NativeHudCommand>();
     private long _boundaryTicks;
     private long _boundaryCrossings;
@@ -795,6 +800,130 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
             _lifecycleScratch = new NativeLifecycleCommand[next];
             _lifecycleAppliedScratch = new byte[next];
         }
+    }
+
+    internal uint UploadUiTextureRgba8(uint width, uint height, ReadOnlySpan<byte> rgbaPixels, bool nearestFilter = false)
+    {
+        long t0 = Stopwatch.GetTimestamp();
+        int rc;
+        uint handle;
+        fixed (byte* p = rgbaPixels)
+        {
+            rc = NativeMethods.atlantis_rt_ui_upload_texture_rgba8(
+                _handle, width, height, p, (uint)rgbaPixels.Length, nearestFilter ? 1u : 0u, out handle);
+        }
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"UploadUiTextureRgba8({width}x{height}) failed ({(NativeResult)rc}): {LastError()}");
+        return handle;
+    }
+
+    internal bool ReleaseUiTexture(uint handle)
+    {
+        if (handle == 0u) return false;
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_ui_release_texture(_handle, handle);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        return rc == (int)NativeResult.Ok;
+    }
+
+    internal void SubmitUiBatches(UiBatchFrame? frame)
+    {
+        long t0 = Stopwatch.GetTimestamp();
+        int rc;
+        if (frame is null || frame.BatchCount == 0)
+        {
+            rc = NativeMethods.atlantis_rt_ui_submit_batches(_handle, null);
+        }
+        else
+        {
+            int vc = frame.VertexCount;
+            int ic = frame.IndexCount;
+            int bc = frame.BatchCount;
+            if (_uiVertScratch.Length < vc) _uiVertScratch = new NativeUiVertex[Math.Max(vc, Math.Max(256, _uiVertScratch.Length * 2))];
+            if (_uiIdxScratch.Length < ic) _uiIdxScratch = new uint[Math.Max(ic, Math.Max(384, _uiIdxScratch.Length * 2))];
+            if (_uiBatchScratch.Length < bc) _uiBatchScratch = new NativeUiBatchCommand[Math.Max(bc, Math.Max(32, _uiBatchScratch.Length * 2))];
+
+            ReadOnlySpan<UiBatchVertex> verts = frame.Vertices;
+            for (int i = 0; i < vc; ++i)
+            {
+                UiBatchVertex v = verts[i];
+                _uiVertScratch[i] = new NativeUiVertex { X = v.X, Y = v.Y, U = v.U, V = v.V, R = v.R, G = v.G, B = v.B, A = v.A };
+            }
+            frame.Indices.CopyTo(_uiIdxScratch);
+            ReadOnlySpan<UiDrawBatch> batches = frame.Batches;
+            for (int i = 0; i < bc; ++i)
+            {
+                UiDrawBatch b = batches[i];
+                _uiBatchScratch[i] = new NativeUiBatchCommand
+                {
+                    FirstIndex = b.FirstIndex,
+                    IndexCount = b.IndexCount,
+                    TextureHandle = b.TextureHandle,
+                    BlendMode = (uint)b.BlendMode,
+                    ClipX = b.ClipX,
+                    ClipY = b.ClipY,
+                    ClipWidth = b.ClipWidth,
+                    ClipHeight = b.ClipHeight,
+                };
+            }
+
+            fixed (NativeUiVertex* vp = _uiVertScratch)
+            fixed (uint* ip = _uiIdxScratch)
+            fixed (NativeUiBatchCommand* bp = _uiBatchScratch)
+            {
+                var sub = new NativeUiBatchSubmission
+                {
+                    StructSize = (uint)sizeof(NativeUiBatchSubmission),
+                    DisplayWidth = frame.ViewportWidth,
+                    DisplayHeight = frame.ViewportHeight,
+                    VertexCount = (uint)vc,
+                    Vertices = vp,
+                    IndexCount = (uint)ic,
+                    BatchCount = (uint)bc,
+                    Indices = ip,
+                    Batches = bp,
+                };
+                rc = NativeMethods.atlantis_rt_ui_submit_batches(_handle, &sub);
+            }
+        }
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"SubmitUiBatches failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal SafeAreaInsets GetSafeAreaInsets()
+    {
+        var native = new NativeSafeAreaInsets { StructSize = (uint)sizeof(NativeSafeAreaInsets) };
+        int rc = NativeMethods.atlantis_rt_get_safe_area_insets(_handle, ref native);
+        if (rc != (int)NativeResult.Ok) return SafeAreaInsets.Zero;
+        return new SafeAreaInsets(native.Left, native.Top, native.Right, native.Bottom);
+    }
+
+    internal void SetSafeAreaInsetsOverride(SafeAreaInsets? insets)
+    {
+        int rc;
+        if (!insets.HasValue)
+        {
+            rc = NativeMethods.atlantis_rt_set_safe_area_insets_override(_handle, 0, null);
+        }
+        else
+        {
+            var native = new NativeSafeAreaInsets
+            {
+                StructSize = (uint)sizeof(NativeSafeAreaInsets),
+                Left = insets.Value.Left,
+                Top = insets.Value.Top,
+                Right = insets.Value.Right,
+                Bottom = insets.Value.Bottom,
+            };
+            rc = NativeMethods.atlantis_rt_set_safe_area_insets_override(_handle, 1, &native);
+        }
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"SetSafeAreaInsetsOverride failed ({(NativeResult)rc}): {LastError()}");
     }
 
     private static TransformData ToManaged(in NativeTransform tr) =>

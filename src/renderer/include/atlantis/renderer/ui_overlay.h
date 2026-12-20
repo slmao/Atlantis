@@ -7,6 +7,7 @@
 #include <atlantis/rhi/sampler.h>
 #include <atlantis/rhi/types.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -96,7 +97,46 @@ struct HudOverlayResources {
   bool linearizeVertexColors = false;
 };
 
+// 8-slot batched 2D UI overlay contract (Spec 0238 R4 / ADR 0279).
+inline constexpr std::uint32_t kUiBatchMaxTextureSlots = 8;
+inline constexpr std::size_t kUiBatchPushConstantSizeBytes = 16;
+
+enum class UiBatchBlendMode : std::uint8_t {
+  AlphaBlend = 0,
+  PremultipliedAlpha = 1,
+};
+
+struct UiBatchDrawCommand {
+  std::uint32_t firstIndex = 0;
+  std::uint32_t indexCount = 0;
+  std::uint32_t textureSlot = 0;  // 0..7 within the owning UiBatchGroup
+  atlantis::rhi::Rect2D clip{};
+};
+
+struct UiBatchGroup {
+  UiBatchBlendMode blendMode = UiBatchBlendMode::AlphaBlend;
+  std::array<const atlantis::rhi::SampledTexture*, kUiBatchMaxTextureSlots> textures{};
+  std::array<const atlantis::rhi::Sampler*, kUiBatchMaxTextureSlots> samplers{};
+  atlantis::rhi::Pipeline* pipeline = nullptr;
+  std::vector<UiBatchDrawCommand> commands;
+};
+
+struct UiBatchDrawList {
+  std::vector<UiVertex> vertices;
+  std::vector<std::uint32_t> indices;
+  std::vector<UiBatchGroup> groups;
+  atlantis::rhi::Extent2D display{};
+};
+
+struct UiBatchPassResources {
+  atlantis::rhi::Buffer& vertexBuffer;
+  atlantis::rhi::Buffer& indexBuffer;
+  bool linearizeVertexColors = false;
+};
+
 [[nodiscard]] std::size_t uiVertexBytes(const UiDrawList& list) noexcept;
 [[nodiscard]] std::size_t uiIndexBytes(const UiDrawList& list) noexcept;
+[[nodiscard]] std::size_t uiBatchVertexBytes(const UiBatchDrawList& list) noexcept;
+[[nodiscard]] std::size_t uiBatchIndexBytes(const UiBatchDrawList& list) noexcept;
 
 }  // namespace atlantis::renderer

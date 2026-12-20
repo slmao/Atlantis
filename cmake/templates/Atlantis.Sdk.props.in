@@ -16,6 +16,9 @@
     <Reference Include="Atlantis.Gameplay">
       <HintPath>$(MSBuildThisFileDirectory)Atlantis.Gameplay.dll</HintPath>
     </Reference>
+    <Reference Include="Atlantis.Ui.Core" Condition="Exists('$(MSBuildThisFileDirectory)Atlantis.Ui.Core.dll')">
+      <HintPath>$(MSBuildThisFileDirectory)Atlantis.Ui.Core.dll</HintPath>
+    </Reference>
     <Reference Include="Atlantis.Engine">
       <HintPath>$(MSBuildThisFileDirectory)Atlantis.Engine.dll</HintPath>
     </Reference>

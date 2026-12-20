@@ -2041,6 +2041,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
   // draws one; without it, the capture is exactly as before.
   const std::optional<atlantis::renderer::ViewportOverlayDrawList> overlayList =
       overlay.has_value() ? viewportOverlayDrawList(*overlay, *lastSeenFormat_) : std::nullopt;
+  const bool drawUi = uiRenderHost_.hasBatches() && uiRenderHost_.prepareForFormat(*device_, *lastSeenFormat_);
   const bool drawHud = hudHost_.hasCommands() && hudHost_.prepareForFormat(*device_, *lastSeenFormat_);
   captureAmbientOcclusion_.retire();
   renderer::AmbientOcclusionDraws aoDraws;
@@ -2089,7 +2090,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
       .depthTarget = captureDepth,
       .cameraUniformBuffer = *cameraBuffer_,
       .drawItems = drawItems,
-      .finalColorState = (overlayList || drawHud) ? ResourceState::ColorAttachmentOutput : ResourceState::TransferSource,
+      .finalColorState = (overlayList || drawUi || drawHud) ? ResourceState::ColorAttachmentOutput : ResourceState::TransferSource,
       .hdrColorTarget = *liveView_.hdrColorTarget,
       .fullscreenTriangleVertexBuffer = renderPipeline_->fullscreenTriangleVertexBuffer(),
       .fullscreenTriangleIndexBuffer = renderPipeline_->fullscreenTriangleIndexBuffer(),
@@ -2123,8 +2124,13 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
   });
   if (overlayList) {
     static_cast<void>(drawViewportOverlayInto(*commandList.value(), *target, sceneEnd,
-                                              drawHud ? ResourceState::ColorAttachmentOutput : ResourceState::TransferSource,
+                                              (drawUi || drawHud) ? ResourceState::ColorAttachmentOutput : ResourceState::TransferSource,
                                               camera.value(), *overlayList, &captureDepth));
+  }
+  if (drawUi) {
+    uiRenderHost_.drawInto(renderPipeline_->renderer(), *device_, *commandList.value(), *target,
+                           ResourceState::ColorAttachmentOutput,
+                           drawHud ? ResourceState::ColorAttachmentOutput : ResourceState::TransferSource);
   }
   if (drawHud) {
     hudHost_.drawInto(renderPipeline_->renderer(), *device_, *commandList.value(), *target,

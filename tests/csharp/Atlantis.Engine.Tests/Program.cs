@@ -173,6 +173,12 @@ internal static class Program
                 case "ui-hud-probe":
                     TestUiDocumentHudProbe();
                     break;
+                case "ui-replay-safe-area":
+                    TestUiReplayAndSafeAreaHeadless();
+                    break;
+                case "live-ui-batches":
+                    TestLiveUiBatches(opts);
+                    break;
                 case "live-hud-audio":
                     TestLiveHudAndAudio(opts);
                     break;
@@ -6767,6 +6773,206 @@ internal static class Program
         finally
         {
             if (File.Exists(tempPath)) File.Delete(tempPath);
+        }
+    }
+
+    private static void TestUiReplayAndSafeAreaHeadless()
+    {
+        // Spec 0238 R3: InputReplay uiEnv round-trip, PlaytestTrace hit-node action logging, and HeadlessUiView.
+        var sceneGuid = AssetGuid.Parse("11111111-2222-3333-4444-555555555555");
+        var uiEnv = new UiReplayEnvironment(2340, 1080, 88f, 0f, 88f, 34f, "zh-CN", 1.0f, "sha-font", "sha-pkg");
+        var replay = new InputReplay(sceneGuid, 1f / 60f, 10, Array.Empty<InputReplayEvent>(), uiEnv);
+        string text = replay.ToJsonLines();
+        InputReplay parsed = InputReplay.Parse(text);
+        if (!parsed.UiEnvironment.HasValue || parsed.UiEnvironment.Value.ViewportWidth != 2340 ||
+            parsed.UiEnvironment.Value.SafeLeft != 88f || parsed.UiEnvironment.Value.Locale != "zh-CN")
+            throw new InvalidOperationException("InputReplay uiEnv round-trip mismatch.");
+
+        var trace = new PlaytestTrace();
+        trace.RecordUiAction("race.pause", "btn_pause", "viewport=2340x1080");
+        if (trace.Entries.Count != 1 || trace.Entries[0].Name != "ui.action:race.pause" ||
+            !trace.Entries[0].Detail.Contains("hit=btn_pause", StringComparison.Ordinal))
+            throw new InvalidOperationException("PlaytestTrace.RecordUiAction did not record hit node.");
+
+        var headless = new HeadlessUiView(2340, 1080, new Atlantis.Ui.Core.Layout.SafeAreaInsets(88f, 0f, 88f, 34f));
+        uint tex = headless.UploadTextureRgba8(2, 2, new byte[16]);
+        if (tex == 0 || !headless.ReleaseTexture(tex))
+            throw new InvalidOperationException("HeadlessUiView texture handle failed.");
+
+        var frame = new Atlantis.Ui.Core.Runtime.UiBatchFrame();
+        frame.Clear(2340, 1080);
+        frame.AddQuad(100, 100, 200, 50, 0, 0, 1, 1, 1, 1, 1, 1, 0, Atlantis.Ui.Core.Runtime.UiBlendMode.AlphaBlend,
+            new Atlantis.Ui.Core.Layout.UiRect(0, 0, 2340, 1080));
+        headless.Submit(frame);
+        if (headless.LastBatchCount != 1 || headless.LastVertexCount != 4)
+            throw new InvalidOperationException("HeadlessUiView did not record batch counts.");
+        Console.WriteLine("PASS engine ui-replay-safe-area");
+    }
+
+    private static void TestLiveUiBatches(Dictionary<string, string> opts)
+    {
+        // Spec 0238 R4: live Vulkan VVL=0 batched UI + offscreen capture pixel parity + safe-area override.
+        string tmpDir = Path.Combine(Path.GetTempPath(), $"atlantis_ui_batches_live_{Environment.ProcessId}_{Guid.NewGuid():N}");
+        string sessionPath = Path.Combine(tmpDir, "session.json");
+        string pngOffPath = Path.Combine(tmpDir, "ui_off.png");
+        string pngOnPath = Path.Combine(tmpDir, "ui_on.png");
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+            using var cap0Ready = new ManualResetEventSlim(false);
+            using var cap0Done = new ManualResetEventSlim(false);
+            using var cap1Ready = new ManualResetEventSlim(false);
+            using var cap1Done = new ManualResetEventSlim(false);
+
+            Task captureTask = Task.Run(() =>
+            {
+                cap0Ready.Wait(cts.Token);
+                SessionInfo session = SessionFile.Read(sessionPath);
+                using RemoteSession remote = RemoteSession.Connect(session);
+                StepResult r0 = remote.Control.Step(new StepRequest(1u, pngOffPath));
+                Assert(r0.IsOk && r0.Report!.Image is not null, $"capture ui_off failed: {r0.Error}");
+                cap0Done.Set();
+
+                cap1Ready.Wait(cts.Token);
+                StepResult r1 = remote.Control.Step(new StepRequest(1u, pngOnPath));
+                Assert(r1.IsOk && r1.Report!.Image is not null, $"capture ui_on failed: {r1.Error}");
+                cap1Done.Set();
+            }, cts.Token);
+
+            var mod = new LiveUiBatchesModule(sessionPath, cap0Ready, cap0Done, cap1Ready, cap1Done);
+            var liveOpts = BuildLiveOptions(opts, "Atlantis Live UI Batches Test", 240);
+            liveOpts.RemotePort = 0;
+            liveOpts.SessionFilePath = sessionPath;
+
+            try
+            {
+                using var err = new StringWriter();
+                int rc = GameHost.Run(mod, liveOpts, err);
+                Assert(rc == GameHost.ExitOk, $"live-ui-batches failed rc={rc}: {err}");
+            }
+            finally
+            {
+                cts.Cancel();
+            }
+
+            captureTask.GetAwaiter().GetResult();
+            Assert(mod.Completed, "live-ui-batches module did not complete all checks.");
+            byte[] offBytes = File.ReadAllBytes(pngOffPath);
+            byte[] onBytes = File.ReadAllBytes(pngOnPath);
+            Assert(offBytes.Length > 100 && onBytes.Length > 100, "captured UI PNGs unexpectedly small.");
+            Assert(!offBytes.AsSpan().SequenceEqual(onBytes), "rendered pixels with batched UI enabled must differ from empty UI.");
+            Console.WriteLine("PASS engine live-ui-batches");
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, recursive: true); } catch { }
+        }
+    }
+
+    private sealed class LiveUiBatchesModule : IGameModule
+    {
+        private readonly string _sessionPath;
+        private readonly ManualResetEventSlim _cap0Ready, _cap0Done, _cap1Ready, _cap1Done;
+        private uint _tex;
+        private int _stage;
+        private Atlantis.Ui.Core.Runtime.UiInstance? _ui;
+        public bool Completed { get; private set; }
+
+        public LiveUiBatchesModule(string sessionPath, ManualResetEventSlim c0r, ManualResetEventSlim c0d,
+                                   ManualResetEventSlim c1r, ManualResetEventSlim c1d)
+        {
+            _sessionPath = sessionPath;
+            _cap0Ready = c0r; _cap0Done = c0d; _cap1Ready = c1r; _cap1Done = c1d;
+        }
+
+        public void OnStart(IGameContext context)
+        {
+            byte[] rgba = new byte[8 * 8 * 4];
+            for (int i = 0; i < 64; ++i) { rgba[i * 4 + 0] = 64; rgba[i * 4 + 1] = 210; rgba[i * 4 + 2] = 250; rgba[i * 4 + 3] = 255; }
+            _tex = context.Ui.UploadTextureRgba8(8, 8, rgba);
+            var doc = new Atlantis.Ui.Core.UiDocument
+            {
+                Id = "live-ui-test",
+                Canvas = new Atlantis.Ui.Core.UiCanvas(1920, 1080, Atlantis.Ui.Core.UiCanvasFit.Contain, true),
+                Root = new Atlantis.Ui.Core.UiNode
+                {
+                    Id = "root",
+                    Type = "Panel",
+                    Children =
+                    {
+                        new Atlantis.Ui.Core.UiNode
+                        {
+                            Id = "card",
+                            Type = "Panel",
+                            Props =
+                            {
+                                ["anchor"] = Atlantis.Ui.Core.UiPropValue.FromString("topLeft"),
+                                ["inset"] = Atlantis.Ui.Core.UiPropValue.FromVec2(32, 32),
+                                ["size"] = Atlantis.Ui.Core.UiPropValue.FromVec2(420, 140),
+                                ["backgroundColor"] = Atlantis.Ui.Core.UiPropValue.FromVec4(0.08, 0.1, 0.14, 0.92),
+                                ["borderColor"] = Atlantis.Ui.Core.UiPropValue.FromVec4(0.2, 0.82, 0.96, 1.0),
+                                ["borderWidth"] = Atlantis.Ui.Core.UiPropValue.FromDouble(3.0),
+                            },
+                            Children =
+                            {
+                                new Atlantis.Ui.Core.UiNode
+                                {
+                                    Id = "bar",
+                                    Type = "ProgressBar",
+                                    Props =
+                                    {
+                                        ["anchor"] = Atlantis.Ui.Core.UiPropValue.FromString("bottomLeft"),
+                                        ["inset"] = Atlantis.Ui.Core.UiPropValue.FromVec2(16, 16),
+                                        ["size"] = Atlantis.Ui.Core.UiPropValue.FromVec2(388, 24),
+                                        ["value"] = Atlantis.Ui.Core.UiPropValue.FromDouble(0.75),
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            };
+            _ui = new Atlantis.Ui.Core.Runtime.UiInstance(doc);
+            context.Ui.SetSafeAreaOverride(new Atlantis.Ui.Core.Layout.SafeAreaInsets(64f, 16f, 64f, 24f));
+            Assert(MathF.Abs(context.Ui.SafeArea.Left - 64f) < 0.01f, "Live SafeArea override mismatch.");
+        }
+
+        public void OnFixedTick(IGameContext context, float fixedDeltaTime) { }
+
+        public void OnUpdate(IGameContext context, float deltaTime)
+        {
+            if (_ui is null) return;
+            if (_stage == 0 && File.Exists(_sessionPath))
+            {
+                context.Ui.Clear();
+                _cap0Ready.Set();
+                _stage = 1;
+            }
+            else if (_stage == 1 && _cap0Done.IsSet)
+            {
+                _ui.AttachViewport(context.Ui.ViewportWidth, context.Ui.ViewportHeight, context.Ui.SafeArea);
+                var frame = _ui.BuildBatches();
+                frame.AddQuad(120f, 120f, 96f, 96f, 0f, 0f, 1f, 1f, 1f, 1f, 1f, 0.9f, _tex,
+                    Atlantis.Ui.Core.Runtime.UiBlendMode.PremultipliedAlpha,
+                    new Atlantis.Ui.Core.Layout.UiRect(0, 0, context.Ui.ViewportWidth, context.Ui.ViewportHeight));
+                context.Ui.Submit(frame);
+                _cap1Ready.Set();
+                _stage = 2;
+            }
+            else if (_stage == 2 && _cap1Done.IsSet)
+            {
+                context.Ui.Clear();
+                context.Ui.SetSafeAreaOverride(null);
+                Completed = true;
+                context.RequestExit();
+            }
+        }
+
+        public void OnShutdown(IGameContext context)
+        {
+            _ui?.Dispose();
+            if (_tex != 0) context.Ui.ReleaseTexture(_tex);
         }
     }
 }

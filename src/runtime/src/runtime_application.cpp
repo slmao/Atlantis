@@ -1086,6 +1086,9 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
       const auto vs = manifest.value().resolveVertexSpirv("editor_ui");
       const auto fs = manifest.value().resolveFragmentSpirv("editor_ui");
       if (vs.has_value() && fs.has_value()) hudHost_.setShaderPaths(vs->string(), fs->string());
+      const auto uiVs = manifest.value().resolveVertexSpirv("ui_batch");
+      const auto uiFs = manifest.value().resolveFragmentSpirv("ui_batch");
+      if (uiVs.has_value() && uiFs.has_value()) uiRenderHost_.setShaderPaths(uiVs->string(), uiFs->string());
     }
   }
 
@@ -1414,7 +1417,10 @@ Result<std::uint64_t, SceneSwitchError> RuntimeApplication::performSceneSwap(
     return [&kept](const auto& entry) { return !kept.contains(entry.first); };
   };
   animationHost_.clear();
-  if (clearHud) hudHost_.setCommands({});
+  if (clearHud) {
+    hudHost_.setCommands({});
+    uiRenderHost_.clearBatches();
+  }
   std::erase_if(meshResourceMap_, unreferenced(meshes));
   std::erase_if(pickGeometry_, unreferenced(meshes));
   std::erase_if(materialDataMap_, unreferenced(materials));
@@ -2339,6 +2345,7 @@ void RuntimeApplication::runFrame() {
       !gameView && viewportOverlay_.has_value()
           ? viewportOverlayDrawList(*viewportOverlay_, currentFormat, filteredViewportDraw())
           : std::nullopt;
+  const bool drawUi = !overlay_ && uiRenderHost_.hasBatches() && uiRenderHost_.prepareForFormat(*device_, currentFormat);
   const bool drawHud = !overlay_ && hudHost_.hasCommands() && hudHost_.prepareForFormat(*device_, currentFormat);
 #ifdef ATLANTIS_OPAQUE_PROBE
   std::optional<renderer::DeferredFrameInput> opaqueProbe;
@@ -2373,7 +2380,7 @@ void RuntimeApplication::runFrame() {
           .deferredOverride = opaqueProbe ? &*opaqueProbe : nullptr,
 #endif
           .finalColorState =
-              (viewportOverlayList || drawHud) ? atlantis::rhi::ResourceState::ColorAttachmentOutput : sceneFinalState,
+              (viewportOverlayList || drawUi || drawHud) ? atlantis::rhi::ResourceState::ColorAttachmentOutput : sceneFinalState,
           .exposureCompensationEv = cameraComponent.exposureCompensationEv,
           .blackSkyBackground = blackSkyBackground_,
 #ifdef ATLANTIS_OPAQUE_PROBE
@@ -2388,8 +2395,13 @@ void RuntimeApplication::runFrame() {
   ATL_PROFILE_VALUE("renderables_culled", sceneEnd.stats.primaryCulled);
   if (viewportOverlayList) {
     static_cast<void>(drawViewportOverlayInto(*commandList, overlay_ ? overlayViewportTarget() : *target, sceneEnd,
-                                              drawHud ? atlantis::rhi::ResourceState::ColorAttachmentOutput : sceneFinalState,
+                                              (drawUi || drawHud) ? atlantis::rhi::ResourceState::ColorAttachmentOutput : sceneFinalState,
                                               extractionResult.value(), *viewportOverlayList));
+  }
+  if (drawUi) {
+    uiRenderHost_.drawInto(renderPipeline_->renderer(), *device_, *commandList, *target,
+                           atlantis::rhi::ResourceState::ColorAttachmentOutput,
+                           drawHud ? atlantis::rhi::ResourceState::ColorAttachmentOutput : sceneFinalState);
   }
   if (drawHud) {
     hudHost_.drawInto(renderPipeline_->renderer(), *device_, *commandList, *target,
@@ -3482,6 +3494,7 @@ RuntimeExitReason RuntimeApplication::shutdown() {
   sampledTextureResourceMap_.clear();
   cameraBuffer_.reset();
   audioHost_.shutdown();
+  uiRenderHost_.releaseGpuResources(device_.get());
   hudHost_.releaseGpuResources();
   animationHost_.clear();
   meshResourceMap_.clear();
@@ -3547,6 +3560,29 @@ std::optional<RuntimeAnimationState> RuntimeApplication::animationState(
 }
 
 void RuntimeApplication::setHudCommands(std::vector<HudCommand> commands) { hudHost_.setCommands(std::move(commands)); }
+
+std::optional<std::uint32_t> RuntimeApplication::registerUiTextureRgba8(std::uint32_t width, std::uint32_t height,
+                                                                        std::span<const std::uint8_t> rgbaPixels,
+                                                                        bool nearestFilter) {
+  return uiRenderHost_.registerTextureRgba8(width, height, rgbaPixels, nearestFilter);
+}
+
+bool RuntimeApplication::releaseUiTexture(std::uint32_t handle) {
+  return uiRenderHost_.releaseTexture(handle, device_.get());
+}
+
+bool RuntimeApplication::submitUiBatches(atlantis::rhi::Extent2D displayExtent,
+                                         std::span<const atlantis::renderer::UiVertex> vertices,
+                                         std::span<const std::uint32_t> indices,
+                                         std::span<const UiSubmittedBatch> batches) {
+  return uiRenderHost_.submitBatches(displayExtent, vertices, indices, batches);
+}
+
+SafeAreaInsets RuntimeApplication::safeAreaInsets() const noexcept { return uiRenderHost_.safeAreaInsets(); }
+
+void RuntimeApplication::setSafeAreaInsetsOverride(std::optional<SafeAreaInsets> insets) noexcept {
+  uiRenderHost_.setSafeAreaInsetsOverride(insets);
+}
 
 std::optional<std::uint32_t> RuntimeApplication::loadAudioWav(const std::string& utf8Path) {
   return audioHost_.loadWavFile(utf8Path);

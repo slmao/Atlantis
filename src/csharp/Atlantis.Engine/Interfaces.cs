@@ -96,6 +96,8 @@ public interface IGameContext
     IEntityCommands Commands { get; }
     IAnimationView Animations { get; }
     IHudView Hud { get; }
+    // Batched 2D UI overlay & safe-area surface alongside legacy IHudView (Spec 0238 R4).
+    IUiView Ui => EmptyUiView.Instance;
     IAudioView Audio { get; }
     ISceneManager Scenes { get; }
     ISaveStore Saves { get; }

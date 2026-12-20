@@ -113,7 +113,7 @@ if(ATLANTIS_CSHARP_ENABLED)
                 "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Ui.Core"
                 "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Ui.Authoring"
     DEPENDS atlantis_csharp_ui_authoring atlantis_csharp_ui_cli)
-  foreach(suite IN ITEMS ui-codec-schema ui-session-concurrency ui-session-atomicity ui-loopback-cli)
+  foreach(suite IN ITEMS ui-codec-schema ui-session-concurrency ui-session-atomicity ui-loopback-cli ui-layout-cjk-input)
     add_test(NAME "csharp: ${suite}"
       COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_ui_tests_DLL}" ${suite}
               --fixtures "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Ui.Tests/Fixtures"
@@ -121,7 +121,7 @@ if(ATLANTIS_CSHARP_ENABLED)
     set_tests_properties("csharp: ${suite}" PROPERTIES LABELS csharp TIMEOUT 120)
   endforeach()
 
-  foreach(suite IN ITEMS fixed-step game-module actions-replay components-physics scene-components scene-physics-headless entity-lifecycle-headless query-scheduler-events behaviour-profiler anim-sm-async-assets playtest-trace-polish touch-lifecycle-headless animation-headless hud-audio-headless ui-hud-probe save-scene-headless)
+  foreach(suite IN ITEMS fixed-step game-module actions-replay components-physics scene-components scene-physics-headless entity-lifecycle-headless query-scheduler-events behaviour-profiler anim-sm-async-assets playtest-trace-polish touch-lifecycle-headless animation-headless hud-audio-headless ui-hud-probe ui-replay-safe-area save-scene-headless)
     add_test(NAME "csharp: engine ${suite}"
       COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" ${suite})
     set_tests_properties("csharp: engine ${suite}" PROPERTIES LABELS csharp TIMEOUT 300)
@@ -154,7 +154,7 @@ if(ATLANTIS_CSHARP_ENABLED)
       DEPENDS atlantis_runtime_capi atlantis_csharp_engine_tests atlantis_asset_cooker atlantis_gltf_importer atlantis_runtime_shaders atlantis_asset_catalog
               ${ATLANTIS_ibl_studio_TARGET}
       COMMENT "Staging atlantis_runtime_capi.dll for Atlantis.Engine.Tests")
-    foreach(suite IN ITEMS live-clean live-exception live-update-exception live-batch-record live-replay-verify live-hud-audio live-save-scene live-entity-lifecycle live-query-scheduler-events live-behaviour-profiler live-playtest-trace-polish live-touch-lifecycle)
+    foreach(suite IN ITEMS live-clean live-exception live-update-exception live-batch-record live-replay-verify live-hud-audio live-ui-batches live-save-scene live-entity-lifecycle live-query-scheduler-events live-behaviour-profiler live-playtest-trace-polish live-touch-lifecycle)
       add_test(NAME "csharp: engine ${suite}"
         COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" ${suite}
                 --catalog "${ATLANTIS_ASSET_CATALOG_PATH}"

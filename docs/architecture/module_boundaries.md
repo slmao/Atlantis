@@ -1545,6 +1545,18 @@ steady state), normalized `[0..1]` virtual touch bindings (`InputActionMap.BindT
 and quarantined C ABI v1.8 bindings (`AndroidRuntimeHostBridge`), paired with the thin
 zero-NuGet `net10.0-android` host library `src/csharp/Atlantis.Android/` (`AtlantisGameActivity`,
 zero P/Invoke/`unsafe`, staged into `<sdk>/sdk/android/AtlantisGameActivity.cs`).
+Since [Spec 0237](../specs/0237-ui-document-schema-and-authoring-foundation.md),
+[Spec 0238](../specs/0238-ui-runtime-layout-cjk-input-and-batched-rendering.md),
+[ADR 0278](../adr/0278-ui-managed-assembly-boundary-and-single-writer-session.md), and
+[ADR 0279](../adr/0279-ui-afont-baking-rendergraph-batching-and-capi-v1-9.md),
+two zero-NuGet managed UI assemblies sit beside `Atlantis.Engine`: `Atlantis.Ui.Core`
+(runtime-safe `atlantis.ui/1` codec, widget catalog, `.afont` CJK metrics/layout, safe-area
+`Free`/`Stack`/`ClipRect` layout, `UiInstance`, reusable-buffer `0 B/frame` batching, and
+multi-touch/focus input routing) and `Atlantis.Ui.Authoring` (editor/CLI-only single-writer
+`UiAuthoringSession`, locks/scope, forward-revision undo, and loopback `atlantis.ui_authoring/1`
+client/server, plus `Atlantis.Ui.Cli`). `Atlantis.Engine` references `Atlantis.Ui.Core` only
+(enforced by `check_csharp_rules.cmake` and SDK staging), exposes `IGameContext.Ui` (`IUiView`),
+extends `InputReplay`/`PlaytestTrace` additively, and targets C ABI v1.9 (`ExpectedAbiMinor = 9u`).
 
 ---
 
@@ -2216,6 +2228,14 @@ on both Windows (`atlantis_runtime_capi.dll`) and Android `arm64-v8a`
 (`libatlantis_runtime_capi.so`, alongside unchanged `atlantis_runtime_android`) and bumps
 additively to v1.8 (`1.8.0`) with touch, lifecycle, and Android `ANativeWindow` surface
 attach/resize/detach exports.
+Since [Spec 0238](../specs/0238-ui-runtime-layout-cjk-input-and-batched-rendering.md) and
+[ADR 0279](../adr/0279-ui-afont-baking-rendergraph-batching-and-capi-v1-9.md),
+`Renderer` adds `drawUiBatches` (`AttachmentLoad::Load`, `AlphaBlend` + `PremultipliedAlpha`,
+8-slot `ui_batch.slang`), `Atlantis::RuntimeHost` adds generational `UiRenderHost` (`ui_render_host.h/.cpp`,
+zero-cost empty skip, wired in `runFrame()` and `frame_capture.cpp` alongside untouched `HudHost`),
+and `atlantis_runtime_capi` bumps additively to v1.9 (`1.9.0`) with `atlantis_rt_get_safe_area_insets`,
+`atlantis_rt_set_safe_area_insets_override`, `atlantis_rt_ui_upload_texture_rgba8`,
+`atlantis_rt_ui_release_texture`, and `atlantis_rt_ui_submit_batches`.
 
 ---
 
@@ -2332,3 +2352,8 @@ and optional `sdk_manifest.json` `"android"` staging (`ATLANTIS_ANDROID_CAPI_SO`
 `templates/blank_csharp/` upgrades `GameModule` onto `SystemGameModule` with Phase 02
 trace markers, additive default virtual touch bindings, and launcher flags. `atlantis.exe`
 (`src/cli/`) stays strictly unchanged as the `atlantis.remote/1` machine client.
+Since [Spec 0238](../specs/0238-ui-runtime-layout-cjk-input-and-batched-rendering.md) and
+[ADR 0279](../adr/0279-ui-afont-baking-rendergraph-batching-and-capi-v1-9.md),
+Tools also owns offline `atlantis_font_baker` (`src/tools/font_baker/`, linking existing `Stb::Stb`
+only) baking deterministic `.afont` JSON metrics + RGBA8 PNG atlases (`--charset-file`, `--size`,
+`--padding`, `--atlas-size`).

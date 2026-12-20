@@ -23,6 +23,11 @@ int atlantis_capi_c11_check_abi_header(void) {
   if (offsetof(AtlantisTouchPoint, struct_size) != 0u) return 40;
   if (sizeof(AtlantisTouchPoint) != 32u) return 41;
   if (offsetof(AtlantisTouchSnapshot, struct_size) != 0u) return 42;
+  if (offsetof(AtlantisSafeAreaInsets, struct_size) != 0u) return 50;
+  if (sizeof(AtlantisSafeAreaInsets) != 20u) return 51;
+  if (sizeof(AtlantisUiVertex) != 32u) return 52;
+  if (sizeof(AtlantisUiBatchCommand) != 32u) return 53;
+  if (offsetof(AtlantisUiBatchSubmission, struct_size) != 0u) return 54;
   /* Reference v1.1-v1.8 function pointers for C11 linkage verification. */
   if (&atlantis_rt_get_entity_transforms == NULL) return 7;
   if (&atlantis_rt_set_entity_transforms == NULL) return 8;
@@ -56,5 +61,10 @@ int atlantis_capi_c11_check_abi_header(void) {
   if (&atlantis_rt_android_attach_surface == NULL) return 47;
   if (&atlantis_rt_android_surface_changed == NULL) return 48;
   if (&atlantis_rt_android_detach_surface == NULL) return 49;
+  if (&atlantis_rt_ui_upload_texture_rgba8 == NULL) return 55;
+  if (&atlantis_rt_ui_release_texture == NULL) return 56;
+  if (&atlantis_rt_ui_submit_batches == NULL) return 57;
+  if (&atlantis_rt_get_safe_area_insets == NULL) return 58;
+  if (&atlantis_rt_set_safe_area_insets_override == NULL) return 59;
   return 0;
 }

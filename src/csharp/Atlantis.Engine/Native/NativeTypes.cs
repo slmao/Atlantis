@@ -253,3 +253,47 @@ internal enum NativeLifecycleFlags : uint
     Paused = 1u << 0,
     SurfaceReady = 1u << 1,
 }
+
+// Blittable batched UI and safe-area C ABI v1.9 layouts (Spec 0238 R4).
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeSafeAreaInsets
+{
+    public uint StructSize;
+    public float Left;
+    public float Top;
+    public float Right;
+    public float Bottom;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeUiVertex
+{
+    public float X, Y, U, V, R, G, B, A;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeUiBatchCommand
+{
+    public uint FirstIndex;
+    public uint IndexCount;
+    public uint TextureHandle;
+    public uint BlendMode;
+    public int ClipX;
+    public int ClipY;
+    public uint ClipWidth;
+    public uint ClipHeight;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativeUiBatchSubmission
+{
+    public uint StructSize;
+    public uint DisplayWidth;
+    public uint DisplayHeight;
+    public uint VertexCount;
+    public NativeUiVertex* Vertices;
+    public uint IndexCount;
+    public uint BatchCount;
+    public uint* Indices;
+    public NativeUiBatchCommand* Batches;
+}

@@ -10,7 +10,7 @@ internal static unsafe partial class NativeMethods
 {
     internal const string LibraryName = "atlantis_runtime_capi";
     internal const uint ExpectedAbiMajor = 1u;
-    internal const uint ExpectedAbiMinor = 8u;
+    internal const uint ExpectedAbiMinor = 9u;
 
     private static readonly object s_resolverLock = new();
     private static bool s_resolverRegistered;
@@ -238,4 +238,22 @@ internal static unsafe partial class NativeMethods
 
     [LibraryImport(LibraryName)]
     internal static partial int atlantis_rt_android_detach_surface();
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_ui_upload_texture_rgba8(nint runtime, uint width, uint height,
+                                                                    byte* rgbaPixels, uint byteCount, uint filter,
+                                                                    out uint outHandle);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_ui_release_texture(nint runtime, uint handle);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_ui_submit_batches(nint runtime, NativeUiBatchSubmission* submission);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_get_safe_area_insets(nint runtime, ref NativeSafeAreaInsets outInsets);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_set_safe_area_insets_override(nint runtime, byte enabled,
+                                                                          NativeSafeAreaInsets* insets);
 }

@@ -19,6 +19,7 @@ add_library(atlantis_runtime_host STATIC
   src/animation_host.cpp
   src/async_asset_loader.cpp
   src/hud_host.cpp
+  src/ui_render_host.cpp
   src/audio_host.cpp
   src/runtime_application.cpp
   # Plan 0055 P5, P6, P8 (ADR-0106 D3, D5): the RuntimeControl implementation

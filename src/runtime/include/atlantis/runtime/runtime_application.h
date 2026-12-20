@@ -34,6 +34,7 @@
 #include <atlantis/runtime/audio_host.h>
 #include <atlantis/runtime/bootstrap_config.h>
 #include <atlantis/runtime/hud_host.h>
+#include <atlantis/runtime/ui_render_host.h>
 #include <atlantis/runtime/environment_realization.h>
 #include <atlantis/runtime/exit_reason.h>
 #include <atlantis/runtime/frame_overlay.h>
@@ -448,6 +449,17 @@ class RuntimeApplication {
 
   // 2D HUD overlay and Windows SFX/BGM audio controls (Spec 0213 R1-R2).
   void setHudCommands(std::vector<HudCommand> commands);
+  // 8-slot batched 2D UI overlay & safe-area controls (Spec 0238 R4).
+  [[nodiscard]] std::optional<std::uint32_t> registerUiTextureRgba8(std::uint32_t width, std::uint32_t height,
+                                                                    std::span<const std::uint8_t> rgbaPixels,
+                                                                    bool nearestFilter = false);
+  [[nodiscard]] bool releaseUiTexture(std::uint32_t handle);
+  [[nodiscard]] bool submitUiBatches(atlantis::rhi::Extent2D displayExtent,
+                                     std::span<const atlantis::renderer::UiVertex> vertices,
+                                     std::span<const std::uint32_t> indices,
+                                     std::span<const UiSubmittedBatch> batches);
+  [[nodiscard]] SafeAreaInsets safeAreaInsets() const noexcept;
+  void setSafeAreaInsetsOverride(std::optional<SafeAreaInsets> insets) noexcept;
   [[nodiscard]] std::optional<std::uint32_t> loadAudioWav(const std::string& utf8Path);
   [[nodiscard]] bool unloadAudioClip(std::uint32_t clipId);
   [[nodiscard]] bool playAudioSfx(std::uint32_t clipId, float volume, float pitch);
@@ -640,6 +652,7 @@ class RuntimeApplication {
   std::unordered_map<atlantis::asset_system::AssetId, atlantis::renderer::Mesh> meshResourceMap_;
   AnimationHost animationHost_;
   HudHost hudHost_;
+  UiRenderHost uiRenderHost_;
   AudioHost audioHost_;
   std::unique_ptr<atlantis::rhi::Buffer> cameraBuffer_;
 

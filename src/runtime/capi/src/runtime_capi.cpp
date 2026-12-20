@@ -1742,4 +1742,127 @@ int32_t atlantis_rt_android_detach_surface(void) {
 #endif
 }
 
+int32_t atlantis_rt_ui_upload_texture_rgba8(AtlantisRuntime* rt, uint32_t width, uint32_t height,
+                                            const uint8_t* rgba_pixels, uint32_t byte_count, uint32_t filter,
+                                            uint32_t* out_handle) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (rgba_pixels == nullptr || out_handle == nullptr || byte_count == 0u)
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "invalid UI texture upload argument");
+    if (filter != ATLANTIS_UI_FILTER_LINEAR && filter != ATLANTIS_UI_FILTER_NEAREST)
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "invalid UI texture filter");
+    const auto handle = rt->app->registerUiTextureRgba8(
+        width, height, std::span<const std::uint8_t>(rgba_pixels, byte_count), filter == ATLANTIS_UI_FILTER_NEAREST);
+    if (!handle.has_value())
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "UI texture registration failed (bounds or capacity)");
+    *out_handle = *handle;
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_ui_upload_texture_rgba8");
+  }
+}
+
+int32_t atlantis_rt_ui_release_texture(AtlantisRuntime* rt, uint32_t handle) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (handle == 0u || !rt->app->releaseUiTexture(handle))
+      return failWith(ATLANTIS_RESULT_NOT_FOUND, "invalid or already released UI texture handle");
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_ui_release_texture");
+  }
+}
+
+int32_t atlantis_rt_ui_submit_batches(AtlantisRuntime* rt, const AtlantisUiBatchSubmission* submission) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (submission == nullptr) {
+      static_cast<void>(rt->app->submitUiBatches({0u, 0u}, {}, {}, {}));
+      return ATLANTIS_RESULT_OK;
+    }
+    if (submission->struct_size != sizeof(AtlantisUiBatchSubmission))
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "AtlantisUiBatchSubmission struct_size mismatch");
+    if (submission->batch_count == 0u) {
+      static_cast<void>(rt->app->submitUiBatches({submission->display_width, submission->display_height}, {}, {}, {}));
+      return ATLANTIS_RESULT_OK;
+    }
+    if (submission->vertices == nullptr || submission->indices == nullptr || submission->batches == nullptr)
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "null UI batch buffer pointer");
+
+    static_assert(sizeof(AtlantisUiVertex) == sizeof(atlantis::renderer::UiVertex));
+    static_assert(offsetof(AtlantisUiVertex, a) == offsetof(atlantis::renderer::UiVertex, a));
+    const auto* verts = reinterpret_cast<const atlantis::renderer::UiVertex*>(submission->vertices);
+    std::vector<atlantis::runtime::UiSubmittedBatch> batches;
+    batches.reserve(submission->batch_count);
+    for (uint32_t i = 0; i < submission->batch_count; ++i) {
+      const AtlantisUiBatchCommand& src = submission->batches[i];
+      if (src.blend_mode != ATLANTIS_UI_BLEND_ALPHA && src.blend_mode != ATLANTIS_UI_BLEND_PREMULTIPLIED)
+        return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "invalid UI batch blend mode");
+      batches.push_back(atlantis::runtime::UiSubmittedBatch{
+          .firstIndex = src.first_index,
+          .indexCount = src.index_count,
+          .textureHandle = src.texture_handle,
+          .blendMode = src.blend_mode == ATLANTIS_UI_BLEND_PREMULTIPLIED
+                           ? atlantis::renderer::UiBatchBlendMode::PremultipliedAlpha
+                           : atlantis::renderer::UiBatchBlendMode::AlphaBlend,
+          .clipX = src.clip_x,
+          .clipY = src.clip_y,
+          .clipWidth = src.clip_width,
+          .clipHeight = src.clip_height,
+      });
+    }
+    if (!rt->app->submitUiBatches(
+            {submission->display_width, submission->display_height},
+            std::span<const atlantis::renderer::UiVertex>(verts, submission->vertex_count),
+            std::span<const std::uint32_t>(submission->indices, submission->index_count), batches)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "invalid UI batch geometry, indices, or texture handle");
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_ui_submit_batches");
+  }
+}
+
+int32_t atlantis_rt_get_safe_area_insets(const AtlantisRuntime* rt, AtlantisSafeAreaInsets* out_insets) {
+  clearLastError();
+  if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+  if (out_insets == nullptr || out_insets->struct_size != sizeof(AtlantisSafeAreaInsets))
+    return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "out_insets null or struct_size mismatch");
+  const atlantis::runtime::SafeAreaInsets s = rt->app->safeAreaInsets();
+  out_insets->left = s.left;
+  out_insets->top = s.top;
+  out_insets->right = s.right;
+  out_insets->bottom = s.bottom;
+  return ATLANTIS_RESULT_OK;
+}
+
+int32_t atlantis_rt_set_safe_area_insets_override(AtlantisRuntime* rt, uint8_t enabled,
+                                                  const AtlantisSafeAreaInsets* insets) {
+  clearLastError();
+  if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+  if (enabled == 0u) {
+    rt->app->setSafeAreaInsetsOverride(std::nullopt);
+    return ATLANTIS_RESULT_OK;
+  }
+  if (insets == nullptr || insets->struct_size != sizeof(AtlantisSafeAreaInsets))
+    return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "insets null or struct_size mismatch");
+  if (!std::isfinite(insets->left) || !std::isfinite(insets->top) || !std::isfinite(insets->right) ||
+      !std::isfinite(insets->bottom) || insets->left < 0.0f || insets->top < 0.0f || insets->right < 0.0f ||
+      insets->bottom < 0.0f) {
+    return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "safe area insets must be finite and >= 0");
+  }
+  rt->app->setSafeAreaInsetsOverride(
+      atlantis::runtime::SafeAreaInsets{insets->left, insets->top, insets->right, insets->bottom});
+  return ATLANTIS_RESULT_OK;
+}
+
 }  // extern "C"

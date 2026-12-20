@@ -359,6 +359,13 @@ atlantis_declare_base_shader(
 )
 
 atlantis_declare_base_shader(
+  ID ui_batch NAME ui_batch SUBDIR ui_batch
+  SOURCE "${_atlantis_shader_src_root}/ui_batch/ui_batch.slang"
+  UNIFORM_STAGES none SAMPLER_COUNT 8 VERTEX_PUSH_BYTES 16 FRAGMENT_PUSH_BYTES 16
+  GROUPS core runtime android
+)
+
+atlantis_declare_base_shader(
   ID viewport_overlay NAME viewport_overlay SUBDIR viewport_overlay
   SOURCE "${_atlantis_shader_src_root}/viewport_overlay/viewport_overlay.slang"
   UNIFORM_STAGES vertex SAMPLER_COUNT 0 VERTEX_PUSH_BYTES 16
@@ -955,7 +962,7 @@ foreach(_legacy_name IN ITEMS
   output_transform_shadow_grade output_transform_look_lut
   sky shadow_cast
   bloom_downsample bloom_upsample bloom_composite
-  editor_ui viewport_overlay selection_mask selection_outline
+  editor_ui ui_batch viewport_overlay selection_mask selection_outline
 )
   set(ATLANTIS_${_legacy_name}_SHADER_OUTPUT_DIR "${ATLANTIS_${_legacy_name}_SHADER_OUTPUT_DIR}" PARENT_SCOPE)
 endforeach()

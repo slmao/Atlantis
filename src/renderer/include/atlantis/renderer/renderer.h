@@ -418,6 +418,11 @@ class Renderer {
                       atlantis::rhi::ResourceState incomingState, atlantis::rhi::ResourceState finalState,
                       const UiDrawList& list, const HudOverlayResources& resources);
 
+  // Spec 0238 R4 / ADR 0279: renders 8-slot batched 2D UI groups via AttachmentLoad::Load RenderGraph pass(es).
+  void drawUiBatches(atlantis::rhi::CommandList& commandList, atlantis::rhi::RenderTarget& target,
+                     atlantis::rhi::ResourceState incomingState, atlantis::rhi::ResourceState finalState,
+                     const UiBatchDrawList& list, const UiBatchPassResources& resources);
+
   // Plan 0066 P3 (ADR-0132 D3, ADR-0133 D5; defined in viewport_overlay.cpp):
   // records the Viewport overlay's RenderGraph passes after drawFrame()'s --
   // the selection outline, then the depth-tested primitives against `depth`

@@ -32,6 +32,9 @@ internal static class Program
                 case "ui-loopback-cli":
                     LoopbackAndCliTests.Run(fixturesDir, cliDll);
                     break;
+                case "ui-layout-cjk-input":
+                    LayoutCjkInputTests.Run();
+                    break;
                 default:
                     Console.Error.WriteLine($"Unknown suite '{suite}'.");
                     return 2;

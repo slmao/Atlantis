@@ -23,6 +23,7 @@ if(WIN32 AND NOT ANDROID AND ATLANTIS_CSHARP_ENABLED)
 
   set(_atlantis_dist_root "${CMAKE_BINARY_DIR}/dist/atlantis-sdk-win-x64")
   set(_atlantis_gameplay_dll "${ATLANTIS_CSHARP_GAMEPLAY_DLL}")
+  set(_atlantis_ui_core_dll "${ATLANTIS_CSHARP_UI_CORE_DLL}")
   set(_atlantis_engine_dll "${ATLANTIS_CSHARP_ENGINE_DLL}")
   set(_atlantis_generators_dll "${ATLANTIS_CSHARP_ENGINE_GENERATORS_DLL}")
   set(_atlantis_components_cli_dll "${ATLANTIS_CSHARP_COMPONENTS_CLI_DLL}")
@@ -39,6 +40,7 @@ if(WIN32 AND NOT ANDROID AND ATLANTIS_CSHARP_ENABLED)
     atlantis_project
     atlantis_runtime_shaders
     atlantis_csharp_gameplay
+    atlantis_csharp_ui_core
     atlantis_csharp_engine
     atlantis_csharp_engine_generators
     atlantis_csharp_components_cli
@@ -71,6 +73,7 @@ if(WIN32 AND NOT ANDROID AND ATLANTIS_CSHARP_ENABLED)
       "-DDEFAULT_ENV=${ATLANTIS_ibl_studio_ARTIFACT_PATH}"
       "-DDEFAULT_ENV_META=${ATLANTIS_ibl_studio_METADATA_PATH}"
       "-DGAMEPLAY_DLL=${_atlantis_gameplay_dll}"
+      "-DUI_CORE_DLL=${_atlantis_ui_core_dll}"
       "-DENGINE_DLL=${_atlantis_engine_dll}"
       "-DGENERATORS_DLL=${_atlantis_generators_dll}"
       "-DCOMPONENTS_CLI_DLL=${_atlantis_components_cli_dll}"
