@@ -534,7 +534,8 @@ bool SceneRenderPipeline::prepareDeferredLive(SceneRenderView& view, const ViewE
     ao = view.deferredAoDraws.depthMode;
   }
   const bool wantsDof = effects.depthOfField.active;
-  const bool wantsGi = effects.screenSpaceDiffuseGi;
+  const bool wantsProbeWorld = effects.diffuseGiMode == DiffuseGiMode::ProbeWorld;
+  const bool wantsGi = (effects.screenSpaceDiffuseGi && !wantsProbeWorld) || wantsProbeWorld;
   const DeferredKey key{extent,
                         sceneGeneration,
                         blend,
@@ -544,6 +545,7 @@ bool SceneRenderPipeline::prepareDeferredLive(SceneRenderView& view, const ViewE
                         effects.temporalAntialiasing,
                         wantsDof,
                         wantsGi,
+                        effects.diffuseGiMode,
                         refusal};
   const bool stateChanged = view.deferredKey != key;
   if (!stateChanged && !materialsAdded && (view.deferredLive.resolve ? !missingMaterial : true)) {
@@ -626,7 +628,18 @@ bool SceneRenderPipeline::prepareDeferredLive(SceneRenderView& view, const ViewE
       ATLANTIS_LOG_INFO("Deferred DoF preparation dof_bytes={} peak_bytes={} reason={}", room - budget.maxBytes,
                         preparationPeak, refusal.empty() ? "ready" : refusal);
     }
-    if (refusal.empty() && wantsGi) {
+    if (refusal.empty() && wantsProbeWorld) {
+      view.depthTexture.reset();
+      view.deferredFallbackDepthBytes = 0;
+      const auto room = sharedBytes < kDeferredExtendedPeakBudget ? (kDeferredExtendedPeakBudget - sharedBytes) : 0ULL;
+      const WorldProbeGridConfig defaultCfg{};
+      if (candidate.probeWorld.prepare(*device_, shaders_, extent, defaultCfg, ao != DeferredAoDepth::None, room)) {
+        preparationPeak = std::max(preparationPeak, sharedBytes + candidate.probeWorld.bytes);
+      }
+      ATLANTIS_LOG_INFO("Deferred ProbeWorld GI preparation gi_bytes={} peak_bytes={} reason={}",
+                        candidate.probeWorld.bytes, preparationPeak,
+                        candidate.probeWorld.refusal.empty() ? "ready" : candidate.probeWorld.refusal);
+    } else if (refusal.empty() && wantsGi) {
       if (supportsDeferredGi(items)) {
         view.depthTexture.reset();
         view.deferredFallbackDepthBytes = 0;
@@ -685,7 +698,7 @@ bool SceneRenderPipeline::prepareDeferredLive(SceneRenderView& view, const ViewE
         }
       }
       if (refusal.empty()) {
-        const auto grossBytes = sharedBytes + candidateDof.colorBytes + candidate.gi.bytes;
+        const auto grossBytes = sharedBytes + candidateDof.colorBytes + candidate.gi.bytes + candidate.probeWorld.bytes;
         view.deferredLiveBytes = grossBytes - std::min(view.ordinaryDepthBytes, candidate.depthBytes);
         ATLANTIS_LOG_INFO(
             "Deferred live allocations gross_bytes={} peak_bytes={} ordinary_depth_bytes={} sampled_depth_bytes={} "

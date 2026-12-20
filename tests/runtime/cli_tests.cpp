@@ -1155,3 +1155,28 @@ TEST_CASE("parseCommandLine(): Spec 0203 --shader-manifest and --default-environ
   requireError(parse({"--gate", "--shader-manifest", "m.json"}),
                "--shader-manifest and --default-environment require scene or benchmark mode");
 }
+
+TEST_CASE("parseCommandLine(): Spec 0260 --diffuse-gi mode selection and validation", "[runtime][cli]") {
+  const auto whitelist = makeFixtureWhitelist();
+  const auto parse = [&](std::initializer_list<std::string_view> args) {
+    FakeArgv fa{args};
+    return parseCommandLine(fa.argc(), fa.argv(), whitelist);
+  };
+
+  CHECK_FALSE(parse({}).diffuseGiMode.has_value());
+
+  const auto legacy = parse({"--render-path", "deferred", "--diffuse-gi", "legacy"});
+  REQUIRE(legacy.outcome == CommandLineOutcome::RunScene);
+  CHECK(legacy.diffuseGiMode == std::optional<atlantis::runtime::DiffuseGiMode>{atlantis::runtime::DiffuseGiMode::Legacy});
+
+  const auto probeWorld = parse({"--render-path", "deferred", "--diffuse-gi", "probe-world"});
+  REQUIRE(probeWorld.outcome == CommandLineOutcome::RunScene);
+  CHECK(probeWorld.diffuseGiMode ==
+        std::optional<atlantis::runtime::DiffuseGiMode>{atlantis::runtime::DiffuseGiMode::ProbeWorld});
+
+  requireError(parse({"--diffuse-gi"}), "--diffuse-gi requires legacy or probe-world");
+  requireError(parse({"--diffuse-gi", "unknown"}), "unrecognized --diffuse-gi value: unknown");
+  requireError(parse({"--diffuse-gi", "legacy", "--diffuse-gi", "probe-world"}), "--diffuse-gi supplied more than once");
+  requireError(parse({"--gate", "--diffuse-gi", "probe-world"}), "--diffuse-gi requires scene or benchmark mode");
+  requireError(parse({"--help", "--diffuse-gi", "probe-world"}), "--diffuse-gi requires scene or benchmark mode");
+}

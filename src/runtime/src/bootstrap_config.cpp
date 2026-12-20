@@ -219,6 +219,12 @@ void populateShaderArtifactTable(const BootstrapConfig& config, renderer::Render
       shaderSet.artifacts.emplace(entry.id, renderer::ShaderArtifactPaths{*vSpv, *fSpv});
     }
   }
+  shaderSet.computeArtifacts.reserve(manifest.computeEntries.size());
+  for (const auto& entry : manifest.computeEntries) {
+    if (const auto cSpv = manifest.resolveComputeSpirv(entry.id)) {
+      shaderSet.computeArtifacts.emplace(entry.id, *cSpv);
+    }
+  }
 }
 
 }  // namespace detail

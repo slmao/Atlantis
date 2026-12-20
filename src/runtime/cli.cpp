@@ -21,7 +21,7 @@ constexpr std::string_view kUsageText =
     "                        [--shader-manifest <path>] [scene options above]\n"
     "       atlantis_runtime --list-scenes\n"
     "       atlantis_runtime --help\n"
-    "       scene and benchmark modes accept --render-path forward|deferred\n"
+    "       scene and benchmark modes accept --render-path forward|deferred [--diffuse-gi legacy|probe-world]\n"
     "       atlantis_runtime --benchmark <scene> [--warmup <n>] [--frames <n>] [--resolution <W>x<H>]\n"
     "                        [--variant <v>] [--json] [--output <path>] [--baseline <path>] [--series]\n"
     "                        [--gpu-timing=on|off] [--warmup-seconds <s>] [--pin-process on|off]\n"
@@ -136,6 +136,7 @@ CommandLineResult parseCommandLine(int argc, char** argv, std::span<const SceneW
   bool allowPrefabRegistration = false;
   bool projectAssets = false;
   std::optional<RenderPath> renderPath;
+  std::optional<DiffuseGiMode> diffuseGiMode;
   // Spec 0059 / ADR-0117 D1: --benchmark and its options.
   int benchmarkCount = 0, warmupCount = 0, framesCount = 0, resolutionCount = 0, variantCount = 0;
   int jsonCount = 0, outputCount = 0, baselineCount = 0, seriesCount = 0, gpuTimingCount = 0;
@@ -237,6 +238,13 @@ CommandLineResult parseCommandLine(int argc, char** argv, std::span<const SceneW
       if (path == "forward") renderPath = RenderPath::Forward;
       else if (path == "deferred") renderPath = RenderPath::Deferred;
       else return makeError(std::string("unrecognized --render-path value: ").append(path));
+    } else if (arg == "--diffuse-gi") {
+      if (diffuseGiMode) return makeError("--diffuse-gi supplied more than once");
+      if (i + 1 >= argc) return makeError("--diffuse-gi requires legacy or probe-world");
+      const std::string_view mode = argv[++i];
+      if (mode == "legacy") diffuseGiMode = DiffuseGiMode::Legacy;
+      else if (mode == "probe-world") diffuseGiMode = DiffuseGiMode::ProbeWorld;
+      else return makeError(std::string("unrecognized --diffuse-gi value: ").append(mode));
     } else if (arg == "--benchmark") {
       if (++benchmarkCount > 1) return makeError("--benchmark supplied more than once");
       if (i + 1 >= argc) return makeError("--benchmark requires a scene name");
@@ -418,6 +426,8 @@ CommandLineResult parseCommandLine(int argc, char** argv, std::span<const SceneW
   if (assetGeneration && !assetBuildProfile) return makeError("--asset-generation requires --asset-build-profile");
   if (renderPath && (gateCount || canaryCount || helpCount || listScenesCount))
     return makeError("--render-path requires scene or benchmark mode");
+  if (diffuseGiMode && (gateCount || canaryCount || helpCount || listScenesCount))
+    return makeError("--diffuse-gi requires scene or benchmark mode");
   if (assetBuildProfile && (benchmarkCount || gateCount || canaryCount || helpCount || listScenesCount))
     return makeError("--asset-build-profile is only available when running a scene");
   if (allowSceneSaveAs && (benchmarkCount || gateCount || canaryCount || helpCount || listScenesCount))
@@ -645,6 +655,7 @@ CommandLineResult parseCommandLine(int argc, char** argv, std::span<const SceneW
     CommandLineResult result;
     result.outcome = CommandLineOutcome::RunScene;
     result.renderPath = renderPath;
+    result.diffuseGiMode = diffuseGiMode;
     result.shaderManifestPath = std::move(shaderManifestPath);
     result.defaultEnvironmentPath = std::move(defaultEnvironmentPath);
     result.defaultEnvironmentMetaPath = std::move(defaultEnvironmentMetaPath);
@@ -712,6 +723,7 @@ CommandLineResult parseCommandLine(int argc, char** argv, std::span<const SceneW
   CommandLineResult result;
   result.outcome = CommandLineOutcome::RunScene;
   result.renderPath = renderPath;
+  result.diffuseGiMode = diffuseGiMode;
   result.selectedScene = selectedScene;
   result.catalogPath = std::move(catalogPath);
   result.sceneGuid = sceneGuid;

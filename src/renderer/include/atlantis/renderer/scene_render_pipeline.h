@@ -2,6 +2,7 @@
 
 #include <atlantis/renderer/bloom.h>
 #include <atlantis/renderer/deferred_frame.h>
+#include <atlantis/renderer/diffuse_gi.h>
 #include <atlantis/renderer/draw_item.h>
 #include <atlantis/renderer/environment_lighting.h>
 #include <atlantis/renderer/material.h>
@@ -66,6 +67,7 @@ struct ShaderArtifactPaths {
 };
 
 using ShaderArtifactTable = std::unordered_map<std::string, ShaderArtifactPaths>;
+using ComputeArtifactTable = std::unordered_map<std::string, std::filesystem::path>;
 
 struct RenderPipelineShaderSet {
   ShaderPairBlob minimalMesh;
@@ -103,6 +105,8 @@ struct RenderPipelineShaderSet {
 
   // Logical-ID -> SPIR-V artifact table populated from ShaderManifest (Spec 0197 / ADR 0238).
   ShaderArtifactTable artifacts;
+  // Logical-ID -> .comp.spv path populated from ShaderManifest::computeEntries (Spec 0260 / ADR 0297).
+  ComputeArtifactTable computeArtifacts;
 
   // Legacy path fields retained for test compatibility when artifacts is not populated.
   std::filesystem::path localShadowShaderDirectory;
@@ -113,6 +117,11 @@ struct RenderPipelineShaderSet {
 
   [[nodiscard]] const ShaderArtifactPaths* findArtifact(std::string_view id) const noexcept {
     if (const auto it = artifacts.find(std::string(id)); it != artifacts.end()) return &it->second;
+    return nullptr;
+  }
+
+  [[nodiscard]] const std::filesystem::path* findComputeArtifact(std::string_view id) const noexcept {
+    if (const auto it = computeArtifacts.find(std::string(id)); it != computeArtifacts.end()) return &it->second;
     return nullptr;
   }
 
@@ -172,6 +181,7 @@ struct ViewEffectsSettings {
   ViewAmbientOcclusionSettings ambientOcclusionParams{};
   bool temporalAntialiasing = false;
   bool screenSpaceDiffuseGi = false;
+  DiffuseGiMode diffuseGiMode = DiffuseGiMode::Legacy;
   ViewDepthOfFieldSettings depthOfField{};
   float lookLutStrength = 0.0f;
   const rhi::SampledTexture* lookLutTexture = nullptr;
@@ -331,11 +341,13 @@ struct DeferredTargets {
   std::unique_ptr<rhi::Sampler> sampler;
   AmbientOcclusionResources ao;
   DeferredGiResources gi;
+  ProbeWorldGiResources probeWorld;
   std::uint64_t imageBytes = 0;
   std::uint64_t depthBytes = 0;
 
   void retire() {
     ao.retire();
+    probeWorld.retire();
     *this = {};
   }
 };
@@ -350,6 +362,7 @@ struct DeferredKey {
   bool temporal = false;
   bool dof = false;
   bool gi = false;
+  DiffuseGiMode giMode = DiffuseGiMode::Legacy;
   std::string_view refusal;
   bool operator==(const DeferredKey&) const = default;
 };
@@ -616,6 +629,8 @@ struct PreparedLiveView {
   DeferredFrameConstants deferredConstants{};
   DeferredDiffuseGiConstants deferredGiConstants{};
   bool deferredHasGi = false;
+  WorldProbeComposePush probeWorldComposePush{};
+  bool deferredHasProbeWorldGi = false;
   std::optional<std::array<float, 16>> primaryFrustumClip;
 };
 

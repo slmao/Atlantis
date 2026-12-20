@@ -1,6 +1,7 @@
 #include <atlantis/profile.h>
 #include <atlantis/renderer/bloom.h>
 #include <atlantis/renderer/renderer.h>
+#include <atlantis/renderer/diffuse_gi.h>
 
 #include "deferred_frame_detail.h"
 
@@ -1204,7 +1205,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     const auto aoDepth = ao.depth ? builder.declareResource("ao_camera_depth") : depthResource;
     const auto aoHalf = builder.declareResource("ao_half_visibility");
     const auto aoVisibility = builder.declareResource("ao_visibility");
-    if (opaqueProbe && opaqueProbe->diffuseGi) deferredGiVisibility = aoVisibility;
+    if (opaqueProbe && (opaqueProbe->diffuseGi || opaqueProbe->probeWorldGi)) deferredGiVisibility = aoVisibility;
     if (ao.depth) {
       const auto prepass = builder.declarePass("ao_camera_depth");
       builder.writes(prepass, aoDepth, rhi::ResourceState::DepthAttachmentReadWrite);
@@ -1675,7 +1676,85 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     sharedTemporalPrevious = builder.declareResource("taa_history_previous");
   }
   const auto deferredGiResourceBase = bloomResourceBase;
-  if (opaqueProbe && opaqueProbe->diffuseGi) {
+  if (opaqueProbe && opaqueProbe->probeWorldGi) {
+    ATLANTIS_CHECK_MSG(opaqueProbe->diffuseGi == nullptr, "Deferred SSGI and ProbeWorld GI are mutually exclusive");
+    const auto& pw = *opaqueProbe->probeWorldGi;
+    const bool runRotate = pw.romaRotatePipeline != nullptr && pw.rotatePush.axisMask != 0U;
+    std::optional<render_graph::ResourceHandle> bomRes;
+    if (runRotate) bomRes = builder.declareResource("probe_world_bom");
+    const auto romaRes = builder.declareResource("probe_world_roma");
+    const auto prevProbeRes = builder.declareResource("probe_world_slots_prev");
+    const auto currProbeRes = builder.declareResource("probe_world_slots_curr");
+    const auto composeTarget = builder.declareResource("probe_world_composition");
+
+    if (runRotate) {
+      const auto rotPass = builder.declarePass("roma_rotate");
+      builder.reads(rotPass, *bomRes, rhi::ResourceState::ComputeShaderRead);
+      builder.writes(rotPass, romaRes, rhi::ResourceState::ComputeShaderWrite);
+      builder.setExecute(rotPass, [&pw](rhi::CommandList& cmd) {
+        cmd.bindComputePipeline(*pw.romaRotatePipeline);
+        cmd.bindComputeStorageBuffer(0, pw.bomBuffer);
+        cmd.bindComputeStorageBuffer(1, pw.axisBuffer);
+        cmd.bindComputeStorageBuffer(2, pw.romaBuffer);
+        cmd.pushComputeConstant(&pw.rotatePush, sizeof(pw.rotatePush));
+        const std::uint32_t gx = (pw.rotatePush.resolution + 7U) / 8U;
+        cmd.dispatch(gx, gx, 16U * pw.rotatePush.wordsPerColumn);
+      });
+    }
+
+    const auto updPass = builder.declarePass("world_probe_update");
+    builder.reads(updPass, romaRes, rhi::ResourceState::ComputeShaderRead);
+    builder.reads(updPass, prevProbeRes, rhi::ResourceState::ComputeShaderRead);
+    builder.writes(updPass, currProbeRes, rhi::ResourceState::ComputeShaderWrite);
+    builder.setExecute(updPass, [&pw](rhi::CommandList& cmd) {
+      cmd.bindComputePipeline(pw.worldProbeUpdatePipeline);
+      cmd.bindComputeStorageBuffer(0, pw.paramsBuffer);
+      cmd.bindComputeStorageBuffer(1, pw.axisBuffer);
+      cmd.bindComputeStorageBuffer(2, pw.romaBuffer);
+      cmd.bindComputeStorageBuffer(3, pw.surfaceRectBuffer);
+      cmd.bindComputeStorageBuffer(4, pw.surfaceAtlasBuffer);
+      cmd.bindComputeStorageBuffer(5, pw.prevProbeBuffer);
+      cmd.bindComputeStorageBuffer(6, pw.currProbeBuffer);
+      cmd.dispatch(pw.probeSlotCount, 1U, 1U);
+    });
+
+    const auto cmpPass = builder.declarePass("world_probe_compose");
+    builder.reads(cmpPass, depthResource, rhi::ResourceState::ShaderRead);
+    builder.reads(cmpPass, hdrResource, rhi::ResourceState::ShaderRead);
+    builder.reads(cmpPass, deferredRecords[0], rhi::ResourceState::ShaderRead);
+    builder.reads(cmpPass, deferredRecords[1], rhi::ResourceState::ShaderRead);
+    builder.reads(cmpPass, deferredRecords[2], rhi::ResourceState::ShaderRead);
+    if (deferredGiVisibility) builder.reads(cmpPass, *deferredGiVisibility, rhi::ResourceState::ShaderRead);
+    builder.reads(cmpPass, currProbeRes, rhi::ResourceState::FragmentStorageRead);
+    builder.writes(cmpPass, composeTarget, rhi::ResourceState::ColorAttachmentOutput);
+    builder.setExecute(cmpPass, [&, opaqueProbe, ambientOcclusion, environmentLighting](rhi::CommandList& cmd) {
+      const auto& input = *opaqueProbe->probeWorldGi;
+      auto& sampler = opaqueProbe->recordSampler;
+      cmd.bindPipeline(input.compositionPipeline);
+      cmd.bindUniformBuffer(cameraUniformBuffer);
+      cmd.bindVertexBuffer(fullscreenTriangleVertexBuffer);
+      cmd.bindIndexBuffer(fullscreenTriangleIndexBuffer);
+      cmd.bindDepthTexture(1, depthTarget, sampler);
+      cmd.bindTexture(2, hdrColorTarget, sampler);
+      cmd.bindTexture(3, *opaqueProbe->records[1], sampler);
+      cmd.bindTexture(4, *opaqueProbe->records[2], sampler);
+      cmd.bindTexture(5, *opaqueProbe->records[0], sampler);
+      std::uint32_t next = 6;
+      if (ambientOcclusion) cmd.bindTexture(next++, ambientOcclusion->visibility, sampler);
+      if (environmentLighting) {
+        cmd.bindTexture(next, environmentLighting->dfgLut, environmentLighting->dfgSampler);
+      } else {
+        cmd.bindTexture(next, *opaqueProbe->records[0], sampler);
+      }
+      cmd.bindFragmentStorageBuffer(rhi::kFragmentStorageBufferBaseBinding, input.paramsBuffer);
+      cmd.bindFragmentStorageBuffer(rhi::kFragmentStorageBufferBaseBinding + 1U, input.currProbeBuffer);
+      cmd.pushConstant(&input.composePush, sizeof(input.composePush));
+      cmd.drawIndexed(3);
+    });
+    postResource = composeTarget;
+    postColor = &pw.composition;
+    bloomResourceBase += runRotate ? 5U : 4U;
+  } else if (opaqueProbe && opaqueProbe->diffuseGi) {
     const auto& gi = *opaqueProbe->diffuseGi;
     const auto traceTarget = builder.declareResource("deferred_ssgi_half_radiance");
     const auto composeTarget = builder.declareResource("deferred_ssgi_composition");
@@ -2095,7 +2174,31 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
                         .hdrColorTarget = temporal->previous, .incomingState = rhi::ResourceState::ShaderRead,
                         .finalState = std::nullopt});
   }
-  if (opaqueProbe && opaqueProbe->diffuseGi) {
+  if (opaqueProbe && opaqueProbe->probeWorldGi) {
+    const auto& pw = *opaqueProbe->probeWorldGi;
+    std::size_t idx = deferredGiResourceBase;
+    if (pw.romaRotatePipeline != nullptr && pw.rotatePush.axisMask != 0U) {
+      bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                          .incomingState = pw.bomIncoming,
+                          .finalState = std::nullopt,
+                          .buffer = &pw.bomBuffer});
+    }
+    bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                        .incomingState = pw.romaIncoming,
+                        .finalState = rhi::ResourceState::ComputeShaderRead,
+                        .buffer = &pw.romaBuffer});
+    bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                        .incomingState = pw.prevProbeIncoming,
+                        .finalState = std::nullopt,
+                        .buffer = &pw.prevProbeBuffer});
+    bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                        .incomingState = pw.currProbeIncoming,
+                        .finalState = rhi::ResourceState::ComputeShaderRead,
+                        .buffer = &pw.currProbeBuffer});
+    bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                        .hdrColorTarget = &pw.composition,
+                        .finalState = std::nullopt});
+  } else if (opaqueProbe && opaqueProbe->diffuseGi) {
     const auto& gi = *opaqueProbe->diffuseGi;
     bindings.push_back({.resource = compileResult.value().resourceAt(deferredGiResourceBase),
                         .hdrColorTarget = &gi.trace, .incomingState = gi.traceIncoming,

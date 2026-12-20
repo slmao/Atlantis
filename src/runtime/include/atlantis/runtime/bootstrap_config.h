@@ -4,6 +4,7 @@
 
 #include <atlantis/asset_system/asset_guid.h>
 #include <atlantis/renderer/deferred_frame.h>
+#include <atlantis/renderer/diffuse_gi.h>
 #include <atlantis/result.h>
 #include <atlantis/rhi/types.h>
 #include <atlantis/runtime/init_error.h>
@@ -26,6 +27,7 @@ namespace atlantis::runtime {
 // parsing, no config file, no environment variable is read by
 // Atlantis::RuntimeHost.
 using RenderPath = atlantis::renderer::RenderPath;
+using DiffuseGiMode = atlantis::renderer::DiffuseGiMode;
 
 struct BootstrapConfig {
   // Spec 0197 / ADR 0238 D3: single portable shader_manifest.json path.
@@ -33,6 +35,7 @@ struct BootstrapConfig {
   // (filling any unset legacy per-path fields below and populating SceneRenderPipeline's artifact table).
   std::string shaderManifestPath;
   std::optional<RenderPath> renderPath;
+  DiffuseGiMode diffuseGiMode = DiffuseGiMode::Legacy;
   std::string deferredShaderDirectory;
 #ifdef ATLANTIS_OPAQUE_PROBE
   bool probeDeferred = false;

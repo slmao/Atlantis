@@ -91,6 +91,7 @@ add_executable(atlantis_vulkan_backend_gpu_tests
   instancing_gpu_tests.cpp
   skinning_gpu_tests.cpp
   compute_pipeline_gpu_tests.cpp
+  roma_world_probe_gpu_tests.cpp
 )
 
 target_include_directories(atlantis_vulkan_backend_gpu_tests
@@ -108,6 +109,7 @@ target_link_libraries(atlantis_vulkan_backend_gpu_tests
     Atlantis::Renderer
     Atlantis::ShaderSystem
     Atlantis::ShaderSystemRhiIntegration
+    atlantis_cornell_gi_oracle
     # Plan 0059 M4: debug_utils_gpu_tests.cpp includes the private vulkan_device.h.
     Vulkan::Vulkan
     Catch2::Catch2WithMain
@@ -234,7 +236,16 @@ atlantis_add_slang_compute_shader(
   OUTPUT_DIR ${CMAKE_BINARY_DIR}/shaders/compute_fixture
   COMPUTE_BINDINGS "0:sampler,1:sampler,2:rw_ssbo"
 )
-add_dependencies(atlantis_vulkan_backend_gpu_tests compute_frag_ssbo_read_shaders compute_sample_images_shaders)
+atlantis_add_slang_compute_shader(
+  NAME hdr_linear_readback SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/hdr_linear_readback.comp.slang
+  COMPUTE_ENTRY computeMain
+  OUTPUT_DIR ${CMAKE_BINARY_DIR}/shaders/compute_fixture
+  COMPUTE_BINDINGS "0:sampler,1:rw_ssbo"
+  COMPUTE_PUSH_BYTES 8
+)
+add_dependencies(atlantis_vulkan_backend_gpu_tests compute_frag_ssbo_read_shaders compute_sample_images_shaders
+  hdr_linear_readback_shaders diffuse_gi_roma_rotate_shaders diffuse_gi_world_probe_update_shaders
+  deferred_world_probe_compose_shaders deferred_world_probe_compose_ao_shaders)
 
 target_compile_definitions(atlantis_vulkan_backend_gpu_tests PRIVATE
   ATLANTIS_THREE_COLOR_SHADER_DIR="${CMAKE_BINARY_DIR}/shaders/three_color_fixture"
