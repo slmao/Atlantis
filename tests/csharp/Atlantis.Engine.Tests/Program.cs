@@ -7214,6 +7214,32 @@ internal static class Program
                     context.Ui.Submit(fM85);
                 }
 
+                // Spec 0264 (UI-M8.6): render active multi-select + floating drag ghost + valid drop highlight on real Vulkan (VVL=0).
+                var m86Doc = Atlantis.Ui.Core.UiDocumentCodec.Parse("""
+                {
+                  "schema":"atlantis.ui/1","id":"live-m86",
+                  "canvas":{"reference":[1280,720],"fit":"contain","respectSafeArea":false},
+                  "root":{"id":"root","type":"Panel","props":{"anchor":"stretch","backgroundColor":[0.06,0.07,0.10,1]},"children":[
+                    {"id":"bag","type":"Grid","props":{"anchor":"topLeft","inset":[24,24],"size":[480,320],"columns":3,"cellSize":[140,72],"dataSource":"inv.items","selectionMode":"multiple","draggable":true,"dragPayloadType":"item"}},
+                    {"id":"slot","type":"Button","props":{"anchor":"topLeft","inset":[560,24],"size":[200,88],"label":"Equip","dropAcceptTypes":["item"]},"events":{"drop":{"action":"eq.drop"}}}
+                  ]}
+                }
+                """).Document!;
+                using (var m86Ui = new Atlantis.Ui.Core.Runtime.UiInstance(m86Doc, data: m81Data))
+                {
+                    m86Ui.AttachViewport(context.Ui.ViewportWidth, context.Ui.ViewportHeight, context.Ui.SafeArea);
+                    m86Ui.UpdateLayout();
+                    m86Ui.SetSelectedKeys("bag", new[] { "k0", "k1" });
+                    var cell0 = m86Ui.GetVirtualCollection("bag")!.FindVisibleItemByKey("k0")!;
+                    var slotNode = m86Ui.FindNode("slot")!;
+                    m86Ui.ProcessInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(cell0.ScreenRect.X + 20f, cell0.ScreenRect.Y + 20f, true, true), 1);
+                    m86Ui.ProcessInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(slotNode.ScreenRect.X + 40f, slotNode.ScreenRect.Y + 30f, true, true), 2);
+                    Assert(m86Ui.DragState.IsActive && m86Ui.DragState.IsHoverTargetValid, "M8.6 live drag ghost must be active over valid slot");
+                    var fM86 = m86Ui.BuildBatches();
+                    Assert(fM86.VertexCount > 0, "M8.6 live Vulkan drag-ghost frame must emit vertices");
+                    context.Ui.Submit(fM86);
+                }
+
                 context.Ui.Clear();
                 context.Ui.SetSafeAreaOverride(null);
                 Completed = true;
@@ -7534,7 +7560,62 @@ internal static class Program
             Assert(m85Alloc == 0, $"Spec 0262 M8.5: 600 frames of multi-keyframe AdvanceAnimations + BuildBatches allocated {m85Alloc} B (expected 0 B).");
         }
 
+        // Spec 0264 (UI-M8.6): steady-state drag movement + gamepad focus + UiInputAdapter.Capture + BuildBatches allocates 0 B across 600 frames!
+        string m86Dir = Path.Combine(repo, "tests", "csharp", "Atlantis.Ui.Tests", "Fixtures", "m86_complex_input");
+        if (Directory.Exists(m86Dir))
+        {
+            var (m86Cat, _) = Atlantis.Ui.Core.Bindings.UiProjectCatalog.LoadFromDirectory(m86Dir);
+            var m86Doc = Atlantis.Ui.Core.UiDocumentCodec.Parse(File.ReadAllText(Path.Combine(m86Dir, "complex_input_m86.ui.json"))).Document!;
+            var m86Data = new Atlantis.Ui.Core.Bindings.UiDataContext();
+            var m86Items = new List<Atlantis.Ui.Core.Bindings.UiCollectionItem>(200);
+            for (int i = 0; i < 200; ++i) m86Items.Add(new($"inv_{i:D4}", $"Sword #{i}"));
+            m86Data.SetItems("inventory.items", m86Items);
+            using var m86Inst = new Atlantis.Ui.Core.Runtime.UiInstance(m86Doc, catalog: m86Cat, data: m86Data);
+            m86Inst.AttachViewport(1280, 720);
+            m86Inst.UpdateLayout();
+            var m86Cell = m86Inst.GetVirtualCollection("bagGrid")!.FindVisibleItemByKey("inv_0000")!;
+            var m86Slot = m86Inst.FindNode("equipWeaponSlot")!;
+            float bx = m86Cell.ScreenRect.X + 20f, by = m86Cell.ScreenRect.Y + 20f;
+            float sx = m86Slot.ScreenRect.X + 40f, sy = m86Slot.ScreenRect.Y + 30f;
+            m86Inst.ProcessInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(bx, by, true, true), 1);
+            m86Inst.ProcessInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(sx, sy, true, true), 2);
+            Assert(m86Inst.DragState.IsActive, "Spec 0264 M8.6: drag must be active for zero-alloc loop");
+            var m86Adapter = new UiInputAdapter();
+            var m86InputState = new ZeroAllocInputStateStub();
+            var m86Gp = new Atlantis.Ui.Core.Runtime.UiGamepadState(DeviceName: "ZeroAlloc-Pad");
+            for (int w = 0; w < 60; ++w)
+            {
+                _ = m86Adapter.Capture(m86InputState, gamepad: m86Gp, deltaTimeSeconds: 1f / 60f);
+                m86Inst.ProcessInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(sx + (w & 1), sy, true, true), (ulong)(10 + w));
+                m86Inst.BuildBatches();
+            }
+            long beforeM86 = GC.GetAllocatedBytesForCurrentThread();
+            for (int rep = 0; rep < 600; ++rep)
+            {
+                _ = m86Adapter.Capture(m86InputState, gamepad: m86Gp, deltaTimeSeconds: 1f / 60f);
+                m86Inst.ProcessInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(sx + (rep & 1), sy, true, true), (ulong)(100 + rep));
+                m86Inst.BuildBatches();
+            }
+            long m86Alloc = GC.GetAllocatedBytesForCurrentThread() - beforeM86;
+            Assert(m86Alloc == 0, $"Spec 0264 M8.6: 600 frames of steady-state drag + UiInputAdapter + BuildBatches allocated {m86Alloc} B (expected 0 B).");
+        }
+
         Console.WriteLine("Atlantis.Engine.Tests [ui-m7-runtime]: PASS");
+    }
+
+    private sealed class ZeroAllocInputStateStub : IInputState
+    {
+        public bool IsKeyDown(KeyCode key) => false;
+        public bool WasKeyPressed(KeyCode key) => false;
+        public bool WasKeyReleased(KeyCode key) => false;
+        public System.Numerics.Vector2 PointerPosition => System.Numerics.Vector2.Zero;
+        public System.Numerics.Vector2 PointerDelta => System.Numerics.Vector2.Zero;
+        public System.Numerics.Vector2 WheelDelta => System.Numerics.Vector2.Zero;
+        public bool IsPointerDown(PointerButton button) => false;
+        public bool IsWindowFocused => true;
+        public int TouchCount => 0;
+        public ReadOnlySpan<TouchPoint> Touches => ReadOnlySpan<TouchPoint>.Empty;
+        public System.Numerics.Vector2 TouchViewportSize => new(1280f, 720f);
     }
 
     private sealed class CountingMockUiView : IUiView

@@ -135,6 +135,18 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
     public string? ActivePreviewAnimation { get; private set; }
     public float PreviewAnimationTime { get; private set; }
     public float PreviewAnimationDuration { get; private set; }
+    public UiInputDeviceKind PreviewInputDevice => _previewInstance?.ActiveInputDevice ?? UiInputDeviceKind.MouseKeyboard;
+    public string PreviewInputDeviceName => _previewInstance?.LastInputDeviceName ?? "MouseKeyboard";
+    public UiDragState PreviewDragState => _previewInstance?.DragState ?? default;
+
+    // Switches active input device on the live preview instance for Editor device-parity verification (Spec 0264 R5).
+    public void SetPreviewInputDevice(UiInputDeviceKind device, string? deviceName = null)
+    {
+        if (_previewInstance is null) return;
+        _previewInstance.SetActiveInputDevice(device, deviceName);
+        _lastGoodBatches = _previewInstance.BuildBatches();
+        NotifyChanged();
+    }
 
     // Test hook allowing deterministic simulation of a failing preview evaluation while retaining LastGoodBatches.
     public Func<UiDocument, string?>? PreviewValidatorOverride { get; set; }

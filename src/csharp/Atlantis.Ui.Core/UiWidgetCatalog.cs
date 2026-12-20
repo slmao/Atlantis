@@ -80,6 +80,8 @@ public sealed class UiWidgetCatalog
     private static readonly string[] ProgressDirValues = { "leftToRight", "rightToLeft", "bottomToTop", "topToBottom" };
     private static readonly string[] LayerValues = { "base", "window", "popup", "modal", "tooltip" };
     private static readonly string[] PlacementValues = { "manual", "top", "bottom", "left", "right", "topStart", "topEnd", "bottomStart", "bottomEnd", "center" };
+    private static readonly string[] SelectionModeValues = { "single", "multiple", "none" };
+    private static readonly string[] TouchArbitrationValues = { "auto", "scrollFirst", "dragFirst" };
     private static readonly HashSet<string> StackControlledProps = new(StringComparer.Ordinal) { "anchor", "inset" };
     private static readonly HashSet<string> EmptySet = new(StringComparer.Ordinal);
 
@@ -304,6 +306,16 @@ public sealed class UiWidgetCatalog
         Add(new("borderColor", UiPropKind.Vec4, UiPropValue.FromVec4(0, 0, 0, 0)));
         Add(new("borderWidth", UiPropKind.Double, UiPropValue.FromDouble(0), Min: 0));
         Add(new("styleToken", UiPropKind.String, UiPropValue.FromString(string.Empty)));
+        // Spec 0264 (UI-M8.6): opt-in drag-and-drop and explicit 2D focus-navigation properties.
+        Add(new("draggable", UiPropKind.Bool, UiPropValue.FromBool(false)));
+        Add(new("dragPayloadType", UiPropKind.String, UiPropValue.FromString(string.Empty)));
+        Add(new("dropAcceptTypes", UiPropKind.StringList, UiPropValue.FromStringList(Array.Empty<string>())));
+        Add(new("dragThreshold", UiPropKind.Double, UiPropValue.FromDouble(8), Min: 0));
+        Add(new("dragPreviewNode", UiPropKind.String, UiPropValue.FromString(string.Empty)));
+        Add(new("navUp", UiPropKind.String, UiPropValue.FromString(string.Empty)));
+        Add(new("navDown", UiPropKind.String, UiPropValue.FromString(string.Empty)));
+        Add(new("navLeft", UiPropKind.String, UiPropValue.FromString(string.Empty)));
+        Add(new("navRight", UiPropKind.String, UiPropValue.FromString(string.Empty)));
         return p;
     }
 
@@ -313,7 +325,7 @@ public sealed class UiWidgetCatalog
 
         var panel = BaseProps();
         panel["padding"] = new("padding", UiPropKind.Vec4, UiPropValue.FromVec4(0, 0, 0, 0));
-        cat._widgets["Panel"] = new("Panel", true, panel, new HashSet<string>(StringComparer.Ordinal) { "click", "hover" }, EmptySet);
+        cat._widgets["Panel"] = new("Panel", true, panel, new HashSet<string>(StringComparer.Ordinal) { "click", "hover", "dragStart", "dragCancel", "drop" }, EmptySet);
 
         var stack = BaseProps();
         stack["direction"] = new("direction", UiPropKind.String, UiPropValue.FromString("vertical"), AllowedEnums: DirectionValues);
@@ -327,6 +339,7 @@ public sealed class UiWidgetCatalog
         scroll["scrollX"] = new("scrollX", UiPropKind.Bool, UiPropValue.FromBool(false));
         scroll["scrollY"] = new("scrollY", UiPropKind.Bool, UiPropValue.FromBool(true));
         scroll["padding"] = new("padding", UiPropKind.Vec4, UiPropValue.FromVec4(0, 0, 0, 0));
+        scroll["touchScrollArbitration"] = new("touchScrollArbitration", UiPropKind.String, UiPropValue.FromString("auto"), AllowedEnums: TouchArbitrationValues);
         cat._widgets["ScrollView"] = new("ScrollView", true, scroll, EmptySet, EmptySet);
 
         var text = BaseProps();
@@ -358,7 +371,7 @@ public sealed class UiWidgetCatalog
         button["pressedColor"] = new("pressedColor", UiPropKind.Vec4, UiPropValue.FromVec4(0.15, 0.20, 0.28, 1));
         button["disabledColor"] = new("disabledColor", UiPropKind.Vec4, UiPropValue.FromVec4(0.2, 0.2, 0.2, 0.6));
         button["disabled"] = new("disabled", UiPropKind.Bool, UiPropValue.FromBool(false));
-        cat._widgets["Button"] = new("Button", true, button, new HashSet<string>(StringComparer.Ordinal) { "click", "focus", "blur" }, EmptySet);
+        cat._widgets["Button"] = new("Button", true, button, new HashSet<string>(StringComparer.Ordinal) { "click", "focus", "blur", "dragStart", "dragCancel", "drop" }, EmptySet);
 
         var progress = BaseProps();
         progress["value"] = new("value", UiPropKind.Double, UiPropValue.FromDouble(0), Min: 0, Max: 1);
@@ -429,7 +442,9 @@ public sealed class UiWidgetCatalog
         list["itemTemplate"] = new("itemTemplate", UiPropKind.String, UiPropValue.FromString(string.Empty));
         list["dataSource"] = new("dataSource", UiPropKind.String, UiPropValue.FromString(string.Empty));
         list["selectedKey"] = new("selectedKey", UiPropKind.String, UiPropValue.FromString(string.Empty));
-        cat._widgets["List"] = new("List", true, list, new HashSet<string>(StringComparer.Ordinal) { "select", "click" }, StackControlledProps);
+        list["selectionMode"] = new("selectionMode", UiPropKind.String, UiPropValue.FromString("single"), AllowedEnums: SelectionModeValues);
+        list["touchScrollArbitration"] = new("touchScrollArbitration", UiPropKind.String, UiPropValue.FromString("auto"), AllowedEnums: TouchArbitrationValues);
+        cat._widgets["List"] = new("List", true, list, new HashSet<string>(StringComparer.Ordinal) { "select", "click", "dragStart", "dragCancel", "drop" }, StackControlledProps);
 
         var grid = BaseProps(defaultClip: true);
         grid["columns"] = new("columns", UiPropKind.Int, UiPropValue.FromInt(4), Min: 1);
@@ -443,7 +458,9 @@ public sealed class UiWidgetCatalog
         grid["itemTemplate"] = new("itemTemplate", UiPropKind.String, UiPropValue.FromString(string.Empty));
         grid["dataSource"] = new("dataSource", UiPropKind.String, UiPropValue.FromString(string.Empty));
         grid["selectedKey"] = new("selectedKey", UiPropKind.String, UiPropValue.FromString(string.Empty));
-        cat._widgets["Grid"] = new("Grid", true, grid, new HashSet<string>(StringComparer.Ordinal) { "select", "click" }, StackControlledProps);
+        grid["selectionMode"] = new("selectionMode", UiPropKind.String, UiPropValue.FromString("single"), AllowedEnums: SelectionModeValues);
+        grid["touchScrollArbitration"] = new("touchScrollArbitration", UiPropKind.String, UiPropValue.FromString("auto"), AllowedEnums: TouchArbitrationValues);
+        cat._widgets["Grid"] = new("Grid", true, grid, new HashSet<string>(StringComparer.Ordinal) { "select", "click", "dragStart", "dragCancel", "drop" }, StackControlledProps);
 
         // Spec 0260 (UI-M8.4): overlay widgets (Window, Popup, Modal, Tooltip) with z-layering & focus scoping.
         var window = BaseProps();
@@ -460,7 +477,7 @@ public sealed class UiWidgetCatalog
         window["layer"] = new("layer", UiPropKind.String, UiPropValue.FromString("window"), AllowedEnums: LayerValues);
         window["focusScope"] = new("focusScope", UiPropKind.Bool, UiPropValue.FromBool(false));
         window["blockBehind"] = new("blockBehind", UiPropKind.Bool, UiPropValue.FromBool(true));
-        cat._widgets["Window"] = new("Window", true, window, new HashSet<string>(StringComparer.Ordinal) { "open", "close", "cancel", "focus", "blur", "click" }, EmptySet);
+        cat._widgets["Window"] = new("Window", true, window, new HashSet<string>(StringComparer.Ordinal) { "open", "close", "cancel", "focus", "blur", "click", "dragStart", "dragCancel", "drop" }, EmptySet);
 
         var popup = BaseProps();
         popup["open"] = new("open", UiPropKind.Bool, UiPropValue.FromBool(true));

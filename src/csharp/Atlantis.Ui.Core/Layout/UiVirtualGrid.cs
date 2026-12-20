@@ -26,6 +26,8 @@ public sealed class UiVirtualGrid
     private readonly bool _stretchSingleColumn;
     private readonly string _rowWidgetType;
     private readonly string? _selectAction;
+    private readonly UiSelectionMode _selectionMode;
+    private readonly List<string> _selectedKeys = new(8);
     private float _lastLayoutCellWidth = -1f;
     private UiRuntimeNode[] _pool = Array.Empty<UiRuntimeNode>();
     private IReadOnlyList<UiCollectionItem> _items = Array.Empty<UiCollectionItem>();
@@ -35,6 +37,7 @@ public sealed class UiVirtualGrid
     private int _focusedIndex = -1;
     private string? _focusedItemKey;
     private string? _selectedItemKey;
+    private string? _selectionAnchorKey;
 
     public UiVirtualGrid(UiInstance instance, UiRuntimeNode container, UiFontRegistry fonts)
     {
@@ -70,14 +73,26 @@ public sealed class UiVirtualGrid
             ? selEv.Action
             : (container.Source.Events.TryGetValue("click", out UiEventAction? clkEv) ? clkEv.Action : null);
         string initKey = UiLayoutEngine.GetString(container, "selectedKey", string.Empty);
-        _selectedItemKey = string.IsNullOrEmpty(initKey) ? null : initKey;
+        _selectionMode = UiLayoutEngine.ParseSelectionMode(UiLayoutEngine.GetString(container, "selectionMode", "single"));
+        _selectedItemKey = _selectionMode == UiSelectionMode.None || string.IsNullOrEmpty(initKey) ? null : initKey;
+        _selectionAnchorKey = _selectedItemKey;
         _container.SelectedItemKey = _selectedItemKey;
+        _container.SelectedItemKeys.Clear();
+        if (_selectedItemKey is not null)
+        {
+            _selectedKeys.Add(_selectedItemKey);
+            _container.SelectedItemKeys.Add(_selectedItemKey);
+        }
 
         _container.IsVirtualManaged = true;
         _container.OnScrollOffsetChanged = SetScrollOffset;
         _container.OnVirtualLayoutSync = () => SyncVisibleWindow(forceRebind: false, captureRouterFocus: true);
         _container.OnCollectionItemsChanged = SetItems;
         _container.OnSelectedKeyChanged = SetSelectedKey;
+        _container.OnSelectedKeysChanged = SetSelectedKeys;
+        _container.OnVirtualSelectionGesture = ApplySelectionGesture;
+        _container.OnVirtualNavigateDelta = NavigateDelta;
+        _container.OnVirtualContainsKey = ContainsLiveKey;
         _container.Children.Clear();
 
         EnsurePoolForViewport();
@@ -95,6 +110,31 @@ public sealed class UiVirtualGrid
     public int FocusedIndex => _focusedIndex;
     public string? FocusedItemKey => _focusedItemKey;
     public string? SelectedItemKey => _selectedItemKey;
+    public UiSelectionMode SelectionMode => _selectionMode;
+    public IReadOnlyList<string> SelectedItemKeys => _selectedKeys;
+    public string? SelectionAnchorKey => _selectionAnchorKey;
+
+    public bool IsKeySelected(string? itemKey)
+    {
+        if (string.IsNullOrEmpty(itemKey)) return false;
+        for (int i = 0; i < _selectedKeys.Count; ++i)
+            if (string.Equals(_selectedKeys[i], itemKey, StringComparison.Ordinal)) return true;
+        return false;
+    }
+
+    public bool ContainsLiveKey(string itemKey)
+    {
+        int idx = FindItemIndexByKey(itemKey);
+        return idx >= 0 && !_items[idx].Disabled;
+    }
+
+    internal bool TryGetItemSnapshot(string itemKey, out UiCollectionItem? item)
+    {
+        int idx = FindItemIndexByKey(itemKey);
+        if (idx >= 0) { item = _items[idx]; return true; }
+        item = null;
+        return false;
+    }
 
     public void SetItems(IReadOnlyList<UiCollectionItem> items)
     {
@@ -127,23 +167,158 @@ public sealed class UiVirtualGrid
             ClearPoolFocus();
         }
 
-        if (_selectedItemKey is not null && FindItemIndexByKey(_selectedItemKey) < 0)
+        // Reconcile business-key single/multi-selection after filtering or data replacement (Spec 0264 R2).
+        if (_selectedKeys.Count > 0)
         {
-            // Keep SelectedItemKey metadata intact if app wants to restore later, or clear cell highlight automatically on rebind.
+            for (int i = _selectedKeys.Count - 1; i >= 0; --i)
+            {
+                if (FindItemIndexByKey(_selectedKeys[i]) < 0)
+                    _selectedKeys.RemoveAt(i);
+            }
+            if (_selectedItemKey is not null && FindItemIndexByKey(_selectedItemKey) < 0)
+                _selectedItemKey = _selectedKeys.Count > 0 ? _selectedKeys[^1] : null;
+            if (_selectionAnchorKey is not null && FindItemIndexByKey(_selectionAnchorKey) < 0)
+                _selectionAnchorKey = _selectedItemKey;
+            SyncSelectedKeysToContainer();
+        }
+        else if (_selectedItemKey is not null && FindItemIndexByKey(_selectedItemKey) < 0)
+        {
+            _selectedItemKey = null;
+            _selectionAnchorKey = null;
+            SyncSelectedKeysToContainer();
         }
 
+        _instance.NotifyCollectionItemsChanged(_container.Id);
         SyncVisibleWindow(forceRebind: true, captureRouterFocus: !clearedFocus);
     }
 
     public void SetSelectedKey(string? itemKey)
     {
+        if (_selectionMode == UiSelectionMode.None) return;
         string? norm = string.IsNullOrEmpty(itemKey) ? null : itemKey;
-        if (string.Equals(_selectedItemKey, norm, StringComparison.Ordinal)) return;
+        if (string.Equals(_selectedItemKey, norm, StringComparison.Ordinal) &&
+            ((norm is null && _selectedKeys.Count == 0) || (norm is not null && _selectedKeys.Count == 1 && string.Equals(_selectedKeys[0], norm, StringComparison.Ordinal))))
+            return;
+        _selectedKeys.Clear();
+        if (norm is not null) _selectedKeys.Add(norm);
         _selectedItemKey = norm;
-        _container.SelectedItemKey = norm;
-        for (int i = 0; i < _pool.Length; ++i)
-            _pool[i].IsSelected = _pool[i].IsVisible && norm is not null && string.Equals(_pool[i].RuntimeItemKey, norm, StringComparison.Ordinal);
+        _selectionAnchorKey = norm;
+        SyncSelectedKeysToContainer();
+        RefreshPoolSelectionFlags();
         _instance.NotifyExternalVisualChange();
+    }
+
+    public void SetSelectedKeys(IReadOnlyList<string>? itemKeys)
+    {
+        if (_selectionMode == UiSelectionMode.None) return;
+        _selectedKeys.Clear();
+        if (itemKeys is not null)
+        {
+            int limit = _selectionMode == UiSelectionMode.Single ? 1 : itemKeys.Count;
+            for (int i = 0; i < itemKeys.Count && _selectedKeys.Count < limit; ++i)
+            {
+                string k = itemKeys[i];
+                if (!string.IsNullOrEmpty(k) && !IsKeySelected(k))
+                    _selectedKeys.Add(k);
+            }
+        }
+        _selectedItemKey = _selectedKeys.Count > 0 ? _selectedKeys[^1] : null;
+        _selectionAnchorKey = _selectedKeys.Count > 0 ? _selectedKeys[0] : null;
+        SyncSelectedKeysToContainer();
+        RefreshPoolSelectionFlags();
+        _instance.NotifyExternalVisualChange();
+    }
+
+    // Applies plain, Ctrl-toggle, or Shift-range selection strictly by business ItemKey (Spec 0264 R2).
+    public bool ApplySelectionGesture(string itemKey, bool toggleMulti, bool rangeSelect)
+    {
+        if (_selectionMode == UiSelectionMode.None || string.IsNullOrEmpty(itemKey)) return false;
+        int targetIdx = FindItemIndexByKey(itemKey);
+        if (targetIdx < 0 || _items[targetIdx].Disabled) return false;
+
+        if (_selectionMode == UiSelectionMode.Single || (!toggleMulti && !rangeSelect))
+        {
+            _selectedKeys.Clear();
+            _selectedKeys.Add(itemKey);
+            _selectedItemKey = itemKey;
+            _selectionAnchorKey = itemKey;
+        }
+        else if (rangeSelect)
+        {
+            string? anchorKey = _selectionAnchorKey ?? _selectedItemKey;
+            int anchorIdx = anchorKey is not null ? FindItemIndexByKey(anchorKey) : targetIdx;
+            if (anchorIdx < 0) anchorIdx = targetIdx;
+            if (!toggleMulti) _selectedKeys.Clear();
+            int lo = Math.Min(anchorIdx, targetIdx);
+            int hi = Math.Max(anchorIdx, targetIdx);
+            for (int i = lo; i <= hi; ++i)
+            {
+                if (_items[i].Disabled) continue;
+                string k = _items[i].Key;
+                if (!IsKeySelected(k)) _selectedKeys.Add(k);
+            }
+            _selectedItemKey = itemKey;
+            _selectionAnchorKey ??= _items[anchorIdx].Key;
+        }
+        else
+        {
+            int existing = -1;
+            for (int i = 0; i < _selectedKeys.Count; ++i)
+                if (string.Equals(_selectedKeys[i], itemKey, StringComparison.Ordinal)) { existing = i; break; }
+            if (existing >= 0) _selectedKeys.RemoveAt(existing);
+            else _selectedKeys.Add(itemKey);
+            _selectedItemKey = _selectedKeys.Count > 0 ? _selectedKeys[^1] : null;
+            _selectionAnchorKey = itemKey;
+        }
+
+        SyncSelectedKeysToContainer();
+        RefreshPoolSelectionFlags();
+        _instance.NotifyExternalVisualChange();
+        return true;
+    }
+
+    // Moves logical 2D focus inside virtualized List/Grid and returns false at container edges so outer nav* can take over (Spec 0264 R4).
+    public bool NavigateDelta(int dCol, int dRow)
+    {
+        if (_items.Count == 0) return false;
+        int cur = _focusedIndex;
+        if (cur < 0 || cur >= _items.Count)
+        {
+            for (int i = 0; i < _items.Count; ++i)
+                if (!_items[i].Disabled) return FocusIndex(i);
+            return false;
+        }
+
+        int cols = Math.Max(1, _columns);
+        int curRow = cur / cols;
+        int curCol = cur % cols;
+        int nextRow = curRow + dRow;
+        int nextCol = curCol + dCol;
+        if (nextCol < 0 || nextCol >= cols || nextRow < 0) return false;
+        int nextIdx = nextRow * cols + nextCol;
+        while (nextIdx >= 0 && nextIdx < _items.Count && _items[nextIdx].Disabled)
+        {
+            nextRow += dRow;
+            nextCol += dCol;
+            if (nextCol < 0 || nextCol >= cols || nextRow < 0) return false;
+            nextIdx = nextRow * cols + nextCol;
+        }
+        if (nextIdx < 0 || nextIdx >= _items.Count) return false;
+        return FocusIndex(nextIdx);
+    }
+
+    private void SyncSelectedKeysToContainer()
+    {
+        _container.SelectedItemKey = _selectedItemKey;
+        _container.SelectedItemKeys.Clear();
+        for (int i = 0; i < _selectedKeys.Count; ++i)
+            _container.SelectedItemKeys.Add(_selectedKeys[i]);
+    }
+
+    private void RefreshPoolSelectionFlags()
+    {
+        for (int i = 0; i < _pool.Length; ++i)
+            _pool[i].IsSelected = _pool[i].IsVisible && IsKeySelected(_pool[i].RuntimeItemKey);
     }
 
     public void SetScrollOffset(float offsetY)
@@ -317,7 +492,7 @@ public sealed class UiVirtualGrid
             cell.IsDisabled = item.Disabled;
             cell.IsInteractable = !item.Disabled;
             cell.IsFocusable = !item.Disabled;
-            cell.IsSelected = _selectedItemKey is not null && string.Equals(item.Key, _selectedItemKey, StringComparison.Ordinal);
+            cell.IsSelected = IsKeySelected(item.Key);
 
             int r = idx / _columns;
             int c = idx % _columns;

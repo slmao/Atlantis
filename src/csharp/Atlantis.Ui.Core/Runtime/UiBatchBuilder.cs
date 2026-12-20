@@ -129,6 +129,13 @@ public sealed class NullUiTextureResolver : IUiTextureResolver
     public uint ResolveImage(string imageSource, out float width, out float height) { width = 1f; height = 1f; return 0u; }
 }
 
+public readonly record struct UiDragVisualState(
+    bool IsActive,
+    float ScreenX,
+    float ScreenY,
+    int ItemCount,
+    bool IsHoverValid);
+
 public static class UiBatchBuilder
 {
     private static readonly UiFontRegistry FallbackFonts = new();
@@ -153,7 +160,13 @@ public static class UiBatchBuilder
         return a.TreeOrder.CompareTo(b.TreeOrder);
     }
 
-    public static void Build(UiRuntimeNode root, UiViewportTransform transform, IUiTextureResolver textures, UiBatchFrame frame, UiFontRegistry? fonts = null)
+    public static void Build(
+        UiRuntimeNode root,
+        UiViewportTransform transform,
+        IUiTextureResolver textures,
+        UiBatchFrame frame,
+        UiFontRegistry? fonts = null,
+        in UiDragVisualState dragVisual = default)
     {
         frame.Clear((uint)MathF.Round(transform.ViewportWidth), (uint)MathF.Round(transform.ViewportHeight));
         var overlays = s_overlayScratch ??= new List<(UiRuntimeNode, float)>(16);
@@ -166,10 +179,10 @@ public static class UiBatchBuilder
         CollectVisibleOverlays(root, root, 1f, overlays);
         EmitRecursive(root, transform, textures, frame, 1f, allowSelfOverlay: true, openDropdowns, zScratch);
 
+        UiRect screenClip = new(0f, 0f, transform.ViewportWidth, transform.ViewportHeight);
         if (overlays.Count > 0)
         {
             SortOverlaysStable(overlays);
-            UiRect screenClip = new(0f, 0f, transform.ViewportWidth, transform.ViewportHeight);
             for (int i = 0; i < overlays.Count; ++i)
             {
                 var (ov, parentOp) = overlays[i];
@@ -180,6 +193,8 @@ public static class UiBatchBuilder
             }
             if (openDropdowns.Count > 0)
                 EmitOpenDropdownList(openDropdowns, transform, textures, frame, fonts ?? FallbackFonts);
+            if (dragVisual.IsActive)
+                EmitDragGhost(in dragVisual, transform, screenClip, frame);
             for (int i = 0; i < overlays.Count; ++i)
             {
                 var (ov, parentOp) = overlays[i];
@@ -187,9 +202,35 @@ public static class UiBatchBuilder
                 EmitRecursive(ov, transform, textures, frame, parentOp, allowSelfOverlay: true, openDropdowns, zScratch);
             }
         }
-        else if (openDropdowns.Count > 0)
+        else
         {
-            EmitOpenDropdownList(openDropdowns, transform, textures, frame, fonts ?? FallbackFonts);
+            if (openDropdowns.Count > 0)
+                EmitOpenDropdownList(openDropdowns, transform, textures, frame, fonts ?? FallbackFonts);
+            if (dragVisual.IsActive)
+                EmitDragGhost(in dragVisual, transform, screenClip, frame);
+        }
+    }
+
+    // Renders a zero-alloc translucent floating drag ghost card above modals and below tooltips (Spec 0264 R1).
+    private static void EmitDragGhost(in UiDragVisualState drag, UiViewportTransform transform, UiRect screenClip, UiBatchFrame frame)
+    {
+        float scale = MathF.Min(transform.ScaleX, transform.ScaleY);
+        float w = 54f * scale;
+        float h = 54f * scale;
+        float x = drag.ScreenX - w * 0.5f;
+        float y = drag.ScreenY - h * 0.5f;
+        float bw = MathF.Max(1.5f, 2f * scale);
+        (float br, float bg, float bb) = drag.IsHoverValid ? (0.22f, 0.88f, 0.54f) : (0.36f, 0.72f, 0.98f);
+        frame.AddQuad(x + 3f * scale, y + 4f * scale, w, h, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0.35f, 0u, UiBlendMode.AlphaBlend, screenClip);
+        frame.AddQuad(x, y, w, h, 0f, 0f, 0f, 0f, 0.14f, 0.20f, 0.30f, 0.82f, 0u, UiBlendMode.AlphaBlend, screenClip);
+        frame.AddQuad(x, y, w, bw, 0f, 0f, 0f, 0f, br, bg, bb, 0.96f, 0u, UiBlendMode.AlphaBlend, screenClip);
+        frame.AddQuad(x, y + h - bw, w, bw, 0f, 0f, 0f, 0f, br, bg, bb, 0.96f, 0u, UiBlendMode.AlphaBlend, screenClip);
+        frame.AddQuad(x, y + bw, bw, MathF.Max(0f, h - bw * 2f), 0f, 0f, 0f, 0f, br, bg, bb, 0.96f, 0u, UiBlendMode.AlphaBlend, screenClip);
+        frame.AddQuad(x + w - bw, y + bw, bw, MathF.Max(0f, h - bw * 2f), 0f, 0f, 0f, 0f, br, bg, bb, 0.96f, 0u, UiBlendMode.AlphaBlend, screenClip);
+        if (drag.ItemCount > 1)
+        {
+            float badge = 14f * scale;
+            frame.AddQuad(x + w - badge * 0.7f, y - badge * 0.3f, badge, badge, 0f, 0f, 0f, 0f, 0.96f, 0.68f, 0.20f, 0.98f, 0u, UiBlendMode.AlphaBlend, screenClip);
         }
     }
 
@@ -249,9 +290,16 @@ public static class UiBatchBuilder
 
         float baseOpacity = node.RuntimeOpacityOverride ?? (float)UiLayoutEngine.GetDouble(node, "opacity", 1.0);
         float opacity = parentOpacity * (node.AnimOpacity ?? baseOpacity);
+        if (node.IsDraggingSource) opacity *= 0.55f;
         if (opacity <= 0f) return;
 
         UiRect r = node.ScreenRect;
+        UiRect clip = node.ClipRect;
+        if (node.IsDragPreviewActive)
+        {
+            r = new UiRect(node.DragPreviewScreenX - r.Width * 0.5f, node.DragPreviewScreenY - r.Height * 0.5f, r.Width, r.Height);
+            clip = new UiRect(0f, 0f, transform.ViewportWidth, transform.ViewportHeight);
+        }
         if (node.AnimOffsetX != 0f || node.AnimOffsetY != 0f || MathF.Abs(node.AnimScale - 1f) > 1e-4f)
         {
             float sw = r.Width * node.AnimScale;
@@ -260,7 +308,6 @@ public static class UiBatchBuilder
             float dy = node.AnimOffsetY * transform.ScaleY + (r.Height - sh) * 0.5f;
             r = new UiRect(r.X + dx, r.Y + dy, sw, sh);
         }
-        UiRect clip = node.ClipRect;
         // Skip geometry emission for nodes completely outside clip bounds (O(visible) scroll culling).
         bool outsideClip = r.Right <= clip.X || r.X >= clip.Right || r.Bottom <= clip.Y || r.Y >= clip.Bottom;
         string type = node.Source.Type ?? "Panel";
@@ -298,7 +345,17 @@ public static class UiBatchBuilder
                 : (node.TryGetProp("borderColor", out UiPropValue? bcp) && bcp is not null
                     ? ToColor(bcp, 0f, 0f, 0f, 0f)
                     : (defaultOverlayBorder > 0f ? (0.28f, 0.36f, 0.52f, 0.92f) : (0f, 0f, 0f, 0f)));
-            if (node.IsSelected)
+            if (node.DropHighlight == UiDropHighlightKind.Valid)
+            {
+                borderW = MathF.Max(borderW, 2.5f * MathF.Min(transform.ScaleX, transform.ScaleY));
+                (cr, cg, cb, ca) = (0.22f, 0.88f, 0.54f, 1f);
+            }
+            else if (node.DropHighlight == UiDropHighlightKind.Invalid)
+            {
+                borderW = MathF.Max(borderW, 2.5f * MathF.Min(transform.ScaleX, transform.ScaleY));
+                (cr, cg, cb, ca) = (0.95f, 0.34f, 0.34f, 0.96f);
+            }
+            else if (node.IsSelected)
             {
                 borderW = MathF.Max(borderW, 2f * MathF.Min(transform.ScaleX, transform.ScaleY));
                 (cr, cg, cb, ca) = (0.24f, 0.72f, 0.98f, 1f);

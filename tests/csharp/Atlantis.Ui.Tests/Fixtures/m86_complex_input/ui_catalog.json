@@ -1,0 +1,18 @@
+{
+  "schema": "atlantis.ui_catalog/1",
+  "dataPorts": [
+    { "name": "inventory.items", "type": "StringList", "description": "Virtualized inventory collection" }
+  ],
+  "actions": [
+    { "name": "inventory.select", "description": "Selected inventory item(s)" },
+    { "name": "inventory.dragStart", "description": "Inventory item drag started" },
+    { "name": "inventory.dragCancel", "description": "Inventory item drag cancelled" },
+    { "name": "equipment.equipWeapon", "description": "Equip dragged item into weapon slot" },
+    { "name": "equipment.inspectWeapon", "description": "Inspect weapon slot" },
+    { "name": "equipment.equipPotion", "description": "Equip potion into potion slot" },
+    { "name": "equipment.equipDisabled", "description": "Disabled slot drop" },
+    { "name": "quick.use", "description": "Use quick potion" },
+    { "name": "quick.dragStart", "description": "Quick potion drag started" },
+    { "name": "quick.dragCancel", "description": "Quick potion drag cancelled" }
+  ]
+}

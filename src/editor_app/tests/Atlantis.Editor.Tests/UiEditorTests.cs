@@ -781,6 +781,46 @@ public static partial class Program
                 Check(reopenM85.OpenFile(m85DocPath, out _) && reopenM85.Save().Ok, "ui-0262(M8.5): reopen & re-save succeeds");
                 Check(m85Saved.AsSpan().SequenceEqual(File.ReadAllBytes(m85DocPath)), "ui-0262(M8.5): M8.5 document round-trips byte-identically");
             }
+
+            // Spec 0264 (UI-M8.6): Editor Inspector exposes drag/multi-select/nav schema, edits properties with Undo, switches preview device, and round-trips T01.
+            {
+                string srcM86 = Path.Combine(repo, "tests", "csharp", "Atlantis.Ui.Tests", "Fixtures", "m86_complex_input");
+                string m86Dir = Path.Combine(tempDir, "m86_editor_proj");
+                Directory.CreateDirectory(m86Dir);
+                File.Copy(Path.Combine(srcM86, "ui_catalog.json"), Path.Combine(m86Dir, "ui_catalog.json"));
+                string m86DocPath = Path.Combine(m86Dir, "complex_input_m86.ui.json");
+                File.Copy(Path.Combine(srcM86, "complex_input_m86.ui.json"), m86DocPath);
+
+                using var m86Ws = new UiEditorWorkspaceModel();
+                Check(m86Ws.OpenFile(m86DocPath, out _), "ui-0264(M8.6): Editor opens M8.6 complex input screen cleanly");
+
+                m86Ws.SelectNode("bagGrid");
+                UiInspectorSnapshot? bagSnap = m86Ws.GetSelectedInspector();
+                Check(bagSnap is not null &&
+                      bagSnap.Properties.Any(static p => p.Name == "selectionMode") &&
+                      bagSnap.Properties.Any(static p => p.Name == "draggable") &&
+                      bagSnap.Properties.Any(static p => p.Name == "touchScrollArbitration") &&
+                      bagSnap.Properties.Any(static p => p.Name == "navRight"),
+                    "ui-0264(M8.6): Editor Inspector exposes selectionMode, draggable, touchScrollArbitration, and navRight from shared schema");
+
+                // Designer edits dropAcceptTypes & navDown on equipWeaponSlot and verifies Undo/Redo + preview device switch!
+                Check(m86Ws.SetProperty("equipWeaponSlot", "dropAcceptTypes", UiPropValue.FromStringList(new[] { "item", "weapon", "relic" })).Ok,
+                    "ui-0264(M8.6): Editor SetProperty updates dropAcceptTypes");
+                Check(m86Ws.Document!.Root.FindNode("equipWeaponSlot")!.Props["dropAcceptTypes"].AsStringList().Count == 3,
+                    "ui-0264(M8.6): equipWeaponSlot carries updated 3 dropAcceptTypes");
+                Check(m86Ws.Undo(out _) && m86Ws.Document!.Root.FindNode("equipWeaponSlot")!.Props["dropAcceptTypes"].AsStringList().Count == 2,
+                    "ui-0264(M8.6): Editor Undo restores original dropAcceptTypes");
+
+                m86Ws.SetPreviewInputDevice(UiInputDeviceKind.Gamepad, "Editor-Gamepad-Sim");
+                Check(m86Ws.PreviewInputDevice == UiInputDeviceKind.Gamepad && m86Ws.PreviewInputDeviceName == "Editor-Gamepad-Sim",
+                    "ui-0264(M8.6): Editor SetPreviewInputDevice switches and records preview device");
+
+                Check(m86Ws.Save().Ok, "ui-0264(M8.6): save complex_input_m86 succeeds");
+                byte[] m86Saved = File.ReadAllBytes(m86DocPath);
+                using var reopenM86 = new UiEditorWorkspaceModel();
+                Check(reopenM86.OpenFile(m86DocPath, out _) && reopenM86.Save().Ok, "ui-0264(M8.6): reopen & re-save succeeds");
+                Check(m86Saved.AsSpan().SequenceEqual(File.ReadAllBytes(m86DocPath)), "ui-0264(M8.6): M8.6 document round-trips byte-identically");
+            }
         }
         finally
         {

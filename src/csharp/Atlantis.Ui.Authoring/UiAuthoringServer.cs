@@ -261,6 +261,24 @@ public sealed class UiAuthoringServer : IDisposable
         w.WriteStringValue("overlay");
         w.WriteStringValue("manual");
         w.WriteEndArray();
+        w.WritePropertyName("selectionModes");
+        w.WriteStartArray();
+        w.WriteStringValue("single");
+        w.WriteStringValue("multiple");
+        w.WriteStringValue("none");
+        w.WriteEndArray();
+        w.WritePropertyName("touchScrollArbitrationModes");
+        w.WriteStartArray();
+        w.WriteStringValue("auto");
+        w.WriteStringValue("scrollFirst");
+        w.WriteStringValue("dragFirst");
+        w.WriteEndArray();
+        w.WritePropertyName("inputDevices");
+        w.WriteStartArray();
+        w.WriteStringValue("MouseKeyboard");
+        w.WriteStringValue("Touch");
+        w.WriteStringValue("Gamepad");
+        w.WriteEndArray();
         // Schema projection for every widget so Editor and AI share identical property/event/constraint metadata (Spec 0255 R4, Spec 0258 R4).
         w.WritePropertyName("widgetSchemas");
         w.WriteStartObject();

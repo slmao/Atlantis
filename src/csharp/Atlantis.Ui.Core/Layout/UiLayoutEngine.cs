@@ -35,6 +35,20 @@ public enum UiSizeSource : byte
     Viewport = 6,
 }
 
+public enum UiSelectionMode : byte
+{
+    None = 0,
+    Single = 1,
+    Multiple = 2,
+}
+
+public enum UiDropHighlightKind : byte
+{
+    None = 0,
+    Valid = 1,
+    Invalid = 2,
+}
+
 // Allocation-free per-node layout provenance recorded on every layout pass (Spec 0258 R3).
 public readonly record struct UiResolvedLayoutInfo(
     UiSizeSource WidthSource,
@@ -104,12 +118,18 @@ public sealed class UiRuntimeNode
     public UiPropValue? RuntimeBorderColorOverride { get; internal set; }
     public float? RuntimeBorderWidthOverride { get; internal set; }
 
-    // M8.1 control state: Dropdown popup, InputField IME composition, and List/Grid business-key selection (Spec 0255 R2/R3).
+    // M8.1/M8.6 control state: Dropdown popup, InputField IME composition, multi-select keys, and drag/drop state (Spec 0255/0264).
     public bool IsDropdownOpen { get; internal set; }
     public int DropdownHighlightIndex { get; internal set; } = -1;
     public string? ImePreeditText { get; internal set; }
     public string? SelectedItemKey { get; internal set; }
+    public List<string> SelectedItemKeys { get; } = new();
     public bool IsSelected { get; internal set; }
+    public bool IsDraggingSource { get; internal set; }
+    public UiDropHighlightKind DropHighlight { get; internal set; }
+    public bool IsDragPreviewActive { get; internal set; }
+    public float DragPreviewScreenX { get; internal set; }
+    public float DragPreviewScreenY { get; internal set; }
 
     // Transient visual-channel animation overrides (never written back to authored JSON).
     public float? AnimOpacity { get; internal set; }
@@ -128,11 +148,15 @@ public sealed class UiRuntimeNode
     public bool IsVirtualManaged { get; internal set; }
     public int BoundVirtualIndex { get; internal set; } = -1;
     public string? RuntimeItemKey { get; set; }
-    // Unified scroll and collection sync hooks attached by UiVirtualList / UiVirtualGrid (Spec 0249 R8, Spec 0255 R2).
+    // Unified scroll, collection, selection, and 2D navigation hooks attached by UiVirtualList / UiVirtualGrid (Spec 0249/0255/0264).
     internal Action<float>? OnScrollOffsetChanged { get; set; }
     internal Action? OnVirtualLayoutSync { get; set; }
     internal Action<IReadOnlyList<UiCollectionItem>>? OnCollectionItemsChanged { get; set; }
     internal Action<string?>? OnSelectedKeyChanged { get; set; }
+    internal Action<IReadOnlyList<string>?>? OnSelectedKeysChanged { get; set; }
+    internal Func<string, bool, bool, bool>? OnVirtualSelectionGesture { get; set; }
+    internal Func<int, int, bool>? OnVirtualNavigateDelta { get; set; }
+    internal Func<string, bool>? OnVirtualContainsKey { get; set; }
 
     public void ClearAnimationOverrides()
     {
@@ -1191,6 +1215,16 @@ public static class UiLayoutEngine
 
     internal static string GetString(UiRuntimeNode n, string key, string fallback) =>
         n.TryGetProp(key, out UiPropValue? v) && v is not null && v.Kind == UiPropKind.String ? v.AsString() : fallback;
+
+    internal static IReadOnlyList<string> GetStringList(UiRuntimeNode n, string key) =>
+        n.TryGetProp(key, out UiPropValue? v) && v is not null && v.Kind == UiPropKind.StringList ? v.AsStringList() : Array.Empty<string>();
+
+    internal static UiSelectionMode ParseSelectionMode(string? value) => value switch
+    {
+        "none" => UiSelectionMode.None,
+        "multiple" => UiSelectionMode.Multiple,
+        _ => UiSelectionMode.Single,
+    };
 
     internal static (float X, float Y) GetVec2(UiRuntimeNode n, string key)
     {

@@ -43,6 +43,12 @@ public sealed class UiInspectorPanel : Border
         "maxLength", "readOnly", "disabled", "itemTemplate", "dataSource", "selectedKey", "source", "sliceMargins",
     };
 
+    private static readonly HashSet<string> InteractionProps = new(StringComparer.Ordinal)
+    {
+        "interactable", "focusable", "draggable", "dragPayloadType", "dropAcceptTypes", "dragThreshold", "dragPreviewNode",
+        "selectionMode", "touchScrollArbitration", "navUp", "navDown", "navLeft", "navRight",
+    };
+
     private readonly UiEditorWorkspaceModel _workspace;
     private readonly TextBlock _revTag = new() { FontSize = 10.5, FontFamily = UiEditorTheme.MonoFont, Foreground = UiEditorTheme.AccentLight, VerticalAlignment = VerticalAlignment.Center };
     private readonly StackPanel _content = new() { Spacing = 10, Margin = new Thickness(10) };
@@ -105,9 +111,13 @@ public sealed class UiInspectorPanel : Border
                 _content.Children.Add(BuildLayoutCard(snap, layoutFields));
 
             var appearFields = snap.Properties.Where(static f => AppearanceProps.Contains(f.Name)).ToList();
-            var otherFields = snap.Properties.Where(static f => !LayoutProps.Contains(f.Name) && !AppearanceProps.Contains(f.Name)).ToList();
+            var interFields = snap.Properties.Where(static f => InteractionProps.Contains(f.Name)).ToList();
+            var otherFields = snap.Properties.Where(static f => !LayoutProps.Contains(f.Name) && !AppearanceProps.Contains(f.Name) && !InteractionProps.Contains(f.Name)).ToList();
             if (appearFields.Count > 0 || otherFields.Count > 0)
                 _content.Children.Add(BuildAppearanceCard(snap, appearFields, otherFields));
+
+            if (interFields.Count > 0)
+                _content.Children.Add(BuildInteractionCard(snap, interFields));
 
             if (snap.Controllers is { Count: > 0 })
                 _content.Children.Add(BuildControllersCard(snap));
@@ -600,6 +610,14 @@ public sealed class UiInspectorPanel : Border
                 _workspace.SetProperty(nodeId, field.Name, UiPropValue.FromString(s));
         };
         return combo;
+    }
+
+    private Border BuildInteractionCard(UiInspectorSnapshot snap, List<UiInspectorFieldRow> interFields)
+    {
+        var body = new StackPanel { Spacing = 6 };
+        foreach (UiInspectorFieldRow field in interFields)
+            body.Children.Add(BuildPropertyRow(snap.NodeId, field));
+        return UiEditorTheme.CreateCard("Interaction & Nav", null, null, body);
     }
 
     private Control BuildPropertyRow(string nodeId, UiInspectorFieldRow field)

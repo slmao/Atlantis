@@ -46,6 +46,7 @@ internal static class UiMcpTests
             await TestM83ComponentsControllersAndUpgradeHandoff(hostDll, repoRoot, Check);
             await TestM84OverlaysDescribeQueryAndHandoff(hostDll, Check);
             await TestM85TransitionsSharedTrackAndHandoff(hostDll, repoRoot, Check);
+            await TestM86ComplexInputDescribeLockAndHandoff(hostDll, repoRoot, Check);
             Console.WriteLine($"UI MCP: {passed} checks passed, 0 failed");
             return 0;
         }
@@ -981,6 +982,95 @@ internal static class UiMcpTests
             check(rt.TriggerTransition("manualBag") && rt.AdvanceAnimations(0.2f) &&
                   MathF.Abs((rt.FindNode("bagPanel")!.AnimOpacity ?? 0f) - 0.8f) < 1e-3f,
                 "M8.5: reopened handoff screen plays human+AI co-edited track identically at midpoint (0.8)");
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, true); } catch { }
+        }
+    }
+
+    // Spec 0264 (UI-M8.6): MCP closed 9-tool tier, ui.describe M8.6 enums/schemas, locked slot refusal, AI drop/nav edit, human handoff & 3-device runtime check.
+    private static async Task TestM86ComplexInputDescribeLockAndHandoff(string hostDll, string repoRoot, Action<bool, string> check)
+    {
+        string tmpDir = Path.Combine(Path.GetTempPath(), $"atlantis_mcp_m86_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            string srcM86 = Path.Combine(repoRoot, "tests", "csharp", "Atlantis.Ui.Tests", "Fixtures", "m86_complex_input");
+            File.Copy(Path.Combine(srcM86, "ui_catalog.json"), Path.Combine(tmpDir, "ui_catalog.json"));
+            string docPath = Path.Combine(tmpDir, "complex_input_m86.ui.json");
+            File.Copy(Path.Combine(srcM86, "complex_input_m86.ui.json"), docPath);
+
+            var (cat, _) = UiProjectCatalog.LoadFromDirectory(tmpDir);
+            var session = new UiAuthoringSession(policy: new UiSessionPolicy(AllowAiDraftWrites: true, AllowAiDiskSave: true));
+            session.AttachProjectCatalog(cat!);
+            session.OpenFile(docPath);
+            // Lock equipPotionSlot Subtree so AI cannot modify it while equipWeaponSlot remains co-editable!
+            session.Commit(new UiCommitRequest("complex-input-m86", 1, "lk-m86", new[]
+            {
+                new UiOperation { Op = UiOpKind.SetLock, Target = "equipPotionSlot", LockScope = UiLockScope.Subtree, Locked = true },
+            }, UiActorKind.Human, "Lock equipPotionSlot"));
+
+            string sessionFile = Path.Combine(tmpDir, "ui-session.json");
+            using var server = new UiAuthoringServer(session, tmpDir, sessionFile);
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await using McpClient client = await McpClient.CreateAsync(new StdioClientTransport(new StdioClientTransportOptions
+            {
+                Name = "Atlantis UI MCP M8.6",
+                Command = "dotnet",
+                Arguments = [hostDll, "--ui-session", sessionFile],
+            }), cancellationToken: cts.Token);
+
+            // 1. Closed 9-tool tier preserved; ui.describe exposes M8.6 enums & widgetSchemas drag/nav properties.
+            var tools = await client.ListToolsAsync(cancellationToken: cts.Token);
+            check(tools.Count == 9, "M8.6: closed 9-tool ui.* MCP surface preserved");
+            JsonElement desc = await CallJson(client, "ui.describe", """{}""", expectError: false, cts.Token);
+            check(desc.GetProperty("selectionModes").GetArrayLength() == 3 &&
+                  desc.GetProperty("touchScrollArbitrationModes").GetArrayLength() == 3 &&
+                  desc.GetProperty("inputDevices").GetArrayLength() == 3,
+                "M8.6: ui.describe projects selectionModes, touchScrollArbitrationModes, and inputDevices");
+            var gridProps = desc.GetProperty("widgetSchemas").GetProperty("Grid").GetProperty("properties").EnumerateArray().Select(static e => e.GetString()).ToHashSet(StringComparer.Ordinal);
+            check(gridProps.Contains("selectionMode") && gridProps.Contains("draggable") && gridProps.Contains("dropAcceptTypes") && gridProps.Contains("touchScrollArbitration") && gridProps.Contains("navRight"),
+                "M8.6: ui.describe Grid schema exposes M8.6 drag/select/arbitration/nav properties");
+
+            // 2. AI attempting to edit locked equipPotionSlot is refused atomically with LockedTarget!
+            const string badLocked = """{"document":"complex-input-m86","expectedRevision":2,"requestId":"m86-bad","operations":[{"op":"setProp","target":"equipPotionSlot","property":"dropAcceptTypes","value":["item"]}]}""";
+            JsonElement badRes = await CallJson(client, "ui.commit", badLocked, expectError: true, cts.Token);
+            check(!badRes.GetProperty("ok").GetBoolean() && HasDiag(badRes, "LockedTarget"),
+                "M8.6: AI editing locked equipPotionSlot refused atomically over MCP");
+
+            // 3. AI edits unlocked equipWeaponSlot dropAcceptTypes & bagGrid touchScrollArbitration via ui.preview_diff -> ui.commit!
+            const string aiOps = """[{"op":"setProp","target":"equipWeaponSlot","property":"dropAcceptTypes","value":["item","weapon","potion"]},{"op":"setProp","target":"bagGrid","property":"touchScrollArbitration","value":"auto"}]""";
+            JsonElement prev = await CallJson(client, "ui.preview_diff", $$$"""{"document":"complex-input-m86","expectedRevision":2,"operations":{{{aiOps}}}}""", expectError: false, cts.Token);
+            check(prev.GetProperty("ok").GetBoolean() && prev.GetProperty("projectedRevision").GetUInt64() == 3, "M8.6: ui.preview_diff previews dropAcceptTypes edit cleanly");
+            JsonElement committed = await CallJson(client, "ui.commit", $$$"""{"document":"complex-input-m86","expectedRevision":2,"requestId":"m86-ai-drop","operations":{{{aiOps}}}}""", expectError: false, cts.Token);
+            check(committed.GetProperty("ok").GetBoolean() && committed.GetProperty("revision").GetUInt64() == 3, "M8.6: AI committed equipWeaponSlot dropAcceptTypes over MCP");
+
+            // 4. Human handoff edits the same slot's label, saves, reopens, and verifies live Gamepad drop of quickItemBtn ('potion') onto equipWeaponSlot!
+            UiCommitReceipt human = server.RunExclusive(s => s.Commit(new UiCommitRequest("complex-input-m86", 3, "human-m86", new[]
+            {
+                new UiOperation { Op = UiOpKind.SetProperty, Target = "equipWeaponSlot", Property = "label", Value = UiPropValue.FromString("Main Hand + Potion") },
+            }, UiActorKind.Human, "Human handoff label edit")));
+            check(human.Ok && human.Revision == 4, "M8.6: human handoff edited AI-modified slot cleanly");
+
+            JsonElement saved = await CallJson(client, "ui.save", """{"document":"complex-input-m86"}""", expectError: false, cts.Token);
+            check(saved.GetProperty("ok").GetBoolean(), "M8.6: handoff document saved atomically");
+
+            UiDocument reopened = UiDocumentCodec.Parse(File.ReadAllText(docPath, Encoding.UTF8)).Document!;
+            var data = new UiDataContext();
+            data.SetItems("inventory.items", new[] { new UiCollectionItem("inv_0000", "Hero Blade") });
+            using var rt = new UiInstance(reopened, catalog: cat, data: data);
+            rt.AttachViewport(1280f, 720f);
+            rt.UpdateLayout();
+            check(rt.SetFocus("quickItemBtn"), "M8.6: focus quickItemBtn on reopened handoff screen");
+            rt.ProcessInput(new UiInputSnapshot(-1f, -1f, false, true, Gamepad: new UiGamepadState(NorthPressed: true, DeviceName: "Mcp-Gamepad")), 1);
+            rt.ProcessInput(new UiInputSnapshot(-1f, -1f, false, true, Gamepad: new UiGamepadState(DpadRight: true, DeviceName: "Mcp-Gamepad")), 2);
+            rt.ProcessInput(new UiInputSnapshot(-1f, -1f, false, true, Gamepad: new UiGamepadState(DpadUp: true, DeviceName: "Mcp-Gamepad")), 3);
+            rt.ProcessInput(new UiInputSnapshot(-1f, -1f, false, true, Gamepad: new UiGamepadState(SouthPressed: true, DeviceName: "Mcp-Gamepad")), 4);
+            check(rt.Actions.TryDequeue(out UiActionEvent startEv) && startEv.ActionId == "quick.dragStart" &&
+                  rt.Actions.TryDequeue(out UiActionEvent dropEv) && dropEv.ActionId == "equipment.equipWeapon" && dropEv.ItemKey == "potion_quick_1" &&
+                  rt.Actions.Count == 0 && rt.LastInputDeviceName == "Mcp-Gamepad",
+                "M8.6: reopened handoff screen accepts AI-added 'potion' drop via Gamepad and records device name");
         }
         finally
         {
