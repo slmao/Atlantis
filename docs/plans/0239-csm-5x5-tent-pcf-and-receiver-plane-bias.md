@@ -1,6 +1,6 @@
 # Plan 0239 — Cascaded Directional Shadow 5×5 Tent PCF via `GatherRed` and Uniform-Flow Receiver-Plane Depth Bias
 
-- **Status:** Draft
+- **Status:** Approved (Design PR #648, `b8a5afb1`)
 - **Spec:** [Spec 0239](../specs/0239-csm-5x5-tent-pcf-and-receiver-plane-bias.md)
 - **ADR:** [ADR 0280](../adr/0280-csm-5x5-tent-pcf-gather-and-receiver-plane-bias.md)
 - **Author:** Antigravity
@@ -26,11 +26,11 @@
 
 ## Verification Checklist
 
-- [ ] `R1`: All 5 directional-shadow receiver shaders evaluate `ddx`/`ddy` of `worldPosition` before light/cascade loops and pass them into `computeShadowFactor`; all shader targets compile and pass `spirv-val`.
-- [ ] `R2`: Tightened CSM bias (`0.20 + 0.35·sinθ`) and clamped orthographic geometric RPB (`±2.5·texelWorld / depthSpan`, finite-guarded) produce zero sloped-surface self-shadowing acne in `[spec0239]` GPU tests and Bistro live captures.
-- [ ] `R3`: `3×3` `GatherRed` `5×5` Tent PCF matches exact `6×6` tent weights, stays strictly clamped inside each cascade's atlas tile with zero cross-tile bleed, and produces smooth monotonic penumbras in both Forward and Deferred paths.
-- [ ] `R4`: `tests/runtime -L gpu` (Fatal VVL), `tests/runtime -LE gpu`, and `tests/image_regression` pass with `0` golden refreshes required; single-map (`camera._pad1.y <= 1u`) and `shadowPcf == 0` behavior remain unchanged.
-- [ ] `R5`: Windows Release and Android `arm64-v8a` builds are warning-free; official `--gate` executed and reported honestly; live 5-view Bistro verification confirms `0` badHDR, 3/3 exterior improvement (`~8.62` 5V MAE vs `8.8139`), `0.0000` interior regression, and clean visual inspection archived under `content/bistro-unity/Alignment/P5.32/`.
+- [x] `R1`: All 5 directional-shadow receiver shaders (`resolve.slang`, `pbr_direct_lit*.slang`, `pbr_ibl*.slang`) evaluate `ddx`/`ddy` of `worldPosition` before light/cascade loops and pass them into `computeShadowFactor`; all Windows & Android shader targets compile cleanly and pass `spirv-val`, `tests/renderer` (`67/67`), and `tests/shader_system` (`54/55` passed; Test #49 `1,599/1,600` assertions — the single `androidEntries.size() == 42 != 41` failure is a verified pre-existing base failure from `f401cd3a` / PR #647 adding `ui_batch`).
+- [x] `R2`: Tightened CSM bias (`0.20 + 0.35·sinθ`) and clamped orthographic geometric RPB (`±2.5·texelWorld / max(depthSpan, 0.001)`, finite-guarded) produce `0 / 9,600` grazing-angle acne pixels in `[spec0239]` Fatal-VVL GPU test (`8,623` shadowed pixels) and zero self-shadowing acne in live Bistro captures.
+- [x] `R3`: `3×3` `GatherRed` `5×5` Tent PCF matches exact `6×6` tent weights, stays strictly clamped inside each cascade's atlas tile with zero cross-tile bleed, and produces smooth monotonic penumbras in both Forward (`20 → 616` penumbra px) and Deferred (`18 → 683` penumbra px) with Forward/Deferred parity `MAE = 0.020 / 255`.
+- [x] `R4`: `tests/runtime -L gpu` (`105/105`, Fatal VVL, including `[spec0239]` `128/128` assertions and `[spec0230]` `107/107` assertions), `tests/runtime -LE gpu` (`482/482`, 1 content-gated skip), and `tests/image_regression` (`222/222`, 7 content-gated/provenance skips, **0 golden refreshes**) all pass; single-map (`camera._pad1.y <= 1u`) and `shadowPcf == 0` behavior remain unchanged (`V04`/`V05` interior delta `0.0000`).
+- [x] `R5`: Windows Release Ninja (`1,139/1,139` targets) and Android `arm64-v8a` (`libatlantis_runtime_host.a`, `libatlantis_runtime_android.so`, `libatlantis_runtime_capi.so`, NDK `29.0.14206865` `android-29`) builds are warning-free; official `--gate --applies` matched the 5 receiver shaders and `--gate --scene integrated_showcase_demo --json` (`ATLANTIS_PROFILING=ON`, `TRACY=OFF`) completed `conformant: true`, `verdict: "incomparable"`, `exit_code: 5` (host RX 7900 XT driver `2.0.424` vs committed baseline `2.0.416`; raw `--benchmark` `cpu_active_ms p50 = 0.134 ms`, `gpu_busy_ms p50 = 0.319 ms`); live 5-view Bistro verification (zero overrides, `dEV = 0`, `.aenv` v3) confirms `0` badHDR, 3/3 exterior improvement (`Ext 10.0017 → 9.6841`, `5V 8.8139 → 8.6233`, `−0.1906`), `0.0000` interior regression, and clean visual inspection archived under `content/bistro-unity/Alignment/P5.32/`.
 
 ## Rollback Plan
 

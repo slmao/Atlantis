@@ -1557,8 +1557,8 @@ multi-touch/focus input routing) and `Atlantis.Ui.Authoring` (editor/CLI-only si
 client/server, plus `Atlantis.Ui.Cli`). `Atlantis.Engine` references `Atlantis.Ui.Core` only
 (enforced by `check_csharp_rules.cmake` and SDK staging), exposes `IGameContext.Ui` (`IUiView`),
 extends `InputReplay`/`PlaytestTrace` additively, and targets C ABI v1.9 (`ExpectedAbiMinor = 9u`).
-Since [Spec 0241](../specs/0241-ui-components-themes-controllers-bindings-and-samples.md) and
-[ADR 0282](../adr/0282-ui-component-overrides-state-controllers-and-zero-load-data-catalog.md),
+Since [Spec 0242](../specs/0242-ui-components-themes-controllers-bindings-and-samples.md) and
+[ADR 0283](../adr/0283-ui-component-overrides-state-controllers-and-zero-load-data-catalog.md),
 `Atlantis.Ui.Core` adds versioned `atlantis.ui_component/1` templates with stable-part overrides
 and safe upgrade checks, `atlantis.ui_theme/1` tokens and responsive breakpoints, visual state
 controllers with focus recovery, and zero-load `atlantis.ui_catalog/1` + handle-keyed `0 B/frame`
@@ -1697,10 +1697,10 @@ Playtest exception). See
 [ADR 0251](../adr/0251-editor-project-workflow-zero-load-schema-and-isolated-playtest.md),
 [ADR 0263](../adr/0263-editor-gameplay-component-sidecar-editing-and-undo.md), and
 [ADR 0264](../adr/0264-incremental-project-cache-and-structured-iteration-diagnostics.md).
-Since [Spec 0240](../specs/0240-ui-desktop-editor-workspace-and-preview.md)
-([ADR 0281](../adr/0281-ui-editor-model-boundary-combined-undo-and-preview-parity.md)) and
-[Spec 0241](../specs/0241-ui-components-themes-controllers-bindings-and-samples.md)
-([ADR 0282](../adr/0282-ui-component-overrides-state-controllers-and-zero-load-data-catalog.md)),
+Since [Spec 0241](../specs/0241-ui-desktop-editor-workspace-and-preview.md)
+([ADR 0282](../adr/0282-ui-editor-model-boundary-combined-undo-and-preview-parity.md)) and
+[Spec 0242](../specs/0242-ui-components-themes-controllers-bindings-and-samples.md)
+([ADR 0283](../adr/0283-ui-component-overrides-state-controllers-and-zero-load-data-catalog.md)),
 `Atlantis.Editor.Model` also references pure-managed zero-NuGet `Atlantis.Ui.Core` and
 `Atlantis.Ui.Authoring` (zero Avalonia, zero `Atlantis.Engine`, zero `GameLogic.dll` load),
 adds `UndoLane.Ui` to `CombinedUndoRouter`, and owns headless `UiEditorWorkspaceModel`

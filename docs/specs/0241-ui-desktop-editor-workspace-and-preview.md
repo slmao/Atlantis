@@ -1,11 +1,11 @@
-# Spec 0240: Official Desktop UI Editor Workspace, Interactive Preview & Playtest Integration (UI-M3)
+# Spec 0241: Official Desktop UI Editor Workspace, Interactive Preview & Playtest Integration (UI-M3)
 
 - **Status:** Approved
 - **Author:** AI Agent (directed by slmao)
 - **Created:** 2026-12-20
-- **Related Plan(s):** [Plan 0240](../plans/0240-ui-desktop-editor-workspace-and-preview.md)
-- **Approval:** slmao, 2026-12-20 (joint M3+M4 human sign-off authorizing implementation; renumbered `0239→0240` / `ADR 0280→0281` after PR #648 claimed `0239`/`0280`)
-- **Related ADR(s):** [ADR 0125](../adr/0125-out-of-process-editor-platform-and-uniform-client-interface.md), [ADR 0127](../adr/0127-editor-application-managed-dependency-policy.md), [ADR 0137](../adr/0137-csharp-model-port-held-by-vectors.md), [ADR 0251](../adr/0251-editor-project-workflow-zero-load-schema-and-isolated-playtest.md), [ADR 0263](../adr/0263-editor-gameplay-component-sidecar-editing-and-undo.md), [ADR 0278](../adr/0278-ui-managed-assembly-boundary-and-single-writer-session.md), [ADR 0279](../adr/0279-ui-afont-baking-rendergraph-batching-and-capi-v1-9.md), [ADR 0281](../adr/0281-ui-editor-model-boundary-combined-undo-and-preview-parity.md) (Accepted)
+- **Related Plan(s):** [Plan 0241](../plans/0241-ui-desktop-editor-workspace-and-preview.md)
+- **Approval:** slmao, 2026-12-20 (joint M3+M4 human sign-off authorizing implementation; renumbered to `0241` / `ADR 0282` after PR #648/#649 claimed `0239`/`0240`)
+- **Related ADR(s):** [ADR 0125](../adr/0125-out-of-process-editor-platform-and-uniform-client-interface.md), [ADR 0127](../adr/0127-editor-application-managed-dependency-policy.md), [ADR 0137](../adr/0137-csharp-model-port-held-by-vectors.md), [ADR 0251](../adr/0251-editor-project-workflow-zero-load-schema-and-isolated-playtest.md), [ADR 0263](../adr/0263-editor-gameplay-component-sidecar-editing-and-undo.md), [ADR 0278](../adr/0278-ui-managed-assembly-boundary-and-single-writer-session.md), [ADR 0279](../adr/0279-ui-afont-baking-rendergraph-batching-and-capi-v1-9.md), [ADR 0282](../adr/0282-ui-editor-model-boundary-combined-undo-and-preview-parity.md) (Accepted)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 
@@ -20,13 +20,13 @@ Deliver **UI-M3**: an Avalonia desktop UI authoring workspace integrated into `A
 
 ## Non-Goals
 
-- No reusable component expansion, semantic themes, controllers, or sample game migrations (UI-M4, [Spec 0241](0241-ui-components-themes-controllers-bindings-and-samples.md)).
+- No reusable component expansion, semantic themes, controllers, or sample game migrations (UI-M4, [Spec 0242](0242-ui-components-themes-controllers-bindings-and-samples.md)).
 - No MCP tool server (`Atlantis.Mcp`, UI-M5) or `atlantis_project` build/publish pipeline changes (UI-M6).
 - No new NuGet packages in `src/editor_app/allowed_packages.txt`, no `Atlantis.Engine` or user `GameLogic.dll` references in `Atlantis.Editor*`, and no C++/shader/C ABI changes.
 
 ## Requirements
 
-- **R1 — Assembly Boundary & Dependency Hygiene (`ADR 0281`):**
+- **R1 — Assembly Boundary & Dependency Hygiene (`ADR 0282`):**
   - `Atlantis.Editor.Model` (`net10.0`, zero Avalonia, zero NuGet) adds `<ProjectReference>` to `Atlantis.Ui.Core` and `Atlantis.Ui.Authoring`, updating its committed `packages.lock.json` cleanly.
   - `Atlantis.Editor` keeps existing Avalonia 11 pins (`Avalonia`, `Avalonia.Desktop`, `Avalonia.Themes.Fluent`) only; `editor_app: package policy` and `csharp: rules` stay green.
   - `src/editor_app/CMakeLists.txt` adds `atlantis_csharp_ui_core` + `atlantis_csharp_ui_authoring` build dependencies/inputs.
@@ -50,7 +50,7 @@ Deliver **UI-M3**: an Avalonia desktop UI authoring workspace integrated into `A
 
 ## Architectural Impact
 
-**Yes** — [ADR 0281](../adr/0281-ui-editor-model-boundary-combined-undo-and-preview-parity.md) (Accepted): `Atlantis.Editor.Model` UI references, `CombinedUndoRouter` `UndoLane.Ui`, Core-driven canvas rendering parity, and standalone `--ui` window mode.
+**Yes** — [ADR 0282](../adr/0282-ui-editor-model-boundary-combined-undo-and-preview-parity.md) (Accepted): `Atlantis.Editor.Model` UI references, `CombinedUndoRouter` `UndoLane.Ui`, Core-driven canvas rendering parity, and standalone `--ui` window mode.
 
 ## Alternatives Considered
 
@@ -68,4 +68,4 @@ Deliver **UI-M3**: an Avalonia desktop UI authoring workspace integrated into `A
 ## Risks & Future Work
 
 - Desktop Avalonia bitmap/text preview approximates final Vulkan sRGB/atlas rasterization; exact pixel fidelity remains validated by `atlantis_runtime` Playtest and `ui_batch_gpu_tests`.
-- Unblocks UI-M4 ([Spec 0241](0241-ui-components-themes-controllers-bindings-and-samples.md)) component/theme/port pickers in the same Inspector and UI-M5 MCP co-editing over `ui-session.json`.
+- Unblocks UI-M4 ([Spec 0242](0242-ui-components-themes-controllers-bindings-and-samples.md)) component/theme/port pickers in the same Inspector and UI-M5 MCP co-editing over `ui-session.json`.

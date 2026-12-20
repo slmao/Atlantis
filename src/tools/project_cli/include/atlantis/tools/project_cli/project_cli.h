@@ -56,6 +56,8 @@ struct CookStep {
   std::string rootToken;
   std::string logicalPath;
   std::filesystem::path sourcePath;
+  std::string guid;        // canonical RFC 9562 GUID from asset_catalog.txt (Spec 0240 R1)
+  std::string colorSpace;  // "srgb" | "unorm" | "" (omitted for non-texture and .dds, Spec 0240 R2)
 };
 
 // Structured compiler, runtime, component, or tool diagnostic (Spec 0223 R2).
@@ -122,6 +124,14 @@ struct IterationTimingReport {
 // Plans offline asset-cook steps from a project's committed asset_catalog.txt (including content/ gltf_import).
 [[nodiscard]] atlantis::Result<std::vector<CookStep>, std::string> buildCookPlan(
     const std::filesystem::path& projectRoot, const atlantis::tools::project_model::ProjectManifest& manifest);
+
+// Resolves --color-space for a standalone assets/ texture entry (Spec 0240 R2).
+// Returns "" when --color-space must be omitted (.dds), "srgb", or "unorm".
+[[nodiscard]] atlantis::Result<std::string, std::string> resolveStandaloneTextureColorSpace(
+    std::string_view logicalPath, bool referencedAsColor, bool referencedAsData);
+
+// Validates a binary GLB 2.0 container and extracts chunk 0's UTF-8 JSON bytes (Spec 0240 R4).
+[[nodiscard]] atlantis::Result<std::string, std::string> extractGlbJsonChunk(std::string_view fileBytes);
 
 // Scaffolds a new project from a template directory into an empty target directory.
 [[nodiscard]] atlantis::Result<std::filesystem::path, std::string> scaffoldProjectFromTemplate(

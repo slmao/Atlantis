@@ -6979,7 +6979,7 @@ internal static class Program
         }
     }
 
-    // Spec 0241 M5 (T02/T03/T08): verifies migrated RuinsAdventure & TimedRacing UI screens, EN/CJK wrap, focus recovery, and single renderer.
+    // Spec 0242 M5 (T02/T03/T08): verifies migrated RuinsAdventure & TimedRacing UI screens, EN/CJK wrap, focus recovery, and single renderer.
     private static void TestUiSamplesT02T03(Dictionary<string, string> opts)
     {
         string repo = opts.TryGetValue("--repo", out string? r) ? r : Directory.GetCurrentDirectory();

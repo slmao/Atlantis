@@ -5,10 +5,14 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <atlantis/asset_system/animation_artifact.h>
+#include <atlantis/asset_system/asset_catalog.h>
 #include <atlantis/asset_system/mesh_artifact.h>
+#include <atlantis/asset_system/texture_artifact.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <filesystem>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -29,6 +33,7 @@ namespace {
 
 namespace fs = std::filesystem;
 using atlantis::gltf_importer::GltfImportError;
+using atlantis::gltf_importer::importAssetGuids;
 using atlantis::gltf_importer::importGltf;
 
 namespace {
@@ -407,4 +412,255 @@ TEST_CASE("Rigid animated glTF exports .aanim without .askin", "[gltf_importer][
   REQUIRE(animDecoded.value().clips[0].channels.size() == 1);
   CHECK(animDecoded.value().clips[0].channels[0].targetKind == atlantis::asset_system::AnimationTargetKind::SceneNode);
   CHECK(animDecoded.value().clips[0].channels[0].targetNodeName == "Crystal");
+}
+
+namespace {
+
+struct GlbFixtureOptions {
+  std::vector<std::uint8_t> image0Bytes;
+  std::string image0Mime = "image/png";
+  std::vector<std::uint8_t> image1Bytes;
+  std::string image1Mime = "image/png";
+  bool dualRoleSameImage = false;
+  bool riggedAndAnimated = false;
+  bool outOfRangeImageView = false;
+};
+
+std::vector<std::uint8_t> buildGlbWithEmbeddedImages(const GlbFixtureOptions& opts) {
+  std::vector<std::uint8_t> buf;
+  std::string views;
+  std::string accessors;
+  int viewCount = 0;
+  int accCount = 0;
+
+  auto addView = [&](const void* data, std::size_t size, std::size_t overrideByteLength = 0) {
+    while (buf.size() % 4 != 0) buf.push_back(0);
+    const std::size_t offset = buf.size();
+    const auto* p = static_cast<const std::uint8_t*>(data);
+    buf.insert(buf.end(), p, p + size);
+    const std::size_t declaredLen = overrideByteLength > 0 ? overrideByteLength : size;
+    if (!views.empty()) views += ",";
+    views += "{\"buffer\":0,\"byteOffset\":" + std::to_string(offset) +
+             ",\"byteLength\":" + std::to_string(declaredLen) + "}";
+    return viewCount++;
+  };
+  auto addAcc = [&](int view, int compType, std::size_t count, const char* type) {
+    if (!accessors.empty()) accessors += ",";
+    accessors += "{\"bufferView\":" + std::to_string(view) + ",\"componentType\":" + std::to_string(compType) +
+                 ",\"count\":" + std::to_string(count) + ",\"type\":\"" + type + "\"}";
+    return accCount++;
+  };
+
+  const float pos[] = {0, 0, 0,  1, 0, 0,  1, 1, 0,  0, 1, 0};
+  const float nrm[] = {0, 0, 1,  0, 0, 1,  0, 0, 1,  0, 0, 1};
+  const float uvs[] = {0, 0,  1, 0,  1, 1,  0, 1};
+  const std::uint16_t idx[] = {0, 1, 2,  0, 2, 3};
+
+  const int aPos = addAcc(addView(pos, sizeof(pos)), 5126, 4, "VEC3");
+  const int aNrm = addAcc(addView(nrm, sizeof(nrm)), 5126, 4, "VEC3");
+  const int aUv = addAcc(addView(uvs, sizeof(uvs)), 5126, 4, "VEC2");
+  const int aIdx = addAcc(addView(idx, sizeof(idx)), 5123, 6, "SCALAR");
+
+  std::string attrs = "\"POSITION\":" + std::to_string(aPos) + ",\"NORMAL\":" + std::to_string(aNrm) +
+                      ",\"TEXCOORD_0\":" + std::to_string(aUv);
+  std::string skinsJson;
+  std::string animsJson;
+  std::string nodesJson = "[{\"name\":\"Quad\",\"mesh\":0}]";
+  std::string rootsJson = "[0]";
+
+  if (opts.riggedAndAnimated) {
+    const std::uint8_t joints[] = {0, 0, 0, 0,  0, 0, 0, 0,  1, 0, 0, 0,  1, 0, 0, 0};
+    const float weights[] = {1, 0, 0, 0,  1, 0, 0, 0,  1, 0, 0, 0,  1, 0, 0, 0};
+    const float ibms[] = {
+        1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1,
+        1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, 0,  0, -1, 0, 1,
+    };
+    const int aJoints = addAcc(addView(joints, sizeof(joints)), 5121, 4, "VEC4");
+    const int aWeights = addAcc(addView(weights, sizeof(weights)), 5126, 4, "VEC4");
+    const int aIbm = addAcc(addView(ibms, sizeof(ibms)), 5126, 2, "MAT4");
+    attrs += ",\"JOINTS_0\":" + std::to_string(aJoints) + ",\"WEIGHTS_0\":" + std::to_string(aWeights);
+    skinsJson = ",\"skins\":[{\"joints\":[1,2],\"inverseBindMatrices\":" + std::to_string(aIbm) + "}]";
+    nodesJson = "[{\"name\":\"Guard\",\"mesh\":0,\"skin\":0},{\"name\":\"Root\",\"children\":[2]},{\"name\":\"Tip\",\"translation\":[0,1,0]}]";
+    rootsJson = "[0,1]";
+
+    const float times[] = {0.0f, 1.0f};
+    const float transOut[] = {0.0f, 1.0f, 0.0f,  0.5f, 1.0f, 0.0f};
+    const int aTime = addAcc(addView(times, sizeof(times)), 5126, 2, "SCALAR");
+    const int aOut = addAcc(addView(transOut, sizeof(transOut)), 5126, 2, "VEC3");
+    animsJson = ",\"animations\":[{\"name\":\"Idle\",\"samplers\":[{\"input\":" + std::to_string(aTime) +
+                ",\"interpolation\":\"LINEAR\",\"output\":" + std::to_string(aOut) +
+                "}],\"channels\":[{\"sampler\":0,\"target\":{\"node\":2,\"path\":\"translation\"}}]}]";
+  }
+
+  std::string imagesJson;
+  std::string texturesJson;
+  std::string matBody = "\"pbrMetallicRoughness\":{\"metallicFactor\":0.0,\"roughnessFactor\":0.8";
+  if (!opts.image0Bytes.empty()) {
+    const int vImg0 = addView(opts.image0Bytes.data(), opts.image0Bytes.size(),
+                              opts.outOfRangeImageView ? (opts.image0Bytes.size() + 4096) : 0);
+    imagesJson = "{\"bufferView\":" + std::to_string(vImg0) +
+                 (opts.image0Mime.empty() ? "" : ",\"mimeType\":\"" + opts.image0Mime + "\"") + "}";
+    texturesJson = "{\"source\":0}";
+    matBody += ",\"baseColorTexture\":{\"index\":0}";
+  }
+  matBody += "}";
+  if (opts.dualRoleSameImage && !opts.image0Bytes.empty()) {
+    matBody += ",\"normalTexture\":{\"index\":0}";
+  } else if (!opts.image1Bytes.empty()) {
+    const int vImg1 = addView(opts.image1Bytes.data(), opts.image1Bytes.size());
+    imagesJson += ",{\"bufferView\":" + std::to_string(vImg1) +
+                  (opts.image1Mime.empty() ? "" : ",\"mimeType\":\"" + opts.image1Mime + "\"") + "}";
+    texturesJson += ",{\"source\":1}";
+    matBody += ",\"normalTexture\":{\"index\":1}";
+  }
+
+  std::string mediaJson = ",\"materials\":[{" + matBody + "}]";
+  if (!texturesJson.empty()) mediaJson += ",\"textures\":[" + texturesJson + "]";
+  if (!imagesJson.empty()) mediaJson += ",\"images\":[" + imagesJson + "]";
+
+  std::string json = "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":" + rootsJson +
+                     "}],\"nodes\":" + nodesJson + ",\"meshes\":[{\"primitives\":[{\"attributes\":{" + attrs +
+                     "},\"indices\":" + std::to_string(aIdx) + ",\"material\":0,\"mode\":4}]}]" + skinsJson +
+                     animsJson + mediaJson + ",\"accessors\":[" + accessors + "],\"bufferViews\":[" + views +
+                     "],\"buffers\":[{\"byteLength\":" + std::to_string(buf.size()) + "}]}";
+  return gltf_test::packGlb(std::move(json), std::move(buf));
+}
+
+}  // namespace
+
+TEST_CASE("Binary GLB with embedded PNG textures, skin, and animation imports and cooks via cook-manifest (Spec 0240 R3)",
+          "[gltf_importer][glb]") {
+  const fs::path dir = gltf_test::freshDirectory("glb_embedded_png_full");
+  const fs::path contentDir = dir / "guard";
+  fs::create_directories(contentDir);
+
+  GlbFixtureOptions opts;
+  opts.image0Bytes = gltf_test::tinyWhitePng();
+  opts.image1Bytes = gltf_test::tinyWhitePng();
+  opts.riggedAndAnimated = true;
+  const fs::path glbPath = gltf_test::writeBinaryFile(contentDir / "guard.glb", buildGlbWithEmbeddedImages(opts));
+
+  const auto root = testImportRoot();
+  const auto predictedGuids = importAssetGuids(glbPath, root, false, false);
+  REQUIRE(predictedGuids.isOk());
+
+  const fs::path importDir = dir / "import";
+  const fs::path cookedDir = dir / "cooked";
+  fs::create_directories(cookedDir);
+  const auto imported = importGltf(glbPath, contentDir, importDir, "guard", root);
+  REQUIRE(imported.isOk());
+  CHECK(imported.value().meshCount == 1);
+  CHECK(imported.value().skinnedMeshCount == 1);
+  CHECK(imported.value().animationClipCount == 1);
+  CHECK(imported.value().materialCount == 1);
+  CHECK(imported.value().texturesReferenced == 2);
+
+  CHECK(fs::is_regular_file(importDir / "guard/_importer/embedded_image_0.png"));
+  CHECK(fs::is_regular_file(importDir / "guard/_importer/embedded_image_1.png"));
+  CHECK(fs::is_regular_file(importDir / "guard_mesh_0_0.amesh.askin"));
+  CHECK(fs::is_regular_file(importDir / "guard_mesh_0_0.amesh.aanim"));
+
+  const auto expectedAlbedoGuid = atlantis::asset_system::deriveAssetGuid(root, "embedded_image/0");
+  const auto expectedNormalGuid = atlantis::asset_system::deriveAssetGuid(root, "embedded_image/1");
+  CHECK(std::find(predictedGuids.value().begin(), predictedGuids.value().end(), expectedAlbedoGuid) !=
+        predictedGuids.value().end());
+  CHECK(std::find(predictedGuids.value().begin(), predictedGuids.value().end(), expectedNormalGuid) !=
+        predictedGuids.value().end());
+
+  // Execute unmodified atlantis_asset_cooker --kind=cook-manifest end to end.
+  std::string cmd = "\"\"" + std::string(ATLANTIS_ASSET_COOKER_EXECUTABLE) +
+                    "\" --kind=cook-manifest --import-dir=\"" + importDir.string() +
+                    "\" --cooked-dir=\"" + cookedDir.string() +
+                    "\" --content-parent=\"" + dir.string() + "\"\"";
+  REQUIRE(std::system(cmd.c_str()) == 0);
+
+  std::ifstream catIn(importDir / "import.catalog.txt", std::ios::binary);
+  const std::string catText((std::istreambuf_iterator<char>(catIn)), {});
+  const auto records = atlantis::asset_system::parseAssetCatalogRecords(catText);
+  REQUIRE(records.isOk());
+
+  std::set<atlantis::asset_system::AssetGuid> cookedGuids;
+  bool sawSrgb = false;
+  bool sawUnorm = false;
+  for (const auto& rec : records.value()) {
+    cookedGuids.insert(rec.guid);
+    if (rec.guid == expectedAlbedoGuid) {
+      CHECK(rec.source.subKey == "embedded_image/0");
+      const auto decoded = atlantis::asset_system::decodeTextureArtifact(gltf_test::readBytes(rec.artifact));
+      REQUIRE(decoded.isOk());
+      CHECK(decoded.value().colorSpace == atlantis::asset_system::TextureColorSpace::Srgb);
+      sawSrgb = true;
+    } else if (rec.guid == expectedNormalGuid) {
+      CHECK(rec.source.subKey == "embedded_image/1");
+      const auto decoded = atlantis::asset_system::decodeTextureArtifact(gltf_test::readBytes(rec.artifact));
+      REQUIRE(decoded.isOk());
+      CHECK(decoded.value().colorSpace == atlantis::asset_system::TextureColorSpace::Unorm);
+      sawUnorm = true;
+    }
+  }
+  CHECK(sawSrgb);
+  CHECK(sawUnorm);
+  const std::set<atlantis::asset_system::AssetGuid> predictedSet(predictedGuids.value().begin(),
+                                                                 predictedGuids.value().end());
+  CHECK(cookedGuids == predictedSet);
+}
+
+TEST_CASE("Binary GLB embedded image rejection guards and managed-path isolation (Spec 0240 R3)",
+          "[gltf_importer][glb]") {
+  const auto root = testImportRoot();
+
+  SECTION("Dual Color + Data usage of one embedded image is rejected") {
+    const fs::path dir = gltf_test::freshDirectory("glb_dual_role");
+    GlbFixtureOptions opts;
+    opts.image0Bytes = gltf_test::tinyWhitePng();
+    opts.dualRoleSameImage = true;
+    const fs::path glbPath = gltf_test::writeBinaryFile(dir / "dual.glb", buildGlbWithEmbeddedImages(opts));
+    const auto res = importGltf(glbPath, dir, dir / "out", "dual", root);
+    REQUIRE(res.isErr());
+    CHECK(res.error() == GltfImportError::UnsupportedTextureFeature);
+  }
+
+  SECTION("Corrupt / non-PNG-JPEG embedded bytes are rejected") {
+    const fs::path dir = gltf_test::freshDirectory("glb_bad_magic");
+    GlbFixtureOptions opts;
+    opts.image0Bytes = {'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'E', 'B', 'P'};
+    opts.image0Mime = "image/webp";
+    const fs::path glbPath = gltf_test::writeBinaryFile(dir / "bad.glb", buildGlbWithEmbeddedImages(opts));
+    const auto res = importGltf(glbPath, dir, dir / "out", "bad", root);
+    REQUIRE(res.isErr());
+    CHECK(res.error() == GltfImportError::UnsupportedTextureFeature);
+  }
+
+  SECTION("MIME/magic mismatch is rejected") {
+    const fs::path dir = gltf_test::freshDirectory("glb_mime_mismatch");
+    GlbFixtureOptions opts;
+    opts.image0Bytes = gltf_test::tinyWhitePng();
+    opts.image0Mime = "image/jpeg";
+    const fs::path glbPath = gltf_test::writeBinaryFile(dir / "mismatch.glb", buildGlbWithEmbeddedImages(opts));
+    const auto res = importGltf(glbPath, dir, dir / "out", "mismatch", root);
+    REQUIRE(res.isErr());
+    CHECK(res.error() == GltfImportError::UnsupportedTextureFeature);
+  }
+
+  SECTION("Out-of-range embedded image bufferView is rejected") {
+    const fs::path dir = gltf_test::freshDirectory("glb_oob_view");
+    GlbFixtureOptions opts;
+    opts.image0Bytes = gltf_test::tinyWhitePng();
+    opts.outOfRangeImageView = true;
+    const fs::path glbPath = gltf_test::writeBinaryFile(dir / "oob.glb", buildGlbWithEmbeddedImages(opts));
+    const auto res = importGltf(glbPath, dir, dir / "out", "oob", root);
+    REQUIRE(res.isErr());
+    CHECK((res.error() == GltfImportError::MalformedGltf || res.error() == GltfImportError::OutOfRangeAccessor));
+  }
+
+  SECTION("Managed static-mesh import still rejects binary .glb") {
+    const fs::path dir = gltf_test::freshDirectory("glb_managed_reject");
+    GlbFixtureOptions opts;
+    opts.image0Bytes = gltf_test::tinyWhitePng();
+    const fs::path glbPath = gltf_test::writeBinaryFile(dir / "managed.glb", buildGlbWithEmbeddedImages(opts));
+    const auto res = importGltf(glbPath, dir, dir / "out", "managed", root, std::nullopt,
+                                /*managedStaticMesh=*/true, /*stableKeys=*/false, /*textured=*/false);
+    REQUIRE(res.isErr());
+    CHECK(res.error() == GltfImportError::MalformedGltf);
+  }
 }

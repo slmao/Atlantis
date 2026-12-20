@@ -4,6 +4,7 @@
 #include <atlantis/asset_system/asset_catalog_source.h>
 #include <atlantis/asset_system/asset_guid.h>
 #include <atlantis/asset_system/guid_mint.h>
+#include <atlantis/asset_system/material_source.h>
 #include <atlantis/shader_system/shader_manifest.h>
 #include <atlantis/tools/project_model/project_diagnostics.h>
 
@@ -168,6 +169,25 @@ struct LoadedContext {
   return out;
 }
 
+[[nodiscard]] std::string toLowerAscii(std::string_view text) {
+  std::string out;
+  out.reserve(text.size());
+  for (char c : text) out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+  return out;
+}
+
+[[nodiscard]] std::uint32_t readU32Le(std::string_view bytes, std::size_t offset) noexcept {
+  const auto b = [&](std::size_t i) -> std::uint32_t {
+    return static_cast<std::uint32_t>(static_cast<unsigned char>(bytes[offset + i]));
+  };
+  return b(0) | (b(1) << 8u) | (b(2) << 16u) | (b(3) << 24u);
+}
+
+[[nodiscard]] bool isGlbSource(const fs::path& path, std::string_view bytes) {
+  if (toLowerAscii(path.extension().generic_string()) == ".glb") return true;
+  return bytes.size() >= 4u && bytes.substr(0, 4u) == "glTF";
+}
+
 // Extracts non-data external relative "uri" values from a glTF JSON document.
 [[nodiscard]] atlantis::Result<std::vector<std::string>, std::string> extractGltfExternalUris(std::string_view gltfText) {
   using R = atlantis::Result<std::vector<std::string>, std::string>;
@@ -196,6 +216,16 @@ struct LoadedContext {
     if (seen.insert(uri).second) uris.push_back(std::move(uri));
   }
   return R::Ok(std::move(uris));
+}
+
+[[nodiscard]] atlantis::Result<std::vector<std::string>, std::string> extractGltfOrGlbExternalUris(
+    const fs::path& sourcePath, std::string_view fileBytes) {
+  if (isGlbSource(sourcePath, fileBytes)) {
+    auto jsonChunk = extractGlbJsonChunk(fileBytes);
+    if (jsonChunk.isErr()) return atlantis::Result<std::vector<std::string>, std::string>::Err(jsonChunk.error());
+    return extractGltfExternalUris(jsonChunk.value());
+  }
+  return extractGltfExternalUris(fileBytes);
 }
 
 using Clock = std::chrono::steady_clock;
@@ -298,6 +328,14 @@ enum class CookCacheMode { Incremental, ForceRecookAndStamp, FreshNoStamp };
           "--output-dir=" + cookedOutDir.generic_string(),
           "--catalog-source=" + catalogSource.generic_string(),
       };
+      if (step.kind == "texture") {
+        args.push_back("--stamp=" + (cookedOutDir / ("t-" + step.guid + ".stamp")).generic_string());
+        if (!step.colorSpace.empty()) {
+          args.push_back("--color-space=" + step.colorSpace);
+        }
+      } else if (step.kind == "environment") {
+        args.push_back("--stamp=" + (cookedOutDir / ("e-" + step.guid + ".stamp")).generic_string());
+      }
       const auto proc = detail::runChildProcess(cooker, args, ctx.projectRoot, {}, captureOutput);
       capturedLog += proc.output;
       if (!proc.started) return R::Err(proc.launchError);
@@ -758,11 +796,11 @@ std::string computeCookCacheStamp(const fs::path& projectRoot,
   });
 
   for (const CookStep* step : sorted) {
-    ss << "step=" << step->kind << '|' << step->rootToken << '|' << step->logicalPath << '|'
-       << fileStampToken(step->sourcePath) << '\n';
+    ss << "step=" << step->kind << '|' << step->rootToken << '|' << step->logicalPath << '|' << step->guid << '|'
+       << step->colorSpace << '|' << fileStampToken(step->sourcePath) << '\n';
     if (step->kind == "gltf_import") {
-      const std::string gltfText = readFileText(step->sourcePath);
-      if (auto uris = extractGltfExternalUris(gltfText); uris.isOk()) {
+      const std::string gltfBytes = readFileText(step->sourcePath);
+      if (auto uris = extractGltfOrGlbExternalUris(step->sourcePath, gltfBytes); uris.isOk()) {
         std::vector<std::string> sortedUris = uris.value();
         std::sort(sortedUris.begin(), sortedUris.end());
         const fs::path parent = step->sourcePath.parent_path();
@@ -1057,7 +1095,7 @@ std::string usageText() {
          "       [--force-cook] [--json]\n"
          "  publish [--project <dir>] [--out <dir>] [--target windows|android] [--config Release|Debug]\n"
          "          [--sdk <dir>] [--self-contained]\n"
-         "  import-gltf <file.gltf> [--project <dir>] [--name <slug>] [--reimport] [--sdk <dir>] [--json]\n"
+         "  import-gltf <file.gltf|file.glb> [--project <dir>] [--name <slug>] [--reimport] [--sdk <dir>] [--json]\n"
          "  check [--project <dir>] [--impact <guid-or-path>] [--json]\n";
 }
 
@@ -1091,7 +1129,7 @@ atlantis::Result<ParsedCommand, std::string> parseProjectCliArgs(std::span<const
     cmd.config = "Release";
   } else if (args[0] == "import-gltf") {
     cmd.kind = CommandKind::ImportGltf;
-    if (args.size() < 2 || args[1].starts_with("--")) return R::Err("import-gltf requires <file.gltf>");
+    if (args.size() < 2 || args[1].starts_with("--")) return R::Err("import-gltf requires <file.gltf|file.glb>");
     cmd.sourcePath = fs::path(std::string(args[1]));
     idx = 2;
   } else if (args[0] == "check") {
@@ -1237,6 +1275,49 @@ atlantis::Result<ParsedCommand, std::string> parseProjectCliArgs(std::span<const
   return R::Ok(std::move(cmd));
 }
 
+atlantis::Result<std::string, std::string> resolveStandaloneTextureColorSpace(
+    std::string_view logicalPath, bool referencedAsColor, bool referencedAsData) {
+  using R = atlantis::Result<std::string, std::string>;
+  const fs::path p{std::string(logicalPath)};
+  const std::string ext = toLowerAscii(p.extension().generic_string());
+  if (ext == ".dds") return R::Ok(std::string{});
+  if (ext == ".cube") return R::Ok(std::string("unorm"));
+
+  const std::string stem = toLowerAscii(p.stem().generic_string());
+  if (stem.ends_with("_unorm") || stem.ends_with("_linear")) return R::Ok(std::string("unorm"));
+  if (stem.ends_with("_srgb")) return R::Ok(std::string("srgb"));
+
+  if (referencedAsColor && referencedAsData) {
+    return R::Err("ambiguous texture color space for '" + std::string(logicalPath) +
+                  "': referenced as both color and linear data without an explicit _srgb/_unorm suffix; "
+                  "split into separate texture assets or add an explicit suffix");
+  }
+  if (referencedAsData) return R::Ok(std::string("unorm"));
+  return R::Ok(std::string("srgb"));
+}
+
+atlantis::Result<std::string, std::string> extractGlbJsonChunk(std::string_view fileBytes) {
+  using R = atlantis::Result<std::string, std::string>;
+  constexpr std::size_t kMaxGlbImportBytes = 128u * 1024u * 1024u;
+  if (fileBytes.size() < 20u) return R::Err("invalid GLB file: truncated header (< 20 bytes)");
+  if (fileBytes.size() > kMaxGlbImportBytes) return R::Err("invalid GLB file: exceeds 128 MiB limit");
+  if (fileBytes.substr(0, 4u) != "glTF") return R::Err("invalid GLB file: bad magic (expected 'glTF')");
+  const std::uint32_t version = readU32Le(fileBytes, 4u);
+  if (version != 2u) return R::Err("unsupported GLB version: " + std::to_string(version) + " (expected 2)");
+  const std::uint32_t totalLength = readU32Le(fileBytes, 8u);
+  if (static_cast<std::size_t>(totalLength) != fileBytes.size()) {
+    return R::Err("invalid GLB file: header length mismatch");
+  }
+  const std::uint32_t chunk0Length = readU32Le(fileBytes, 12u);
+  if (fileBytes.substr(16u, 4u) != "JSON") {
+    return R::Err("invalid GLB file: chunk 0 is not JSON");
+  }
+  if (chunk0Length == 0u || static_cast<std::size_t>(chunk0Length) > fileBytes.size() - 20u) {
+    return R::Err("invalid GLB file: JSON chunk out of bounds");
+  }
+  return R::Ok(std::string(fileBytes.substr(20u, static_cast<std::size_t>(chunk0Length))));
+}
+
 atlantis::Result<std::vector<CookStep>, std::string> buildCookPlan(const fs::path& projectRoot,
                                                                    const pm::ProjectManifest& manifest) {
   using R = atlantis::Result<std::vector<CookStep>, std::string>;
@@ -1249,6 +1330,27 @@ atlantis::Result<std::vector<CookStep>, std::string> buildCookPlan(const fs::pat
 
   const fs::path assetsRoot = projectRoot / fs::path(manifest.assetsRoot);
   const fs::path contentRoot = projectRoot / "content";
+
+  // Pre-scan declared materials to infer standalone texture color vs linear data usage (Spec 0240 R2).
+  std::set<as::AssetGuid> colorTexRefs;
+  std::set<as::AssetGuid> dataTexRefs;
+  for (const as::CatalogSourceEntry& entry : parsed.value().entries()) {
+    if (entry.type != as::CatalogAssetType::Material) continue;
+    const fs::path matPath =
+        (entry.root == as::CatalogRoot::Content ? contentRoot : assetsRoot) / fs::path(entry.path);
+    std::error_code mec;
+    if (!fs::is_regular_file(matPath, mec)) continue;
+    const std::string matText = readFileText(matPath);
+    auto parsedMat = as::parseMaterialSource(matText);
+    if (parsedMat.isErr()) continue;
+    const as::ParsedMaterialSource& mat = parsedMat.value();
+    if (mat.textureAsset != as::AssetGuid{}) colorTexRefs.insert(mat.textureAsset);
+    if (mat.emissiveTextureAsset.has_value()) colorTexRefs.insert(*mat.emissiveTextureAsset);
+    if (mat.normalMapAsset.has_value()) dataTexRefs.insert(*mat.normalMapAsset);
+    if (mat.metallicRoughnessMapAsset.has_value()) dataTexRefs.insert(*mat.metallicRoughnessMapAsset);
+    if (mat.occlusionMapAsset.has_value()) dataTexRefs.insert(*mat.occlusionMapAsset);
+  }
+
   std::vector<CookStep> steps;
   steps.reserve(parsed.value().entries().size());
   for (const as::CatalogSourceEntry& entry : parsed.value().entries()) {
@@ -1258,8 +1360,15 @@ atlantis::Result<std::vector<CookStep>, std::string> buildCookPlan(const fs::pat
     if (!fs::is_regular_file(source, ec)) {
       return R::Err("declared asset source file missing: " + source.generic_string());
     }
+    std::string colorSpace;
+    if (entry.type == as::CatalogAssetType::Texture) {
+      auto cs = resolveStandaloneTextureColorSpace(
+          entry.path, colorTexRefs.contains(entry.guid), dataTexRefs.contains(entry.guid));
+      if (cs.isErr()) return R::Err(cs.error());
+      colorSpace = std::move(cs.value());
+    }
     steps.push_back(CookStep{std::string(as::toString(entry.type)), std::string(as::toString(entry.root)), entry.path,
-                             source});
+                             source, as::toString(entry.guid), std::move(colorSpace)});
   }
   return R::Ok(std::move(steps));
 }
@@ -1462,12 +1571,12 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
       err << "atlantis_project: glTF source file not found: " << srcGltf.generic_string() << '\n';
       return kExitUsageOrConfigError;
     }
-    const std::string gltfText = readFileText(srcGltf);
-    if (gltfText.empty()) {
-      err << "atlantis_project: glTF source file is unreadable or empty: " << srcGltf.generic_string() << '\n';
+    const std::string gltfBytes = readFileText(srcGltf);
+    if (gltfBytes.empty()) {
+      err << "atlantis_project: glTF/GLB source file is unreadable or empty: " << srcGltf.generic_string() << '\n';
       return kExitUsageOrConfigError;
     }
-    auto urisRes = extractGltfExternalUris(gltfText);
+    auto urisRes = extractGltfOrGlbExternalUris(srcGltf, gltfBytes);
     if (urisRes.isErr()) {
       err << "atlantis_project: " << urisRes.error() << '\n';
       return kExitUsageOrConfigError;
@@ -1531,6 +1640,13 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
     std::string logicalPath;
     as::AssetGuid rootGuid{};
     if (existingIdx.has_value()) {
+      const std::string existingExt = toLowerAscii(fs::path(entries[*existingIdx].path).extension().generic_string());
+      const std::string incomingExt = toLowerAscii(srcGltf.extension().generic_string());
+      if (existingExt != incomingExt) {
+        err << "atlantis_project: --reimport format mismatch: existing entry is '" << entries[*existingIdx].path
+            << "', incoming file is '" << srcGltf.filename().generic_string() << "'\n";
+        return kExitUsageOrConfigError;
+      }
       logicalPath = entries[*existingIdx].path;
       rootGuid = entries[*existingIdx].guid;
     } else {

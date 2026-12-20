@@ -181,7 +181,7 @@ public static partial class Program
                 "ui-m3: loopback client commit syncs directly into live Editor workspace");
             ws.StopLoopbackServer();
 
-            // Spec 0241 M5: zero-load ui_catalog.json loading from real TimedRacing sample + RaceHUD@1.2.0 preview parity.
+            // Spec 0242 M5: zero-load ui_catalog.json loading from real TimedRacing sample + RaceHUD@1.2.0 preview parity.
             string timedRacingUiDir = Path.Combine(repo, "examples", "csharp", "TimedRacing", "assets", "ui");
             string raceHudPath = Path.Combine(timedRacingUiDir, "race_hud.ui.json");
             if (Directory.Exists(timedRacingUiDir) && File.Exists(raceHudPath))

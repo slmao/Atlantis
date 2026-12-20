@@ -90,17 +90,21 @@ Editing values in `.components.json` updates gameplay behavior with **zero C# re
 
 When C# compilation or sidecar validation fails, `build --json` exits `1` and returns structured `diagnostics[]` entries with exact `file`, `line`, `column`, `code`, and `message`.
 
-## 6. Importing & Reimporting glTF Assets
+## 6. Importing & Reimporting glTF / GLB Assets & Standalone Textures
 
-Import a `.gltf` asset into `content/<slug>/` with deterministic GUIDs, or refresh it in place without breaking scene references:
+Import a `.gltf` or binary `.glb` asset (including embedded PNG/JPEG textures, skins, and animations) into `content/<slug>/` with deterministic GUIDs, or refresh it in place without breaking scene references:
 
 ```powershell
-& "$env:ATLANTIS_SDK_ROOT\bin\atlantis_project.exe" import-gltf C:\art\prop.gltf --project C:\work\MyGame --name track_prop --json
-& "$env:ATLANTIS_SDK_ROOT\bin\atlantis_project.exe" import-gltf C:\art\prop_v2.gltf --project C:\work\MyGame --name track_prop --reimport --json
+& "$env:ATLANTIS_SDK_ROOT\bin\atlantis_project.exe" import-gltf C:\art\prop.glb --project C:\work\MyGame --name track_prop --json
+& "$env:ATLANTIS_SDK_ROOT\bin\atlantis_project.exe" import-gltf C:\art\prop_v2.glb --project C:\work\MyGame --name track_prop --reimport --json
 & "$env:ATLANTIS_SDK_ROOT\bin\atlantis_project.exe" check --project C:\work\MyGame --json
 ```
 
-`--reimport` preserves the root `gltf_import` GUID and existing child asset GUIDs; `check --json` validates the catalog, scene references, and component sidecars (`ok: true`, empty `missingSources`/`brokenReferences`/`componentDiagnostics`).
+`--reimport` preserves the root `gltf_import` GUID and existing child asset GUIDs (keep the same `.gltf` or `.glb` format); `check --json` validates the catalog, scene references, and component sidecars (`ok: true`, empty `missingSources`/`brokenReferences`/`componentDiagnostics`).
+
+Standalone `assets/asset_catalog.txt` entries of `type=texture` (`.png`, `.jpg`, `.dds`, `.cube`) and `type=environment` (`.hdr`) cook directly under `atlantis_project build` / `test` / `publish`:
+- `.dds` preserves its DXGI header color space; `.cube` cooks as linear (`unorm`).
+- `.png`/`.jpg` textures resolve color space from filename suffix (`_unorm`/`_linear` → `unorm`, `_srgb` → `srgb`), else from material reference roles (`normal_map`/`metallic_roughness_map_asset`/`occlusion_map_asset` → `unorm`; color/emissive/unreferenced → `srgb`; mixed color+data references without an explicit suffix fail fast).
 
 ## 7. Deterministic Replays, Per-System Profiling & Phase 02 Playtest Trace
 

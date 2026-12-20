@@ -1,15 +1,15 @@
-# Plan 0241: Reusable UI Components, Themes, State Controllers, Typed Data Bindings & Sample Migrations (UI-M4)
+# Plan 0242: Reusable UI Components, Themes, State Controllers, Typed Data Bindings & Sample Migrations (UI-M4)
 
-- **Spec:** [Spec 0241](../specs/0241-ui-components-themes-controllers-bindings-and-samples.md)
+- **Spec:** [Spec 0242](../specs/0242-ui-components-themes-controllers-bindings-and-samples.md)
 - **Status:** Approved
 - **Author:** AI Agent (directed by slmao)
-- **Joint Human Review:** slmao, 2026-12-20 (approved Spec 0240 + Plan 0240 + ADR 0281 and Spec 0241 + Plan 0241 + ADR 0282 jointly for continuous M3+M4 implementation; renumbered `+1` after PR #648)
+- **Joint Human Review:** slmao, 2026-12-20 (approved Spec 0241 + Plan 0241 + ADR 0282 and Spec 0242 + Plan 0242 + ADR 0283 jointly for continuous M3+M4 implementation; renumbered after PR #648/#649)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 
 ## Objective
 
-Implement [Spec 0241](../specs/0241-ui-components-themes-controllers-bindings-and-samples.md) across five ordered pure-managed milestones: components/overrides/upgrade, themes/breakpoints/controllers, zero-load `ui_catalog.json` + zero-alloc bindings, Authoring/Editor wiring, and `RuinsAdventure` + `TimedRacing` migration & verification (`T02`, `T03`, `T05` manual, `T08`).
+Implement [Spec 0242](../specs/0242-ui-components-themes-controllers-bindings-and-samples.md) across five ordered pure-managed milestones: components/overrides/upgrade, themes/breakpoints/controllers, zero-load `ui_catalog.json` + zero-alloc bindings, Authoring/Editor wiring, and `RuinsAdventure` + `TimedRacing` migration & verification (`T02`, `T03`, `T05` manual, `T08`).
 
 ## Milestones
 
@@ -35,7 +35,7 @@ Zero changes to C++ modules, `shaders/`, `src/runtime/capi/`, `src/mcp/`, `NuGet
 
 ## Sequencing
 
-Requires [Spec 0240](../specs/0240-ui-desktop-editor-workspace-and-preview.md) (M3) for Editor catalog wiring; M1 → M2 → M3 → M4 → M5.
+Requires [Spec 0241](../specs/0241-ui-desktop-editor-workspace-and-preview.md) (M3) for Editor catalog wiring; M1 → M2 → M3 → M4 → M5.
 
 ## Verification Checklist
 

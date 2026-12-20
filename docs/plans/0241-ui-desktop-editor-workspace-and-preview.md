@@ -1,15 +1,15 @@
-# Plan 0240: Official Desktop UI Editor Workspace, Interactive Preview & Playtest Integration (UI-M3)
+# Plan 0241: Official Desktop UI Editor Workspace, Interactive Preview & Playtest Integration (UI-M3)
 
-- **Spec:** [Spec 0240](../specs/0240-ui-desktop-editor-workspace-and-preview.md)
+- **Spec:** [Spec 0241](../specs/0241-ui-desktop-editor-workspace-and-preview.md)
 - **Status:** Approved
 - **Author:** AI Agent (directed by slmao)
-- **Joint Human Review:** slmao, 2026-12-20 (approved Spec 0240 + Plan 0240 + ADR 0281 and Spec 0241 + Plan 0241 + ADR 0282 jointly for continuous M3+M4 implementation; renumbered `+1` after PR #648)
+- **Joint Human Review:** slmao, 2026-12-20 (approved Spec 0241 + Plan 0241 + ADR 0282 and Spec 0242 + Plan 0242 + ADR 0283 jointly for continuous M3+M4 implementation; renumbered after PR #648/#649)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 
 ## Objective
 
-Implement [Spec 0240](../specs/0240-ui-desktop-editor-workspace-and-preview.md) across four ordered milestones inside `src/editor_app/`: project/undo wiring, headless `UiEditorWorkspaceModel`, Avalonia `UiEditorWindow` + `UiCanvasControl`, and headless + smoke verification (`T04`, `T01`, `T08` parity).
+Implement [Spec 0241](../specs/0241-ui-desktop-editor-workspace-and-preview.md) across four ordered milestones inside `src/editor_app/`: project/undo wiring, headless `UiEditorWorkspaceModel`, Avalonia `UiEditorWindow` + `UiCanvasControl`, and headless + smoke verification (`T04`, `T01`, `T08` parity).
 
 ## Milestones
 

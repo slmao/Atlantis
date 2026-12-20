@@ -1,11 +1,11 @@
-# Spec 0241: Reusable UI Components, Themes, State Controllers, Typed Data Bindings & Sample Migrations (UI-M4)
+# Spec 0242: Reusable UI Components, Themes, State Controllers, Typed Data Bindings & Sample Migrations (UI-M4)
 
 - **Status:** Approved
 - **Author:** AI Agent (directed by slmao)
 - **Created:** 2026-12-20
-- **Related Plan(s):** [Plan 0241](../plans/0241-ui-components-themes-controllers-bindings-and-samples.md)
-- **Approval:** slmao, 2026-12-20 (joint M3+M4 human sign-off authorizing implementation; renumbered `0240→0241` / `ADR 0281→0282` after PR #648 claimed `0239`/`0280`)
-- **Related ADR(s):** [ADR 0251](../adr/0251-editor-project-workflow-zero-load-schema-and-isolated-playtest.md), [ADR 0254](../adr/0254-hud-rendergraph-overlay-and-xaudio2-audio-host.md), [ADR 0278](../adr/0278-ui-managed-assembly-boundary-and-single-writer-session.md), [ADR 0279](../adr/0279-ui-afont-baking-rendergraph-batching-and-capi-v1-9.md), [ADR 0281](../adr/0281-ui-editor-model-boundary-combined-undo-and-preview-parity.md), [ADR 0282](../adr/0282-ui-component-overrides-state-controllers-and-zero-load-data-catalog.md) (Accepted)
+- **Related Plan(s):** [Plan 0242](../plans/0242-ui-components-themes-controllers-bindings-and-samples.md)
+- **Approval:** slmao, 2026-12-20 (joint M3+M4 human sign-off authorizing implementation; renumbered to `0242` / `ADR 0283` after PR #648/#649 claimed `0239`/`0240`)
+- **Related ADR(s):** [ADR 0251](../adr/0251-editor-project-workflow-zero-load-schema-and-isolated-playtest.md), [ADR 0254](../adr/0254-hud-rendergraph-overlay-and-xaudio2-audio-host.md), [ADR 0278](../adr/0278-ui-managed-assembly-boundary-and-single-writer-session.md), [ADR 0279](../adr/0279-ui-afont-baking-rendergraph-batching-and-capi-v1-9.md), [ADR 0282](../adr/0282-ui-editor-model-boundary-combined-undo-and-preview-parity.md), [ADR 0283](../adr/0283-ui-component-overrides-state-controllers-and-zero-load-data-catalog.md) (Accepted)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 
@@ -50,7 +50,7 @@ Deliver **UI-M4**: reusable versioned UI components with stable-part overrides &
 
 ## Architectural Impact
 
-**Yes** — [ADR 0282](../adr/0282-ui-component-overrides-state-controllers-and-zero-load-data-catalog.md) (Accepted): component expansion/precedence/upgrade rules, FairyGUI-style visual state controllers, zero-load `atlantis.ui_catalog/1`, and zero-alloc `UiDataContext` bindings.
+**Yes** — [ADR 0283](../adr/0283-ui-component-overrides-state-controllers-and-zero-load-data-catalog.md) (Accepted): component expansion/precedence/upgrade rules, FairyGUI-style visual state controllers, zero-load `atlantis.ui_catalog/1`, and zero-alloc `UiDataContext` bindings.
 
 ## Alternatives Considered
 
