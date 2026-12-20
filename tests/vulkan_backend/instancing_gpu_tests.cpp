@@ -1022,3 +1022,321 @@ TEST_CASE("Deferred OpaqueRecords hardware GPU instancing matches single-draw pi
   pipeline.shutdown();
   REQUIRE(device->waitIdle().isOk());
 }
+
+TEST_CASE("Spec 0261: Additive blend commutativity and transparent hardware instancing match Forward and DeferredBlend pixels",
+          "[vulkan_backend][gpu][instancing][transparency][spec0261]") {
+  auto manifestRes = loadShaderManifest(ATLANTIS_TEST_SHADER_MANIFEST_PATH);
+  REQUIRE(manifestRes.isOk());
+  const ShaderManifest& manifest = manifestRes.value();
+
+  auto deviceRes = atlantis::vulkan_backend::createDevice(
+      {.applicationName = "Atlantis Transparent Instancing GPU Test", .enableValidationLayers = true});
+  REQUIRE(deviceRes.isOk());
+  std::unique_ptr<Device> device = std::move(deviceRes.value());
+
+  RenderPipelineShaderSet shaders{};
+  for (const auto& entry : manifest.entries) {
+    shaders.artifacts[entry.id] = {manifest.rootDirectory / entry.vertexSpirv,
+                                   manifest.rootDirectory / entry.fragmentSpirv};
+  }
+  const auto loadPair = [&](const char* id, const VertexInputLayout& layout) -> ShaderPairBlob {
+    return {layout, readSpirv(*manifest.resolveVertexSpirv(id)), readSpirv(*manifest.resolveFragmentSpirv(id))};
+  };
+  shaders.pbrDirectLitNormalMap = loadPair("pbr_direct_lit_normal_map", pbrNormalMapLayout());
+  shaders.unlitTextured = loadPair("textured_quad", unlitUvLayout());
+  shaders.shadowCast = loadPair("shadow_cast", shadowPosLayout());
+  shaders.outputTransformUnorm = loadPair("output_transform_unorm", fullscreenLayout());
+  shaders.outputTransformSrgb = loadPair("output_transform_srgb", fullscreenLayout());
+  shaders.cameraUniformBufferBytes = kCameraUniformBytes;
+
+  auto pipelineRes = SceneRenderPipeline::create(*device, std::move(shaders), false);
+  REQUIRE(pipelineRes.isOk());
+  SceneRenderPipeline pipeline = std::move(pipelineRes.value());
+  auto outPipe = pipeline.createOutputTransformPipeline(Format::Rgba8Unorm);
+  REQUIRE(outPipe != nullptr);
+  pipeline.commitOutputTransformPipeline(Format::Rgba8Unorm, std::move(outPipe));
+
+  constexpr Extent2D kExtent{256, 256};
+  SceneRenderView view;
+  pipeline.ensureLiveAttachments(view, kExtent, false, std::nullopt, false);
+  auto offscreen = device->createOffscreenTarget({.extent = kExtent, .format = Format::Rgba8Unorm});
+  REQUIRE(offscreen.isOk());
+  auto matSampler = device->createSampler({.filter = Filter::Linear, .addressMode = AddressMode::Repeat});
+  REQUIRE(matSampler.isOk());
+
+  std::array<std::uint8_t, 64> whiteBytes{};
+  std::array<std::uint8_t, 64> flatNormalBytes{};
+  for (std::size_t i = 0; i < 16; ++i) {
+    whiteBytes[i * 4 + 0] = 255;
+    whiteBytes[i * 4 + 1] = 255;
+    whiteBytes[i * 4 + 2] = 255;
+    whiteBytes[i * 4 + 3] = 255;
+    flatNormalBytes[i * 4 + 0] = 128;
+    flatNormalBytes[i * 4 + 1] = 128;
+    flatNormalBytes[i * 4 + 2] = 255;
+    flatNormalBytes[i * 4 + 3] = 255;
+  }
+  auto whiteTex = uploadTexture4x4(*device, SampledTextureFormat::Rgba8Srgb, whiteBytes);
+  auto flatNormalTex = uploadTexture4x4(*device, SampledTextureFormat::Rgba8Unorm, flatNormalBytes);
+
+  const auto makePbrMat = [&](MaterialAlphaMode mode, std::array<float, 4> baseColor,
+                              std::array<float, 3> emissive) -> Material {
+    const bool isBlend = mode == MaterialAlphaMode::Blend;
+    const bool isAdditive = mode == MaterialAlphaMode::Additive;
+    std::vector<atlantis::rhi::SpecializationConstant> spec;
+    if (isBlend) spec.push_back({.constantId = 1U, .value = 1U});
+    auto pipe = device->createPipeline({
+        .vertexShader = {pipeline.shaders().pbrDirectLitNormalMap.vertexSpirv.data(),
+                         pipeline.shaders().pbrDirectLitNormalMap.vertexSpirv.size()},
+        .fragmentShader = {pipeline.shaders().pbrDirectLitNormalMap.fragmentSpirv.data(),
+                           pipeline.shaders().pbrDirectLitNormalMap.fragmentSpirv.size()},
+        .vertexInputLayout = pbrNormalMapLayout(),
+        .colorFormat = HdrFormat::Rgba16Float,
+        .depthFormat = DepthFormat::D32Sfloat,
+        .pushConstantSizeBytes = 112,
+        .sampledTextureBindingCount = 4,
+        .depthWriteEnabled = !(isBlend || isAdditive),
+        .colorBlendMode = isBlend      ? atlantis::rhi::ColorBlendMode::PremultipliedAlpha
+                          : isAdditive ? atlantis::rhi::ColorBlendMode::Additive
+                                       : atlantis::rhi::ColorBlendMode::Disabled,
+        .cullMode = isBlend ? atlantis::rhi::CullMode::Back : atlantis::rhi::CullMode::None,
+        .fragmentSpecializationConstants = spec,
+    });
+    REQUIRE(pipe.isOk());
+    return Material(std::move(pipe.value()), MaterialPushConstantLayout::PbrDirectLit, whiteTex.get(),
+                    matSampler.value().get(), baseColor, 0.0f, 0.6f, MaterialEnvironmentBinding::None,
+                    flatNormalTex.get(), 0, 0, {0, 0, 0}, 0, 0, 0, emissive, mode, 0.0f, whiteTex.get());
+  };
+
+  Material opaqueMat = makePbrMat(MaterialAlphaMode::Opaque, {0.25f, 0.28f, 0.35f, 1.0f}, {0, 0, 0});
+  Material blendMatA = makePbrMat(MaterialAlphaMode::Blend, {0.15f, 0.55f, 0.90f, 0.45f}, {0.1f, 0.2f, 0.3f});
+  Material blendMatB = makePbrMat(MaterialAlphaMode::Blend, {0.85f, 0.30f, 0.20f, 0.50f}, {0.2f, 0.1f, 0.05f});
+  Material addMatOrange = makePbrMat(MaterialAlphaMode::Additive, {0.0f, 0.0f, 0.0f, 0.75f}, {1.6f, 0.65f, 0.10f});
+  Material addMatCyan = makePbrMat(MaterialAlphaMode::Additive, {0.0f, 0.0f, 0.0f, 0.75f}, {0.10f, 1.10f, 1.70f});
+
+  Mesh mesh = createBoxMesh(*device);
+  auto camBuf = device->createBuffer({.purpose = BufferPurpose::Uniform, .sizeBytes = kCameraUniformBytes});
+  REQUIRE(camBuf.isOk());
+  const auto viewMat = makeTranslation(0.0f, -1.5f, -8.0f);
+  const auto projMat = makePerspective(0.95f, 1.0f, 0.2f, 40.0f);
+  const auto worldCam = makeTranslation(0.0f, 1.5f, 8.0f);
+  const auto lightView = makeTranslation(0.0f, 0.0f, -10.0f);
+  const auto lightProj = makeOrtho(8.0f, 8.0f, 1.0f, 25.0f);
+  writeCameraAndLightUniform(*camBuf.value(), pipeline.shadowLightSpaceBuffer(), viewMat, projMat, lightView, lightProj);
+
+  // 1) Zero-overhead check: unique opaque + unique Blend + unique Additive allocates 0 B and 0 instanced pipelines.
+  {
+    std::vector<DrawItem> uniqueItems{
+        {.mesh = &mesh, .material = &opaqueMat, .objectToWorld = makeTrs(-1.5f, 0.8f, -2.0f, 0, 0, 1, 1, 1)},
+        {.mesh = &mesh, .material = &blendMatA, .objectToWorld = makeTrs(0.0f, 0.8f, -1.0f, 0, 0, 1, 1, 1)},
+        {.mesh = &mesh, .material = &addMatOrange, .objectToWorld = makeTrs(1.5f, 0.8f, 0.0f, 0, 0, 1, 1, 1)},
+    };
+    const PreparedLiveView prepared = pipeline.prepareLiveView(
+        view,
+        atlantis::renderer::LiveViewPrepareInput{
+            .extent = kExtent,
+            .targetFormat = Format::Rgba8Unorm,
+            .renderPathRequest = atlantis::renderer::RenderPath::Forward,
+            .camera = {.view = viewMat, .projection = projMat, .worldMatrix = worldCam, .worldPosition = {0.0f, 1.5f, 8.0f}},
+            .hasDirectionalLight = true,
+            .drawItems = uniqueItems,
+            .sceneGeneration = 1,
+        });
+    auto target = offscreen.value()->acquireTarget();
+    REQUIRE(target.isOk());
+    auto cmd = device->createCommandList();
+    REQUIRE(cmd.isOk());
+    const auto end = pipeline.recordLiveView(
+        view, prepared, *cmd.value(), *target.value(),
+        LiveViewRecordBindings{
+            .cameraUniformBuffer = *camBuf.value(),
+            .outputTransformPipeline = *pipeline.outputTransformPipelineFor(Format::Rgba8Unorm),
+            .drawItems = uniqueItems,
+            .shadowCasterDrawItems = uniqueItems,
+            .finalColorState = ResourceState::TransferSource,
+        });
+    REQUIRE(device->submit(std::move(cmd.value()), *target.value()).isOk());
+    REQUIRE(device->waitIdle().isOk());
+    CHECK(end.stats.mainPassDrawCalls == 3U);
+    CHECK(end.stats.shadowPassDrawCalls == 1U);
+    CHECK(view.instanceBuffer == nullptr);
+    CHECK(view.instancedMaterialPipelines.empty());
+  }
+
+  // 2) Additive commutativity & double-sided (CullMode::None) check:
+  //    Overlapping orange (front-facing) + cyan (rotated 180 deg around Y -> back-facing!) sum identically in either order.
+  {
+    const auto renderAdditiveOrder = [&](std::span<const DrawItem> orderItems) {
+      auto target = offscreen.value()->acquireTarget();
+      REQUIRE(target.isOk());
+      auto cmd = device->createCommandList();
+      REQUIRE(cmd.isOk());
+      static_cast<void>(pipeline.renderer().drawFrame(*cmd.value(), FrameRenderParams{
+          .colorTarget = *target.value(),
+          .depthTarget = *view.depthTexture,
+          .cameraUniformBuffer = *camBuf.value(),
+          .drawItems = orderItems,
+          .finalColorState = ResourceState::TransferSource,
+          .hdrColorTarget = *view.hdrColorTarget,
+          .fullscreenTriangleVertexBuffer = pipeline.fullscreenTriangleVertexBuffer(),
+          .fullscreenTriangleIndexBuffer = pipeline.fullscreenTriangleIndexBuffer(),
+          .outputTransformPipeline = *pipeline.outputTransformPipelineFor(Format::Rgba8Unorm),
+          .outputTransformSampler = pipeline.outputTransformSampler(),
+          .shadowMap = pipeline.shadowMap(),
+          .shadowMapSampler = pipeline.shadowMapSampler(),
+          .shadowCastPipeline = pipeline.shadowCastPipeline(),
+          .shadowLightSpaceBuffer = pipeline.shadowLightSpaceBuffer(),
+          .shadowCasterDrawItems = {},
+          .cameraWorldPosition = std::array<float, 3>{0.0f, 1.5f, 8.0f},
+      }));
+      REQUIRE(device->submit(std::move(cmd.value()), *target.value()).isOk());
+      REQUIRE(device->waitIdle().isOk());
+      return readbackTarget(*device, *target.value(), kExtent);
+    };
+    const DrawItem itemOrange{.mesh = &mesh, .material = &addMatOrange, .objectToWorld = makeTrs(0.0f, 1.2f, 0.5f, 0.0f, 0.0f, 2.0f, 2.0f, 0.2f)};
+    const DrawItem itemCyanFlipped{.mesh = &mesh, .material = &addMatCyan, .objectToWorld = makeTrs(0.0f, 1.2f, 1.0f, 0.0f, 3.14159265f, 2.0f, 2.0f, 0.2f)};
+    const std::array<DrawItem, 1> onlyOrange{itemOrange};
+    const std::array<DrawItem, 1> onlyCyan{itemCyanFlipped};
+    const std::array<DrawItem, 2> orangeThenCyan{itemOrange, itemCyanFlipped};
+    const std::array<DrawItem, 2> cyanThenOrange{itemCyanFlipped, itemOrange};
+    const auto pxOrange = renderAdditiveOrder(onlyOrange);
+    const auto pxCyan = renderAdditiveOrder(onlyCyan);
+    const auto pxAB = renderAdditiveOrder(orangeThenCyan);
+    const auto pxBA = renderAdditiveOrder(cyanThenOrange);
+
+    int maxOrderDiff = 0;
+    for (std::size_t i = 0; i < pxAB.size(); ++i) {
+      maxOrderDiff = std::max(maxOrderDiff, std::abs(static_cast<int>(pxAB[i]) - static_cast<int>(pxBA[i])));
+    }
+    CHECK(maxOrderDiff <= 1);
+    // Centre pixel must have strong orange contribution (R), strong flipped-cyan contribution (B), and combined R+B!
+    const std::size_t center = (128U * 256U + 128U) * 4U;
+    CHECK(pxOrange[center + 0] > 140U);
+    CHECK(pxCyan[center + 2] > 140U);  // confirms CullMode::None renders back-facing flipped quad
+    CHECK(pxAB[center + 0] >= pxOrange[center + 0]);
+    CHECK(pxAB[center + 2] >= pxCyan[center + 2]);
+  }
+
+  // 3) Forward & DeferredBlend transparent hardware instancing parity & draw-call collapse:
+  //    2 Opaque + 4 Blend (2 contiguous BlendA far, 1 BlendB middle, 1 BlendA near) + 6 interleaved Additive (3 orange + 3 cyan).
+  //    Expected main draws: 12 single-draw -> 6 instanced (1 Opaque(2) + 1 BlendA(2) + 1 BlendB + 1 BlendA + 1 AddOrange(3) + 1 AddCyan(3)).
+  std::vector<DrawItem> mixedItems{
+      {.mesh = &mesh, .material = &opaqueMat, .objectToWorld = makeTrs(-1.6f, 0.4f, -3.5f, 0.1f, 0.3f, 1.5f, 1.2f, 1.0f)},
+      {.mesh = &mesh, .material = &addMatOrange, .objectToWorld = makeTrs(-2.0f, 1.3f, 0.2f, 0.2f, 0.4f, 0.9f, 1.3f, 0.8f)},
+      {.mesh = &mesh, .material = &blendMatA, .objectToWorld = makeTrs(-0.4f, 0.8f, 1.8f, 0.0f, 0.2f, 1.1f, 1.1f, 0.6f)},  // near singleton
+      {.mesh = &mesh, .material = &addMatCyan, .objectToWorld = makeTrs(-0.8f, 1.6f, -0.4f, -0.3f, 0.5f, 1.2f, 0.7f, 0.9f)},
+      {.mesh = &mesh, .material = &opaqueMat, .objectToWorld = makeTrs(1.6f, 0.4f, -3.5f, -0.1f, -0.3f, 1.5f, 1.2f, 1.0f)},
+      {.mesh = &mesh, .material = &blendMatA, .objectToWorld = makeTrs(-1.2f, 0.9f, -2.2f, 0.1f, -0.2f, 1.2f, 1.0f, 0.6f)},  // far run[0]
+      {.mesh = &mesh, .material = &addMatOrange, .objectToWorld = makeTrs(0.7f, 1.4f, 0.6f, 0.4f, -0.3f, 0.8f, 1.1f, 0.7f)},
+      {.mesh = &mesh, .material = &blendMatB, .objectToWorld = makeTrs(0.2f, 1.0f, -0.2f, -0.1f, 0.1f, 1.3f, 1.1f, 0.5f)},  // mid separator
+      {.mesh = &mesh, .material = &addMatCyan, .objectToWorld = makeTrs(1.8f, 1.1f, 0.4f, 0.2f, 0.9f, 1.0f, 0.8f, 1.1f)},
+      {.mesh = &mesh, .material = &blendMatA, .objectToWorld = makeTrs(1.1f, 0.9f, -1.8f, -0.2f, 0.3f, 1.1f, 1.0f, 0.6f)},  // far run[1]
+      {.mesh = &mesh, .material = &addMatOrange, .objectToWorld = makeTrs(-0.2f, 2.0f, -0.8f, -0.2f, 0.1f, 1.0f, 0.9f, 0.8f)},
+      {.mesh = &mesh, .material = &addMatCyan, .objectToWorld = makeTrs(0.5f, 2.1f, 1.2f, 0.1f, -0.6f, 0.7f, 1.2f, 0.9f)},
+  };
+
+  for (const bool useDeferred : {false, true}) {
+    const PreparedLiveView prepared = pipeline.prepareLiveView(
+        view,
+        atlantis::renderer::LiveViewPrepareInput{
+            .extent = kExtent,
+            .targetFormat = Format::Rgba8Unorm,
+            .renderPathRequest = useDeferred ? atlantis::renderer::RenderPath::Deferred
+                                             : atlantis::renderer::RenderPath::Forward,
+            .camera = {.view = viewMat, .projection = projMat, .worldMatrix = worldCam, .worldPosition = {0.0f, 1.5f, 8.0f}},
+            .hasDirectionalLight = true,
+            .drawItems = mixedItems,
+            .materialsAddedThisFrame = true,
+            .sceneGeneration = useDeferred ? 3ULL : 2ULL,
+            .enableDeferredPath = useDeferred,
+        });
+    REQUIRE(prepared.deferredActive == useDeferred);
+    if (useDeferred) {
+      REQUIRE(view.deferredLive.resolve != nullptr);
+      REQUIRE(view.deferredLive.blend != nullptr);
+    }
+
+    std::vector<std::uint8_t> instPixels;
+    {
+      auto target = offscreen.value()->acquireTarget();
+      REQUIRE(target.isOk());
+      auto cmd = device->createCommandList();
+      REQUIRE(cmd.isOk());
+      const auto end = pipeline.recordLiveView(
+          view, prepared, *cmd.value(), *target.value(),
+          LiveViewRecordBindings{
+              .cameraUniformBuffer = *camBuf.value(),
+              .outputTransformPipeline = *pipeline.outputTransformPipelineFor(Format::Rgba8Unorm),
+              .drawItems = mixedItems,
+              .shadowCasterDrawItems = mixedItems,
+              .finalColorState = ResourceState::TransferSource,
+          });
+      REQUIRE(device->submit(std::move(cmd.value()), *target.value()).isOk());
+      REQUIRE(device->waitIdle().isOk());
+      CHECK(end.stats.primaryDrawn == 12U);
+      CHECK(end.stats.mainPassDrawCalls == 6U);
+      CHECK(end.stats.shadowCasterDrawn == 2U);
+      CHECK(end.stats.shadowPassDrawCalls == 1U);
+      instPixels = readbackTarget(*device, *target.value(), kExtent);
+    }
+
+    std::array<atlantis::rhi::HdrColorTarget*, 3> records{};
+    std::optional<atlantis::renderer::DeferredFrameInput> deferredRef;
+    if (useDeferred) {
+      records = {view.deferredLive.records[0].get(), view.deferredLive.records[1].get(), view.deferredLive.records[2].get()};
+      deferredRef.emplace(atlantis::renderer::DeferredFrameInput{
+          records, *view.deferredLive.resolve, *view.deferredLive.sampler, prepared.deferredConstants,
+          view.deferredLive.blend.get(), view.deferredLive.copy.get(), true});
+    }
+    std::vector<std::uint8_t> refPixels;
+    {
+      auto target = offscreen.value()->acquireTarget();
+      REQUIRE(target.isOk());
+      auto cmd = device->createCommandList();
+      REQUIRE(cmd.isOk());
+      const auto end = pipeline.renderer().drawFrame(*cmd.value(), FrameRenderParams{
+          .colorTarget = *target.value(),
+          .depthTarget = *view.depthTexture,
+          .cameraUniformBuffer = *camBuf.value(),
+          .drawItems = mixedItems,
+          .finalColorState = ResourceState::TransferSource,
+          .hdrColorTarget = *view.hdrColorTarget,
+          .fullscreenTriangleVertexBuffer = pipeline.fullscreenTriangleVertexBuffer(),
+          .fullscreenTriangleIndexBuffer = pipeline.fullscreenTriangleIndexBuffer(),
+          .outputTransformPipeline = *pipeline.outputTransformPipelineFor(Format::Rgba8Unorm),
+          .outputTransformSampler = pipeline.outputTransformSampler(),
+          .shadowMap = pipeline.shadowMap(),
+          .shadowMapSampler = pipeline.shadowMapSampler(),
+          .shadowCastPipeline = pipeline.shadowCastPipeline(),
+          .shadowLightSpaceBuffer = pipeline.shadowLightSpaceBuffer(),
+          .shadowCasterDrawItems = mixedItems,
+          .cameraWorldPosition = prepared.unjitteredCamera.worldPosition,
+          .deferred = deferredRef ? &*deferredRef : nullptr,
+          .instancing = nullptr,
+      });
+      REQUIRE(device->submit(std::move(cmd.value()), *target.value()).isOk());
+      REQUIRE(device->waitIdle().isOk());
+      CHECK(end.stats.primaryDrawn == 12U);
+      CHECK(end.stats.mainPassDrawCalls == 12U);
+      CHECK(end.stats.shadowCasterDrawn == 2U);
+      CHECK(end.stats.shadowPassDrawCalls == 2U);
+      refPixels = readbackTarget(*device, *target.value(), kExtent);
+    }
+
+    REQUIRE(refPixels.size() == instPixels.size());
+    int maxDiff = 0;
+    std::size_t nonBg = 0;
+    for (std::size_t i = 0; i < refPixels.size(); i += 4) {
+      if (refPixels[i] > 40 || refPixels[i + 1] > 40 || refPixels[i + 2] > 40) ++nonBg;
+      for (std::size_t c = 0; c < 4; ++c) {
+        maxDiff = std::max(maxDiff, std::abs(static_cast<int>(refPixels[i + c]) - static_cast<int>(instPixels[i + c])));
+      }
+    }
+    CHECK(nonBg > 3000U);
+    CHECK(maxDiff <= 1);
+  }
+
+  view.retire();
+  pipeline.shutdown();
+  REQUIRE(device->waitIdle().isOk());
+}

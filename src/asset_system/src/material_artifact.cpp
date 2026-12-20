@@ -66,6 +66,8 @@ void appendFloatLE(std::vector<std::byte>& out, float value) { appendU32LE(out, 
       return 1;
     case MaterialAlphaMode::Blend:
       return 2;
+    case MaterialAlphaMode::Additive:
+      return 3;
   }
   return 0;
 }
@@ -311,6 +313,8 @@ atlantis::Result<DecodedMaterialArtifact, MaterialArtifactDecodeError> decodeMat
     decoded.alphaMode = MaterialAlphaMode::Mask;
   } else if (alphaModeField == 2) {
     decoded.alphaMode = MaterialAlphaMode::Blend;
+  } else if (alphaModeField == 3) {
+    decoded.alphaMode = MaterialAlphaMode::Additive;
   } else {
     return ResultT::Err(MaterialArtifactDecodeError::UnknownAlphaMode);
   }

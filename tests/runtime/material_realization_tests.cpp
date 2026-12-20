@@ -100,6 +100,13 @@ TEST_CASE("alphaModeRealizationFor(): Opaque and Mask stay disabled/none/depth-w
   CHECK(blend.premultiplyDiffuseAlpha);
   CHECK(blend.rendererAlphaMode == RendererAlphaMode::Blend);
 
+  const auto additive = alphaModeRealizationFor(MaterialAlphaMode::Additive);
+  CHECK(additive.colorBlendMode == ColorBlendMode::Additive);
+  CHECK_FALSE(additive.depthWriteEnabled);
+  CHECK(additive.cullMode == CullMode::None);
+  CHECK_FALSE(additive.premultiplyDiffuseAlpha);
+  CHECK(additive.rendererAlphaMode == RendererAlphaMode::Additive);
+
   // Opaque reproduces PipelineCreateParams' own defaults exactly.
   const atlantis::rhi::PipelineCreateParams defaults{};
   CHECK(opaque.colorBlendMode == defaults.colorBlendMode);

@@ -44,6 +44,26 @@ struct WorldProbeParams {
     uint4 frameState;              // x = frameIndex, y = lightingVersion, z = updateStride, w = updatePhase
 };
 
+// Spec 0263 / ADR 0300: 48-byte Screen Probe anchor (16x16 tile, 0.747 MiB double-buffered @ 1080p).
+struct ScreenProbeAnchor {
+    float4 worldPosAndDepth;   // xyz = worldPos, w = viewDepth (<= 0 invalid)
+    uint2 normalAndSurface;    // x = packOctNormal16(worldN), y = matClass | (pxOff << 8) | (valid << 16)
+    uint2 irradianceAndConf;   // RGBA16F (rgb = linear Escreen, a = Cs)
+    uint2 lumMoments;          // x = RG16F(meanLum, meanLumSq), y = asuint(rayCoverage)
+    uint2 ageAndVersion;       // x = historyAgeFrames, y = lightingVersion
+};
+
+struct ScreenProbeParams {
+    float4x4 viewMatrix;            // world -> view (upper 3x3 transpose maps view -> world)
+    float4x4 prevViewProj;          // world -> prev clip for anchor reprojection
+    float4 projection;              // {1/p[0], 1/p[5], p[10], p[14]}
+    float4 camWorldPosAndBias;      // xyz = cameraWorldPosition, w = rayOriginBias (1.5h)
+    uint4 screenAndTiles;           // {width, height, tilesX, tilesY}
+    uint4 rayAndHistory;            // {rayCount (8|16), frameIndex, historyValid, lightingVersion}
+    float4 temporalAndFilter;       // {temporalBlend, planeTolBase, normalCosMin, constantOverride (<0 off)}
+    float4 projectionOffsetAndPad;  // {p[8], p[9], screenBlendScale, pad}
+};
+
 // Core Vulkan 1.0 FP16 pack/unpack using pure 32-bit uint ops (no Int16/Float16 SPIR-V capability).
 uint floatToHalfBits(float value) {
     uint bits = asuint(value);
@@ -90,6 +110,18 @@ uint2 packHalf4(float4 v) {
 
 float4 unpackHalf4(uint2 bits) {
     return float4(unpackHalf2(bits.x), unpackHalf2(bits.y));
+}
+
+uint packOctNormal16(float3 n) {
+    float2 uv = saturate(octEncode(n));
+    uint x = uint(round(uv.x * 65535.0));
+    uint y = uint(round(uv.y * 65535.0));
+    return (x & 0xFFFFu) | ((y & 0xFFFFu) << 16u);
+}
+
+float3 unpackOctNormal16(uint bits) {
+    float2 uv = float2(float(bits & 0xFFFFu), float(bits >> 16u)) / 65535.0;
+    return octDecode(uv);
 }
 
 float2 octEncode(float3 n) {

@@ -771,3 +771,18 @@ TEST_CASE("parseMaterialMetadata rejects the retired 18-line version-7 sidecar",
   REQUIRE(result.isErr());
   CHECK(result.error() == MetadataParseError::WrongLineCount);
 }
+
+TEST_CASE("serialize/parseMaterialMetadata round-trips alpha_mode: additive",
+          "[asset_system][material][transparency]") {
+  MaterialMetadata original;
+  original.assetGuid = parseAssetGuid("01234567-89ab-4def-8123-456789abcdef").value();
+  original.assetId = 2;
+  original.sourceLogicalPath = "materials/fx_additive.material.txt";
+  original.kind = MaterialKind::PbrDirectLit;
+  original.alphaMode = MaterialAlphaMode::Additive;
+  const std::string text = serializeMaterialMetadata(original);
+  CHECK(text.find("alpha_mode: additive\n") != std::string::npos);
+  const auto parsed = parseMaterialMetadata(text);
+  REQUIRE(parsed.isOk());
+  CHECK(parsed.value().alphaMode == MaterialAlphaMode::Additive);
+}

@@ -29,13 +29,18 @@ enum class MaterialPushConstantLayout { ObjectToWorldOnly, PbrDirectLit, PbrClea
 
 enum class MaterialEnvironmentBinding { None, Ibl };
 
-// Plan 0042 Milestone 1 (ADR-0090 Decision 4): the Renderer's own copy of a
-// material's alpha mode -- Renderer never names an Asset System type; the
-// Runtime translates at realization. drawFrame() orders and filters by it
-// (Blend draws last, back-to-front, and never into the shadow map). The
-// Pipeline's blend/depth-write state is chosen by the caller to match; this
-// value does not configure the Pipeline itself.
-enum class MaterialAlphaMode { Opaque, Mask, Blend };
+// Plan 0042 Milestone 1 (ADR-0090 Decision 4), extended by Spec 0261 / ADR 0298 D1:
+// the Renderer's own copy of a material's alpha mode -- Renderer never names an
+// Asset System type; the Runtime translates at realization. drawFrame() orders
+// and filters by it (Blend draws back-to-front, Additive draws last state-sorted,
+// and neither casts shadows or writes depth). The Pipeline's blend/depth-write
+// state is chosen by the caller to match; this value does not configure the
+// Pipeline itself.
+enum class MaterialAlphaMode { Opaque, Mask, Blend, Additive };
+
+[[nodiscard]] constexpr bool isTransparentAlphaMode(MaterialAlphaMode mode) noexcept {
+  return mode == MaterialAlphaMode::Blend || mode == MaterialAlphaMode::Additive;
+}
 
 // Owns exactly one Pipeline (ADR-0022). Move-only, single-owner.
 // Constructed once; the caller's own resize/format-change contract

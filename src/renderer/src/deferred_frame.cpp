@@ -33,7 +33,7 @@ bool receivesAmbientOcclusion(const DrawItem& item, bool localShadow) noexcept {
   const auto& material = *item.material;
   // Spec 0228 / ADR 0269: Deferred OpaqueRecords writes pixel-accurate alpha-tested Mask
   // depth before AO runs, so eligible PbrDirectLit+Ibl Mask surfaces receive AO like Opaque.
-  if (material.alphaMode() == MaterialAlphaMode::Blend ||
+  if (isTransparentAlphaMode(material.alphaMode()) ||
       material.environmentBinding() != MaterialEnvironmentBinding::Ibl ||
       material.pushConstantLayout() != MaterialPushConstantLayout::PbrDirectLit) {
     return false;
@@ -130,7 +130,7 @@ std::uint32_t recordOpaqueMaterials(rhi::CommandList& commands, rhi::Buffer& cam
   while (cursor < drawOrder.size()) {
     const std::uint32_t index = drawOrder[cursor];
     const auto& item = items[index];
-    if (item.material->alphaMode() == MaterialAlphaMode::Blend) break;
+    if (isTransparentAlphaMode(item.material->alphaMode())) break;
 
     if (item.skinBuffer != nullptr && skinning && skinning->instanceBuffer && skinning->instanceBuffer->mappedData() &&
         skinning->jointPaletteBuffer && skinCursor && index < skinning->mainPipelinesByDrawItem.size() &&
@@ -140,7 +140,7 @@ std::uint32_t recordOpaqueMaterials(rhi::CommandList& commands, rhi::Buffer& cam
       while (runEnd < drawOrder.size()) {
         const std::uint32_t nextIdx = drawOrder[runEnd];
         const auto& nextItem = items[nextIdx];
-        if (nextItem.material->alphaMode() == MaterialAlphaMode::Blend) break;
+        if (isTransparentAlphaMode(nextItem.material->alphaMode())) break;
         if (nextIdx >= skinning->mainPipelinesByDrawItem.size() ||
             skinning->mainPipelinesByDrawItem[nextIdx] != skinPipeline) {
           break;
@@ -179,7 +179,7 @@ std::uint32_t recordOpaqueMaterials(rhi::CommandList& commands, rhi::Buffer& cam
       while (runEnd < drawOrder.size()) {
         const std::uint32_t nextIdx = drawOrder[runEnd];
         const auto& nextItem = items[nextIdx];
-        if (nextItem.material->alphaMode() == MaterialAlphaMode::Blend || nextItem.skinBuffer != nullptr) break;
+        if (isTransparentAlphaMode(nextItem.material->alphaMode()) || nextItem.skinBuffer != nullptr) break;
         if (nextIdx >= instancing->mainPipelinesByDrawItem.size() ||
             instancing->mainPipelinesByDrawItem[nextIdx] != instPipeline) {
           break;
@@ -257,7 +257,7 @@ std::string_view SceneRenderPipeline::deferredRefusal(const ViewEffectsSettings&
 
 bool SceneRenderPipeline::supportsDeferredGi(std::span<const DrawItem> items) noexcept {
   return std::ranges::any_of(items, [](const auto& item) {
-    return item.material->alphaMode() != MaterialAlphaMode::Blend &&
+    return !isTransparentAlphaMode(item.material->alphaMode()) &&
            item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrDirectLit;
   });
 }
@@ -316,7 +316,7 @@ void SceneRenderPipeline::classifyDeferredAo(DeferredAoDraws& draws, std::span<c
     const bool receives = receivesAmbientOcclusion(item, localShadow);
     draws.receivers[index] = receives ? 1U : 0U;
     anyReceiver |= receives;
-    if (filteredDepth || material.alphaMode() == MaterialAlphaMode::Blend) continue;
+    if (filteredDepth || isTransparentAlphaMode(material.alphaMode())) continue;
     // Spec 0228 / ADR 0269: PbrDirectLit Mask draws already populate deferred_depth with
     // alpha-tested geometry, so only visible non-PbrDirectLit passthrough draws need Filtered.
     if (material.pushConstantLayout() != MaterialPushConstantLayout::PbrDirectLit &&
@@ -521,7 +521,7 @@ bool SceneRenderPipeline::prepareDeferredLive(SceneRenderView& view, const ViewE
   bool blend = false;
   bool missingMaterial = false;
   for (const auto& item : items) {
-    if (item.material->alphaMode() == MaterialAlphaMode::Blend) {
+    if (isTransparentAlphaMode(item.material->alphaMode())) {
       blend = true;
     } else if (!item.material->deferredPipeline()) {
       missingMaterial = true;
@@ -534,8 +534,9 @@ bool SceneRenderPipeline::prepareDeferredLive(SceneRenderView& view, const ViewE
     ao = view.deferredAoDraws.depthMode;
   }
   const bool wantsDof = effects.depthOfField.active;
-  const bool wantsProbeWorld = effects.diffuseGiMode == DiffuseGiMode::ProbeWorld;
-  const bool wantsGi = (effects.screenSpaceDiffuseGi && !wantsProbeWorld) || wantsProbeWorld;
+  const bool wantsProbeHybrid = effects.diffuseGiMode == DiffuseGiMode::ProbeHybrid;
+  const bool wantsProbeGi = effects.diffuseGiMode == DiffuseGiMode::ProbeWorld || wantsProbeHybrid;
+  const bool wantsGi = (effects.screenSpaceDiffuseGi && !wantsProbeGi) || wantsProbeGi;
   const DeferredKey key{extent,
                         sceneGeneration,
                         blend,
@@ -628,16 +629,17 @@ bool SceneRenderPipeline::prepareDeferredLive(SceneRenderView& view, const ViewE
       ATLANTIS_LOG_INFO("Deferred DoF preparation dof_bytes={} peak_bytes={} reason={}", room - budget.maxBytes,
                         preparationPeak, refusal.empty() ? "ready" : refusal);
     }
-    if (refusal.empty() && wantsProbeWorld) {
+    if (refusal.empty() && wantsProbeGi) {
       view.depthTexture.reset();
       view.deferredFallbackDepthBytes = 0;
       const auto room = sharedBytes < kDeferredExtendedPeakBudget ? (kDeferredExtendedPeakBudget - sharedBytes) : 0ULL;
       const WorldProbeGridConfig defaultCfg{};
-      if (candidate.probeWorld.prepare(*device_, shaders_, extent, defaultCfg, ao != DeferredAoDepth::None, room)) {
+      if (candidate.probeWorld.prepare(*device_, shaders_, extent, defaultCfg, ao != DeferredAoDepth::None, room,
+                                       wantsProbeHybrid)) {
         preparationPeak = std::max(preparationPeak, sharedBytes + candidate.probeWorld.bytes);
       }
-      ATLANTIS_LOG_INFO("Deferred ProbeWorld GI preparation gi_bytes={} peak_bytes={} reason={}",
-                        candidate.probeWorld.bytes, preparationPeak,
+      ATLANTIS_LOG_INFO("Deferred {} GI preparation gi_bytes={} peak_bytes={} reason={}",
+                        wantsProbeHybrid ? "ProbeHybrid" : "ProbeWorld", candidate.probeWorld.bytes, preparationPeak,
                         candidate.probeWorld.refusal.empty() ? "ready" : candidate.probeWorld.refusal);
     } else if (refusal.empty() && wantsGi) {
       if (supportsDeferredGi(items)) {
@@ -660,7 +662,7 @@ bool SceneRenderPipeline::prepareDeferredLive(SceneRenderView& view, const ViewE
       std::vector<const std::vector<std::uint32_t>*> recipes;
       for (const auto& item : items) {
         const auto* material = item.material;
-        if (material->alphaMode() == MaterialAlphaMode::Blend || !distinct.insert(material).second) continue;
+        if (isTransparentAlphaMode(material->alphaMode()) || !distinct.insert(material).second) continue;
         const auto logicalId = deferredMaterialShader(*material, pointReceiver);
         auto [shader, added] = fragments.try_emplace(logicalId);
         if (added) {

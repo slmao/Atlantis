@@ -703,7 +703,7 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
       ready = true;
     } else {
       const bool blend = std::ranges::any_of(input.drawItems, [](const auto& item) {
-        return item.material->alphaMode() == MaterialAlphaMode::Blend;
+        return isTransparentAlphaMode(item.material->alphaMode());
       });
       rhi::AllocationLimit* limit = nullptr;
       rhi::AllocationLimit fallbackBudget{};
@@ -1002,6 +1002,17 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
           input.effects.ambientOcclusionParams, prevClipFromView, hasPrevAo));
     }
     if (view.deferredLive.probeWorld.ready()) {
+      auto& pw = view.deferredLive.probeWorld;
+      if (pw.screenProbeEnabled) {
+        if (pw.lastSceneGeneration != input.sceneGeneration || pw.lastCameraIdentity != input.cameraIdentity ||
+            (pw.hasPreviousViewProj &&
+             temporalCut(pw.previousCameraWorld, out.unjitteredCamera.worldMatrix, pw.previousView,
+                         out.unjitteredCamera.view))) {
+          pw.resetScreenHistory();
+        }
+        pw.writeScreenParams(pw.makeScreenParams(out.beautyCamera.view, out.beautyCamera.projection,
+                                                 out.beautyCamera.worldPosition, true));
+      }
       const auto& proj = out.beautyCamera.projection;
       out.probeWorldComposePush = WorldProbeComposePush{
           .projection = {1.0f / proj[0], 1.0f / proj[5], proj[10], proj[14]},
@@ -1142,6 +1153,7 @@ void SceneRenderPipeline::commitLiveView(SceneRenderView& view, const PreparedLi
     view.deferredLive.ao.frameIndex = 0;
     view.deferredLive.gi.valid = false;
     view.deferredLive.gi.frameIndex = 0;
+    view.deferredLive.probeWorld.resetScreenHistory();
     return;
   }
   if (prepared.deferredActive && view.deferredLive.ao.deferredFullRes && view.deferredLive.ao.halfImage) {
@@ -1158,7 +1170,13 @@ void SceneRenderPipeline::commitLiveView(SceneRenderView& view, const PreparedLi
     view.deferredLive.ao.frameIndex = 0;
   }
   if (prepared.deferredHasProbeWorldGi && view.deferredLive.probeWorld.ready()) {
-    view.deferredLive.probeWorld.advanceFrame();
+    auto& pw = view.deferredLive.probeWorld;
+    if (pw.screenProbeEnabled) {
+      pw.commitCameraHistory(cameraViewProjection(prepared.unjitteredCamera.view, prepared.unjitteredCamera.projection),
+                             prepared.unjitteredCamera.view, prepared.unjitteredCamera.worldMatrix,
+                             prepared.sceneGeneration, prepared.cameraIdentity);
+    }
+    pw.advanceFrame();
   }
   if (prepared.deferredHasGi && view.deferredLive.gi.trace[0]) {
     auto& gi = view.deferredLive.gi;

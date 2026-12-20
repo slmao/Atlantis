@@ -77,6 +77,7 @@ constexpr std::string_view kAddressModeClampToEdge = "clamp_to_edge";
 constexpr std::string_view kAlphaModeOpaque = "opaque";
 constexpr std::string_view kAlphaModeMask = "mask";
 constexpr std::string_view kAlphaModeBlend = "blend";
+constexpr std::string_view kAlphaModeAdditive = "additive";
 
 // Duplicated from scene_source.cpp's/mesh_source.cpp's own identical
 // helpers rather than shared, matching those files' own established
@@ -174,6 +175,8 @@ using OptionalLineParser = std::optional<MaterialSourceParseError> (*)(std::stri
     out.alphaMode = MaterialAlphaMode::Mask;
   } else if (value == kAlphaModeBlend) {
     out.alphaMode = MaterialAlphaMode::Blend;
+  } else if (value == kAlphaModeAdditive) {
+    out.alphaMode = MaterialAlphaMode::Additive;
   } else {
     return MaterialSourceParseError::UnknownAlphaMode;
   }
@@ -659,7 +662,13 @@ std::string serializeMaterialSource(const ParsedMaterialSource& source) {
   // rule, so every existing source round-trips unchanged.
   if (source.alphaMode != MaterialAlphaMode::Opaque) {
     out += kAlphaModePrefix;
-    out += (source.alphaMode == MaterialAlphaMode::Mask ? kAlphaModeMask : kAlphaModeBlend);
+    if (source.alphaMode == MaterialAlphaMode::Mask) {
+      out += kAlphaModeMask;
+    } else if (source.alphaMode == MaterialAlphaMode::Blend) {
+      out += kAlphaModeBlend;
+    } else {
+      out += kAlphaModeAdditive;
+    }
     out += '\n';
   }
   if (source.alphaCutoff != 0.5f) {

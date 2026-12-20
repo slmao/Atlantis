@@ -960,3 +960,30 @@ TEST_CASE("Only combined AO material recipes emit source v13", "[asset_system][m
   emptyCombination[emptyCombination.find('\n') - 1] = '3';
   CHECK(parseMaterialSource(emptyCombination).isErr());
 }
+
+TEST_CASE("parseMaterialSource and serializeMaterialSource round-trip alpha_mode: additive on PBR kinds only",
+          "[asset_system][material][transparency]") {
+  const auto parsed = parseMaterialSource(std::string(kEightLinePbrPrefix) +
+                                          "emissive_factor: 4 2 0.5\n"
+                                          "alpha_mode: additive\n");
+  REQUIRE(parsed.isOk());
+  CHECK(parsed.value().alphaMode == MaterialAlphaMode::Additive);
+  const std::string serialized = serializeMaterialSource(parsed.value());
+  CHECK(serialized.find("alpha_mode: additive\n") != std::string::npos);
+  const auto reparsed = parseMaterialSource(serialized);
+  REQUIRE(reparsed.isOk());
+  CHECK(reparsed.value().alphaMode == MaterialAlphaMode::Additive);
+
+  const auto unlit = parseMaterialSource(
+      "atlantis_material_source_version: 10\n"
+      "kind: unlit_textured\n"
+      "texture: bbcc8ef4-3e54-8630-853d-5ee9c4ef345f\n"
+      "filter: linear\n"
+      "address_mode: repeat\n"
+      "base_color_factor: 1.0 1.0 1.0 1.0\n"
+      "metallic_factor: 0.5\n"
+      "roughness_factor: 0.25\n"
+      "alpha_mode: additive\n");
+  REQUIRE(unlit.isErr());
+  CHECK(unlit.error() == MaterialSourceParseError::AlphaModeNotSupportedForKind);
+}

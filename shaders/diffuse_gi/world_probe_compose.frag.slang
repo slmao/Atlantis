@@ -29,6 +29,10 @@ ConstantBuffer<WorldProbeComposePush> compose;
 
 [[vk::binding(10, 0)]] StructuredBuffer<WorldProbeParams> probeParamsBuf;
 [[vk::binding(11, 0)]] StructuredBuffer<WorldProbeSlot> probeSlots;
+#if WORLD_PROBE_HYBRID
+[[vk::binding(12, 0)]] StructuredBuffer<ScreenProbeParams> screenParamsBuf;
+[[vk::binding(13, 0)]] StructuredBuffer<ScreenProbeAnchor> screenAnchors;
+#endif
 
 float viewDepthFromHw(float hwDepth) {
     return compose.projection.w / (hwDepth + compose.projection.z);
@@ -123,6 +127,85 @@ float4 evaluateWorldProbeIrradiance(WorldProbeParams params, float3 worldPos, fl
     return float4(max(irr, float3(0.0)), confidence);
 }
 
+#if WORLD_PROBE_HYBRID
+float4 evaluateScreenProbeIrradiance(ScreenProbeParams sp, int2 pixel, float3 worldPos, float3 worldN, float depth) {
+    int2 tiles = int2(sp.screenAndTiles.zw);
+    if (tiles.x <= 0 || tiles.y <= 0) return float4(0.0);
+
+    float2 tileF = (float2(pixel) + 0.5) / 16.0 - 0.5;
+    int2 baseTile = int2(floor(tileF));
+    float planeTol = max(sp.temporalAndFilter.y, 0.005 * depth);
+    float normalCosMin = sp.temporalAndFilter.z;
+
+    float3 sumIrr = float3(0.0);
+    float sumW = 0.0;
+    float sumConfW = 0.0;
+
+    // First pass: tight 2x2 neighborhood; fallback to 3x3 only when weight is insufficient.
+    for (int dy = 0; dy <= 1; ++dy) {
+        for (int dx = 0; dx <= 1; ++dx) {
+            int2 t = baseTile + int2(dx, dy);
+            if (t.x < 0 || t.y < 0 || t.x >= tiles.x || t.y >= tiles.y) continue;
+            ScreenProbeAnchor a = screenAnchors[uint(t.y) * sp.screenAndTiles.z + uint(t.x)];
+            if ((a.normalAndSurface.y & 0x10000u) == 0u || a.worldPosAndDepth.w <= 0.0) continue;
+            float3 aN = unpackOctNormal16(a.normalAndSurface.x);
+            float nDot = dot(aN, worldN);
+            if (nDot < normalCosMin) continue;
+            float planeOff = abs(dot(a.worldPosAndDepth.xyz - worldPos, worldN));
+            if (planeOff > planeTol) continue;
+            float zRel = abs(a.worldPosAndDepth.w - depth) / max(depth, 0.1);
+            if (zRel > 0.10) continue;
+
+            uint localOff = (a.normalAndSurface.y >> 8u) & 0xFFu;
+            float2 aPx = float2(t * 16 + int2(localOff & 0xFu, localOff >> 4u)) + 0.5;
+            float2 dPx = (float2(pixel) + 0.5 - aPx) / 16.0;
+            float spatialW = exp(-1.5 * dot(dPx, dPx));
+            float planeW = saturate(1.0 - planeOff / planeTol);
+            float normW = saturate((nDot - normalCosMin) / max(1.0 - normalCosMin, 1e-3));
+            float4 irrC = unpackHalf4(a.irradianceAndConf);
+            float w = spatialW * planeW * normW * saturate(irrC.a);
+            sumIrr += irrC.rgb * w;
+            sumW += w;
+            sumConfW += 1.5 * w;
+        }
+    }
+
+    if (sumW < 1e-4) {
+        int2 centerTile = clamp(pixel / 16, int2(0), tiles - 1);
+        for (int dy = -1; dy <= 1; ++dy) {
+            for (int dx = -1; dx <= 1; ++dx) {
+                int2 t = centerTile + int2(dx, dy);
+                if (t.x < 0 || t.y < 0 || t.x >= tiles.x || t.y >= tiles.y) continue;
+                ScreenProbeAnchor a = screenAnchors[uint(t.y) * sp.screenAndTiles.z + uint(t.x)];
+                if ((a.normalAndSurface.y & 0x10000u) == 0u || a.worldPosAndDepth.w <= 0.0) continue;
+                float3 aN = unpackOctNormal16(a.normalAndSurface.x);
+                float nDot = dot(aN, worldN);
+                if (nDot < normalCosMin) continue;
+                float planeOff = abs(dot(a.worldPosAndDepth.xyz - worldPos, worldN));
+                if (planeOff > planeTol) continue;
+                float zRel = abs(a.worldPosAndDepth.w - depth) / max(depth, 0.1);
+                if (zRel > 0.10) continue;
+
+                uint localOff = (a.normalAndSurface.y >> 8u) & 0xFFu;
+                float2 aPx = float2(t * 16 + int2(localOff & 0xFu, localOff >> 4u)) + 0.5;
+                float2 dPx = (float2(pixel) + 0.5 - aPx) / 16.0;
+                float spatialW = exp(-0.85 * dot(dPx, dPx));
+                float planeW = saturate(1.0 - planeOff / planeTol);
+                float normW = saturate((nDot - normalCosMin) / max(1.0 - normalCosMin, 1e-3));
+                float4 irrC = unpackHalf4(a.irradianceAndConf);
+                float w = spatialW * planeW * normW * saturate(irrC.a);
+                sumIrr += irrC.rgb * w;
+                sumW += w;
+                sumConfW += 1.5 * w;
+            }
+        }
+    }
+
+    if (sumW <= 1e-6) return float4(0.0);
+    return float4(max(sumIrr / sumW, float3(0.0)), saturate(sumConfW));
+}
+#endif
+
 [shader("fragment")]
 float4 fragmentMain(float4 position : SV_Position) : SV_Target {
     int2 pixel = int2(position.xy);
@@ -153,17 +236,28 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
 
     WorldProbeParams params = probeParamsBuf[0];
     float4 worldIrr = evaluateWorldProbeIrradiance(params, worldPos, worldN, viewDir);
-    float ww = worldIrr.a;
+    float ws = 0.0;
+    float3 screenIrrRgb = float3(0.0);
+#if WORLD_PROBE_HYBRID
+    ScreenProbeParams sp = screenParamsBuf[0];
+    float4 screenIrr = evaluateScreenProbeIrradiance(sp, pixel, worldPos, worldN, depth);
+    ws = saturate(screenIrr.a * sp.projectionOffsetAndPad.z);
+    screenIrrRgb = screenIrr.rgb;
+#endif
+    float ww = (1.0 - ws) * worldIrr.a;
+    float3 blendedIrr = ws * screenIrrRgb + ww * worldIrr.rgb;
+    float totalGiWeight = saturate(ws + ww);
 
-    if (compose.debugMode == 2u) {
-        return float4(ww, ww, ww, 1.0);
-    }
+    if (compose.debugMode == 2u) return float4(ww, ww, ww, 1.0);
+    if (compose.debugMode == 3u) return float4(ws, ws, ws, 1.0);
 
     float4 surface = sceneSurface.Load(address);
     float transmittance = heightFogTransmittance(worldPos);
 
     if (materialClass == 1.0) {
-        float3 lambertGi = (surface.rgb * (1.0 - shading.w) / kRomaPi) * worldIrr.rgb * ww;
+        float3 lambertScale = surface.rgb * (1.0 - shading.w) / kRomaPi;
+        if (compose.debugMode == 4u) return float4(max(lambertScale * screenIrrRgb * ws, 0.0), 1.0);
+        float3 lambertGi = lambertScale * blendedIrr;
         if (compose.debugMode == 1u) return float4(max(lambertGi, 0.0), 1.0);
         return float4(max(base.rgb + lambertGi * transmittance, 0.0), base.a);
     }
@@ -183,9 +277,11 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
     }
 #endif
     float3 diffuseInBase = diffuseVisInBase * diffuse;
-    float3 responseWorld = (kd * surface.rgb / kRomaPi) * diffuseVisInBase * worldIrr.rgb;
-    if (compose.debugMode == 1u) return float4(max(responseWorld * ww, 0.0), 1.0);
+    float3 responseScale = (kd * surface.rgb / kRomaPi) * diffuseVisInBase;
+    if (compose.debugMode == 4u) return float4(max(responseScale * screenIrrRgb * ws, 0.0), 1.0);
+    float3 responseGi = responseScale * blendedIrr;
+    if (compose.debugMode == 1u) return float4(max(responseGi, 0.0), 1.0);
 
-    float3 diffuseNew = lerp(diffuseInBase, responseWorld, ww);
+    float3 diffuseNew = responseGi + (1.0 - totalGiWeight) * diffuseInBase;
     return float4(max(base.rgb + (diffuseNew - diffuseInBase) * transmittance, 0.0), base.a);
 }

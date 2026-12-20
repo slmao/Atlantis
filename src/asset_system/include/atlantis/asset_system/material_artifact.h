@@ -35,7 +35,7 @@ namespace atlantis::asset_system {
 // alpha_mode(108,4) alpha_cutoff(112,4) emissive_texture_asset_id(116,8)
 // -- total 124, a provable sum (116 existing + 8, Plan 0046 Milestone 1),
 // never a struct with implicit padding. alpha_mode is a uint32 enumerator (kind's own encoding shape):
-// 0 Opaque, 1 Mask, 2 Blend.
+// 0 Opaque, 1 Mask, 2 Blend, 3 Additive (Spec 0261 / ADR 0298 D1).
 //
 // Unlike the mesh artifact, this format embeds no AssetId of its own --
 // loadMaterialAsset()'s own self-consistency check is entirely
