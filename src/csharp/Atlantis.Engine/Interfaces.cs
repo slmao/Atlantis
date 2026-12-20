@@ -110,7 +110,7 @@ public interface IGameContext
     IAssetLoader Assets => EmptyAssetLoader.Instance;
     // Structured Phase 02 playtest trace recorder (no-op singleton when disabled, Spec 0233 R1).
     IPlaytestTrace Trace => EmptyPlaytestTrace.Instance;
-    // Live render telemetry, present-mode policy, and in-process PNG frame capture (Spec 0241 R4).
+    // Live render telemetry, present-mode policy, and in-process PNG frame capture (Spec 0243 R4).
     IRenderDiagnostics Diagnostics => EmptyRenderDiagnostics.Instance;
     ulong TickCount { get; }
     double ElapsedFixedTime { get; }

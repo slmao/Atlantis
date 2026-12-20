@@ -199,7 +199,7 @@ struct BootstrapConfig {
   std::string bloomCompositeFragmentShaderSpirvPath;
   std::string bloomCompositeFragmentShaderReflectionPath;
   bool enableValidationLayers = true;
-  // Spec 0241 R1 / ADR 0282: preferred swapchain present policy (Fifo default).
+  // Spec 0243 R1 / ADR 0284: preferred swapchain present policy (Fifo default).
   atlantis::rhi::PresentMode presentMode = atlantis::rhi::PresentMode::Fifo;
   // Spec 0059 / ADR-0117 D2: the window's requested initial client size in pixels;
   // 0 x 0 (the default) leaves it to the OS, as it always was. Windows only.

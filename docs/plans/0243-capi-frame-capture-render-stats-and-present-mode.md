@@ -1,11 +1,11 @@
-# Plan 0241 — C ABI Frame Capture, Main-View Render Telemetry, and Configurable Swapchain Present Mode
+# Plan 0243 — C ABI Frame Capture, Main-View Render Telemetry, and Configurable Swapchain Present Mode
 
-- **Spec:** [Spec 0241](../specs/0241-capi-frame-capture-render-stats-and-present-mode.md)
-- **ADR:** [ADR 0282](../adr/0282-configurable-present-mode-frame-gpu-timing-and-capi-v1-10-diagnostics.md)
+- **Spec:** [Spec 0243](../specs/0243-capi-frame-capture-render-stats-and-present-mode.md)
+- **ADR:** [ADR 0284](../adr/0284-configurable-present-mode-frame-gpu-timing-and-capi-v1-10-diagnostics.md)
 - **Status:** Approved
 - **Author:** Antigravity
 - **Created:** 2026-12-20
-- **Joint Human Review:** slmao, 2026-12-20, chat joint sign-off approving Spec 0241, Plan 0241, and ADR 0282 and authorizing implementation through verification and review-ready PR
+- **Joint Human Review:** slmao, 2026-12-20, chat joint sign-off approving Spec 0243, Plan 0243, and ADR 0284 and authorizing implementation through verification and review-ready PR
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 
@@ -65,7 +65,7 @@ Implement backend-agnostic `PresentMode` negotiation (`Fifo`/`Mailbox`/`Immediat
 - [x] `R1` unit & GPU tests: `selectPresentMode()` fallback matrix passes (`presentation_logic_tests`: `427 assertions in 121 test cases` + `atlantis_rhi_tests`: `169 assertions in 28 test cases`, Release + Debug); live Vulkan swapchain creation and runtime `Fifo` → `Immediate` → `Fifo` transition pass with `VVL_HITS=0` (`vulkan_presentation_gpu_tests`: `38/39` passed + `1` profiling-only skipped in Release `build`; `4/4` profiling `[gpu_timing]` + `VulkanPresentation` passed in `build-prof`).
 - [x] `R2` GPU timing & stats: `frameGpuTimingEnabled = false` executes zero extra Vulkan calls; `frameGpuTimingEnabled = true` produces positive finite `gpuFrameMs` on timestamp-capable GPU (`AMD Radeon RX 7900 XT`, driver `2.0.424` / Vulkan `1.4.367`) without colliding with UI/HUD texture uploads (`VVL_HITS=0`).
 - [x] `R3` C ABI v1.10: `capi_header_c11_test.c` verifies `1.10.0`, `sizeof(AtlantisRenderStats) == 80`, and all 4 new function pointers; `runtime_capi_tests` (`6/6` Release + `6/6` Debug) verifies present mode, render stats (`main_pass_draws`, `submitted_draw_items`, `cpu_frame_ms`, `gpu_frame_ms`), and PNG capture (valid PNG + error codes) with `VVL_HITS=0`.
-- [x] `R4` Managed SDK: `NativeRenderStats` layout parity, `atlantis.game_timing/1` JSON (`null` GPU fields when invalid), live `GameHost` `PresentMode.Immediate` + `CaptureFramePng` + `0 B/frame` steady-state allocations, and `csharp: rules` pass (`42/42` `csharp: rules` + `csharp: engine *` CTests passed, `VVL_HITS=0`).
+- [x] `R4` Managed SDK: `NativeRenderStats` layout parity, `atlantis.game_timing/1` JSON (`null` GPU fields when invalid), live `GameHost` `PresentMode.Immediate` + `CaptureFramePng` + `0 B/frame` steady-state allocations, and `csharp: rules` pass (`43/43` `csharp: rules` + `csharp: engine *` CTests passed atop PR #651, `VVL_HITS=0`).
 - [x] `R5` CLI, template, docs & relocated SDK E2E: `project_cli_tests` (`257 assertions in 10 test cases`, Release + Debug), `project_model_tests` (`203 assertions in 8 test cases`, `1.10.0` live probe), relocated `atlantis-sdk-win-x64` E2E proof (`--present-mode immediate` negotiated `immediate` at `0.35 ms` p50 / `0.095 ms` mean GPU vs `--present-mode fifo` `16.55 ms` p50, 186,857-byte PNG via `CaptureFramePng`, zero-SDK `publish`, `VVL_HITS=0`), and `BROKEN_LINKS=0`.
 - [x] Regression & performance gate: existing `image_regression_gpu_tests` stay bit-identical (`163/163` passed, `VVL_HITS=0`); `atlantis_runtime --gate --applies` (`applies: true`, 18 matched paths) + Release profiling `atlantis_runtime --gate --json` executed (`protocol.conformant: true`, `verdict: "incomparable"`, `exit_code: 5` due to host driver `2.0.424` / Vulkan `1.4.367` differing from committed `amd-radeon-rx-7900-xt-windows-60hz` baseline `2.0.416` / `1.4.359`; no baseline files modified).
 

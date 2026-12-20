@@ -28,7 +28,7 @@ class VulkanShadowMap;
 struct GpuProfilingResources {
   const GpuTimingPool* timing = nullptr;
   TracyGpuContext* tracy = nullptr;
-  // Spec 0241 R2 / ADR 0282: optional 2-query frame timestamp pool (null when disabled).
+  // Spec 0243 R2 / ADR 0284: optional 2-query frame timestamp pool (null when disabled).
   VkQueryPool frameTimestampPool = VK_NULL_HANDLE;
 };
 

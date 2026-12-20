@@ -237,7 +237,7 @@ class CommandList {
   virtual void beginRegion(std::string_view name) { static_cast<void>(name); }
   virtual void endRegion() {}
 
-  // Spec 0241 R2 / ADR 0282: opt-in lightweight frame-scope GPU timestamp pair
+  // Spec 0243 R2 / ADR 0284: opt-in lightweight frame-scope GPU timestamp pair
   // (called strictly outside any rendering scope on the main frame command list).
   virtual void beginFrameTiming() {}
   virtual void endFrameTiming() {}

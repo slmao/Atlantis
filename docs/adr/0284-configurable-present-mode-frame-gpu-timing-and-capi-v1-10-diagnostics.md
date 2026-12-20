@@ -1,10 +1,10 @@
-# ADR 0282: Configurable `PresentMode`, Opt-In 2-Timestamp Frame GPU Timer, and Additive C ABI v1.10 Diagnostics/Capture
+# ADR 0284: Configurable `PresentMode`, Opt-In 2-Timestamp Frame GPU Timer, and Additive C ABI v1.10 Diagnostics/Capture
 
 - **Status:** Accepted
 - **Date:** 2026-12-20
 - **Deciders:** slmao
-- **Acceptance:** slmao, 2026-12-20, chat joint sign-off with Spec 0241 and Plan 0241
-- **Related Spec:** [Spec 0241](../specs/0241-capi-frame-capture-render-stats-and-present-mode.md)
+- **Acceptance:** slmao, 2026-12-20, chat joint sign-off with Spec 0243 and Plan 0243
+- **Related Spec:** [Spec 0243](../specs/0243-capi-frame-capture-render-stats-and-present-mode.md)
 - **Extends:** [ADR-0016](0016-presentation-acquire-present-and-recreation-contract.md), [ADR-0115](0115-rhi-instrumentation-boundary.md), [ADR-0117](0117-benchmark-host-json-schema-and-baseline-comparison.md), [ADR 0239](0239-renderer-frustum-culling-deterministic-draw-sorting-and-bind-elision.md), [ADR 0246](0246-runtime-capi-and-managed-engine-host-boundary.md), [ADR 0274](0274-structured-playtest-trace-and-sdk-phase02-readiness.md), [ADR 0279](0279-ui-afont-baking-rendergraph-batching-and-capi-v1-9.md)
 
 Follow [ADR lifecycle](README.md); after acceptance, changes require a superseding ADR.

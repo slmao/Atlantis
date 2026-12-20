@@ -2,7 +2,7 @@ using System;
 
 namespace Atlantis.Engine;
 
-// Backend-agnostic swapchain presentation policy mirroring AtlantisPresentMode (Spec 0241 R1/R4).
+// Backend-agnostic swapchain presentation policy mirroring AtlantisPresentMode (Spec 0243 R1/R4).
 public enum PresentMode : uint
 {
     Fifo = 0u,
@@ -10,7 +10,7 @@ public enum PresentMode : uint
     Immediate = 2u,
 }
 
-// Plain-data per-frame main-view render telemetry snapshot (Spec 0241 R2/R4, 0 B steady-state query).
+// Plain-data per-frame main-view render telemetry snapshot (Spec 0243 R2/R4, 0 B steady-state query).
 public readonly record struct RenderFrameStats(
     ulong FrameIndex,
     uint ViewportWidth,
@@ -37,7 +37,7 @@ public readonly record struct RenderFrameStats(
         false, false, 0.0f, 0.0f, 0.0f, null);
 }
 
-// Live render diagnostics, present-mode switching, and in-process PNG frame capture (Spec 0241 R4).
+// Live render diagnostics, present-mode switching, and in-process PNG frame capture (Spec 0243 R4).
 public interface IRenderDiagnostics
 {
     RenderFrameStats LastFrameStats { get; }

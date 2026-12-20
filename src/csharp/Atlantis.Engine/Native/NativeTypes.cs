@@ -298,7 +298,7 @@ internal unsafe struct NativeUiBatchSubmission
     public NativeUiBatchCommand* Batches;
 }
 
-// 80-byte sequential layout matching AtlantisRenderStats in atlantis_runtime_capi.h (Spec 0241 R3).
+// 80-byte sequential layout matching AtlantisRenderStats in atlantis_runtime_capi.h (Spec 0243 R3).
 [StructLayout(LayoutKind.Sequential)]
 internal struct NativeRenderStats
 {

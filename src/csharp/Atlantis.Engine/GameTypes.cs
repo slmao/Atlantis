@@ -130,7 +130,7 @@ public sealed class GameHostOptions
     public string? ComponentsManifestPath { get; set; }
     public SceneComponentBinderRegistry? ComponentBinders { get; set; }
     public int MaxAssetCommitsPerFrame { get; set; } = 4;
-    // Swapchain present mode (Fifo default) and opt-in lightweight frame GPU timer (Spec 0241 R1/R2/R4).
+    // Swapchain present mode (Fifo default) and opt-in lightweight frame GPU timer (Spec 0243 R1/R2/R4).
     public PresentMode PresentMode { get; set; } = PresentMode.Fifo;
     public bool EnableGpuTiming { get; set; } = true;
 }

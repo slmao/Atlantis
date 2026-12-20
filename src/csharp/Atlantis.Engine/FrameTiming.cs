@@ -27,7 +27,7 @@ public readonly record struct FrameTimingSummary(
     public int GcGen0 { get; init; }
     public int GcGen1 { get; init; }
     public int GcGen2 { get; init; }
-    // Additive Spec 0241 R4 render telemetry & present-mode fields (JSON null when GPU timing had 0 valid samples).
+    // Additive Spec 0243 R4 render telemetry & present-mode fields (JSON null when GPU timing had 0 valid samples).
     public string PresentMode { get; init; } = "fifo";
     public double? GpuFrameMeanMs { get; init; }
     public double? GpuFrameP50Ms { get; init; }

@@ -486,7 +486,7 @@ atlantis::Result<std::monostate, atlantis::rhi::PresentationError> VulkanPresent
   createInfo.pQueueFamilyIndices = nullptr;
   createInfo.preTransform = capabilities.currentTransform;
   createInfo.compositeAlpha = *compositeAlpha;
-  // Spec 0241 R1 / ADR 0282: Fifo stays unconditional with zero extra surface
+  // Spec 0243 R1 / ADR 0284: Fifo stays unconditional with zero extra surface
   // present-mode queries; Mailbox/Immediate query advertised modes and degrade
   // deterministically to Fifo if unsupported.
   PresentModeSelection presentModeSelection{VK_PRESENT_MODE_FIFO_KHR, atlantis::rhi::PresentMode::Fifo};
@@ -787,7 +787,7 @@ atlantis::Result<std::unique_ptr<atlantis::rhi::Presentation>, PresentationCreat
 
 #if defined(ATLANTIS_PROFILING)
   {
-    // Spec 0059 (ADR-0117 D6) & Spec 0241 R1: initial expected mode; updated to
+    // Spec 0059 (ADR-0117 D6) & Spec 0243 R1: initial expected mode; updated to
     // the exact negotiated mode whenever recreateIfNeeded() creates a swapchain.
     atlantis::profile::DeviceInfo info = atlantis::profile::deviceInfo();
     info.presentMode = detail::presentModeLabel(preferredPresentMode);

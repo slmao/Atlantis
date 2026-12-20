@@ -563,7 +563,7 @@ TEST_CASE("live Vulkan runtime C ABI v1.3 HUD overlay and WAV audio playback", "
   AtlantisRuntime* rt = nullptr;
   REQUIRE(atlantis_rt_create(&cfg, &rt) == ATLANTIS_RESULT_OK);
 
-  // Spec 0241 R2/R3: before frame 0 renders, stats report frame_index == 0 and capture returns REFUSED.
+  // Spec 0243 R2/R3: before frame 0 renders, stats report frame_index == 0 and capture returns REFUSED.
   {
     AtlantisRenderStats preStats{};
     preStats.struct_size = sizeof(AtlantisRenderStats);
@@ -646,7 +646,7 @@ TEST_CASE("live Vulkan runtime C ABI v1.4 catalog scene switch and clean restart
   AtlantisRuntime* rt = nullptr;
   REQUIRE(atlantis_rt_create(&cfg, &rt) == ATLANTIS_RESULT_OK);
 
-  // Spec 0241 R2/R3: before frame 0 renders, stats report frame_index == 0 and capture returns REFUSED.
+  // Spec 0243 R2/R3: before frame 0 renders, stats report frame_index == 0 and capture returns REFUSED.
   {
     AtlantisRenderStats preStats{};
     preStats.struct_size = sizeof(AtlantisRenderStats);
@@ -761,7 +761,7 @@ TEST_CASE("live Vulkan runtime C ABI v1.5 entity lifecycle, active state, and ge
   AtlantisRuntime* rt = nullptr;
   REQUIRE(atlantis_rt_create(&cfg, &rt) == ATLANTIS_RESULT_OK);
 
-  // Spec 0241 R2/R3: before frame 0 renders, stats report frame_index == 0 and capture returns REFUSED.
+  // Spec 0243 R2/R3: before frame 0 renders, stats report frame_index == 0 and capture returns REFUSED.
   {
     AtlantisRenderStats preStats{};
     preStats.struct_size = sizeof(AtlantisRenderStats);
@@ -1006,7 +1006,7 @@ TEST_CASE("live Vulkan runtime C ABI v1.5 entity lifecycle, active state, and ge
   REQUIRE(atlantis_rt_ui_submit_batches(rt, &uiSub) == ATLANTIS_RESULT_OK);
   REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
 
-  // Spec 0241 R1-R3: C ABI v1.10 present mode, frame GPU timing, render stats, and atomic PNG capture.
+  // Spec 0243 R1-R3: C ABI v1.10 present mode, frame GPU timing, render stats, and atomic PNG capture.
   CHECK(atlantis_rt_set_present_mode(rt, 99u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
   CHECK(atlantis_rt_capture_frame_png(rt, "", nullptr, nullptr) == ATLANTIS_RESULT_INVALID_ARGUMENT);
   REQUIRE(atlantis_rt_set_gpu_timing_enabled(rt, 1u) == ATLANTIS_RESULT_OK);
@@ -1035,7 +1035,7 @@ TEST_CASE("live Vulkan runtime C ABI v1.5 entity lifecycle, active state, and ge
   }
 
   const std::filesystem::path capDir =
-      std::filesystem::temp_directory_path() / "atlantis_capi_spec0241_capture";
+      std::filesystem::temp_directory_path() / "atlantis_capi_spec0243_capture";
   std::error_code capEc;
   std::filesystem::remove_all(capDir, capEc);
   const std::filesystem::path capPng = capDir / "sub" / "frame_ui.png";

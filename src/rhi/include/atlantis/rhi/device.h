@@ -117,7 +117,7 @@ class Device {
   // an ATLANTIS_CHECK.
   [[nodiscard]] virtual atlantis::Result<std::unique_ptr<ShadowMap>, ShadowMapCreateError> createShadowMap(
       const ShadowMapCreateParams& params) = 0;
-  // Spec 0241 R2 / ADR 0282: opt-in lightweight 2-timestamp frame GPU timer
+  // Spec 0243 R2 / ADR 0284: opt-in lightweight 2-timestamp frame GPU timer
   // decoupled from ATLANTIS_PROFILING. Defaults to disabled (zero GPU work).
   [[nodiscard]] virtual bool supportsFrameGpuTiming() const noexcept { return false; }
   virtual void setFrameGpuTimingEnabled(bool enabled) noexcept { static_cast<void>(enabled); }

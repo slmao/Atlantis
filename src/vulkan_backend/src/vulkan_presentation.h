@@ -116,7 +116,7 @@ struct PresentModeSelection {
   atlantis::rhi::PresentMode rhiMode = atlantis::rhi::PresentMode::Fifo;
 };
 
-// Pure-CPU swapchain present-mode fallback selector (Spec 0241 R1 / ADR 0282):
+// Pure-CPU swapchain present-mode fallback selector (Spec 0243 R1 / ADR 0284):
 // Fifo -> FIFO unconditionally; Mailbox -> MAILBOX else FIFO;
 // Immediate -> IMMEDIATE else MAILBOX else FIFO.
 [[nodiscard]] PresentModeSelection selectPresentMode(atlantis::rhi::PresentMode requested,

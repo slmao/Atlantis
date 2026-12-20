@@ -283,7 +283,7 @@ typedef struct AtlantisUiBatchSubmission {
   const AtlantisUiBatchCommand* batches;
 } AtlantisUiBatchSubmission;
 
-/* Present mode, main-view render telemetry, and frame capture C ABI v1.10 types (Spec 0241 / ADR 0282). */
+/* Present mode, main-view render telemetry, and frame capture C ABI v1.10 types (Spec 0243 / ADR 0284). */
 typedef enum AtlantisPresentMode {
   ATLANTIS_PRESENT_MODE_FIFO = 0,
   ATLANTIS_PRESENT_MODE_MAILBOX = 1,
@@ -443,7 +443,7 @@ ATLANTIS_CAPI_API int32_t atlantis_rt_get_safe_area_insets(const AtlantisRuntime
 ATLANTIS_CAPI_API int32_t atlantis_rt_set_safe_area_insets_override(AtlantisRuntime* rt, uint8_t enabled,
                                                                     const AtlantisSafeAreaInsets* insets);
 
-/* Present mode, main-view render telemetry, and PNG frame capture C ABI v1.10 hooks (Spec 0241 R3). */
+/* Present mode, main-view render telemetry, and PNG frame capture C ABI v1.10 hooks (Spec 0243 R3). */
 ATLANTIS_CAPI_API int32_t atlantis_rt_set_present_mode(AtlantisRuntime* rt, uint32_t present_mode);
 ATLANTIS_CAPI_API int32_t atlantis_rt_set_gpu_timing_enabled(AtlantisRuntime* rt, uint8_t enabled);
 ATLANTIS_CAPI_API int32_t atlantis_rt_get_render_stats(const AtlantisRuntime* rt, AtlantisRenderStats* out_stats);

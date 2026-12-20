@@ -7069,7 +7069,7 @@ internal static class Program
 
     private static void TestRenderDiagnosticsHeadless()
     {
-        // Spec 0241 R4: EmptyRenderDiagnostics defaults and additive atlantis.game_timing/1 JSON formatting (null GPU fields when invalid).
+        // Spec 0243 R4: EmptyRenderDiagnostics defaults and additive atlantis.game_timing/1 JSON formatting (null GPU fields when invalid).
         IRenderDiagnostics empty = EmptyRenderDiagnostics.Instance;
         Assert(empty.LastFrameStats == RenderFrameStats.Empty, "expected empty render stats");
         Assert(empty.PreferredPresentMode == PresentMode.Fifo, "expected default Fifo present mode");
@@ -7109,7 +7109,7 @@ internal static class Program
 
     private static void TestLiveRenderDiagnostics(Dictionary<string, string> opts)
     {
-        // Spec 0241 R1-R4: live Vulkan uncapped Immediate mode, GPU+draw telemetry, direct in-process CaptureFramePng, and atlantis.game_timing/1.
+        // Spec 0243 R1-R4: live Vulkan uncapped Immediate mode, GPU+draw telemetry, direct in-process CaptureFramePng, and atlantis.game_timing/1.
         string tmpDir = Path.Combine(Path.GetTempPath(), $"atlantis_render_diag_live_{Environment.ProcessId}_{Guid.NewGuid():N}");
         string timingPath = Path.Combine(tmpDir, "timing.json");
         string capBasePath = Path.Combine(tmpDir, "captures", "base.png");

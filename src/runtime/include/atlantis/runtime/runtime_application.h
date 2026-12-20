@@ -147,7 +147,7 @@ struct ViewportOverlayShaderPaths {
 
 struct RenderableExtractionInput;  // scene_extraction.h
 
-// Spec 0241 R2 / ADR 0282: plain-data per-frame render telemetry snapshot updated
+// Spec 0243 R2 / ADR 0284: plain-data per-frame render telemetry snapshot updated
 // at the end of each presented frame (zero heap allocations on query).
 struct RenderFrameStats {
   std::uint64_t frameIndex = 0;
@@ -296,7 +296,7 @@ class RuntimeApplication {
   captureImage(const std::string& path,
                const std::optional<atlantis::connection::ViewportOverlay>& overlay = std::nullopt);
 
-  // Spec 0241 R1/R2 / ADR 0282: configurable swapchain present mode, opt-in
+  // Spec 0243 R1/R2 / ADR 0284: configurable swapchain present mode, opt-in
   // frame GPU timer, and cached zero-alloc per-frame telemetry. Frame thread only.
   void setPreferredPresentMode(atlantis::rhi::PresentMode mode);
   [[nodiscard]] atlantis::rhi::PresentMode activePresentMode() const noexcept;

@@ -390,7 +390,7 @@ TEST_CASE(
     // cycle.
   }
 
-  // --- Spec 0241 R1/R2: PresentMode runtime switch + opt-in 2-timestamp frame GPU timer ---
+  // --- Spec 0243 R1/R2: PresentMode runtime switch + opt-in 2-timestamp frame GPU timer ---
   {
     using atlantis::rhi::PresentMode;
     auto presentationResult = createPresentation(*device, windowHandle, PresentMode::Immediate);

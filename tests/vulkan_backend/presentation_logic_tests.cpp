@@ -130,7 +130,7 @@ TEST_CASE("supportsClearColorImageUsage is false when transfer-dst usage is not 
   REQUIRE_FALSE(supportsClearColorImageUsage(capabilities));
 }
 
-TEST_CASE("selectPresentMode implements deterministic Fifo/Mailbox/Immediate fallback (Spec 0241 R1)",
+TEST_CASE("selectPresentMode implements deterministic Fifo/Mailbox/Immediate fallback (Spec 0243 R1)",
           "[vulkan_backend][presentation_logic]") {
   using atlantis::rhi::PresentMode;
   using atlantis::vulkan_backend::detail::selectPresentMode;

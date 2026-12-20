@@ -2344,7 +2344,7 @@ atlantis::Result<std::unique_ptr<atlantis::rhi::Device>, DeviceCreateError> crea
   static_cast<detail::VulkanDevice&>(*vulkanDevice)
       .setDebugUtils(detail::DebugUtils::load(instanceGuard.get(), instanceResult.value().debugUtilsEnabled));
 
-  // Spec 0241 R2 / Spec 0059 M6: cache queue timestamp capability unconditionally
+  // Spec 0243 R2 / Spec 0059 M6: cache queue timestamp capability unconditionally
   // so opt-in frame GPU timing works in Release SDK builds (ATLANTIS_PROFILING=OFF).
   {
     VkPhysicalDeviceProperties properties{};
