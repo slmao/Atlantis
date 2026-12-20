@@ -1,27 +1,29 @@
 #include "roma_common.slang"
 #include "roma_trace.slang"
+#if !WORLD_PROBE_SURFACE_CACHE
 #include "surface_radiance_cornell.slang"
+#endif
 
-[[vk::binding(0, 0)]]
-StructuredBuffer<WorldProbeParams> paramsBuf;
-
-[[vk::binding(1, 0)]]
-StructuredBuffer<RomaAxisGpu> axes;
-
-[[vk::binding(2, 0)]]
-StructuredBuffer<uint> romaWords;
-
-[[vk::binding(3, 0)]]
-StructuredBuffer<CornellRectGpu> surfaceRects;
-
-[[vk::binding(4, 0)]]
-StructuredBuffer<uint2> surfaceAtlas;
-
-[[vk::binding(5, 0)]]
-StructuredBuffer<WorldProbeSlot> prevSlots;
-
-[[vk::binding(6, 0)]]
-RWStructuredBuffer<WorldProbeSlot> currSlots;
+#if WORLD_PROBE_SURFACE_CACHE
+[[vk::binding(0, 0)]] SamplerCube skyEnvCube;
+[[vk::binding(1, 0)]] StructuredBuffer<WorldProbeParams> paramsBuf;
+[[vk::binding(2, 0)]] StructuredBuffer<RomaAxisGpu> axes;
+[[vk::binding(3, 0)]] StructuredBuffer<uint> bomWords;
+[[vk::binding(4, 0)]] StructuredBuffer<uint> romaWords;
+[[vk::binding(5, 0)]] StructuredBuffer<uint> columnOffsets;
+[[vk::binding(6, 0)]] StructuredBuffer<SurfaceVoxelStatic> surfaceStatic;
+[[vk::binding(7, 0)]] StructuredBuffer<uint> surfaceLitRadiance;
+[[vk::binding(8, 0)]] StructuredBuffer<WorldProbeSlot> prevSlots;
+[[vk::binding(9, 0)]] RWStructuredBuffer<WorldProbeSlot> currSlots;
+#else
+[[vk::binding(0, 0)]] StructuredBuffer<WorldProbeParams> paramsBuf;
+[[vk::binding(1, 0)]] StructuredBuffer<RomaAxisGpu> axes;
+[[vk::binding(2, 0)]] StructuredBuffer<uint> romaWords;
+[[vk::binding(3, 0)]] StructuredBuffer<CornellRectGpu> surfaceRects;
+[[vk::binding(4, 0)]] StructuredBuffer<uint2> surfaceAtlas;
+[[vk::binding(5, 0)]] StructuredBuffer<WorldProbeSlot> prevSlots;
+[[vk::binding(6, 0)]] RWStructuredBuffer<WorldProbeSlot> currSlots;
+#endif
 
 groupshared float4 gRayRadianceAndValid[32];  // rgb = Lhit, w = valid (1 valid, 0 invalid/outside)
 groupshared float4 gRayDirAndDist[32];        // xyz = rayDir, w = normalized distance s in [0, 1]
@@ -71,6 +73,30 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
             rad = float3(constOverride);
             normDist = 1.0;
         } else {
+#if WORLD_PROBE_SURFACE_CACHE
+            float3 halfExtents = params.volumeHalfExtentsAndBeta.x > 0.0 ? params.volumeHalfExtentsAndBeta.xyz
+                                                                         : float3(axis.centerAndHalf.w);
+            RomaTraceHit hit = (params.surfaceCacheInfo.z != 0u)
+                ? traceBomDda(bomWords, axis.centerAndHalf.xyz, halfExtents, params.romaInfo.x, params.romaInfo.y,
+                              probePos, dir)
+                : traceRomaAxis(romaWords, axis, axisIndex, params.romaInfo.x, params.romaInfo.y, probePos, signDir);
+            if (hit.status == kTraceHit) {
+                float4 s = evaluateSurfaceCacheHit(params, axis, hit, signDir, dir, bomWords, columnOffsets,
+                                                   surfaceStatic, surfaceLitRadiance);
+                rad = s.rgb;
+                valid = s.a;
+                normDist = saturate(hit.tWorld / dMax);
+            } else if (hit.status == kTraceEscape) {
+                rad = (params.surfaceCacheInfo.y != 0u) ? max(skyEnvCube.SampleLevel(dir, 0.0).rgb, float3(0.0))
+                                                        : float3(0.0);
+                valid = 1.0;
+                normDist = 1.0;
+            } else {
+                rad = float3(0.0);
+                valid = 0.0;
+                normDist = 1.0;
+            }
+#else
             RomaTraceHit hit = traceRomaAxis(romaWords, axis, axisIndex, params.romaInfo.x,
                                              params.romaInfo.y, probePos, signDir);
             if (hit.status == kTraceHit) {
@@ -89,6 +115,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                 valid = 0.0;
                 normDist = 1.0;
             }
+#endif
         }
         gRayRadianceAndValid[tid] = float4(rad, valid);
         gRayDirAndDist[tid] = float4(dir, normDist);

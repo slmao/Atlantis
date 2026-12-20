@@ -259,12 +259,15 @@ TEST_CASE("Built shader_manifest.json is complete, portable, and obeys Spec 0197
     uniqueComputeSpirv.insert(entry.computeSpirv);
   }
   CHECK(manifest.computeEntriesInGroup("android").empty());
-  CHECK(uniqueComputeSpirv.size() <= 4);
+  CHECK(uniqueComputeSpirv.size() <= 7);
 #ifdef _WIN32
   CHECK(manifest.findCompute("compute/smoke_buffer_add") != nullptr);
   CHECK(manifest.findCompute("diffuse_gi/roma_rotate") != nullptr);
   CHECK(manifest.findCompute("diffuse_gi/world_probe_update") != nullptr);
   CHECK(manifest.findCompute("diffuse_gi/screen_probe_update") != nullptr);
+  CHECK(manifest.findCompute("diffuse_gi/light_surfaces") != nullptr);
+  CHECK(manifest.findCompute("diffuse_gi/world_probe_update_scene") != nullptr);
+  CHECK(manifest.findCompute("diffuse_gi/screen_probe_update_scene") != nullptr);
   CHECK(manifest.find("deferred/world_probe_compose") != nullptr);
   CHECK(manifest.find("deferred/world_probe_compose_ao") != nullptr);
   CHECK(manifest.find("deferred/hybrid_probe_compose") != nullptr);

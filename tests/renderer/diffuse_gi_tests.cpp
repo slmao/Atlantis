@@ -33,6 +33,21 @@ TEST_CASE("Spec 0260 R1/R5: DiffuseGiMode defaults, GPU struct layouts, and 26 M
   CHECK(estHybrid1080p - est1080p == 2ULL * 120ULL * 68ULL * 48ULL + 224ULL);
   CHECK(estHybrid1080p < kDeferredGiBudget);
 
+  // Spec 0265 R1/R4: SurfaceVoxelStaticGpu (16 B), RomaRotatePush (32 B), and Bistro 96^3 1080p ProbeHybrid < 26 MiB.
+  static_assert(sizeof(SurfaceVoxelStaticGpu) == 16);
+  static_assert(sizeof(RomaRotatePush) == 32);
+  static_assert(sizeof(WorldProbeParamsGpu) == 192);
+  const WorldProbeGridConfig bistro96 = WorldProbeGridConfig::bistroLocal96();
+  CHECK(bistro96.useSurfaceCache);
+  CHECK(bistro96.totalSlots() == 2048U);
+  CHECK(bistro96.bomBytes() == 110592U);            // 0.105 MiB
+  CHECK(bistro96.romaBytes() == 1769472U);          // 1.688 MiB
+  CHECK(bistro96.columnOffsetsBytes() == 36864U);   // 0.035 MiB
+  CHECK(bistro96.surfaceStaticBytes() == 2097152U); // 2.000 MiB
+  CHECK(bistro96.surfaceLitBytes() == 524288U);     // 0.500 MiB
+  const std::uint64_t estBistroHybrid = estimateProbeWorldBudgetBytes({1920, 1080}, bistro96, true);
+  CHECK(estBistroHybrid < kDeferredGiBudget);
+
   RenderPipelineShaderSet shaders{};
   shaders.computeArtifacts.emplace("diffuse_gi/roma_rotate", "diffuse_gi/diffuse_gi_roma_rotate.comp.spv");
   shaders.computeArtifacts.emplace("diffuse_gi/screen_probe_update",

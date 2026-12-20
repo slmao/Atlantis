@@ -4,6 +4,40 @@ float directionalVisibilityTap(float2 uv, float receiverDepth) {
     return receiverDepth <= shadowMapSampler.SampleLevel(uv, 0.0).r ? 1.0 : 0.0;
 }
 
+// Spec 0265 / ADR 0302 D3: derivative-free CSM/single-map visibility for Compute surface relighting.
+float computeShadowFactorNoDeriv(float3 worldPosition, float3 surfaceNormal, float ndotl) {
+    float sinTheta = sqrt(max(1.0 - ndotl * ndotl, 0.0));
+    if (camera._pad1.y > 1u) {
+        float tileSize = camera.shadowCascadeParams.x;
+        float invAtlasSize = camera.shadowCascadeParams.y;
+        float2 maxTexel = float2(tileSize - 1.0, tileSize - 1.0);
+        [unroll]
+        for (uint c = 0u; c < 4u; ++c) {
+            float texelWorld = camera.shadowCascadeTexelWorldSize[c];
+            float depthSpan = camera.shadowCascadeDepthSpan[c];
+            float3 biasedPos = worldPosition + surfaceNormal * (texelWorld * (0.45 + 0.55 * sinTheta));
+            float4 shadowClip = mul(camera.shadowCascadeViewProjection[c], float4(biasedPos, 1.0));
+            float3 ndc = shadowClip.xyz / shadowClip.w;
+            if (any(abs(ndc.xy) > 0.995) || ndc.z < 0.0 || ndc.z > 1.0) continue;
+            float receiverDepth = ndc.z - (texelWorld * (0.35 + 0.45 * sinTheta)) / max(depthSpan, 0.001);
+            float2 localUv = ndc.xy * 0.5 + 0.5;
+            float2 tilePxOrigin = float2(float(c & 1u), float(c >> 1u)) * tileSize;
+            float2 p = (tilePxOrigin + clamp(floor(localUv * tileSize), float2(0.0, 0.0), maxTexel) + 0.5) * invAtlasSize;
+            return directionalVisibilityTap(p, receiverDepth);
+        }
+        return 1.0;
+    }
+    float3 biasedPos = worldPosition + surfaceNormal * 0.04;
+    float4 shadowClip = mul(camera.lightSpaceProjection, mul(camera.lightSpaceView, float4(biasedPos, 1.0)));
+    float3 shadowNdc = shadowClip.xyz / shadowClip.w;
+    float2 shadowUv = shadowNdc.xy * 0.5 + 0.5;
+    if (any(shadowUv < float2(0.0, 0.0)) || any(shadowUv > float2(1.0, 1.0)) || shadowNdc.z < 0.0 || shadowNdc.z > 1.0) {
+        return 1.0;
+    }
+    return directionalVisibilityTap(shadowUv, shadowNdc.z - kShadowBias * 2.0);
+}
+
+#ifndef ATLANTIS_COMPUTE_SHADOW_ONLY
 // HDRP Medium-quality 1D 5x5 Tent PCF weights over 6 texels (Spec 0239 / ADR 0280).
 void computeTent5x5Weights(float o, out float w[6]) {
     float s0 = (o + 0.5) * (o + 0.5) * 0.5;
@@ -186,3 +220,4 @@ float computeShadowFactor(float3 worldPosition, float3 surfaceNormal, float ndot
     float v11 = directionalVisibilityTap(shadowUv + float2( halfTexel,  halfTexel), receiverDepth);
     return lerp(lerp(v00, v10, f.x), lerp(v01, v11, f.x), f.y);
 }
+#endif

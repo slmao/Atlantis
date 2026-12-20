@@ -5,6 +5,8 @@
 #include <atlantis/rhi/device.h>
 #include <atlantis/rhi/hdr_color_target.h>
 #include <atlantis/rhi/pipeline.h>
+#include <atlantis/rhi/sampled_texture.h>
+#include <atlantis/rhi/sampler.h>
 #include <atlantis/rhi/types.h>
 
 #include <array>
@@ -14,6 +16,7 @@
 #include <memory>
 #include <span>
 #include <string_view>
+#include <vector>
 
 namespace atlantis::renderer {
 
@@ -48,8 +51,9 @@ struct RomaRotatePush {
   std::uint32_t wordsPerColumn = 4;
   std::uint32_t axisMask = 0xFFFFU;
   std::uint32_t flags = 1U;  // bit 0: dualZ (ROMA-2Z)
+  std::array<float, 4> halfExtentsAndPad{0.0f, 0.0f, 0.0f, 0.0f};
 };
-static_assert(sizeof(RomaRotatePush) == 16);
+static_assert(sizeof(RomaRotatePush) == 32);
 
 struct CornellRectGpu {
   std::array<float, 4> centerAndHalfU{};
@@ -79,8 +83,19 @@ struct WorldProbeParamsGpu {
   std::array<float, 4> probeTuning{};
   std::array<float, 4> biasAndTemporal{};
   std::array<std::uint32_t, 4> frameState{};
+  std::array<float, 4> volumeHalfExtentsAndBeta{};
+  std::array<std::uint32_t, 4> surfaceCacheInfo{};
 };
-static_assert(sizeof(WorldProbeParamsGpu) == 160);
+static_assert(sizeof(WorldProbeParamsGpu) == 192);
+
+// Spec 0265 / ADR 0302 D2: 16-byte static occupied-voxel surface record paired with 4-byte RGB9E5 lit radiance.
+struct SurfaceVoxelStaticGpu {
+  std::uint32_t octNormal = 0;
+  std::uint32_t albedoAndFlags = 0;
+  std::uint32_t emissiveRgb9e5 = 0;
+  std::uint32_t packedVoxelCoord = 0;
+};
+static_assert(sizeof(SurfaceVoxelStaticGpu) == 16);
 
 struct WorldProbeComposePush {
   std::array<float, 4> projection{};
@@ -121,10 +136,13 @@ struct WorldProbeGridConfig {
   float spacing = 0.5f;
   std::array<float, 3> volumeCenter{0.0f, 0.0f, 0.0f};
   float volumeHalfExtent = 3.0f;
-  std::uint32_t romaResolution = 128;  // 64, 96, or 128
+  std::array<float, 3> volumeHalfExtents{0.0f, 0.0f, 0.0f};  // <=0 falls back to cubic volumeHalfExtent
+  std::uint32_t romaResolution = 128;                        // 64, 96, or 128
   std::uint32_t maxSurfaceRects = 32;
   std::uint32_t surfaceAtlasRes = 32;
   std::uint32_t surfaceCount = 32;
+  bool useSurfaceCache = false;
+  std::uint32_t maxSurfaceRecords = 131072U;
   float dMax = 1.0f;
   float momentExponent = 16.0f;
   float chebyshevGamma = 2.0f;
@@ -133,6 +151,37 @@ struct WorldProbeGridConfig {
   float viewBias = 0.04f;
   float temporalTauSeconds = 0.15f;
 
+  [[nodiscard]] static WorldProbeGridConfig bistroLocal96() noexcept {
+    WorldProbeGridConfig c{};
+    c.gridDims = {16, 8, 16};
+    c.spacing = 0.75f;
+    c.gridOrigin = {-5.625f, -2.625f, -5.625f};
+    c.volumeCenter = {0.0f, 0.0f, 0.0f};
+    c.volumeHalfExtent = 6.0f;
+    c.volumeHalfExtents = {6.0f, 3.0f, 6.0f};
+    c.romaResolution = 96U;
+    c.maxSurfaceRects = 0U;
+    c.surfaceAtlasRes = 0U;
+    c.surfaceCount = 0U;
+    c.useSurfaceCache = true;
+    c.maxSurfaceRecords = 131072U;
+    c.dMax = 1.5f;
+    c.normalBias = 0.10f;
+    c.viewBias = 0.05f;
+    return c;
+  }
+
+  [[nodiscard]] std::array<float, 3> effectiveHalfExtents() const noexcept {
+    if (volumeHalfExtents[0] > 0.0f && volumeHalfExtents[1] > 0.0f && volumeHalfExtents[2] > 0.0f) {
+      return volumeHalfExtents;
+    }
+    return {volumeHalfExtent, volumeHalfExtent, volumeHalfExtent};
+  }
+  [[nodiscard]] float maxHalfExtent() const noexcept {
+    const auto he = effectiveHalfExtents();
+    const float m = he[0] > he[1] ? he[0] : he[1];
+    return m > he[2] ? m : he[2];
+  }
   [[nodiscard]] std::uint32_t totalSlots() const noexcept { return gridDims[0] * gridDims[1] * gridDims[2]; }
   [[nodiscard]] std::uint32_t wordsPerColumn() const noexcept { return romaResolution / 32U; }
   [[nodiscard]] std::size_t bomBytes() const noexcept {
@@ -143,8 +192,29 @@ struct WorldProbeGridConfig {
     return std::size_t{totalSlots()} * sizeof(WorldProbeSlotGpu);
   }
   [[nodiscard]] std::size_t surfaceAtlasBytes() const noexcept {
-    return std::size_t{surfaceCount} * surfaceAtlasRes * surfaceAtlasRes * 8U;
+    return useSurfaceCache ? 0U : std::size_t{surfaceCount} * surfaceAtlasRes * surfaceAtlasRes * 8U;
   }
+  [[nodiscard]] std::size_t columnOffsetsBytes() const noexcept {
+    return useSurfaceCache ? std::size_t{romaResolution} * romaResolution * sizeof(std::uint32_t) : 0U;
+  }
+  [[nodiscard]] std::size_t surfaceStaticBytes() const noexcept {
+    return useSurfaceCache ? std::size_t{maxSurfaceRecords} * sizeof(SurfaceVoxelStaticGpu) : 0U;
+  }
+  [[nodiscard]] std::size_t surfaceLitBytes() const noexcept {
+    return useSurfaceCache ? std::size_t{maxSurfaceRecords} * sizeof(std::uint32_t) : 0U;
+  }
+};
+
+// CPU-built static scene voxel & compact surface-cache payload uploaded from Runtime to Renderer (Spec 0265).
+struct SceneSurfaceCacheUpload {
+  WorldProbeGridConfig config{};
+  std::vector<std::uint32_t> bomWords;
+  std::vector<RomaAxisGpu> axes;
+  std::vector<std::uint32_t> columnOffsets;
+  std::vector<SurfaceVoxelStaticGpu> surfaceStatic;
+  std::vector<WorldProbeSlotGpu> initialSlots;
+  std::uint64_t sceneGeneration = 0;
+  std::string_view refusal;
 };
 
 // Per-frame borrowed inputs passed through DeferredFrameInput into Renderer::drawFrame().
@@ -155,8 +225,8 @@ struct DeferredProbeWorldGiInput {
   rhi::Buffer& bomBuffer;
   rhi::Buffer& axisBuffer;
   rhi::Buffer& romaBuffer;
-  rhi::Buffer& surfaceRectBuffer;
-  rhi::Buffer& surfaceAtlasBuffer;
+  rhi::Buffer* surfaceRectBuffer = nullptr;
+  rhi::Buffer* surfaceAtlasBuffer = nullptr;
   rhi::Buffer& paramsBuffer;
   rhi::Buffer& prevProbeBuffer;
   rhi::Buffer& currProbeBuffer;
@@ -177,6 +247,16 @@ struct DeferredProbeWorldGiInput {
   rhi::ResourceState currScreenIncoming = rhi::ResourceState::Undefined;
   std::uint32_t screenTilesX = 0;
   std::uint32_t screenTilesY = 0;
+  // Spec 0265 / ADR 0302: optional real-scene surface-cache & sky escape resources.
+  bool useSurfaceCache = false;
+  rhi::ComputePipeline* lightSurfacesPipeline = nullptr;
+  rhi::Buffer* columnOffsetsBuffer = nullptr;
+  rhi::Buffer* surfaceStaticBuffer = nullptr;
+  rhi::Buffer* surfaceLitBuffer = nullptr;
+  rhi::SampledTexture* fallbackBlackCube = nullptr;
+  rhi::Sampler* fallbackCubeSampler = nullptr;
+  rhi::ResourceState surfaceLitIncoming = rhi::ResourceState::ComputeShaderRead;
+  std::uint32_t surfaceRecordCount = 0;
 };
 
 // Logical VRAM footprint estimate (excluding device alignment) used by budget guards and CPU tests.
@@ -188,10 +268,16 @@ struct ProbeWorldGiResources {
   WorldProbeGridConfig config{};
   rhi::Extent2D extent{};
   bool screenProbeEnabled = false;
+  bool useSurfaceCache = false;
+  std::uint32_t surfaceRecordCount = 0;
+  std::uint32_t traceMode = 0;        // 0 = ROMA-2Z, 1 = BOM-DDA ablation
+  std::uint32_t staggeredStride = 4;  // steady-state World Probe rotation stride (1 = full, 4 = 1/4)
+  float multiBounceBeta = 0.0f;       // 0.0 = single-bounce default, [0, 1] optional WorldPrev multi-bounce
   std::uint32_t screenTilesX = 0;
   std::uint32_t screenTilesY = 0;
   std::unique_ptr<rhi::HdrColorTarget> composition;
   std::unique_ptr<rhi::ComputePipeline> romaRotatePipeline;
+  std::unique_ptr<rhi::ComputePipeline> lightSurfacesPipeline;
   std::unique_ptr<rhi::ComputePipeline> worldProbeUpdatePipeline;
   std::unique_ptr<rhi::ComputePipeline> screenProbeUpdatePipeline;
   std::unique_ptr<rhi::Pipeline> compositionPipeline;
@@ -200,18 +286,25 @@ struct ProbeWorldGiResources {
   std::unique_ptr<rhi::Buffer> romaBuffer;
   std::unique_ptr<rhi::Buffer> surfaceRectBuffer;
   std::unique_ptr<rhi::Buffer> surfaceAtlasBuffer;
+  std::unique_ptr<rhi::Buffer> columnOffsetsBuffer;
+  std::unique_ptr<rhi::Buffer> surfaceStaticBuffer;
+  std::unique_ptr<rhi::Buffer> surfaceLitBuffer;
+  std::unique_ptr<rhi::SampledTexture> fallbackBlackCube;
+  std::unique_ptr<rhi::Sampler> fallbackCubeSampler;
   std::unique_ptr<rhi::Buffer> paramsBuffer;
   std::unique_ptr<rhi::Buffer> screenParamsBuffer;
   std::array<std::unique_ptr<rhi::Buffer>, 2> probeBuffers;
   std::array<std::unique_ptr<rhi::Buffer>, 2> screenProbeBuffers;
   bool bomUploaded = false;
   bool romaInitialized = false;
+  bool surfaceLitInitialized = false;
   std::array<bool, 2> probeInitialized{};
   std::array<bool, 2> screenProbeInitialized{};
   std::array<float, 16> previousViewProj{};
   std::array<float, 16> previousView{};
   std::array<float, 16> previousCameraWorld{};
   bool hasPreviousViewProj = false;
+  std::uint64_t uploadedSceneGeneration = 0;
   std::uint64_t lastSceneGeneration = 0;
   std::uint64_t lastCameraIdentity = 0;
   std::uint32_t next = 0;
@@ -223,9 +316,13 @@ struct ProbeWorldGiResources {
 
   [[nodiscard]] bool ready() const noexcept {
     const bool base = composition && romaRotatePipeline && worldProbeUpdatePipeline && compositionPipeline &&
-                      bomBuffer && axisBuffer && romaBuffer && surfaceRectBuffer && surfaceAtlasBuffer &&
-                      paramsBuffer && probeBuffers[0] && probeBuffers[1];
+                      bomBuffer && axisBuffer && romaBuffer && paramsBuffer && probeBuffers[0] && probeBuffers[1];
     if (!base) return false;
+    const bool surfOk = useSurfaceCache
+                            ? (lightSurfacesPipeline && columnOffsetsBuffer && surfaceStaticBuffer &&
+                               surfaceLitBuffer && fallbackBlackCube && fallbackCubeSampler)
+                            : (surfaceRectBuffer && surfaceAtlasBuffer);
+    if (!surfOk) return false;
     return !screenProbeEnabled ||
            (screenProbeUpdatePipeline && screenParamsBuffer && screenProbeBuffers[0] && screenProbeBuffers[1]);
   }
@@ -237,15 +334,20 @@ struct ProbeWorldGiResources {
                              const WorldProbeGridConfig& cfg, bool withAo, std::uint64_t maxBudgetBytes,
                              bool enableScreenProbe = false);
 
-  // Writes host-visible parameter/table buffers and uploads DeviceLocal BOM + initial probe slots via submitCompute().
+  // Cornell analytical path upload (Wave 2/3).
   [[nodiscard]] bool uploadInitialState(rhi::Device& device, std::span<const std::uint32_t> bomWords,
                                         std::span<const RomaAxisGpu> axes,
                                         std::span<const CornellRectGpu> surfaceRects,
                                         std::span<const std::uint16_t> packedRgba16fAtlas,
                                         std::span<const WorldProbeSlotGpu> initialSlots);
 
+  // Real-scene compact surface-cache upload (Spec 0265 / ADR 0302).
+  [[nodiscard]] bool uploadSceneSurfaceCache(rhi::Device& device, const SceneSurfaceCacheUpload& upload);
+
   void writeParams(const WorldProbeParamsGpu& params) noexcept;
   void writeScreenParams(const ScreenProbeParamsGpu& params) noexcept;
+  [[nodiscard]] WorldProbeParamsGpu makeSceneParams(bool hasSkyEnv, float temporalBlend = 0.75f,
+                                                    float constantOverride = -1.0f) const noexcept;
   void resetScreenHistory() noexcept { hasPreviousViewProj = false; }
   void commitCameraHistory(const std::array<float, 16>& viewProj, const std::array<float, 16>& view,
                            const std::array<float, 16>& cameraWorld, std::uint64_t sceneGeneration = 0,
