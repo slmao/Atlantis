@@ -255,6 +255,8 @@ public static partial class Program
             GizmoPlanarSnapDropChecks();
             // Plan 0068 M5: the history over the authoring document, structural records included.
             HistoryChecks();
+            // Plan 0239 M4 (Spec 0239): headless desktop UI editor workspace, snap drag, CombinedUndoRouter, preview parity, and Playtest.
+            UiEditorChecks();
         }
         catch (Exception e)
         {

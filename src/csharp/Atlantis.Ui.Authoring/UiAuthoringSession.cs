@@ -109,6 +109,26 @@ public sealed class UiAuthoringSession
             ? entry.Receipt
             : null;
 
+    public (bool CanUndo, bool CanRedo, string UndoLabel, string RedoLabel, int UndoDepth, int RedoDepth) GetUndoRedoState(string documentId)
+    {
+        if (!_docs.TryGetValue(documentId, out DocumentState? state)) return (false, false, "", "", 0, 0);
+        UiTransactionRecord? undo = state.History.FindLatestUndoable();
+        UiTransactionRecord? redo = state.History.FindLatestRedoable();
+        int undoDepth = 0, redoDepth = 0;
+        foreach (UiTransactionRecord r in state.History.Records)
+        {
+            if (r.UndoOfRevision.HasValue) continue;
+            if (r.IsUndone) redoDepth++; else undoDepth++;
+        }
+        return (undo is not null, redo is not null, undo?.Summary ?? "", redo?.Summary ?? "", undoDepth, redoDepth);
+    }
+
+    public IReadOnlyList<UiTransactionRecord> GetHistory(string documentId) =>
+        _docs.TryGetValue(documentId, out DocumentState? state) ? state.History.Records : Array.Empty<UiTransactionRecord>();
+
+    public string? GetBackingPath(string documentId) =>
+        _docs.TryGetValue(documentId, out DocumentState? state) ? state.BackingPath : null;
+
     public UiProposalResult Propose(UiCommitRequest request)
     {
         if (!_docs.TryGetValue(request.DocumentId, out DocumentState? state))

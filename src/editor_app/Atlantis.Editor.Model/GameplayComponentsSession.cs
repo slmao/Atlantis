@@ -10,6 +10,19 @@ public enum UndoLane : byte
     None = 0,
     Scene = 1,
     GameplayComponents = 2,
+    Ui = 3,
+}
+
+public interface IUiUndoTarget
+{
+    bool CanUndo { get; }
+    bool CanRedo { get; }
+    int UndoDepth { get; }
+    int RedoDepth { get; }
+    string UndoLabel { get; }
+    string RedoLabel { get; }
+    bool Undo(out string label);
+    bool Redo(out string label);
 }
 
 public readonly record struct CombinedUndoState(
@@ -403,22 +416,31 @@ public sealed class CombinedUndoRouter
         _redoTimeline.Clear();
     }
 
-    public CombinedUndoState GetState(GameplayComponentsSession? gameplay)
+    public void RecordUiEdit()
+    {
+        PushBounded(_undoTimeline, UndoLane.Ui);
+        _redoTimeline.Clear();
+    }
+
+    public CombinedUndoState GetState(GameplayComponentsSession? gameplay, IUiUndoTarget? ui = null)
     {
         SyncGameplayCounts(gameplay);
-        UndoLane undoLane = PeekLane(_undoTimeline, gameplay?.CanUndo == true, _sceneCanUndo);
-        UndoLane redoLane = PeekLane(_redoTimeline, gameplay?.CanRedo == true, _sceneCanRedo);
+        SyncUiCounts(ui);
+        UndoLane undoLane = PeekLane(_undoTimeline, gameplay?.CanUndo == true, _sceneCanUndo, ui?.CanUndo == true);
+        UndoLane redoLane = PeekLane(_redoTimeline, gameplay?.CanRedo == true, _sceneCanRedo, ui?.CanRedo == true);
 
         string undoLabel = undoLane switch
         {
             UndoLane.GameplayComponents => gameplay?.UndoLabel ?? "",
             UndoLane.Scene => _sceneUndoLabel,
+            UndoLane.Ui => ui?.UndoLabel ?? "",
             _ => "",
         };
         string redoLabel = redoLane switch
         {
             UndoLane.GameplayComponents => gameplay?.RedoLabel ?? "",
             UndoLane.Scene => _sceneRedoLabel,
+            UndoLane.Ui => ui?.RedoLabel ?? "",
             _ => "",
         };
 
@@ -431,15 +453,20 @@ public sealed class CombinedUndoRouter
             NextRedoLane: redoLane);
     }
 
-    public UndoLane ExecuteUndo(GameplayComponentsSession? gameplay, Action triggerSceneUndo, out string label)
+    public UndoLane ExecuteUndo(GameplayComponentsSession? gameplay, Action triggerSceneUndo, out string label, IUiUndoTarget? ui = null)
     {
         label = "";
-        CombinedUndoState state = GetState(gameplay);
+        CombinedUndoState state = GetState(gameplay, ui);
         if (!state.CanUndo) return UndoLane.None;
 
         RemoveLastLane(_undoTimeline, state.NextUndoLane);
         PushBounded(_redoTimeline, state.NextUndoLane);
 
+        if (state.NextUndoLane == UndoLane.Ui && ui is not null)
+        {
+            ui.Undo(out label);
+            return UndoLane.Ui;
+        }
         if (state.NextUndoLane == UndoLane.GameplayComponents && gameplay is not null)
         {
             gameplay.Undo(out label);
@@ -452,15 +479,20 @@ public sealed class CombinedUndoRouter
         return UndoLane.Scene;
     }
 
-    public UndoLane ExecuteRedo(GameplayComponentsSession? gameplay, Action triggerSceneRedo, out string label)
+    public UndoLane ExecuteRedo(GameplayComponentsSession? gameplay, Action triggerSceneRedo, out string label, IUiUndoTarget? ui = null)
     {
         label = "";
-        CombinedUndoState state = GetState(gameplay);
+        CombinedUndoState state = GetState(gameplay, ui);
         if (!state.CanRedo) return UndoLane.None;
 
         RemoveLastLane(_redoTimeline, state.NextRedoLane);
         PushBounded(_undoTimeline, state.NextRedoLane);
 
+        if (state.NextRedoLane == UndoLane.Ui && ui is not null)
+        {
+            ui.Redo(out label);
+            return UndoLane.Ui;
+        }
         if (state.NextRedoLane == UndoLane.GameplayComponents && gameplay is not null)
         {
             gameplay.Redo(out label);
@@ -481,14 +513,24 @@ public sealed class CombinedUndoRouter
         TrimLaneToCount(_redoTimeline, UndoLane.GameplayComponents, gpRedo);
     }
 
-    private static UndoLane PeekLane(List<UndoLane> timeline, bool gameplayReady, bool sceneReady)
+    private void SyncUiCounts(IUiUndoTarget? ui)
+    {
+        int uiUndo = ui?.UndoDepth ?? 0;
+        int uiRedo = ui?.RedoDepth ?? 0;
+        TrimLaneToCount(_undoTimeline, UndoLane.Ui, uiUndo);
+        TrimLaneToCount(_redoTimeline, UndoLane.Ui, uiRedo);
+    }
+
+    private static UndoLane PeekLane(List<UndoLane> timeline, bool gameplayReady, bool sceneReady, bool uiReady)
     {
         for (int i = timeline.Count - 1; i >= 0; --i)
         {
             UndoLane lane = timeline[i];
+            if (lane == UndoLane.Ui && uiReady) return lane;
             if (lane == UndoLane.GameplayComponents && gameplayReady) return lane;
             if (lane == UndoLane.Scene && sceneReady) return lane;
         }
+        if (uiReady) return UndoLane.Ui;
         if (gameplayReady) return UndoLane.GameplayComponents;
         if (sceneReady) return UndoLane.Scene;
         return UndoLane.None;
