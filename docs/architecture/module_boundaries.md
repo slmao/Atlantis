@@ -1521,6 +1521,14 @@ Since [Spec 0232](../specs/0232-m5-animation-state-machine-and-async-assets.md) 
 onto `IGameContext.Events`, `0 B/tick` steady state) and `IAssetLoader` on
 `IGameContext.Assets` (`LiveAssetLoader` over C ABI v1.7 with budgeted between-frame
 commits and lazy deterministic `HeadlessAssetLoader` in `ReplayRunner`).
+Since [Spec 0233](../specs/0233-m5-sdk-polish-and-phase02-readiness.md) and
+[ADR 0274](../adr/0274-structured-playtest-trace-and-sdk-phase02-readiness.md),
+`Atlantis.Engine` adds `IPlaytestTrace` (`PlaytestTrace` / `0 B` `EmptyPlaytestTrace`
+on `IGameContext.Trace`, deterministic `atlantis.playtest_trace/1` events/metrics/rule
+assertions) and automatic `GameHost` export for `ProfileReportPath`
+(`atlantis.gameplay_profile/1` on `SystemGameModule`), `PlaytestTracePath`, and
+`FailOnAssertionFailure`, mirrored in `ReplayRunner.RunHeadless(..., trace: ...)` with
+bit-identical entries.
 
 ---
 
@@ -2285,5 +2293,13 @@ JSON changes and staging `publish` outputs atomically. Since
 `project.assets.json` is fresh (auto-falling back on `NETSDK1004`), and emits
 structured `atlantis.iteration_report/1` timing and compiler/runtime `file:line`
 diagnostics (`build --json`, `--iteration-timing-json <path>`, and additive
-`timing`/`diagnostics` in `test --json`). `atlantis.exe` (`src/cli/`) stays
+`timing`/`diagnostics` in `test --json`). Since
+[Spec 0233](../specs/0233-m5-sdk-polish-and-phase02-readiness.md) and
+[ADR 0274](../adr/0274-structured-playtest-trace-and-sdk-phase02-readiness.md),
+`atlantis_project run|test` also forwards `--profile-json <path>`, `--trace-json <path>`,
+and `--fail-on-assertion` (reporting `profileJson`/`traceJson` in `test --json`),
+`atlantis_doctor` adds a dynamic `runtime_capi` check probing
+`bin/atlantis_runtime_capi.dll` via `atlantis_rt_abi_version` (`>= 1.7.0`), and
+`templates/blank_csharp/` upgrades `GameModule` onto `SystemGameModule` with Phase 02
+trace markers and launcher flags. `atlantis.exe` (`src/cli/`) stays
 strictly unchanged as the `atlantis.remote/1` machine client.

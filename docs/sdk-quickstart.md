@@ -1,6 +1,6 @@
 # Atlantis C# Gameplay SDK Quickstart (Windows)
 
-Build, data-tune, verify, and ship a standalone 3D Windows game using only the precompiled Atlantis Windows SDK (`atlantis-sdk-win-x64`) — no engine source tree, C++ compiler, or CMake required.
+Build, data-tune, profile, verify, and ship a standalone 3D Windows game using only the precompiled Atlantis Windows SDK (`atlantis-sdk-win-x64`) — no engine source tree, C++ compiler, or CMake required.
 
 ## 1. Prerequisites & SDK Health Check
 
@@ -13,7 +13,7 @@ $env:ATLANTIS_SDK_ROOT = "C:\path\to\atlantis-sdk-win-x64"
 & "$env:ATLANTIS_SDK_ROOT\bin\atlantis_doctor.exe" --json
 ```
 
-All checks (`sdk`, `vulkan`, `dotnet`) must report `"passed": true`.
+All checks (`sdk`, `runtime_capi`, `vulkan`, `dotnet`) must report `"passed": true` (`runtime_capi` verifies `bin/atlantis_runtime_capi.dll` loads cleanly at ABI `>= 1.7.0`).
 
 ## 2. Create or Open a Project
 
@@ -28,8 +28,8 @@ Project layout:
 - `atlantis.project.json` — project manifest (`entryScene`, `entrySceneGuid`, `assetsRoot`, `catalogSource`, `cookedDir`, `gameplay`).
 - `assets/` — `asset_catalog.txt`, scenes (`.scene.txt`), meshes (`.mesh.txt`), and PCM `.wav` audio (`assets/audio/`).
 - `gameplay/scenes/<scene-guid>.components.json` — scene-persisted gameplay and physics component data (`atlantis.scene_components/1`).
-- `src/GameLogic/` — pure-managed `IGameModule` library importing `$(ATLANTIS_SDK_ROOT)/sdk/dotnet/Atlantis.Sdk.props` (zero NuGet, zero `unsafe`/P/Invoke).
-- `src/Launcher/` — thin executable host calling `GameHost.Run(new MyGameModule(), options)`.
+- `src/GameLogic/` — pure-managed `SystemGameModule` library importing `$(ATLANTIS_SDK_ROOT)/sdk/dotnet/Atlantis.Sdk.props` (zero NuGet, zero `unsafe`/P/Invoke).
+- `src/Launcher/` — thin executable host calling `GameHost.Run(new GameModule(), options)`.
 
 Open the project in the Editor (auto-cooks, loads the Gameplay Schema Inspector, and supports Playtest):
 
@@ -54,7 +54,7 @@ public partial struct RacerTuningConfig
 }
 ```
 
-Pair custom components with built-in `Atlantis.Engine.BoxCollider` and `Atlantis.Engine.TriggerBox` entries in `gameplay/scenes/<scene-guid>.components.json` (sorted by entity GUID, component type, and field name). In `IGameModule`:
+Pair custom components with built-in `Atlantis.Engine.BoxCollider` and `Atlantis.Engine.TriggerBox` entries in `gameplay/scenes/<scene-guid>.components.json` (sorted by entity GUID, component type, and field name). In your module:
 - Call `Atlantis.Generated.AtlantisGeneratedComponents.VerifyAllLayouts()` in `OnStart`.
 - Pass `ComponentBinders = Atlantis.Generated.AtlantisGeneratedComponents.CreateBinderRegistry()` in `GameHostOptions`.
 - Call `_physics.SyncFromScene(context.World, context.Components, ResolveTriggerTag)` each fixed tick to bind scene transforms and colliders/triggers with zero hardcoded coordinates.
@@ -62,7 +62,18 @@ Pair custom components with built-in `Atlantis.Engine.BoxCollider` and `Atlantis
 
 Editing values in `.components.json` updates gameplay behavior with **zero C# recompile** (`build --json` reports `buildCached=true`, `cookCached=true`, `componentsCached=false`).
 
-## 4. Fast Incremental Iteration & Diagnostics
+## 4. M5 Gameplay Architecture (Systems, Queries, Events, Behaviours, Animation & Async Assets)
+
+`Atlantis.Engine` ships a zero-allocation steady-state gameplay stack designed for deterministic 60 Hz simulation:
+
+- **Deterministic Systems (`SystemGameModule` / `IGameSystem`):** Derive `GameModule` from `SystemGameModule` and register systems in `ConfigureSystems(SystemScheduler)` across `FixedPrePhysics`, `FixedSimulation`, `FixedPostPhysics`, and `RenderUpdate` phases with explicit `RunBefore`/`RunAfter` ordering.
+- **Multi-Component Queries (`Query<T1..T4>`):** Iterate matching entities by ref (`foreach (var row in context.Components.Query<Velocity, Health>())`) with zero GC allocations per tick; queue deferred structural changes (`Spawn`, `Destroy`, `AddComponent`) on `context.Commands`.
+- **Typed Events (`EventBus`):** Publish and consume unmanaged struct events within a tick via `context.Events.Publish(in ev)` and `context.Events.Read<T>()` (drained automatically at each tick boundary).
+- **Entity Behaviours (`BehaviourHost` / `EntityBehaviour`):** Attach Unity-style lifecycle scripts (`OnEnable`, `OnStart`, `OnFixedUpdate`, `OnUpdate`, `OnDisable`, `OnDestroy`) and schedule them via `scheduler.AddBehaviours(_behaviours)`.
+- **Skeletal Animation (`AnimationGraph` / `AnimatorHost`):** Define parameter-driven state machines with blend transitions and timeline events (`AnimationEvent` emitted on `context.Events`), driven via `scheduler.AddAnimators(_animators)`.
+- **Async Asset Streaming (`context.Assets` / `IAssetLoader`):** Preload scenes or stream cooked meshes/materials in the background (`LoadMeshAsync`, `LoadMaterialAsync`, `PreloadSceneAsync`, `GetStatus`, `Cancel`, `Release`) without stalling the frame loop.
+
+## 5. Fast Incremental Iteration & Diagnostics
 
 ```powershell
 # Build assets, C# logic, and validate scene component sidecars with structured JSON diagnostics
@@ -79,7 +90,7 @@ Editing values in `.components.json` updates gameplay behavior with **zero C# re
 
 When C# compilation or sidecar validation fails, `build --json` exits `1` and returns structured `diagnostics[]` entries with exact `file`, `line`, `column`, `code`, and `message`.
 
-## 5. Importing & Reimporting glTF Assets
+## 6. Importing & Reimporting glTF Assets
 
 Import a `.gltf` asset into `content/<slug>/` with deterministic GUIDs, or refresh it in place without breaking scene references:
 
@@ -91,20 +102,34 @@ Import a `.gltf` asset into `content/<slug>/` with deterministic GUIDs, or refre
 
 `--reimport` preserves the root `gltf_import` GUID and existing child asset GUIDs; `check --json` validates the catalog, scene references, and component sidecars (`ok: true`, empty `missingSources`/`brokenReferences`/`componentDiagnostics`).
 
-## 6. Recording & Verifying Deterministic Replays
+## 7. Deterministic Replays, Per-System Profiling & Phase 02 Playtest Trace
+
+Record structured gameplay checkpoints, metrics, and non-throwing rule verdicts directly through `context.Trace` (`IPlaytestTrace`, `0 B` no-op whenever `--trace-json` / `--fail-on-assertion` is omitted):
+
+```csharp
+context.Trace.RecordEvent("GoalReached", $"lap={lap}");
+context.Trace.RecordMetric("FinishTimeSec", elapsed);
+context.Trace.AssertRule("GoalBeforeTimeout", elapsed < 30.0, $"elapsed={elapsed:F2}s");
+```
+
+Run one command to capture frame timing (`atlantis.game_timing/1`), per-system CPU/GC profile (`atlantis.gameplay_profile/1` auto-attached on any `SystemGameModule`), and deterministic trace assertions (`atlantis.playtest_trace/1`):
 
 ```powershell
 # Record sparse input events (atlantis.input_replay/1)
 & "$env:ATLANTIS_SDK_ROOT\bin\atlantis_project.exe" run --project C:\work\MyGame --record-replay replays\run.atlantis-replay.jsonl
 
-# Replay on live Vulkan and capture frame timing metrics
+# Replay on live Vulkan and export timing + per-system profile + structured playtest trace
 & "$env:ATLANTIS_SDK_ROOT\bin\atlantis_project.exe" test --project C:\work\MyGame `
-  --replay replays\run.atlantis-replay.jsonl --timing-json out\run.timing.json --json
+  --replay replays\run.atlantis-replay.jsonl `
+  --timing-json out\timing.json `
+  --profile-json out\profile.json `
+  --trace-json out\trace.json `
+  --fail-on-assertion --json
 ```
 
-Because `OnFixedTick` runs at a fixed `60 Hz` step against `InputActionMap`, identical replays produce matching gameplay outcomes across headless tests (`ReplayRunner.RunHeadless`), live Vulkan runs, and published packages.
+With `--fail-on-assertion`, `GameHost` exits `1` if any `context.Trace.AssertRule(...)` evaluated to `false` while still writing the full trace JSON for inspection. Because `OnFixedTick` runs at a fixed `60 Hz` step against `InputActionMap`, identical replays produce bit-identical `atlantis.playtest_trace/1` entries across headless tests (`ReplayRunner.RunHeadless(..., trace: trace)`), live Vulkan runs, and published packages.
 
-## 7. Publishing a Zero-SDK Standalone Package
+## 8. Publishing a Zero-SDK Standalone Package
 
 Bundle cooked assets, validated sidecars, audio, shaders, `atlantis_runtime_capi.dll`, and the launcher executable into an atomic standalone directory:
 

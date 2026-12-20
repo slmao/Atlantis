@@ -136,7 +136,13 @@ public static class GameHost
         if (initialPreparedStore is not null) components.SwapFrom(initialPreparedStore);
         var events = new EventBus();
         var assets = new LiveAssetLoader(bridge);
-        var context = new LiveGameContext(bridge, world, commands, animations, hud, audio, scenes, saves, input, actions, components, events, assets, loop);
+        bool wantsProfile = !string.IsNullOrWhiteSpace(options.ProfileReportPath);
+        if (wantsProfile && module is SystemGameModule sysMod && sysMod.Profiler is null)
+            sysMod.Profiler = new GameplayProfiler();
+        PlaytestTrace? activeTrace = !string.IsNullOrWhiteSpace(options.PlaytestTracePath) || options.FailOnAssertionFailure
+            ? new PlaytestTrace() : null;
+        IPlaytestTrace traceView = activeTrace is not null ? activeTrace : EmptyPlaytestTrace.Instance;
+        var context = new LiveGameContext(bridge, world, commands, animations, hud, audio, scenes, saves, input, actions, components, events, assets, traceView, loop);
         InputReplayWriter? replayWriter = hasRecord ? new InputReplayWriter(options.SceneGuid, loop.FixedDeltaTime) : null;
 
         int exitCode = ExitOk;
@@ -171,6 +177,7 @@ public static class GameHost
                     ? InputSnapshot.Empty
                     : bridge.PollInput(consumeEdges: false);
                 input.Update(in initialSnap);
+                activeTrace?.SetClock(loop.TickCount, loop.ElapsedFixedTime);
                 module.OnStart(context);
                 bridge.ApplyWorldCommands();
                 if (!scenes.HasPendingTransition) commands.Flush(world, components);
@@ -345,6 +352,7 @@ public static class GameHost
                 inShutdown = true;
                 try
                 {
+                    activeTrace?.SetClock(loop.TickCount, loop.ElapsedFixedTime);
                     module.OnShutdown(context);
                 }
                 catch (Exception ex)
@@ -352,6 +360,12 @@ public static class GameHost
                     ReportException("OnShutdown", ex, err);
                     if (exitCode == ExitOk) exitCode = ExitGameplayError;
                 }
+            }
+
+            if (options.FailOnAssertionFailure && activeTrace is not null && activeTrace.FailedAssertionCount > 0 && exitCode == ExitOk)
+            {
+                err.WriteLine($"[Atlantis.GameHost] {activeTrace.FailedAssertionCount} playtest assertion(s) failed.");
+                exitCode = ExitGameplayError;
             }
 
             if (exitCode == ExitOk && replayWriter is not null && hasRecord)
@@ -380,6 +394,33 @@ public static class GameHost
                 }
             }
 
+            if (wantsProfile && module is SystemGameModule profiledMod && profiledMod.Profiler is not null)
+            {
+                try
+                {
+                    profiledMod.Profiler.BuildReport().Save(options.ProfileReportPath!);
+                }
+                catch (Exception ex)
+                {
+                    ReportException("SaveProfile", ex, err);
+                    if (exitCode == ExitOk) exitCode = ExitGameplayError;
+                }
+            }
+
+            if (activeTrace is not null && !string.IsNullOrWhiteSpace(options.PlaytestTracePath))
+            {
+                try
+                {
+                    activeTrace.BuildReport(options.ApplicationName, scenes.CurrentSceneGuid, loop.TickCount, exitCode)
+                        .Save(options.PlaytestTracePath!);
+                }
+                catch (Exception ex)
+                {
+                    ReportException("SavePlaytestTrace", ex, err);
+                    if (exitCode == ExitOk) exitCode = ExitGameplayError;
+                }
+            }
+
             // Unconditional native shutdown + destroy ensures Vulkan Validation Layers stay leak-free.
             bridge.Dispose();
         }
@@ -399,6 +440,7 @@ public static class GameHost
         {
             input.Update(in snap);
             events.AdvanceTick();
+            context.SyncTraceClock();
             module.OnFixedTick(context, loop.FixedDeltaTime);
             loop.RecordCompletedTick();
             bridge.ApplyWorldCommands();
@@ -429,6 +471,7 @@ public static class GameHost
             replayWriter?.RecordTick(tickIndex, in snap);
             input.Update(in snap);
             events.AdvanceTick();
+            context.SyncTraceClock();
             module.OnFixedTick(context, loop.FixedDeltaTime);
             loop.RecordCompletedTick();
             bridge.ApplyWorldCommands();
@@ -454,6 +497,7 @@ public static class GameHost
         long t0 = Stopwatch.GetTimestamp();
         try
         {
+            context.SyncTraceClock();
             module.OnUpdate(context, deltaTime);
             bridge.ApplyWorldCommands();
             if (!scenes.HasPendingTransition) commands.Flush(world, components);
@@ -852,7 +896,7 @@ public static class GameHost
         private readonly NativeRuntimeBridge _bridge;
         private readonly FixedStepLoop _loop;
 
-        public LiveGameContext(NativeRuntimeBridge bridge, IWorldView world, IEntityCommands commands, IAnimationView animations, IHudView hud, IAudioView audio, ISceneManager scenes, ISaveStore saves, IInputState input, IInputActions actions, ComponentStore components, IEventBus events, IAssetLoader assets, FixedStepLoop loop)
+        public LiveGameContext(NativeRuntimeBridge bridge, IWorldView world, IEntityCommands commands, IAnimationView animations, IHudView hud, IAudioView audio, ISceneManager scenes, ISaveStore saves, IInputState input, IInputActions actions, ComponentStore components, IEventBus events, IAssetLoader assets, IPlaytestTrace trace, FixedStepLoop loop)
         {
             _bridge = bridge;
             World = world;
@@ -867,6 +911,7 @@ public static class GameHost
             Components = components;
             Events = events;
             Assets = assets;
+            Trace = trace;
             _loop = loop;
         }
 
@@ -883,6 +928,8 @@ public static class GameHost
         public ComponentStore Components { get; }
         public IEventBus Events { get; }
         public IAssetLoader Assets { get; }
+        public IPlaytestTrace Trace { get; }
+        internal void SyncTraceClock() { if (Trace is PlaytestTrace pt) pt.SetClock(_loop.TickCount, _loop.ElapsedFixedTime); }
         public ulong TickCount => _loop.TickCount;
         public double ElapsedFixedTime => _loop.ElapsedFixedTime;
         public float InterpolationAlpha { get; private set; }

@@ -1026,10 +1026,12 @@ std::string usageText() {
          "  run [--project <dir>] [--config Debug|Release] [--sdk <dir>]\n"
          "      [--max-frames <n>] [--remote-port <p>] [--session-file <path>]\n"
          "      [--record-replay <path> | --replay <path>] [--timing-json <path>]\n"
+         "      [--profile-json <path>] [--trace-json <path>] [--fail-on-assertion]\n"
          "      [--iteration-timing-json <path>] [--save-dir <dir>] [--no-validation]\n"
          "      [--skip-build] [--force-cook]\n"
          "  test [--project <dir>] [--config Debug|Release] [--sdk <dir>]\n"
          "       [--frames <n> | --replay <path>] [--timing-json <path>]\n"
+         "       [--profile-json <path>] [--trace-json <path>] [--fail-on-assertion]\n"
          "       [--iteration-timing-json <path>] [--save-dir <dir>] [--no-validation]\n"
          "       [--force-cook] [--json]\n"
          "  publish [--project <dir>] [--out <dir>] [--config Release|Debug] [--sdk <dir>] [--self-contained]\n"
@@ -1146,6 +1148,16 @@ atlantis::Result<ParsedCommand, std::string> parseProjectCliArgs(std::span<const
       auto v = needValue(idx, a);
       if (v.isErr()) return R::Err(v.error());
       cmd.timingJsonPath = fs::path(std::string(v.value()));
+    } else if (a == "--profile-json" && (cmd.kind == CommandKind::Run || cmd.kind == CommandKind::Test)) {
+      auto v = needValue(idx, a);
+      if (v.isErr()) return R::Err(v.error());
+      cmd.profileJsonPath = fs::path(std::string(v.value()));
+    } else if (a == "--trace-json" && (cmd.kind == CommandKind::Run || cmd.kind == CommandKind::Test)) {
+      auto v = needValue(idx, a);
+      if (v.isErr()) return R::Err(v.error());
+      cmd.traceJsonPath = fs::path(std::string(v.value()));
+    } else if (a == "--fail-on-assertion" && (cmd.kind == CommandKind::Run || cmd.kind == CommandKind::Test)) {
+      cmd.failOnAssertion = true;
     } else if (a == "--iteration-timing-json" &&
                (cmd.kind == CommandKind::Build || cmd.kind == CommandKind::Run || cmd.kind == CommandKind::Test)) {
       auto v = needValue(idx, a);
@@ -1784,6 +1796,15 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
       runArgs.push_back("--timing-json");
       runArgs.push_back(fs::absolute(*command.timingJsonPath, ec).generic_string());
     }
+    if (command.profileJsonPath.has_value()) {
+      runArgs.push_back("--profile-json");
+      runArgs.push_back(fs::absolute(*command.profileJsonPath, ec).generic_string());
+    }
+    if (command.traceJsonPath.has_value()) {
+      runArgs.push_back("--trace-json");
+      runArgs.push_back(fs::absolute(*command.traceJsonPath, ec).generic_string());
+    }
+    if (command.failOnAssertion) runArgs.push_back("--fail-on-assertion");
     if (command.saveDir.has_value()) {
       runArgs.push_back("--save-dir");
       runArgs.push_back(fs::absolute(*command.saveDir, ec).generic_string());
@@ -1843,6 +1864,16 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
             << ",\"componentsCached\":" << (report.componentsCached ? "true" : "false")
             << "},\"diagnostics\":";
         appendDiagnosticsJson(out, report.diagnostics);
+        if (command.profileJsonPath.has_value()) {
+          std::error_code pec;
+          fs::path p = fs::absolute(*command.profileJsonPath, pec);
+          out << ",\"profileJson\":\"" << jsonEscape((pec ? *command.profileJsonPath : p).generic_string()) << '"';
+        }
+        if (command.traceJsonPath.has_value()) {
+          std::error_code tec;
+          fs::path p = fs::absolute(*command.traceJsonPath, tec);
+          out << ",\"traceJson\":\"" << jsonEscape((tec ? *command.traceJsonPath : p).generic_string()) << '"';
+        }
         out << "}\n";
       } else {
         for (const Stage& s : stages) {
@@ -1853,15 +1884,17 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
 
     // Stage 1: doctor
     const fs::path doctorExe = ctx.sdkRoot / fs::path(ctx.sdk.tools.doctor);
-    const auto docProc = detail::runChildProcess(doctorExe, {"--project", ctx.projectRoot.generic_string(), "--json"},
-                                                 ctx.projectRoot, {}, true);
+    const auto docProc =
+        detail::runChildProcess(doctorExe,
+                                {"--sdk", ctx.sdkRoot.generic_string(), "--project", ctx.projectRoot.generic_string(), "--json"},
+                                ctx.projectRoot, {}, true);
     if (!docProc.started || docProc.exitCode != 0) {
       allOk = false;
       stages.push_back({"doctor", false, docProc.started ? docProc.output : docProc.launchError});
       emitSummary();
       return kExitCommandFailed;
     }
-    stages.push_back({"doctor", true, "SDK, Vulkan, .NET, and project manifest healthy"});
+    stages.push_back({"doctor", true, "SDK, runtime C ABI, Vulkan, .NET, and project manifest healthy"});
 
     // Stage 2: cook
     const CookCacheMode cacheMode =
@@ -1947,6 +1980,15 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
       smokeArgs.push_back("--timing-json");
       smokeArgs.push_back(fs::absolute(*command.timingJsonPath, absEc).generic_string());
     }
+    if (command.profileJsonPath.has_value()) {
+      smokeArgs.push_back("--profile-json");
+      smokeArgs.push_back(fs::absolute(*command.profileJsonPath, absEc).generic_string());
+    }
+    if (command.traceJsonPath.has_value()) {
+      smokeArgs.push_back("--trace-json");
+      smokeArgs.push_back(fs::absolute(*command.traceJsonPath, absEc).generic_string());
+    }
+    if (command.failOnAssertion) smokeArgs.push_back("--fail-on-assertion");
     if (command.saveDir.has_value()) {
       smokeArgs.push_back("--save-dir");
       smokeArgs.push_back(fs::absolute(*command.saveDir, absEc).generic_string());

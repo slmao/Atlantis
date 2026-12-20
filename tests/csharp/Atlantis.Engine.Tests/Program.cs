@@ -145,6 +145,15 @@ internal static class Program
                 case "live-anim-sm-async-assets":
                     TestLiveAnimationStateMachineAndAsyncAssets(opts);
                     break;
+                case "playtest-trace-polish":
+                    TestPlaytestTraceAndSdkPolish();
+                    break;
+                case "live-playtest-trace-polish":
+                    TestLivePlaytestTraceAndSdkPolish(opts);
+                    break;
+                case "live-playtest-trace-fail-child":
+                    TestLivePlaytestTraceFailChild(opts);
+                    break;
                 case "animation-headless":
                     TestAnimationHeadless();
                     break;
@@ -6183,6 +6192,306 @@ internal static class Program
                 if (_m._host.TryGetState(_m._hero, out AnimatorSnapshot snap)) _m.FinalSnapshot = snap;
                 if (context.TickCount == 29) _m.ParityCaptured = true;
             }
+        }
+    }
+
+    private static void TestPlaytestTraceAndSdkPolish()
+    {
+        // 1. EmptyPlaytestTrace is disabled, non-throwing, and allocates 0 B across steady calls.
+        IPlaytestTrace empty = EmptyPlaytestTrace.Instance;
+        Assert(!empty.IsEnabled && empty.FailedAssertionCount == 0, "EmptyPlaytestTrace defaults invalid");
+        Assert(empty.AssertRule("pass", true) && !empty.AssertRule("fail", false), "EmptyPlaytestTrace.AssertRule return mismatch");
+        empty.RecordEvent("warm", "x");
+        empty.RecordMetric("warm_m", 1.0, "x");
+        long allocBefore = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 500; ++i)
+        {
+            empty.RecordEvent("noop");
+            empty.RecordMetric("noop_m", 2.0);
+            _ = empty.AssertRule("noop_r", true);
+        }
+        long emptyAlloc = GC.GetAllocatedBytesForCurrentThread() - allocBefore;
+        Assert(emptyAlloc == 0, $"EmptyPlaytestTrace must allocate 0 B, got {emptyAlloc} B");
+
+        // 2. PlaytestTrace Phase 02 event ordering, metrics, assertions, JSON + atomic Save/Load round-trip.
+        AssetGuid sceneGuid = AssetGuid.Parse("23300000-0000-4000-8000-000000000001");
+        var trace = new PlaytestTrace();
+        Assert(trace.IsEnabled, "PlaytestTrace.IsEnabled must be true");
+        trace.RecordEvent("RunStarted", "level=1");
+        trace.RecordMetric("StartHealth", 100.0, "hp");
+        Assert(trace.AssertRule("SpawnValid", true, "ok"), "passing assertion must return true");
+        Assert(!trace.AssertRule("OutOfBoundsCheck", false, "z=-99"), "failing assertion must return false");
+        Assert(trace.FailedAssertionCount == 1, $"expected FailedAssertionCount==1, got {trace.FailedAssertionCount}");
+
+        PlaytestTraceReport rep = trace.BuildReport("M55Unit", sceneGuid, fixedTicks: 10, exitCode: GameHost.ExitGameplayError);
+        Assert(rep.Schema == PlaytestTraceReport.SchemaId && !rep.AllAssertionsPassed && rep.FailedAssertionCount == 1 &&
+               rep.EventsCount == 1 && rep.AssertionsCount == 2 && rep.MetricsCount == 1 && rep.Entries.Count == 4,
+            "PlaytestTraceReport summary mismatch");
+
+        string json1 = rep.ToJson();
+        string tmpFile = Path.Combine(Path.GetTempPath(), $"atlantis_m55_trace_{Environment.ProcessId}.json");
+        try
+        {
+            rep.Save(tmpFile);
+            PlaytestTraceReport loaded = PlaytestTraceReport.Load(tmpFile);
+            Assert(loaded.ToJson() == json1, "PlaytestTraceReport Save/Load round-trip must be byte-identical");
+            Assert(loaded.SceneGuid == sceneGuid && loaded.ExitCode == GameHost.ExitGameplayError && loaded.Entries.Count == 4,
+                "PlaytestTraceReport loaded fields mismatch");
+        }
+        finally
+        {
+            try { if (File.Exists(tmpFile)) File.Delete(tmpFile); } catch { }
+        }
+
+        // 3. Upgraded blank_csharp GameModule derives from SystemGameModule, profiles cleanly, and records trace markers.
+        Assert(typeof(GameModule).IsSubclassOf(typeof(SystemGameModule)), "blank_csharp GameModule must inherit SystemGameModule");
+        var blankWorld = new HeadlessWorldView();
+        blankWorld.SeedEntity(GameModule.CubeEntity, TransformData.Identity, active: true);
+        var blankMod = new GameModule();
+        var blankProfiler = new GameplayProfiler(slowFrameThresholdMs: 100.0, maxSlowFrames: 4);
+        blankMod.Profiler = blankProfiler;
+        var blankTrace = new PlaytestTrace();
+        var blankReplay = new InputReplay(sceneGuid, 1.0f / 60.0f, 10, Array.Empty<InputReplayEvent>());
+        ReplayRunner.RunHeadless(blankMod, blankWorld, blankReplay, GameModule.CreateDefaultInputActions(), trace: blankTrace);
+
+        GameplayProfileReport blankProfRep = blankProfiler.BuildReport();
+        Assert(blankProfRep.FixedTicks == 10 && blankProfRep.Systems.Count == 2,
+            $"blank_csharp profile expected 2 systems / 10 ticks, got {blankProfRep.Systems.Count} / {blankProfRep.FixedTicks}");
+        PlaytestTraceReport blankTraceRep = blankTrace.BuildReport("BlankProject", sceneGuid, 10, 0);
+        Assert(blankTraceRep.AllAssertionsPassed && blankTraceRep.AssertionsCount == 1 &&
+               blankTraceRep.EventsCount == 2 && blankTraceRep.MetricsCount == 2,
+            $"blank_csharp trace mismatch: pass={blankTraceRep.AllAssertionsPassed} a={blankTraceRep.AssertionsCount} e={blankTraceRep.EventsCount} m={blankTraceRep.MetricsCount}");
+
+        // 4. ReplayRunner with trace==null provides disabled EmptyPlaytestTrace with 0 B steady-state allocation.
+        var idleMod = new M55IdleTraceAllocModule();
+        var idleReplay = new InputReplay(sceneGuid, 1.0f / 60.0f, 30, Array.Empty<InputReplayEvent>());
+        ReplayRunner.RunHeadless(idleMod, new HeadlessWorldView(), idleReplay);
+        Assert(!idleMod.SawTraceEnabled && idleMod.SteadyAllocBytes == 0,
+            $"idle trace path must be disabled and allocate 0 B, enabled={idleMod.SawTraceEnabled} alloc={idleMod.SteadyAllocBytes}");
+    }
+
+    private static void TestLivePlaytestTraceAndSdkPolish(Dictionary<string, string> opts)
+    {
+        AssetGuid sceneGuid = AssetGuid.Parse(opts["--scene-guid"]);
+        EntityGuid existingCube = ShowcaseBatchGuids[0];
+        var replay = new InputReplay(sceneGuid, 1.0f / 60.0f, 15, Array.Empty<InputReplayEvent>());
+        string stamp = $"{Environment.ProcessId}_{Environment.TickCount64}";
+        string tmpReplay = Path.Combine(Path.GetTempPath(), $"atlantis_m55_replay_{stamp}.jsonl");
+        string tmpProfile = Path.Combine(Path.GetTempPath(), $"atlantis_m55_profile_{stamp}.json");
+        string tmpTrace = Path.Combine(Path.GetTempPath(), $"atlantis_m55_trace_{stamp}.json");
+        string tmpFailTrace = Path.Combine(Path.GetTempPath(), $"atlantis_m55_fail_trace_{stamp}.json");
+        try
+        {
+            replay.Save(tmpReplay);
+
+            // 1. Headless reference trace.
+            var headlessWorld = new HeadlessWorldView();
+            headlessWorld.SeedEntity(existingCube, TransformData.Identity, active: true);
+            var headlessMod = new M55PlaytestParityModule(existingCube);
+            var headlessTrace = new PlaytestTrace();
+            ReplayRunner.RunHeadless(headlessMod, headlessWorld, replay, trace: headlessTrace);
+            PlaytestTraceReport headlessRep = headlessTrace.BuildReport("Atlantis M5-5 Live Polish", sceneGuid, 15, GameHost.ExitOk);
+
+            // 2. Live Vulkan run with auto-attached GameplayProfiler and auto-exported PlaytestTrace (VVL enabled).
+            var liveMod = new M55PlaytestParityModule(existingCube);
+            Assert(liveMod.Profiler is null, "liveMod.Profiler must start null to verify GameHost auto-attachment");
+            var hostOpts = new GameHostOptions
+            {
+                ApplicationName = "Atlantis M5-5 Live Polish",
+                CatalogPath = opts["--catalog"],
+                SceneGuid = sceneGuid,
+                ShaderManifestPath = opts["--shader-manifest"],
+                DefaultEnvironmentPath = opts["--env"],
+                DefaultEnvironmentMetaPath = opts["--env-meta"],
+                EnableValidationLayers = true,
+                PlaybackReplayPath = tmpReplay,
+                ProfileReportPath = tmpProfile,
+                PlaytestTracePath = tmpTrace,
+                FailOnAssertionFailure = true,
+                MaxFrames = 20,
+            };
+            using (var err = new StringWriter())
+            {
+                int rc = GameHost.Run(liveMod, hostOpts, err);
+                string errText = err.ToString();
+                Assert(rc == GameHost.ExitOk, $"live M5-5 polish run failed rc={rc}: {errText}");
+                Assert(!errText.Contains("VUID-", StringComparison.Ordinal) && !errText.Contains("Validation Error", StringComparison.Ordinal),
+                    $"Vulkan validation error in M5-5 live test: {errText}");
+            }
+
+            Assert(File.Exists(tmpProfile), "GameHost must auto-export ProfileReportPath for SystemGameModule");
+            using (JsonDocument profDoc = JsonDocument.Parse(File.ReadAllText(tmpProfile)))
+            {
+                Assert(profDoc.RootElement.GetProperty("schema").GetString() == GameplayProfileReport.SchemaId, "profile schema mismatch");
+                Assert(profDoc.RootElement.GetProperty("fixedTicks").GetUInt64() == 15UL, "profile fixedTicks mismatch");
+                Assert(profDoc.RootElement.GetProperty("systems").GetArrayLength() == 2, "profile expected 2 systems");
+            }
+
+            Assert(File.Exists(tmpTrace), "GameHost must auto-export PlaytestTracePath");
+            PlaytestTraceReport liveRep = PlaytestTraceReport.Load(tmpTrace);
+            Assert(liveRep.AllAssertionsPassed && liveRep.ExitCode == GameHost.ExitOk, "live trace must pass all assertions");
+            Assert(liveRep.ToJson() == headlessRep.ToJson(),
+                $"Headless vs Live playtest trace diverged:\nHEADLESS:\n{headlessRep.ToJson()}\nLIVE:\n{liveRep.ToJson()}");
+
+            // Verify Phase 02 event ordering (GoalReached strictly precedes TimerExpired).
+            ulong goalTick = ulong.MaxValue, timerTick = 0;
+            for (int i = 0; i < liveRep.Entries.Count; ++i)
+            {
+                if (liveRep.Entries[i].Kind == PlaytestTraceRecordKind.Event && liveRep.Entries[i].Name == "GoalReached")
+                    goalTick = liveRep.Entries[i].Tick;
+                if (liveRep.Entries[i].Kind == PlaytestTraceRecordKind.Event && liveRep.Entries[i].Name == "TimerExpired")
+                    timerTick = liveRep.Entries[i].Tick;
+            }
+            Assert(goalTick < timerTick, $"expected GoalReached ({goalTick}) before TimerExpired ({timerTick})");
+
+            // 3. Isolated child process verifying FailOnAssertionFailure exits 1 and persists failed trace JSON cleanly.
+            string assemblyPath = Assembly.GetExecutingAssembly().Location;
+            var psi = new ProcessStartInfo("dotnet")
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            psi.ArgumentList.Add(assemblyPath);
+            psi.ArgumentList.Add("live-playtest-trace-fail-child");
+            psi.ArgumentList.Add("--catalog"); psi.ArgumentList.Add(opts["--catalog"]);
+            psi.ArgumentList.Add("--scene-guid"); psi.ArgumentList.Add(opts["--scene-guid"]);
+            psi.ArgumentList.Add("--shader-manifest"); psi.ArgumentList.Add(opts["--shader-manifest"]);
+            psi.ArgumentList.Add("--env"); psi.ArgumentList.Add(opts["--env"]);
+            psi.ArgumentList.Add("--env-meta"); psi.ArgumentList.Add(opts["--env-meta"]);
+            psi.ArgumentList.Add("--trace-out"); psi.ArgumentList.Add(tmpFailTrace);
+
+            using Process? child = Process.Start(psi);
+            Assert(child is not null, "failed starting live-playtest-trace-fail-child");
+            string childOut = child!.StandardOutput.ReadToEnd();
+            string childErr = child.StandardError.ReadToEnd();
+            Assert(child.WaitForExit(60_000), "live-playtest-trace-fail-child timed out");
+            Assert(child.ExitCode == 0, $"live-playtest-trace-fail-child failed rc={child.ExitCode}\nSTDOUT:\n{childOut}\nSTDERR:\n{childErr}");
+            Assert(!childOut.Contains("VUID-", StringComparison.Ordinal) && !childErr.Contains("VUID-", StringComparison.Ordinal) &&
+                   !childOut.Contains("Validation Error", StringComparison.Ordinal) && !childErr.Contains("Validation Error", StringComparison.Ordinal),
+                $"VVL error in live-playtest-trace-fail-child:\n{childOut}\n{childErr}");
+
+            PlaytestTraceReport failRep = PlaytestTraceReport.Load(tmpFailTrace);
+            Assert(!failRep.AllAssertionsPassed && failRep.FailedAssertionCount == 1 && failRep.ExitCode == GameHost.ExitGameplayError,
+                $"failing trace report mismatch: passed={failRep.AllAssertionsPassed} failed={failRep.FailedAssertionCount} exit={failRep.ExitCode}");
+        }
+        finally
+        {
+            foreach (string f in new[] { tmpReplay, tmpProfile, tmpTrace, tmpFailTrace })
+            {
+                try { if (File.Exists(f)) File.Delete(f); } catch { }
+            }
+        }
+    }
+
+    private static void TestLivePlaytestTraceFailChild(Dictionary<string, string> opts)
+    {
+        AssetGuid sceneGuid = AssetGuid.Parse(opts["--scene-guid"]);
+        var hostOpts = new GameHostOptions
+        {
+            ApplicationName = "Atlantis M5-5 Fail Assertion Child",
+            CatalogPath = opts["--catalog"],
+            SceneGuid = sceneGuid,
+            ShaderManifestPath = opts["--shader-manifest"],
+            DefaultEnvironmentPath = opts["--env"],
+            DefaultEnvironmentMetaPath = opts["--env-meta"],
+            EnableValidationLayers = true,
+            PlaytestTracePath = opts["--trace-out"],
+            FailOnAssertionFailure = true,
+            MaxFrames = 3,
+        };
+        using var err = new StringWriter();
+        int rc = GameHost.Run(new M55FailingAssertionModule(), hostOpts, err);
+        string errText = err.ToString();
+        Assert(!errText.Contains("VUID-", StringComparison.Ordinal) && !errText.Contains("Validation Error", StringComparison.Ordinal),
+            $"VVL error in fail child: {errText}");
+        Assert(rc == GameHost.ExitGameplayError, $"expected ExitGameplayError (1) on failed playtest assertion, got {rc}: {errText}");
+    }
+
+    private sealed class M55IdleTraceAllocModule : IGameModule
+    {
+        private long _allocBefore;
+        public bool SawTraceEnabled { get; private set; }
+        public long SteadyAllocBytes { get; private set; }
+
+        public void OnStart(IGameContext context) => SawTraceEnabled = context.Trace.IsEnabled;
+
+        public void OnFixedTick(IGameContext context, float fixedDeltaTime)
+        {
+            if (context.TickCount == 10) _allocBefore = GC.GetAllocatedBytesForCurrentThread();
+            context.Trace.RecordEvent("idle");
+            context.Trace.RecordMetric("idle_m", 1.0);
+            _ = context.Trace.AssertRule("idle_r", true);
+            if (context.TickCount == 25) SteadyAllocBytes = GC.GetAllocatedBytesForCurrentThread() - _allocBefore;
+        }
+
+        public void OnShutdown(IGameContext context) { }
+    }
+
+    private sealed class M55PlaytestParityModule : SystemGameModule
+    {
+        private readonly EntityGuid _entity;
+        public M55PlaytestParityModule(EntityGuid entity) => _entity = entity;
+
+        protected override void ConfigureSystems(SystemScheduler scheduler) =>
+            scheduler.Add(new SimSystem(_entity)).Add(new PresentSystem());
+
+        private sealed class SimSystem : IGameSystem
+        {
+            private readonly EntityGuid _entity;
+            public SimSystem(EntityGuid entity) => _entity = entity;
+            public string Name => "M55.Simulation";
+            public SystemPhase Phase => SystemPhase.FixedSimulation;
+
+            public void OnStart(IGameContext context)
+            {
+                bool exists = context.World.Exists(_entity);
+                context.Trace.AssertRule("EntityPresent", exists, exists ? "present" : "missing");
+                context.Trace.RecordEvent("SessionStart", _entity.ToString());
+            }
+
+            public void OnTick(IGameContext context, float deltaTime)
+            {
+                if (context.TickCount == 5)
+                {
+                    context.Trace.RecordEvent("CheckpointReached", "cp=1");
+                    context.Trace.RecordMetric("SpeedMps", 12.5, "cp1");
+                }
+                else if (context.TickCount == 10)
+                {
+                    context.Trace.RecordEvent("GoalReached", "lap=1");
+                    context.Trace.AssertRule("GoalBeforeTick12", context.TickCount < 12, $"tick={context.TickCount}");
+                }
+                else if (context.TickCount == 14)
+                {
+                    context.Trace.RecordEvent("TimerExpired", "limit=15");
+                }
+            }
+
+            public void OnShutdown(IGameContext context) =>
+                context.Trace.RecordEvent("SessionEnd", $"ticks={context.TickCount}");
+        }
+
+        private sealed class PresentSystem : IGameSystem
+        {
+            public ulong Updates { get; private set; }
+            public string Name => "M55.Presentation";
+            public SystemPhase Phase => SystemPhase.RenderUpdate;
+            public void OnTick(IGameContext context, float deltaTime) => Updates++;
+        }
+    }
+
+    private sealed class M55FailingAssertionModule : SystemGameModule
+    {
+        protected override void ConfigureSystems(SystemScheduler scheduler) => scheduler.Add(new FailSys());
+
+        private sealed class FailSys : IGameSystem
+        {
+            public string Name => "M55.FailRule";
+            public SystemPhase Phase => SystemPhase.FixedSimulation;
+            public void OnStart(IGameContext context) =>
+                context.Trace.AssertRule("MustStayInBounds", false, "crossed boundary");
+            public void OnTick(IGameContext context, float deltaTime) { }
         }
     }
 }

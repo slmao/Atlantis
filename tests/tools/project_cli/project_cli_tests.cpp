@@ -96,13 +96,18 @@ TEST_CASE("CLI argument parsing matrix and error cases", "[project_cli]") {
   CHECK(parse({"build", "--config", "RelWithDebInfo"}).isErr());
 
   auto run = parse({"run", "--max-frames", "12", "--remote-port", "0", "--record-replay", "out/rec.jsonl",
-                    "--timing-json", "out/timing.json", "--iteration-timing-json", "out/iter_run.json",
+                    "--timing-json", "out/timing.json", "--profile-json", "out/profile.json",
+                    "--trace-json", "out/trace.json", "--fail-on-assertion",
+                    "--iteration-timing-json", "out/iter_run.json",
                     "--save-dir", "out/saves", "--no-validation", "--skip-build", "--force-cook"});
   REQUIRE(run.isOk());
   CHECK(run.value().maxFrames == 12);
   CHECK(run.value().remotePort == std::uint16_t{0});
   CHECK(run.value().recordReplayPath == fs::path("out/rec.jsonl"));
   CHECK(run.value().timingJsonPath == fs::path("out/timing.json"));
+  CHECK(run.value().profileJsonPath == fs::path("out/profile.json"));
+  CHECK(run.value().traceJsonPath == fs::path("out/trace.json"));
+  CHECK(run.value().failOnAssertion);
   CHECK(run.value().iterationTimingJsonPath == fs::path("out/iter_run.json"));
   CHECK(run.value().saveDir == fs::path("out/saves"));
   CHECK(run.value().noValidation);
@@ -111,9 +116,19 @@ TEST_CASE("CLI argument parsing matrix and error cases", "[project_cli]") {
   CHECK(parse({"run", "--max-frames", "-1"}).isErr());
   CHECK(parse({"run", "--replay", "a.jsonl", "--record-replay", "b.jsonl"}).isErr());
   CHECK(parse({"build", "--save-dir", "out/saves"}).isErr());
+  CHECK(parse({"build", "--profile-json", "out/p.json"}).isErr());
+  CHECK(parse({"build", "--trace-json", "out/t.json"}).isErr());
+  CHECK(parse({"build", "--fail-on-assertion"}).isErr());
   CHECK(parse({"test", "--frames", "3", "--save-dir", "out/saves", "--force-cook",
+               "--profile-json", "out/p.json", "--trace-json", "out/t.json", "--fail-on-assertion",
                "--iteration-timing-json", "out/iter_test.json"}).isOk());
   CHECK(parse({"publish", "--force-cook"}).isErr());
+  CHECK(parse({"publish", "--trace-json", "out/t.json"}).isErr());
+
+  const std::string usage = pcli::usageText();
+  CHECK(usage.find("--profile-json") != std::string::npos);
+  CHECK(usage.find("--trace-json") != std::string::npos);
+  CHECK(usage.find("--fail-on-assertion") != std::string::npos);
 
   auto runReplay = parse({"run", "--replay", "in/rec.jsonl"});
   REQUIRE(runReplay.isOk());
@@ -130,10 +145,15 @@ TEST_CASE("CLI argument parsing matrix and error cases", "[project_cli]") {
   REQUIRE(testDefault.isOk());
   CHECK(testDefault.value().maxFrames == 5);
 
-  auto testReplay = parse({"test", "--replay", "in/rec.jsonl", "--timing-json", "out/t.json", "--json"});
+  auto testReplay = parse({"test", "--replay", "in/rec.jsonl", "--timing-json", "out/t.json",
+                           "--profile-json", "out/p.json", "--trace-json", "out/tr.json",
+                           "--fail-on-assertion", "--json"});
   REQUIRE(testReplay.isOk());
   CHECK(testReplay.value().replayPath == fs::path("in/rec.jsonl"));
   CHECK(testReplay.value().timingJsonPath == fs::path("out/t.json"));
+  CHECK(testReplay.value().profileJsonPath == fs::path("out/p.json"));
+  CHECK(testReplay.value().traceJsonPath == fs::path("out/tr.json"));
+  CHECK(testReplay.value().failOnAssertion);
   CHECK_FALSE(testReplay.value().maxFrames.has_value());
   CHECK(testReplay.value().json);
 
@@ -183,6 +203,13 @@ TEST_CASE("scaffoldProjectFromTemplate rewrites identifiers, stamps SemVer, and 
   const std::string programCs = readFile(dst / "src/Launcher/Program.cs");
   CHECK(programCs.find("namespace CubeCapstone.Launcher;") != std::string::npos);
   CHECK(programCs.find("BlankProject") == std::string::npos);
+  CHECK(programCs.find("--profile-json") != std::string::npos);
+  CHECK(programCs.find("--trace-json") != std::string::npos);
+  CHECK(programCs.find("--fail-on-assertion") != std::string::npos);
+
+  const std::string moduleCs = readFile(dst / "src/GameLogic/GameModule.cs");
+  CHECK(moduleCs.find("class GameModule : SystemGameModule") != std::string::npos);
+  CHECK(moduleCs.find("BlankProject") == std::string::npos);
 
   // Refuses non-empty target directory cleanly.
   auto second = pcli::scaffoldProjectFromTemplate(ATLANTIS_BLANK_CSHARP_TEMPLATE_DIR, dst, "CubeCapstone", ver);

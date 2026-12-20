@@ -61,6 +61,50 @@ struct CheckResult {
   return {};
 }
 
+// Dynamically loads bin/atlantis_runtime_capi.dll and verifies ABI >= 1.7.0 (Spec 0233 R2).
+[[nodiscard]] CheckResult checkRuntimeCapi(const std::filesystem::path& sdkRoot) {
+  if (sdkRoot.empty()) {
+    return {"runtime_capi", false, "SDK root unresolved; cannot locate bin/atlantis_runtime_capi.dll",
+            "Pass --sdk <dir> or set ATLANTIS_SDK_ROOT."};
+  }
+  const std::filesystem::path dllPath = sdkRoot / "bin" / "atlantis_runtime_capi.dll";
+  std::error_code ec;
+  if (!std::filesystem::is_regular_file(dllPath, ec)) {
+    return {"runtime_capi", false, "bin/atlantis_runtime_capi.dll not found in SDK root",
+            "Rebuild or re-extract the Atlantis Windows SDK distribution."};
+  }
+  const std::filesystem::path absPath = std::filesystem::absolute(dllPath, ec);
+  HMODULE lib = ec ? LoadLibraryW(dllPath.c_str())
+                   : LoadLibraryExW(absPath.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+  if (lib == nullptr) {
+    return {"runtime_capi", false,
+            "failed to load bin/atlantis_runtime_capi.dll (Win32 error " + std::to_string(GetLastError()) + ")",
+            "Install the Visual C++ Redistributable and verify Vulkan runtime DLLs."};
+  }
+  struct LibGuard {
+    HMODULE mod;
+    ~LibGuard() {
+      if (mod != nullptr) FreeLibrary(mod);
+    }
+  } guard{lib};
+
+  using AbiVersionFn = void (*)(std::uint32_t*, std::uint32_t*, std::uint32_t*);
+  auto getAbi = reinterpret_cast<AbiVersionFn>(GetProcAddress(lib, "atlantis_rt_abi_version"));
+  if (getAbi == nullptr) {
+    return {"runtime_capi", false, "atlantis_rt_abi_version export missing in atlantis_runtime_capi.dll",
+            "Reinstall a matching Atlantis Windows SDK."};
+  }
+  std::uint32_t major = 0, minor = 0, patch = 0;
+  getAbi(&major, &minor, &patch);
+  const std::string ver = std::to_string(major) + "." + std::to_string(minor) + "." + std::to_string(patch);
+  if (major != 1 || minor < 7) {
+    return {"runtime_capi", false,
+            "atlantis_runtime_capi ABI " + ver + " does not satisfy required >= 1.7.0",
+            "Upgrade to an Atlantis SDK providing runtime C ABI 1.7.0 or newer."};
+  }
+  return {"runtime_capi", true, "atlantis_runtime_capi " + ver, ""};
+}
+
 [[nodiscard]] CheckResult checkVulkanRuntime() {
   HMODULE lib = LoadLibraryA("vulkan-1.dll");
   if (lib == nullptr) {
@@ -232,6 +276,7 @@ int main(int argc, char** argv) {
     }
   }
 
+  checks.push_back(checkRuntimeCapi(sdkRoot));
   checks.push_back(checkVulkanRuntime());
   checks.push_back(checkDotnetSdk(loadedSdk.has_value() ? loadedSdk->dotnetSdk : SemVer{10, 0, 100}));
 

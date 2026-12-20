@@ -398,15 +398,58 @@ TEST_CASE("atlantis_project_model library respects module boundaries", "[project
 }
 
 #ifdef _WIN32
-TEST_CASE("atlantis_doctor reports usage error (exit 2) and missing SDK (exit 1)", "[project_model][tool]") {
+TEST_CASE("atlantis_doctor reports usage error (exit 2), missing SDK (exit 1), and runtime_capi ABI probe",
+          "[project_model][tool]") {
   const std::string exe = std::string("\"") + ATLANTIS_DOCTOR_EXECUTABLE + "\"";
-  const int usageRc = std::system((exe + " --unknown-flag >nul 2>nul").c_str());
+  const auto runCapture = [&](const std::string& args, const std::filesystem::path& outFile, std::string& captured) {
+    const std::string cmd = "\"" + exe + " " + args + " >\"" + outFile.string() + "\" 2>nul\"";
+    const int rc = std::system(cmd.c_str());
+    std::ifstream in(outFile);
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    captured = ss.str();
+    return rc;
+  };
+
+  const int usageRc = std::system(("\"" + exe + " --unknown-flag >nul 2>nul\"").c_str());
   CHECK(usageRc == 2);
 
   const auto missingDir = makeTempDir("missing_sdk");
-  const int failRc = std::system((exe + " --sdk \"" + missingDir.string() + "\" --json >nul 2>nul").c_str());
+  std::string missingJson;
+  const int failRc = runCapture("--sdk \"" + missingDir.string() + "\" --json", missingDir / "doctor_missing.json", missingJson);
   CHECK(failRc == 1);
+  CHECK(missingJson.find("\"name\":\"runtime_capi\",\"passed\":false") != std::string::npos);
+
+  // Corrupt stub DLL must report runtime_capi load failure cleanly.
+  const auto stubSdk = makeTempDir("stub_capi_sdk");
+  writeText(stubSdk / "bin/atlantis_runtime_capi.dll", "not-a-valid-pe-dll");
+  std::string stubJson;
+  const int stubRc = runCapture("--sdk \"" + stubSdk.string() + "\" --json", stubSdk / "doctor_stub.json", stubJson);
+  CHECK(stubRc == 1);
+  CHECK(stubJson.find("\"name\":\"runtime_capi\",\"passed\":false") != std::string::npos);
+  CHECK(stubJson.find("failed to load bin/atlantis_runtime_capi.dll") != std::string::npos);
+
+  // Live built atlantis_runtime_capi.dll must pass the runtime_capi ABI >= 1.7.0 probe (Spec 0233 R2).
   std::error_code ec;
+  const std::filesystem::path doctorPath(ATLANTIS_DOCTOR_EXECUTABLE);
+  const std::filesystem::path configName = doctorPath.parent_path().filename();
+  const std::filesystem::path builtCapi =
+      doctorPath.parent_path().parent_path().parent_path().parent_path() / "runtime" / "capi" / configName /
+      "atlantis_runtime_capi.dll";
+  if (std::filesystem::is_regular_file(builtCapi, ec)) {
+    const auto liveSdk = makeTempDir("live_capi_sdk");
+    std::filesystem::create_directories(liveSdk / "bin", ec);
+    std::filesystem::copy_file(builtCapi, liveSdk / "bin/atlantis_runtime_capi.dll",
+                               std::filesystem::copy_options::overwrite_existing, ec);
+    REQUIRE_FALSE(ec);
+    std::string liveJson;
+    (void)runCapture("--sdk \"" + liveSdk.string() + "\" --json", liveSdk / "doctor_live.json", liveJson);
+    CHECK(liveJson.find("\"name\":\"runtime_capi\",\"passed\":true,\"detail\":\"atlantis_runtime_capi 1.7.") !=
+          std::string::npos);
+    std::filesystem::remove_all(liveSdk, ec);
+  }
+
   std::filesystem::remove_all(missingDir, ec);
+  std::filesystem::remove_all(stubSdk, ec);
 }
 #endif

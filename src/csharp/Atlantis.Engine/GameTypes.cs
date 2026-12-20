@@ -123,6 +123,9 @@ public sealed class GameHostOptions
     public string? RecordReplayPath { get; set; }
     public string? PlaybackReplayPath { get; set; }
     public string? TimingReportPath { get; set; }
+    public string? ProfileReportPath { get; set; }
+    public string? PlaytestTracePath { get; set; }
+    public bool FailOnAssertionFailure { get; set; }
     public string? SaveDirectory { get; set; }
     public string? ComponentsManifestPath { get; set; }
     public SceneComponentBinderRegistry? ComponentBinders { get; set; }
