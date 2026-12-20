@@ -1,9 +1,9 @@
 # Plan 0240: Reusable UI Components, Themes, State Controllers, Typed Data Bindings & Sample Migrations (UI-M4)
 
 - **Spec:** [Spec 0240](../specs/0240-ui-components-themes-controllers-bindings-and-samples.md)
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** AI Agent (directed by slmao)
-- **Joint Human Review:** Pending
+- **Joint Human Review:** slmao, 2026-12-20 (approved Spec 0239 + Plan 0239 + ADR 0280 and Spec 0240 + Plan 0240 + ADR 0281 jointly for continuous M3+M4 implementation)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 

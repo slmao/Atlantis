@@ -1,10 +1,11 @@
 # Spec 0239: Official Desktop UI Editor Workspace, Interactive Preview & Playtest Integration (UI-M3)
 
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** AI Agent (directed by slmao)
 - **Created:** 2026-12-20
 - **Related Plan(s):** [Plan 0239](../plans/0239-ui-desktop-editor-workspace-and-preview.md)
-- **Related ADR(s):** [ADR 0125](../adr/0125-out-of-process-editor-platform-and-uniform-client-interface.md), [ADR 0127](../adr/0127-editor-application-managed-dependency-policy.md), [ADR 0137](../adr/0137-csharp-model-port-held-by-vectors.md), [ADR 0251](../adr/0251-editor-project-workflow-zero-load-schema-and-isolated-playtest.md), [ADR 0263](../adr/0263-editor-gameplay-component-sidecar-editing-and-undo.md), [ADR 0278](../adr/0278-ui-managed-assembly-boundary-and-single-writer-session.md), [ADR 0279](../adr/0279-ui-afont-baking-rendergraph-batching-and-capi-v1-9.md), [ADR 0280](../adr/0280-ui-editor-model-boundary-combined-undo-and-preview-parity.md) (Proposed)
+- **Approval:** slmao, 2026-12-20 (joint M3+M4 human sign-off authorizing implementation)
+- **Related ADR(s):** [ADR 0125](../adr/0125-out-of-process-editor-platform-and-uniform-client-interface.md), [ADR 0127](../adr/0127-editor-application-managed-dependency-policy.md), [ADR 0137](../adr/0137-csharp-model-port-held-by-vectors.md), [ADR 0251](../adr/0251-editor-project-workflow-zero-load-schema-and-isolated-playtest.md), [ADR 0263](../adr/0263-editor-gameplay-component-sidecar-editing-and-undo.md), [ADR 0278](../adr/0278-ui-managed-assembly-boundary-and-single-writer-session.md), [ADR 0279](../adr/0279-ui-afont-baking-rendergraph-batching-and-capi-v1-9.md), [ADR 0280](../adr/0280-ui-editor-model-boundary-combined-undo-and-preview-parity.md) (Accepted)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 

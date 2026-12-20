@@ -1,8 +1,9 @@
 # ADR 0280: Desktop UI Editor Model Boundary, `CombinedUndoRouter` UI Lane & Core Preview Parity
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-20
 - **Deciders:** slmao
+- **Acceptance:** slmao, 2026-12-20 (joint M3+M4 human sign-off)
 - **Related Spec:** [Spec 0239](../specs/0239-ui-desktop-editor-workspace-and-preview.md)
 - **Amends:** [ADR 0125](0125-out-of-process-editor-platform-and-uniform-client-interface.md), [ADR 0137](0137-csharp-model-port-held-by-vectors.md), [ADR 0263](0263-editor-gameplay-component-sidecar-editing-and-undo.md)
 

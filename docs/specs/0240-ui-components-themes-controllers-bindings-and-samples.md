@@ -1,10 +1,11 @@
 # Spec 0240: Reusable UI Components, Themes, State Controllers, Typed Data Bindings & Sample Migrations (UI-M4)
 
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** AI Agent (directed by slmao)
 - **Created:** 2026-12-20
 - **Related Plan(s):** [Plan 0240](../plans/0240-ui-components-themes-controllers-bindings-and-samples.md)
-- **Related ADR(s):** [ADR 0251](../adr/0251-editor-project-workflow-zero-load-schema-and-isolated-playtest.md), [ADR 0254](../adr/0254-hud-rendergraph-overlay-and-xaudio2-audio-host.md), [ADR 0278](../adr/0278-ui-managed-assembly-boundary-and-single-writer-session.md), [ADR 0279](../adr/0279-ui-afont-baking-rendergraph-batching-and-capi-v1-9.md), [ADR 0280](../adr/0280-ui-editor-model-boundary-combined-undo-and-preview-parity.md), [ADR 0281](../adr/0281-ui-component-overrides-state-controllers-and-zero-load-data-catalog.md) (Proposed)
+- **Approval:** slmao, 2026-12-20 (joint M3+M4 human sign-off authorizing implementation)
+- **Related ADR(s):** [ADR 0251](../adr/0251-editor-project-workflow-zero-load-schema-and-isolated-playtest.md), [ADR 0254](../adr/0254-hud-rendergraph-overlay-and-xaudio2-audio-host.md), [ADR 0278](../adr/0278-ui-managed-assembly-boundary-and-single-writer-session.md), [ADR 0279](../adr/0279-ui-afont-baking-rendergraph-batching-and-capi-v1-9.md), [ADR 0280](../adr/0280-ui-editor-model-boundary-combined-undo-and-preview-parity.md), [ADR 0281](../adr/0281-ui-component-overrides-state-controllers-and-zero-load-data-catalog.md) (Accepted)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 

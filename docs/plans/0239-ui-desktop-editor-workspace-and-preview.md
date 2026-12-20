@@ -1,9 +1,9 @@
 # Plan 0239: Official Desktop UI Editor Workspace, Interactive Preview & Playtest Integration (UI-M3)
 
 - **Spec:** [Spec 0239](../specs/0239-ui-desktop-editor-workspace-and-preview.md)
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** AI Agent (directed by slmao)
-- **Joint Human Review:** Pending
+- **Joint Human Review:** slmao, 2026-12-20 (approved Spec 0239 + Plan 0239 + ADR 0280 and Spec 0240 + Plan 0240 + ADR 0281 jointly for continuous M3+M4 implementation)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 
