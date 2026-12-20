@@ -43,6 +43,8 @@ public sealed class UiAuthoringServer : IDisposable
     public int Port { get; }
     public UiSessionDiscovery Discovery { get; }
     public event Action<string, ulong>? DocumentChanged;
+    // Optional callback exposing live editor active document & selection to ui.describe (Spec 0254 R2).
+    public Func<(string? ActiveDocumentId, string? SelectedNodeId)>? EditorContextProvider { get; set; }
 
     // Serializes in-process editor mutations against concurrent loopback client requests.
     public T RunExclusive<T>(Func<UiAuthoringSession, T> action)
@@ -192,12 +194,21 @@ public sealed class UiAuthoringServer : IDisposable
 
     private string HandleDescribe() => WriteJson(w =>
     {
+        (string? activeDoc, string? selectedNode) = EditorContextProvider?.Invoke() ?? (null, null);
+        IReadOnlyList<string> docIds = _session.ListDocumentIds();
+        activeDoc ??= docIds.Count > 0 ? docIds[0] : null;
+        UiSessionPolicy pol = _session.Policy;
+
         w.WriteStartObject();
         w.WriteBoolean("ok", true);
         w.WriteString("protocol", UiAuthoringProtocol.ProtocolId);
+        if (!string.IsNullOrWhiteSpace(Discovery.ProjectRoot)) w.WriteString("projectRoot", Discovery.ProjectRoot);
+        if (!string.IsNullOrWhiteSpace(activeDoc)) w.WriteString("activeDocument", activeDoc);
+        if (!string.IsNullOrWhiteSpace(selectedNode)) w.WriteString("selectedNodeId", selectedNode);
+
         w.WritePropertyName("documents");
         w.WriteStartArray();
-        foreach (string id in _session.ListDocumentIds()) w.WriteStringValue(id);
+        foreach (string id in docIds) w.WriteStringValue(id);
         w.WriteEndArray();
         w.WritePropertyName("widgets");
         w.WriteStartArray();
@@ -222,8 +233,95 @@ public sealed class UiAuthoringServer : IDisposable
         if (_session.ProjectCatalog is not null)
             foreach (string t in _session.ProjectCatalog.Themes.Themes.Keys.OrderBy(k => k, StringComparer.Ordinal)) w.WriteStringValue(t);
         w.WriteEndArray();
+
+        // Live session authorization policy so AI agents inspect actual permissions before writing (Spec 0254 R2).
+        w.WritePropertyName("policy");
+        w.WriteStartObject();
+        w.WriteBoolean("allowAiDraftWrites", pol.AllowAiDraftWrites);
+        w.WriteBoolean("allowAiDiskSave", pol.AllowAiDiskSave);
+        w.WriteBoolean("allowAiUndoHuman", pol.AllowAiUndoHuman);
+        w.WriteNumber("maxAiRepairAttempts", pol.MaxAiRepairAttempts);
+        w.WriteNumber("maxAiOperations", pol.MaxAiOperations);
+        if (!string.IsNullOrWhiteSpace(pol.AuthorizedProjectRoot)) w.WriteString("authorizedProjectRoot", pol.AuthorizedProjectRoot);
+        if (!string.IsNullOrWhiteSpace(pol.AuthorizedDocumentId)) w.WriteString("authorizedDocumentId", pol.AuthorizedDocumentId);
+        if (pol.AllowedOperations is not null)
+        {
+            w.WritePropertyName("allowedOperations");
+            w.WriteStartArray();
+            foreach (UiOpKind op in pol.AllowedOperations.OrderBy(static o => o)) w.WriteStringValue(op.ToString());
+            w.WriteEndArray();
+        }
+        if (pol.AiScopeCeiling is not null)
+        {
+            w.WritePropertyName("scopeCeiling");
+            UiAuthoringProtocol.WriteScope(w, pol.AiScopeCeiling);
+        }
+        w.WriteEndObject();
+
+        // Component required bindings, slots, and exposed parts + data port metadata (Spec 0254 R2/R3).
+        if (_session.ProjectCatalog is { } pc)
+        {
+            w.WritePropertyName("componentDetails");
+            w.WriteStartObject();
+            foreach (var kv in pc.Components.Components.OrderBy(static c => c.Key, StringComparer.Ordinal))
+            {
+                w.WritePropertyName(kv.Key);
+                w.WriteStartObject();
+                w.WritePropertyName("requiredBindings");
+                w.WriteStartArray();
+                foreach (string rb in kv.Value.RequiredBindings.OrderBy(static r => r, StringComparer.Ordinal)) w.WriteStringValue(rb);
+                w.WriteEndArray();
+                w.WritePropertyName("slots");
+                w.WriteStartArray();
+                foreach (string sl in kv.Value.Slots.Keys.OrderBy(static s => s, StringComparer.Ordinal)) w.WriteStringValue(sl);
+                w.WriteEndArray();
+                w.WritePropertyName("parts");
+                w.WriteStartArray();
+                foreach (string pt in kv.Value.Parts.Keys.OrderBy(static p => p, StringComparer.Ordinal)) w.WriteStringValue(pt);
+                w.WriteEndArray();
+                w.WriteEndObject();
+            }
+            w.WriteEndObject();
+
+            w.WritePropertyName("dataPortDetails");
+            w.WriteStartObject();
+            foreach (var kv in pc.DataPorts.OrderBy(static d => d.Key, StringComparer.Ordinal))
+            {
+                w.WritePropertyName(kv.Key);
+                w.WriteStartObject();
+                w.WriteString("kind", kv.Value.Kind.ToString());
+                if (kv.Value.SampleValue is not null) w.WriteString("sampleValue", kv.Value.SampleValue);
+                if (kv.Value.Format is not null) w.WriteString("format", kv.Value.Format);
+                w.WriteEndObject();
+            }
+            w.WriteEndObject();
+        }
+
+        if (!string.IsNullOrWhiteSpace(activeDoc) && _session.TryRead(activeDoc, out UiDocument? aDoc, out _, out _) && aDoc is not null)
+        {
+            w.WritePropertyName("activeSlots");
+            w.WriteStartObject();
+            WriteInstanceSlotsRecursive(w, aDoc.Root);
+            w.WriteEndObject();
+        }
+
         w.WriteEndObject();
     });
+
+    private void WriteInstanceSlotsRecursive(Utf8JsonWriter w, UiNode node)
+    {
+        if (node.Component is not null && _session.ProjectCatalog is { } pc &&
+            pc.Components.TryGet(node.Component.Specifier, out var def) && def is not null && def.Slots.Count > 0)
+        {
+            w.WritePropertyName(node.Id);
+            w.WriteStartArray();
+            foreach (string sl in def.Slots.Keys.OrderBy(static s => s, StringComparer.Ordinal)) w.WriteStringValue(sl);
+            w.WriteEndArray();
+        }
+        foreach (UiNode child in node.Children) WriteInstanceSlotsRecursive(w, child);
+        foreach (var kv in node.Slots)
+            foreach (UiNode sChild in kv.Value) WriteInstanceSlotsRecursive(w, sChild);
+    }
 
     private string HandleRead(JsonElement p)
     {

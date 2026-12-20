@@ -235,11 +235,37 @@ public sealed record UiEditScope(
     }
 }
 
-// Session-owned authorization ceiling; preview-only by default, draft writes & disk saves granted separately (Spec 0252 R1).
+// Session-owned authorization ceiling; preview-only by default, draft writes & disk saves granted separately (Spec 0252 R1, Spec 0254 R2).
 public sealed record UiSessionPolicy(
     bool AllowAiDraftWrites = false,
     bool AllowAiDiskSave = false,
     bool AllowAiUndoHuman = false,
     UiEditScope? AiScopeCeiling = null,
     int MaxAiRepairAttempts = 4,
-    int MaxAiOperations = 64);
+    int MaxAiOperations = 64,
+    string? AuthorizedProjectRoot = null,
+    string? AuthorizedDocumentId = null,
+    IReadOnlySet<UiOpKind>? AllowedOperations = null)
+{
+    public bool IsDocumentAuthorizedForAi(string documentId, string? projectRoot, out string? reason)
+    {
+        if (!string.IsNullOrWhiteSpace(AuthorizedDocumentId) &&
+            !string.Equals(AuthorizedDocumentId, documentId, StringComparison.Ordinal))
+        {
+            reason = $"AI authorization is bound to document '{AuthorizedDocumentId}', not '{documentId}'.";
+            return false;
+        }
+        if (!string.IsNullOrWhiteSpace(AuthorizedProjectRoot) &&
+            !string.IsNullOrWhiteSpace(projectRoot) &&
+            !string.Equals(System.IO.Path.GetFullPath(AuthorizedProjectRoot), System.IO.Path.GetFullPath(projectRoot), StringComparison.OrdinalIgnoreCase))
+        {
+            reason = $"AI authorization is bound to project '{AuthorizedProjectRoot}'.";
+            return false;
+        }
+        reason = null;
+        return true;
+    }
+
+    public bool IsOperationAllowedForAi(UiOpKind op) =>
+        AllowedOperations is null || AllowedOperations.Contains(op);
+}

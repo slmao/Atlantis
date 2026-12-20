@@ -38,6 +38,7 @@ internal static class UiMcpTests
             await TestLoopbackCoEditingT05T06T07(hostDll, repoRoot, Check);
             await TestStandaloneUiDirMode(hostDll, repoRoot, Check);
             await TestScenarioCScopedAiAuthoringAndPolicy(hostDll, repoRoot, Check);
+            await TestM72LiveAuthDescribeOcclusionAndRepair(hostDll, repoRoot, Check);
             Console.WriteLine($"UI MCP: {passed} checks passed, 0 failed");
             return 0;
         }
@@ -364,6 +365,111 @@ internal static class UiMcpTests
             JsonElement deniedSave = await CallJson(client, "ui.save", """{"document":"hud-scen-c"}""", expectError: true, cts.Token);
             check(!deniedSave.GetProperty("ok").GetBoolean() && HasDiag(deniedSave, "AuthorizationRequired"), "Scenario C (P1-02): unauthorized AI disk save refused");
             check(File.ReadAllText(docPath, Encoding.UTF8) == initialJson, "Scenario C: disk file untouched when save is unauthorized");
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, true); } catch { }
+        }
+    }
+
+    // Spec 0254 (M7.2): live editor-context ui.describe, doc-scoped auth grant/revoke, 26x38 strip occlusion, and same-tx new Text repair.
+    private static async Task TestM72LiveAuthDescribeOcclusionAndRepair(string hostDll, string repoRoot, Action<bool, string> check)
+    {
+        string tmpDir = Path.Combine(Path.GetTempPath(), $"atlantis_ui_m72_mcp_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            string racingUiDir = Path.Combine(repoRoot, "examples", "csharp", "TimedRacing", "assets", "ui");
+            var (cat, _) = UiProjectCatalog.LoadFromDirectory(racingUiDir);
+            var session = new UiAuthoringSession { ProjectRoot = tmpDir };
+            session.AttachProjectCatalog(cat!);
+
+            string docAPath = Path.Combine(tmpDir, "doc_a.ui.json");
+            const string docAJson = """
+            {
+              "schema": "atlantis.ui/1", "id": "m72-doc-a", "theme": "Circuit@2.0.0",
+              "canvas": { "reference": [1280, 720], "fit": "contain", "respectSafeArea": false },
+              "root": {
+                "id": "root", "type": "Panel", "props": { "anchor": "stretch" },
+                "children": [
+                  { "id": "pauseBtn", "type": "Button", "props": { "anchor": "topRight", "inset": [18, 18], "size": [104, 38], "label": "PAUSE" }, "events": { "click": { "action": "race.pause" } } }
+                ]
+              }
+            }
+            """;
+            File.WriteAllText(docAPath, docAJson, new UTF8Encoding(false));
+            session.OpenFile(docAPath);
+            session.OpenJson("""{"schema":"atlantis.ui/1","id":"m72-doc-b","canvas":{"reference":[1280,720],"fit":"contain","respectSafeArea":false},"root":{"id":"root","type":"Panel"}}""");
+            session.Commit(new UiCommitRequest("m72-doc-a", 1, "lk-pause", new[]
+            {
+                new UiOperation { Op = UiOpKind.SetLock, Target = "pauseBtn", LockScope = UiLockScope.Subtree, Locked = true },
+            }, UiActorKind.Human));
+
+            string activeDoc = "m72-doc-a";
+            string selectedNode = "root";
+            string sessionFile = Path.Combine(tmpDir, "ui-session.json");
+            using var server = new UiAuthoringServer(session, tmpDir, sessionFile)
+            {
+                EditorContextProvider = () => (activeDoc, selectedNode),
+            };
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await using McpClient client = await McpClient.CreateAsync(new StdioClientTransport(new StdioClientTransportOptions
+            {
+                Name = "Atlantis UI MCP M7.2",
+                Command = "dotnet",
+                Arguments = [hostDll, "--ui-session", sessionFile],
+            }), cancellationToken: cts.Token);
+
+            // 1. Default Preview-Only: ui.describe exposes editor context + policy + componentDetails; ui.commit blocked!
+            JsonElement desc1 = await CallJson(client, "ui.describe", """{}""", expectError: false, cts.Token);
+            check(desc1.GetProperty("activeDocument").GetString() == "m72-doc-a" &&
+                  desc1.GetProperty("selectedNodeId").GetString() == "root" &&
+                  !desc1.GetProperty("policy").GetProperty("allowAiDraftWrites").GetBoolean() &&
+                  desc1.GetProperty("componentDetails").TryGetProperty("Counter@1.0.0", out JsonElement cntDet) &&
+                  cntDet.GetProperty("requiredBindings").GetArrayLength() == 1,
+                "M7.2 (72-P0-02): ui.describe exposes live editor context, Preview-Only policy, and component details");
+            JsonElement blocked1 = await CallJson(client, "ui.commit", """{"document":"m72-doc-a","expectedRevision":2,"requestId":"m72-b1","operations":[{"op":"setProp","target":"root","property":"opacity","value":0.9}]}""", expectError: true, cts.Token);
+            check(!blocked1.GetProperty("ok").GetBoolean() && HasDiag(blocked1, "AuthorizationRequired"),
+                "M7.2 (72-P0-02): default Preview-Only blocks MCP ui.commit");
+
+            // 2. Grant live authorization scoped to m72-doc-a (no disk save) -> doc-a commit succeeds, doc-b blocked!
+            server.RunExclusive(s =>
+            {
+                s.Policy = s.Policy with
+                {
+                    AllowAiDraftWrites = true,
+                    AllowAiDiskSave = false,
+                    AuthorizedDocumentId = "m72-doc-a",
+                    AuthorizedProjectRoot = tmpDir,
+                };
+                return true;
+            });
+            JsonElement desc2 = await CallJson(client, "ui.describe", """{}""", expectError: false, cts.Token);
+            check(desc2.GetProperty("policy").GetProperty("allowAiDraftWrites").GetBoolean() &&
+                  desc2.GetProperty("policy").GetProperty("authorizedDocumentId").GetString() == "m72-doc-a",
+                "M7.2 (72-P0-02): ui.describe reflects granted live policy");
+
+            JsonElement blockedB = await CallJson(client, "ui.commit", """{"document":"m72-doc-b","expectedRevision":1,"requestId":"m72-bb","operations":[{"op":"setProp","target":"root","property":"opacity","value":0.5}]}""", expectError: true, cts.Token);
+            check(!blockedB.GetProperty("ok").GetBoolean() && HasDiag(blockedB, "AuthorizationRequired"),
+                "M7.2 (72-P0-02): doc-a authorization does not allow writing doc-b");
+
+            // 3. 72-P0-04: narrow 26x38 interactive strip at [72,18] over locked pauseBtn refused over MCP!
+            const string stripOps = """[{"op":"insert","parent":"root","type":"Button","props":{"anchor":"topRight","inset":[72,18],"size":[26,38],"label":"S"}}]""";
+            JsonElement stripCommit = await CallJson(client, "ui.commit", $$$"""{"document":"m72-doc-a","expectedRevision":2,"requestId":"m72-strip","operations":{{{stripOps}}}}""", expectError: true, cts.Token);
+            check(!stripCommit.GetProperty("ok").GetBoolean() && HasDiag(stripCommit, "LockedTarget"),
+                "M7.2 (72-P0-04): narrow 26x38 interactive strip over locked pauseBtn refused over MCP");
+
+            // 4. 72-P1-05: same-tx newly inserted overflowing Text without ref auto-repairs & commits via MCP!
+            const string overflowIns = """[{"op":"insert","parent":"root","type":"Text","props":{"anchor":"topLeft","inset":[24,24],"size":[200,20],"fontSize":20,"wrap":"none","text":"LONG OVERFLOWING NEWLY INSERTED BANNER TEXT WITHOUT EXPLICIT REF"}}]""";
+            JsonElement repOk = await CallJson(client, "ui.validate_and_repair", $$$"""{"document":"m72-doc-a","expectedRevision":2,"requestId":"m72-rep-new","autoCommit":true,"operations":{{{overflowIns}}},"viewports":[{"name":"hd","width":1280,"height":720}]}""", expectError: false, cts.Token);
+            check(repOk.GetProperty("ok").GetBoolean() && repOk.GetProperty("committed").GetBoolean() && repOk.GetProperty("revision").GetUInt64() == 3,
+                "M7.2 (72-P1-05): same-tx newly inserted overflowing Text auto-repairs and commits via MCP");
+
+            // 5. Revoke live authorization -> new commits blocked immediately!
+            server.RunExclusive(s => { s.Policy = new UiSessionPolicy(); return true; });
+            JsonElement afterRevoke = await CallJson(client, "ui.commit", """{"document":"m72-doc-a","expectedRevision":3,"requestId":"m72-revoked","operations":[{"op":"setProp","target":"root","property":"opacity","value":0.7}]}""", expectError: true, cts.Token);
+            check(!afterRevoke.GetProperty("ok").GetBoolean() && HasDiag(afterRevoke, "AuthorizationRequired"),
+                "M7.2 (72-P0-02): revoking live authorization immediately blocks subsequent MCP writes");
         }
         finally
         {

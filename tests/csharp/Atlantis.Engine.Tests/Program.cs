@@ -7028,6 +7028,41 @@ internal static class Program
             }
             else if (_stage == 2 && _cap1Done.IsSet)
             {
+                // Spec 0254 X-2: real Vulkan GPU 200-reload/destroy stress (texture upload + 1,000-row virtual list + Submit + Dispose, VVL=0).
+                byte[] stressRgba = new byte[4 * 4 * 4];
+                for (int i = 0; i < stressRgba.Length; i += 4) { stressRgba[i] = 90; stressRgba[i + 1] = 200; stressRgba[i + 2] = 240; stressRgba[i + 3] = 255; }
+                var listDoc = new Atlantis.Ui.Core.UiDocument
+                {
+                    Id = "gpu-stress-200",
+                    Canvas = new Atlantis.Ui.Core.UiCanvas(1280, 720, Atlantis.Ui.Core.UiCanvasFit.Contain, false),
+                    Root = new Atlantis.Ui.Core.UiNode
+                    {
+                        Id = "root", Type = "Panel", Props = { ["anchor"] = Atlantis.Ui.Core.UiPropValue.FromString("stretch") },
+                        Children =
+                        {
+                            new Atlantis.Ui.Core.UiNode { Id = "vl", Type = "ScrollView", Props = { ["anchor"] = Atlantis.Ui.Core.UiPropValue.FromString("topLeft"), ["inset"] = Atlantis.Ui.Core.UiPropValue.FromVec2(20, 20), ["size"] = Atlantis.Ui.Core.UiPropValue.FromVec2(320, 200), ["clipContent"] = Atlantis.Ui.Core.UiPropValue.FromBool(true) } },
+                        },
+                    },
+                };
+                for (int cycle = 0; cycle < 200; ++cycle)
+                {
+                    uint tex = context.Ui.UploadTextureRgba8(4, 4, stressRgba);
+                    Assert(tex != 0, $"X-2 GPU stress cycle {cycle}: texture upload returned 0");
+                    using var inst = new Atlantis.Ui.Core.Runtime.UiInstance(listDoc);
+                    inst.AttachViewport(context.Ui.ViewportWidth, context.Ui.ViewportHeight, context.Ui.SafeArea);
+                    inst.UpdateLayout();
+                    var vlist = new Atlantis.Ui.Core.Layout.UiVirtualList(inst, inst.FindNode("vl")!, 40f, 1000,
+                        static (row, idx) => row.SetVirtualRowContent($"Row {idx}", $"k{idx}"),
+                        gap: 0f, rowWidgetType: "Button", rowClickAction: "stress.pick");
+                    vlist.FocusIndex((cycle * 5) % 1000);
+                    var stressFrame = inst.BuildBatches();
+                    stressFrame.AddQuad(16f, 16f, 24f, 24f, 0f, 0f, 1f, 1f, 1f, 1f, 1f, 1f, tex,
+                        Atlantis.Ui.Core.Runtime.UiBlendMode.AlphaBlend,
+                        new Atlantis.Ui.Core.Layout.UiRect(0, 0, context.Ui.ViewportWidth, context.Ui.ViewportHeight));
+                    context.Ui.Submit(stressFrame);
+                    context.Ui.ReleaseTexture(tex);
+                }
+
                 context.Ui.Clear();
                 context.Ui.SetSafeAreaOverride(null);
                 Completed = true;

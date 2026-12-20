@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -8,6 +9,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Atlantis.Editor.Model.UiEditor;
+using Atlantis.Ui.Core.Bindings;
 using Atlantis.Ui.Core.Components;
 
 namespace Atlantis.Editor.UiEditor;
@@ -212,7 +214,7 @@ public sealed class UiHierarchyPalettePanel : Border
                 BorderBrush = UiEditorTheme.ComponentBorder,
                 CornerRadius = new CornerRadius(6),
             };
-            btn.Click += (_, _) => _workspace.InsertComponent(ResolveComponentParentId(), spec, slot: _selectedSlot);
+            btn.Click += async (_, _) => await InsertComponentWithBindingPickerAsync(spec);
             _componentsSection.Children.Add(btn);
         }
     }
@@ -349,6 +351,118 @@ public sealed class UiHierarchyPalettePanel : Border
                 return baseId;
         }
         return _workspace.Document.Root.Id;
+    }
+
+    // Prompts for explicit required bindings when multiple compatible ports exist; Cancel leaves document unchanged (Spec 0254 R3).
+    private async Task InsertComponentWithBindingPickerAsync(string componentSpecifier)
+    {
+        string parentId = ResolveComponentParentId();
+        IReadOnlyList<UiRequiredBindingCandidate> candidates = _workspace.GetRequiredBindingCandidates(componentSpecifier);
+        bool needsPicker = candidates.Any(static c => string.IsNullOrEmpty(c.UniqueDefaultPort));
+        if (!needsPicker)
+        {
+            _workspace.InsertComponent(parentId, componentSpecifier, slot: _selectedSlot);
+            return;
+        }
+
+        Window? owner = TopLevel.GetTopLevel(this) as Window;
+        if (owner is null)
+        {
+            _workspace.InsertComponent(parentId, componentSpecifier, slot: _selectedSlot);
+            return;
+        }
+
+        var dlg = new Window
+        {
+            Title = $"Bind Required Ports — {componentSpecifier}",
+            Width = 420,
+            SizeToContent = SizeToContent.Height,
+            CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Background = UiEditorTheme.CardBg,
+            Foreground = UiEditorTheme.Ink,
+            FontFamily = UiEditorTheme.UiFont,
+        };
+
+        var root = new StackPanel { Spacing = 10, Margin = new Thickness(16) };
+        root.Children.Add(new TextBlock
+        {
+            Text = $"Select data sources for required bindings on '{componentSpecifier}':",
+            FontSize = 12,
+            Foreground = UiEditorTheme.Ink,
+            TextWrapping = TextWrapping.Wrap,
+        });
+
+        var pickers = new List<(string Port, Func<string?> ReadChoice)>();
+        foreach (UiRequiredBindingCandidate cand in candidates)
+        {
+            root.Children.Add(new TextBlock
+            {
+                Text = $"{cand.BindingPort} ({cand.Semantic})",
+                FontSize = 11.5,
+                FontFamily = UiEditorTheme.MonoFont,
+                FontWeight = FontWeight.SemiBold,
+                Foreground = UiEditorTheme.AccentLight,
+            });
+            if (cand.CompatiblePorts.Count > 0)
+            {
+                var items = cand.CompatiblePorts
+                    .Select(static p => p.SampleValue is not null ? $"{p.Name} ({p.Kind} · {p.SampleValue})" : $"{p.Name} ({p.Kind})")
+                    .ToList();
+                var combo = new ComboBox
+                {
+                    ItemsSource = items,
+                    SelectedIndex = 0,
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    FontSize = 11.5,
+                    FontFamily = UiEditorTheme.MonoFont,
+                    Background = UiEditorTheme.InsetBg,
+                    BorderBrush = UiEditorTheme.LineStrong,
+                };
+                var portsRef = cand.CompatiblePorts;
+                pickers.Add((cand.BindingPort, () => combo.SelectedIndex >= 0 && combo.SelectedIndex < portsRef.Count ? portsRef[combo.SelectedIndex].Name : null));
+                root.Children.Add(combo);
+            }
+            else
+            {
+                var manual = new TextBox
+                {
+                    PlaceholderText = "Enter compatible data port name",
+                    FontSize = 11.5,
+                    FontFamily = UiEditorTheme.MonoFont,
+                    Background = UiEditorTheme.InsetBg,
+                    BorderBrush = UiEditorTheme.LineStrong,
+                };
+                pickers.Add((cand.BindingPort, () => string.IsNullOrWhiteSpace(manual.Text) ? null : manual.Text.Trim()));
+                root.Children.Add(manual);
+            }
+        }
+
+        Dictionary<string, string>? chosen = null;
+        var btnRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 6, 0, 0) };
+        var cancelBtn = new Button { Content = "Cancel", Height = 28, MinHeight = 28, Padding = new Thickness(12, 0), Background = UiEditorTheme.RaisedBg, BorderBrush = UiEditorTheme.LineStrong, CornerRadius = new CornerRadius(6) };
+        cancelBtn.Click += (_, _) => dlg.Close();
+        var insertBtn = new Button { Content = "Insert", Height = 28, MinHeight = 28, Padding = new Thickness(12, 0), Background = UiEditorTheme.Primary, BorderBrush = UiEditorTheme.PrimaryBorder, Foreground = Brushes.White, CornerRadius = new CornerRadius(6) };
+        insertBtn.Click += (_, _) =>
+        {
+            var map = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var (port, read) in pickers)
+            {
+                string? src = read();
+                if (string.IsNullOrEmpty(src)) return;
+                map[port] = src;
+            }
+            chosen = map;
+            dlg.Close();
+        };
+        btnRow.Children.Add(cancelBtn);
+        btnRow.Children.Add(insertBtn);
+        root.Children.Add(btnRow);
+        dlg.Content = root;
+
+        await dlg.ShowDialog(owner);
+        if (chosen is not null)
+            _workspace.InsertComponent(parentId, componentSpecifier, slot: _selectedSlot, bindings: chosen);
     }
 
     private void ExtractSelectedToComponent()

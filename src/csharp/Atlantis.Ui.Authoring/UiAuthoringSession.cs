@@ -42,6 +42,7 @@ public sealed class UiAuthoringSession
     public UiPortCatalog? Ports { get; set; }
     public Atlantis.Ui.Core.Bindings.UiProjectCatalog? ProjectCatalog { get; private set; }
     public UiSessionPolicy Policy { get; set; }
+    public string? ProjectRoot { get; set; }
 
     public void ClearProjectCatalog()
     {
@@ -152,6 +153,90 @@ public sealed class UiAuthoringSession
     public string? GetBackingPath(string documentId) =>
         _docs.TryGetValue(documentId, out DocumentState? state) ? state.BackingPath : null;
 
+    public string? GetLastSavedSha256(string documentId) =>
+        _docs.TryGetValue(documentId, out DocumentState? state) ? state.LastSavedSha256 : null;
+
+    // Finds an already-open document by canonical disk path so tab switches preserve drafts and history (Spec 0254 R1).
+    public bool TryFindOpenDocumentByPath(string path, out string? documentId)
+    {
+        string full = Path.GetFullPath(path);
+        foreach (var kv in _docs)
+        {
+            if (kv.Value.BackingPath is not null &&
+                string.Equals(Path.GetFullPath(kv.Value.BackingPath), full, StringComparison.OrdinalIgnoreCase))
+            {
+                documentId = kv.Key;
+                return true;
+            }
+        }
+        documentId = null;
+        return false;
+    }
+
+    // Reuses an open document's live draft, revision, locks, and history when revisiting the same file path (Spec 0254 R1).
+    public (UiDocument? Document, ulong Revision, bool ReusedExisting, IReadOnlyList<UiDiagnostic> Diagnostics) OpenOrActivateFile(string path, ulong initialRevision = 1)
+    {
+        if (TryFindOpenDocumentByPath(path, out string? existingId) && existingId is not null &&
+            _docs.TryGetValue(existingId, out DocumentState? state))
+        {
+            return (state.Document.DeepClone(), state.Revision, true, Array.Empty<UiDiagnostic>());
+        }
+        var (doc, rev, diags) = OpenFile(path, initialRevision);
+        return (doc, rev, false, diags);
+    }
+
+    // Checks whether a document's backing file changed on disk since open or last save (Spec 0254 R1).
+    public bool HasExternalDiskChange(string documentId, out string? currentDiskSha)
+    {
+        currentDiskSha = null;
+        if (!_docs.TryGetValue(documentId, out DocumentState? state) ||
+            string.IsNullOrWhiteSpace(state.BackingPath) ||
+            state.LastSavedSha256 is null ||
+            !File.Exists(state.BackingPath))
+            return false;
+        currentDiskSha = ComputeSha256(File.ReadAllText(state.BackingPath, Encoding.UTF8));
+        return !string.Equals(currentDiskSha, state.LastSavedSha256, StringComparison.Ordinal);
+    }
+
+    public bool CloseDocument(string documentId) => _docs.Remove(documentId);
+
+    // Allocates an unused document ID so repeated New commands never clobber open drafts (Spec 0254 R1).
+    public string NextUniqueDocumentId(string baseId)
+    {
+        string clean = UiDocumentCodec.IsValidDocId(baseId) ? baseId : "untitled-ui";
+        if (!_docs.ContainsKey(clean)) return clean;
+        for (int n = 2; n < 10000; ++n)
+        {
+            string candidate = $"{clean}-{n}";
+            if (!_docs.ContainsKey(candidate)) return candidate;
+        }
+        return $"{clean}-{Guid.NewGuid():N}"[..32];
+    }
+
+    // Updates or adds a document state controller inside the single-writer session (Spec 0254 R4).
+    public bool SetControllerDefinition(string documentId, Atlantis.Ui.Core.Controllers.UiControllerDefinition controller, out ulong newRevision)
+    {
+        newRevision = 0;
+        if (!_docs.TryGetValue(documentId, out DocumentState? state) || state.Document.IsReadOnlyFutureVersion) return false;
+        int idx = state.Document.Controllers.FindIndex(c => string.Equals(c.Name, controller.Name, StringComparison.Ordinal));
+        if (idx >= 0) state.Document.Controllers[idx] = controller;
+        else state.Document.Controllers.Add(controller);
+        state.Revision += 1;
+        newRevision = state.Revision;
+        return true;
+    }
+
+    public bool RemoveController(string documentId, string controllerName, out ulong newRevision)
+    {
+        newRevision = 0;
+        if (!_docs.TryGetValue(documentId, out DocumentState? state) || state.Document.IsReadOnlyFutureVersion) return false;
+        int removed = state.Document.Controllers.RemoveAll(c => string.Equals(c.Name, controllerName, StringComparison.Ordinal));
+        if (removed == 0) { newRevision = state.Revision; return false; }
+        state.Revision += 1;
+        newRevision = state.Revision;
+        return true;
+    }
+
     // Updates the active document's theme specifier inside the single-writer session (Spec 0252 R4).
     public bool SetDocumentTheme(string documentId, UiThemeRef? theme, out ulong newRevision)
     {
@@ -226,6 +311,8 @@ public sealed class UiAuthoringSession
 
         if (request.Actor == UiActorKind.Ai && !Policy.AllowAiDraftWrites)
             return FailedReceipt(request, state.Revision, UiDiagnostic.Error(UiErrorCode.AuthorizationRequired, "Session policy forbids AI draft writes.", currentRevision: state.Revision));
+        if (request.Actor == UiActorKind.Ai && !Policy.IsDocumentAuthorizedForAi(request.DocumentId, ProjectRoot, out string? docAuthErr))
+            return FailedReceipt(request, state.Revision, UiDiagnostic.Error(UiErrorCode.AuthorizationRequired, docAuthErr ?? "AI write not authorized for target document.", currentRevision: state.Revision));
 
         UiEditScope? ceiling = request.Actor == UiActorKind.Ai ? Policy.AiScopeCeiling : null;
         if (request.Actor == UiActorKind.Ai && request.Operations.Count > Policy.MaxAiOperations)
@@ -279,6 +366,8 @@ public sealed class UiAuthoringSession
 
         if (actor == UiActorKind.Ai && !Policy.AllowAiDraftWrites)
             return new(false, documentId, requestId, state.Revision, false, Array.Empty<UiDiffEntry>(), new[] { UiDiagnostic.Error(UiErrorCode.AuthorizationRequired, "Session policy forbids AI undo writes.", currentRevision: state.Revision) }, new Dictionary<string, string>());
+        if (actor == UiActorKind.Ai && !Policy.IsDocumentAuthorizedForAi(documentId, ProjectRoot, out string? undoDocErr))
+            return new(false, documentId, requestId, state.Revision, false, Array.Empty<UiDiffEntry>(), new[] { UiDiagnostic.Error(UiErrorCode.AuthorizationRequired, undoDocErr ?? "AI undo not authorized for target document.", currentRevision: state.Revision) }, new Dictionary<string, string>());
 
         if (expectedRevision != state.Revision)
             return new(false, documentId, requestId, state.Revision, false, Array.Empty<UiDiffEntry>(), new[] { UiDiagnostic.Error(UiErrorCode.StaleRevision, $"Expected revision {expectedRevision}, current is {state.Revision}.", currentRevision: state.Revision) }, new Dictionary<string, string>());
@@ -335,6 +424,8 @@ public sealed class UiAuthoringSession
 
         if (actor == UiActorKind.Ai && !Policy.AllowAiDraftWrites)
             return new(false, documentId, requestId, state.Revision, false, Array.Empty<UiDiffEntry>(), new[] { UiDiagnostic.Error(UiErrorCode.AuthorizationRequired, "Session policy forbids AI redo writes.", currentRevision: state.Revision) }, new Dictionary<string, string>());
+        if (actor == UiActorKind.Ai && !Policy.IsDocumentAuthorizedForAi(documentId, ProjectRoot, out string? redoDocErr))
+            return new(false, documentId, requestId, state.Revision, false, Array.Empty<UiDiffEntry>(), new[] { UiDiagnostic.Error(UiErrorCode.AuthorizationRequired, redoDocErr ?? "AI redo not authorized for target document.", currentRevision: state.Revision) }, new Dictionary<string, string>());
 
         if (expectedRevision != state.Revision)
             return new(false, documentId, requestId, state.Revision, false, Array.Empty<UiDiffEntry>(), new[] { UiDiagnostic.Error(UiErrorCode.StaleRevision, $"Expected revision {expectedRevision}, current is {state.Revision}.", currentRevision: state.Revision) }, new Dictionary<string, string>());
@@ -373,6 +464,8 @@ public sealed class UiAuthoringSession
 
         if (actor == UiActorKind.Ai && !Policy.AllowAiDiskSave)
             return new(false, documentId, state.Revision, path ?? state.BackingPath, null, new[] { UiDiagnostic.Error(UiErrorCode.AuthorizationRequired, "Session policy forbids AI disk saves.", currentRevision: state.Revision) });
+        if (actor == UiActorKind.Ai && !Policy.IsDocumentAuthorizedForAi(documentId, ProjectRoot, out string? saveDocErr))
+            return new(false, documentId, state.Revision, path ?? state.BackingPath, null, new[] { UiDiagnostic.Error(UiErrorCode.AuthorizationRequired, saveDocErr ?? "AI save not authorized for target document.", currentRevision: state.Revision) });
 
         if (state.Document.IsReadOnlyFutureVersion)
             return new(false, documentId, state.Revision, path ?? state.BackingPath, null, new[] { UiDiagnostic.Error(UiErrorCode.ReadOnlyDocument, "Cannot save read-only future-version UI document.", currentRevision: state.Revision) });
@@ -446,6 +539,11 @@ public sealed class UiAuthoringSession
 
         foreach (UiOperation op in operations)
         {
+            if (actor == UiActorKind.Ai && !isUndoOrRedo && !Policy.IsOperationAllowedForAi(op.Op))
+            {
+                diagnostics.Add(UiDiagnostic.Error(UiErrorCode.AuthorizationRequired, $"AI operation '{op.Op}' is not authorized by session policy.", nodeId: op.Target ?? op.Parent, currentRevision: state.Revision));
+                continue;
+            }
             switch (op.Op)
             {
                 case UiOpKind.Insert:
@@ -776,7 +874,8 @@ public sealed class UiAuthoringSession
         var sb = new StringBuilder();
         sb.Append("repair|").Append(ComputePayloadHash(canonicalReq)).Append('|')
           .Append(grant.MaxAttempts).Append('|').Append(grant.MaxOperations).Append('|')
-          .Append(grant.AutoCommit).Append('|').Append(Policy.AllowAiDraftWrites).Append('|').Append(locale);
+          .Append(grant.AutoCommit).Append('|').Append(Policy.AllowAiDraftWrites).Append('|')
+          .Append(Policy.AuthorizedDocumentId ?? "").Append('|').Append(locale);
         if (viewports is not null)
             foreach (UiViewportSpec vp in viewports)
                 sb.Append('|').Append(vp.Name).Append(':').Append(vp.Width).Append('x').Append(vp.Height)

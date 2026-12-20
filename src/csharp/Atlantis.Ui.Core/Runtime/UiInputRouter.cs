@@ -54,12 +54,14 @@ public sealed class UiInputRouter
     private readonly List<UiRuntimeNode> _paintOrder = new(64);
     private readonly List<UiRuntimeNode> _focusOrder = new(32);
     private readonly List<(string ModalRootId, string? PreviousFocusId)> _modalStack = new(4);
-    private readonly (int TouchId, UiRuntimeNode? Node)[] _touchCaptures = new (int, UiRuntimeNode?)[MaxTouchSlots];
+    private readonly (int TouchId, UiRuntimeNode? Node, string? ItemKey, int VirtualIndex)[] _touchCaptures = new (int, UiRuntimeNode?, string?, int)[MaxTouchSlots];
     private readonly TouchScrollSlot[] _touchScrolls = new TouchScrollSlot[MaxTouchSlots];
     private readonly HashSet<string> _emittedActionsThisFrame = new(StringComparer.Ordinal);
 
     private UiRuntimeNode? _hovered;
     private UiRuntimeNode? _pressed;
+    private string? _pressedItemKey;
+    private int _pressedVirtualIndex = -1;
     private UiRuntimeNode? _focused;
     private bool _prevLeftDown;
 
@@ -99,6 +101,8 @@ public sealed class UiInputRouter
     {
         if (_hovered is not null) { _hovered.IsHovered = false; _hovered = null; }
         if (_pressed is not null) { _pressed.IsPressed = false; _pressed = null; }
+        _pressedItemKey = null;
+        _pressedVirtualIndex = -1;
         for (int i = 0; i < _touchCaptures.Length; ++i)
         {
             if (_touchCaptures[i].Node is not null) _touchCaptures[i].Node!.IsPressed = false;
@@ -114,7 +118,7 @@ public sealed class UiInputRouter
         node.IsHovered = false;
         node.IsPressed = false;
         if (ReferenceEquals(_hovered, node)) _hovered = null;
-        if (ReferenceEquals(_pressed, node)) _pressed = null;
+        if (ReferenceEquals(_pressed, node)) { _pressed = null; _pressedItemKey = null; _pressedVirtualIndex = -1; }
         for (int i = 0; i < _touchCaptures.Length; ++i)
             if (ReferenceEquals(_touchCaptures[i].Node, node)) _touchCaptures[i] = default;
     }
@@ -136,7 +140,7 @@ public sealed class UiInputRouter
         node.IsHovered = false;
         node.IsPressed = false;
         if (ReferenceEquals(_hovered, node)) _hovered = null;
-        if (ReferenceEquals(_pressed, node)) _pressed = null;
+        if (ReferenceEquals(_pressed, node)) { _pressed = null; _pressedItemKey = null; _pressedVirtualIndex = -1; }
         for (int i = 0; i < _touchCaptures.Length; ++i)
             if (ReferenceEquals(_touchCaptures[i].Node, node)) _touchCaptures[i] = default;
         if (ReferenceEquals(_focused, node))
@@ -233,7 +237,7 @@ public sealed class UiInputRouter
                 {
                     if (scrolled)
                     {
-                        UiRuntimeNode? cancelled = ReleaseTouchCapture(t.Id);
+                        var (cancelled, _, _) = ReleaseTouchCapture(t.Id);
                         if (cancelled is not null) cancelled.IsPressed = false;
                         visualChanged = true;
                     }
@@ -247,14 +251,17 @@ public sealed class UiInputRouter
             else if (t.Phase == UiTouchPhase.Ended)
             {
                 bool didScroll = ReleaseTouchScroll(t.Id);
-                UiRuntimeNode? captured = ReleaseTouchCapture(t.Id);
+                var (captured, capturedKey, capturedVirt) = ReleaseTouchCapture(t.Id);
                 if (captured is not null)
                 {
                     captured.IsPressed = false;
                     consumedPointer = true;
                     visualChanged = true;
                     UiRuntimeNode? releaseHit = HitTest(transform, t.X, t.Y);
-                    if (!didScroll && ReferenceEquals(releaseHit, captured))
+                    string? currentKey = captured.RuntimeItemKey ?? captured.Source.ItemKey;
+                    if (!didScroll && ReferenceEquals(releaseHit, captured) &&
+                        string.Equals(currentKey, capturedKey, StringComparison.Ordinal) &&
+                        captured.BoundVirtualIndex == capturedVirt)
                     {
                         hitId ??= captured.Id;
                         DispatchBubbleClick(captured, actions, frameIndex);
@@ -268,7 +275,7 @@ public sealed class UiInputRouter
             else if (t.Phase == UiTouchPhase.Cancelled)
             {
                 ReleaseTouchScroll(t.Id);
-                UiRuntimeNode? captured = ReleaseTouchCapture(t.Id);
+                var (captured, _, _) = ReleaseTouchCapture(t.Id);
                 if (captured is not null)
                 {
                     captured.IsPressed = false;
@@ -311,6 +318,8 @@ public sealed class UiInputRouter
         if (justPressed && hit is not null)
         {
             _pressed = hit;
+            _pressedItemKey = hit.RuntimeItemKey ?? hit.Source.ItemKey;
+            _pressedVirtualIndex = hit.BoundVirtualIndex;
             _pressed.IsPressed = true;
             if (hit.IsFocusable) SetFocus(hit);
             consumedPointer = true;
@@ -319,11 +328,18 @@ public sealed class UiInputRouter
         else if (justReleased && _pressed is not null)
         {
             UiRuntimeNode prev = _pressed;
+            string? prevKey = _pressedItemKey;
+            int prevVirt = _pressedVirtualIndex;
             prev.IsPressed = false;
             _pressed = null;
+            _pressedItemKey = null;
+            _pressedVirtualIndex = -1;
             consumedPointer = true;
             visualChanged = true;
-            if (ReferenceEquals(hit, prev))
+            string? currentKey = prev.RuntimeItemKey ?? prev.Source.ItemKey;
+            if (ReferenceEquals(hit, prev) &&
+                string.Equals(currentKey, prevKey, StringComparison.Ordinal) &&
+                prev.BoundVirtualIndex == prevVirt)
                 DispatchBubbleClick(prev, actions, frameIndex);
         }
         else if (hit is not null && input.LeftDown)
@@ -521,13 +537,15 @@ public sealed class UiInputRouter
 
     private void SetTouchCapture(int touchId, UiRuntimeNode node)
     {
+        string? itemKey = node.RuntimeItemKey ?? node.Source.ItemKey;
+        int virtIdx = node.BoundVirtualIndex;
         int free = -1;
         for (int i = 0; i < _touchCaptures.Length; ++i)
         {
-            if (_touchCaptures[i].Node is not null && _touchCaptures[i].TouchId == touchId) { _touchCaptures[i] = (touchId, node); return; }
+            if (_touchCaptures[i].Node is not null && _touchCaptures[i].TouchId == touchId) { _touchCaptures[i] = (touchId, node, itemKey, virtIdx); return; }
             if (free < 0 && _touchCaptures[i].Node is null) free = i;
         }
-        if (free >= 0) _touchCaptures[free] = (touchId, node);
+        if (free >= 0) _touchCaptures[free] = (touchId, node, itemKey, virtIdx);
     }
 
     private bool HasTouchCapture(int touchId)
@@ -537,18 +555,18 @@ public sealed class UiInputRouter
         return false;
     }
 
-    private UiRuntimeNode? ReleaseTouchCapture(int touchId)
+    private (UiRuntimeNode? Node, string? ItemKey, int VirtualIndex) ReleaseTouchCapture(int touchId)
     {
         for (int i = 0; i < _touchCaptures.Length; ++i)
         {
             if (_touchCaptures[i].Node is not null && _touchCaptures[i].TouchId == touchId)
             {
-                UiRuntimeNode? n = _touchCaptures[i].Node;
+                var entry = (_touchCaptures[i].Node, _touchCaptures[i].ItemKey, _touchCaptures[i].VirtualIndex);
                 _touchCaptures[i] = default;
-                return n;
+                return entry;
             }
         }
-        return null;
+        return (null, null, -1);
     }
 
     private static UiRuntimeNode? FindNode(UiRuntimeNode root, string id)
