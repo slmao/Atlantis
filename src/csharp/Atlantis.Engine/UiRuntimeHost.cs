@@ -84,7 +84,7 @@ public sealed class UiInputAdapter
 {
     private readonly UiTouchSample[] _touchScratch = new UiTouchSample[TouchPoint.MaxTouches];
 
-    public UiInputSnapshot Capture(IInputState input)
+    public UiInputSnapshot Capture(IInputState input, bool includeWasdNavigation = false)
     {
         ReadOnlySpan<TouchPoint> srcTouches = input.Touches;
         int n = Math.Min(srcTouches.Length, _touchScratch.Length);
@@ -95,10 +95,10 @@ public sealed class UiInputAdapter
         }
 
         var nav = new UiNavKeys(
-            UpPressed: input.WasKeyPressed(KeyCode.UpArrow),
-            DownPressed: input.WasKeyPressed(KeyCode.DownArrow),
-            LeftPressed: input.WasKeyPressed(KeyCode.LeftArrow),
-            RightPressed: input.WasKeyPressed(KeyCode.RightArrow),
+            UpPressed: input.WasKeyPressed(KeyCode.UpArrow) || (includeWasdNavigation && input.WasKeyPressed(KeyCode.W)),
+            DownPressed: input.WasKeyPressed(KeyCode.DownArrow) || (includeWasdNavigation && input.WasKeyPressed(KeyCode.S)),
+            LeftPressed: input.WasKeyPressed(KeyCode.LeftArrow) || (includeWasdNavigation && input.WasKeyPressed(KeyCode.A)),
+            RightPressed: input.WasKeyPressed(KeyCode.RightArrow) || (includeWasdNavigation && input.WasKeyPressed(KeyCode.D)),
             TabPressed: input.WasKeyPressed(KeyCode.Tab),
             SubmitPressed: input.WasKeyPressed(KeyCode.Enter) || input.WasKeyPressed(KeyCode.Space),
             CancelPressed: input.WasKeyPressed(KeyCode.Escape));

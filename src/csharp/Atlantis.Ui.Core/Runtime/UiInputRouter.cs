@@ -97,6 +97,33 @@ public sealed class UiInputRouter
         _prevLeftDown = false;
     }
 
+    // Moves focus to the next visible focusable node (preferring matching ItemKey) when focused node hides/disables.
+    public bool EnsureValidFocus(UiRuntimeNode root)
+    {
+        UiRuntimeNode scope = ResolveActiveModalRoot(root);
+        _paintOrder.Clear();
+        _focusOrder.Clear();
+        CollectOrders(scope);
+        if (_focused is not null && _focusOrder.Contains(_focused)) return false;
+        string? prevKey = _focused?.Source.ItemKey;
+        if (!string.IsNullOrEmpty(prevKey))
+        {
+            foreach (UiRuntimeNode n in _focusOrder)
+                if (string.Equals(n.Source.ItemKey, prevKey, StringComparison.Ordinal)) { SetFocus(n); return true; }
+        }
+        if (_focusOrder.Count > 0) { SetFocus(_focusOrder[0]); return true; }
+        if (_focused is not null) { ClearFocus(); return true; }
+        return false;
+    }
+
+    public bool TrySetFocus(UiRuntimeNode root, string nodeId)
+    {
+        UiRuntimeNode? target = FindNode(root, nodeId);
+        if (target is null || !target.IsVisible || !target.IsFocusable || target.IsDisabled) return false;
+        SetFocus(target);
+        return true;
+    }
+
     public UiInputResult Route(UiRuntimeNode root, UiViewportTransform transform, in UiInputSnapshot input, UiActionQueue actions, ulong frameIndex, out bool visualChanged)
     {
         visualChanged = false;
@@ -235,7 +262,7 @@ public sealed class UiInputRouter
                 consumedKeyboard = true;
                 visualChanged = true;
             }
-            else if (nav.SubmitPressed && _focused is not null)
+            if (nav.SubmitPressed && _focused is not null)
             {
                 hitId ??= _focused.Id;
                 DispatchBubbleClick(_focused, actions, frameIndex);

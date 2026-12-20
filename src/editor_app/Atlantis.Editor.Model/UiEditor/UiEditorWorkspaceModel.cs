@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using Atlantis.Ui.Authoring;
 using Atlantis.Ui.Core;
+using Atlantis.Ui.Core.Bindings;
 using Atlantis.Ui.Core.Layout;
 using Atlantis.Ui.Core.Runtime;
 using Atlantis.Ui.Core.Text;
@@ -22,7 +23,9 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
     private readonly Dictionary<string, string> _mockData = new(StringComparer.Ordinal);
     private readonly List<UiPreviewActionEntry> _previewActions = new();
     private readonly List<UiDiagnostic> _diagnostics = new();
+    private readonly UiDataContext _previewData = new();
 
+    private UiProjectCatalog? _projectCatalog;
     private UiAuthoringServer? _server;
     private string? _documentId;
     private UiDocument? _cachedDocument;
@@ -44,7 +47,7 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
         UiFontRegistry? fonts = null,
         CombinedUndoRouter? undoRouter = null)
     {
-        _session = new UiAuthoringSession(catalog ?? UiWidgetCatalog.Default, ports);
+        _session = new UiAuthoringSession((catalog ?? UiWidgetCatalog.Default).CloneWithExtensions(), ports);
         _fonts = fonts ?? new UiFontRegistry();
         _undoRouter = undoRouter;
     }
@@ -52,6 +55,7 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
     public event Action? StateChanged;
 
     public UiAuthoringSession Session => _session;
+    public UiProjectCatalog? ProjectCatalog => _projectCatalog;
     public UiFontRegistry Fonts => _fonts;
     public UiDragSnapController Drag => _drag;
     public UiAuthoringServer? LoopbackServer => _server;
@@ -86,6 +90,26 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
     public int RedoDepth => _documentId is not null ? RunSession(s => s.GetUndoRedoState(_documentId).RedoDepth) : 0;
     public string UndoLabel => _documentId is not null ? RunSession(s => s.GetUndoRedoState(_documentId).UndoLabel) : "";
     public string RedoLabel => _documentId is not null ? RunSession(s => s.GetUndoRedoState(_documentId).RedoLabel) : "";
+
+    public bool LoadProjectCatalog(string uiDir, out IReadOnlyList<UiDiagnostic> diagnostics)
+    {
+        var (cat, diags) = UiProjectCatalog.LoadFromDirectory(uiDir);
+        diagnostics = diags;
+        if (cat is null) return false;
+        _projectCatalog = cat;
+        RunSession(s =>
+        {
+            cat.Components.RegisterAllInto(s.Catalog);
+            s.Ports = cat.BuildPortCatalog();
+            return true;
+        });
+        foreach (UiCatalogDataPort dp in cat.DataPorts.Values)
+            if (dp.SampleValue is not null && !_mockData.ContainsKey(dp.Name))
+                _mockData[dp.Name] = dp.SampleValue;
+        RebuildPreview();
+        NotifyChanged();
+        return true;
+    }
 
     public void StartLoopbackServer(string? projectRoot = null, string? discoveryFilePath = null)
     {
@@ -463,7 +487,7 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
         try
         {
             _previewInstance?.Dispose();
-            _previewInstance = new UiInstance(_cachedDocument, _fonts);
+            _previewInstance = new UiInstance(_cachedDocument, _fonts, null, _projectCatalog, _previewData);
             _previewInstance.AttachViewport(ViewportPreset.Width, ViewportPreset.Height, ViewportPreset.SafeArea);
             ApplyMockDataToPreview();
             _previewInstance.UpdateLayout();
@@ -490,22 +514,25 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
     private void ApplyMockDataToPreview()
     {
         if (_previewInstance is null || _cachedDocument is null || _mockData.Count == 0) return;
-        ApplyMockNode(_cachedDocument.Root);
-    }
-
-    private void ApplyMockNode(UiNode node)
-    {
-        if (_previewInstance is null) return;
-        foreach (var kv in node.Bindings)
+        foreach (var kv in _mockData)
         {
-            if (!_mockData.TryGetValue(kv.Value, out string? raw)) continue;
-            if (kv.Key is "text" or "label") _previewInstance.SetText(node.Id, raw);
-            else if (kv.Key is "value" && double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out double num))
-                _previewInstance.SetNumber(node.Id, num);
+            UiPropKind kind = _projectCatalog is not null && _projectCatalog.DataPorts.TryGetValue(kv.Key, out UiCatalogDataPort? dp)
+                ? dp.Kind
+                : UiPropKind.String;
+            UiPortId pid = _previewData.RegisterPort(kv.Key, kind);
+            switch (kind)
+            {
+                case UiPropKind.Int when long.TryParse(kv.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long iv):
+                    _previewData.SetInt(pid, iv); break;
+                case UiPropKind.Double when double.TryParse(kv.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double dv):
+                    _previewData.SetFloat(pid, dv); break;
+                case UiPropKind.Bool when bool.TryParse(kv.Value, out bool bv):
+                    _previewData.SetBool(pid, bv); break;
+                default:
+                    _previewData.SetString(pid, kv.Value); break;
+            }
         }
-        foreach (UiNode child in node.Children) ApplyMockNode(child);
-        foreach (var list in node.Slots.Values)
-            foreach (UiNode child in list) ApplyMockNode(child);
+        _previewInstance.SyncBindings();
     }
 
     private static UiBatchFrame CloneBatches(UiBatchFrame src)

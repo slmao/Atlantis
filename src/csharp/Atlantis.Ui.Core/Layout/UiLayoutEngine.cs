@@ -47,6 +47,7 @@ public sealed class UiRuntimeNode
     public bool? RuntimeVisibleOverride { get; internal set; }
     public bool? RuntimeDisabledOverride { get; internal set; }
     public UiPropValue? RuntimeColorOverride { get; internal set; }
+    public UiPropValue? RuntimeBackgroundColorOverride { get; internal set; }
 
     public string Id => Source.Id;
 

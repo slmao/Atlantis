@@ -1,0 +1,56 @@
+{
+  "schema": "atlantis.ui_catalog/1",
+  "components": [
+    "components/MenuButton.ui_component.json"
+  ],
+  "themes": [
+    "themes/Ruins.ui_theme.json"
+  ],
+  "dataPorts": [
+    { "name": "ruins.crystalsLabel", "type": "String", "sampleValue": "CRYSTALS 0/10", "required": true },
+    { "name": "ruins.progress", "type": "Double", "sampleValue": "0.0", "required": true },
+    { "name": "ruins.statusLabel", "type": "String", "sampleValue": "CP: START", "required": true },
+    { "name": "ruins.victorySummary", "type": "String", "sampleValue": "TIME 12.0S  RETRIES 0" },
+    { "name": "save.exists", "type": "Bool", "sampleValue": "false" }
+  ],
+  "actions": [
+    { "name": "menu.start", "description": "Start new Ruins Adventure run" },
+    { "name": "menu.continue", "description": "Continue from saved checkpoint" },
+    { "name": "menu.quit", "description": "Exit application" },
+    { "name": "menu.resume", "description": "Resume active run" },
+    { "name": "menu.restart", "description": "Clean restart level" },
+    { "name": "menu.save_quit", "description": "Save progress and return to title" },
+    { "name": "menu.play_again", "description": "Clear save and replay level" },
+    { "name": "menu.title", "description": "Return to title screen" }
+  ],
+  "localization": {
+    "en": {
+      "ruins.title": "RUINS ADVENTURE",
+      "ruins.subtitle": "COLLECT 10 CRYSTALS TO UNLOCK EXIT",
+      "ruins.start": "START",
+      "ruins.continue": "CONTINUE",
+      "ruins.quit": "QUIT",
+      "ruins.paused": "PAUSED",
+      "ruins.resume": "RESUME",
+      "ruins.restart": "RESTART",
+      "ruins.save_quit": "SAVE & QUIT",
+      "ruins.victory": "VICTORY!",
+      "ruins.play_again": "PLAY AGAIN",
+      "ruins.back_title": "TITLE"
+    },
+    "zh-CN": {
+      "ruins.title": "遗迹冒险",
+      "ruins.subtitle": "收集 10 颗水晶以开启出口",
+      "ruins.start": "开始冒险",
+      "ruins.continue": "继续存档",
+      "ruins.quit": "退出游戏",
+      "ruins.paused": "已暂停",
+      "ruins.resume": "继续游戏",
+      "ruins.restart": "重新开始",
+      "ruins.save_quit": "保存并返回",
+      "ruins.victory": "冒险通关！",
+      "ruins.play_again": "再玩一次",
+      "ruins.back_title": "返回标题"
+    }
+  }
+}

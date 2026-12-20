@@ -3,8 +3,14 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Numerics;
+using System.Text;
 using Atlantis.Engine;
 using Atlantis.Gameplay;
+using Atlantis.Ui.Core;
+using Atlantis.Ui.Core.Bindings;
+using Atlantis.Ui.Core.Layout;
+using Atlantis.Ui.Core.Runtime;
+using Atlantis.Ui.Core.Text;
 
 namespace RuinsAdventure.GameLogic;
 
@@ -40,6 +46,18 @@ public sealed class RuinsAdventureModule : IGameModule
     private readonly float[] _spinPhases = new float[RuinsAdventureLevel.TotalCrystals];
     private readonly Vector3[] _crystalBasePositions = new Vector3[RuinsAdventureLevel.TotalCrystals];
     private readonly string? _audioRootOverride;
+    private readonly string? _uiRootOverride;
+    private readonly UiInputAdapter _uiInput = new();
+    private readonly UiFontRegistry _uiFonts = new();
+    private readonly UiDataContext _uiData = new();
+    private readonly Dictionary<string, UiDocument> _uiDocs = new(StringComparer.Ordinal);
+    private UiProjectCatalog? _uiCatalog;
+    private UiInstance? _activeUi;
+    private ulong _uiFrame;
+    private UiPortId _pCrystalsLabel = UiPortId.Invalid;
+    private UiPortId _pProgress = UiPortId.Invalid;
+    private UiPortId _pStatusLabel = UiPortId.Invalid;
+    private UiPortId _pVictorySummary = UiPortId.Invalid;
 
     private CharacterController _controller = new(Vector3.Zero);
     private EntityGuid _activeCheckpointEntity;
@@ -55,9 +73,10 @@ public sealed class RuinsAdventureModule : IGameModule
     private bool _lockedExitHint;
     private bool _expectCleanRestart;
 
-    public RuinsAdventureModule(string? audioRootDirectory = null)
+    public RuinsAdventureModule(string? audioRootDirectory = null, string? uiRootDirectory = null)
     {
         _audioRootOverride = audioRootDirectory;
+        _uiRootOverride = uiRootDirectory;
         _syncGuids[0] = RuinsAdventureLevel.PlayerEntity;
         _syncGuids[1] = RuinsAdventureLevel.ExitGateEntity;
         _syncGuids[2] = RuinsAdventureLevel.CameraEntity;
@@ -77,6 +96,16 @@ public sealed class RuinsAdventureModule : IGameModule
     public int CleanRestartsCount { get; private set; }
     public int RestoredFromSaveCount { get; private set; }
     public bool HasSaveSlot { get; private set; }
+    public bool UsingManagedUi => _uiCatalog is not null;
+    public UiInstance? ActiveUiInstance => _activeUi;
+    public int UiDisposedCount { get; private set; }
+    public string UiLocale { get; private set; } = "en";
+
+    public void SetUiLocale(string locale)
+    {
+        UiLocale = locale;
+        _activeUi?.SetLocale(locale);
+    }
 
     public static InputActionMap CreateDefaultInputActions() =>
         new InputActionMap()
@@ -88,6 +117,7 @@ public sealed class RuinsAdventureModule : IGameModule
     public void OnStart(IGameContext context)
     {
         Atlantis.Generated.AtlantisGeneratedComponents.VerifyAllLayouts();
+        LoadUiAssets();
         LoadAudioAssets(context);
 
         if (context.Scenes.CurrentSceneGuid == RuinsAdventureLevel.RuinsLevelSceneGuid)
@@ -142,6 +172,7 @@ public sealed class RuinsAdventureModule : IGameModule
 
     public void OnShutdown(IGameContext context)
     {
+        DisposeActiveUi(context);
         context.Audio.StopBgm();
         if (_bgmClip.IsValid) context.Audio.Unload(_bgmClip);
         if (_jumpClip.IsValid) context.Audio.Unload(_jumpClip);
@@ -184,11 +215,87 @@ public sealed class RuinsAdventureModule : IGameModule
         return null;
     }
 
+    private string? ResolveUiDirectory()
+    {
+        if (!string.IsNullOrWhiteSpace(_uiRootOverride) && Directory.Exists(_uiRootOverride)) return _uiRootOverride;
+        if (!string.IsNullOrWhiteSpace(_audioRootOverride))
+        {
+            string sibling = Path.GetFullPath(Path.Combine(_audioRootOverride, "..", "ui"));
+            if (Directory.Exists(sibling)) return sibling;
+        }
+        string basePath = Path.Combine(AppContext.BaseDirectory, "assets", "ui");
+        if (Directory.Exists(basePath)) return basePath;
+        string cwdPath = Path.Combine(Directory.GetCurrentDirectory(), "assets", "ui");
+        if (Directory.Exists(cwdPath)) return cwdPath;
+        return null;
+    }
+
+    private void LoadUiAssets()
+    {
+        string? uiDir = ResolveUiDirectory();
+        if (uiDir is null) return;
+        var (cat, _) = UiProjectCatalog.LoadFromDirectory(uiDir);
+        if (cat is null) return;
+        _uiCatalog = cat;
+        _uiDocs.Clear();
+        foreach (string name in new[] { "title_menu.ui.json", "gameplay_hud.ui.json", "pause_menu.ui.json", "victory_menu.ui.json" })
+        {
+            string full = Path.Combine(uiDir, name);
+            if (!File.Exists(full)) continue;
+            UiParseResult parsed = UiDocumentCodec.Parse(File.ReadAllText(full, Encoding.UTF8));
+            if (parsed.Document is not null) _uiDocs[name] = parsed.Document;
+        }
+        _pCrystalsLabel = _uiData.RegisterPort("ruins.crystalsLabel", UiPropKind.String);
+        _pProgress = _uiData.RegisterPort("ruins.progress", UiPropKind.Double);
+        _pStatusLabel = _uiData.RegisterPort("ruins.statusLabel", UiPropKind.String);
+        _pVictorySummary = _uiData.RegisterPort("ruins.victorySummary", UiPropKind.String);
+    }
+
+    private void DisposeActiveUi(IGameContext context)
+    {
+        if (_activeUi is null) return;
+        _activeUi.Dispose();
+        _activeUi = null;
+        UiDisposedCount++;
+        context.Ui.Clear();
+    }
+
+    private bool ActivateUiScreen(IGameContext context, string fileName, string? controllerName = null, string? controllerPage = null)
+    {
+        DisposeActiveUi(context);
+        if (_uiCatalog is null || !_uiDocs.TryGetValue(fileName, out UiDocument? doc)) return false;
+        _activeUi = new UiInstance(doc, _uiFonts, null, _uiCatalog, _uiData, UiLocale);
+        _activeUi.AttachViewport(Math.Max(1u, context.Ui.ViewportWidth), Math.Max(1u, context.Ui.ViewportHeight), context.Ui.SafeArea);
+        if (controllerName is not null && controllerPage is not null)
+            _activeUi.SetControllerPage(controllerName, controllerPage);
+        _activeUi.UpdateLayout();
+        context.Hud.Clear();
+        context.Ui.Submit(_activeUi.BuildBatches());
+        return true;
+    }
+
+    private string? StepMenuUi(IGameContext context)
+    {
+        if (_activeUi is null) return null;
+        context.Hud.Clear();
+        _activeUi.AttachViewport(Math.Max(1u, context.Ui.ViewportWidth), Math.Max(1u, context.Ui.ViewportHeight), context.Ui.SafeArea);
+        UiInputSnapshot snap = _uiInput.Capture(context.Input, includeWasdNavigation: true);
+        _activeUi.ProcessInput(in snap, ++_uiFrame);
+        string? action = null;
+        while (_activeUi.Actions.TryDequeue(out UiActionEvent ev))
+            action ??= ev.ActionId;
+        context.Ui.Submit(_activeUi.BuildBatches());
+        return action;
+    }
+
     private void EnterTitleScreen(IGameContext context)
     {
         Screen = AdventureScreen.Title;
         _syncWorldNodes = false;
         HasSaveSlot = context.Saves.Exists(RuinsAdventureLevel.SaveSlotName);
+        if (ActivateUiScreen(context, "title_menu.ui.json", "saveState", HasSaveSlot ? "hasSave" : "noSave"))
+            return;
+
         _titleMenu = HasSaveSlot
             ? new MenuScreen("RUINS ADVENTURE", "COLLECT 10 CRYSTALS TO UNLOCK EXIT",
                 new MenuButton("start", "START"),
@@ -303,13 +410,23 @@ public sealed class RuinsAdventureModule : IGameModule
                           context.World.Exists(RuinsAdventureLevel.CameraEntity);
         Screen = AdventureScreen.Playing;
         SyncLevelTransforms(context);
+        ActivateUiScreen(context, "gameplay_hud.ui.json");
         DrawGameplayHud(context);
     }
 
     private void TickTitleMenu(IGameContext context)
     {
-        context.Hud.Clear();
-        string? choice = _titleMenu.UpdateAndDraw(context.Hud, context.Input);
+        string? choice;
+        if (_activeUi is not null)
+        {
+            string? act = StepMenuUi(context);
+            choice = act switch { "menu.start" => "start", "menu.continue" => "continue", "menu.quit" => "quit", _ => null };
+        }
+        else
+        {
+            context.Hud.Clear();
+            choice = _titleMenu.UpdateAndDraw(context.Hud, context.Input);
+        }
         if (choice == "start")
         {
             _pendingRestore = null;
@@ -338,6 +455,7 @@ public sealed class RuinsAdventureModule : IGameModule
         if (context.Actions.WasActionJustPressed("Pause"))
         {
             Screen = AdventureScreen.Paused;
+            if (ActivateUiScreen(context, "pause_menu.ui.json")) return;
             _pauseMenu.SelectedIndex = 0;
             context.Hud.Clear();
             _ = _pauseMenu.UpdateAndDraw(context.Hud, EmptyInput);
@@ -431,6 +549,11 @@ public sealed class RuinsAdventureModule : IGameModule
             VictoriesCount++;
             Screen = AdventureScreen.Victory;
             string summary = string.Format(CultureInfo.InvariantCulture, "TIME {0:F1}S  RETRIES {1}", PlayTimeSeconds, RetryCount);
+            if (_uiCatalog is not null)
+            {
+                _uiData.SetString(_pVictorySummary, summary);
+                if (ActivateUiScreen(context, "victory_menu.ui.json")) return;
+            }
             _victoryMenu = new MenuScreen("VICTORY!", summary,
                 new MenuButton("play_again", "PLAY AGAIN"),
                 new MenuButton("title", "TITLE"));
@@ -448,15 +571,26 @@ public sealed class RuinsAdventureModule : IGameModule
         if (context.Actions.WasActionJustPressed("Pause"))
         {
             Screen = AdventureScreen.Playing;
+            ActivateUiScreen(context, "gameplay_hud.ui.json");
             DrawGameplayHud(context);
             return;
         }
 
-        context.Hud.Clear();
-        string? choice = _pauseMenu.UpdateAndDraw(context.Hud, context.Input);
+        string? choice;
+        if (_activeUi is not null)
+        {
+            string? act = StepMenuUi(context);
+            choice = act switch { "menu.resume" => "resume", "menu.restart" => "restart", "menu.save_quit" => "save_quit", _ => null };
+        }
+        else
+        {
+            context.Hud.Clear();
+            choice = _pauseMenu.UpdateAndDraw(context.Hud, context.Input);
+        }
         if (choice == "resume")
         {
             Screen = AdventureScreen.Playing;
+            ActivateUiScreen(context, "gameplay_hud.ui.json");
             DrawGameplayHud(context);
         }
         else if (choice == "restart")
@@ -474,8 +608,17 @@ public sealed class RuinsAdventureModule : IGameModule
 
     private void TickVictoryMenu(IGameContext context)
     {
-        context.Hud.Clear();
-        string? choice = _victoryMenu.UpdateAndDraw(context.Hud, context.Input);
+        string? choice;
+        if (_activeUi is not null)
+        {
+            string? act = StepMenuUi(context);
+            choice = act switch { "menu.play_again" => "play_again", "menu.title" => "title", _ => null };
+        }
+        else
+        {
+            context.Hud.Clear();
+            choice = _victoryMenu.UpdateAndDraw(context.Hud, context.Input);
+        }
         if (choice == "play_again")
         {
             context.Saves.Delete(RuinsAdventureLevel.SaveSlotName);
@@ -530,16 +673,27 @@ public sealed class RuinsAdventureModule : IGameModule
 
     private void DrawGameplayHud(IGameContext context)
     {
+        int clamped = Math.Clamp(CrystalsCollected, 0, RuinsAdventureLevel.TotalCrystals);
+        string cpLabel = CheckpointId == "checkpoint_b" ? "CP: PLAZA" : "CP: START";
+        string status = _lockedExitHint ? "EXIT LOCKED (NEED 10)" : cpLabel;
+        if (_activeUi is not null)
+        {
+            context.Hud.Clear();
+            _uiData.SetString(_pCrystalsLabel, CrystalHudLabels[clamped]);
+            _uiData.SetFloat(_pProgress, clamped / (double)RuinsAdventureLevel.TotalCrystals);
+            _uiData.SetString(_pStatusLabel, status);
+            _activeUi.AttachViewport(Math.Max(1u, context.Ui.ViewportWidth), Math.Max(1u, context.Ui.ViewportHeight), context.Ui.SafeArea);
+            context.Ui.Submit(_activeUi.BuildBatches());
+            return;
+        }
+
         context.Hud.Clear();
         context.Hud.DrawRect(18.0f, 18.0f, 320.0f, 88.0f, HudColor.PanelDark);
         context.Hud.DrawOutline(18.0f, 18.0f, 320.0f, 88.0f, 2.0f, HudColor.AccentCyan);
-        int clamped = Math.Clamp(CrystalsCollected, 0, RuinsAdventureLevel.TotalCrystals);
         context.Hud.DrawText(32.0f, 28.0f, CrystalHudLabels[clamped], HudColor.White, 2.0f);
         context.Hud.DrawProgressBar(32.0f, 52.0f, 292.0f, 16.0f, clamped / (float)RuinsAdventureLevel.TotalCrystals,
             HudColor.Black, HudColor.AccentGold, HudColor.MutedGray);
-        string cpLabel = CheckpointId == "checkpoint_b" ? "CP: PLAZA" : "CP: START";
-        context.Hud.DrawText(32.0f, 76.0f, _lockedExitHint ? "EXIT LOCKED (NEED 10)" : cpLabel,
-            _lockedExitHint ? HudColor.AccentGold : HudColor.MutedGray, 2.0f);
+        context.Hud.DrawText(32.0f, 76.0f, status, _lockedExitHint ? HudColor.AccentGold : HudColor.MutedGray, 2.0f);
     }
 
     private sealed class EmptyInputState : IInputState

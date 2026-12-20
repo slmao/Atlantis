@@ -101,6 +101,9 @@ public sealed class UiWidgetCatalog
 
     public void ValidatePropertyValue(UiPropSchema schema, UiPropValue value, string nodeId, string? partId, List<UiDiagnostic> diagnostics)
     {
+        if (value.Kind == UiPropKind.String && value.AsString().StartsWith("$token:", StringComparison.Ordinal))
+            return;
+
         bool kindOk = schema.Kind == value.Kind ||
                       (schema.Kind == UiPropKind.Double && value.Kind == UiPropKind.Int) ||
                       (schema.AllowVec2OrVec4 && (value.Kind == UiPropKind.Vec2 || value.Kind == UiPropKind.Vec4));

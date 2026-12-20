@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
+using Atlantis.Ui.Core.Controllers;
 
 namespace Atlantis.Ui.Core;
 
@@ -91,7 +92,7 @@ public static class UiDocumentCodec
             if (diagnostics.Any(d => d.Severity == UiDiagnosticSeverity.Error) || rootNode is null)
                 return new(null, diagnostics);
 
-            return new(new UiDocument
+            var doc = new UiDocument
             {
                 Schema = schema,
                 SchemaVersion = version,
@@ -99,7 +100,12 @@ public static class UiDocumentCodec
                 Canvas = canvas,
                 Theme = theme,
                 Root = rootNode,
-            }, diagnostics);
+            };
+            ParseBreakpoints(rootEl, doc.Breakpoints, diagnostics);
+            ParseControllers(rootEl, doc.Controllers, diagnostics);
+            if (diagnostics.Any(d => d.Severity == UiDiagnosticSeverity.Error))
+                return new(null, diagnostics);
+            return new(doc, diagnostics);
         }
     }
 
@@ -122,6 +128,8 @@ public static class UiDocumentCodec
                 if (!string.IsNullOrEmpty(doc.Theme.Digest))
                     writer.WriteString("themeDigest", doc.Theme.Digest);
             }
+            if (doc.Breakpoints.Count > 0) WriteBreakpoints(writer, doc.Breakpoints);
+            if (doc.Controllers.Count > 0) WriteControllers(writer, doc.Controllers);
             writer.WritePropertyName("root");
             WriteNode(writer, doc.Root);
             writer.WriteEndObject();
@@ -215,7 +223,7 @@ public static class UiDocumentCodec
         return theme;
     }
 
-    private static UiNode ParseNode(JsonElement el, HashSet<string> seenIds, List<UiDiagnostic> diagnostics)
+    internal static UiNode ParseNode(JsonElement el, HashSet<string> seenIds, List<UiDiagnostic> diagnostics)
     {
         var node = new UiNode();
         if (!el.TryGetProperty("id", out JsonElement idEl) || idEl.ValueKind != JsonValueKind.String || !IsValidNodeId(idEl.GetString() ?? string.Empty))
@@ -226,6 +234,11 @@ public static class UiDocumentCodec
             if (!seenIds.Add(node.Id))
                 diagnostics.Add(UiDiagnostic.Error(UiErrorCode.DuplicateNodeId, $"Duplicate node id '{node.Id}'.", nodeId: node.Id));
         }
+
+        if (el.TryGetProperty("itemKey", out JsonElement ikEl) && ikEl.ValueKind == JsonValueKind.String)
+            node.ItemKey = ikEl.GetString();
+        if (el.TryGetProperty("slotTarget", out JsonElement stEl) && stEl.ValueKind == JsonValueKind.String)
+            node.SlotTarget = stEl.GetString();
 
         bool hasType = el.TryGetProperty("type", out JsonElement typeEl);
         bool hasComp = el.TryGetProperty("component", out JsonElement compEl);
@@ -373,10 +386,12 @@ public static class UiDocumentCodec
         writer.WriteEndObject();
     }
 
-    private static void WriteNode(Utf8JsonWriter writer, UiNode node)
+    internal static void WriteNode(Utf8JsonWriter writer, UiNode node)
     {
         writer.WriteStartObject();
         writer.WriteString("id", node.Id);
+        if (!string.IsNullOrEmpty(node.ItemKey)) writer.WriteString("itemKey", node.ItemKey);
+        if (!string.IsNullOrEmpty(node.SlotTarget)) writer.WriteString("slotTarget", node.SlotTarget);
         if (node.Type is not null)
             writer.WriteString("type", node.Type);
         else if (node.Component is not null)
@@ -465,5 +480,72 @@ public static class UiDocumentCodec
             kv.Value.WriteJson(writer);
         }
         writer.WriteEndObject();
+    }
+
+    private static void ParseBreakpoints(JsonElement rootEl, List<UiBreakpointRule> target, List<UiDiagnostic> diagnostics)
+    {
+        if (!rootEl.TryGetProperty("breakpoints", out JsonElement bpEl) || bpEl.ValueKind != JsonValueKind.Array) return;
+        foreach (JsonElement item in bpEl.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object) continue;
+            var rule = new UiBreakpointRule
+            {
+                Id = item.TryGetProperty("id", out JsonElement idEl) && idEl.ValueKind == JsonValueKind.String ? (idEl.GetString() ?? "") : "",
+                MinWidth = item.TryGetProperty("minWidth", out JsonElement minEl) && minEl.ValueKind == JsonValueKind.Number ? minEl.GetDouble() : null,
+                MaxWidth = item.TryGetProperty("maxWidth", out JsonElement maxEl) && maxEl.ValueKind == JsonValueKind.Number ? maxEl.GetDouble() : null,
+            };
+            if (item.TryGetProperty("overrides", out JsonElement ovEl) && ovEl.ValueKind == JsonValueKind.Object)
+            {
+                foreach (JsonProperty nodeOv in ovEl.EnumerateObject())
+                {
+                    var map = new Dictionary<string, UiPropValue>(StringComparer.Ordinal);
+                    ParsePropMap(nodeOv.Value, map, nodeOv.Name, null, diagnostics);
+                    rule.Overrides[nodeOv.Name] = map;
+                }
+            }
+            target.Add(rule);
+        }
+    }
+
+    private static void WriteBreakpoints(Utf8JsonWriter writer, List<UiBreakpointRule> rules)
+    {
+        writer.WritePropertyName("breakpoints");
+        writer.WriteStartArray();
+        foreach (UiBreakpointRule r in rules)
+        {
+            writer.WriteStartObject();
+            writer.WriteString("id", r.Id);
+            if (r.MinWidth.HasValue) { writer.WritePropertyName("minWidth"); UiPropValue.WriteCanonicalNumber(writer, r.MinWidth.Value); }
+            if (r.MaxWidth.HasValue) { writer.WritePropertyName("maxWidth"); UiPropValue.WriteCanonicalNumber(writer, r.MaxWidth.Value); }
+            if (r.Overrides.Count > 0)
+            {
+                writer.WritePropertyName("overrides");
+                writer.WriteStartObject();
+                foreach (var kv in r.Overrides.OrderBy(static kv => kv.Key, StringComparer.Ordinal))
+                {
+                    writer.WritePropertyName(kv.Key);
+                    WriteSortedPropMap(writer, kv.Value);
+                }
+                writer.WriteEndObject();
+            }
+            writer.WriteEndObject();
+        }
+        writer.WriteEndArray();
+    }
+
+    private static void ParseControllers(JsonElement rootEl, List<UiControllerDefinition> target, List<UiDiagnostic> diagnostics)
+    {
+        if (!rootEl.TryGetProperty("controllers", out JsonElement ctrlEl) || ctrlEl.ValueKind != JsonValueKind.Array) return;
+        foreach (JsonElement item in ctrlEl.EnumerateArray())
+            if (item.ValueKind == JsonValueKind.Object)
+                target.Add(UiControllerDefinition.ParseJson(item, diagnostics));
+    }
+
+    private static void WriteControllers(Utf8JsonWriter writer, List<UiControllerDefinition> controllers)
+    {
+        writer.WritePropertyName("controllers");
+        writer.WriteStartArray();
+        foreach (UiControllerDefinition c in controllers) c.WriteJson(writer);
+        writer.WriteEndArray();
     }
 }

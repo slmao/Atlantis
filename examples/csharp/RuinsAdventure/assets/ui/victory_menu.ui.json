@@ -1,0 +1,56 @@
+{
+  "schema": "atlantis.ui/1",
+  "id": "ruins-victory-menu",
+  "canvas": {
+    "reference": [1280, 720],
+    "fit": "contain",
+    "respectSafeArea": true
+  },
+  "theme": "Ruins@1.0.0",
+  "root": {
+    "id": "backdrop",
+    "type": "Panel",
+    "props": { "anchor": "stretch", "backgroundColor": "$token:Panel.Backdrop" },
+    "children": [
+      {
+        "id": "card",
+        "type": "Stack",
+        "props": {
+          "anchor": "center",
+          "backgroundColor": "$token:Panel.Surface",
+          "borderColor": "$token:Panel.Border",
+          "borderWidth": 2,
+          "direction": "vertical",
+          "gap": 12,
+          "padding": [24, 24, 24, 24],
+          "size": [480, 260]
+        },
+        "children": [
+          {
+            "id": "title",
+            "type": "Text",
+            "props": { "align": "center", "color": "$token:Text.Primary", "fontSize": "$token:Text.Title", "size": [432, 40], "textKey": "ruins.victory" }
+          },
+          {
+            "id": "summary",
+            "type": "Text",
+            "props": { "align": "center", "color": "$token:Text.Muted", "fontSize": "$token:Text.Subtitle", "size": [432, 30], "text": "" },
+            "bindings": { "text": "ruins.victorySummary" }
+          },
+          {
+            "id": "playAgainBtn",
+            "component": "MenuButton@1.0.0",
+            "props": { "labelKey": "ruins.play_again", "size": [432, 44] },
+            "events": { "click": { "action": "menu.play_again" } }
+          },
+          {
+            "id": "titleBtn",
+            "component": "MenuButton@1.0.0",
+            "props": { "labelKey": "ruins.back_title", "size": [432, 44] },
+            "events": { "click": { "action": "menu.title" } }
+          }
+        ]
+      }
+    ]
+  }
+}

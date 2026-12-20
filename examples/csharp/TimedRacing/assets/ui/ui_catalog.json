@@ -1,0 +1,60 @@
+{
+  "schema": "atlantis.ui_catalog/1",
+  "components": [
+    "components/MenuButton.ui_component.json",
+    "components/Counter.ui_component.json",
+    "components/RaceHUD.ui_component.json"
+  ],
+  "themes": [
+    "themes/Circuit.ui_theme.json"
+  ],
+  "dataPorts": [
+    { "name": "race.lapSeconds", "type": "Double", "format": "TIME {0:F2}S", "sampleValue": "12.35", "required": true },
+    { "name": "race.passedGates", "type": "Int", "sampleValue": "2", "required": true },
+    { "name": "race.totalGates", "type": "Int", "sampleValue": "4", "required": true },
+    { "name": "race.remainingGates", "type": "Int", "format": "REMAINING {0}", "sampleValue": "2" },
+    { "name": "race.progress", "type": "Double", "sampleValue": "0.5", "required": true },
+    { "name": "race.gateLabel", "type": "String", "sampleValue": "GATES 2/4" },
+    { "name": "race.speedLine", "type": "String", "sampleValue": "SPEED 18.0 M/S" },
+    { "name": "race.bestLine", "type": "String", "sampleValue": "BEST --.--S" },
+    { "name": "race.titleSubtitle", "type": "String", "sampleValue": "CLEAR 4 GATES IN ORDER" },
+    { "name": "race.finishedSummary", "type": "String", "sampleValue": "TIME 12.35S  NEW RECORD!" }
+  ],
+  "actions": [
+    { "name": "race.start", "description": "Start timed circuit race" },
+    { "name": "race.quit", "description": "Quit game" },
+    { "name": "race.pause", "description": "Pause active race" },
+    { "name": "race.resume", "description": "Resume active race" },
+    { "name": "race.restart", "description": "Clean restart circuit" },
+    { "name": "race.race_again", "description": "Race again from finish screen" },
+    { "name": "race.title", "description": "Return to title screen" }
+  ],
+  "localization": {
+    "en": {
+      "race.title": "TIMED RACING",
+      "race.start": "START RACE",
+      "race.quit": "QUIT",
+      "race.paused": "PAUSED",
+      "race.resume": "RESUME",
+      "race.restart": "RESTART",
+      "race.back_title": "TITLE",
+      "race.finished": "LAP COMPLETE!",
+      "race.race_again": "RACE AGAIN",
+      "race.remaining": "REMAINING {0}",
+      "race.pauseBtn": "PAUSE"
+    },
+    "zh-CN": {
+      "race.title": "限时竞速",
+      "race.start": "开始竞速",
+      "race.quit": "退出游戏",
+      "race.paused": "比赛暂停",
+      "race.resume": "继续比赛",
+      "race.restart": "重新开始",
+      "race.back_title": "返回标题",
+      "race.finished": "完成单圈！",
+      "race.race_again": "再来一圈",
+      "race.remaining": "剩余 {0}",
+      "race.pauseBtn": "暂停"
+    }
+  }
+}

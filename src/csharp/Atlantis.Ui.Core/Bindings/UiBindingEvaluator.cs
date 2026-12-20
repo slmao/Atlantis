@@ -1,0 +1,220 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using Atlantis.Ui.Core.Controllers;
+using Atlantis.Ui.Core.Layout;
+
+namespace Atlantis.Ui.Core.Bindings;
+
+// Compiled zero-allocation-steady-state binding evaluator bridging UiDataContext to UiRuntimeNode overrides.
+public sealed class UiBindingEvaluator
+{
+    private enum BindingTargetKind : byte { Text, Number, Visible, VisibleNot, ControllerPage }
+
+    private struct CompiledBinding
+    {
+        public UiRuntimeNode Node;
+        public BindingTargetKind TargetKind;
+        public UiPortId PortId;
+        public string? Format;
+        public string? LabelKey;
+        public string? Placeholder;
+        public string? ControllerName;
+        public ulong LastVersion;
+        public bool Initialized;
+    }
+
+    private readonly List<CompiledBinding> _bindings = new();
+    private readonly List<(UiRuntimeNode Node, string TextKey)> _staticLocalized = new();
+    private readonly UiProjectCatalog? _catalog;
+    private string _locale;
+
+    public UiBindingEvaluator(UiRuntimeNode root, UiDataContext data, UiProjectCatalog? catalog, string locale, List<UiDiagnostic> diagnostics)
+    {
+        _catalog = catalog;
+        _locale = locale;
+        CompileRecursive(root, data, diagnostics);
+    }
+
+    public void SetLocale(string locale)
+    {
+        if (string.Equals(_locale, locale, StringComparison.OrdinalIgnoreCase)) return;
+        _locale = locale;
+        for (int i = 0; i < _bindings.Count; ++i)
+        {
+            CompiledBinding b = _bindings[i];
+            b.Initialized = false;
+            _bindings[i] = b;
+        }
+    }
+
+    public void ApplyStaticLocalization(ref bool layoutDirty)
+    {
+        if (_catalog is null) return;
+        for (int i = 0; i < _staticLocalized.Count; ++i)
+        {
+            var (node, key) = _staticLocalized[i];
+            string? resolved = _catalog.ResolveLocalizedText(_locale, key);
+            if (resolved is not null && !string.Equals(node.RuntimeTextOverride, resolved, StringComparison.Ordinal))
+            {
+                node.RuntimeTextOverride = resolved;
+                layoutDirty = true;
+            }
+        }
+    }
+
+    public void Evaluate(UiDataContext data, UiControllerState controllers, Func<string, UiRuntimeNode?> findNode, ref bool layoutDirty, ref bool visualDirty)
+    {
+        for (int i = 0; i < _bindings.Count; ++i)
+        {
+            CompiledBinding b = _bindings[i];
+            ulong ver = data.GetVersion(b.PortId);
+            if (b.Initialized && ver == b.LastVersion) continue;
+
+            b.LastVersion = ver;
+            b.Initialized = true;
+            _bindings[i] = b;
+
+            bool hasVal = data.HasValue(b.PortId);
+            switch (b.TargetKind)
+            {
+                case BindingTargetKind.Number:
+                {
+                    double num = hasVal ? data.GetFloat(b.PortId) : 0.0;
+                    if (!b.Node.RuntimeNumberOverride.HasValue || Math.Abs(b.Node.RuntimeNumberOverride.Value - num) > 1e-6)
+                    {
+                        b.Node.RuntimeNumberOverride = num;
+                        visualDirty = true;
+                    }
+                    break;
+                }
+                case BindingTargetKind.Visible or BindingTargetKind.VisibleNot:
+                {
+                    bool raw = hasVal && data.GetBool(b.PortId);
+                    bool vis = b.TargetKind == BindingTargetKind.Visible ? raw : !raw;
+                    if (b.Node.RuntimeVisibleOverride != vis)
+                    {
+                        b.Node.RuntimeVisibleOverride = vis;
+                        layoutDirty = true;
+                    }
+                    break;
+                }
+                case BindingTargetKind.ControllerPage:
+                {
+                    if (hasVal && !string.IsNullOrEmpty(b.ControllerName))
+                    {
+                        string page = data.GetKind(b.PortId) == UiPropKind.Bool
+                            ? (data.GetBool(b.PortId) ? "true" : "false")
+                            : data.GetString(b.PortId);
+                        controllers.TrySetPage(b.ControllerName, page, findNode, out bool lc, out bool vc);
+                        if (lc) layoutDirty = true;
+                        if (vc) visualDirty = true;
+                    }
+                    break;
+                }
+                default:
+                {
+                    string formatted = FormatTextValue(data, b, hasVal);
+                    if (!string.Equals(b.Node.RuntimeTextOverride, formatted, StringComparison.Ordinal))
+                    {
+                        b.Node.RuntimeTextOverride = formatted;
+                        layoutDirty = true;
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+    private string FormatTextValue(UiDataContext data, in CompiledBinding b, bool hasVal)
+    {
+        if (!hasVal) return b.Placeholder ?? "--";
+
+        string? template = !string.IsNullOrEmpty(b.LabelKey) ? _catalog?.ResolveLocalizedText(_locale, b.LabelKey) : null;
+        string? fmt = template ?? b.Format;
+        UiPropKind kind = data.GetKind(b.PortId);
+
+        if (!string.IsNullOrEmpty(fmt))
+        {
+            return kind switch
+            {
+                UiPropKind.Int => string.Format(CultureInfo.InvariantCulture, fmt, data.GetInt(b.PortId)),
+                UiPropKind.Double => string.Format(CultureInfo.InvariantCulture, fmt, data.GetFloat(b.PortId)),
+                UiPropKind.Bool => string.Format(CultureInfo.InvariantCulture, fmt, data.GetBool(b.PortId)),
+                _ => string.Format(CultureInfo.InvariantCulture, fmt, data.GetString(b.PortId)),
+            };
+        }
+
+        return kind switch
+        {
+            UiPropKind.Int => data.GetInt(b.PortId).ToString(CultureInfo.InvariantCulture),
+            UiPropKind.Double => data.GetFloat(b.PortId).ToString("F2", CultureInfo.InvariantCulture),
+            UiPropKind.Bool => data.GetBool(b.PortId) ? "true" : "false",
+            _ => data.GetString(b.PortId),
+        };
+    }
+
+    private void CompileRecursive(UiRuntimeNode node, UiDataContext data, List<UiDiagnostic> diagnostics)
+    {
+        if (node.Source.Bindings.Count == 0)
+        {
+            if (node.Source.Props.TryGetValue("textKey", out UiPropValue? tk) && tk.Kind == UiPropKind.String && !string.IsNullOrEmpty(tk.AsString()))
+                _staticLocalized.Add((node, tk.AsString()));
+            else if (node.Source.Props.TryGetValue("labelKey", out UiPropValue? lk) && lk.Kind == UiPropKind.String && !string.IsNullOrEmpty(lk.AsString()))
+                _staticLocalized.Add((node, lk.AsString()));
+        }
+
+        string? labelKey = node.Source.Props.TryGetValue("labelKey", out UiPropValue? lkp) && lkp.Kind == UiPropKind.String && !string.IsNullOrEmpty(lkp.AsString())
+            ? lkp.AsString()
+            : (node.Source.Props.TryGetValue("textKey", out UiPropValue? tkp) && tkp.Kind == UiPropKind.String && !string.IsNullOrEmpty(tkp.AsString()) ? tkp.AsString() : null);
+
+        foreach (var kv in node.Source.Bindings)
+        {
+            string targetPort = kv.Key;
+            string sourceExpr = kv.Value;
+            bool negate = sourceExpr.StartsWith('!');
+            string portName = negate ? sourceExpr.Substring(1) : sourceExpr;
+
+            UiCatalogDataPort? catalogPort = null;
+            if (_catalog is not null && !_catalog.DataPorts.TryGetValue(portName, out catalogPort) && _catalog.DataPorts.Count > 0)
+            {
+                diagnostics.Add(UiDiagnostic.Warning(UiErrorCode.UnknownPort, $"Data port '{portName}' is not declared in ui_catalog.json.", nodeId: node.Id, property: targetPort));
+            }
+
+            UiPropKind kind = catalogPort?.Kind ?? InferKind(targetPort, node.Source.Type);
+            UiPortId pid = data.RegisterPort(portName, kind);
+
+            BindingTargetKind targetKind;
+            string? ctrlName = null;
+            if (string.Equals(targetPort, "visibleWhen", StringComparison.Ordinal) || string.Equals(targetPort, "visible", StringComparison.Ordinal))
+                targetKind = negate ? BindingTargetKind.VisibleNot : BindingTargetKind.Visible;
+            else if (targetPort.StartsWith("controller.", StringComparison.Ordinal))
+            {
+                targetKind = BindingTargetKind.ControllerPage;
+                ctrlName = targetPort.Substring("controller.".Length);
+            }
+            else if (string.Equals(targetPort, "value", StringComparison.Ordinal) && string.Equals(node.Source.Type, "ProgressBar", StringComparison.Ordinal))
+                targetKind = BindingTargetKind.Number;
+            else
+                targetKind = BindingTargetKind.Text;
+
+            _bindings.Add(new CompiledBinding
+            {
+                Node = node,
+                TargetKind = targetKind,
+                PortId = pid,
+                Format = catalogPort?.Format,
+                LabelKey = labelKey,
+                Placeholder = catalogPort?.Placeholder,
+                ControllerName = ctrlName,
+            });
+        }
+
+        foreach (UiRuntimeNode child in node.Children) CompileRecursive(child, data, diagnostics);
+    }
+
+    private static UiPropKind InferKind(string targetPort, string? widgetType) =>
+        targetPort is "visibleWhen" or "visible" ? UiPropKind.Bool :
+        targetPort is "value" or "seconds" && widgetType == "ProgressBar" ? UiPropKind.Double :
+        UiPropKind.String;
+}

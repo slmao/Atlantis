@@ -1,0 +1,56 @@
+{
+  "schema": "atlantis.ui/1",
+  "id": "race-title-menu",
+  "canvas": {
+    "reference": [1280, 720],
+    "fit": "contain",
+    "respectSafeArea": true
+  },
+  "theme": "Circuit@2.0.0",
+  "root": {
+    "id": "backdrop",
+    "type": "Panel",
+    "props": { "anchor": "stretch", "backgroundColor": "$token:Panel.Backdrop" },
+    "children": [
+      {
+        "id": "card",
+        "type": "Stack",
+        "props": {
+          "anchor": "center",
+          "backgroundColor": "$token:Panel.Surface",
+          "borderColor": "$token:Panel.Border",
+          "borderWidth": 2,
+          "direction": "vertical",
+          "gap": 12,
+          "padding": [24, 24, 24, 24],
+          "size": [480, 260]
+        },
+        "children": [
+          {
+            "id": "title",
+            "type": "Text",
+            "props": { "align": "center", "color": "$token:Text.Primary", "fontSize": "$token:Text.Title", "size": [432, 40], "textKey": "race.title" }
+          },
+          {
+            "id": "subtitle",
+            "type": "Text",
+            "props": { "align": "center", "color": "$token:Text.Muted", "fontSize": "$token:Text.Body", "size": [432, 30], "text": "CLEAR 4 GATES IN ORDER" },
+            "bindings": { "text": "race.titleSubtitle" }
+          },
+          {
+            "id": "startBtn",
+            "component": "MenuButton@1.0.0",
+            "props": { "labelKey": "race.start", "size": [432, 44] },
+            "events": { "click": { "action": "race.start" } }
+          },
+          {
+            "id": "quitBtn",
+            "component": "MenuButton@1.0.0",
+            "props": { "labelKey": "race.quit", "size": [432, 44] },
+            "events": { "click": { "action": "race.quit" } }
+          }
+        ]
+      }
+    ]
+  }
+}

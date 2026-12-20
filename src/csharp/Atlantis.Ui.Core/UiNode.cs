@@ -35,8 +35,10 @@ public sealed record UiEventAction(string Action);
 public sealed class UiNode
 {
     public string Id { get; set; } = string.Empty;
+    public string? ItemKey { get; set; }
     public string? Type { get; set; }
     public UiComponentRef? Component { get; set; }
+    public string? SlotTarget { get; set; }
     public Dictionary<string, UiPropValue> Props { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, Dictionary<string, UiPropValue>> Overrides { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, List<UiNode>> Slots { get; } = new(StringComparer.Ordinal);
@@ -51,8 +53,10 @@ public sealed class UiNode
         var copy = new UiNode
         {
             Id = Id,
+            ItemKey = ItemKey,
             Type = Type,
             Component = Component,
+            SlotTarget = SlotTarget,
         };
         foreach (var kv in Props) copy.Props[kv.Key] = kv.Value.DeepClone();
         foreach (var part in Overrides)

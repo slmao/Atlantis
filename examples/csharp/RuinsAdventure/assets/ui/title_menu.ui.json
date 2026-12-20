@@ -1,0 +1,109 @@
+{
+  "schema": "atlantis.ui/1",
+  "id": "ruins-title-menu",
+  "canvas": {
+    "reference": [1280, 720],
+    "fit": "contain",
+    "respectSafeArea": true
+  },
+  "theme": "Ruins@1.0.0",
+  "controllers": [
+    {
+      "name": "saveState",
+      "pages": ["noSave", "hasSave"],
+      "defaultPage": "noSave",
+      "gears": [
+        {
+          "target": "continueBtn",
+          "property": "visible",
+          "values": {
+            "hasSave": true,
+            "noSave": false
+          }
+        }
+      ]
+    }
+  ],
+  "root": {
+    "id": "backdrop",
+    "type": "Panel",
+    "props": {
+      "anchor": "stretch",
+      "backgroundColor": "$token:Panel.Backdrop"
+    },
+    "children": [
+      {
+        "id": "card",
+        "type": "Stack",
+        "props": {
+          "anchor": "center",
+          "backgroundColor": "$token:Panel.Surface",
+          "borderColor": "$token:Panel.Border",
+          "borderWidth": 2,
+          "direction": "vertical",
+          "gap": 12,
+          "padding": [24, 24, 24, 24],
+          "size": [480, 340]
+        },
+        "children": [
+          {
+            "id": "title",
+            "type": "Text",
+            "props": {
+              "align": "center",
+              "color": "$token:Text.Primary",
+              "fontSize": "$token:Text.Title",
+              "size": [432, 40],
+              "textKey": "ruins.title",
+              "wrap": "word"
+            }
+          },
+          {
+            "id": "subtitle",
+            "type": "Text",
+            "props": {
+              "align": "center",
+              "color": "$token:Text.Muted",
+              "fontSize": "$token:Text.Subtitle",
+              "size": [432, 48],
+              "textKey": "ruins.subtitle",
+              "wrap": "word"
+            }
+          },
+          {
+            "id": "buttons",
+            "type": "Stack",
+            "props": {
+              "direction": "vertical",
+              "gap": 12,
+              "size": [432, 180]
+            },
+            "children": [
+              {
+                "id": "startBtn",
+                "itemKey": "start",
+                "component": "MenuButton@1.0.0",
+                "props": { "labelKey": "ruins.start", "size": [432, 44] },
+                "events": { "click": { "action": "menu.start" } }
+              },
+              {
+                "id": "continueBtn",
+                "itemKey": "continue",
+                "component": "MenuButton@1.0.0",
+                "props": { "labelKey": "ruins.continue", "size": [432, 44] },
+                "events": { "click": { "action": "menu.continue" } }
+              },
+              {
+                "id": "quitBtn",
+                "itemKey": "quit",
+                "component": "MenuButton@1.0.0",
+                "props": { "labelKey": "ruins.quit", "size": [432, 44] },
+                "events": { "click": { "action": "menu.quit" } }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

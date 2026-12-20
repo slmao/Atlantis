@@ -15,7 +15,7 @@ namespace Atlantis.Editor.Tests;
 // Headless UI-M3 verification covering blank-canvas menu build, 1-drag=1-tx snap, CombinedUndoRouter, T01/T04/T08 parity, and loopback co-editing.
 public static partial class Program
 {
-    private static void UiEditorChecks()
+    private static void UiEditorChecks(string repo)
     {
         var undoRouter = new CombinedUndoRouter();
         using var ws = new UiEditorWorkspaceModel(undoRouter: undoRouter);
@@ -180,6 +180,22 @@ public static partial class Program
                   ws.Document!.Root.FindNode(titleId!)!.Props["text"].AsString() == "CO-EDITED",
                 "ui-m3: loopback client commit syncs directly into live Editor workspace");
             ws.StopLoopbackServer();
+
+            // Spec 0240 M5: zero-load ui_catalog.json loading from real TimedRacing sample + RaceHUD@1.2.0 preview parity.
+            string timedRacingUiDir = Path.Combine(repo, "examples", "csharp", "TimedRacing", "assets", "ui");
+            string raceHudPath = Path.Combine(timedRacingUiDir, "race_hud.ui.json");
+            if (Directory.Exists(timedRacingUiDir) && File.Exists(raceHudPath))
+            {
+                using var sampleWs = new UiEditorWorkspaceModel();
+                Check(sampleWs.LoadProjectCatalog(timedRacingUiDir, out _), "ui-m4: Editor loads TimedRacing ui_catalog.json zero-load");
+                Check(sampleWs.OpenFile(raceHudPath, out _), "ui-m4: Editor opens TimedRacing race_hud.ui.json");
+                Check(sampleWs.PreviewInstance?.FindNode("race/timer") is not null &&
+                      sampleWs.PreviewInstance?.FindNode("remainingCounter/value") is not null,
+                    "ui-m4: RaceHUD@1.2.0 + Counter@1.0.0 stats slot resolve in Editor preview");
+                sampleWs.SetMockData("race.remainingGates", "2");
+                Check(sampleWs.PreviewInstance!.FindNode("remainingCounter/value")!.GetEffectiveText() == "REMAINING 2",
+                    "ui-m4: Editor mock data formats RaceHUD remaining counter via ui_catalog.json");
+            }
         }
         finally
         {

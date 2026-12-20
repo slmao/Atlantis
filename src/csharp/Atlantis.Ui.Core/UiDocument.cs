@@ -1,6 +1,32 @@
 using System;
+using System.Collections.Generic;
+using Atlantis.Ui.Core.Controllers;
 
 namespace Atlantis.Ui.Core;
+
+public sealed class UiBreakpointRule
+{
+    public string Id { get; set; } = string.Empty;
+    public double? MinWidth { get; set; }
+    public double? MaxWidth { get; set; }
+    public Dictionary<string, Dictionary<string, UiPropValue>> Overrides { get; } = new(StringComparer.Ordinal);
+
+    public bool Matches(float viewportWidth) =>
+        (!MinWidth.HasValue || viewportWidth >= MinWidth.Value) &&
+        (!MaxWidth.HasValue || viewportWidth <= MaxWidth.Value);
+
+    public UiBreakpointRule DeepClone()
+    {
+        var copy = new UiBreakpointRule { Id = Id, MinWidth = MinWidth, MaxWidth = MaxWidth };
+        foreach (var nodeKv in Overrides)
+        {
+            var props = new Dictionary<string, UiPropValue>(StringComparer.Ordinal);
+            foreach (var p in nodeKv.Value) props[p.Key] = p.Value.DeepClone();
+            copy.Overrides[nodeKv.Key] = props;
+        }
+        return copy;
+    }
+}
 
 public enum UiCanvasFit
 {
@@ -36,17 +62,25 @@ public sealed class UiDocument
     public string Id { get; set; } = string.Empty;
     public UiCanvas Canvas { get; set; } = new(1920, 1080, UiCanvasFit.Contain, true);
     public UiThemeRef? Theme { get; set; }
+    public List<UiBreakpointRule> Breakpoints { get; } = new();
+    public List<UiControllerDefinition> Controllers { get; } = new();
     public UiNode Root { get; set; } = new() { Id = "root", Type = "Panel" };
 
-    public UiDocument DeepClone() => new()
+    public UiDocument DeepClone()
     {
-        Schema = Schema,
-        SchemaVersion = SchemaVersion,
-        IsReadOnlyFutureVersion = IsReadOnlyFutureVersion,
-        RawFutureJson = RawFutureJson,
-        Id = Id,
-        Canvas = Canvas,
-        Theme = Theme,
-        Root = Root.DeepClone(),
-    };
+        var copy = new UiDocument
+        {
+            Schema = Schema,
+            SchemaVersion = SchemaVersion,
+            IsReadOnlyFutureVersion = IsReadOnlyFutureVersion,
+            RawFutureJson = RawFutureJson,
+            Id = Id,
+            Canvas = Canvas,
+            Theme = Theme,
+            Root = Root.DeepClone(),
+        };
+        foreach (UiBreakpointRule bp in Breakpoints) copy.Breakpoints.Add(bp.DeepClone());
+        foreach (UiControllerDefinition ctrl in Controllers) copy.Controllers.Add(ctrl.DeepClone());
+        return copy;
+    }
 }
