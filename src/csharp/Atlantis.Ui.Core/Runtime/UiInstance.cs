@@ -17,6 +17,7 @@ public sealed class UiInstance : IDisposable
     private readonly List<UiDiagnostic> _resolveDiagnostics = new();
     private readonly List<UiDiagnostic> _diagnostics = new();
     private readonly Func<string, UiRuntimeNode?> _findNode;
+    private readonly Action<string, bool> _setDisabled;
     private readonly UiFontRegistry _fonts;
     private readonly IUiTextureResolver _textures;
     private readonly UiProjectCatalog? _catalog;
@@ -45,6 +46,7 @@ public sealed class UiInstance : IDisposable
     {
         Document = document ?? throw new ArgumentNullException(nameof(document));
         _findNode = FindNode;
+        _setDisabled = SetDisabled;
         _fonts = fonts ?? new UiFontRegistry();
         _textures = textures ?? NullUiTextureResolver.Instance;
         _catalog = catalog;
@@ -180,10 +182,14 @@ public sealed class UiInstance : IDisposable
     {
         ThrowIfDisposed();
         bool ld = false, vd = false;
-        _bindings.Evaluate(_data, _controllers, _findNode, ref ld, ref vd);
+        _bindings.Evaluate(_data, _controllers, _findNode, ref ld, ref vd, _setDisabled);
         if (ld) MarkLayoutDirty(Root);
         if (vd) _visualDirty = true;
     }
+
+    internal void CancelNodeInteraction(UiRuntimeNode node) => _inputRouter.CancelNodeInteraction(node);
+    internal void SetFocusedNodeDirect(UiRuntimeNode? node) { _inputRouter.SetFocusedNodeDirect(node); _visualDirty = true; }
+    internal void ClearFocusIfNode(UiRuntimeNode node) { _inputRouter.ClearFocusIfMatches(node); _visualDirty = true; }
 
     public UiRuntimeNode? FindNode(string id) => _nodesById.TryGetValue(id, out UiRuntimeNode? n) ? n : null;
 
@@ -283,6 +289,26 @@ public sealed class UiInstance : IDisposable
         if (HasDirtyScrollLayout(Root)) _layoutDirty = true;
         if (visChanged) _visualDirty = true;
         return result;
+    }
+
+    // Returns the topmost interactable node at screen coordinates without mutating input state (Spec 0252 R2).
+    public UiRuntimeNode? HitTestInteractive(float screenX, float screenY)
+    {
+        ThrowIfDisposed();
+        if (_layoutDirty) UpdateLayout();
+        if (!_transform.TryScreenToCanvas(screenX, screenY, out _, out _)) return null;
+        return HitTestInteractiveRecursive(Root, screenX, screenY);
+    }
+
+    private static UiRuntimeNode? HitTestInteractiveRecursive(UiRuntimeNode node, float sx, float sy)
+    {
+        if (!node.IsVisible) return null;
+        for (int i = node.Children.Count - 1; i >= 0; --i)
+        {
+            UiRuntimeNode? hit = HitTestInteractiveRecursive(node.Children[i], sx, sy);
+            if (hit is not null) return hit;
+        }
+        return node.IsInteractable && node.ClipRect.Contains(sx, sy) && node.ScreenRect.Contains(sx, sy) ? node : null;
     }
 
     private static bool HasDirtyScrollLayout(UiRuntimeNode node)

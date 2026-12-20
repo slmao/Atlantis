@@ -37,17 +37,25 @@ public sealed class UiLockSet
     public bool HasLock(string nodeId, UiLockScope scope) =>
         _locks.TryGetValue(nodeId, out HashSet<UiLockScope>? set) && set.Contains(scope);
 
-    public bool IsLockedForProperty(UiDocument doc, string nodeId, string propertyName, out string? lockedByNode)
+    public bool IsLockedForProperty(UiDocument doc, string nodeId, string propertyName, out string? lockedByNode, string? partId = null)
     {
         if (FindAncestorSubtreeLock(doc, nodeId, out lockedByNode)) return true;
-        if (_locks.TryGetValue(nodeId, out HashSet<UiLockScope>? set))
+        if (CheckDirectLock(nodeId, propertyName, out lockedByNode)) return true;
+        if (!string.IsNullOrEmpty(partId) && CheckDirectLock($"{nodeId}/{partId}", propertyName, out lockedByNode)) return true;
+        lockedByNode = null;
+        return false;
+    }
+
+    private bool CheckDirectLock(string key, string propertyName, out string? lockedByNode)
+    {
+        if (_locks.TryGetValue(key, out HashSet<UiLockScope>? set))
         {
             if (set.Contains(UiLockScope.Subtree) ||
                 (set.Contains(UiLockScope.Position) && PositionProps.Contains(propertyName)) ||
                 (set.Contains(UiLockScope.Content) && ContentProps.Contains(propertyName)) ||
                 (set.Contains(UiLockScope.Style) && StyleProps.Contains(propertyName)))
             {
-                lockedByNode = nodeId;
+                lockedByNode = key;
                 return true;
             }
         }
@@ -127,6 +135,18 @@ public sealed class UiLockSet
         return false;
     }
 
+    public UiLockSet IntersectLocks(UiLockSet other)
+    {
+        var common = new UiLockSet();
+        foreach (var kv in _locks)
+        {
+            if (!other._locks.TryGetValue(kv.Key, out HashSet<UiLockScope>? otherSet)) continue;
+            foreach (UiLockScope scope in kv.Value)
+                if (otherSet.Contains(scope)) common.SetLock(kv.Key, scope, true);
+        }
+        return common;
+    }
+
     public UiLockSet DeepClone()
     {
         var copy = new UiLockSet();
@@ -157,9 +177,12 @@ public sealed record UiEditScope(
     bool AllowBindings = true,
     bool AllowStructure = true)
 {
-    public bool IsNodeAllowed(UiDocument doc, string nodeId)
+    // Null means unrestricted; an explicit empty set denies all targets (Spec 0252 R1).
+    public bool IsNodeAllowed(UiDocument doc, string nodeId, string? partId = null)
     {
-        if (AllowedNodeIds is null || AllowedNodeIds.Count == 0) return true;
+        if (AllowedNodeIds is null) return true;
+        if (AllowedNodeIds.Count == 0) return false;
+        if (!string.IsNullOrEmpty(partId) && AllowedNodeIds.Contains($"{nodeId}/{partId}")) return true;
         if (AllowedNodeIds.Contains(nodeId)) return true;
         string current = nodeId;
         while (doc.Root.TryFindParent(current, out UiNode? parent, out _, out _) && parent is not null)
@@ -171,9 +194,24 @@ public sealed record UiEditScope(
     }
 
     public bool IsPropertyAllowed(string propertyName) =>
-        AllowedProperties is null || AllowedProperties.Count == 0 || AllowedProperties.Contains(propertyName);
+        AllowedProperties is null || (AllowedProperties.Count > 0 && AllowedProperties.Contains(propertyName));
 
-    // Narrows a caller scope against a session ceiling so AI requests can never widen permissions (Spec 0249 R5).
+    // Evaluates caller scope and session ceiling independently so parent-child subtrees narrow cleanly while disjoint sets fail.
+    public static bool IsNodeAllowed(UiDocument doc, string nodeId, UiEditScope? caller, UiEditScope? ceiling, string? partId = null) =>
+        (caller is null || caller.IsNodeAllowed(doc, nodeId, partId)) &&
+        (ceiling is null || ceiling.IsNodeAllowed(doc, nodeId, partId));
+
+    public static bool IsPropertyAllowed(string propertyName, UiEditScope? caller, UiEditScope? ceiling) =>
+        (caller is null || caller.IsPropertyAllowed(propertyName)) &&
+        (ceiling is null || ceiling.IsPropertyAllowed(propertyName));
+
+    public static bool AllowsBindings(UiEditScope? caller, UiEditScope? ceiling) =>
+        (caller is null || caller.AllowBindings) && (ceiling is null || ceiling.AllowBindings);
+
+    public static bool AllowsStructure(UiEditScope? caller, UiEditScope? ceiling) =>
+        (caller is null || caller.AllowStructure) && (ceiling is null || ceiling.AllowStructure);
+
+    // Narrows a caller scope against a session ceiling; empty intersection stays empty (deny all) instead of unrestricted.
     public static UiEditScope? Intersect(UiEditScope? caller, UiEditScope? ceiling)
     {
         if (ceiling is null) return caller;
@@ -189,18 +227,18 @@ public sealed record UiEditScope(
 
     private static HashSet<string>? IntersectSets(IReadOnlySet<string>? a, IReadOnlySet<string>? b)
     {
-        if (a is null || a.Count == 0) return b is null ? null : new HashSet<string>(b, StringComparer.Ordinal);
-        if (b is null || b.Count == 0) return new HashSet<string>(a, StringComparer.Ordinal);
+        if (a is null) return b is null ? null : new HashSet<string>(b, StringComparer.Ordinal);
+        if (b is null) return new HashSet<string>(a, StringComparer.Ordinal);
         var result = new HashSet<string>(a, StringComparer.Ordinal);
         result.IntersectWith(b);
         return result;
     }
 }
 
-// Session-owned authorization ceiling governing AI draft writes, disk saves, and repair budgets (Spec 0249 R5).
+// Session-owned authorization ceiling; preview-only by default, draft writes & disk saves granted separately (Spec 0252 R1).
 public sealed record UiSessionPolicy(
-    bool AllowAiDraftWrites = true,
-    bool AllowAiDiskSave = true,
+    bool AllowAiDraftWrites = false,
+    bool AllowAiDiskSave = false,
     bool AllowAiUndoHuman = false,
     UiEditScope? AiScopeCeiling = null,
     int MaxAiRepairAttempts = 4,

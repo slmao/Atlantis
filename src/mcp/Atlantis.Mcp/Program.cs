@@ -26,11 +26,15 @@ internal static class Program
         string? path = null;
         string? uiSessionPath = null;
         string? uiDirPath = null;
-        for (int i = 0; i + 1 < args.Length; ++i)
+        bool uiAllowWrites = false;
+        bool uiAllowSave = false;
+        for (int i = 0; i < args.Length; ++i)
         {
-            if (args[i] == "--session") path = args[i + 1];
-            else if (args[i] == "--ui-session") uiSessionPath = args[i + 1];
-            else if (args[i] == "--ui-dir") uiDirPath = args[i + 1];
+            if (args[i] == "--session" && i + 1 < args.Length) path = args[++i];
+            else if (args[i] == "--ui-session" && i + 1 < args.Length) uiSessionPath = args[++i];
+            else if (args[i] == "--ui-dir" && i + 1 < args.Length) uiDirPath = args[++i];
+            else if (args[i] == "--ui-allow-writes") uiAllowWrites = true;
+            else if (args[i] == "--ui-allow-save") uiAllowSave = true;
         }
 
         bool hasUiMode = !string.IsNullOrWhiteSpace(uiSessionPath) || !string.IsNullOrWhiteSpace(uiDirPath);
@@ -42,9 +46,10 @@ internal static class Program
         {
             try
             {
+                var uiPolicy = new UiSessionPolicy(AllowAiDraftWrites: uiAllowWrites, AllowAiDiskSave: uiAllowSave);
                 uiBackend = !string.IsNullOrWhiteSpace(uiSessionPath)
                     ? new LoopbackUiMcpBackend(UiAuthoringServer.LoadDiscoveryFile(uiSessionPath))
-                    : new LocalDirectoryUiMcpBackend(uiDirPath!);
+                    : new LocalDirectoryUiMcpBackend(uiDirPath!, uiPolicy);
                 uiRegistry = new UiToolRegistry(uiBackend);
             }
             catch (Exception e)

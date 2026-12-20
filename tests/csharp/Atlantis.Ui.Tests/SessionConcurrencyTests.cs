@@ -12,7 +12,7 @@ internal static class SessionConcurrencyTests
 {
     public static void RunConcurrencyAndUndo(string fixturesDir)
     {
-        var session = new UiAuthoringSession(TestFixtures.CreateRaceCatalog(), TestFixtures.CreateRacePorts());
+        var session = new UiAuthoringSession(TestFixtures.CreateRaceCatalog(), TestFixtures.CreateRacePorts(), policy: new UiSessionPolicy(AllowAiDraftWrites: true, AllowAiDiskSave: true));
         string json = File.ReadAllText(Path.Combine(fixturesDir, "race_hud_r42.ui.json"), Encoding.UTF8);
         var (opened, rev, openDiags) = session.OpenJson(json, initialRevision: 42);
         TestAssert.True(opened is not null && openDiags.Count == 0 && rev == 42, "Open race-hud at r42.");
@@ -80,7 +80,7 @@ internal static class SessionConcurrencyTests
 
     public static void RunAtomicityLocksAndSave(string fixturesDir)
     {
-        var session = new UiAuthoringSession(TestFixtures.CreateRaceCatalog(), TestFixtures.CreateRacePorts());
+        var session = new UiAuthoringSession(TestFixtures.CreateRaceCatalog(), TestFixtures.CreateRacePorts(), policy: new UiSessionPolicy(AllowAiDraftWrites: true, AllowAiDiskSave: true));
         string tempDir = Path.Combine(Path.GetTempPath(), $"atlantis_ui_m1_{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
         try

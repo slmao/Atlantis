@@ -54,6 +54,9 @@ public sealed class UiCanvasControl : Control
     private readonly Dictionary<(uint Handle, uint Argb), WriteableBitmap> _tintedBitmaps = new();
     private bool _pointerDown;
 
+    // Suppresses grid, rulers, HUD pills, safe-area chrome, and selection handles for pixel-exact parity captures (Spec 0252).
+    public bool HideEditorGuides { get; set; }
+
     public UiCanvasControl(UiEditorWorkspaceModel workspace)
     {
         _workspace = workspace;
@@ -76,20 +79,22 @@ public sealed class UiCanvasControl : Control
         context.FillRectangle(UiEditorTheme.StageBg, bounds);
         if (bounds.Width < 32 || bounds.Height < 32) return;
 
-        if (_workspace.ShowGrid) DrawDotGrid(context, bounds);
+        if (!HideEditorGuides && _workspace.ShowGrid) DrawDotGrid(context, bounds);
 
         if (_workspace.PreviewInstance is not { } instance)
         {
-            DrawRulers(context, bounds, 0, 0, 1, 1280, 720);
+            if (!HideEditorGuides) DrawRulers(context, bounds, 0, 0, 1, 1280, 720);
             return;
         }
 
         UiViewportTransform vt = instance.ViewportTransform;
-        (double ox, double oy, double scale) = ComputeFit(bounds, vt.ViewportWidth, vt.ViewportHeight);
+        (double ox, double oy, double scale) = HideEditorGuides
+            ? (0.0, 0.0, Math.Min(bounds.Width / Math.Max(1f, vt.ViewportWidth), bounds.Height / Math.Max(1f, vt.ViewportHeight)))
+            : ComputeFit(bounds, vt.ViewportWidth, vt.ViewportHeight);
         Rect vpRect = new(ox, oy, vt.ViewportWidth * scale, vt.ViewportHeight * scale);
 
-        // Soft drop shadow + studio artboard surface.
-        context.FillRectangle(ShadowBrush, new Rect(vpRect.X + 4, vpRect.Y + 8, vpRect.Width, vpRect.Height), 4);
+        if (!HideEditorGuides)
+            context.FillRectangle(ShadowBrush, new Rect(vpRect.X + 4, vpRect.Y + 8, vpRect.Width, vpRect.Height), 4);
         context.FillRectangle(ArtboardBg, vpRect);
 
         bool drewTexturedGlyphs = false;
@@ -134,6 +139,8 @@ public sealed class UiCanvasControl : Control
 
         if (!drewTexturedGlyphs && _workspace.ProjectCatalog?.HasBakedFonts != true)
             DrawFallbackTexts(context, instance.Root, ox, oy, scale);
+
+        if (HideEditorGuides) return;
 
         context.DrawRectangle(null, ArtboardBorderPen, vpRect);
 

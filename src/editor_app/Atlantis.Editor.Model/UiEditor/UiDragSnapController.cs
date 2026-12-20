@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Atlantis.Ui.Authoring;
 using Atlantis.Ui.Core;
+using Atlantis.Ui.Core.Components;
 using Atlantis.Ui.Core.Layout;
 using Atlantis.Ui.Core.Runtime;
 
@@ -22,6 +23,8 @@ public sealed class UiDragSnapController
     public const float DefaultSnapThreshold = 8.0f;
 
     private string? _nodeId;
+    private string? _commitTargetId;
+    private string? _commitPartId;
     private ulong _baseRevision;
     private string _anchor = "topLeft";
     private float _startCanvasX;
@@ -46,39 +49,74 @@ public sealed class UiDragSnapController
         float pointerScreenX,
         float pointerScreenY,
         out string? refusalReason,
-        ulong baseRevision = 0)
+        ulong baseRevision = 0,
+        UiComponentRegistry? components = null)
     {
         Cancel();
         refusalReason = null;
 
-        UiNode? authored = document.Root.FindNode(nodeId);
         UiRuntimeNode? runtime = instance.FindNode(nodeId);
-        if (authored is null || runtime is null || runtime.Parent is null)
+        if (runtime is null || runtime.Parent is null)
         {
             refusalReason = "Cannot drag root or missing node.";
             return false;
         }
-        if (locks.IsLockedForProperty(document, nodeId, "inset", out _))
+
+        IReadOnlyDictionary<string, UiPropValue> effectiveProps;
+        string commitTargetId;
+        string? commitPartId = null;
+
+        UiNode? authored = document.Root.FindNode(nodeId);
+        if (authored is not null)
         {
-            refusalReason = $"Node '{nodeId}' position is locked.";
-            return false;
+            commitTargetId = nodeId;
+            if (locks.IsLockedForProperty(document, nodeId, "inset", out _))
+            {
+                refusalReason = $"Node '{nodeId}' position is locked.";
+                return false;
+            }
+            UiNode? authoredParent = FindParent(document.Root, nodeId);
+            if (authoredParent is not null && catalog.IsLayoutControlledByParent(authoredParent, "inset"))
+            {
+                refusalReason = $"Position of '{nodeId}' is controlled by parent Stack '{authoredParent.Id}'.";
+                return false;
+            }
+            effectiveProps = authored.Props;
         }
-        UiNode? authoredParent = FindParent(document.Root, nodeId);
-        if (authoredParent is not null && catalog.IsLayoutControlledByParent(authoredParent, "inset"))
+        else if (UiComponentResolver.TryResolveExpandedPart(document, components, nodeId, out UiExpandedPartTarget? part) && part is not null)
         {
-            refusalReason = $"Position of '{nodeId}' is controlled by parent Stack '{authoredParent.Id}'.";
+            // Map expanded component part ("<instance>/<part>") back to instance override commit (Spec 0252 R3).
+            commitTargetId = part.InstanceNode.Id;
+            commitPartId = part.PartId;
+            if (locks.IsLockedForProperty(document, commitTargetId, "inset", out _, commitPartId))
+            {
+                refusalReason = $"Part '{nodeId}' position is locked.";
+                return false;
+            }
+            if (part.ExpandedParent is not null && catalog.IsLayoutControlledByParent(part.ExpandedParent, "inset"))
+            {
+                refusalReason = $"Position of '{nodeId}' is controlled by parent '{part.ExpandedParent.Type}' '{part.ExpandedParent.Id}'.";
+                return false;
+            }
+            effectiveProps = part.EffectiveProps;
+        }
+        else
+        {
+            refusalReason = "Cannot drag root or missing node.";
             return false;
         }
 
         UnclampedScreenToCanvas(instance.ViewportTransform, pointerScreenX, pointerScreenY, out _startCanvasX, out _startCanvasY);
         _nodeId = nodeId;
+        _commitTargetId = commitTargetId;
+        _commitPartId = commitPartId;
         _baseRevision = baseRevision;
-        _anchor = authored.Props.TryGetValue("anchor", out UiPropValue? a) && a.Kind == UiPropKind.String
+        _anchor = effectiveProps.TryGetValue("anchor", out UiPropValue? a) && a.Kind == UiPropKind.String
             ? a.AsString()
             : "topLeft";
         _startRect = runtime.CanvasRect;
         _parentRect = runtime.Parent.CanvasRect;
-        _startInset = authored.Props.TryGetValue("inset", out UiPropValue? ins) ? ins : UiPropValue.FromVec2(0, 0);
+        _startInset = effectiveProps.TryGetValue("inset", out UiPropValue? ins) ? ins : UiPropValue.FromVec2(0, 0);
         _useVec4Inset = _startInset.Kind == UiPropKind.Vec4;
 
         _siblingRects.Clear();
@@ -86,11 +124,12 @@ public sealed class UiDragSnapController
             if (!string.Equals(sib.Id, nodeId, StringComparison.Ordinal) && sib.IsVisible)
                 _siblingRects.Add((sib.Id, sib.CanvasRect));
 
+        string scopeLabel = commitPartId is null ? "local inset" : $"{commitTargetId}.{commitPartId} override";
         _current = new UiDragPreviewState(
             nodeId,
             _startRect,
             _startInset,
-            $"anchor={_anchor} (local inset)",
+            $"anchor={_anchor} ({scopeLabel})",
             Array.Empty<UiSnapGuide>());
         return true;
     }
@@ -132,14 +171,16 @@ public sealed class UiDragSnapController
 
     public IReadOnlyList<UiOperation> BuildCommitOperations()
     {
-        if (_nodeId is null || _current is null) return Array.Empty<UiOperation>();
+        if (_nodeId is null || _commitTargetId is null || _current is null) return Array.Empty<UiOperation>();
         if (_current.ProposedInset.Equals(_startInset)) return Array.Empty<UiOperation>();
-        return new[] { new UiOperation { Op = UiOpKind.SetProperty, Target = _nodeId, Property = "inset", Value = _current.ProposedInset } };
+        return new[] { new UiOperation { Op = UiOpKind.SetProperty, Target = _commitTargetId, PartId = _commitPartId, Property = "inset", Value = _current.ProposedInset } };
     }
 
     public void Cancel()
     {
         _nodeId = null;
+        _commitTargetId = null;
+        _commitPartId = null;
         _current = null;
         _siblingRects.Clear();
     }

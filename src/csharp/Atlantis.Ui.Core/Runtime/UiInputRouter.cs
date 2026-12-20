@@ -108,6 +108,28 @@ public sealed class UiInputRouter
         _prevLeftDown = false;
     }
 
+    // Cancels stale hover, press, and touch capture on a recycled virtual row before rebinding (Spec 0252 R5).
+    public void CancelNodeInteraction(UiRuntimeNode node)
+    {
+        node.IsHovered = false;
+        node.IsPressed = false;
+        if (ReferenceEquals(_hovered, node)) _hovered = null;
+        if (ReferenceEquals(_pressed, node)) _pressed = null;
+        for (int i = 0; i < _touchCaptures.Length; ++i)
+            if (ReferenceEquals(_touchCaptures[i].Node, node)) _touchCaptures[i] = default;
+    }
+
+    public void SetFocusedNodeDirect(UiRuntimeNode? node)
+    {
+        if (node is null) ClearFocus();
+        else SetFocus(node);
+    }
+
+    public void ClearFocusIfMatches(UiRuntimeNode node)
+    {
+        if (ReferenceEquals(_focused, node)) ClearFocus();
+    }
+
     // Immediately clears hover, press, touch capture, and migrates focus when a node becomes disabled (Spec 0249 R8).
     public void HandleNodeDisabled(UiRuntimeNode node, UiRuntimeNode root)
     {

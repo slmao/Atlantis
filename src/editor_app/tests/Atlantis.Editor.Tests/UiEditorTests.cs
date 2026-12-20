@@ -167,6 +167,7 @@ public static partial class Program
             ws.PreviewValidatorOverride = null;
 
             // Live loopback co-editing: CLI/client commits into hosted Editor server and Editor syncs revision.
+            ws.Session.Policy = new UiSessionPolicy(AllowAiDraftWrites: true, AllowAiDiskSave: false);
             string sessionFile = Path.Combine(tempDir, "ui-session.json");
             ws.StartLoopbackServer(tempDir, sessionFile);
             Check(File.Exists(sessionFile), "ui-m3: loopback server writes ui-session.json");
@@ -238,6 +239,7 @@ public static partial class Program
                 occWs.UpdateCanvasDrag(120f, 120f);
 
                 // Concurrent AI moves the same button to (400, 200) before human releases drag.
+                occWs.Session.Policy = new UiSessionPolicy(AllowAiDraftWrites: true, AllowAiDiskSave: false);
                 var aiMove = occWs.Session.Commit(new UiCommitRequest("occ-drag", occWs.Revision, "ai-concurrent-move", new[]
                 {
                     new UiOperation { Op = UiOpKind.SetProperty, Target = occBtnId, Property = "inset", Value = UiPropValue.FromVec2(400, 200) },
@@ -257,6 +259,7 @@ public static partial class Program
             // Spec 0249 M7 P0-02: UI-thread dispatcher marshals background loopback commits and isolates subscriber errors.
             {
                 using var asyncWs = new UiEditorWorkspaceModel();
+                asyncWs.Session.Policy = new UiSessionPolicy(AllowAiDraftWrites: true, AllowAiDiskSave: false);
                 asyncWs.NewDocument("async-notify", 1280, 720);
                 int marshaledCalls = 0;
                 Action faultHandler = () => throw new InvalidOperationException("Simulated Avalonia panel fault");
@@ -303,6 +306,75 @@ public static partial class Program
                 UiCommitReceipt counterRec = studioWs.InsertComponent("root", "Counter@1.0.0");
                 Check(counterRec.Ok && counterRec.MintedRefs.ContainsKey("$new") && studioWs.SelectedNodeId == counterRec.MintedRefs["$new"],
                     "ui-0250: InsertComponent auto-binds required Counter@1.0.0 port atomically");
+
+                // Spec 0252 B1: canvas pick, Inspector projection, drag-snap OCC, and override reset on expanded component part (race/timer).
+                using var partWs = new UiEditorWorkspaceModel();
+                Check(partWs.OpenFile(raceHudPath, out _), "ui-0252(B1): opens race_hud.ui.json");
+                string compPath = Path.Combine(timedRacingUiDir, "components", "RaceHUD.ui_component.json");
+                string compBefore = File.ReadAllText(compPath);
+                UiRect timerRectBefore = partWs.PreviewInstance!.FindNode("race/timer")!.ScreenRect;
+                string? picked = partWs.PickNodeAtScreenPoint(timerRectBefore.X + 20f, timerRectBefore.Y + 12f);
+                Check(picked == "race/timer" && partWs.SelectedNodeId == "race/timer", "ui-0252(B1): clicking timer selects expanded part 'race/timer'");
+                UiInspectorSnapshot? partSnap = partWs.GetSelectedInspector();
+                Check(partSnap is not null && partSnap.TargetInstanceId == "race" && partSnap.TargetPartId == "timer" &&
+                      partSnap.Properties.Any(p => p.Name == "anchor") && partSnap.Properties.Any(p => p.Name == "inset"),
+                    "ui-0252(B1): Inspector projects 'race/timer' template part fields cleanly");
+                Check(partWs.BeginCanvasDrag("race/timer", timerRectBefore.X + 20f, timerRectBefore.Y + 12f, out string? partRefusal) && partRefusal is null,
+                    "ui-0252(B1): BeginCanvasDrag succeeds on free-positioned template part 'race/timer'");
+                partWs.UpdateCanvasDrag(timerRectBefore.X + 220f, timerRectBefore.Y + 32f);
+                UiCommitReceipt? partDragRec = partWs.CommitCanvasDrag();
+                Check(partDragRec is not null && partDragRec.Ok && partDragRec.Revision == 2,
+                    "ui-0252(B1): dragging 'race/timer' commits single instance-override transaction r2");
+                Check(partWs.SelectedNodeId == "race/timer", "ui-0252(B1): 'race/timer' remains selected after commit");
+                UiRect timerRectAfter = partWs.PreviewInstance!.FindNode("race/timer")!.ScreenRect;
+                Check(timerRectAfter.X > timerRectBefore.X + 150f, "ui-0252(B1): 'race/timer' screen rect moved after drag");
+                Check(File.ReadAllText(compPath) == compBefore, "ui-0252(B1): shared RaceHUD.ui_component.json template untouched");
+                UiCommitReceipt resetPart = partWs.ResetProperty("race/timer", "inset");
+                Check(resetPart.Ok && !partWs.Document!.Root.Overrides.ContainsKey("timer"),
+                    "ui-0252(B1): ResetProperty on 'race/timer' removes instance override");
+
+                // Spec 0252 B2: slot discovery, auto-slot Counter@1.0.0 insert, ExtractSelectionToComponent, theme switch, and controller preview.
+                Check(partWs.GetAvailableSlots("race").Contains("stats"), "ui-0252(B2): GetAvailableSlots exposes 'stats' on RaceHUD@1.2.0");
+                string existingCounterId = partWs.Document!.Root.Slots["stats"][0].Id;
+                partWs.DeleteNode(existingCounterId);
+                UiCommitReceipt slotIns = partWs.InsertComponent("race", "Counter@1.0.0");
+                Check(slotIns.Ok && partWs.Document!.Root.Slots["stats"].Count == 1,
+                    "ui-0252(B2): InsertComponent onto RaceHUD instance auto-targets 'stats' slot and binds required value port");
+
+                string b2Dir = Path.Combine(tempDir, "b2_project");
+                Directory.CreateDirectory(b2Dir);
+                File.WriteAllText(Path.Combine(b2Dir, "ui_catalog.json"), """{"schema":"atlantis.ui_catalog/1","dataPorts":[],"actions":[]}""");
+                using var b2Ws = new UiEditorWorkspaceModel();
+                Check(b2Ws.LoadProjectCatalog(b2Dir, out _), "ui-0252(B2): loaded temp catalog");
+                b2Ws.NewDocument("b2-screen", 1280, 720);
+                var cardRec = b2Ws.InsertWidget("root", "Panel");
+                string cardId = cardRec.MintedRefs["$new"];
+                Check(b2Ws.ExtractSelectionToComponent(cardId, "ActionCard", "1.0.0", replaceWithInstance: true, out string? savedCompPath, out _),
+                    "ui-0252(B2): ExtractSelectionToComponent writes ActionCard.ui_component.json and replaces node with instance");
+                Check(savedCompPath is not null && File.Exists(savedCompPath) &&
+                      b2Ws.ProjectCatalog!.Components.TryGet("ActionCard@1.0.0", out _) &&
+                      b2Ws.Document!.Root.Children[0].Component?.Specifier == "ActionCard@1.0.0",
+                    "ui-0252(B2): extracted component registered in catalog and instantiated in document");
+
+                // Spec 0252 C3: malformed target catalog fails OpenFile atomically without polluting previous TimedRacing workspace.
+                string brokenDir = Path.Combine(tempDir, "broken_project");
+                Directory.CreateDirectory(brokenDir);
+                File.WriteAllText(Path.Combine(brokenDir, "ui_catalog.json"), "{ invalid json !!!");
+                string brokenScreen = Path.Combine(brokenDir, "broken.ui.json");
+                File.WriteAllText(brokenScreen, """{"schema":"atlantis.ui/1","id":"broken","canvas":{"reference":[1280,720],"fit":"contain","respectSafeArea":false},"root":{"id":"root","type":"Panel"}}""");
+                ulong revBeforeBroken = partWs.Revision;
+                string? docBeforeBroken = partWs.DocumentId;
+                Check(!partWs.OpenFile(brokenScreen, out var brokenDiags) && brokenDiags.Any(d => d.Code == UiErrorCode.MalformedJson),
+                    "ui-0252(C3): opening project with malformed ui_catalog.json fails with MalformedJson");
+                Check(partWs.DocumentId == docBeforeBroken && partWs.Revision == revBeforeBroken && partWs.ProjectCatalog is not null &&
+                      partWs.ProjectCatalog.Components.TryGet("RaceHUD@1.2.0", out _),
+                    "ui-0252(C3): failed project switch preserves previous TimedRacing document and catalog intact");
+
+                // Fixing malformed catalog allows clean switch to target project with target's own catalog.
+                File.WriteAllText(Path.Combine(brokenDir, "ui_catalog.json"), """{"schema":"atlantis.ui_catalog/1","dataPorts":[],"actions":[]}""");
+                Check(partWs.OpenFile(brokenScreen, out _) && partWs.DocumentId == "broken" &&
+                      !partWs.ProjectCatalog!.Components.TryGet("RaceHUD@1.2.0", out _),
+                    "ui-0252(C3): after fixing catalog, switch loads target catalog cleanly with zero leakage from previous project");
             }
         }
         finally

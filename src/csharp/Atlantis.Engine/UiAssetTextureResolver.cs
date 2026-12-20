@@ -131,15 +131,18 @@ public static class UiPngDecoder
     }
 }
 
-// Version-keyed GPU texture cache resolving baked .afont pages and UI images with deterministic release (Spec 0249 R1).
+// Version-keyed GPU texture cache with zero-alloc font-page lookup and deterministic release (Spec 0249 R1, Spec 0252 R9).
 public sealed class UiAssetTextureResolver : IUiTextureResolver, IDisposable
 {
     private readonly record struct CachedTexture(uint Handle, float Width, float Height);
+    private readonly record struct FontPageKey(UiFontAsset Font, int PageIndex);
 
     private readonly IUiView _uiView;
     private readonly UiProjectCatalog? _catalog;
     private readonly string? _baseDirectory;
+    private readonly Dictionary<FontPageKey, CachedTexture> _fontFastCache = new();
     private readonly Dictionary<string, CachedTexture> _cache = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, CachedTexture> _imageSourceCache = new(StringComparer.Ordinal);
     private bool _disposed;
 
     public UiAssetTextureResolver(IUiView uiView, UiProjectCatalog? catalog = null, string? baseDirectory = null)
@@ -154,8 +157,15 @@ public sealed class UiAssetTextureResolver : IUiTextureResolver, IDisposable
     public uint ResolveFontPage(UiFontAsset font, int pageIndex)
     {
         if (_disposed || font is null || pageIndex < 0 || pageIndex >= font.Pages.Count) return 0u;
-        string key = $"font:{font.Name}:{font.Sha256}:p{pageIndex}";
-        if (_cache.TryGetValue(key, out CachedTexture cached)) return cached.Handle;
+        var fastKey = new FontPageKey(font, pageIndex);
+        if (_fontFastCache.TryGetValue(fastKey, out CachedTexture fastHit)) return fastHit.Handle;
+
+        string versionKey = $"font:{font.Name}:{font.Sha256}:p{pageIndex}";
+        if (_cache.TryGetValue(versionKey, out CachedTexture cached))
+        {
+            _fontFastCache[fastKey] = cached;
+            return cached.Handle;
+        }
 
         string? path = _catalog?.ResolveFontPagePath(font, pageIndex);
         if (path is null && !string.IsNullOrEmpty(_baseDirectory))
@@ -164,7 +174,10 @@ public sealed class UiAssetTextureResolver : IUiTextureResolver, IDisposable
             if (File.Exists(candidate)) path = candidate;
         }
         if (path is null) return 0u;
-        return UploadAndCache(key, path).Handle;
+
+        CachedTexture uploaded = UploadAndCache(versionKey, path);
+        if (uploaded.Handle != 0u) _fontFastCache[fastKey] = uploaded;
+        return uploaded.Handle;
     }
 
     public uint ResolveImage(string imageSource, out float width, out float height)
@@ -172,6 +185,12 @@ public sealed class UiAssetTextureResolver : IUiTextureResolver, IDisposable
         width = 1f;
         height = 1f;
         if (_disposed || string.IsNullOrWhiteSpace(imageSource)) return 0u;
+        if (_imageSourceCache.TryGetValue(imageSource, out CachedTexture fastImg))
+        {
+            width = fastImg.Width;
+            height = fastImg.Height;
+            return fastImg.Handle;
+        }
 
         string? path = _catalog?.ResolveAssetPath(imageSource);
         if (path is null && !string.IsNullOrEmpty(_baseDirectory))
@@ -187,12 +206,14 @@ public sealed class UiAssetTextureResolver : IUiTextureResolver, IDisposable
         string key = $"img:{Path.GetFullPath(path)}:{info.Length}:{info.LastWriteTimeUtc.Ticks}";
         if (_cache.TryGetValue(key, out CachedTexture cached))
         {
+            _imageSourceCache[imageSource] = cached;
             width = cached.Width;
             height = cached.Height;
             return cached.Handle;
         }
 
         CachedTexture uploaded = UploadAndCache(key, path);
+        if (uploaded.Handle != 0u) _imageSourceCache[imageSource] = uploaded;
         width = uploaded.Width;
         height = uploaded.Height;
         return uploaded.Handle;
@@ -204,6 +225,8 @@ public sealed class UiAssetTextureResolver : IUiTextureResolver, IDisposable
         _disposed = true;
         foreach (CachedTexture entry in _cache.Values)
             if (entry.Handle != 0u) _uiView.ReleaseTexture(entry.Handle);
+        _fontFastCache.Clear();
+        _imageSourceCache.Clear();
         _cache.Clear();
     }
 

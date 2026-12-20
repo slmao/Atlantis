@@ -7207,6 +7207,29 @@ internal static class Program
         Assert(vlist.FirstVisibleIndex == 3 && MathF.Abs(vlist.ScrollOffsetY - 120f) < 0.1f,
             $"Wheel scroll 120px must set FirstVisibleIndex=3 (got {vlist.FirstVisibleIndex}, offset={vlist.ScrollOffsetY}).");
 
+        // 4. Spec 0252 C5: 200 warmup + 1000 forced UiBatchBuilder rebuilds with real UiAssetTextureResolver must allocate 0 B/rebuild.
+        foreach (var (label, uiDir, screenFile) in new[]
+        {
+            ("TimedRacing", raceUiDir, "race_hud.ui.json"),
+            ("RuinsAdventure", ruinsUiDir, "title_menu.ui.json"),
+        })
+        {
+            var (cat, _) = Atlantis.Ui.Core.Bindings.UiProjectCatalog.LoadFromDirectory(uiDir);
+            var doc = Atlantis.Ui.Core.UiDocumentCodec.Parse(File.ReadAllText(Path.Combine(uiDir, screenFile))).Document!;
+            using var res = new UiAssetTextureResolver(countingUi, cat!, uiDir);
+            using var inst = new Atlantis.Ui.Core.Runtime.UiInstance(doc, cat!.Fonts, res, cat, locale: "en");
+            inst.AttachViewport(1280, 720);
+            inst.UpdateLayout();
+            var scratchFrame = new Atlantis.Ui.Core.Runtime.UiBatchFrame();
+            for (int w = 0; w < 200; ++w)
+                Atlantis.Ui.Core.Runtime.UiBatchBuilder.Build(inst.Root, inst.ViewportTransform, res, scratchFrame);
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int rep = 0; rep < 1000; ++rep)
+                Atlantis.Ui.Core.Runtime.UiBatchBuilder.Build(inst.Root, inst.ViewportTransform, res, scratchFrame);
+            long allocBytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert(allocBytes == 0, $"Spec 0252 C5: {label} 1000 forced batch rebuilds with real atlas allocated {allocBytes} B (expected 0 B).");
+        }
+
         Console.WriteLine("Atlantis.Engine.Tests [ui-m7-runtime]: PASS");
     }
 

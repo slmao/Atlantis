@@ -35,7 +35,8 @@ public static class UiAutoRepairEngine
         string locale = "en")
     {
         UiEditGrant g = grant ?? new UiEditGrant(request.Scope, AutoCommit: false);
-        UiEditScope? effectiveScope = UiEditScope.Intersect(g.Scope ?? request.Scope, session.Policy.AiScopeCeiling);
+        UiEditScope? callerScope = g.Scope ?? request.Scope;
+        UiEditScope? ceilingScope = session.Policy.AiScopeCeiling;
         int maxAttempts = Math.Clamp(Math.Min(g.MaxAttempts, session.Policy.MaxAiRepairAttempts), 1, 4);
         int maxOps = Math.Clamp(Math.Min(g.MaxOperations, session.Policy.MaxAiOperations), 1, 64);
 
@@ -77,7 +78,7 @@ public static class UiAutoRepairEngine
 
         for (int attempt = 1; attempt <= maxAttempts; ++attempt)
         {
-            var candidateReq = request with { Operations = workingOps, Scope = effectiveScope, Actor = UiActorKind.Ai };
+            var candidateReq = request with { Operations = workingOps, Scope = callerScope, Actor = UiActorKind.Ai };
             lastPreview = UiPreviewDiffEngine.PreviewTransaction(session, candidateReq, viewports, locale);
 
             if (!lastPreview.Ok)
@@ -102,7 +103,7 @@ public static class UiAutoRepairEngine
             if (attempt == maxAttempts) break;
 
             // Attempt deterministic layout overflow repair strictly inside unlocked authorized scope.
-            if (!TryAppendLayoutRepairs(baseDoc, locks, effectiveScope, lastPreview, workingOps, maxOps, appliedRepairs, out UiDiagnostic? refusal))
+            if (!TryAppendLayoutRepairs(baseDoc, locks, callerScope, ceilingScope, lastPreview, workingOps, maxOps, appliedRepairs, out UiDiagnostic? refusal))
             {
                 var diags = new List<UiDiagnostic>(lastPreview.Diagnostics);
                 if (refusal is not null) diags.Add(refusal);
@@ -120,7 +121,8 @@ public static class UiAutoRepairEngine
     private static bool TryAppendLayoutRepairs(
         UiDocument baseDoc,
         UiLockSet locks,
-        UiEditScope? scope,
+        UiEditScope? callerScope,
+        UiEditScope? ceilingScope,
         UiPreviewDiffResult preview,
         List<UiOperation> ops,
         int maxOps,
@@ -145,7 +147,9 @@ public static class UiAutoRepairEngine
                     refusal = UiDiagnostic.Error(UiErrorCode.LockedTarget, $"Cannot auto-repair locked node '{nodeRep.Id}' (locked by '{lockedBy}').", nodeId: nodeRep.Id, property: "size");
                     return false;
                 }
-                if (scope is not null && (!scope.IsNodeAllowed(baseDoc, nodeRep.Id) || !scope.IsPropertyAllowed("wrap") || !scope.IsPropertyAllowed("size")))
+                if (!UiEditScope.IsNodeAllowed(baseDoc, nodeRep.Id, callerScope, ceilingScope) ||
+                    !UiEditScope.IsPropertyAllowed("wrap", callerScope, ceilingScope) ||
+                    !UiEditScope.IsPropertyAllowed("size", callerScope, ceilingScope))
                 {
                     refusal = UiDiagnostic.Error(UiErrorCode.ScopeViolation, $"Cannot auto-repair out-of-scope node '{nodeRep.Id}'.", nodeId: nodeRep.Id, property: "size");
                     return false;
@@ -178,7 +182,8 @@ public static class UiAutoRepairEngine
                 if (baseDoc.Root.TryFindParent(nodeRep.Id, out UiNode? container, out _, out _) && container is not null &&
                     container.Type is "Panel" or "Stack" &&
                     !locks.IsLockedForProperty(baseDoc, container.Id, "size", out _) &&
-                    (scope is null || (scope.IsNodeAllowed(baseDoc, container.Id) && scope.IsPropertyAllowed("size"))))
+                    UiEditScope.IsNodeAllowed(baseDoc, container.Id, callerScope, ceilingScope) &&
+                    UiEditScope.IsPropertyAllowed("size", callerScope, ceilingScope))
                 {
                     UiLayoutNodeReport? parentRep = vp.Nodes.FirstOrDefault(n => n.Id == container.Id);
                     if (parentRep is not null && nodeRep.CanvasRect.Y + targetH > parentRep.CanvasRect.Bottom)
@@ -205,7 +210,8 @@ public static class UiAutoRepairEngine
                         refusal = UiDiagnostic.Error(UiErrorCode.LockedTarget, $"Cannot expand locked container '{container.Id}' (locked by '{lockedBy}').", nodeId: container.Id, property: "size");
                         return false;
                     }
-                    if (scope is not null && (!scope.IsNodeAllowed(baseDoc, container.Id) || !scope.IsPropertyAllowed("size")))
+                    if (!UiEditScope.IsNodeAllowed(baseDoc, container.Id, callerScope, ceilingScope) ||
+                        !UiEditScope.IsPropertyAllowed("size", callerScope, ceilingScope))
                     {
                         refusal = UiDiagnostic.Error(UiErrorCode.ScopeViolation, $"Cannot expand out-of-scope container '{container.Id}'.", nodeId: container.Id, property: "size");
                         return false;

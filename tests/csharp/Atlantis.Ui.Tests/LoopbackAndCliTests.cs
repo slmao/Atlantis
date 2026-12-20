@@ -21,7 +21,7 @@ internal static class LoopbackAndCliTests
             File.Copy(Path.Combine(fixturesDir, "race_hud_r42.ui.json"), docPath);
             string sessionFile = Path.Combine(tempDir, "ui-session.json");
 
-            var session = new UiAuthoringSession(TestFixtures.CreateRaceCatalog(), TestFixtures.CreateRacePorts());
+            var session = new UiAuthoringSession(TestFixtures.CreateRaceCatalog(), TestFixtures.CreateRacePorts(), policy: new UiSessionPolicy(AllowAiDraftWrites: true, AllowAiDiskSave: true));
             var (opened, _, _) = session.OpenFile(docPath, initialRevision: 42);
             TestAssert.True(opened is not null, "Opened fixture for loopback server.");
 

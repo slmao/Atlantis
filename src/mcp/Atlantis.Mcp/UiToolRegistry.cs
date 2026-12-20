@@ -51,11 +51,12 @@ internal sealed class LocalDirectoryUiMcpBackend : IUiMcpBackend
     private readonly UiAuthoringClient _client;
     private readonly object _gate = new();
 
-    public LocalDirectoryUiMcpBackend(string uiDir)
+    public LocalDirectoryUiMcpBackend(string uiDir, UiSessionPolicy? policy = null)
     {
         if (!Directory.Exists(uiDir))
             throw new DirectoryNotFoundException($"UI directory not found: {uiDir}");
 
+        _session.Policy = policy ?? new UiSessionPolicy();
         string resolvedUiDir = UiProjectDiscovery.TryFindCatalogDirectory(uiDir) ?? uiDir;
         var (cat, _) = UiProjectCatalog.LoadFromDirectory(resolvedUiDir);
         if (cat is not null) _session.AttachProjectCatalog(cat);

@@ -27,12 +27,13 @@ internal static class M7ProductionStabilityTests
         TestP107UnifiedWheelTouchKeyboardVirtualList();
         TestP108BadBindingsRejectedAcrossSessionAndPackager(repoRoot, cliDll);
         TestP201SessionIdempotencyAndCliFileDigestCas(cliDll);
+        UiM71HardeningTests.Run(repoRoot, cliDll);
         Console.WriteLine("PASS ui-m7-stability");
     }
 
     private static void TestP002SubscriberFaultDoesNotCorruptReceipt()
     {
-        var session = new UiAuthoringSession();
+        var session = new UiAuthoringSession(policy: new UiSessionPolicy(AllowAiDraftWrites: true, AllowAiDiskSave: true));
         session.NewDocument("p002-doc");
         using var server = new UiAuthoringServer(session);
         int notified = 0;
@@ -60,7 +61,7 @@ internal static class M7ProductionStabilityTests
 
     private static void TestP003MissingComponentRefusedEverywhere()
     {
-        var session = new UiAuthoringSession();
+        var session = new UiAuthoringSession(policy: new UiSessionPolicy(AllowAiDraftWrites: true, AllowAiDiskSave: true));
         session.NewDocument("p003-doc");
         var badReq = new UiCommitRequest("p003-doc", 1, "bad-comp-1", new[]
         {
@@ -84,7 +85,7 @@ internal static class M7ProductionStabilityTests
 
     private static void TestP102LocksUndoRedoAndDefaultPreviewGrant()
     {
-        var session = new UiAuthoringSession();
+        var session = new UiAuthoringSession(policy: new UiSessionPolicy(AllowAiDraftWrites: true, AllowAiDiskSave: true));
         session.OpenJson("""
         {
           "schema": "atlantis.ui/1",
@@ -191,7 +192,7 @@ internal static class M7ProductionStabilityTests
         var (raceCat, catDiags) = UiProjectCatalog.LoadFromDirectory(raceUiDir);
         TestAssert.True(raceCat is not null && !catDiags.Any(d => d.Severity == UiDiagnosticSeverity.Error), "P1-03: TimedRacing catalog loaded cleanly");
 
-        var session = new UiAuthoringSession();
+        var session = new UiAuthoringSession(policy: new UiSessionPolicy(AllowAiDraftWrites: true, AllowAiDiskSave: true));
         session.AttachProjectCatalog(raceCat!);
         session.OpenJson("""
         {
@@ -360,7 +361,7 @@ internal static class M7ProductionStabilityTests
     private static void TestP201SessionIdempotencyAndCliFileDigestCas(string? cliDll)
     {
         // 1. Persistent session: retry Redo & ValidateAndRepair with same requestId returns cached receipt (not StaleRevision); altered payload -> RequestIdConflict!
-        var session = new UiAuthoringSession();
+        var session = new UiAuthoringSession(policy: new UiSessionPolicy(AllowAiDraftWrites: true, AllowAiDiskSave: true));
         session.OpenJson("""
         {
           "schema": "atlantis.ui/1", "id": "p201-doc",

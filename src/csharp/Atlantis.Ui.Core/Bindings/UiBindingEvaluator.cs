@@ -9,7 +9,7 @@ namespace Atlantis.Ui.Core.Bindings;
 // Compiled zero-allocation-steady-state binding evaluator bridging UiDataContext to UiRuntimeNode overrides.
 public sealed class UiBindingEvaluator
 {
-    private enum BindingTargetKind : byte { Text, Number, Visible, VisibleNot, ControllerPage }
+    private enum BindingTargetKind : byte { Text, Number, Opacity, Visible, VisibleNot, Disabled, DisabledNot, ControllerPage }
 
     private struct CompiledBinding
     {
@@ -63,7 +63,7 @@ public sealed class UiBindingEvaluator
         }
     }
 
-    public void Evaluate(UiDataContext data, UiControllerState controllers, Func<string, UiRuntimeNode?> findNode, ref bool layoutDirty, ref bool visualDirty)
+    public void Evaluate(UiDataContext data, UiControllerState controllers, Func<string, UiRuntimeNode?> findNode, ref bool layoutDirty, ref bool visualDirty, Action<string, bool>? setDisabled = null)
     {
         for (int i = 0; i < _bindings.Count; ++i)
         {
@@ -88,6 +88,16 @@ public sealed class UiBindingEvaluator
                     }
                     break;
                 }
+                case BindingTargetKind.Opacity:
+                {
+                    float op = hasVal ? Math.Clamp((float)data.GetFloat(b.PortId), 0f, 1f) : 1f;
+                    if (!b.Node.RuntimeOpacityOverride.HasValue || MathF.Abs(b.Node.RuntimeOpacityOverride.Value - op) > 1e-4f)
+                    {
+                        b.Node.RuntimeOpacityOverride = op;
+                        visualDirty = true;
+                    }
+                    break;
+                }
                 case BindingTargetKind.Visible or BindingTargetKind.VisibleNot:
                 {
                     bool raw = hasVal && data.GetBool(b.PortId);
@@ -96,6 +106,23 @@ public sealed class UiBindingEvaluator
                     {
                         b.Node.RuntimeVisibleOverride = vis;
                         layoutDirty = true;
+                    }
+                    break;
+                }
+                case BindingTargetKind.Disabled or BindingTargetKind.DisabledNot:
+                {
+                    bool raw = hasVal && data.GetBool(b.PortId);
+                    bool dis = b.TargetKind == BindingTargetKind.Disabled ? raw : !raw;
+                    if (setDisabled is not null)
+                    {
+                        if (b.Node.RuntimeDisabledOverride != dis)
+                            setDisabled(b.Node.Id, dis);
+                    }
+                    else if (b.Node.RuntimeDisabledOverride != dis)
+                    {
+                        b.Node.RuntimeDisabledOverride = dis;
+                        b.Node.IsDisabled = dis;
+                        visualDirty = true;
                     }
                     break;
                 }
@@ -181,22 +208,40 @@ public sealed class UiBindingEvaluator
                 diagnostics.Add(UiDiagnostic.Warning(UiErrorCode.UnknownPort, $"Data port '{portName}' is not declared in ui_catalog.json.", nodeId: node.Id, property: targetPort));
             }
 
-            UiPropKind kind = catalogPort?.Kind ?? InferKind(targetPort, node.Source.Type);
+            string widgetType = node.Source.Type ?? "Panel";
+            if (!UiBindableProperties.TryResolve(widgetType, targetPort, out _, out UiBindingApplyMode applyMode))
+            {
+                diagnostics.Add(UiDiagnostic.Error(UiErrorCode.UnknownProperty, $"Unsupported binding target '{targetPort}' on '{widgetType}' node '{node.Id}'.", nodeId: node.Id, property: targetPort));
+                continue;
+            }
+
+            UiPropKind kind = catalogPort?.Kind ?? InferKind(targetPort, widgetType);
             UiPortId pid = data.RegisterPort(portName, kind);
 
             BindingTargetKind targetKind;
             string? ctrlName = null;
-            if (string.Equals(targetPort, "visibleWhen", StringComparison.Ordinal) || string.Equals(targetPort, "visible", StringComparison.Ordinal))
-                targetKind = negate ? BindingTargetKind.VisibleNot : BindingTargetKind.Visible;
-            else if (targetPort.StartsWith("controller.", StringComparison.Ordinal))
+            switch (applyMode)
             {
-                targetKind = BindingTargetKind.ControllerPage;
-                ctrlName = targetPort.Substring("controller.".Length);
+                case UiBindingApplyMode.Visible:
+                    targetKind = negate ? BindingTargetKind.VisibleNot : BindingTargetKind.Visible;
+                    break;
+                case UiBindingApplyMode.Disabled:
+                    targetKind = negate ? BindingTargetKind.DisabledNot : BindingTargetKind.Disabled;
+                    break;
+                case UiBindingApplyMode.ControllerPage:
+                    targetKind = BindingTargetKind.ControllerPage;
+                    ctrlName = targetPort.Substring("controller.".Length);
+                    break;
+                case UiBindingApplyMode.ProgressValue:
+                    targetKind = BindingTargetKind.Number;
+                    break;
+                case UiBindingApplyMode.Opacity:
+                    targetKind = BindingTargetKind.Opacity;
+                    break;
+                default:
+                    targetKind = BindingTargetKind.Text;
+                    break;
             }
-            else if (string.Equals(targetPort, "value", StringComparison.Ordinal) && string.Equals(node.Source.Type, "ProgressBar", StringComparison.Ordinal))
-                targetKind = BindingTargetKind.Number;
-            else
-                targetKind = BindingTargetKind.Text;
 
             _bindings.Add(new CompiledBinding
             {
@@ -214,7 +259,7 @@ public sealed class UiBindingEvaluator
     }
 
     private static UiPropKind InferKind(string targetPort, string? widgetType) =>
-        targetPort is "visibleWhen" or "visible" ? UiPropKind.Bool :
-        targetPort is "value" or "seconds" && widgetType == "ProgressBar" ? UiPropKind.Double :
+        targetPort is "visibleWhen" or "visible" or "disabled" ? UiPropKind.Bool :
+        targetPort == "opacity" || (targetPort is "value" or "seconds" && widgetType == "ProgressBar") ? UiPropKind.Double :
         UiPropKind.String;
 }

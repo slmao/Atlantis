@@ -1,10 +1,23 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Text;
+using System.Text.Json;
 using Atlantis.Ui.Core.Controllers;
 using Atlantis.Ui.Core.Themes;
 
 namespace Atlantis.Ui.Core.Components;
+
+public sealed record UiExpandedPartTarget(
+    UiNode InstanceNode,
+    UiComponentDefinition Component,
+    string PartId,
+    UiNode TemplatePart,
+    UiNode? ExpandedParent,
+    IReadOnlyDictionary<string, UiPropValue> EffectiveProps,
+    IReadOnlySet<string> OverriddenProps,
+    IReadOnlySet<string>? AllowedOverrideProps);
 
 public sealed record UiResolvedDocument(
     UiDocument Resolved,
@@ -60,6 +73,128 @@ public static class UiComponentResolver
         };
         foreach (UiControllerDefinition c in controllers) resolvedDoc.Controllers.Add(c);
         return new UiResolvedDocument(resolvedDoc, controllers, provenance, diagnostics);
+    }
+
+    // Resolves an expanded runtime part ID ("<instanceId>/<partId>") back to its authored instance and template part (Spec 0252 R3).
+    public static bool TryResolveExpandedPart(
+        UiDocument source,
+        UiComponentRegistry? components,
+        string? expandedNodeId,
+        out UiExpandedPartTarget? target)
+    {
+        target = null;
+        if (components is null || string.IsNullOrEmpty(expandedNodeId)) return false;
+        int slash = expandedNodeId.IndexOf('/');
+        if (slash <= 0 || slash >= expandedNodeId.Length - 1) return false;
+
+        string instanceId = expandedNodeId.Substring(0, slash);
+        string partId = expandedNodeId.Substring(slash + 1);
+        UiNode? inst = source.Root.FindNode(instanceId);
+        if (inst is null || !inst.IsComponentInstance || inst.Component is null) return false;
+        if (!components.TryGet(inst.Component.Specifier, out UiComponentDefinition? def) || def is null) return false;
+
+        UiNode? templatePart = string.Equals(partId, def.Root.Id, StringComparison.Ordinal)
+            ? def.Root
+            : def.Root.FindNode(partId);
+        if (templatePart is null) return false;
+
+        UiNode? templateParent = null;
+        if (!ReferenceEquals(templatePart, def.Root))
+            def.Root.TryFindParent(partId, out templateParent, out _, out _);
+
+        var effective = new Dictionary<string, UiPropValue>(StringComparer.Ordinal);
+        foreach (var kv in templatePart.Props) effective[kv.Key] = kv.Value.DeepClone();
+        var overridden = new HashSet<string>(StringComparer.Ordinal);
+        if (inst.Overrides.TryGetValue(partId, out Dictionary<string, UiPropValue>? ovMap))
+        {
+            foreach (var kv in ovMap)
+            {
+                effective[kv.Key] = kv.Value.DeepClone();
+                overridden.Add(kv.Key);
+            }
+        }
+
+        IReadOnlySet<string>? allowed = def.Parts.TryGetValue(partId, out UiComponentPartSchema? partSchema) && partSchema.ExposedProps.Count > 0
+            ? partSchema.ExposedProps
+            : null;
+        target = new UiExpandedPartTarget(inst, def, partId, templatePart, templateParent, effective, overridden, allowed);
+        return true;
+    }
+
+    // Serializes a UiComponentDefinition to canonical atlantis.ui_component/1 UTF-8 JSON (Spec 0252 R4).
+    public static string SerializeComponent(UiComponentDefinition def)
+    {
+        using var ms = new MemoryStream();
+        using (var w = new Utf8JsonWriter(ms, new JsonWriterOptions { Indented = true }))
+        {
+            w.WriteStartObject();
+            w.WriteString("schema", UiComponentDefinition.CurrentSchema);
+            w.WriteString("id", def.Id);
+            w.WriteString("version", def.Version);
+
+            if (def.Parts.Count > 0)
+            {
+                w.WritePropertyName("parts");
+                w.WriteStartObject();
+                foreach (var kv in def.Parts.OrderBy(static k => k.Key, StringComparer.Ordinal))
+                {
+                    w.WritePropertyName(kv.Key);
+                    w.WriteStartObject();
+                    w.WriteString("widgetType", kv.Value.WidgetType);
+                    if (kv.Value.ExposedProps.Count > 0)
+                    {
+                        w.WritePropertyName("exposedProps");
+                        w.WriteStartArray();
+                        foreach (string ep in kv.Value.ExposedProps.OrderBy(static x => x, StringComparer.Ordinal)) w.WriteStringValue(ep);
+                        w.WriteEndArray();
+                    }
+                    w.WriteEndObject();
+                }
+                w.WriteEndObject();
+            }
+
+            if (def.Slots.Count > 0)
+            {
+                w.WritePropertyName("slots");
+                w.WriteStartObject();
+                foreach (var kv in def.Slots.OrderBy(static k => k.Key, StringComparer.Ordinal))
+                {
+                    w.WritePropertyName(kv.Key);
+                    w.WriteStartObject();
+                    if (kv.Value.MaxCount < int.MaxValue) w.WriteNumber("maxCount", kv.Value.MaxCount);
+                    if (kv.Value.AllowedTypes is { Count: > 0 })
+                    {
+                        w.WritePropertyName("allowedTypes");
+                        w.WriteStartArray();
+                        foreach (string at in kv.Value.AllowedTypes) w.WriteStringValue(at);
+                        w.WriteEndArray();
+                    }
+                    w.WriteEndObject();
+                }
+                w.WriteEndObject();
+            }
+
+            if (def.RequiredBindings.Count > 0)
+            {
+                w.WritePropertyName("requiredBindings");
+                w.WriteStartArray();
+                foreach (string rb in def.RequiredBindings.OrderBy(static x => x, StringComparer.Ordinal)) w.WriteStringValue(rb);
+                w.WriteEndArray();
+            }
+
+            if (def.Events.Count > 0)
+            {
+                w.WritePropertyName("events");
+                w.WriteStartArray();
+                foreach (string ev in def.Events.OrderBy(static x => x, StringComparer.Ordinal)) w.WriteStringValue(ev);
+                w.WriteEndArray();
+            }
+
+            w.WritePropertyName("root");
+            UiDocumentCodec.WriteNode(w, def.Root);
+            w.WriteEndObject();
+        }
+        return Encoding.UTF8.GetString(ms.ToArray()) + "\n";
     }
 
     private static UiNode ExpandNode(

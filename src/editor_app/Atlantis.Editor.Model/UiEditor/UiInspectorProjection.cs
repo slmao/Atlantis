@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Atlantis.Ui.Authoring;
 using Atlantis.Ui.Core;
+using Atlantis.Ui.Core.Components;
 
 namespace Atlantis.Editor.Model.UiEditor;
 
@@ -16,7 +17,8 @@ public sealed record UiHierarchyItem(
     bool IsLocked,
     bool HasDiagnostics,
     int ChildIndex,
-    int SiblingCount);
+    int SiblingCount,
+    bool IsComponentPart = false);
 
 public sealed record UiInspectorFieldRow(
     string Name,
@@ -37,22 +39,25 @@ public sealed record UiInspectorSnapshot(
     IReadOnlySet<UiLockScope> ActiveLocks,
     IReadOnlyList<UiInspectorFieldRow> Properties,
     IReadOnlyDictionary<string, string> Bindings,
-    IReadOnlyDictionary<string, string> Events);
+    IReadOnlyDictionary<string, string> Events,
+    string? TargetInstanceId = null,
+    string? TargetPartId = null);
 
-// Pure headless projections of hierarchy rows and schema-driven inspector fields.
+// Pure headless projections of hierarchy rows and schema-driven inspector fields (supporting expanded component parts per Spec 0252 R3).
 public static class UiInspectorProjection
 {
     public static IReadOnlyList<UiHierarchyItem> BuildHierarchy(
         UiDocument document,
         UiLockSet locks,
-        IReadOnlyList<UiDiagnostic> diagnostics)
+        IReadOnlyList<UiDiagnostic> diagnostics,
+        UiComponentRegistry? components = null)
     {
         var diagNodes = new HashSet<string>(StringComparer.Ordinal);
         foreach (UiDiagnostic d in diagnostics)
             if (!string.IsNullOrEmpty(d.NodeId)) diagNodes.Add(d.NodeId);
 
         var rows = new List<UiHierarchyItem>();
-        AppendNode(document, document.Root, locks, diagNodes, 0, null, 0, 1, rows);
+        AppendNode(document, document.Root, locks, diagNodes, components, 0, null, 0, 1, rows);
         return rows;
     }
 
@@ -60,11 +65,13 @@ public static class UiInspectorProjection
         UiDocument document,
         UiLockSet locks,
         UiWidgetCatalog catalog,
-        string? nodeId)
+        string? nodeId,
+        UiComponentRegistry? components = null)
     {
         if (string.IsNullOrEmpty(nodeId)) return null;
         UiNode? node = document.Root.FindNode(nodeId);
-        if (node is null) return null;
+        if (node is null)
+            return BuildExpandedPartInspector(document, locks, catalog, components, nodeId);
 
         UiNode? parent = FindParent(document.Root, nodeId);
         var fields = new List<UiInspectorFieldRow>();
@@ -120,8 +127,64 @@ public static class UiInspectorProjection
             events);
     }
 
+    private static UiInspectorSnapshot? BuildExpandedPartInspector(
+        UiDocument document,
+        UiLockSet locks,
+        UiWidgetCatalog catalog,
+        UiComponentRegistry? components,
+        string expandedNodeId)
+    {
+        if (!UiComponentResolver.TryResolveExpandedPart(document, components, expandedNodeId, out UiExpandedPartTarget? part) || part is null)
+            return null;
+
+        var fields = new List<UiInspectorFieldRow>();
+        string widgetType = part.TemplatePart.Type ?? "Panel";
+        if (catalog.TryGetWidget(widgetType, out UiWidgetSchema? schema) && schema is not null)
+        {
+            foreach (string propName in schema.Properties.Keys.OrderBy(static k => k, StringComparer.Ordinal))
+            {
+                UiPropSchema ps = schema.Properties[propName];
+                bool isLocal = part.OverriddenProps.Contains(propName);
+                UiPropValue effective = part.EffectiveProps.TryGetValue(propName, out UiPropValue? effVal) && effVal is not null
+                    ? effVal
+                    : (ps.DefaultValue ?? DefaultForKind(ps.Kind));
+                bool controlled = part.ExpandedParent is not null && catalog.IsLayoutControlledByParent(part.ExpandedParent, propName);
+                string? owner = controlled ? $"{part.ExpandedParent!.Type} ({part.InstanceNode.Id}/{part.ExpandedParent.Id})" : null;
+                bool isLocked = locks.IsLockedForProperty(document, part.InstanceNode.Id, propName, out _, part.PartId);
+
+                fields.Add(new UiInspectorFieldRow(
+                    propName, ps.Kind, effective, ps.DefaultValue, isLocal, controlled, owner, isLocked, ps.Min, ps.Max, ps.AllowedEnums));
+            }
+        }
+
+        string prefix = part.PartId + ".";
+        var bindings = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var kv in part.InstanceNode.Bindings)
+            if (kv.Key.StartsWith(prefix, StringComparison.Ordinal))
+                bindings[kv.Key.Substring(prefix.Length)] = kv.Value;
+
+        var events = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var kv in part.InstanceNode.Events)
+            if (kv.Key.StartsWith(prefix, StringComparison.Ordinal))
+                events[kv.Key.Substring(prefix.Length)] = kv.Value.Action;
+
+        var activeLocks = new HashSet<UiLockScope>();
+        foreach (UiLockScope scope in new[] { UiLockScope.Position, UiLockScope.Content, UiLockScope.Style, UiLockScope.Subtree })
+            if (locks.HasLock(expandedNodeId, scope)) activeLocks.Add(scope);
+
+        return new UiInspectorSnapshot(
+            expandedNodeId,
+            $"{widgetType} (part)",
+            activeLocks,
+            fields,
+            bindings,
+            events,
+            part.InstanceNode.Id,
+            part.PartId);
+    }
+
     private static void AppendNode(
-        UiDocument doc, UiNode node, UiLockSet locks, HashSet<string> diagNodes,
+        UiDocument doc, UiNode node, UiLockSet locks, HashSet<string> diagNodes, UiComponentRegistry? components,
         int depth, string? slotName, int index, int count, List<UiHierarchyItem> rows)
     {
         bool hidden = node.Props.TryGetValue("visible", out UiPropValue? v) && v is not null && v.Kind == UiPropKind.Bool && !v.AsBool();
@@ -133,14 +196,43 @@ public static class UiInspectorProjection
         string label = slotName is null ? $"{node.Id} ({typeOrComp})" : $"[{slotName}] {node.Id} ({typeOrComp})";
         rows.Add(new UiHierarchyItem(node.Id, label, typeOrComp, depth, slotName, hidden, locked, diagNodes.Contains(node.Id), index, count));
 
+        // Project declared exposed parts under component instances so designers can select/edit them from Hierarchy too (Spec 0252 R3).
+        if (node.IsComponentInstance && node.Component is not null && components is not null &&
+            components.TryGet(node.Component.Specifier, out UiComponentDefinition? def) && def is not null && def.Parts.Count > 0)
+        {
+            var partKeys = def.Parts.Keys.OrderBy(static k => k, StringComparer.Ordinal).ToList();
+            for (int pi = 0; pi < partKeys.Count; ++pi)
+            {
+                string partId = partKeys[pi];
+                string fullPartId = $"{node.Id}/{partId}";
+                UiComponentPartSchema ps = def.Parts[partId];
+                bool partLocked = locks.IsLockedForProperty(doc, node.Id, "inset", out _, partId) ||
+                                  locks.HasLock(fullPartId, UiLockScope.Content) ||
+                                  locks.HasLock(fullPartId, UiLockScope.Style) ||
+                                  locks.HasLock(fullPartId, UiLockScope.Subtree);
+                rows.Add(new UiHierarchyItem(
+                    fullPartId,
+                    $"↳ {partId} ({ps.WidgetType})",
+                    ps.WidgetType,
+                    depth + 1,
+                    "part",
+                    false,
+                    partLocked,
+                    diagNodes.Contains(fullPartId),
+                    pi,
+                    partKeys.Count,
+                    IsComponentPart: true));
+            }
+        }
+
         for (int i = 0; i < node.Children.Count; ++i)
-            AppendNode(doc, node.Children[i], locks, diagNodes, depth + 1, null, i, node.Children.Count, rows);
+            AppendNode(doc, node.Children[i], locks, diagNodes, components, depth + 1, null, i, node.Children.Count, rows);
 
         foreach (string sName in node.Slots.Keys.OrderBy(static k => k, StringComparer.Ordinal))
         {
             List<UiNode> list = node.Slots[sName];
             for (int i = 0; i < list.Count; ++i)
-                AppendNode(doc, list[i], locks, diagNodes, depth + 1, sName, i, list.Count, rows);
+                AppendNode(doc, list[i], locks, diagNodes, components, depth + 1, sName, i, list.Count, rows);
         }
     }
 
