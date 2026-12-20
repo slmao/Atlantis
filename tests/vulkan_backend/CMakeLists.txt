@@ -92,6 +92,7 @@ add_executable(atlantis_vulkan_backend_gpu_tests
   skinning_gpu_tests.cpp
   compute_pipeline_gpu_tests.cpp
   roma_world_probe_gpu_tests.cpp
+  screen_probe_hybrid_gpu_tests.cpp
 )
 
 target_include_directories(atlantis_vulkan_backend_gpu_tests
@@ -245,7 +246,8 @@ atlantis_add_slang_compute_shader(
 )
 add_dependencies(atlantis_vulkan_backend_gpu_tests compute_frag_ssbo_read_shaders compute_sample_images_shaders
   hdr_linear_readback_shaders diffuse_gi_roma_rotate_shaders diffuse_gi_world_probe_update_shaders
-  deferred_world_probe_compose_shaders deferred_world_probe_compose_ao_shaders)
+  diffuse_gi_screen_probe_update_shaders deferred_world_probe_compose_shaders deferred_world_probe_compose_ao_shaders
+  deferred_hybrid_probe_compose_shaders deferred_hybrid_probe_compose_ao_shaders)
 
 target_compile_definitions(atlantis_vulkan_backend_gpu_tests PRIVATE
   ATLANTIS_THREE_COLOR_SHADER_DIR="${CMAKE_BINARY_DIR}/shaders/three_color_fixture"

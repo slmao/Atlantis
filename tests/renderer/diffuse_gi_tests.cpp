@@ -21,13 +21,23 @@ TEST_CASE("Spec 0260 R1/R5: DiffuseGiMode defaults, GPU struct layouts, and 26 M
   CHECK(cornell128.bomBytes() == 262144U);          // 0.250 MiB
   CHECK(cornell128.romaBytes() == 4194304U);        // 4.000 MiB
   CHECK(cornell128.probeBufferBytes() == 766656U);  // 0.731 MiB single, 1.462 MiB double
-  CHECK(cornell128.surfaceAtlasBytes() == 139264U); // 0.133 MiB
+  CHECK(cornell128.surfaceAtlasBytes() == 262144U);  // 0.250 MiB (up to 32 faces @ 32x32)
 
   const std::uint64_t est1080p = estimateProbeWorldBudgetBytes({1920, 1080}, cornell128);
   CHECK(est1080p < kDeferredGiBudget);  // Must fit comfortably inside 26 MiB ceiling.
 
+  // Spec 0263 R1/R2: Screen Probe anchor/params sizes and ProbeHybrid 1080p budget (< 26 MiB).
+  static_assert(sizeof(ScreenProbeAnchorGpu) == 48);
+  static_assert(sizeof(ScreenProbeParamsGpu) == 224);
+  const std::uint64_t estHybrid1080p = estimateProbeWorldBudgetBytes({1920, 1080}, cornell128, true);
+  CHECK(estHybrid1080p - est1080p == 2ULL * 120ULL * 68ULL * 48ULL + 224ULL);
+  CHECK(estHybrid1080p < kDeferredGiBudget);
+
   RenderPipelineShaderSet shaders{};
   shaders.computeArtifacts.emplace("diffuse_gi/roma_rotate", "diffuse_gi/diffuse_gi_roma_rotate.comp.spv");
+  shaders.computeArtifacts.emplace("diffuse_gi/screen_probe_update",
+                                   "diffuse_gi/diffuse_gi_screen_probe_update.comp.spv");
   REQUIRE(shaders.findComputeArtifact("diffuse_gi/roma_rotate") != nullptr);
+  REQUIRE(shaders.findComputeArtifact("diffuse_gi/screen_probe_update") != nullptr);
   CHECK(shaders.findComputeArtifact("missing") == nullptr);
 }

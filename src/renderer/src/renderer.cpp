@@ -1680,11 +1680,20 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     ATLANTIS_CHECK_MSG(opaqueProbe->diffuseGi == nullptr, "Deferred SSGI and ProbeWorld GI are mutually exclusive");
     const auto& pw = *opaqueProbe->probeWorldGi;
     const bool runRotate = pw.romaRotatePipeline != nullptr && pw.rotatePush.axisMask != 0U;
+    const bool runScreen = pw.screenProbeUpdatePipeline != nullptr && pw.screenParamsBuffer != nullptr &&
+                           pw.prevScreenProbeBuffer != nullptr && pw.currScreenProbeBuffer != nullptr &&
+                           pw.screenTilesX > 0U && pw.screenTilesY > 0U;
     std::optional<render_graph::ResourceHandle> bomRes;
     if (runRotate) bomRes = builder.declareResource("probe_world_bom");
     const auto romaRes = builder.declareResource("probe_world_roma");
     const auto prevProbeRes = builder.declareResource("probe_world_slots_prev");
     const auto currProbeRes = builder.declareResource("probe_world_slots_curr");
+    std::optional<render_graph::ResourceHandle> prevScreenRes;
+    std::optional<render_graph::ResourceHandle> currScreenRes;
+    if (runScreen) {
+      prevScreenRes = builder.declareResource("screen_probe_anchors_prev");
+      currScreenRes = builder.declareResource("screen_probe_anchors_curr");
+    }
     const auto composeTarget = builder.declareResource("probe_world_composition");
 
     if (runRotate) {
@@ -1718,6 +1727,33 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       cmd.dispatch(pw.probeSlotCount, 1U, 1U);
     });
 
+    if (runScreen) {
+      const auto scrPass = builder.declarePass("screen_probe_update");
+      builder.reads(scrPass, depthResource, rhi::ResourceState::ComputeShaderSampledRead);
+      builder.reads(scrPass, deferredRecords[1], rhi::ResourceState::ComputeShaderSampledRead);
+      builder.reads(scrPass, deferredRecords[2], rhi::ResourceState::ComputeShaderSampledRead);
+      builder.reads(scrPass, romaRes, rhi::ResourceState::ComputeShaderRead);
+      builder.reads(scrPass, *prevScreenRes, rhi::ResourceState::ComputeShaderRead);
+      builder.writes(scrPass, *currScreenRes, rhi::ResourceState::ComputeShaderWrite);
+      builder.setExecute(scrPass, [&, opaqueProbe](rhi::CommandList& cmd) {
+        const auto& input = *opaqueProbe->probeWorldGi;
+        auto& sampler = opaqueProbe->recordSampler;
+        cmd.bindComputePipeline(*input.screenProbeUpdatePipeline);
+        cmd.bindComputeDepthTexture(0, depthTarget, sampler);
+        cmd.bindComputeTexture(1, *opaqueProbe->records[1], sampler);
+        cmd.bindComputeTexture(2, *opaqueProbe->records[2], sampler);
+        cmd.bindComputeStorageBuffer(3, input.paramsBuffer);
+        cmd.bindComputeStorageBuffer(4, *input.screenParamsBuffer);
+        cmd.bindComputeStorageBuffer(5, input.axisBuffer);
+        cmd.bindComputeStorageBuffer(6, input.romaBuffer);
+        cmd.bindComputeStorageBuffer(7, input.surfaceRectBuffer);
+        cmd.bindComputeStorageBuffer(8, input.surfaceAtlasBuffer);
+        cmd.bindComputeStorageBuffer(9, *input.prevScreenProbeBuffer);
+        cmd.bindComputeStorageBuffer(10, *input.currScreenProbeBuffer);
+        cmd.dispatch(input.screenTilesX, input.screenTilesY, 1U);
+      });
+    }
+
     const auto cmpPass = builder.declarePass("world_probe_compose");
     builder.reads(cmpPass, depthResource, rhi::ResourceState::ShaderRead);
     builder.reads(cmpPass, hdrResource, rhi::ResourceState::ShaderRead);
@@ -1726,8 +1762,9 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     builder.reads(cmpPass, deferredRecords[2], rhi::ResourceState::ShaderRead);
     if (deferredGiVisibility) builder.reads(cmpPass, *deferredGiVisibility, rhi::ResourceState::ShaderRead);
     builder.reads(cmpPass, currProbeRes, rhi::ResourceState::FragmentStorageRead);
+    if (runScreen) builder.reads(cmpPass, *currScreenRes, rhi::ResourceState::FragmentStorageRead);
     builder.writes(cmpPass, composeTarget, rhi::ResourceState::ColorAttachmentOutput);
-    builder.setExecute(cmpPass, [&, opaqueProbe, ambientOcclusion, environmentLighting](rhi::CommandList& cmd) {
+    builder.setExecute(cmpPass, [&, opaqueProbe, ambientOcclusion, environmentLighting, runScreen](rhi::CommandList& cmd) {
       const auto& input = *opaqueProbe->probeWorldGi;
       auto& sampler = opaqueProbe->recordSampler;
       cmd.bindPipeline(input.compositionPipeline);
@@ -1748,12 +1785,16 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
       }
       cmd.bindFragmentStorageBuffer(rhi::kFragmentStorageBufferBaseBinding, input.paramsBuffer);
       cmd.bindFragmentStorageBuffer(rhi::kFragmentStorageBufferBaseBinding + 1U, input.currProbeBuffer);
+      if (runScreen) {
+        cmd.bindFragmentStorageBuffer(rhi::kFragmentStorageBufferBaseBinding + 2U, *input.screenParamsBuffer);
+        cmd.bindFragmentStorageBuffer(rhi::kFragmentStorageBufferBaseBinding + 3U, *input.currScreenProbeBuffer);
+      }
       cmd.pushConstant(&input.composePush, sizeof(input.composePush));
       cmd.drawIndexed(3);
     });
     postResource = composeTarget;
     postColor = &pw.composition;
-    bloomResourceBase += runRotate ? 5U : 4U;
+    bloomResourceBase += 4U + (runRotate ? 1U : 0U) + (runScreen ? 2U : 0U);
   } else if (opaqueProbe && opaqueProbe->diffuseGi) {
     const auto& gi = *opaqueProbe->diffuseGi;
     const auto traceTarget = builder.declareResource("deferred_ssgi_half_radiance");
@@ -2195,6 +2236,18 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
                         .incomingState = pw.currProbeIncoming,
                         .finalState = rhi::ResourceState::ComputeShaderRead,
                         .buffer = &pw.currProbeBuffer});
+    if (pw.screenProbeUpdatePipeline != nullptr && pw.screenParamsBuffer != nullptr &&
+        pw.prevScreenProbeBuffer != nullptr && pw.currScreenProbeBuffer != nullptr &&
+        pw.screenTilesX > 0U && pw.screenTilesY > 0U) {
+      bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                          .incomingState = pw.prevScreenIncoming,
+                          .finalState = std::nullopt,
+                          .buffer = pw.prevScreenProbeBuffer});
+      bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
+                          .incomingState = pw.currScreenIncoming,
+                          .finalState = rhi::ResourceState::ComputeShaderRead,
+                          .buffer = pw.currScreenProbeBuffer});
+    }
     bindings.push_back({.resource = compileResult.value().resourceAt(idx++),
                         .hdrColorTarget = &pw.composition,
                         .finalState = std::nullopt});

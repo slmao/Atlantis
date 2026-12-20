@@ -1331,7 +1331,7 @@ if(WIN32)
     ID deferred/world_probe_compose NAME deferred_world_probe_compose SUBDIR diffuse_gi
     SOURCE "${_diffuse_gi_src}/world_probe_compose.frag.slang"
     VERTEX_ID ambient_occlusion/ao
-    DEFINES WORLD_PROBE_AO=0 ATLANTIS_SCREEN_AO_STRENGTH=1.0
+    DEFINES WORLD_PROBE_AO=0 WORLD_PROBE_HYBRID=0 ATLANTIS_SCREEN_AO_STRENGTH=1.0
     UNIFORM_STAGES fragment SAMPLER_COUNT 6 FRAGMENT_PUSH_BYTES 48 FRAGMENT_STORAGE_BUFFER_COUNT 2
     SOURCE_DEPENDENCY ${_world_probe_compose_deps}
     GROUPS windows_deferred runtime
@@ -1340,8 +1340,39 @@ if(WIN32)
     ID deferred/world_probe_compose_ao NAME deferred_world_probe_compose_ao SUBDIR diffuse_gi
     SOURCE "${_diffuse_gi_src}/world_probe_compose.frag.slang"
     VERTEX_ID ambient_occlusion/ao
-    DEFINES WORLD_PROBE_AO=1 ATLANTIS_SCREEN_AO_STRENGTH=1.0
+    DEFINES WORLD_PROBE_AO=1 WORLD_PROBE_HYBRID=0 ATLANTIS_SCREEN_AO_STRENGTH=1.0
     UNIFORM_STAGES fragment SAMPLER_COUNT 7 FRAGMENT_PUSH_BYTES 48 FRAGMENT_STORAGE_BUFFER_COUNT 2
+    SOURCE_DEPENDENCY ${_world_probe_compose_deps}
+    GROUPS windows_deferred runtime
+  )
+  # Spec 0263 / ADR 0300: Screen Probe tile update + Hybrid Deferred composition variants.
+  atlantis_declare_compute_shader(
+    ID "diffuse_gi/screen_probe_update" NAME "diffuse_gi_screen_probe_update"
+    SUBDIR diffuse_gi
+    SOURCE "${_diffuse_gi_src}/screen_probe_update.comp.slang"
+    COMPUTE_BINDINGS "0:sampler,1:sampler,2:sampler,3:ro_ssbo,4:ro_ssbo,5:ro_ssbo,6:ro_ssbo,7:ro_ssbo,8:ro_ssbo,9:ro_ssbo,10:rw_ssbo"
+    SOURCE_DEPENDENCY
+      "${_diffuse_gi_src}/roma_common.slang"
+      "${_diffuse_gi_src}/roma_trace.slang"
+      "${_diffuse_gi_src}/surface_radiance_cornell.slang"
+      "${_deferred_src}/records.slang"
+    GROUPS windows_compute runtime
+  )
+  atlantis_declare_fragment_variant(
+    ID deferred/hybrid_probe_compose NAME deferred_hybrid_probe_compose SUBDIR diffuse_gi
+    SOURCE "${_diffuse_gi_src}/world_probe_compose.frag.slang"
+    VERTEX_ID ambient_occlusion/ao
+    DEFINES WORLD_PROBE_AO=0 WORLD_PROBE_HYBRID=1 ATLANTIS_SCREEN_AO_STRENGTH=1.0
+    UNIFORM_STAGES fragment SAMPLER_COUNT 6 FRAGMENT_PUSH_BYTES 48 FRAGMENT_STORAGE_BUFFER_COUNT 4
+    SOURCE_DEPENDENCY ${_world_probe_compose_deps}
+    GROUPS windows_deferred runtime
+  )
+  atlantis_declare_fragment_variant(
+    ID deferred/hybrid_probe_compose_ao NAME deferred_hybrid_probe_compose_ao SUBDIR diffuse_gi
+    SOURCE "${_diffuse_gi_src}/world_probe_compose.frag.slang"
+    VERTEX_ID ambient_occlusion/ao
+    DEFINES WORLD_PROBE_AO=1 WORLD_PROBE_HYBRID=1 ATLANTIS_SCREEN_AO_STRENGTH=1.0
+    UNIFORM_STAGES fragment SAMPLER_COUNT 7 FRAGMENT_PUSH_BYTES 48 FRAGMENT_STORAGE_BUFFER_COUNT 4
     SOURCE_DEPENDENCY ${_world_probe_compose_deps}
     GROUPS windows_deferred runtime
   )
