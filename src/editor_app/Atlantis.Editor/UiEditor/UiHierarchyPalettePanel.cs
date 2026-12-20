@@ -21,6 +21,7 @@ public sealed class UiHierarchyPalettePanel : Border
     {
         "Panel", "Stack", "Text", "Button", "Image", "ProgressBar", "ScrollView",
         "Toggle", "Slider", "Dropdown", "InputField", "List", "Grid",
+        "Window", "Popup", "Modal", "Tooltip",
     };
 
     private readonly UiEditorWorkspaceModel _workspace;

@@ -1589,15 +1589,43 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
         return copy;
     }
 
-    private static UiRuntimeNode? HitTestEditable(UiRuntimeNode node, float cx, float cy)
+    private static UiRuntimeNode? HitTestEditable(UiRuntimeNode root, float cx, float cy)
     {
-        if (!node.IsVisible) return null;
-        for (int i = node.Children.Count - 1; i >= 0; --i)
+        // Match visual z-layer order when picking nodes in Edit mode (while still allowing Tooltip selection for authoring).
+        var order = new List<UiRuntimeNode>(64);
+        var overlays = new List<UiRuntimeNode>(8);
+        CollectEditOverlays(root, root, overlays);
+        overlays.Sort(static (a, b) =>
         {
-            UiRuntimeNode? childHit = HitTestEditable(node.Children[i], cx, cy);
-            if (childHit is not null) return childHit;
-        }
-        return node.CanvasRect.Contains(cx, cy) ? node : null;
+            int c = (int)a.EffectiveLayer - (int)b.EffectiveLayer;
+            if (c != 0) return c;
+            c = a.EffectiveZIndex.CompareTo(b.EffectiveZIndex);
+            if (c != 0) return c;
+            c = a.OpenSequence.CompareTo(b.OpenSequence);
+            return c != 0 ? c : a.TreeOrder.CompareTo(b.TreeOrder);
+        });
+        CollectEditSubtree(root, allowSelfOverlay: true, order);
+        foreach (UiRuntimeNode ov in overlays)
+            CollectEditSubtree(ov, allowSelfOverlay: true, order);
+
+        for (int i = order.Count - 1; i >= 0; --i)
+            if (order[i].CanvasRect.Contains(cx, cy)) return order[i];
+        return null;
+    }
+
+    private static void CollectEditOverlays(UiRuntimeNode root, UiRuntimeNode node, List<UiRuntimeNode> dest)
+    {
+        if (!node.IsVisible) return;
+        if (node.IsOverlayRoot && !ReferenceEquals(node, root)) dest.Add(node);
+        for (int i = 0; i < node.Children.Count; ++i) CollectEditOverlays(root, node.Children[i], dest);
+    }
+
+    private static void CollectEditSubtree(UiRuntimeNode node, bool allowSelfOverlay, List<UiRuntimeNode> dest)
+    {
+        if (!node.IsVisible) return;
+        if (node.IsOverlayRoot && !allowSelfOverlay) return;
+        dest.Add(node);
+        for (int i = 0; i < node.Children.Count; ++i) CollectEditSubtree(node.Children[i], allowSelfOverlay: false, dest);
     }
 
     private static Dictionary<string, UiPropValue> DefaultInsertProps(string widgetType) => widgetType switch
@@ -1613,6 +1641,10 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
         "InputField" => new() { ["size"] = UiPropValue.FromVec2(260, 36), ["placeholder"] = UiPropValue.FromString("Search...") },
         "List" => new() { ["size"] = UiPropValue.FromVec2(300, 240), ["itemHeight"] = UiPropValue.FromDouble(44), ["gap"] = UiPropValue.FromDouble(4) },
         "Grid" => new() { ["size"] = UiPropValue.FromVec2(420, 320), ["columns"] = UiPropValue.FromInt(4), ["cellSize"] = UiPropValue.FromVec2(92, 92), ["columnGap"] = UiPropValue.FromDouble(8), ["rowGap"] = UiPropValue.FromDouble(8) },
+        "Window" => new() { ["size"] = UiPropValue.FromVec2(420, 300), ["title"] = UiPropValue.FromString("Window"), ["open"] = UiPropValue.FromBool(true), ["closable"] = UiPropValue.FromBool(true) },
+        "Popup" => new() { ["size"] = UiPropValue.FromVec2(260, 160), ["open"] = UiPropValue.FromBool(true), ["placement"] = UiPropValue.FromString("bottomStart") },
+        "Modal" => new() { ["anchor"] = UiPropValue.FromString("center"), ["size"] = UiPropValue.FromVec2(420, 220), ["title"] = UiPropValue.FromString("Confirm"), ["open"] = UiPropValue.FromBool(true), ["dismissOnEscape"] = UiPropValue.FromBool(true) },
+        "Tooltip" => new() { ["size"] = UiPropValue.FromVec2(220, 44), ["text"] = UiPropValue.FromString("Tooltip hint"), ["open"] = UiPropValue.FromBool(true), ["placement"] = UiPropValue.FromString("top") },
         _ => new() { ["size"] = UiPropValue.FromVec2(320, 180) },
     };
 

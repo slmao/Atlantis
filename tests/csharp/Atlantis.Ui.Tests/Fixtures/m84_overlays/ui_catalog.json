@@ -1,0 +1,22 @@
+{
+  "schema": "atlantis.ui_catalog/1",
+  "dataPorts": [
+    { "name": "dialog.confirmOpen", "type": "Bool", "sample": "false" },
+    { "name": "tooltip.text", "type": "String", "sample": "Iron Sword · +5 DMG" }
+  ],
+  "actions": [
+    { "name": "item.selectSword" },
+    { "name": "item.selectShield" },
+    { "name": "item.quickSell" },
+    { "name": "item.openActions" },
+    { "name": "item.compare" },
+    { "name": "item.requestDestroy" },
+    { "name": "dialog.opened" },
+    { "name": "dialog.closed" },
+    { "name": "dialog.cancelled" },
+    { "name": "dialog.confirmYes" },
+    { "name": "dialog.confirmCancel" },
+    { "name": "dialog.finalOk" },
+    { "name": "dialog.finalBack" }
+  ]
+}

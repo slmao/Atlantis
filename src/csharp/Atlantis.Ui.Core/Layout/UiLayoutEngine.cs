@@ -15,6 +15,15 @@ public enum UiDirtyFlags : byte
     All = Layout | Visual | Input,
 }
 
+public enum UiOverlayLayer : byte
+{
+    Base = 0,
+    Window = 1,
+    Popup = 2,
+    Modal = 3,
+    Tooltip = 4,
+}
+
 public enum UiSizeSource : byte
 {
     Fixed = 0,
@@ -64,6 +73,14 @@ public sealed class UiRuntimeNode
     public UiTextLayoutResult TextLayout { get; }
 
     public bool IsVisible { get; internal set; } = true;
+    public bool IsOpen { get; internal set; } = true;
+    public bool IsOverlayRoot { get; internal set; }
+    public bool IsTooltipSubtree { get; internal set; }
+    public UiOverlayLayer EffectiveLayer { get; internal set; } = UiOverlayLayer.Base;
+    public int EffectiveZIndex { get; internal set; }
+    public ulong OpenSequence { get; internal set; }
+    public int TreeOrder { get; internal set; }
+    public UiRect CloseButtonScreenRect { get; internal set; }
     public bool IsInteractable { get; internal set; }
     public bool IsFocusable { get; internal set; }
     public bool IsDisabled { get; internal set; }
@@ -79,6 +96,8 @@ public sealed class UiRuntimeNode
     public IReadOnlyList<UiCollectionItem>? RuntimeItemsOverride { get; internal set; }
     public float? RuntimeOpacityOverride { get; internal set; }
     public bool? RuntimeVisibleOverride { get; internal set; }
+    public bool? RuntimeOpenOverride { get; internal set; }
+    public string? RuntimeAnchorTargetOverride { get; internal set; }
     public bool? RuntimeDisabledOverride { get; internal set; }
     public UiPropValue? RuntimeColorOverride { get; internal set; }
     public UiPropValue? RuntimeBackgroundColorOverride { get; internal set; }
@@ -131,14 +150,36 @@ public sealed class UiRuntimeNode
     }
 
     public string Id => Source.Id;
+    public bool IsOverlayWidget => Source.Type is "Window" or "Popup" or "Modal" or "Tooltip";
+    public bool BlocksBehind => Source.Type is "Modal" or "Popup" || (Source.Type == "Window" && UiLayoutEngine.GetBool(this, "blockBehind", true));
+
+    public bool GetEffectiveOpen() =>
+        !IsOverlayWidget || (RuntimeOpenOverride ?? UiLayoutEngine.GetBool(this, "open", true));
+
+    public string GetEffectiveTitle()
+    {
+        if (RuntimeTextOverride is not null) return RuntimeTextOverride;
+        if (Source.Props.TryGetValue("title", out UiPropValue? t) && t.Kind == UiPropKind.String) return t.AsString();
+        if (Source.Props.TryGetValue("titleKey", out UiPropValue? tk) && tk.Kind == UiPropKind.String) return tk.AsString();
+        return string.Empty;
+    }
+
+    public string GetEffectiveAnchorTarget()
+    {
+        if (RuntimeAnchorTargetOverride is not null) return RuntimeAnchorTargetOverride;
+        if (Source.Props.TryGetValue("anchorTarget", out UiPropValue? at) && at.Kind == UiPropKind.String) return at.AsString();
+        return string.Empty;
+    }
 
     public string GetEffectiveText()
     {
         if (RuntimeTextOverride is not null) return RuntimeTextOverride;
         if (Source.Props.TryGetValue("text", out UiPropValue? t) && t.Kind == UiPropKind.String) return t.AsString();
         if (Source.Props.TryGetValue("label", out UiPropValue? l) && l.Kind == UiPropKind.String) return l.AsString();
+        if (Source.Props.TryGetValue("title", out UiPropValue? tt) && tt.Kind == UiPropKind.String) return tt.AsString();
         if (Source.Props.TryGetValue("textKey", out UiPropValue? tk) && tk.Kind == UiPropKind.String) return tk.AsString();
         if (Source.Props.TryGetValue("labelKey", out UiPropValue? lk) && lk.Kind == UiPropKind.String) return lk.AsString();
+        if (Source.Props.TryGetValue("titleKey", out UiPropValue? ttk) && ttk.Kind == UiPropKind.String) return ttk.AsString();
         return string.Empty;
     }
 
@@ -205,6 +246,32 @@ public static class UiLayoutEngine
     public static bool StretchesVertical(string anchor) =>
         anchor is "stretch" or "stretchLeft" or "stretchRight" or "stretchCenterY";
 
+    public static UiOverlayLayer ParseOverlayLayer(string? layer, string? widgetType)
+    {
+        if (!string.IsNullOrEmpty(layer))
+        {
+            return layer switch
+            {
+                "base" => UiOverlayLayer.Base,
+                "window" => UiOverlayLayer.Window,
+                "popup" => UiOverlayLayer.Popup,
+                "modal" => UiOverlayLayer.Modal,
+                "tooltip" => UiOverlayLayer.Tooltip,
+                _ => DefaultLayerForWidget(widgetType),
+            };
+        }
+        return DefaultLayerForWidget(widgetType);
+    }
+
+    public static UiOverlayLayer DefaultLayerForWidget(string? widgetType) => widgetType switch
+    {
+        "Window" => UiOverlayLayer.Window,
+        "Popup" => UiOverlayLayer.Popup,
+        "Modal" => UiOverlayLayer.Modal,
+        "Tooltip" => UiOverlayLayer.Tooltip,
+        _ => UiOverlayLayer.Base,
+    };
+
     // Shared responsive Grid column calculation used identically by static layout and UiVirtualGrid (Spec 0258 R2).
     public static (int Columns, float EffectiveCellWidth) ComputeEffectiveGridColumns(UiRuntimeNode grid, float containerWidth)
     {
@@ -234,9 +301,26 @@ public static class UiLayoutEngine
     {
         var canvasBounds = new UiRect(0f, 0f, transform.ReferenceWidth, transform.ReferenceHeight);
         var fullScreenClip = new UiRect(0f, 0f, transform.ViewportWidth, transform.ViewportHeight);
-        MeasureRecursive(root, canvasBounds.Width, canvasBounds.Height, parentContentW: false, parentContentH: false, fonts, diagnostics, activeBreakpoints);
-        ArrangeRecursive(root, canvasBounds, fullScreenClip, transform, fonts, diagnostics, activeBreakpoints,
+        int treeOrder = 0;
+        MeasureRecursive(root, canvasBounds.Width, canvasBounds.Height, parentContentW: false, parentContentH: false, parentIsTooltip: false, ref treeOrder, fonts, diagnostics, activeBreakpoints);
+        ArrangeRecursive(root, canvasBounds, fullScreenClip, fullScreenClip, transform, fonts, diagnostics, activeBreakpoints,
             UiSizeSource.Viewport, UiSizeSource.Viewport, false, false, false, false);
+        ResolveAnchoredOverlaysRecursive(root, root, canvasBounds, fullScreenClip, transform, fonts, diagnostics, activeBreakpoints);
+    }
+
+    private static void ClearHiddenSubtree(UiRuntimeNode node, string? activeBreakpoints)
+    {
+        node.IsVisible = false;
+        node.CanvasRect = UiRect.Empty;
+        node.ScreenRect = UiRect.Empty;
+        node.ClipRect = UiRect.Empty;
+        node.CloseButtonScreenRect = UiRect.Empty;
+        node.MeasuredWidth = 0f;
+        node.MeasuredHeight = 0f;
+        node.LayoutInfo = new UiResolvedLayoutInfo(UiSizeSource.Fixed, UiSizeSource.Fixed, false, false, false, false, 0f, 0f, 0f, 0f, 0, false, activeBreakpoints);
+        node.Dirty &= ~UiDirtyFlags.Layout;
+        for (int i = 0; i < node.Children.Count; ++i)
+            ClearHiddenSubtree(node.Children[i], activeBreakpoints);
     }
 
     private static void MeasureRecursive(
@@ -245,22 +329,32 @@ public static class UiLayoutEngine
         float availH,
         bool parentContentW,
         bool parentContentH,
+        bool parentIsTooltip,
+        ref int treeOrder,
         UiFontRegistry fonts,
         List<UiDiagnostic> diagnostics,
         string? activeBreakpoints)
     {
-        node.IsVisible = node.RuntimeVisibleOverride ?? GetBool(node, "visible", true);
-        node.IsDisabled = node.RuntimeDisabledOverride ?? GetBool(node, "disabled", false);
         string type = node.Source.Type ?? "Panel";
+        bool isOverlay = type is "Window" or "Popup" or "Modal" or "Tooltip";
+        node.TreeOrder = treeOrder++;
+        node.IsOverlayRoot = isOverlay;
+        node.IsOpen = !isOverlay || (node.RuntimeOpenOverride ?? GetBool(node, "open", true));
+        node.IsVisible = (node.RuntimeVisibleOverride ?? GetBool(node, "visible", true)) && node.IsOpen;
+        node.IsDisabled = node.RuntimeDisabledOverride ?? GetBool(node, "disabled", false);
+        node.IsTooltipSubtree = parentIsTooltip || type == "Tooltip";
+        node.EffectiveZIndex = (int)GetDouble(node, "zIndex", 0.0);
+        node.EffectiveLayer = isOverlay
+            ? ParseOverlayLayer(GetString(node, "layer", string.Empty), type)
+            : (node.Parent?.EffectiveLayer ?? UiOverlayLayer.Base);
         bool defaultInteractive = type is "Button" or "Toggle" or "Slider" or "Dropdown" or "InputField";
-        node.IsInteractable = !node.IsDisabled && GetBool(node, "interactable", defaultInteractive);
-        node.IsFocusable = !node.IsDisabled && GetBool(node, "focusable", defaultInteractive);
+        // Tooltip subtrees are unconditionally click-through and non-focusable (Spec 0260 R3 / ADR 0297 D2).
+        node.IsInteractable = !node.IsTooltipSubtree && !node.IsDisabled && GetBool(node, "interactable", defaultInteractive);
+        node.IsFocusable = !node.IsTooltipSubtree && !node.IsDisabled && GetBool(node, "focusable", defaultInteractive);
 
         if (!node.IsVisible)
         {
-            node.MeasuredWidth = 0f;
-            node.MeasuredHeight = 0f;
-            node.LayoutInfo = new UiResolvedLayoutInfo(UiSizeSource.Fixed, UiSizeSource.Fixed, false, false, false, false, 0f, 0f, 0f, 0f, 0, false, activeBreakpoints);
+            ClearHiddenSubtree(node, activeBreakpoints);
             return;
         }
 
@@ -384,7 +478,7 @@ public static class UiLayoutEngine
                 (float ml, float mt, float mr, float mb) = GetVec4(child, "margin");
                 float childAvailW = MathF.Max(0f, innerAvailW - ml - mr);
                 float childAvailH = MathF.Max(0f, innerAvailH - mt - mb);
-                MeasureRecursive(child, childAvailW, childAvailH, stackContentW, stackContentH, fonts, diagnostics, activeBreakpoints);
+                MeasureRecursive(child, childAvailW, childAvailH, stackContentW, stackContentH, node.IsTooltipSubtree, ref treeOrder, fonts, diagnostics, activeBreakpoints);
                 if (!child.IsVisible) continue;
                 float cw = child.MeasuredWidth + ml + mr;
                 float ch = child.MeasuredHeight + mt + mb;
@@ -440,7 +534,7 @@ public static class UiLayoutEngine
             node.MeasuredHeight = ClampSizeWithFlags(rawH, minH, maxH, out bool hMinC, out bool hMaxC);
             node.LayoutInfo = new UiResolvedLayoutInfo(wSrc, hSrc, wMinC, wMaxC, hMinC, hMaxC, minW, maxW, minH, maxH, 0, hasConflict, activeBreakpoints);
             foreach (UiRuntimeNode child in node.Children)
-                MeasureRecursive(child, node.MeasuredWidth, node.MeasuredHeight, false, false, fonts, diagnostics, activeBreakpoints);
+                MeasureRecursive(child, node.MeasuredWidth, node.MeasuredHeight, false, false, node.IsTooltipSubtree, ref treeOrder, fonts, diagnostics, activeBreakpoints);
             return;
         }
 
@@ -456,17 +550,46 @@ public static class UiLayoutEngine
             return;
         }
 
-        // Panel / ScrollView / List / Grid / Image / ProgressBar.
-        (float padL, float padT, float padR, float padB) = GetVec4(node, "padding");
-        bool contentSizeW = wMode == "content";
-        bool contentSizeH = hMode == "content";
+        // Panel / ScrollView / List / Grid / Image / ProgressBar / Window / Popup / Modal / Tooltip.
+        (float padL, float padT, float padR, float padB) = GetOverlayAwarePadding(node, type);
+        float headerH = type is "Window" or "Modal" ? MathF.Max(0f, (float)GetDouble(node, "headerHeight", 36.0)) : 0f;
+        if (type is "Window" or "Modal")
+        {
+            string title = node.GetEffectiveTitle();
+            if (!string.IsNullOrEmpty(title) && headerH > 0f)
+            {
+                float fs = (float)GetDouble(node, "fontSize", 16.0);
+                UiFontAsset font = fonts.Resolve(GetString(node, "font", "default"));
+                UiTextLayout.Layout(title, fonts, font, fs, MathF.Max(1f, effectiveAvailW - 44f), UiWrapMode.None, UiTextAlign.Left, 1.2f, node.Id, node.TextLayout);
+            }
+        }
+
+        float tipTextW = 0f, tipTextH = 0f;
+        if (type == "Tooltip")
+        {
+            string tip = node.GetEffectiveText();
+            if (!string.IsNullOrEmpty(tip))
+            {
+                float fs = (float)GetDouble(node, "fontSize", 14.0);
+                float lh = (float)GetDouble(node, "lineHeight", 1.2);
+                UiFontAsset font = fonts.Resolve(GetString(node, "font", "default"));
+                UiWrapMode wrap = ParseWrap(GetString(node, "wrap", "word"));
+                UiTextAlign align = ParseAlign(GetString(node, "align", "left"));
+                UiTextLayout.Layout(tip, fonts, font, fs, MathF.Max(1f, effectiveAvailW - padL - padR), wrap, align, lh, node.Id, node.TextLayout);
+                tipTextW = node.TextLayout.Width;
+                tipTextH = node.TextLayout.Height;
+            }
+        }
+
+        bool contentSizeW = wMode == "content" || (type == "Tooltip" && !useExplicitW && !useFillW);
+        bool contentSizeH = hMode == "content" || (type == "Tooltip" && !useExplicitH && !useFillH);
         float childSpaceW = MathF.Max(0f, (useExplicitW || useFillW || node.Parent is null ? effectiveAvailW : availW) - padL - padR);
-        float childSpaceH = MathF.Max(0f, (useExplicitH || useFillH || node.Parent is null ? effectiveAvailH : availH) - padT - padB);
-        float maxChildW = 0f;
-        float maxChildH = 0f;
+        float childSpaceH = MathF.Max(0f, (useExplicitH || useFillH || node.Parent is null ? effectiveAvailH : availH) - headerH - padT - padB);
+        float maxChildW = tipTextW;
+        float maxChildH = tipTextH;
         foreach (UiRuntimeNode child in node.Children)
         {
-            MeasureRecursive(child, childSpaceW, childSpaceH, contentSizeW, contentSizeH, fonts, diagnostics, activeBreakpoints);
+            MeasureRecursive(child, childSpaceW, childSpaceH, contentSizeW, contentSizeH, node.IsTooltipSubtree, ref treeOrder, fonts, diagnostics, activeBreakpoints);
             if (!child.IsVisible) continue;
             (float cl, float ct, float cr, float cb) = GetInset(child);
             maxChildW = MathF.Max(maxChildW, child.MeasuredWidth + cl + cr);
@@ -478,7 +601,7 @@ public static class UiLayoutEngine
             : (useFillW ? stretchAvailW : (contentSizeW ? maxChildW + padL + padR : (node.Parent is null ? availW : 0f)));
         float hDefault = useExplicitH
             ? explicitH
-            : (useFillH ? stretchAvailH : (contentSizeH ? maxChildH + padT + padB : (node.Parent is null ? availH : 0f)));
+            : (useFillH ? stretchAvailH : (contentSizeH ? maxChildH + headerH + padT + padB : (node.Parent is null ? availH : 0f)));
         UiSizeSource defWSrc = useExplicitW ? UiSizeSource.Fixed : (freeStretchX ? UiSizeSource.AnchorStretch : (useFillW ? UiSizeSource.ParentFill : (contentSizeW ? UiSizeSource.Content : (node.Parent is null ? UiSizeSource.Viewport : UiSizeSource.Fixed))));
         UiSizeSource defHSrc = useExplicitH ? UiSizeSource.Fixed : (freeStretchY ? UiSizeSource.AnchorStretch : (useFillH ? UiSizeSource.ParentFill : (contentSizeH ? UiSizeSource.Content : (node.Parent is null ? UiSizeSource.Viewport : UiSizeSource.Fixed))));
         node.MeasuredWidth = ClampSizeWithFlags(wDefault, minW, maxW, out bool dWMinC, out bool dWMaxC);
@@ -490,6 +613,7 @@ public static class UiLayoutEngine
         UiRuntimeNode node,
         UiRect assignedCanvasRect,
         UiRect parentScreenClip,
+        UiRect fullScreenClip,
         UiViewportTransform transform,
         UiFontRegistry fonts,
         List<UiDiagnostic> diagnostics,
@@ -506,6 +630,7 @@ public static class UiLayoutEngine
             node.CanvasRect = UiRect.Empty;
             node.ScreenRect = UiRect.Empty;
             node.ClipRect = UiRect.Empty;
+            node.CloseButtonScreenRect = UiRect.Empty;
             node.Dirty &= ~UiDirtyFlags.Layout;
             return;
         }
@@ -513,8 +638,11 @@ public static class UiLayoutEngine
         node.CanvasRect = assignedCanvasRect;
         node.ScreenRect = transform.CanvasRectToScreen(assignedCanvasRect);
         string type = node.Source.Type ?? "Panel";
+        // Overlay roots escape ancestor clipContent to viewport bounds (Spec 0260 R2 / ADR 0297 D1).
+        UiRect baseClip = node.IsOverlayRoot ? fullScreenClip : parentScreenClip;
         bool clip = GetBool(node, "clipContent", type is "ScrollView" or "List" or "Grid");
-        node.ClipRect = clip ? parentScreenClip.Intersect(node.ScreenRect) : parentScreenClip;
+        node.ClipRect = clip ? baseClip.Intersect(node.ScreenRect) : baseClip;
+        node.CloseButtonScreenRect = UiRect.Empty;
         int effCols = type == "Grid" ? ComputeEffectiveGridColumns(node, assignedCanvasRect.Width).Columns : 0;
         node.LayoutInfo = node.LayoutInfo with
         {
@@ -540,39 +668,76 @@ public static class UiLayoutEngine
             float padX = type switch { "Button" => 16f, "Toggle" => 52f, "Dropdown" => 36f, "InputField" => 20f, _ => 0f };
             UiTextLayout.Layout(text, fonts, font, fontSize, MathF.Max(1f, assignedCanvasRect.Width - padX), wrap, align, lineHeight, node.Id, node.TextLayout);
         }
+        else if (type is "Window" or "Modal")
+        {
+            float headerH = MathF.Max(0f, (float)GetDouble(node, "headerHeight", 36.0));
+            bool closable = GetBool(node, "closable", true);
+            if (closable && headerH > 0f && assignedCanvasRect.Width >= 24f)
+            {
+                float btnSize = Math.Clamp(headerH - 10f, 16f, 26f);
+                UiRect btnCanvas = new(
+                    assignedCanvasRect.Right - btnSize - 8f,
+                    assignedCanvasRect.Y + (headerH - btnSize) * 0.5f,
+                    btnSize, btnSize);
+                node.CloseButtonScreenRect = transform.CanvasRectToScreen(btnCanvas);
+            }
+            string title = node.GetEffectiveTitle();
+            if (!string.IsNullOrEmpty(title) && headerH > 0f)
+            {
+                float fs = (float)GetDouble(node, "fontSize", 16.0);
+                UiFontAsset font = fonts.Resolve(GetString(node, "font", "default"));
+                float reserveRight = closable ? headerH + 8f : 12f;
+                UiTextLayout.Layout(title, fonts, font, fs, MathF.Max(1f, assignedCanvasRect.Width - 12f - reserveRight), UiWrapMode.None, UiTextAlign.Left, 1.2f, node.Id, node.TextLayout);
+            }
+        }
+        else if (type == "Tooltip")
+        {
+            string tip = node.GetEffectiveText();
+            if (!string.IsNullOrEmpty(tip))
+            {
+                (float tpl, _, float tpr, _) = GetOverlayAwarePadding(node, type);
+                float fs = (float)GetDouble(node, "fontSize", 14.0);
+                float lh = (float)GetDouble(node, "lineHeight", 1.2);
+                UiFontAsset font = fonts.Resolve(GetString(node, "font", "default"));
+                UiWrapMode wrap = ParseWrap(GetString(node, "wrap", "word"));
+                UiTextAlign align = ParseAlign(GetString(node, "align", "left"));
+                UiTextLayout.Layout(tip, fonts, font, fs, MathF.Max(1f, assignedCanvasRect.Width - tpl - tpr), wrap, align, lh, node.Id, node.TextLayout);
+            }
+        }
 
         if (type == "Stack")
         {
-            ArrangeStackChildren(node, assignedCanvasRect, node.ClipRect, transform, fonts, diagnostics, activeBreakpoints);
+            ArrangeStackChildren(node, assignedCanvasRect, node.ClipRect, fullScreenClip, transform, fonts, diagnostics, activeBreakpoints);
         }
         else if (type == "ScrollView")
         {
             if (!node.IsVirtualManaged)
-                ArrangeScrollChildren(node, assignedCanvasRect, node.ClipRect, transform, fonts, diagnostics, activeBreakpoints);
+                ArrangeScrollChildren(node, assignedCanvasRect, node.ClipRect, fullScreenClip, transform, fonts, diagnostics, activeBreakpoints);
         }
         else if (type == "List")
         {
             if (!node.IsVirtualManaged)
-                ArrangeListChildren(node, assignedCanvasRect, node.ClipRect, transform, fonts, diagnostics, activeBreakpoints);
+                ArrangeListChildren(node, assignedCanvasRect, node.ClipRect, fullScreenClip, transform, fonts, diagnostics, activeBreakpoints);
         }
         else if (type == "Grid")
         {
             if (!node.IsVirtualManaged)
-                ArrangeGridChildren(node, assignedCanvasRect, node.ClipRect, transform, fonts, diagnostics, activeBreakpoints);
+                ArrangeGridChildren(node, assignedCanvasRect, node.ClipRect, fullScreenClip, transform, fonts, diagnostics, activeBreakpoints);
         }
         else
         {
-            (float pl, float pt, float pr, float pb) = GetVec4(node, "padding");
+            (float pl, float pt, float pr, float pb) = GetOverlayAwarePadding(node, type);
+            float headerH = type is "Window" or "Modal" ? MathF.Max(0f, (float)GetDouble(node, "headerHeight", 36.0)) : 0f;
             var innerParent = new UiRect(
                 assignedCanvasRect.X + pl,
-                assignedCanvasRect.Y + pt,
+                assignedCanvasRect.Y + headerH + pt,
                 MathF.Max(0f, assignedCanvasRect.Width - pl - pr),
-                MathF.Max(0f, assignedCanvasRect.Height - pt - pb));
+                MathF.Max(0f, assignedCanvasRect.Height - headerH - pt - pb));
             foreach (UiRuntimeNode child in node.Children)
             {
                 UiRect childRect = ComputeFreeChildRect(child, innerParent, diagnostics,
                     out UiSizeSource cwSrc, out UiSizeSource chSrc, out bool cwMin, out bool cwMax, out bool chMin, out bool chMax);
-                ArrangeRecursive(child, childRect, node.ClipRect, transform, fonts, diagnostics, activeBreakpoints, cwSrc, chSrc, cwMin, cwMax, chMin, chMax);
+                ArrangeRecursive(child, childRect, node.ClipRect, fullScreenClip, transform, fonts, diagnostics, activeBreakpoints, cwSrc, chSrc, cwMin, cwMax, chMin, chMax);
             }
         }
 
@@ -583,6 +748,7 @@ public static class UiLayoutEngine
         UiRuntimeNode stack,
         UiRect stackRect,
         UiRect clipRect,
+        UiRect fullScreenClip,
         UiViewportTransform transform,
         UiFontRegistry fonts,
         List<UiDiagnostic> diagnostics,
@@ -608,7 +774,7 @@ public static class UiLayoutEngine
         {
             if (!child.IsVisible)
             {
-                ArrangeRecursive(child, UiRect.Empty, clipRect, transform, fonts, diagnostics, activeBreakpoints,
+                ArrangeRecursive(child, UiRect.Empty, clipRect, fullScreenClip, transform, fonts, diagnostics, activeBreakpoints,
                     UiSizeSource.Fixed, UiSizeSource.Fixed, false, false, false, false);
                 continue;
             }
@@ -671,7 +837,7 @@ public static class UiLayoutEngine
             UiRect rect = horizontal
                 ? new UiRect(innerX + cursor + ml, innerY + crossOffset + mt, childMain, childCross)
                 : new UiRect(innerX + crossOffset + ml, innerY + cursor + mt, childCross, childMain);
-            ArrangeRecursive(child, rect, clipRect, transform, fonts, diagnostics, activeBreakpoints,
+            ArrangeRecursive(child, rect, clipRect, fullScreenClip, transform, fonts, diagnostics, activeBreakpoints,
                 horizontal ? mainSrc : crossSrc, horizontal ? crossSrc : mainSrc,
                 horizontal ? mMinC : cMinC, horizontal ? mMaxC : cMaxC,
                 horizontal ? cMinC : mMinC, horizontal ? cMaxC : mMaxC);
@@ -683,6 +849,7 @@ public static class UiLayoutEngine
         UiRuntimeNode scroll,
         UiRect scrollRect,
         UiRect clipRect,
+        UiRect fullScreenClip,
         UiViewportTransform transform,
         UiFontRegistry fonts,
         List<UiDiagnostic> diagnostics,
@@ -703,14 +870,14 @@ public static class UiLayoutEngine
             UiRuntimeNode child = scroll.Children[i];
             if (!child.IsVisible)
             {
-                ArrangeRecursive(child, UiRect.Empty, clipRect, transform, fonts, diagnostics, activeBreakpoints,
+                ArrangeRecursive(child, UiRect.Empty, clipRect, fullScreenClip, transform, fonts, diagnostics, activeBreakpoints,
                     UiSizeSource.Fixed, UiSizeSource.Fixed, false, false, false, false);
                 continue;
             }
             bool filled = child.MeasuredWidth <= 0f || GetString(child, "widthMode", "auto") == "fill";
             float w = filled ? innerW : MathF.Min(child.MeasuredWidth, innerW);
             var rect = new UiRect(scrollRect.X + pl, cursorY, w, child.MeasuredHeight);
-            ArrangeRecursive(child, rect, clipRect, transform, fonts, diagnostics, activeBreakpoints,
+            ArrangeRecursive(child, rect, clipRect, fullScreenClip, transform, fonts, diagnostics, activeBreakpoints,
                 filled ? UiSizeSource.ParentFill : child.LayoutInfo.WidthSource, child.LayoutInfo.HeightSource,
                 false, false, false, false);
             cursorY += child.MeasuredHeight;
@@ -721,6 +888,7 @@ public static class UiLayoutEngine
         UiRuntimeNode list,
         UiRect listRect,
         UiRect clipRect,
+        UiRect fullScreenClip,
         UiViewportTransform transform,
         UiFontRegistry fonts,
         List<UiDiagnostic> diagnostics,
@@ -750,12 +918,12 @@ public static class UiLayoutEngine
             UiRuntimeNode child = list.Children[i];
             if (!child.IsVisible)
             {
-                ArrangeRecursive(child, UiRect.Empty, clipRect, transform, fonts, diagnostics, activeBreakpoints,
+                ArrangeRecursive(child, UiRect.Empty, clipRect, fullScreenClip, transform, fonts, diagnostics, activeBreakpoints,
                     UiSizeSource.Fixed, UiSizeSource.Fixed, false, false, false, false);
                 continue;
             }
             float h = child.MeasuredHeight > 0f ? child.MeasuredHeight : defaultH;
-            ArrangeRecursive(child, new UiRect(listRect.X + pl, cursorY, innerW, h), clipRect, transform, fonts, diagnostics, activeBreakpoints,
+            ArrangeRecursive(child, new UiRect(listRect.X + pl, cursorY, innerW, h), clipRect, fullScreenClip, transform, fonts, diagnostics, activeBreakpoints,
                 UiSizeSource.ParentFill, child.MeasuredHeight > 0f ? child.LayoutInfo.HeightSource : UiSizeSource.Fixed,
                 false, false, false, false);
             cursorY += h + gap;
@@ -766,6 +934,7 @@ public static class UiLayoutEngine
         UiRuntimeNode grid,
         UiRect gridRect,
         UiRect clipRect,
+        UiRect fullScreenClip,
         UiViewportTransform transform,
         UiFontRegistry fonts,
         List<UiDiagnostic> diagnostics,
@@ -793,7 +962,7 @@ public static class UiLayoutEngine
             UiRuntimeNode child = grid.Children[i];
             if (!child.IsVisible)
             {
-                ArrangeRecursive(child, UiRect.Empty, clipRect, transform, fonts, diagnostics, activeBreakpoints,
+                ArrangeRecursive(child, UiRect.Empty, clipRect, fullScreenClip, transform, fonts, diagnostics, activeBreakpoints,
                     UiSizeSource.Fixed, UiSizeSource.Fixed, false, false, false, false);
                 continue;
             }
@@ -801,11 +970,89 @@ public static class UiLayoutEngine
             int c = slot % cols;
             float x = gridRect.X + pl + c * (cellW + colGap);
             float y = gridRect.Y + pt + r * (cellH + rowGap) - grid.ScrollOffsetY;
-            ArrangeRecursive(child, new UiRect(x, y, cellW, cellH), clipRect, transform, fonts, diagnostics, activeBreakpoints,
+            ArrangeRecursive(child, new UiRect(x, y, cellW, cellH), clipRect, fullScreenClip, transform, fonts, diagnostics, activeBreakpoints,
                 autoCols ? UiSizeSource.GridAutoColumn : UiSizeSource.Fixed, UiSizeSource.Fixed,
                 false, false, false, false);
             slot++;
         }
+    }
+
+    // Second pass placing anchored Popup/Tooltip overlays relative to their anchorTarget clamped inside canvas bounds (Spec 0260 R2).
+    private static void ResolveAnchoredOverlaysRecursive(
+        UiRuntimeNode root,
+        UiRuntimeNode node,
+        UiRect canvasBounds,
+        UiRect fullScreenClip,
+        UiViewportTransform transform,
+        UiFontRegistry fonts,
+        List<UiDiagnostic> diagnostics,
+        string? activeBreakpoints)
+    {
+        if (!node.IsVisible) return;
+        string type = node.Source.Type ?? string.Empty;
+        if (type is "Popup" or "Tooltip")
+        {
+            string placement = GetString(node, "placement", type == "Tooltip" ? "top" : "bottomStart");
+            string targetId = node.GetEffectiveAnchorTarget();
+            if (!string.IsNullOrWhiteSpace(targetId) && !string.Equals(placement, "manual", StringComparison.Ordinal))
+            {
+                UiRuntimeNode? target = FindNodeById(root, targetId.Trim());
+                if (target is { IsVisible: true } && !target.CanvasRect.IsEmpty)
+                {
+                    (float ox, float oy) = node.TryGetProp("offset", out _)
+                        ? GetVec2(node, "offset")
+                        : (0f, type == "Tooltip" ? 8f : 6f);
+                    UiRect tr = target.CanvasRect;
+                    float w = node.CanvasRect.Width > 0f ? node.CanvasRect.Width : node.MeasuredWidth;
+                    float h = node.CanvasRect.Height > 0f ? node.CanvasRect.Height : node.MeasuredHeight;
+                    (float x, float y) = placement switch
+                    {
+                        "top" => (tr.X + (tr.Width - w) * 0.5f + ox, tr.Y - h - oy),
+                        "topStart" => (tr.X + ox, tr.Y - h - oy),
+                        "topEnd" => (tr.Right - w + ox, tr.Y - h - oy),
+                        "bottom" => (tr.X + (tr.Width - w) * 0.5f + ox, tr.Bottom + oy),
+                        "bottomEnd" => (tr.Right - w + ox, tr.Bottom + oy),
+                        "left" => (tr.X - w - ox, tr.Y + (tr.Height - h) * 0.5f + oy),
+                        "right" => (tr.Right + ox, tr.Y + (tr.Height - h) * 0.5f + oy),
+                        "center" => (tr.X + (tr.Width - w) * 0.5f + ox, tr.Y + (tr.Height - h) * 0.5f + oy),
+                        _ => (tr.X + ox, tr.Bottom + oy), // bottomStart default
+                    };
+                    float maxX = MathF.Max(0f, canvasBounds.Width - w);
+                    float maxY = MathF.Max(0f, canvasBounds.Height - h);
+                    UiRect placed = new(Math.Clamp(x, 0f, maxX), Math.Clamp(y, 0f, maxY), w, h);
+                    ArrangeRecursive(node, placed, fullScreenClip, fullScreenClip, transform, fonts, diagnostics, activeBreakpoints,
+                        node.LayoutInfo.WidthSource, node.LayoutInfo.HeightSource,
+                        node.LayoutInfo.WidthClampedMin, node.LayoutInfo.WidthClampedMax,
+                        node.LayoutInfo.HeightClampedMin, node.LayoutInfo.HeightClampedMax);
+                }
+            }
+        }
+        for (int i = 0; i < node.Children.Count; ++i)
+            ResolveAnchoredOverlaysRecursive(root, node.Children[i], canvasBounds, fullScreenClip, transform, fonts, diagnostics, activeBreakpoints);
+    }
+
+    private static UiRuntimeNode? FindNodeById(UiRuntimeNode node, string id)
+    {
+        if (string.Equals(node.Id, id, StringComparison.Ordinal)) return node;
+        for (int i = 0; i < node.Children.Count; ++i)
+        {
+            UiRuntimeNode? found = FindNodeById(node.Children[i], id);
+            if (found is not null) return found;
+        }
+        return null;
+    }
+
+    internal static (float L, float T, float R, float B) GetOverlayAwarePadding(UiRuntimeNode node, string type)
+    {
+        if (node.TryGetProp("padding", out _)) return GetVec4(node, "padding");
+        return type switch
+        {
+            "Window" => (12f, 12f, 12f, 12f),
+            "Popup" => (10f, 10f, 10f, 10f),
+            "Modal" => (14f, 14f, 14f, 14f),
+            "Tooltip" => (10f, 6f, 10f, 6f),
+            _ => (0f, 0f, 0f, 0f),
+        };
     }
 
     private static UiRect ComputeFreeChildRect(

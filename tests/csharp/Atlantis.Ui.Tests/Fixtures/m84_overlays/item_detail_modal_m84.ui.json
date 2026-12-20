@@ -1,0 +1,314 @@
+{
+  "schema": "atlantis.ui/1",
+  "id": "item-detail-modal-m84",
+  "canvas": {
+    "reference": [1280, 720],
+    "fit": "contain",
+    "respectSafeArea": false
+  },
+  "root": {
+    "id": "root",
+    "type": "Panel",
+    "props": {
+      "anchor": "stretch",
+      "backgroundColor": [0.06, 0.07, 0.10, 1]
+    },
+    "children": [
+      {
+        "id": "bgBar",
+        "type": "Panel",
+        "props": {
+          "anchor": "topLeft",
+          "inset": [24, 24],
+          "size": [340, 420],
+          "backgroundColor": [0.10, 0.12, 0.16, 0.96]
+        },
+        "children": [
+          {
+            "id": "btn_item_sword",
+            "type": "Button",
+            "props": {
+              "anchor": "topLeft",
+              "inset": [16, 16],
+              "size": [220, 44],
+              "label": "Iron Sword"
+            },
+            "events": {
+              "click": { "action": "item.selectSword" }
+            }
+          },
+          {
+            "id": "btn_item_shield",
+            "type": "Button",
+            "props": {
+              "anchor": "topLeft",
+              "inset": [16, 72],
+              "size": [220, 44],
+              "label": "Oak Shield"
+            },
+            "events": {
+              "click": { "action": "item.selectShield" }
+            }
+          },
+          {
+            "id": "btn_bg_action",
+            "type": "Button",
+            "props": {
+              "anchor": "topLeft",
+              "inset": [16, 128],
+              "size": [220, 44],
+              "label": "Quick Sell"
+            },
+            "events": {
+              "click": { "action": "item.quickSell" }
+            }
+          },
+          {
+            "id": "bg_scroll",
+            "type": "ScrollView",
+            "props": {
+              "anchor": "topLeft",
+              "inset": [16, 188],
+              "size": [220, 120]
+            },
+            "children": [
+              {
+                "id": "bg_scroll_content",
+                "type": "Panel",
+                "props": {
+                  "size": [200, 420],
+                  "backgroundColor": [0.14, 0.16, 0.22, 1]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "win_item_detail",
+        "type": "Window",
+        "props": {
+          "anchor": "topLeft",
+          "inset": [390, 60],
+          "size": [420, 320],
+          "title": "Item Details",
+          "open": true,
+          "closable": true,
+          "blockBehind": true
+        },
+        "events": {
+          "open": { "action": "dialog.opened" },
+          "close": { "action": "dialog.closed" }
+        },
+        "children": [
+          {
+            "id": "txt_item_desc",
+            "type": "Text",
+            "props": {
+              "anchor": "topLeft",
+              "inset": [0, 8],
+              "size": [380, 40],
+              "text": "Iron Sword +5 Attack"
+            }
+          },
+          {
+            "id": "btn_open_popup",
+            "type": "Button",
+            "props": {
+              "anchor": "topLeft",
+              "inset": [0, 68],
+              "size": [160, 40],
+              "label": "Actions"
+            },
+            "events": {
+              "click": { "action": "item.openActions" }
+            }
+          },
+          {
+            "id": "btn_open_confirm",
+            "type": "Button",
+            "props": {
+              "anchor": "topLeft",
+              "inset": [176, 68],
+              "size": [180, 40],
+              "label": "Destroy Item"
+            },
+            "events": {
+              "click": { "action": "item.requestDestroy" }
+            }
+          }
+        ]
+      },
+      {
+        "id": "pop_item_actions",
+        "type": "Popup",
+        "props": {
+          "size": [200, 124],
+          "open": false,
+          "anchorTarget": "btn_open_popup",
+          "placement": "bottomStart",
+          "offset": [0, 6],
+          "dismissOnOutsideClick": true,
+          "dismissOnEscape": true,
+          "trapFocus": true
+        },
+        "events": {
+          "open": { "action": "dialog.opened" },
+          "close": { "action": "dialog.closed" },
+          "cancel": { "action": "dialog.cancelled" }
+        },
+        "children": [
+          {
+            "id": "btn_pop_compare",
+            "type": "Button",
+            "props": {
+              "anchor": "topLeft",
+              "inset": [0, 0],
+              "size": [172, 40],
+              "label": "Compare"
+            },
+            "events": {
+              "click": { "action": "item.compare" }
+            }
+          },
+          {
+            "id": "btn_pop_destroy",
+            "type": "Button",
+            "props": {
+              "anchor": "topLeft",
+              "inset": [0, 48],
+              "size": [172, 40],
+              "label": "Destroy..."
+            },
+            "events": {
+              "click": { "action": "item.requestDestroy" }
+            }
+          }
+        ]
+      },
+      {
+        "id": "dlg_confirm_destroy",
+        "type": "Modal",
+        "props": {
+          "anchor": "center",
+          "size": [420, 220],
+          "title": "Confirm Destroy",
+          "open": false,
+          "closable": true,
+          "backdropColor": [0.02, 0.03, 0.06, 0.72],
+          "dismissOnBackdrop": false,
+          "dismissOnEscape": true,
+          "trapFocus": true
+        },
+        "bindings": {
+          "open": "dialog.confirmOpen"
+        },
+        "events": {
+          "open": { "action": "dialog.opened" },
+          "close": { "action": "dialog.closed" },
+          "cancel": { "action": "dialog.cancelled" }
+        },
+        "children": [
+          {
+            "id": "txt_confirm_msg",
+            "type": "Text",
+            "props": {
+              "anchor": "topLeft",
+              "inset": [0, 8],
+              "size": [380, 44],
+              "text": "Destroy Iron Sword permanently?"
+            }
+          },
+          {
+            "id": "btn_confirm_yes",
+            "type": "Button",
+            "props": {
+              "anchor": "topLeft",
+              "inset": [0, 84],
+              "size": [160, 44],
+              "label": "Confirm"
+            },
+            "events": {
+              "click": { "action": "dialog.confirmYes" }
+            }
+          },
+          {
+            "id": "btn_confirm_cancel",
+            "type": "Button",
+            "props": {
+              "anchor": "topLeft",
+              "inset": [180, 84],
+              "size": [160, 44],
+              "label": "Cancel"
+            },
+            "events": {
+              "click": { "action": "dialog.confirmCancel" }
+            }
+          }
+        ]
+      },
+      {
+        "id": "dlg_final_warning",
+        "type": "Modal",
+        "props": {
+          "anchor": "center",
+          "size": [360, 190],
+          "title": "Final Warning",
+          "open": false,
+          "closable": true,
+          "dismissOnBackdrop": true,
+          "dismissOnEscape": true,
+          "trapFocus": true
+        },
+        "events": {
+          "open": { "action": "dialog.opened" },
+          "close": { "action": "dialog.closed" },
+          "cancel": { "action": "dialog.cancelled" }
+        },
+        "children": [
+          {
+            "id": "btn_final_ok",
+            "type": "Button",
+            "props": {
+              "anchor": "topLeft",
+              "inset": [0, 60],
+              "size": [140, 40],
+              "label": "Proceed"
+            },
+            "events": {
+              "click": { "action": "dialog.finalOk" }
+            }
+          },
+          {
+            "id": "btn_final_back",
+            "type": "Button",
+            "props": {
+              "anchor": "topLeft",
+              "inset": [160, 60],
+              "size": [140, 40],
+              "label": "Back"
+            },
+            "events": {
+              "click": { "action": "dialog.finalBack" }
+            }
+          }
+        ]
+      },
+      {
+        "id": "tip_item_hint",
+        "type": "Tooltip",
+        "props": {
+          "size": [220, 44],
+          "open": true,
+          "anchorTarget": "btn_item_sword",
+          "placement": "center",
+          "offset": [0, 0],
+          "text": "Iron Sword · +5 DMG"
+        },
+        "bindings": {
+          "text": "tooltip.text"
+        }
+      }
+    ]
+  }
+}

@@ -78,6 +78,8 @@ public sealed class UiWidgetCatalog
     private static readonly string[] WrapValues = { "none", "word", "char" };
     private static readonly string[] BlendValues = { "alpha", "premultiplied" };
     private static readonly string[] ProgressDirValues = { "leftToRight", "rightToLeft", "bottomToTop", "topToBottom" };
+    private static readonly string[] LayerValues = { "base", "window", "popup", "modal", "tooltip" };
+    private static readonly string[] PlacementValues = { "manual", "top", "bottom", "left", "right", "topStart", "topEnd", "bottomStart", "bottomEnd", "center" };
     private static readonly HashSet<string> StackControlledProps = new(StringComparer.Ordinal) { "anchor", "inset" };
     private static readonly HashSet<string> EmptySet = new(StringComparer.Ordinal);
 
@@ -442,6 +444,70 @@ public sealed class UiWidgetCatalog
         grid["dataSource"] = new("dataSource", UiPropKind.String, UiPropValue.FromString(string.Empty));
         grid["selectedKey"] = new("selectedKey", UiPropKind.String, UiPropValue.FromString(string.Empty));
         cat._widgets["Grid"] = new("Grid", true, grid, new HashSet<string>(StringComparer.Ordinal) { "select", "click" }, StackControlledProps);
+
+        // Spec 0260 (UI-M8.4): overlay widgets (Window, Popup, Modal, Tooltip) with z-layering & focus scoping.
+        var window = BaseProps();
+        window["open"] = new("open", UiPropKind.Bool, UiPropValue.FromBool(true));
+        window["title"] = new("title", UiPropKind.String, UiPropValue.FromString(string.Empty));
+        window["titleKey"] = new("titleKey", UiPropKind.String, UiPropValue.FromString(string.Empty));
+        window["font"] = new("font", UiPropKind.String, UiPropValue.FromString("default"));
+        window["fontSize"] = new("fontSize", UiPropKind.Double, UiPropValue.FromDouble(16), Min: 1);
+        window["titleColor"] = new("titleColor", UiPropKind.Vec4, UiPropValue.FromVec4(0.95, 0.97, 1, 1));
+        window["headerColor"] = new("headerColor", UiPropKind.Vec4, UiPropValue.FromVec4(0.13, 0.16, 0.24, 0.98));
+        window["headerHeight"] = new("headerHeight", UiPropKind.Double, UiPropValue.FromDouble(36), Min: 0);
+        window["closable"] = new("closable", UiPropKind.Bool, UiPropValue.FromBool(true));
+        window["padding"] = new("padding", UiPropKind.Vec4, UiPropValue.FromVec4(12, 12, 12, 12));
+        window["layer"] = new("layer", UiPropKind.String, UiPropValue.FromString("window"), AllowedEnums: LayerValues);
+        window["focusScope"] = new("focusScope", UiPropKind.Bool, UiPropValue.FromBool(false));
+        window["blockBehind"] = new("blockBehind", UiPropKind.Bool, UiPropValue.FromBool(true));
+        cat._widgets["Window"] = new("Window", true, window, new HashSet<string>(StringComparer.Ordinal) { "open", "close", "cancel", "focus", "blur", "click" }, EmptySet);
+
+        var popup = BaseProps();
+        popup["open"] = new("open", UiPropKind.Bool, UiPropValue.FromBool(true));
+        popup["layer"] = new("layer", UiPropKind.String, UiPropValue.FromString("popup"), AllowedEnums: LayerValues);
+        popup["placement"] = new("placement", UiPropKind.String, UiPropValue.FromString("bottomStart"), AllowedEnums: PlacementValues);
+        popup["anchorTarget"] = new("anchorTarget", UiPropKind.String, UiPropValue.FromString(string.Empty));
+        popup["offset"] = new("offset", UiPropKind.Vec2, UiPropValue.FromVec2(0, 6));
+        popup["dismissOnOutsideClick"] = new("dismissOnOutsideClick", UiPropKind.Bool, UiPropValue.FromBool(true));
+        popup["dismissOnEscape"] = new("dismissOnEscape", UiPropKind.Bool, UiPropValue.FromBool(true));
+        popup["trapFocus"] = new("trapFocus", UiPropKind.Bool, UiPropValue.FromBool(true));
+        popup["padding"] = new("padding", UiPropKind.Vec4, UiPropValue.FromVec4(10, 10, 10, 10));
+        cat._widgets["Popup"] = new("Popup", true, popup, new HashSet<string>(StringComparer.Ordinal) { "open", "close", "cancel", "click" }, EmptySet);
+
+        var modal = BaseProps();
+        modal["open"] = new("open", UiPropKind.Bool, UiPropValue.FromBool(true));
+        modal["title"] = new("title", UiPropKind.String, UiPropValue.FromString(string.Empty));
+        modal["titleKey"] = new("titleKey", UiPropKind.String, UiPropValue.FromString(string.Empty));
+        modal["font"] = new("font", UiPropKind.String, UiPropValue.FromString("default"));
+        modal["fontSize"] = new("fontSize", UiPropKind.Double, UiPropValue.FromDouble(16), Min: 1);
+        modal["titleColor"] = new("titleColor", UiPropKind.Vec4, UiPropValue.FromVec4(0.96, 0.98, 1, 1));
+        modal["headerColor"] = new("headerColor", UiPropKind.Vec4, UiPropValue.FromVec4(0.15, 0.18, 0.27, 0.98));
+        modal["headerHeight"] = new("headerHeight", UiPropKind.Double, UiPropValue.FromDouble(36), Min: 0);
+        modal["closable"] = new("closable", UiPropKind.Bool, UiPropValue.FromBool(true));
+        modal["layer"] = new("layer", UiPropKind.String, UiPropValue.FromString("modal"), AllowedEnums: LayerValues);
+        modal["backdropColor"] = new("backdropColor", UiPropKind.Vec4, UiPropValue.FromVec4(0.02, 0.03, 0.06, 0.68));
+        modal["dismissOnBackdrop"] = new("dismissOnBackdrop", UiPropKind.Bool, UiPropValue.FromBool(false));
+        modal["dismissOnEscape"] = new("dismissOnEscape", UiPropKind.Bool, UiPropValue.FromBool(true));
+        modal["trapFocus"] = new("trapFocus", UiPropKind.Bool, UiPropValue.FromBool(true));
+        modal["padding"] = new("padding", UiPropKind.Vec4, UiPropValue.FromVec4(14, 14, 14, 14));
+        cat._widgets["Modal"] = new("Modal", true, modal, new HashSet<string>(StringComparer.Ordinal) { "open", "close", "cancel", "click" }, EmptySet);
+
+        var tooltip = BaseProps();
+        tooltip["open"] = new("open", UiPropKind.Bool, UiPropValue.FromBool(true));
+        tooltip["text"] = new("text", UiPropKind.String, UiPropValue.FromString(string.Empty));
+        tooltip["textKey"] = new("textKey", UiPropKind.String, UiPropValue.FromString(string.Empty));
+        tooltip["font"] = new("font", UiPropKind.String, UiPropValue.FromString("default"));
+        tooltip["fontSize"] = new("fontSize", UiPropKind.Double, UiPropValue.FromDouble(14), Min: 1);
+        tooltip["textColor"] = new("textColor", UiPropKind.Vec4, UiPropValue.FromVec4(0.95, 0.97, 1, 1));
+        tooltip["wrap"] = new("wrap", UiPropKind.String, UiPropValue.FromString("word"), AllowedEnums: WrapValues);
+        tooltip["align"] = new("align", UiPropKind.String, UiPropValue.FromString("left"), AllowedEnums: TextAlignValues);
+        tooltip["lineHeight"] = new("lineHeight", UiPropKind.Double, UiPropValue.FromDouble(1.2), Min: 0.5);
+        tooltip["layer"] = new("layer", UiPropKind.String, UiPropValue.FromString("tooltip"), AllowedEnums: LayerValues);
+        tooltip["placement"] = new("placement", UiPropKind.String, UiPropValue.FromString("top"), AllowedEnums: PlacementValues);
+        tooltip["anchorTarget"] = new("anchorTarget", UiPropKind.String, UiPropValue.FromString(string.Empty));
+        tooltip["offset"] = new("offset", UiPropKind.Vec2, UiPropValue.FromVec2(0, 8));
+        tooltip["padding"] = new("padding", UiPropKind.Vec4, UiPropValue.FromVec4(10, 6, 10, 6));
+        cat._widgets["Tooltip"] = new("Tooltip", true, tooltip, EmptySet, EmptySet);
 
         return cat;
     }

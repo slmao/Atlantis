@@ -7,11 +7,11 @@ namespace Atlantis.Ui.Authoring;
 public sealed class UiLockSet
 {
     private static readonly HashSet<string> PositionProps = new(StringComparer.Ordinal)
-        { "anchor", "inset", "size", "minSize", "maxSize", "margin", "grow", "zIndex", "padding", "gap", "direction", "alignItems", "justifyContent" };
+        { "anchor", "inset", "size", "minSize", "maxSize", "margin", "grow", "zIndex", "padding", "gap", "direction", "alignItems", "justifyContent", "layer", "placement", "anchorTarget", "offset", "headerHeight" };
     private static readonly HashSet<string> ContentProps = new(StringComparer.Ordinal)
-        { "text", "textKey", "label", "labelKey", "source", "value", "accessibilityLabel" };
+        { "text", "textKey", "label", "labelKey", "title", "titleKey", "source", "value", "accessibilityLabel" };
     private static readonly HashSet<string> StyleProps = new(StringComparer.Ordinal)
-        { "color", "textColor", "backgroundColor", "borderColor", "borderWidth", "tint", "hoverColor", "pressedColor", "disabledColor", "fillColor", "trackColor", "font", "fontSize", "lineHeight", "opacity", "styleToken", "sliceInsets", "blendMode" };
+        { "color", "textColor", "titleColor", "headerColor", "backdropColor", "backgroundColor", "borderColor", "borderWidth", "tint", "hoverColor", "pressedColor", "disabledColor", "fillColor", "trackColor", "font", "fontSize", "lineHeight", "opacity", "styleToken", "sliceInsets", "blendMode" };
 
     private readonly Dictionary<string, HashSet<UiLockScope>> _locks = new(StringComparer.Ordinal);
 

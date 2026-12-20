@@ -677,6 +677,53 @@ public static partial class Program
                       m83Ws.Document!.Root.FindNode("invSlot0")!.Component!.Specifier == "ItemSlot@2.0.0",
                     "ui-0259(M8.3): Editor breaking upgrade v2->v3 lists conflicts and keeps ItemSlot@2.0.0");
             }
+
+            // Spec 0260 (UI-M8.4): Editor Window/Popup/Modal/Tooltip palette insert, Inspector projection, Playtest modal blocking & Tooltip click-through.
+            {
+                string srcM84 = Path.Combine(repo, "tests", "csharp", "Atlantis.Ui.Tests", "Fixtures", "m84_overlays");
+                string m84Dir = Path.Combine(tempDir, "m84_editor_proj");
+                Directory.CreateDirectory(m84Dir);
+                File.Copy(Path.Combine(srcM84, "ui_catalog.json"), Path.Combine(m84Dir, "ui_catalog.json"));
+                string m84DocPath = Path.Combine(m84Dir, "item_detail_modal_m84.ui.json");
+                File.Copy(Path.Combine(srcM84, "item_detail_modal_m84.ui.json"), m84DocPath);
+
+                using var m84Ws = new UiEditorWorkspaceModel();
+                Check(m84Ws.OpenFile(m84DocPath, out _), "ui-0260(M8.4): Editor opens M8.4 overlay screen cleanly");
+
+                // Insert all 4 overlay widgets via shared Editor palette defaults & verify Inspector schemas.
+                using var manualM84 = new UiEditorWorkspaceModel();
+                manualM84.NewDocument("manual-m84");
+                UiCommitReceipt rWin = manualM84.InsertWidget("root", "Window");
+                UiCommitReceipt rPop = manualM84.InsertWidget("root", "Popup");
+                UiCommitReceipt rMod = manualM84.InsertWidget("root", "Modal");
+                UiCommitReceipt rTip = manualM84.InsertWidget("root", "Tooltip");
+                Check(rWin.Ok && rPop.Ok && rMod.Ok && rTip.Ok, "ui-0260(M8.4): Editor inserts Window/Popup/Modal/Tooltip via default props");
+                manualM84.SelectNode(rMod.MintedRefs["$new"]);
+                UiInspectorSnapshot? modSnap = manualM84.GetSelectedInspector();
+                Check(modSnap is not null &&
+                      modSnap.Properties.Any(p => p.Name == "backdropColor") &&
+                      modSnap.Properties.Any(p => p.Name == "dismissOnEscape") &&
+                      modSnap.Properties.Any(p => p.Name == "layer" && p.AllowedEnums is { Count: 5 }),
+                    "ui-0260(M8.4): Inspector projects Modal overlay properties and 5 semantic layers");
+
+                // Runtime Playtest via PreviewInstance: Tooltip click-through & Modal background blocking + Escape focus restore!
+                UiInstance rt = m84Ws.PreviewInstance!;
+                UiRuntimeNode sword = rt.FindNode("btn_item_sword")!;
+                float sx = sword.ScreenRect.X + 10f, sy = sword.ScreenRect.Y + 10f;
+                Check(rt.HitTestInteractive(sx, sy)?.Id == "btn_item_sword", "ui-0260(M8.4): Preview Tooltip passes hits through to btn_item_sword");
+                Check(rt.SetFocus("btn_item_sword") && rt.OpenOverlay("dlg_confirm_destroy"), "ui-0260(M8.4): Preview opens confirm modal");
+                Check(rt.HitTestInteractive(sx, sy) is null && rt.FocusedNodeId == "btn_confirm_yes",
+                    "ui-0260(M8.4): Preview Modal blocks background hit and traps focus");
+                Check(rt.CloseOverlay("dlg_confirm_destroy", cancelled: true) && rt.FocusedNodeId == "btn_item_sword",
+                    "ui-0260(M8.4): Preview Modal close restores focus to btn_item_sword");
+
+                // Save -> reopen round-trip (T01).
+                Check(m84Ws.Save().Ok, "ui-0260(M8.4): save item_detail_modal_m84 succeeds");
+                byte[] savedBytes = File.ReadAllBytes(m84DocPath);
+                using var reopenM84 = new UiEditorWorkspaceModel();
+                Check(reopenM84.OpenFile(m84DocPath, out _) && reopenM84.Save().Ok, "ui-0260(M8.4): reopen & re-save succeeds");
+                Check(savedBytes.AsSpan().SequenceEqual(File.ReadAllBytes(m84DocPath)), "ui-0260(M8.4): M8.4 overlay document round-trips byte-identically");
+            }
         }
         finally
         {

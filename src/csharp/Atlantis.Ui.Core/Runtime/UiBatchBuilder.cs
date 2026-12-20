@@ -131,21 +131,121 @@ public sealed class NullUiTextureResolver : IUiTextureResolver
 
 public static class UiBatchBuilder
 {
+    private static readonly UiFontRegistry FallbackFonts = new();
+
     [ThreadStatic]
     private static UiTextLayoutResult? s_dropdownOptionLayoutScratch;
+    [ThreadStatic]
+    private static List<(UiRuntimeNode Node, float ParentOpacity)>? s_overlayScratch;
+    [ThreadStatic]
+    private static List<(UiRuntimeNode Node, float Opacity)>? s_dropdownScratch;
+    [ThreadStatic]
+    private static List<UiRuntimeNode>? s_zChildScratch;
+
+    internal static int CompareOverlayOrder(UiRuntimeNode a, UiRuntimeNode b)
+    {
+        int cmp = (int)a.EffectiveLayer - (int)b.EffectiveLayer;
+        if (cmp != 0) return cmp;
+        cmp = a.EffectiveZIndex.CompareTo(b.EffectiveZIndex);
+        if (cmp != 0) return cmp;
+        cmp = a.OpenSequence.CompareTo(b.OpenSequence);
+        if (cmp != 0) return cmp;
+        return a.TreeOrder.CompareTo(b.TreeOrder);
+    }
 
     public static void Build(UiRuntimeNode root, UiViewportTransform transform, IUiTextureResolver textures, UiBatchFrame frame, UiFontRegistry? fonts = null)
     {
         frame.Clear((uint)MathF.Round(transform.ViewportWidth), (uint)MathF.Round(transform.ViewportHeight));
-        bool anyOpenDropdown = false;
-        EmitRecursive(root, transform, textures, frame, 1f, ref anyOpenDropdown);
-        if (anyOpenDropdown)
-            EmitOpenDropdownsRecursive(root, transform, textures, frame, 1f, fonts ?? new UiFontRegistry());
+        var overlays = s_overlayScratch ??= new List<(UiRuntimeNode, float)>(16);
+        var openDropdowns = s_dropdownScratch ??= new List<(UiRuntimeNode, float)>(4);
+        var zScratch = s_zChildScratch ??= new List<UiRuntimeNode>(32);
+        overlays.Clear();
+        openDropdowns.Clear();
+        zScratch.Clear();
+
+        CollectVisibleOverlays(root, root, 1f, overlays);
+        EmitRecursive(root, transform, textures, frame, 1f, allowSelfOverlay: true, openDropdowns, zScratch);
+
+        if (overlays.Count > 0)
+        {
+            SortOverlaysStable(overlays);
+            UiRect screenClip = new(0f, 0f, transform.ViewportWidth, transform.ViewportHeight);
+            for (int i = 0; i < overlays.Count; ++i)
+            {
+                var (ov, parentOp) = overlays[i];
+                if (ov.EffectiveLayer > UiOverlayLayer.Modal) break;
+                if (string.Equals(ov.Source.Type, "Modal", StringComparison.Ordinal))
+                    EmitModalBackdrop(ov, screenClip, frame, parentOp);
+                EmitRecursive(ov, transform, textures, frame, parentOp, allowSelfOverlay: true, openDropdowns, zScratch);
+            }
+            if (openDropdowns.Count > 0)
+                EmitOpenDropdownList(openDropdowns, transform, textures, frame, fonts ?? FallbackFonts);
+            for (int i = 0; i < overlays.Count; ++i)
+            {
+                var (ov, parentOp) = overlays[i];
+                if (ov.EffectiveLayer < UiOverlayLayer.Tooltip) continue;
+                EmitRecursive(ov, transform, textures, frame, parentOp, allowSelfOverlay: true, openDropdowns, zScratch);
+            }
+        }
+        else if (openDropdowns.Count > 0)
+        {
+            EmitOpenDropdownList(openDropdowns, transform, textures, frame, fonts ?? FallbackFonts);
+        }
     }
 
-    private static void EmitRecursive(UiRuntimeNode node, UiViewportTransform transform, IUiTextureResolver textures, UiBatchFrame frame, float parentOpacity, ref bool anyOpenDropdown)
+    private static void CollectVisibleOverlays(UiRuntimeNode root, UiRuntimeNode node, float parentOpacity, List<(UiRuntimeNode Node, float ParentOpacity)> overlays)
+    {
+        if (!node.IsVisible) return;
+        float baseOpacity = node.RuntimeOpacityOverride ?? (float)UiLayoutEngine.GetDouble(node, "opacity", 1.0);
+        float opacity = parentOpacity * (node.AnimOpacity ?? baseOpacity);
+        if (opacity <= 0f) return;
+
+        if (node.IsOverlayRoot && !ReferenceEquals(node, root))
+            overlays.Add((node, parentOpacity));
+
+        for (int i = 0; i < node.Children.Count; ++i)
+            CollectVisibleOverlays(root, node.Children[i], opacity, overlays);
+    }
+
+    private static void SortOverlaysStable(List<(UiRuntimeNode Node, float ParentOpacity)> overlays)
+    {
+        for (int i = 1; i < overlays.Count; ++i)
+        {
+            var cur = overlays[i];
+            int j = i - 1;
+            while (j >= 0 && CompareOverlayOrder(overlays[j].Node, cur.Node) > 0)
+            {
+                overlays[j + 1] = overlays[j];
+                j--;
+            }
+            overlays[j + 1] = cur;
+        }
+    }
+
+    private static void EmitModalBackdrop(UiRuntimeNode modal, UiRect screenClip, UiBatchFrame frame, float parentOpacity)
+    {
+        float baseOp = modal.RuntimeOpacityOverride ?? (float)UiLayoutEngine.GetDouble(modal, "opacity", 1.0);
+        float opacity = parentOpacity * (modal.AnimOpacity ?? baseOp);
+        if (opacity <= 0f) return;
+        (float r, float g, float b, float a) = modal.TryGetProp("backdropColor", out UiPropValue? bc) && bc is not null
+            ? ToColor(bc, 0.02f, 0.03f, 0.06f, 0.68f)
+            : (0.02f, 0.03f, 0.06f, 0.68f);
+        if (a > 0f)
+            frame.AddQuad(screenClip.X, screenClip.Y, screenClip.Width, screenClip.Height, 0f, 0f, 0f, 0f, r, g, b, a * opacity, 0u, UiBlendMode.AlphaBlend, screenClip);
+    }
+
+    private static void EmitRecursive(
+        UiRuntimeNode node,
+        UiViewportTransform transform,
+        IUiTextureResolver textures,
+        UiBatchFrame frame,
+        float parentOpacity,
+        bool allowSelfOverlay,
+        List<(UiRuntimeNode Node, float Opacity)> openDropdowns,
+        List<UiRuntimeNode> zScratch)
     {
         if (!node.IsVisible || node.ScreenRect.IsEmpty || node.ClipRect.IsEmpty) return;
+        if (node.IsOverlayRoot && !allowSelfOverlay) return;
 
         float baseOpacity = node.RuntimeOpacityOverride ?? (float)UiLayoutEngine.GetDouble(node, "opacity", 1.0);
         float opacity = parentOpacity * (node.AnimOpacity ?? baseOpacity);
@@ -164,7 +264,7 @@ public static class UiBatchBuilder
         // Skip geometry emission for nodes completely outside clip bounds (O(visible) scroll culling).
         bool outsideClip = r.Right <= clip.X || r.X >= clip.Right || r.Bottom <= clip.Y || r.Y >= clip.Bottom;
         string type = node.Source.Type ?? "Panel";
-        if (type == "Dropdown" && node.IsDropdownOpen) anyOpenDropdown = true;
+        if (type == "Dropdown" && node.IsDropdownOpen) openDropdowns.Add((node, opacity));
 
         if (!outsideClip)
         {
@@ -185,13 +285,19 @@ public static class UiBatchBuilder
                 EmitDropdownHeaderDecor(r, clip, transform, frame, opacity);
             else if (type == "InputField")
                 EmitInputFieldDecor(node, r, clip, transform, frame, opacity);
+            else if (type is "Window" or "Modal")
+                EmitWindowHeader(node, type, r, clip, transform, textures, frame, opacity);
 
-            // Border outline (4 edges; supports transient controller overrides and focused/selected accent).
-            float baseBorderW = node.RuntimeBorderWidthOverride ?? (float)UiLayoutEngine.GetDouble(node, "borderWidth", 0.0);
+            // Border outline (4 edges; supports transient controller overrides, overlay chrome, and focused/selected accent).
+            bool hasBorderProp = node.TryGetProp("borderWidth", out _);
+            float defaultOverlayBorder = type is "Window" or "Popup" or "Modal" or "Tooltip" ? 1f : 0f;
+            float baseBorderW = node.RuntimeBorderWidthOverride ?? (hasBorderProp ? (float)UiLayoutEngine.GetDouble(node, "borderWidth", 0.0) : defaultOverlayBorder);
             float borderW = baseBorderW * MathF.Min(transform.ScaleX, transform.ScaleY);
             (float cr, float cg, float cb, float ca) = node.RuntimeBorderColorOverride is { } rbc
                 ? ToColor(rbc, 0f, 0f, 0f, 0f)
-                : UiLayoutEngine.GetVec4(node, "borderColor");
+                : (node.TryGetProp("borderColor", out UiPropValue? bcp) && bcp is not null
+                    ? ToColor(bcp, 0f, 0f, 0f, 0f)
+                    : (defaultOverlayBorder > 0f ? (0.28f, 0.36f, 0.52f, 0.92f) : (0f, 0f, 0f, 0f)));
             if (node.IsSelected)
             {
                 borderW = MathF.Max(borderW, 2f * MathF.Min(transform.ScaleX, transform.ScaleY));
@@ -211,14 +317,84 @@ public static class UiBatchBuilder
                 frame.AddQuad(r.Right - borderW, r.Y + borderW, borderW, MathF.Max(0f, r.Height - borderW * 2f), 0f, 0f, 0f, 0f, cr, cg, cb, a, 0u, UiBlendMode.AlphaBlend, clip);
             }
 
-            if (type is "Text" or "Button" or "Toggle" or "Dropdown" or "InputField" && node.TextLayout.Glyphs.Count > 0)
+            if (type is "Text" or "Button" or "Toggle" or "Dropdown" or "InputField" or "Tooltip" && node.TextLayout.Glyphs.Count > 0)
                 EmitText(node, type, r, clip, transform, textures, frame, opacity);
         }
 
-        for (int i = 0; i < node.Children.Count; ++i)
-            EmitRecursive(node.Children[i], transform, textures, frame, opacity, ref anyOpenDropdown);
+        int childCount = node.Children.Count;
+        if (childCount > 1 && HasNonUniformZIndex(node.Children))
+        {
+            int start = zScratch.Count;
+            for (int i = 0; i < childCount; ++i) zScratch.Add(node.Children[i]);
+            for (int i = start + 1; i < start + childCount; ++i)
+            {
+                UiRuntimeNode cur = zScratch[i];
+                int j = i - 1;
+                while (j >= start && zScratch[j].EffectiveZIndex > cur.EffectiveZIndex)
+                {
+                    zScratch[j + 1] = zScratch[j];
+                    j--;
+                }
+                zScratch[j + 1] = cur;
+            }
+            for (int i = start; i < start + childCount; ++i)
+                EmitRecursive(zScratch[i], transform, textures, frame, opacity, allowSelfOverlay: false, openDropdowns, zScratch);
+            zScratch.RemoveRange(start, childCount);
+        }
+        else
+        {
+            for (int i = 0; i < childCount; ++i)
+                EmitRecursive(node.Children[i], transform, textures, frame, opacity, allowSelfOverlay: false, openDropdowns, zScratch);
+        }
 
         node.Dirty &= ~UiDirtyFlags.Visual;
+    }
+
+    private static bool HasNonUniformZIndex(List<UiRuntimeNode> children)
+    {
+        int first = children[0].EffectiveZIndex;
+        for (int i = 1; i < children.Count; ++i)
+            if (children[i].EffectiveZIndex != first) return true;
+        return false;
+    }
+
+    private static void EmitWindowHeader(UiRuntimeNode node, string type, UiRect r, UiRect clip, UiViewportTransform transform, IUiTextureResolver textures, UiBatchFrame frame, float opacity)
+    {
+        float headerCanvasH = MathF.Max(0f, (float)UiLayoutEngine.GetDouble(node, "headerHeight", 36.0));
+        if (headerCanvasH <= 0f) return;
+        float headerPx = MathF.Min(r.Height, headerCanvasH * transform.ScaleY);
+        (float hr, float hg, float hb, float ha) = node.TryGetProp("headerColor", out UiPropValue? hc) && hc is not null
+            ? ToColor(hc, 0.14f, 0.17f, 0.25f, 0.98f)
+            : (type == "Modal" ? (0.15f, 0.18f, 0.27f, 0.98f) : (0.13f, 0.16f, 0.24f, 0.98f));
+        if (ha > 0f)
+            frame.AddQuad(r.X, r.Y, r.Width, headerPx, 0f, 0f, 0f, 0f, hr, hg, hb, ha * opacity, 0u, UiBlendMode.AlphaBlend, clip);
+        frame.AddQuad(r.X, r.Y + headerPx - 1f, r.Width, 1f, 0f, 0f, 0f, 0f, 0.28f, 0.34f, 0.46f, 0.75f * opacity, 0u, UiBlendMode.AlphaBlend, clip);
+
+        if (node.TextLayout.Glyphs.Count > 0)
+        {
+            (float tr, float tg, float tb, float ta) = node.TryGetProp("titleColor", out UiPropValue? tc) && tc is not null
+                ? ToColor(tc, 0.96f, 0.98f, 1f, 1f)
+                : (0.96f, 0.98f, 1f, 1f);
+            float ox = r.X + 12f * transform.ScaleX;
+            float oy = r.Y + MathF.Max(0f, (headerPx - node.TextLayout.Height * transform.ScaleY) * 0.5f);
+            var glyphs = node.TextLayout.Glyphs;
+            for (int i = 0; i < glyphs.Count; ++i)
+            {
+                UiTextGlyphPlacement gp = glyphs[i];
+                uint tex = textures.ResolveFontPage(gp.Font, gp.Glyph.Page);
+                frame.AddQuad(ox + gp.X * transform.ScaleX, oy + gp.Y * transform.ScaleY, gp.Glyph.Width * gp.Scale * transform.ScaleX, gp.Glyph.Height * gp.Scale * transform.ScaleY,
+                    gp.Glyph.U0, gp.Glyph.V0, gp.Glyph.U1, gp.Glyph.V1, tr, tg, tb, ta * opacity, tex, UiBlendMode.AlphaBlend, clip);
+            }
+        }
+
+        UiRect cb = node.CloseButtonScreenRect;
+        if (!cb.IsEmpty)
+        {
+            frame.AddQuad(cb.X, cb.Y, cb.Width, cb.Height, 0f, 0f, 0f, 0f, 0.24f, 0.27f, 0.36f, 0.90f * opacity, 0u, UiBlendMode.AlphaBlend, clip);
+            float barW = MathF.Max(2f, cb.Width * 0.48f);
+            float barH = MathF.Max(1.5f, cb.Height * 0.11f);
+            frame.AddQuad(cb.X + (cb.Width - barW) * 0.5f, cb.Y + (cb.Height - barH) * 0.5f, barW, barH, 0f, 0f, 0f, 0f, 0.92f, 0.94f, 0.98f, 0.95f * opacity, 0u, UiBlendMode.AlphaBlend, clip);
+        }
     }
 
     private static (float R, float G, float B, float A) ResolveBackground(UiRuntimeNode node, string type)
@@ -248,7 +424,15 @@ public static class UiBatchBuilder
             return ToColor(node.RuntimeBackgroundColorOverride, 0f, 0f, 0f, 0f);
         if (node.RuntimeColorOverride is not null && type != "Text")
             return ToColor(node.RuntimeColorOverride, 0f, 0f, 0f, 0f);
-        return UiLayoutEngine.GetVec4(node, "backgroundColor");
+        var authored = UiLayoutEngine.GetVec4(node, "backgroundColor");
+        if (authored.W > 0f) return authored;
+        return type switch
+        {
+            "Window" or "Modal" => (0.11f, 0.13f, 0.19f, 0.97f),
+            "Popup" => (0.12f, 0.14f, 0.20f, 0.98f),
+            "Tooltip" => (0.07f, 0.09f, 0.14f, 0.96f),
+            _ => authored,
+        };
     }
 
     private static void EmitImage(UiRuntimeNode node, UiRect r, UiRect clip, UiViewportTransform transform, IUiTextureResolver textures, UiBatchFrame frame, float opacity)
@@ -390,55 +574,47 @@ public static class UiBatchBuilder
         }
     }
 
-    // Renders open Dropdown option popups in a late pass clipped to screen bounds so options never clip under parents (ADR 0293 D4).
-    private static void EmitOpenDropdownsRecursive(UiRuntimeNode node, UiViewportTransform transform, IUiTextureResolver textures, UiBatchFrame frame, float parentOpacity, UiFontRegistry fonts)
+    // Renders open Dropdown option popups in a late pass above Modal and below Tooltip (ADR 0293 D4, ADR 0297 D1).
+    private static void EmitOpenDropdownList(List<(UiRuntimeNode Node, float Opacity)> openDropdowns, UiViewportTransform transform, IUiTextureResolver textures, UiBatchFrame frame, UiFontRegistry fonts)
     {
-        if (!node.IsVisible) return;
-        float baseOpacity = node.RuntimeOpacityOverride ?? (float)UiLayoutEngine.GetDouble(node, "opacity", 1.0);
-        float opacity = parentOpacity * (node.AnimOpacity ?? baseOpacity);
-        if (opacity <= 0f) return;
-
-        if (string.Equals(node.Source.Type, "Dropdown", StringComparison.Ordinal) && node.IsDropdownOpen)
+        UiRect screenClip = new(0f, 0f, transform.ViewportWidth, transform.ViewportHeight);
+        for (int d = 0; d < openDropdowns.Count; ++d)
         {
+            var (node, opacity) = openDropdowns[d];
             IReadOnlyList<string> opts = node.GetEffectiveOptions();
-            if (opts.Count > 0)
+            if (opts.Count == 0) continue;
+
+            UiRect r = node.ScreenRect;
+            float itemH = MathF.Max(26f * transform.ScaleY, r.Height);
+            float popupH = itemH * opts.Count;
+            float popupY = r.Bottom + popupH <= transform.ViewportHeight ? r.Bottom : MathF.Max(0f, r.Y - popupH);
+
+            (float pr, float pg, float pb, float pa) = node.TryGetProp("popupBackgroundColor", out UiPropValue? pc) && pc is not null ? ToColor(pc, 0.12f, 0.14f, 0.20f, 0.98f) : (0.12f, 0.14f, 0.20f, 0.98f);
+            (float hr, float hg, float hb, float ha) = node.TryGetProp("hoverColor", out UiPropValue? hc) && hc is not null ? ToColor(hc, 0.24f, 0.34f, 0.50f, 1f) : (0.24f, 0.34f, 0.50f, 1f);
+            (float tr, float tg, float tb, float ta) = node.TryGetProp("textColor", out UiPropValue? tc) && tc is not null ? ToColor(tc, 1f, 1f, 1f, 1f) : (1f, 1f, 1f, 1f);
+            frame.AddQuad(r.X, popupY, r.Width, popupH, 0f, 0f, 0f, 0f, pr, pg, pb, pa * opacity, 0u, UiBlendMode.AlphaBlend, screenClip);
+
+            int selIdx = node.GetEffectiveSelectedIndex();
+            float fontSize = (float)UiLayoutEngine.GetDouble(node, "fontSize", 16.0);
+            UiFontAsset font = fonts.Resolve(UiLayoutEngine.GetString(node, "font", "default"));
+            for (int i = 0; i < opts.Count; ++i)
             {
-                UiRect screenClip = new(0f, 0f, transform.ViewportWidth, transform.ViewportHeight);
-                UiRect r = node.ScreenRect;
-                float itemH = MathF.Max(26f * transform.ScaleY, r.Height);
-                float popupH = itemH * opts.Count;
-                float popupY = r.Bottom + popupH <= transform.ViewportHeight ? r.Bottom : MathF.Max(0f, r.Y - popupH);
-
-                (float pr, float pg, float pb, float pa) = node.TryGetProp("popupBackgroundColor", out UiPropValue? pc) && pc is not null ? ToColor(pc, 0.12f, 0.14f, 0.20f, 0.98f) : (0.12f, 0.14f, 0.20f, 0.98f);
-                (float hr, float hg, float hb, float ha) = node.TryGetProp("hoverColor", out UiPropValue? hc) && hc is not null ? ToColor(hc, 0.24f, 0.34f, 0.50f, 1f) : (0.24f, 0.34f, 0.50f, 1f);
-                (float tr, float tg, float tb, float ta) = node.TryGetProp("textColor", out UiPropValue? tc) && tc is not null ? ToColor(tc, 1f, 1f, 1f, 1f) : (1f, 1f, 1f, 1f);
-                frame.AddQuad(r.X, popupY, r.Width, popupH, 0f, 0f, 0f, 0f, pr, pg, pb, pa * opacity, 0u, UiBlendMode.AlphaBlend, screenClip);
-
-                int selIdx = node.GetEffectiveSelectedIndex();
-                float fontSize = (float)UiLayoutEngine.GetDouble(node, "fontSize", 16.0);
-                UiFontAsset font = fonts.Resolve(UiLayoutEngine.GetString(node, "font", "default"));
-                for (int i = 0; i < opts.Count; ++i)
+                float iy = popupY + i * itemH;
+                if (i == node.DropdownHighlightIndex || i == selIdx)
+                    frame.AddQuad(r.X, iy, r.Width, itemH, 0f, 0f, 0f, 0f, hr, hg, hb, (i == node.DropdownHighlightIndex ? ha : ha * 0.6f) * opacity, 0u, UiBlendMode.AlphaBlend, screenClip);
+                UiTextLayoutResult scratch = s_dropdownOptionLayoutScratch ??= new UiTextLayoutResult();
+                UiTextLayout.Layout(opts[i], fonts, font, fontSize, MathF.Max(8f, node.CanvasRect.Width - 20f), UiWrapMode.None, UiTextAlign.Left, 1.2f, node.Id, scratch);
+                float ox = r.X + 10f * transform.ScaleX;
+                float oy = iy + MathF.Max(0f, (itemH - scratch.Height * transform.ScaleY) * 0.5f);
+                for (int g = 0; g < scratch.Glyphs.Count; ++g)
                 {
-                    float iy = popupY + i * itemH;
-                    if (i == node.DropdownHighlightIndex || i == selIdx)
-                        frame.AddQuad(r.X, iy, r.Width, itemH, 0f, 0f, 0f, 0f, hr, hg, hb, (i == node.DropdownHighlightIndex ? ha : ha * 0.6f) * opacity, 0u, UiBlendMode.AlphaBlend, screenClip);
-                    UiTextLayoutResult scratch = s_dropdownOptionLayoutScratch ??= new UiTextLayoutResult();
-                    UiTextLayout.Layout(opts[i], fonts, font, fontSize, MathF.Max(8f, node.CanvasRect.Width - 20f), UiWrapMode.None, UiTextAlign.Left, 1.2f, node.Id, scratch);
-                    float ox = r.X + 10f * transform.ScaleX;
-                    float oy = iy + MathF.Max(0f, (itemH - scratch.Height * transform.ScaleY) * 0.5f);
-                    for (int g = 0; g < scratch.Glyphs.Count; ++g)
-                    {
-                        UiTextGlyphPlacement gp = scratch.Glyphs[g];
-                        uint tex = textures.ResolveFontPage(gp.Font, gp.Glyph.Page);
-                        frame.AddQuad(ox + gp.X * transform.ScaleX, oy + gp.Y * transform.ScaleY, gp.Glyph.Width * gp.Scale * transform.ScaleX, gp.Glyph.Height * gp.Scale * transform.ScaleY,
-                            gp.Glyph.U0, gp.Glyph.V0, gp.Glyph.U1, gp.Glyph.V1, tr, tg, tb, ta * opacity, tex, UiBlendMode.AlphaBlend, screenClip);
-                    }
+                    UiTextGlyphPlacement gp = scratch.Glyphs[g];
+                    uint tex = textures.ResolveFontPage(gp.Font, gp.Glyph.Page);
+                    frame.AddQuad(ox + gp.X * transform.ScaleX, oy + gp.Y * transform.ScaleY, gp.Glyph.Width * gp.Scale * transform.ScaleX, gp.Glyph.Height * gp.Scale * transform.ScaleY,
+                        gp.Glyph.U0, gp.Glyph.V0, gp.Glyph.U1, gp.Glyph.V1, tr, tg, tb, ta * opacity, tex, UiBlendMode.AlphaBlend, screenClip);
                 }
             }
         }
-
-        for (int i = 0; i < node.Children.Count; ++i)
-            EmitOpenDropdownsRecursive(node.Children[i], transform, textures, frame, opacity, fonts);
     }
 
     private static void EmitText(UiRuntimeNode node, string type, UiRect r, UiRect clip, UiViewportTransform transform, IUiTextureResolver textures, UiBatchFrame frame, float opacity)
@@ -454,9 +630,10 @@ public static class UiBatchBuilder
                     ? ToColor(cv, showingPlaceholder ? 0.58f : 1f, showingPlaceholder ? 0.63f : 1f, showingPlaceholder ? 0.72f : 1f, 1f)
                     : (showingPlaceholder ? (0.58f, 0.63f, 0.72f, 1f) : (1f, 1f, 1f, 1f)));
 
-        float offsetX = type switch { "Button" => 8f, "Toggle" => 50f, "Dropdown" or "InputField" => 10f, _ => 0f };
+        float offsetX = type switch { "Button" => 8f, "Toggle" => 50f, "Dropdown" or "InputField" => 10f, "Tooltip" => UiLayoutEngine.GetOverlayAwarePadding(node, type).L, _ => 0f };
+        float offsetY = type == "Tooltip" ? UiLayoutEngine.GetOverlayAwarePadding(node, type).T * transform.ScaleY : (type == "Text" ? 0f : MathF.Max(0f, (r.Height - node.TextLayout.Height * transform.ScaleY) * 0.5f));
         float ox = r.X + offsetX * transform.ScaleX;
-        float oy = r.Y + (type == "Text" ? 0f : MathF.Max(0f, (r.Height - node.TextLayout.Height * transform.ScaleY) * 0.5f));
+        float oy = r.Y + offsetY;
 
         var glyphs = node.TextLayout.Glyphs;
         for (int i = 0; i < glyphs.Count; ++i)

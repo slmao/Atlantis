@@ -19,6 +19,7 @@ public sealed class UiInstance : IDisposable
     private readonly List<UiDiagnostic> _diagnostics = new();
     private readonly Func<string, UiRuntimeNode?> _findNode;
     private readonly Action<string, bool> _setDisabled;
+    private readonly Func<string, string, bool> _focusVirtualKey;
     private readonly UiFontRegistry _fonts;
     private readonly IUiTextureResolver _textures;
     private readonly UiProjectCatalog? _catalog;
@@ -35,6 +36,7 @@ public sealed class UiInstance : IDisposable
     private string _activeBreakpointSignature = string.Empty;
     private bool _layoutDirty = true;
     private bool _visualDirty = true;
+    private ulong _lastFrameIndex;
     private bool _disposed;
 
     public UiInstance(
@@ -48,6 +50,7 @@ public sealed class UiInstance : IDisposable
         Document = document ?? throw new ArgumentNullException(nameof(document));
         _findNode = FindNode;
         _setDisabled = SetDisabled;
+        _focusVirtualKey = TryFocusVirtualKey;
         _fonts = fonts ?? new UiFontRegistry();
         _textures = textures ?? NullUiTextureResolver.Instance;
         _catalog = catalog;
@@ -74,7 +77,12 @@ public sealed class UiInstance : IDisposable
     public int LayoutRebuildCount { get; private set; }
     public int BatchRebuildCount { get; private set; }
     public string? FocusedNodeId => _inputRouter.FocusedNodeId;
+    public string? HoveredNodeId => _inputRouter.HoveredNodeId;
+    public string? PressedNodeId => _inputRouter.PressedNodeId;
     public int ActiveTouchCaptureCount => _inputRouter.ActiveTouchCaptureCount;
+    public int ActiveOverlayCount => _inputRouter.ActiveOverlayCount;
+    public IReadOnlyList<string> ActiveOverlayStack => _inputRouter.ActiveOverlayStack;
+    public string? ActiveFocusScopeRootId => _inputRouter.ActiveFocusScopeRootId;
     public bool ReducedMotion
     {
         get => _animations.ReducedMotion;
@@ -257,8 +265,8 @@ public sealed class UiInstance : IDisposable
         n.RuntimeDisabledOverride = disabled;
         n.IsDisabled = disabled;
         bool defaultInteractive = n.Source.Type is "Button" or "Toggle" or "Slider" or "Dropdown" or "InputField";
-        n.IsInteractable = !disabled && UiLayoutEngine.GetBool(n, "interactable", defaultInteractive);
-        n.IsFocusable = !disabled && UiLayoutEngine.GetBool(n, "focusable", defaultInteractive);
+        n.IsInteractable = !n.IsTooltipSubtree && !disabled && UiLayoutEngine.GetBool(n, "interactable", defaultInteractive);
+        n.IsFocusable = !n.IsTooltipSubtree && !disabled && UiLayoutEngine.GetBool(n, "focusable", defaultInteractive);
         if (disabled) { n.IsDropdownOpen = false; _inputRouter.HandleNodeDisabled(n, Root); }
         MarkVisualDirty(n);
     }
@@ -283,20 +291,109 @@ public sealed class UiInstance : IDisposable
     public void PopModal()
     {
         ThrowIfDisposed();
-        _inputRouter.PopModal(Root);
+        _inputRouter.PopModal(Root, _focusVirtualKey);
         _visualDirty = true;
     }
+
+    // Opens a Window, Popup, Modal, or Tooltip overlay and enters its focus scope if applicable (Spec 0260 R4).
+    public bool OpenOverlay(string nodeId, string? returnFocusNodeId = null)
+    {
+        ThrowIfDisposed();
+        if (!_nodesById.TryGetValue(nodeId, out UiRuntimeNode? n) || !n.IsOverlayWidget) return false;
+        n.RuntimeOpenOverride = true;
+        n.IsOpen = true;
+        n.IsVisible = n.RuntimeVisibleOverride ?? UiLayoutEngine.GetBool(n, "visible", true);
+        MarkLayoutDirty(n);
+        if (_layoutDirty) UpdateLayoutWithoutOverlaySync();
+        bool vis = false;
+        _inputRouter.NotifyOverlayOpened(Root, n, returnFocusNodeId, Actions, _lastFrameIndex, ref vis);
+        if (vis) _visualDirty = true;
+        return true;
+    }
+
+    // Closes a Window, Popup, Modal, or Tooltip overlay, purging captures and restoring focus (Spec 0260 R4).
+    public bool CloseOverlay(string nodeId, bool cancelled = false)
+    {
+        ThrowIfDisposed();
+        if (!_nodesById.TryGetValue(nodeId, out UiRuntimeNode? n) || !n.IsOverlayWidget) return false;
+        bool vis = false;
+        bool closed = _inputRouter.CloseOverlayNode(Root, n, cancelled, Actions, _lastFrameIndex, _focusVirtualKey, ref vis);
+        if (closed)
+        {
+            MarkLayoutDirty(n);
+            UpdateLayout();
+        }
+        return closed;
+    }
+
+    // Closes the topmost active overlay on the stack (or topmost open Window if stack is empty) (Spec 0260 R4).
+    public bool CloseTopOverlay(bool cancelled = true)
+    {
+        ThrowIfDisposed();
+        if (_inputRouter.ActiveOverlayStack.Count > 0)
+        {
+            string topId = _inputRouter.ActiveOverlayStack[^1];
+            if (_nodesById.TryGetValue(topId, out UiRuntimeNode? top) && top.IsOverlayWidget)
+                return CloseOverlay(topId, cancelled);
+            PopModal();
+            return true;
+        }
+        UiRuntimeNode? topWin = null;
+        foreach (UiRuntimeNode n in _nodesById.Values)
+        {
+            if (n.IsVisible && string.Equals(n.Source.Type, "Window", StringComparison.Ordinal))
+                if (topWin is null || UiBatchBuilder.CompareOverlayOrder(n, topWin) > 0) topWin = n;
+        }
+        return topWin is not null && CloseOverlay(topWin.Id, cancelled);
+    }
+
+    public bool IsOverlayOpen(string nodeId) =>
+        _nodesById.TryGetValue(nodeId, out UiRuntimeNode? n) && n.IsOverlayWidget && n.IsVisible && n.IsOpen;
+
+    public bool ShowTooltip(string tooltipNodeId, string? anchorTargetNodeId = null, string? text = null)
+    {
+        ThrowIfDisposed();
+        if (!_nodesById.TryGetValue(tooltipNodeId, out UiRuntimeNode? n) || !string.Equals(n.Source.Type, "Tooltip", StringComparison.Ordinal))
+            return false;
+        n.RuntimeOpenOverride = true;
+        if (anchorTargetNodeId is not null) n.RuntimeAnchorTargetOverride = anchorTargetNodeId;
+        if (text is not null) n.RuntimeTextOverride = text;
+        MarkLayoutDirty(n);
+        return true;
+    }
+
+    public bool HideTooltip(string tooltipNodeId)
+    {
+        ThrowIfDisposed();
+        if (!_nodesById.TryGetValue(tooltipNodeId, out UiRuntimeNode? n) || !string.Equals(n.Source.Type, "Tooltip", StringComparison.Ordinal))
+            return false;
+        if (n.RuntimeOpenOverride == false && !n.IsVisible) return false;
+        n.RuntimeOpenOverride = false;
+        MarkLayoutDirty(n);
+        return true;
+    }
+
+    private bool TryFocusVirtualKey(string containerId, string itemKey) =>
+        _virtualCollections.TryGetValue(containerId, out UiVirtualGrid? vg) && vg.FocusKey(itemKey);
 
     public void UpdateLayout()
     {
         ThrowIfDisposed();
         SyncBindings();
         if (!_layoutDirty) return;
+        UpdateLayoutWithoutOverlaySync();
+        bool vis = false;
+        _inputRouter.SyncOverlayScopes(Root, Actions, _lastFrameIndex, _focusVirtualKey, ref vis);
+        if (vis) _visualDirty = true;
+        _inputRouter.EnsureValidFocus(Root);
+    }
+
+    private void UpdateLayoutWithoutOverlaySync()
+    {
         _diagnostics.Clear();
         for (int i = 0; i < _resolveDiagnostics.Count; ++i) _diagnostics.Add(_resolveDiagnostics[i]);
         UiLayoutEngine.ComputeLayout(Root, _transform, _fonts, _diagnostics, _activeBreakpointSignature);
         SyncVirtualContainers(Root);
-        _inputRouter.EnsureValidFocus(Root);
         _layoutDirty = false;
         _visualDirty = true;
         LayoutRebuildCount++;
@@ -312,38 +409,27 @@ public sealed class UiInstance : IDisposable
     public UiInputResult ProcessInput(in UiInputSnapshot input, ulong frameIndex)
     {
         ThrowIfDisposed();
+        _lastFrameIndex = frameIndex;
         SyncBindings();
         if (_layoutDirty) UpdateLayout();
-        UiInputResult result = _inputRouter.Route(Root, _transform, in input, Actions, frameIndex, out bool visChanged);
+        UiInputResult result = _inputRouter.Route(Root, _transform, in input, Actions, frameIndex, out bool visChanged, _focusVirtualKey);
         if (HasDirtyScrollLayout(Root)) _layoutDirty = true;
         if (visChanged) _visualDirty = true;
         return result;
     }
 
-    // Returns the topmost interactable node at screen coordinates without mutating input state (Spec 0252 R2).
+    // Returns the topmost interactable node at screen coordinates respecting z-layers, modal barrier, and Tooltip click-through (Spec 0252/0260).
     public UiRuntimeNode? HitTestInteractive(float screenX, float screenY)
     {
         ThrowIfDisposed();
         if (_layoutDirty) UpdateLayout();
-        if (!_transform.TryScreenToCanvas(screenX, screenY, out _, out _)) return null;
-        return HitTestInteractiveRecursive(Root, screenX, screenY);
-    }
-
-    private static UiRuntimeNode? HitTestInteractiveRecursive(UiRuntimeNode node, float sx, float sy)
-    {
-        if (!node.IsVisible) return null;
-        for (int i = node.Children.Count - 1; i >= 0; --i)
-        {
-            UiRuntimeNode? hit = HitTestInteractiveRecursive(node.Children[i], sx, sy);
-            if (hit is not null) return hit;
-        }
-        return node.IsInteractable && node.ClipRect.Contains(sx, sy) && node.ScreenRect.Contains(sx, sy) ? node : null;
+        return _inputRouter.HitTestInteractiveReadOnly(Root, _transform, screenX, screenY);
     }
 
     private static bool HasDirtyScrollLayout(UiRuntimeNode node)
     {
         if ((node.Dirty & UiDirtyFlags.Layout) != 0 &&
-            (node.Source.Type is "Dropdown" or "InputField" ||
+            (node.Source.Type is "Dropdown" or "InputField" or "Window" or "Popup" or "Modal" or "Tooltip" ||
              (!node.IsVirtualManaged && node.Source.Type is "ScrollView" or "List" or "Grid")))
             return true;
         for (int i = 0; i < node.Children.Count; ++i)

@@ -184,6 +184,10 @@ public sealed class UiControllerState
                     bool vis = val.AsBool();
                     if (node.RuntimeVisibleOverride != vis) { node.RuntimeVisibleOverride = vis; layoutChanged = true; }
                     break;
+                case "open" when val.Kind == UiPropKind.Bool:
+                    bool open = val.AsBool();
+                    if (node.RuntimeOpenOverride != open) { node.RuntimeOpenOverride = open; layoutChanged = true; }
+                    break;
                 case "disabled" when val.Kind == UiPropKind.Bool:
                     bool dis = val.AsBool();
                     if (setDisabled is not null)

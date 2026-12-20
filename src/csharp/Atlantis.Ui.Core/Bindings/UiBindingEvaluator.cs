@@ -9,7 +9,7 @@ namespace Atlantis.Ui.Core.Bindings;
 // Compiled zero-allocation-steady-state binding evaluator bridging UiDataContext to UiRuntimeNode overrides.
 public sealed class UiBindingEvaluator
 {
-    private enum BindingTargetKind : byte { Text, Number, Opacity, Visible, VisibleNot, Disabled, DisabledNot, ControllerPage, BoolValue, BoolValueNot, IntValue, CollectionItems, SelectedKey }
+    private enum BindingTargetKind : byte { Text, Number, Opacity, Visible, VisibleNot, Disabled, DisabledNot, ControllerPage, BoolValue, BoolValueNot, IntValue, CollectionItems, SelectedKey, OpenState, OpenStateNot }
 
     private struct CompiledBinding
     {
@@ -190,6 +190,17 @@ public sealed class UiBindingEvaluator
                     }
                     break;
                 }
+                case BindingTargetKind.OpenState or BindingTargetKind.OpenStateNot:
+                {
+                    bool raw = hasVal && data.GetBool(b.PortId);
+                    bool open = b.TargetKind == BindingTargetKind.OpenState ? raw : !raw;
+                    if (b.Node.RuntimeOpenOverride != open)
+                    {
+                        b.Node.RuntimeOpenOverride = open;
+                        layoutDirty = true;
+                    }
+                    break;
+                }
                 default:
                 {
                     string formatted = FormatTextValue(data, b, hasVal);
@@ -236,7 +247,9 @@ public sealed class UiBindingEvaluator
     {
         string? labelKey = node.Source.Props.TryGetValue("labelKey", out UiPropValue? lkp) && lkp.Kind == UiPropKind.String && !string.IsNullOrEmpty(lkp.AsString())
             ? lkp.AsString()
-            : (node.Source.Props.TryGetValue("textKey", out UiPropValue? tkp) && tkp.Kind == UiPropKind.String && !string.IsNullOrEmpty(tkp.AsString()) ? tkp.AsString() : null);
+            : (node.Source.Props.TryGetValue("textKey", out UiPropValue? tkp) && tkp.Kind == UiPropKind.String && !string.IsNullOrEmpty(tkp.AsString())
+                ? tkp.AsString()
+                : (node.Source.Props.TryGetValue("titleKey", out UiPropValue? ttkp) && ttkp.Kind == UiPropKind.String && !string.IsNullOrEmpty(ttkp.AsString()) ? ttkp.AsString() : null));
 
         bool hasTextBinding = false;
         foreach (var kv in node.Source.Bindings)
@@ -294,6 +307,9 @@ public sealed class UiBindingEvaluator
                 case UiBindingApplyMode.SelectedKey:
                     targetKind = BindingTargetKind.SelectedKey;
                     break;
+                case UiBindingApplyMode.OpenState:
+                    targetKind = negate ? BindingTargetKind.OpenStateNot : BindingTargetKind.OpenState;
+                    break;
                 default:
                     targetKind = BindingTargetKind.Text;
                     hasTextBinding = true;
@@ -331,6 +347,8 @@ public sealed class UiBindingEvaluator
                 _staticLocalized.Add((node, tk.AsString(), false));
             else if (node.Source.Props.TryGetValue("labelKey", out UiPropValue? lk) && lk.Kind == UiPropKind.String && !string.IsNullOrEmpty(lk.AsString()))
                 _staticLocalized.Add((node, lk.AsString(), false));
+            else if (node.Source.Props.TryGetValue("titleKey", out UiPropValue? ttk) && ttk.Kind == UiPropKind.String && !string.IsNullOrEmpty(ttk.AsString()))
+                _staticLocalized.Add((node, ttk.AsString(), false));
         }
         if (node.Source.Props.TryGetValue("placeholderKey", out UiPropValue? pk) && pk.Kind == UiPropKind.String && !string.IsNullOrEmpty(pk.AsString()))
             _staticLocalized.Add((node, pk.AsString(), true));
@@ -339,7 +357,7 @@ public sealed class UiBindingEvaluator
     }
 
     private static UiPropKind InferKind(string targetPort, string? widgetType) =>
-        targetPort is "visibleWhen" or "visible" or "disabled" or "checked" ? UiPropKind.Bool :
+        targetPort is "visibleWhen" or "visible" or "disabled" or "checked" or "open" ? UiPropKind.Bool :
         targetPort == "selectedIndex" ? UiPropKind.Int :
         targetPort is "items" or "dataSource" ? UiPropKind.StringList :
         targetPort == "opacity" || (targetPort is "value" or "seconds" && widgetType is "ProgressBar" or "Slider") ? UiPropKind.Double :
