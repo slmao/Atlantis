@@ -292,7 +292,8 @@ public static class UiInspectorProjection
         UiDocument doc, UiNode node, UiLockSet locks, HashSet<string> diagNodes, UiComponentRegistry? components,
         int depth, string? slotName, int index, int count, List<UiHierarchyItem> rows)
     {
-        bool hidden = node.Props.TryGetValue("visible", out UiPropValue? v) && v is not null && v.Kind == UiPropKind.Bool && !v.AsBool();
+        bool hidden = (node.Props.TryGetValue("visible", out UiPropValue? v) && v is not null && v.Kind == UiPropKind.Bool && !v.AsBool()) ||
+                      (node.Type is "Window" or "Popup" or "Modal" or "Tooltip" && node.Props.TryGetValue("open", out UiPropValue? op) && op is not null && op.Kind == UiPropKind.Bool && !op.AsBool());
         bool locked = locks.IsLockedForStructure(doc, node.Id, out _) ||
                       locks.HasLock(node.Id, UiLockScope.Position) ||
                       locks.HasLock(node.Id, UiLockScope.Content) ||

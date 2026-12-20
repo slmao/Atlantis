@@ -12,9 +12,9 @@ namespace Atlantis.Ui.Core;
 public static class UiDocumentValidator
 {
     private static readonly HashSet<string> KnownEvents = new(StringComparer.Ordinal)
-        { "click", "hover", "focus", "blur", "submit", "change", "select" };
+        { "click", "hover", "focus", "blur", "submit", "change", "select", "open", "close", "cancel" };
     private static readonly HashSet<string> KnownControllerProps = new(StringComparer.Ordinal)
-        { "visible", "disabled", "opacity", "color", "textColor", "backgroundColor", "borderColor", "borderWidth", "text", "label" };
+        { "visible", "open", "disabled", "opacity", "color", "textColor", "backgroundColor", "borderColor", "borderWidth", "text", "label" };
 
     public static IReadOnlyList<UiDiagnostic> Validate(
         UiDocument document,
@@ -161,7 +161,7 @@ public static class UiDocumentValidator
         }
         else if (!string.IsNullOrEmpty(node.Type))
         {
-            ValidateWidgetConstraints(node, parent, grandParent, widgets, projectCatalog, ports, diags);
+            ValidateWidgetConstraints(node, parent, grandParent, document, widgets, projectCatalog, ports, diags);
             foreach (var b in node.Bindings)
                 ValidateBindingPortAndType(node.Id, null, node.Type, b.Key, b.Value, projectCatalog, ports, diags);
             foreach (var ev in node.Events)
@@ -237,9 +237,9 @@ public static class UiDocumentValidator
             ValidateExpandedTreeRecursive(child, node, widgets, projectCatalog, ports, diags);
     }
 
-    // Validates cross-property, M8.1 control, and M8.2 layout conflict constraints (Spec 0255 R1, Spec 0258 R3).
+    // Validates cross-property, M8.1 control, M8.2 layout conflict, and M8.4 overlay constraints (Spec 0255/0258/0260).
     private static void ValidateWidgetConstraints(
-        UiNode node, UiNode? parent, UiNode? grandParent, UiWidgetCatalog widgets, UiProjectCatalog? projectCatalog, UiPortCatalog? ports, List<UiDiagnostic> diags)
+        UiNode node, UiNode? parent, UiNode? grandParent, UiDocument document, UiWidgetCatalog widgets, UiProjectCatalog? projectCatalog, UiPortCatalog? ports, List<UiDiagnostic> diags)
     {
         ValidateNodeLayoutConflicts(node, parent, grandParent, diags);
         if (node.Type == "Slider")
@@ -276,6 +276,25 @@ public static class UiDocumentValidator
                     diags.Add(UiDiagnostic.Error(UiErrorCode.UnknownPort, $"{node.Type} '{node.Id}' dataSource '{src}' is not declared in port catalog.", nodeId: node.Id, property: "dataSource"));
                 else
                     ValidateBindingPortAndType(node.Id, null, node.Type, "items", src, projectCatalog, ports, diags);
+            }
+        }
+        else if (node.Type is "Popup" or "Tooltip")
+        {
+            if (node.Type == "Tooltip")
+            {
+                if (node.Props.TryGetValue("interactable", out UiPropValue? intr) && intr.Kind == UiPropKind.Bool && intr.AsBool())
+                    diags.Add(UiDiagnostic.Warning(UiErrorCode.PropertyOutOfRange, $"Tooltip '{node.Id}' is always click-through; interactable=true is ignored at runtime.", nodeId: node.Id, property: "interactable", suggestion: "Use Popup for interactive floating panels."));
+                if (node.Props.TryGetValue("focusable", out UiPropValue? foc) && foc.Kind == UiPropKind.Bool && foc.AsBool())
+                    diags.Add(UiDiagnostic.Warning(UiErrorCode.PropertyOutOfRange, $"Tooltip '{node.Id}' is always non-focusable; focusable=true is ignored at runtime.", nodeId: node.Id, property: "focusable", suggestion: "Use Popup for focusable overlays."));
+            }
+            if (node.Props.TryGetValue("anchorTarget", out UiPropValue? at) && at.Kind == UiPropKind.String && !string.IsNullOrWhiteSpace(at.AsString()))
+            {
+                string targetId = at.AsString().Trim();
+                if (document.Root.FindNode(targetId) is null &&
+                    !(projectCatalog is not null && UiComponentResolver.TryResolveExpandedPart(document, projectCatalog.Components, targetId, out _)))
+                {
+                    diags.Add(UiDiagnostic.Warning(UiErrorCode.NodeNotFound, $"{node.Type} '{node.Id}' anchorTarget '{targetId}' was not found in document.", nodeId: node.Id, property: "anchorTarget"));
+                }
             }
         }
     }

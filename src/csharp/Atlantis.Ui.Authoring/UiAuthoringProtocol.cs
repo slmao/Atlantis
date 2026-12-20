@@ -397,6 +397,15 @@ public static class UiAuthoringProtocol
                 foreach (string bp in vp.ActiveBreakpoints) w.WriteStringValue(bp);
                 w.WriteEndArray();
             }
+            if (vp.ActiveOverlayStack is { Count: > 0 })
+            {
+                w.WritePropertyName("activeOverlayStack");
+                w.WriteStartArray();
+                foreach (string ov in vp.ActiveOverlayStack) w.WriteStringValue(ov);
+                w.WriteEndArray();
+            }
+            if (!string.IsNullOrEmpty(vp.ActiveFocusScope))
+                w.WriteString("activeFocusScope", vp.ActiveFocusScope);
             w.WritePropertyName("nodes");
             w.WriteStartArray();
             foreach (UiLayoutNodeReport n in vp.Nodes)
@@ -438,6 +447,10 @@ public static class UiAuthoringProtocol
                 if (n.EffectiveColumns > 0) w.WriteNumber("effectiveColumns", n.EffectiveColumns);
                 if (n.ConstraintOwner is not null) w.WriteString("constraintOwner", n.ConstraintOwner);
                 if (n.HasConflict) w.WriteBoolean("hasConflict", true);
+                if (n.Layer is not null) w.WriteString("layer", n.Layer);
+                if (n.IsOpen.HasValue) w.WriteBoolean("isOpen", n.IsOpen.Value);
+                if (n.BlocksBehind) w.WriteBoolean("blocksBehind", true);
+                if (n.ClickThrough) w.WriteBoolean("clickThrough", true);
                 w.WriteEndObject();
             }
             w.WriteEndArray();

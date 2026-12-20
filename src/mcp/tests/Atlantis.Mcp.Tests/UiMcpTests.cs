@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using Atlantis.Ui.Authoring;
 using Atlantis.Ui.Core;
 using Atlantis.Ui.Core.Bindings;
+using Atlantis.Ui.Core.Layout;
 using Atlantis.Ui.Core.Runtime;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
@@ -42,6 +43,7 @@ internal static class UiMcpTests
             await TestM81WidgetsDescribeCreateAndHandoff(hostDll, Check);
             await TestM82ResponsiveLayoutConstraintsAndHandoff(hostDll, Check);
             await TestM83ComponentsControllersAndUpgradeHandoff(hostDll, repoRoot, Check);
+            await TestM84OverlaysDescribeQueryAndHandoff(hostDll, Check);
             Console.WriteLine($"UI MCP: {passed} checks passed, 0 failed");
             return 0;
         }
@@ -513,12 +515,12 @@ internal static class UiMcpTests
             var tools = await client.ListToolsAsync(cancellationToken: cts.Token);
             check(tools.Count == 9, "M8.1: closed 9-tool ui.* MCP surface preserved");
             JsonElement desc = await CallJson(client, "ui.describe", """{}""", expectError: false, cts.Token);
-            check(desc.GetProperty("widgets").GetArrayLength() == 13 &&
+            check(desc.GetProperty("widgets").GetArrayLength() >= 13 &&
                   desc.GetProperty("widgetSchemas").TryGetProperty("Grid", out JsonElement gridSchema) &&
                   gridSchema.GetProperty("events").EnumerateArray().Any(static e => e.GetString() == "select") &&
                   desc.GetProperty("widgetSchemas").TryGetProperty("InputField", out JsonElement inpSchema) &&
                   inpSchema.GetProperty("events").EnumerateArray().Any(static e => e.GetString() == "submit"),
-                "M8.1: ui.describe projects all 13 widgets and widgetSchemas from shared catalog");
+                "M8.1: ui.describe projects M8.1 widgets and widgetSchemas from shared catalog");
 
             // 2. Invalid M8.1 Slider (min > max) refused atomically over MCP.
             JsonElement badSlider = await CallJson(client, "ui.commit", """{"document":"ai-m81","expectedRevision":1,"requestId":"m81-bad","operations":[{"op":"insert","parent":"root","type":"Slider","ref":"$s","props":{"min":100,"max":10,"value":50}}]}""", expectError: true, cts.Token);
@@ -755,6 +757,125 @@ internal static class UiMcpTests
                   reopened.Root.FindNode("invSlot0")!.Overrides.ContainsKey("badge") &&
                   reopened.Controllers.Any(static c => c.Name == "panelMode"),
                 "M8.3: reopened handoff screen preserves v2 upgrade, overrides, human edits, and controller");
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, true); } catch { }
+        }
+    }
+
+    // Spec 0260 (UI-M8.4): MCP 17-widget describe, overlayLayers, query_layout activeOverlayStack/clickThrough, AI authoring, occlusion parity & human handoff.
+    private static async Task TestM84OverlaysDescribeQueryAndHandoff(string hostDll, Action<bool, string> check)
+    {
+        string tmpDir = Path.Combine(Path.GetTempPath(), "atlantis_mcp_m84_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            string docPath = Path.Combine(tmpDir, "ai_m84.ui.json");
+            const string seed = """
+            {
+              "schema":"atlantis.ui/1","id":"ai-m84",
+              "canvas":{"reference":[1280,720],"fit":"contain","respectSafeArea":false},
+              "root":{"id":"root","type":"Panel","props":{"anchor":"stretch"},"children":[
+                {"id":"btn_locked_item","type":"Button","props":{"anchor":"topLeft","inset":[40,40],"size":[180,44],"label":"Locked Sword"},"events":{"click":{"action":"item.select"}}}
+              ]}
+            }
+            """;
+            File.WriteAllText(docPath, seed, Encoding.UTF8);
+
+            var ports = new UiPortCatalog()
+                .AddData("dialog.open", UiPropKind.Bool)
+                .AddAction("item.select")
+                .AddAction("dialog.confirm")
+                .AddAction("dialog.cancel");
+
+            var session = new UiAuthoringSession(ports: ports, policy: new UiSessionPolicy(AllowAiDraftWrites: true, AllowAiDiskSave: true));
+            session.OpenFile(docPath);
+            session.Commit(new UiCommitRequest("ai-m84", 1, "lk-m84", new[]
+            {
+                new UiOperation { Op = UiOpKind.SetLock, Target = "btn_locked_item", LockScope = UiLockScope.Position, Locked = true },
+            }, UiActorKind.Human, "Lock item button"));
+
+            string sessionFile = Path.Combine(tmpDir, "ui-session.json");
+            using var server = new UiAuthoringServer(session, tmpDir, sessionFile);
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await using McpClient client = await McpClient.CreateAsync(new StdioClientTransport(new StdioClientTransportOptions
+            {
+                Name = "Atlantis UI MCP M8.4",
+                Command = "dotnet",
+                Arguments = [hostDll, "--ui-session", sessionFile],
+            }), cancellationToken: cts.Token);
+
+            // 1. Closed 9-tool tier preserved; ui.describe projects all 17 widgets + overlayLayers!
+            var tools = await client.ListToolsAsync(cancellationToken: cts.Token);
+            check(tools.Count == 9, "M8.4: closed 9-tool ui.* MCP surface preserved");
+            JsonElement desc = await CallJson(client, "ui.describe", """{}""", expectError: false, cts.Token);
+            check(desc.GetProperty("widgets").GetArrayLength() == 17 &&
+                  desc.GetProperty("overlayLayers").GetArrayLength() == 5 &&
+                  desc.GetProperty("widgetSchemas").TryGetProperty("Window", out _) &&
+                  desc.GetProperty("widgetSchemas").TryGetProperty("Popup", out _) &&
+                  desc.GetProperty("widgetSchemas").TryGetProperty("Modal", out JsonElement modSchema) &&
+                  modSchema.GetProperty("events").EnumerateArray().Any(static e => e.GetString() == "cancel") &&
+                  desc.GetProperty("widgetSchemas").TryGetProperty("Tooltip", out JsonElement tipSchema) &&
+                  tipSchema.GetProperty("events").GetArrayLength() == 0,
+                "M8.4: ui.describe projects all 17 widgets, 5 overlayLayers, and Modal/Tooltip schemas");
+
+            // 2. Occlusion parity: AI inserting an OPEN Modal over locked btn_locked_item is refused (LockedTarget), whereas Tooltip over it PASSES (click-through)!
+            JsonElement badModal = await CallJson(client, "ui.commit", """{"document":"ai-m84","expectedRevision":2,"requestId":"m84-bad-mod","operations":[{"op":"insert","parent":"root","type":"Modal","ref":"$m","props":{"anchor":"center","size":[400,200],"title":"Blocking","open":true}}]}""", expectError: true, cts.Token);
+            check(!badModal.GetProperty("ok").GetBoolean() && HasDiag(badModal, "LockedTarget"),
+                "M8.4: open Modal occluding locked background button refused atomically over MCP");
+
+            const string aiBuildOps = """
+            [
+              {"op":"insert","parent":"root","type":"Window","ref":"$w","props":{"anchor":"topLeft","inset":[320,60],"size":[420,300],"title":"Details","open":true}},
+              {"op":"insert","parent":"root","type":"Popup","ref":"$p","props":{"anchor":"topLeft","inset":[320,370],"size":[220,120],"open":false}},
+              {"op":"insert","parent":"root","type":"Modal","ref":"$m","props":{"anchor":"center","size":[400,200],"title":"Confirm","open":false,"dismissOnEscape":true}},
+              {"op":"insert","parent":"$m","type":"Button","ref":"$ok","props":{"anchor":"topLeft","inset":[16,70],"size":[140,40],"label":"Confirm"}},
+              {"op":"bindAction","target":"$ok","event":"click","action":"dialog.confirm"},
+              {"op":"insert","parent":"root","type":"Tooltip","ref":"$t","props":{"anchorTarget":"btn_locked_item","placement":"center","size":[180,44],"text":"Sword +5","open":true}}
+            ]
+            """;
+            JsonElement aiOk = await CallJson(client, "ui.commit", $$$"""{"document":"ai-m84","expectedRevision":2,"requestId":"m84-build","operations":{{{aiBuildOps}}}}""", expectError: false, cts.Token);
+            check(aiOk.GetProperty("ok").GetBoolean() && aiOk.GetProperty("revision").GetUInt64() == 3,
+                "M8.4: AI independently authored Window/Popup/Modal + click-through Tooltip over locked button");
+            string modalId = aiOk.GetProperty("mintedRefs").GetProperty("$m").GetString()!;
+            string tipId = aiOk.GetProperty("mintedRefs").GetProperty("$t").GetString()!;
+
+            // 3. ui.query_layout reports layer, isOpen, blocksBehind, and clickThrough metadata cleanly!
+            JsonElement qLayout = await CallJson(client, "ui.query_layout", """{"document":"ai-m84","viewports":[{"name":"1280x720","width":1280,"height":720}]}""", expectError: false, cts.Token);
+            JsonElement vpNodes = qLayout.GetProperty("viewports")[0].GetProperty("nodes");
+            bool tipClickThrough = vpNodes.EnumerateArray().Any(n =>
+                n.GetProperty("id").GetString() == tipId &&
+                n.TryGetProperty("layer", out JsonElement l) && l.GetString() == "tooltip" &&
+                n.TryGetProperty("clickThrough", out JsonElement ctEl) && ctEl.GetBoolean());
+            bool modalReportedClosed = vpNodes.EnumerateArray().Any(n =>
+                n.GetProperty("id").GetString() == modalId &&
+                n.TryGetProperty("layer", out JsonElement l) && l.GetString() == "modal" &&
+                n.TryGetProperty("isOpen", out JsonElement opEl) && !opEl.GetBoolean());
+            check(tipClickThrough && modalReportedClosed, "M8.4: ui.query_layout exposes overlay layer, isOpen, and Tooltip clickThrough");
+
+            // 4. Human handoff adjusts AI-authored Modal title, saves, reopens, and runs runtime blocking & focus restore!
+            UiCommitReceipt humanEdit = server.RunExclusive(s => s.Commit(new UiCommitRequest("ai-m84", 3, "human-title", new[]
+            {
+                new UiOperation { Op = UiOpKind.SetProperty, Target = modalId, Property = "title", Value = UiPropValue.FromString("Confirm Action") },
+            }, UiActorKind.Human, "Human handoff modal title")));
+            check(humanEdit.Ok && humanEdit.Revision == 4, "M8.4: human handoff edited AI-created Modal cleanly");
+
+            JsonElement saved = await CallJson(client, "ui.save", """{"document":"ai-m84"}""", expectError: false, cts.Token);
+            check(saved.GetProperty("ok").GetBoolean(), "M8.4: handoff document saved atomically");
+            UiDocument reopened = UiDocumentCodec.Parse(File.ReadAllText(docPath, Encoding.UTF8)).Document!;
+            using var rt = new UiInstance(reopened);
+            rt.AttachViewport(1280f, 720f);
+            rt.UpdateLayout();
+            UiRuntimeNode lockedBtn = rt.FindNode("btn_locked_item")!;
+            float bx = lockedBtn.ScreenRect.X + 20f, by = lockedBtn.ScreenRect.Y + 20f;
+            check(rt.HitTestInteractive(bx, by)?.Id == "btn_locked_item" &&
+                  rt.SetFocus("btn_locked_item") &&
+                  rt.OpenOverlay(modalId) &&
+                  rt.HitTestInteractive(bx, by) is null &&
+                  rt.CloseOverlay(modalId, cancelled: true) &&
+                  rt.FocusedNodeId == "btn_locked_item",
+                "M8.4: reopened handoff screen passes Tooltip click-through, Modal blocking, and focus restore");
         }
         finally
         {

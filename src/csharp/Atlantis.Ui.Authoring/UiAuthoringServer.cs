@@ -221,6 +221,14 @@ public sealed class UiAuthoringServer : IDisposable
         w.WriteStringValue("none");
         w.WriteStringValue("responsive");
         w.WriteEndArray();
+        w.WritePropertyName("overlayLayers");
+        w.WriteStartArray();
+        w.WriteStringValue("base");
+        w.WriteStringValue("window");
+        w.WriteStringValue("popup");
+        w.WriteStringValue("modal");
+        w.WriteStringValue("tooltip");
+        w.WriteEndArray();
         // Schema projection for every widget so Editor and AI share identical property/event/constraint metadata (Spec 0255 R4, Spec 0258 R4).
         w.WritePropertyName("widgetSchemas");
         w.WriteStartObject();

@@ -23,7 +23,8 @@ public readonly record struct UiNavKeys(
     bool RightPressed = false,
     bool TabPressed = false,
     bool SubmitPressed = false,
-    bool CancelPressed = false);
+    bool CancelPressed = false,
+    bool ShiftPressed = false);
 
 public readonly record struct UiInputSnapshot(
     float PointerX,
@@ -56,9 +57,22 @@ public sealed class UiInputRouter
         public bool Dragged;
     }
 
+    private struct OverlayScopeEntry
+    {
+        public string NodeId;
+        public string? PreviousFocusId;
+        public string? PreviousVirtualContainerId;
+        public string? PreviousItemKey;
+        public bool ExplicitPushModal;
+    }
+
     private readonly List<UiRuntimeNode> _paintOrder = new(64);
     private readonly List<UiRuntimeNode> _focusOrder = new(32);
-    private readonly List<(string ModalRootId, string? PreviousFocusId)> _modalStack = new(4);
+    private readonly List<UiRuntimeNode> _overlayScan = new(16);
+    private readonly List<UiRuntimeNode> _zScratch = new(32);
+    private readonly List<UiRuntimeNode> _readonlyHitOrder = new(64);
+    private readonly List<OverlayScopeEntry> _overlayStack = new(8);
+    private readonly List<string> _activeOverlayIdsView = new(8);
     private readonly (int TouchId, UiRuntimeNode? Node, string? ItemKey, int VirtualIndex)[] _touchCaptures = new (int, UiRuntimeNode?, string?, int)[MaxTouchSlots];
     private readonly TouchScrollSlot[] _touchScrolls = new TouchScrollSlot[MaxTouchSlots];
     private readonly HashSet<string> _emittedActionsThisFrame = new(StringComparer.Ordinal);
@@ -69,9 +83,18 @@ public sealed class UiInputRouter
     private int _pressedVirtualIndex = -1;
     private UiRuntimeNode? _focused;
     private UiRuntimeNode? _openDropdown;
+    private ulong _nextOpenSequence = 1;
     private bool _prevLeftDown;
 
     public string? FocusedNodeId => _focused?.Id;
+    public string? HoveredNodeId => _hovered?.Id;
+    public string? PressedNodeId => _pressed?.Id;
+    public int ActiveOverlayCount => _overlayStack.Count;
+    public IReadOnlyList<string> ActiveOverlayStack => _activeOverlayIdsView;
+    public string? ActiveFocusScopeRootId => _overlayStack.Count > 0 ? _overlayStack[^1].NodeId : null;
+
+    internal ulong NextOpenSequence() => ++_nextOpenSequence;
+
     public int ActiveTouchCaptureCount
     {
         get
@@ -85,25 +108,254 @@ public sealed class UiInputRouter
 
     public void PushModal(string modalRootNodeId)
     {
-        _modalStack.Add((modalRootNodeId, _focused?.Id));
+        CaptureCurrentFocusSnapshot(out string? prevFocusId, out string? prevVirtId, out string? prevItemKey);
+        PurgeCapturesForOverlayTransition();
+        int existing = FindOverlayStackIndex(modalRootNodeId);
+        if (existing >= 0)
+        {
+            OverlayScopeEntry entry = _overlayStack[existing];
+            entry.ExplicitPushModal = true;
+            _overlayStack.RemoveAt(existing);
+            _overlayStack.Add(entry);
+        }
+        else
+        {
+            _overlayStack.Add(new OverlayScopeEntry
+            {
+                NodeId = modalRootNodeId,
+                PreviousFocusId = prevFocusId,
+                PreviousVirtualContainerId = prevVirtId,
+                PreviousItemKey = prevItemKey,
+                ExplicitPushModal = true,
+            });
+        }
+        SyncOverlayIdsView();
         ClearFocus();
     }
 
-    public void PopModal(UiRuntimeNode root)
+    public void PopModal(UiRuntimeNode root, Func<string, string, bool>? focusVirtualKey = null)
     {
-        if (_modalStack.Count == 0) return;
-        string? restoreId = _modalStack[^1].PreviousFocusId;
-        _modalStack.RemoveAt(_modalStack.Count - 1);
+        if (_overlayStack.Count == 0) return;
+        OverlayScopeEntry popped = _overlayStack[^1];
+        _overlayStack.RemoveAt(_overlayStack.Count - 1);
+        SyncOverlayIdsView();
+        PurgeCapturesForOverlayTransition();
         ClearFocus();
-        if (restoreId is not null)
+        RestoreFocus(root, popped.PreviousFocusId, popped.PreviousVirtualContainerId, popped.PreviousItemKey, focusVirtualKey);
+    }
+
+    // Brings or pushes an explicitly opened overlay onto the scope stack and optionally overrides its focus return target (Spec 0260 R4).
+    public void NotifyOverlayOpened(UiRuntimeNode root, UiRuntimeNode overlay, string? explicitReturnFocusId, UiActionQueue? actions, ulong frameIndex, ref bool visualChanged)
+    {
+        if (!overlay.IsOverlayWidget || string.Equals(overlay.Source.Type, "Tooltip", StringComparison.Ordinal)) return;
+        overlay.OpenSequence = ++_nextOpenSequence;
+        if (!IsScopedOverlay(overlay))
         {
-            UiRuntimeNode? prev = FindNode(root, restoreId);
-            if (prev is not null && prev.IsVisible && prev.IsFocusable)
-                SetFocus(prev);
+            if (actions is not null) EmitDirectEvent(overlay, "open", actions, frameIndex);
+            visualChanged = true;
+            return;
+        }
+
+        int existing = FindOverlayStackIndex(overlay.Id);
+        if (existing >= 0)
+        {
+            OverlayScopeEntry entry = _overlayStack[existing];
+            if (explicitReturnFocusId is not null)
+            {
+                entry.PreviousFocusId = explicitReturnFocusId;
+                entry.PreviousVirtualContainerId = null;
+                entry.PreviousItemKey = null;
+            }
+            _overlayStack.RemoveAt(existing);
+            _overlayStack.Add(entry);
+            SyncOverlayIdsView();
+            PurgeCapturesForOverlayTransition();
+            EnsureFocusInTrappingScope(root, overlay);
+            visualChanged = true;
+            return;
+        }
+
+        CaptureCurrentFocusSnapshot(out string? prevFocusId, out string? prevVirtId, out string? prevItemKey);
+        if (explicitReturnFocusId is not null)
+        {
+            prevFocusId = explicitReturnFocusId;
+            prevVirtId = null;
+            prevItemKey = null;
+        }
+        PurgeCapturesForOverlayTransition();
+        _overlayStack.Add(new OverlayScopeEntry
+        {
+            NodeId = overlay.Id,
+            PreviousFocusId = prevFocusId,
+            PreviousVirtualContainerId = prevVirtId,
+            PreviousItemKey = prevItemKey,
+            ExplicitPushModal = false,
+        });
+        SyncOverlayIdsView();
+        if (actions is not null) EmitDirectEvent(overlay, "open", actions, frameIndex);
+        EnsureFocusInTrappingScope(root, overlay);
+        visualChanged = true;
+    }
+
+    // Closes one overlay subtree, evicts any nested child overlays, purges captures, emits events, and restores focus (Spec 0260 R4).
+    public bool CloseOverlayNode(
+        UiRuntimeNode root,
+        UiRuntimeNode overlay,
+        bool cancelled,
+        UiActionQueue? actions,
+        ulong frameIndex,
+        Func<string, string, bool>? focusVirtualKey,
+        ref bool visualChanged)
+    {
+        if (!overlay.IsOverlayWidget) return false;
+        bool wasVisible = overlay.IsVisible || overlay.GetEffectiveOpen() || FindOverlayStackIndex(overlay.Id) >= 0;
+        overlay.RuntimeOpenOverride = false;
+        overlay.IsOpen = false;
+        MarkSubtreeClosed(overlay);
+
+        if (!wasVisible) return false;
+
+        if (actions is not null && !string.Equals(overlay.Source.Type, "Tooltip", StringComparison.Ordinal))
+        {
+            if (cancelled) EmitDirectEvent(overlay, "cancel", actions, frameIndex);
+            EmitDirectEvent(overlay, "close", actions, frameIndex);
+        }
+
+        if (string.Equals(overlay.Source.Type, "Tooltip", StringComparison.Ordinal))
+        {
+            visualChanged = true;
+            return true;
+        }
+
+        bool removedAnyScoped = false;
+        string? restoreFocusId = null;
+        string? restoreVirtId = null;
+        string? restoreKey = null;
+
+        for (int i = _overlayStack.Count - 1; i >= 0; --i)
+        {
+            OverlayScopeEntry entry = _overlayStack[i];
+            UiRuntimeNode? n = FindNode(root, entry.NodeId);
+            if (string.Equals(entry.NodeId, overlay.Id, StringComparison.Ordinal) ||
+                (n is not null && IsDescendantOrSelf(overlay, n)))
+            {
+                restoreFocusId = entry.PreviousFocusId;
+                restoreVirtId = entry.PreviousVirtualContainerId;
+                restoreKey = entry.PreviousItemKey;
+                _overlayStack.RemoveAt(i);
+                removedAnyScoped = true;
+            }
+        }
+
+        if (removedAnyScoped)
+        {
+            SyncOverlayIdsView();
+            PurgeCapturesForOverlayTransition();
+            ClearFocus();
+            RestoreFocus(root, restoreFocusId, restoreVirtId, restoreKey, focusVirtualKey);
+        }
+        else
+        {
+            PurgeSubtreeCaptures(overlay);
+            if (_focused is not null && IsDescendantOrSelf(overlay, _focused))
+            {
+                ClearFocus();
+                EnsureValidFocus(root);
+            }
+        }
+
+        visualChanged = true;
+        return true;
+    }
+
+    // Reconciles declarative open/visible transitions (bindings, controllers, parent hides) with the unified overlay stack (Spec 0260 R4).
+    public void SyncOverlayScopes(
+        UiRuntimeNode root,
+        UiActionQueue? actions,
+        ulong frameIndex,
+        Func<string, string, bool>? focusVirtualKey,
+        ref bool visualChanged)
+    {
+        _overlayScan.Clear();
+        CollectVisibleNonTooltipOverlays(root, _overlayScan);
+        SortNodesByOverlayOrder(_overlayScan);
+
+        // 1. Evict stack entries whose nodes closed or disappeared, preserving the outermost saved return target.
+        bool evictedAny = false;
+        string? restoreFocusId = null;
+        string? restoreVirtId = null;
+        string? restoreKey = null;
+        for (int i = _overlayStack.Count - 1; i >= 0; --i)
+        {
+            OverlayScopeEntry entry = _overlayStack[i];
+            UiRuntimeNode? node = FindNode(root, entry.NodeId);
+            bool alive = node is not null && (entry.ExplicitPushModal || (node.IsVisible && node.IsOpen));
+            if (!alive)
+            {
+                restoreFocusId = entry.PreviousFocusId;
+                restoreVirtId = entry.PreviousVirtualContainerId;
+                restoreKey = entry.PreviousItemKey;
+                _overlayStack.RemoveAt(i);
+                evictedAny = true;
+            }
+        }
+
+        if (evictedAny)
+        {
+            SyncOverlayIdsView();
+            PurgeCapturesForOverlayTransition();
+            ClearFocus();
+            RestoreFocus(root, restoreFocusId, restoreVirtId, restoreKey, focusVirtualKey);
+            visualChanged = true;
+        }
+
+        // 2. Push any newly visible scoped overlays in deterministic layer order.
+        for (int i = 0; i < _overlayScan.Count; ++i)
+        {
+            UiRuntimeNode ov = _overlayScan[i];
+            if (ov.OpenSequence == 0) ov.OpenSequence = ++_nextOpenSequence;
+            if (!IsScopedOverlay(ov)) continue;
+            if (FindOverlayStackIndex(ov.Id) >= 0) continue;
+
+            CaptureCurrentFocusSnapshot(out string? prevFocusId, out string? prevVirtId, out string? prevItemKey);
+            PurgeCapturesForOverlayTransition();
+            _overlayStack.Add(new OverlayScopeEntry
+            {
+                NodeId = ov.Id,
+                PreviousFocusId = prevFocusId,
+                PreviousVirtualContainerId = prevVirtId,
+                PreviousItemKey = prevItemKey,
+                ExplicitPushModal = false,
+            });
+            SyncOverlayIdsView();
+            if (actions is not null) EmitDirectEvent(ov, "open", actions, frameIndex);
+            EnsureFocusInTrappingScope(root, ov);
+            visualChanged = true;
+        }
+
+        // 3. Purge any stale pointer/touch capture whose target node became invisible or disabled.
+        if (_hovered is not null && (!_hovered.IsVisible || _hovered.IsDisabled)) { _hovered.IsHovered = false; _hovered = null; visualChanged = true; }
+        if (_pressed is not null && (!_pressed.IsVisible || _pressed.IsDisabled)) { _pressed.IsPressed = false; _pressed = null; _pressedItemKey = null; _pressedVirtualIndex = -1; visualChanged = true; }
+        for (int i = 0; i < _touchCaptures.Length; ++i)
+        {
+            UiRuntimeNode? tn = _touchCaptures[i].Node;
+            if (tn is not null && (!tn.IsVisible || tn.IsDisabled))
+            {
+                tn.IsPressed = false;
+                _touchCaptures[i] = default;
+                _touchScrolls[i] = default;
+                visualChanged = true;
+            }
         }
     }
 
     public void CancelAllCaptures()
+    {
+        PurgeCapturesForOverlayTransition();
+        _prevLeftDown = false;
+    }
+
+    private void PurgeCapturesForOverlayTransition()
     {
         if (_hovered is not null) { _hovered.IsHovered = false; _hovered = null; }
         if (_pressed is not null) { _pressed.IsPressed = false; _pressed = null; }
@@ -116,7 +368,23 @@ public sealed class UiInputRouter
             _touchCaptures[i] = default;
             _touchScrolls[i] = default;
         }
-        _prevLeftDown = false;
+    }
+
+    private void PurgeSubtreeCaptures(UiRuntimeNode subtreeRoot)
+    {
+        if (_hovered is not null && IsDescendantOrSelf(subtreeRoot, _hovered)) { _hovered.IsHovered = false; _hovered = null; }
+        if (_pressed is not null && IsDescendantOrSelf(subtreeRoot, _pressed)) { _pressed.IsPressed = false; _pressed = null; _pressedItemKey = null; _pressedVirtualIndex = -1; }
+        if (_openDropdown is not null && IsDescendantOrSelf(subtreeRoot, _openDropdown)) { _openDropdown.IsDropdownOpen = false; _openDropdown = null; }
+        for (int i = 0; i < _touchCaptures.Length; ++i)
+        {
+            UiRuntimeNode? tn = _touchCaptures[i].Node;
+            if (tn is not null && IsDescendantOrSelf(subtreeRoot, tn))
+            {
+                tn.IsPressed = false;
+                _touchCaptures[i] = default;
+                _touchScrolls[i] = default;
+            }
+        }
     }
 
     // Cancels stale hover, press, and touch capture on a recycled virtual row before rebinding (Spec 0252 R5).
@@ -161,16 +429,15 @@ public sealed class UiInputRouter
     // Moves focus to the next visible focusable node (preferring matching ItemKey) when focused node hides/disables.
     public bool EnsureValidFocus(UiRuntimeNode root)
     {
-        UiRuntimeNode scope = ResolveActiveModalRoot(root);
-        _paintOrder.Clear();
+        UiRuntimeNode scope = ResolveActiveFocusScopeRoot(root);
         _focusOrder.Clear();
-        CollectOrders(scope);
+        CollectFocusOrder(scope, isScopeRoot: true, _focusOrder);
         if (_focused is not null && _focusOrder.Contains(_focused)) return false;
         string? prevKey = _focused?.Source.ItemKey;
         if (!string.IsNullOrEmpty(prevKey))
         {
-            foreach (UiRuntimeNode n in _focusOrder)
-                if (string.Equals(n.Source.ItemKey, prevKey, StringComparison.Ordinal)) { SetFocus(n); return true; }
+            for (int i = 0; i < _focusOrder.Count; ++i)
+                if (string.Equals(_focusOrder[i].Source.ItemKey, prevKey, StringComparison.Ordinal)) { SetFocus(_focusOrder[i]); return true; }
         }
         if (_focusOrder.Count > 0) { SetFocus(_focusOrder[0]); return true; }
         if (_focused is not null) { ClearFocus(); return true; }
@@ -180,12 +447,33 @@ public sealed class UiInputRouter
     public bool TrySetFocus(UiRuntimeNode root, string nodeId)
     {
         UiRuntimeNode? target = FindNode(root, nodeId);
-        if (target is null || !target.IsVisible || !target.IsFocusable || target.IsDisabled) return false;
+        if (target is null || !target.IsVisible || !target.IsFocusable || target.IsDisabled || target.IsTooltipSubtree) return false;
+        UiRuntimeNode scope = ResolveActiveFocusScopeRoot(root);
+        if (!ReferenceEquals(scope, root) && !IsDescendantOrSelf(scope, target)) return false;
         SetFocus(target);
         return true;
     }
 
-    public UiInputResult Route(UiRuntimeNode root, UiViewportTransform transform, in UiInputSnapshot input, UiActionQueue actions, ulong frameIndex, out bool visualChanged)
+    // Side-effect-free hit-test honoring 5-tier z-layer order, modal barrier, Window/Popup occlusion, and Tooltip click-through (Spec 0260 R3).
+    public UiRuntimeNode? HitTestInteractiveReadOnly(UiRuntimeNode root, UiViewportTransform transform, float screenX, float screenY)
+    {
+        if (!transform.TryScreenToCanvas(screenX, screenY, out _, out _)) return null;
+        UiRuntimeNode? modalBarrier = ResolveActiveModalBarrier(root);
+        _readonlyHitOrder.Clear();
+        BuildLayeredPaintOrder(root, modalBarrier, _readonlyHitOrder);
+        for (int i = _readonlyHitOrder.Count - 1; i >= 0; --i)
+        {
+            UiRuntimeNode n = _readonlyHitOrder[i];
+            if (n.IsTooltipSubtree) continue;
+            if (n.IsInteractable && n.ClipRect.Contains(screenX, screenY) && n.ScreenRect.Contains(screenX, screenY))
+                return n;
+            if (IsOpaqueBlocker(n) && n.ScreenRect.Contains(screenX, screenY))
+                return null;
+        }
+        return null;
+    }
+
+    public UiInputResult Route(UiRuntimeNode root, UiViewportTransform transform, in UiInputSnapshot input, UiActionQueue actions, ulong frameIndex, out bool visualChanged, Func<string, string, bool>? focusVirtualKey = null)
     {
         visualChanged = false;
         _emittedActionsThisFrame.Clear();
@@ -200,12 +488,18 @@ public sealed class UiInputRouter
             return new(false, false, null, _focused?.Id);
         }
 
-        UiRuntimeNode activeRoot = ResolveActiveModalRoot(root);
-        _paintOrder.Clear();
-        _focusOrder.Clear();
-        CollectOrders(activeRoot);
+        SyncOverlayScopes(root, actions, frameIndex, focusVirtualKey, ref visualChanged);
 
-        // Repair focus if current focused node became hidden/disabled or outside active modal.
+        UiRuntimeNode? activeModalBarrier = ResolveActiveModalBarrier(root);
+        UiRuntimeNode activeFocusScope = ResolveActiveFocusScopeRoot(root);
+        UiRuntimeNode? topDismissPopup = ResolveTopOutsideDismissPopup(root, activeModalBarrier);
+
+        _paintOrder.Clear();
+        BuildLayeredPaintOrder(root, activeModalBarrier, _paintOrder);
+        _focusOrder.Clear();
+        CollectFocusOrder(activeFocusScope, isScopeRoot: true, _focusOrder);
+
+        // Repair focus if current focused node became hidden/disabled or outside active modal/focus scope.
         if (_focused is not null && !_focusOrder.Contains(_focused))
         {
             ClearFocus();
@@ -238,13 +532,40 @@ public sealed class UiInputRouter
                     if (!closedOutside) continue;
                 }
 
+                UiRuntimeNode? target = HitTest(transform, t.X, t.Y, out UiRuntimeNode? closeTarget, out bool blockedByBody);
+                if (closeTarget is not null)
+                {
+                    CloseOverlayNode(root, closeTarget, string.Equals(closeTarget.Source.Type, "Modal", StringComparison.Ordinal), actions, frameIndex, focusVirtualKey, ref visualChanged);
+                    hitId ??= closeTarget.Id;
+                    consumedPointer = true;
+                    RebuildOrdersAfterMutation(root, ref activeModalBarrier, ref activeFocusScope, ref topDismissPopup);
+                    continue;
+                }
+                if (topDismissPopup is not null && !IsPointInOverlayBounds(topDismissPopup, t.X, t.Y))
+                {
+                    CloseOverlayNode(root, topDismissPopup, cancelled: true, actions, frameIndex, focusVirtualKey, ref visualChanged);
+                    consumedPointer = true;
+                    RebuildOrdersAfterMutation(root, ref activeModalBarrier, ref activeFocusScope, ref topDismissPopup);
+                    continue;
+                }
+                if (activeModalBarrier is not null && target is null && !blockedByBody)
+                {
+                    consumedPointer = true;
+                    if (UiLayoutEngine.GetBool(activeModalBarrier, "dismissOnBackdrop", false))
+                    {
+                        CloseOverlayNode(root, activeModalBarrier, cancelled: true, actions, frameIndex, focusVirtualKey, ref visualChanged);
+                        RebuildOrdersAfterMutation(root, ref activeModalBarrier, ref activeFocusScope, ref topDismissPopup);
+                    }
+                    continue;
+                }
+
                 UiRuntimeNode? scrollHost = FindScrollViewAt(transform, t.X, t.Y);
                 if (scrollHost is not null)
                     SetTouchScroll(t.Id, scrollHost, t.Y);
 
-                UiRuntimeNode? target = HitTest(transform, t.X, t.Y);
                 if (target is not null)
                 {
+                    BringContainingWindowToFront(target);
                     hitId ??= target.Id;
                     SetTouchCapture(t.Id, target);
                     target.IsPressed = true;
@@ -253,6 +574,10 @@ public sealed class UiInputRouter
                         UpdateSliderFromPointer(target, t.X, actions, frameIndex, ref visualChanged);
                     consumedPointer = true;
                     visualChanged = true;
+                }
+                else if (blockedByBody)
+                {
+                    consumedPointer = true;
                 }
             }
             else if (t.Phase == UiTouchPhase.Moved)
@@ -287,7 +612,7 @@ public sealed class UiInputRouter
                     captured.IsPressed = false;
                     consumedPointer = true;
                     visualChanged = true;
-                    UiRuntimeNode? releaseHit = HitTest(transform, t.X, t.Y);
+                    UiRuntimeNode? releaseHit = HitTest(transform, t.X, t.Y, out _, out _);
                     string? currentKey = captured.RuntimeItemKey ?? captured.Source.ItemKey;
                     if (!didScroll && ReferenceEquals(releaseHit, captured) &&
                         !string.Equals(captured.Source.Type, "Slider", StringComparison.Ordinal) &&
@@ -344,7 +669,9 @@ public sealed class UiInputRouter
             }
         }
 
-        UiRuntimeNode? hit = handledByDropdown ? null : HitTest(transform, input.PointerX, input.PointerY);
+        UiRuntimeNode? closeHit = null;
+        bool blockedByOverlayBody = false;
+        UiRuntimeNode? hit = handledByDropdown ? null : HitTest(transform, input.PointerX, input.PointerY, out closeHit, out blockedByOverlayBody);
         if (hit is not null) hitId ??= hit.Id;
 
         if (!handledByDropdown && MathF.Abs(input.WheelDeltaY) > 1e-4f && transform.TryScreenToCanvas(input.PointerX, input.PointerY, out _, out _))
@@ -354,6 +681,10 @@ public sealed class UiInputRouter
             {
                 if (ApplyScrollDelta(cand, -input.WheelDeltaY * 40f))
                     visualChanged = true;
+                consumedPointer = true;
+            }
+            else if (activeModalBarrier is not null || blockedByOverlayBody)
+            {
                 consumedPointer = true;
             }
         }
@@ -366,17 +697,47 @@ public sealed class UiInputRouter
             visualChanged = true;
         }
 
-        if (!handledByDropdown && justPressed && hit is not null)
+        if (!handledByDropdown && justPressed)
         {
-            _pressed = hit;
-            _pressedItemKey = hit.RuntimeItemKey ?? hit.Source.ItemKey;
-            _pressedVirtualIndex = hit.BoundVirtualIndex;
-            _pressed.IsPressed = true;
-            if (hit.IsFocusable) SetFocus(hit);
-            if (string.Equals(hit.Source.Type, "Slider", StringComparison.Ordinal))
-                UpdateSliderFromPointer(hit, input.PointerX, actions, frameIndex, ref visualChanged);
-            consumedPointer = true;
-            visualChanged = true;
+            if (closeHit is not null)
+            {
+                CloseOverlayNode(root, closeHit, string.Equals(closeHit.Source.Type, "Modal", StringComparison.Ordinal), actions, frameIndex, focusVirtualKey, ref visualChanged);
+                hitId ??= closeHit.Id;
+                consumedPointer = true;
+                RebuildOrdersAfterMutation(root, ref activeModalBarrier, ref activeFocusScope, ref topDismissPopup);
+            }
+            else if (topDismissPopup is not null && !IsPointInOverlayBounds(topDismissPopup, input.PointerX, input.PointerY))
+            {
+                CloseOverlayNode(root, topDismissPopup, cancelled: true, actions, frameIndex, focusVirtualKey, ref visualChanged);
+                consumedPointer = true;
+                RebuildOrdersAfterMutation(root, ref activeModalBarrier, ref activeFocusScope, ref topDismissPopup);
+            }
+            else if (activeModalBarrier is not null && hit is null && !blockedByOverlayBody)
+            {
+                consumedPointer = true;
+                if (UiLayoutEngine.GetBool(activeModalBarrier, "dismissOnBackdrop", false))
+                {
+                    CloseOverlayNode(root, activeModalBarrier, cancelled: true, actions, frameIndex, focusVirtualKey, ref visualChanged);
+                    RebuildOrdersAfterMutation(root, ref activeModalBarrier, ref activeFocusScope, ref topDismissPopup);
+                }
+            }
+            else if (hit is not null)
+            {
+                BringContainingWindowToFront(hit);
+                _pressed = hit;
+                _pressedItemKey = hit.RuntimeItemKey ?? hit.Source.ItemKey;
+                _pressedVirtualIndex = hit.BoundVirtualIndex;
+                _pressed.IsPressed = true;
+                if (hit.IsFocusable) SetFocus(hit);
+                if (string.Equals(hit.Source.Type, "Slider", StringComparison.Ordinal))
+                    UpdateSliderFromPointer(hit, input.PointerX, actions, frameIndex, ref visualChanged);
+                consumedPointer = true;
+                visualChanged = true;
+            }
+            else if (blockedByOverlayBody)
+            {
+                consumedPointer = true;
+            }
         }
         else if (!handledByDropdown && input.LeftDown && _pressed is not null && string.Equals(_pressed.Source.Type, "Slider", StringComparison.Ordinal))
         {
@@ -401,7 +762,7 @@ public sealed class UiInputRouter
                 prev.BoundVirtualIndex == prevVirt)
                 ActivateControl(prev, actions, frameIndex, ref visualChanged);
         }
-        else if (hit is not null && input.LeftDown)
+        else if ((hit is not null || blockedByOverlayBody) && input.LeftDown)
         {
             consumedPointer = true;
         }
@@ -449,8 +810,8 @@ public sealed class UiInputRouter
         else if (_focusOrder.Count > 0)
         {
             int curIdx = _focused is not null ? _focusOrder.IndexOf(_focused) : -1;
-            bool moveNext = nav.TabPressed || nav.DownPressed || (!focusedIsInput && nav.RightPressed);
-            bool movePrev = nav.UpPressed || (!focusedIsInput && nav.LeftPressed);
+            bool moveNext = (nav.TabPressed && !nav.ShiftPressed) || nav.DownPressed || (!focusedIsInput && nav.RightPressed);
+            bool movePrev = (nav.TabPressed && nav.ShiftPressed) || nav.UpPressed || (!focusedIsInput && nav.LeftPressed);
             if (moveNext)
             {
                 SetFocus(_focusOrder[(curIdx + 1 + _focusOrder.Count) % _focusOrder.Count]);
@@ -474,12 +835,21 @@ public sealed class UiInputRouter
 
         if (nav.CancelPressed && !consumedKeyboard)
         {
-            if (TryDispatchCancel(activeRoot, actions, frameIndex))
+            UiRuntimeNode? escTarget = ResolveTopEscapeDismissOverlay(root);
+            if (escTarget is not null)
+            {
+                CloseOverlayNode(root, escTarget, cancelled: true, actions, frameIndex, focusVirtualKey, ref visualChanged);
                 consumedKeyboard = true;
+                RebuildOrdersAfterMutation(root, ref activeModalBarrier, ref activeFocusScope, ref topDismissPopup);
+            }
+            else if (TryDispatchCancel(activeFocusScope, actions, frameIndex))
+            {
+                consumedKeyboard = true;
+            }
         }
 
-        // Modal dialogs trap pointer/keyboard input so clicks never bleed through to scene behind.
-        if (_modalStack.Count > 0)
+        // Modal dialogs trap pointer/keyboard input so clicks and keys never bleed through to background or scene (Spec 0260 R3).
+        if (activeModalBarrier is not null)
         {
             if (justPressed || input.LeftDown) consumedPointer = true;
             if (nav.UpPressed || nav.DownPressed || nav.LeftPressed || nav.RightPressed || nav.TabPressed || nav.SubmitPressed || nav.CancelPressed)
@@ -489,14 +859,27 @@ public sealed class UiInputRouter
         return new(consumedPointer, consumedKeyboard, hitId, _focused?.Id);
     }
 
-    private UiRuntimeNode? HitTest(UiViewportTransform transform, float screenX, float screenY)
+    private UiRuntimeNode? HitTest(UiViewportTransform transform, float screenX, float screenY, out UiRuntimeNode? closeTarget, out bool blockedByOverlayBody)
     {
+        closeTarget = null;
+        blockedByOverlayBody = false;
         if (!transform.TryScreenToCanvas(screenX, screenY, out _, out _)) return null;
         for (int i = _paintOrder.Count - 1; i >= 0; --i)
         {
             UiRuntimeNode n = _paintOrder[i];
+            if (n.IsTooltipSubtree) continue;
+            if (!n.CloseButtonScreenRect.IsEmpty && n.CloseButtonScreenRect.Contains(screenX, screenY))
+            {
+                closeTarget = n;
+                return null;
+            }
             if (n.IsInteractable && n.ClipRect.Contains(screenX, screenY) && n.ScreenRect.Contains(screenX, screenY))
                 return n;
+            if (IsOpaqueBlocker(n) && n.ScreenRect.Contains(screenX, screenY))
+            {
+                blockedByOverlayBody = true;
+                return null;
+            }
         }
         return null;
     }
@@ -507,9 +890,12 @@ public sealed class UiInputRouter
         for (int i = _paintOrder.Count - 1; i >= 0; --i)
         {
             UiRuntimeNode cand = _paintOrder[i];
-            if (!cand.IsVisible || cand.Source.Type is not ("ScrollView" or "List" or "Grid")) continue;
-            if (cand.ClipRect.Contains(screenX, screenY) && cand.ScreenRect.Contains(screenX, screenY))
+            if (cand.IsTooltipSubtree || !cand.IsVisible) continue;
+            if (cand.Source.Type is "ScrollView" or "List" or "Grid" &&
+                cand.ClipRect.Contains(screenX, screenY) && cand.ScreenRect.Contains(screenX, screenY))
                 return cand;
+            if (IsOpaqueBlocker(cand) && cand.ScreenRect.Contains(screenX, screenY))
+                return null;
         }
         return null;
     }
@@ -826,18 +1212,331 @@ public sealed class UiInputRouter
         return false;
     }
 
-    private UiRuntimeNode ResolveActiveModalRoot(UiRuntimeNode root)
+    private void RebuildOrdersAfterMutation(
+        UiRuntimeNode root,
+        ref UiRuntimeNode? activeModalBarrier,
+        ref UiRuntimeNode activeFocusScope,
+        ref UiRuntimeNode? topDismissPopup)
     {
-        if (_modalStack.Count == 0) return root;
-        return FindNode(root, _modalStack[^1].ModalRootId) ?? root;
+        activeModalBarrier = ResolveActiveModalBarrier(root);
+        activeFocusScope = ResolveActiveFocusScopeRoot(root);
+        topDismissPopup = ResolveTopOutsideDismissPopup(root, activeModalBarrier);
+        _paintOrder.Clear();
+        BuildLayeredPaintOrder(root, activeModalBarrier, _paintOrder);
+        _focusOrder.Clear();
+        CollectFocusOrder(activeFocusScope, isScopeRoot: true, _focusOrder);
     }
 
-    private void CollectOrders(UiRuntimeNode node)
+    private void BuildLayeredPaintOrder(UiRuntimeNode root, UiRuntimeNode? modalBarrier, List<UiRuntimeNode> dest)
     {
-        if (!node.IsVisible) return;
-        _paintOrder.Add(node);
-        if (node.IsFocusable) _focusOrder.Add(node);
-        foreach (UiRuntimeNode child in node.Children) CollectOrders(child);
+        _overlayScan.Clear();
+        CollectVisibleNonTooltipOverlays(root, _overlayScan);
+        SortNodesByOverlayOrder(_overlayScan);
+
+        if (modalBarrier is not null)
+        {
+            CollectSubtreePaintOrder(modalBarrier, allowSelfOverlay: true, dest);
+            // Allow any non-tooltip overlay strictly sorted above the active modal barrier (e.g., higher-layer popup).
+            for (int i = 0; i < _overlayScan.Count; ++i)
+            {
+                UiRuntimeNode ov = _overlayScan[i];
+                if (ReferenceEquals(ov, modalBarrier) || IsDescendantOrSelf(modalBarrier, ov)) continue;
+                if (UiBatchBuilder.CompareOverlayOrder(ov, modalBarrier) > 0)
+                    CollectSubtreePaintOrder(ov, allowSelfOverlay: true, dest);
+            }
+            return;
+        }
+
+        CollectSubtreePaintOrder(root, allowSelfOverlay: true, dest);
+        for (int i = 0; i < _overlayScan.Count; ++i)
+        {
+            UiRuntimeNode ov = _overlayScan[i];
+            if (ReferenceEquals(ov, root)) continue;
+            CollectSubtreePaintOrder(ov, allowSelfOverlay: true, dest);
+        }
+    }
+
+    private void CollectSubtreePaintOrder(UiRuntimeNode node, bool allowSelfOverlay, List<UiRuntimeNode> dest)
+    {
+        if (!node.IsVisible || node.IsTooltipSubtree) return;
+        if (node.IsOverlayRoot && !allowSelfOverlay) return;
+        dest.Add(node);
+
+        int count = node.Children.Count;
+        if (count > 1 && HasNonUniformChildZ(node.Children))
+        {
+            int start = _zScratch.Count;
+            for (int i = 0; i < count; ++i) _zScratch.Add(node.Children[i]);
+            for (int i = start + 1; i < start + count; ++i)
+            {
+                UiRuntimeNode cur = _zScratch[i];
+                int j = i - 1;
+                while (j >= start && _zScratch[j].EffectiveZIndex > cur.EffectiveZIndex)
+                {
+                    _zScratch[j + 1] = _zScratch[j];
+                    j--;
+                }
+                _zScratch[j + 1] = cur;
+            }
+            for (int i = start; i < start + count; ++i)
+                CollectSubtreePaintOrder(_zScratch[i], allowSelfOverlay: false, dest);
+            _zScratch.RemoveRange(start, count);
+            return;
+        }
+
+        for (int i = 0; i < count; ++i)
+            CollectSubtreePaintOrder(node.Children[i], allowSelfOverlay: false, dest);
+    }
+
+    private static bool HasNonUniformChildZ(List<UiRuntimeNode> children)
+    {
+        int first = children[0].EffectiveZIndex;
+        for (int i = 1; i < children.Count; ++i)
+            if (children[i].EffectiveZIndex != first) return true;
+        return false;
+    }
+
+    private static void CollectFocusOrder(UiRuntimeNode node, bool isScopeRoot, List<UiRuntimeNode> dest)
+    {
+        if (!node.IsVisible || node.IsTooltipSubtree) return;
+        if (!isScopeRoot && node.IsOverlayRoot && IsTrappingScope(node)) return;
+        if (node.IsFocusable && !node.IsDisabled) dest.Add(node);
+        for (int i = 0; i < node.Children.Count; ++i)
+            CollectFocusOrder(node.Children[i], isScopeRoot: false, dest);
+    }
+
+    private static void CollectVisibleNonTooltipOverlays(UiRuntimeNode node, List<UiRuntimeNode> dest)
+    {
+        if (!node.IsVisible || node.IsTooltipSubtree) return;
+        if (node.IsOverlayRoot) dest.Add(node);
+        for (int i = 0; i < node.Children.Count; ++i)
+            CollectVisibleNonTooltipOverlays(node.Children[i], dest);
+    }
+
+    private static void SortNodesByOverlayOrder(List<UiRuntimeNode> list)
+    {
+        for (int i = 1; i < list.Count; ++i)
+        {
+            UiRuntimeNode cur = list[i];
+            int j = i - 1;
+            while (j >= 0 && UiBatchBuilder.CompareOverlayOrder(list[j], cur) > 0)
+            {
+                list[j + 1] = list[j];
+                j--;
+            }
+            list[j + 1] = cur;
+        }
+    }
+
+    private UiRuntimeNode? ResolveActiveModalBarrier(UiRuntimeNode root)
+    {
+        UiRuntimeNode? best = null;
+        for (int i = 0; i < _overlayStack.Count; ++i)
+        {
+            OverlayScopeEntry e = _overlayStack[i];
+            UiRuntimeNode? n = FindNode(root, e.NodeId);
+            if (n is null) continue;
+            if (!e.ExplicitPushModal && (!n.IsVisible || !string.Equals(n.Source.Type, "Modal", StringComparison.Ordinal))) continue;
+            if (best is null || e.ExplicitPushModal || UiBatchBuilder.CompareOverlayOrder(n, best) >= 0)
+                best = n;
+        }
+        return best;
+    }
+
+    private UiRuntimeNode ResolveActiveFocusScopeRoot(UiRuntimeNode root)
+    {
+        for (int i = _overlayStack.Count - 1; i >= 0; --i)
+        {
+            OverlayScopeEntry e = _overlayStack[i];
+            UiRuntimeNode? n = FindNode(root, e.NodeId);
+            if (n is null) continue;
+            if (e.ExplicitPushModal) return n;
+            if (n.IsVisible && IsTrappingScope(n)) return n;
+        }
+        return root;
+    }
+
+    private UiRuntimeNode? ResolveTopOutsideDismissPopup(UiRuntimeNode root, UiRuntimeNode? modalBarrier)
+    {
+        for (int i = _overlayStack.Count - 1; i >= 0; --i)
+        {
+            UiRuntimeNode? n = FindNode(root, _overlayStack[i].NodeId);
+            if (n is null || !n.IsVisible) continue;
+            if (modalBarrier is not null && UiBatchBuilder.CompareOverlayOrder(n, modalBarrier) <= 0) continue;
+            if (string.Equals(n.Source.Type, "Popup", StringComparison.Ordinal) &&
+                UiLayoutEngine.GetBool(n, "dismissOnOutsideClick", true))
+                return n;
+        }
+        return null;
+    }
+
+    private UiRuntimeNode? ResolveTopEscapeDismissOverlay(UiRuntimeNode root)
+    {
+        for (int i = _overlayStack.Count - 1; i >= 0; --i)
+        {
+            OverlayScopeEntry e = _overlayStack[i];
+            UiRuntimeNode? n = FindNode(root, e.NodeId);
+            if (n is null || !n.IsVisible) continue;
+            if (n.Source.Type is "Modal" or "Popup" && UiLayoutEngine.GetBool(n, "dismissOnEscape", true))
+                return n;
+        }
+        return null;
+    }
+
+    private void EnsureFocusInTrappingScope(UiRuntimeNode root, UiRuntimeNode scopeRoot)
+    {
+        if (!IsTrappingScope(scopeRoot)) return;
+        _focusOrder.Clear();
+        CollectFocusOrder(scopeRoot, isScopeRoot: true, _focusOrder);
+        if (_focused is not null && _focusOrder.Contains(_focused)) return;
+        ClearFocus();
+        if (_focusOrder.Count > 0) SetFocus(_focusOrder[0]);
+    }
+
+    private void RestoreFocus(UiRuntimeNode root, string? restoreFocusId, string? restoreVirtId, string? restoreKey, Func<string, string, bool>? focusVirtualKey)
+    {
+        UiRuntimeNode scope = ResolveActiveFocusScopeRoot(root);
+        if (!string.IsNullOrEmpty(restoreVirtId) && !string.IsNullOrEmpty(restoreKey) && focusVirtualKey is not null)
+        {
+            UiRuntimeNode? virtHost = FindNode(root, restoreVirtId);
+            if (virtHost is { IsVisible: true } && (ReferenceEquals(scope, root) || IsDescendantOrSelf(scope, virtHost)))
+            {
+                if (focusVirtualKey(restoreVirtId, restoreKey)) return;
+            }
+        }
+        if (!string.IsNullOrEmpty(restoreFocusId))
+        {
+            UiRuntimeNode? prev = FindNode(root, restoreFocusId);
+            if (prev is { IsVisible: true, IsFocusable: true, IsDisabled: false, IsTooltipSubtree: false } &&
+                (ReferenceEquals(scope, root) || IsDescendantOrSelf(scope, prev)))
+            {
+                SetFocus(prev);
+                return;
+            }
+        }
+        // Fallback: keep focus valid inside remaining trapping scope, or recover when a previously focused node vanished/disabled.
+        if (ReferenceEquals(scope, root) && string.IsNullOrEmpty(restoreFocusId) && string.IsNullOrEmpty(restoreKey))
+        {
+            ClearFocus();
+            return;
+        }
+        _focusOrder.Clear();
+        CollectFocusOrder(scope, isScopeRoot: true, _focusOrder);
+        if (_focusOrder.Count > 0) SetFocus(_focusOrder[0]);
+        else ClearFocus();
+    }
+
+    private void CaptureCurrentFocusSnapshot(out string? focusId, out string? virtualContainerId, out string? itemKey)
+    {
+        focusId = _focused?.Id;
+        virtualContainerId = null;
+        itemKey = null;
+        if (_focused is null) return;
+        string? key = _focused.RuntimeItemKey ?? _focused.Source.ItemKey;
+        if (string.IsNullOrEmpty(key)) return;
+        UiRuntimeNode? cur = _focused.Parent;
+        while (cur is not null)
+        {
+            if (cur.IsVirtualManaged && cur.Source.Type is "List" or "Grid")
+            {
+                virtualContainerId = cur.Id;
+                itemKey = key;
+                return;
+            }
+            cur = cur.Parent;
+        }
+    }
+
+    private void BringContainingWindowToFront(UiRuntimeNode hit)
+    {
+        UiRuntimeNode? cur = hit;
+        while (cur is not null)
+        {
+            if (string.Equals(cur.Source.Type, "Window", StringComparison.Ordinal))
+            {
+                cur.OpenSequence = ++_nextOpenSequence;
+                return;
+            }
+            if (cur.IsOverlayRoot) return;
+            cur = cur.Parent;
+        }
+    }
+
+    private int FindOverlayStackIndex(string nodeId)
+    {
+        for (int i = 0; i < _overlayStack.Count; ++i)
+            if (string.Equals(_overlayStack[i].NodeId, nodeId, StringComparison.Ordinal)) return i;
+        return -1;
+    }
+
+    private void SyncOverlayIdsView()
+    {
+        bool same = _activeOverlayIdsView.Count == _overlayStack.Count;
+        if (same)
+        {
+            for (int i = 0; i < _overlayStack.Count; ++i)
+                if (!string.Equals(_activeOverlayIdsView[i], _overlayStack[i].NodeId, StringComparison.Ordinal)) { same = false; break; }
+        }
+        if (same) return;
+        _activeOverlayIdsView.Clear();
+        for (int i = 0; i < _overlayStack.Count; ++i) _activeOverlayIdsView.Add(_overlayStack[i].NodeId);
+    }
+
+    private static bool IsScopedOverlay(UiRuntimeNode node) => node.Source.Type switch
+    {
+        "Modal" => true,
+        "Popup" => true,
+        "Window" => UiLayoutEngine.GetBool(node, "focusScope", false),
+        _ => false,
+    };
+
+    private static bool IsTrappingScope(UiRuntimeNode node) => node.Source.Type switch
+    {
+        "Modal" => UiLayoutEngine.GetBool(node, "trapFocus", true),
+        "Popup" => UiLayoutEngine.GetBool(node, "trapFocus", true),
+        "Window" => UiLayoutEngine.GetBool(node, "focusScope", false),
+        _ => false,
+    };
+
+    private static bool IsOpaqueBlocker(UiRuntimeNode node) => node.Source.Type switch
+    {
+        "Modal" => true,
+        "Popup" => true,
+        "Window" => UiLayoutEngine.GetBool(node, "blockBehind", true),
+        _ => false,
+    };
+
+    private static bool IsPointInOverlayBounds(UiRuntimeNode overlay, float sx, float sy)
+    {
+        if (overlay.ScreenRect.Contains(sx, sy)) return true;
+        for (int i = 0; i < overlay.Children.Count; ++i)
+        {
+            UiRuntimeNode ch = overlay.Children[i];
+            if (ch.IsVisible && !ch.IsTooltipSubtree && IsPointInOverlayBounds(ch, sx, sy)) return true;
+        }
+        return false;
+    }
+
+    private static void MarkSubtreeClosed(UiRuntimeNode node)
+    {
+        node.IsVisible = false;
+        node.CanvasRect = UiRect.Empty;
+        node.ScreenRect = UiRect.Empty;
+        node.ClipRect = UiRect.Empty;
+        node.CloseButtonScreenRect = UiRect.Empty;
+        node.Dirty |= UiDirtyFlags.Layout | UiDirtyFlags.Visual;
+        for (int i = 0; i < node.Children.Count; ++i) MarkSubtreeClosed(node.Children[i]);
+    }
+
+    private static bool IsDescendantOrSelf(UiRuntimeNode ancestor, UiRuntimeNode candidate)
+    {
+        UiRuntimeNode? cur = candidate;
+        while (cur is not null)
+        {
+            if (ReferenceEquals(cur, ancestor)) return true;
+            cur = cur.Parent;
+        }
+        return false;
     }
 
     private void SetFocus(UiRuntimeNode node)

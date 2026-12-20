@@ -22,6 +22,7 @@ public enum UiBindingApplyMode : byte
     IntValue = 7,
     CollectionItems = 8,
     SelectedKey = 9,
+    OpenState = 10,
 }
 
 // Single source of truth for runtime-supported bindable widget properties shared by validation and evaluation (Spec 0252 R6, Spec 0255 R1).
@@ -88,6 +89,18 @@ public static class UiBindableProperties
             case "Grid":
                 if (prop is "items" or "dataSource") { semantic = UiBindingSemantic.Collection; applyMode = UiBindingApplyMode.CollectionItems; return true; }
                 if (prop == "selectedKey") { semantic = UiBindingSemantic.Text; applyMode = UiBindingApplyMode.SelectedKey; return true; }
+                break;
+            case "Window":
+            case "Modal":
+                if (prop == "open") { semantic = UiBindingSemantic.Bool; applyMode = UiBindingApplyMode.OpenState; return true; }
+                if (prop == "title") { semantic = UiBindingSemantic.Text; applyMode = UiBindingApplyMode.Text; return true; }
+                break;
+            case "Popup":
+                if (prop == "open") { semantic = UiBindingSemantic.Bool; applyMode = UiBindingApplyMode.OpenState; return true; }
+                break;
+            case "Tooltip":
+                if (prop == "open") { semantic = UiBindingSemantic.Bool; applyMode = UiBindingApplyMode.OpenState; return true; }
+                if (prop is "text" or "value") { semantic = UiBindingSemantic.Text; applyMode = UiBindingApplyMode.Text; return true; }
                 break;
         }
 

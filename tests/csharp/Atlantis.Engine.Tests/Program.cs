@@ -7167,6 +7167,29 @@ internal static class Program
                     context.Ui.Submit(fM83);
                 }
 
+                // Spec 0260 (UI-M8.4): render Window + Popup + Modal (backdrop scrim) + Tooltip overlays on real Vulkan (VVL=0).
+                var m84Doc = Atlantis.Ui.Core.UiDocumentCodec.Parse("""
+                {
+                  "schema":"atlantis.ui/1","id":"live-m84",
+                  "canvas":{"reference":[1280,720],"fit":"contain","respectSafeArea":false},
+                  "root":{"id":"root","type":"Panel","props":{"anchor":"stretch","backgroundColor":[0.06,0.07,0.10,1]},"children":[
+                    {"id":"bgBtn","type":"Button","props":{"anchor":"topLeft","inset":[24,24],"size":[180,44],"label":"Sword"}},
+                    {"id":"win","type":"Window","props":{"anchor":"topLeft","inset":[240,60],"size":[360,260],"title":"Details","open":true}},
+                    {"id":"pop","type":"Popup","props":{"anchor":"topLeft","inset":[260,330],"size":[220,100],"open":true}},
+                    {"id":"dlg","type":"Modal","props":{"anchor":"center","size":[400,200],"title":"Confirm","open":true,"backdropColor":[0.02,0.03,0.06,0.72]}},
+                    {"id":"tip","type":"Tooltip","props":{"anchorTarget":"bgBtn","placement":"top","size":[200,44],"text":"Iron Sword +5","open":true}}
+                  ]}
+                }
+                """).Document!;
+                using (var m84Ui = new Atlantis.Ui.Core.Runtime.UiInstance(m84Doc))
+                {
+                    m84Ui.AttachViewport(context.Ui.ViewportWidth, context.Ui.ViewportHeight, context.Ui.SafeArea);
+                    m84Ui.UpdateLayout();
+                    var fM84 = m84Ui.BuildBatches();
+                    Assert(fM84.VertexCount > 0, "M8.4 live Vulkan layered Window/Popup/Modal/Tooltip frame must emit vertices");
+                    context.Ui.Submit(fM84);
+                }
+
                 context.Ui.Clear();
                 context.Ui.SetSafeAreaOverride(null);
                 Completed = true;
@@ -7438,6 +7461,27 @@ internal static class Program
                 Atlantis.Ui.Core.Runtime.UiBatchBuilder.Build(m83Inst.Root, m83Inst.ViewportTransform, Atlantis.Ui.Core.Runtime.NullUiTextureResolver.Instance, m83Frame);
             long m83Alloc = GC.GetAllocatedBytesForCurrentThread() - beforeM83;
             Assert(m83Alloc == 0, $"Spec 0259 M8.3: 1000 forced batch rebuilds on inventory_equipment_m83.ui.json allocated {m83Alloc} B (expected 0 B).");
+        }
+
+        // 8. Spec 0260 (UI-M8.4): steady-state 0 B/rebuild on item_detail_modal_m84.ui.json with active Window, Popup, Modal & Tooltip layers.
+        string m84Dir = Path.Combine(repo, "tests", "csharp", "Atlantis.Ui.Tests", "Fixtures", "m84_overlays");
+        if (Directory.Exists(m84Dir))
+        {
+            var (m84Cat, _) = Atlantis.Ui.Core.Bindings.UiProjectCatalog.LoadFromDirectory(m84Dir);
+            var m84Doc = Atlantis.Ui.Core.UiDocumentCodec.Parse(File.ReadAllText(Path.Combine(m84Dir, "item_detail_modal_m84.ui.json"))).Document!;
+            using var m84Inst = new Atlantis.Ui.Core.Runtime.UiInstance(m84Doc, catalog: m84Cat);
+            m84Inst.AttachViewport(1280, 720);
+            m84Inst.UpdateLayout();
+            m84Inst.OpenOverlay("pop_item_actions");
+            m84Inst.OpenOverlay("dlg_confirm_destroy");
+            var m84Frame = new Atlantis.Ui.Core.Runtime.UiBatchFrame();
+            for (int w = 0; w < 200; ++w)
+                Atlantis.Ui.Core.Runtime.UiBatchBuilder.Build(m84Inst.Root, m84Inst.ViewportTransform, Atlantis.Ui.Core.Runtime.NullUiTextureResolver.Instance, m84Frame);
+            long beforeM84 = GC.GetAllocatedBytesForCurrentThread();
+            for (int rep = 0; rep < 1000; ++rep)
+                Atlantis.Ui.Core.Runtime.UiBatchBuilder.Build(m84Inst.Root, m84Inst.ViewportTransform, Atlantis.Ui.Core.Runtime.NullUiTextureResolver.Instance, m84Frame);
+            long m84Alloc = GC.GetAllocatedBytesForCurrentThread() - beforeM84;
+            Assert(m84Alloc == 0, $"Spec 0260 M8.4: 1000 forced batch rebuilds on item_detail_modal_m84.ui.json allocated {m84Alloc} B (expected 0 B).");
         }
 
         Console.WriteLine("Atlantis.Engine.Tests [ui-m7-runtime]: PASS");

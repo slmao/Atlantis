@@ -30,13 +30,14 @@ public sealed class UiInspectorPanel : Border
         "anchor", "inset", "size", "widthMode", "heightMode", "minSize", "maxSize", "margin", "grow",
         "direction", "gap", "columnGap", "rowGap", "columns", "autoColumns", "minCellWidth", "maxColumns",
         "cellSize", "itemHeight", "padding", "alignItems", "justifyContent", "align", "justify",
-        "clipContent", "visible", "opacity", "zIndex",
+        "clipContent", "visible", "open", "opacity", "zIndex", "layer", "placement", "anchorTarget", "offset",
+        "headerHeight", "closable", "focusScope", "trapFocus", "blockBehind", "dismissOnBackdrop", "dismissOnOutsideClick", "dismissOnEscape",
     };
 
     private static readonly HashSet<string> AppearanceProps = new(StringComparer.Ordinal)
     {
-        "text", "label", "labelKey", "textKey", "placeholder", "placeholderKey", "fontSize", "font", "wrap", "textAlign",
-        "color", "textColor", "placeholderColor", "caretColor", "backgroundColor", "popupBackgroundColor",
+        "text", "label", "title", "labelKey", "textKey", "titleKey", "placeholder", "placeholderKey", "fontSize", "font", "wrap", "textAlign",
+        "color", "textColor", "titleColor", "headerColor", "backdropColor", "placeholderColor", "caretColor", "backgroundColor", "popupBackgroundColor",
         "borderColor", "borderWidth", "cornerRadius", "onColor", "offColor", "knobColor", "thumbColor",
         "fillColor", "trackColor", "checked", "value", "min", "max", "step", "options", "selectedIndex",
         "maxLength", "readOnly", "disabled", "itemTemplate", "dataSource", "selectedKey", "source", "sliceMargins",

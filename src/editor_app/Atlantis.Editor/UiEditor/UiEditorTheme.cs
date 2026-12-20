@@ -118,6 +118,10 @@ internal static class UiEditorTheme
             "InputField" => PrimaryBorder,
             "List" => StackDot,
             "Grid" => ComponentAccent,
+            "Window" => Cyan,
+            "Popup" => Warning,
+            "Modal" => Error,
+            "Tooltip" => SuccessText,
             _ => AccentLight,
         };
     }

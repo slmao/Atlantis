@@ -32,7 +32,11 @@ public sealed record UiLayoutNodeReport(
     float EffectiveMaxHeight = 0f,
     int EffectiveColumns = 0,
     string? ConstraintOwner = null,
-    bool HasConflict = false);
+    bool HasConflict = false,
+    string? Layer = null,
+    bool? IsOpen = null,
+    bool BlocksBehind = false,
+    bool ClickThrough = false);
 
 public sealed record UiViewportProbeResult(
     string Viewport,
@@ -44,7 +48,9 @@ public sealed record UiViewportProbeResult(
     IReadOnlyList<UiLayoutNodeReport> Nodes,
     IReadOnlyList<UiDiagnostic> Diagnostics,
     bool HasLayoutConflict = false,
-    IReadOnlyList<string>? ActiveBreakpoints = null);
+    IReadOnlyList<string>? ActiveBreakpoints = null,
+    IReadOnlyList<string>? ActiveOverlayStack = null,
+    string? ActiveFocusScope = null);
 
 public sealed record UiPreviewDiffResult(
     bool Ok,
@@ -102,7 +108,8 @@ public static class UiPreviewDiffEngine
             string[] activeBps = string.IsNullOrEmpty(inst.ActiveBreakpointSignature)
                 ? Array.Empty<string>()
                 : inst.ActiveBreakpointSignature.Split(';', StringSplitOptions.RemoveEmptyEntries);
-            results.Add(new UiViewportProbeResult(vp.Name, vp.Width, vp.Height, hasOverflow, hasClippedInteractive, focusableCount, nodeReports, diags, hasLayoutConflict, activeBps));
+            string[] overlayStack = inst.ActiveOverlayStack.Count > 0 ? new List<string>(inst.ActiveOverlayStack).ToArray() : Array.Empty<string>();
+            results.Add(new UiViewportProbeResult(vp.Name, vp.Width, vp.Height, hasOverflow, hasClippedInteractive, focusableCount, nodeReports, diags, hasLayoutConflict, activeBps, overlayStack, inst.ActiveFocusScopeRootId));
         }
         return results;
     }
@@ -283,7 +290,7 @@ public static class UiPreviewDiffEngine
                 UiRuntimeNode? afterHit = afterInst.HitTestInteractive(mx, my);
                 if (afterHit is null || !string.Equals(afterHit.Id, beforeNode.Id, StringComparison.Ordinal))
                 {
-                    occluderId = afterHit?.Id ?? "clip";
+                    occluderId = afterHit?.Id ?? afterInst.ActiveFocusScopeRootId ?? "clip";
                     return true;
                 }
             }
@@ -293,8 +300,8 @@ public static class UiPreviewDiffEngine
 
     private static void CollectSplitBounds(UiRuntimeNode node, UiRect target, List<float> xs, List<float> ys)
     {
-        if (!node.IsVisible) return;
-        if (node.IsInteractable)
+        if (!node.IsVisible || node.IsTooltipSubtree) return;
+        if (node.IsInteractable || node.BlocksBehind)
         {
             UiRect r = node.ScreenRect.Intersect(node.ClipRect).Intersect(target);
             if (r.Width > 0.25f && r.Height > 0.25f)
@@ -370,7 +377,7 @@ public static class UiPreviewDiffEngine
         if (focusable) focusableCount++;
 
         bool clipped = false;
-        if (visible && node.Parent is not null)
+        if (visible && node.Parent is not null && !node.IsOverlayRoot)
         {
             UiRect pr = node.Parent.CanvasRect;
             if (pr.Width > 0.5f && pr.Height > 0.5f &&
@@ -422,13 +429,19 @@ public static class UiPreviewDiffEngine
         string? owner = node.Parent is not null && node.Parent.Source.Type is "Stack" or "List" or "Grid"
             ? $"{node.Parent.Source.Type} ({node.Parent.Id})"
             : null;
+        string? layerName = node.IsOverlayWidget || node.EffectiveLayer != UiOverlayLayer.Base
+            ? node.EffectiveLayer.ToString().ToLowerInvariant()
+            : null;
+        bool? isOpen = node.IsOverlayWidget ? node.GetEffectiveOpen() : null;
+        bool blocksBehind = visible && node.BlocksBehind;
         reports.Add(new UiLayoutNodeReport(
             node.Source.Id, node.Source.Type ?? node.Source.Component?.Specifier ?? "Node",
             node.ScreenRect, node.CanvasRect, visible, focusable, clipped, textOverflow, requiredHeight,
             li.WidthSource, li.HeightSource,
             li.WidthClampedMin, li.WidthClampedMax, li.HeightClampedMin, li.HeightClampedMax,
             li.EffectiveMinWidth, li.EffectiveMaxWidth, li.EffectiveMinHeight, li.EffectiveMaxHeight,
-            li.EffectiveGridColumns, owner, li.HasConflict));
+            li.EffectiveGridColumns, owner, li.HasConflict,
+            layerName, isOpen, blocksBehind, node.IsTooltipSubtree));
 
         for (int i = 0; i < node.Children.Count; ++i)
             CollectProbe(node.Children[i], transform, fonts, reports, diags, ref hasOverflow, ref hasClippedInteractive, ref hasLayoutConflict, ref focusableCount);
