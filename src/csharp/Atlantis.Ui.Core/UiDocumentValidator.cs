@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using Atlantis.Ui.Core.Bindings;
 using Atlantis.Ui.Core.Components;
+using Atlantis.Ui.Core.Layout;
 
 namespace Atlantis.Ui.Core;
 
@@ -32,8 +33,8 @@ public static class UiDocumentValidator
                 ValidateComponentTemplateConstraints(def, widgets, diags);
         }
 
-        // 3. Validate bindings/events on authoring nodes (covers schema-only component checks without templates).
-        ValidateAuthoringBindingsRecursive(document.Root, widgets, projectCatalog, effectivePorts, diags);
+        // 3. Validate bindings/events and static layout conflicts on authoring nodes.
+        ValidateAuthoringBindingsRecursive(document.Root, null, null, widgets, projectCatalog, effectivePorts, diags);
 
         // 4. Expand components & themes and validate expanded part targets, bindings, events, and parent layout constraints.
         if (projectCatalog is not null)
@@ -85,7 +86,7 @@ public static class UiDocumentValidator
     }
 
     private static void ValidateAuthoringBindingsRecursive(
-        UiNode node, UiWidgetCatalog widgets, UiProjectCatalog? projectCatalog, UiPortCatalog? ports, List<UiDiagnostic> diags)
+        UiNode node, UiNode? parent, UiNode? grandParent, UiWidgetCatalog widgets, UiProjectCatalog? projectCatalog, UiPortCatalog? ports, List<UiDiagnostic> diags)
     {
         if (node.Component is not null)
         {
@@ -145,7 +146,7 @@ public static class UiDocumentValidator
         }
         else if (!string.IsNullOrEmpty(node.Type))
         {
-            ValidateWidgetConstraints(node, widgets, projectCatalog, ports, diags);
+            ValidateWidgetConstraints(node, parent, grandParent, widgets, projectCatalog, ports, diags);
             foreach (var b in node.Bindings)
                 ValidateBindingPortAndType(node.Id, null, node.Type, b.Key, b.Value, projectCatalog, ports, diags);
             foreach (var ev in node.Events)
@@ -154,10 +155,10 @@ public static class UiDocumentValidator
         }
 
         foreach (UiNode child in node.Children)
-            ValidateAuthoringBindingsRecursive(child, widgets, projectCatalog, ports, diags);
+            ValidateAuthoringBindingsRecursive(child, node, parent, widgets, projectCatalog, ports, diags);
         foreach (var list in node.Slots.Values)
             foreach (UiNode child in list)
-                ValidateAuthoringBindingsRecursive(child, widgets, projectCatalog, ports, diags);
+                ValidateAuthoringBindingsRecursive(child, node, parent, widgets, projectCatalog, ports, diags);
     }
 
     private static void ValidateExpandedTreeRecursive(
@@ -193,10 +194,11 @@ public static class UiDocumentValidator
             ValidateExpandedTreeRecursive(child, node, widgets, projectCatalog, ports, diags);
     }
 
-    // Validates cross-property and template/dataSource constraints for M8.1 inventory & settings controls (Spec 0255 R1).
+    // Validates cross-property, M8.1 control, and M8.2 layout conflict constraints (Spec 0255 R1, Spec 0258 R3).
     private static void ValidateWidgetConstraints(
-        UiNode node, UiWidgetCatalog widgets, UiProjectCatalog? projectCatalog, UiPortCatalog? ports, List<UiDiagnostic> diags)
+        UiNode node, UiNode? parent, UiNode? grandParent, UiWidgetCatalog widgets, UiProjectCatalog? projectCatalog, UiPortCatalog? ports, List<UiDiagnostic> diags)
     {
+        ValidateNodeLayoutConflicts(node, parent, grandParent, diags);
         if (node.Type == "Slider")
         {
             double min = node.Props.TryGetValue("min", out UiPropValue? mn) && mn.Kind is UiPropKind.Double or UiPropKind.Int ? mn.AsDouble() : 0.0;
@@ -232,6 +234,65 @@ public static class UiDocumentValidator
                 else
                     ValidateBindingPortAndType(node.Id, null, node.Type, "items", src, projectCatalog, ports, diags);
             }
+        }
+    }
+
+    private static void ValidateNodeLayoutConflicts(UiNode node, UiNode? parent, UiNode? grandParent, List<UiDiagnostic> diags)
+    {
+        double minW = 0, minH = 0, maxW = 0, maxH = 0;
+        if (node.Props.TryGetValue("minSize", out UiPropValue? mn) && mn.Kind == UiPropKind.Vec2) { var v = mn.AsVec2(); minW = v[0]; minH = v[1]; }
+        if (node.Props.TryGetValue("maxSize", out UiPropValue? mx) && mx.Kind == UiPropKind.Vec2) { var v = mx.AsVec2(); maxW = v[0]; maxH = v[1]; }
+        if (minW > 0 && maxW > 0 && minW > maxW)
+            diags.Add(UiDiagnostic.Error(UiErrorCode.LayoutConflict, $"Node '{node.Id}' minSize width ({minW}) > maxSize width ({maxW}).", nodeId: node.Id, property: "minSize", suggestion: "Ensure minSize[0] <= maxSize[0]."));
+        if (minH > 0 && maxH > 0 && minH > maxH)
+            diags.Add(UiDiagnostic.Error(UiErrorCode.LayoutConflict, $"Node '{node.Id}' minSize height ({minH}) > maxSize height ({maxH}).", nodeId: node.Id, property: "minSize", suggestion: "Ensure minSize[1] <= maxSize[1]."));
+
+        string wMode = node.Props.TryGetValue("widthMode", out UiPropValue? wm) && wm.Kind == UiPropKind.String ? wm.AsString() : "auto";
+        string hMode = node.Props.TryGetValue("heightMode", out UiPropValue? hm) && hm.Kind == UiPropKind.String ? hm.AsString() : "auto";
+        string anchor = node.Props.TryGetValue("anchor", out UiPropValue? an) && an.Kind == UiPropKind.String ? an.AsString() : "topLeft";
+        bool isFree = parent is not null && parent.Type is not ("Stack" or "List" or "Grid");
+        if (isFree && wMode == "fixed" && UiLayoutEngine.StretchesHorizontal(anchor))
+            diags.Add(UiDiagnostic.Error(UiErrorCode.LayoutConflict, $"Node '{node.Id}' combines widthMode='fixed' with horizontal-stretch anchor '{anchor}'.", nodeId: node.Id, property: "widthMode"));
+        if (isFree && hMode == "fixed" && UiLayoutEngine.StretchesVertical(anchor))
+            diags.Add(UiDiagnostic.Error(UiErrorCode.LayoutConflict, $"Node '{node.Id}' combines heightMode='fixed' with vertical-stretch anchor '{anchor}'.", nodeId: node.Id, property: "heightMode"));
+
+        if (node.Type == "Grid" && node.Props.TryGetValue("autoColumns", out UiPropValue? ac) && ac.Kind == UiPropKind.Bool && ac.AsBool() && maxW > 0 &&
+            node.Props.TryGetValue("minCellWidth", out UiPropValue? mcw) && mcw.Kind is UiPropKind.Double or UiPropKind.Int && mcw.AsDouble() > maxW)
+        {
+            diags.Add(UiDiagnostic.Error(UiErrorCode.LayoutConflict, $"Grid '{node.Id}' minCellWidth ({mcw.AsDouble()}) exceeds maxSize width ({maxW}).", nodeId: node.Id, property: "minCellWidth"));
+        }
+
+        if (parent is null) return;
+        string pWMode = parent.Props.TryGetValue("widthMode", out UiPropValue? pwm) && pwm.Kind == UiPropKind.String ? pwm.AsString() : "auto";
+        string pHMode = parent.Props.TryGetValue("heightMode", out UiPropValue? phm) && phm.Kind == UiPropKind.String ? phm.AsString() : "auto";
+        string pAnchor = parent.Props.TryGetValue("anchor", out UiPropValue? pan) && pan.Kind == UiPropKind.String ? pan.AsString() : "topLeft";
+        double pSizeW = 0, pSizeH = 0;
+        if (parent.Props.TryGetValue("size", out UiPropValue? psz) && psz.Kind == UiPropKind.Vec2) { var v = psz.AsVec2(); pSizeW = v[0]; pSizeH = v[1]; }
+        bool gpStretchedCrossW = grandParent is { Type: "Stack" } &&
+            (!grandParent.Props.TryGetValue("direction", out UiPropValue? gpd) || gpd.Kind != UiPropKind.String || gpd.AsString() != "horizontal") &&
+            grandParent.Props.TryGetValue("alignItems", out UiPropValue? gpai) && gpai.Kind == UiPropKind.String && gpai.AsString() == "stretch";
+        bool gpStretchedCrossH = grandParent is { Type: "Stack" } &&
+            grandParent.Props.TryGetValue("direction", out UiPropValue? gpd2) && gpd2.Kind == UiPropKind.String && gpd2.AsString() == "horizontal" &&
+            grandParent.Props.TryGetValue("alignItems", out UiPropValue? gpai2) && gpai2.Kind == UiPropKind.String && gpai2.AsString() == "stretch";
+        bool pContentW = pWMode == "content" || (grandParent is not null && parent.Type == "Stack" && pWMode == "auto" && pSizeW <= 0 && !UiLayoutEngine.StretchesHorizontal(pAnchor) && !gpStretchedCrossW);
+        bool pContentH = pHMode == "content" || (grandParent is not null && parent.Type == "Stack" && pHMode == "auto" && pSizeH <= 0 && !UiLayoutEngine.StretchesVertical(pAnchor) && !gpStretchedCrossH);
+        bool pHorizStack = parent.Type == "Stack" && parent.Props.TryGetValue("direction", out UiPropValue? pd) && pd.Kind == UiPropKind.String && pd.AsString() == "horizontal";
+        bool pVertStack = parent.Type == "Stack" && !pHorizStack;
+        double grow = node.Props.TryGetValue("grow", out UiPropValue? gr) && gr.Kind is UiPropKind.Double or UiPropKind.Int ? gr.AsDouble() : 0.0;
+
+        if (pContentW && (wMode == "fill" || (isFree && UiLayoutEngine.StretchesHorizontal(anchor)) || (pHorizStack && grow > 0)))
+        {
+            string prop = wMode == "fill" ? "widthMode" : (isFree && UiLayoutEngine.StretchesHorizontal(anchor) ? "anchor" : "grow");
+            diags.Add(UiDiagnostic.Error(UiErrorCode.LayoutConflict,
+                $"Mutual width dependency between content-sized parent '{parent.Id}' and child '{node.Id}' ({prop}).",
+                nodeId: node.Id, property: prop, suggestion: $"Give parent '{parent.Id}' a fixed/fill width or set '{node.Id}' to fixed/content width."));
+        }
+        if (pContentH && (hMode == "fill" || (isFree && UiLayoutEngine.StretchesVertical(anchor)) || (pVertStack && grow > 0)))
+        {
+            string prop = hMode == "fill" ? "heightMode" : (isFree && UiLayoutEngine.StretchesVertical(anchor) ? "anchor" : "grow");
+            diags.Add(UiDiagnostic.Error(UiErrorCode.LayoutConflict,
+                $"Mutual height dependency between content-sized parent '{parent.Id}' and child '{node.Id}' ({prop}).",
+                nodeId: node.Id, property: prop, suggestion: $"Give parent '{parent.Id}' a fixed/fill height or set '{node.Id}' to fixed/content height."));
         }
     }
 

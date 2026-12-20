@@ -373,7 +373,15 @@ public static class UiAuthoringProtocol
             w.WriteNumber("height", vp.Height);
             w.WriteBoolean("hasOverflow", vp.HasOverflow);
             w.WriteBoolean("hasClippedInteractive", vp.HasClippedInteractive);
+            w.WriteBoolean("hasLayoutConflict", vp.HasLayoutConflict);
             w.WriteNumber("focusableCount", vp.FocusableCount);
+            if (vp.ActiveBreakpoints is { Count: > 0 })
+            {
+                w.WritePropertyName("activeBreakpoints");
+                w.WriteStartArray();
+                foreach (string bp in vp.ActiveBreakpoints) w.WriteStringValue(bp);
+                w.WriteEndArray();
+            }
             w.WritePropertyName("nodes");
             w.WriteStartArray();
             foreach (UiLayoutNodeReport n in vp.Nodes)
@@ -389,6 +397,32 @@ public static class UiAuthoringProtocol
                 w.WriteBoolean("focusable", n.Focusable);
                 w.WriteBoolean("clipped", n.Clipped);
                 w.WriteBoolean("textOverflow", n.TextOverflow);
+                // M8.2 effective size sources & resolved layout constraints for AI queries (Spec 0258 R4).
+                w.WriteString("widthSource", n.WidthSource.ToString());
+                w.WriteString("heightSource", n.HeightSource.ToString());
+                if (n.WidthClampedMin || n.WidthClampedMax || n.HeightClampedMin || n.HeightClampedMax)
+                {
+                    w.WritePropertyName("clamped");
+                    w.WriteStartArray();
+                    if (n.WidthClampedMin) w.WriteStringValue("minWidth");
+                    if (n.WidthClampedMax) w.WriteStringValue("maxWidth");
+                    if (n.HeightClampedMin) w.WriteStringValue("minHeight");
+                    if (n.HeightClampedMax) w.WriteStringValue("maxHeight");
+                    w.WriteEndArray();
+                }
+                if (n.EffectiveMinWidth > 0f || n.EffectiveMinHeight > 0f)
+                {
+                    w.WritePropertyName("effectiveMinSize");
+                    w.WriteStartArray(); w.WriteNumberValue(n.EffectiveMinWidth); w.WriteNumberValue(n.EffectiveMinHeight); w.WriteEndArray();
+                }
+                if (n.EffectiveMaxWidth > 0f || n.EffectiveMaxHeight > 0f)
+                {
+                    w.WritePropertyName("effectiveMaxSize");
+                    w.WriteStartArray(); w.WriteNumberValue(n.EffectiveMaxWidth); w.WriteNumberValue(n.EffectiveMaxHeight); w.WriteEndArray();
+                }
+                if (n.EffectiveColumns > 0) w.WriteNumber("effectiveColumns", n.EffectiveColumns);
+                if (n.ConstraintOwner is not null) w.WriteString("constraintOwner", n.ConstraintOwner);
+                if (n.HasConflict) w.WriteBoolean("hasConflict", true);
                 w.WriteEndObject();
             }
             w.WriteEndArray();

@@ -7097,6 +7097,36 @@ internal static class Program
                     context.Ui.Submit(m81Frame);
                 }
 
+                // Spec 0258 (UI-M8.2): render responsive autoColumns Grid + stretchTop wrapped header across narrow & wide viewports on real Vulkan (VVL=0).
+                var m82Doc = Atlantis.Ui.Core.UiDocumentCodec.Parse("""
+                {
+                  "schema": "atlantis.ui/1", "id": "live-m82",
+                  "canvas": { "reference": [1280, 720], "fit": "responsive", "respectSafeArea": true },
+                  "root": {
+                    "id": "root", "type": "Panel", "props": { "anchor": "stretch" },
+                    "children": [
+                      { "id": "hdr", "type": "Text", "props": { "anchor": "stretchTop", "inset": [20, 16, 20, 0], "heightMode": "content", "text": "LIVE VULKAN M8.2 MULTI-VIEWPORT RESPONSIVE HEADER", "fontSize": 22, "wrap": "word" } },
+                      { "id": "rg", "type": "Grid", "props": { "anchor": "stretch", "inset": [20, 80, 20, 20], "autoColumns": true, "minCellWidth": 180, "maxColumns": 8, "cellSize": [180, 72], "dataSource": "inv.items" } }
+                    ]
+                  }
+                }
+                """).Document!;
+                using (var m82Ui = new Atlantis.Ui.Core.Runtime.UiInstance(m82Doc, data: m81Data))
+                {
+                    m82Ui.AttachViewport(800, 600, Atlantis.Ui.Core.Layout.SafeAreaInsets.Zero);
+                    m82Ui.UpdateLayout();
+                    int c800 = m82Ui.GetVirtualCollection("rg")!.Columns;
+                    var f800 = m82Ui.BuildBatches();
+                    Assert(f800.VertexCount > 0, "M8.2 narrow Vulkan frame must emit vertices");
+                    context.Ui.Submit(f800);
+                    m82Ui.AttachViewport(context.Ui.ViewportWidth, context.Ui.ViewportHeight, context.Ui.SafeArea);
+                    m82Ui.UpdateLayout();
+                    Assert(m82Ui.GetVirtualCollection("rg")!.Columns >= c800, "Live Vulkan M8.2 Grid columns must reflow cleanly.");
+                    var fWide = m82Ui.BuildBatches();
+                    Assert(fWide.VertexCount > 0, "M8.2 wide Vulkan frame must emit vertices");
+                    context.Ui.Submit(fWide);
+                }
+
                 context.Ui.Clear();
                 context.Ui.SetSafeAreaOverride(null);
                 Completed = true;
@@ -7320,6 +7350,30 @@ internal static class Program
                 Atlantis.Ui.Core.Runtime.UiBatchBuilder.Build(m81Inst.Root, m81Inst.ViewportTransform, Atlantis.Ui.Core.Runtime.NullUiTextureResolver.Instance, m81Frame);
             long m81Alloc = GC.GetAllocatedBytesForCurrentThread() - beforeM81;
             Assert(m81Alloc == 0, $"Spec 0255 M8.1: 1000 forced batch rebuilds on settings_inventory.ui.json allocated {m81Alloc} B (expected 0 B).");
+        }
+
+        // 6. Spec 0258 (UI-M8.2): steady-state 0 B/rebuild on responsive_inventory.ui.json across narrow & wide viewports.
+        string m82Fixture = Path.Combine(repo, "tests", "csharp", "Atlantis.Ui.Tests", "Fixtures", "responsive_inventory.ui.json");
+        if (File.Exists(m82Fixture))
+        {
+            var m82Doc = Atlantis.Ui.Core.UiDocumentCodec.Parse(File.ReadAllText(m82Fixture)).Document!;
+            var m82Data = new Atlantis.Ui.Core.Bindings.UiDataContext();
+            var m82Items = new List<Atlantis.Ui.Core.Bindings.UiCollectionItem>(1000);
+            for (int i = 0; i < 1000; ++i) m82Items.Add(new($"inv_{i:D4}", $"Relic #{i}"));
+            m82Data.SetItems("inventory.items", m82Items);
+            using var m82Inst = new Atlantis.Ui.Core.Runtime.UiInstance(m82Doc, data: m82Data);
+            m82Inst.AttachViewport(800, 600);
+            m82Inst.UpdateLayout();
+            m82Inst.AttachViewport(2340, 1080, new Atlantis.Ui.Core.Layout.SafeAreaInsets(60f, 0f, 60f, 24f));
+            m82Inst.UpdateLayout();
+            var m82Frame = new Atlantis.Ui.Core.Runtime.UiBatchFrame();
+            for (int w = 0; w < 200; ++w)
+                Atlantis.Ui.Core.Runtime.UiBatchBuilder.Build(m82Inst.Root, m82Inst.ViewportTransform, Atlantis.Ui.Core.Runtime.NullUiTextureResolver.Instance, m82Frame);
+            long beforeM82 = GC.GetAllocatedBytesForCurrentThread();
+            for (int rep = 0; rep < 1000; ++rep)
+                Atlantis.Ui.Core.Runtime.UiBatchBuilder.Build(m82Inst.Root, m82Inst.ViewportTransform, Atlantis.Ui.Core.Runtime.NullUiTextureResolver.Instance, m82Frame);
+            long m82Alloc = GC.GetAllocatedBytesForCurrentThread() - beforeM82;
+            Assert(m82Alloc == 0, $"Spec 0258 M8.2: 1000 forced batch rebuilds on responsive_inventory.ui.json allocated {m82Alloc} B (expected 0 B).");
         }
 
         Console.WriteLine("Atlantis.Engine.Tests [ui-m7-runtime]: PASS");

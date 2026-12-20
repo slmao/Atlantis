@@ -40,6 +40,7 @@ internal static class UiMcpTests
             await TestScenarioCScopedAiAuthoringAndPolicy(hostDll, repoRoot, Check);
             await TestM72LiveAuthDescribeOcclusionAndRepair(hostDll, repoRoot, Check);
             await TestM81WidgetsDescribeCreateAndHandoff(hostDll, Check);
+            await TestM82ResponsiveLayoutConstraintsAndHandoff(hostDll, Check);
             Console.WriteLine($"UI MCP: {passed} checks passed, 0 failed");
             return 0;
         }
@@ -561,6 +562,111 @@ internal static class UiMcpTests
             var vg = rt.GetVirtualCollection(gridId);
             check(vg is not null && vg.Columns == 5 && vg.ItemCount == 1000 && vg.PoolCapacity < 120,
                 "M8.1: reopened handoff Grid runs 5-column 1,000-item virtualization cleanly");
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, true); } catch { }
+        }
+    }
+
+    // Spec 0258 (UI-M8.2): AI queries effective constraints/size sources across 4 viewports, catches LayoutConflict, builds & hands off to human.
+    private static async Task TestM82ResponsiveLayoutConstraintsAndHandoff(string hostDll, Action<bool, string> check)
+    {
+        string tmpDir = Path.Combine(Path.GetTempPath(), $"atlantis_mcp_m82_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            var ports = new UiPortCatalog()
+                .AddData("inventory.items", UiPropKind.StringList)
+                .AddAction("inventory.select");
+            var session = new UiAuthoringSession(ports: ports, policy: new UiSessionPolicy(AllowAiDraftWrites: true, AllowAiDiskSave: true));
+            string docPath = Path.Combine(tmpDir, "ai_responsive_inv.ui.json");
+            File.WriteAllText(docPath, """{"schema":"atlantis.ui/1","id":"ai-m82","canvas":{"reference":[1280,720],"fit":"responsive","respectSafeArea":true},"root":{"id":"root","type":"Panel","props":{"anchor":"stretch"}}}""", new UTF8Encoding(false));
+            session.OpenFile(docPath);
+
+            string sessionFile = Path.Combine(tmpDir, "ui-session.json");
+            using var server = new UiAuthoringServer(session, tmpDir, sessionFile);
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await using McpClient client = await McpClient.CreateAsync(new StdioClientTransport(new StdioClientTransportOptions
+            {
+                Name = "Atlantis UI MCP M8.2",
+                Command = "dotnet",
+                Arguments = [hostDll, "--ui-session", sessionFile],
+            }), cancellationToken: cts.Token);
+
+            // 1. Closed 9-tool tier preserved; ui.describe exposes responsive canvasFitModes and 16-anchor + sizing-mode enums.
+            var tools = await client.ListToolsAsync(cancellationToken: cts.Token);
+            check(tools.Count == 9, "M8.2: closed 9-tool ui.* MCP surface preserved");
+            JsonElement desc = await CallJson(client, "ui.describe", """{}""", expectError: false, cts.Token);
+            check(desc.GetProperty("canvasFitModes").EnumerateArray().Any(static e => e.GetString() == "responsive") &&
+                  desc.GetProperty("widgetSchemas").GetProperty("Panel").GetProperty("enums").GetProperty("anchor").GetArrayLength() == 16 &&
+                  desc.GetProperty("widgetSchemas").GetProperty("Panel").GetProperty("enums").GetProperty("widthMode").GetArrayLength() == 4,
+                "M8.2: ui.describe projects responsive fit mode, 16 anchors, and 4 sizing modes");
+
+            // 2. AI builds responsive header (long title) + auto-column Grid in one tx.
+            const string buildOps = """
+            [
+              {"op":"insert","parent":"root","type":"Stack","ref":"$page","props":{"anchor":"stretch","inset":[20,16,20,16],"direction":"vertical","gap":12,"alignItems":"stretch"}},
+              {"op":"insert","parent":"$page","type":"Text","ref":"$title","props":{"widthMode":"fill","heightMode":"content","text":"ROYAL EXPEDITION RESPONSIVE INVENTORY HEADER TITLE","fontSize":22,"wrap":"word"}},
+              {"op":"insert","parent":"$page","type":"Grid","ref":"$grid","props":{"grow":1,"widthMode":"fill","minSize":[240,180],"autoColumns":true,"minCellWidth":180,"maxColumns":8,"cellSize":[180,80],"columnGap":10,"rowGap":10,"dataSource":"inventory.items"}},
+              {"op":"bindAction","target":"$grid","event":"select","action":"inventory.select"}
+            ]
+            """;
+            JsonElement built = await CallJson(client, "ui.commit", $$$"""{"document":"ai-m82","expectedRevision":1,"requestId":"m82-build","operations":{{{buildOps}}}}""", expectError: false, cts.Token);
+            check(built.GetProperty("ok").GetBoolean() && built.GetProperty("revision").GetUInt64() == 2, "M8.2: AI authored responsive layout via MCP");
+            string titleId = built.GetProperty("mintedRefs").GetProperty("$title").GetString()!;
+            string gridId = built.GetProperty("mintedRefs").GetProperty("$grid").GetString()!;
+
+            // 3. AI queries effective constraints & size sources across all 4 Chapter 19 viewports via ui.query_layout!
+            const string vpsJson = """[{"name":"800x600","width":800,"height":600},{"name":"1280x720","width":1280,"height":720},{"name":"1920x1080","width":1920,"height":1080},{"name":"2340x1080-safe","width":2340,"height":1080,"safeArea":[60,0,60,24]}]""";
+            JsonElement q = await CallJson(client, "ui.query_layout", $$$"""{"document":"ai-m82","viewports":{{{vpsJson}}}}""", expectError: false, cts.Token);
+            var cols = new List<int>();
+            foreach (JsonElement vp in q.GetProperty("viewports").EnumerateArray())
+            {
+                check(!vp.GetProperty("hasOverflow").GetBoolean() && !vp.GetProperty("hasLayoutConflict").GetBoolean(),
+                    $"M8.2: ui.query_layout clean on {vp.GetProperty("viewport").GetString()}");
+                JsonElement titleNode = vp.GetProperty("nodes").EnumerateArray().First(n => n.GetProperty("id").GetString() == titleId);
+                JsonElement gridNode = vp.GetProperty("nodes").EnumerateArray().First(n => n.GetProperty("id").GetString() == gridId);
+                check(titleNode.GetProperty("heightSource").GetString() == "Content" &&
+                      gridNode.GetProperty("widthSource").GetString() == "ParentFill" &&
+                      gridNode.GetProperty("effectiveMinSize")[0].GetSingle() == 240f,
+                    "M8.2: ui.query_layout exposes per-axis size sources and effective constraints");
+                cols.Add(gridNode.GetProperty("effectiveColumns").GetInt32());
+            }
+            check(cols.Count == 4 && cols[0] < cols[1] && cols[1] < cols[2] && cols[2] <= 8,
+                $"M8.2: effectiveColumns adapts across 4 viewports: [{string.Join(", ", cols)}]");
+
+            // 4. Mutual layout conflict refused atomically over MCP with LayoutConflict code.
+            const string badOps = """
+            [
+              {"op":"insert","parent":"root","type":"Panel","ref":"$cParent","props":{"widthMode":"content","heightMode":"content"}},
+              {"op":"insert","parent":"$cParent","type":"Panel","ref":"$cChild","props":{"widthMode":"fill","size":[0,40]}}
+            ]
+            """;
+            JsonElement bad = await CallJson(client, "ui.commit", $$$"""{"document":"ai-m82","expectedRevision":2,"requestId":"m82-conflict","operations":{{{badOps}}}}""", expectError: true, cts.Token);
+            check(!bad.GetProperty("ok").GetBoolean() && HasDiag(bad, "LayoutConflict"),
+                "M8.2: circular content<->fill layout conflict refused over MCP with LayoutConflict");
+
+            // 5. Human handoff adjusts minCellWidth -> 220, saves, reopens, and verifies runtime auto-column reflow.
+            UiCommitReceipt human = server.RunExclusive(s => s.Commit(new UiCommitRequest("ai-m82", 2, "human-mcw", new[]
+            {
+                new UiOperation { Op = UiOpKind.SetProperty, Target = gridId, Property = "minCellWidth", Value = UiPropValue.FromDouble(220) },
+            }, UiActorKind.Human, "Adjust minCellWidth")));
+            check(human.Ok && human.Revision == 3, "M8.2: human handoff edited AI Grid minCellWidth cleanly");
+            JsonElement saveRes = await CallJson(client, "ui.save", """{"document":"ai-m82"}""", expectError: false, cts.Token);
+            check(saveRes.GetProperty("ok").GetBoolean(), "M8.2: handoff responsive screen saved atomically");
+
+            UiDocument reopened = UiDocumentCodec.Parse(File.ReadAllText(docPath, Encoding.UTF8)).Document!;
+            var data = new UiDataContext();
+            data.SetItems("inventory.items", Enumerable.Range(0, 1000).Select(static i => new UiCollectionItem($"k{i}", $"Item {i}")).ToList());
+            using var rt = new UiInstance(reopened, data: data);
+            rt.AttachViewport(800, 600);
+            rt.UpdateLayout();
+            int cNarrow = rt.GetVirtualCollection(gridId)!.Columns;
+            rt.AttachViewport(1920, 1080);
+            rt.UpdateLayout();
+            int cWide = rt.GetVirtualCollection(gridId)!.Columns;
+            check(cNarrow < cWide && cWide <= 8, $"M8.2: reopened handoff virtual Grid reflows cleanly ({cNarrow} -> {cWide} cols)");
         }
         finally
         {

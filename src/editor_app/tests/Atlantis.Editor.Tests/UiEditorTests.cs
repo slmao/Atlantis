@@ -558,6 +558,74 @@ public static partial class Program
                 Check(m81Bytes1.AsSpan().SequenceEqual(File.ReadAllBytes(m81Path)),
                     "ui-0255(M8.1): M8.1 screen round-trips byte-identically");
             }
+
+            // Spec 0258 (UI-M8.2): 4 built-in Chapter 19 viewports, canvas/model size-source summary, manual responsive build & conflict refusal.
+            {
+                Check(UiViewportPreset.BuiltIn.Count == 4 &&
+                      UiViewportPreset.Narrow800.Width == 800f &&
+                      UiViewportPreset.MobileSafe2340.SafeArea == new SafeAreaInsets(60f, 0f, 60f, 24f),
+                    "ui-0258(M8.2): BuiltIn exposes all 4 Chapter 19 viewports with (60,0,60,24) mobile safe area");
+
+                string m82Fixture = Path.Combine(repo, "tests", "csharp", "Atlantis.Ui.Tests", "Fixtures", "responsive_inventory.ui.json");
+                string m82Copy = Path.Combine(tempDir, "responsive_inventory_copy.ui.json");
+                File.Copy(m82Fixture, m82Copy, overwrite: true);
+
+                using var m82Ws = new UiEditorWorkspaceModel();
+                Check(m82Ws.OpenFile(m82Copy, out _), "ui-0258(M8.2): Editor opens responsive_inventory.ui.json cleanly");
+                m82Ws.SelectNode("inventoryGrid");
+
+                m82Ws.SetViewportPreset(UiViewportPreset.Narrow800);
+                int cols800 = m82Ws.GetSelectedLayoutInfo()!.Value.EffectiveGridColumns;
+                string sum800 = m82Ws.GetSelectedLayoutSummary()!;
+
+                m82Ws.SetViewportPreset(UiViewportPreset.Fhd1080);
+                int cols1920 = m82Ws.GetSelectedLayoutInfo()!.Value.EffectiveGridColumns;
+                string sum1920 = m82Ws.GetSelectedLayoutSummary()!;
+
+                Check(cols800 > 0 && cols1920 > cols800 && sum800.Contains("cols", StringComparison.Ordinal) && sum1920.Contains("ParentFill", StringComparison.Ordinal),
+                    $"ui-0258(M8.2): Grid size-source summary & effective columns adapt 800->1920 ({cols800}->{cols1920}; {sum800} | {sum1920})");
+
+                m82Ws.SelectNode("screenTitle");
+                UiResolvedLayoutInfo titleInfo = m82Ws.GetSelectedLayoutInfo()!.Value;
+                Check(titleInfo.HeightSource == UiSizeSource.Content && titleInfo.WidthSource == UiSizeSource.ParentFill,
+                    "ui-0258(M8.2): selected title projects Content height and ParentFill width sources");
+
+                // Manual creation of responsive header + autoColumns Grid + Inspector layout constraints + circular conflict refusal.
+                using var manualM82 = new UiEditorWorkspaceModel();
+                manualM82.NewDocument("m82-manual", 1280, 720);
+                UiCommitReceipt hdrRec = manualM82.InsertWidget("root", "Panel", new Dictionary<string, UiPropValue>
+                {
+                    ["anchor"] = UiPropValue.FromString("stretchTop"),
+                    ["inset"] = UiPropValue.FromVec4(16, 12, 16, 0),
+                    ["heightMode"] = UiPropValue.FromString("content"),
+                    ["padding"] = UiPropValue.FromVec4(10, 8, 10, 8),
+                });
+                Check(hdrRec.Ok, "ui-0258(M8.2): Editor inserts stretchTop content-height Panel");
+                string hdrId = hdrRec.MintedRefs["$new"];
+                manualM82.SelectNode(hdrId);
+                UiInspectorSnapshot? hdrSnap = manualM82.GetSelectedInspector();
+                Check(hdrSnap is not null &&
+                      hdrSnap.Properties.Any(p => p.Name == "widthMode" && p.AllowedEnums is { Count: 4 }) &&
+                      hdrSnap.Properties.Any(p => p.Name == "anchor" && p.AllowedEnums is { Count: 16 }),
+                    "ui-0258(M8.2): Inspector projects 16 anchors and 4 sizing modes");
+
+                // Circular heightMode='fill' inside content-height Panel refused cleanly with LayoutConflict.
+                UiCommitReceipt badCirc = manualM82.InsertWidget(hdrId, "Panel", new Dictionary<string, UiPropValue>
+                {
+                    ["heightMode"] = UiPropValue.FromString("fill"),
+                });
+                Check(!badCirc.Ok && badCirc.Diagnostics.Any(d => d.Code == UiErrorCode.LayoutConflict),
+                    "ui-0258(M8.2): Editor rejects mutual content<->fill layout conflict atomically");
+
+                // Save -> reopen round-trip on responsive_inventory_copy (T01).
+                byte[] beforeSave = File.ReadAllBytes(m82Copy);
+                Check(m82Ws.Save().Ok, "ui-0258(M8.2): save responsive_inventory_copy succeeds");
+                byte[] afterSave1 = File.ReadAllBytes(m82Copy);
+                using var m82Reopen = new UiEditorWorkspaceModel();
+                Check(m82Reopen.OpenFile(m82Copy, out _) && m82Reopen.Save().Ok, "ui-0258(M8.2): reopen & re-save succeeds");
+                Check(afterSave1.AsSpan().SequenceEqual(File.ReadAllBytes(m82Copy)) && beforeSave.Length > 0,
+                    "ui-0258(M8.2): responsive_inventory round-trips byte-identically");
+            }
         }
         finally
         {

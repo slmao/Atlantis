@@ -214,7 +214,14 @@ public sealed class UiAuthoringServer : IDisposable
         w.WriteStartArray();
         foreach (string name in _session.Catalog.Widgets.Keys.OrderBy(k => k, StringComparer.Ordinal)) w.WriteStringValue(name);
         w.WriteEndArray();
-        // Schema projection for every widget so Editor and AI share identical property/event/constraint metadata (Spec 0255 R4).
+        w.WritePropertyName("canvasFitModes");
+        w.WriteStartArray();
+        w.WriteStringValue("contain");
+        w.WriteStringValue("stretch");
+        w.WriteStringValue("none");
+        w.WriteStringValue("responsive");
+        w.WriteEndArray();
+        // Schema projection for every widget so Editor and AI share identical property/event/constraint metadata (Spec 0255 R4, Spec 0258 R4).
         w.WritePropertyName("widgetSchemas");
         w.WriteStartObject();
         foreach (string name in _session.Catalog.Widgets.Keys.OrderBy(k => k, StringComparer.Ordinal))
@@ -227,6 +234,17 @@ public sealed class UiAuthoringServer : IDisposable
             w.WriteStartArray();
             foreach (string pn in ws.Properties.Keys.OrderBy(k => k, StringComparer.Ordinal)) w.WriteStringValue(pn);
             w.WriteEndArray();
+            w.WritePropertyName("enums");
+            w.WriteStartObject();
+            foreach (var pkv in ws.Properties.OrderBy(k => k.Key, StringComparer.Ordinal))
+            {
+                if (pkv.Value.AllowedEnums is not { Count: > 0 } vals) continue;
+                w.WritePropertyName(pkv.Key);
+                w.WriteStartArray();
+                foreach (string evVal in vals) w.WriteStringValue(evVal);
+                w.WriteEndArray();
+            }
+            w.WriteEndObject();
             w.WritePropertyName("events");
             w.WriteStartArray();
             foreach (string ev in ws.Events.OrderBy(k => k, StringComparer.Ordinal)) w.WriteStringValue(ev);

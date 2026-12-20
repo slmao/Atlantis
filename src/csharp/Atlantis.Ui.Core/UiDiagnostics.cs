@@ -48,6 +48,7 @@ public enum UiErrorCode
     RedoConflict,
     AuthorizationRequired,
     SessionRequired,
+    LayoutConflict,
 }
 
 public sealed record UiDiagnostic(

@@ -19,7 +19,20 @@ public sealed record UiLayoutNodeReport(
     bool Focusable,
     bool Clipped,
     bool TextOverflow,
-    float RequiredHeight);
+    float RequiredHeight,
+    UiSizeSource WidthSource = UiSizeSource.Fixed,
+    UiSizeSource HeightSource = UiSizeSource.Fixed,
+    bool WidthClampedMin = false,
+    bool WidthClampedMax = false,
+    bool HeightClampedMin = false,
+    bool HeightClampedMax = false,
+    float EffectiveMinWidth = 0f,
+    float EffectiveMaxWidth = 0f,
+    float EffectiveMinHeight = 0f,
+    float EffectiveMaxHeight = 0f,
+    int EffectiveColumns = 0,
+    string? ConstraintOwner = null,
+    bool HasConflict = false);
 
 public sealed record UiViewportProbeResult(
     string Viewport,
@@ -29,7 +42,9 @@ public sealed record UiViewportProbeResult(
     bool HasClippedInteractive,
     int FocusableCount,
     IReadOnlyList<UiLayoutNodeReport> Nodes,
-    IReadOnlyList<UiDiagnostic> Diagnostics);
+    IReadOnlyList<UiDiagnostic> Diagnostics,
+    bool HasLayoutConflict = false,
+    IReadOnlyList<string>? ActiveBreakpoints = null);
 
 public sealed record UiPreviewDiffResult(
     bool Ok,
@@ -45,6 +60,15 @@ public static class UiPreviewDiffEngine
 {
     public static readonly IReadOnlyList<UiViewportSpec> DefaultViewports = new[]
     {
+        new UiViewportSpec("1280x720", 1280f, 720f, SafeAreaInsets.Zero),
+        new UiViewportSpec("1920x1080", 1920f, 1080f, SafeAreaInsets.Zero),
+        new UiViewportSpec("2340x1080-safe", 2340f, 1080f, new SafeAreaInsets(60f, 0f, 60f, 24f)),
+    };
+
+    // Full 4-viewport responsive matrix from Blueprint Chapter 19 & M8.2 (Spec 0258 R4).
+    public static readonly IReadOnlyList<UiViewportSpec> ResponsiveViewports = new[]
+    {
+        new UiViewportSpec("800x600", 800f, 600f, SafeAreaInsets.Zero),
         new UiViewportSpec("1280x720", 1280f, 720f, SafeAreaInsets.Zero),
         new UiViewportSpec("1920x1080", 1920f, 1080f, SafeAreaInsets.Zero),
         new UiViewportSpec("2340x1080-safe", 2340f, 1080f, new SafeAreaInsets(60f, 0f, 60f, 24f)),
@@ -71,10 +95,14 @@ public static class UiPreviewDiffEngine
             var diags = new List<UiDiagnostic>(inst.Diagnostics);
             bool hasOverflow = false;
             bool hasClippedInteractive = false;
+            bool hasLayoutConflict = diags.Exists(static d => d.Code == UiErrorCode.LayoutConflict);
             int focusableCount = 0;
 
-            CollectProbe(inst.Root, inst.ViewportTransform, fonts, nodeReports, diags, ref hasOverflow, ref hasClippedInteractive, ref focusableCount);
-            results.Add(new UiViewportProbeResult(vp.Name, vp.Width, vp.Height, hasOverflow, hasClippedInteractive, focusableCount, nodeReports, diags));
+            CollectProbe(inst.Root, inst.ViewportTransform, fonts, nodeReports, diags, ref hasOverflow, ref hasClippedInteractive, ref hasLayoutConflict, ref focusableCount);
+            string[] activeBps = string.IsNullOrEmpty(inst.ActiveBreakpointSignature)
+                ? Array.Empty<string>()
+                : inst.ActiveBreakpointSignature.Split(';', StringSplitOptions.RemoveEmptyEntries);
+            results.Add(new UiViewportProbeResult(vp.Name, vp.Width, vp.Height, hasOverflow, hasClippedInteractive, focusableCount, nodeReports, diags, hasLayoutConflict, activeBps));
         }
         return results;
     }
@@ -334,6 +362,7 @@ public static class UiPreviewDiffEngine
         List<UiDiagnostic> diags,
         ref bool hasOverflow,
         ref bool hasClippedInteractive,
+        ref bool hasLayoutConflict,
         ref int focusableCount)
     {
         bool visible = node.IsVisible;
@@ -388,11 +417,20 @@ public static class UiPreviewDiffEngine
                 suggestion: "Adjust container height or node size/inset."));
         }
 
+        UiResolvedLayoutInfo li = node.LayoutInfo;
+        if (li.HasConflict) hasLayoutConflict = true;
+        string? owner = node.Parent is not null && node.Parent.Source.Type is "Stack" or "List" or "Grid"
+            ? $"{node.Parent.Source.Type} ({node.Parent.Id})"
+            : null;
         reports.Add(new UiLayoutNodeReport(
             node.Source.Id, node.Source.Type ?? node.Source.Component?.Specifier ?? "Node",
-            node.ScreenRect, node.CanvasRect, visible, focusable, clipped, textOverflow, requiredHeight));
+            node.ScreenRect, node.CanvasRect, visible, focusable, clipped, textOverflow, requiredHeight,
+            li.WidthSource, li.HeightSource,
+            li.WidthClampedMin, li.WidthClampedMax, li.HeightClampedMin, li.HeightClampedMax,
+            li.EffectiveMinWidth, li.EffectiveMaxWidth, li.EffectiveMinHeight, li.EffectiveMaxHeight,
+            li.EffectiveGridColumns, owner, li.HasConflict));
 
         for (int i = 0; i < node.Children.Count; ++i)
-            CollectProbe(node.Children[i], transform, fonts, reports, diags, ref hasOverflow, ref hasClippedInteractive, ref focusableCount);
+            CollectProbe(node.Children[i], transform, fonts, reports, diags, ref hasOverflow, ref hasClippedInteractive, ref hasLayoutConflict, ref focusableCount);
     }
 }

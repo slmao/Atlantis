@@ -34,6 +34,7 @@ public enum UiCanvasFit
     Contain,
     Stretch,
     None,
+    Responsive,
 }
 
 public sealed record UiCanvas(double ReferenceWidth, double ReferenceHeight, UiCanvasFit Fit = UiCanvasFit.Contain, bool RespectSafeArea = true);
