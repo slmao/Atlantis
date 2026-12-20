@@ -81,6 +81,52 @@ public sealed class UiLockSet
         return false;
     }
 
+    public bool HasLockedDescendant(UiDocument doc, string nodeId, out string? lockedDescendant)
+    {
+        UiNode? root = doc.Root.FindNode(nodeId);
+        if (root is not null && FindLockedDescendantRecursive(root, nodeId, anyScope: true, out lockedDescendant))
+            return true;
+        lockedDescendant = null;
+        return false;
+    }
+
+    public bool IsNodeOrDescendantLockedForStructure(UiDocument doc, string nodeId, out string? lockedByNode) =>
+        IsLockedForStructure(doc, nodeId, out lockedByNode) || HasLockedDescendant(doc, nodeId, out lockedByNode);
+
+    // Checks if mutating a parent's layout properties would indirectly reposition a Position/Subtree-locked descendant.
+    public bool HasLayoutLockedDescendant(UiDocument doc, string parentId, string propertyName, out string? lockedDescendant)
+    {
+        if (!PositionProps.Contains(propertyName) && !string.Equals(propertyName, "visible", StringComparison.Ordinal))
+        {
+            lockedDescendant = null;
+            return false;
+        }
+        UiNode? root = doc.Root.FindNode(parentId);
+        if (root is not null && FindLockedDescendantRecursive(root, parentId, anyScope: false, out lockedDescendant))
+            return true;
+        lockedDescendant = null;
+        return false;
+    }
+
+    private bool FindLockedDescendantRecursive(UiNode node, string rootId, bool anyScope, out string? lockedNode)
+    {
+        if (!string.Equals(node.Id, rootId, StringComparison.Ordinal) && _locks.TryGetValue(node.Id, out HashSet<UiLockScope>? set) && set.Count > 0)
+        {
+            if (anyScope || set.Contains(UiLockScope.Position) || set.Contains(UiLockScope.Subtree))
+            {
+                lockedNode = node.Id;
+                return true;
+            }
+        }
+        foreach (UiNode child in node.Children)
+            if (FindLockedDescendantRecursive(child, rootId, anyScope, out lockedNode)) return true;
+        foreach (var list in node.Slots.Values)
+            foreach (UiNode child in list)
+                if (FindLockedDescendantRecursive(child, rootId, anyScope, out lockedNode)) return true;
+        lockedNode = null;
+        return false;
+    }
+
     public UiLockSet DeepClone()
     {
         var copy = new UiLockSet();
@@ -126,4 +172,36 @@ public sealed record UiEditScope(
 
     public bool IsPropertyAllowed(string propertyName) =>
         AllowedProperties is null || AllowedProperties.Count == 0 || AllowedProperties.Contains(propertyName);
+
+    // Narrows a caller scope against a session ceiling so AI requests can never widen permissions (Spec 0248 R5).
+    public static UiEditScope? Intersect(UiEditScope? caller, UiEditScope? ceiling)
+    {
+        if (ceiling is null) return caller;
+        if (caller is null) return ceiling;
+        HashSet<string>? nodes = IntersectSets(caller.AllowedNodeIds, ceiling.AllowedNodeIds);
+        HashSet<string>? props = IntersectSets(caller.AllowedProperties, ceiling.AllowedProperties);
+        return new UiEditScope(
+            nodes,
+            props,
+            AllowBindings: caller.AllowBindings && ceiling.AllowBindings,
+            AllowStructure: caller.AllowStructure && ceiling.AllowStructure);
+    }
+
+    private static HashSet<string>? IntersectSets(IReadOnlySet<string>? a, IReadOnlySet<string>? b)
+    {
+        if (a is null || a.Count == 0) return b is null ? null : new HashSet<string>(b, StringComparer.Ordinal);
+        if (b is null || b.Count == 0) return new HashSet<string>(a, StringComparer.Ordinal);
+        var result = new HashSet<string>(a, StringComparer.Ordinal);
+        result.IntersectWith(b);
+        return result;
+    }
 }
+
+// Session-owned authorization ceiling governing AI draft writes, disk saves, and repair budgets (Spec 0248 R5).
+public sealed record UiSessionPolicy(
+    bool AllowAiDraftWrites = true,
+    bool AllowAiDiskSave = true,
+    bool AllowAiUndoHuman = false,
+    UiEditScope? AiScopeCeiling = null,
+    int MaxAiRepairAttempts = 4,
+    int MaxAiOperations = 64);

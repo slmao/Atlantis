@@ -1,9 +1,15 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
+using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
+using Avalonia.Threading;
 using Atlantis.Editor.Model.UiEditor;
 using Atlantis.Ui.Core;
 using Atlantis.Ui.Core.Layout;
@@ -11,7 +17,7 @@ using Atlantis.Ui.Core.Runtime;
 
 namespace Atlantis.Editor.UiEditor;
 
-// Custom Avalonia canvas painting exact Atlantis.Ui.Core UiBatchFrame rects, snap guides, and safe-area overlays.
+// Custom Avalonia canvas rendering exact Atlantis.Ui.Core UiBatchFrame solid & textured atlas quads, snap guides, and safe-area overlays (Spec 0248 R7).
 public sealed class UiCanvasControl : Control
 {
     private static readonly IBrush BackdropBrush = new SolidColorBrush(Color.FromRgb(22, 25, 30));
@@ -25,7 +31,11 @@ public sealed class UiCanvasControl : Control
     private static readonly IBrush HudBgBrush = new SolidColorBrush(Color.FromArgb(200, 18, 22, 28));
     private static readonly Typeface DefaultTypeface = new(FontFamily.Default);
 
+    private readonly record struct RawAtlas(int Width, int Height, byte[] Bgra, bool IsPremul, string Path);
+
     private readonly UiEditorWorkspaceModel _workspace;
+    private readonly Dictionary<uint, RawAtlas> _rawAtlases = new();
+    private readonly Dictionary<(uint Handle, uint Argb), WriteableBitmap> _tintedBitmaps = new();
     private bool _pointerDown;
 
     public UiCanvasControl(UiEditorWorkspaceModel workspace)
@@ -33,7 +43,14 @@ public sealed class UiCanvasControl : Control
         _workspace = workspace;
         Focusable = true;
         ClipToBounds = true;
-        _workspace.StateChanged += InvalidateVisual;
+        RenderOptions.SetBitmapInterpolationMode(this, BitmapInterpolationMode.HighQuality);
+        _workspace.StateChanged += OnWorkspaceStateChanged;
+    }
+
+    private void OnWorkspaceStateChanged()
+    {
+        if (Dispatcher.UIThread.CheckAccess()) InvalidateVisual();
+        else Dispatcher.UIThread.Post(InvalidateVisual);
     }
 
     public override void Render(DrawingContext context)
@@ -49,7 +66,7 @@ public sealed class UiCanvasControl : Control
         context.FillRectangle(CanvasFrameBrush, vpRect);
         context.DrawRectangle(null, CanvasBorderPen, vpRect);
 
-        // Render Core UiBatchFrame quads with exact per-batch scissor clips.
+        bool drewTexturedGlyphs = false;
         if (_workspace.LastGoodBatches is { } batches)
         {
             ReadOnlySpan<UiBatchVertex> verts = batches.Vertices;
@@ -59,6 +76,7 @@ public sealed class UiCanvasControl : Control
                 Rect clipRect = new(ox + b.ClipX * scale, oy + b.ClipY * scale, b.ClipWidth * scale, b.ClipHeight * scale);
                 using (context.PushClip(clipRect))
                 {
+                    RawAtlas? atlas = b.TextureHandle != 0u ? GetOrLoadAtlas(b.TextureHandle) : null;
                     for (uint i = 0; i + 5 < b.IndexCount; i += 6)
                     {
                         UiBatchVertex v0 = verts[(int)idxs[(int)(b.FirstIndex + i)]];
@@ -68,14 +86,30 @@ public sealed class UiCanvasControl : Control
                         byte bl = (byte)Math.Clamp((int)MathF.Round(v0.B * 255f), 0, 255);
                         byte a = (byte)Math.Clamp((int)MathF.Round(v0.A * 255f), 0, 255);
                         Rect q = new(ox + v0.X * scale, oy + v0.Y * scale, Math.Max(0.5, (v2.X - v0.X) * scale), Math.Max(0.5, (v2.Y - v0.Y) * scale));
-                        context.FillRectangle(new SolidColorBrush(Color.FromArgb(a, r, g, bl)), q);
+
+                        if (atlas is { } raw)
+                        {
+                            WriteableBitmap tinted = GetOrCreateTintedBitmap(b.TextureHandle, raw, r, g, bl, a);
+                            double sx = v0.U * raw.Width;
+                            double sy = v0.V * raw.Height;
+                            double sw = Math.Max(0.5, (v2.U - v0.U) * raw.Width);
+                            double sh = Math.Max(0.5, (v2.V - v0.V) * raw.Height);
+                            context.DrawImage(tinted, new Rect(sx, sy, sw, sh), q);
+                            drewTexturedGlyphs = true;
+                        }
+                        else if (v0.U == 0f && v0.V == 0f && v2.U == 0f && v2.V == 0f)
+                        {
+                            // Render solid quads (panels, borders, progress bars) while skipping untextured synthetic glyph blocks.
+                            context.FillRectangle(new SolidColorBrush(Color.FromArgb(a, r, g, bl)), q);
+                        }
                     }
                 }
             }
         }
 
-        // Draw crisp node text labels inside their Core-computed screen rects.
-        DrawRuntimeTexts(context, instance.Root, ox, oy, scale);
+        // Fallback text drawing only for blank unsaved docs without baked .afont atlases (never duplicates real atlas glyphs).
+        if (!drewTexturedGlyphs && _workspace.ProjectCatalog?.HasBakedFonts != true)
+            DrawFallbackTexts(context, instance.Root, ox, oy, scale);
 
         if (_workspace.ShowSafeAreaOverlay)
         {
@@ -168,7 +202,86 @@ public sealed class UiCanvasControl : Control
         if (_workspace.Drag.IsDragging) _workspace.CommitCanvasDrag();
     }
 
-    private void DrawRuntimeTexts(DrawingContext ctx, UiRuntimeNode node, double ox, double oy, double scale)
+    private RawAtlas? GetOrLoadAtlas(uint handle)
+    {
+        if (!_workspace.TryGetTexturePath(handle, out string path) || !File.Exists(path)) return null;
+        if (_rawAtlases.TryGetValue(handle, out RawAtlas existing) && string.Equals(existing.Path, path, StringComparison.OrdinalIgnoreCase))
+            return existing;
+
+        ClearTintedCacheForHandle(handle);
+        using var bmp = new Bitmap(path);
+        int w = bmp.PixelSize.Width;
+        int h = bmp.PixelSize.Height;
+        int stride = w * 4;
+        byte[] pixels = new byte[stride * h];
+        bool isPremul = (bmp.AlphaFormat ?? AlphaFormat.Premul) == AlphaFormat.Premul;
+        using (var tmp = new WriteableBitmap(new PixelSize(w, h), new Vector(96, 96), PixelFormat.Bgra8888, isPremul ? AlphaFormat.Premul : AlphaFormat.Unpremul))
+        {
+            using ILockedFramebuffer fb = tmp.Lock();
+            bmp.CopyPixels(new PixelRect(0, 0, w, h), fb.Address, pixels.Length, fb.RowBytes);
+            if (fb.RowBytes == stride)
+                Marshal.Copy(fb.Address, pixels, 0, pixels.Length);
+            else
+                for (int y = 0; y < h; ++y)
+                    Marshal.Copy(IntPtr.Add(fb.Address, y * fb.RowBytes), pixels, y * stride, stride);
+        }
+
+        var loaded = new RawAtlas(w, h, pixels, isPremul, path);
+        _rawAtlases[handle] = loaded;
+        return loaded;
+    }
+
+    private WriteableBitmap GetOrCreateTintedBitmap(uint handle, RawAtlas raw, byte r, byte g, byte b, byte a)
+    {
+        uint argb = ((uint)a << 24) | ((uint)r << 16) | ((uint)g << 8) | b;
+        var key = (handle, argb);
+        if (_tintedBitmaps.TryGetValue(key, out WriteableBitmap? cached)) return cached;
+
+        if (_tintedBitmaps.Count > 64)
+        {
+            foreach (WriteableBitmap old in _tintedBitmaps.Values) old.Dispose();
+            _tintedBitmaps.Clear();
+        }
+
+        int stride = raw.Width * 4;
+        byte[] dst = new byte[raw.Bgra.Length];
+        byte[] src = raw.Bgra;
+        for (int i = 0; i < src.Length; i += 4)
+        {
+            int outA = (src[i + 3] * a) / 255;
+            int alphaMul = raw.IsPremul ? a : outA;
+            dst[i + 0] = (byte)((src[i + 0] * b * alphaMul) / 65025);
+            dst[i + 1] = (byte)((src[i + 1] * g * alphaMul) / 65025);
+            dst[i + 2] = (byte)((src[i + 2] * r * alphaMul) / 65025);
+            dst[i + 3] = (byte)outA;
+        }
+
+        var wb = new WriteableBitmap(new PixelSize(raw.Width, raw.Height), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
+        using (ILockedFramebuffer fb = wb.Lock())
+        {
+            if (fb.RowBytes == stride)
+                Marshal.Copy(dst, 0, fb.Address, dst.Length);
+            else
+                for (int y = 0; y < raw.Height; ++y)
+                    Marshal.Copy(dst, y * stride, IntPtr.Add(fb.Address, y * fb.RowBytes), stride);
+        }
+        _tintedBitmaps[key] = wb;
+        return wb;
+    }
+
+    private void ClearTintedCacheForHandle(uint handle)
+    {
+        var remove = new List<(uint, uint)>();
+        foreach (var k in _tintedBitmaps.Keys)
+            if (k.Handle == handle) remove.Add(k);
+        foreach (var k in remove)
+        {
+            _tintedBitmaps[k].Dispose();
+            _tintedBitmaps.Remove(k);
+        }
+    }
+
+    private void DrawFallbackTexts(DrawingContext ctx, UiRuntimeNode node, double ox, double oy, double scale)
     {
         if (!node.IsVisible) return;
         string text = node.GetEffectiveText();
@@ -187,7 +300,7 @@ public sealed class UiCanvasControl : Control
                 ctx.DrawText(ft, new Point(box.X + 4, box.Y + Math.Max(2, (box.Height - ft.Height) * 0.5)));
             }
         }
-        foreach (UiRuntimeNode child in node.Children) DrawRuntimeTexts(ctx, child, ox, oy, scale);
+        foreach (UiRuntimeNode child in node.Children) DrawFallbackTexts(ctx, child, ox, oy, scale);
     }
 
     private bool TryControlToViewport(Point pt, out float vx, out float vy)

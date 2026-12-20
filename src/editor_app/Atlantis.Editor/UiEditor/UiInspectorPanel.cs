@@ -4,6 +4,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Threading;
 using Atlantis.Editor.Model.UiEditor;
 using Atlantis.Ui.Authoring;
 using Atlantis.Ui.Core;
@@ -21,8 +22,14 @@ public sealed class UiInspectorPanel : ScrollViewer
         _workspace = workspace;
         Width = 310;
         Content = _content;
-        _workspace.StateChanged += Refresh;
+        _workspace.StateChanged += OnWorkspaceStateChanged;
         Refresh();
+    }
+
+    private void OnWorkspaceStateChanged()
+    {
+        if (Dispatcher.UIThread.CheckAccess()) Refresh();
+        else Dispatcher.UIThread.Post(Refresh);
     }
 
     public void Refresh()

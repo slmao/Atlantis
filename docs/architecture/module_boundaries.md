@@ -1574,6 +1574,14 @@ virtualized `ScrollView`/`UiVirtualList`, while `Atlantis.Ui.Authoring` adds dry
 preview diffs (`UiPreviewDiffEngine`) and bounded deterministic scoped auto-repair (`UiAutoRepairEngine`),
 shared by `Atlantis.Ui.Cli` (extended with offline `check-project` and atomic `atlantis.ui_package/1`
 `build-package`) and `Atlantis.Mcp`.
+Since [Spec 0248](../specs/0248-ui-production-stability-and-e2e-acceptance.md) and
+[ADR 0289](../adr/0289-ui-unified-validation-preview-atlas-and-authorization-policy.md),
+`Atlantis.Ui.Core` adds unified expanded-tree `UiDocumentValidator` and shared `UiProjectDiscovery`,
+`Atlantis.Engine` adds zero-NuGet `UiPngDecoder`/`UiAssetTextureResolver` (binding real OFL `.afont`
+atlases with deterministic GPU texture release), `Atlantis.Ui.Authoring` adds session-enforced
+`UiSessionPolicy` preview-by-default grants, descendant locks, undo/redo conflict guards, and
+request-hash-first idempotency (paired with CLI `--file-digest` CAS and Avalonia textured atlas
+rendering / UI-thread notification marshaling), with zero C++, shader, C ABI, or NuGet changes.
 
 ---
 

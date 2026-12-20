@@ -37,6 +37,7 @@ internal static class UiMcpTests
         {
             await TestLoopbackCoEditingT05T06T07(hostDll, repoRoot, Check);
             await TestStandaloneUiDirMode(hostDll, repoRoot, Check);
+            await TestScenarioCScopedAiAuthoringAndPolicy(hostDll, repoRoot, Check);
             Console.WriteLine($"UI MCP: {passed} checks passed, 0 failed");
             return 0;
         }
@@ -93,7 +94,7 @@ internal static class UiMcpTests
               "root": {
                 "id": "card", "type": "Panel", "props": { "anchor": "center", "size": [480, 220] },
                 "children": [
-                  { "id": "sub", "type": "Text", "props": { "anchor": "topLeft", "inset": [16, 48], "size": [448, 22], "fontSize": 18, "wrap": "none", "text": "COLLECT 10 CRYSTALS TO UNLOCK THE ANCIENT RUINS EXIT GATE" } },
+                  { "id": "sub", "type": "Text", "props": { "anchor": "topLeft", "inset": [16, 48], "size": [448, 22], "fontSize": 18, "wrap": "none", "text": "COLLECT 10 CRYSTALS TO UNLOCK THE ANCIENT RUINS EXIT GATE BEFORE THE TIMER EXPIRES" } },
                   { "id": "btn", "type": "Button", "props": { "anchor": "topLeft", "inset": [16, 130], "size": [260, 44], "label": "START" } }
                 ]
               }
@@ -122,13 +123,19 @@ internal static class UiMcpTests
             check(desc.GetProperty("components").EnumerateArray().Any(static e => e.GetString() == "RaceHUD@1.2.0"), "RaceHUD@1.2.0 listed");
             check(desc.GetProperty("dataPorts").EnumerateArray().Any(static e => e.GetString() == "race.remainingGates"), "race.remainingGates port listed");
 
-            // 3. T06 r43: Human moves timer in-process via server writer lock.
+            // 3. T06 / Scenario B r43: Human moves timer to topRight with clearance beside pause and verifies actual ScreenRect shift!
+            JsonElement layout42 = await CallJson(client, "ui.query_layout", """{"document":"race-hud-mcp","viewports":[{"name":"fhd","width":1920,"height":1080}]}""", expectError: false, cts.Token);
+            float timerX42 = FindNodeRectX(layout42, "race/timer");
             UiCommitReceipt r43 = server.RunExclusive(s => s.Commit(new UiCommitRequest("race-hud-mcp", 42, "human-r43", new[]
             {
                 new UiOperation { Op = UiOpKind.SetProperty, Target = "race", PartId = "timer", Property = "anchor", Value = UiPropValue.FromString("topRight") },
-                new UiOperation { Op = UiOpKind.SetProperty, Target = "race", PartId = "timer", Property = "inset", Value = UiPropValue.FromVec2(24, 24) },
+                new UiOperation { Op = UiOpKind.SetProperty, Target = "race", PartId = "timer", Property = "inset", Value = UiPropValue.FromVec2(140, 22) },
             }, UiActorKind.Human)));
             check(r43.Ok && r43.Revision == 43, "Human committed r43 timer move");
+            JsonElement layout43 = await CallJson(client, "ui.query_layout", """{"document":"race-hud-mcp","viewports":[{"name":"fhd","width":1920,"height":1080}]}""", expectError: false, cts.Token);
+            float timerX43 = FindNodeRectX(layout43, "race/timer");
+            float pauseX43 = FindNodeRectX(layout43, "race/pause");
+            check(timerX43 > timerX42 + 800f && timerX43 + 220f <= pauseX43, $"Scenario B (P1-03): race/timer moved right ({timerX42}->{timerX43}) without overlapping pause ({pauseX43})");
 
             // 4. Stale r42 MCP commit rejected with zero writes (T06).
             string counterOpsJson = """[{"op":"insert","parent":"race","slot":"stats","component":"Counter@1.0.0","ref":"$counter"},{"op":"bind","target":"$counter","port":"value","source":"race.remainingGates"}]""";
@@ -159,7 +166,7 @@ internal static class UiMcpTests
             manualSession.Commit(new UiCommitRequest("race-hud-mcp", 42, "m-43", new[]
             {
                 new UiOperation { Op = UiOpKind.SetProperty, Target = "race", PartId = "timer", Property = "anchor", Value = UiPropValue.FromString("topRight") },
-                new UiOperation { Op = UiOpKind.SetProperty, Target = "race", PartId = "timer", Property = "inset", Value = UiPropValue.FromVec2(24, 24) },
+                new UiOperation { Op = UiOpKind.SetProperty, Target = "race", PartId = "timer", Property = "inset", Value = UiPropValue.FromVec2(140, 22) },
             }, UiActorKind.Human));
             UiCommitReceipt m44 = manualSession.Commit(new UiCommitRequest("race-hud-mcp", 43, "m-44", new[]
             {
@@ -187,6 +194,10 @@ internal static class UiMcpTests
             UiDocument docAfterUndo = UiDocumentCodec.Parse(afterUndo.GetProperty("json").GetString()!).Document!;
             check(docAfterUndo.Root.Slots["stats"].Count == 0 && docAfterUndo.Root.Overrides["timer"]["anchor"].AsString() == "topRight", "Undo removed AI counter while preserving human r43 timer override");
 
+            // AI cannot undo human-authored r43!
+            JsonElement aiUndoHuman = await CallJson(client, "ui.undo", """{"document":"race-hud-mcp","expectedRevision":45,"requestId":"mcp-undo-human-43","targetRevision":43}""", expectError: true, cts.Token);
+            check(!aiUndoHuman.GetProperty("ok").GetBoolean() && HasDiag(aiUndoHuman, "ScopeViolation"), "Scenario B (P1-02): AI cannot undo human-authored r43");
+
             JsonElement r46Redo = await CallJson(client, "ui.redo", """{"document":"race-hud-mcp","expectedRevision":45,"requestId":"mcp-redo-44","targetRevision":44}""", expectError: false, cts.Token);
             check(r46Redo.GetProperty("ok").GetBoolean() && r46Redo.GetProperty("revision").GetUInt64() == 46, "ui.redo restored counter cleanly");
 
@@ -194,14 +205,23 @@ internal static class UiMcpTests
             JsonElement missingBind = await CallJson(client, "ui.commit", """{"document":"race-hud-mcp","expectedRevision":46,"requestId":"mcp-miss","operations":[{"op":"insert","parent":"race","slot":"stats","component":"Counter@1.0.0"}]}""", expectError: true, cts.Token);
             check(!missingBind.GetProperty("ok").GetBoolean(), "Missing binding / occupied slot refused atomically");
 
-            // Lock 'sub' -> ui.validate_and_repair refuses with LockedTarget; unlock -> repairs overflow cleanly!
+            // Lock 'sub' -> ui.validate_and_repair refuses with LockedTarget; unlock -> default suggest-only (no commit), explicit autoCommit=true repairs cleanly!
             server.RunExclusive(s => s.Commit(new UiCommitRequest("menu-t07", 1, "lk", new[] { new UiOperation { Op = UiOpKind.SetLock, Target = "sub", LockScope = UiLockScope.Subtree, Locked = true } }, UiActorKind.Human)));
-            JsonElement lockedRep = await CallJson(client, "ui.validate_and_repair", """{"document":"menu-t07","expectedRevision":2,"requestId":"mcp-rep-lk","operations":[],"viewports":[{"name":"narrow","width":800,"height":600},{"name":"wide","width":1280,"height":720}]}""", expectError: true, cts.Token);
+            JsonElement lockedRep = await CallJson(client, "ui.validate_and_repair", """{"document":"menu-t07","expectedRevision":2,"requestId":"mcp-rep-lk","autoCommit":true,"operations":[],"viewports":[{"name":"narrow","width":800,"height":600},{"name":"wide","width":1280,"height":720}]}""", expectError: true, cts.Token);
             check(!lockedRep.GetProperty("ok").GetBoolean() && HasDiag(lockedRep, "LockedTarget"), "T07 MCP auto-repair refuses locked node");
 
             server.RunExclusive(s => s.Commit(new UiCommitRequest("menu-t07", 2, "unlk", new[] { new UiOperation { Op = UiOpKind.SetLock, Target = "sub", LockScope = UiLockScope.Subtree, Locked = false } }, UiActorKind.Human)));
-            JsonElement okRep = await CallJson(client, "ui.validate_and_repair", """{"document":"menu-t07","expectedRevision":3,"requestId":"mcp-rep-ok","operations":[],"scope":{"allowedNodeIds":["sub","card"]},"viewports":[{"name":"narrow","width":800,"height":600},{"name":"wide","width":1280,"height":720}]}""", expectError: false, cts.Token);
+            JsonElement previewOnlyRep = await CallJson(client, "ui.validate_and_repair", """{"document":"menu-t07","expectedRevision":3,"requestId":"mcp-rep-suggest","operations":[],"scope":{"allowedNodeIds":["sub","card"]},"viewports":[{"name":"narrow","width":800,"height":600},{"name":"wide","width":1280,"height":720}]}""", expectError: false, cts.Token);
+            check(previewOnlyRep.GetProperty("ok").GetBoolean() && !previewOnlyRep.GetProperty("committed").GetBoolean() && previewOnlyRep.GetProperty("revision").GetUInt64() == 3, "M7 (P1-02): default validate_and_repair without autoCommit previews with zero writes");
+
+            JsonElement okRep = await CallJson(client, "ui.validate_and_repair", """{"document":"menu-t07","expectedRevision":3,"requestId":"mcp-rep-ok","autoCommit":true,"operations":[],"scope":{"allowedNodeIds":["sub","card"]},"viewports":[{"name":"narrow","width":800,"height":600},{"name":"wide","width":1280,"height":720}]}""", expectError: false, cts.Token);
             check(okRep.GetProperty("ok").GetBoolean() && okRep.GetProperty("committed").GetBoolean() && okRep.GetProperty("revision").GetUInt64() == 4, "T07 MCP auto-repair fixed narrow/wide overflow and committed at r4");
+
+            // P2-01: retrying same validate_and_repair requestId replays cached receipt (no StaleRevision); altered payload fails RequestIdConflict!
+            JsonElement okRepRetry = await CallJson(client, "ui.validate_and_repair", """{"document":"menu-t07","expectedRevision":3,"requestId":"mcp-rep-ok","autoCommit":true,"operations":[],"scope":{"allowedNodeIds":["sub","card"]},"viewports":[{"name":"narrow","width":800,"height":600},{"name":"wide","width":1280,"height":720}]}""", expectError: false, cts.Token);
+            check(okRepRetry.GetProperty("ok").GetBoolean() && okRepRetry.GetProperty("replayedFromCache").GetBoolean() && okRepRetry.GetProperty("revision").GetUInt64() == 4, "P2-01: MCP validate_and_repair retry replays cached r4");
+            JsonElement okRepConflict = await CallJson(client, "ui.validate_and_repair", """{"document":"menu-t07","expectedRevision":3,"requestId":"mcp-rep-ok","autoCommit":true,"operations":[{"op":"setProp","target":"card","property":"opacity","value":0.5}],"scope":{"allowedNodeIds":["sub","card"]},"viewports":[{"name":"narrow","width":800,"height":600},{"name":"wide","width":1280,"height":720}]}""", expectError: true, cts.Token);
+            check(!okRepConflict.GetProperty("ok").GetBoolean() && HasDiag(okRepConflict, "RequestIdConflict"), "P2-01: MCP validate_and_repair altered payload returns RequestIdConflict");
 
             JsonElement layoutAfter = await CallJson(client, "ui.query_layout", """{"document":"menu-t07","viewports":[{"name":"narrow","width":800,"height":600},{"name":"wide","width":1280,"height":720}]}""", expectError: false, cts.Token);
             check(layoutAfter.GetProperty("viewports").EnumerateArray().All(static v => !v.GetProperty("hasOverflow").GetBoolean()), "Zero overflow confirmed by ui.query_layout");
@@ -226,6 +246,89 @@ internal static class UiMcpTests
         JsonElement desc = await CallJson(client, "ui.describe", """{}""", expectError: false, cts.Token);
         check(desc.GetProperty("ok").GetBoolean(), "--ui-dir standalone mode ui.describe succeeds without 3D Runtime");
         check(desc.GetProperty("documents").EnumerateArray().Any(static e => e.GetString() == "ruins-title-menu"), "ruins-title-menu loaded from --ui-dir");
+    }
+
+    // Spec 0248 Scenario C: suggest-only default, MissingComponent/bad-binding/lock refusal, authorized generation, and save policy.
+    private static async Task TestScenarioCScopedAiAuthoringAndPolicy(string hostDll, string repoRoot, Action<bool, string> check)
+    {
+        string tmpDir = Path.Combine(Path.GetTempPath(), $"atlantis_ui_scenC_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            string racingUiDir = Path.Combine(repoRoot, "examples", "csharp", "TimedRacing", "assets", "ui");
+            var (cat, _) = UiProjectCatalog.LoadFromDirectory(racingUiDir);
+            var session = new UiAuthoringSession(policy: new UiSessionPolicy(AllowAiDraftWrites: true, AllowAiDiskSave: false));
+            session.AttachProjectCatalog(cat!);
+
+            string docPath = Path.Combine(tmpDir, "hud_scen_c.ui.json");
+            const string initialJson = """
+            {
+              "schema": "atlantis.ui/1", "id": "hud-scen-c", "theme": "Circuit@2.0.0",
+              "canvas": { "reference": [1280, 720], "fit": "contain", "respectSafeArea": true },
+              "root": {
+                "id": "root", "type": "Panel", "props": { "anchor": "stretch" },
+                "children": [
+                  { "id": "pauseBtn", "type": "Button", "props": { "anchor": "topRight", "inset": [18, 18], "size": [104, 38], "labelKey": "race.pauseBtn" }, "events": { "click": { "action": "race.pause" } } }
+                ]
+              }
+            }
+            """;
+            File.WriteAllText(docPath, initialJson, new UTF8Encoding(false));
+            session.OpenFile(docPath);
+            session.Commit(new UiCommitRequest("hud-scen-c", 1, "lock-pause", new[]
+            {
+                new UiOperation { Op = UiOpKind.SetLock, Target = "pauseBtn", LockScope = UiLockScope.Subtree, Locked = true },
+            }, UiActorKind.Human));
+
+            string sessionFile = Path.Combine(tmpDir, "ui-session.json");
+            using var server = new UiAuthoringServer(session, tmpDir, sessionFile);
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await using McpClient client = await McpClient.CreateAsync(new StdioClientTransport(new StdioClientTransportOptions
+            {
+                Name = "Atlantis UI MCP Scenario C",
+                Command = "dotnet",
+                Arguments = [hostDll, "--ui-session", sessionFile],
+            }), cancellationToken: cts.Token);
+
+            // 1. P0-03: Missing@1.0.0 refused by preview_diff, commit, AND validate_and_repair (zero writes!).
+            const string missingOps = """[{"op":"insert","parent":"root","component":"Missing@1.0.0","ref":"$m"}]""";
+            JsonElement badPrev = await CallJson(client, "ui.preview_diff", $$$"""{"document":"hud-scen-c","expectedRevision":2,"requestId":"c-miss-p","operations":{{{missingOps}}}}""", expectError: true, cts.Token);
+            check(!badPrev.GetProperty("ok").GetBoolean() && HasDiag(badPrev, "MissingComponent"), "Scenario C (P0-03): preview_diff rejects Missing@1.0.0");
+            JsonElement badRep = await CallJson(client, "ui.validate_and_repair", $$$"""{"document":"hud-scen-c","expectedRevision":2,"requestId":"c-miss-r","autoCommit":true,"operations":{{{missingOps}}}}""", expectError: true, cts.Token);
+            check(!badRep.GetProperty("ok").GetBoolean() && !badRep.GetProperty("committed").GetBoolean() && HasDiag(badRep, "MissingComponent"), "Scenario C (P0-03): validate_and_repair rejects Missing@1.0.0 with zero writes");
+
+            // 2. P1-08: Binding string race.bestLine to numeric ProgressBar.value rejected atomically.
+            const string badBindOps = """[{"op":"insert","parent":"root","type":"ProgressBar","ref":"$bar","props":{"anchor":"topLeft","inset":[20,20],"size":[240,16]}},{"op":"bind","target":"$bar","port":"value","source":"race.bestLine"}]""";
+            JsonElement badBind = await CallJson(client, "ui.commit", $$$"""{"document":"hud-scen-c","expectedRevision":2,"requestId":"c-bad-bind","operations":{{{badBindOps}}}}""", expectError: true, cts.Token);
+            check(!badBind.GetProperty("ok").GetBoolean() && HasDiag(badBind, "InvalidPropertyType"), "Scenario C (P1-08): string bound to ProgressBar.value rejected");
+
+            // 3. Protected pauseBtn cannot be mutated by AI even if actor="Human" is spoofed!
+            JsonElement spoof = await CallJson(client, "ui.commit", """{"document":"hud-scen-c","expectedRevision":2,"requestId":"c-spoof","actor":"Human","operations":[{"op":"setProp","target":"pauseBtn","property":"inset","value":[500,500]}]}""", expectError: true, cts.Token);
+            check(!spoof.GetProperty("ok").GetBoolean() && HasDiag(spoof, "LockedTarget"), "Scenario C (P1-02): MCP actor spoofing blocked and locked pauseBtn untouched");
+
+            // 4. Authorized HUD generation (timer top-right avoiding pauseBtn + progress left) succeeds in 1 tx.
+            const string goodOps = """[{"op":"insert","parent":"root","type":"Text","ref":"$tm","props":{"anchor":"topRight","inset":[140,22],"size":[220,28],"text":"TIME 0.00S"}},{"op":"bind","target":"$tm","port":"seconds","source":"race.lapSeconds"},{"op":"insert","parent":"root","type":"ProgressBar","ref":"$pb","props":{"anchor":"topLeft","inset":[24,24],"size":[260,18]}},{"op":"bind","target":"$pb","port":"value","source":"race.progress"}]""";
+            JsonElement gen = await CallJson(client, "ui.validate_and_repair", $$$"""{"document":"hud-scen-c","expectedRevision":2,"requestId":"c-gen-1","autoCommit":true,"operations":{{{goodOps}}}}""", expectError: false, cts.Token);
+            check(gen.GetProperty("ok").GetBoolean() && gen.GetProperty("committed").GetBoolean() && gen.GetProperty("revision").GetUInt64() == 3, "Scenario C: authorized HUD generation committed at r3");
+
+            // 5. Unauthorized disk save refused (AllowAiDiskSave=false); disk file stays untouched!
+            JsonElement deniedSave = await CallJson(client, "ui.save", """{"document":"hud-scen-c"}""", expectError: true, cts.Token);
+            check(!deniedSave.GetProperty("ok").GetBoolean() && HasDiag(deniedSave, "AuthorizationRequired"), "Scenario C (P1-02): unauthorized AI disk save refused");
+            check(File.ReadAllText(docPath, Encoding.UTF8) == initialJson, "Scenario C: disk file untouched when save is unauthorized");
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, true); } catch { }
+        }
+    }
+
+    private static float FindNodeRectX(JsonElement layoutResp, string nodeId)
+    {
+        foreach (JsonElement vp in layoutResp.GetProperty("viewports").EnumerateArray())
+            foreach (JsonElement n in vp.GetProperty("nodes").EnumerateArray())
+                if (n.GetProperty("id").GetString() == nodeId)
+                    return n.GetProperty("screenRect")[0].GetSingle();
+        throw new InvalidOperationException($"Node '{nodeId}' not found in query_layout response.");
     }
 
     private static async Task<JsonElement> CallJson(McpClient client, string tool, string argsJson, bool expectError, CancellationToken ct)

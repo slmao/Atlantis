@@ -56,13 +56,14 @@ internal sealed class LocalDirectoryUiMcpBackend : IUiMcpBackend
         if (!Directory.Exists(uiDir))
             throw new DirectoryNotFoundException($"UI directory not found: {uiDir}");
 
-        var (cat, _) = UiProjectCatalog.LoadFromDirectory(uiDir);
+        string resolvedUiDir = UiProjectDiscovery.TryFindCatalogDirectory(uiDir) ?? uiDir;
+        var (cat, _) = UiProjectCatalog.LoadFromDirectory(resolvedUiDir);
         if (cat is not null) _session.AttachProjectCatalog(cat);
 
-        foreach (string file in Directory.GetFiles(uiDir, "*.ui.json", SearchOption.AllDirectories).OrderBy(static f => f, StringComparer.OrdinalIgnoreCase))
+        foreach (string file in Directory.GetFiles(resolvedUiDir, "*.ui.json", SearchOption.AllDirectories).OrderBy(static f => f, StringComparer.OrdinalIgnoreCase))
             _ = _session.OpenFile(file);
 
-        _server = new UiAuthoringServer(_session, projectRoot: uiDir);
+        _server = new UiAuthoringServer(_session, projectRoot: resolvedUiDir);
         _client = new UiAuthoringClient(_server.Discovery);
     }
 
@@ -200,18 +201,18 @@ internal sealed class UiToolRegistry
         using (var w = new Utf8JsonWriter(ms))
         {
             w.WriteStartObject();
-            bool hasActor = false;
+            bool forceAiActor = toolName is "ui.commit" or "ui.undo" or "ui.redo" or "ui.save" or "ui.preview_diff" or "ui.validate_and_repair";
             if (arguments is not null)
             {
                 foreach (var kv in arguments)
                 {
-                    if (string.Equals(kv.Key, "actor", StringComparison.Ordinal)) hasActor = true;
+                    // MCP callers are unconditionally bound to Ai actor and cannot spoof Human privilege (Spec 0248 R5).
+                    if (forceAiActor && string.Equals(kv.Key, "actor", StringComparison.Ordinal)) continue;
                     w.WritePropertyName(kv.Key);
                     kv.Value.WriteTo(w);
                 }
             }
-            if (!hasActor && toolName is "ui.commit" or "ui.preview_diff" or "ui.validate_and_repair")
-                w.WriteString("actor", "Ai");
+            if (forceAiActor) w.WriteString("actor", "Ai");
             w.WriteEndObject();
         }
         return JsonDocument.Parse(Encoding.UTF8.GetString(ms.ToArray()));

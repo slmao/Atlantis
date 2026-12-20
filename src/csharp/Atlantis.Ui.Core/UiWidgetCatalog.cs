@@ -243,6 +243,10 @@ public sealed class UiWidgetCatalog
                         diagnostics.Add(UiDiagnostic.Error(UiErrorCode.MissingBinding, $"Missing required binding '{req}' on '{node.Id}'.", nodeId: node.Id, property: req));
                 }
             }
+            else
+            {
+                diagnostics.Add(UiDiagnostic.Error(UiErrorCode.MissingComponent, $"Component '{node.Component.Specifier}' is not registered.", nodeId: node.Id));
+            }
         }
 
         if (ports is not null)

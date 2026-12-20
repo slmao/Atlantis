@@ -52,6 +52,7 @@ public sealed class RuinsAdventureModule : IGameModule
     private readonly UiDataContext _uiData = new();
     private readonly Dictionary<string, UiDocument> _uiDocs = new(StringComparer.Ordinal);
     private UiProjectCatalog? _uiCatalog;
+    private UiAssetTextureResolver? _uiTextures;
     private UiInstance? _activeUi;
     private ulong _uiFrame;
     private UiPortId _pCrystalsLabel = UiPortId.Invalid;
@@ -98,6 +99,7 @@ public sealed class RuinsAdventureModule : IGameModule
     public bool HasSaveSlot { get; private set; }
     public bool UsingManagedUi => _uiCatalog is not null;
     public UiInstance? ActiveUiInstance => _activeUi;
+    public int ActiveUiTextureCount => _uiTextures?.ActiveTextureCount ?? 0;
     public int UiDisposedCount { get; private set; }
     public string UiLocale { get; private set; } = "en";
 
@@ -117,7 +119,7 @@ public sealed class RuinsAdventureModule : IGameModule
     public void OnStart(IGameContext context)
     {
         Atlantis.Generated.AtlantisGeneratedComponents.VerifyAllLayouts();
-        LoadUiAssets();
+        LoadUiAssets(context);
         LoadAudioAssets(context);
 
         if (context.Scenes.CurrentSceneGuid == RuinsAdventureLevel.RuinsLevelSceneGuid)
@@ -173,6 +175,8 @@ public sealed class RuinsAdventureModule : IGameModule
     public void OnShutdown(IGameContext context)
     {
         DisposeActiveUi(context);
+        _uiTextures?.Dispose();
+        _uiTextures = null;
         context.Audio.StopBgm();
         if (_bgmClip.IsValid) context.Audio.Unload(_bgmClip);
         if (_jumpClip.IsValid) context.Audio.Unload(_jumpClip);
@@ -223,20 +227,26 @@ public sealed class RuinsAdventureModule : IGameModule
             string sibling = Path.GetFullPath(Path.Combine(_audioRootOverride, "..", "ui"));
             if (Directory.Exists(sibling)) return sibling;
         }
+        string packagedPath = Path.Combine(AppContext.BaseDirectory, "cooked", "ui_package");
+        if (Directory.Exists(packagedPath)) return packagedPath;
         string basePath = Path.Combine(AppContext.BaseDirectory, "assets", "ui");
         if (Directory.Exists(basePath)) return basePath;
+        string cwdPackaged = Path.Combine(Directory.GetCurrentDirectory(), "cooked", "ui_package");
+        if (Directory.Exists(cwdPackaged)) return cwdPackaged;
         string cwdPath = Path.Combine(Directory.GetCurrentDirectory(), "assets", "ui");
         if (Directory.Exists(cwdPath)) return cwdPath;
         return null;
     }
 
-    private void LoadUiAssets()
+    private void LoadUiAssets(IGameContext context)
     {
         string? uiDir = ResolveUiDirectory();
         if (uiDir is null) return;
         var (cat, _) = UiProjectCatalog.LoadFromDirectory(uiDir);
         if (cat is null) return;
         _uiCatalog = cat;
+        _uiTextures?.Dispose();
+        _uiTextures = new UiAssetTextureResolver(context.Ui, cat, uiDir);
         _uiDocs.Clear();
         foreach (string name in new[] { "title_menu.ui.json", "gameplay_hud.ui.json", "pause_menu.ui.json", "victory_menu.ui.json" })
         {
@@ -264,7 +274,8 @@ public sealed class RuinsAdventureModule : IGameModule
     {
         DisposeActiveUi(context);
         if (_uiCatalog is null || !_uiDocs.TryGetValue(fileName, out UiDocument? doc)) return false;
-        _activeUi = new UiInstance(doc, _uiFonts, null, _uiCatalog, _uiData, UiLocale);
+        UiFontRegistry fonts = _uiCatalog.HasBakedFonts ? _uiCatalog.Fonts : _uiFonts;
+        _activeUi = new UiInstance(doc, fonts, _uiTextures, _uiCatalog, _uiData, UiLocale);
         _activeUi.AttachViewport(Math.Max(1u, context.Ui.ViewportWidth), Math.Max(1u, context.Ui.ViewportHeight), context.Ui.SafeArea);
         if (controllerName is not null && controllerPage is not null)
             _activeUi.SetControllerPage(controllerName, controllerPage);

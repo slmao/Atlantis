@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text;
 using System.Text.Json;
 using Atlantis.Ui.Core.Components;
+using Atlantis.Ui.Core.Text;
 using Atlantis.Ui.Core.Themes;
 
 namespace Atlantis.Ui.Core.Bindings;
@@ -25,11 +26,39 @@ public sealed class UiProjectCatalog
 {
     public const string CurrentSchema = "atlantis.ui_catalog/1";
 
+    public string? BaseDirectory { get; private set; }
     public Dictionary<string, UiCatalogDataPort> DataPorts { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, UiCatalogActionPort> Actions { get; } = new(StringComparer.Ordinal);
     public UiComponentRegistry Components { get; } = new();
     public UiThemeRegistry Themes { get; } = new();
+    public UiFontRegistry Fonts { get; } = new();
+    public Dictionary<string, string> FontDirectories { get; } = new(StringComparer.Ordinal);
+    public bool HasBakedFonts { get; private set; }
     public Dictionary<string, Dictionary<string, string>> Localization { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    // Resolves a baked font page PNG path relative to its owning .afont manifest directory.
+    public string? ResolveFontPagePath(UiFontAsset font, int pageIndex)
+    {
+        if (pageIndex < 0 || pageIndex >= font.Pages.Count) return null;
+        string pageName = font.Pages[pageIndex];
+        if (string.IsNullOrWhiteSpace(pageName)) return null;
+        if (FontDirectories.TryGetValue(font.Name, out string? fontDir))
+        {
+            string p = Path.Combine(fontDir, pageName);
+            if (File.Exists(p)) return p;
+        }
+        return ResolveAssetPath(pageName);
+    }
+
+    // Resolves a UI asset path (image/font) relative to ui_catalog.json directory.
+    public string? ResolveAssetPath(string relativePath)
+    {
+        if (string.IsNullOrWhiteSpace(relativePath)) return null;
+        if (Path.IsPathRooted(relativePath)) return File.Exists(relativePath) ? relativePath : null;
+        if (string.IsNullOrEmpty(BaseDirectory)) return null;
+        string full = Path.Combine(BaseDirectory, relativePath.Replace('/', Path.DirectorySeparatorChar));
+        return File.Exists(full) ? full : null;
+    }
 
     public UiWidgetCatalog BuildWidgetCatalog()
     {
@@ -83,7 +112,7 @@ public sealed class UiProjectCatalog
                 return (null, diags);
             }
 
-            var catalog = new UiProjectCatalog();
+            var catalog = new UiProjectCatalog { BaseDirectory = baseDirectory };
 
             if (r.TryGetProperty("dataPorts", out JsonElement dpEl) && dpEl.ValueKind == JsonValueKind.Array)
             {
@@ -164,6 +193,41 @@ public sealed class UiProjectCatalog
                     var (theme, tDiags) = UiThemeDefinition.Parse(File.ReadAllText(path, Encoding.UTF8));
                     diags.AddRange(tDiags);
                     if (theme is not null) catalog.Themes.Register(theme);
+                }
+            }
+
+            if (!string.IsNullOrEmpty(baseDirectory) && r.TryGetProperty("fonts", out JsonElement fontEl) && fontEl.ValueKind == JsonValueKind.Array)
+            {
+                bool firstFont = true;
+                foreach (JsonElement item in fontEl.EnumerateArray())
+                {
+                    if (item.ValueKind != JsonValueKind.String) continue;
+                    string rel = item.GetString() ?? "";
+                    string path = Path.Combine(baseDirectory, rel.Replace('/', Path.DirectorySeparatorChar));
+                    if (!File.Exists(path))
+                    {
+                        diags.Add(UiDiagnostic.Error(UiErrorCode.MissingAsset, $"Font manifest not found: {path}"));
+                        continue;
+                    }
+                    try
+                    {
+                        UiFontAsset font = UiFontAsset.LoadFromFile(path);
+                        string fontDir = Path.GetDirectoryName(path) ?? baseDirectory;
+                        catalog.FontDirectories[font.Name] = fontDir;
+                        catalog.Fonts.Register(font, isDefault: firstFont, isFallback: true);
+                        catalog.HasBakedFonts = true;
+                        firstFont = false;
+                        foreach (string page in font.Pages)
+                        {
+                            string pagePath = Path.Combine(fontDir, page);
+                            if (!File.Exists(pagePath))
+                                diags.Add(UiDiagnostic.Error(UiErrorCode.MissingAsset, $"Font atlas page not found: {pagePath}"));
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        diags.Add(UiDiagnostic.Error(UiErrorCode.MalformedJson, $"Failed loading font '{rel}': {ex.Message}"));
+                    }
                 }
             }
 

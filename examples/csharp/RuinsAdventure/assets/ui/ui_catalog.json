@@ -6,6 +6,9 @@
   "themes": [
     "themes/Ruins.ui_theme.json"
   ],
+  "fonts": [
+    "fonts/noto_sans_sc_ui.afont.json"
+  ],
   "dataPorts": [
     { "name": "ruins.crystalsLabel", "type": "String", "sampleValue": "CRYSTALS 0/10", "required": true },
     { "name": "ruins.progress", "type": "Double", "sampleValue": "0.0", "required": true },

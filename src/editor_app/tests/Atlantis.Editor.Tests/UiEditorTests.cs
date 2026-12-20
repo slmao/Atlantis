@@ -196,6 +196,86 @@ public static partial class Program
                 Check(sampleWs.PreviewInstance!.FindNode("remainingCounter/value")!.GetEffectiveText() == "REMAINING 2",
                     "ui-m4: Editor mock data formats RaceHUD remaining counter via ui_catalog.json");
             }
+
+            // Spec 0248 M7 P1-04 & P1-05: cold-start OpenFile auto-discovers ui_catalog.json and emits real textured .afont atlas handles.
+            if (Directory.Exists(timedRacingUiDir) && File.Exists(raceHudPath))
+            {
+                using var coldWs = new UiEditorWorkspaceModel();
+                Check(coldWs.OpenFile(raceHudPath, out var coldDiags) && !coldDiags.Any(d => d.Code == UiErrorCode.MissingComponent),
+                    "ui-m7(P1-04): cold-start OpenFile auto-loads ui_catalog.json with zero MissingComponent errors");
+                Check(coldWs.PreviewInstance?.FindNode("race/timer") is not null &&
+                      coldWs.PreviewInstance?.FindNode("remainingCounter/value") is not null,
+                    "ui-m7(P1-04): cold-start RaceHUD timer and counter resolve without pre-calling LoadProjectCatalog");
+                Check(coldWs.LastGoodBatches is { } batches &&
+                      batches.Batches.ToArray().Any(b => b.TextureHandle > 0u && coldWs.TryGetTexturePath(b.TextureHandle, out string texPath) && File.Exists(texPath)),
+                    "ui-m7(P1-05): Editor canvas batches bind real baked .afont PNG atlas handles");
+
+                // Scenario A: EN / zh-CN runtime preview uses auto-discovered OFL font with zero MissingGlyph warnings.
+                using var zhInst = new UiInstance(coldWs.Document!, coldWs.ProjectCatalog!.Fonts, catalog: coldWs.ProjectCatalog, locale: "zh-CN");
+                zhInst.AttachViewport(1280, 720);
+                zhInst.UpdateLayout();
+                Check(!zhInst.Diagnostics.Any(d => d.Code == UiErrorCode.MissingGlyph),
+                    "ui-m7(Scenario A): RaceHUD zh-CN preview renders with zero MissingGlyph diagnostics");
+
+                // Switching to a standalone file outside the project clears stale catalog cleanly.
+                Check(coldWs.OpenFile(filePath, out _) && coldWs.ProjectCatalog is null,
+                    "ui-m7(P1-04): opening standalone document outside project clears stale project catalog");
+            }
+
+            // Spec 0248 M7 P1-01: drag baseline OCC refuses stale release without overwriting concurrent AI edit.
+            {
+                using var occWs = new UiEditorWorkspaceModel();
+                occWs.NewDocument("occ-drag", 1280, 720);
+                var ins = occWs.InsertWidget("root", "Button", new()
+                {
+                    ["anchor"] = UiPropValue.FromString("topLeft"),
+                    ["inset"] = UiPropValue.FromVec2(0, 0),
+                    ["size"] = UiPropValue.FromVec2(140, 44),
+                    ["label"] = UiPropValue.FromString("BTN"),
+                });
+                string occBtnId = ins.MintedRefs["$new"];
+                Check(occWs.BeginCanvasDrag(occBtnId, 20f, 20f, out _), "ui-m7(P1-01): drag started at baseline revision");
+                occWs.UpdateCanvasDrag(120f, 120f);
+
+                // Concurrent AI moves the same button to (400, 200) before human releases drag.
+                var aiMove = occWs.Session.Commit(new UiCommitRequest("occ-drag", occWs.Revision, "ai-concurrent-move", new[]
+                {
+                    new UiOperation { Op = UiOpKind.SetProperty, Target = occBtnId, Property = "inset", Value = UiPropValue.FromVec2(400, 200) },
+                }, UiActorKind.Ai, "AI move"));
+                Check(aiMove.Ok, "ui-m7(P1-01): concurrent AI move succeeds");
+
+                int undoDepthBeforeRelease = occWs.UndoDepth;
+                UiCommitReceipt? dragRes = occWs.CommitCanvasDrag();
+                Check(dragRes is not null && !dragRes.Ok && dragRes.Diagnostics.Any(d => d.Code == UiErrorCode.StaleRevision),
+                    "ui-m7(P1-01): releasing stale drag returns StaleRevision");
+                Check(occWs.UndoDepth == undoDepthBeforeRelease, "ui-m7(P1-01): refused drag does not enter undo history");
+                var pos = occWs.Document!.Root.FindNode(occBtnId)!.Props["inset"].AsVec2();
+                Check(Math.Abs(pos[0] - 400.0) < 0.5 && Math.Abs(pos[1] - 200.0) < 0.5,
+                    "ui-m7(P1-01): concurrent AI position (400, 200) preserved intact");
+            }
+
+            // Spec 0248 M7 P0-02: UI-thread dispatcher marshals background loopback commits and isolates subscriber errors.
+            {
+                using var asyncWs = new UiEditorWorkspaceModel();
+                asyncWs.NewDocument("async-notify", 1280, 720);
+                int marshaledCalls = 0;
+                Action faultHandler = () => throw new InvalidOperationException("Simulated Avalonia panel fault");
+                asyncWs.SetUiThreadDispatcher(act => { marshaledCalls++; act(); });
+                string asyncSession = Path.Combine(tempDir, "async-session.json");
+                asyncWs.StartLoopbackServer(tempDir, asyncSession);
+                asyncWs.StateChanged += faultHandler;
+                using var asyncClient = new UiAuthoringClient(UiAuthoringServer.LoadDiscoveryFile(asyncSession));
+                var req = new UiCommitRequest("async-notify", 1, "async-req-1", new[]
+                {
+                    new UiOperation { Op = UiOpKind.Insert, Parent = "root", NodeType = "Text", Ref = "$t" },
+                }, UiActorKind.Ai);
+                var r = asyncClient.Commit(req);
+                var rRetry = asyncClient.Commit(req);
+                Check(r.Ok && r.Revision == 2 && rRetry.Ok && rRetry.ReplayedFromCache && rRetry.Revision == 2 && marshaledCalls >= 1,
+                    "ui-m7(P0-02): loopback commit returns ok=true r2, replays cached r2, and marshals sync via UI-thread dispatcher even when listener throws");
+                asyncWs.StateChanged -= faultHandler;
+                asyncWs.StopLoopbackServer();
+            }
         }
         finally
         {

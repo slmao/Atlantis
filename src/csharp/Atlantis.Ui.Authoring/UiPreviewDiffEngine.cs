@@ -58,7 +58,7 @@ public static class UiPreviewDiffEngine
     {
         IReadOnlyList<UiViewportSpec> targets = viewports is { Count: > 0 } ? viewports : DefaultViewports;
         var results = new List<UiViewportProbeResult>(targets.Count);
-        var fonts = new UiFontRegistry();
+        UiFontRegistry fonts = catalog is { HasBakedFonts: true } ? catalog.Fonts : new UiFontRegistry();
 
         foreach (UiViewportSpec vp in targets)
         {
@@ -95,7 +95,44 @@ public static class UiPreviewDiffEngine
             foreach (UiDiagnostic d in p.Diagnostics)
                 if (d.Severity == UiDiagnosticSeverity.Error) allDiags.Add(d);
 
-        return new UiPreviewDiffResult(true, proposal.BaseRevision, proposal.ProjectedRevision, proposal.Diff, proposal.MintedRefs, allDiags, probes);
+        // Verify locked nodes did not shift screen rect or lose interactivity due to indirect parent/theme edits (Spec 0248 R5).
+        if (session.TryRead(request.DocumentId, out UiDocument? baseDoc, out ulong baseRev, out UiLockSet? locks) &&
+            baseDoc is not null && locks is not null && locks.All.Count > 0)
+        {
+            IReadOnlyList<UiViewportProbeResult> baseProbes = QueryLayout(baseDoc, session.ProjectCatalog, viewports, locale);
+            for (int vi = 0; vi < Math.Min(baseProbes.Count, probes.Count); ++vi)
+            {
+                foreach (var kv in locks.All)
+                {
+                    if (!kv.Value.Contains(UiLockScope.Position) && !kv.Value.Contains(UiLockScope.Subtree)) continue;
+                    UiLayoutNodeReport? before = FindReport(baseProbes[vi].Nodes, kv.Key);
+                    UiLayoutNodeReport? after = FindReport(probes[vi].Nodes, kv.Key);
+                    if (before is null || after is null) continue;
+                    bool rectChanged =
+                        MathF.Abs(before.ScreenRect.X - after.ScreenRect.X) > 0.5f ||
+                        MathF.Abs(before.ScreenRect.Y - after.ScreenRect.Y) > 0.5f ||
+                        MathF.Abs(before.ScreenRect.Width - after.ScreenRect.Width) > 0.5f ||
+                        MathF.Abs(before.ScreenRect.Height - after.ScreenRect.Height) > 0.5f;
+                    if (rectChanged || (before.Focusable && after.Clipped && !before.Clipped))
+                    {
+                        allDiags.Add(UiDiagnostic.Error(
+                            UiErrorCode.LockedTarget,
+                            $"Candidate edit indirectly altered locked node '{kv.Key}' on viewport '{probes[vi].Viewport}'.",
+                            nodeId: kv.Key, currentRevision: baseRev));
+                    }
+                }
+            }
+        }
+
+        bool previewOk = !allDiags.Exists(static d => d.Severity == UiDiagnosticSeverity.Error);
+        return new UiPreviewDiffResult(previewOk, proposal.BaseRevision, previewOk ? proposal.ProjectedRevision : proposal.BaseRevision, proposal.Diff, proposal.MintedRefs, allDiags, probes);
+    }
+
+    private static UiLayoutNodeReport? FindReport(IReadOnlyList<UiLayoutNodeReport> nodes, string id)
+    {
+        for (int i = 0; i < nodes.Count; ++i)
+            if (string.Equals(nodes[i].Id, id, StringComparison.Ordinal)) return nodes[i];
+        return null;
     }
 
     private static UiDataContext BuildSampleData(UiProjectCatalog? catalog)

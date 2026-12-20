@@ -44,6 +44,10 @@ public enum UiErrorCode
     UpgradePartRemoved,
     UpgradePropTypeChanged,
     UpgradeSlotRemoved,
+    MissingAsset,
+    RedoConflict,
+    AuthorizationRequired,
+    SessionRequired,
 }
 
 public sealed record UiDiagnostic(

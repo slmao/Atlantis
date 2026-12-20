@@ -24,21 +24,31 @@ public sealed class UiAuthoringSession
         public ulong NextIdCounter { get; set; } = 1;
         public Dictionary<string, (string PayloadHash, UiCommitReceipt Receipt)> Receipts { get; } = new(StringComparer.Ordinal);
         public Queue<string> ReceiptOrder { get; } = new();
+        public Dictionary<string, (string PayloadHash, UiAutoRepairResult Result)> AutoRepairReceipts { get; } = new(StringComparer.Ordinal);
     }
 
     private readonly Dictionary<string, DocumentState> _docs = new(StringComparer.Ordinal);
     private readonly int _receiptCapacity;
 
-    public UiAuthoringSession(UiWidgetCatalog? catalog = null, UiPortCatalog? ports = null, int receiptCapacity = DefaultReceiptCapacity)
+    public UiAuthoringSession(UiWidgetCatalog? catalog = null, UiPortCatalog? ports = null, int receiptCapacity = DefaultReceiptCapacity, UiSessionPolicy? policy = null)
     {
         Catalog = catalog ?? UiWidgetCatalog.Default;
         Ports = ports;
         _receiptCapacity = Math.Max(16, receiptCapacity);
+        Policy = policy ?? new UiSessionPolicy();
     }
 
     public UiWidgetCatalog Catalog { get; private set; }
     public UiPortCatalog? Ports { get; set; }
     public Atlantis.Ui.Core.Bindings.UiProjectCatalog? ProjectCatalog { get; private set; }
+    public UiSessionPolicy Policy { get; set; }
+
+    public void ClearProjectCatalog()
+    {
+        ProjectCatalog = null;
+        Catalog = UiWidgetCatalog.Default.CloneWithExtensions();
+        Ports = null;
+    }
 
     // Attaches a zero-load ui_catalog.json without mutating UiWidgetCatalog.Default.
     public void AttachProjectCatalog(Atlantis.Ui.Core.Bindings.UiProjectCatalog projectCatalog)
@@ -197,11 +207,18 @@ public sealed class UiAuthoringSession
         if (state.Document.IsReadOnlyFutureVersion)
             return FailedReceipt(request, state.Revision, UiDiagnostic.Error(UiErrorCode.ReadOnlyDocument, "Future-version UI document is read-only.", currentRevision: state.Revision));
 
+        if (request.Actor == UiActorKind.Ai && !Policy.AllowAiDraftWrites)
+            return FailedReceipt(request, state.Revision, UiDiagnostic.Error(UiErrorCode.AuthorizationRequired, "Session policy forbids AI draft writes.", currentRevision: state.Revision));
+
+        UiEditScope? effectiveScope = request.Actor == UiActorKind.Ai ? UiEditScope.Intersect(request.Scope, Policy.AiScopeCeiling) : request.Scope;
+        if (request.Actor == UiActorKind.Ai && request.Operations.Count > Policy.MaxAiOperations)
+            return FailedReceipt(request, state.Revision, UiDiagnostic.Error(UiErrorCode.ScopeViolation, $"Operation count {request.Operations.Count} exceeds session ceiling {Policy.MaxAiOperations}.", currentRevision: state.Revision));
+
         if (request.ExpectedRevision != state.Revision)
             return FailedReceipt(request, state.Revision,
                 UiDiagnostic.Error(UiErrorCode.StaleRevision, $"Expected revision {request.ExpectedRevision}, current is {state.Revision}.", currentRevision: state.Revision, suggestion: "Re-read document at currentRevision and re-propose."));
 
-        var outcome = ApplyOnCopy(state, request.Operations, request.Scope, request.Actor, isUndoOrRedo: false);
+        var outcome = ApplyOnCopy(state, request.Operations, effectiveScope, request.Actor, isUndoOrRedo: false);
         if (!outcome.Ok)
             return new(false, request.DocumentId, request.RequestId, state.Revision, false, Array.Empty<UiDiffEntry>(), outcome.Diagnostics, new Dictionary<string, string>());
 
@@ -237,25 +254,31 @@ public sealed class UiAuthoringSession
         if (!_docs.TryGetValue(documentId, out DocumentState? state))
             return new(false, documentId, requestId, 0, false, Array.Empty<UiDiffEntry>(), new[] { UiDiagnostic.Error(UiErrorCode.InvalidDocument, $"Document '{documentId}' is not open.") }, new Dictionary<string, string>());
 
-        string payloadHash = ComputeSha256($"undo|{documentId}|{expectedRevision}|{targetRevision}|{confirmCascade}");
+        string payloadHash = ComputeSha256($"undo|{documentId}|{expectedRevision}|{targetRevision}|{confirmCascade}|{actor}");
         if (state.Receipts.TryGetValue(requestId, out var cached))
             return string.Equals(cached.PayloadHash, payloadHash, StringComparison.Ordinal)
                 ? cached.Receipt with { ReplayedFromCache = true }
                 : new(false, documentId, requestId, state.Revision, false, Array.Empty<UiDiffEntry>(), new[] { UiDiagnostic.Error(UiErrorCode.RequestIdConflict, $"requestId '{requestId}' conflict.", currentRevision: state.Revision) }, new Dictionary<string, string>());
 
+        if (actor == UiActorKind.Ai && !Policy.AllowAiDraftWrites)
+            return new(false, documentId, requestId, state.Revision, false, Array.Empty<UiDiffEntry>(), new[] { UiDiagnostic.Error(UiErrorCode.AuthorizationRequired, "Session policy forbids AI undo writes.", currentRevision: state.Revision) }, new Dictionary<string, string>());
+
         if (expectedRevision != state.Revision)
             return new(false, documentId, requestId, state.Revision, false, Array.Empty<UiDiffEntry>(), new[] { UiDiagnostic.Error(UiErrorCode.StaleRevision, $"Expected revision {expectedRevision}, current is {state.Revision}.", currentRevision: state.Revision) }, new Dictionary<string, string>());
 
-        UiTransactionRecord? target = targetRevision.HasValue ? state.History.FindByRevision(targetRevision.Value) : state.History.FindLatestUndoable();
+        UiActorKind? actorFilter = actor == UiActorKind.Ai && !Policy.AllowAiUndoHuman ? UiActorKind.Ai : null;
+        UiTransactionRecord? target = targetRevision.HasValue ? state.History.FindByRevision(targetRevision.Value) : state.History.FindLatestUndoable(actorFilter);
         if (target is null || target.IsUndone || target.UndoOfRevision.HasValue)
             return new(false, documentId, requestId, state.Revision, false, Array.Empty<UiDiffEntry>(), new[] { UiDiagnostic.Error(UiErrorCode.UndoUnavailable, "No matching active transaction to undo.", currentRevision: state.Revision) }, new Dictionary<string, string>());
+        if (actor == UiActorKind.Ai && !Policy.AllowAiUndoHuman && target.Actor != UiActorKind.Ai)
+            return new(false, documentId, requestId, state.Revision, false, Array.Empty<UiDiffEntry>(), new[] { UiDiagnostic.Error(UiErrorCode.ScopeViolation, $"AI actor cannot undo {target.Actor}-authored transaction r{target.Revision}.", currentRevision: state.Revision) }, new Dictionary<string, string>());
 
         if (!confirmCascade && state.History.TryFindUndoConflict(target, out UiTransactionRecord? conflictTx, out UiTargetPath path) && conflictTx is not null)
             return new(false, documentId, requestId, state.Revision, false, Array.Empty<UiDiffEntry>(),
                 new[] { UiDiagnostic.Error(UiErrorCode.UndoDependencyConflict, $"Undoing r{target.Revision} conflicts with later edit r{conflictTx.Revision} on '{path.NodeId}'.", nodeId: path.NodeId, partId: path.PartId, property: path.Key, currentRevision: state.Revision, suggestion: "Keep later changes or confirm cascade undo.") },
                 new Dictionary<string, string>());
 
-        var outcome = ApplyOnCopy(state, target.InverseOps, scope: null, actor: actor, isUndoOrRedo: true);
+        var outcome = ApplyOnCopy(state, target.InverseOps, scope: actor == UiActorKind.Ai ? Policy.AiScopeCeiling : null, actor: actor, isUndoOrRedo: actor != UiActorKind.Ai);
         if (!outcome.Ok)
             return new(false, documentId, requestId, state.Revision, false, Array.Empty<UiDiffEntry>(), outcome.Diagnostics, new Dictionary<string, string>());
 
@@ -286,14 +309,33 @@ public sealed class UiAuthoringSession
         if (!_docs.TryGetValue(documentId, out DocumentState? state))
             return new(false, documentId, requestId, 0, false, Array.Empty<UiDiffEntry>(), new[] { UiDiagnostic.Error(UiErrorCode.InvalidDocument, $"Document '{documentId}' is not open.") }, new Dictionary<string, string>());
 
+        // Check requestId + payload hash BEFORE revision check for persistent session retry idempotency (Spec 0248 R9).
+        string payloadHash = ComputeSha256($"redo|{documentId}|{expectedRevision}|{targetRevision}|{actor}");
+        if (!string.IsNullOrWhiteSpace(requestId) && state.Receipts.TryGetValue(requestId, out var cached))
+            return string.Equals(cached.PayloadHash, payloadHash, StringComparison.Ordinal)
+                ? cached.Receipt with { ReplayedFromCache = true }
+                : new(false, documentId, requestId, state.Revision, false, Array.Empty<UiDiffEntry>(), new[] { UiDiagnostic.Error(UiErrorCode.RequestIdConflict, $"requestId '{requestId}' conflict.", currentRevision: state.Revision) }, new Dictionary<string, string>());
+
+        if (actor == UiActorKind.Ai && !Policy.AllowAiDraftWrites)
+            return new(false, documentId, requestId, state.Revision, false, Array.Empty<UiDiffEntry>(), new[] { UiDiagnostic.Error(UiErrorCode.AuthorizationRequired, "Session policy forbids AI redo writes.", currentRevision: state.Revision) }, new Dictionary<string, string>());
+
         if (expectedRevision != state.Revision)
             return new(false, documentId, requestId, state.Revision, false, Array.Empty<UiDiffEntry>(), new[] { UiDiagnostic.Error(UiErrorCode.StaleRevision, $"Expected revision {expectedRevision}, current is {state.Revision}.", currentRevision: state.Revision) }, new Dictionary<string, string>());
 
-        UiTransactionRecord? target = targetRevision.HasValue ? state.History.FindByRevision(targetRevision.Value) : state.History.FindLatestRedoable();
+        UiActorKind? actorFilter = actor == UiActorKind.Ai && !Policy.AllowAiUndoHuman ? UiActorKind.Ai : null;
+        UiTransactionRecord? target = targetRevision.HasValue ? state.History.FindByRevision(targetRevision.Value) : state.History.FindLatestRedoable(actorFilter);
         if (target is null || !target.IsUndone || target.UndoOfRevision.HasValue)
             return new(false, documentId, requestId, state.Revision, false, Array.Empty<UiDiffEntry>(), new[] { UiDiagnostic.Error(UiErrorCode.RedoUnavailable, "No matching undone transaction to redo.", currentRevision: state.Revision) }, new Dictionary<string, string>());
+        if (actor == UiActorKind.Ai && !Policy.AllowAiUndoHuman && target.Actor != UiActorKind.Ai)
+            return new(false, documentId, requestId, state.Revision, false, Array.Empty<UiDiffEntry>(), new[] { UiDiagnostic.Error(UiErrorCode.ScopeViolation, $"AI actor cannot redo {target.Actor}-authored transaction r{target.Revision}.", currentRevision: state.Revision) }, new Dictionary<string, string>());
 
-        var outcome = ApplyOnCopy(state, target.ForwardOps, scope: null, actor: actor, isUndoOrRedo: true);
+        // Block redo if a later active transaction modified any overlapping target path (Spec 0248 R5).
+        if (state.History.TryFindRedoConflict(target, out UiTransactionRecord? conflictTx, out UiTargetPath conflictPath) && conflictTx is not null)
+            return new(false, documentId, requestId, state.Revision, false, Array.Empty<UiDiffEntry>(),
+                new[] { UiDiagnostic.Error(UiErrorCode.RedoConflict, $"Redoing r{target.Revision} conflicts with later edit r{conflictTx.Revision} on '{conflictPath.NodeId}'.", nodeId: conflictPath.NodeId, partId: conflictPath.PartId, property: conflictPath.Key, currentRevision: state.Revision) },
+                new Dictionary<string, string>());
+
+        var outcome = ApplyOnCopy(state, target.ForwardOps, scope: actor == UiActorKind.Ai ? Policy.AiScopeCeiling : null, actor: actor, isUndoOrRedo: actor != UiActorKind.Ai);
         if (!outcome.Ok)
             return new(false, documentId, requestId, state.Revision, false, Array.Empty<UiDiffEntry>(), outcome.Diagnostics, new Dictionary<string, string>());
 
@@ -303,14 +345,17 @@ public sealed class UiAuthoringSession
         target.IsUndone = false;
 
         var receipt = new UiCommitReceipt(true, documentId, requestId, state.Revision, false, outcome.Diff, outcome.Diagnostics, new Dictionary<string, string>());
-        StoreReceipt(state, requestId, ComputeSha256($"redo|{documentId}|{expectedRevision}|{target.Revision}"), receipt);
+        StoreReceipt(state, requestId, payloadHash, receipt);
         return receipt;
     }
 
-    public UiSaveResult Save(string documentId, string? path = null, bool forceOverwrite = false)
+    public UiSaveResult Save(string documentId, string? path = null, bool forceOverwrite = false, UiActorKind actor = UiActorKind.Human)
     {
         if (!_docs.TryGetValue(documentId, out DocumentState? state))
             return new(false, documentId, 0, null, null, new[] { UiDiagnostic.Error(UiErrorCode.InvalidDocument, $"Document '{documentId}' is not open.") });
+
+        if (actor == UiActorKind.Ai && !Policy.AllowAiDiskSave)
+            return new(false, documentId, state.Revision, path ?? state.BackingPath, null, new[] { UiDiagnostic.Error(UiErrorCode.AuthorizationRequired, "Session policy forbids AI disk saves.", currentRevision: state.Revision) });
 
         if (state.Document.IsReadOnlyFutureVersion)
             return new(false, documentId, state.Revision, path ?? state.BackingPath, null, new[] { UiDiagnostic.Error(UiErrorCode.ReadOnlyDocument, "Cannot save read-only future-version UI document.", currentRevision: state.Revision) });
@@ -456,8 +501,8 @@ public sealed class UiAuthoringSession
                     { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.NodeNotFound, $"Node '{targetId}' not found.", nodeId: targetId, currentRevision: state.Revision)); break; }
                     if (!isUndoOrRedo && scope is not null && (!scope.AllowStructure || !scope.IsNodeAllowed(draft, targetId)))
                     { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.ScopeViolation, $"Delete '{targetId}' is outside allowed scope.", nodeId: targetId, currentRevision: state.Revision)); break; }
-                    if (!isUndoOrRedo && locks.IsLockedForStructure(draft, targetId, out string? lockOwner))
-                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.LockedTarget, $"Node '{targetId}' is locked by '{lockOwner}'.", nodeId: targetId, currentRevision: state.Revision)); break; }
+                    if (!isUndoOrRedo && locks.IsNodeOrDescendantLockedForStructure(draft, targetId, out string? lockOwner))
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.LockedTarget, $"Delete blocked by lock on '{lockOwner}'.", nodeId: targetId, currentRevision: state.Revision)); break; }
 
                     List<UiNode> container = slotName is null ? parent.Children : parent.Slots[slotName];
                     UiNode snapshot = container[oldIdx].DeepClone();
@@ -482,7 +527,7 @@ public sealed class UiAuthoringSession
                     { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.NodeNotFound, $"New parent '{newParentId}' not found.", nodeId: newParentId, currentRevision: state.Revision)); break; }
                     if (!isUndoOrRedo && scope is not null && (!scope.AllowStructure || !scope.IsNodeAllowed(draft, targetId) || !scope.IsNodeAllowed(draft, newParentId)))
                     { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.ScopeViolation, $"Move '{targetId}' is outside allowed scope.", nodeId: targetId, currentRevision: state.Revision)); break; }
-                    if (!isUndoOrRedo && (locks.IsLockedForStructure(draft, targetId, out string? l1) || locks.IsLockedForStructure(draft, newParentId, out l1)))
+                    if (!isUndoOrRedo && (locks.IsNodeOrDescendantLockedForStructure(draft, targetId, out string? l1) || locks.IsLockedForStructure(draft, newParentId, out l1)))
                     { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.LockedTarget, $"Move blocked by lock on '{l1}'.", nodeId: targetId, currentRevision: state.Revision)); break; }
 
                     List<UiNode> oldList = oldSlot is null ? oldParent.Children : oldParent.Slots[oldSlot];
@@ -535,6 +580,8 @@ public sealed class UiAuthoringSession
                     { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.ScopeViolation, $"Property '{op.Property}' on '{targetId}' is outside allowed scope.", nodeId: targetId, partId: op.PartId, property: op.Property, currentRevision: state.Revision)); break; }
                     if (!isUndoOrRedo && locks.IsLockedForProperty(draft, targetId, op.Property, out string? lockOwner))
                     { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.LockedTarget, $"Property '{op.Property}' on '{targetId}' is locked by '{lockOwner}'.", nodeId: targetId, partId: op.PartId, property: op.Property, currentRevision: state.Revision)); break; }
+                    if (!isUndoOrRedo && actor == UiActorKind.Ai && op.PartId is null && locks.HasLayoutLockedDescendant(draft, targetId, op.Property, out string? lockedChild))
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.LockedTarget, $"Layout edit '{op.Property}' on '{targetId}' is blocked by locked descendant '{lockedChild}'.", nodeId: targetId, property: op.Property, currentRevision: state.Revision)); break; }
 
                     Dictionary<string, UiPropValue> map = op.PartId is null
                         ? node.Props
@@ -561,6 +608,8 @@ public sealed class UiAuthoringSession
                     { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.ScopeViolation, $"ClearOverride '{op.Property}' on '{targetId}' is outside allowed scope.", nodeId: targetId, partId: op.PartId, property: op.Property, currentRevision: state.Revision)); break; }
                     if (!isUndoOrRedo && locks.IsLockedForProperty(draft, targetId, op.Property, out string? lockOwner))
                     { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.LockedTarget, $"Property '{op.Property}' on '{targetId}' is locked by '{lockOwner}'.", nodeId: targetId, partId: op.PartId, property: op.Property, currentRevision: state.Revision)); break; }
+                    if (!isUndoOrRedo && actor == UiActorKind.Ai && op.PartId is null && locks.HasLayoutLockedDescendant(draft, targetId, op.Property, out string? lockedChild))
+                    { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.LockedTarget, $"Layout edit '{op.Property}' on '{targetId}' is blocked by locked descendant '{lockedChild}'.", nodeId: targetId, property: op.Property, currentRevision: state.Revision)); break; }
 
                     Dictionary<string, UiPropValue>? map = op.PartId is null ? node.Props : (node.Overrides.TryGetValue(op.PartId, out var om) ? om : null);
                     if (map is not null && map.TryGetValue(op.Property, out UiPropValue? prevVal))
@@ -671,7 +720,7 @@ public sealed class UiAuthoringSession
 
         if (!diagnostics.Any(d => d.Severity == UiDiagnosticSeverity.Error))
         {
-            foreach (UiDiagnostic d in Catalog.ValidateDocument(draft, Ports))
+            foreach (UiDiagnostic d in UiDocumentValidator.Validate(draft, Catalog, ProjectCatalog, Ports))
                 diagnostics.Add(d with { CurrentRevision = state.Revision });
         }
 
@@ -692,6 +741,39 @@ public sealed class UiAuthoringSession
             CreatedNodeIds = created,
             DeletedNodeIds = deleted,
         };
+    }
+
+    internal string ComputeAutoRepairHash(UiCommitRequest request, UiEditGrant grant, IReadOnlyList<UiViewportSpec>? viewports, string locale)
+    {
+        var sb = new StringBuilder();
+        sb.Append("repair|").Append(ComputePayloadHash(request)).Append('|')
+          .Append(grant.MaxAttempts).Append('|').Append(grant.MaxOperations).Append('|')
+          .Append(grant.AutoCommit).Append('|').Append(locale);
+        if (viewports is not null)
+            foreach (UiViewportSpec vp in viewports)
+                sb.Append('|').Append(vp.Name).Append(':').Append(vp.Width).Append('x').Append(vp.Height);
+        return ComputeSha256(sb.ToString());
+    }
+
+    internal bool TryGetCachedAutoRepair(string documentId, string requestId, string payloadHash, out UiAutoRepairResult? result, out bool conflict)
+    {
+        result = null;
+        conflict = false;
+        if (!_docs.TryGetValue(documentId, out DocumentState? state)) return false;
+        if (!state.AutoRepairReceipts.TryGetValue(requestId, out var cached)) return false;
+        if (string.Equals(cached.PayloadHash, payloadHash, StringComparison.Ordinal))
+        {
+            result = cached.Result;
+            return true;
+        }
+        conflict = true;
+        return true;
+    }
+
+    internal void StoreCachedAutoRepair(string documentId, string requestId, string payloadHash, UiAutoRepairResult result)
+    {
+        if (!_docs.TryGetValue(documentId, out DocumentState? state)) return;
+        state.AutoRepairReceipts[requestId] = (payloadHash, result);
     }
 
     private void StoreReceipt(DocumentState state, string requestId, string payloadHash, UiCommitReceipt receipt)

@@ -27,15 +27,10 @@
           "direction": "vertical",
           "gap": 6,
           "inset": [18, 18],
-          "padding": [14, 10, 14, 10],
-          "size": [348, 168]
+          "padding": [14, 42, 14, 10],
+          "size": [348, 184]
         },
         "children": [
-          {
-            "id": "timer",
-            "type": "Text",
-            "props": { "color": "$token:Text.Timer", "fontSize": "$token:Text.Timer", "size": [312, 26], "text": "TIME 0.00S" }
-          },
           {
             "id": "gateLabel",
             "type": "Text",
@@ -63,6 +58,18 @@
             "props": { "color": "$token:Text.Muted", "fontSize": "$token:Text.Body", "size": [312, 20], "text": "BEST --.--S" }
           }
         ]
+      },
+      {
+        "id": "timer",
+        "type": "Text",
+        "props": {
+          "anchor": "topLeft",
+          "color": "$token:Text.Timer",
+          "fontSize": "$token:Text.Timer",
+          "inset": [32, 28],
+          "size": [220, 26],
+          "text": "TIME 0.00S"
+        }
       },
       {
         "id": "pause",

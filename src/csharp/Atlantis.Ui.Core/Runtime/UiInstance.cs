@@ -114,6 +114,11 @@ public sealed class UiInstance : IDisposable
     {
         ThrowIfDisposed();
         if (!_nodesById.TryGetValue(scrollViewNodeId, out UiRuntimeNode? n)) return;
+        if (n.OnScrollOffsetChanged is { } cb)
+        {
+            cb(offsetY);
+            return;
+        }
         float clamped = Math.Clamp(offsetY, 0f, MathF.Max(0f, n.ContentHeight - n.CanvasRect.Height));
         if (MathF.Abs(clamped - n.ScrollOffsetY) < 0.01f) return;
         n.ScrollOffsetY = clamped;
@@ -215,6 +220,11 @@ public sealed class UiInstance : IDisposable
         if (!_nodesById.TryGetValue(nodeId, out UiRuntimeNode? n)) return;
         if (n.RuntimeDisabledOverride == disabled) return;
         n.RuntimeDisabledOverride = disabled;
+        n.IsDisabled = disabled;
+        bool defaultInteractive = string.Equals(n.Source.Type, "Button", StringComparison.Ordinal);
+        n.IsInteractable = !disabled && UiLayoutEngine.GetBool(n, "interactable", defaultInteractive);
+        n.IsFocusable = !disabled && UiLayoutEngine.GetBool(n, "focusable", defaultInteractive);
+        if (disabled) _inputRouter.HandleNodeDisabled(n, Root);
         MarkVisualDirty(n);
     }
 
@@ -250,10 +260,18 @@ public sealed class UiInstance : IDisposable
         _diagnostics.Clear();
         for (int i = 0; i < _resolveDiagnostics.Count; ++i) _diagnostics.Add(_resolveDiagnostics[i]);
         UiLayoutEngine.ComputeLayout(Root, _transform, _fonts, _diagnostics);
+        SyncVirtualContainers(Root);
         _inputRouter.EnsureValidFocus(Root);
         _layoutDirty = false;
         _visualDirty = true;
         LayoutRebuildCount++;
+    }
+
+    private static void SyncVirtualContainers(UiRuntimeNode node)
+    {
+        if (node.OnVirtualLayoutSync is { } sync) sync();
+        for (int i = 0; i < node.Children.Count; ++i)
+            SyncVirtualContainers(node.Children[i]);
     }
 
     public UiInputResult ProcessInput(in UiInputSnapshot input, ulong frameIndex)
@@ -262,8 +280,18 @@ public sealed class UiInstance : IDisposable
         SyncBindings();
         if (_layoutDirty) UpdateLayout();
         UiInputResult result = _inputRouter.Route(Root, _transform, in input, Actions, frameIndex, out bool visChanged);
+        if (HasDirtyScrollLayout(Root)) _layoutDirty = true;
         if (visChanged) _visualDirty = true;
         return result;
+    }
+
+    private static bool HasDirtyScrollLayout(UiRuntimeNode node)
+    {
+        if ((node.Dirty & UiDirtyFlags.Layout) != 0 && !node.IsVirtualManaged && string.Equals(node.Source.Type, "ScrollView", StringComparison.Ordinal))
+            return true;
+        for (int i = 0; i < node.Children.Count; ++i)
+            if (HasDirtyScrollLayout(node.Children[i])) return true;
+        return false;
     }
 
     public UiBatchFrame BuildBatches()

@@ -7,6 +7,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using Atlantis.Editor.Model;
 using Atlantis.Editor.Model.UiEditor;
 
@@ -55,8 +56,23 @@ public sealed class UiEditorWindow : Window
         Content = root;
 
         KeyDown += OnShortcutKeyDown;
-        _workspace.StateChanged += RefreshChrome;
+        // Marshal background loopback syncs onto the Avalonia UI thread without coupling Model to Avalonia (Spec 0248 R2).
+        _workspace.SetUiThreadDispatcher(PostToUi);
+        _workspace.StateChanged += OnWorkspaceStateChanged;
+        Closed += (_, _) =>
+        {
+            _workspace.StateChanged -= OnWorkspaceStateChanged;
+            _workspace.SetUiThreadDispatcher(null);
+        };
         RefreshChrome();
+    }
+
+    private void OnWorkspaceStateChanged() => PostToUi(RefreshChrome);
+
+    private static void PostToUi(Action action)
+    {
+        if (Dispatcher.UIThread.CheckAccess()) action();
+        else Dispatcher.UIThread.Post(action);
     }
 
     public UiEditorWorkspaceModel Workspace => _workspace;

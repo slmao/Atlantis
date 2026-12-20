@@ -428,6 +428,8 @@ public static class UiAuthoringProtocol
         w.WriteBoolean("ok", r.Ok);
         w.WriteBoolean("committed", r.Committed);
         w.WriteNumber("attemptsUsed", r.AttemptsUsed);
+        w.WriteNumber("remainingAttempts", r.RemainingAttempts);
+        w.WriteBoolean("replayedFromCache", r.ReplayedFromCache);
         w.WriteNumber("revision", r.Revision);
         w.WritePropertyName("appliedRepairs");
         w.WriteStartArray();

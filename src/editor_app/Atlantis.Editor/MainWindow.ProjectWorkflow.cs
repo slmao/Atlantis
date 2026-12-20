@@ -43,9 +43,14 @@ public sealed partial class MainWindow
             return;
         }
         _uiWorkspace ??= new UiEditorWorkspaceModel(undoRouter: _undoRouter);
+        if (HasStandaloneProject && _options.ProjectManifest is { } manifest)
+        {
+            if (Atlantis.Ui.Core.UiProjectDiscovery.TryFindCatalogDirectory(null, manifest.ProjectRoot) is { } uiDir)
+                _uiWorkspace.LoadProjectCatalog(uiDir, out _);
+            if (_uiWorkspace.LoopbackServer is null)
+                _uiWorkspace.StartLoopbackServer(manifest.ProjectRoot, Path.Combine(manifest.ProjectRoot, ".atlantis", "ui-session.json"));
+        }
         if (_uiWorkspace.Document is null) _uiWorkspace.NewDocument("untitled-ui");
-        if (HasStandaloneProject && _options.ProjectManifest is { } manifest && _uiWorkspace.LoopbackServer is null)
-            _uiWorkspace.StartLoopbackServer(manifest.ProjectRoot, Path.Combine(manifest.ProjectRoot, ".atlantis", "ui-session.json"));
 
         _uiEditorWindow = new UiEditorWindow(
             _uiWorkspace,

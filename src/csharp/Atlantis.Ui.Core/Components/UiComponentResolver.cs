@@ -143,7 +143,7 @@ public static class UiComponentResolver
                 }
             }
 
-            // Apply stable part overrides (partId -> props).
+            // Apply stable part overrides (partId -> props) and reject parent-layout-controlled writes.
             foreach (var ov in node.Overrides)
             {
                 UiNode? partNode = string.Equals(ov.Key, def.Root.Id, StringComparison.Ordinal)
@@ -154,8 +154,17 @@ public static class UiComponentResolver
                     diagnostics.Add(UiDiagnostic.Error(UiErrorCode.UnknownProperty, $"Override part '{ov.Key}' not found in '{compRef.Specifier}'.", nodeId: fullId, partId: ov.Key));
                     continue;
                 }
+                expanded.TryFindParent(partNode.Id, out UiNode? partParent, out _, out _);
                 foreach (var p in ov.Value)
                 {
+                    if (partParent is not null && UiWidgetCatalog.Default.IsLayoutControlledByParent(partParent, p.Key))
+                    {
+                        diagnostics.Add(UiDiagnostic.Error(
+                            UiErrorCode.LayoutControlledProperty,
+                            $"Override '{ov.Key}.{p.Key}' is controlled by parent '{partParent.Type}' '{partParent.Id}'.",
+                            nodeId: fullId, partId: ov.Key, property: p.Key));
+                        continue;
+                    }
                     partNode.Props[p.Key] = p.Value.DeepClone();
                     provenance[$"{partNode.Id}.{p.Key}"] = UiPropProvenance.InstanceOverride;
                 }
@@ -187,7 +196,7 @@ public static class UiComponentResolver
                 }
             }
 
-            // Route qualified part bindings ("timer.seconds" -> "<instanceId>/timer" port "seconds") and root bindings.
+            // Route qualified part bindings strictly to declared expanded parts (no silent fallback to root).
             foreach (var b in node.Bindings)
             {
                 int dot = b.Key.IndexOf('.');
@@ -195,9 +204,13 @@ public static class UiComponentResolver
                 {
                     string partId = b.Key.Substring(0, dot);
                     string port = b.Key.Substring(dot + 1);
-                    UiNode? partNode = expanded.FindNode($"{fullId}/{partId}");
-                    if (partNode is not null) partNode.Bindings[port] = b.Value;
-                    else expanded.Bindings[b.Key] = b.Value;
+                    UiNode? partNode = string.Equals(partId, def.Root.Id, StringComparison.Ordinal)
+                        ? expanded
+                        : expanded.FindNode($"{fullId}/{partId}");
+                    if (partNode is not null)
+                        partNode.Bindings[port] = b.Value;
+                    else
+                        diagnostics.Add(UiDiagnostic.Error(UiErrorCode.UnknownProperty, $"Binding target part '{partId}' not found in '{compRef.Specifier}'.", nodeId: fullId, partId: partId, property: b.Key));
                 }
                 else
                 {
@@ -209,7 +222,7 @@ public static class UiComponentResolver
                 }
             }
 
-            // Route qualified part events ("pause.click" -> "<instanceId>/pause" event "click") and root events.
+            // Route qualified part events strictly to declared expanded parts.
             foreach (var ev in node.Events)
             {
                 int dot = ev.Key.IndexOf('.');
@@ -217,9 +230,13 @@ public static class UiComponentResolver
                 {
                     string partId = ev.Key.Substring(0, dot);
                     string evName = ev.Key.Substring(dot + 1);
-                    UiNode? partNode = expanded.FindNode($"{fullId}/{partId}");
-                    if (partNode is not null) partNode.Events[evName] = ev.Value;
-                    else expanded.Events[ev.Key] = ev.Value;
+                    UiNode? partNode = string.Equals(partId, def.Root.Id, StringComparison.Ordinal)
+                        ? expanded
+                        : expanded.FindNode($"{fullId}/{partId}");
+                    if (partNode is not null)
+                        partNode.Events[evName] = ev.Value;
+                    else
+                        diagnostics.Add(UiDiagnostic.Error(UiErrorCode.UnknownProperty, $"Event target part '{partId}' not found in '{compRef.Specifier}'.", nodeId: fullId, partId: partId, property: ev.Key));
                 }
                 else
                 {
