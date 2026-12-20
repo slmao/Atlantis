@@ -172,15 +172,26 @@ TEST_CASE("Built shader_manifest.json is complete, portable, and obeys Spec 0197
     uniqueFragmentSpirv.insert(entry.fragmentSpirv);
   }
 
-  // Spec 0197 / ADR 0238 artifact governance budgets:
-  // <= 40 unique vertex SPIR-Vs and <= 190 total unique SPIR-Vs across the full registry.
-  CHECK(uniqueVertexSpirv.size() <= 40);
-  CHECK(uniqueVertexSpirv.size() + uniqueFragmentSpirv.size() <= 190);
+  // Spec 0197 / ADR 0238 artifact governance budgets, extended by Spec 0247 / ADR 0288 (+7 vertex-only instanced SPIR-Vs):
+  // <= 47 unique vertex SPIR-Vs and <= 200 total unique SPIR-Vs across the full registry.
+  CHECK(uniqueVertexSpirv.size() <= 47);
+  CHECK(uniqueVertexSpirv.size() + uniqueFragmentSpirv.size() <= 200);
+
+  // Spec 0247 / ADR 0288 D3: all 7 canonical instanced vertex-only variants exist and reuse canonical fragments.
+  for (const char* id : {"instanced/minimal_mesh", "instanced/unlit_textured", "instanced/lit_pbr",
+                         "instanced/lit_pbr_normal_map", "instanced/shadow_cast", "instanced/shadow_cast_clip",
+                         "instanced/shadow_cast_mask"}) {
+    const auto* entry = manifest.find(id);
+    REQUIRE(entry != nullptr);
+    CHECK(entry->vertexSpirv.starts_with("instanced/"));
+    CHECK_FALSE(entry->fragmentSpirv.starts_with("instanced/"));
+  }
 
   // Android group closure check: every entry in "android" must resolve cleanly to existing files.
-  // Spec 0230 adds shadow_cast/mask to the android group (40 -> 41).
+  // Spec 0230 adds shadow_cast/mask (40 -> 41); Spec 0238 adds ui_batch (41 -> 42);
+  // Spec 0247 adds 7 instanced vertex variants (42 -> 49).
   const auto androidEntries = manifest.entriesInGroup("android");
-  CHECK(androidEntries.size() == 41);
+  CHECK(androidEntries.size() == 49);
   for (const auto* entry : androidEntries) {
     CHECK(entry->id.find("deferred/") == std::string::npos);
     CHECK(entry->id.find("diagnostic/") == std::string::npos);

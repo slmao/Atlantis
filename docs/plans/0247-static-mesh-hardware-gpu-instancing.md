@@ -1,9 +1,9 @@
 # Plan 0247 — Static Mesh Hardware GPU Instancing
 
 - **Spec:** [Spec 0247](../specs/0247-static-mesh-hardware-gpu-instancing.md)
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Antigravity
-- **Joint Human Review:** pending
+- **Joint Human Review:** slmao, 2026-12-20, joint approval of Spec 0247, Plan 0247, and ADR 0288 authorizing implementation through verification and PR
 
 ## Objective
 

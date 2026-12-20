@@ -1,9 +1,9 @@
 # ADR 0288: Per-Instance Vertex Stream and Static Mesh Hardware Instancing
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-20
 - **Deciders:** slmao
-- **Acceptance:** pending
+- **Acceptance:** Accepted by slmao (2026-12-20) under joint Spec 0247 + Plan 0247 + ADR 0288 review
 - **Related Spec:** [Spec 0247](../specs/0247-static-mesh-hardware-gpu-instancing.md)
 - **Extends:** [ADR 0237](0237-renderer-scene-pipeline-and-view-orchestration-boundary.md), [ADR 0238](0238-shader-variant-governance-specialization-constants-and-manifest.md), [ADR 0239](0239-renderer-frustum-culling-deterministic-draw-sorting-and-bind-elision.md), [ADR 0271](0271-cascaded-directional-shadow-atlas-and-alpha-tested-casters.md), [ADR 0284](0284-configurable-present-mode-frame-gpu-timing-and-capi-v1-10-diagnostics.md)
 

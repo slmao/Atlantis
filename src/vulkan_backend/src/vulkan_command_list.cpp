@@ -501,6 +501,7 @@ void VulkanCommandList::endRendering() {
 void VulkanCommandList::resetPassBindState() noexcept {
   activeVkPipeline_ = VK_NULL_HANDLE;
   activeVertexBuffer_ = VK_NULL_HANDLE;
+  activeInstanceBuffer_ = VK_NULL_HANDLE;
   activeIndexBuffer_ = VK_NULL_HANDLE;
   activeIndexType_ = VK_INDEX_TYPE_UINT16;
   hasActiveIndexBuffer_ = false;
@@ -642,6 +643,17 @@ void VulkanCommandList::bindVertexBuffer(atlantis::rhi::Buffer& buffer) {
   vkCmdBindVertexBuffers(commandBuffer_, 0, 1, &vkBuffer, &offset);
   ATL_PROFILE_ADD("vertex_buffer_binds", 1);
   activeVertexBuffer_ = vkBuffer;
+}
+
+void VulkanCommandList::bindInstanceBuffer(atlantis::rhi::Buffer& buffer) {
+  ATLANTIS_CHECK(buffer.purpose() == atlantis::rhi::BufferPurpose::Vertex);
+  auto& vulkanBuffer = static_cast<VulkanBuffer&>(buffer);
+  const VkBuffer vkBuffer = vulkanBuffer.vkBuffer();
+  if (vkBuffer == activeInstanceBuffer_) return;
+  const VkDeviceSize offset = 0;
+  vkCmdBindVertexBuffers(commandBuffer_, 1, 1, &vkBuffer, &offset);
+  ATL_PROFILE_ADD("instance_buffer_binds", 1);
+  activeInstanceBuffer_ = vkBuffer;
 }
 
 void VulkanCommandList::bindIndexBuffer(atlantis::rhi::Buffer& buffer) {
@@ -934,6 +946,17 @@ void VulkanCommandList::drawIndexed(std::uint32_t indexCount, std::uint32_t firs
   vkCmdDrawIndexed(commandBuffer_, indexCount, 1, firstIndex, vertexOffset, 0);
   ATL_PROFILE_ADD("draw_calls", 1);
   ATL_PROFILE_ADD("triangles", indexCount / 3);
+}
+
+void VulkanCommandList::drawIndexedInstanced(std::uint32_t indexCount, std::uint32_t instanceCount,
+                                             std::uint32_t firstIndex, std::int32_t vertexOffset,
+                                             std::uint32_t firstInstance) {
+  ATLANTIS_CHECK(instanceCount > 0);
+  if (!flushDrawDescriptors()) return;
+  vkCmdDrawIndexed(commandBuffer_, indexCount, instanceCount, firstIndex, vertexOffset, firstInstance);
+  ATL_PROFILE_ADD("draw_calls", 1);
+  ATL_PROFILE_ADD("triangles",
+                  static_cast<double>(static_cast<std::uint64_t>(indexCount / 3) * instanceCount));
 }
 
 // Plan 0056 P4 (ADR-0108 D3 "scissored triangles", J2): clamped to the current

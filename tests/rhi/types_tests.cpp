@@ -278,3 +278,35 @@ TEST_CASE("ShadowMapCreateParams equality and inequality", "[rhi][shadow_map_cre
   REQUIRE_FALSE(ShadowMapCreateParams{Extent2D{1024, 1024}, DepthFormat::D32Sfloat} ==
                 ShadowMapCreateParams{Extent2D{512, 512}, DepthFormat::D32Sfloat});
 }
+
+TEST_CASE("VertexInputLayout defaults instance stream empty and compares instance fields",
+          "[rhi][vertex_input_layout]") {
+  using atlantis::rhi::VertexAttribute;
+  using atlantis::rhi::VertexAttributeFormat;
+  using atlantis::rhi::VertexInputLayout;
+
+  const VertexInputLayout base{12, {{0, 0, VertexAttributeFormat::Float3}}};
+  REQUIRE(base.instanceStrideBytes == 0);
+  REQUIRE(base.instanceAttributes.empty());
+  REQUIRE(base == VertexInputLayout{12, {{0, 0, VertexAttributeFormat::Float3}}});
+
+  const VertexInputLayout instanced{
+      12,
+      {{0, 0, VertexAttributeFormat::Float3}},
+      64,
+      {
+          {4, 0, VertexAttributeFormat::Float4},
+          {5, 16, VertexAttributeFormat::Float4},
+          {6, 32, VertexAttributeFormat::Float4},
+          {7, 48, VertexAttributeFormat::Float4},
+      },
+  };
+  REQUIRE(instanced == instanced);
+  REQUIRE_FALSE(base == instanced);
+  VertexInputLayout differentStride = instanced;
+  differentStride.instanceStrideBytes = 32;
+  REQUIRE_FALSE(instanced == differentStride);
+  VertexInputLayout differentAttr = instanced;
+  differentAttr.instanceAttributes[0].location = 8;
+  REQUIRE_FALSE(instanced == differentAttr);
+}

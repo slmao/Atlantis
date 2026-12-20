@@ -1,11 +1,11 @@
 # Spec 0247 — Static Mesh Hardware GPU Instancing
 
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Antigravity
 - **Created:** 2026-12-20
 - **Related Plan(s):** [Plan 0247](../plans/0247-static-mesh-hardware-gpu-instancing.md)
-- **Approval:** pending
-- **Related ADR(s):** [ADR 0288](../adr/0288-per-instance-vertex-stream-and-static-mesh-instancing.md) (Proposed)
+- **Approval:** slmao, 2026-12-20, joint Spec + Plan + ADR approval authorizing implementation through verification and PR
+- **Related ADR(s):** [ADR 0288](../adr/0288-per-instance-vertex-stream-and-static-mesh-instancing.md) (Accepted)
 
 ## Summary
 

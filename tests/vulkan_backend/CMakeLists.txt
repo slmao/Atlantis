@@ -88,6 +88,7 @@ add_executable(atlantis_vulkan_backend_gpu_tests
   viewport_overlay_gpu_tests.cpp
   three_color_gpu_tests.cpp
   specialization_constant_gpu_tests.cpp
+  instancing_gpu_tests.cpp
 )
 
 target_include_directories(atlantis_vulkan_backend_gpu_tests
@@ -215,7 +216,8 @@ atlantis_add_slang_shader_pair(
   OUTPUT_DIR ${CMAKE_BINARY_DIR}/shaders/spec_constant_fixture
   EXPECTED_CONTRACT local-shadow-cast
 )
-add_dependencies(atlantis_vulkan_backend_gpu_tests spec_constant_probe_shaders)
+add_dependencies(atlantis_vulkan_backend_gpu_tests spec_constant_probe_shaders atlantis_runtime_shaders)
 target_compile_definitions(atlantis_vulkan_backend_gpu_tests PRIVATE
   ATLANTIS_THREE_COLOR_SHADER_DIR="${CMAKE_BINARY_DIR}/shaders/three_color_fixture"
-  ATLANTIS_SPEC_CONSTANT_SHADER_DIR="${CMAKE_BINARY_DIR}/shaders/spec_constant_fixture")
+  ATLANTIS_SPEC_CONSTANT_SHADER_DIR="${CMAKE_BINARY_DIR}/shaders/spec_constant_fixture"
+  ATLANTIS_TEST_SHADER_MANIFEST_PATH="${ATLANTIS_SHADER_MANIFEST_PATH}")

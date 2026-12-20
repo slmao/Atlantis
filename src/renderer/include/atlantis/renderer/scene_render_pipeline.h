@@ -252,6 +252,35 @@ struct MaskShadowCasterKeyHash {
 using MaskShadowCasterCache =
     std::unordered_map<MaskShadowCasterKey, std::unique_ptr<rhi::Pipeline>, MaskShadowCasterKeyHash>;
 
+// Spec 0247 / ADR 0288 D5: per-(Material, pass-variant) cache key for lazily created instanced pipelines.
+enum class InstancedPassVariant : std::uint8_t {
+  Forward,
+  ForwardLocalShadow,
+  ForwardAo,
+  ForwardAoLocalShadow,
+  DeferredOpaqueRecords,
+  DeferredPassthrough,
+  DeferredPassthroughLocalShadow,
+};
+
+struct InstancedPipelineKey {
+  const Material* material = nullptr;
+  InstancedPassVariant variant = InstancedPassVariant::Forward;
+  bool omitEnvironmentSpecular = false;
+  friend bool operator==(const InstancedPipelineKey&, const InstancedPipelineKey&) = default;
+};
+
+struct InstancedPipelineKeyHash {
+  std::size_t operator()(const InstancedPipelineKey& key) const noexcept {
+    const auto h1 = std::hash<const void*>{}(key.material);
+    const auto h2 = static_cast<std::size_t>(key.variant) | (key.omitEnvironmentSpecular ? std::size_t{16} : 0U);
+    return h1 ^ (h2 + 0x9e3779b97f4a7c15ULL + (h1 << 6) + (h1 >> 2));
+  }
+};
+
+using InstancedMaterialPipelineCache =
+    std::unordered_map<InstancedPipelineKey, std::unique_ptr<rhi::Pipeline>, InstancedPipelineKeyHash>;
+
 struct DeferredGiResources {
   std::array<std::unique_ptr<rhi::HdrColorTarget>, 2> trace;
   std::array<bool, 2> initialized{};
@@ -438,6 +467,21 @@ struct SceneRenderView {
   std::vector<rhi::Pipeline*> maskShadowPipelinesByDrawItem;
   bool directionalCascadeUnavailable = false;
 
+  // Spec 0247 / ADR 0288 D5: lazily allocated per-view instance transform buffer and instanced pipeline caches.
+  std::unique_ptr<rhi::Buffer> instanceBuffer;
+  std::uint32_t instanceCapacity = 0;
+  InstancedMaterialPipelineCache instancedMaterialPipelines;
+  std::vector<rhi::Pipeline*> instancedMainPipelinesByDrawItem;
+  MaskShadowCasterCache instancedMaskShadowCasters;
+  std::vector<rhi::Pipeline*> instancedMaskShadowPipelinesByDrawItem;
+  struct BatchCountSlot {
+    std::uint64_t key = 0;
+    std::uint32_t count = 0;
+    std::uint32_t stamp = 0;
+  };
+  std::vector<BatchCountSlot> instancingCountScratch;
+  std::uint32_t instancingCountStamp = 0;
+
   void retire() noexcept {
     bloomTargets.reset();
     planarResources = {};
@@ -450,6 +494,14 @@ struct SceneRenderView {
     maskShadowCasters.clear();
     maskShadowPipelinesByDrawItem.clear();
     directionalCascadeUnavailable = false;
+    instanceBuffer.reset();
+    instanceCapacity = 0;
+    instancedMaterialPipelines.clear();
+    instancedMainPipelinesByDrawItem.clear();
+    instancedMaskShadowCasters.clear();
+    instancedMaskShadowPipelinesByDrawItem.clear();
+    instancingCountScratch.clear();
+    instancingCountStamp = 0;
     temporal = {};
     depthOfField = {};
     diffuseGi = {};
@@ -571,6 +623,7 @@ class SceneRenderPipeline {
   ~SceneRenderPipeline() = default;
 
   [[nodiscard]] static bool isSrgbFormat(rhi::Format format) noexcept;
+  [[nodiscard]] static rhi::VertexInputLayout withInstanceStream(const rhi::VertexInputLayout& base);
   [[nodiscard]] static std::string_view deferredRefusal(const ViewEffectsSettings& effects,
                                                         rhi::Extent2D extent) noexcept;
   [[nodiscard]] static bool supportsDeferredGi(std::span<const DrawItem> items) noexcept;
@@ -720,6 +773,19 @@ class SceneRenderPipeline {
   [[nodiscard]] std::unique_ptr<rhi::Pipeline> createFullscreenHdrPipeline(
       std::string_view shaderId, std::string_view name, std::uint32_t textureCount, std::uint32_t pushBytes,
       bool depthAttachment, std::span<const rhi::SpecializationConstant> fragmentSpecConstants = {});
+  [[nodiscard]] const std::vector<std::uint32_t>* loadInstancedVertexSpirv(std::string_view shaderId,
+                                                                           std::vector<std::uint32_t>& cache,
+                                                                           bool& attempted);
+  [[nodiscard]] std::unique_ptr<rhi::Pipeline> buildInstancedMaterialPipeline(const Material& material,
+                                                                              InstancedPassVariant variant,
+                                                                              bool omitEnvironmentSpecular);
+  [[nodiscard]] rhi::Pipeline* ensureInstancedShadowCastPipeline();
+  [[nodiscard]] rhi::Pipeline* ensureInstancedCascadeOpaquePipeline();
+  [[nodiscard]] rhi::Pipeline* ensureInstancedMaskShadowPipeline(MaskShadowCasterCache& cache,
+                                                                 const Material& material);
+  [[nodiscard]] std::optional<InstancingInput> prepareInstancing(SceneRenderView& view,
+                                                                 const PreparedLiveView& prepared,
+                                                                 const LiveViewRecordBindings& bindings);
 
   rhi::Device* device_ = nullptr;  // borrowed, never owned
   RenderPipelineShaderSet shaders_;
@@ -753,6 +819,20 @@ class SceneRenderPipeline {
   std::unique_ptr<rhi::Pipeline> diffuseGiTrace_;
   std::array<std::unique_ptr<rhi::Pipeline>, 2> diffuseGiComposition_;
   std::unique_ptr<rhi::Pipeline> diffuseGiSky_;
+
+  // Spec 0247 / ADR 0288 D5: lazily loaded instanced vertex SPIR-V blobs and shared shadow pipelines.
+  std::vector<std::uint32_t> instancedMinimalMeshVertSpirv_;
+  std::vector<std::uint32_t> instancedUnlitTexturedVertSpirv_;
+  std::vector<std::uint32_t> instancedLitPbrVertSpirv_;
+  std::vector<std::uint32_t> instancedLitPbrNormalMapVertSpirv_;
+  std::vector<std::uint32_t> instancedShadowCastVertSpirv_;
+  std::vector<std::uint32_t> instancedShadowCastClipVertSpirv_;
+  std::vector<std::uint32_t> instancedShadowCastMaskVertSpirv_;
+  std::array<bool, 7> instancedVertLoadAttempted_{};
+  std::unique_ptr<rhi::Pipeline> instancedShadowCastPipeline_;
+  std::unique_ptr<rhi::Pipeline> instancedCascadeOpaquePipeline_;
+  bool instancedShadowCastAttempted_ = false;
+  bool instancedCascadeOpaqueAttempted_ = false;
 };
 
 }  // namespace atlantis::renderer

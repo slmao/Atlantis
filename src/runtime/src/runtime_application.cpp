@@ -2556,9 +2556,9 @@ void RuntimeApplication::runFrame() {
     lastRenderStats_.viewportHeight = currentExtent.height;
     lastRenderStats_.activePresentMode = presentation_->metadata().presentMode;
     lastRenderStats_.submittedDrawItems = static_cast<std::uint32_t>(drawItems.size());
-    lastRenderStats_.mainPassDraws = sceneEnd.stats.primaryDrawn;
+    lastRenderStats_.mainPassDraws = sceneEnd.stats.mainPassDrawCalls;
     lastRenderStats_.mainPassCulled = sceneEnd.stats.primaryCulled;
-    lastRenderStats_.shadowPassDraws = sceneEnd.stats.shadowCasterDrawn;
+    lastRenderStats_.shadowPassDraws = sceneEnd.stats.shadowPassDrawCalls;
     lastRenderStats_.shadowPassCulled = sceneEnd.stats.shadowCasterCulled;
     lastRenderStats_.uiBatchCount = drawUi ? static_cast<std::uint32_t>(uiRenderHost_.batchCount()) : 0u;
     lastRenderStats_.hudCommandCount = drawHud ? static_cast<std::uint32_t>(hudHost_.commandCount()) : 0u;

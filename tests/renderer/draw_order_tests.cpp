@@ -517,4 +517,182 @@ TEST_CASE("drawFrame(): groups non-blended draws deterministically by Opaque-the
   // Shadow: items 1..5 visible (item 5 behind camera STILL casts shadow!), item 6 culled.
   // First-seen mesh order: meshB (rank 0: ids 1, 2), then meshA (rank 1: ids 3, 4, 5).
   CHECK(extractIds(kShadowPayloadBytes) == std::vector<int>{1, 2, 3, 4, 5});
+  CHECK(end.stats.mainPassDrawCalls == 4U);
+  CHECK(end.stats.shadowPassDrawCalls == 5U);
+}
+
+TEST_CASE("drawFrame(): hardware instancing coalesces contiguous >=2 runs, preserves Blend/single-item fallback, and breaks on capacity/alphaCutoff/aoExcluded",
+          "[renderer][instancing]") {
+  const Mesh meshA = fakeMesh();
+  const Mesh meshB = fakeMesh();
+  const Material opaqueA = fakePbrMaterial(MaterialAlphaMode::Opaque);
+  const Material opaqueB = fakePbrMaterial(MaterialAlphaMode::Opaque);
+  const Material blendMat = fakePbrMaterial(MaterialAlphaMode::Blend);
+
+  FakePipeline instOpaqueA;
+  FakePipeline instOpaqueB;
+  FakePipeline instShadow;
+  FakeBuffer instanceBuffer(atlantis::rhi::BufferPurpose::Vertex, 64U * 32U);
+
+  const std::vector<DrawItem> drawItems{
+      {.mesh = &meshA, .material = &opaqueA, .objectToWorld = translation(1, 0, -5)},
+      {.mesh = &meshA, .material = &opaqueA, .objectToWorld = translation(2, 0, -5)},
+      {.mesh = &meshA, .material = &opaqueA, .objectToWorld = translation(3, 0, -5)},
+      {.mesh = &meshB, .material = &opaqueB, .objectToWorld = translation(4, 0, -5)},  // single -> push constant
+      {.mesh = &meshA, .material = &blendMat, .objectToWorld = translation(5, 0, -10)},
+      {.mesh = &meshA, .material = &blendMat, .objectToWorld = translation(6, 0, -8)},
+  };
+  const std::vector<atlantis::rhi::Pipeline*> instMainPipelines{
+      &instOpaqueA, &instOpaqueA, &instOpaqueA, &instOpaqueB, nullptr, nullptr};
+
+  SECTION("coalesces shadow and main passes and writes exact column-major matrices") {
+    FakeCommandList cmd;
+    FrameResources resources;
+    Renderer renderer;
+    const atlantis::renderer::InstancingInput instancing{
+        .instanceBuffer = &instanceBuffer,
+        .maxInstances = 32,
+        .mainPipelinesByDrawItem = instMainPipelines,
+        .shadowCastPipeline = &instShadow,
+    };
+    const auto end = renderer.drawFrame(cmd, atlantis::renderer::FrameRenderParams{
+        .colorTarget = resources.colorTarget,
+        .depthTarget = resources.depthTarget,
+        .cameraUniformBuffer = resources.cameraBuffer,
+        .drawItems = drawItems,
+        .finalColorState = atlantis::rhi::ResourceState::PresentSource,
+        .hdrColorTarget = resources.hdrColorTarget,
+        .fullscreenTriangleVertexBuffer = resources.fullscreenVertexBuffer,
+        .fullscreenTriangleIndexBuffer = resources.fullscreenIndexBuffer,
+        .outputTransformPipeline = resources.outputTransformPipeline,
+        .outputTransformSampler = resources.outputTransformSampler,
+        .shadowMap = resources.shadowMap,
+        .shadowMapSampler = resources.shadowMapSampler,
+        .shadowCastPipeline = resources.shadowCastPipeline,
+        .shadowLightSpaceBuffer = resources.shadowLightSpaceBuffer,
+        .shadowCasterDrawItems = drawItems,
+        .cameraWorldPosition = kCameraAtOrigin,
+        .instancing = &instancing,
+    });
+
+    // Shadow: 3x meshA coalesced into 1 instanced draw + 1x meshB single draw (Blend skipped).
+    CHECK(end.stats.shadowCasterDrawn == 4U);
+    CHECK(end.stats.shadowPassDrawCalls == 2U);
+    // Main: 3x (opaqueA, meshA) -> 1 instanced draw + 1x (opaqueB, meshB) single + 2x Blend single = 4 calls.
+    CHECK(end.stats.primaryDrawn == 6U);
+    CHECK(end.stats.mainPassDrawCalls == 4U);
+    REQUIRE(cmd.instancedDraws.size() == 2U);
+    CHECK(cmd.instancedDraws[0].instanceCount == 3U);
+    CHECK(cmd.instancedDraws[0].firstInstance == 0U);
+    CHECK(cmd.instancedDraws[1].instanceCount == 3U);
+    CHECK(cmd.instancedDraws[1].firstInstance == 3U);
+    CHECK(cmd.boundInstanceBuffers.size() == 2U);
+
+    // Verify all 6 written matrices (3 shadow + 3 main) match item translations [1, 2, 3].
+    const auto* floats = static_cast<const float*>(instanceBuffer.mappedData());
+    for (std::uint32_t slot = 0; slot < 6U; ++slot) {
+      CHECK(floats[slot * 16 + 12] == static_cast<float>((slot % 3U) + 1U));
+    }
+  }
+
+  SECTION("falls back cleanly to single draws when maxInstances capacity is exhausted") {
+    FakeCommandList cmd;
+    FrameResources resources;
+    Renderer renderer;
+    const atlantis::renderer::InstancingInput smallInstancing{
+        .instanceBuffer = &instanceBuffer,
+        .maxInstances = 3,  // Fits shadow batch (3), forces main batch (3) to fall back to single draws.
+        .mainPipelinesByDrawItem = instMainPipelines,
+        .shadowCastPipeline = &instShadow,
+    };
+    const auto end = renderer.drawFrame(cmd, atlantis::renderer::FrameRenderParams{
+        .colorTarget = resources.colorTarget,
+        .depthTarget = resources.depthTarget,
+        .cameraUniformBuffer = resources.cameraBuffer,
+        .drawItems = drawItems,
+        .finalColorState = atlantis::rhi::ResourceState::PresentSource,
+        .hdrColorTarget = resources.hdrColorTarget,
+        .fullscreenTriangleVertexBuffer = resources.fullscreenVertexBuffer,
+        .fullscreenTriangleIndexBuffer = resources.fullscreenIndexBuffer,
+        .outputTransformPipeline = resources.outputTransformPipeline,
+        .outputTransformSampler = resources.outputTransformSampler,
+        .shadowMap = resources.shadowMap,
+        .shadowMapSampler = resources.shadowMapSampler,
+        .shadowCastPipeline = resources.shadowCastPipeline,
+        .shadowLightSpaceBuffer = resources.shadowLightSpaceBuffer,
+        .shadowCasterDrawItems = drawItems,
+        .cameraWorldPosition = kCameraAtOrigin,
+        .instancing = &smallInstancing,
+    });
+    CHECK(end.stats.shadowPassDrawCalls == 2U);
+    CHECK(end.stats.mainPassDrawCalls == 6U);
+    REQUIRE(cmd.instancedDraws.size() == 1U);
+  }
+
+  SECTION("CSM Mask shadow batches break on alphaCutoff differences while coalescing matching runs") {
+    atlantis::render_graph::test::FakeSampledTexture tex("albedo");
+    FakeSampler sampler("s");
+    Material maskA(std::make_unique<FakePipeline>(), MaterialPushConstantLayout::PbrDirectLit, &tex, &sampler,
+                   {1, 1, 1, 1}, 1, 1, atlantis::renderer::MaterialEnvironmentBinding::None, nullptr, 0, 0, {0, 0, 0},
+                   0, 0, 0, {0, 0, 0}, MaterialAlphaMode::Mask, 0.3f);
+    Material maskB(std::make_unique<FakePipeline>(), MaterialPushConstantLayout::PbrDirectLit, &tex, &sampler,
+                   {1, 1, 1, 1}, 1, 1, atlantis::renderer::MaterialEnvironmentBinding::None, nullptr, 0, 0, {0, 0, 0},
+                   0, 0, 0, {0, 0, 0}, MaterialAlphaMode::Mask, 0.7f);
+    const std::vector<DrawItem> maskItems{
+        {.mesh = &meshA, .material = &maskA, .objectToWorld = translation(1, 0, 0)},
+        {.mesh = &meshA, .material = &maskA, .objectToWorld = translation(2, 0, 0)},
+        {.mesh = &meshA, .material = &maskB, .objectToWorld = translation(3, 0, 0)},
+        {.mesh = &meshA, .material = &maskB, .objectToWorld = translation(4, 0, 0)},
+    };
+    FakeShadowMap atlas("csm");
+    FakePipeline csmOpaque;
+    FakePipeline csmMask;
+    FakePipeline instCsmMask;
+    const std::vector<atlantis::rhi::Pipeline*> singleMasks{&csmMask, &csmMask, &csmMask, &csmMask};
+    const std::vector<atlantis::rhi::Pipeline*> instMasks{&instCsmMask, &instCsmMask, &instCsmMask, &instCsmMask};
+    const std::array<float, 16> ortho{0.05f, 0, 0, 0, 0, 0.05f, 0, 0, 0, 0, 0.05f, 0, 0, 0, 0.5f, 1.0f};
+    const atlantis::renderer::DirectionalShadowCascadeInput csm{
+        .atlas = atlas,
+        .opaquePipeline = csmOpaque,
+        .cascadeViewProjections = {ortho, ortho, ortho, ortho},
+        .tileSize = 512,
+        .maskPipelinesByDrawItem = singleMasks,
+    };
+    FakeBuffer csmInstanceBuffer(atlantis::rhi::BufferPurpose::Vertex, 64U * 64U);
+    const atlantis::renderer::InstancingInput instancing{
+        .instanceBuffer = &csmInstanceBuffer,
+        .maxInstances = 64,
+        .cascadeMaskPipelinesByDrawItem = instMasks,
+    };
+    FakeCommandList cmd;
+    FrameResources resources;
+    Renderer renderer;
+    const auto end = renderer.drawFrame(cmd, atlantis::renderer::FrameRenderParams{
+        .colorTarget = resources.colorTarget,
+        .depthTarget = resources.depthTarget,
+        .cameraUniformBuffer = resources.cameraBuffer,
+        .drawItems = maskItems,
+        .finalColorState = atlantis::rhi::ResourceState::PresentSource,
+        .hdrColorTarget = resources.hdrColorTarget,
+        .fullscreenTriangleVertexBuffer = resources.fullscreenVertexBuffer,
+        .fullscreenTriangleIndexBuffer = resources.fullscreenIndexBuffer,
+        .outputTransformPipeline = resources.outputTransformPipeline,
+        .outputTransformSampler = resources.outputTransformSampler,
+        .shadowMap = resources.shadowMap,
+        .shadowMapSampler = resources.shadowMapSampler,
+        .shadowCastPipeline = resources.shadowCastPipeline,
+        .shadowLightSpaceBuffer = resources.shadowLightSpaceBuffer,
+        .shadowCasterDrawItems = maskItems,
+        .cameraWorldPosition = kCameraAtOrigin,
+        .directionalCascades = &csm,
+        .instancing = &instancing,
+    });
+    // 4 cascades x 2 batches (2x maskA + 2x maskB) = 8 instanced shadow draws for 16 caster instances.
+    CHECK(end.stats.shadowCasterDrawn == 16U);
+    CHECK(end.stats.shadowPassDrawCalls == 8U);
+    REQUIRE(cmd.instancedDraws.size() == 8U);
+    for (const auto& draw : cmd.instancedDraws) {
+      CHECK(draw.instanceCount == 2U);
+    }
+  }
 }

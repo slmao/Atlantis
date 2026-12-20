@@ -937,4 +937,562 @@ std::optional<AmbientOcclusionInput> SceneRenderPipeline::prepareAmbientOcclusio
   return ambientOcclusionInput(resources, camera, extent, draws.receivers, draws.depthCasters, params);
 }
 
+// =============================================================================
+// Spec 0247 / ADR 0288 D5: Static-mesh hardware GPU instancing orchestration.
+// =============================================================================
+
+namespace {
+
+[[nodiscard]] std::uint64_t hashMix64(std::uint64_t x) noexcept {
+  x += 0x9e3779b97f4a7c15ULL;
+  x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+  x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+  return x ^ (x >> 31);
+}
+
+[[nodiscard]] std::uint64_t makeBatchKey(std::uintptr_t a, std::uintptr_t b, std::uint64_t tag) noexcept {
+  const std::uint64_t h = hashMix64(static_cast<std::uint64_t>(a) ^ (hashMix64(static_cast<std::uint64_t>(b)) + tag));
+  return h == 0 ? 1ULL : h;
+}
+
+class FlatBatchCounter {
+ public:
+  FlatBatchCounter(std::vector<SceneRenderView::BatchCountSlot>& table, std::uint32_t& stamp, std::size_t maxEntries)
+      : table_(table), stamp_(stamp) {
+    std::size_t cap = 64;
+    const std::size_t target = std::max<std::size_t>(64, maxEntries * 2 + 16);
+    while (cap < target) cap <<= 1U;
+    if (table_.size() < cap) {
+      table_.assign(cap, {});
+      stamp_ = 0;
+    }
+    ++stamp_;
+    if (stamp_ == 0) {
+      std::ranges::fill(table_, SceneRenderView::BatchCountSlot{});
+      stamp_ = 1;
+    }
+    mask_ = table_.size() - 1;
+  }
+
+  std::uint32_t increment(std::uint64_t key) noexcept {
+    std::size_t idx = static_cast<std::size_t>(key) & mask_;
+    while (true) {
+      auto& slot = table_[idx];
+      if (slot.stamp != stamp_) {
+        slot.key = key;
+        slot.count = 1;
+        slot.stamp = stamp_;
+        return 1;
+      }
+      if (slot.key == key) {
+        return ++slot.count;
+      }
+      idx = (idx + 1) & mask_;
+    }
+  }
+
+  [[nodiscard]] std::uint32_t countOf(std::uint64_t key) const noexcept {
+    std::size_t idx = static_cast<std::size_t>(key) & mask_;
+    while (true) {
+      const auto& slot = table_[idx];
+      if (slot.stamp != stamp_) return 0;
+      if (slot.key == key) return slot.count;
+      idx = (idx + 1) & mask_;
+    }
+  }
+
+ private:
+  std::vector<SceneRenderView::BatchCountSlot>& table_;
+  std::uint32_t& stamp_;
+  std::size_t mask_ = 0;
+};
+
+[[nodiscard]] std::uint32_t baseMaterialSamplerCount(const Material& material) noexcept {
+  const bool ibl = material.environmentBinding() == MaterialEnvironmentBinding::Ibl;
+  const bool normal = material.normalMapTexture() != nullptr;
+  switch (material.pushConstantLayout()) {
+    case MaterialPushConstantLayout::ObjectToWorldOnly:
+      return material.sampledTexture() != nullptr ? 1U : 0U;
+    case MaterialPushConstantLayout::PbrDirectLit:
+      return normal ? (ibl ? 6U : 4U) : (ibl ? 5U : 3U);
+    case MaterialPushConstantLayout::PbrClearcoat:
+    case MaterialPushConstantLayout::PbrSheen:
+    case MaterialPushConstantLayout::PbrAnisotropic:
+      return normal ? 5U : 4U;
+  }
+  return 0U;
+}
+
+}  // namespace
+
+rhi::VertexInputLayout SceneRenderPipeline::withInstanceStream(const rhi::VertexInputLayout& base) {
+  rhi::VertexInputLayout layout = base;
+  layout.instanceStrideBytes = sizeof(float) * 16;
+  layout.instanceAttributes = {
+      {.location = 4, .offsetBytes = 0, .format = rhi::VertexAttributeFormat::Float4},
+      {.location = 5, .offsetBytes = 16, .format = rhi::VertexAttributeFormat::Float4},
+      {.location = 6, .offsetBytes = 32, .format = rhi::VertexAttributeFormat::Float4},
+      {.location = 7, .offsetBytes = 48, .format = rhi::VertexAttributeFormat::Float4},
+  };
+  return layout;
+}
+
+const std::vector<std::uint32_t>* SceneRenderPipeline::loadInstancedVertexSpirv(std::string_view shaderId,
+                                                                                std::vector<std::uint32_t>& cache,
+                                                                                bool& attempted) {
+  if (!cache.empty()) return &cache;
+  if (attempted) return nullptr;
+  attempted = true;
+  const auto* artifact = shaders_.findArtifact(shaderId);
+  if (!artifact) return nullptr;
+  const auto loaded = readSpirvFile(artifact->vertexSpirv);
+  if (!loaded || loaded->empty()) return nullptr;
+  cache = *loaded;
+  return &cache;
+}
+
+std::unique_ptr<rhi::Pipeline> SceneRenderPipeline::buildInstancedMaterialPipeline(const Material& material,
+                                                                                   InstancedPassVariant variant,
+                                                                                   bool omitEnvironmentSpecular) {
+  if (material.alphaMode() == MaterialAlphaMode::Blend) return {};
+  using Layout = MaterialPushConstantLayout;
+  using Words = std::vector<std::uint32_t>;
+  const bool ibl = material.environmentBinding() == MaterialEnvironmentBinding::Ibl;
+  const bool normal = material.normalMapTexture() != nullptr;
+  const bool packed = material.metallicRoughnessMap() != nullptr;
+  const bool occlusion = material.occlusionMap() != nullptr;
+  const bool needsTangent = normal || material.pushConstantLayout() == Layout::PbrAnisotropic;
+
+  // Select instanced vertex SPIR-V + matching per-vertex layout.
+  const Words* vertex = nullptr;
+  const rhi::VertexInputLayout* baseLayout = nullptr;
+  switch (material.pushConstantLayout()) {
+    case Layout::ObjectToWorldOnly:
+      if (material.isLitTextured()) {
+        vertex = loadInstancedVertexSpirv("instanced/lit_pbr", instancedLitPbrVertSpirv_,
+                                          instancedVertLoadAttempted_[2]);
+        baseLayout = &shaders_.litTextured.layout;
+      } else if (material.sampledTexture()) {
+        vertex = loadInstancedVertexSpirv("instanced/unlit_textured", instancedUnlitTexturedVertSpirv_,
+                                          instancedVertLoadAttempted_[1]);
+        baseLayout = &shaders_.unlitTextured.layout;
+      } else {
+        vertex = loadInstancedVertexSpirv("instanced/minimal_mesh", instancedMinimalMeshVertSpirv_,
+                                          instancedVertLoadAttempted_[0]);
+        baseLayout = &shaders_.minimalMesh.layout;
+      }
+      break;
+    case Layout::PbrDirectLit:
+    case Layout::PbrClearcoat:
+    case Layout::PbrSheen:
+    case Layout::PbrAnisotropic:
+      if (needsTangent) {
+        vertex = loadInstancedVertexSpirv("instanced/lit_pbr_normal_map", instancedLitPbrNormalMapVertSpirv_,
+                                          instancedVertLoadAttempted_[3]);
+        baseLayout = ibl ? &shaders_.pbrIblNormalMap.layout : &shaders_.pbrDirectLitNormalMap.layout;
+      } else {
+        vertex = loadInstancedVertexSpirv("instanced/lit_pbr", instancedLitPbrVertSpirv_,
+                                          instancedVertLoadAttempted_[2]);
+        baseLayout = ibl ? &shaders_.pbrIbl.layout : &shaders_.pbrDirectLit.layout;
+      }
+      break;
+  }
+  if (!vertex || !baseLayout || baseLayout->attributes.empty()) return {};
+
+  // Select matching fragment SPIR-V, push constant size, sampler count, and attachment layout.
+  const Words* fragment = nullptr;
+  std::optional<Words> loadedFragment;
+  std::uint32_t pushBytes = 0;
+  std::uint32_t samplerCount = 0;
+  auto colorLayout = rhi::ColorAttachmentLayout::Default;
+  std::vector<rhi::SpecializationConstant> fragSpec;
+
+  const auto pushBytesFor = [&](Layout l) noexcept -> std::uint32_t {
+    switch (l) {
+      case Layout::ObjectToWorldOnly:
+        return 0U;  // Instanced vertex shader reads matrix from binding 1; fragment reads no push constants.
+      case Layout::PbrDirectLit:
+      case Layout::PbrClearcoat:
+      case Layout::PbrAnisotropic:
+        return 112U;
+      case Layout::PbrSheen:
+        return 128U;
+    }
+    return 0U;
+  };
+  pushBytes = pushBytesFor(material.pushConstantLayout());
+
+  if (variant == InstancedPassVariant::Forward) {
+    if (material.pushConstantLayout() == Layout::PbrDirectLit && ibl && packed && !occlusion) return {};
+    switch (material.pushConstantLayout()) {
+      case Layout::ObjectToWorldOnly:
+        fragment = material.isLitTextured()
+                       ? &shaders_.litTextured.fragmentSpirv
+                       : (material.sampledTexture() ? &shaders_.unlitTextured.fragmentSpirv
+                                                    : &shaders_.minimalMesh.fragmentSpirv);
+        break;
+      case Layout::PbrDirectLit:
+        if (ibl && normal) {
+          fragment = occlusion
+                         ? (packed ? &shaders_.occlusionNormalPackedFragmentSpirv : &shaders_.occlusionNormalFragmentSpirv)
+                         : &shaders_.pbrIblNormalMap.fragmentSpirv;
+        } else if (ibl) {
+          fragment = occlusion ? (packed ? &shaders_.occlusionPackedFragmentSpirv : &shaders_.occlusionFragmentSpirv)
+                               : &shaders_.pbrIbl.fragmentSpirv;
+        } else if (normal) {
+          fragment = packed ? &shaders_.packedNormalFragmentSpirv : &shaders_.pbrDirectLitNormalMap.fragmentSpirv;
+        } else {
+          fragment = packed ? &shaders_.packedFragmentSpirv : &shaders_.pbrDirectLit.fragmentSpirv;
+        }
+        break;
+      case Layout::PbrClearcoat:
+        fragment = normal ? &shaders_.pbrClearcoatIblNormalMap.fragmentSpirv : &shaders_.pbrClearcoatIbl.fragmentSpirv;
+        break;
+      case Layout::PbrSheen:
+        fragment = normal ? &shaders_.pbrSheenIblNormalMap.fragmentSpirv : &shaders_.pbrSheenIbl.fragmentSpirv;
+        break;
+      case Layout::PbrAnisotropic:
+        fragment =
+            normal ? &shaders_.pbrAnisotropicIblNormalMap.fragmentSpirv : &shaders_.pbrAnisotropicIbl.fragmentSpirv;
+        break;
+    }
+    samplerCount = baseMaterialSamplerCount(material) + (packed ? 1U : 0U) + (occlusion ? 1U : 0U);
+  } else if (variant == InstancedPassVariant::ForwardLocalShadow) {
+    const bool lit = material.isLitTextured();
+    if (!lit && material.pushConstantLayout() != Layout::PbrDirectLit) return {};
+    if (ibl && packed && !occlusion) return {};
+    std::string shader = lit ? "lit_textured" : (ibl ? "pbr_ibl" : "pbr_direct_lit");
+    if (normal) shader += "_normal_map";
+    if (ibl && occlusion) {
+      shader += packed ? "_occlusion_packed" : "_occlusion";
+    } else if (packed) {
+      shader += "_metallic_roughness";
+    }
+    const auto* artifact = shaders_.findArtifact("local_shadow/" + shader);
+    if (!artifact) return {};
+    loadedFragment = readSpirvFile(artifact->fragmentSpirv);
+    if (!loadedFragment || loadedFragment->empty()) return {};
+    fragment = &*loadedFragment;
+    samplerCount = pbrOrLitBaseSampledBindings(material) + (packed ? 1U : 0U) + (occlusion ? 1U : 0U) + 1U;
+    if (omitEnvironmentSpecular && ibl && !lit) {
+      fragSpec.push_back(rhi::SpecializationConstant{.constantId = 0, .value = 1U});
+    }
+  } else if (variant == InstancedPassVariant::ForwardAo || variant == InstancedPassVariant::ForwardAoLocalShadow) {
+    if (material.pushConstantLayout() != Layout::PbrDirectLit || !ibl) return {};
+    if (packed && !occlusion) return {};
+    const bool withShadow = variant == InstancedPassVariant::ForwardAoLocalShadow;
+    std::string logicalId = withShadow ? "ao/local_shadow/" : "ao/";
+    logicalId += normal ? "pbr_ibl_normal_map" : "pbr_ibl";
+    if (occlusion) logicalId += packed ? "_occlusion_packed" : "_occlusion";
+    const auto* artifact = shaders_.findArtifact(logicalId);
+    if (!artifact) return {};
+    loadedFragment = readSpirvFile(artifact->fragmentSpirv);
+    if (!loadedFragment || loadedFragment->empty()) return {};
+    fragment = &*loadedFragment;
+    samplerCount = (normal ? 6U : 5U) + (packed ? 1U : 0U) + (occlusion ? 1U : 0U) + (withShadow ? 1U : 0U) + 1U;
+    if (omitEnvironmentSpecular) {
+      fragSpec.push_back(rhi::SpecializationConstant{.constantId = 0, .value = 1U});
+    }
+  } else {
+    // DeferredOpaqueRecords / DeferredPassthrough / DeferredPassthroughLocalShadow.
+    colorLayout = rhi::ColorAttachmentLayout::ThreeHdr;
+    const bool pointReceiver = variant == InstancedPassVariant::DeferredPassthroughLocalShadow;
+    const auto logicalId = deferredMaterialShader(material, pointReceiver);
+    const auto* artifact = shaders_.findArtifact(logicalId);
+    if (!artifact) return {};
+    loadedFragment = readSpirvFile(artifact->fragmentSpirv);
+    if (!loadedFragment || loadedFragment->empty()) return {};
+    fragment = &*loadedFragment;
+    if (material.pushConstantLayout() == Layout::PbrDirectLit) {
+      samplerCount = 2U + (normal ? 1U : 0U) + (packed ? 1U : 0U) + (occlusion ? 1U : 0U);
+    } else {
+      samplerCount = baseMaterialSamplerCount(material) + (packed ? 1U : 0U) + (occlusion ? 1U : 0U) +
+                     (material.isLitTextured() && pointReceiver ? 1U : 0U);
+    }
+  }
+
+  if (!fragment || fragment->empty()) return {};
+  auto created = device_->createPipeline({
+      .vertexShader = {vertex->data(), vertex->size()},
+      .fragmentShader = {fragment->data(), fragment->size()},
+      .vertexInputLayout = withInstanceStream(*baseLayout),
+      .colorFormat = rhi::HdrFormat::Rgba16Float,
+      .depthFormat = rhi::DepthFormat::D32Sfloat,
+      .pushConstantSizeBytes = pushBytes,
+      .sampledTextureBindingCount = samplerCount,
+      .depthWriteEnabled = true,
+      .colorBlendMode = rhi::ColorBlendMode::Disabled,
+      .cullMode = rhi::CullMode::None,
+      .colorAttachmentLayout = colorLayout,
+      .fragmentSpecializationConstants = fragSpec,
+      .debugName = ATL_DEBUG_NAME("pipeline:instanced:material"),
+  });
+  return created.isOk() ? std::move(created.value()) : nullptr;
+}
+
+rhi::Pipeline* SceneRenderPipeline::ensureInstancedShadowCastPipeline() {
+  if (instancedShadowCastPipeline_) return instancedShadowCastPipeline_.get();
+  if (instancedShadowCastAttempted_) return nullptr;
+  instancedShadowCastAttempted_ = true;
+  if (shaders_.shadowCast.fragmentSpirv.empty() || shaders_.shadowCast.layout.attributes.empty()) return nullptr;
+  const auto* vert = loadInstancedVertexSpirv("instanced/shadow_cast", instancedShadowCastVertSpirv_,
+                                              instancedVertLoadAttempted_[4]);
+  if (!vert) return nullptr;
+  auto created = device_->createPipeline({
+      .vertexShader = {vert->data(), vert->size()},
+      .fragmentShader = {shaders_.shadowCast.fragmentSpirv.data(), shaders_.shadowCast.fragmentSpirv.size()},
+      .vertexInputLayout = withInstanceStream(shaders_.shadowCast.layout),
+      .depthFormat = rhi::DepthFormat::D32Sfloat,
+      .pushConstantSizeBytes = 0,
+      .hasCameraUniformBinding = true,
+      .hasDepthAttachment = true,
+      .depthWriteEnabled = true,
+      .hasColorAttachment = false,
+      .debugName = ATL_DEBUG_NAME("pipeline:instanced:shadow_cast"),
+  });
+  if (created.isOk()) instancedShadowCastPipeline_ = std::move(created.value());
+  return instancedShadowCastPipeline_.get();
+}
+
+rhi::Pipeline* SceneRenderPipeline::ensureInstancedCascadeOpaquePipeline() {
+  if (instancedCascadeOpaquePipeline_) return instancedCascadeOpaquePipeline_.get();
+  if (instancedCascadeOpaqueAttempted_) return nullptr;
+  instancedCascadeOpaqueAttempted_ = true;
+  if (shaders_.shadowCast.layout.attributes.empty()) return nullptr;
+  const auto* vert = loadInstancedVertexSpirv("instanced/shadow_cast_clip", instancedShadowCastClipVertSpirv_,
+                                              instancedVertLoadAttempted_[5]);
+  const auto* baseArtifact = shaders_.findArtifact("local_shadow/cast");
+  if (!vert || !baseArtifact) return nullptr;
+  const auto frag = readSpirvFile(baseArtifact->fragmentSpirv);
+  if (!frag || frag->empty()) return nullptr;
+  auto created = device_->createPipeline({
+      .vertexShader = {vert->data(), vert->size()},
+      .fragmentShader = {frag->data(), frag->size()},
+      .vertexInputLayout = withInstanceStream(shaders_.shadowCast.layout),
+      .depthFormat = rhi::DepthFormat::D32Sfloat,
+      .pushConstantSizeBytes = sizeof(float) * 16,
+      .hasCameraUniformBinding = false,
+      .hasDepthAttachment = true,
+      .depthWriteEnabled = true,
+      .hasColorAttachment = false,
+      .debugName = ATL_DEBUG_NAME("pipeline:instanced:shadow_cast_clip"),
+  });
+  if (created.isOk()) instancedCascadeOpaquePipeline_ = std::move(created.value());
+  return instancedCascadeOpaquePipeline_.get();
+}
+
+rhi::Pipeline* SceneRenderPipeline::ensureInstancedMaskShadowPipeline(MaskShadowCasterCache& cache,
+                                                                      const Material& material) {
+  if (!material.sampledTexture() || !material.sampler()) return nullptr;
+  const MaskShadowCasterKey key{material.sampledTexture(), material.sampler()};
+  if (const auto it = cache.find(key); it != cache.end()) return it->second.get();
+  const auto* vert = loadInstancedVertexSpirv("instanced/shadow_cast_mask", instancedShadowCastMaskVertSpirv_,
+                                              instancedVertLoadAttempted_[6]);
+  if (!vert || shaders_.unlitTextured.layout.attributes.empty()) return nullptr;
+  if (maskShadowFragmentSpirv_.empty()) {
+    const auto* artifact = shaders_.findArtifact("shadow_cast/mask");
+    if (!artifact) return nullptr;
+    const auto frag = readSpirvFile(artifact->fragmentSpirv);
+    if (!frag || frag->empty()) return nullptr;
+    maskShadowFragmentSpirv_ = *frag;
+  }
+  auto created = device_->createPipeline({
+      .vertexShader = {vert->data(), vert->size()},
+      .fragmentShader = {maskShadowFragmentSpirv_.data(), maskShadowFragmentSpirv_.size()},
+      .vertexInputLayout = withInstanceStream(shaders_.unlitTextured.layout),
+      .depthFormat = rhi::DepthFormat::D32Sfloat,
+      .pushConstantSizeBytes = 80,
+      .sampledTextureBindingCount = 1,
+      .hasCameraUniformBinding = false,
+      .hasDepthAttachment = true,
+      .depthWriteEnabled = true,
+      .hasColorAttachment = false,
+      .cullMode = rhi::CullMode::None,
+      .debugName = ATL_DEBUG_NAME("pipeline:instanced:shadow_cast_mask"),
+  });
+  if (created.isErr()) return nullptr;
+  return cache.emplace(key, std::move(created.value())).first->second.get();
+}
+
+std::optional<InstancingInput> SceneRenderPipeline::prepareInstancing(SceneRenderView& view,
+                                                                      const PreparedLiveView& prepared,
+                                                                      const LiveViewRecordBindings& bindings) {
+  const auto drawItems = bindings.drawItems;
+  const auto shadowItems = bindings.shadowCasterDrawItems;
+  if (drawItems.size() < 2 && shadowItems.size() < 2) return std::nullopt;
+
+  const bool deferredActive = prepared.deferredActive || bindings.deferredOverride != nullptr;
+  const bool allowMainInstancing = !prepared.diffuseGi.has_value() && drawItems.size() >= 2;
+  const bool hasCascades = bindings.directionalCascades != nullptr;
+
+  const auto variantForMain = [&](std::size_t i, const DrawItem& item) -> std::optional<InstancedPassVariant> {
+    if (item.material->alphaMode() == MaterialAlphaMode::Blend) return std::nullopt;
+    if (bindings.planar != nullptr && item.planarReceiver) return std::nullopt;
+    if (deferredActive) {
+      if (item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrDirectLit) {
+        return InstancedPassVariant::DeferredOpaqueRecords;
+      }
+      return (prepared.localShadow.has_value() && item.material->isLitTextured())
+                 ? InstancedPassVariant::DeferredPassthroughLocalShadow
+                 : InstancedPassVariant::DeferredPassthrough;
+    }
+    const bool hasAo = prepared.ambientOcclusion.has_value() &&
+                       i < prepared.ambientOcclusion->receivers.size() &&
+                       prepared.ambientOcclusion->receivers[i].pipeline != nullptr;
+    const bool hasLs = prepared.localShadow.has_value() && item.localShadowPipeline != nullptr;
+    if (hasAo) return hasLs ? InstancedPassVariant::ForwardAoLocalShadow : InstancedPassVariant::ForwardAo;
+    return hasLs ? InstancedPassVariant::ForwardLocalShadow : InstancedPassVariant::Forward;
+  };
+
+  // Pass 1: O(N) zero-alloc repetition detection to keep unique-mesh scenes at 0 B VRAM and 0 extra pipelines.
+  std::uint32_t neededMainSlots = 0;
+  std::uint32_t neededShadowSlots = 0;
+  bool anyRepeatedMain = false;
+  bool anyMainPipeline = false;
+  bool anyRepeatedOpaqueShadow = false;
+  bool anyRepeatedMaskShadow = false;
+  bool anyMaskPipeline = false;
+
+  if (allowMainInstancing) {
+    FlatBatchCounter counter(view.instancingCountScratch, view.instancingCountStamp, drawItems.size());
+    for (std::size_t i = 0; i < drawItems.size(); ++i) {
+      const auto& item = drawItems[i];
+      const auto variant = variantForMain(i, item);
+      if (!variant) continue;
+      const auto tag = static_cast<std::uint64_t>(*variant) | (item.omitEnvironmentSpecular ? 16ULL : 0ULL);
+      const auto count = counter.increment(makeBatchKey(reinterpret_cast<std::uintptr_t>(item.material),
+                                                        reinterpret_cast<std::uintptr_t>(item.mesh), tag));
+      if (count == 2) {
+        neededMainSlots += 2;
+        anyRepeatedMain = true;
+      } else if (count > 2) {
+        ++neededMainSlots;
+      }
+    }
+    if (anyRepeatedMain) {
+      view.instancedMainPipelinesByDrawItem.assign(drawItems.size(), nullptr);
+      for (std::size_t i = 0; i < drawItems.size(); ++i) {
+        const auto& item = drawItems[i];
+        const auto variant = variantForMain(i, item);
+        if (!variant) continue;
+        const auto tag = static_cast<std::uint64_t>(*variant) | (item.omitEnvironmentSpecular ? 16ULL : 0ULL);
+        if (counter.countOf(makeBatchKey(reinterpret_cast<std::uintptr_t>(item.material),
+                                         reinterpret_cast<std::uintptr_t>(item.mesh), tag)) < 2) {
+          continue;
+        }
+        const InstancedPipelineKey key{item.material, *variant, item.omitEnvironmentSpecular};
+        auto it = view.instancedMaterialPipelines.find(key);
+        if (it == view.instancedMaterialPipelines.end()) {
+          auto built = buildInstancedMaterialPipeline(*item.material, *variant, item.omitEnvironmentSpecular);
+          it = view.instancedMaterialPipelines.emplace(key, std::move(built)).first;
+        }
+        view.instancedMainPipelinesByDrawItem[i] = it->second.get();
+        if (it->second != nullptr) anyMainPipeline = true;
+      }
+    }
+  }
+
+  rhi::Pipeline* shadowCastPipeline = nullptr;
+  rhi::Pipeline* cascadeOpaquePipeline = nullptr;
+  if (shadowItems.size() >= 2) {
+    FlatBatchCounter counter(view.instancingCountScratch, view.instancingCountStamp, shadowItems.size());
+    if (!hasCascades) {
+      for (const auto& item : shadowItems) {
+        if (item.material->alphaMode() == MaterialAlphaMode::Blend) continue;
+        const auto count = counter.increment(makeBatchKey(reinterpret_cast<std::uintptr_t>(item.mesh), 0, 1ULL));
+        if (count == 2) {
+          neededShadowSlots += 2;
+          anyRepeatedOpaqueShadow = true;
+        } else if (count > 2) {
+          ++neededShadowSlots;
+        }
+      }
+      if (anyRepeatedOpaqueShadow) shadowCastPipeline = ensureInstancedShadowCastPipeline();
+    } else {
+      const auto& cascades = *bindings.directionalCascades;
+      std::uint32_t perCascadeSlots = 0;
+      for (std::size_t i = 0; i < shadowItems.size(); ++i) {
+        const auto& item = shadowItems[i];
+        if (item.material->alphaMode() == MaterialAlphaMode::Blend) continue;
+        const bool texturedMask =
+            item.material->alphaMode() == MaterialAlphaMode::Mask &&
+            i < cascades.maskPipelinesByDrawItem.size() && cascades.maskPipelinesByDrawItem[i] != nullptr &&
+            item.material->sampledTexture() != nullptr && item.material->sampler() != nullptr;
+        if (texturedMask) {
+          const auto key = makeBatchKey(reinterpret_cast<std::uintptr_t>(item.material->sampledTexture()),
+                                        reinterpret_cast<std::uintptr_t>(item.mesh),
+                                        reinterpret_cast<std::uintptr_t>(item.material->sampler()) ^ 0x55AAULL);
+          const auto count = counter.increment(key);
+          if (count == 2) {
+            perCascadeSlots += 2;
+            anyRepeatedMaskShadow = true;
+          } else if (count > 2) {
+            ++perCascadeSlots;
+          }
+        } else {
+          const auto count = counter.increment(makeBatchKey(reinterpret_cast<std::uintptr_t>(item.mesh), 0, 2ULL));
+          if (count == 2) {
+            perCascadeSlots += 2;
+            anyRepeatedOpaqueShadow = true;
+          } else if (count > 2) {
+            ++perCascadeSlots;
+          }
+        }
+      }
+      neededShadowSlots = perCascadeSlots * 4U;
+      if (anyRepeatedOpaqueShadow) cascadeOpaquePipeline = ensureInstancedCascadeOpaquePipeline();
+      if (anyRepeatedMaskShadow) {
+        view.instancedMaskShadowPipelinesByDrawItem.assign(shadowItems.size(), nullptr);
+        for (std::size_t i = 0; i < shadowItems.size(); ++i) {
+          const auto& item = shadowItems[i];
+          const bool texturedMask =
+              item.material->alphaMode() == MaterialAlphaMode::Mask &&
+              i < cascades.maskPipelinesByDrawItem.size() && cascades.maskPipelinesByDrawItem[i] != nullptr &&
+              item.material->sampledTexture() != nullptr && item.material->sampler() != nullptr;
+          if (!texturedMask) continue;
+          const auto key = makeBatchKey(reinterpret_cast<std::uintptr_t>(item.material->sampledTexture()),
+                                        reinterpret_cast<std::uintptr_t>(item.mesh),
+                                        reinterpret_cast<std::uintptr_t>(item.material->sampler()) ^ 0x55AAULL);
+          if (counter.countOf(key) < 2) continue;
+          view.instancedMaskShadowPipelinesByDrawItem[i] =
+              ensureInstancedMaskShadowPipeline(view.instancedMaskShadowCasters, *item.material);
+          if (view.instancedMaskShadowPipelinesByDrawItem[i] != nullptr) anyMaskPipeline = true;
+        }
+      }
+    }
+  }
+
+  const bool hasAnyPipeline =
+      anyMainPipeline || shadowCastPipeline != nullptr || cascadeOpaquePipeline != nullptr || anyMaskPipeline;
+  const std::uint32_t totalNeeded =
+      (anyMainPipeline ? neededMainSlots : 0U) +
+      ((shadowCastPipeline != nullptr || cascadeOpaquePipeline != nullptr || anyMaskPipeline) ? neededShadowSlots : 0U);
+  if (!hasAnyPipeline || totalNeeded == 0) return std::nullopt;
+
+  if (!view.instanceBuffer || view.instanceCapacity < totalNeeded) {
+    std::uint32_t newCap = view.instanceCapacity > 0 ? view.instanceCapacity : 1024U;
+    while (newCap < totalNeeded) newCap *= 2U;
+    auto created = device_->createBuffer({
+        .purpose = rhi::BufferPurpose::Vertex,
+        .sizeBytes = static_cast<std::size_t>(newCap) * (sizeof(float) * 16),
+        .debugName = ATL_DEBUG_NAME("instance_transforms"),
+    });
+    if (created.isErr()) return std::nullopt;
+    view.instanceBuffer = std::move(created.value());
+    view.instanceCapacity = newCap;
+  }
+
+  return InstancingInput{
+      .instanceBuffer = view.instanceBuffer.get(),
+      .maxInstances = view.instanceCapacity,
+      .mainPipelinesByDrawItem = anyRepeatedMain ? std::span<rhi::Pipeline* const>(view.instancedMainPipelinesByDrawItem)
+                                                 : std::span<rhi::Pipeline* const>{},
+      .shadowCastPipeline = shadowCastPipeline,
+      .cascadeOpaquePipeline = cascadeOpaquePipeline,
+      .cascadeMaskPipelinesByDrawItem =
+          anyRepeatedMaskShadow ? std::span<rhi::Pipeline* const>(view.instancedMaskShadowPipelinesByDrawItem)
+                                : std::span<rhi::Pipeline* const>{},
+  };
+}
+
 }  // namespace atlantis::renderer

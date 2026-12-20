@@ -81,13 +81,90 @@ void recordOpaqueMaterial(rhi::CommandList& commands, rhi::Buffer& camera, const
   commands.drawIndexed(item.mesh->indexCount());
 }
 
-void recordOpaqueMaterials(rhi::CommandList& commands, rhi::Buffer& camera, std::span<const DrawItem> items,
-                           std::span<const std::uint32_t> drawOrder) {
-  for (const auto index : drawOrder) {
+void recordOpaqueMaterialBatch(rhi::CommandList& commands, rhi::Buffer& camera, rhi::Pipeline& instancedPipeline,
+                               rhi::Buffer& instanceBuffer, const DrawItem& representative,
+                               std::uint32_t instanceCount, std::uint32_t firstInstance,
+                               bool excludesAmbientOcclusion) {
+  const auto& material = *representative.material;
+  commands.bindPipeline(instancedPipeline);
+  commands.bindUniformBuffer(camera);
+  commands.bindVertexBuffer(representative.mesh->vertexBuffer());
+  commands.bindInstanceBuffer(instanceBuffer);
+  commands.bindIndexBuffer(representative.mesh->indexBuffer());
+
+  std::uint32_t binding = 1;
+  for (const auto* texture : {material.sampledTexture(), material.normalMapTexture(), material.metallicRoughnessMap(),
+                              material.occlusionMap(), material.emissiveTexture()}) {
+    if (texture) commands.bindTexture(binding++, *texture, *material.sampler());
+  }
+
+  PbrPushConstants constants{};
+  std::ranges::copy(representative.objectToWorld, constants.objectToWorld);
+  std::ranges::copy(material.baseColorFactor(), constants.baseColorFactor);
+  constants.metallicFactor = material.metallicFactor();
+  constants.roughnessFactor = material.roughnessFactor();
+  constants.mirrorBackfaceNormal = material.mirrorBackfaceNormal() ? 1.0f : 0.0f;
+  constants.materialClass = 1.0f;
+  if (material.environmentBinding() == MaterialEnvironmentBinding::Ibl) {
+    constants.materialClass = excludesAmbientOcclusion ? 4.0f : 2.0f;
+  }
+  std::ranges::copy(material.emissiveFactor(), constants.emissiveFactor);
+  constants.alphaCutoff = material.alphaCutoff();
+  commands.pushConstant(&constants, sizeof(constants));
+  commands.drawIndexedInstanced(representative.mesh->indexCount(), instanceCount, 0, 0, firstInstance);
+}
+
+std::uint32_t recordOpaqueMaterials(rhi::CommandList& commands, rhi::Buffer& camera, std::span<const DrawItem> items,
+                                    std::span<const std::uint32_t> drawOrder, const InstancingInput* instancing,
+                                    std::uint32_t* instanceCursor) {
+  std::uint32_t drawCalls = 0;
+  std::size_t cursor = 0;
+  while (cursor < drawOrder.size()) {
+    const std::uint32_t index = drawOrder[cursor];
     const auto& item = items[index];
     if (item.material->alphaMode() == MaterialAlphaMode::Blend) break;
+
+    rhi::Pipeline* instPipeline =
+        (instancing && instancing->instanceBuffer && instancing->instanceBuffer->mappedData() && instanceCursor &&
+         index < instancing->mainPipelinesByDrawItem.size())
+            ? instancing->mainPipelinesByDrawItem[index]
+            : nullptr;
+    if (instPipeline != nullptr) {
+      std::size_t runEnd = cursor + 1;
+      while (runEnd < drawOrder.size()) {
+        const std::uint32_t nextIdx = drawOrder[runEnd];
+        const auto& nextItem = items[nextIdx];
+        if (nextItem.material->alphaMode() == MaterialAlphaMode::Blend) break;
+        if (nextIdx >= instancing->mainPipelinesByDrawItem.size() ||
+            instancing->mainPipelinesByDrawItem[nextIdx] != instPipeline) {
+          break;
+        }
+        if (nextItem.material != item.material || nextItem.mesh != item.mesh) break;
+        ++runEnd;
+      }
+      const std::uint32_t count = static_cast<std::uint32_t>(runEnd - cursor);
+      if (count >= 2 && count <= instancing->maxInstances && *instanceCursor <= instancing->maxInstances - count) {
+        const std::uint32_t firstInstance = *instanceCursor;
+        auto* dst = static_cast<std::byte*>(instancing->instanceBuffer->mappedData()) +
+                    static_cast<std::size_t>(firstInstance) * (sizeof(float) * 16);
+        for (std::size_t k = 0; k < count; ++k) {
+          std::memcpy(dst + k * (sizeof(float) * 16), items[drawOrder[cursor + k]].objectToWorld.data(),
+                      sizeof(float) * 16);
+        }
+        *instanceCursor += count;
+        recordOpaqueMaterialBatch(commands, camera, *instPipeline, *instancing->instanceBuffer, item, count,
+                                  firstInstance);
+        ++drawCalls;
+        cursor = runEnd;
+        continue;
+      }
+    }
+
     recordOpaqueMaterial(commands, camera, item);
+    ++drawCalls;
+    ++cursor;
   }
+  return drawCalls;
 }
 
 void resolveOpaqueMaterials(rhi::CommandList& commands, const DeferredFrameInput& deferred,

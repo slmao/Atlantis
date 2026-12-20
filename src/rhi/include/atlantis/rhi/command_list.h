@@ -228,6 +228,22 @@ class CommandList {
   // is drawIndexed(indexCount, 0, 0).
   virtual void drawIndexed(std::uint32_t indexCount, std::uint32_t firstIndex, std::int32_t vertexOffset) = 0;
 
+  // Spec 0247 / ADR 0288 D2: binds a BufferPurpose::Vertex per-instance stream at binding 1.
+  virtual void bindInstanceBuffer(Buffer& buffer) {
+    static_cast<void>(buffer);
+    ATLANTIS_CHECK_MSG(false, "bindInstanceBuffer() is unsupported by this command list");
+  }
+
+  // Spec 0247 / ADR 0288 D2: indexed instanced draw starting at firstInstance.
+  virtual void drawIndexedInstanced(std::uint32_t indexCount, std::uint32_t instanceCount, std::uint32_t firstIndex,
+                                    std::int32_t vertexOffset, std::uint32_t firstInstance) {
+    if (instanceCount == 1 && firstInstance == 0) {
+      drawIndexed(indexCount, firstIndex, vertexOffset);
+      return;
+    }
+    ATLANTIS_CHECK_MSG(false, "drawIndexedInstanced() is unsupported by this command list");
+  }
+
   // Spec 0059 / ADR-0115 D1: a named, nestable region of this command list --
   // a debug label for RenderDoc and, in a profiling build, a GPU timestamp pair.
   // Must balance. Legal inside and outside an attachment scope. Non-pure with
