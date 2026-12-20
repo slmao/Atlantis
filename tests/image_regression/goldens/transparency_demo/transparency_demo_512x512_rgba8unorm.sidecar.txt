@@ -1,6 +1,6 @@
 schema_version: 1
-capture_date: 2026-12-19T06:58:16Z
-source_revision: 9e093d0cbda2fe18a4a6e08938ef399d95672653
+capture_date: 2026-12-20T04:44:56Z
+source_revision: 9760cd86ae97d8f6e03c5585931573e446e49fa2
 gpu_vendor: AMD
 gpu_model: AMD Radeon RX 7900 XT
 driver_version: 26.12.1 (LLPC)
