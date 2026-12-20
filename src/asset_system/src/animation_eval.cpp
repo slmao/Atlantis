@@ -305,7 +305,9 @@ void sampleSceneNodeClip(const AnimationClip& clip, float timeSeconds, bool loop
       }
     }
     if (entry == nullptr) {
-      outNodes.push_back(NodePoseSample{.nodeName = ch.targetNodeName});
+      NodePoseSample sample{};
+      sample.nodeName = ch.targetNodeName;
+      outNodes.push_back(std::move(sample));
       entry = &outNodes.back();
     }
     switch (ch.property) {

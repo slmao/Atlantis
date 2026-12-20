@@ -37,6 +37,12 @@ struct SdkTemplatesPaths {
   std::string blankCsharp;
 };
 
+struct SdkAndroidPaths {
+  std::optional<std::string> runtimeCapiArm64;
+  std::optional<std::string> validationLayerArm64;
+  std::optional<std::string> hostActivitySource;
+};
+
 // Parsed representation of sdk_manifest.json (schemaVersion 1).
 struct SdkManifest {
   static constexpr int kCurrentSchemaVersion = 1;
@@ -52,6 +58,7 @@ struct SdkManifest {
   SdkAssetsPaths assets;
   SdkManagedPaths managed;
   SdkTemplatesPaths templates;
+  std::optional<SdkAndroidPaths> android;
 };
 
 enum class SdkManifestErrorCode {

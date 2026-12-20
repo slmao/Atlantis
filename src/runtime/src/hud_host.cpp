@@ -350,6 +350,7 @@ void HudHost::drawInto(atlantis::renderer::Renderer& renderer, atlantis::rhi::De
   buildDrawList(target.extent(), scratchList_);
   const auto ensureBuffer = [&](std::unique_ptr<atlantis::rhi::Buffer>& buf, atlantis::rhi::BufferPurpose purpose,
                                 atlantis::rhi::IndexType indexType, std::size_t needed, const char* name) -> bool {
+    (void)name;
     const std::size_t required = std::max<std::size_t>(needed, 4096u);
     if (buf && buf->sizeBytes() >= required) return true;
     std::size_t cap = buf ? buf->sizeBytes() : std::size_t{64 * 1024};

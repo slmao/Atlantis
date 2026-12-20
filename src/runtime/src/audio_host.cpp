@@ -3,10 +3,12 @@
 #include <atlantis/log.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <unordered_map>
 
 #ifdef _WIN32
@@ -19,6 +21,8 @@
 #include <windows.h>
 #include <objbase.h>
 #include <xaudio2.h>
+#elif defined(__ANDROID__)
+#include <aaudio/AAudio.h>
 #endif
 
 namespace atlantis::runtime {
@@ -96,6 +100,84 @@ atlantis::Result<WavPcmData, WavDecodeError> decodeWavPcm(std::span<const std::b
   return R::Ok(std::move(out));
 }
 
+namespace {
+
+[[nodiscard]] float readWavSample(const WavPcmData& wav, std::size_t frameIdx, std::uint16_t channel) noexcept {
+  const std::uint16_t ch = (channel < wav.channels) ? channel : 0u;
+  const std::size_t bps = wav.bitsPerSample / 8u;
+  const std::size_t off = (frameIdx * wav.channels + ch) * bps;
+  if (off + bps > wav.pcmBytes.size()) return 0.0f;
+  const std::uint8_t* p = wav.pcmBytes.data() + off;
+  if (wav.formatTag == 3u && wav.bitsPerSample == 32u) {
+    float v = 0.0f;
+    std::memcpy(&v, p, sizeof(float));
+    return std::isfinite(v) ? v : 0.0f;
+  }
+  if (wav.bitsPerSample == 8u) return (static_cast<float>(p[0]) - 128.0f) / 128.0f;
+  if (wav.bitsPerSample == 16u) {
+    const std::int16_t s = static_cast<std::int16_t>(static_cast<std::uint16_t>(p[0]) | (static_cast<std::uint16_t>(p[1]) << 8u));
+    return static_cast<float>(s) / 32768.0f;
+  }
+  if (wav.bitsPerSample == 24u) {
+    std::int32_t s = static_cast<std::int32_t>(p[0]) | (static_cast<std::int32_t>(p[1]) << 8) | (static_cast<std::int32_t>(p[2]) << 16);
+    if ((s & 0x800000) != 0) s |= ~0xFFFFFF;
+    return static_cast<float>(s) / 8388608.0f;
+  }
+  return 0.0f;
+}
+
+}  // namespace
+
+void mixSoftwareVoicesStereo(std::span<SoftwareAudioVoice> voices, float masterGain,
+                             float* outStereoInterleaved, std::uint32_t frameCount) noexcept {
+  if (outStereoInterleaved == nullptr || frameCount == 0u) return;
+  std::memset(outStereoInterleaved, 0, static_cast<std::size_t>(frameCount) * 2u * sizeof(float));
+  const float master = std::clamp(masterGain, 0.0f, 1.0f);
+  if (master <= 0.0f) return;
+
+  for (SoftwareAudioVoice& v : voices) {
+    if (v.finished || v.wav == nullptr || v.wav->channels == 0u || v.wav->bitsPerSample == 0u) continue;
+    const std::size_t frameBytes = static_cast<std::size_t>(v.wav->channels) * (v.wav->bitsPerSample / 8u);
+    if (frameBytes == 0u) {
+      v.finished = true;
+      continue;
+    }
+    const std::size_t totalFrames = v.wav->pcmBytes.size() / frameBytes;
+    if (totalFrames == 0u) {
+      v.finished = true;
+      continue;
+    }
+    const float gain = std::clamp(v.gain, 0.0f, 2.0f) * master;
+    const double step = (std::isfinite(v.frameStep) && v.frameStep > 0.0) ? v.frameStep : 1.0;
+
+    for (std::uint32_t i = 0; i < frameCount; ++i) {
+      if (v.frameCursor >= static_cast<double>(totalFrames)) {
+        if (v.loop) {
+          v.frameCursor = std::fmod(v.frameCursor, static_cast<double>(totalFrames));
+        } else {
+          v.finished = true;
+          break;
+        }
+      }
+      const std::size_t idx0 = static_cast<std::size_t>(v.frameCursor);
+      const std::size_t idx1 = (idx0 + 1u < totalFrames) ? (idx0 + 1u) : (v.loop ? 0u : idx0);
+      const float frac = static_cast<float>(v.frameCursor - static_cast<double>(idx0));
+      const float l0 = readWavSample(*v.wav, idx0, 0u);
+      const float l1 = readWavSample(*v.wav, idx1, 0u);
+      const float r0 = readWavSample(*v.wav, idx0, (v.wav->channels > 1u) ? 1u : 0u);
+      const float r1 = readWavSample(*v.wav, idx1, (v.wav->channels > 1u) ? 1u : 0u);
+      outStereoInterleaved[i * 2u + 0u] += (l0 + (l1 - l0) * frac) * gain;
+      outStereoInterleaved[i * 2u + 1u] += (r0 + (r1 - r0) * frac) * gain;
+      v.frameCursor += step;
+    }
+  }
+
+  const std::size_t sampleCount = static_cast<std::size_t>(frameCount) * 2u;
+  for (std::size_t i = 0; i < sampleCount; ++i) {
+    outStereoInterleaved[i] = std::clamp(outStereoInterleaved[i], -1.0f, 1.0f);
+  }
+}
+
 struct AudioHost::Impl {
   struct Clip {
     std::uint32_t id = 0;
@@ -115,10 +197,47 @@ struct AudioHost::Impl {
   IXAudio2MasteringVoice* masterVoice = nullptr;
   IXAudio2SourceVoice* bgmVoice = nullptr;
   std::vector<SfxVoice> sfxVoices;
+#elif defined(__ANDROID__)
+  struct AndroidVoice {
+    std::uint32_t clipId = 0;
+    bool isBgm = false;
+    float baseVolume = 1.0f;
+    SoftwareAudioVoice mix;
+  };
+  AAudioStream* aaudioStream = nullptr;
+  std::uint32_t outputSampleRate = 48000u;
+  std::mutex mixerMutex;
+  std::vector<AndroidVoice> androidVoices;
+
+  static aaudio_data_callback_result_t onAAudioData(AAudioStream* /*stream*/, void* userData,
+                                                    void* audioData, int32_t numFrames) {
+    auto* self = static_cast<Impl*>(userData);
+    auto* out = static_cast<float*>(audioData);
+    if (self == nullptr || out == nullptr || numFrames <= 0) return AAUDIO_CALLBACK_RESULT_CONTINUE;
+    if (self->paused.load(std::memory_order_acquire) || !self->mixerMutex.try_lock()) {
+      std::memset(out, 0, static_cast<std::size_t>(numFrames) * 2u * sizeof(float));
+      return AAUDIO_CALLBACK_RESULT_CONTINUE;
+    }
+    std::lock_guard<std::mutex> lock(self->mixerMutex, std::adopt_lock);
+    std::vector<SoftwareAudioVoice> batch;
+    batch.reserve(self->androidVoices.size());
+    for (auto& av : self->androidVoices) {
+      av.mix.gain = av.baseVolume * (av.isBgm ? self->bgmVolume : self->sfxVolume);
+      batch.push_back(av.mix);
+    }
+    mixSoftwareVoicesStereo(batch, self->masterVolume, out, static_cast<std::uint32_t>(numFrames));
+    for (std::size_t i = 0; i < batch.size(); ++i) self->androidVoices[i].mix = batch[i];
+    self->androidVoices.erase(
+        std::remove_if(self->androidVoices.begin(), self->androidVoices.end(),
+                       [](const AndroidVoice& av) { return av.mix.finished; }),
+        self->androidVoices.end());
+    return AAUDIO_CALLBACK_RESULT_CONTINUE;
+  }
 #endif
 
   bool initialized = false;
   bool hasHardwareDevice = false;
+  std::atomic<bool> paused{false};
   std::uint32_t nextClipId = 1u;
   std::unordered_map<std::uint32_t, Clip> clips;
 
@@ -156,6 +275,34 @@ struct AudioHost::Impl {
     }
     hasHardwareDevice = true;
     (void)masterVoice->SetVolume(masterVolume);
+#elif defined(__ANDROID__)
+    AAudioStreamBuilder* builder = nullptr;
+    if (AAudio_createStreamBuilder(&builder) != AAUDIO_OK || builder == nullptr) {
+      ATLANTIS_LOG_INFO("AudioHost: AAudio builder unavailable; using silent audio backend");
+      return;
+    }
+    AAudioStreamBuilder_setDirection(builder, AAUDIO_DIRECTION_OUTPUT);
+    AAudioStreamBuilder_setFormat(builder, AAUDIO_FORMAT_PCM_FLOAT);
+    AAudioStreamBuilder_setChannelCount(builder, 2);
+    AAudioStreamBuilder_setSharingMode(builder, AAUDIO_SHARING_MODE_SHARED);
+    AAudioStreamBuilder_setPerformanceMode(builder, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
+    AAudioStreamBuilder_setDataCallback(builder, &Impl::onAAudioData, this);
+    const aaudio_result_t openRes = AAudioStreamBuilder_openStream(builder, &aaudioStream);
+    AAudioStreamBuilder_delete(builder);
+    if (openRes != AAUDIO_OK || aaudioStream == nullptr) {
+      ATLANTIS_LOG_INFO("AudioHost: AAudio openStream failed ({}); using silent audio backend", static_cast<int>(openRes));
+      aaudioStream = nullptr;
+      return;
+    }
+    const int32_t rate = AAudioStream_getSampleRate(aaudioStream);
+    outputSampleRate = (rate >= 8000) ? static_cast<std::uint32_t>(rate) : 48000u;
+    if (AAudioStream_requestStart(aaudioStream) != AAUDIO_OK) {
+      ATLANTIS_LOG_INFO("AudioHost: AAudio requestStart failed; using silent audio backend");
+      AAudioStream_close(aaudioStream);
+      aaudioStream = nullptr;
+      return;
+    }
+    hasHardwareDevice = true;
 #endif
   }
 
@@ -191,7 +338,18 @@ struct AudioHost::Impl {
       CoUninitialize();
       comOwned = false;
     }
+#elif defined(__ANDROID__)
+    if (aaudioStream != nullptr) {
+      (void)AAudioStream_requestStop(aaudioStream);
+      (void)AAudioStream_close(aaudioStream);
+      aaudioStream = nullptr;
+    }
+    {
+      std::lock_guard<std::mutex> lock(mixerMutex);
+      androidVoices.clear();
+    }
 #endif
+    paused.store(false, std::memory_order_release);
     hasHardwareDevice = false;
     bgmPlaying = false;
     bgmClipId = 0u;
@@ -292,6 +450,14 @@ bool AudioHost::unloadClip(std::uint32_t clipId) {
   if (it == impl_->clips.end()) return false;
 #ifdef _WIN32
   impl_->stopVoicesForClip(clipId);
+#elif defined(__ANDROID__)
+  {
+    std::lock_guard<std::mutex> lock(impl_->mixerMutex);
+    impl_->androidVoices.erase(
+        std::remove_if(impl_->androidVoices.begin(), impl_->androidVoices.end(),
+                       [clipId](const Impl::AndroidVoice& av) { return av.clipId == clipId; }),
+        impl_->androidVoices.end());
+  }
 #endif
   if (impl_->bgmClipId == clipId) {
     impl_->bgmPlaying = false;
@@ -335,6 +501,27 @@ bool AudioHost::playSfx(std::uint32_t clipId, float volume, float pitch) {
     impl_->sfxVoices.push_back(Impl::SfxVoice{clipId, clampedVol, voice});
     return true;
   }
+#elif defined(__ANDROID__)
+  if (impl_->hasHardwareDevice && impl_->aaudioStream != nullptr) {
+    std::lock_guard<std::mutex> lock(impl_->mixerMutex);
+    std::size_t sfxCount = 0;
+    for (const auto& av : impl_->androidVoices) {
+      if (!av.isBgm) ++sfxCount;
+    }
+    if (sfxCount >= kMaxSfxVoices) {
+      for (auto avIt = impl_->androidVoices.begin(); avIt != impl_->androidVoices.end(); ++avIt) {
+        if (!avIt->isBgm) {
+          impl_->androidVoices.erase(avIt);
+          break;
+        }
+      }
+    }
+    const double step = (static_cast<double>(it->second.wav.sampleRate) / static_cast<double>(impl_->outputSampleRate)) *
+                        static_cast<double>(clampedPitch);
+    impl_->androidVoices.push_back(Impl::AndroidVoice{
+        clipId, false, clampedVol, SoftwareAudioVoice{&it->second.wav, 0.0, step, clampedVol, false, false}});
+    return true;
+  }
 #endif
   impl_->softwareSfxCount = std::min(impl_->softwareSfxCount + 1u, kMaxSfxVoices);
   return true;
@@ -369,6 +556,15 @@ bool AudioHost::playBgm(std::uint32_t clipId, bool loop, float volume) {
     impl_->bgmPlaying = true;
     return true;
   }
+#elif defined(__ANDROID__)
+  if (impl_->hasHardwareDevice && impl_->aaudioStream != nullptr) {
+    std::lock_guard<std::mutex> lock(impl_->mixerMutex);
+    const double step = static_cast<double>(it->second.wav.sampleRate) / static_cast<double>(impl_->outputSampleRate);
+    impl_->androidVoices.push_back(Impl::AndroidVoice{
+        clipId, true, clampedVol, SoftwareAudioVoice{&it->second.wav, 0.0, step, clampedVol, loop, false}});
+    impl_->bgmPlaying = true;
+    return true;
+  }
 #endif
   (void)loop;
   impl_->bgmPlaying = true;
@@ -384,9 +580,41 @@ void AudioHost::stopBgm() {
     impl_->bgmVoice->DestroyVoice();
     impl_->bgmVoice = nullptr;
   }
+#elif defined(__ANDROID__)
+  {
+    std::lock_guard<std::mutex> lock(impl_->mixerMutex);
+    impl_->androidVoices.erase(
+        std::remove_if(impl_->androidVoices.begin(), impl_->androidVoices.end(),
+                       [](const Impl::AndroidVoice& av) { return av.isBgm; }),
+        impl_->androidVoices.end());
+  }
 #endif
   impl_->bgmPlaying = false;
   impl_->bgmClipId = 0u;
+}
+
+void AudioHost::setPaused(bool paused) {
+  if (!impl_) return;
+  const bool prev = impl_->paused.exchange(paused, std::memory_order_acq_rel);
+  if (prev == paused) return;
+#ifdef _WIN32
+  if (impl_->hasHardwareDevice) {
+    for (Impl::SfxVoice& sv : impl_->sfxVoices) {
+      if (sv.voice != nullptr) (void)(paused ? sv.voice->Stop(0) : sv.voice->Start(0));
+    }
+    if (impl_->bgmVoice != nullptr) {
+      (void)(paused ? impl_->bgmVoice->Stop(0) : impl_->bgmVoice->Start(0));
+    }
+  }
+#elif defined(__ANDROID__)
+  if (impl_->hasHardwareDevice && impl_->aaudioStream != nullptr) {
+    (void)(paused ? AAudioStream_requestPause(impl_->aaudioStream) : AAudioStream_requestStart(impl_->aaudioStream));
+  }
+#endif
+}
+
+bool AudioHost::isPaused() const noexcept {
+  return impl_ ? impl_->paused.load(std::memory_order_acquire) : false;
 }
 
 bool AudioHost::setBusVolume(AudioBus bus, float volume) {
@@ -436,6 +664,17 @@ RuntimeAudioStatus AudioHost::status() const noexcept {
       bgmActive = st.BuffersQueued > 0u;
     } else {
       bgmActive = false;
+    }
+  }
+#elif defined(__ANDROID__)
+  if (impl_->hasHardwareDevice) {
+    std::lock_guard<std::mutex> lock(impl_->mixerMutex);
+    activeSfx = 0u;
+    bgmActive = false;
+    for (const Impl::AndroidVoice& av : impl_->androidVoices) {
+      if (av.mix.finished) continue;
+      if (av.isBgm) bgmActive = true;
+      else activeSfx++;
     }
   }
 #endif

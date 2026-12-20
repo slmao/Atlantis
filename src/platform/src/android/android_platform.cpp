@@ -18,6 +18,7 @@
 #include <atlantis/assert.h>
 
 #include "android_app_injection.h"
+#include "android_external_host.h"
 #include "app_command.h"
 #include "app_command_mapping.h"
 
@@ -151,8 +152,10 @@ atlantis::Result<std::monostate, PlatformError> initialize(const WindowOptions& 
   s.quit = false;
   s.shutDown = false;
 
-  struct android_app* app = android_detail::androidApp();
-  app->onAppCmd = &onAppCmd;
+  if (!android_detail::isAndroidExternalHostEnabled()) {
+    struct android_app* app = android_detail::androidApp();
+    app->onAppCmd = &onAppCmd;
+  }
 
   s.initialized = true;
 
@@ -176,6 +179,15 @@ std::span<const PlatformEvent> processEvents() {
 
   s.outputBuffer.clear();
   movePendingIntoOutput(s);
+
+  if (android_detail::isAndroidExternalHostEnabled()) {
+    android_detail::drainExternalPlatformEvents(s.pendingBuffer);
+    for (const PlatformEvent& ev : s.pendingBuffer) {
+      if (std::holds_alternative<Quit>(ev)) s.quit = true;
+    }
+    movePendingIntoOutput(s);
+    return std::span<const PlatformEvent>{s.outputBuffer.data(), s.outputBuffer.size()};
+  }
 
   struct android_app* app = android_detail::androidApp();
 

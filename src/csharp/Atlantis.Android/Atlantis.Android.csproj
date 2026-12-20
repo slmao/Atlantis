@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Zero-NuGet, zero-P/Invoke thin .NET for Android host library (Spec 0235 / ADR 0276). -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-android</TargetFramework>
+    <SupportedOSPlatformVersion>29.0</SupportedOSPlatformVersion>
+    <OutputType>Library</OutputType>
+    <RootNamespace>Atlantis.Android</RootNamespace>
+    <AssemblyName>Atlantis.Android</AssemblyName>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <IsAotCompatible>true</IsAotCompatible>
+    <DebugType>portable</DebugType>
+    <DebugSymbols>true</DebugSymbols>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Atlantis.Gameplay/Atlantis.Gameplay.csproj" />
+    <ProjectReference Include="../Atlantis.Engine/Atlantis.Engine.csproj" />
+  </ItemGroup>
+
+</Project>

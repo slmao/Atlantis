@@ -20,7 +20,10 @@ int atlantis_capi_c11_check_abi_header(void) {
   if (offsetof(AtlantisSceneState, struct_size) != 0u) return 29;
   if (sizeof(AtlantisSpawnEntityDesc) != 96u) return 33;
   if (offsetof(AtlantisSpawnEntityDesc, struct_size) != 0u) return 34;
-  /* Reference v1.1-v1.5 function pointers for C11 linkage verification. */
+  if (offsetof(AtlantisTouchPoint, struct_size) != 0u) return 40;
+  if (sizeof(AtlantisTouchPoint) != 32u) return 41;
+  if (offsetof(AtlantisTouchSnapshot, struct_size) != 0u) return 42;
+  /* Reference v1.1-v1.8 function pointers for C11 linkage verification. */
   if (&atlantis_rt_get_entity_transforms == NULL) return 7;
   if (&atlantis_rt_set_entity_transforms == NULL) return 8;
   if (&atlantis_rt_get_animation_clip_count == NULL) return 11;
@@ -46,5 +49,12 @@ int atlantis_capi_c11_check_abi_header(void) {
   if (&atlantis_rt_set_entity_active == NULL) return 37;
   if (&atlantis_rt_spawn_entity == NULL) return 38;
   if (&atlantis_rt_destroy_entity == NULL) return 39;
+  if (&atlantis_rt_poll_touches == NULL) return 43;
+  if (&atlantis_rt_inject_touch == NULL) return 44;
+  if (&atlantis_rt_get_lifecycle_state == NULL) return 45;
+  if (&atlantis_rt_notify_lifecycle == NULL) return 46;
+  if (&atlantis_rt_android_attach_surface == NULL) return 47;
+  if (&atlantis_rt_android_surface_changed == NULL) return 48;
+  if (&atlantis_rt_android_detach_surface == NULL) return 49;
   return 0;
 }

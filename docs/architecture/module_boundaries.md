@@ -127,7 +127,14 @@ coordinates (route R-a), reports `WindowResize` when the host resizes it and
 is not a window (`WindowCreationFailed`). Ownership is unchanged: Platform
 creates, owns and destroys the child and never the parent; Vulkan WSI consumes
 the child as any window. Android Platform ignores the field. Only the Windows
-translation unit names Win32 types.
+translation unit names Win32 types. Since
+[Spec 0235](../specs/0235-m5-android-csharp-host-and-apk.md) and
+[ADR 0276](../adr/0276-android-managed-csharp-host-touch-lifecycle-and-apk-packaging.md),
+`PlatformEvent` adds `TouchChanged` (`TouchPhase`), and `Atlantis Platform`
+adds an NDK-header-free external-host FIFO queue and `SurfaceDestroyed`
+acknowledgment barrier (`android_external_host.h/.cpp`, compiled unconditionally
+for Windows unit tests) so `android_platform.cpp` supports external managed
+`Activity` hosting alongside the unchanged `android_native_app_glue` path.
 
 **Extension points:** iOS Platform (future, not designed). Exact shape of
 the opaque native-surface-handle type, and exact shape of lifecycle event
@@ -1529,6 +1536,15 @@ assertions) and automatic `GameHost` export for `ProfileReportPath`
 (`atlantis.gameplay_profile/1` on `SystemGameModule`), `PlaytestTracePath`, and
 `FailOnAssertionFailure`, mirrored in `ReplayRunner.RunHeadless(..., trace: ...)` with
 bit-identical entries.
+Since [Spec 0235](../specs/0235-m5-android-csharp-host-and-apk.md) and
+[ADR 0276](../adr/0276-android-managed-csharp-host-touch-lifecycle-and-apk-packaging.md),
+`Atlantis.Engine` adds multi-touch (`TouchPoint`, `IInputState.Touches`, `0 B/tick`
+steady state), normalized `[0..1]` virtual touch bindings (`InputActionMap.BindTouchAction` /
+`BindTouchStick2D`), optional `InputReplay` touch events, additive `IGameModule`/`IGameSystem`
+`OnPause`/`OnResume` hooks, `GameHost` pause suspension/clock-reset and surface-wait loop,
+and quarantined C ABI v1.8 bindings (`AndroidRuntimeHostBridge`), paired with the thin
+zero-NuGet `net10.0-android` host library `src/csharp/Atlantis.Android/` (`AtlantisGameActivity`,
+zero P/Invoke/`unsafe`, staged into `<sdk>/sdk/android/AtlantisGameActivity.cs`).
 
 ---
 
@@ -2191,6 +2207,15 @@ ref-counting, scene-switch auto-cancel, preloaded-scene reuse, safe unreferenced
 eviction, and pre-`waitIdle` worker join; dynamic-entity lookup in `AnimationHost`),
 and `atlantis_runtime_capi` bumps additively to v1.7 (`1.7.0`) exporting the six
 `atlantis_rt_asset_*` functions.
+Since [Spec 0235](../specs/0235-m5-android-csharp-host-and-apk.md) and
+[ADR 0276](../adr/0276-android-managed-csharp-host-touch-lifecycle-and-apk-packaging.md),
+`AudioHost` adds `setPaused(bool)` (wired to `ApplicationPause`/`ApplicationResume`) and
+a built-in NDK AAudio stereo software-mixed PCM backend (`#ifdef __ANDROID__`, zero
+third-party dependencies, graceful silent fallback), while `atlantis_runtime_capi` builds
+on both Windows (`atlantis_runtime_capi.dll`) and Android `arm64-v8a`
+(`libatlantis_runtime_capi.so`, alongside unchanged `atlantis_runtime_android`) and bumps
+additively to v1.8 (`1.8.0`) with touch, lifecycle, and Android `ANativeWindow` surface
+attach/resize/detach exports.
 
 ---
 
@@ -2299,7 +2324,11 @@ diagnostics (`build --json`, `--iteration-timing-json <path>`, and additive
 `atlantis_project run|test` also forwards `--profile-json <path>`, `--trace-json <path>`,
 and `--fail-on-assertion` (reporting `profileJson`/`traceJson` in `test --json`),
 `atlantis_doctor` adds a dynamic `runtime_capi` check probing
-`bin/atlantis_runtime_capi.dll` via `atlantis_rt_abi_version` (`>= 1.7.0`), and
+`bin/atlantis_runtime_capi.dll` via `atlantis_rt_abi_version` (`>= 1.8.0` since Spec 0235)
+plus optional `--android` checks (`android_sdk`, `android_ndk`, `dotnet_android`,
+`android_runtime_capi`), `atlantis_project publish` adds `--target windows|android`
+(default `windows`) producing atomic `arm64-v8a` APKs over unmodified `GameLogic.csproj`
+and optional `sdk_manifest.json` `"android"` staging (`ATLANTIS_ANDROID_CAPI_SO`), and
 `templates/blank_csharp/` upgrades `GameModule` onto `SystemGameModule` with Phase 02
-trace markers and launcher flags. `atlantis.exe` (`src/cli/`) stays
-strictly unchanged as the `atlantis.remote/1` machine client.
+trace markers, additive default virtual touch bindings, and launcher flags. `atlantis.exe`
+(`src/cli/`) stays strictly unchanged as the `atlantis.remote/1` machine client.

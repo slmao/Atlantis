@@ -631,8 +631,8 @@ struct ComponentCliResult {
          output.find("VUID-") != std::string_view::npos;
 }
 
-[[nodiscard]] atlantis::Result<std::monostate, std::string> copySdkShadersToPackage(const LoadedContext& ctx,
-                                                                                    const fs::path& dstShadersDir) {
+[[nodiscard]] atlantis::Result<std::monostate, std::string> copySdkShadersToPackage(
+    const LoadedContext& ctx, const fs::path& dstShadersDir, std::optional<std::string_view> requiredGroup = std::nullopt) {
   using R = atlantis::Result<std::monostate, std::string>;
   const fs::path srcManifest = ctx.sdkRoot / fs::path(ctx.sdk.shaderManifest);
   auto loaded = atlantis::shader_system::loadShaderManifest(srcManifest);
@@ -654,12 +654,33 @@ struct ComponentCliResult {
     return !ec;
   };
   for (const auto& entry : loaded.value().entries) {
+    if (requiredGroup.has_value()) {
+      const bool match = std::any_of(entry.groups.begin(), entry.groups.end(),
+                                     [&](const std::string& g) { return g == *requiredGroup; }) ||
+                         (*requiredGroup == "android" && entry.vertexSpirv.starts_with("editor_ui/"));
+      if (!match) continue;
+    }
     if (!copyOne(entry.vertexSpirv) || !copyOne(entry.vertexReflection) || !copyOne(entry.fragmentSpirv) ||
         !copyOne(entry.fragmentReflection)) {
       return R::Err("failed to copy staged shader artifact into package");
     }
   }
   return R::Ok(std::monostate{});
+}
+
+[[nodiscard]] std::optional<fs::path> resolveAndroidSdkDir() {
+  std::error_code ec;
+  for (const char* var : {"ANDROID_HOME", "ANDROID_SDK_ROOT"}) {
+    if (const auto env = detail::getEnvVar(var)) {
+      fs::path p(*env);
+      if (fs::is_directory(p / "platforms", ec)) return p;
+    }
+  }
+  if (const auto localApp = detail::getEnvVar("LOCALAPPDATA")) {
+    fs::path p = fs::path(*localApp) / "Android" / "Sdk";
+    if (fs::is_directory(p / "platforms", ec)) return p;
+  }
+  return std::nullopt;
 }
 
 [[nodiscard]] std::string trimView(std::string_view s) {
@@ -1034,7 +1055,8 @@ std::string usageText() {
          "       [--profile-json <path>] [--trace-json <path>] [--fail-on-assertion]\n"
          "       [--iteration-timing-json <path>] [--save-dir <dir>] [--no-validation]\n"
          "       [--force-cook] [--json]\n"
-         "  publish [--project <dir>] [--out <dir>] [--config Release|Debug] [--sdk <dir>] [--self-contained]\n"
+         "  publish [--project <dir>] [--out <dir>] [--target windows|android] [--config Release|Debug]\n"
+         "          [--sdk <dir>] [--self-contained]\n"
          "  import-gltf <file.gltf> [--project <dir>] [--name <slug>] [--reimport] [--sdk <dir>] [--json]\n"
          "  check [--project <dir>] [--impact <guid-or-path>] [--json]\n";
 }
@@ -1191,6 +1213,13 @@ atlantis::Result<ParsedCommand, std::string> parseProjectCliArgs(std::span<const
       cmd.impactQuery = std::string(v.value());
     } else if (a == "--self-contained" && cmd.kind == CommandKind::Publish) {
       cmd.selfContained = true;
+    } else if (a == "--target" && cmd.kind == CommandKind::Publish) {
+      auto v = needValue(idx, a);
+      if (v.isErr()) return R::Err(v.error());
+      if (v.value() != "windows" && v.value() != "android") {
+        return R::Err("--target must be windows or android");
+      }
+      cmd.publishTarget = std::string(v.value());
     } else {
       return R::Err("unknown or invalid option for command: " + std::string(a));
     }
@@ -2025,8 +2054,9 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
   }
 
   if (command.kind == CommandKind::Publish) {
+    const bool isAndroid = (command.publishTarget == "android");
     fs::path outDir = command.outputDir.empty()
-                          ? (ctx.projectRoot / "dist" / (ctx.project.name + "-win-x64"))
+                          ? (ctx.projectRoot / "dist" / (ctx.project.name + (isAndroid ? "-android-arm64" : "-win-x64")))
                           : command.outputDir;
     outDir = outDir.lexically_normal();
     if (outDir.filename().empty() && outDir.has_parent_path()) outDir = outDir.parent_path();
@@ -2047,6 +2077,228 @@ int runProjectCli(const ParsedCommand& command, const fs::path& executablePath, 
       err << "atlantis_project: " << msg << '\n';
       return kExitCommandFailed;
     };
+
+    if (isAndroid) {
+      const fs::path androidCapiRel = (ctx.sdk.android.has_value() && ctx.sdk.android->runtimeCapiArm64.has_value())
+                                          ? fs::path(*ctx.sdk.android->runtimeCapiArm64)
+                                          : fs::path("android/arm64-v8a/libatlantis_runtime_capi.so");
+      const fs::path androidHostRel = (ctx.sdk.android.has_value() && ctx.sdk.android->hostActivitySource.has_value())
+                                          ? fs::path(*ctx.sdk.android->hostActivitySource)
+                                          : fs::path("sdk/android/AtlantisGameActivity.cs");
+      const fs::path androidCapiSo = ctx.sdkRoot / androidCapiRel;
+      const fs::path androidHostCs = ctx.sdkRoot / androidHostRel;
+      if (!fs::is_regular_file(androidCapiSo, ec)) {
+        return failPublish("Android native runtime missing in SDK: " + androidCapiSo.generic_string() +
+                           " (run atlantis_doctor --android --json)");
+      }
+      if (!fs::is_regular_file(androidHostCs, ec)) {
+        return failPublish("Android host activity source missing in SDK: " + androidHostCs.generic_string());
+      }
+
+      const fs::path assetsBundle = stagingDir / "assets_bundle";
+      const fs::path jniLibsDir = stagingDir / "jniLibs" / "arm64-v8a";
+      const fs::path appDir = stagingDir / "android_app";
+      const fs::path finalStage = stagingDir / "final_pkg";
+      fs::create_directories(assetsBundle, ec);
+      fs::create_directories(jniLibsDir, ec);
+      fs::create_directories(appDir, ec);
+      fs::create_directories(finalStage, ec);
+
+      // 1. Cook project assets fresh into assets_bundle/cooked/.
+      std::string cookLog;
+      auto cooked = cookProjectAssets(ctx, assetsBundle / "cooked", false, cookLog, CookCacheMode::FreshNoStamp);
+      if (cooked.isErr()) return failPublish("android publish cook failed: " + cooked.error());
+
+      // 2. Build unmodified GameLogic and validate component sidecars into assets_bundle/.
+      const fs::path logicProj = ctx.projectRoot / fs::path(ctx.project.gameplay.logicProject);
+      const std::vector<std::pair<std::string, std::string>> env = {{"ATLANTIS_SDK_ROOT", ctx.sdkRoot.string()}};
+      const auto logicProc = detail::runChildProcess(
+          "dotnet", {"build", logicProj.generic_string(), "-c", command.config, "--nologo"}, ctx.projectRoot, env, false);
+      if (!logicProc.started || logicProc.exitCode != 0) return failPublish("dotnet build GameLogic failed");
+      const fs::path logicDll = findBuiltGameLogicDll(ctx.projectRoot, ctx.project, command.config);
+      auto compRes = runComponentsCliValidate(
+          ctx.sdkRoot, ctx.sdk, ctx.projectRoot, ctx.project, assetsBundle / "cooked" / "asset_catalog.txt",
+          logicDll, assetsBundle, assetsBundle / "cooked" / "scene_components_manifest.json", std::nullopt);
+      if (compRes.isErr() || !compRes.value().ok) {
+        return failPublish("component validation failed: " +
+                           (compRes.isErr() ? compRes.error() : compRes.value().diagnosticsArray));
+      }
+
+      // 3. Stage Android-group shaders, fallback assets, optional audio, and package_manifest.json.
+      auto shadersCopied = copySdkShadersToPackage(ctx, assetsBundle / "shaders", std::string_view("android"));
+      if (shadersCopied.isErr()) return failPublish(shadersCopied.error());
+      const fs::path dstAssets = assetsBundle / "assets";
+      fs::create_directories(dstAssets, ec);
+      const std::pair<std::string, std::string> assetCopies[] = {
+          {ctx.sdk.assets.minimalCube, "minimal_cube.amesh"},
+          {ctx.sdk.assets.minimalCubeMeta, "minimal_cube.amesh.meta"},
+          {ctx.sdk.assets.defaultEnvironment, "default_environment.aenv"},
+          {ctx.sdk.assets.defaultEnvironmentMeta, "default_environment.aenv.meta"},
+      };
+      for (const auto& [rel, name] : assetCopies) {
+        fs::copy_file(ctx.sdkRoot / fs::path(rel), dstAssets / name, fs::copy_options::overwrite_existing, ec);
+        if (ec) return failPublish("failed to copy SDK asset " + rel);
+      }
+      fs::copy_file(ctx.projectRoot / "atlantis.project.json", assetsBundle / "atlantis.project.json",
+                    fs::copy_options::overwrite_existing, ec);
+      const fs::path srcAudio = ctx.projectRoot / "assets" / "audio";
+      if (fs::is_directory(srcAudio, ec)) {
+        fs::copy(srcAudio, dstAssets / "audio",
+                 fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
+      }
+
+      const std::string apkName = ctx.project.name + "-android-arm64.apk";
+      std::ostringstream pkgJson;
+      pkgJson << "{\n"
+              << "  \"schemaVersion\": 1,\n"
+              << "  \"name\": \"" << jsonEscape(ctx.project.name) << "\",\n"
+              << "  \"engineVersion\": \"" << pm::toString(ctx.sdk.engineVersion) << "\",\n"
+              << "  \"platform\": \"android-arm64\",\n"
+              << "  \"configuration\": \"" << jsonEscape(command.config) << "\",\n"
+              << "  \"apk\": \"" << jsonEscape(apkName) << "\",\n"
+              << "  \"entrySceneGuid\": \"" << as::toString(ctx.project.entrySceneGuid) << "\",\n"
+              << "  \"catalog\": \"cooked/asset_catalog.txt\",\n"
+              << "  \"shaderManifest\": \"shaders/shader_manifest.json\",\n"
+              << "  \"componentsManifest\": \"cooked/scene_components_manifest.json\"\n"
+              << "}\n";
+      if (!writeFileText(assetsBundle / "package_manifest.json", pkgJson.str()) ||
+          !writeFileText(finalStage / "package_manifest.json", pkgJson.str())) {
+        return failPublish("failed to write Android package_manifest.json");
+      }
+
+      // 4. Stage arm64-v8a native libraries (and optional VVL in Debug).
+      fs::copy_file(androidCapiSo, jniLibsDir / "libatlantis_runtime_capi.so", fs::copy_options::overwrite_existing, ec);
+      if (ec) return failPublish("failed to copy libatlantis_runtime_capi.so");
+      if (command.config == "Debug" && ctx.sdk.android.has_value() && ctx.sdk.android->validationLayerArm64.has_value()) {
+        const fs::path vvlSrc = ctx.sdkRoot / fs::path(*ctx.sdk.android->validationLayerArm64);
+        if (fs::is_regular_file(vvlSrc, ec)) {
+          fs::copy_file(vvlSrc, jniLibsDir / "libVkLayer_khronos_validation.so", fs::copy_options::overwrite_existing, ec);
+        }
+      }
+
+      // 5. Generate isolated ephemeral net10.0-android host project referencing unmodified GameLogic.csproj.
+      std::string appIdSuffix = sanitizeSlug(ctx.project.name);
+      if (appIdSuffix.empty() || !std::isalpha(static_cast<unsigned char>(appIdSuffix.front()))) {
+        appIdSuffix = "game_" + appIdSuffix;
+      }
+      for (char& c : appIdSuffix) {
+        if (c == '-') c = '_';
+      }
+      const std::string appId = "com.atlantis." + appIdSuffix;
+
+      const std::string manifestXml =
+          "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+          "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">\n"
+          "  <uses-feature android:name=\"android.hardware.vulkan.level\" android:required=\"true\" />\n"
+          "  <application android:label=\"" + ctx.project.name + "\">\n"
+          "  </application>\n"
+          "</manifest>\n";
+      const std::string mainActivityCs =
+          "using System.Reflection;\n"
+          "using Android.App;\n"
+          "using Android.Content.PM;\n"
+          "using Atlantis.Android;\n\n"
+          "namespace " + ctx.project.name + ".AndroidLauncher;\n\n"
+          "[Activity(Label = \"" + ctx.project.name + "\", MainLauncher = true, Exported = true,\n"
+          "    ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.KeyboardHidden)]\n"
+          "public sealed class MainActivity : AtlantisGameActivity\n"
+          "{\n"
+          "    protected override Assembly LogicAssembly => Assembly.Load(\"" + ctx.project.gameplay.logicAssembly + "\");\n"
+          "}\n";
+      const fs::path csprojPath = appDir / (ctx.project.name + "Android.csproj");
+      const fs::path engineDll = ctx.sdkRoot / "sdk" / "dotnet" / "Atlantis.Engine.dll";
+      const fs::path gameplayDll = ctx.sdkRoot / "sdk" / "dotnet" / "Atlantis.Gameplay.dll";
+      std::ostringstream csproj;
+      csproj << "<Project Sdk=\"Microsoft.NET.Sdk\">\n"
+             << "  <PropertyGroup>\n"
+             << "    <TargetFramework>net10.0-android</TargetFramework>\n"
+             << "    <SupportedOSPlatformVersion>29.0</SupportedOSPlatformVersion>\n"
+             << "    <OutputType>Exe</OutputType>\n"
+             << "    <ApplicationId>" << appId << "</ApplicationId>\n"
+             << "    <ApplicationTitle>" << ctx.project.name << "</ApplicationTitle>\n"
+             << "    <RuntimeIdentifier>android-arm64</RuntimeIdentifier>\n"
+             << "    <AndroidPackageFormat>apk</AndroidPackageFormat>\n"
+             << "    <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>\n"
+             << "    <AndroidUseSharedRuntime>false</AndroidUseSharedRuntime>\n"
+             << "    <AndroidEnableMarshalMethods>true</AndroidEnableMarshalMethods>\n"
+             << "    <PublishTrimmed>false</PublishTrimmed>\n"
+             << "    <RunAOTCompilation>false</RunAOTCompilation>\n"
+             << "    <AndroidLinkMode>None</AndroidLinkMode>\n"
+             << "    <AndroidEnableProfiledAot>false</AndroidEnableProfiledAot>\n"
+             << "    <Nullable>enable</Nullable>\n"
+             << "    <ImplicitUsings>disable</ImplicitUsings>\n"
+             << "  </PropertyGroup>\n"
+             << "  <ItemGroup>\n"
+             << "    <ProjectReference Include=\"" << logicProj.generic_string() << "\" />\n"
+             << "    <Reference Include=\"Atlantis.Engine\"><HintPath>" << engineDll.generic_string() << "</HintPath></Reference>\n"
+             << "    <Reference Include=\"Atlantis.Gameplay\"><HintPath>" << gameplayDll.generic_string() << "</HintPath></Reference>\n"
+             << "    <Compile Include=\"" << androidHostCs.generic_string() << "\" Link=\"AtlantisGameActivity.cs\" />\n"
+             << "    <AndroidNativeLibrary Include=\"" << (jniLibsDir / "*.so").generic_string() << "\" Abi=\"arm64-v8a\" />\n"
+             << "    <AndroidAsset Include=\"" << (assetsBundle / "**" / "*").generic_string()
+             << "\" Link=\"atlantis/%(RecursiveDir)%(Filename)%(Extension)\" />\n"
+             << "  </ItemGroup>\n"
+             << "</Project>\n";
+      if (!writeFileText(appDir / "AndroidManifest.xml", manifestXml) ||
+          !writeFileText(appDir / "MainActivity.cs", mainActivityCs) ||
+          !writeFileText(csprojPath, csproj.str())) {
+        return failPublish("failed to generate ephemeral Android host project");
+      }
+
+      const fs::path androidOutDir = stagingDir / "dotnet_android_out";
+      std::vector<std::string> pubArgs = {
+          "publish", csprojPath.generic_string(),
+          "-c", command.config,
+          "-f", "net10.0-android",
+          "-r", "android-arm64",
+          "-o", androidOutDir.generic_string(),
+          "--nologo",
+      };
+      if (const auto androidSdk = resolveAndroidSdkDir()) {
+        pubArgs.push_back("-p:AndroidSdkDirectory=" + androidSdk->generic_string());
+      }
+      const auto pubProc = detail::runChildProcess("dotnet", pubArgs, appDir, env, false);
+      if (!pubProc.started || pubProc.exitCode != 0) {
+        return failPublish("dotnet publish (net10.0-android) failed (run atlantis_doctor --android --json)");
+      }
+
+      fs::path builtApk;
+      for (const auto& dir : {androidOutDir, appDir / "bin" / command.config / "net10.0-android" / "android-arm64"}) {
+        if (!fs::is_directory(dir, ec)) continue;
+        for (const auto& entry : fs::recursive_directory_iterator(dir, ec)) {
+          if (!entry.is_regular_file(ec) || entry.path().extension() != ".apk") continue;
+          const std::string fn = entry.path().filename().generic_string();
+          if (fn.find("-Signed.apk") != std::string::npos) {
+            builtApk = entry.path();
+            break;
+          }
+          if (builtApk.empty()) builtApk = entry.path();
+        }
+        if (!builtApk.empty() && builtApk.filename().generic_string().find("-Signed.apk") != std::string::npos) break;
+      }
+      if (builtApk.empty()) return failPublish("dotnet publish succeeded but no .apk artifact was produced");
+      fs::copy_file(builtApk, finalStage / apkName, fs::copy_options::overwrite_existing, ec);
+      if (ec) return failPublish("failed to copy built APK into package");
+
+      // 6. Atomic swap finalStage into outDir.
+      fs::remove_all(backupDir, ec);
+      const bool hadExisting = fs::exists(outDir, ec);
+      if (hadExisting) {
+        fs::rename(outDir, backupDir, ec);
+        if (ec) return failPublish("failed to move prior Android package aside: " + ec.message());
+      }
+      fs::rename(finalStage, outDir, ec);
+      if (ec) {
+        std::error_code rec;
+        if (hadExisting) fs::rename(backupDir, outDir, rec);
+        return failPublish("failed to commit staged Android package: " + ec.message());
+      }
+      if (hadExisting) fs::remove_all(backupDir, ec);
+      fs::remove_all(stagingDir, ec);
+
+      out << "Published '" << ctx.project.name << "' (android-arm64, " << command.config << ") -> "
+          << (outDir / apkName).generic_string() << '\n';
+      return kExitOk;
+    }
 
     // 1. Cook project assets directly into <staging>/cooked/ (always fresh, no dev stamp).
     std::string log;

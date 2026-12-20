@@ -9,6 +9,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Atlantis.Engine;
+using Atlantis.Engine.Native;
 using Atlantis.Gameplay;
 using Atlantis.Gameplay.Remote;
 using BlankProject.GameLogic;
@@ -153,6 +154,12 @@ internal static class Program
                     break;
                 case "live-playtest-trace-fail-child":
                     TestLivePlaytestTraceFailChild(opts);
+                    break;
+                case "touch-lifecycle-headless":
+                    TestTouchAndLifecycleHeadless();
+                    break;
+                case "live-touch-lifecycle":
+                    TestLiveTouchAndLifecycle(opts);
                     break;
                 case "animation-headless":
                     TestAnimationHeadless();
@@ -3732,9 +3739,9 @@ internal static class Program
         var steadyAudio = new HeadlessAudioView();
         var steadySaves = new MemorySaveStore();
         var steadyActions = new InputActionMap();
-        long allocBefore = GC.GetTotalAllocatedBytes(false);
+        long allocBefore = GC.GetAllocatedBytesForCurrentThread();
         ReplayRunner.RunHeadless(emptyMod, steadyWorld, steadyReplay, steadyActions, steadyComps, steadyAnim, steadyHud, steadyAudio, steadyScenes, steadySaves);
-        long allocAfter = GC.GetTotalAllocatedBytes(false);
+        long allocAfter = GC.GetAllocatedBytesForCurrentThread();
         Assert(allocAfter - allocBefore < 4096, $"excessive empty-queue headless allocation: {allocAfter - allocBefore} bytes");
     }
 
@@ -6492,6 +6499,228 @@ internal static class Program
             public void OnStart(IGameContext context) =>
                 context.Trace.AssertRule("MustStayInBounds", false, "crossed boundary");
             public void OnTick(IGameContext context, float deltaTime) { }
+        }
+    }
+
+    private static void TestTouchAndLifecycleHeadless()
+    {
+        // 1. InputActionMap touch region & virtual 2D stick JSON round-trip and simultaneous multi-touch evaluation.
+        InputActionMap map = new InputActionMap()
+            .BindAction("Jump", KeyCode.Space)
+            .BindTouchAction("Jump", 0.75f, 0.70f, 1.0f, 1.0f)
+            .BindAxis2D("Move", KeyCode.A, KeyCode.D, KeyCode.S, KeyCode.W)
+            .BindTouchStick2D("Move", 0.20f, 0.75f, 0.15f, 0.10f);
+
+        InputActionMap roundTripped = InputActionMap.FromJson(map.ToJson());
+        var touchInput = new M56TouchInputState(new Vector2(1000.0f, 1000.0f));
+        IInputActions eval = roundTripped.CreateEvaluator(touchInput);
+
+        // Touch 1 pushes virtual stick right (+X), touch 2 presses Jump button simultaneously.
+        touchInput.SetTouches(
+            new TouchPoint(1, TouchPhase.Began, new Vector2(350.0f, 750.0f), Vector2.Zero, 1.0f),
+            new TouchPoint(2, TouchPhase.Began, new Vector2(850.0f, 850.0f), Vector2.Zero, 1.0f));
+        Vector2 stick = eval.ReadAxis2D("Move");
+        Assert(stick.X > 0.95f && MathF.Abs(stick.Y) < 0.05f, $"expected +X virtual stick, got {stick}");
+        Assert(eval.IsActionPressed("Jump") && eval.WasActionJustPressed("Jump"), "virtual Jump touch press failed");
+        Assert(!eval.WasActionJustReleased("Jump"), "Jump should not be released yet");
+
+        // Touch 2 ends while touch 1 moves upward (+Y in game coords -> smaller screen Y).
+        touchInput.SetTouches(
+            new TouchPoint(1, TouchPhase.Moved, new Vector2(200.0f, 600.0f), new Vector2(-150.0f, -150.0f), 1.0f),
+            new TouchPoint(2, TouchPhase.Ended, new Vector2(850.0f, 850.0f), Vector2.Zero, 0.0f));
+        Vector2 stickUp = eval.ReadAxis2D("Move");
+        Assert(stickUp.Y > 0.95f && MathF.Abs(stickUp.X) < 0.05f, $"expected +Y virtual stick, got {stickUp}");
+        Assert(!eval.IsActionPressed("Jump") && eval.WasActionJustReleased("Jump"), "virtual Jump touch release failed");
+
+        // 2. Touch replay JSONL round-trip + headless OnPause/OnResume suspension (0 B steady-state).
+        AssetGuid sceneGuid = AssetGuid.Parse("23500000-0000-4000-8000-000000000001");
+        var replay = new InputReplay(sceneGuid, 1.0f / 60.0f, 12, new[]
+        {
+            new InputReplayEvent(2, InputSnapshot.Empty, new[] { new TouchPoint(1, TouchPhase.Began, new Vector2(380.0f, 540.0f), Vector2.Zero, 1.0f) }),
+            new InputReplayEvent(3, InputSnapshot.Empty, new[] { new TouchPoint(1, TouchPhase.Moved, new Vector2(380.0f, 540.0f), Vector2.Zero, 1.0f) }),
+            new InputReplayEvent(4, InputSnapshot.Empty, new[] { new TouchPoint(1, TouchPhase.Ended, new Vector2(380.0f, 540.0f), Vector2.Zero, 0.0f) }),
+        });
+        InputReplay parsedReplay = InputReplay.Parse(replay.ToJsonLines());
+        Assert(parsedReplay.Events.Count == 3 && parsedReplay.Events[0].Touches is { Length: 1 }, "InputReplay touch JSONL round-trip failed");
+
+        var lifecycleEvents = new (ulong Tick, HostLifecycleEvent Event)[]
+        {
+            (5, HostLifecycleEvent.Pause),
+            (9, HostLifecycleEvent.Resume),
+        };
+        var mod = new M56TouchLifecycleModule();
+        ReplayRunner.RunHeadless(mod, new HeadlessWorldView(), parsedReplay, actions: roundTripped, lifecycleEvents: lifecycleEvents);
+        // Ticks 0..4 (5 ticks) + ticks 9..11 (3 ticks) = 8 fixed ticks; paused ticks 5..8 skipped!
+        Assert(mod.PauseCount == 1 && mod.ResumeCount == 1, $"expected 1 pause & 1 resume, got {mod.PauseCount}/{mod.ResumeCount}");
+        Assert(mod.TicksRun == 8, $"expected 8 ticks (4 paused skipped), got {mod.TicksRun}");
+        Assert(mod.MaxStickX > 0.4f, $"expected virtual stick movement during touch replay, got {mod.MaxStickX}");
+
+        // 3. Zero steady-state allocations while polling touches in ReplayRunner.
+        var zeroMod = new M56ZeroAllocTouchModule();
+        var zeroReplay = new InputReplay(sceneGuid, 1.0f / 60.0f, 30, Array.Empty<InputReplayEvent>());
+        ReplayRunner.RunHeadless(zeroMod, new HeadlessWorldView(), zeroReplay, actions: roundTripped);
+        Assert(zeroMod.SteadyAllocBytes == 0, $"expected 0 B steady touch eval alloc, got {zeroMod.SteadyAllocBytes} B");
+    }
+
+    private static void TestLiveTouchAndLifecycle(Dictionary<string, string> opts)
+    {
+        AssetGuid sceneGuid = AssetGuid.Parse(opts["--scene-guid"]);
+        var map = new InputActionMap()
+            .BindTouchAction("ActionA", 0.70f, 0.70f, 1.0f, 1.0f)
+            .BindTouchStick2D("Move", 0.20f, 0.75f, 0.15f, 0.10f);
+
+        var mod = new M56LiveTouchLifecycleModule();
+        var hostOpts = new GameHostOptions
+        {
+            ApplicationName = "Atlantis M5-6 Live Touch & Lifecycle Test",
+            CatalogPath = opts["--catalog"],
+            SceneGuid = sceneGuid,
+            ShaderManifestPath = opts["--shader-manifest"],
+            DefaultEnvironmentPath = opts["--env"],
+            DefaultEnvironmentMetaPath = opts["--env-meta"],
+            EnableValidationLayers = true,
+            InputActions = map,
+            MaxFrames = 300,
+        };
+
+        using var err = new StringWriter();
+        int rc = GameHost.Run(mod, hostOpts, err);
+        string errText = err.ToString();
+        Assert(rc == GameHost.ExitOk, $"live M5-6 touch/lifecycle failed rc={rc}: {errText}");
+        Assert(!errText.Contains("VUID-", StringComparison.Ordinal) && !errText.Contains("Validation Error", StringComparison.Ordinal),
+            $"VVL error in live-touch-lifecycle: {errText}");
+        Assert(mod.SawTouchStick && mod.SawTouchAction, $"expected live touch stick & action, stick={mod.SawTouchStick} act={mod.SawTouchAction}");
+        Assert(mod.PauseCount == 1 && mod.ResumeCount == 1, $"expected 1 live pause & 1 resume, got {mod.PauseCount}/{mod.ResumeCount}");
+        Assert(mod.TicksWhilePaused == 0, $"expected 0 ticks while paused, got {mod.TicksWhilePaused}");
+    }
+
+    private sealed class M56TouchInputState : IInputState
+    {
+        private TouchPoint[] _touches = Array.Empty<TouchPoint>();
+        public M56TouchInputState(Vector2 viewportSize) => TouchViewportSize = viewportSize;
+        public void SetTouches(params TouchPoint[] touches) => _touches = touches;
+        public bool IsKeyDown(KeyCode key) => false;
+        public bool WasKeyPressed(KeyCode key) => false;
+        public bool WasKeyReleased(KeyCode key) => false;
+        public Vector2 PointerPosition => Vector2.Zero;
+        public Vector2 PointerDelta => Vector2.Zero;
+        public Vector2 WheelDelta => Vector2.Zero;
+        public bool IsPointerDown(PointerButton button) => false;
+        public bool IsWindowFocused => true;
+        public int TouchCount => _touches.Length;
+        public ReadOnlySpan<TouchPoint> Touches => _touches;
+        public Vector2 TouchViewportSize { get; }
+    }
+
+    private sealed class M56TouchLifecycleModule : SystemGameModule
+    {
+        private readonly ProbeSys _sys = new();
+        public int PauseCount => _sys.PauseCount;
+        public int ResumeCount => _sys.ResumeCount;
+        public int TicksRun => _sys.TicksRun;
+        public float MaxStickX => _sys.MaxStickX;
+        protected override void ConfigureSystems(SystemScheduler scheduler) => scheduler.Add(_sys);
+
+        private sealed class ProbeSys : IGameSystem
+        {
+            public int PauseCount { get; private set; }
+            public int ResumeCount { get; private set; }
+            public int TicksRun { get; private set; }
+            public float MaxStickX { get; private set; }
+            public string Name => "M56.TouchProbe";
+            public SystemPhase Phase => SystemPhase.FixedSimulation;
+            public void OnPause(IGameContext context) => PauseCount++;
+            public void OnResume(IGameContext context) => ResumeCount++;
+            public void OnTick(IGameContext context, float deltaTime)
+            {
+                TicksRun++;
+                Vector2 move = context.Actions.ReadAxis2D("Move");
+                if (move.X > MaxStickX) MaxStickX = move.X;
+            }
+        }
+    }
+
+    private sealed class M56ZeroAllocTouchModule : IGameModule
+    {
+        private long _allocBefore;
+        public long SteadyAllocBytes { get; private set; }
+        public void OnStart(IGameContext context) { }
+        public void OnFixedTick(IGameContext context, float fixedDeltaTime)
+        {
+            if (context.TickCount == 10) _allocBefore = GC.GetAllocatedBytesForCurrentThread();
+            _ = context.Input.TouchCount;
+            _ = context.Input.Touches.Length;
+            _ = context.Actions.ReadAxis2D("Move");
+            _ = context.Actions.IsActionPressed("Jump");
+            if (context.TickCount == 25) SteadyAllocBytes = GC.GetAllocatedBytesForCurrentThread() - _allocBefore;
+        }
+        public void OnShutdown(IGameContext context) { }
+    }
+
+    private sealed class M56LiveTouchLifecycleModule : SystemGameModule
+    {
+        private readonly LiveSys _sys = new();
+        public bool SawTouchStick => _sys.SawTouchStick;
+        public bool SawTouchAction => _sys.SawTouchAction;
+        public int PauseCount => _sys.PauseCount;
+        public int ResumeCount => _sys.ResumeCount;
+        public int TicksWhilePaused => _sys.TicksWhilePaused;
+        protected override void ConfigureSystems(SystemScheduler scheduler) => scheduler.Add(_sys);
+
+        private sealed class LiveSys : IGameSystem
+        {
+            private bool _paused;
+            private bool _injectedTouch;
+            private bool _triggeredPause;
+            public bool SawTouchStick { get; private set; }
+            public bool SawTouchAction { get; private set; }
+            public int PauseCount { get; private set; }
+            public int ResumeCount { get; private set; }
+            public int TicksWhilePaused { get; private set; }
+            public string Name => "M56.LiveTouchLifecycle";
+            public SystemPhase Phase => SystemPhase.FixedSimulation;
+
+            public void OnPause(IGameContext context)
+            {
+                _paused = true;
+                PauseCount++;
+                // Schedule resume on a background timer to verify real GameHost sleep/wake and clock reset.
+                Task.Run(async () =>
+                {
+                    await Task.Delay(50);
+                    AndroidRuntimeHostBridge.NotifyLifecycle(HostLifecycleEvent.Resume);
+                });
+            }
+
+            public void OnResume(IGameContext context)
+            {
+                _paused = false;
+                ResumeCount++;
+            }
+
+            public void OnTick(IGameContext context, float deltaTime)
+            {
+                if (_paused) TicksWhilePaused++;
+                if (!_injectedTouch && context.TickCount >= 1)
+                {
+                    _injectedTouch = true;
+                    Vector2 vp = context.Input.TouchViewportSize;
+                    AndroidRuntimeHostBridge.InjectTouch(1, TouchPhase.Began, vp.X * 0.32f, vp.Y * 0.75f, 1.0f);
+                    AndroidRuntimeHostBridge.InjectTouch(2, TouchPhase.Began, vp.X * 0.85f, vp.Y * 0.85f, 1.0f);
+                    return;
+                }
+                if (context.Actions.ReadAxis2D("Move").X > 0.3f) SawTouchStick = true;
+                if (context.Actions.IsActionPressed("ActionA")) SawTouchAction = true;
+                if (SawTouchStick && SawTouchAction && !_triggeredPause)
+                {
+                    _triggeredPause = true;
+                    AndroidRuntimeHostBridge.NotifyLifecycle(HostLifecycleEvent.Pause);
+                }
+                if (ResumeCount >= 1 && context.TickCount >= 5)
+                {
+                    context.RequestExit();
+                }
+            }
         }
     }
 }

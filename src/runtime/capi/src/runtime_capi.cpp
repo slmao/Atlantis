@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -20,6 +21,7 @@
 #include <exception>
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -37,6 +39,11 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#elif defined(__ANDROID__)
+#include <android/native_window.h>
+#include <android/native_window_jni.h>
+#include <android_external_host.h>
+#include "android_log_sink.h"
 #endif
 
 namespace {
@@ -136,6 +143,88 @@ struct InputTracker {
   bool hasPointerPosition = false;
   bool windowFocused = true;
 
+  struct TouchSlot {
+    bool active = false;
+    int32_t touchId = 0;
+    uint8_t phase = ATLANTIS_TOUCH_BEGAN;
+    float x = 0.0f;
+    float y = 0.0f;
+    float dx = 0.0f;
+    float dy = 0.0f;
+    float pressure = 1.0f;
+  };
+  std::array<TouchSlot, ATLANTIS_MAX_TOUCHES> touches{};
+
+  void recordTouch(int32_t touchId, uint8_t phase, float x, float y, float pressure) noexcept {
+    TouchSlot* slot = nullptr;
+    for (TouchSlot& s : touches) {
+      if (s.active && s.touchId == touchId) {
+        slot = &s;
+        break;
+      }
+    }
+    if (slot == nullptr) {
+      for (TouchSlot& s : touches) {
+        if (!s.active) {
+          slot = &s;
+          break;
+        }
+      }
+      if (slot == nullptr) return;
+      slot->active = true;
+      slot->touchId = touchId;
+      slot->phase = phase;
+      slot->x = x;
+      slot->y = y;
+      slot->dx = 0.0f;
+      slot->dy = 0.0f;
+      slot->pressure = pressure;
+      return;
+    }
+    slot->dx += x - slot->x;
+    slot->dy += y - slot->y;
+    slot->x = x;
+    slot->y = y;
+    slot->pressure = pressure;
+    // Preserve Began until consumed so quick Began+Moved within one tick still fires Began edge.
+    if (!(slot->phase == ATLANTIS_TOUCH_BEGAN && phase == ATLANTIS_TOUCH_MOVED)) {
+      slot->phase = phase;
+    }
+  }
+
+  void clearTouches() noexcept {
+    for (TouchSlot& s : touches) s.active = false;
+  }
+
+  void pollTouches(bool consumeEdges, AtlantisTouchSnapshot& out) noexcept {
+    out.struct_size = sizeof(AtlantisTouchSnapshot);
+    out.count = 0u;
+    for (TouchSlot& s : touches) {
+      if (!s.active) continue;
+      if (out.count < ATLANTIS_MAX_TOUCHES) {
+        AtlantisTouchPoint& dst = out.touches[out.count++];
+        dst.struct_size = sizeof(AtlantisTouchPoint);
+        dst.touch_id = s.touchId;
+        dst.phase = s.phase;
+        dst.reserved[0] = dst.reserved[1] = dst.reserved[2] = 0u;
+        dst.x = s.x;
+        dst.y = s.y;
+        dst.dx = s.dx;
+        dst.dy = s.dy;
+        dst.pressure = s.pressure;
+      }
+      if (consumeEdges) {
+        s.dx = 0.0f;
+        s.dy = 0.0f;
+        if (s.phase == ATLANTIS_TOUCH_ENDED || s.phase == ATLANTIS_TOUCH_CANCELLED) {
+          s.active = false;
+        } else if (s.phase == ATLANTIS_TOUCH_BEGAN || s.phase == ATLANTIS_TOUCH_MOVED) {
+          s.phase = ATLANTIS_TOUCH_STATIONARY;
+        }
+      }
+    }
+  }
+
   void recordKey(uint16_t key, bool down) noexcept {
     if (key >= kMaxKeyBits) return;
     const bool wasDown = getBit(keysDown, key);
@@ -165,9 +254,12 @@ struct InputTracker {
     } else if (const auto* w = std::get_if<atlantis::platform::WheelScrolled>(&event)) {
       wheelDx += w->dx;
       wheelDy += w->dy;
+    } else if (const auto* tc = std::get_if<atlantis::platform::TouchChanged>(&event)) {
+      recordTouch(tc->touchId, static_cast<uint8_t>(tc->phase), tc->x, tc->y, tc->pressure);
     } else if (std::holds_alternative<atlantis::platform::FocusGained>(event)) {
       windowFocused = true;
-    } else if (std::holds_alternative<atlantis::platform::FocusLost>(event)) {
+    } else if (std::holds_alternative<atlantis::platform::FocusLost>(event) ||
+               std::holds_alternative<atlantis::platform::ApplicationPause>(event)) {
       windowFocused = false;
       keysReleased[0] |= keysDown[0];
       keysReleased[1] |= keysDown[1];
@@ -175,9 +267,24 @@ struct InputTracker {
       keysDown[1] = 0;
       pointerButtons = 0;
       hasPointerPosition = false;
+      clearTouches();
+    } else if (std::holds_alternative<atlantis::platform::ApplicationResume>(event)) {
+      windowFocused = true;
     }
   }
 };
+
+#ifdef __ANDROID__
+struct AndroidWindowHolder {
+  std::mutex mutex;
+  ANativeWindow* window = nullptr;
+};
+
+AndroidWindowHolder& androidWindowHolder() {
+  static AndroidWindowHolder holder;
+  return holder;
+}
+#endif
 
 }  // namespace
 
@@ -191,6 +298,10 @@ struct AtlantisRuntime {
   bool sessionPending = false;
   bool hasParentWindow = false;
   bool shutDown = false;
+  std::atomic<bool> paused{false};
+  std::atomic<bool> surfaceReady{true};
+  bool surfaceDestroyObserved = false;
+  mutable std::mutex inputMutex;
   InputTracker input;
   mutable std::vector<atlantis::asset_system::EntityGuid> guidScratch;
   mutable std::vector<atlantis::world::access::BulkTransformValue> transformScratch;
@@ -203,7 +314,21 @@ namespace {
 
 void observePlatformEvent(const atlantis::platform::PlatformEvent& event, void* userData) {
   auto* rt = static_cast<AtlantisRuntime*>(userData);
-  if (rt != nullptr) rt->input.onEvent(event);
+  if (rt == nullptr) return;
+  {
+    std::lock_guard<std::mutex> lock(rt->inputMutex);
+    rt->input.onEvent(event);
+  }
+  if (std::holds_alternative<atlantis::platform::ApplicationPause>(event)) {
+    rt->paused.store(true, std::memory_order_release);
+  } else if (std::holds_alternative<atlantis::platform::ApplicationResume>(event)) {
+    rt->paused.store(false, std::memory_order_release);
+  } else if (std::holds_alternative<atlantis::platform::SurfaceCreated>(event)) {
+    rt->surfaceReady.store(true, std::memory_order_release);
+  } else if (std::holds_alternative<atlantis::platform::SurfaceDestroyed>(event)) {
+    rt->surfaceReady.store(false, std::memory_order_release);
+    rt->surfaceDestroyObserved = true;
+  }
 }
 
 [[nodiscard]] int32_t checkHandle(const AtlantisRuntime* rt) {
@@ -312,6 +437,10 @@ int32_t atlantis_rt_create(const AtlantisRuntimeConfig* config, AtlantisRuntime*
     }
     boot.assetCatalogSnapshot = std::move(catalogPtr);
 
+#ifdef __ANDROID__
+    atlantis::log::initialize(std::make_shared<atlantis::runtime::android_detail::AndroidLogSink>());
+    atlantis::platform::android_detail::enableAndroidExternalHost();
+#endif
     atlantis::log::setMinLevel(atlantis::LogLevel::Info);
     auto appResult = atlantis::runtime::createRuntimeApplication(boot);
     if (appResult.isErr()) {
@@ -321,6 +450,11 @@ int32_t atlantis_rt_create(const AtlantisRuntimeConfig* config, AtlantisRuntime*
 
     auto rt = std::make_unique<AtlantisRuntime>();
     rt->ownerThread = std::this_thread::get_id();
+#ifdef __ANDROID__
+    rt->surfaceReady.store(false, std::memory_order_release);
+#else
+    rt->surfaceReady.store(true, std::memory_order_release);
+#endif
     rt->app = std::make_unique<atlantis::runtime::RuntimeApplication>(std::move(appResult.value()));
     rt->app->setPlatformEventObserver(&observePlatformEvent, rt.get());
     rt->connection = rt->app->openConnection();
@@ -395,7 +529,13 @@ int32_t atlantis_rt_run_frame(AtlantisRuntime* rt) {
     if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
     if (rt->shutDown || !rt->app->shouldContinue()) return failWith(ATLANTIS_RESULT_REFUSED, "runtime cannot run frame");
     if (rt->control) rt->control->beforeFrame();
+    rt->surfaceDestroyObserved = false;
     rt->app->runFrame();
+#ifdef __ANDROID__
+    if (rt->surfaceDestroyObserved) {
+      atlantis::platform::android_detail::notifySurfaceDestroyedAck();
+    }
+#endif
     if (rt->control) rt->control->afterFrame();
     if (rt->sessionPending && rt->server && rt->app->windowHandle().has_value()) {
       atlantis::remote::SessionInfo info = rt->server->session();
@@ -636,6 +776,7 @@ int32_t atlantis_rt_poll_input(AtlantisRuntime* rt, uint8_t consume_edges, Atlan
   if (out_snapshot == nullptr || out_snapshot->struct_size != sizeof(AtlantisInputSnapshot)) {
     return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "out_snapshot is null or struct_size mismatch");
   }
+  std::lock_guard<std::mutex> lock(rt->inputMutex);
   out_snapshot->keys_down[0] = rt->input.keysDown[0];
   out_snapshot->keys_down[1] = rt->input.keysDown[1];
   out_snapshot->keys_pressed[0] = rt->input.keysPressed[0];
@@ -669,6 +810,7 @@ int32_t atlantis_rt_inject_key(AtlantisRuntime* rt, uint16_t key, uint8_t down) 
   clearLastError();
   if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
   if (key >= kMaxKeyBits) return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "key ordinal out of range");
+  std::lock_guard<std::mutex> lock(rt->inputMutex);
   rt->input.recordKey(key, down != 0u);
   return ATLANTIS_RESULT_OK;
 }
@@ -1405,6 +1547,199 @@ int32_t atlantis_rt_asset_is_resident(const AtlantisRuntime* rt, const AtlantisG
   } catch (...) {
     return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_asset_is_resident");
   }
+}
+
+int32_t atlantis_rt_poll_touches(AtlantisRuntime* rt, uint8_t consume_edges, AtlantisTouchSnapshot* out_touches) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (out_touches == nullptr || out_touches->struct_size != sizeof(AtlantisTouchSnapshot)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "out_touches is null or struct_size mismatch");
+    }
+    std::lock_guard<std::mutex> lock(rt->inputMutex);
+    rt->input.pollTouches(consume_edges != 0u, *out_touches);
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_poll_touches");
+  }
+}
+
+int32_t atlantis_rt_inject_touch(AtlantisRuntime* rt, int32_t touch_id, uint8_t phase, float x, float y,
+                                 float pressure) {
+  clearLastError();
+  try {
+    if (phase > static_cast<uint8_t>(ATLANTIS_TOUCH_CANCELLED) || !std::isfinite(x) || !std::isfinite(y) ||
+        !std::isfinite(pressure)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "invalid touch phase or non-finite touch coordinates");
+    }
+#ifdef __ANDROID__
+    if (rt == nullptr) {
+      atlantis::platform::android_detail::pushExternalPlatformEvent(atlantis::platform::TouchChanged{
+          touch_id, static_cast<atlantis::platform::TouchPhase>(phase), x, y, pressure});
+      return ATLANTIS_RESULT_OK;
+    }
+#endif
+    if (rt == nullptr || !rt->app) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "null or destroyed AtlantisRuntime handle");
+    }
+    std::lock_guard<std::mutex> lock(rt->inputMutex);
+    rt->input.recordTouch(touch_id, phase, x, y, pressure);
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_inject_touch");
+  }
+}
+
+int32_t atlantis_rt_get_lifecycle_state(const AtlantisRuntime* rt, uint32_t* out_flags) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (out_flags == nullptr) return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "out_flags is null");
+    uint32_t flags = 0u;
+    if (rt->paused.load(std::memory_order_acquire)) flags |= static_cast<uint32_t>(ATLANTIS_LIFECYCLE_PAUSED);
+    if (rt->surfaceReady.load(std::memory_order_acquire)) flags |= static_cast<uint32_t>(ATLANTIS_LIFECYCLE_SURFACE_READY);
+    *out_flags = flags;
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_get_lifecycle_state");
+  }
+}
+
+int32_t atlantis_rt_notify_lifecycle(AtlantisRuntime* rt, uint32_t event_kind) {
+  clearLastError();
+  try {
+    if (event_kind > static_cast<uint32_t>(ATLANTIS_LIFECYCLE_EVENT_QUIT)) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "invalid lifecycle event_kind");
+    }
+#ifdef __ANDROID__
+    if (rt == nullptr) {
+      using namespace atlantis::platform;
+      switch (static_cast<AtlantisLifecycleEventKind>(event_kind)) {
+        case ATLANTIS_LIFECYCLE_EVENT_PAUSE:
+          android_detail::pushExternalPlatformEvent(ApplicationPause{});
+          break;
+        case ATLANTIS_LIFECYCLE_EVENT_RESUME:
+          android_detail::pushExternalPlatformEvent(ApplicationResume{});
+          break;
+        case ATLANTIS_LIFECYCLE_EVENT_FOCUS_LOST:
+          android_detail::pushExternalPlatformEvent(FocusLost{});
+          break;
+        case ATLANTIS_LIFECYCLE_EVENT_FOCUS_GAINED:
+          android_detail::pushExternalPlatformEvent(FocusGained{});
+          break;
+        case ATLANTIS_LIFECYCLE_EVENT_QUIT:
+          android_detail::pushExternalPlatformEvent(Quit{});
+          break;
+      }
+      return ATLANTIS_RESULT_OK;
+    }
+#endif
+    if (rt == nullptr || !rt->app) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "null or destroyed AtlantisRuntime handle");
+    }
+    switch (static_cast<AtlantisLifecycleEventKind>(event_kind)) {
+      case ATLANTIS_LIFECYCLE_EVENT_PAUSE:
+        rt->paused.store(true, std::memory_order_release);
+        {
+          std::lock_guard<std::mutex> lock(rt->inputMutex);
+          rt->input.onEvent(atlantis::platform::ApplicationPause{});
+        }
+        rt->app->setAudioPaused(true);
+        break;
+      case ATLANTIS_LIFECYCLE_EVENT_RESUME:
+        rt->paused.store(false, std::memory_order_release);
+        {
+          std::lock_guard<std::mutex> lock(rt->inputMutex);
+          rt->input.onEvent(atlantis::platform::ApplicationResume{});
+        }
+        rt->app->setAudioPaused(false);
+        break;
+      case ATLANTIS_LIFECYCLE_EVENT_FOCUS_LOST: {
+        std::lock_guard<std::mutex> lock(rt->inputMutex);
+        rt->input.onEvent(atlantis::platform::FocusLost{});
+        break;
+      }
+      case ATLANTIS_LIFECYCLE_EVENT_FOCUS_GAINED: {
+        std::lock_guard<std::mutex> lock(rt->inputMutex);
+        rt->input.onEvent(atlantis::platform::FocusGained{});
+        break;
+      }
+      case ATLANTIS_LIFECYCLE_EVENT_QUIT:
+        rt->app->requestClose();
+        break;
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_notify_lifecycle");
+  }
+}
+
+int32_t atlantis_rt_android_attach_surface(void* jni_env, void* java_surface) {
+  clearLastError();
+#ifdef __ANDROID__
+  if (jni_env == nullptr || java_surface == nullptr) {
+    return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "jni_env and java_surface are required");
+  }
+  ANativeWindow* win = ANativeWindow_fromSurface(static_cast<JNIEnv*>(jni_env), static_cast<jobject>(java_surface));
+  if (win == nullptr) {
+    return failWith(ATLANTIS_RESULT_INIT_FAILED, "ANativeWindow_fromSurface returned null");
+  }
+  {
+    auto& holder = androidWindowHolder();
+    std::lock_guard<std::mutex> lock(holder.mutex);
+    if (holder.window != nullptr) ANativeWindow_release(holder.window);
+    holder.window = win;
+  }
+  atlantis::platform::android_detail::enableAndroidExternalHost();
+  atlantis::platform::android_detail::pushExternalPlatformEvent(atlantis::platform::SurfaceCreated{
+      atlantis::platform::NativeWindowHandle{atlantis::platform::PlatformKind::Android, win, nullptr}});
+  return ATLANTIS_RESULT_OK;
+#else
+  (void)jni_env;
+  (void)java_surface;
+  return failWith(ATLANTIS_RESULT_REFUSED, "atlantis_rt_android_attach_surface is Android-only");
+#endif
+}
+
+int32_t atlantis_rt_android_surface_changed(uint32_t width, uint32_t height) {
+  clearLastError();
+#ifdef __ANDROID__
+  atlantis::platform::android_detail::pushExternalPlatformEvent(atlantis::platform::WindowResize{
+      atlantis::platform::WindowExtent{width, height}, atlantis::platform::WindowExtent{width, height}});
+  return ATLANTIS_RESULT_OK;
+#else
+  (void)width;
+  (void)height;
+  return failWith(ATLANTIS_RESULT_REFUSED, "atlantis_rt_android_surface_changed is Android-only");
+#endif
+}
+
+int32_t atlantis_rt_android_detach_surface(void) {
+  clearLastError();
+#ifdef __ANDROID__
+  atlantis::platform::android_detail::beginSurfaceDestroyedWait();
+  atlantis::platform::android_detail::pushExternalPlatformEvent(atlantis::platform::SurfaceDestroyed{});
+  (void)atlantis::platform::android_detail::waitSurfaceDestroyedAck(2000u);
+  {
+    auto& holder = androidWindowHolder();
+    std::lock_guard<std::mutex> lock(holder.mutex);
+    if (holder.window != nullptr) {
+      ANativeWindow_release(holder.window);
+      holder.window = nullptr;
+    }
+  }
+  return ATLANTIS_RESULT_OK;
+#else
+  return failWith(ATLANTIS_RESULT_REFUSED, "atlantis_rt_android_detach_surface is Android-only");
+#endif
 }
 
 }  // extern "C"

@@ -10,7 +10,7 @@ internal static unsafe partial class NativeMethods
 {
     internal const string LibraryName = "atlantis_runtime_capi";
     internal const uint ExpectedAbiMajor = 1u;
-    internal const uint ExpectedAbiMinor = 7u;
+    internal const uint ExpectedAbiMinor = 8u;
 
     private static readonly object s_resolverLock = new();
     private static bool s_resolverRegistered;
@@ -215,4 +215,27 @@ internal static unsafe partial class NativeMethods
     [LibraryImport(LibraryName)]
     internal static partial int atlantis_rt_asset_is_resident(nint runtime, in NativeGuid assetGuid, uint kind,
                                                               out byte resident);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_poll_touches(nint runtime, byte consumeEdges,
+                                                         ref NativeTouchSnapshot touches);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_inject_touch(nint runtime, int touchId, byte phase,
+                                                         float x, float y, float pressure);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_get_lifecycle_state(nint runtime, out uint flags);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_notify_lifecycle(nint runtime, uint eventKind);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_android_attach_surface(nint jniEnv, nint javaSurface);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_android_surface_changed(uint width, uint height);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_android_detach_surface();
 }

@@ -10,7 +10,7 @@ using Atlantis.Gameplay;
 
 namespace Atlantis.Engine;
 
-public readonly record struct InputReplayEvent(ulong Tick, InputSnapshot Snapshot);
+public readonly record struct InputReplayEvent(ulong Tick, InputSnapshot Snapshot, TouchPoint[]? Touches = null);
 
 // Sparse line-delimited JSON input replay (schema atlantis.input_replay/1, Spec 0207 R4).
 public sealed class InputReplay
@@ -53,7 +53,22 @@ public sealed class InputReplay
               .Append(Fmt(s.PointerDelta.X)).Append(',').Append(Fmt(s.PointerDelta.Y)).Append(']')
               .Append(",\"wheel\":[").Append(Fmt(s.WheelDelta.X)).Append(',').Append(Fmt(s.WheelDelta.Y)).Append(']')
               .Append(",\"buttons\":").Append((byte)s.PointerButtons)
-              .Append(",\"focused\":").Append(s.WindowFocused ? "true" : "false").Append("}\n");
+              .Append(",\"focused\":").Append(s.WindowFocused ? "true" : "false");
+            if (ev.Touches is { Length: > 0 })
+            {
+                sb.Append(",\"touches\":[");
+                for (int ti = 0; ti < ev.Touches.Length; ++ti)
+                {
+                    if (ti > 0) sb.Append(',');
+                    TouchPoint tp = ev.Touches[ti];
+                    sb.Append('[').Append(tp.Id).Append(',').Append((byte)tp.Phase).Append(',')
+                      .Append(Fmt(tp.Position.X)).Append(',').Append(Fmt(tp.Position.Y)).Append(',')
+                      .Append(Fmt(tp.Delta.X)).Append(',').Append(Fmt(tp.Delta.Y)).Append(',')
+                      .Append(Fmt(tp.Pressure)).Append(']');
+                }
+                sb.Append(']');
+            }
+            sb.Append("}\n");
         }
         return sb.ToString();
     }
@@ -116,7 +131,27 @@ public sealed class InputReplay
                 new Vector2(wh[0].GetSingle(), wh[1].GetSingle()),
                 (PointerButton)e.GetProperty("buttons").GetByte(),
                 e.GetProperty("focused").GetBoolean());
-            events.Add(new InputReplayEvent(tick, snap));
+            TouchPoint[]? touches = null;
+            if (e.TryGetProperty("touches", out JsonElement tArr) && tArr.ValueKind == JsonValueKind.Array)
+            {
+                int n = Math.Min(tArr.GetArrayLength(), TouchPoint.MaxTouches);
+                if (n > 0)
+                {
+                    touches = new TouchPoint[n];
+                    int idx = 0;
+                    foreach (JsonElement item in tArr.EnumerateArray())
+                    {
+                        if (idx >= n) break;
+                        touches[idx++] = new TouchPoint(
+                            item[0].GetInt32(),
+                            (TouchPhase)item[1].GetByte(),
+                            new Vector2(item[2].GetSingle(), item[3].GetSingle()),
+                            new Vector2(item[4].GetSingle(), item[5].GetSingle()),
+                            item.GetArrayLength() >= 7 ? item[6].GetSingle() : 1.0f);
+                    }
+                }
+            }
+            events.Add(new InputReplayEvent(tick, snap, touches));
         }
 
         return new InputReplay(sceneGuid, fixedDt, tickCount, events);
@@ -168,6 +203,7 @@ public sealed class InputReplayReader
     private readonly InputReplay _replay;
     private int _cursor;
     private InputSnapshot _steady = InputSnapshot.Empty;
+    private TouchPoint[]? _lastEventTouches;
 
     public InputReplayReader(InputReplay replay) => _replay = replay;
 
@@ -177,6 +213,7 @@ public sealed class InputReplayReader
 
     public InputSnapshot SampleTick(ulong tick)
     {
+        _lastEventTouches = null;
         while (_cursor < _replay.Events.Count && _replay.Events[_cursor].Tick < tick)
         {
             _steady = StripTransients(_replay.Events[_cursor].Snapshot);
@@ -184,12 +221,23 @@ public sealed class InputReplayReader
         }
         if (_cursor < _replay.Events.Count && _replay.Events[_cursor].Tick == tick)
         {
-            InputSnapshot exact = _replay.Events[_cursor].Snapshot;
-            _steady = StripTransients(exact);
+            InputReplayEvent ev = _replay.Events[_cursor];
+            _steady = StripTransients(ev.Snapshot);
+            _lastEventTouches = ev.Touches;
             _cursor++;
-            return exact;
+            return ev.Snapshot;
         }
         return _steady;
+    }
+
+    public bool HasCurrentTouches => _lastEventTouches is { Length: > 0 };
+
+    public int CopyCurrentTouches(Span<TouchPoint> destination)
+    {
+        if (_lastEventTouches is null || _lastEventTouches.Length == 0) return 0;
+        int count = Math.Min(_lastEventTouches.Length, destination.Length);
+        for (int i = 0; i < count; ++i) destination[i] = _lastEventTouches[i];
+        return count;
     }
 
     private static InputSnapshot StripTransients(in InputSnapshot s) =>
@@ -224,10 +272,11 @@ public static class ReplayRunner
         TextWriter? errorWriter = null,
         Func<AssetGuid, bool>? sceneSwapHook = null,
         IAssetLoader? assets = null,
-        PlaytestTrace? trace = null) =>
+        PlaytestTrace? trace = null,
+        IReadOnlyList<(ulong Tick, HostLifecycleEvent Event)>? lifecycleEvents = null) =>
         RunHeadlessCore(
             module, world, replay, collectTiming: false, out _, actions, components, animations, hud, audio, scenes, saves,
-            componentsManifest, componentsRootDirectory, componentBinders, errorWriter, sceneSwapHook, assets, trace);
+            componentsManifest, componentsRootDirectory, componentBinders, errorWriter, sceneSwapHook, assets, trace, lifecycleEvents);
 
     // Zero-GPU deterministic headless replay returning timing and GC attribution (Specs 0207/0225 R1).
     public static ulong RunHeadless(
@@ -248,10 +297,11 @@ public static class ReplayRunner
         TextWriter? errorWriter = null,
         Func<AssetGuid, bool>? sceneSwapHook = null,
         IAssetLoader? assets = null,
-        PlaytestTrace? trace = null) =>
+        PlaytestTrace? trace = null,
+        IReadOnlyList<(ulong Tick, HostLifecycleEvent Event)>? lifecycleEvents = null) =>
         RunHeadlessCore(
             module, world, replay, collectTiming: true, out timing, actions, components, animations, hud, audio, scenes, saves,
-            componentsManifest, componentsRootDirectory, componentBinders, errorWriter, sceneSwapHook, assets, trace);
+            componentsManifest, componentsRootDirectory, componentBinders, errorWriter, sceneSwapHook, assets, trace, lifecycleEvents);
 
     private static ulong RunHeadlessCore(
         IGameModule module,
@@ -272,7 +322,8 @@ public static class ReplayRunner
         TextWriter? errorWriter,
         Func<AssetGuid, bool>? sceneSwapHook,
         IAssetLoader? assets,
-        PlaytestTrace? trace)
+        PlaytestTrace? trace,
+        IReadOnlyList<(ulong Tick, HostLifecycleEvent Event)>? lifecycleEvents)
     {
         timing = default;
         var input = new SnapshotInputState();
@@ -328,10 +379,39 @@ public static class ReplayRunner
         int gc2Before = collectTiming ? GC.CollectionCount(2) : 0;
         try
         {
+            bool headlessPaused = false;
+            int lcCursor = 0;
             for (ulong tick = 0; tick < replay.TickCount && !ctx.ExitRequested; ++tick)
             {
+                if (lifecycleEvents is not null)
+                {
+                    while (lcCursor < lifecycleEvents.Count && lifecycleEvents[lcCursor].Tick == tick)
+                    {
+                        HostLifecycleEvent ev = lifecycleEvents[lcCursor++].Event;
+                        if (ev == HostLifecycleEvent.Pause && !headlessPaused)
+                        {
+                            headlessPaused = true;
+                            input.ClearTouches();
+                            trace?.SetClock(ctx.TickCount, ctx.ElapsedFixedTime);
+                            module.OnPause(ctx);
+                        }
+                        else if (ev == HostLifecycleEvent.Resume && headlessPaused)
+                        {
+                            headlessPaused = false;
+                            trace?.SetClock(ctx.TickCount, ctx.ElapsedFixedTime);
+                            module.OnResume(ctx);
+                        }
+                        else if (ev == HostLifecycleEvent.Quit)
+                        {
+                            ctx.RequestExit();
+                        }
+                    }
+                    if (ctx.ExitRequested) break;
+                    if (headlessPaused) continue;
+                }
                 long frameStart = collectTiming ? Stopwatch.GetTimestamp() : 0;
                 input.Update(playback.SampleTick(tick));
+                input.UpdateTouchesFromReader(playback);
                 events.AdvanceTick();
                 ctx.PumpHeadlessAssetsIfCreated();
                 trace?.SetClock(ctx.TickCount, ctx.ElapsedFixedTime);
@@ -476,7 +556,33 @@ public static class ReplayRunner
     internal sealed class SnapshotInputState : IInputState
     {
         private InputSnapshot _snap = InputSnapshot.Empty;
+        private TouchPoint[]? _touches;
+        private int _touchCount;
+        private Vector2 _viewportSize = new(1280.0f, 720.0f);
+
         public void Update(in InputSnapshot snap) => _snap = snap;
+        public void SetViewportSize(float width, float height)
+        {
+            if (width > 0.0f && height > 0.0f) _viewportSize = new Vector2(width, height);
+        }
+        public void UpdateTouchesFromReader(InputReplayReader reader)
+        {
+            if (!reader.HasCurrentTouches) { _touchCount = 0; return; }
+            _touches ??= new TouchPoint[TouchPoint.MaxTouches];
+            _touchCount = reader.CopyCurrentTouches(_touches);
+        }
+        public void UpdateTouches(ReadOnlySpan<TouchPoint> source)
+        {
+            if (source.IsEmpty) { _touchCount = 0; return; }
+            _touches ??= new TouchPoint[TouchPoint.MaxTouches];
+            int n = Math.Min(source.Length, _touches.Length);
+            for (int i = 0; i < n; ++i) _touches[i] = source[i];
+            _touchCount = n;
+        }
+        internal Span<TouchPoint> TouchBuffer => _touches ??= new TouchPoint[TouchPoint.MaxTouches];
+        internal void SetTouchCount(int count) => _touchCount = Math.Clamp(count, 0, TouchPoint.MaxTouches);
+        public void ClearTouches() => _touchCount = 0;
+
         public bool IsKeyDown(KeyCode key) => _snap.IsKeyDown(key);
         public bool WasKeyPressed(KeyCode key) => _snap.WasKeyPressed(key);
         public bool WasKeyReleased(KeyCode key) => _snap.WasKeyReleased(key);
@@ -485,6 +591,10 @@ public static class ReplayRunner
         public Vector2 WheelDelta => _snap.WheelDelta;
         public bool IsPointerDown(PointerButton button) => _snap.IsPointerDown(button);
         public bool IsWindowFocused => _snap.WindowFocused;
+        public int TouchCount => _touchCount;
+        public ReadOnlySpan<TouchPoint> Touches =>
+            _touches is null || _touchCount == 0 ? ReadOnlySpan<TouchPoint>.Empty : new ReadOnlySpan<TouchPoint>(_touches, 0, _touchCount);
+        public Vector2 TouchViewportSize => _viewportSize;
     }
 
     private sealed class HeadlessContext : IGameContext

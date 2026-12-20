@@ -170,3 +170,40 @@ TEST_CASE("AudioHost WAV PCM decoder and SFX/BGM/bus lifecycle", "[runtime][audi
   audio.shutdown();
   audio.shutdown();  // idempotent
 }
+
+TEST_CASE("AudioHost pause/resume state and Android AAudio stereo PCM mixer (Spec 0235 R2)", "[runtime][audio]") {
+  const auto wav16 = buildTestWav(1u, 1u, 24000u, 16u, 64u);
+  const auto dec = decodeWavPcm(wav16);
+  REQUIRE(dec.isOk());
+
+  // 1. AudioHost pause/resume toggles cleanly.
+  AudioHost audio;
+  CHECK_FALSE(audio.isPaused());
+  audio.setPaused(true);
+  CHECK(audio.isPaused());
+  audio.setPaused(false);
+  CHECK_FALSE(audio.isPaused());
+  audio.shutdown();
+
+  // 2. Pure-C++ stereo mixer mixes looping BGM and one-shot SFX with gain scaling and clipping protection.
+  SoftwareAudioVoice voices[2] = {
+      SoftwareAudioVoice{&dec.value(), 0.0, 1.0, 0.5f, false, false},
+      SoftwareAudioVoice{&dec.value(), 0.0, 1.0, 0.5f, true, false},
+  };
+  std::vector<float> out(128u * 2u, 0.0f);
+  mixSoftwareVoicesStereo(voices, 0.8f, out.data(), 128u);
+  CHECK(voices[0].finished);
+  CHECK_FALSE(voices[1].finished);
+  float peak = 0.0f;
+  for (float s : out) {
+    CHECK(s >= -1.0f);
+    CHECK(s <= 1.0f);
+    peak = std::max(peak, std::fabs(s));
+  }
+  CHECK(peak > 0.01f);
+
+  // Master gain 0 must output pure silence.
+  std::vector<float> silent(32u * 2u, 1.0f);
+  mixSoftwareVoicesStereo(voices, 0.0f, silent.data(), 32u);
+  for (float s : silent) CHECK(s == 0.0f);
+}

@@ -14,11 +14,15 @@ extern "C" {
 #    define ATLANTIS_CAPI_API __declspec(dllimport)
 #  endif
 #else
-#  define ATLANTIS_CAPI_API
+#  if defined(__GNUC__) || defined(__clang__)
+#    define ATLANTIS_CAPI_API __attribute__((visibility("default")))
+#  else
+#    define ATLANTIS_CAPI_API
+#  endif
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 7u
+#define ATLANTIS_CAPI_VERSION_MINOR 8u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -184,6 +188,48 @@ typedef enum AtlantisAssetLoadStatus {
   ATLANTIS_ASSET_LOAD_RELEASED = 6
 } AtlantisAssetLoadStatus;
 
+/* Multi-touch and lifecycle C ABI v1.8 types (Spec 0235 / ADR 0276). */
+#define ATLANTIS_MAX_TOUCHES 10u
+
+typedef enum AtlantisTouchPhase {
+  ATLANTIS_TOUCH_BEGAN = 0,
+  ATLANTIS_TOUCH_MOVED = 1,
+  ATLANTIS_TOUCH_STATIONARY = 2,
+  ATLANTIS_TOUCH_ENDED = 3,
+  ATLANTIS_TOUCH_CANCELLED = 4
+} AtlantisTouchPhase;
+
+typedef struct AtlantisTouchPoint {
+  uint32_t struct_size;
+  int32_t touch_id;
+  uint8_t phase;
+  uint8_t reserved[3];
+  float x;
+  float y;
+  float dx;
+  float dy;
+  float pressure;
+} AtlantisTouchPoint;
+
+typedef struct AtlantisTouchSnapshot {
+  uint32_t struct_size;
+  uint32_t count;
+  AtlantisTouchPoint touches[ATLANTIS_MAX_TOUCHES];
+} AtlantisTouchSnapshot;
+
+typedef enum AtlantisLifecycleFlags {
+  ATLANTIS_LIFECYCLE_PAUSED = 1u << 0,
+  ATLANTIS_LIFECYCLE_SURFACE_READY = 1u << 1
+} AtlantisLifecycleFlags;
+
+typedef enum AtlantisLifecycleEventKind {
+  ATLANTIS_LIFECYCLE_EVENT_PAUSE = 0,
+  ATLANTIS_LIFECYCLE_EVENT_RESUME = 1,
+  ATLANTIS_LIFECYCLE_EVENT_FOCUS_LOST = 2,
+  ATLANTIS_LIFECYCLE_EVENT_FOCUS_GAINED = 3,
+  ATLANTIS_LIFECYCLE_EVENT_QUIT = 4
+} AtlantisLifecycleEventKind;
+
 typedef struct AtlantisRuntimeConfig {
   uint32_t struct_size;
   const char* application_name;
@@ -289,6 +335,17 @@ ATLANTIS_CAPI_API int32_t atlantis_rt_asset_cancel(AtlantisRuntime* rt, uint64_t
 ATLANTIS_CAPI_API int32_t atlantis_rt_asset_release(AtlantisRuntime* rt, uint64_t request_id, uint8_t* out_released);
 ATLANTIS_CAPI_API int32_t atlantis_rt_asset_is_resident(const AtlantisRuntime* rt, const AtlantisGuid* asset_guid,
                                                         uint32_t kind, uint8_t* out_resident);
+
+/* Multi-touch, pause/resume lifecycle, and Android external-surface C ABI v1.8 hooks (Spec 0235 R1). */
+ATLANTIS_CAPI_API int32_t atlantis_rt_poll_touches(AtlantisRuntime* rt, uint8_t consume_edges,
+                                                   AtlantisTouchSnapshot* out_touches);
+ATLANTIS_CAPI_API int32_t atlantis_rt_inject_touch(AtlantisRuntime* rt, int32_t touch_id, uint8_t phase,
+                                                   float x, float y, float pressure);
+ATLANTIS_CAPI_API int32_t atlantis_rt_get_lifecycle_state(const AtlantisRuntime* rt, uint32_t* out_flags);
+ATLANTIS_CAPI_API int32_t atlantis_rt_notify_lifecycle(AtlantisRuntime* rt, uint32_t event_kind);
+ATLANTIS_CAPI_API int32_t atlantis_rt_android_attach_surface(void* jni_env, void* java_surface);
+ATLANTIS_CAPI_API int32_t atlantis_rt_android_surface_changed(uint32_t width, uint32_t height);
+ATLANTIS_CAPI_API int32_t atlantis_rt_android_detach_surface(void);
 
 #ifdef __cplusplus
 }

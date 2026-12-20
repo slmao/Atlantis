@@ -226,6 +226,28 @@ TEST_CASE("SdkManifest validates staged artifacts and shader_manifest.json compl
   REQUIRE(missing.isErr());
   CHECK(missing.error().code == SdkManifestErrorCode::MissingFile);
 
+  // Spec 0235 R4: optional android block in sdk_manifest.json parses and validates on disk.
+  std::string androidSdkJson = std::string(kValidSdkJson);
+  const std::size_t closePos = androidSdkJson.rfind('}');
+  REQUIRE(closePos != std::string::npos);
+  androidSdkJson.insert(closePos,
+                        R"(, "android": {
+    "runtimeCapiArm64": "android/arm64-v8a/libatlantis_runtime_capi.so",
+    "validationLayerArm64": null,
+    "hostActivitySource": "sdk/android/AtlantisGameActivity.cs"
+  })");
+  auto androidSdk = parseSdkManifest(androidSdkJson);
+  REQUIRE(androidSdk.isOk());
+  REQUIRE(androidSdk.value().android.has_value());
+  CHECK(androidSdk.value().android->runtimeCapiArm64 == "android/arm64-v8a/libatlantis_runtime_capi.so");
+  CHECK_FALSE(androidSdk.value().android->validationLayerArm64.has_value());
+  CHECK(androidSdk.value().android->hostActivitySource == "sdk/android/AtlantisGameActivity.cs");
+  writeText(sdkRoot / "shaders/a.frag.spv", "spv");
+  CHECK(validateSdkOnDisk(sdkRoot, androidSdk.value()).isErr());
+  writeText(sdkRoot / "android/arm64-v8a/libatlantis_runtime_capi.so", "elf");
+  writeText(sdkRoot / "sdk/android/AtlantisGameActivity.cs", "// host");
+  CHECK(validateSdkOnDisk(sdkRoot, androidSdk.value()).isOk());
+
   cleanup();
 }
 
@@ -444,8 +466,14 @@ TEST_CASE("atlantis_doctor reports usage error (exit 2), missing SDK (exit 1), a
     REQUIRE_FALSE(ec);
     std::string liveJson;
     (void)runCapture("--sdk \"" + liveSdk.string() + "\" --json", liveSdk / "doctor_live.json", liveJson);
-    CHECK(liveJson.find("\"name\":\"runtime_capi\",\"passed\":true,\"detail\":\"atlantis_runtime_capi 1.7.") !=
+    CHECK(liveJson.find("\"name\":\"runtime_capi\",\"passed\":true,\"detail\":\"atlantis_runtime_capi 1.8.") !=
           std::string::npos);
+    std::string androidJson;
+    (void)runCapture("--sdk \"" + liveSdk.string() + "\" --android --json", liveSdk / "doctor_android.json", androidJson);
+    CHECK(androidJson.find("\"name\":\"android_sdk\"") != std::string::npos);
+    CHECK(androidJson.find("\"name\":\"android_ndk\"") != std::string::npos);
+    CHECK(androidJson.find("\"name\":\"dotnet_android\"") != std::string::npos);
+    CHECK(androidJson.find("\"name\":\"android_runtime_capi\",\"passed\":false") != std::string::npos);
     std::filesystem::remove_all(liveSdk, ec);
   }
 

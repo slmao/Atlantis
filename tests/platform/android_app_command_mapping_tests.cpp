@@ -7,6 +7,7 @@
 // tests/vulkan_backend/CMakeLists.txt's identical, already-established
 // whitebox pattern for that module's own src/ headers).
 #include <android_app_injection.h>
+#include <android_external_host.h>
 #include <app_command.h>
 #include <app_command_mapping.h>
 
@@ -17,6 +18,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <string>
+#include <thread>
 #include <vector>
 
 using atlantis::platform::FocusGained;
@@ -173,4 +175,46 @@ TEST_CASE("setAndroidApp() followed by androidApp() returns the exact injected p
 
   CHECK(androidApp() == injected);
   CHECK(recorded.empty());
+}
+
+TEST_CASE("Android external host queue preserves FIFO order for touch and lifecycle events (Spec 0235 R1)",
+          "[platform][android][external_host]") {
+  atlantis::platform::android_detail::resetAndroidExternalHostForTest();
+  CHECK_FALSE(atlantis::platform::android_detail::isAndroidExternalHostEnabled());
+  atlantis::platform::android_detail::enableAndroidExternalHost();
+  CHECK(atlantis::platform::android_detail::isAndroidExternalHostEnabled());
+
+  int sentinel = 42;
+  atlantis::platform::android_detail::pushExternalPlatformEvent(
+      SurfaceCreated{NativeWindowHandle{PlatformKind::Android, &sentinel, nullptr}});
+  atlantis::platform::android_detail::pushExternalPlatformEvent(
+      atlantis::platform::TouchChanged{3, atlantis::platform::TouchPhase::Began, 128.5f, 256.25f, 0.75f});
+  atlantis::platform::android_detail::pushExternalPlatformEvent(atlantis::platform::ApplicationPause{});
+  atlantis::platform::android_detail::pushExternalPlatformEvent(atlantis::platform::ApplicationResume{});
+  atlantis::platform::android_detail::pushExternalPlatformEvent(SurfaceDestroyed{});
+  atlantis::platform::android_detail::pushExternalPlatformEvent(atlantis::platform::Quit{});
+
+  std::vector<atlantis::platform::PlatformEvent> drained;
+  atlantis::platform::android_detail::drainExternalPlatformEvents(drained);
+  REQUIRE(drained.size() == 6);
+  CHECK(std::holds_alternative<SurfaceCreated>(drained[0]));
+  REQUIRE(std::holds_alternative<atlantis::platform::TouchChanged>(drained[1]));
+  const auto& t = std::get<atlantis::platform::TouchChanged>(drained[1]);
+  CHECK(t.touchId == 3);
+  CHECK(t.phase == atlantis::platform::TouchPhase::Began);
+  CHECK(t.x == 128.5f);
+  CHECK(t.y == 256.25f);
+  CHECK(t.pressure == 0.75f);
+  CHECK(std::holds_alternative<atlantis::platform::ApplicationPause>(drained[2]));
+  CHECK(std::holds_alternative<atlantis::platform::ApplicationResume>(drained[3]));
+  CHECK(std::holds_alternative<SurfaceDestroyed>(drained[4]));
+  CHECK(std::holds_alternative<atlantis::platform::Quit>(drained[5]));
+
+  // Surface-destroy acknowledgment synchronizes UI-thread detach against game-thread Presentation teardown.
+  atlantis::platform::android_detail::beginSurfaceDestroyedWait();
+  std::thread gameThread([] { atlantis::platform::android_detail::notifySurfaceDestroyedAck(); });
+  CHECK(atlantis::platform::android_detail::waitSurfaceDestroyedAck(2000));
+  gameThread.join();
+
+  atlantis::platform::android_detail::resetAndroidExternalHostForTest();
 }

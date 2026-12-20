@@ -11,6 +11,7 @@ add_library(atlantis_platform STATIC
   # src/windows/windows_platform.cpp below on a Windows build.
   src/android/app_command_mapping.cpp
   src/android/android_app_injection.cpp
+  src/android/android_external_host.cpp
 )
 add_library(Atlantis::Platform ALIAS atlantis_platform)
 

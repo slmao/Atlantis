@@ -74,8 +74,10 @@ struct CheckResult {
             "Rebuild or re-extract the Atlantis Windows SDK distribution."};
   }
   const std::filesystem::path absPath = std::filesystem::absolute(dllPath, ec);
+  const UINT prevMode = SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
   HMODULE lib = ec ? LoadLibraryW(dllPath.c_str())
                    : LoadLibraryExW(absPath.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+  SetErrorMode(prevMode);
   if (lib == nullptr) {
     return {"runtime_capi", false,
             "failed to load bin/atlantis_runtime_capi.dll (Win32 error " + std::to_string(GetLastError()) + ")",
@@ -97,12 +99,86 @@ struct CheckResult {
   std::uint32_t major = 0, minor = 0, patch = 0;
   getAbi(&major, &minor, &patch);
   const std::string ver = std::to_string(major) + "." + std::to_string(minor) + "." + std::to_string(patch);
-  if (major != 1 || minor < 7) {
+  if (major != 1 || minor < 8) {
     return {"runtime_capi", false,
-            "atlantis_runtime_capi ABI " + ver + " does not satisfy required >= 1.7.0",
-            "Upgrade to an Atlantis SDK providing runtime C ABI 1.7.0 or newer."};
+            "atlantis_runtime_capi ABI " + ver + " does not satisfy required >= 1.8.0",
+            "Upgrade to an Atlantis SDK providing runtime C ABI 1.8.0 or newer."};
   }
   return {"runtime_capi", true, "atlantis_runtime_capi " + ver, ""};
+}
+
+[[nodiscard]] std::filesystem::path resolveAndroidSdkRoot() {
+  std::error_code ec;
+  for (const char* var : {"ANDROID_HOME", "ANDROID_SDK_ROOT"}) {
+    if (auto env = getEnvString(var)) {
+      std::filesystem::path p(*env);
+      if (std::filesystem::is_directory(p, ec)) return p;
+    }
+  }
+  if (auto localApp = getEnvString("LOCALAPPDATA")) {
+    std::filesystem::path fallback = std::filesystem::path(*localApp) / "Android" / "Sdk";
+    if (std::filesystem::is_directory(fallback, ec)) return fallback;
+  }
+  return {};
+}
+
+[[nodiscard]] CheckResult checkAndroidSdk(const std::filesystem::path& androidSdk) {
+  std::error_code ec;
+  if (androidSdk.empty() || !std::filesystem::is_directory(androidSdk / "platforms", ec)) {
+    return {"android_sdk", false, "Android SDK directory or platforms/ not found",
+            "Install Android SDK (platforms;android-36, build-tools;36.0.0) and set ANDROID_HOME."};
+  }
+  return {"android_sdk", true, androidSdk.generic_string(), ""};
+}
+
+[[nodiscard]] CheckResult checkAndroidNdk(const std::filesystem::path& androidSdk) {
+  std::error_code ec;
+  std::vector<std::filesystem::path> candidates;
+  for (const char* var : {"ANDROID_NDK_HOME", "ANDROID_NDK_ROOT"}) {
+    if (auto env = getEnvString(var)) candidates.emplace_back(*env);
+  }
+  if (!androidSdk.empty()) {
+    candidates.push_back(androidSdk / "ndk" / "29.0.14206865");
+  }
+  for (const auto& dir : candidates) {
+    if (std::filesystem::is_regular_file(dir / "build" / "cmake" / "android.toolchain.cmake", ec)) {
+      return {"android_ndk", true, dir.generic_string(), ""};
+    }
+  }
+  return {"android_ndk", false, "Android NDK 29.0.14206865 not found",
+          "Install Android NDK 29.0.14206865 under <ANDROID_HOME>/ndk/29.0.14206865 or set ANDROID_NDK_HOME."};
+}
+
+[[nodiscard]] CheckResult checkDotnetAndroidWorkload() {
+  FILE* pipe = _popen("dotnet workload list 2>nul", "r");
+  if (pipe == nullptr) {
+    return {"dotnet_android", false, "failed to invoke dotnet workload list",
+            "Run 'dotnet workload install android' from a directory outside Atlantis NuGet.config."};
+  }
+  std::string output;
+  char chunk[256];
+  while (std::fgets(chunk, sizeof(chunk), pipe) != nullptr) output.append(chunk);
+  const int rc = _pclose(pipe);
+  if (rc != 0 || output.find("android") == std::string::npos) {
+    return {"dotnet_android", false, ".NET android workload not installed",
+            "Run 'dotnet workload install android'."};
+  }
+  return {"dotnet_android", true, ".NET android workload installed", ""};
+}
+
+[[nodiscard]] CheckResult checkAndroidRuntimeCapi(const std::filesystem::path& sdkRoot,
+                                                  const std::optional<SdkManifest>& loadedSdk) {
+  std::error_code ec;
+  std::filesystem::path rel = "android/arm64-v8a/libatlantis_runtime_capi.so";
+  if (loadedSdk.has_value() && loadedSdk->android.has_value() && loadedSdk->android->runtimeCapiArm64.has_value()) {
+    rel = *loadedSdk->android->runtimeCapiArm64;
+  }
+  const std::filesystem::path soPath = sdkRoot / rel;
+  if (sdkRoot.empty() || !std::filesystem::is_regular_file(soPath, ec)) {
+    return {"android_runtime_capi", false, "missing " + rel.generic_string() + " in SDK",
+            "Cross-compile atlantis_runtime_capi for arm64-v8a and stage with -DATLANTIS_ANDROID_CAPI_SO=<path>."};
+  }
+  return {"android_runtime_capi", true, soPath.generic_string(), ""};
 }
 
 [[nodiscard]] CheckResult checkVulkanRuntime() {
@@ -218,7 +294,7 @@ void printJson(const std::vector<CheckResult>& checks, bool allPassed) {
 }
 
 void printUsage() {
-  std::cerr << "usage: atlantis_doctor [--sdk <dir>] [--project <dir|atlantis.project.json>] [--json]\n";
+  std::cerr << "usage: atlantis_doctor [--sdk <dir>] [--project <dir|atlantis.project.json>] [--android] [--json]\n";
 }
 
 }  // namespace
@@ -226,6 +302,7 @@ void printUsage() {
 int main(int argc, char** argv) {
   std::optional<std::string> sdkArg;
   std::optional<std::string> projectArg;
+  bool androidMode = false;
   bool jsonMode = false;
 
   for (int i = 1; i < argc; ++i) {
@@ -242,6 +319,8 @@ int main(int argc, char** argv) {
         return 2;
       }
       projectArg = argv[++i];
+    } else if (arg == "--android") {
+      androidMode = true;
     } else if (arg == "--json") {
       jsonMode = true;
     } else if (arg == "--help" || arg == "-h") {
@@ -279,6 +358,13 @@ int main(int argc, char** argv) {
   checks.push_back(checkRuntimeCapi(sdkRoot));
   checks.push_back(checkVulkanRuntime());
   checks.push_back(checkDotnetSdk(loadedSdk.has_value() ? loadedSdk->dotnetSdk : SemVer{10, 0, 100}));
+  if (androidMode) {
+    const std::filesystem::path androidSdk = resolveAndroidSdkRoot();
+    checks.push_back(checkAndroidSdk(androidSdk));
+    checks.push_back(checkAndroidNdk(androidSdk));
+    checks.push_back(checkDotnetAndroidWorkload());
+    checks.push_back(checkAndroidRuntimeCapi(sdkRoot, loadedSdk));
+  }
 
   if (projectArg.has_value()) {
     std::filesystem::path inputPath(*projectArg);

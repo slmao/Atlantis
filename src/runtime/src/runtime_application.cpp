@@ -1701,8 +1701,12 @@ void RuntimeApplication::runFrame() {
           presentation_.reset();
         }
       }
+    } else if (std::holds_alternative<platform::ApplicationPause>(event)) {
+      audioHost_.setPaused(true);
+    } else if (std::holds_alternative<platform::ApplicationResume>(event)) {
+      audioHost_.setPaused(false);
     }
-    // Quit / FocusGained / FocusLost / ApplicationPause / ApplicationResume: no state change.
+    // Quit / FocusGained / FocusLost / TouchChanged: observed via platformEventObserver_.
   }
 
   if (!presentation_ || closeRequested_ || lifecycle_.state() == RuntimeLifecycleState::Failed) {
@@ -1913,8 +1917,8 @@ void RuntimeApplication::runFrame() {
   *cameraWorldPositionData = extractCameraWorldPosition(cameraWorldMatrix);
   // Plan 0042 Milestone 3 (Spec 0042 R7): the same position, for
   // drawFrame()'s back-to-front ordering of blended draws.
-  const std::array<float, 3> cameraWorldPosition{cameraWorldPositionData->x, cameraWorldPositionData->y,
-                                                 cameraWorldPositionData->z};
+  [[maybe_unused]] const std::array<float, 3> cameraWorldPosition{cameraWorldPositionData->x, cameraWorldPositionData->y,
+                                                                  cameraWorldPositionData->z};
 
   // Plan 0025/P3: the final 144 bytes are SH9 float4 coefficients. During
   // first-frame realization they come from the still-owned CPU payload; on
@@ -3559,6 +3563,7 @@ bool RuntimeApplication::playAudioBgm(std::uint32_t clipId, bool loop, float vol
 }
 
 void RuntimeApplication::stopAudioBgm() { audioHost_.stopBgm(); }
+void RuntimeApplication::setAudioPaused(bool paused) { audioHost_.setPaused(paused); }
 
 bool RuntimeApplication::setAudioBusVolume(AudioBus bus, float volume) { return audioHost_.setBusVolume(bus, volume); }
 

@@ -78,6 +78,8 @@ public interface IGameSystem
     void ConfigureAccess(SystemAccessBuilder access) { }
     void OnStart(IGameContext context) { }
     void OnSceneLoaded(IGameContext context, SceneTransitionInfo transition) { }
+    void OnPause(IGameContext context) { }
+    void OnResume(IGameContext context) { }
     void OnTick(IGameContext context, float deltaTime);
     void OnShutdown(IGameContext context) { }
 }
@@ -331,6 +333,20 @@ public sealed class SystemScheduler
         for (int i = 0; i < all.Length; ++i) all[i].OnSceneLoaded(context, transition);
     }
 
+    public void RunPause(IGameContext context)
+    {
+        if (_plan is null) return;
+        IGameSystem[] all = _allOrdered;
+        for (int i = 0; i < all.Length; ++i) all[i].OnPause(context);
+    }
+
+    public void RunResume(IGameContext context)
+    {
+        if (_plan is null) return;
+        IGameSystem[] all = _allOrdered;
+        for (int i = 0; i < all.Length; ++i) all[i].OnResume(context);
+    }
+
     public void RunFixedTick(IGameContext context, float fixedDeltaTime)
     {
         EnsureBuilt();
@@ -478,6 +494,12 @@ public class SystemGameModule : IGameModule
 
     public virtual void OnSceneLoaded(IGameContext context, SceneTransitionInfo transition) =>
         _scheduler.RunSceneLoaded(context, transition);
+
+    public virtual void OnPause(IGameContext context) =>
+        _scheduler.RunPause(context);
+
+    public virtual void OnResume(IGameContext context) =>
+        _scheduler.RunResume(context);
 
     public virtual void OnShutdown(IGameContext context) =>
         _scheduler.RunShutdown(context);

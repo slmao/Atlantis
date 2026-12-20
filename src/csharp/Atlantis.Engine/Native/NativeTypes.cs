@@ -219,3 +219,37 @@ internal struct NativeLifecycleCommand
     public NativeGuid MaterialGuid;
     public uint TailPadding;
 }
+
+// Blittable multi-touch and lifecycle C ABI v1.8 layouts (Spec 0235 R1).
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeTouchPoint
+{
+    public uint StructSize;
+    public int TouchId;
+    public byte Phase;
+    public byte Reserved0;
+    public byte Reserved1;
+    public byte Reserved2;
+    public float X;
+    public float Y;
+    public float Dx;
+    public float Dy;
+    public float Pressure;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativeTouchSnapshot
+{
+    public const int MaxTouches = 10;
+    public uint StructSize;
+    public uint Count;
+    public NativeTouchPoint T0, T1, T2, T3, T4, T5, T6, T7, T8, T9;
+}
+
+[Flags]
+internal enum NativeLifecycleFlags : uint
+{
+    None = 0u,
+    Paused = 1u << 0,
+    SurfaceReady = 1u << 1,
+}

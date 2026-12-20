@@ -111,6 +111,18 @@ TEST_CASE("C11 header conformance and ABI validation errors", "[runtime_capi]") 
   lcCmd.struct_size = sizeof(AtlantisLifecycleCommand);
   CHECK(atlantis_rt_get_entity_states(nullptr, &sampleGuid, &stateFlag, nullptr, 1u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
   CHECK(atlantis_rt_execute_lifecycle_batch(nullptr, &lcCmd, &stateFlag, 1u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+
+  // Spec 0235 R1: v1.8 touch, lifecycle, and Android surface ABI validation errors.
+  AtlantisTouchSnapshot touchSnap{};
+  touchSnap.struct_size = sizeof(AtlantisTouchSnapshot);
+  uint32_t lcFlags = 0u;
+  CHECK(atlantis_rt_poll_touches(nullptr, 1u, &touchSnap) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_inject_touch(nullptr, 1, ATLANTIS_TOUCH_BEGAN, 10.0f, 20.0f, 1.0f) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_get_lifecycle_state(nullptr, &lcFlags) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_notify_lifecycle(nullptr, ATLANTIS_LIFECYCLE_EVENT_PAUSE) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  CHECK(atlantis_rt_android_attach_surface(nullptr, nullptr) == ATLANTIS_RESULT_REFUSED);
+  CHECK(atlantis_rt_android_surface_changed(1280u, 720u) == ATLANTIS_RESULT_REFUSED);
+  CHECK(atlantis_rt_android_detach_surface() == ATLANTIS_RESULT_REFUSED);
 }
 
 TEST_CASE("live Vulkan runtime lifecycle, atomic Transform+WorldMatrix, input, remote, and thread guard",
@@ -896,6 +908,38 @@ TEST_CASE("live Vulkan runtime C ABI v1.5 entity lifecycle, active state, and ge
   CHECK(stateFlags[1] == (ATLANTIS_ENTITY_STATE_EXISTS | ATLANTIS_ENTITY_STATE_ACTIVE));
   CHECK(stateTrs[1].position[0] == Catch::Approx(3.0f).margin(1e-5f));
   CHECK(stateFlags[2] == (ATLANTIS_ENTITY_STATE_EXISTS | ATLANTIS_ENTITY_STATE_ACTIVE));
+
+  // Spec 0235 R1: live C ABI v1.8 multi-touch edge lifecycle and pause/resume flags.
+  uint32_t lcFlags = 0u;
+  REQUIRE(atlantis_rt_get_lifecycle_state(rt, &lcFlags) == ATLANTIS_RESULT_OK);
+  CHECK((lcFlags & ATLANTIS_LIFECYCLE_PAUSED) == 0u);
+  CHECK((lcFlags & ATLANTIS_LIFECYCLE_SURFACE_READY) != 0u);
+
+  REQUIRE(atlantis_rt_inject_touch(rt, 7, ATLANTIS_TOUCH_BEGAN, 100.0f, 200.0f, 0.9f) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_inject_touch(rt, 8, ATLANTIS_TOUCH_BEGAN, 500.0f, 300.0f, 1.0f) == ATLANTIS_RESULT_OK);
+  AtlantisTouchSnapshot tSnap{};
+  tSnap.struct_size = sizeof(AtlantisTouchSnapshot);
+  REQUIRE(atlantis_rt_poll_touches(rt, 1u, &tSnap) == ATLANTIS_RESULT_OK);
+  REQUIRE(tSnap.count == 2u);
+  CHECK(tSnap.touches[0].touch_id == 7);
+  CHECK(tSnap.touches[0].phase == ATLANTIS_TOUCH_BEGAN);
+  REQUIRE(atlantis_rt_inject_touch(rt, 7, ATLANTIS_TOUCH_MOVED, 125.0f, 210.0f, 0.9f) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_inject_touch(rt, 8, ATLANTIS_TOUCH_ENDED, 500.0f, 300.0f, 0.0f) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_poll_touches(rt, 1u, &tSnap) == ATLANTIS_RESULT_OK);
+  REQUIRE(tSnap.count == 2u);
+  CHECK(tSnap.touches[0].phase == ATLANTIS_TOUCH_MOVED);
+  CHECK(tSnap.touches[0].dx == Catch::Approx(25.0f));
+  CHECK(tSnap.touches[1].phase == ATLANTIS_TOUCH_ENDED);
+
+  // Pause clears active touches and sets PAUSED; Resume clears PAUSED.
+  REQUIRE(atlantis_rt_notify_lifecycle(rt, ATLANTIS_LIFECYCLE_EVENT_PAUSE) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_get_lifecycle_state(rt, &lcFlags) == ATLANTIS_RESULT_OK);
+  CHECK((lcFlags & ATLANTIS_LIFECYCLE_PAUSED) != 0u);
+  REQUIRE(atlantis_rt_poll_touches(rt, 1u, &tSnap) == ATLANTIS_RESULT_OK);
+  CHECK(tSnap.count == 0u);
+  REQUIRE(atlantis_rt_notify_lifecycle(rt, ATLANTIS_LIFECYCLE_EVENT_RESUME) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_get_lifecycle_state(rt, &lcFlags) == ATLANTIS_RESULT_OK);
+  CHECK((lcFlags & ATLANTIS_LIFECYCLE_PAUSED) == 0u);
 
   REQUIRE(atlantis_rt_request_close(rt) == ATLANTIS_RESULT_OK);
   REQUIRE(atlantis_rt_shutdown(rt) == ATLANTIS_RESULT_OK);

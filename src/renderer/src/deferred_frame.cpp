@@ -265,6 +265,7 @@ std::string_view SceneRenderPipeline::buildDeferredTargets(DeferredTargets& targ
 
   const auto fullscreen = [&](std::string_view shaderId, std::string_view debugName, bool resolve,
                               std::span<const rhi::SpecializationConstant> spec = {}) -> std::unique_ptr<rhi::Pipeline> {
+    (void)debugName;
     const auto* artifact = shaders_.findArtifact(shaderId);
     if (!artifact) return {};
     const auto vertex = readShaderWords(artifact->vertexSpirv);
@@ -323,6 +324,7 @@ std::uint64_t SceneRenderPipeline::prepareDeferredGi(DeferredGiResources& target
                                                      std::uint64_t room, bool ao, bool isolated) {
   const auto fullscreen = [&](std::string_view shaderId, std::string_view name,
                               std::uint32_t bindings) -> std::unique_ptr<rhi::Pipeline> {
+    (void)name;
     const auto* artifact = shaders_.findArtifact(shaderId);
     if (!artifact) return {};
     const auto vertex = readShaderWords(artifact->vertexSpirv);
@@ -356,6 +358,7 @@ std::uint64_t SceneRenderPipeline::prepareDeferredGi(DeferredGiResources& target
   rhi::AllocationLimit budget{std::min(kDeferredGiBudget, room)};
   const auto create = [&](std::unique_ptr<rhi::HdrColorTarget>& owner, rhi::Extent2D size,
                           std::string_view name) -> std::string_view {
+    (void)name;
     auto result =
         device_->createHdrColorTarget({.extent = size, .debugName = ATL_DEBUG_NAME(name), .allocation = &budget});
     if (result.isErr()) {
@@ -536,13 +539,11 @@ bool SceneRenderPipeline::prepareDeferredLive(SceneRenderView& view, const ViewE
         for (std::size_t index = 0; index < recipes.size(); ++index) {
           auto* material = view.deferredLiveMaterials[index];
           std::uint32_t unused = 0;
-          auto pipeline = buildMaterialVariantPipeline(*material,
-                                                       MaterialVariantRequest{
-                                                           .deferred = true,
-                                                           .deferredPointReceiver = pointReceiver,
-                                                           .preparedDeferredFragment = recipes[index],
-                                                       },
-                                                       unused);
+          MaterialVariantRequest variantReq{};
+          variantReq.deferred = true;
+          variantReq.deferredPointReceiver = pointReceiver;
+          variantReq.preparedDeferredFragment = recipes[index];
+          auto pipeline = buildMaterialVariantPipeline(*material, variantReq, unused);
           if (!pipeline) {
             refusal = "variant-material";
             break;
