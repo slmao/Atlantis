@@ -39,6 +39,7 @@ internal static class UiMcpTests
             await TestStandaloneUiDirMode(hostDll, repoRoot, Check);
             await TestScenarioCScopedAiAuthoringAndPolicy(hostDll, repoRoot, Check);
             await TestM72LiveAuthDescribeOcclusionAndRepair(hostDll, repoRoot, Check);
+            await TestM81WidgetsDescribeCreateAndHandoff(hostDll, Check);
             Console.WriteLine($"UI MCP: {passed} checks passed, 0 failed");
             return 0;
         }
@@ -470,6 +471,96 @@ internal static class UiMcpTests
             JsonElement afterRevoke = await CallJson(client, "ui.commit", """{"document":"m72-doc-a","expectedRevision":3,"requestId":"m72-revoked","operations":[{"op":"setProp","target":"root","property":"opacity","value":0.7}]}""", expectError: true, cts.Token);
             check(!afterRevoke.GetProperty("ok").GetBoolean() && HasDiag(afterRevoke, "AuthorizationRequired"),
                 "M7.2 (72-P0-02): revoking live authorization immediately blocks subsequent MCP writes");
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, true); } catch { }
+        }
+    }
+
+    // Spec 0255 (UI-M8.1): 13-widget ui.describe schema projection, AI independent creation, validation refusal, and human handoff.
+    private static async Task TestM81WidgetsDescribeCreateAndHandoff(string hostDll, Action<bool, string> check)
+    {
+        string tmpDir = Path.Combine(Path.GetTempPath(), $"atlantis_ui_m81_mcp_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            var ports = new UiPortCatalog()
+                .AddData("settings.muted", UiPropKind.Bool)
+                .AddData("settings.volume", UiPropKind.Double)
+                .AddData("inventory.items", UiPropKind.StringList)
+                .AddAction("settings.muteChanged")
+                .AddAction("settings.volumeChanged")
+                .AddAction("inventory.select");
+            var session = new UiAuthoringSession(ports: ports, policy: new UiSessionPolicy(AllowAiDraftWrites: true, AllowAiDiskSave: true));
+            string docPath = Path.Combine(tmpDir, "ai_settings_inv.ui.json");
+            File.WriteAllText(docPath, """{"schema":"atlantis.ui/1","id":"ai-m81","canvas":{"reference":[1280,720],"fit":"contain","respectSafeArea":false},"root":{"id":"root","type":"Panel","props":{"anchor":"stretch"}}}""", new UTF8Encoding(false));
+            session.OpenFile(docPath);
+
+            string sessionFile = Path.Combine(tmpDir, "ui-session.json");
+            using var server = new UiAuthoringServer(session, tmpDir, sessionFile);
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await using McpClient client = await McpClient.CreateAsync(new StdioClientTransport(new StdioClientTransportOptions
+            {
+                Name = "Atlantis UI MCP M8.1",
+                Command = "dotnet",
+                Arguments = [hostDll, "--ui-session", sessionFile],
+            }), cancellationToken: cts.Token);
+
+            // 1. Closed 9-tool surface unchanged; ui.describe projects all 13 widgets and widgetSchemas!
+            var tools = await client.ListToolsAsync(cancellationToken: cts.Token);
+            check(tools.Count == 9, "M8.1: closed 9-tool ui.* MCP surface preserved");
+            JsonElement desc = await CallJson(client, "ui.describe", """{}""", expectError: false, cts.Token);
+            check(desc.GetProperty("widgets").GetArrayLength() == 13 &&
+                  desc.GetProperty("widgetSchemas").TryGetProperty("Grid", out JsonElement gridSchema) &&
+                  gridSchema.GetProperty("events").EnumerateArray().Any(static e => e.GetString() == "select") &&
+                  desc.GetProperty("widgetSchemas").TryGetProperty("InputField", out JsonElement inpSchema) &&
+                  inpSchema.GetProperty("events").EnumerateArray().Any(static e => e.GetString() == "submit"),
+                "M8.1: ui.describe projects all 13 widgets and widgetSchemas from shared catalog");
+
+            // 2. Invalid M8.1 Slider (min > max) refused atomically over MCP.
+            JsonElement badSlider = await CallJson(client, "ui.commit", """{"document":"ai-m81","expectedRevision":1,"requestId":"m81-bad","operations":[{"op":"insert","parent":"root","type":"Slider","ref":"$s","props":{"min":100,"max":10,"value":50}}]}""", expectError: true, cts.Token);
+            check(!badSlider.GetProperty("ok").GetBoolean() && HasDiag(badSlider, "PropertyOutOfRange"),
+                "M8.1: invalid Slider min > max refused over MCP");
+
+            // 3. AI independently authors Toggle + Slider + Dropdown + InputField + 4-column Grid in one tx.
+            const string buildOps = """
+            [
+              {"op":"insert","parent":"root","type":"Toggle","ref":"$t","props":{"anchor":"topLeft","inset":[24,24],"size":[240,36],"label":"Mute"}},
+              {"op":"bind","target":"$t","port":"checked","source":"settings.muted"},
+              {"op":"bindAction","target":"$t","event":"change","action":"settings.muteChanged"},
+              {"op":"insert","parent":"root","type":"Slider","ref":"$s","props":{"anchor":"topLeft","inset":[24,72],"size":[240,32],"min":0,"max":100,"step":5,"value":50}},
+              {"op":"bind","target":"$s","port":"value","source":"settings.volume"},
+              {"op":"insert","parent":"root","type":"Dropdown","ref":"$d","props":{"anchor":"topLeft","inset":[24,116],"size":[240,36],"options":["Low","Med","High"],"selectedIndex":1}},
+              {"op":"insert","parent":"root","type":"InputField","ref":"$i","props":{"anchor":"topLeft","inset":[24,164],"size":[240,36],"placeholder":"Filter..."}},
+              {"op":"insert","parent":"root","type":"Grid","ref":"$g","props":{"anchor":"topLeft","inset":[300,24],"size":[640,480],"columns":4,"cellSize":[140,80],"dataSource":"inventory.items"}},
+              {"op":"bindAction","target":"$g","event":"select","action":"inventory.select"}
+            ]
+            """;
+            JsonElement aiBuild = await CallJson(client, "ui.commit", $$$"""{"document":"ai-m81","expectedRevision":1,"requestId":"m81-build","operations":{{{buildOps}}}}""", expectError: false, cts.Token);
+            check(aiBuild.GetProperty("ok").GetBoolean() && aiBuild.GetProperty("revision").GetUInt64() == 2,
+                "M8.1: AI independently created Toggle/Slider/Dropdown/InputField/Grid via MCP");
+            string gridId = aiBuild.GetProperty("mintedRefs").GetProperty("$g").GetString()!;
+
+            // 4. Human handoff: designer modifies AI-authored Grid columns 4 -> 5, saves, reopens, and runs 1,000-item filter!
+            UiCommitReceipt humanEdit = server.RunExclusive(s => s.Commit(new UiCommitRequest("ai-m81", 2, "human-cols", new[]
+            {
+                new UiOperation { Op = UiOpKind.SetProperty, Target = gridId, Property = "columns", Value = UiPropValue.FromInt(5) },
+            }, UiActorKind.Human, "Human handoff grid columns")));
+            check(humanEdit.Ok && humanEdit.Revision == 3, "M8.1: human handoff edited AI-created Grid cleanly");
+            JsonElement saved = await CallJson(client, "ui.save", """{"document":"ai-m81"}""", expectError: false, cts.Token);
+            check(saved.GetProperty("ok").GetBoolean() && File.Exists(docPath), "M8.1: handoff document saved atomically");
+
+            UiDocument reopened = UiDocumentCodec.Parse(File.ReadAllText(docPath, Encoding.UTF8)).Document!;
+            var data = new UiDataContext();
+            var items = Enumerable.Range(0, 1000).Select(static i => new UiCollectionItem($"k{i}", $"Item {i}")).ToList();
+            data.SetItems("inventory.items", items);
+            using var rt = new UiInstance(reopened, data: data);
+            rt.AttachViewport(1280, 720);
+            rt.UpdateLayout();
+            var vg = rt.GetVirtualCollection(gridId);
+            check(vg is not null && vg.Columns == 5 && vg.ItemCount == 1000 && vg.PoolCapacity < 120,
+                "M8.1: reopened handoff Grid runs 5-column 1,000-item virtualization cleanly");
         }
         finally
         {

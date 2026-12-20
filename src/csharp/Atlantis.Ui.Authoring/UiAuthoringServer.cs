@@ -214,6 +214,33 @@ public sealed class UiAuthoringServer : IDisposable
         w.WriteStartArray();
         foreach (string name in _session.Catalog.Widgets.Keys.OrderBy(k => k, StringComparer.Ordinal)) w.WriteStringValue(name);
         w.WriteEndArray();
+        // Schema projection for every widget so Editor and AI share identical property/event/constraint metadata (Spec 0255 R4).
+        w.WritePropertyName("widgetSchemas");
+        w.WriteStartObject();
+        foreach (string name in _session.Catalog.Widgets.Keys.OrderBy(k => k, StringComparer.Ordinal))
+        {
+            UiWidgetSchema ws = _session.Catalog.Widgets[name];
+            w.WritePropertyName(name);
+            w.WriteStartObject();
+            w.WriteBoolean("allowsChildren", ws.AllowsChildren);
+            w.WritePropertyName("properties");
+            w.WriteStartArray();
+            foreach (string pn in ws.Properties.Keys.OrderBy(k => k, StringComparer.Ordinal)) w.WriteStringValue(pn);
+            w.WriteEndArray();
+            w.WritePropertyName("events");
+            w.WriteStartArray();
+            foreach (string ev in ws.Events.OrderBy(k => k, StringComparer.Ordinal)) w.WriteStringValue(ev);
+            w.WriteEndArray();
+            if (ws.ChildControlledProps.Count > 0)
+            {
+                w.WritePropertyName("childControlledProps");
+                w.WriteStartArray();
+                foreach (string cp in ws.ChildControlledProps.OrderBy(k => k, StringComparer.Ordinal)) w.WriteStringValue(cp);
+                w.WriteEndArray();
+            }
+            w.WriteEndObject();
+        }
+        w.WriteEndObject();
         w.WritePropertyName("components");
         w.WriteStartArray();
         foreach (string name in _session.Catalog.Components.Keys.OrderBy(k => k, StringComparer.Ordinal)) w.WriteStringValue(name);

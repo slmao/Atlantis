@@ -17,7 +17,11 @@ namespace Atlantis.Editor.UiEditor;
 // Left studio dock hosting 2-column color-coded widget palette, project components, and searchable rich hierarchy (Spec 0250 R4).
 public sealed class UiHierarchyPalettePanel : Border
 {
-    private static readonly string[] PaletteTypes = { "Panel", "Stack", "Text", "Button", "Image", "ProgressBar", "ScrollView" };
+    private static readonly string[] PaletteTypes =
+    {
+        "Panel", "Stack", "Text", "Button", "Image", "ProgressBar", "ScrollView",
+        "Toggle", "Slider", "Dropdown", "InputField", "List", "Grid",
+    };
 
     private readonly UiEditorWorkspaceModel _workspace;
     private readonly TextBlock _catalogBadge = new() { FontSize = 10, FontFamily = UiEditorTheme.MonoFont, VerticalAlignment = VerticalAlignment.Center };

@@ -7,6 +7,7 @@ public enum UiBindingSemantic : byte
     Text = 0,
     Numeric = 1,
     Bool = 2,
+    Collection = 3,
 }
 
 public enum UiBindingApplyMode : byte
@@ -17,9 +18,13 @@ public enum UiBindingApplyMode : byte
     Disabled = 3,
     ControllerPage = 4,
     Opacity = 5,
+    BoolValue = 6,
+    IntValue = 7,
+    CollectionItems = 8,
+    SelectedKey = 9,
 }
 
-// Single source of truth for runtime-supported bindable widget properties shared by validation and evaluation (Spec 0252 R6).
+// Single source of truth for runtime-supported bindable widget properties shared by validation and evaluation (Spec 0252 R6, Spec 0255 R1).
 public static class UiBindableProperties
 {
     public static bool TryResolve(
@@ -62,6 +67,28 @@ public static class UiBindableProperties
             case "ProgressBar":
                 if (prop is "value" or "passed" or "total") { semantic = UiBindingSemantic.Numeric; applyMode = UiBindingApplyMode.ProgressValue; return true; }
                 break;
+            case "Toggle":
+                if (prop == "checked") { semantic = UiBindingSemantic.Bool; applyMode = UiBindingApplyMode.BoolValue; return true; }
+                if (prop is "label" or "text") { semantic = UiBindingSemantic.Text; applyMode = UiBindingApplyMode.Text; return true; }
+                if (prop == "disabled") { semantic = UiBindingSemantic.Bool; applyMode = UiBindingApplyMode.Disabled; return true; }
+                break;
+            case "Slider":
+                if (prop == "value") { semantic = UiBindingSemantic.Numeric; applyMode = UiBindingApplyMode.ProgressValue; return true; }
+                if (prop == "disabled") { semantic = UiBindingSemantic.Bool; applyMode = UiBindingApplyMode.Disabled; return true; }
+                break;
+            case "Dropdown":
+                if (prop == "selectedIndex") { semantic = UiBindingSemantic.Numeric; applyMode = UiBindingApplyMode.IntValue; return true; }
+                if (prop == "disabled") { semantic = UiBindingSemantic.Bool; applyMode = UiBindingApplyMode.Disabled; return true; }
+                break;
+            case "InputField":
+                if (prop == "text") { semantic = UiBindingSemantic.Text; applyMode = UiBindingApplyMode.Text; return true; }
+                if (prop == "disabled") { semantic = UiBindingSemantic.Bool; applyMode = UiBindingApplyMode.Disabled; return true; }
+                break;
+            case "List":
+            case "Grid":
+                if (prop is "items" or "dataSource") { semantic = UiBindingSemantic.Collection; applyMode = UiBindingApplyMode.CollectionItems; return true; }
+                if (prop == "selectedKey") { semantic = UiBindingSemantic.Text; applyMode = UiBindingApplyMode.SelectedKey; return true; }
+                break;
         }
 
         semantic = UiBindingSemantic.Text;
@@ -74,6 +101,7 @@ public static class UiBindableProperties
         UiBindingSemantic.Numeric => sourceKind is UiPropKind.Int or UiPropKind.Double,
         UiBindingSemantic.Bool => sourceKind is UiPropKind.Bool,
         UiBindingSemantic.Text => sourceKind is UiPropKind.String or UiPropKind.Int or UiPropKind.Double or UiPropKind.Bool,
+        UiBindingSemantic.Collection => sourceKind is UiPropKind.StringList or UiPropKind.String,
         _ => false,
     };
 }

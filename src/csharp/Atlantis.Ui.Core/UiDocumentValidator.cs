@@ -10,7 +10,7 @@ namespace Atlantis.Ui.Core;
 public static class UiDocumentValidator
 {
     private static readonly HashSet<string> KnownEvents = new(StringComparer.Ordinal)
-        { "click", "hover", "focus", "blur", "submit", "change" };
+        { "click", "hover", "focus", "blur", "submit", "change", "select" };
 
     public static IReadOnlyList<UiDiagnostic> Validate(
         UiDocument document,
@@ -145,6 +145,7 @@ public static class UiDocumentValidator
         }
         else if (!string.IsNullOrEmpty(node.Type))
         {
+            ValidateWidgetConstraints(node, widgets, projectCatalog, ports, diags);
             foreach (var b in node.Bindings)
                 ValidateBindingPortAndType(node.Id, null, node.Type, b.Key, b.Value, projectCatalog, ports, diags);
             foreach (var ev in node.Events)
@@ -190,6 +191,48 @@ public static class UiDocumentValidator
 
         foreach (UiNode child in node.Children)
             ValidateExpandedTreeRecursive(child, node, widgets, projectCatalog, ports, diags);
+    }
+
+    // Validates cross-property and template/dataSource constraints for M8.1 inventory & settings controls (Spec 0255 R1).
+    private static void ValidateWidgetConstraints(
+        UiNode node, UiWidgetCatalog widgets, UiProjectCatalog? projectCatalog, UiPortCatalog? ports, List<UiDiagnostic> diags)
+    {
+        if (node.Type == "Slider")
+        {
+            double min = node.Props.TryGetValue("min", out UiPropValue? mn) && mn.Kind is UiPropKind.Double or UiPropKind.Int ? mn.AsDouble() : 0.0;
+            double max = node.Props.TryGetValue("max", out UiPropValue? mx) && mx.Kind is UiPropKind.Double or UiPropKind.Int ? mx.AsDouble() : 1.0;
+            if (min > max)
+                diags.Add(UiDiagnostic.Error(UiErrorCode.PropertyOutOfRange, $"Slider '{node.Id}' min ({min}) must be <= max ({max}).", nodeId: node.Id, property: "min"));
+        }
+        else if (node.Type == "Dropdown")
+        {
+            int optCount = node.Props.TryGetValue("options", out UiPropValue? op) && op.Kind == UiPropKind.StringList ? op.AsStringList().Count : 0;
+            if (node.Props.TryGetValue("selectedIndex", out UiPropValue? si) && si.Kind is UiPropKind.Int or UiPropKind.Double)
+            {
+                int idx = (int)si.AsDouble();
+                if (idx < 0 || (optCount > 0 && idx >= optCount))
+                    diags.Add(UiDiagnostic.Warning(UiErrorCode.PropertyOutOfRange, $"Dropdown '{node.Id}' selectedIndex ({idx}) is outside options range [0, {Math.Max(0, optCount - 1)}].", nodeId: node.Id, property: "selectedIndex"));
+            }
+        }
+        else if (node.Type is "List" or "Grid")
+        {
+            if (node.Props.TryGetValue("itemTemplate", out UiPropValue? tpl) && tpl.Kind == UiPropKind.String && !string.IsNullOrWhiteSpace(tpl.AsString()))
+            {
+                string t = tpl.AsString().Trim();
+                bool ok = widgets.TryGetWidget(t, out _) || widgets.TryGetComponent(t, out _) ||
+                          (projectCatalog is not null && projectCatalog.Components.TryGet(t, out _));
+                if (!ok)
+                    diags.Add(UiDiagnostic.Error(UiErrorCode.MissingComponent, $"{node.Type} '{node.Id}' references unknown itemTemplate '{t}'.", nodeId: node.Id, property: "itemTemplate"));
+            }
+            if (node.Props.TryGetValue("dataSource", out UiPropValue? ds) && ds.Kind == UiPropKind.String && !string.IsNullOrWhiteSpace(ds.AsString()))
+            {
+                string src = ds.AsString().Trim();
+                if (ports is not null && !ports.DataPorts.ContainsKey(src))
+                    diags.Add(UiDiagnostic.Error(UiErrorCode.UnknownPort, $"{node.Type} '{node.Id}' dataSource '{src}' is not declared in port catalog.", nodeId: node.Id, property: "dataSource"));
+                else
+                    ValidateBindingPortAndType(node.Id, null, node.Type, "items", src, projectCatalog, ports, diags);
+            }
+        }
     }
 
     private static void ValidateBindingPortAndType(

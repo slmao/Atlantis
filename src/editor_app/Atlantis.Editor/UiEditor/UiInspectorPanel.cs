@@ -26,14 +26,17 @@ public sealed class UiInspectorPanel : Border
 
     private static readonly HashSet<string> LayoutProps = new(StringComparer.Ordinal)
     {
-        "anchor", "inset", "size", "direction", "gap", "padding", "align", "justify", "clipContent", "visible", "opacity", "zIndex",
+        "anchor", "inset", "size", "direction", "gap", "columnGap", "rowGap", "columns", "cellSize", "itemHeight",
+        "padding", "align", "justify", "clipContent", "visible", "opacity", "zIndex",
     };
 
     private static readonly HashSet<string> AppearanceProps = new(StringComparer.Ordinal)
     {
-        "text", "label", "labelKey", "textKey", "fontSize", "font", "wrap", "textAlign",
-        "color", "textColor", "backgroundColor", "borderColor", "borderWidth", "cornerRadius",
-        "fillColor", "trackColor", "value", "source", "sliceMargins",
+        "text", "label", "labelKey", "textKey", "placeholder", "placeholderKey", "fontSize", "font", "wrap", "textAlign",
+        "color", "textColor", "placeholderColor", "caretColor", "backgroundColor", "popupBackgroundColor",
+        "borderColor", "borderWidth", "cornerRadius", "onColor", "offColor", "knobColor", "thumbColor",
+        "fillColor", "trackColor", "checked", "value", "min", "max", "step", "options", "selectedIndex",
+        "maxLength", "readOnly", "disabled", "itemTemplate", "dataSource", "selectedKey", "source", "sliceMargins",
     };
 
     private readonly UiEditorWorkspaceModel _workspace;
@@ -546,6 +549,7 @@ public sealed class UiInspectorPanel : Border
         UiPropKind.String => v.AsString(),
         UiPropKind.Vec2 => $"{v.AsVec2()[0].ToString("G", CultureInfo.InvariantCulture)}, {v.AsVec2()[1].ToString("G", CultureInfo.InvariantCulture)}",
         UiPropKind.Vec4 => $"{v.AsVec4()[0].ToString("G", CultureInfo.InvariantCulture)}, {v.AsVec4()[1].ToString("G", CultureInfo.InvariantCulture)}, {v.AsVec4()[2].ToString("G", CultureInfo.InvariantCulture)}, {v.AsVec4()[3].ToString("G", CultureInfo.InvariantCulture)}",
+        UiPropKind.StringList => string.Join(", ", v.AsStringList()),
         _ => v.ToString() ?? "",
     };
 
@@ -593,6 +597,12 @@ public sealed class UiInspectorPanel : Border
                     return true;
                 }
                 return false;
+            }
+            case UiPropKind.StringList:
+            {
+                string[] items = raw.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+                result = UiPropValue.FromStringList(items);
+                return true;
             }
             default:
                 return false;

@@ -67,10 +67,12 @@ public sealed class UiEditorWindow : Window
 
     public UiEditorWindow(
         UiEditorWorkspaceModel workspace,
-        Action<UiEditorWorkspaceModel>? onTogglePlaytest = null)
+        Action<UiEditorWorkspaceModel>? onTogglePlaytest = null,
+        bool suppressClosePrompt = false)
     {
         _workspace = workspace;
         _onTogglePlaytest = onTogglePlaytest;
+        _allowCloseWithoutPrompt = suppressClosePrompt;
 
         Title = "Atlantis UI Editor";
         Width = 1380;

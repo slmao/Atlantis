@@ -9,7 +9,7 @@ namespace Atlantis.Ui.Core.Bindings;
 // Compiled zero-allocation-steady-state binding evaluator bridging UiDataContext to UiRuntimeNode overrides.
 public sealed class UiBindingEvaluator
 {
-    private enum BindingTargetKind : byte { Text, Number, Opacity, Visible, VisibleNot, Disabled, DisabledNot, ControllerPage }
+    private enum BindingTargetKind : byte { Text, Number, Opacity, Visible, VisibleNot, Disabled, DisabledNot, ControllerPage, BoolValue, BoolValueNot, IntValue, CollectionItems, SelectedKey }
 
     private struct CompiledBinding
     {
@@ -25,7 +25,7 @@ public sealed class UiBindingEvaluator
     }
 
     private readonly List<CompiledBinding> _bindings = new();
-    private readonly List<(UiRuntimeNode Node, string TextKey)> _staticLocalized = new();
+    private readonly List<(UiRuntimeNode Node, string TextKey, bool IsPlaceholder)> _staticLocalized = new();
     private readonly UiProjectCatalog? _catalog;
     private string _locale;
 
@@ -53,9 +53,18 @@ public sealed class UiBindingEvaluator
         if (_catalog is null) return;
         for (int i = 0; i < _staticLocalized.Count; ++i)
         {
-            var (node, key) = _staticLocalized[i];
+            var (node, key, isPlaceholder) = _staticLocalized[i];
             string? resolved = _catalog.ResolveLocalizedText(_locale, key);
-            if (resolved is not null && !string.Equals(node.RuntimeTextOverride, resolved, StringComparison.Ordinal))
+            if (resolved is null) continue;
+            if (isPlaceholder)
+            {
+                if (!string.Equals(node.RuntimePlaceholderOverride, resolved, StringComparison.Ordinal))
+                {
+                    node.RuntimePlaceholderOverride = resolved;
+                    layoutDirty = true;
+                }
+            }
+            else if (!string.Equals(node.RuntimeTextOverride, resolved, StringComparison.Ordinal))
             {
                 node.RuntimeTextOverride = resolved;
                 layoutDirty = true;
@@ -136,6 +145,48 @@ public sealed class UiBindingEvaluator
                         controllers.TrySetPage(b.ControllerName, page, findNode, out bool lc, out bool vc);
                         if (lc) layoutDirty = true;
                         if (vc) visualDirty = true;
+                    }
+                    break;
+                }
+                case BindingTargetKind.BoolValue or BindingTargetKind.BoolValueNot:
+                {
+                    bool raw = hasVal && data.GetBool(b.PortId);
+                    bool val = b.TargetKind == BindingTargetKind.BoolValue ? raw : !raw;
+                    if (b.Node.RuntimeBoolOverride != val)
+                    {
+                        b.Node.RuntimeBoolOverride = val;
+                        visualDirty = true;
+                    }
+                    break;
+                }
+                case BindingTargetKind.IntValue:
+                {
+                    int iv = hasVal ? (int)data.GetInt(b.PortId) : 0;
+                    if (b.Node.RuntimeIntOverride != iv)
+                    {
+                        b.Node.RuntimeIntOverride = iv;
+                        layoutDirty = true;
+                        visualDirty = true;
+                    }
+                    break;
+                }
+                case BindingTargetKind.CollectionItems:
+                {
+                    IReadOnlyList<UiCollectionItem> items = hasVal ? data.GetItems(b.PortId) : Array.Empty<UiCollectionItem>();
+                    b.Node.RuntimeItemsOverride = items;
+                    b.Node.OnCollectionItemsChanged?.Invoke(items);
+                    layoutDirty = true;
+                    visualDirty = true;
+                    break;
+                }
+                case BindingTargetKind.SelectedKey:
+                {
+                    string key = hasVal ? data.GetString(b.PortId) : string.Empty;
+                    if (!string.Equals(b.Node.SelectedItemKey, key, StringComparison.Ordinal))
+                    {
+                        b.Node.SelectedItemKey = key;
+                        b.Node.OnSelectedKeyChanged?.Invoke(key);
+                        visualDirty = true;
                     }
                     break;
                 }
@@ -231,6 +282,18 @@ public sealed class UiBindingEvaluator
                 case UiBindingApplyMode.Opacity:
                     targetKind = BindingTargetKind.Opacity;
                     break;
+                case UiBindingApplyMode.BoolValue:
+                    targetKind = negate ? BindingTargetKind.BoolValueNot : BindingTargetKind.BoolValue;
+                    break;
+                case UiBindingApplyMode.IntValue:
+                    targetKind = BindingTargetKind.IntValue;
+                    break;
+                case UiBindingApplyMode.CollectionItems:
+                    targetKind = BindingTargetKind.CollectionItems;
+                    break;
+                case UiBindingApplyMode.SelectedKey:
+                    targetKind = BindingTargetKind.SelectedKey;
+                    break;
                 default:
                     targetKind = BindingTargetKind.Text;
                     hasTextBinding = true;
@@ -249,20 +312,36 @@ public sealed class UiBindingEvaluator
             });
         }
 
+        // Auto-wire List/Grid dataSource prop to a collection port when not already explicitly bound via bindings["items"] (Spec 0255 R2).
+        if (node.Source.Type is "List" or "Grid" &&
+            !node.Source.Bindings.ContainsKey("items") &&
+            !node.Source.Bindings.ContainsKey("dataSource") &&
+            node.Source.Props.TryGetValue("dataSource", out UiPropValue? dsProp) &&
+            dsProp.Kind == UiPropKind.String &&
+            !string.IsNullOrWhiteSpace(dsProp.AsString()))
+        {
+            UiPortId dsPid = data.RegisterPort(dsProp.AsString().Trim(), UiPropKind.StringList);
+            _bindings.Add(new CompiledBinding { Node = node, TargetKind = BindingTargetKind.CollectionItems, PortId = dsPid });
+        }
+
         // Static textKey/labelKey translation stays active whenever no text-producing binding owns the node text (Spec 0254 R6).
         if (!hasTextBinding)
         {
             if (node.Source.Props.TryGetValue("textKey", out UiPropValue? tk) && tk.Kind == UiPropKind.String && !string.IsNullOrEmpty(tk.AsString()))
-                _staticLocalized.Add((node, tk.AsString()));
+                _staticLocalized.Add((node, tk.AsString(), false));
             else if (node.Source.Props.TryGetValue("labelKey", out UiPropValue? lk) && lk.Kind == UiPropKind.String && !string.IsNullOrEmpty(lk.AsString()))
-                _staticLocalized.Add((node, lk.AsString()));
+                _staticLocalized.Add((node, lk.AsString(), false));
         }
+        if (node.Source.Props.TryGetValue("placeholderKey", out UiPropValue? pk) && pk.Kind == UiPropKind.String && !string.IsNullOrEmpty(pk.AsString()))
+            _staticLocalized.Add((node, pk.AsString(), true));
 
         foreach (UiRuntimeNode child in node.Children) CompileRecursive(child, data, diagnostics);
     }
 
     private static UiPropKind InferKind(string targetPort, string? widgetType) =>
-        targetPort is "visibleWhen" or "visible" or "disabled" ? UiPropKind.Bool :
-        targetPort == "opacity" || (targetPort is "value" or "seconds" && widgetType == "ProgressBar") ? UiPropKind.Double :
+        targetPort is "visibleWhen" or "visible" or "disabled" or "checked" ? UiPropKind.Bool :
+        targetPort == "selectedIndex" ? UiPropKind.Int :
+        targetPort is "items" or "dataSource" ? UiPropKind.StringList :
+        targetPort == "opacity" || (targetPort is "value" or "seconds" && widgetType is "ProgressBar" or "Slider") ? UiPropKind.Double :
         UiPropKind.String;
 }

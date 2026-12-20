@@ -2,7 +2,7 @@ using System;
 
 namespace Atlantis.Ui.Core.Runtime;
 
-public readonly record struct UiActionEvent(ulong Sequence, string ActionId, string SourceNodeId, ulong FrameIndex, string? ItemKey = null);
+public readonly record struct UiActionEvent(ulong Sequence, string ActionId, string SourceNodeId, ulong FrameIndex, string? ItemKey = null, string? Value = null);
 
 // Bounded zero-allocation FIFO queue bridging UI interaction events to deterministic FixedTick consumption.
 public sealed class UiActionQueue
@@ -19,7 +19,7 @@ public sealed class UiActionQueue
 
     public int Count => _count;
 
-    public bool Enqueue(string actionId, string sourceNodeId, ulong frameIndex, string? itemKey = null)
+    public bool Enqueue(string actionId, string sourceNodeId, ulong frameIndex, string? itemKey = null, string? value = null)
     {
         if (string.IsNullOrEmpty(actionId)) return false;
         if (_count >= _ring.Length)
@@ -28,7 +28,7 @@ public sealed class UiActionQueue
             _count--;
         }
         int tail = (_head + _count) % _ring.Length;
-        _ring[tail] = new UiActionEvent(_nextSeq++, actionId, sourceNodeId, frameIndex, itemKey);
+        _ring[tail] = new UiActionEvent(_nextSeq++, actionId, sourceNodeId, frameIndex, itemKey, value);
         _count++;
         return true;
     }

@@ -112,6 +112,12 @@ internal static class UiEditorTheme
             "Image" => ImageDot,
             "ProgressBar" => ProgressDot,
             "ScrollView" => ScrollDot,
+            "Toggle" => Success,
+            "Slider" => Cyan,
+            "Dropdown" => Warning,
+            "InputField" => PrimaryBorder,
+            "List" => StackDot,
+            "Grid" => ComponentAccent,
             _ => AccentLight,
         };
     }

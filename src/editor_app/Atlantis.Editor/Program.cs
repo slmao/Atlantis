@@ -460,7 +460,7 @@ public sealed class UiEditorApplication : Application
 
             if (_listen) workspace.StartLoopbackServer(_projectRoot, _sessionPath);
 
-            var win = new UiEditorWindow(workspace);
+            var win = new UiEditorWindow(workspace, suppressClosePrompt: _smoke);
             win.Closed += (_, _) => workspace.Dispose();
             desktop.MainWindow = win;
 

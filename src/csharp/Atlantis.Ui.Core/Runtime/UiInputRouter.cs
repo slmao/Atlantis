@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using Atlantis.Ui.Core.Layout;
 
 namespace Atlantis.Ui.Core.Runtime;
@@ -31,7 +32,11 @@ public readonly record struct UiInputSnapshot(
     bool WindowFocused,
     UiNavKeys Nav = default,
     ReadOnlyMemory<UiTouchSample> Touches = default,
-    float WheelDeltaY = 0f);
+    float WheelDeltaY = 0f,
+    string? TextInput = null,
+    bool BackspacePressed = false,
+    string? ImePreedit = null,
+    string? ImeCommit = null);
 
 public readonly record struct UiInputResult(
     bool ConsumedPointer,
@@ -63,6 +68,7 @@ public sealed class UiInputRouter
     private string? _pressedItemKey;
     private int _pressedVirtualIndex = -1;
     private UiRuntimeNode? _focused;
+    private UiRuntimeNode? _openDropdown;
     private bool _prevLeftDown;
 
     public string? FocusedNodeId => _focused?.Id;
@@ -101,6 +107,7 @@ public sealed class UiInputRouter
     {
         if (_hovered is not null) { _hovered.IsHovered = false; _hovered = null; }
         if (_pressed is not null) { _pressed.IsPressed = false; _pressed = null; }
+        if (_openDropdown is not null) { _openDropdown.IsDropdownOpen = false; _openDropdown = null; }
         _pressedItemKey = null;
         _pressedVirtualIndex = -1;
         for (int i = 0; i < _touchCaptures.Length; ++i)
@@ -141,6 +148,7 @@ public sealed class UiInputRouter
         node.IsPressed = false;
         if (ReferenceEquals(_hovered, node)) _hovered = null;
         if (ReferenceEquals(_pressed, node)) { _pressed = null; _pressedItemKey = null; _pressedVirtualIndex = -1; }
+        if (ReferenceEquals(_openDropdown, node)) { _openDropdown.IsDropdownOpen = false; _openDropdown = null; }
         for (int i = 0; i < _touchCaptures.Length; ++i)
             if (ReferenceEquals(_touchCaptures[i].Node, node)) _touchCaptures[i] = default;
         if (ReferenceEquals(_focused, node))
@@ -209,13 +217,27 @@ public sealed class UiInputRouter
         bool consumedKeyboard = false;
         string? hitId = null;
 
-        // Multi-touch per-touchId capture and ScrollView touch-drag routing.
+        // Validate active open Dropdown reference.
+        if (_openDropdown is not null && (!_openDropdown.IsDropdownOpen || !_openDropdown.IsVisible || _openDropdown.IsDisabled || !_paintOrder.Contains(_openDropdown)))
+        {
+            _openDropdown.IsDropdownOpen = false;
+            _openDropdown = null;
+        }
+
+        // Multi-touch per-touchId capture and ScrollView/List/Grid touch-drag routing.
         ReadOnlySpan<UiTouchSample> touches = input.Touches.Span;
         for (int ti = 0; ti < touches.Length; ++ti)
         {
             UiTouchSample t = touches[ti];
             if (t.Phase == UiTouchPhase.Began)
             {
+                if (_openDropdown is not null && TryHandleDropdownPopupClick(_openDropdown, transform, t.X, t.Y, actions, frameIndex, ref visualChanged, out bool closedOutside))
+                {
+                    hitId ??= _openDropdown?.Id;
+                    consumedPointer = true;
+                    if (!closedOutside) continue;
+                }
+
                 UiRuntimeNode? scrollHost = FindScrollViewAt(transform, t.X, t.Y);
                 if (scrollHost is not null)
                     SetTouchScroll(t.Id, scrollHost, t.Y);
@@ -227,13 +249,21 @@ public sealed class UiInputRouter
                     SetTouchCapture(t.Id, target);
                     target.IsPressed = true;
                     if (target.IsFocusable) SetFocus(target);
+                    if (string.Equals(target.Source.Type, "Slider", StringComparison.Ordinal))
+                        UpdateSliderFromPointer(target, t.X, actions, frameIndex, ref visualChanged);
                     consumedPointer = true;
                     visualChanged = true;
                 }
             }
             else if (t.Phase == UiTouchPhase.Moved)
             {
-                if (TryUpdateTouchScroll(t.Id, t.Y, transform, out bool scrolled))
+                UiRuntimeNode? touchCap = GetTouchCaptureNode(t.Id);
+                if (touchCap is not null && string.Equals(touchCap.Source.Type, "Slider", StringComparison.Ordinal))
+                {
+                    UpdateSliderFromPointer(touchCap, t.X, actions, frameIndex, ref visualChanged);
+                    consumedPointer = true;
+                }
+                else if (TryUpdateTouchScroll(t.Id, t.Y, transform, out bool scrolled))
                 {
                     if (scrolled)
                     {
@@ -260,11 +290,12 @@ public sealed class UiInputRouter
                     UiRuntimeNode? releaseHit = HitTest(transform, t.X, t.Y);
                     string? currentKey = captured.RuntimeItemKey ?? captured.Source.ItemKey;
                     if (!didScroll && ReferenceEquals(releaseHit, captured) &&
+                        !string.Equals(captured.Source.Type, "Slider", StringComparison.Ordinal) &&
                         string.Equals(currentKey, capturedKey, StringComparison.Ordinal) &&
                         captured.BoundVirtualIndex == capturedVirt)
                     {
                         hitId ??= captured.Id;
-                        DispatchBubbleClick(captured, actions, frameIndex);
+                        ActivateControl(captured, actions, frameIndex, ref visualChanged);
                     }
                 }
                 else if (didScroll)
@@ -289,10 +320,34 @@ public sealed class UiInputRouter
         }
 
         // Mouse pointer routing (strictly ignored outside active content rect).
-        UiRuntimeNode? hit = HitTest(transform, input.PointerX, input.PointerY);
+        bool justPressed = input.LeftDown && !_prevLeftDown;
+        bool justReleased = !input.LeftDown && _prevLeftDown;
+        _prevLeftDown = input.LeftDown;
+
+        // Open Dropdown overlay gets top-most mouse hover/click priority (ADR 0293 D4).
+        bool handledByDropdown = false;
+        if (_openDropdown is not null)
+        {
+            if (TryHitDropdownOption(_openDropdown, transform, input.PointerX, input.PointerY, out int hoverOpt))
+            {
+                if (_openDropdown.DropdownHighlightIndex != hoverOpt)
+                {
+                    _openDropdown.DropdownHighlightIndex = hoverOpt;
+                    visualChanged = true;
+                }
+                hitId ??= _openDropdown.Id;
+            }
+            if (justPressed && TryHandleDropdownPopupClick(_openDropdown, transform, input.PointerX, input.PointerY, actions, frameIndex, ref visualChanged, out bool closedOutside))
+            {
+                consumedPointer = true;
+                handledByDropdown = !closedOutside;
+            }
+        }
+
+        UiRuntimeNode? hit = handledByDropdown ? null : HitTest(transform, input.PointerX, input.PointerY);
         if (hit is not null) hitId ??= hit.Id;
 
-        if (MathF.Abs(input.WheelDeltaY) > 1e-4f && transform.TryScreenToCanvas(input.PointerX, input.PointerY, out _, out _))
+        if (!handledByDropdown && MathF.Abs(input.WheelDeltaY) > 1e-4f && transform.TryScreenToCanvas(input.PointerX, input.PointerY, out _, out _))
         {
             UiRuntimeNode? cand = FindScrollViewAt(transform, input.PointerX, input.PointerY);
             if (cand is not null)
@@ -311,19 +366,22 @@ public sealed class UiInputRouter
             visualChanged = true;
         }
 
-        bool justPressed = input.LeftDown && !_prevLeftDown;
-        bool justReleased = !input.LeftDown && _prevLeftDown;
-        _prevLeftDown = input.LeftDown;
-
-        if (justPressed && hit is not null)
+        if (!handledByDropdown && justPressed && hit is not null)
         {
             _pressed = hit;
             _pressedItemKey = hit.RuntimeItemKey ?? hit.Source.ItemKey;
             _pressedVirtualIndex = hit.BoundVirtualIndex;
             _pressed.IsPressed = true;
             if (hit.IsFocusable) SetFocus(hit);
+            if (string.Equals(hit.Source.Type, "Slider", StringComparison.Ordinal))
+                UpdateSliderFromPointer(hit, input.PointerX, actions, frameIndex, ref visualChanged);
             consumedPointer = true;
             visualChanged = true;
+        }
+        else if (!handledByDropdown && input.LeftDown && _pressed is not null && string.Equals(_pressed.Source.Type, "Slider", StringComparison.Ordinal))
+        {
+            UpdateSliderFromPointer(_pressed, input.PointerX, actions, frameIndex, ref visualChanged);
+            consumedPointer = true;
         }
         else if (justReleased && _pressed is not null)
         {
@@ -338,42 +396,83 @@ public sealed class UiInputRouter
             visualChanged = true;
             string? currentKey = prev.RuntimeItemKey ?? prev.Source.ItemKey;
             if (ReferenceEquals(hit, prev) &&
+                !string.Equals(prev.Source.Type, "Slider", StringComparison.Ordinal) &&
                 string.Equals(currentKey, prevKey, StringComparison.Ordinal) &&
                 prev.BoundVirtualIndex == prevVirt)
-                DispatchBubbleClick(prev, actions, frameIndex);
+                ActivateControl(prev, actions, frameIndex, ref visualChanged);
         }
         else if (hit is not null && input.LeftDown)
         {
             consumedPointer = true;
         }
 
-        // Keyboard / gamepad directional focus navigation & cancel/submit.
+        // Focused InputField text & Chinese IME routing (Spec 0255 R3 / ADR 0293 D3).
         UiNavKeys nav = input.Nav;
-        if (_focusOrder.Count > 0)
+        bool focusedIsInput = _focused is { IsVisible: true, IsDisabled: false } && string.Equals(_focused.Source.Type, "InputField", StringComparison.Ordinal);
+        bool focusedIsSlider = _focused is { IsVisible: true, IsDisabled: false } && string.Equals(_focused.Source.Type, "Slider", StringComparison.Ordinal);
+        bool inputConsumedSubmit = false;
+        if (focusedIsInput)
+        {
+            HandleInputFieldTextAndIme(_focused!, in input, actions, frameIndex, ref consumedKeyboard, ref visualChanged, out inputConsumedSubmit);
+        }
+
+        // Open Dropdown keyboard navigation/commit/cancel.
+        if (_openDropdown is not null)
+        {
+            IReadOnlyList<string> opts = _openDropdown.GetEffectiveOptions();
+            if (nav.CancelPressed)
+            {
+                _openDropdown.IsDropdownOpen = false;
+                _openDropdown = null;
+                consumedKeyboard = true;
+                visualChanged = true;
+            }
+            else if (opts.Count > 0 && (nav.DownPressed || nav.UpPressed))
+            {
+                int cur = _openDropdown.DropdownHighlightIndex >= 0 ? _openDropdown.DropdownHighlightIndex : Math.Max(0, _openDropdown.GetEffectiveSelectedIndex());
+                _openDropdown.DropdownHighlightIndex = nav.DownPressed ? (cur + 1) % opts.Count : (cur - 1 + opts.Count) % opts.Count;
+                consumedKeyboard = true;
+                visualChanged = true;
+            }
+            else if (nav.SubmitPressed && opts.Count > 0)
+            {
+                int pick = Math.Clamp(_openDropdown.DropdownHighlightIndex >= 0 ? _openDropdown.DropdownHighlightIndex : _openDropdown.GetEffectiveSelectedIndex(), 0, opts.Count - 1);
+                CommitDropdownSelection(_openDropdown, pick, actions, frameIndex, ref visualChanged);
+                consumedKeyboard = true;
+            }
+        }
+        else if (focusedIsSlider && (nav.LeftPressed || nav.RightPressed))
+        {
+            StepSlider(_focused!, nav.RightPressed ? 1 : -1, actions, frameIndex, ref visualChanged);
+            consumedKeyboard = true;
+        }
+        else if (_focusOrder.Count > 0)
         {
             int curIdx = _focused is not null ? _focusOrder.IndexOf(_focused) : -1;
-            if (nav.DownPressed || nav.RightPressed || nav.TabPressed)
+            bool moveNext = nav.TabPressed || nav.DownPressed || (!focusedIsInput && nav.RightPressed);
+            bool movePrev = nav.UpPressed || (!focusedIsInput && nav.LeftPressed);
+            if (moveNext)
             {
                 SetFocus(_focusOrder[(curIdx + 1 + _focusOrder.Count) % _focusOrder.Count]);
                 consumedKeyboard = true;
                 visualChanged = true;
             }
-            else if (nav.UpPressed || nav.LeftPressed)
+            else if (movePrev)
             {
                 int next = curIdx <= 0 ? _focusOrder.Count - 1 : curIdx - 1;
                 SetFocus(_focusOrder[next]);
                 consumedKeyboard = true;
                 visualChanged = true;
             }
-            if (nav.SubmitPressed && _focused is not null)
+            if (nav.SubmitPressed && !inputConsumedSubmit && _focused is not null)
             {
                 hitId ??= _focused.Id;
-                DispatchBubbleClick(_focused, actions, frameIndex);
+                ActivateControl(_focused, actions, frameIndex, ref visualChanged);
                 consumedKeyboard = true;
             }
         }
 
-        if (nav.CancelPressed)
+        if (nav.CancelPressed && !consumedKeyboard)
         {
             if (TryDispatchCancel(activeRoot, actions, frameIndex))
                 consumedKeyboard = true;
@@ -408,7 +507,7 @@ public sealed class UiInputRouter
         for (int i = _paintOrder.Count - 1; i >= 0; --i)
         {
             UiRuntimeNode cand = _paintOrder[i];
-            if (!cand.IsVisible || !string.Equals(cand.Source.Type, "ScrollView", StringComparison.Ordinal)) continue;
+            if (!cand.IsVisible || cand.Source.Type is not ("ScrollView" or "List" or "Grid")) continue;
             if (cand.ClipRect.Contains(screenX, screenY) && cand.ScreenRect.Contains(screenX, screenY))
                 return cand;
         }
@@ -476,6 +575,217 @@ public sealed class UiInputRouter
         return false;
     }
 
+    private void ActivateControl(UiRuntimeNode target, UiActionQueue actions, ulong frameIndex, ref bool visualChanged)
+    {
+        if (target.IsDisabled || !target.IsInteractable || !target.IsVisible) return;
+        string type = target.Source.Type ?? string.Empty;
+
+        if (type == "Toggle")
+        {
+            bool next = !target.GetEffectiveChecked();
+            target.RuntimeBoolOverride = next;
+            visualChanged = true;
+            string val = next ? "true" : "false";
+            EmitDirectEvent(target, "change", actions, frameIndex, value: val);
+            EmitDirectEvent(target, "click", actions, frameIndex, value: val);
+            return;
+        }
+
+        if (type == "Dropdown")
+        {
+            bool open = !target.IsDropdownOpen;
+            if (_openDropdown is not null && !ReferenceEquals(_openDropdown, target))
+                _openDropdown.IsDropdownOpen = false;
+            target.IsDropdownOpen = open;
+            target.DropdownHighlightIndex = Math.Max(0, target.GetEffectiveSelectedIndex());
+            _openDropdown = open ? target : null;
+            visualChanged = true;
+            return;
+        }
+
+        if (type == "InputField") return;
+
+        // Propagate selection by business ItemKey for virtual or static List/Grid items (Spec 0255 R2).
+        string? itemKey = target.RuntimeItemKey ?? target.Source.ItemKey;
+        if (target.Parent is { Source.Type: "List" or "Grid" } listParent && !string.IsNullOrEmpty(itemKey))
+        {
+            listParent.SelectedItemKey = itemKey;
+            listParent.OnSelectedKeyChanged?.Invoke(itemKey);
+            visualChanged = true;
+        }
+        DispatchBubbleClick(target, actions, frameIndex);
+    }
+
+    private void UpdateSliderFromPointer(UiRuntimeNode slider, float screenX, UiActionQueue actions, ulong frameIndex, ref bool visualChanged)
+    {
+        if (slider.IsDisabled || !slider.IsInteractable) return;
+        UiRect r = slider.ScreenRect;
+        if (r.Width <= 0f) return;
+        double min = UiLayoutEngine.GetDouble(slider, "min", 0.0);
+        double max = UiLayoutEngine.GetDouble(slider, "max", 1.0);
+        if (max <= min) return;
+        double step = Math.Max(0.0, UiLayoutEngine.GetDouble(slider, "step", 0.0));
+        double ratio = Math.Clamp((screenX - r.X) / r.Width, 0.0, 1.0);
+        double raw = min + ratio * (max - min);
+        double next = step > 0.0 ? Math.Clamp(min + Math.Round((raw - min) / step) * step, min, max) : Math.Clamp(raw, min, max);
+        double prev = slider.GetEffectiveSliderValue();
+        if (Math.Abs(next - prev) <= 1e-6) return;
+        slider.RuntimeNumberOverride = next;
+        visualChanged = true;
+        EmitDirectEvent(slider, "change", actions, frameIndex, value: next.ToString("G", CultureInfo.InvariantCulture));
+    }
+
+    private void StepSlider(UiRuntimeNode slider, int dir, UiActionQueue actions, ulong frameIndex, ref bool visualChanged)
+    {
+        double min = UiLayoutEngine.GetDouble(slider, "min", 0.0);
+        double max = UiLayoutEngine.GetDouble(slider, "max", 1.0);
+        if (max <= min) return;
+        double step = UiLayoutEngine.GetDouble(slider, "step", 0.0);
+        double delta = step > 0.0 ? step : (max - min) * 0.05;
+        double prev = slider.GetEffectiveSliderValue();
+        double next = Math.Clamp(prev + dir * delta, min, max);
+        if (Math.Abs(next - prev) <= 1e-6) return;
+        slider.RuntimeNumberOverride = next;
+        visualChanged = true;
+        EmitDirectEvent(slider, "change", actions, frameIndex, value: next.ToString("G", CultureInfo.InvariantCulture));
+    }
+
+    private static bool TryHitDropdownOption(UiRuntimeNode dd, UiViewportTransform transform, float sx, float sy, out int optionIndex)
+    {
+        optionIndex = -1;
+        IReadOnlyList<string> opts = dd.GetEffectiveOptions();
+        if (opts.Count == 0) return false;
+        UiRect r = dd.ScreenRect;
+        float itemH = MathF.Max(26f * transform.ScaleY, r.Height);
+        float popupH = itemH * opts.Count;
+        float popupY = r.Bottom + popupH <= transform.ViewportHeight ? r.Bottom : MathF.Max(0f, r.Y - popupH);
+        if (sx < r.X || sx >= r.Right || sy < popupY || sy >= popupY + popupH) return false;
+        optionIndex = Math.Clamp((int)((sy - popupY) / itemH), 0, opts.Count - 1);
+        return true;
+    }
+
+    private bool TryHandleDropdownPopupClick(UiRuntimeNode dd, UiViewportTransform transform, float sx, float sy, UiActionQueue actions, ulong frameIndex, ref bool visualChanged, out bool closedOutside)
+    {
+        closedOutside = false;
+        if (TryHitDropdownOption(dd, transform, sx, sy, out int optIdx))
+        {
+            CommitDropdownSelection(dd, optIdx, actions, frameIndex, ref visualChanged);
+            return true;
+        }
+        if (dd.ScreenRect.Contains(sx, sy)) return false;
+        dd.IsDropdownOpen = false;
+        _openDropdown = null;
+        visualChanged = true;
+        closedOutside = true;
+        return true;
+    }
+
+    private void CommitDropdownSelection(UiRuntimeNode dd, int optionIndex, UiActionQueue actions, ulong frameIndex, ref bool visualChanged)
+    {
+        IReadOnlyList<string> opts = dd.GetEffectiveOptions();
+        dd.IsDropdownOpen = false;
+        _openDropdown = null;
+        visualChanged = true;
+        if (opts.Count == 0) return;
+        int clamped = Math.Clamp(optionIndex, 0, opts.Count - 1);
+        int prev = dd.GetEffectiveSelectedIndex();
+        dd.RuntimeIntOverride = clamped;
+        dd.Dirty |= UiDirtyFlags.Layout;
+        if (clamped != prev)
+            EmitDirectEvent(dd, "change", actions, frameIndex, itemKey: opts[clamped], value: clamped.ToString(CultureInfo.InvariantCulture));
+    }
+
+    private void HandleInputFieldTextAndIme(UiRuntimeNode inp, in UiInputSnapshot input, UiActionQueue actions, ulong frameIndex, ref bool consumedKeyboard, ref bool visualChanged, out bool consumedSubmit)
+    {
+        consumedSubmit = false;
+        bool readOnly = UiLayoutEngine.GetBool(inp, "readOnly", false);
+        int maxLen = Math.Max(0, (int)UiLayoutEngine.GetDouble(inp, "maxLength", 0.0));
+        string committed = inp.GetEffectiveText();
+        bool changed = false;
+
+        // 1. IME commit appends once, clears preedit, and fires exactly one change event (Spec 0255 R3).
+        if (!string.IsNullOrEmpty(input.ImeCommit))
+        {
+            inp.ImePreeditText = null;
+            consumedKeyboard = true;
+            if (!readOnly)
+            {
+                string next = committed + input.ImeCommit;
+                if (maxLen > 0 && next.Length > maxLen) next = next[..maxLen];
+                if (!string.Equals(next, committed, StringComparison.Ordinal))
+                {
+                    committed = next;
+                    inp.RuntimeTextOverride = committed;
+                    changed = true;
+                }
+            }
+            inp.Dirty |= UiDirtyFlags.Layout;
+            visualChanged = true;
+        }
+        // 2. IME preedit updates composition display only — zero value mutation and zero change/submit events!
+        else if (input.ImePreedit is not null)
+        {
+            string? nextPre = input.ImePreedit.Length > 0 ? input.ImePreedit : null;
+            if (!string.Equals(inp.ImePreeditText, nextPre, StringComparison.Ordinal))
+            {
+                inp.ImePreeditText = nextPre;
+                inp.Dirty |= UiDirtyFlags.Layout;
+                visualChanged = true;
+            }
+            consumedKeyboard = true;
+        }
+
+        // 3. Plain keyboard characters & Backspace (ignored while active IME preedit is composing).
+        bool composing = !string.IsNullOrEmpty(inp.ImePreeditText);
+        if (!composing && !readOnly)
+        {
+            if (input.BackspacePressed)
+            {
+                consumedKeyboard = true;
+                if (committed.Length > 0)
+                {
+                    committed = committed[..^1];
+                    inp.RuntimeTextOverride = committed;
+                    changed = true;
+                }
+            }
+            if (!string.IsNullOrEmpty(input.TextInput))
+            {
+                consumedKeyboard = true;
+                string next = committed + input.TextInput;
+                if (maxLen > 0 && next.Length > maxLen) next = next[..maxLen];
+                if (!string.Equals(next, committed, StringComparison.Ordinal))
+                {
+                    committed = next;
+                    inp.RuntimeTextOverride = committed;
+                    changed = true;
+                }
+            }
+        }
+
+        if (changed)
+        {
+            inp.Dirty |= UiDirtyFlags.Layout;
+            visualChanged = true;
+            EmitDirectEvent(inp, "change", actions, frameIndex, value: committed);
+        }
+
+        // 4. Submit: suppressed during active IME preedit so confirming IME candidates never submits early!
+        if (input.Nav.SubmitPressed)
+        {
+            consumedSubmit = true;
+            consumedKeyboard = true;
+            if (!composing)
+                EmitDirectEvent(inp, "submit", actions, frameIndex, value: committed);
+        }
+    }
+
+    private void EmitDirectEvent(UiRuntimeNode target, string eventName, UiActionQueue actions, ulong frameIndex, string? itemKey = null, string? value = null)
+    {
+        if (target.Source.Events.TryGetValue(eventName, out UiEventAction? ev) && _emittedActionsThisFrame.Add(ev.Action))
+            actions.Enqueue(ev.Action, target.Id, frameIndex, itemKey, value);
+    }
+
     private void DispatchBubbleClick(UiRuntimeNode target, UiActionQueue actions, ulong frameIndex)
     {
         if (target.IsDisabled || !target.IsInteractable || !target.IsVisible) return;
@@ -483,10 +793,18 @@ public sealed class UiInputRouter
         UiRuntimeNode? cur = target;
         while (cur is not null)
         {
+            if (cur.Source.Events.TryGetValue("select", out UiEventAction? selEv))
+            {
+                string? key = itemKey ?? cur.RuntimeItemKey ?? cur.Source.ItemKey;
+                if (_emittedActionsThisFrame.Add(selEv.Action))
+                    actions.Enqueue(selEv.Action, cur.Id, frameIndex, key, key);
+                return;
+            }
             if (cur.Source.Events.TryGetValue("click", out UiEventAction? ev))
             {
+                string? key = itemKey ?? cur.RuntimeItemKey ?? cur.Source.ItemKey;
                 if (_emittedActionsThisFrame.Add(ev.Action))
-                    actions.Enqueue(ev.Action, cur.Id, frameIndex, itemKey ?? cur.RuntimeItemKey ?? cur.Source.ItemKey);
+                    actions.Enqueue(ev.Action, cur.Id, frameIndex, key, key);
                 return;
             }
             cur = cur.Parent;
@@ -553,6 +871,13 @@ public sealed class UiInputRouter
         for (int i = 0; i < _touchCaptures.Length; ++i)
             if (_touchCaptures[i].Node is not null && _touchCaptures[i].TouchId == touchId) return true;
         return false;
+    }
+
+    private UiRuntimeNode? GetTouchCaptureNode(int touchId)
+    {
+        for (int i = 0; i < _touchCaptures.Length; ++i)
+            if (_touchCaptures[i].Node is not null && _touchCaptures[i].TouchId == touchId) return _touchCaptures[i].Node;
+        return null;
     }
 
     private (UiRuntimeNode? Node, string? ItemKey, int VirtualIndex) ReleaseTouchCapture(int touchId)
