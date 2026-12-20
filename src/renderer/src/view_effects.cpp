@@ -194,6 +194,8 @@ bool SceneRenderPipeline::prepareLocalShadowPipelines(SceneRenderView& view, std
     const bool packed = material.metallicRoughnessMap() != nullptr;
     const bool occlusion = material.occlusionMap() != nullptr;
     const bool blend = material.alphaMode() == MaterialAlphaMode::Blend;
+    const bool additive = material.alphaMode() == MaterialAlphaMode::Additive;
+    const bool transparent = blend || additive;
     std::string shader = lit ? "lit_textured" : (ibl ? "pbr_ibl" : "pbr_direct_lit");
     if (normal) shader += "_normal_map";
     if (ibl && occlusion) {
@@ -233,9 +235,9 @@ bool SceneRenderPipeline::prepareLocalShadowPipelines(SceneRenderView& view, std
         .depthFormat = rhi::DepthFormat::D32Sfloat,
         .pushConstantSizeBytes = lit ? 64U : 112U,
         .sampledTextureBindingCount = atlasBinding,
-        .depthWriteEnabled = !blend,
+        .depthWriteEnabled = !transparent,
         .colorBlendMode = blend ? (lit ? rhi::ColorBlendMode::AlphaBlend : rhi::ColorBlendMode::PremultipliedAlpha)
-                                : rhi::ColorBlendMode::Disabled,
+                                : (additive ? rhi::ColorBlendMode::Additive : rhi::ColorBlendMode::Disabled),
         .cullMode = (blend && !lit) ? rhi::CullMode::Back : rhi::CullMode::None,
         .isolatedBindingsOnly = &cache == isolatedReceivers,
         .fragmentSpecializationConstants = spec,
@@ -363,7 +365,7 @@ std::optional<PlanarView> SceneRenderPipeline::preparePlanarReflection(
   }
   resources.reflectedItems.clear();
   for (const auto& item : items) {
-    if (item.material->alphaMode() == MaterialAlphaMode::Blend) continue;
+    if (isTransparentAlphaMode(item.material->alphaMode())) continue;
     if (const auto& bounds = item.mesh->localBounds();
         bounds && !overlapsPlanarFrustum(view->worldToClip, item.objectToWorld, bounds->minimum, bounds->maximum)) {
       continue;
@@ -420,7 +422,7 @@ std::optional<DepthOfFieldInput> SceneRenderPipeline::prepareDepthOfField(
     if (!depthOfFieldGather_) return fallback("dof-pipeline");
   }
   const bool needsBlendTarget = !existingBlendTarget && std::ranges::any_of(items, [](const auto& item) {
-    return item.material->alphaMode() == MaterialAlphaMode::Blend;
+    return isTransparentAlphaMode(item.material->alphaMode());
   });
   if (needsBlendTarget && !temporalComposite_) {
     temporalComposite_ =
@@ -656,7 +658,7 @@ std::optional<ScreenSpaceDiffuseGiInput> SceneRenderPipeline::prepareDiffuseGi(
   for (auto& [material, variants] : resources.materialPipelines) variants.used = 0;
   for (std::size_t i = 0; i < items.size(); ++i) {
     const auto& item = items[i];
-    if (item.material->alphaMode() == MaterialAlphaMode::Blend) {
+    if (isTransparentAlphaMode(item.material->alphaMode())) {
       blend = true;
       continue;
     }
@@ -672,7 +674,7 @@ std::optional<ScreenSpaceDiffuseGiInput> SceneRenderPipeline::prepareDiffuseGi(
   }
   for (std::size_t i = 0; i < items.size(); ++i) {
     const auto& item = items[i];
-    if (item.material->alphaMode() == MaterialAlphaMode::Blend) continue;
+    if (isTransparentAlphaMode(item.material->alphaMode())) continue;
     const auto& bounds = item.mesh->localBounds();
     if (bounds && !overlapsPlanarFrustum(clip, item.objectToWorld, bounds->minimum, bounds->maximum)) continue;
     const auto variant = materialVariant(i);
@@ -1240,7 +1242,15 @@ std::unique_ptr<rhi::Pipeline> SceneRenderPipeline::buildInstancedMaterialPipeli
                                                                                    InstancedPassVariant variant,
                                                                                    bool omitEnvironmentSpecular,
                                                                                    bool skinned) {
-  if (material.alphaMode() == MaterialAlphaMode::Blend) return {};
+  const bool blend = material.alphaMode() == MaterialAlphaMode::Blend;
+  const bool additive = material.alphaMode() == MaterialAlphaMode::Additive;
+  const bool transparent = blend || additive;
+  // Spec 0261 R4 / ADR 0298 D3: static transparent (Blend/Additive) materials reuse
+  // the existing instanced vertex SPIR-Vs in Forward and ForwardLocalShadow passes only.
+  if (transparent &&
+      (skinned || (variant != InstancedPassVariant::Forward && variant != InstancedPassVariant::ForwardLocalShadow))) {
+    return {};
+  }
   using Layout = MaterialPushConstantLayout;
   using Words = std::vector<std::uint32_t>;
   const bool ibl = material.environmentBinding() == MaterialEnvironmentBinding::Ibl;
@@ -1408,6 +1418,14 @@ std::unique_ptr<rhi::Pipeline> SceneRenderPipeline::buildInstancedMaterialPipeli
   }
 
   if (!fragment || fragment->empty()) return {};
+  const bool lit = material.isLitTextured();
+  if (blend && !lit) {
+    fragSpec.push_back(rhi::SpecializationConstant{.constantId = 1, .value = 1U});
+  }
+  const rhi::ColorBlendMode colorBlendMode =
+      blend ? (lit ? rhi::ColorBlendMode::AlphaBlend : rhi::ColorBlendMode::PremultipliedAlpha)
+            : (additive ? rhi::ColorBlendMode::Additive : rhi::ColorBlendMode::Disabled);
+  const rhi::CullMode cullMode = (blend && !lit) ? rhi::CullMode::Back : rhi::CullMode::None;
   auto created = device_->createPipeline({
       .vertexShader = {vertex->data(), vertex->size()},
       .fragmentShader = {fragment->data(), fragment->size()},
@@ -1416,9 +1434,9 @@ std::unique_ptr<rhi::Pipeline> SceneRenderPipeline::buildInstancedMaterialPipeli
       .depthFormat = rhi::DepthFormat::D32Sfloat,
       .pushConstantSizeBytes = pushBytes,
       .sampledTextureBindingCount = samplerCount,
-      .depthWriteEnabled = true,
-      .colorBlendMode = rhi::ColorBlendMode::Disabled,
-      .cullMode = rhi::CullMode::None,
+      .depthWriteEnabled = !transparent,
+      .colorBlendMode = colorBlendMode,
+      .cullMode = cullMode,
       .colorAttachmentLayout = colorLayout,
       .fragmentSpecializationConstants = fragSpec,
       .hasVertexStorageBuffer = skinned,
@@ -1578,13 +1596,19 @@ std::optional<InstancingInput> SceneRenderPipeline::prepareInstancing(SceneRende
   if (drawItems.size() < 2 && shadowItems.size() < 2) return std::nullopt;
 
   const bool deferredActive = prepared.deferredActive || bindings.deferredOverride != nullptr;
-  const bool allowMainInstancing = !prepared.diffuseGi.has_value() && drawItems.size() >= 2;
+  const bool allowMainInstancing = drawItems.size() >= 2;
   const bool hasCascades = bindings.directionalCascades != nullptr;
 
   const auto variantForMain = [&](std::size_t i, const DrawItem& item) -> std::optional<InstancedPassVariant> {
     if (item.skinBuffer != nullptr) return std::nullopt;
-    if (item.material->alphaMode() == MaterialAlphaMode::Blend) return std::nullopt;
     if (bindings.planar != nullptr && item.planarReceiver) return std::nullopt;
+    if (isTransparentAlphaMode(item.material->alphaMode())) {
+      // Spec 0261 R4 / ADR 0298 D3: transparent items render in Forward or drawBlends()
+      // (DeferredBlend / TAA / DoF / SSGI) using Forward pipelines regardless of deferredActive.
+      const bool hasLs = prepared.localShadow.has_value() && item.localShadowPipeline != nullptr;
+      return hasLs ? InstancedPassVariant::ForwardLocalShadow : InstancedPassVariant::Forward;
+    }
+    if (prepared.diffuseGi.has_value()) return std::nullopt;
     if (deferredActive) {
       if (item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrDirectLit) {
         return InstancedPassVariant::DeferredOpaqueRecords;
@@ -1655,7 +1679,7 @@ std::optional<InstancingInput> SceneRenderPipeline::prepareInstancing(SceneRende
     FlatBatchCounter counter(view.instancingCountScratch, view.instancingCountStamp, shadowItems.size());
     if (!hasCascades) {
       for (const auto& item : shadowItems) {
-        if (item.skinBuffer != nullptr || item.material->alphaMode() == MaterialAlphaMode::Blend) continue;
+        if (item.skinBuffer != nullptr || isTransparentAlphaMode(item.material->alphaMode())) continue;
         const auto count = counter.increment(makeBatchKey(reinterpret_cast<std::uintptr_t>(item.mesh), 0, 1ULL));
         if (count == 2) {
           neededShadowSlots += 2;
@@ -1670,7 +1694,7 @@ std::optional<InstancingInput> SceneRenderPipeline::prepareInstancing(SceneRende
       std::uint32_t perCascadeSlots = 0;
       for (std::size_t i = 0; i < shadowItems.size(); ++i) {
         const auto& item = shadowItems[i];
-        if (item.skinBuffer != nullptr || item.material->alphaMode() == MaterialAlphaMode::Blend) continue;
+        if (item.skinBuffer != nullptr || isTransparentAlphaMode(item.material->alphaMode())) continue;
         const bool texturedMask =
             item.material->alphaMode() == MaterialAlphaMode::Mask &&
             i < cascades.maskPipelinesByDrawItem.size() && cascades.maskPipelinesByDrawItem[i] != nullptr &&
@@ -1766,7 +1790,7 @@ std::optional<SkinningInput> SceneRenderPipeline::prepareSkinning(SceneRenderVie
 
   const auto variantForMain = [&](std::size_t i, const DrawItem& item) -> std::optional<InstancedPassVariant> {
     if (item.skinBuffer == nullptr) return std::nullopt;
-    if (item.material->alphaMode() == MaterialAlphaMode::Blend) return std::nullopt;
+    if (isTransparentAlphaMode(item.material->alphaMode())) return std::nullopt;
     if (bindings.planar != nullptr && item.planarReceiver) return std::nullopt;
     if (deferredActive) {
       if (item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrDirectLit) {
@@ -1822,7 +1846,7 @@ std::optional<SkinningInput> SceneRenderPipeline::prepareSkinning(SceneRenderVie
   if (!shadowItems.empty()) {
     if (!hasCascades) {
       for (const auto& item : shadowItems) {
-        if (item.skinBuffer == nullptr || item.material->alphaMode() == MaterialAlphaMode::Blend) continue;
+        if (item.skinBuffer == nullptr || isTransparentAlphaMode(item.material->alphaMode())) continue;
         ++neededShadowSlots;
         anySkinnedOpaqueShadow = true;
       }
@@ -1832,7 +1856,7 @@ std::optional<SkinningInput> SceneRenderPipeline::prepareSkinning(SceneRenderVie
       std::uint32_t perCascadeSlots = 0;
       for (std::size_t i = 0; i < shadowItems.size(); ++i) {
         const auto& item = shadowItems[i];
-        if (item.skinBuffer == nullptr || item.material->alphaMode() == MaterialAlphaMode::Blend) continue;
+        if (item.skinBuffer == nullptr || isTransparentAlphaMode(item.material->alphaMode())) continue;
         const bool texturedMask =
             item.material->alphaMode() == MaterialAlphaMode::Mask &&
             i < cascades.maskPipelinesByDrawItem.size() && cascades.maskPipelinesByDrawItem[i] != nullptr &&

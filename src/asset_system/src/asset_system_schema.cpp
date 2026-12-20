@@ -114,6 +114,7 @@ constexpr std::array kAlphaModeConstants{
     constant("Opaque", MaterialAlphaMode::Opaque),
     constant("Mask", MaterialAlphaMode::Mask),
     constant("Blend", MaterialAlphaMode::Blend),
+    constant("Additive", MaterialAlphaMode::Additive),
 };
 
 constexpr std::array kSamplerFilterConstants{

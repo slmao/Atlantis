@@ -47,7 +47,7 @@ bool RuntimeApplication::prepareOpaqueProbe(rhi::Extent2D extent, std::span<cons
 
   for (const auto& item : items) {
     const auto& material = *item.material;
-    if (material.alphaMode() == renderer::MaterialAlphaMode::Blend) continue;
+    if (renderer::isTransparentAlphaMode(material.alphaMode())) continue;
     if (material.pushConstantLayout() != renderer::MaterialPushConstantLayout::PbrDirectLit ||
         !material.sampledTexture() || !material.sampler() || !material.emissiveTexture())
       return refuse("unsupported opaque material");

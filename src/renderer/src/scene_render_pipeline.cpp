@@ -703,7 +703,7 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
       ready = true;
     } else {
       const bool blend = std::ranges::any_of(input.drawItems, [](const auto& item) {
-        return item.material->alphaMode() == MaterialAlphaMode::Blend;
+        return isTransparentAlphaMode(item.material->alphaMode());
       });
       rhi::AllocationLimit* limit = nullptr;
       rhi::AllocationLimit fallbackBudget{};

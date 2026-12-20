@@ -820,7 +820,8 @@ std::unordered_map<atlantis::asset_system::AssetId, RealizedMaterialCandidate> r
 #ifdef ATLANTIS_OPAQUE_PROBE
     const bool useOpaqueRecord = opaqueRecordShaders &&
         materialIt->second.kind == atlantis::asset_system::MaterialKind::PbrDirectLit &&
-        materialIt->second.alphaMode != atlantis::asset_system::MaterialAlphaMode::Blend;
+        materialIt->second.alphaMode != atlantis::asset_system::MaterialAlphaMode::Blend &&
+        materialIt->second.alphaMode != atlantis::asset_system::MaterialAlphaMode::Additive;
     const unsigned recordVariant = (normalMapTextureData ? 1u : 0u) | (packedData ? 2u : 0u) | (aoData ? 4u : 0u);
 #endif
     auto candidateResult = realizeOneMaterialCandidate(
@@ -1092,6 +1093,14 @@ AlphaModeRealization alphaModeRealizationFor(atlantis::asset_system::MaterialAlp
               .cullMode = atlantis::rhi::CullMode::Back,
               .premultiplyDiffuseAlpha = true,
               .rendererAlphaMode = atlantis::renderer::MaterialAlphaMode::Blend};
+    case atlantis::asset_system::MaterialAlphaMode::Additive:
+      // Spec 0261 R2 / ADR 0298 D1: double-sided commutative HDR addition;
+      // shader outputs straight RGB+alpha so hardware evaluates src.rgb * src.a + dst.rgb.
+      return {.colorBlendMode = atlantis::rhi::ColorBlendMode::Additive,
+              .depthWriteEnabled = false,
+              .cullMode = atlantis::rhi::CullMode::None,
+              .premultiplyDiffuseAlpha = false,
+              .rendererAlphaMode = atlantis::renderer::MaterialAlphaMode::Additive};
   }
   ATLANTIS_CHECK_MSG(false, "alphaModeRealizationFor(): unreachable -- MaterialAlphaMode's closed switch is exhaustive");
   return {};

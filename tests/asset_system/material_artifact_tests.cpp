@@ -381,6 +381,17 @@ TEST_CASE("encode/decodeMaterialArtifact round-trips alpha_mode and alpha_cutoff
   const auto blendDecoded = decodeMaterialArtifact(blendBytes);
   REQUIRE(blendDecoded.isOk());
   CHECK(blendDecoded.value().alphaMode == MaterialAlphaMode::Blend);
+
+  // Spec 0261 R2 / ADR 0298 D1: Additive encodes as 3 at offset 108 without changing the 124B header.
+  const auto additiveBytes = encodeMaterialArtifact(
+      MaterialKind::PbrDirectLit, 1ULL, MaterialSamplerFilter::Linear, MaterialSamplerAddressMode::Repeat,
+      kDefaultBaseColorFactor, 0.0f, 0.5f, 0ULL, 0.0f, 0.0f, kDefaultSheenColor, 0.0f, 0.0f, 0.0f, noEmissive,
+      MaterialAlphaMode::Additive, 0.5f);
+  REQUIRE(additiveBytes.size() == kMaterialArtifactHeaderSizeBytes);
+  CHECK(additiveBytes[108] == std::byte{0x03});
+  const auto additiveDecoded = decodeMaterialArtifact(additiveBytes);
+  REQUIRE(additiveDecoded.isOk());
+  CHECK(additiveDecoded.value().alphaMode == MaterialAlphaMode::Additive);
 }
 
 TEST_CASE("decodeMaterialArtifact rejects a real-size, 108-byte schema-version-7 artifact",
@@ -399,7 +410,7 @@ TEST_CASE("decodeMaterialArtifact rejects an unknown alpha_mode value", "[asset_
   auto bytes = encodeMaterialArtifact(MaterialKind::PbrDirectLit, 1ULL, MaterialSamplerFilter::Linear,
                                       MaterialSamplerAddressMode::Repeat, kDefaultBaseColorFactor, 0.0f, 0.5f, 0ULL,
                                       0.0f, 0.0f, kDefaultSheenColor, 0.0f, 0.0f, 0.0f);
-  bytes[108] = std::byte{0x03};
+  bytes[108] = std::byte{0x04};
   const auto result = decodeMaterialArtifact(bytes);
   REQUIRE(result.isErr());
   CHECK(result.error() == MaterialArtifactDecodeError::UnknownAlphaMode);

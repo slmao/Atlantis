@@ -133,6 +133,7 @@ void expectField(const TypeDescriptor& owner, const Probe<Scope, Member>& probe,
     case MaterialAlphaMode::Opaque: return ATLANTIS_SCHEMA_PROBE(MaterialAlphaMode, Opaque);
     case MaterialAlphaMode::Mask: return ATLANTIS_SCHEMA_PROBE(MaterialAlphaMode, Mask);
     case MaterialAlphaMode::Blend: return ATLANTIS_SCHEMA_PROBE(MaterialAlphaMode, Blend);
+    case MaterialAlphaMode::Additive: return ATLANTIS_SCHEMA_PROBE(MaterialAlphaMode, Additive);
   }
   return {};
 }

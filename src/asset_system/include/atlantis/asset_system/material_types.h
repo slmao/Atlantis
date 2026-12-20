@@ -50,15 +50,16 @@ enum class MaterialKind {
   PbrAnisotropic,
 };
 
-// Plan 0042 Milestone 1 (Spec 0042 R1, ADR-0090 Decision 4): glTF's three
-// alpha modes, explicit rather than inferred from alpha values (Spec 0042
-// Investigation 3). Mask/Blend are honoured by the four PBR kinds only;
+// Plan 0042 Milestone 1 (Spec 0042 R1, ADR-0090 Decision 4), extended by
+// Spec 0261 / ADR 0298 D1: explicit alpha modes rather than inferred from
+// alpha values. Mask/Blend/Additive are honoured by the four PBR kinds only;
 // UnlitTextured/LitTextured are always Opaque, their source grammar
 // rejecting the field.
 enum class MaterialAlphaMode {
   Opaque,
   Mask,
   Blend,
+  Additive,
 };
 
 // The reflection vocabulary represents switches as closed enums.
