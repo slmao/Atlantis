@@ -331,6 +331,12 @@ void logDiagnostics(const std::string& toolLabel, const std::string& diagnostics
                             .type = atlantis::shader_system::DescriptorType::Sampler,
                             .stage = ShaderStage::Fragment});
   }
+  if (contract.hasVertexStorageBuffer) {
+    fullContract.push_back({.set = 0,
+                            .binding = 9U,
+                            .type = atlantis::shader_system::DescriptorType::StorageBuffer,
+                            .stage = ShaderStage::Vertex});
+  }
   std::vector<DescriptorBinding> scoped;
   std::copy_if(fullContract.begin(), fullContract.end(), std::back_inserter(scoped),
                [stage](const DescriptorBinding& binding) { return binding.stage == stage; });

@@ -124,7 +124,7 @@ endfunction()
 
 # Spec 0247 / ADR 0288 D3: declares a vertex-only variant sharing an already-declared base fragment shader.
 function(atlantis_declare_vertex_variant)
-  set(options EXCLUDE_FROM_ALL)
+  set(options EXCLUDE_FROM_ALL VERTEX_STORAGE_BUFFER)
   set(oneValueArgs ID NAME SUBDIR SOURCE FRAGMENT_ID VERTEX_ENTRY
                    UNIFORM_STAGES SAMPLER_COUNT VERTEX_PUSH_BYTES)
   set(multiValueArgs DEFINES SOURCE_DEPENDENCY GROUPS)
@@ -156,6 +156,9 @@ function(atlantis_declare_vertex_variant)
   )
   if(ARG_EXCLUDE_FROM_ALL)
     list(APPEND call_args EXCLUDE_FROM_ALL)
+  endif()
+  if(ARG_VERTEX_STORAGE_BUFFER)
+    list(APPEND call_args VERTEX_STORAGE_BUFFER)
   endif()
   if(DEFINED ARG_VERTEX_PUSH_BYTES)
     list(APPEND call_args VERTEX_PUSH_BYTES "${ARG_VERTEX_PUSH_BYTES}")
@@ -244,7 +247,7 @@ endfunction()
 
 # Spec 0247 / ADR 0288 D3: declares a vertex-only variant sharing an already-declared base fragment shader.
 function(atlantis_declare_vertex_variant)
-  set(options EXCLUDE_FROM_ALL)
+  set(options EXCLUDE_FROM_ALL VERTEX_STORAGE_BUFFER)
   set(oneValueArgs ID NAME SUBDIR SOURCE FRAGMENT_ID VERTEX_ENTRY
                    UNIFORM_STAGES SAMPLER_COUNT VERTEX_PUSH_BYTES)
   set(multiValueArgs DEFINES SOURCE_DEPENDENCY GROUPS)
@@ -276,6 +279,9 @@ function(atlantis_declare_vertex_variant)
   )
   if(ARG_EXCLUDE_FROM_ALL)
     list(APPEND call_args EXCLUDE_FROM_ALL)
+  endif()
+  if(ARG_VERTEX_STORAGE_BUFFER)
+    list(APPEND call_args VERTEX_STORAGE_BUFFER)
   endif()
   if(DEFINED ARG_VERTEX_PUSH_BYTES)
     list(APPEND call_args VERTEX_PUSH_BYTES "${ARG_VERTEX_PUSH_BYTES}")
@@ -472,6 +478,70 @@ atlantis_declare_vertex_variant(
   FRAGMENT_ID shadow_cast/mask
   DEFINES ATLANTIS_INSTANCED_SHADOW_MASK=1
   UNIFORM_STAGES none SAMPLER_COUNT 0 VERTEX_PUSH_BYTES 80
+  GROUPS core runtime android
+)
+
+# Spec 0251 / ADR 0291 D3: 7 canonical GPU-skinned instanced vertex-only variants
+# reusing unmodified canonical fragment shaders (zero .frag.spv duplication).
+set(_atlantis_skinned_geometry_src "${_atlantis_shader_src_root}/skinned/skinned_geometry.slang")
+set(_atlantis_skinned_shadow_src "${_atlantis_shader_src_root}/skinned/skinned_shadow.slang")
+
+atlantis_declare_vertex_variant(
+  ID skinned/minimal_mesh NAME skinned_minimal_mesh SUBDIR skinned
+  SOURCE "${_atlantis_skinned_geometry_src}" VERTEX_ENTRY minimalMeshVertexMain
+  FRAGMENT_ID minimal_mesh
+  UNIFORM_STAGES vertex SAMPLER_COUNT 0 VERTEX_PUSH_BYTES 0 VERTEX_STORAGE_BUFFER
+  GROUPS core runtime android
+)
+
+atlantis_declare_vertex_variant(
+  ID skinned/unlit_textured NAME skinned_unlit_textured SUBDIR skinned
+  SOURCE "${_atlantis_skinned_geometry_src}" VERTEX_ENTRY unlitTexturedVertexMain
+  FRAGMENT_ID textured_quad
+  UNIFORM_STAGES vertex SAMPLER_COUNT 0 VERTEX_PUSH_BYTES 0 VERTEX_STORAGE_BUFFER
+  GROUPS core runtime android
+)
+
+atlantis_declare_vertex_variant(
+  ID skinned/lit_pbr NAME skinned_lit_pbr SUBDIR skinned
+  SOURCE "${_atlantis_skinned_geometry_src}" VERTEX_ENTRY litPbrVertexMain
+  FRAGMENT_ID pbr_ibl
+  UNIFORM_STAGES vertex SAMPLER_COUNT 0 VERTEX_PUSH_BYTES 0 VERTEX_STORAGE_BUFFER
+  GROUPS core runtime android
+)
+
+atlantis_declare_vertex_variant(
+  ID skinned/lit_pbr_normal_map NAME skinned_lit_pbr_normal_map SUBDIR skinned
+  SOURCE "${_atlantis_skinned_geometry_src}" VERTEX_ENTRY litPbrNormalMapVertexMain
+  FRAGMENT_ID pbr_ibl_normal_map
+  UNIFORM_STAGES vertex SAMPLER_COUNT 0 VERTEX_PUSH_BYTES 0 VERTEX_STORAGE_BUFFER
+  GROUPS core runtime android
+)
+
+atlantis_declare_vertex_variant(
+  ID skinned/shadow_cast NAME skinned_shadow_cast SUBDIR skinned
+  SOURCE "${_atlantis_skinned_shadow_src}"
+  FRAGMENT_ID shadow_cast
+  DEFINES ATLANTIS_SKINNED_SHADOW_UBO=1
+  UNIFORM_STAGES vertex SAMPLER_COUNT 0 VERTEX_PUSH_BYTES 0 VERTEX_STORAGE_BUFFER
+  GROUPS core runtime android
+)
+
+atlantis_declare_vertex_variant(
+  ID skinned/shadow_cast_clip NAME skinned_shadow_cast_clip SUBDIR skinned
+  SOURCE "${_atlantis_skinned_shadow_src}"
+  FRAGMENT_ID local_shadow/cast
+  DEFINES ATLANTIS_SKINNED_SHADOW_CLIP=1
+  UNIFORM_STAGES none SAMPLER_COUNT 0 VERTEX_PUSH_BYTES 64 VERTEX_STORAGE_BUFFER
+  GROUPS core runtime android
+)
+
+atlantis_declare_vertex_variant(
+  ID skinned/shadow_cast_mask NAME skinned_shadow_cast_mask SUBDIR skinned
+  SOURCE "${_atlantis_skinned_shadow_src}"
+  FRAGMENT_ID shadow_cast/mask
+  DEFINES ATLANTIS_SKINNED_SHADOW_MASK=1
+  UNIFORM_STAGES none SAMPLER_COUNT 0 VERTEX_PUSH_BYTES 80 VERTEX_STORAGE_BUFFER
   GROUPS core runtime android
 )
 

@@ -89,6 +89,7 @@ add_executable(atlantis_vulkan_backend_gpu_tests
   three_color_gpu_tests.cpp
   specialization_constant_gpu_tests.cpp
   instancing_gpu_tests.cpp
+  skinning_gpu_tests.cpp
 )
 
 target_include_directories(atlantis_vulkan_backend_gpu_tests
@@ -100,6 +101,7 @@ target_link_libraries(atlantis_vulkan_backend_gpu_tests
   PRIVATE
     Atlantis::VulkanBackend
     Atlantis::Platform
+    Atlantis::AssetSystem
     Atlantis::RHI
     Atlantis::RenderGraph
     Atlantis::Renderer

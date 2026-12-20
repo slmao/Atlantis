@@ -1,7 +1,7 @@
 #include <atlantis/runtime/animation_host.h>
 
 #include <atlantis/asset_system/asset_catalog.h>
-#include <atlantis/asset_system/load.h>
+#include <atlantis/asset_system/mesh_artifact.h>
 #include <atlantis/log.h>
 #include <atlantis/world/ecs/world_components.h>
 
@@ -19,6 +19,9 @@ namespace {
 namespace fs = std::filesystem;
 using namespace atlantis::asset_system;
 
+constexpr std::uint32_t kInitialJointPaletteCapacity = 2048U;
+constexpr std::uint32_t kMaxCrowdFramesPerClip = 3600U;
+
 [[nodiscard]] std::optional<std::vector<std::byte>> readBinaryFile(const fs::path& path) {
   std::ifstream in(path, std::ios::binary);
   if (!in.is_open()) return std::nullopt;
@@ -29,6 +32,14 @@ using namespace atlantis::asset_system;
   std::vector<std::byte> bytes(static_cast<std::size_t>(size));
   if (!in.read(reinterpret_cast<char*>(bytes.data()), size)) return std::nullopt;
   return bytes;
+}
+
+[[nodiscard]] SkinMatrix3x4 packSkinMatrix3x4(const std::array<float, 16>& colMajor) noexcept {
+  return SkinMatrix3x4{
+      .row0 = {colMajor[0], colMajor[4], colMajor[8], colMajor[12]},
+      .row1 = {colMajor[1], colMajor[5], colMajor[9], colMajor[13]},
+      .row2 = {colMajor[2], colMajor[6], colMajor[10], colMajor[14]},
+  };
 }
 
 [[nodiscard]] std::array<float, 16> composeWorldMatrixColumnMajor(const atlantis::world::Transform& t) noexcept {
@@ -56,27 +67,42 @@ using namespace atlantis::asset_system;
 
 void AnimationHost::clear() noexcept {
   animators_.clear();
-  skinnedInstances_.clear();
   meshResources_.clear();
+  staticPaletteHost_.clear();
+  staticPaletteDirty_ = false;
+  paletteDirty_ = false;
+  jointPaletteBuffer_.reset();
+  jointPaletteCapacityJoints_ = 0;
 }
 
 void AnimationHost::removeEntity(atlantis::world::ecs::EntityId entity) noexcept {
-  animators_.erase(entity);
-  skinnedInstances_.erase(entity);
+  if (animators_.erase(entity) > 0) {
+    paletteDirty_ = true;
+  }
 }
 
 void AnimationHost::registerMeshResource(AssetId meshAsset, std::optional<SkinAssetData> skin,
                                          std::optional<StaticMeshAssetData> bindPoseMesh, AnimationClipSet clips) {
+  static_cast<void>(bindPoseMesh);
   if (!skin.has_value() && clips.clips.empty()) return;
   MeshAnimationResource res;
   res.skin = std::move(skin);
-  res.bindPoseMesh = std::move(bindPoseMesh);
   res.clips = std::move(clips);
   meshResources_.insert_or_assign(meshAsset, std::move(res));
 }
 
 void AnimationHost::unregisterMeshResource(AssetId meshAsset) noexcept {
+  std::erase_if(animators_, [meshAsset](const auto& kv) { return kv.second.meshAsset == meshAsset; });
   meshResources_.erase(meshAsset);
+  paletteDirty_ = true;
+}
+
+std::size_t AnimationHost::crowdCachedMeshCount() const noexcept {
+  std::size_t count = 0;
+  for (const auto& [id, res] : meshResources_) {
+    if (res.crowdCache.baked) ++count;
+  }
+  return count;
 }
 
 void AnimationHost::loadForScene(
@@ -94,11 +120,11 @@ void AnimationHost::loadForScene(
   const fs::path catalogDir = fs::path(assetCatalogPath).parent_path();
   std::error_code ec;
   for (const AssetCatalogRecord& rec : parsed.value()) {
-    if (rec.type != CatalogAssetType::Mesh || !loadedMeshes.contains(rec.assetId)) continue;
+    if (rec.type != CatalogAssetType::Mesh) continue;
+    const auto meshIt = loadedMeshes.find(rec.assetId);
+    if (meshIt == loadedMeshes.end()) continue;
     fs::path meshPath(rec.artifact);
     if (meshPath.is_relative()) meshPath = catalogDir / meshPath;
-    fs::path metaPath(rec.metadata);
-    if (metaPath.is_relative()) metaPath = catalogDir / metaPath;
 
     const fs::path skinPath = fs::path(meshPath.string() + ".askin");
     const fs::path animPath = fs::path(meshPath.string() + ".aanim");
@@ -111,12 +137,12 @@ void AnimationHost::loadForScene(
       if (const auto bytes = readBinaryFile(skinPath)) {
         auto decodedSkin = decodeSkinArtifact(*bytes);
         if (decodedSkin.isOk()) {
-          auto bindMesh = loadStaticMeshAsset(meshPath.string(), metaPath.string());
-          if (bindMesh.isOk() && bindMesh.value().vertexCount() == decodedSkin.value().vertices.size()) {
+          const std::size_t expectedVbBytes = decodedSkin.value().vertices.size() * kMeshArtifactVertexStrideBytes;
+          if (!decodedSkin.value().joints.empty() &&
+              meshIt->second.vertexBuffer().sizeBytes() == expectedVbBytes) {
             res.skin = std::move(decodedSkin.value());
-            res.bindPoseMesh = std::move(bindMesh.value());
           } else {
-            ATLANTIS_LOG_WARN("AnimationHost: failed loading bind-pose mesh for {}", skinPath.string());
+            ATLANTIS_LOG_WARN("AnimationHost: vertex count mismatch between mesh and {}", skinPath.string());
           }
         } else {
           ATLANTIS_LOG_WARN("AnimationHost: invalid .askin {}: {}", skinPath.string(), toString(decodedSkin.error()));
@@ -139,6 +165,21 @@ void AnimationHost::loadForScene(
   }
 }
 
+AnimationHost::MeshAnimationResource* AnimationHost::mutableResourceForEntity(
+    const atlantis::world::BakedScene& scene, const EntityGuid& entityGuid,
+    std::optional<atlantis::world::ecs::EntityId> resolvedEntity,
+    atlantis::world::ecs::EntityId* outEntity, AssetId* outMeshAsset) noexcept {
+  const auto entityOpt = resolvedEntity.has_value() ? resolvedEntity : scene.entities.find(entityGuid);
+  if (!entityOpt.has_value() || !scene.world.isValid(*entityOpt)) return nullptr;
+  const auto rend = scene.world.get<atlantis::world::Renderable>(*entityOpt);
+  if (rend.isErr()) return nullptr;
+  const auto it = meshResources_.find(rend.value().meshAsset);
+  if (it == meshResources_.end()) return nullptr;
+  if (outEntity != nullptr) *outEntity = *entityOpt;
+  if (outMeshAsset != nullptr) *outMeshAsset = rend.value().meshAsset;
+  return &it->second;
+}
+
 const AnimationHost::MeshAnimationResource* AnimationHost::resourceForEntity(
     const atlantis::world::BakedScene& scene, const EntityGuid& entityGuid,
     std::optional<atlantis::world::ecs::EntityId> resolvedEntity,
@@ -152,6 +193,63 @@ const AnimationHost::MeshAnimationResource* AnimationHost::resourceForEntity(
   if (outEntity != nullptr) *outEntity = *entityOpt;
   if (outMeshAsset != nullptr) *outMeshAsset = rend.value().meshAsset;
   return &it->second;
+}
+
+bool AnimationHost::ensureMeshSkinBuffer(MeshAnimationResource& res, atlantis::rhi::Device& device) {
+  if (!res.skin.has_value()) return true;
+  if (res.skinBuffer != nullptr) return true;
+  const std::size_t vCount = res.skin->vertices.size();
+  if (vCount == 0 || res.skin->joints.empty()) return false;
+  auto created = device.createBuffer({
+      .purpose = atlantis::rhi::BufferPurpose::Vertex,
+      .sizeBytes = vCount * sizeof(GpuSkinVertex),
+      .debugName = "skin_weights_vb",
+  });
+  if (created.isErr() || !created.value()->mappedData()) return false;
+  auto* dst = static_cast<GpuSkinVertex*>(created.value()->mappedData());
+  for (std::size_t i = 0; i < vCount; ++i) {
+    const SkinVertexInfluence& src = res.skin->vertices[i];
+    for (int k = 0; k < 4; ++k) {
+      dst[i].joints[k] = src.joints[k];
+      dst[i].weights[k] = src.weights[k];
+    }
+  }
+  res.skinBuffer = std::move(created.value());
+  return true;
+}
+
+void AnimationHost::bakeCrowdClipCache(MeshAnimationResource& res) {
+  if (res.crowdCache.baked || !res.skin.has_value() || res.skin->joints.empty()) return;
+  const std::uint32_t jointCount = static_cast<std::uint32_t>(res.skin->joints.size());
+  res.crowdCache.jointCount = jointCount;
+  res.crowdCache.clips.clear();
+  res.crowdCache.clips.reserve(res.clips.clips.size());
+
+  for (const AnimationClip& clip : res.clips.clips) {
+    const std::uint32_t baseOffset = static_cast<std::uint32_t>(staticPaletteHost_.size());
+    std::uint32_t frameCount = 1U;
+    if (clip.durationSeconds > 0.0f) {
+      const auto rawFrames = static_cast<std::uint32_t>(std::ceil(clip.durationSeconds * kCrowdPoseSampleRateHz)) + 1U;
+      frameCount = std::clamp(rawFrames, 2U, kMaxCrowdFramesPerClip);
+    }
+    const std::size_t neededJoints = static_cast<std::size_t>(frameCount) * jointCount;
+    staticPaletteHost_.resize(static_cast<std::size_t>(baseOffset) + neededJoints);
+    for (std::uint32_t f = 0; f < frameCount; ++f) {
+      const float t = (frameCount > 1U && clip.durationSeconds > 0.0f)
+                          ? (clip.durationSeconds * static_cast<float>(f) / static_cast<float>(frameCount - 1U))
+                          : 0.0f;
+      initializeBindPose(*res.skin, scratchPose_);
+      sampleSkinClip(clip, t, false, scratchPose_);
+      computeSkinMatrices(*res.skin, scratchPose_, scratchGlobals_, scratchSkinMatrices_);
+      SkinMatrix3x4* dst = staticPaletteHost_.data() + baseOffset + static_cast<std::size_t>(f) * jointCount;
+      for (std::uint32_t j = 0; j < jointCount; ++j) {
+        dst[j] = packSkinMatrix3x4(scratchSkinMatrices_[j]);
+      }
+    }
+    res.crowdCache.clips.push_back(CrowdClipRange{baseOffset, frameCount, clip.durationSeconds});
+  }
+  res.crowdCache.baked = true;
+  staticPaletteDirty_ = true;
 }
 
 std::uint32_t AnimationHost::clipCountForEntity(const atlantis::world::BakedScene& scene,
@@ -176,14 +274,13 @@ std::optional<RuntimeAnimationClipInfo> AnimationHost::clipInfoForEntity(
 }
 
 bool AnimationHost::playAnimation(atlantis::world::BakedScene& scene, atlantis::rhi::Device& device,
-                                  const atlantis::rhi::VertexInputLayout& vertexLayout,
                                   const EntityGuid& entityGuid, std::string_view clipName,
                                   bool loop, float speed, float blendDurationSeconds,
                                   std::optional<atlantis::world::ecs::EntityId> resolvedEntity) {
   if (!std::isfinite(speed) || !std::isfinite(blendDurationSeconds) || blendDurationSeconds < 0.0f) return false;
   atlantis::world::ecs::EntityId entity{};
   AssetId meshAsset = 0;
-  const MeshAnimationResource* res = resourceForEntity(scene, entityGuid, resolvedEntity, &entity, &meshAsset);
+  MeshAnimationResource* res = mutableResourceForEntity(scene, entityGuid, resolvedEntity, &entity, &meshAsset);
   if (res == nullptr || res->clips.clips.empty()) return false;
 
   std::optional<std::uint32_t> clipIndex;
@@ -194,20 +291,7 @@ bool AnimationHost::playAnimation(atlantis::world::BakedScene& scene, atlantis::
     }
   }
   if (!clipIndex.has_value()) return false;
-
-  // Lazily allocate a per-entity host-coherent 60B Mesh for skinned entities (Spec 0211 R3).
-  if (res->skin.has_value() && res->bindPoseMesh.has_value() && !skinnedInstances_.contains(entity)) {
-    const StaticMeshAssetData& bind = *res->bindPoseMesh;
-    auto created = (bind.indexType() == MeshIndexType::Uint32)
-                       ? atlantis::renderer::createMesh(device, vertexLayout, bind.vertexBytes().data(),
-                                                        bind.vertexBytes().size(), bind.indices32().data(),
-                                                        bind.indexCount(), "skinned_mesh")
-                       : atlantis::renderer::createMesh(device, vertexLayout, bind.vertexBytes().data(),
-                                                        bind.vertexBytes().size(), bind.indices().data(),
-                                                        bind.indexCount(), "skinned_mesh");
-    if (created.isErr()) return false;
-    skinnedInstances_.emplace(entity, SkinnedMeshInstance{meshAsset, std::move(created.value())});
-  }
+  if (res->skin.has_value() && !ensureMeshSkinBuffer(*res, device)) return false;
 
   EntityAnimator& anim = animators_[entity];
   if (anim.playing && anim.meshAsset == meshAsset && blendDurationSeconds > 0.0f) {
@@ -229,8 +313,81 @@ bool AnimationHost::playAnimation(atlantis::world::BakedScene& scene, atlantis::
   anim.speed = speed;
   anim.looping = loop;
   anim.playing = true;
+  anim.hasSkinBuffer = res->skin.has_value() && res->skinBuffer != nullptr;
 
-  evaluateAnimator(scene, anim);
+  if (anim.hasSkinBuffer) {
+    paletteDirty_ = true;
+  } else {
+    evaluateRigidAnimator(scene, *res, anim);
+  }
+  return true;
+}
+
+bool AnimationHost::playAnimationBatch(
+    atlantis::world::BakedScene& scene, atlantis::rhi::Device& device,
+    std::span<const PlayAnimationBatchItem> items,
+    std::span<const std::optional<atlantis::world::ecs::EntityId>> resolvedEntities) {
+  if (items.empty()) return true;
+  // Pass 1: validate every item before mutating animator state so malformed batches fail atomically.
+  for (std::size_t i = 0; i < items.size(); ++i) {
+    const PlayAnimationBatchItem& item = items[i];
+    if (!std::isfinite(item.startTimeSeconds) || item.startTimeSeconds < 0.0f ||
+        !std::isfinite(item.speed) || !std::isfinite(item.blendDurationSeconds) || item.blendDurationSeconds < 0.0f) {
+      return false;
+    }
+    const auto resolved = (i < resolvedEntities.size()) ? resolvedEntities[i] : std::nullopt;
+    atlantis::world::ecs::EntityId entity{};
+    AssetId meshAsset = 0;
+    MeshAnimationResource* res = mutableResourceForEntity(scene, item.entity, resolved, &entity, &meshAsset);
+    if (res == nullptr || item.clipIndex >= res->clips.clips.size()) return false;
+    if (res->skin.has_value() && !ensureMeshSkinBuffer(*res, device)) return false;
+  }
+
+  // Pass 2: apply all validated commands.
+  for (std::size_t i = 0; i < items.size(); ++i) {
+    const PlayAnimationBatchItem& item = items[i];
+    const auto resolved = (i < resolvedEntities.size()) ? resolvedEntities[i] : std::nullopt;
+    atlantis::world::ecs::EntityId entity{};
+    AssetId meshAsset = 0;
+    MeshAnimationResource* res = mutableResourceForEntity(scene, item.entity, resolved, &entity, &meshAsset);
+    const AnimationClip& clip = res->clips.clips[item.clipIndex];
+    EntityAnimator& anim = animators_[entity];
+    const bool sameActiveClip =
+        anim.playing && anim.meshAsset == meshAsset && anim.clipIndex == item.clipIndex;
+    if (sameActiveClip && !item.restartIfSameClip) {
+      anim.speed = item.speed;
+      anim.looping = item.loop;
+      continue;
+    }
+
+    if (anim.playing && anim.meshAsset == meshAsset && item.blendDurationSeconds > 0.0f &&
+        anim.clipIndex != item.clipIndex) {
+      anim.hasPrevClip = true;
+      anim.prevClipIndex = anim.clipIndex;
+      anim.prevTimeSeconds = anim.timeSeconds;
+      anim.prevLooping = anim.looping;
+      anim.blendElapsed = 0.0f;
+      anim.blendDuration = item.blendDurationSeconds;
+    } else {
+      anim.hasPrevClip = false;
+      anim.blendElapsed = 0.0f;
+      anim.blendDuration = 0.0f;
+    }
+    anim.entity = entity;
+    anim.meshAsset = meshAsset;
+    anim.clipIndex = item.clipIndex;
+    anim.timeSeconds = wrapAnimationTime(item.startTimeSeconds, clip.durationSeconds, item.loop);
+    anim.speed = item.speed;
+    anim.looping = item.loop;
+    anim.playing = true;
+    anim.hasSkinBuffer = res->skin.has_value() && res->skinBuffer != nullptr;
+
+    if (anim.hasSkinBuffer) {
+      paletteDirty_ = true;
+    } else {
+      evaluateRigidAnimator(scene, *res, anim);
+    }
+  }
   return true;
 }
 
@@ -242,11 +399,13 @@ bool AnimationHost::stopAnimation(const atlantis::world::BakedScene& scene, cons
   if (it == animators_.end()) return false;
   it->second.playing = false;
   it->second.hasPrevClip = false;
+  if (it->second.hasSkinBuffer) paletteDirty_ = true;
   return true;
 }
 
 void AnimationHost::stepAnimations(atlantis::world::BakedScene& scene, float deltaSeconds) {
   if (animators_.empty() || !std::isfinite(deltaSeconds) || deltaSeconds < 0.0f) return;
+  bool anySkinnedStepped = false;
   for (auto& [key, anim] : animators_) {
     if (!anim.playing || !scene.world.isValid(anim.entity)) continue;
     const auto resIt = meshResources_.find(anim.meshAsset);
@@ -264,70 +423,160 @@ void AnimationHost::stepAnimations(atlantis::world::BakedScene& scene, float del
       anim.blendElapsed += deltaSeconds;
       if (anim.blendElapsed >= anim.blendDuration) anim.hasPrevClip = false;
     }
-    evaluateAnimator(scene, anim);
+    if (anim.hasSkinBuffer) {
+      anySkinnedStepped = true;
+    } else {
+      evaluateRigidAnimator(scene, resIt->second, anim);
+    }
+  }
+  if (anySkinnedStepped) paletteDirty_ = true;
+}
+
+atlantis::rhi::Buffer* AnimationHost::prepareGpuPalette(atlantis::rhi::Device& device) {
+  if (animators_.empty()) return nullptr;
+  if (!paletteDirty_ && jointPaletteBuffer_ != nullptr) return jointPaletteBuffer_.get();
+
+  scratchMeshCounts_.clear();
+  std::uint32_t skinnedAnimatorCount = 0;
+  for (const auto& [entity, anim] : animators_) {
+    if (!anim.hasSkinBuffer) continue;
+    ++skinnedAnimatorCount;
+    ++scratchMeshCounts_[anim.meshAsset];
+  }
+  if (skinnedAnimatorCount == 0) {
+    paletteDirty_ = false;
+    return nullptr;
+  }
+
+  for (const auto& [meshAsset, count] : scratchMeshCounts_) {
+    if (count <= kCrowdPoseCacheThreshold) continue;
+    if (auto it = meshResources_.find(meshAsset); it != meshResources_.end() && !it->second.crowdCache.baked) {
+      bakeCrowdClipCache(it->second);
+    }
+  }
+
+  std::uint32_t dynamicJointsNeeded = 0;
+  for (const auto& [entity, anim] : animators_) {
+    if (!anim.hasSkinBuffer) continue;
+    const auto resIt = meshResources_.find(anim.meshAsset);
+    if (resIt == meshResources_.end() || !resIt->second.skin.has_value()) continue;
+    const MeshAnimationResource& res = resIt->second;
+    const bool useStaticCrowdCache = res.crowdCache.baked && !anim.hasPrevClip &&
+                                     anim.clipIndex < res.crowdCache.clips.size();
+    if (!useStaticCrowdCache) {
+      dynamicJointsNeeded += static_cast<std::uint32_t>(res.skin->joints.size());
+    }
+  }
+
+  const std::uint32_t staticJointCount = static_cast<std::uint32_t>(staticPaletteHost_.size());
+  const std::uint32_t totalJointsNeeded = staticJointCount + dynamicJointsNeeded;
+  if (totalJointsNeeded == 0) {
+    paletteDirty_ = false;
+    return jointPaletteBuffer_.get();
+  }
+
+  if (!jointPaletteBuffer_ || jointPaletteCapacityJoints_ < totalJointsNeeded) {
+    if (jointPaletteBuffer_ != nullptr) (void)device.waitIdle();
+    std::uint32_t newCap = jointPaletteCapacityJoints_ > 0 ? jointPaletteCapacityJoints_ : kInitialJointPaletteCapacity;
+    while (newCap < totalJointsNeeded) newCap *= 2U;
+    auto created = device.createBuffer({
+        .purpose = atlantis::rhi::BufferPurpose::Storage,
+        .sizeBytes = static_cast<std::size_t>(newCap) * sizeof(SkinMatrix3x4),
+        .debugName = "skin_joint_palette",
+    });
+    if (created.isErr() || !created.value()->mappedData()) return nullptr;
+    jointPaletteBuffer_ = std::move(created.value());
+    jointPaletteCapacityJoints_ = newCap;
+    if (staticJointCount > 0) staticPaletteDirty_ = true;
+  }
+
+  auto* mapped = static_cast<SkinMatrix3x4*>(jointPaletteBuffer_->mappedData());
+  if (staticPaletteDirty_ && staticJointCount > 0) {
+    std::memcpy(mapped, staticPaletteHost_.data(), static_cast<std::size_t>(staticJointCount) * sizeof(SkinMatrix3x4));
+    staticPaletteDirty_ = false;
+  }
+
+  std::uint32_t dynamicCursor = staticJointCount;
+  for (auto& [entity, anim] : animators_) {
+    if (!anim.hasSkinBuffer) continue;
+    const auto resIt = meshResources_.find(anim.meshAsset);
+    if (resIt == meshResources_.end() || !resIt->second.skin.has_value() ||
+        anim.clipIndex >= resIt->second.clips.clips.size()) {
+      continue;
+    }
+    const MeshAnimationResource& res = resIt->second;
+    if (res.crowdCache.baked && !anim.hasPrevClip && anim.clipIndex < res.crowdCache.clips.size()) {
+      const CrowdClipRange& range = res.crowdCache.clips[anim.clipIndex];
+      const float wrapped = wrapAnimationTime(anim.timeSeconds, range.durationSeconds, anim.looping);
+      const float u = (range.durationSeconds > 0.0f) ? std::clamp(wrapped / range.durationSeconds, 0.0f, 1.0f) : 0.0f;
+      std::uint32_t frameIdx =
+          (range.frameCount > 1U) ? static_cast<std::uint32_t>(std::lround(u * static_cast<float>(range.frameCount - 1U)))
+                                  : 0U;
+      if (frameIdx >= range.frameCount) frameIdx = range.frameCount - 1U;
+      anim.resolvedJointBase = range.baseJointOffset + frameIdx * res.crowdCache.jointCount;
+    } else {
+      const std::uint32_t jCount = static_cast<std::uint32_t>(res.skin->joints.size());
+      evaluateSkinnedPoseToPalette(res, anim, mapped + dynamicCursor);
+      anim.resolvedJointBase = dynamicCursor;
+      dynamicCursor += jCount;
+    }
+  }
+
+  paletteDirty_ = false;
+  return jointPaletteBuffer_.get();
+}
+
+void AnimationHost::evaluateSkinnedPoseToPalette(const MeshAnimationResource& res, const EntityAnimator& anim,
+                                                 SkinMatrix3x4* outJoints) {
+  const AnimationClip& clip = res.clips.clips[anim.clipIndex];
+  initializeBindPose(*res.skin, scratchPose_);
+  sampleSkinClip(clip, anim.timeSeconds, anim.looping, scratchPose_);
+  std::span<const JointPoseTrs> finalPose = scratchPose_;
+  if (anim.hasPrevClip && anim.blendDuration > 0.0f && anim.prevClipIndex < res.clips.clips.size()) {
+    initializeBindPose(*res.skin, scratchPrevPose_);
+    sampleSkinClip(res.clips.clips[anim.prevClipIndex], anim.prevTimeSeconds, anim.prevLooping, scratchPrevPose_);
+    const float alpha = std::clamp(anim.blendElapsed / anim.blendDuration, 0.0f, 1.0f);
+    blendSkinPoses(scratchPrevPose_, scratchPose_, alpha, scratchBlendedPose_);
+    finalPose = scratchBlendedPose_;
+  }
+  computeSkinMatrices(*res.skin, finalPose, scratchGlobals_, scratchSkinMatrices_);
+  for (std::size_t j = 0; j < scratchSkinMatrices_.size(); ++j) {
+    outJoints[j] = packSkinMatrix3x4(scratchSkinMatrices_[j]);
   }
 }
 
-void AnimationHost::evaluateAnimator(atlantis::world::BakedScene& scene, EntityAnimator& anim) {
-  const auto resIt = meshResources_.find(anim.meshAsset);
-  if (resIt == meshResources_.end() || anim.clipIndex >= resIt->second.clips.clips.size()) return;
-  const MeshAnimationResource& res = resIt->second;
+void AnimationHost::evaluateRigidAnimator(atlantis::world::BakedScene& scene, const MeshAnimationResource& res,
+                                          const EntityAnimator& anim) {
   const AnimationClip& clip = res.clips.clips[anim.clipIndex];
-
-  if (res.skin.has_value() && res.bindPoseMesh.has_value()) {
-    const auto instIt = skinnedInstances_.find(anim.entity);
-    if (instIt != skinnedInstances_.end()) {
-      initializeBindPose(*res.skin, scratchPose_);
-      sampleSkinClip(clip, anim.timeSeconds, anim.looping, scratchPose_);
-      std::span<const JointPoseTrs> finalPose = scratchPose_;
-      if (anim.hasPrevClip && anim.blendDuration > 0.0f && anim.prevClipIndex < res.clips.clips.size()) {
-        initializeBindPose(*res.skin, scratchPrevPose_);
-        sampleSkinClip(res.clips.clips[anim.prevClipIndex], anim.prevTimeSeconds, anim.prevLooping, scratchPrevPose_);
-        const float alpha = std::clamp(anim.blendElapsed / anim.blendDuration, 0.0f, 1.0f);
-        blendSkinPoses(scratchPrevPose_, scratchPose_, alpha, scratchBlendedPose_);
-        finalPose = scratchBlendedPose_;
-      }
-      computeSkinMatrices(*res.skin, finalPose, scratchGlobals_, scratchSkinMatrices_);
-      void* mapped = instIt->second.mesh.vertexBuffer().mappedData();
-      const std::size_t sizeBytes = res.bindPoseMesh->vertexBytes().size();
-      if (mapped != nullptr && instIt->second.mesh.vertexBuffer().sizeBytes() >= sizeBytes) {
-        (void)evaluateLinearBlendSkinning(res.bindPoseMesh->vertexBytes(), *res.skin, scratchSkinMatrices_,
-                                          std::span<std::byte>(static_cast<std::byte*>(mapped), sizeBytes));
-      }
-    }
-    return;
-  }
-
   sampleSceneNodeClip(clip, anim.timeSeconds, anim.looping, scratchNodeSamples_);
-  if (!scratchNodeSamples_.empty()) {
-    NodePoseSample sample = scratchNodeSamples_.front();
-    if (anim.hasPrevClip && anim.blendDuration > 0.0f && anim.prevClipIndex < res.clips.clips.size()) {
-      sampleSceneNodeClip(res.clips.clips[anim.prevClipIndex], anim.prevTimeSeconds, anim.prevLooping,
-                          scratchPrevNodeSamples_);
-      if (!scratchPrevNodeSamples_.empty()) {
-        const float alpha = std::clamp(anim.blendElapsed / anim.blendDuration, 0.0f, 1.0f);
-        const JointPoseTrs fromArr[1] = {scratchPrevNodeSamples_.front().trs};
-        const JointPoseTrs toArr[1] = {sample.trs};
-        blendSkinPoses(fromArr, toArr, alpha, scratchBlendedPose_);
-        if (!scratchBlendedPose_.empty()) sample.trs = scratchBlendedPose_[0];
-      }
+  if (scratchNodeSamples_.empty()) return;
+  NodePoseSample sample = scratchNodeSamples_.front();
+  if (anim.hasPrevClip && anim.blendDuration > 0.0f && anim.prevClipIndex < res.clips.clips.size()) {
+    sampleSceneNodeClip(res.clips.clips[anim.prevClipIndex], anim.prevTimeSeconds, anim.prevLooping,
+                        scratchPrevNodeSamples_);
+    if (!scratchPrevNodeSamples_.empty()) {
+      const float alpha = std::clamp(anim.blendElapsed / anim.blendDuration, 0.0f, 1.0f);
+      const JointPoseTrs fromArr[1] = {scratchPrevNodeSamples_.front().trs};
+      const JointPoseTrs toArr[1] = {sample.trs};
+      blendSkinPoses(fromArr, toArr, alpha, scratchBlendedPose_);
+      if (!scratchBlendedPose_.empty()) sample.trs = scratchBlendedPose_[0];
     }
-    if (auto cur = scene.world.get<atlantis::world::Transform>(anim.entity); cur.isOk()) {
-      atlantis::world::Transform t = cur.value();
-      if (sample.hasTranslation) {
-        t.localPosition = {sample.trs.translation[0], sample.trs.translation[1], sample.trs.translation[2]};
-      }
-      if (sample.hasRotation) {
-        const auto e = quaternionToEulerYxz(sample.trs.rotation);
-        t.localEulerAnglesRadians = {e[0], e[1], e[2]};
-      }
-      if (sample.hasScale) {
-        t.localScale = {sample.trs.scale[0], sample.trs.scale[1], sample.trs.scale[2]};
-      }
-      (void)scene.world.set<atlantis::world::Transform>(anim.entity, t);
-      (void)scene.world.set<atlantis::world::WorldMatrix>(
-          anim.entity, atlantis::world::toWorldMatrix(composeWorldMatrixColumnMajor(t)));
+  }
+  if (auto cur = scene.world.get<atlantis::world::Transform>(anim.entity); cur.isOk()) {
+    atlantis::world::Transform t = cur.value();
+    if (sample.hasTranslation) {
+      t.localPosition = {sample.trs.translation[0], sample.trs.translation[1], sample.trs.translation[2]};
     }
+    if (sample.hasRotation) {
+      const auto e = quaternionToEulerYxz(sample.trs.rotation);
+      t.localEulerAnglesRadians = {e[0], e[1], e[2]};
+    }
+    if (sample.hasScale) {
+      t.localScale = {sample.trs.scale[0], sample.trs.scale[1], sample.trs.scale[2]};
+    }
+    (void)scene.world.set<atlantis::world::Transform>(anim.entity, t);
+    (void)scene.world.set<atlantis::world::WorldMatrix>(
+        anim.entity, atlantis::world::toWorldMatrix(composeWorldMatrixColumnMajor(t)));
   }
 }
 

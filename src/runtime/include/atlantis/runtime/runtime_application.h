@@ -457,12 +457,13 @@ class RuntimeApplication {
       std::span<const LifecycleBatchOp> ops, std::span<std::uint8_t> outApplied);
   [[nodiscard]] std::size_t lastDrawItemCount() const noexcept { return lastDrawItemCount_; }
 
-  // Skeletal skinning & scene-node animation controls (Spec 0211 R3).
+  // Skeletal skinning & scene-node animation controls (Spec 0211 R3 / Spec 0251 R5).
   [[nodiscard]] std::uint32_t animationClipCount(const atlantis::asset_system::EntityGuid& entityGuid) const noexcept;
   [[nodiscard]] std::optional<RuntimeAnimationClipInfo> animationClipInfo(
       const atlantis::asset_system::EntityGuid& entityGuid, std::uint32_t clipIndex) const;
   [[nodiscard]] bool playAnimation(const atlantis::asset_system::EntityGuid& entityGuid, std::string_view clipName,
                                    bool loop, float speed, float blendDurationSeconds);
+  [[nodiscard]] bool playAnimationBatch(std::span<const PlayAnimationBatchItem> items);
   [[nodiscard]] bool stopAnimation(const atlantis::asset_system::EntityGuid& entityGuid) noexcept;
   void stepAnimations(float deltaSeconds);
   [[nodiscard]] std::optional<RuntimeAnimationState> animationState(
@@ -677,8 +678,7 @@ class RuntimeApplication {
   // every Mesh value the map owns still destructs after
   // Material/Texture/Buffer and before Presentation/Device.
   [[nodiscard]] const atlantis::renderer::Mesh& resolveMeshForEntity(
-      atlantis::world::ecs::EntityId entity, atlantis::asset_system::AssetId meshAsset) const noexcept {
-    if (const atlantis::renderer::Mesh* skinned = animationHost_.skinnedMeshForEntity(entity)) return *skinned;
+      atlantis::world::ecs::EntityId /*entity*/, atlantis::asset_system::AssetId meshAsset) const noexcept {
     return meshResourceMap_.at(meshAsset);
   }
 

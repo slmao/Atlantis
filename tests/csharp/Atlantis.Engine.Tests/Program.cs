@@ -764,6 +764,52 @@ internal static class Program
         st = anims.GetState(hero);
         Assert(!st.Playing && MathF.Abs(st.TimeSeconds - 0.5f) < 1e-4f, $"non-loop clamp failed: {st}");
 
+        // Spec 0251 R5: HeadlessAnimationView.PlayBatch (phase offset, restart flag, atomic validation, 0 B steady-state).
+        EntityGuid soldierA = EntityGuid.Parse("249a0000-0000-4000-8000-000000000001");
+        EntityGuid soldierB = EntityGuid.Parse("249a0000-0000-4000-8000-000000000002");
+        anims.RegisterClip(soldierA, new AnimationClipInfo("Run", 1.0f, true, 13u));
+        anims.RegisterClip(soldierA, new AnimationClipInfo("Attack", 0.5f, true, 13u));
+        anims.RegisterClip(soldierB, new AnimationClipInfo("Run", 1.0f, true, 13u));
+        anims.RegisterClip(soldierB, new AnimationClipInfo("Attack", 0.5f, true, 13u));
+
+        anims.PlayBatch(ReadOnlySpan<AnimationPlayCommand>.Empty);
+        var batchCmds = new AnimationPlayCommand[]
+        {
+            new(soldierA, 0u, StartTimeSeconds: 0.35f, Speed: 1.0f, BlendDurationSeconds: 0.0f, Loop: true, RestartIfSameClip: true),
+            new(soldierB, 1u, StartTimeSeconds: 0.75f, Speed: 1.0f, BlendDurationSeconds: 0.0f, Loop: false, RestartIfSameClip: true),
+        };
+        anims.PlayBatch(batchCmds);
+        AnimationState stA = anims.GetState(soldierA);
+        AnimationState stB = anims.GetState(soldierB);
+        Assert(stA.Playing && stA.ClipIndex == 0u && MathF.Abs(stA.TimeSeconds - 0.35f) < 1e-4f, $"PlayBatch phase A failed: {stA}");
+        Assert(stB.Playing && stB.ClipIndex == 1u && MathF.Abs(stB.TimeSeconds - 0.5f) < 1e-4f, $"PlayBatch clamp B failed: {stB}");
+
+        // RestartIfSameClip == false preserves active time while updating speed.
+        batchCmds[0] = new(soldierA, 0u, StartTimeSeconds: 0.0f, Speed: 1.5f, Loop: true, RestartIfSameClip: false);
+        anims.PlayBatch(batchCmds.AsSpan(0, 1));
+        stA = anims.GetState(soldierA);
+        Assert(MathF.Abs(stA.TimeSeconds - 0.35f) < 1e-4f && MathF.Abs(stA.Speed - 1.5f) < 1e-4f, $"PlayBatch no-restart failed: {stA}");
+
+        // Atomic failure: invalid second command must not mutate soldierA.
+        var badBatch = new AnimationPlayCommand[]
+        {
+            new(soldierA, 1u, StartTimeSeconds: 0.1f, RestartIfSameClip: true),
+            new(soldierB, 99u, StartTimeSeconds: 0.0f),
+        };
+        bool threw = false;
+        try { anims.PlayBatch(badBatch); } catch (KeyNotFoundException) { threw = true; }
+        Assert(threw, "PlayBatch with invalid clip index should throw KeyNotFoundException");
+        Assert(anims.GetState(soldierA).ClipIndex == 0u, "PlayBatch failure must not partially mutate earlier entities");
+
+        // Zero managed allocations across steady-state PlayBatch updates.
+        batchCmds[0] = new(soldierA, 0u, StartTimeSeconds: 0.2f, Speed: 1.0f, Loop: true, RestartIfSameClip: true);
+        batchCmds[1] = new(soldierB, 0u, StartTimeSeconds: 0.4f, Speed: 1.0f, Loop: true, RestartIfSameClip: true);
+        anims.PlayBatch(batchCmds); // warm up
+        long allocBefore = GC.GetAllocatedBytesForCurrentThread();
+        for (int iter = 0; iter < 100; ++iter) anims.PlayBatch(batchCmds);
+        long allocAfter = GC.GetAllocatedBytesForCurrentThread();
+        Assert(allocAfter - allocBefore == 0, $"HeadlessAnimationView.PlayBatch allocated {allocAfter - allocBefore} B in steady state");
+
         // Exercise IGameContext.Animations through zero-GPU ReplayRunner.
         var replay = new InputReplay(AssetGuid.Parse("211a0000-0000-4000-8000-000000000099"), 1.0f / 60.0f, 10ul,
             Array.Empty<InputReplayEvent>());
@@ -1627,6 +1673,14 @@ internal static class Program
 
                 context.Animations.Play(_hero, "Idle", loop: true, speed: 1.0f, blendDurationSeconds: 0.25f);
                 context.Animations.Step(0.1f);
+                // Spec 0251 R5: exercise live P/Invoke PlayBatch with phase offset and restart_if_same_clip.
+                Span<AnimationPlayCommand> liveBatch = stackalloc AnimationPlayCommand[1];
+                liveBatch[0] = new AnimationPlayCommand(_hero, 0u, StartTimeSeconds: 0.3f, Speed: 1.0f,
+                    BlendDurationSeconds: 0.0f, Loop: true, RestartIfSameClip: true);
+                context.Animations.PlayBatch(liveBatch);
+                AnimationState batchState = context.Animations.GetState(_hero);
+                Assert(batchState.Playing && batchState.ClipIndex == 0u && MathF.Abs(batchState.TimeSeconds - 0.3f) < 1e-3f,
+                    $"live PlayBatch state mismatch: {batchState}");
                 context.Animations.Stop(_hero);
                 Assert(!context.Animations.GetState(_hero).Playing, "expected hero stopped");
                 VerifiedCrossFadeAndStop = true;

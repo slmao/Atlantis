@@ -498,6 +498,14 @@ struct SceneRenderView {
   std::vector<BatchCountSlot> instancingCountScratch;
   std::uint32_t instancingCountStamp = 0;
 
+  // Spec 0251 / ADR 0291: lazily allocated per-view GPU skinning instance buffer (80 B/inst) & pipeline caches.
+  std::unique_ptr<rhi::Buffer> skinnedInstanceBuffer;
+  std::uint32_t skinnedInstanceCapacity = 0;
+  InstancedMaterialPipelineCache skinnedMaterialPipelines;
+  std::vector<rhi::Pipeline*> skinnedMainPipelinesByDrawItem;
+  MaskShadowCasterCache skinnedMaskShadowCasters;
+  std::vector<rhi::Pipeline*> skinnedMaskShadowPipelinesByDrawItem;
+
   void retire() noexcept {
     bloomTargets.reset();
     planarResources = {};
@@ -518,6 +526,12 @@ struct SceneRenderView {
     instancedMaskShadowPipelinesByDrawItem.clear();
     instancingCountScratch.clear();
     instancingCountStamp = 0;
+    skinnedInstanceBuffer.reset();
+    skinnedInstanceCapacity = 0;
+    skinnedMaterialPipelines.clear();
+    skinnedMainPipelinesByDrawItem.clear();
+    skinnedMaskShadowCasters.clear();
+    skinnedMaskShadowPipelinesByDrawItem.clear();
     temporal = {};
     depthOfField = {};
     diffuseGi = {};
@@ -619,6 +633,8 @@ struct LiveViewRecordBindings {
   bool opaqueOnly = false;
   std::optional<std::array<float, 16>> shadowFrustumClip = std::nullopt;
   const DirectionalShadowCascadeInput* directionalCascades = nullptr;
+  // Spec 0251 / ADR 0291: optional caller-owned joint palette SSBO (BufferPurpose::Storage, 48 B/joint).
+  rhi::Buffer* skinJointPaletteBuffer = nullptr;
 };
 
 // Concrete, move-only, frame-thread-only rendering pipeline orchestrator (Spec 0196 / ADR 0237).
@@ -640,6 +656,9 @@ class SceneRenderPipeline {
 
   [[nodiscard]] static bool isSrgbFormat(rhi::Format format) noexcept;
   [[nodiscard]] static rhi::VertexInputLayout withInstanceStream(const rhi::VertexInputLayout& base);
+  [[nodiscard]] static rhi::VertexInputLayout withSkinnedInstanceStream(const rhi::VertexInputLayout& base);
+  [[nodiscard]] std::optional<SkinningInput> prepareSkinning(SceneRenderView& view, const PreparedLiveView& prepared,
+                                                             const LiveViewRecordBindings& bindings);
   [[nodiscard]] static std::string_view deferredRefusal(const ViewEffectsSettings& effects,
                                                         rhi::Extent2D extent) noexcept;
   [[nodiscard]] static bool supportsDeferredGi(std::span<const DrawItem> items) noexcept;
@@ -797,11 +816,14 @@ class SceneRenderPipeline {
                                                                            bool& attempted);
   [[nodiscard]] std::unique_ptr<rhi::Pipeline> buildInstancedMaterialPipeline(const Material& material,
                                                                               InstancedPassVariant variant,
-                                                                              bool omitEnvironmentSpecular);
+                                                                              bool omitEnvironmentSpecular,
+                                                                              bool skinned = false);
   [[nodiscard]] rhi::Pipeline* ensureInstancedShadowCastPipeline();
   [[nodiscard]] rhi::Pipeline* ensureInstancedCascadeOpaquePipeline();
   [[nodiscard]] rhi::Pipeline* ensureInstancedMaskShadowPipeline(MaskShadowCasterCache& cache,
-                                                                 const Material& material);
+                                                                 const Material& material, bool skinned = false);
+  [[nodiscard]] rhi::Pipeline* ensureSkinnedShadowCastPipeline();
+  [[nodiscard]] rhi::Pipeline* ensureSkinnedCascadeOpaquePipeline();
   [[nodiscard]] std::optional<InstancingInput> prepareInstancing(SceneRenderView& view,
                                                                  const PreparedLiveView& prepared,
                                                                  const LiveViewRecordBindings& bindings);
@@ -852,6 +874,20 @@ class SceneRenderPipeline {
   std::unique_ptr<rhi::Pipeline> instancedCascadeOpaquePipeline_;
   bool instancedShadowCastAttempted_ = false;
   bool instancedCascadeOpaqueAttempted_ = false;
+
+  // Spec 0251 / ADR 0291: lazily loaded GPU-skinned vertex SPIR-V blobs and shared shadow pipelines.
+  std::vector<std::uint32_t> skinnedMinimalMeshVertSpirv_;
+  std::vector<std::uint32_t> skinnedUnlitTexturedVertSpirv_;
+  std::vector<std::uint32_t> skinnedLitPbrVertSpirv_;
+  std::vector<std::uint32_t> skinnedLitPbrNormalMapVertSpirv_;
+  std::vector<std::uint32_t> skinnedShadowCastVertSpirv_;
+  std::vector<std::uint32_t> skinnedShadowCastClipVertSpirv_;
+  std::vector<std::uint32_t> skinnedShadowCastMaskVertSpirv_;
+  std::array<bool, 7> skinnedVertLoadAttempted_{};
+  std::unique_ptr<rhi::Pipeline> skinnedShadowCastPipeline_;
+  std::unique_ptr<rhi::Pipeline> skinnedCascadeOpaquePipeline_;
+  bool skinnedShadowCastAttempted_ = false;
+  bool skinnedCascadeOpaqueAttempted_ = false;
 };
 
 }  // namespace atlantis::renderer

@@ -54,7 +54,9 @@ bool operator==(const VertexAttribute& lhs, const VertexAttribute& rhs) {
 
 bool operator==(const VertexInputLayout& lhs, const VertexInputLayout& rhs) {
   return lhs.strideBytes == rhs.strideBytes && lhs.attributes == rhs.attributes &&
-         lhs.instanceStrideBytes == rhs.instanceStrideBytes && lhs.instanceAttributes == rhs.instanceAttributes;
+         lhs.instanceStrideBytes == rhs.instanceStrideBytes && lhs.instanceAttributes == rhs.instanceAttributes &&
+         lhs.secondaryVertexStrideBytes == rhs.secondaryVertexStrideBytes &&
+         lhs.secondaryVertexAttributes == rhs.secondaryVertexAttributes;
 }
 
 bool operator==(const SpecializationConstant& lhs, const SpecializationConstant& rhs) {

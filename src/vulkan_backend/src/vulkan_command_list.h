@@ -54,6 +54,7 @@ class VulkanCommandList final : public atlantis::rhi::CommandList {
   struct IsolatedSet {
     VkDescriptorSet descriptor = VK_NULL_HANDLE;
     VkBuffer uniform = VK_NULL_HANDLE;
+    VkBuffer storage = VK_NULL_HANDLE;
     std::array<VkDescriptorImageInfo, 9> images{};
     bool sealed = false;
   };
@@ -154,6 +155,8 @@ class VulkanCommandList final : public atlantis::rhi::CommandList {
   void setViewport(atlantis::rhi::Rect2D rect) override;
   void drawIndexed(std::uint32_t indexCount, std::uint32_t firstIndex, std::int32_t vertexOffset) override;
   void bindInstanceBuffer(atlantis::rhi::Buffer& buffer) override;
+  void bindSecondaryVertexBuffer(atlantis::rhi::Buffer& buffer) override;
+  void bindStorageBuffer(atlantis::rhi::Buffer& buffer) override;
   void drawIndexedInstanced(std::uint32_t indexCount, std::uint32_t instanceCount, std::uint32_t firstIndex,
                             std::int32_t vertexOffset, std::uint32_t firstInstance) override;
 
@@ -179,6 +182,7 @@ class VulkanCommandList final : public atlantis::rhi::CommandList {
  private:
   void resetPassBindState() noexcept;
   void setIsolatedUniform(VkBuffer buffer);
+  void setIsolatedStorage(VkBuffer buffer);
   void setIsolatedImage(std::uint32_t binding, const VkDescriptorImageInfo& image);
   [[nodiscard]] bool bindIsolatedDrawSet();
   [[nodiscard]] bool flushDrawDescriptors();
@@ -205,11 +209,13 @@ class VulkanCommandList final : public atlantis::rhi::CommandList {
   VkDescriptorSet boundDescriptorSet_ = VK_NULL_HANDLE;
   std::uint32_t boundSampledTextureFirstBinding_ = 0;
   std::uint32_t boundSampledTextureBindingCount_ = 0;
+  bool boundHasVertexStorageBuffer_ = false;
   // Spec 0198 / ADR 0239 D3: pass-scoped active Vulkan bind state, reset at
   // every beginRendering*() and endRendering().
   VkPipeline activeVkPipeline_ = VK_NULL_HANDLE;
   VkBuffer activeVertexBuffer_ = VK_NULL_HANDLE;
   VkBuffer activeInstanceBuffer_ = VK_NULL_HANDLE;
+  VkBuffer activeSecondaryVertexBuffer_ = VK_NULL_HANDLE;
   VkBuffer activeIndexBuffer_ = VK_NULL_HANDLE;
   VkIndexType activeIndexType_ = VK_INDEX_TYPE_UINT16;
   bool hasActiveIndexBuffer_ = false;
@@ -274,6 +280,7 @@ class VulkanCommandList final : public atlantis::rhi::CommandList {
   // Section 10's own stated "re-binds every draw item regardless, for
   // simplicity" design).
   std::unordered_map<VkDescriptorSet, VkBuffer> uniformBufferMemo_;
+  std::unordered_map<VkDescriptorSet, VkBuffer> storageBufferMemo_;
 
   // Same memo pattern and the same 2026-09-14 fix as uniformBufferMemo_
   // above, for bindTexture() (Spec 0016/D3) -- a textured Material

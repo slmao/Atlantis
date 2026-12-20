@@ -44,7 +44,8 @@ using LoadResult = atlantis::Result<ReflectionMetadata, ReflectionLoadError>;
 
 [[nodiscard]] std::optional<DescriptorType> parseDescriptorType(const std::string& text) {
   if (text == "uniformBuffer") return DescriptorType::UniformBuffer;
-  if (text == "sampler") return DescriptorType::Sampler;  // Spec 0016/D6
+  if (text == "sampler") return DescriptorType::Sampler;              // Spec 0016/D6
+  if (text == "storageBuffer") return DescriptorType::StorageBuffer;  // Spec 0251/ADR 0291
   return std::nullopt;
 }
 
@@ -54,6 +55,8 @@ using LoadResult = atlantis::Result<ReflectionMetadata, ReflectionLoadError>;
       return "uniformBuffer";
     case DescriptorType::Sampler:
       return "sampler";
+    case DescriptorType::StorageBuffer:
+      return "storageBuffer";
   }
   return "uniformBuffer";
 }
@@ -62,6 +65,8 @@ using LoadResult = atlantis::Result<ReflectionMetadata, ReflectionLoadError>;
   if (text == "float3") return VertexAttributeType::Float3;
   if (text == "float2") return VertexAttributeType::Float2;  // Spec 0016/D6
   if (text == "float4") return VertexAttributeType::Float4;  // Spec 0029/ADR-0073
+  if (text == "uint") return VertexAttributeType::Uint;      // Spec 0251/ADR 0291
+  if (text == "uint4") return VertexAttributeType::Uint4;    // Spec 0251/ADR 0291
   return std::nullopt;
 }
 
@@ -73,6 +78,10 @@ using LoadResult = atlantis::Result<ReflectionMetadata, ReflectionLoadError>;
       return "float2";
     case VertexAttributeType::Float4:
       return "float4";
+    case VertexAttributeType::Uint:
+      return "uint";
+    case VertexAttributeType::Uint4:
+      return "uint4";
   }
   return "float3";
 }

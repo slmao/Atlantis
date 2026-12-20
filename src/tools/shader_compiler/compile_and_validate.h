@@ -23,6 +23,7 @@ struct ExplicitShaderContract {
   std::uint32_t vertexPushConstantBytes = 0;
   std::uint32_t fragmentPushConstantBytes = 0;
   bool validateFragmentPushConstants = false;
+  bool hasVertexStorageBuffer = false;
 };
 
 // One shader pair (vertexEntry + fragmentEntry), fragment-only variant

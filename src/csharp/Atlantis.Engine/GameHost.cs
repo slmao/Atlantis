@@ -826,6 +826,8 @@ public static class GameHost
         public AnimationClipInfo GetClipInfo(EntityGuid entity, uint clipIndex) => _bridge.GetAnimationClipInfo(entity, clipIndex);
         public void Play(EntityGuid entity, string clipName, bool loop = true, float speed = 1.0f, float blendDurationSeconds = 0.0f) =>
             _bridge.PlayAnimation(entity, clipName, loop, speed, blendDurationSeconds);
+        public void PlayBatch(ReadOnlySpan<AnimationPlayCommand> commands) =>
+            _bridge.PlayAnimationBatch(commands);
         public void Stop(EntityGuid entity) => _bridge.StopAnimation(entity);
         public void Step(float deltaSeconds) => _bridge.StepAnimations(deltaSeconds);
         public AnimationState GetState(EntityGuid entity) => _bridge.GetAnimationState(entity);

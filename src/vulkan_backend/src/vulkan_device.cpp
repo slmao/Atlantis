@@ -472,7 +472,7 @@ class DescriptorPoolGuard {
 // does.
 [[nodiscard]] VkDescriptorPool createDescriptorPoolOfSize(VkDevice device, std::uint32_t maxSets,
                                                           std::uint32_t samplersPerSet = 8) {
-  VkDescriptorPoolSize poolSizes[2]{};
+  VkDescriptorPoolSize poolSizes[3]{};
   poolSizes[0].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
   poolSizes[0].descriptorCount = maxSets;
   poolSizes[1].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
@@ -483,12 +483,15 @@ class DescriptorPoolGuard {
   // slot, binding 6.
   // ADR-0159: the full IBL combination adds packed G/B and AO.
   poolSizes[1].descriptorCount = samplersPerSet * maxSets;
+  // Spec 0251 / ADR 0291 D2: optional read-only vertex-stage storage buffer at set 0, binding 9.
+  poolSizes[2].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+  poolSizes[2].descriptorCount = maxSets;
 
   VkDescriptorPoolCreateInfo createInfo{};
   createInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
   createInfo.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
   createInfo.maxSets = maxSets;
-  createInfo.poolSizeCount = 2;
+  createInfo.poolSizeCount = 3;
   createInfo.pPoolSizes = poolSizes;
 
   VkDescriptorPool pool = VK_NULL_HANDLE;
@@ -896,6 +899,10 @@ namespace {
     // not itself consume).
     case atlantis::rhi::VertexAttributeFormat::Float4:
       return VK_FORMAT_R32G32B32A32_SFLOAT;
+    case atlantis::rhi::VertexAttributeFormat::Uint:
+      return VK_FORMAT_R32_UINT;
+    case atlantis::rhi::VertexAttributeFormat::Uint16x4:
+      return VK_FORMAT_R16G16B16A16_UINT;
   }
   ATLANTIS_CHECK_MSG(false, "vertexAttributeFormatToVkFormat() called with an unhandled enumerator");
   return VK_FORMAT_UNDEFINED;
@@ -997,6 +1004,9 @@ atlantis::Result<std::unique_ptr<atlantis::rhi::Buffer>, atlantis::rhi::BufferCr
       break;
     case atlantis::rhi::BufferPurpose::Staging:
       usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+      break;
+    case atlantis::rhi::BufferPurpose::Storage:
+      usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
       break;
   }
 
@@ -1336,6 +1346,15 @@ VulkanDevice::createPipeline(const atlantis::rhi::PipelineCreateParams& params) 
     binding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
     setLayoutBindings.push_back(binding);
   }
+  // Spec 0251 / ADR 0291 D2: optional read-only vertex-stage storage buffer at fixed sparse slot binding 9.
+  if (params.hasVertexStorageBuffer) {
+    VkDescriptorSetLayoutBinding storageBinding{};
+    storageBinding.binding = atlantis::rhi::kVertexStorageBufferBinding;
+    storageBinding.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    storageBinding.descriptorCount = 1;
+    storageBinding.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+    setLayoutBindings.push_back(storageBinding);
+  }
 
   VkDescriptorSetLayoutCreateInfo setLayoutCreateInfo{};
   setLayoutCreateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
@@ -1441,7 +1460,9 @@ VulkanDevice::createPipeline(const atlantis::rhi::PipelineCreateParams& params) 
   stages[1].pSpecializationInfo = fragmentSpecialization.build(params.fragmentSpecializationConstants);
 
   const bool hasInstanceStream = !params.vertexInputLayout.instanceAttributes.empty();
-  if (hasInstanceStream && params.vertexInputLayout.instanceStrideBytes == 0) {
+  const bool hasSecondaryVertexStream = !params.vertexInputLayout.secondaryVertexAttributes.empty();
+  if ((hasInstanceStream && params.vertexInputLayout.instanceStrideBytes == 0) ||
+      (hasSecondaryVertexStream && params.vertexInputLayout.secondaryVertexStrideBytes == 0)) {
     vkDestroyPipelineLayout(device_, pipelineLayout, nullptr);
     if (descriptorSet != VK_NULL_HANDLE) {
       const VkResult freeResult = vkFreeDescriptorSets(device_, originPool, 1, &descriptorSet);
@@ -1453,19 +1474,29 @@ VulkanDevice::createPipeline(const atlantis::rhi::PipelineCreateParams& params) 
     return ResultT::Err(atlantis::rhi::PipelineCreateError::PipelineCreationFailed);
   }
 
-  VkVertexInputBindingDescription bindingDescriptions[2]{};
-  bindingDescriptions[0].binding = 0;
-  bindingDescriptions[0].stride = params.vertexInputLayout.strideBytes;
-  bindingDescriptions[0].inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
+  VkVertexInputBindingDescription bindingDescriptions[3]{};
+  std::uint32_t bindingDescriptionCount = 0;
+  bindingDescriptions[bindingDescriptionCount].binding = 0;
+  bindingDescriptions[bindingDescriptionCount].stride = params.vertexInputLayout.strideBytes;
+  bindingDescriptions[bindingDescriptionCount].inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
+  ++bindingDescriptionCount;
   if (hasInstanceStream) {
-    bindingDescriptions[1].binding = 1;
-    bindingDescriptions[1].stride = params.vertexInputLayout.instanceStrideBytes;
-    bindingDescriptions[1].inputRate = VK_VERTEX_INPUT_RATE_INSTANCE;
+    bindingDescriptions[bindingDescriptionCount].binding = 1;
+    bindingDescriptions[bindingDescriptionCount].stride = params.vertexInputLayout.instanceStrideBytes;
+    bindingDescriptions[bindingDescriptionCount].inputRate = VK_VERTEX_INPUT_RATE_INSTANCE;
+    ++bindingDescriptionCount;
+  }
+  if (hasSecondaryVertexStream) {
+    bindingDescriptions[bindingDescriptionCount].binding = 2;
+    bindingDescriptions[bindingDescriptionCount].stride = params.vertexInputLayout.secondaryVertexStrideBytes;
+    bindingDescriptions[bindingDescriptionCount].inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
+    ++bindingDescriptionCount;
   }
 
   std::vector<VkVertexInputAttributeDescription> attributeDescriptions;
   attributeDescriptions.reserve(params.vertexInputLayout.attributes.size() +
-                                params.vertexInputLayout.instanceAttributes.size());
+                                params.vertexInputLayout.instanceAttributes.size() +
+                                params.vertexInputLayout.secondaryVertexAttributes.size());
   std::unordered_set<std::uint32_t> seenAttributeLocations;
   bool duplicateLocation = false;
   for (const auto& attribute : params.vertexInputLayout.attributes) {
@@ -1486,6 +1517,15 @@ VulkanDevice::createPipeline(const atlantis::rhi::PipelineCreateParams& params) 
     description.offset = attribute.offsetBytes;
     attributeDescriptions.push_back(description);
   }
+  for (const auto& attribute : params.vertexInputLayout.secondaryVertexAttributes) {
+    if (!seenAttributeLocations.insert(attribute.location).second) duplicateLocation = true;
+    VkVertexInputAttributeDescription description{};
+    description.location = attribute.location;
+    description.binding = 2;
+    description.format = vertexAttributeFormatToVkFormat(attribute.format);
+    description.offset = attribute.offsetBytes;
+    attributeDescriptions.push_back(description);
+  }
   if (duplicateLocation) {
     vkDestroyPipelineLayout(device_, pipelineLayout, nullptr);
     if (descriptorSet != VK_NULL_HANDLE) {
@@ -1500,7 +1540,7 @@ VulkanDevice::createPipeline(const atlantis::rhi::PipelineCreateParams& params) 
 
   VkPipelineVertexInputStateCreateInfo vertexInputState{};
   vertexInputState.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-  vertexInputState.vertexBindingDescriptionCount = hasInstanceStream ? 2U : 1U;
+  vertexInputState.vertexBindingDescriptionCount = bindingDescriptionCount;
   vertexInputState.pVertexBindingDescriptions = bindingDescriptions;
   vertexInputState.vertexAttributeDescriptionCount = static_cast<std::uint32_t>(attributeDescriptions.size());
   vertexInputState.pVertexAttributeDescriptions = attributeDescriptions.data();
@@ -1681,7 +1721,8 @@ VulkanDevice::createPipeline(const atlantis::rhi::PipelineCreateParams& params) 
   return ResultT::Ok(std::make_unique<VulkanPipeline>(device_, originPool, pipeline, pipelineLayout,
                                                         descriptorSetLayout, descriptorSet,
                                                         sampledTextureFirstBinding,
-                                                        params.sampledTextureBindingCount, threeColors));
+                                                        params.sampledTextureBindingCount, threeColors,
+                                                        params.hasVertexStorageBuffer));
 }
 
 atlantis::Result<std::unique_ptr<atlantis::rhi::OffscreenTarget>, atlantis::rhi::OffscreenTargetCreateError>

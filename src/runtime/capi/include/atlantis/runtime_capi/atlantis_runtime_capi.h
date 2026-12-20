@@ -22,7 +22,7 @@ extern "C" {
 #endif
 
 #define ATLANTIS_CAPI_VERSION_MAJOR 1u
-#define ATLANTIS_CAPI_VERSION_MINOR 10u
+#define ATLANTIS_CAPI_VERSION_MINOR 11u
 #define ATLANTIS_CAPI_VERSION_PATCH 0u
 
 typedef struct AtlantisRuntime AtlantisRuntime;
@@ -90,6 +90,18 @@ typedef struct AtlantisAnimationState {
   float duration_seconds;
   float speed;
 } AtlantisAnimationState;
+
+/* Batched animation playback item with phase offset (v1.11, Spec 0251 R5, 36 bytes). */
+typedef struct AtlantisAnimationPlayBatchItem {
+  AtlantisGuid entity;
+  uint32_t clip_index;
+  float start_time_seconds;
+  float speed;
+  float blend_duration_seconds;
+  uint8_t loop;
+  uint8_t restart_if_same_clip;
+  uint8_t reserved[2];
+} AtlantisAnimationPlayBatchItem;
 
 typedef enum AtlantisHudCommandKind {
   ATLANTIS_HUD_RECT = 0,
@@ -449,6 +461,11 @@ ATLANTIS_CAPI_API int32_t atlantis_rt_set_gpu_timing_enabled(AtlantisRuntime* rt
 ATLANTIS_CAPI_API int32_t atlantis_rt_get_render_stats(const AtlantisRuntime* rt, AtlantisRenderStats* out_stats);
 ATLANTIS_CAPI_API int32_t atlantis_rt_capture_frame_png(AtlantisRuntime* rt, const char* path_utf8,
                                                         uint32_t* out_width, uint32_t* out_height);
+
+/* Batched crowd animation playback with initial phase offset C ABI v1.11 hook (Spec 0251 R5). */
+ATLANTIS_CAPI_API int32_t atlantis_rt_play_animation_batch(AtlantisRuntime* rt,
+                                                           const AtlantisAnimationPlayBatchItem* items,
+                                                           uint32_t count);
 
 #ifdef __cplusplus
 }

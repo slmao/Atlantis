@@ -10,7 +10,7 @@ internal static unsafe partial class NativeMethods
 {
     internal const string LibraryName = "atlantis_runtime_capi";
     internal const uint ExpectedAbiMajor = 1u;
-    internal const uint ExpectedAbiMinor = 10u;
+    internal const uint ExpectedAbiMinor = 11u;
 
     private static readonly object s_resolverLock = new();
     private static bool s_resolverRegistered;
@@ -123,6 +123,10 @@ internal static unsafe partial class NativeMethods
     [LibraryImport(LibraryName, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int atlantis_rt_play_animation(nint runtime, in NativeGuid guid, string clipName,
                                                            byte loop, float speed, float blendDurationSeconds);
+
+    [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_play_animation_batch(nint runtime, NativeAnimationPlayBatchItem* items,
+                                                                 uint count);
 
     [LibraryImport(LibraryName)]
     internal static partial int atlantis_rt_stop_animation(nint runtime, in NativeGuid guid);

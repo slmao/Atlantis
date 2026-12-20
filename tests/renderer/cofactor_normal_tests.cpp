@@ -143,6 +143,14 @@ TEST_CASE("Each lit shader's cofactorNormal copy is byte-identical to the refere
     CHECK(markedBlock(text) == reference);
     CHECK(text.find("output.worldNormal = cofactorNormal(objectToWorld, input.normal);") != std::string::npos);
   }
+  {
+    // Spec 0251 / ADR 0291 D3: GPU-skinned geometry vertex shaders share the exact cofactorNormal helper.
+    const std::filesystem::path skinnedPath =
+        std::filesystem::path(ATLANTIS_SHADER_SOURCE_DIR) / "skinned" / "skinned_geometry.slang";
+    const std::string text = readText(skinnedPath);
+    CHECK(markedBlock(text) == reference);
+    CHECK(text.find("output.worldNormal = cofactorNormal(objectToWorld, skinnedNormal);") != std::string::npos);
+  }
 }
 
 TEST_CASE("material diagnostic shading inputs match their ordinary PBR expressions",

@@ -108,17 +108,27 @@ void collectVaryingLeaves(const JsonValue& node, const std::string& bindingKind,
 
 [[nodiscard]] std::optional<VertexAttributeType> vertexAttributeTypeFromTypeNode(const JsonValue* typeNode) {
   if (typeNode == nullptr || !typeNode->isObject()) return std::nullopt;
-  if (readStringField(*typeNode, "kind") != "vector") return std::nullopt;
+  const auto kind = readStringField(*typeNode, "kind");
+  if (!kind.has_value()) return std::nullopt;
+  if (*kind == "scalar") {
+    if (readStringField(*typeNode, "scalarType") == "uint32") return VertexAttributeType::Uint;
+    return std::nullopt;
+  }
+  if (*kind != "vector") return std::nullopt;
   const auto elementCount = readUint32Field(*typeNode, "elementCount");
   const JsonValue* elementType = typeNode->find("elementType");
-  if (!elementCount.has_value() || (*elementCount != 4 && *elementCount != 3 && *elementCount != 2) ||
-      elementType == nullptr || !elementType->isObject()) {
+  if (!elementCount.has_value() || elementType == nullptr || !elementType->isObject()) {
     return std::nullopt;
   }
   if (readStringField(*elementType, "kind") != "scalar") return std::nullopt;
-  if (readStringField(*elementType, "scalarType") != "float32") return std::nullopt;
+  const auto scalarType = readStringField(*elementType, "scalarType");
+  if (!scalarType.has_value()) return std::nullopt;
+  if (*scalarType == "uint32" && *elementCount == 4) return VertexAttributeType::Uint4;
+  if (*scalarType != "float32") return std::nullopt;
   if (*elementCount == 4) return VertexAttributeType::Float4;
-  return *elementCount == 3 ? VertexAttributeType::Float3 : VertexAttributeType::Float2;
+  if (*elementCount == 3) return VertexAttributeType::Float3;
+  if (*elementCount == 2) return VertexAttributeType::Float2;
+  return std::nullopt;
 }
 
 }  // namespace
@@ -225,6 +235,15 @@ atlantis::Result<ReflectionMetadata, TransformError> transformSlangReflectionJso
           if (baseShape.has_value() && (*baseShape == "texture2D" || *baseShape == "textureCube") && isCombined) {
             metadata.descriptorBindings.push_back(
                 DescriptorBinding{.set = space.value_or(0), .binding = *index, .type = DescriptorType::Sampler, .stage = stage});
+          } else if (baseShape.has_value() && *baseShape == "structuredBuffer") {
+            // Spec 0251 / ADR 0291 D2: read-only StructuredBuffer (JSON-verified against slangc 1.4.357:
+            // type.kind == "resource", type.baseShape == "structuredBuffer", access absent or "read").
+            const auto access = readStringField(*moduleType, "access");
+            if (access.has_value() && *access != "read") {
+              return TransformResult::Err(TransformError::UnexpectedStructure);
+            }
+            metadata.descriptorBindings.push_back(DescriptorBinding{
+                .set = space.value_or(0), .binding = *index, .type = DescriptorType::StorageBuffer, .stage = stage});
           } else {
             // A resource binding shape this module does not model (e.g.
             // a separate, non-combined SamplerState/Texture pair, or a

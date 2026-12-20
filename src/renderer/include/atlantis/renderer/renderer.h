@@ -239,6 +239,33 @@ struct InstancingInput {
   std::span<rhi::Pipeline* const> cascadeMaskPipelinesByDrawItem{};
 };
 
+// Spec 0251 / ADR 0291 D1: 80-byte per-instance record for GPU-skinned draws (binding 1, locations 4..8).
+struct SkinningInstanceRecord {
+  std::array<float, 16> objectToWorld{};
+  std::uint32_t jointBase = 0;
+  std::array<std::uint32_t, 3> reserved{};
+};
+static_assert(sizeof(SkinningInstanceRecord) == 80);
+
+// Spec 0251 / ADR 0291: optional per-frame GPU skeletal skinning bindings.
+// Borrowed for a single Renderer::drawFrame() call; nullptr leaves skinned items on the bind-pose static path.
+struct SkinningInput {
+  // Caller-owned BufferPurpose::Vertex host-visible buffer receiving 80-byte SkinningInstanceRecord entries.
+  rhi::Buffer* instanceBuffer = nullptr;
+  // Capacity in 80-byte records (maxInstances * 80 <= instanceBuffer->sizeBytes()).
+  std::uint32_t maxInstances = 0;
+  // Caller-owned BufferPurpose::Storage host-visible buffer holding 48-byte SkinMatrix3x4 rows (set 0, binding 9).
+  rhi::Buffer* jointPaletteBuffer = nullptr;
+  // Parallel to FrameRenderParams::drawItems (empty or drawItems.size()).
+  std::span<rhi::Pipeline* const> mainPipelinesByDrawItem{};
+  // Optional GPU-skinned single-map directional shadow caster pipeline.
+  rhi::Pipeline* shadowCastPipeline = nullptr;
+  // Optional GPU-skinned 4-cascade CSM opaque shadow caster pipeline (64 B viewProjection push constant).
+  rhi::Pipeline* cascadeOpaquePipeline = nullptr;
+  // Parallel to FrameRenderParams::shadowCasterDrawItems: non-null selects GPU-skinned CSM Mask pipeline.
+  std::span<rhi::Pipeline* const> cascadeMaskPipelinesByDrawItem{};
+};
+
 // Spec 0196 / ADR 0237 D2: typed per-frame parameter bundle for Renderer::drawFrame().
 // All pointers and references are non-owning borrows valid for the single drawFrame() call.
 struct FrameRenderParams {
@@ -286,6 +313,8 @@ struct FrameRenderParams {
   const DirectionalShadowCascadeInput* directionalCascades = nullptr;
   // Spec 0247 / ADR 0288: optional hardware instancing stream and pre-selected instanced pipelines.
   const InstancingInput* instancing = nullptr;
+  // Spec 0251 / ADR 0291: optional GPU skeletal skinning stream, joint palette SSBO, and skinned pipelines.
+  const SkinningInput* skinning = nullptr;
 };
 
 [[nodiscard]] bool intersectsPointLightRange(const DrawItem& item, const std::array<float, 3>& position,

@@ -84,12 +84,19 @@ void recordOpaqueMaterial(rhi::CommandList& commands, rhi::Buffer& camera, const
 void recordOpaqueMaterialBatch(rhi::CommandList& commands, rhi::Buffer& camera, rhi::Pipeline& instancedPipeline,
                                rhi::Buffer& instanceBuffer, const DrawItem& representative,
                                std::uint32_t instanceCount, std::uint32_t firstInstance,
-                               bool excludesAmbientOcclusion) {
+                               bool excludesAmbientOcclusion, const rhi::Buffer* skinBuffer,
+                               rhi::Buffer* jointPaletteBuffer) {
   const auto& material = *representative.material;
   commands.bindPipeline(instancedPipeline);
   commands.bindUniformBuffer(camera);
+  if (skinBuffer != nullptr && jointPaletteBuffer != nullptr) {
+    commands.bindStorageBuffer(*jointPaletteBuffer);
+  }
   commands.bindVertexBuffer(representative.mesh->vertexBuffer());
   commands.bindInstanceBuffer(instanceBuffer);
+  if (skinBuffer != nullptr && jointPaletteBuffer != nullptr) {
+    commands.bindSecondaryVertexBuffer(*const_cast<rhi::Buffer*>(skinBuffer));
+  }
   commands.bindIndexBuffer(representative.mesh->indexBuffer());
 
   std::uint32_t binding = 1;
@@ -116,7 +123,8 @@ void recordOpaqueMaterialBatch(rhi::CommandList& commands, rhi::Buffer& camera, 
 
 std::uint32_t recordOpaqueMaterials(rhi::CommandList& commands, rhi::Buffer& camera, std::span<const DrawItem> items,
                                     std::span<const std::uint32_t> drawOrder, const InstancingInput* instancing,
-                                    std::uint32_t* instanceCursor) {
+                                    std::uint32_t* instanceCursor, const SkinningInput* skinning,
+                                    std::uint32_t* skinCursor) {
   std::uint32_t drawCalls = 0;
   std::size_t cursor = 0;
   while (cursor < drawOrder.size()) {
@@ -124,8 +132,45 @@ std::uint32_t recordOpaqueMaterials(rhi::CommandList& commands, rhi::Buffer& cam
     const auto& item = items[index];
     if (item.material->alphaMode() == MaterialAlphaMode::Blend) break;
 
+    if (item.skinBuffer != nullptr && skinning && skinning->instanceBuffer && skinning->instanceBuffer->mappedData() &&
+        skinning->jointPaletteBuffer && skinCursor && index < skinning->mainPipelinesByDrawItem.size() &&
+        skinning->mainPipelinesByDrawItem[index] != nullptr) {
+      rhi::Pipeline* skinPipeline = skinning->mainPipelinesByDrawItem[index];
+      std::size_t runEnd = cursor + 1;
+      while (runEnd < drawOrder.size()) {
+        const std::uint32_t nextIdx = drawOrder[runEnd];
+        const auto& nextItem = items[nextIdx];
+        if (nextItem.material->alphaMode() == MaterialAlphaMode::Blend) break;
+        if (nextIdx >= skinning->mainPipelinesByDrawItem.size() ||
+            skinning->mainPipelinesByDrawItem[nextIdx] != skinPipeline) {
+          break;
+        }
+        if (nextItem.material != item.material || nextItem.mesh != item.mesh ||
+            nextItem.skinBuffer != item.skinBuffer) {
+          break;
+        }
+        ++runEnd;
+      }
+      const std::uint32_t count = static_cast<std::uint32_t>(runEnd - cursor);
+      if (count >= 1 && count <= skinning->maxInstances && *skinCursor <= skinning->maxInstances - count) {
+        const std::uint32_t firstInstance = *skinCursor;
+        auto* dst = static_cast<SkinningInstanceRecord*>(skinning->instanceBuffer->mappedData()) + firstInstance;
+        for (std::size_t k = 0; k < count; ++k) {
+          const auto& src = items[drawOrder[cursor + k]];
+          dst[k] = SkinningInstanceRecord{src.objectToWorld, src.skinJointPaletteOffset, {}};
+        }
+        *skinCursor += count;
+        recordOpaqueMaterialBatch(commands, camera, *skinPipeline, *skinning->instanceBuffer, item, count,
+                                  firstInstance, false, item.skinBuffer, skinning->jointPaletteBuffer);
+        ++drawCalls;
+        cursor = runEnd;
+        continue;
+      }
+    }
+
     rhi::Pipeline* instPipeline =
-        (instancing && instancing->instanceBuffer && instancing->instanceBuffer->mappedData() && instanceCursor &&
+        (item.skinBuffer == nullptr && instancing && instancing->instanceBuffer &&
+         instancing->instanceBuffer->mappedData() && instanceCursor &&
          index < instancing->mainPipelinesByDrawItem.size())
             ? instancing->mainPipelinesByDrawItem[index]
             : nullptr;
@@ -134,7 +179,7 @@ std::uint32_t recordOpaqueMaterials(rhi::CommandList& commands, rhi::Buffer& cam
       while (runEnd < drawOrder.size()) {
         const std::uint32_t nextIdx = drawOrder[runEnd];
         const auto& nextItem = items[nextIdx];
-        if (nextItem.material->alphaMode() == MaterialAlphaMode::Blend) break;
+        if (nextItem.material->alphaMode() == MaterialAlphaMode::Blend || nextItem.skinBuffer != nullptr) break;
         if (nextIdx >= instancing->mainPipelinesByDrawItem.size() ||
             instancing->mainPipelinesByDrawItem[nextIdx] != instPipeline) {
           break;

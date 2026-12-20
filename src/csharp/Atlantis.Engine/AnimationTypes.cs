@@ -14,12 +14,23 @@ public readonly record struct AnimationState(
     float DurationSeconds,
     float Speed);
 
-// Managed animation playback interface exposed on IGameContext (Spec 0211 R4).
+// Batched animation playback command with initial phase offset (Spec 0251 R5).
+public readonly record struct AnimationPlayCommand(
+    EntityGuid Entity,
+    uint ClipIndex,
+    float StartTimeSeconds = 0.0f,
+    float Speed = 1.0f,
+    float BlendDurationSeconds = 0.0f,
+    bool Loop = true,
+    bool RestartIfSameClip = false);
+
+// Managed animation playback interface exposed on IGameContext (Spec 0211 R4 / Spec 0251 R5).
 public interface IAnimationView
 {
     uint GetClipCount(EntityGuid entity);
     AnimationClipInfo GetClipInfo(EntityGuid entity, uint clipIndex);
     void Play(EntityGuid entity, string clipName, bool loop = true, float speed = 1.0f, float blendDurationSeconds = 0.0f);
+    void PlayBatch(ReadOnlySpan<AnimationPlayCommand> commands);
     void Stop(EntityGuid entity);
     void Step(float deltaSeconds);
     AnimationState GetState(EntityGuid entity);
@@ -93,6 +104,75 @@ public sealed class HeadlessAnimationView : IAnimationView
         entry.DurationSeconds = list[idx].DurationSeconds;
         entry.Speed = speed;
         entry.BlendRemainingSeconds = wasPlaying && blendDurationSeconds > 0.0f ? blendDurationSeconds : 0.0f;
+    }
+
+    public void PlayBatch(ReadOnlySpan<AnimationPlayCommand> commands)
+    {
+        if (commands.IsEmpty) return;
+
+        // Pass 1: validate every command before mutating state so invalid batches fail atomically.
+        for (int i = 0; i < commands.Length; ++i)
+        {
+            ref readonly AnimationPlayCommand cmd = ref commands[i];
+            if (!float.IsFinite(cmd.StartTimeSeconds) || cmd.StartTimeSeconds < 0.0f ||
+                !float.IsFinite(cmd.Speed) || !float.IsFinite(cmd.BlendDurationSeconds) || cmd.BlendDurationSeconds < 0.0f)
+            {
+                throw new ArgumentOutOfRangeException(nameof(commands),
+                    $"commands[{i}] has invalid StartTimeSeconds, Speed, or BlendDurationSeconds.");
+            }
+            if (!_clips.TryGetValue(cmd.Entity, out List<AnimationClipInfo>? list) || cmd.ClipIndex >= (uint)list.Count)
+            {
+                throw new KeyNotFoundException($"Animation clip {cmd.ClipIndex} not found for entity {cmd.Entity}.");
+            }
+        }
+
+        // Pass 2: apply in place (0 B managed allocation in steady state).
+        for (int i = 0; i < commands.Length; ++i)
+        {
+            ref readonly AnimationPlayCommand cmd = ref commands[i];
+            List<AnimationClipInfo> list = _clips[cmd.Entity];
+            AnimationClipInfo clip = list[(int)cmd.ClipIndex];
+
+            if (!_animators.TryGetValue(cmd.Entity, out AnimatorEntry? entry))
+            {
+                entry = new AnimatorEntry();
+                _animators[cmd.Entity] = entry;
+            }
+            bool sameActiveClip = entry.Playing && entry.ClipIndex == cmd.ClipIndex;
+            if (sameActiveClip && !cmd.RestartIfSameClip)
+            {
+                entry.Speed = cmd.Speed;
+                entry.Looping = cmd.Loop;
+                continue;
+            }
+
+            bool wasPlayingDifferentClip = entry.Playing && entry.ClipIndex != cmd.ClipIndex;
+            float timeSeconds = cmd.StartTimeSeconds;
+            if (clip.DurationSeconds > 0.0f)
+            {
+                if (cmd.Loop)
+                {
+                    float wrapped = timeSeconds % clip.DurationSeconds;
+                    timeSeconds = wrapped < 0.0f ? wrapped + clip.DurationSeconds : wrapped;
+                }
+                else if (timeSeconds > clip.DurationSeconds)
+                {
+                    timeSeconds = clip.DurationSeconds;
+                }
+            }
+            else
+            {
+                timeSeconds = 0.0f;
+            }
+
+            entry.Playing = true;
+            entry.Looping = cmd.Loop;
+            entry.ClipIndex = cmd.ClipIndex;
+            entry.TimeSeconds = timeSeconds;
+            entry.DurationSeconds = clip.DurationSeconds;
+            entry.Speed = cmd.Speed;
+            entry.BlendRemainingSeconds = wasPlayingDifferentClip && cmd.BlendDurationSeconds > 0.0f ? cmd.BlendDurationSeconds : 0.0f;
+        }
     }
 
     public void Stop(EntityGuid entity)

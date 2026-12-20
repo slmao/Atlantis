@@ -101,8 +101,8 @@ bool canIntersectFace(const MeshLocalBounds& bounds, const ShadowMatrix& clip) {
 
 [[nodiscard]] bool isBlended(const DrawItem& item) { return item.material->alphaMode() == MaterialAlphaMode::Blend; }
 
-template <class Key>
-[[nodiscard]] std::uint32_t firstSeenRank(std::unordered_map<const Key*, std::uint32_t>& ranks, const Key* key) {
+template <class Map, class Key>
+[[nodiscard]] std::uint32_t firstSeenRank(Map& ranks, const Key& key) {
   const auto [it, inserted] = ranks.try_emplace(key, static_cast<std::uint32_t>(ranks.size()));
   return it->second;
 }
@@ -120,6 +120,20 @@ struct CascadeCasterBatch {
   std::vector<std::uint32_t> maskOrder;
 };
 
+struct MeshSkinKey {
+  const Mesh* mesh = nullptr;
+  const rhi::Buffer* skin = nullptr;
+  friend bool operator==(const MeshSkinKey&, const MeshSkinKey&) = default;
+};
+
+struct MeshSkinKeyHash {
+  std::size_t operator()(const MeshSkinKey& k) const noexcept {
+    const auto h1 = std::hash<const void*>{}(k.mesh);
+    const auto h2 = std::hash<const void*>{}(k.skin);
+    return h1 ^ (h2 + 0x9e3779b97f4a7c15ULL + (h1 << 6) + (h1 >> 2));
+  }
+};
+
 [[nodiscard]] std::array<CascadeCasterBatch, 4> buildDirectionalCascadeBatches(
     const DirectionalShadowCascadeInput& cascades, std::span<const DrawItem> items, FrameDrawStats& stats) {
   std::array<CascadeCasterBatch, 4> batches{};
@@ -127,7 +141,7 @@ struct CascadeCasterBatch {
     auto& batch = batches[c];
     const auto& clip = cascades.cascadeViewProjections[c];
     std::vector<ShadowCasterSortInput> opaqueSort(items.size());
-    std::unordered_map<const Mesh*, std::uint32_t> opaqueMeshRanks;
+    std::unordered_map<MeshSkinKey, std::uint32_t, MeshSkinKeyHash> opaqueMeshRanks;
     std::vector<std::uint32_t> maskIndices;
     for (std::size_t i = 0; i < items.size(); ++i) {
       const DrawItem& item = items[i];
@@ -149,19 +163,20 @@ struct CascadeCasterBatch {
         } else if (item.material->baseColorFactor()[3] >= item.material->alphaCutoff()) {
           opaqueSort[i].visible = true;
           ++stats.shadowCasterDrawn;
-          opaqueSort[i].meshRank = firstSeenRank(opaqueMeshRanks, item.mesh);
+          opaqueSort[i].meshRank = firstSeenRank(opaqueMeshRanks, MeshSkinKey{item.mesh, item.skinBuffer});
         }
         continue;
       }
       ++stats.shadowCasterDrawn;
-      opaqueSort[i].meshRank = firstSeenRank(opaqueMeshRanks, item.mesh);
+      opaqueSort[i].meshRank = firstSeenRank(opaqueMeshRanks, MeshSkinKey{item.mesh, item.skinBuffer});
     }
     batch.opaqueOrder = computeShadowCasterOrder(opaqueSort);
     std::stable_sort(maskIndices.begin(), maskIndices.end(), [&](std::uint32_t a, std::uint32_t b) {
       const auto* pa = cascades.maskPipelinesByDrawItem[a];
       const auto* pb = cascades.maskPipelinesByDrawItem[b];
       if (pa != pb) return pa < pb;
-      return items[a].mesh < items[b].mesh;
+      if (items[a].mesh != items[b].mesh) return items[a].mesh < items[b].mesh;
+      return items[a].skinBuffer < items[b].skinBuffer;
     });
     batch.maskOrder = std::move(maskIndices);
   }
@@ -189,9 +204,30 @@ constexpr std::size_t kInstanceMatrixBytes = sizeof(float) * 16;
   return firstInstance;
 }
 
+[[nodiscard]] std::optional<std::uint32_t> writeSkinnedInstances(const SkinningInput* skinning,
+                                                                 std::uint32_t& skinCursor,
+                                                                 std::span<const DrawItem> items,
+                                                                 std::span<const std::uint32_t> indices) noexcept {
+  if (!skinning || !skinning->instanceBuffer || !skinning->instanceBuffer->mappedData() ||
+      !skinning->jointPaletteBuffer || indices.empty()) {
+    return std::nullopt;
+  }
+  const auto count = static_cast<std::uint32_t>(indices.size());
+  if (count > skinning->maxInstances || skinCursor > skinning->maxInstances - count) return std::nullopt;
+  const std::uint32_t firstInstance = skinCursor;
+  auto* dst = static_cast<SkinningInstanceRecord*>(skinning->instanceBuffer->mappedData()) + firstInstance;
+  for (std::size_t i = 0; i < indices.size(); ++i) {
+    const DrawItem& src = items[indices[i]];
+    dst[i] = SkinningInstanceRecord{src.objectToWorld, src.skinJointPaletteOffset, {}};
+  }
+  skinCursor += count;
+  return firstInstance;
+}
+
 std::uint32_t drawDirectionalCascades(const DirectionalShadowCascadeInput& cascades, std::span<const DrawItem> items,
                                       const std::array<CascadeCasterBatch, 4>& batches,
                                       const InstancingInput* instancing, std::uint32_t& instanceCursor,
+                                      const SkinningInput* skinning, std::uint32_t& skinCursor,
                                       rhi::CommandList& cmd) {
   std::uint32_t drawCalls = 0;
   const std::uint32_t tileSize = cascades.tileSize;
@@ -209,9 +245,37 @@ std::uint32_t drawDirectionalCascades(const DirectionalShadowCascadeInput& casca
       while (cursor < batch.opaqueOrder.size()) {
         const std::uint32_t index = batch.opaqueOrder[cursor];
         const DrawItem& item = items[index];
-        if (instancing && instancing->cascadeOpaquePipeline) {
+        if (item.skinBuffer != nullptr && skinning && skinning->cascadeOpaquePipeline &&
+            skinning->jointPaletteBuffer) {
           std::size_t runEnd = cursor + 1;
-          while (runEnd < batch.opaqueOrder.size() && items[batch.opaqueOrder[runEnd]].mesh == item.mesh) {
+          while (runEnd < batch.opaqueOrder.size() &&
+                 items[batch.opaqueOrder[runEnd]].mesh == item.mesh &&
+                 items[batch.opaqueOrder[runEnd]].skinBuffer == item.skinBuffer) {
+            ++runEnd;
+          }
+          const std::span<const std::uint32_t> run{batch.opaqueOrder.data() + cursor, runEnd - cursor};
+          if (const auto firstInstance = writeSkinnedInstances(skinning, skinCursor, items, run)) {
+            if (boundOpaque != skinning->cascadeOpaquePipeline) {
+              cmd.bindPipeline(*skinning->cascadeOpaquePipeline);
+              cmd.bindStorageBuffer(*skinning->jointPaletteBuffer);
+              boundOpaque = skinning->cascadeOpaquePipeline;
+            }
+            cmd.bindVertexBuffer(item.mesh->vertexBuffer());
+            cmd.bindSecondaryVertexBuffer(*const_cast<rhi::Buffer*>(item.skinBuffer));
+            cmd.bindInstanceBuffer(*skinning->instanceBuffer);
+            cmd.bindIndexBuffer(item.mesh->indexBuffer());
+            cmd.pushConstant(viewProj.data(), sizeof(viewProj));
+            cmd.drawIndexedInstanced(item.mesh->indexCount(), static_cast<std::uint32_t>(run.size()), 0, 0,
+                                     *firstInstance);
+            ++drawCalls;
+            cursor = runEnd;
+            continue;
+          }
+        }
+        if (item.skinBuffer == nullptr && instancing && instancing->cascadeOpaquePipeline) {
+          std::size_t runEnd = cursor + 1;
+          while (runEnd < batch.opaqueOrder.size() && items[batch.opaqueOrder[runEnd]].mesh == item.mesh &&
+                 items[batch.opaqueOrder[runEnd]].skinBuffer == nullptr) {
             ++runEnd;
           }
           const std::span<const std::uint32_t> run{batch.opaqueOrder.data() + cursor, runEnd - cursor};
@@ -250,8 +314,51 @@ std::uint32_t drawDirectionalCascades(const DirectionalShadowCascadeInput& casca
       while (cursor < batch.maskOrder.size()) {
         const std::uint32_t index = batch.maskOrder[cursor];
         const DrawItem& item = items[index];
+        rhi::Pipeline* skinMaskPipeline =
+            (item.skinBuffer != nullptr && skinning && skinning->jointPaletteBuffer &&
+             index < skinning->cascadeMaskPipelinesByDrawItem.size())
+                ? skinning->cascadeMaskPipelinesByDrawItem[index]
+                : nullptr;
+        if (skinMaskPipeline != nullptr) {
+          const float cutoff = item.material->alphaCutoff();
+          const float baseAlpha = item.material->baseColorFactor()[3];
+          std::size_t runEnd = cursor + 1;
+          while (runEnd < batch.maskOrder.size()) {
+            const std::uint32_t nextIdx = batch.maskOrder[runEnd];
+            const DrawItem& nextItem = items[nextIdx];
+            if (nextIdx >= skinning->cascadeMaskPipelinesByDrawItem.size() ||
+                skinning->cascadeMaskPipelinesByDrawItem[nextIdx] != skinMaskPipeline) {
+              break;
+            }
+            if (nextItem.mesh != item.mesh || nextItem.skinBuffer != item.skinBuffer ||
+                nextItem.material->alphaCutoff() != cutoff || nextItem.material->baseColorFactor()[3] != baseAlpha) {
+              break;
+            }
+            ++runEnd;
+          }
+          const std::span<const std::uint32_t> run{batch.maskOrder.data() + cursor, runEnd - cursor};
+          if (const auto firstInstance = writeSkinnedInstances(skinning, skinCursor, items, run)) {
+            if (skinMaskPipeline != boundPipeline) {
+              cmd.bindPipeline(*skinMaskPipeline);
+              cmd.bindTexture(0, *item.material->sampledTexture(), *item.material->sampler());
+              cmd.bindStorageBuffer(*skinning->jointPaletteBuffer);
+              boundPipeline = skinMaskPipeline;
+            }
+            const MaskShadowPushConstants push{viewProj, cutoff, baseAlpha, {0.0f, 0.0f}};
+            cmd.bindVertexBuffer(item.mesh->vertexBuffer());
+            cmd.bindSecondaryVertexBuffer(*const_cast<rhi::Buffer*>(item.skinBuffer));
+            cmd.bindInstanceBuffer(*skinning->instanceBuffer);
+            cmd.bindIndexBuffer(item.mesh->indexBuffer());
+            cmd.pushConstant(&push, sizeof(push));
+            cmd.drawIndexedInstanced(item.mesh->indexCount(), static_cast<std::uint32_t>(run.size()), 0, 0,
+                                     *firstInstance);
+            ++drawCalls;
+            cursor = runEnd;
+            continue;
+          }
+        }
         rhi::Pipeline* instMaskPipeline =
-            (instancing && index < instancing->cascadeMaskPipelinesByDrawItem.size())
+            (item.skinBuffer == nullptr && instancing && index < instancing->cascadeMaskPipelinesByDrawItem.size())
                 ? instancing->cascadeMaskPipelinesByDrawItem[index]
                 : nullptr;
         if (instMaskPipeline != nullptr) {
@@ -265,8 +372,8 @@ std::uint32_t drawDirectionalCascades(const DirectionalShadowCascadeInput& casca
                 instancing->cascadeMaskPipelinesByDrawItem[nextIdx] != instMaskPipeline) {
               break;
             }
-            if (nextItem.mesh != item.mesh || nextItem.material->alphaCutoff() != cutoff ||
-                nextItem.material->baseColorFactor()[3] != baseAlpha) {
+            if (nextItem.mesh != item.mesh || nextItem.skinBuffer != nullptr ||
+                nextItem.material->alphaCutoff() != cutoff || nextItem.material->baseColorFactor()[3] != baseAlpha) {
               break;
             }
             ++runEnd;
@@ -435,7 +542,7 @@ constexpr atlantis::rhi::ClearColorValue kBackgroundClearColor{0.05f, 0.05f, 0.0
   std::vector<DrawSortInput> sortInputs(drawItems.size());
   std::unordered_map<const rhi::Pipeline*, std::uint32_t> pipelineRanks;
   std::unordered_map<const Material*, std::uint32_t> materialRanks;
-  std::unordered_map<const Mesh*, std::uint32_t> meshRanks;
+  std::unordered_map<MeshSkinKey, std::uint32_t, MeshSkinKeyHash> meshRanks;
   for (std::size_t i = 0; i < drawItems.size(); ++i) {
     const DrawItem& item = drawItems[i];
     if (primaryFrustumClip.has_value() && !overlapsViewFrustum(*primaryFrustumClip, item)) {
@@ -454,7 +561,7 @@ constexpr atlantis::rhi::ClearColorValue kBackgroundClearColor{0.05f, 0.05f, 0.0
         effectivePrimaryPipeline(i, item, localShadow, planar, ambientOcclusion, diffuseGi, opaqueProbe);
     sortInputs[i].pipelineRank = firstSeenRank(pipelineRanks, pipeline);
     sortInputs[i].materialRank = firstSeenRank(materialRanks, item.material);
-    sortInputs[i].meshRank = firstSeenRank(meshRanks, item.mesh);
+    sortInputs[i].meshRank = firstSeenRank(meshRanks, MeshSkinKey{item.mesh, item.skinBuffer});
   }
   return computeDrawOrder(sortInputs, cameraWorldPosition);
 }
@@ -465,7 +572,7 @@ constexpr atlantis::rhi::ClearColorValue kBackgroundClearColor{0.05f, 0.05f, 0.0
     std::span<const DrawItem> shadowCasterDrawItems, const std::optional<std::array<float, 16>>& shadowFrustumClip,
     FrameDrawStats& stats) {
   std::vector<ShadowCasterSortInput> sortInputs(shadowCasterDrawItems.size());
-  std::unordered_map<const Mesh*, std::uint32_t> meshRanks;
+  std::unordered_map<MeshSkinKey, std::uint32_t, MeshSkinKeyHash> meshRanks;
   for (std::size_t i = 0; i < shadowCasterDrawItems.size(); ++i) {
     const DrawItem& item = shadowCasterDrawItems[i];
     // Plan 0042 Milestone 3 (Spec 0042 R8): a blended surface casts no shadow.
@@ -479,7 +586,7 @@ constexpr atlantis::rhi::ClearColorValue kBackgroundClearColor{0.05f, 0.05f, 0.0
       continue;
     }
     ++stats.shadowCasterDrawn;
-    sortInputs[i].meshRank = firstSeenRank(meshRanks, item.mesh);
+    sortInputs[i].meshRank = firstSeenRank(meshRanks, MeshSkinKey{item.mesh, item.skinBuffer});
   }
   return computeShadowCasterOrder(sortInputs);
 }
@@ -694,13 +801,14 @@ void drawOne(rhi::CommandList& cmd, const DrawItem& item, rhi::Buffer& cameraUni
   cmd.drawIndexed(item.mesh->indexCount());
 }
 
-// Spec 0247 / ADR 0288 D4: binds shared material/environment/shadow/AO state and
-// issues one hardware-instanced draw for a contiguous batch of >= 2 items.
+// Spec 0247 / ADR 0288 D4 & Spec 0251 / ADR 0291: binds shared material/environment/shadow/AO
+// (and optional GPU skinning) state and issues one hardware-instanced draw.
 template <DrawView view, class... AoBinding>
 void drawInstancedBatch(rhi::CommandList& cmd, rhi::Pipeline& instancedPipeline, rhi::Buffer& instanceBuffer,
                         const DrawItem& item, std::uint32_t instanceCount, std::uint32_t firstInstance,
                         rhi::Buffer& cameraUniformBuffer, const EnvironmentLighting* environmentLighting,
                         rhi::ShadowMap& shadowMap, rhi::Sampler& shadowMapSampler, const LocalShadowInput* localShadow,
+                        const rhi::Buffer* skinBuffer, rhi::Buffer* jointPaletteBuffer,
                         const AoBinding&... aoBinding) {
   static_assert(sizeof...(AoBinding) <= 1);
   const bool receivesLocalShadow = localShadow &&
@@ -708,6 +816,10 @@ void drawInstancedBatch(rhi::CommandList& cmd, rhi::Pipeline& instancedPipeline,
   cmd.bindPipeline(instancedPipeline);
   cmd.bindVertexBuffer(item.mesh->vertexBuffer());
   cmd.bindInstanceBuffer(instanceBuffer);
+  if (skinBuffer != nullptr && jointPaletteBuffer != nullptr) {
+    cmd.bindSecondaryVertexBuffer(*const_cast<rhi::Buffer*>(skinBuffer));
+    cmd.bindStorageBuffer(*jointPaletteBuffer);
+  }
   cmd.bindIndexBuffer(item.mesh->indexBuffer());
   cmd.bindUniformBuffer(cameraUniformBuffer);
   if (receivesLocalShadow)
@@ -873,6 +985,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   const DeferredFrameInput* opaqueProbe = params.deferred;
   const LensOutput* lens = params.lens;
   const InstancingInput* instancing = params.instancing;
+  const SkinningInput* skinning = params.skinning;
   const bool blackSkyBackground = params.blackSkyBackground;
   const bool opaqueOnly = params.opaqueOnly;
   ATL_PROFILE_SCOPE("Renderer");
@@ -902,6 +1015,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   const bool bloomOn = bloom != nullptr && bloom->strength > 0.0f;
   FrameDrawStats drawStats{};
   std::uint32_t instanceCursor = 0;
+  std::uint32_t skinCursor = 0;
   std::vector<std::uint32_t> drawOrder =
       drawOrderFor(drawItems, cameraWorldPosition, params.primaryFrustumClip, localShadow, planar, ambientOcclusion,
                    diffuseGi, opaqueProbe, drawStats);
@@ -939,11 +1053,11 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   builder.writes(shadowPass, shadowMapResource, atlantis::rhi::ResourceState::DepthAttachmentReadWrite);
   builder.setExecute(shadowPass, [directionalCascades, &shadowCastPipeline, &shadowLightSpaceBuffer,
                                   shadowCasterDrawItems, &shadowOrder, &cascadeBatches, instancing, &instanceCursor,
-                                  &drawStats](atlantis::rhi::CommandList& cmd) {
+                                  skinning, &skinCursor, &drawStats](atlantis::rhi::CommandList& cmd) {
     if (directionalCascades) {
       drawStats.shadowPassDrawCalls +=
           drawDirectionalCascades(*directionalCascades, shadowCasterDrawItems, cascadeBatches, instancing,
-                                  instanceCursor, cmd);
+                                  instanceCursor, skinning, skinCursor, cmd);
       return;
     }
     if (shadowOrder.empty()) {
@@ -956,9 +1070,36 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
     while (cursor < shadowOrder.size()) {
       const std::uint32_t index = shadowOrder[cursor];
       const DrawItem& item = shadowCasterDrawItems[index];
-      if (instancing && instancing->shadowCastPipeline) {
+      if (item.skinBuffer != nullptr && skinning && skinning->shadowCastPipeline && skinning->jointPaletteBuffer) {
         std::size_t runEnd = cursor + 1;
-        while (runEnd < shadowOrder.size() && shadowCasterDrawItems[shadowOrder[runEnd]].mesh == item.mesh) {
+        while (runEnd < shadowOrder.size() &&
+               shadowCasterDrawItems[shadowOrder[runEnd]].mesh == item.mesh &&
+               shadowCasterDrawItems[shadowOrder[runEnd]].skinBuffer == item.skinBuffer) {
+          ++runEnd;
+        }
+        const std::span<const std::uint32_t> run{shadowOrder.data() + cursor, runEnd - cursor};
+        if (const auto firstInstance = writeSkinnedInstances(skinning, skinCursor, shadowCasterDrawItems, run)) {
+          if (boundShadow != skinning->shadowCastPipeline) {
+            cmd.bindPipeline(*skinning->shadowCastPipeline);
+            cmd.bindUniformBuffer(shadowLightSpaceBuffer);
+            cmd.bindStorageBuffer(*skinning->jointPaletteBuffer);
+            boundShadow = skinning->shadowCastPipeline;
+          }
+          cmd.bindVertexBuffer(item.mesh->vertexBuffer());
+          cmd.bindSecondaryVertexBuffer(*const_cast<rhi::Buffer*>(item.skinBuffer));
+          cmd.bindInstanceBuffer(*skinning->instanceBuffer);
+          cmd.bindIndexBuffer(item.mesh->indexBuffer());
+          cmd.drawIndexedInstanced(item.mesh->indexCount(), static_cast<std::uint32_t>(run.size()), 0, 0,
+                                   *firstInstance);
+          ++drawStats.shadowPassDrawCalls;
+          cursor = runEnd;
+          continue;
+        }
+      }
+      if (item.skinBuffer == nullptr && instancing && instancing->shadowCastPipeline) {
+        std::size_t runEnd = cursor + 1;
+        while (runEnd < shadowOrder.size() && shadowCasterDrawItems[shadowOrder[runEnd]].mesh == item.mesh &&
+               shadowCasterDrawItems[shadowOrder[runEnd]].skinBuffer == nullptr) {
           ++runEnd;
         }
         const std::span<const std::uint32_t> run{shadowOrder.data() + cursor, runEnd - cursor};
@@ -1133,7 +1274,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
                                 environmentLighting, skyPipeline, blackSkyBackground, &fullscreenTriangleVertexBuffer,
                                 &fullscreenTriangleIndexBuffer, &shadowMap,
                                 &shadowMapSampler, localShadow, planar, ambientOcclusion, diffuseGi, instancing,
-                                &instanceCursor, &drawStats]
+                                &instanceCursor, skinning, &skinCursor, &drawStats]
       <bool opaqueOnly, bool withGi = false>(atlantis::rhi::CommandList& cmd) {
     // Plan 0026 Milestone 2 (ADR-0071 P5, Proposed Correction): the sky
     // draws strictly before every DrawItem below -- a correctness
@@ -1181,8 +1322,58 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
         drawRegions.onItem(blended);
 #endif
         const bool receivesPlanar = (view == DrawView::MainWithPlanar) && item.planarReceiver;
+        rhi::Pipeline* skinPipeline =
+            (!blended && !receivesPlanar && !withGi && item.skinBuffer != nullptr && skinning &&
+             skinning->jointPaletteBuffer && index < skinning->mainPipelinesByDrawItem.size())
+                ? skinning->mainPipelinesByDrawItem[index]
+                : nullptr;
+        if (skinPipeline != nullptr) {
+          std::size_t runEnd = cursor + 1;
+          while (runEnd < drawOrder.size()) {
+            const std::uint32_t nextIdx = drawOrder[runEnd];
+            const DrawItem& nextItem = drawItems[nextIdx];
+            if (isBlended(nextItem)) break;
+            if constexpr (view == DrawView::MainWithPlanar) {
+              if (nextItem.planarReceiver) break;
+            }
+            if (nextIdx >= skinning->mainPipelinesByDrawItem.size() ||
+                skinning->mainPipelinesByDrawItem[nextIdx] != skinPipeline) {
+              break;
+            }
+            if (nextItem.material != item.material || nextItem.mesh != item.mesh ||
+                nextItem.skinBuffer != item.skinBuffer) {
+              break;
+            }
+            if (localShadow && nextItem.localShadowPipeline != item.localShadowPipeline) break;
+            if constexpr (useAo) {
+              if (ambientOcclusion->receivers[nextIdx].pipeline != ambientOcclusion->receivers[index].pipeline ||
+                  ambientOcclusion->receivers[nextIdx].binding != ambientOcclusion->receivers[index].binding) {
+                break;
+              }
+            }
+            ++runEnd;
+          }
+          const std::span<const std::uint32_t> run{drawOrder.data() + cursor, runEnd - cursor};
+          if (const auto firstInstance = writeSkinnedInstances(skinning, skinCursor, drawItems, run)) {
+            if constexpr (useAo) {
+              drawInstancedBatch<view>(cmd, *skinPipeline, *skinning->instanceBuffer, item,
+                                       static_cast<std::uint32_t>(run.size()), *firstInstance, cameraUniformBuffer,
+                                       environmentLighting, shadowMap, shadowMapSampler, localShadow, item.skinBuffer,
+                                       skinning->jointPaletteBuffer,
+                                       AmbientOcclusionDrawBinding{*ambientOcclusion, ambientOcclusion->receivers[index]});
+            } else {
+              drawInstancedBatch<view>(cmd, *skinPipeline, *skinning->instanceBuffer, item,
+                                       static_cast<std::uint32_t>(run.size()), *firstInstance, cameraUniformBuffer,
+                                       environmentLighting, shadowMap, shadowMapSampler, localShadow, item.skinBuffer,
+                                       skinning->jointPaletteBuffer);
+            }
+            ++drawStats.mainPassDrawCalls;
+            cursor = runEnd;
+            continue;
+          }
+        }
         rhi::Pipeline* instPipeline =
-            (!blended && !receivesPlanar && !withGi && instancing &&
+            (!blended && !receivesPlanar && !withGi && item.skinBuffer == nullptr && instancing &&
              index < instancing->mainPipelinesByDrawItem.size())
                 ? instancing->mainPipelinesByDrawItem[index]
                 : nullptr;
@@ -1191,7 +1382,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
           while (runEnd < drawOrder.size()) {
             const std::uint32_t nextIdx = drawOrder[runEnd];
             const DrawItem& nextItem = drawItems[nextIdx];
-            if (isBlended(nextItem)) break;
+            if (isBlended(nextItem) || nextItem.skinBuffer != nullptr) break;
             if constexpr (view == DrawView::MainWithPlanar) {
               if (nextItem.planarReceiver) break;
             }
@@ -1214,12 +1405,12 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
             if constexpr (useAo) {
               drawInstancedBatch<view>(cmd, *instPipeline, *instancing->instanceBuffer, item,
                                        static_cast<std::uint32_t>(run.size()), *firstInstance, cameraUniformBuffer,
-                                       environmentLighting, shadowMap, shadowMapSampler, localShadow,
+                                       environmentLighting, shadowMap, shadowMapSampler, localShadow, nullptr, nullptr,
                                        AmbientOcclusionDrawBinding{*ambientOcclusion, ambientOcclusion->receivers[index]});
             } else {
               drawInstancedBatch<view>(cmd, *instPipeline, *instancing->instanceBuffer, item,
                                        static_cast<std::uint32_t>(run.size()), *firstInstance, cameraUniformBuffer,
-                                       environmentLighting, shadowMap, shadowMapSampler, localShadow);
+                                       environmentLighting, shadowMap, shadowMapSampler, localShadow, nullptr, nullptr);
             }
             ++drawStats.mainPassDrawCalls;
             cursor = runEnd;
@@ -1250,8 +1441,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
   if (opaqueProbe) {
     builder.setExecute(drawPass, [&](rhi::CommandList& cmd) {
       if (!opaqueProbe->mixedMaterials) {
-        drawStats.mainPassDrawCalls +=
-            recordOpaqueMaterials(cmd, cameraUniformBuffer, drawItems, drawOrder, instancing, &instanceCursor);
+        drawStats.mainPassDrawCalls += recordOpaqueMaterials(cmd, cameraUniformBuffer, drawItems, drawOrder, instancing,
+                                                             &instanceCursor, skinning, &skinCursor);
         return;
       }
       std::size_t cursor = 0;
@@ -1261,8 +1452,42 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
         if (isBlended(item)) break;
         if (item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrDirectLit) {
           const bool excluded = !opaqueProbe->aoReceivers.empty() && !opaqueProbe->aoReceivers[index];
+          rhi::Pipeline* skinPipeline =
+              (item.skinBuffer != nullptr && skinning && skinning->jointPaletteBuffer &&
+               index < skinning->mainPipelinesByDrawItem.size())
+                  ? skinning->mainPipelinesByDrawItem[index]
+                  : nullptr;
+          if (skinPipeline != nullptr) {
+            std::size_t runEnd = cursor + 1;
+            while (runEnd < drawOrder.size()) {
+              const auto nextIdx = drawOrder[runEnd];
+              const auto& nextItem = drawItems[nextIdx];
+              if (isBlended(nextItem)) break;
+              if (nextItem.material->pushConstantLayout() != MaterialPushConstantLayout::PbrDirectLit) break;
+              const bool nextExcluded = !opaqueProbe->aoReceivers.empty() && !opaqueProbe->aoReceivers[nextIdx];
+              if (nextExcluded != excluded) break;
+              if (nextIdx >= skinning->mainPipelinesByDrawItem.size() ||
+                  skinning->mainPipelinesByDrawItem[nextIdx] != skinPipeline) {
+                break;
+              }
+              if (nextItem.material != item.material || nextItem.mesh != item.mesh ||
+                  nextItem.skinBuffer != item.skinBuffer) {
+                break;
+              }
+              ++runEnd;
+            }
+            const std::span<const std::uint32_t> run{drawOrder.data() + cursor, runEnd - cursor};
+            if (const auto firstInstance = writeSkinnedInstances(skinning, skinCursor, drawItems, run)) {
+              recordOpaqueMaterialBatch(cmd, cameraUniformBuffer, *skinPipeline, *skinning->instanceBuffer, item,
+                                        static_cast<std::uint32_t>(run.size()), *firstInstance, excluded,
+                                        item.skinBuffer, skinning->jointPaletteBuffer);
+              ++drawStats.mainPassDrawCalls;
+              cursor = runEnd;
+              continue;
+            }
+          }
           rhi::Pipeline* instPipeline =
-              (instancing && index < instancing->mainPipelinesByDrawItem.size())
+              (item.skinBuffer == nullptr && instancing && index < instancing->mainPipelinesByDrawItem.size())
                   ? instancing->mainPipelinesByDrawItem[index]
                   : nullptr;
           if (instPipeline != nullptr) {
@@ -1270,7 +1495,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
             while (runEnd < drawOrder.size()) {
               const auto nextIdx = drawOrder[runEnd];
               const auto& nextItem = drawItems[nextIdx];
-              if (isBlended(nextItem)) break;
+              if (isBlended(nextItem) || nextItem.skinBuffer != nullptr) break;
               if (nextItem.material->pushConstantLayout() != MaterialPushConstantLayout::PbrDirectLit) break;
               const bool nextExcluded = !opaqueProbe->aoReceivers.empty() && !opaqueProbe->aoReceivers[nextIdx];
               if (nextExcluded != excluded) break;
@@ -1294,8 +1519,41 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
           ++drawStats.mainPassDrawCalls;
           ++cursor;
         } else {
+          rhi::Pipeline* skinPipeline =
+              (item.skinBuffer != nullptr && skinning && skinning->jointPaletteBuffer &&
+               index < skinning->mainPipelinesByDrawItem.size())
+                  ? skinning->mainPipelinesByDrawItem[index]
+                  : nullptr;
+          if (skinPipeline != nullptr) {
+            std::size_t runEnd = cursor + 1;
+            while (runEnd < drawOrder.size()) {
+              const auto nextIdx = drawOrder[runEnd];
+              const auto& nextItem = drawItems[nextIdx];
+              if (isBlended(nextItem)) break;
+              if (nextItem.material->pushConstantLayout() == MaterialPushConstantLayout::PbrDirectLit) break;
+              if (nextIdx >= skinning->mainPipelinesByDrawItem.size() ||
+                  skinning->mainPipelinesByDrawItem[nextIdx] != skinPipeline) {
+                break;
+              }
+              if (nextItem.material != item.material || nextItem.mesh != item.mesh ||
+                  nextItem.skinBuffer != item.skinBuffer) {
+                break;
+              }
+              ++runEnd;
+            }
+            const std::span<const std::uint32_t> run{drawOrder.data() + cursor, runEnd - cursor};
+            if (const auto firstInstance = writeSkinnedInstances(skinning, skinCursor, drawItems, run)) {
+              drawInstancedBatch<DrawView::DeferredPassthrough>(
+                  cmd, *skinPipeline, *skinning->instanceBuffer, item, static_cast<std::uint32_t>(run.size()),
+                  *firstInstance, cameraUniformBuffer, environmentLighting, shadowMap, shadowMapSampler, localShadow,
+                  item.skinBuffer, skinning->jointPaletteBuffer);
+              ++drawStats.mainPassDrawCalls;
+              cursor = runEnd;
+              continue;
+            }
+          }
           rhi::Pipeline* instPipeline =
-              (instancing && index < instancing->mainPipelinesByDrawItem.size())
+              (item.skinBuffer == nullptr && instancing && index < instancing->mainPipelinesByDrawItem.size())
                   ? instancing->mainPipelinesByDrawItem[index]
                   : nullptr;
           if (instPipeline != nullptr) {
@@ -1303,7 +1561,7 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
             while (runEnd < drawOrder.size()) {
               const auto nextIdx = drawOrder[runEnd];
               const auto& nextItem = drawItems[nextIdx];
-              if (isBlended(nextItem)) break;
+              if (isBlended(nextItem) || nextItem.skinBuffer != nullptr) break;
               if (nextItem.material->pushConstantLayout() == MaterialPushConstantLayout::PbrDirectLit) break;
               if (nextIdx >= instancing->mainPipelinesByDrawItem.size() ||
                   instancing->mainPipelinesByDrawItem[nextIdx] != instPipeline) {
@@ -1316,7 +1574,8 @@ FrameEndStates Renderer::drawFrame(atlantis::rhi::CommandList& commandList, cons
             if (const auto firstInstance = writeInstanceMatrices(instancing, instanceCursor, drawItems, run)) {
               drawInstancedBatch<DrawView::DeferredPassthrough>(
                   cmd, *instPipeline, *instancing->instanceBuffer, item, static_cast<std::uint32_t>(run.size()),
-                  *firstInstance, cameraUniformBuffer, environmentLighting, shadowMap, shadowMapSampler, localShadow);
+                  *firstInstance, cameraUniformBuffer, environmentLighting, shadowMap, shadowMapSampler, localShadow,
+                  nullptr, nullptr);
               ++drawStats.mainPassDrawCalls;
               cursor = runEnd;
               continue;

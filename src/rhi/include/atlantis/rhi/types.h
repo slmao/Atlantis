@@ -134,8 +134,10 @@ enum class CullMode {
 // (e.g. Float2 for UVs) extends this enum -- Spec 0016 is that spec.
 enum class VertexAttributeFormat {
   Float3,
-  Float2,  // new (Spec 0016) -- UV vertex attributes
-  Float4,  // new (Spec 0029/ADR-0073) -- tangent vertex attribute (xyz + handedness w)
+  Float2,    // new (Spec 0016) -- UV vertex attributes
+  Float4,    // new (Spec 0029/ADR-0073) -- tangent vertex attribute (xyz + handedness w)
+  Uint,      // new (Spec 0251/ADR 0291) -- 32-bit unsigned integer attribute (e.g., per-instance joint base)
+  Uint16x4,  // new (Spec 0251/ADR 0291) -- 4x16-bit unsigned integer attribute (e.g., per-vertex skin joint indices)
 };
 
 enum class BufferPurpose {
@@ -144,6 +146,7 @@ enum class BufferPurpose {
   Uniform,
   Readback,  // new (Spec 0010) -- host-visible destination for CommandList::copyRenderTargetToBuffer() (ADR-0040)
   Staging,   // new (Spec 0016) -- host-visible source for CommandList::copyBufferToTexture() (ADR-0056)
+  Storage,   // new (Spec 0251/ADR 0291) -- host-visible read-only vertex-stage storage buffer
 };
 
 // Spec 0039/ADR-0086: the width of one element of a BufferPurpose::Index
@@ -353,7 +356,13 @@ struct VertexInputLayout {
   // Spec 0247 / ADR 0288 D1-D2: optional per-instance vertex stream at binding 1.
   std::uint32_t instanceStrideBytes = 0;
   std::vector<VertexAttribute> instanceAttributes{};
+  // Spec 0251 / ADR 0291 D1: optional secondary per-vertex stream at binding 2 (e.g., skin weights/joints).
+  std::uint32_t secondaryVertexStrideBytes = 0;
+  std::vector<VertexAttribute> secondaryVertexAttributes{};
 };
+
+// Spec 0251 / ADR 0291 D2: fixed sparse descriptor slot on set 0 for optional read-only vertex storage buffer.
+inline constexpr std::uint32_t kVertexStorageBufferBinding = 9U;
 
 [[nodiscard]] bool operator==(const VertexInputLayout& lhs, const VertexInputLayout& rhs);
 
@@ -490,6 +499,8 @@ struct PipelineCreateParams {
   // Non-owning views; the caller owns the backing array for the duration of createPipeline().
   std::span<const SpecializationConstant> vertexSpecializationConstants{};
   std::span<const SpecializationConstant> fragmentSpecializationConstants{};
+  // Spec 0251 / ADR 0291 D2: optional read-only vertex-stage storage buffer at set 0, binding 9.
+  bool hasVertexStorageBuffer = false;
   // Spec 0059 / ADR-0115 D5: a human-readable name for debuggers (RenderDoc) and
   // validation messages. Diagnostic only: copied by the backend at creation, ignored
   // when empty or when the backend has no debug naming, and not part of operator==

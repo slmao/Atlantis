@@ -306,6 +306,7 @@ struct AtlantisRuntime {
   mutable std::vector<atlantis::asset_system::EntityGuid> guidScratch;
   mutable std::vector<atlantis::world::access::BulkTransformValue> transformScratch;
   std::vector<atlantis::runtime::LifecycleBatchOp> lifecycleScratch;
+  std::vector<atlantis::runtime::PlayAnimationBatchItem> animPlayBatchScratch;
 
   [[nodiscard]] bool onOwnerThread() const noexcept { return std::this_thread::get_id() == ownerThread; }
 };
@@ -882,6 +883,47 @@ int32_t atlantis_rt_play_animation(AtlantisRuntime* rt, const AtlantisGuid* guid
     return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
   } catch (...) {
     return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_play_animation");
+  }
+}
+
+int32_t atlantis_rt_play_animation_batch(AtlantisRuntime* rt, const AtlantisAnimationPlayBatchItem* items,
+                                         uint32_t count) {
+  clearLastError();
+  try {
+    if (const int32_t rc = checkHandle(rt); rc != ATLANTIS_RESULT_OK) return rc;
+    if (count == 0u) return ATLANTIS_RESULT_OK;
+    if (items == nullptr) {
+      return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT, "items is null with non-zero count");
+    }
+    rt->animPlayBatchScratch.resize(count);
+    for (uint32_t i = 0; i < count; ++i) {
+      const AtlantisAnimationPlayBatchItem& src = items[i];
+      if (!std::isfinite(src.start_time_seconds) || src.start_time_seconds < 0.0f ||
+          !std::isfinite(src.speed) || !std::isfinite(src.blend_duration_seconds) ||
+          src.blend_duration_seconds < 0.0f) {
+        return failWith(ATLANTIS_RESULT_INVALID_ARGUMENT,
+                        "items[" + std::to_string(i) + "] has invalid start_time, speed, or blend_duration");
+      }
+      auto entity = parseGuidArg(&src.entity);
+      if (entity.isErr()) return entity.error();
+      rt->animPlayBatchScratch[i] = atlantis::runtime::PlayAnimationBatchItem{
+          .entity = entity.value(),
+          .clipIndex = src.clip_index,
+          .startTimeSeconds = src.start_time_seconds,
+          .speed = src.speed,
+          .blendDurationSeconds = src.blend_duration_seconds,
+          .loop = src.loop != 0u,
+          .restartIfSameClip = src.restart_if_same_clip != 0u,
+      };
+    }
+    if (!rt->app->playAnimationBatch(rt->animPlayBatchScratch)) {
+      return failWith(ATLANTIS_RESULT_NOT_FOUND, "entity or animation clip not found in batch");
+    }
+    return ATLANTIS_RESULT_OK;
+  } catch (const std::exception& e) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, e.what());
+  } catch (...) {
+    return failWith(ATLANTIS_RESULT_RUNTIME_ERROR, "unknown C++ exception in atlantis_rt_play_animation_batch");
   }
 }
 
