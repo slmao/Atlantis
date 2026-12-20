@@ -1,9 +1,9 @@
 # Plan 0237: UI Core Document Format, Widget Schema & Single-Writer Authoring Foundation (UI-M1)
 
 - **Spec:** [Spec 0237](../specs/0237-ui-document-schema-and-authoring-foundation.md)
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** AI Agent (directed by slmao)
-- **Joint Human Review:** pending
+- **Joint Human Review:** slmao, 2026-12-20 (approved Spec 0237 + Plan 0237 + ADR 0278 and Spec 0238 + Plan 0238 + ADR 0279 jointly for continuous M1+M2 implementation)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 

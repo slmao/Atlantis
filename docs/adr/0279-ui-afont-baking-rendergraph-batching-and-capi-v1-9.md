@@ -1,9 +1,9 @@
 # ADR 0279: Deterministic `.afont` Baking (`Stb::Stb`), 8-Slot RenderGraph UI Batching, and Additive C ABI v1.9
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-20
 - **Deciders:** slmao
-- **Acceptance:** pending
+- **Acceptance:** slmao, 2026-12-20 (joint M1+M2 human sign-off)
 - **Related Spec:** [Spec 0238](../specs/0238-ui-runtime-layout-cjk-input-and-batched-rendering.md)
 - **Extends:** [ADR 0108](0108-editor-host-and-viewport-composition.md), [ADR 0133](0133-attachment-load-after-the-scene.md), [ADR 0246](0246-runtime-capi-and-managed-engine-host-boundary.md), [ADR 0254](0254-hud-rendergraph-overlay-and-xaudio2-audio-host.md), [ADR 0276](0276-android-managed-csharp-host-touch-lifecycle-and-apk-packaging.md)
 

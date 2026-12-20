@@ -1,9 +1,9 @@
 # Plan 0238: UI Runtime Core (Layout, CJK `.afont`, Input & Timing) and Native Batched Vulkan Rendering (UI-M2)
 
 - **Spec:** [Spec 0238](../specs/0238-ui-runtime-layout-cjk-input-and-batched-rendering.md)
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** AI Agent (directed by slmao)
-- **Joint Human Review:** pending
+- **Joint Human Review:** slmao, 2026-12-20 (approved Spec 0237 + Plan 0237 + ADR 0278 and Spec 0238 + Plan 0238 + ADR 0279 jointly for continuous M1+M2 implementation)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 

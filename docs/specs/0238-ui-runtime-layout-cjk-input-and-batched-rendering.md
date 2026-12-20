@@ -1,11 +1,11 @@
 # Spec 0238: UI Runtime Core (Layout, CJK `.afont`, Input & Timing) and Native Batched Vulkan Rendering (UI-M2)
 
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** AI Agent (directed by slmao)
 - **Created:** 2026-12-20
 - **Related Plan(s):** [Plan 0238](../plans/0238-ui-runtime-layout-cjk-input-and-batched-rendering.md)
-- **Approval:** pending
-- **Related ADR(s):** [ADR 0108](../adr/0108-editor-host-and-viewport-composition.md), [ADR 0133](../adr/0133-attachment-load-after-the-scene.md), [ADR 0246](../adr/0246-runtime-capi-and-managed-engine-host-boundary.md), [ADR 0254](../adr/0254-hud-rendergraph-overlay-and-xaudio2-audio-host.md), [ADR 0258](../adr/0258-physical-transparent-rendering-backface-culling-and-premultiplied-alpha.md), [ADR 0274](../adr/0274-structured-playtest-trace-and-sdk-phase02-readiness.md), [ADR 0276](../adr/0276-android-managed-csharp-host-touch-lifecycle-and-apk-packaging.md), [ADR 0278](../adr/0278-ui-managed-assembly-boundary-and-single-writer-session.md), [ADR 0279](../adr/0279-ui-afont-baking-rendergraph-batching-and-capi-v1-9.md) (Proposed)
+- **Approval:** slmao, 2026-12-20 (joint M1+M2 human sign-off authorizing implementation)
+- **Related ADR(s):** [ADR 0108](../adr/0108-editor-host-and-viewport-composition.md), [ADR 0133](../adr/0133-attachment-load-after-the-scene.md), [ADR 0246](../adr/0246-runtime-capi-and-managed-engine-host-boundary.md), [ADR 0254](../adr/0254-hud-rendergraph-overlay-and-xaudio2-audio-host.md), [ADR 0258](../adr/0258-physical-transparent-rendering-backface-culling-and-premultiplied-alpha.md), [ADR 0274](../adr/0274-structured-playtest-trace-and-sdk-phase02-readiness.md), [ADR 0276](../adr/0276-android-managed-csharp-host-touch-lifecycle-and-apk-packaging.md), [ADR 0278](../adr/0278-ui-managed-assembly-boundary-and-single-writer-session.md), [ADR 0279](../adr/0279-ui-afont-baking-rendergraph-batching-and-capi-v1-9.md) (Accepted)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 
@@ -53,7 +53,7 @@ Deliver **UI-M2** on top of [Spec 0237](0237-ui-document-schema-and-authoring-fo
 
 ## Architectural Impact
 
-**Yes** — [ADR 0279](../adr/0279-ui-afont-baking-rendergraph-batching-and-capi-v1-9.md) (Proposed): `Stb::Stb` `.afont` baking, 8-slot `ui_batch.slang` RenderGraph pass, generational `UiRenderHost` + additive C ABI v1.9, and Gameplay-vs-OS pause separation.
+**Yes** — [ADR 0279](../adr/0279-ui-afont-baking-rendergraph-batching-and-capi-v1-9.md) (Accepted): `Stb::Stb` `.afont` baking, 8-slot `ui_batch.slang` RenderGraph pass, generational `UiRenderHost` + additive C ABI v1.9, and Gameplay-vs-OS pause separation.
 
 ## Alternatives Considered
 

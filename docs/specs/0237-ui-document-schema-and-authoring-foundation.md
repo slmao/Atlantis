@@ -1,11 +1,11 @@
 # Spec 0237: UI Core Document Format, Widget Schema & Single-Writer Authoring Foundation (UI-M1)
 
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** AI Agent (directed by slmao)
 - **Created:** 2026-12-20
 - **Related Plan(s):** [Plan 0237](../plans/0237-ui-document-schema-and-authoring-foundation.md)
-- **Approval:** pending
-- **Related ADR(s):** [ADR 0125](../adr/0125-out-of-process-editor-platform-and-uniform-client-interface.md), [ADR 0138](../adr/0138-agent-tool-layer-host.md), [ADR 0246](../adr/0246-runtime-capi-and-managed-engine-host-boundary.md), [ADR 0251](../adr/0251-editor-project-workflow-zero-load-schema-and-isolated-playtest.md), [ADR 0254](../adr/0254-hud-rendergraph-overlay-and-xaudio2-audio-host.md), [ADR 0278](../adr/0278-ui-managed-assembly-boundary-and-single-writer-session.md) (Proposed)
+- **Approval:** slmao, 2026-12-20 (joint M1+M2 human sign-off authorizing implementation)
+- **Related ADR(s):** [ADR 0125](../adr/0125-out-of-process-editor-platform-and-uniform-client-interface.md), [ADR 0138](../adr/0138-agent-tool-layer-host.md), [ADR 0246](../adr/0246-runtime-capi-and-managed-engine-host-boundary.md), [ADR 0251](../adr/0251-editor-project-workflow-zero-load-schema-and-isolated-playtest.md), [ADR 0254](../adr/0254-hud-rendergraph-overlay-and-xaudio2-audio-host.md), [ADR 0278](../adr/0278-ui-managed-assembly-boundary-and-single-writer-session.md) (Accepted)
 
 Authoring/lifecycle rules: [AGENTS.md](../../AGENTS.md#documentation-and-code-comments).
 
@@ -59,7 +59,7 @@ Deliver **UI-M1**: pure-managed `Atlantis.Ui.Core` + `Atlantis.Ui.Authoring` ass
 
 ## Architectural Impact
 
-**Yes** — [ADR 0278](../adr/0278-ui-managed-assembly-boundary-and-single-writer-session.md) (Proposed): `Atlantis.Ui.Core` / `Atlantis.Ui.Authoring` boundary, `atlantis.ui/1` format, and loopback `atlantis.ui_authoring/1` single-writer session protocol.
+**Yes** — [ADR 0278](../adr/0278-ui-managed-assembly-boundary-and-single-writer-session.md) (Accepted): `Atlantis.Ui.Core` / `Atlantis.Ui.Authoring` boundary, `atlantis.ui/1` format, and loopback `atlantis.ui_authoring/1` single-writer session protocol.
 
 ## Alternatives Considered
 

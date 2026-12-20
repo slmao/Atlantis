@@ -1,9 +1,9 @@
 # ADR 0278: Managed UI Assembly Split (`Atlantis.Ui.Core` / `Atlantis.Ui.Authoring`) and Loopback Single-Writer Session
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-20
 - **Deciders:** slmao
-- **Acceptance:** pending
+- **Acceptance:** slmao, 2026-12-20 (joint M1+M2 human sign-off)
 - **Related Spec:** [Spec 0237](../specs/0237-ui-document-schema-and-authoring-foundation.md)
 - **Amends:** [ADR 0125](0125-out-of-process-editor-platform-and-uniform-client-interface.md), [ADR 0138](0138-agent-tool-layer-host.md), [ADR 0246](0246-runtime-capi-and-managed-engine-host-boundary.md), [ADR 0251](0251-editor-project-workflow-zero-load-schema-and-isolated-playtest.md)
 
