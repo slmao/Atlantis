@@ -5,6 +5,7 @@
 #include <atlantis/asset_system/asset_guid.h>
 #include <atlantis/renderer/deferred_frame.h>
 #include <atlantis/result.h>
+#include <atlantis/rhi/types.h>
 #include <atlantis/runtime/init_error.h>
 
 #include <cstdint>
@@ -198,6 +199,8 @@ struct BootstrapConfig {
   std::string bloomCompositeFragmentShaderSpirvPath;
   std::string bloomCompositeFragmentShaderReflectionPath;
   bool enableValidationLayers = true;
+  // Spec 0243 R1 / ADR 0284: preferred swapchain present policy (Fifo default).
+  atlantis::rhi::PresentMode presentMode = atlantis::rhi::PresentMode::Fifo;
   // Spec 0059 / ADR-0117 D2: the window's requested initial client size in pixels;
   // 0 x 0 (the default) leaves it to the OS, as it always was. Windows only.
   unsigned int requestedClientWidth = 0;

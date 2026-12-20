@@ -1,0 +1,64 @@
+using System;
+
+namespace Atlantis.Engine;
+
+// Backend-agnostic swapchain presentation policy mirroring AtlantisPresentMode (Spec 0243 R1/R4).
+public enum PresentMode : uint
+{
+    Fifo = 0u,
+    Mailbox = 1u,
+    Immediate = 2u,
+}
+
+// Plain-data per-frame main-view render telemetry snapshot (Spec 0243 R2/R4, 0 B steady-state query).
+public readonly record struct RenderFrameStats(
+    ulong FrameIndex,
+    uint ViewportWidth,
+    uint ViewportHeight,
+    PresentMode ActivePresentMode,
+    uint SubmittedDrawItems,
+    uint MainPassDraws,
+    uint MainPassCulled,
+    uint ShadowPassDraws,
+    uint ShadowPassCulled,
+    uint UiBatchCount,
+    uint HudCommandCount,
+    uint ActiveDirectionalLights,
+    uint ActivePointLights,
+    bool GpuTimingSupported,
+    bool GpuTimingValid,
+    float CpuFrameMs,
+    float CpuRecordSubmitMs,
+    float PresentWaitMs,
+    float? GpuFrameMs)
+{
+    public static readonly RenderFrameStats Empty = new(
+        0UL, 0u, 0u, PresentMode.Fifo, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
+        false, false, 0.0f, 0.0f, 0.0f, null);
+}
+
+// Live render diagnostics, present-mode switching, and in-process PNG frame capture (Spec 0243 R4).
+public interface IRenderDiagnostics
+{
+    RenderFrameStats LastFrameStats { get; }
+    PresentMode PreferredPresentMode { get; }
+    void SetPresentMode(PresentMode mode);
+    bool CaptureFramePng(string outputPath, out uint width, out uint height);
+    bool CaptureFramePng(string outputPath) => CaptureFramePng(outputPath, out _, out _);
+}
+
+public sealed class EmptyRenderDiagnostics : IRenderDiagnostics
+{
+    public static readonly EmptyRenderDiagnostics Instance = new();
+    private EmptyRenderDiagnostics() { }
+
+    public RenderFrameStats LastFrameStats => RenderFrameStats.Empty;
+    public PresentMode PreferredPresentMode => PresentMode.Fifo;
+    public void SetPresentMode(PresentMode mode) { }
+    public bool CaptureFramePng(string outputPath, out uint width, out uint height)
+    {
+        width = 0u;
+        height = 0u;
+        return false;
+    }
+}

@@ -51,6 +51,7 @@ enum class PresentationCreateError {
 // module's own createDevice() is a programmer error, not a supported
 // input -- impossible in Phase 1 since no second backend exists.
 [[nodiscard]] atlantis::Result<std::unique_ptr<atlantis::rhi::Presentation>, PresentationCreateError>
-createPresentation(atlantis::rhi::Device& device, atlantis::platform::NativeWindowHandle windowHandle);
+createPresentation(atlantis::rhi::Device& device, atlantis::platform::NativeWindowHandle windowHandle,
+                   atlantis::rhi::PresentMode preferredPresentMode = atlantis::rhi::PresentMode::Fifo);
 
 }  // namespace atlantis::vulkan_backend

@@ -72,6 +72,7 @@ class UiRenderHost {
                                    std::span<const UiSubmittedBatch> batches);
   void clearBatches() noexcept;
   [[nodiscard]] bool hasBatches() const noexcept { return !submittedBatches_.empty(); }
+  [[nodiscard]] std::size_t batchCount() const noexcept { return submittedBatches_.size(); }
 
   void setSafeAreaInsetsOverride(std::optional<SafeAreaInsets> insets) noexcept { safeAreaOverride_ = insets; }
   [[nodiscard]] SafeAreaInsets safeAreaInsets() const noexcept {

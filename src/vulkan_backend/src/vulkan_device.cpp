@@ -550,6 +550,10 @@ VulkanDevice::~VulkanDevice() {
   // Spec 0059 M6: these hold Vulkan objects of this device; destroyed before it.
   tracyGpu_.reset();
   gpuTiming_.reset();
+  if (frameTimestampPool_ != VK_NULL_HANDLE) {
+    vkDestroyQueryPool(device_, frameTimestampPool_, nullptr);
+    frameTimestampPool_ = VK_NULL_HANDLE;
+  }
 
   vkDestroyFence(device_, submissionFence_, nullptr);
   vkDestroyCommandPool(device_, commandPool_, nullptr);
@@ -582,6 +586,32 @@ void VulkanDevice::setProfilingResources(std::unique_ptr<GpuTimingPool> timing,
   tracyGpu_ = std::move(tracy);
 }
 
+void VulkanDevice::setFrameGpuTimingEnabled(bool enabled) noexcept {
+  if (!enabled) {
+    frameGpuTimingEnabled_ = false;
+    lastCompletedGpuFrameMs_.reset();
+    return;
+  }
+  if (!supportsFrameGpuTiming()) {
+    frameGpuTimingEnabled_ = false;
+    return;
+  }
+  if (frameTimestampPool_ == VK_NULL_HANDLE) {
+    VkQueryPoolCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+    info.queryType = VK_QUERY_TYPE_TIMESTAMP;
+    info.queryCount = 2;
+    const VkResult res = vkCreateQueryPool(device_, &info, nullptr, &frameTimestampPool_);
+    if (res != VK_SUCCESS) {
+      ATLANTIS_LOG_WARN("Frame GPU timing unavailable: vkCreateQueryPool returned {}", static_cast<int>(res));
+      frameTimestampPool_ = VK_NULL_HANDLE;
+      frameGpuTimingEnabled_ = false;
+      return;
+    }
+  }
+  frameGpuTimingEnabled_ = true;
+}
+
 atlantis::Result<std::monostate, atlantis::rhi::SubmitError> VulkanDevice::waitAndReleaseRetainedSubmission() {
   using ResultT = atlantis::Result<std::monostate, atlantis::rhi::SubmitError>;
 
@@ -604,6 +634,19 @@ atlantis::Result<std::monostate, atlantis::rhi::SubmitError> VulkanDevice::waitA
   if (gpuTiming_ != nullptr && pendingGpu_.regionCount > 0) gpuTiming_->collect(pendingGpu_);
 #endif
   pendingGpu_ = PendingGpuFrame{};
+
+  if (pendingFrameTimestamp_ && frameTimestampPool_ != VK_NULL_HANDLE) {
+    std::array<std::uint64_t, 4> data{};
+    const VkResult tsRes = vkGetQueryPoolResults(
+        device_, frameTimestampPool_, 0, 2, sizeof(data), data.data(), sizeof(std::uint64_t) * 2,
+        VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+    if ((tsRes == VK_SUCCESS || tsRes == VK_NOT_READY) && data[1] != 0 && data[3] != 0) {
+      const std::uint64_t ticks = ticksBetween(data[0], data[2], timestampValidBits_);
+      const std::uint64_t ns = ticksToNs(ticks, timestampPeriodNs_);
+      lastCompletedGpuFrameMs_ = static_cast<double>(ns) * 1e-6;
+    }
+  }
+  pendingFrameTimestamp_ = false;
 
   retainedSubmission_.reset();
   hasRetainedSubmission_ = false;
@@ -639,7 +682,9 @@ VulkanDevice::createCommandList() {
 
   return ResultT::Ok(
       std::make_unique<VulkanCommandList>(device_, commandPool_, commandBuffer, cmdBeginRendering_, cmdEndRendering_,
-                                          debugUtils_, GpuProfilingResources{gpuTiming_.get(), tracyGpu_.get()}));
+                                          debugUtils_,
+                                          GpuProfilingResources{gpuTiming_.get(), tracyGpu_.get(),
+                                                                frameGpuTimingEnabled_ ? frameTimestampPool_ : VK_NULL_HANDLE}));
 }
 
 atlantis::Result<std::monostate, atlantis::rhi::CommandListCreateError>
@@ -763,6 +808,7 @@ atlantis::Result<std::unique_ptr<atlantis::rhi::SubmissionSignal>, atlantis::rhi
   pendingGpu_ = vulkanCommandList.takeGpuRegions();
   if (!vulkanCommandList.isolated()) pendingGpu_.frameId = atlantis::profile::currentFrameId();
 #endif
+  pendingFrameTimestamp_ = (!vulkanCommandList.isolated() && vulkanCommandList.hasCompletedFrameTiming());
   retainedSubmission_ = std::move(commandList);
   hasRetainedSubmission_ = true;
 
@@ -2298,10 +2344,9 @@ atlantis::Result<std::unique_ptr<atlantis::rhi::Device>, DeviceCreateError> crea
   static_cast<detail::VulkanDevice&>(*vulkanDevice)
       .setDebugUtils(detail::DebugUtils::load(instanceGuard.get(), instanceResult.value().debugUtilsEnabled));
 
-#if defined(ATLANTIS_PROFILING)
+  // Spec 0243 R2 / Spec 0059 M6: cache queue timestamp capability unconditionally
+  // so opt-in frame GPU timing works in Release SDK builds (ATLANTIS_PROFILING=OFF).
   {
-    // Spec 0059 M6 (ADR-0115 D3, ADR-0116 D5): the device facts the benchmark
-    // reports, the timestamp pool, and Tracy's Vulkan context.
     VkPhysicalDeviceProperties properties{};
     vkGetPhysicalDeviceProperties(selection->physicalDevice, &properties);
     std::uint32_t familyCount = 0;
@@ -2311,7 +2356,9 @@ atlantis::Result<std::unique_ptr<atlantis::rhi::Device>, DeviceCreateError> crea
     const std::uint32_t validBits =
         selection->queueFamilyIndex < familyCount ? families[selection->queueFamilyIndex].timestampValidBits : 0;
     const double periodNs = static_cast<double>(properties.limits.timestampPeriod);
+    static_cast<detail::VulkanDevice&>(*vulkanDevice).setFrameTimestampProperties(validBits, periodNs);
 
+#if defined(ATLANTIS_PROFILING)
     auto timing = detail::GpuTimingPool::create(deviceGuard.get(), validBits, periodNs, pipelineStatisticsEnabled);
     atlantis::profile::DeviceInfo info = atlantis::profile::deviceInfo();
     info.gpu = properties.deviceName;
@@ -2326,8 +2373,8 @@ atlantis::Result<std::unique_ptr<atlantis::rhi::Device>, DeviceCreateError> crea
     auto tracy = detail::TracyGpuContext::create(selection->physicalDevice, deviceGuard.get(), queue,
                                                  commandPoolGuard.get());
     static_cast<detail::VulkanDevice&>(*vulkanDevice).setProfilingResources(std::move(timing), std::move(tracy));
-  }
 #endif
+  }
 
   // Phase 2: std::make_unique returned successfully, so VulkanDevice now
   // holds its own copy of every handle value and is the sole owner going

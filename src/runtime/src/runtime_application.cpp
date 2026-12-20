@@ -36,6 +36,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -1062,6 +1063,8 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
   textureDataMap_ = std::move(outcome.textureDataMap);
   pickGeometry_ = std::move(outcome.pickGeometry);  // Plan 0062 P5
   pickGeometryRetained_ = config.retainPickGeometry;
+  preferredPresentMode_ = config.presentMode;
+  lastRenderStats_.activePresentMode = preferredPresentMode_;
   hostedPlaytest_ = config.parentWindow.has_value();
   viewportVisibilityEnabled_ = config.parentWindow.has_value() && pickGeometryRetained_;  // Spec 0064 / ADR-0128 D2
   sceneGuid_ = outcome.sceneGuid;
@@ -1616,8 +1619,43 @@ void RuntimeApplication::applyPendingWorldCommands() {
   if (worldAccess_.has_value() && !commandsHeld_) (void)worldAccess_->applyPending();
 }
 
+void RuntimeApplication::setPreferredPresentMode(atlantis::rhi::PresentMode mode) {
+  preferredPresentMode_ = mode;
+  if (presentation_) {
+    presentation_->setPreferredPresentMode(mode);
+  } else {
+    lastRenderStats_.activePresentMode = mode;
+  }
+}
+
+atlantis::rhi::PresentMode RuntimeApplication::activePresentMode() const noexcept {
+  if (presentation_) return presentation_->metadata().presentMode;
+  return preferredPresentMode_;
+}
+
+void RuntimeApplication::setFrameGpuTimingEnabled(bool enabled) noexcept {
+  if (device_) device_->setFrameGpuTimingEnabled(enabled);
+}
+
+RenderFrameStats RuntimeApplication::lastRenderStats() const noexcept {
+  RenderFrameStats snapshot = lastRenderStats_;
+  snapshot.activePresentMode = activePresentMode();
+  if (device_) {
+    snapshot.gpuTimingSupported = device_->supportsFrameGpuTiming();
+    if (const auto gpuMs = device_->lastCompletedGpuFrameMs(); gpuMs.has_value()) {
+      snapshot.gpuTimingValid = true;
+      snapshot.gpuFrameMs = static_cast<float>(*gpuMs);
+    } else {
+      snapshot.gpuTimingValid = false;
+      snapshot.gpuFrameMs = 0.0f;
+    }
+  }
+  return snapshot;
+}
+
 void RuntimeApplication::runFrame() {
   ATLANTIS_CHECK_MSG(shouldContinue(), "runFrame() called while !shouldContinue()");
+  const auto frameStartTime = std::chrono::steady_clock::now();
   ATL_PROFILE_FRAME();
 
   // Spec 0052 / ADR-0103 D7 (Plan 0052 P9, J6): commands clients submitted
@@ -1643,7 +1681,8 @@ void RuntimeApplication::runFrame() {
         lifecycle_.markFailed();
         continue;
       }
-      auto presentationResult = atlantis::vulkan_backend::createPresentation(*device_, created->handle);
+      auto presentationResult =
+          atlantis::vulkan_backend::createPresentation(*device_, created->handle, preferredPresentMode_);
       if (presentationResult.isErr()) {
         ATLANTIS_LOG_ERROR("createPresentation() failed");
         lifecycle_.markFailed();
@@ -1720,7 +1759,9 @@ void RuntimeApplication::runFrame() {
   }
 
   ATL_PROFILE_SCOPE_NAMED(acquireZone, "Acquire");
+  const auto acquireStartTime = std::chrono::steady_clock::now();
   auto acquireResult = presentation_->acquireNextTarget();
+  const auto acquireEndTime = std::chrono::steady_clock::now();
   ATL_PROFILE_SCOPE_END(acquireZone);
   if (acquireResult.isErr()) {
     liveView_.temporal.valid = false;
@@ -2366,6 +2407,7 @@ void RuntimeApplication::runFrame() {
     return;
   }
 #endif
+  commandList->beginFrameTiming();
   const atlantis::renderer::FrameEndStates sceneEnd = renderPipeline_->recordLiveView(
       liveView_, prepared, *commandList, overlay_ ? overlayViewportTarget() : *target,
       renderer::LiveViewRecordBindings{
@@ -2408,9 +2450,11 @@ void RuntimeApplication::runFrame() {
                       atlantis::rhi::ResourceState::ColorAttachmentOutput, sceneFinalState);
   }
   if (overlay_) drawOverlayInto(*commandList, *target);
+  commandList->endFrameTiming();
 
   ATL_PROFILE_SCOPE_NAMED(submitZone, "Submit");
   auto submitResult = device_->submit(std::move(commandList), *target);
+  const auto submitEndTime = std::chrono::steady_clock::now();
   ATL_PROFILE_SCOPE_END(submitZone);
   if (submitResult.isErr()) {
     renderPipeline_->commitLiveView(liveView_, prepared, false);
@@ -2493,13 +2537,44 @@ void RuntimeApplication::runFrame() {
 
   ATL_PROFILE_SCOPE_END(runtimeZone3);
   ATL_PROFILE_SCOPE_NAMED(presentZone, "Present");
+  const auto presentStartTime = std::chrono::steady_clock::now();
   auto presentResult = presentation_->present(std::move(target), std::move(submitResult.value()));
+  const auto presentEndTime = std::chrono::steady_clock::now();
   ATL_PROFILE_SCOPE_END(presentZone);
   if (presentResult.isErr()) {
     ATLANTIS_LOG_ERROR("present() failed");
     static_cast<void>(classifyPresentationError(presentResult.error()));
     lifecycle_.markFailed();
     return;
+  }
+  {
+    const auto toMs = [](auto dt) noexcept -> float {
+      return static_cast<float>(std::chrono::duration<double, std::milli>(dt).count());
+    };
+    ++lastRenderStats_.frameIndex;
+    lastRenderStats_.viewportWidth = currentExtent.width;
+    lastRenderStats_.viewportHeight = currentExtent.height;
+    lastRenderStats_.activePresentMode = presentation_->metadata().presentMode;
+    lastRenderStats_.submittedDrawItems = static_cast<std::uint32_t>(drawItems.size());
+    lastRenderStats_.mainPassDraws = sceneEnd.stats.primaryDrawn;
+    lastRenderStats_.mainPassCulled = sceneEnd.stats.primaryCulled;
+    lastRenderStats_.shadowPassDraws = sceneEnd.stats.shadowCasterDrawn;
+    lastRenderStats_.shadowPassCulled = sceneEnd.stats.shadowCasterCulled;
+    lastRenderStats_.uiBatchCount = drawUi ? static_cast<std::uint32_t>(uiRenderHost_.batchCount()) : 0u;
+    lastRenderStats_.hudCommandCount = drawHud ? static_cast<std::uint32_t>(hudHost_.commandCount()) : 0u;
+    lastRenderStats_.activeDirectionalLights = frameLighting.directionalLightCount;
+    lastRenderStats_.activePointLights = frameLighting.pointLightCount;
+    lastRenderStats_.cpuFrameMs = toMs(presentEndTime - frameStartTime);
+    lastRenderStats_.cpuRecordSubmitMs = toMs(submitEndTime - acquireEndTime);
+    lastRenderStats_.presentWaitMs = toMs((acquireEndTime - acquireStartTime) + (presentEndTime - presentStartTime));
+    lastRenderStats_.gpuTimingSupported = device_->supportsFrameGpuTiming();
+    if (const auto gpuMs = device_->lastCompletedGpuFrameMs(); gpuMs.has_value()) {
+      lastRenderStats_.gpuTimingValid = true;
+      lastRenderStats_.gpuFrameMs = static_cast<float>(*gpuMs);
+    } else {
+      lastRenderStats_.gpuTimingValid = false;
+      lastRenderStats_.gpuFrameMs = 0.0f;
+    }
   }
   if (viewportVisibilityEnabled_ && !gameView) presentedVisibility_ = visibilityStamp();
   if (playtestFrame) settlePlaytest(*playtestFrame, presentResult.value());
