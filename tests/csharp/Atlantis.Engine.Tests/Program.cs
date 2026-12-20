@@ -1118,6 +1118,18 @@ internal static class Program
         Assert(audio.Events.Count == 3, $"expected 3 audio events recorded, got {audio.Events.Count}");
         Assert(audio.GetStatus().BgmPlaying && MathF.Abs(audio.GetStatus().MasterVolume - 0.5f) < 1e-4f,
             "expected BGM playing and MasterVolume=0.5 in headless audio view");
+
+        // Spec 0265 R4: stereo-panned SFX recording, clamping, non-finite rejection, and IAudioView default fallback.
+        var panClip = audio.LoadWav("artillery.wav");
+        audio.PlaySfx(panClip, 0.8f, 1.0f, 0.0f);
+        audio.PlaySfx(panClip, 0.8f, 1.0f, -0.55f);
+        audio.PlaySfx(panClip, 0.8f, 1.0f, 2.5f);
+        Assert(audio.Events[^3] == "sfx:artillery.wav", $"center pan must keep exact legacy event, got {audio.Events[^3]}");
+        Assert(audio.Events[^2] == "sfx:artillery.wav:pan=-0.55", $"unexpected left pan event: {audio.Events[^2]}");
+        Assert(audio.Events[^1] == "sfx:artillery.wav:pan=1.00", $"expected clamped +1.00 pan event, got {audio.Events[^1]}");
+        bool threwNan = false;
+        try { audio.PlaySfx(panClip, 0.8f, 1.0f, float.NaN); } catch (ArgumentOutOfRangeException) { threwNan = true; }
+        Assert(threwNan, "HeadlessAudioView.PlaySfx must reject NaN pan");
     }
 
     private static void TestLiveHudAndAudio(Dictionary<string, string> opts)
@@ -1748,6 +1760,8 @@ internal static class Program
             context.Audio.SetBusVolume(AudioBus.Sfx, 0.5f);
             context.Audio.SetBusVolume(AudioBus.Bgm, 0.35f);
             context.Audio.PlaySfx(_clip, 0.8f, 1.0f);
+            context.Audio.PlaySfx(_clip, 0.8f, 1.0f, -0.5f);
+            context.Audio.PlaySfx(_clip, 0.8f, 1.0f, 0.5f);
             context.Audio.PlayBgm(_clip, loop: true, volume: 0.4f);
             AudioStatus st = context.Audio.GetStatus();
             Assert(st.BgmPlaying && MathF.Abs(st.MasterVolume - 0.15f) < 1e-3f && MathF.Abs(st.BgmVolume - 0.35f) < 1e-3f,

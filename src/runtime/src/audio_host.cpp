@@ -128,6 +128,19 @@ namespace {
 
 }  // namespace
 
+StereoPanGains computeStereoPanGains(float pan) noexcept {
+  if (!std::isfinite(pan)) return {1.0f, 1.0f};
+  const float p = std::clamp(pan, -1.0f, 1.0f);
+  if (p == 0.0f) return {1.0f, 1.0f};
+  if (p <= -1.0f) return {1.0f, 0.0f};
+  if (p >= 1.0f) return {0.0f, 1.0f};
+  constexpr float kHalfPi = 1.57079632679489661923f;
+  if (p < 0.0f) {
+    return {1.0f, std::clamp(std::cos((-p) * kHalfPi), 0.0f, 1.0f)};
+  }
+  return {std::clamp(std::cos(p * kHalfPi), 0.0f, 1.0f), 1.0f};
+}
+
 void mixSoftwareVoicesStereo(std::span<SoftwareAudioVoice> voices, float masterGain,
                              float* outStereoInterleaved, std::uint32_t frameCount) noexcept {
   if (outStereoInterleaved == nullptr || frameCount == 0u) return;
@@ -148,6 +161,9 @@ void mixSoftwareVoicesStereo(std::span<SoftwareAudioVoice> voices, float masterG
       continue;
     }
     const float gain = std::clamp(v.gain, 0.0f, 2.0f) * master;
+    const StereoPanGains panGains = computeStereoPanGains(v.pan);
+    const float leftGain = gain * panGains.left;
+    const float rightGain = gain * panGains.right;
     const double step = (std::isfinite(v.frameStep) && v.frameStep > 0.0) ? v.frameStep : 1.0;
 
     for (std::uint32_t i = 0; i < frameCount; ++i) {
@@ -166,8 +182,8 @@ void mixSoftwareVoicesStereo(std::span<SoftwareAudioVoice> voices, float masterG
       const float l1 = readWavSample(*v.wav, idx1, 0u);
       const float r0 = readWavSample(*v.wav, idx0, (v.wav->channels > 1u) ? 1u : 0u);
       const float r1 = readWavSample(*v.wav, idx1, (v.wav->channels > 1u) ? 1u : 0u);
-      outStereoInterleaved[i * 2u + 0u] += (l0 + (l1 - l0) * frac) * gain;
-      outStereoInterleaved[i * 2u + 1u] += (r0 + (r1 - r0) * frac) * gain;
+      outStereoInterleaved[i * 2u + 0u] += (l0 + (l1 - l0) * frac) * leftGain;
+      outStereoInterleaved[i * 2u + 1u] += (r0 + (r1 - r0) * frac) * rightGain;
       v.frameCursor += step;
     }
   }
@@ -195,6 +211,7 @@ struct AudioHost::Impl {
   bool comOwned = false;
   IXAudio2* xaudio = nullptr;
   IXAudio2MasteringVoice* masterVoice = nullptr;
+  std::uint32_t masterChannelCount = 2u;
   IXAudio2SourceVoice* bgmVoice = nullptr;
   std::vector<SfxVoice> sfxVoices;
 #elif defined(__ANDROID__)
@@ -273,6 +290,9 @@ struct AudioHost::Impl {
       shutdownHardware();
       return;
     }
+    XAUDIO2_VOICE_DETAILS masterDetails{};
+    masterVoice->GetVoiceDetails(&masterDetails);
+    masterChannelCount = masterDetails.InputChannels;
     hasHardwareDevice = true;
     (void)masterVoice->SetVolume(masterVolume);
 #elif defined(__ANDROID__)
@@ -326,6 +346,7 @@ struct AudioHost::Impl {
       masterVoice->DestroyVoice();
       masterVoice = nullptr;
     }
+    masterChannelCount = 2u;
     if (xaudio != nullptr) {
       xaudio->Release();
       xaudio = nullptr;
@@ -467,14 +488,15 @@ bool AudioHost::unloadClip(std::uint32_t clipId) {
   return true;
 }
 
-bool AudioHost::playSfx(std::uint32_t clipId, float volume, float pitch) {
-  if (!impl_ || !std::isfinite(volume) || !std::isfinite(pitch)) return false;
+bool AudioHost::playSfx(std::uint32_t clipId, float volume, float pitch, float pan) {
+  if (!impl_ || !std::isfinite(volume) || !std::isfinite(pitch) || !std::isfinite(pan)) return false;
   impl_->initHardware();
   const auto it = impl_->clips.find(clipId);
   if (it == impl_->clips.end()) return false;
 
   const float clampedVol = std::clamp(volume, 0.0f, 2.0f);
   const float clampedPitch = std::clamp(pitch, 0.25f, 4.0f);
+  const float clampedPan = std::clamp(pan, -1.0f, 1.0f);
 #ifdef _WIN32
   if (impl_->hasHardwareDevice && impl_->xaudio != nullptr) {
     impl_->reapFinishedSfx();
@@ -494,6 +516,21 @@ bool AudioHost::playSfx(std::uint32_t clipId, float volume, float pitch) {
     buf.Flags = XAUDIO2_END_OF_STREAM;
     (void)voice->SetVolume(clampedVol * impl_->sfxVolume);
     (void)voice->SetFrequencyRatio(clampedPitch);
+    if (clampedPan != 0.0f && impl_->masterVoice != nullptr && impl_->masterChannelCount >= 2u &&
+        impl_->masterChannelCount <= 8u && (it->second.wav.channels == 1u || it->second.wav.channels == 2u)) {
+      const StereoPanGains gains = computeStereoPanGains(clampedPan);
+      const UINT32 srcCh = it->second.wav.channels;
+      const UINT32 dstCh = impl_->masterChannelCount;
+      float matrix[16]{};  // max srcCh(2) * dstCh(8) = 16
+      if (srcCh == 1u) {
+        matrix[0u] = gains.left;   // Front-Left <- mono
+        matrix[1u] = gains.right;  // Front-Right <- mono
+      } else {
+        matrix[0u] = gains.left;   // Front-Left <- source Left
+        matrix[3u] = gains.right;  // Front-Right <- source Right
+      }
+      (void)voice->SetOutputMatrix(impl_->masterVoice, srcCh, dstCh, matrix);
+    }
     if (FAILED(voice->SubmitSourceBuffer(&buf)) || FAILED(voice->Start(0))) {
       voice->DestroyVoice();
       return false;
@@ -519,7 +556,7 @@ bool AudioHost::playSfx(std::uint32_t clipId, float volume, float pitch) {
     const double step = (static_cast<double>(it->second.wav.sampleRate) / static_cast<double>(impl_->outputSampleRate)) *
                         static_cast<double>(clampedPitch);
     impl_->androidVoices.push_back(Impl::AndroidVoice{
-        clipId, false, clampedVol, SoftwareAudioVoice{&it->second.wav, 0.0, step, clampedVol, false, false}});
+        clipId, false, clampedVol, SoftwareAudioVoice{&it->second.wav, 0.0, step, clampedVol, false, false, clampedPan}});
     return true;
   }
 #endif

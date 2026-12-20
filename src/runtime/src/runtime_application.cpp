@@ -3694,8 +3694,8 @@ std::optional<std::uint32_t> RuntimeApplication::loadAudioWav(const std::string&
 
 bool RuntimeApplication::unloadAudioClip(std::uint32_t clipId) { return audioHost_.unloadClip(clipId); }
 
-bool RuntimeApplication::playAudioSfx(std::uint32_t clipId, float volume, float pitch) {
-  return audioHost_.playSfx(clipId, volume, pitch);
+bool RuntimeApplication::playAudioSfx(std::uint32_t clipId, float volume, float pitch, float pan) {
+  return audioHost_.playSfx(clipId, volume, pitch, pan);
 }
 
 bool RuntimeApplication::playAudioBgm(std::uint32_t clipId, bool loop, float volume) {

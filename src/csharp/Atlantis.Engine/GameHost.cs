@@ -884,6 +884,7 @@ public static class GameHost
         public AudioClipId LoadWav(string path) => _bridge.LoadAudioWav(path);
         public void Unload(AudioClipId clip) => _bridge.UnloadAudioClip(clip);
         public void PlaySfx(AudioClipId clip, float volume = 1.0f, float pitch = 1.0f) => _bridge.PlayAudioSfx(clip, volume, pitch);
+        public void PlaySfx(AudioClipId clip, float volume, float pitch, float pan) => _bridge.PlayAudioSfx(clip, volume, pitch, pan);
         public void PlayBgm(AudioClipId clip, bool loop = true, float volume = 1.0f) => _bridge.PlayAudioBgm(clip, loop, volume);
         public void StopBgm() => _bridge.StopAudioBgm();
         public void SetBusVolume(AudioBus bus, float volume) => _bridge.SetAudioBusVolume(bus, volume);

@@ -3,10 +3,12 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <vector>
 
 namespace {
@@ -206,4 +208,79 @@ TEST_CASE("AudioHost pause/resume state and Android AAudio stereo PCM mixer (Spe
   std::vector<float> silent(32u * 2u, 1.0f);
   mixSoftwareVoicesStereo(voices, 0.0f, silent.data(), 32u);
   for (float s : silent) CHECK(s == 0.0f);
+}
+
+TEST_CASE("AudioHost stereo pan gains and software stereo mixer panning (Spec 0265 R1-R2)", "[runtime][audio]") {
+  // 1. Pure computeStereoPanGains() endpoints, symmetry, clamping, and non-finite fallback.
+  const auto center = computeStereoPanGains(0.0f);
+  CHECK(center.left == 1.0f);
+  CHECK(center.right == 1.0f);
+
+  const auto hardLeft = computeStereoPanGains(-1.0f);
+  CHECK(hardLeft.left == 1.0f);
+  CHECK(hardLeft.right == 0.0f);
+
+  const auto hardRight = computeStereoPanGains(1.0f);
+  CHECK(hardRight.left == 0.0f);
+  CHECK(hardRight.right == 1.0f);
+
+  const auto midLeft = computeStereoPanGains(-0.5f);
+  const auto midRight = computeStereoPanGains(0.5f);
+  CHECK(midLeft.left == 1.0f);
+  CHECK(midLeft.right == Catch::Approx(0.70710678f).margin(1e-4f));
+  CHECK(midRight.left == Catch::Approx(midLeft.right).margin(1e-6f));
+  CHECK(midRight.right == 1.0f);
+
+  CHECK(computeStereoPanGains(-3.0f).right == 0.0f);
+  CHECK(computeStereoPanGains(3.0f).left == 0.0f);
+  const auto nanGains = computeStereoPanGains(std::numeric_limits<float>::quiet_NaN());
+  CHECK(nanGains.left == 1.0f);
+  CHECK(nanGains.right == 1.0f);
+
+  // 2. Software stereo mixer isolates left/right channels accurately for both mono and stereo WAVs.
+  for (const std::uint16_t channels : {std::uint16_t{1u}, std::uint16_t{2u}}) {
+    const auto wav = buildTestWav(1u, channels, 24000u, 16u, 64u);
+    const auto dec = decodeWavPcm(wav);
+    REQUIRE(dec.isOk());
+
+    std::vector<float> outLeft(64u * 2u, 0.0f);
+    SoftwareAudioVoice vLeft{&dec.value(), 0.0, 1.0, 1.0f, false, false, -1.0f};
+    mixSoftwareVoicesStereo(std::span<SoftwareAudioVoice>(&vLeft, 1u), 1.0f, outLeft.data(), 64u);
+
+    std::vector<float> outRight(64u * 2u, 0.0f);
+    SoftwareAudioVoice vRight{&dec.value(), 0.0, 1.0, 1.0f, false, false, 1.0f};
+    mixSoftwareVoicesStereo(std::span<SoftwareAudioVoice>(&vRight, 1u), 1.0f, outRight.data(), 64u);
+
+    std::vector<float> outCenter(64u * 2u, 0.0f);
+    SoftwareAudioVoice vCenter{&dec.value(), 0.0, 1.0, 1.0f, false, false, 0.0f};
+    mixSoftwareVoicesStereo(std::span<SoftwareAudioVoice>(&vCenter, 1u), 1.0f, outCenter.data(), 64u);
+
+    float peakLeftOnHardLeft = 0.0f, peakRightOnHardLeft = 0.0f;
+    float peakLeftOnHardRight = 0.0f, peakRightOnHardRight = 0.0f;
+    for (std::size_t i = 0; i < 64u; ++i) {
+      peakLeftOnHardLeft = std::max(peakLeftOnHardLeft, std::fabs(outLeft[i * 2u + 0u]));
+      peakRightOnHardLeft = std::max(peakRightOnHardLeft, std::fabs(outLeft[i * 2u + 1u]));
+      peakLeftOnHardRight = std::max(peakLeftOnHardRight, std::fabs(outRight[i * 2u + 0u]));
+      peakRightOnHardRight = std::max(peakRightOnHardRight, std::fabs(outRight[i * 2u + 1u]));
+      CHECK(outLeft[i * 2u + 0u] == Catch::Approx(outCenter[i * 2u + 0u]).margin(1e-6f));
+      CHECK(outRight[i * 2u + 1u] == Catch::Approx(outCenter[i * 2u + 1u]).margin(1e-6f));
+    }
+    CHECK(peakLeftOnHardLeft > 0.05f);
+    CHECK(peakRightOnHardLeft == 0.0f);
+    CHECK(peakLeftOnHardRight == 0.0f);
+    CHECK(peakRightOnHardRight > 0.05f);
+  }
+
+  // 3. AudioHost::playSfx validates non-finite pan and accepts clamped [-1, +1] panned playback cleanly.
+  const auto monoWav = buildTestWav(1u, 1u, 24000u, 16u, 32u);
+  AudioHost audio;
+  const auto clip = audio.loadWavBytes(monoWav);
+  REQUIRE(clip.has_value());
+  CHECK(audio.setBusVolume(AudioBus::Master, 0.05f));
+  CHECK(audio.playSfx(*clip, 0.5f, 1.0f, -0.75f));
+  CHECK(audio.playSfx(*clip, 0.5f, 1.0f, 0.75f));
+  CHECK(audio.playSfx(*clip, 0.5f, 1.0f, 0.0f));
+  CHECK_FALSE(audio.playSfx(*clip, 0.5f, 1.0f, std::numeric_limits<float>::quiet_NaN()));
+  CHECK_FALSE(audio.playSfx(*clip, 0.5f, 1.0f, std::numeric_limits<float>::infinity()));
+  audio.shutdown();
 }

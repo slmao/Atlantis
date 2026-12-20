@@ -154,6 +154,9 @@ internal static unsafe partial class NativeMethods
     internal static partial int atlantis_rt_audio_play_sfx(nint runtime, uint clipId, float volume, float pitch);
 
     [LibraryImport(LibraryName)]
+    internal static partial int atlantis_rt_audio_play_sfx_panned(nint runtime, uint clipId, float volume, float pitch, float pan);
+
+    [LibraryImport(LibraryName)]
     internal static partial int atlantis_rt_audio_play_bgm(nint runtime, uint clipId, byte loop, float volume);
 
     [LibraryImport(LibraryName)]

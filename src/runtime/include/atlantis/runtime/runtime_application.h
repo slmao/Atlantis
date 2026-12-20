@@ -494,7 +494,7 @@ class RuntimeApplication {
   void setSafeAreaInsetsOverride(std::optional<SafeAreaInsets> insets) noexcept;
   [[nodiscard]] std::optional<std::uint32_t> loadAudioWav(const std::string& utf8Path);
   [[nodiscard]] bool unloadAudioClip(std::uint32_t clipId);
-  [[nodiscard]] bool playAudioSfx(std::uint32_t clipId, float volume, float pitch);
+  [[nodiscard]] bool playAudioSfx(std::uint32_t clipId, float volume, float pitch, float pan = 0.0f);
   [[nodiscard]] bool playAudioBgm(std::uint32_t clipId, bool loop, float volume);
   void stopAudioBgm();
   void setAudioPaused(bool paused);

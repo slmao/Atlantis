@@ -491,6 +491,16 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
             throw new InvalidOperationException($"PlayAudioSfx({clip.Value}) failed ({(NativeResult)rc}): {LastError()}");
     }
 
+    internal void PlayAudioSfx(AudioClipId clip, float volume, float pitch, float pan)
+    {
+        long t0 = Stopwatch.GetTimestamp();
+        int rc = NativeMethods.atlantis_rt_audio_play_sfx_panned(_handle, clip.Value, volume, pitch, pan);
+        _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+        _boundaryCrossings++;
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"PlayAudioSfx({clip.Value}, pan={pan}) failed ({(NativeResult)rc}): {LastError()}");
+    }
+
     internal void PlayAudioBgm(AudioClipId clip, bool loop, float volume)
     {
         long t0 = Stopwatch.GetTimestamp();
