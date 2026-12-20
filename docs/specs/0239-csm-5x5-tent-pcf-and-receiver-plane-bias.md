@@ -1,10 +1,11 @@
 # Spec 0239 — Cascaded Directional Shadow 5×5 Tent PCF via `GatherRed` and Uniform-Flow Receiver-Plane Depth Bias
 
-- **Status:** Draft
+- **Status:** Approved
+- **Approval:** Joint Spec + Plan + ADR approval; Design PR #648 merged as `b8a5afb1`
 - **Author:** Antigravity
 - **Created:** 2026-12-20
 - **Related Plan(s):** [Plan 0239](../plans/0239-csm-5x5-tent-pcf-and-receiver-plane-bias.md)
-- **Related ADR(s):** [ADR 0280](../adr/0280-csm-5x5-tent-pcf-gather-and-receiver-plane-bias.md) (Proposed)
+- **Related ADR(s):** [ADR 0280](../adr/0280-csm-5x5-tent-pcf-gather-and-receiver-plane-bias.md) (Accepted)
 
 ## Summary
 

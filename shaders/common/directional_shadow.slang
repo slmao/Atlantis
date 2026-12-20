@@ -4,20 +4,41 @@ float directionalVisibilityTap(float2 uv, float receiverDepth) {
     return receiverDepth <= shadowMapSampler.SampleLevel(uv, 0.0).r ? 1.0 : 0.0;
 }
 
+// HDRP Medium-quality 1D 5x5 Tent PCF weights over 6 texels (Spec 0239 / ADR 0280).
+void computeTent5x5Weights(float o, out float w[6]) {
+    float s0 = (o + 0.5) * (o + 0.5) * 0.5;
+    float a0 = s0 - o;
+    float a3 = s0;
+    float u1 = 1.0 - o;
+    float u2 = 1.0 + o;
+    float cl = min(o, 0.0);
+    float cr = max(o, 0.0);
+    float a1 = u1 - cl * cl;
+    float a2 = u2 - cr * cr;
+    w[0] = 0.16 * a0;
+    w[1] = 0.16 * u1;
+    w[2] = 0.16 * (a1 + 1.0);
+    w[3] = 0.16 * (a2 + 1.0);
+    w[4] = 0.16 * u2;
+    w[5] = 0.16 * a3;
+}
+
 float sampleDirectionalCascade(uint cascadeIndex, float3 worldPosition, float3 surfaceNormal, float ndotl,
-                               out float3 outNdc) {
+                               float3 dWorldDx, float3 dWorldDy, out float3 outNdc) {
     float texelWorld = camera.shadowCascadeTexelWorldSize[cascadeIndex];
     float depthSpan = camera.shadowCascadeDepthSpan[cascadeIndex];
     float sinTheta = sqrt(max(1.0 - ndotl * ndotl, 0.0));
-    float3 biasedPos = worldPosition + surfaceNormal * (texelWorld * (0.75 + 1.25 * sinTheta));
-    float4 shadowClip = mul(camera.shadowCascadeViewProjection[cascadeIndex], float4(biasedPos, 1.0));
+    // ADR 0280 D2: tightened cascade normal/depth bias paired with per-texel geometric RPB.
+    float3 biasedPos = worldPosition + surfaceNormal * (texelWorld * (0.20 + 0.35 * sinTheta));
+    float4x4 vp = camera.shadowCascadeViewProjection[cascadeIndex];
+    float4 shadowClip = mul(vp, float4(biasedPos, 1.0));
     float3 ndc = shadowClip.xyz / shadowClip.w;
     outNdc = ndc;
     if (any(abs(ndc.xy) > 0.995) || ndc.z < 0.0 || ndc.z > 1.0) {
         return -1.0;
     }
 
-    float receiverDepth = ndc.z - (texelWorld * (0.35 + 0.65 * sinTheta)) / max(depthSpan, 0.001);
+    float receiverDepth = ndc.z - (texelWorld * (0.20 + 0.35 * sinTheta)) / max(depthSpan, 0.001);
     float2 localUv = ndc.xy * 0.5 + 0.5;
     float tileSize = camera.shadowCascadeParams.x;
     float invAtlasSize = camera.shadowCascadeParams.y;
@@ -29,22 +50,80 @@ float sampleDirectionalCascade(uint cascadeIndex, float3 worldPosition, float3 s
         return directionalVisibilityTap(p, receiverDepth);
     }
 
-    // ADR 0245 / ADR 0271: texel-center bilinear PCF clamped strictly inside the cascade's tile.
-    float2 texelCoord = localUv * tileSize - 0.5;
-    float2 baseTexel = floor(texelCoord);
-    float2 f = texelCoord - baseTexel;
-    float2 p00 = (tilePxOrigin + clamp(baseTexel + float2(0.0, 0.0), float2(0.0, 0.0), maxTexel) + 0.5) * invAtlasSize;
-    float2 p10 = (tilePxOrigin + clamp(baseTexel + float2(1.0, 0.0), float2(0.0, 0.0), maxTexel) + 0.5) * invAtlasSize;
-    float2 p01 = (tilePxOrigin + clamp(baseTexel + float2(0.0, 1.0), float2(0.0, 0.0), maxTexel) + 0.5) * invAtlasSize;
-    float2 p11 = (tilePxOrigin + clamp(baseTexel + float2(1.0, 1.0), float2(0.0, 0.0), maxTexel) + 0.5) * invAtlasSize;
-    float v00 = directionalVisibilityTap(p00, receiverDepth);
-    float v10 = directionalVisibilityTap(p10, receiverDepth);
-    float v01 = directionalVisibilityTap(p01, receiverDepth);
-    float v11 = directionalVisibilityTap(p11, receiverDepth);
-    return lerp(lerp(v00, v10, f.x), lerp(v01, v11, f.x), f.y);
+    // ADR 0280 D2: geometric receiver-plane depth bias from uniform-flow world derivatives.
+    float3 dNdcDx = mul((float3x3)vp, dWorldDx);
+    float3 dNdcDy = mul((float3x3)vp, dWorldDy);
+    float2 dTexDx = dNdcDx.xy * (0.5 * tileSize);
+    float2 dTexDy = dNdcDy.xy * (0.5 * tileSize);
+    float det = dTexDx.x * dTexDy.y - dTexDx.y * dTexDy.x;
+    float2 rpb = float2(0.0, 0.0);
+    if (abs(det) > 1e-6) {
+        float invDet = 1.0 / det;
+        rpb.x = ( dTexDy.y * dNdcDx.z - dTexDx.y * dNdcDy.z) * invDet;
+        rpb.y = (-dTexDy.x * dNdcDx.z + dTexDx.x * dNdcDy.z) * invDet;
+        float maxSlope = (2.5 * texelWorld) / max(depthSpan, 0.001);
+        rpb = clamp(rpb, float2(-maxSlope, -maxSlope), float2(maxSlope, maxSlope));
+        if (!all(isfinite(rpb))) {
+            rpb = float2(0.0, 0.0);
+        }
+    }
+
+    // ADR 0280 D1: 5x5 Tent PCF over 6x6 texel footprint via 3x3 tile-clamped GatherRed (9 fetches).
+    float2 texelCoord = localUv * tileSize;
+    float2 centerTexel = floor(texelCoord);
+    float2 offset = texelCoord - centerTexel - 0.5;
+    float wx[6];
+    float wy[6];
+    computeTent5x5Weights(offset.x, wx);
+    computeTent5x5Weights(offset.y, wy);
+
+    float2 maxGatherBase = float2(tileSize - 2.0, tileSize - 2.0);
+    float acc = 0.0;
+    float wsum = 0.0;
+    [unroll]
+    for (int by = 0; by < 3; ++by) {
+        float rawY0 = centerTexel.y + float(by * 2 - 2);
+        float ty0 = clamp(rawY0, 0.0, maxGatherBase.y);
+        float y0 = clamp(rawY0, 0.0, maxTexel.y);
+        float y1 = clamp(rawY0 + 1.0, 0.0, maxTexel.y);
+        float oy0 = (y0 + 0.5) - texelCoord.y;
+        float oy1 = (y1 + 0.5) - texelCoord.y;
+        float wy0 = wy[by * 2];
+        float wy1 = wy[by * 2 + 1];
+        [unroll]
+        for (int bx = 0; bx < 3; ++bx) {
+            float rawX0 = centerTexel.x + float(bx * 2 - 2);
+            float tx0 = clamp(rawX0, 0.0, maxGatherBase.x);
+            float x0 = clamp(rawX0, 0.0, maxTexel.x);
+            float x1 = clamp(rawX0 + 1.0, 0.0, maxTexel.x);
+            float ox0 = (x0 + 0.5) - texelCoord.x;
+            float ox1 = (x1 + 0.5) - texelCoord.x;
+            float wx0 = wx[bx * 2];
+            float wx1 = wx[bx * 2 + 1];
+
+            // GatherRed at the shared corner of (tx0, ty0)..(tx0+1, ty0+1):
+            // w=(0,0), z=(1,0), x=(0,1), y=(1,1) in Vulkan/HLSL top-left UV convention.
+            float2 guv = (tilePxOrigin + float2(tx0 + 1.0, ty0 + 1.0)) * invAtlasSize;
+            float4 g = shadowMapSampler.GatherRed(guv);
+            float d00 = (y0 == ty0) ? ((x0 == tx0) ? g.w : g.z) : ((x0 == tx0) ? g.x : g.y);
+            float d10 = (y0 == ty0) ? ((x1 == tx0) ? g.w : g.z) : ((x1 == tx0) ? g.x : g.y);
+            float d01 = (y1 == ty0) ? ((x0 == tx0) ? g.w : g.z) : ((x0 == tx0) ? g.x : g.y);
+            float d11 = (y1 == ty0) ? ((x1 == tx0) ? g.w : g.z) : ((x1 == tx0) ? g.x : g.y);
+
+            float t00 = (receiverDepth + ox0 * rpb.x + oy0 * rpb.y) <= d00 ? 1.0 : 0.0;
+            float t10 = (receiverDepth + ox1 * rpb.x + oy0 * rpb.y) <= d10 ? 1.0 : 0.0;
+            float t01 = (receiverDepth + ox0 * rpb.x + oy1 * rpb.y) <= d01 ? 1.0 : 0.0;
+            float t11 = (receiverDepth + ox1 * rpb.x + oy1 * rpb.y) <= d11 ? 1.0 : 0.0;
+
+            acc += (wx0 * wy0) * t00 + (wx1 * wy0) * t10 + (wx0 * wy1) * t01 + (wx1 * wy1) * t11;
+            wsum += (wx0 + wx1) * (wy0 + wy1);
+        }
+    }
+    return acc / max(wsum, 1e-5);
 }
 
-float computeShadowFactor(float3 worldPosition, float3 surfaceNormal, float ndotl) {
+float computeShadowFactor(float3 worldPosition, float3 surfaceNormal, float ndotl,
+                          float3 dWorldDx, float3 dWorldDy) {
     if (camera._pad1.y > 1u) {
         float vis = -1.0;
         float3 chosenNdc = float3(0.0, 0.0, 0.0);
@@ -53,7 +132,8 @@ float computeShadowFactor(float3 worldPosition, float3 surfaceNormal, float ndot
         for (uint c = 0u; c < 4u; ++c) {
             if (chosenCascade == 4u) {
                 float3 ndc;
-                float sampleVis = sampleDirectionalCascade(c, worldPosition, surfaceNormal, ndotl, ndc);
+                float sampleVis = sampleDirectionalCascade(c, worldPosition, surfaceNormal, ndotl,
+                                                           dWorldDx, dWorldDy, ndc);
                 if (sampleVis >= 0.0) {
                     vis = sampleVis;
                     chosenNdc = ndc;
@@ -67,7 +147,8 @@ float computeShadowFactor(float3 worldPosition, float3 surfaceNormal, float ndot
         float edge = max(abs(chosenNdc.x), abs(chosenNdc.y));
         if (chosenCascade < 3u && (edge > 0.90 || chosenNdc.z > 0.97)) {
             float3 nextNdc;
-            float nextVis = sampleDirectionalCascade(chosenCascade + 1u, worldPosition, surfaceNormal, ndotl, nextNdc);
+            float nextVis = sampleDirectionalCascade(chosenCascade + 1u, worldPosition, surfaceNormal, ndotl,
+                                                     dWorldDx, dWorldDy, nextNdc);
             if (nextVis >= 0.0) {
                 float blend = max(saturate((edge - 0.90) / 0.095), saturate((chosenNdc.z - 0.97) / 0.03));
                 vis = lerp(vis, nextVis, blend);
