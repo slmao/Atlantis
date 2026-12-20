@@ -83,9 +83,17 @@ public static class UiPreviewDiffEngine
         UiAuthoringSession session,
         UiCommitRequest request,
         IReadOnlyList<UiViewportSpec>? viewports = null,
-        string locale = "en")
+        string locale = "en") =>
+        PreviewTransactionWithDoc(session, request, viewports, locale, out _);
+
+    internal static UiPreviewDiffResult PreviewTransactionWithDoc(
+        UiAuthoringSession session,
+        UiCommitRequest request,
+        IReadOnlyList<UiViewportSpec>? viewports,
+        string locale,
+        out UiDocument? projected)
     {
-        bool ok = session.TryProposeClone(request, out UiDocument? projected, out UiProposalResult proposal);
+        bool ok = session.TryProposeClone(request, out projected, out UiProposalResult proposal);
         if (!ok || projected is null)
             return new UiPreviewDiffResult(false, proposal.BaseRevision, proposal.ProjectedRevision, proposal.Diff, proposal.MintedRefs, proposal.Diagnostics, Array.Empty<UiViewportProbeResult>());
 
@@ -95,7 +103,7 @@ public static class UiPreviewDiffEngine
             foreach (UiDiagnostic d in p.Diagnostics)
                 if (d.Severity == UiDiagnosticSeverity.Error) allDiags.Add(d);
 
-        // Verify locked nodes did not shift, clip, or lose interactive hit/click behavior across viewports (Spec 0252 R2).
+        // Verify locked nodes did not shift, clip, or lose interactive hit/click behavior across viewports (Spec 0252 R2, Spec 0254 R5).
         if (session.TryRead(request.DocumentId, out UiDocument? baseDoc, out ulong baseRev, out UiLockSet? locks) &&
             baseDoc is not null && locks is not null && locks.All.Count > 0)
         {
@@ -219,35 +227,69 @@ public static class UiPreviewDiffEngine
         }
     }
 
+    // Exact 2D axis-aligned partition hit check catching full, corner, narrow-strip, and clip-induced occlusion (Spec 0254 R5).
     private static bool TryDetectHitOcclusion(UiInstance beforeInst, UiInstance afterInst, UiRuntimeNode beforeNode, out string? occluderId)
     {
         occluderId = null;
         UiRect eff = beforeNode.ScreenRect.Intersect(beforeNode.ClipRect);
-        if (eff.Width <= 1f || eff.Height <= 1f) return false;
+        if (eff.Width <= 0.5f || eff.Height <= 0.5f) return false;
 
-        float dx = MathF.Min(4f, eff.Width * 0.25f);
-        float dy = MathF.Min(4f, eff.Height * 0.25f);
-        ReadOnlySpan<(float X, float Y)> pts =
-        [
-            (eff.X + eff.Width * 0.5f, eff.Y + eff.Height * 0.5f),
-            (eff.X + dx, eff.Y + dy),
-            (eff.Right - dx, eff.Y + dy),
-            (eff.X + dx, eff.Bottom - dy),
-            (eff.Right - dx, eff.Bottom - dy),
-        ];
+        var xs = new List<float>(16) { eff.X, eff.Right };
+        var ys = new List<float>(16) { eff.Y, eff.Bottom };
+        CollectSplitBounds(beforeInst.Root, eff, xs, ys);
+        CollectSplitBounds(afterInst.Root, eff, xs, ys);
 
-        for (int i = 0; i < pts.Length; ++i)
+        xs.Sort();
+        ys.Sort();
+        List<float> ux = DeduplicateCoords(xs);
+        List<float> uy = DeduplicateCoords(ys);
+
+        for (int ix = 0; ix + 1 < ux.Count; ++ix)
         {
-            UiRuntimeNode? beforeHit = beforeInst.HitTestInteractive(pts[i].X, pts[i].Y);
-            if (beforeHit is null || !string.Equals(beforeHit.Id, beforeNode.Id, StringComparison.Ordinal)) continue;
-            UiRuntimeNode? afterHit = afterInst.HitTestInteractive(pts[i].X, pts[i].Y);
-            if (afterHit is null || !string.Equals(afterHit.Id, beforeNode.Id, StringComparison.Ordinal))
+            float mx = (ux[ix] + ux[ix + 1]) * 0.5f;
+            for (int iy = 0; iy + 1 < uy.Count; ++iy)
             {
-                occluderId = afterHit?.Id ?? "clip";
-                return true;
+                float my = (uy[iy] + uy[iy + 1]) * 0.5f;
+                UiRuntimeNode? beforeHit = beforeInst.HitTestInteractive(mx, my);
+                if (beforeHit is null || !string.Equals(beforeHit.Id, beforeNode.Id, StringComparison.Ordinal)) continue;
+                UiRuntimeNode? afterHit = afterInst.HitTestInteractive(mx, my);
+                if (afterHit is null || !string.Equals(afterHit.Id, beforeNode.Id, StringComparison.Ordinal))
+                {
+                    occluderId = afterHit?.Id ?? "clip";
+                    return true;
+                }
             }
         }
         return false;
+    }
+
+    private static void CollectSplitBounds(UiRuntimeNode node, UiRect target, List<float> xs, List<float> ys)
+    {
+        if (!node.IsVisible) return;
+        if (node.IsInteractable)
+        {
+            UiRect r = node.ScreenRect.Intersect(node.ClipRect).Intersect(target);
+            if (r.Width > 0.25f && r.Height > 0.25f)
+            {
+                xs.Add(r.X);
+                xs.Add(r.Right);
+                ys.Add(r.Y);
+                ys.Add(r.Bottom);
+            }
+        }
+        for (int i = 0; i < node.Children.Count; ++i)
+            CollectSplitBounds(node.Children[i], target, xs, ys);
+    }
+
+    private static List<float> DeduplicateCoords(List<float> sorted)
+    {
+        var result = new List<float>(sorted.Count);
+        for (int i = 0; i < sorted.Count; ++i)
+        {
+            if (result.Count == 0 || sorted[i] - result[^1] > 0.5f)
+                result.Add(sorted[i]);
+        }
+        return result;
     }
 
     private static void CollectSubtree(UiRuntimeNode node, List<UiRuntimeNode> list)

@@ -50,7 +50,13 @@ public sealed partial class MainWindow
             if (_uiWorkspace.LoopbackServer is null)
                 _uiWorkspace.StartLoopbackServer(manifest.ProjectRoot, Path.Combine(manifest.ProjectRoot, ".atlantis", "ui-session.json"));
         }
-        if (_uiWorkspace.Document is null) _uiWorkspace.NewDocument("untitled-ui");
+        if (_uiWorkspace.Document is null)
+        {
+            if (_uiWorkspace.ProjectScreenFiles.Count > 0)
+                _uiWorkspace.OpenOrActivateFile(_uiWorkspace.ProjectScreenFiles[0], out _);
+            else
+                _uiWorkspace.NewDocument("untitled-ui");
+        }
 
         _uiEditorWindow = new UiEditorWindow(
             _uiWorkspace,

@@ -183,18 +183,11 @@ public sealed class UiBindingEvaluator
 
     private void CompileRecursive(UiRuntimeNode node, UiDataContext data, List<UiDiagnostic> diagnostics)
     {
-        if (node.Source.Bindings.Count == 0)
-        {
-            if (node.Source.Props.TryGetValue("textKey", out UiPropValue? tk) && tk.Kind == UiPropKind.String && !string.IsNullOrEmpty(tk.AsString()))
-                _staticLocalized.Add((node, tk.AsString()));
-            else if (node.Source.Props.TryGetValue("labelKey", out UiPropValue? lk) && lk.Kind == UiPropKind.String && !string.IsNullOrEmpty(lk.AsString()))
-                _staticLocalized.Add((node, lk.AsString()));
-        }
-
         string? labelKey = node.Source.Props.TryGetValue("labelKey", out UiPropValue? lkp) && lkp.Kind == UiPropKind.String && !string.IsNullOrEmpty(lkp.AsString())
             ? lkp.AsString()
             : (node.Source.Props.TryGetValue("textKey", out UiPropValue? tkp) && tkp.Kind == UiPropKind.String && !string.IsNullOrEmpty(tkp.AsString()) ? tkp.AsString() : null);
 
+        bool hasTextBinding = false;
         foreach (var kv in node.Source.Bindings)
         {
             string targetPort = kv.Key;
@@ -240,6 +233,7 @@ public sealed class UiBindingEvaluator
                     break;
                 default:
                     targetKind = BindingTargetKind.Text;
+                    hasTextBinding = true;
                     break;
             }
 
@@ -253,6 +247,15 @@ public sealed class UiBindingEvaluator
                 Placeholder = catalogPort?.Placeholder,
                 ControllerName = ctrlName,
             });
+        }
+
+        // Static textKey/labelKey translation stays active whenever no text-producing binding owns the node text (Spec 0254 R6).
+        if (!hasTextBinding)
+        {
+            if (node.Source.Props.TryGetValue("textKey", out UiPropValue? tk) && tk.Kind == UiPropKind.String && !string.IsNullOrEmpty(tk.AsString()))
+                _staticLocalized.Add((node, tk.AsString()));
+            else if (node.Source.Props.TryGetValue("labelKey", out UiPropValue? lk) && lk.Kind == UiPropKind.String && !string.IsNullOrEmpty(lk.AsString()))
+                _staticLocalized.Add((node, lk.AsString()));
         }
 
         foreach (UiRuntimeNode child in node.Children) CompileRecursive(child, data, diagnostics);

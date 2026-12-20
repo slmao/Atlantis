@@ -1,6 +1,9 @@
 using System;
+using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -12,6 +15,7 @@ using Avalonia.Threading;
 using Atlantis.Editor.Model;
 using Atlantis.Editor.Model.UiEditor;
 using Atlantis.Ui.Core;
+using Atlantis.Ui.Core.Controllers;
 
 namespace Atlantis.Editor.UiEditor;
 
@@ -22,7 +26,17 @@ public sealed class UiEditorWindow : Window
     private readonly Action<UiEditorWorkspaceModel>? _onTogglePlaytest;
 
     private readonly StackPanel _docTabsStrip = new() { Orientation = Orientation.Horizontal, Spacing = 3, VerticalAlignment = VerticalAlignment.Bottom };
-    private readonly Border _loopbackPill = new() { CornerRadius = new CornerRadius(999), Padding = new Thickness(9, 0), Height = 24, BorderThickness = new Thickness(1) };
+    private readonly Button _loopbackBtn = new()
+    {
+        CornerRadius = new CornerRadius(999),
+        Padding = new Thickness(9, 0),
+        Height = 24,
+        MinHeight = 24,
+        BorderThickness = new Thickness(1),
+        VerticalAlignment = VerticalAlignment.Center,
+    };
+    private readonly Flyout _authFlyout = new() { Placement = PlacementMode.BottomEdgeAlignedRight };
+    private readonly StackPanel _authFlyoutBody = new() { Spacing = 8, Width = 286 };
     private readonly Border _loopbackDot = new() { Width = 6, Height = 6, CornerRadius = new CornerRadius(3), VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _loopbackText = new() { FontSize = 11, FontFamily = UiEditorTheme.MonoFont, VerticalAlignment = VerticalAlignment.Center };
 
@@ -35,6 +49,7 @@ public sealed class UiEditorWindow : Window
     private readonly ComboBox _presetCombo;
     private readonly ComboBox _themeCombo;
     private readonly ComboBox _controllerCombo;
+    private readonly Button _statesBtn;
     private readonly ToggleButton _safeToggle;
     private readonly ToggleButton _snapToggle;
     private readonly ToggleButton _gridToggle;
@@ -48,6 +63,7 @@ public sealed class UiEditorWindow : Window
     private readonly TextBlock _sbRev = new() { FontSize = 11, FontFamily = UiEditorTheme.MonoFont, Foreground = UiEditorTheme.Subtle, VerticalAlignment = VerticalAlignment.Center };
 
     private bool _syncingPreset;
+    private bool _allowCloseWithoutPrompt;
 
     public UiEditorWindow(
         UiEditorWorkspaceModel workspace,
@@ -135,6 +151,21 @@ public sealed class UiEditorWindow : Window
             }
         };
 
+        _statesBtn = new Button
+        {
+            Content = "States",
+            Height = 28,
+            MinHeight = 28,
+            Padding = new Thickness(8, 0),
+            FontSize = 11,
+            Background = UiEditorTheme.RaisedBg,
+            BorderBrush = UiEditorTheme.LineStrong,
+            Foreground = UiEditorTheme.Ink,
+            CornerRadius = new CornerRadius(6),
+        };
+        ToolTip.SetTip(_statesBtn, "Edit document state controllers (e.g. saveState: noSave / hasSave)");
+        _statesBtn.Click += async (_, _) => await OpenControllersDialogAsync();
+
         _safeToggle = MakeOverlayToggle("Safe Area", _workspace.ShowSafeAreaOverlay, v => _workspace.SetShowSafeAreaOverlay(v));
         _snapToggle = MakeOverlayToggle("Snap", _workspace.SnapEnabled, v => _workspace.SetSnapEnabled(v));
         _gridToggle = MakeOverlayToggle("Grid", _workspace.ShowGrid, v => _workspace.SetShowGrid(v));
@@ -178,6 +209,7 @@ public sealed class UiEditorWindow : Window
         Content = shell;
 
         KeyDown += OnShortcutKeyDown;
+        Closing += OnWindowClosing;
         // Marshal background loopback syncs onto the Avalonia UI thread without coupling Model to Avalonia (Spec 0249 R2).
         _workspace.SetUiThreadDispatcher(PostToUi);
         _workspace.StateChanged += OnWorkspaceStateChanged;
@@ -222,13 +254,25 @@ public sealed class UiEditorWindow : Window
         var loopRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         loopRow.Children.Add(_loopbackDot);
         loopRow.Children.Add(_loopbackText);
-        _loopbackPill.Child = loopRow;
+        _loopbackBtn.Content = loopRow;
+        _authFlyout.Content = new Border
+        {
+            Background = UiEditorTheme.CardBg,
+            BorderBrush = UiEditorTheme.LineStrong,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(12),
+            Child = _authFlyoutBody,
+        };
+        _authFlyout.Opening += (_, _) => RebuildAuthFlyoutContent();
+        _loopbackBtn.Flyout = _authFlyout;
+        ToolTip.SetTip(_loopbackBtn, "Click to manage live AI authoring authorization");
 
         var dock = new DockPanel { LastChildFill = true };
         DockPanel.SetDock(brandBorder, Dock.Left);
-        DockPanel.SetDock(_loopbackPill, Dock.Right);
+        DockPanel.SetDock(_loopbackBtn, Dock.Right);
         dock.Children.Add(brandBorder);
-        dock.Children.Add(_loopbackPill);
+        dock.Children.Add(_loopbackBtn);
         dock.Children.Add(new ScrollViewer
         {
             HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
@@ -263,6 +307,7 @@ public sealed class UiEditorWindow : Window
         centerGroup.Children.Add(_presetCombo);
         centerGroup.Children.Add(_themeCombo);
         centerGroup.Children.Add(_controllerCombo);
+        centerGroup.Children.Add(_statesBtn);
         centerGroup.Children.Add(WrapSegmented(_enBtn, _zhBtn));
         centerGroup.Children.Add(UiEditorTheme.CreateSeparatorV());
         centerGroup.Children.Add(_safeToggle);
@@ -375,35 +420,344 @@ public sealed class UiEditorWindow : Window
         _workspace.SetZoomFactor(current + delta);
     }
 
-    private async System.Threading.Tasks.Task OpenDocumentAsync()
+    private async Task OpenDocumentAsync()
     {
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Open UI Document", AllowMultiple = false });
-        if (files.FirstOrDefault()?.TryGetLocalPath() is { } path) _workspace.OpenFile(path, out _);
+        if (files.FirstOrDefault()?.TryGetLocalPath() is { } path)
+        {
+            if (_workspace.TryGetOpenTabByPath(path, out UiOpenDocumentTab? existing) && existing is not null)
+                await ActivateOpenTabAsync(existing);
+            else
+                _workspace.OpenOrActivateFile(path, out _);
+        }
     }
 
-    private async System.Threading.Tasks.Task ImportAssetAsync()
+    private async Task ImportAssetAsync()
     {
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Import Font or Image Asset", AllowMultiple = false });
         if (files.FirstOrDefault()?.TryGetLocalPath() is { } path)
         {
-            string subdir = path.EndsWith(".afont.json", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".ttf", StringComparison.OrdinalIgnoreCase) ? "fonts" : "images";
+            string subdir = path.EndsWith(".afont.json", StringComparison.OrdinalIgnoreCase) ||
+                            path.EndsWith(".ttf", StringComparison.OrdinalIgnoreCase) ||
+                            path.EndsWith(".otf", StringComparison.OrdinalIgnoreCase)
+                ? "fonts"
+                : "images";
             _workspace.ImportAssetFile(path, subdir, out _, out _);
         }
     }
 
-    private async System.Threading.Tasks.Task SaveDocumentAsync()
+    private async Task<bool> SaveDocumentAsync()
     {
         if (!string.IsNullOrWhiteSpace(_workspace.BackingPath))
         {
-            _workspace.Save();
-            return;
+            if (_workspace.HasExternalDiskChange(out _))
+            {
+                string choice = await ShowChoiceDialogAsync(
+                    "External Disk Change",
+                    $"'{Path.GetFileName(_workspace.BackingPath)}' was modified outside the UI Editor. Overwrite disk or reload?",
+                    new[] { ("overwrite", "Overwrite Disk", true), ("reload", "Reload Disk", false), ("cancel", "Cancel", false) });
+                if (choice == "reload") { _workspace.ReloadFromDisk(out _); return true; }
+                if (choice != "overwrite") return false;
+                return _workspace.Save(forceOverwrite: true).Ok;
+            }
+            return _workspace.Save().Ok;
         }
         IStorageFile? file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
         {
             Title = "Save UI Document",
             SuggestedFileName = (_workspace.DocumentId ?? "ui") + ".ui.json",
         });
-        if (file?.TryGetLocalPath() is { } path) _workspace.Save(path);
+        if (file?.TryGetLocalPath() is { } path) return _workspace.Save(path).Ok;
+        return false;
+    }
+
+    private async Task ActivateOpenTabAsync(UiOpenDocumentTab tab)
+    {
+        _workspace.SwitchToDocument(tab.DocumentId);
+        if (_workspace.HasExternalDiskChange(tab.DocumentId, out _))
+        {
+            string choice = await ShowChoiceDialogAsync(
+                "External Disk Change",
+                $"'{tab.DisplayName}' changed on disk since it was opened. Keep your in-memory draft or reload from disk?",
+                new[] { ("keep", "Keep Draft", true), ("reload", "Reload from Disk", false) });
+            if (choice == "reload") _workspace.ReloadFromDisk(out _);
+        }
+    }
+
+    private async Task CloseTabAsync(UiOpenDocumentTab tab)
+    {
+        if (!tab.HasUnsavedChanges)
+        {
+            _workspace.CloseDocument(tab.DocumentId);
+            return;
+        }
+        string choice = await ShowChoiceDialogAsync(
+            "Unsaved Changes",
+            $"Save changes to '{tab.DisplayName}' before closing?",
+            new[] { ("save", "Save", true), ("discard", "Discard", false), ("cancel", "Cancel", false) });
+        if (choice == "save")
+        {
+            _workspace.SwitchToDocument(tab.DocumentId);
+            if (await SaveDocumentAsync() && !_workspace.HasUnsavedChanges)
+                _workspace.CloseDocument(tab.DocumentId);
+        }
+        else if (choice == "discard")
+        {
+            _workspace.CloseDocument(tab.DocumentId, forceDiscard: true);
+        }
+    }
+
+    private async void OnWindowClosing(object? sender, WindowClosingEventArgs e)
+    {
+        if (_allowCloseWithoutPrompt || !_workspace.HasAnyUnsavedChanges) return;
+        e.Cancel = true;
+        int dirtyCount = _workspace.GetOpenTabs().Count(static t => t.HasUnsavedChanges);
+        string choice = await ShowChoiceDialogAsync(
+            "Unsaved UI Drafts",
+            $"{dirtyCount} open UI document(s) have unsaved changes. Save before closing?",
+            new[] { ("save", "Save All", true), ("discard", "Discard All", false), ("cancel", "Cancel", false) });
+        if (choice == "save")
+        {
+            foreach (UiOpenDocumentTab tab in _workspace.GetOpenTabs().Where(static t => t.HasUnsavedChanges).ToArray())
+            {
+                _workspace.SwitchToDocument(tab.DocumentId);
+                if (!await SaveDocumentAsync()) return;
+            }
+            _allowCloseWithoutPrompt = true;
+            Close();
+        }
+        else if (choice == "discard")
+        {
+            _allowCloseWithoutPrompt = true;
+            Close();
+        }
+    }
+
+    private void RebuildAuthFlyoutContent()
+    {
+        _authFlyoutBody.Children.Clear();
+        bool hasServer = _workspace.LoopbackServer is not null;
+        string docText = _workspace.DocumentId ?? "(none)";
+        string selText = _workspace.SelectedNodeId ?? "(none)";
+        string summary = _workspace.GetAiAuthorizationSummary();
+        bool activeOnDoc = hasServer && _workspace.Session.Policy.AllowAiDraftWrites &&
+                           (string.IsNullOrEmpty(_workspace.AiAuthorizedDocumentId) ||
+                            string.Equals(_workspace.AiAuthorizedDocumentId, _workspace.DocumentId, StringComparison.Ordinal));
+
+        _authFlyoutBody.Children.Add(new TextBlock { Text = "AI AUTHORIZATION", FontSize = 11, FontWeight = FontWeight.Bold, Foreground = UiEditorTheme.Muted });
+        _authFlyoutBody.Children.Add(new TextBlock
+        {
+            Text = $"Doc: {docText} · Target: {selText}\nPolicy: {summary}",
+            FontSize = 11,
+            FontFamily = UiEditorTheme.MonoFont,
+            Foreground = activeOnDoc ? UiEditorTheme.WarningText : UiEditorTheme.Subtle,
+            TextWrapping = TextWrapping.Wrap,
+        });
+
+        var saveCheck = new CheckBox
+        {
+            Content = "Allow AI Disk Save (ui.save)",
+            IsChecked = _workspace.AiDiskSaveAuthorized,
+            IsEnabled = hasServer && _workspace.DocumentId is not null && activeOnDoc,
+            FontSize = 11.5,
+            Foreground = UiEditorTheme.Ink,
+        };
+        saveCheck.IsCheckedChanged += (_, _) =>
+        {
+            if (_workspace.AiAuthorizationMode != UiAiAuthorizationMode.PreviewOnly)
+            {
+                _workspace.SetAiAuthorization(_workspace.AiAuthorizationMode, allowDiskSave: saveCheck.IsChecked == true);
+                RebuildAuthFlyoutContent();
+            }
+        };
+
+        Button MakeModeBtn(string label, UiAiAuthorizationMode mode, bool selected)
+        {
+            var b = new Button
+            {
+                Content = label,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+                Height = 28,
+                MinHeight = 28,
+                Padding = new Thickness(10, 0),
+                FontSize = 11.5,
+                IsEnabled = mode == UiAiAuthorizationMode.PreviewOnly || (hasServer && _workspace.DocumentId is not null),
+                Background = selected ? UiEditorTheme.AccentSoft : UiEditorTheme.RaisedBg,
+                BorderBrush = selected ? UiEditorTheme.AccentBorder : UiEditorTheme.LineStrong,
+                Foreground = selected ? Brushes.White : UiEditorTheme.Ink,
+                CornerRadius = new CornerRadius(6),
+            };
+            b.Click += (_, _) =>
+            {
+                bool allowSave = mode != UiAiAuthorizationMode.PreviewOnly && saveCheck.IsChecked == true;
+                _workspace.SetAiAuthorization(mode, allowDiskSave: allowSave);
+                RebuildAuthFlyoutContent();
+            };
+            return b;
+        }
+
+        _authFlyoutBody.Children.Add(MakeModeBtn("Preview-Only (Default, No AI Writes)", UiAiAuthorizationMode.PreviewOnly, !activeOnDoc));
+        _authFlyoutBody.Children.Add(MakeModeBtn($"Selected Target ({selText})", UiAiAuthorizationMode.SelectedTarget, activeOnDoc && _workspace.AiAuthorizationMode == UiAiAuthorizationMode.SelectedTarget));
+        _authFlyoutBody.Children.Add(MakeModeBtn($"Current Document ({docText})", UiAiAuthorizationMode.CurrentDocument, activeOnDoc && _workspace.AiAuthorizationMode == UiAiAuthorizationMode.CurrentDocument));
+        _authFlyoutBody.Children.Add(saveCheck);
+
+        var revokeBtn = new Button
+        {
+            Content = "Revoke AI Authorization",
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            Height = 28,
+            MinHeight = 28,
+            FontSize = 11.5,
+            FontWeight = FontWeight.SemiBold,
+            IsEnabled = _workspace.Session.Policy.AllowAiDraftWrites || _workspace.Session.Policy.AllowAiDiskSave,
+            Background = UiEditorTheme.ErrorSoft,
+            BorderBrush = UiEditorTheme.ErrorBorder,
+            Foreground = UiEditorTheme.ErrorText,
+            CornerRadius = new CornerRadius(6),
+        };
+        revokeBtn.Click += (_, _) =>
+        {
+            _workspace.RevokeAiAuthorization();
+            _authFlyout.Hide();
+        };
+        _authFlyoutBody.Children.Add(revokeBtn);
+    }
+
+    private async Task OpenControllersDialogAsync()
+    {
+        if (_workspace.Document is null) return;
+        var dlg = new Window
+        {
+            Title = "Document State Controllers",
+            Width = 460,
+            SizeToContent = SizeToContent.Height,
+            CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Background = UiEditorTheme.CardBg,
+            Foreground = UiEditorTheme.Ink,
+            FontFamily = UiEditorTheme.UiFont,
+        };
+
+        var root = new StackPanel { Spacing = 10, Margin = new Thickness(16) };
+        var existingList = new StackPanel { Spacing = 4 };
+        void RefreshExisting()
+        {
+            existingList.Children.Clear();
+            if (_workspace.Document is null || _workspace.Document.Controllers.Count == 0)
+            {
+                existingList.Children.Add(new TextBlock { Text = "No controllers authored yet.", FontSize = 11.5, Foreground = UiEditorTheme.Dim });
+                return;
+            }
+            foreach (UiControllerDefinition c in _workspace.Document.Controllers)
+            {
+                string cname = c.Name;
+                var row = new DockPanel();
+                var rm = new Button { Content = "Remove", Height = 22, MinHeight = 22, Padding = new Thickness(7, 0), FontSize = 10.5, Background = UiEditorTheme.ErrorSoft, BorderBrush = UiEditorTheme.ErrorBorder, Foreground = UiEditorTheme.ErrorText, CornerRadius = new CornerRadius(4) };
+                rm.Click += (_, _) => { _workspace.RemoveController(cname); RefreshExisting(); };
+                DockPanel.SetDock(rm, Dock.Right);
+                row.Children.Add(rm);
+                row.Children.Add(new TextBlock { Text = $"{c.Name} [{string.Join(", ", c.Pages)}] ({c.Gears.Count} gear(s))", FontSize = 11.5, FontFamily = UiEditorTheme.MonoFont, Foreground = UiEditorTheme.Ink, VerticalAlignment = VerticalAlignment.Center });
+                existingList.Children.Add(row);
+            }
+        }
+        RefreshExisting();
+        root.Children.Add(new TextBlock { Text = "EXISTING CONTROLLERS", FontSize = 10.5, FontWeight = FontWeight.Bold, Foreground = UiEditorTheme.Muted });
+        root.Children.Add(existingList);
+        root.Children.Add(new Border { Height = 1, Background = UiEditorTheme.Line });
+
+        var nameBox = new TextBox { Text = "saveState", PlaceholderText = "Controller name (e.g. saveState)", Background = UiEditorTheme.InsetBg, BorderBrush = UiEditorTheme.Line };
+        var pagesBox = new TextBox { Text = "noSave, hasSave", PlaceholderText = "Pages comma-separated", Background = UiEditorTheme.InsetBg, BorderBrush = UiEditorTheme.Line };
+        var targetBox = new TextBox { Text = _workspace.SelectedNodeId ?? _workspace.Document.Root.Id, PlaceholderText = "Target node ID", Background = UiEditorTheme.InsetBg, BorderBrush = UiEditorTheme.Line };
+        var propCombo = new ComboBox { ItemsSource = new[] { "disabled", "visible", "text", "label", "opacity" }, SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
+        var valsBox = new TextBox { Text = "noSave=true, hasSave=false", PlaceholderText = "page=value pairs (e.g. noSave=true, hasSave=false)", Background = UiEditorTheme.InsetBg, BorderBrush = UiEditorTheme.Line };
+
+        root.Children.Add(new TextBlock { Text = "ADD / UPDATE CONTROLLER", FontSize = 10.5, FontWeight = FontWeight.Bold, Foreground = UiEditorTheme.Muted });
+        root.Children.Add(nameBox);
+        root.Children.Add(pagesBox);
+        root.Children.Add(targetBox);
+        root.Children.Add(propCombo);
+        root.Children.Add(valsBox);
+
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
+        var cancelBtn = new Button { Content = "Close", Height = 28, MinHeight = 28, Padding = new Thickness(12, 0), Background = UiEditorTheme.RaisedBg, BorderBrush = UiEditorTheme.LineStrong, CornerRadius = new CornerRadius(6) };
+        cancelBtn.Click += (_, _) => dlg.Close();
+        var saveBtn = new Button { Content = "Save Controller", Height = 28, MinHeight = 28, Padding = new Thickness(12, 0), Background = UiEditorTheme.Primary, BorderBrush = UiEditorTheme.PrimaryBorder, Foreground = Brushes.White, CornerRadius = new CornerRadius(6) };
+        saveBtn.Click += (_, _) =>
+        {
+            string cname = (nameBox.Text ?? "").Trim();
+            string[] pages = (pagesBox.Text ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (string.IsNullOrEmpty(cname) || pages.Length == 0) return;
+            var def = new UiControllerDefinition { Name = cname, DefaultPage = pages[0] };
+            def.Pages.AddRange(pages);
+            string target = (targetBox.Text ?? "").Trim();
+            string prop = propCombo.SelectedItem as string ?? "visible";
+            if (!string.IsNullOrEmpty(target))
+            {
+                var gear = new UiControllerGear { Target = target, Property = prop };
+                foreach (string entry in (valsBox.Text ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    int eq = entry.IndexOf('=');
+                    if (eq <= 0) continue;
+                    string page = entry[..eq].Trim();
+                    string rawVal = entry[(eq + 1)..].Trim();
+                    gear.PageValues[page] = prop is "visible" or "disabled"
+                        ? UiPropValue.FromBool(bool.TryParse(rawVal, out bool bv) && bv)
+                        : prop == "opacity" && double.TryParse(rawVal, NumberStyles.Float, CultureInfo.InvariantCulture, out double dv)
+                            ? UiPropValue.FromDouble(dv)
+                            : UiPropValue.FromString(rawVal);
+                }
+                if (gear.PageValues.Count > 0) def.Gears.Add(gear);
+            }
+            _workspace.SetControllerDefinition(def);
+            RefreshExisting();
+        };
+        buttons.Children.Add(cancelBtn);
+        buttons.Children.Add(saveBtn);
+        root.Children.Add(buttons);
+        dlg.Content = root;
+        await dlg.ShowDialog(this);
+    }
+
+    private async Task<string> ShowChoiceDialogAsync(string title, string message, IReadOnlyList<(string Id, string Label, bool Primary)> choices)
+    {
+        string result = choices.Count > 0 ? choices[^1].Id : "cancel";
+        var dlg = new Window
+        {
+            Title = title,
+            Width = 420,
+            SizeToContent = SizeToContent.Height,
+            CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Background = UiEditorTheme.CardBg,
+            Foreground = UiEditorTheme.Ink,
+            FontFamily = UiEditorTheme.UiFont,
+        };
+        var root = new StackPanel { Spacing = 14, Margin = new Thickness(16) };
+        root.Children.Add(new TextBlock { Text = message, FontSize = 12.5, Foreground = UiEditorTheme.Ink, TextWrapping = TextWrapping.Wrap });
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
+        foreach (var (id, label, primary) in choices)
+        {
+            string cid = id;
+            var btn = new Button
+            {
+                Content = label,
+                Height = 28,
+                MinHeight = 28,
+                Padding = new Thickness(12, 0),
+                Background = primary ? UiEditorTheme.Primary : UiEditorTheme.RaisedBg,
+                BorderBrush = primary ? UiEditorTheme.PrimaryBorder : UiEditorTheme.LineStrong,
+                Foreground = primary ? Brushes.White : UiEditorTheme.Ink,
+                CornerRadius = new CornerRadius(6),
+            };
+            btn.Click += (_, _) => { result = cid; dlg.Close(); };
+            row.Children.Add(btn);
+        }
+        root.Children.Add(row);
+        dlg.Content = root;
+        await dlg.ShowDialog(this);
+        return result;
     }
 
     private void OnShortcutKeyDown(object? sender, KeyEventArgs e)
@@ -429,19 +783,23 @@ public sealed class UiEditorWindow : Window
 
         RebuildDocumentTabs();
 
-        // Loopback status pill.
+        // Live loopback & AI authorization status pill (Spec 0254 R2).
         if (_workspace.LoopbackServer is { } srv)
         {
-            _loopbackPill.Background = UiEditorTheme.SuccessSoft;
-            _loopbackPill.BorderBrush = UiEditorTheme.SuccessBorder;
-            _loopbackDot.Background = UiEditorTheme.Success;
-            _loopbackText.Foreground = UiEditorTheme.SuccessText;
-            _loopbackText.Text = $"MCP Loopback · :{srv.Port} · Preview-Only";
+            string authSummary = _workspace.GetAiAuthorizationSummary();
+            bool aiGrantedHere = _workspace.Session.Policy.AllowAiDraftWrites &&
+                                 (string.IsNullOrEmpty(_workspace.AiAuthorizedDocumentId) ||
+                                  string.Equals(_workspace.AiAuthorizedDocumentId, _workspace.DocumentId, StringComparison.Ordinal));
+            _loopbackBtn.Background = aiGrantedHere ? UiEditorTheme.WarningSoft : UiEditorTheme.SuccessSoft;
+            _loopbackBtn.BorderBrush = aiGrantedHere ? UiEditorTheme.WarningBorder : UiEditorTheme.SuccessBorder;
+            _loopbackDot.Background = aiGrantedHere ? UiEditorTheme.Warning : UiEditorTheme.Success;
+            _loopbackText.Foreground = aiGrantedHere ? UiEditorTheme.WarningText : UiEditorTheme.SuccessText;
+            _loopbackText.Text = $"MCP Loopback · :{srv.Port} · {authSummary}";
         }
         else
         {
-            _loopbackPill.Background = UiEditorTheme.RaisedBg;
-            _loopbackPill.BorderBrush = UiEditorTheme.LineStrong;
+            _loopbackBtn.Background = UiEditorTheme.RaisedBg;
+            _loopbackBtn.BorderBrush = UiEditorTheme.LineStrong;
             _loopbackDot.Background = UiEditorTheme.Dim;
             _loopbackText.Foreground = UiEditorTheme.Subtle;
             _loopbackText.Text = "Loopback Offline";
@@ -509,30 +867,41 @@ public sealed class UiEditorWindow : Window
     private void RebuildDocumentTabs()
     {
         _docTabsStrip.Children.Clear();
-        string? activePath = _workspace.BackingPath;
-        bool addedActive = false;
+        IReadOnlyList<UiOpenDocumentTab> openTabs = _workspace.GetOpenTabs();
+        var openPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+        // Render all open tabs preserving per-document revision, dirty dot, and safe close action (Spec 0254 R1).
+        foreach (UiOpenDocumentTab tab in openTabs)
+        {
+            if (!string.IsNullOrWhiteSpace(tab.BackingPath))
+                openPaths.Add(Path.GetFullPath(tab.BackingPath));
+            UiOpenDocumentTab captured = tab;
+            _docTabsStrip.Children.Add(CreateDocTab(
+                tab.DisplayName,
+                tab.IsActive,
+                tab.HasUnsavedChanges,
+                $"r{tab.Revision}",
+                () => { if (!captured.IsActive) _ = ActivateOpenTabAsync(captured); },
+                () => _ = CloseTabAsync(captured)));
+        }
+
+        // Render unopened project screen files; clicking opens them without resetting existing tabs.
         foreach (string screenFile in _workspace.ProjectScreenFiles)
         {
-            bool isActive = activePath is not null && string.Equals(Path.GetFullPath(screenFile), Path.GetFullPath(activePath), StringComparison.OrdinalIgnoreCase);
-            if (isActive) addedActive = true;
+            string full = Path.GetFullPath(screenFile);
+            if (openPaths.Contains(full)) continue;
             string captured = screenFile;
             _docTabsStrip.Children.Add(CreateDocTab(
                 Path.GetFileName(screenFile),
-                isActive,
-                isActive && _workspace.HasUnsavedChanges,
-                isActive ? $"r{_workspace.Revision}" : null,
-                () => { if (!isActive) _workspace.OpenFile(captured, out _); }));
-        }
-
-        if (!addedActive && _workspace.DocumentId is not null)
-        {
-            string title = !string.IsNullOrWhiteSpace(activePath) ? Path.GetFileName(activePath) : _workspace.DocumentId + ".ui.json";
-            _docTabsStrip.Children.Add(CreateDocTab(title, true, _workspace.HasUnsavedChanges, $"r{_workspace.Revision}", () => { }));
+                active: false,
+                dirty: false,
+                revText: null,
+                onClick: () => _workspace.OpenOrActivateFile(captured, out _),
+                onClose: null));
         }
     }
 
-    private static Button CreateDocTab(string label, bool active, bool dirty, string? revText, Action onClick)
+    private static Control CreateDocTab(string label, bool active, bool dirty, string? revText, Action onClick, Action? onClose)
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, VerticalAlignment = VerticalAlignment.Center };
         if (dirty) row.Children.Add(UiEditorTheme.CreateDot(UiEditorTheme.Warning, 6, 3));
@@ -555,19 +924,52 @@ public sealed class UiEditorWindow : Window
             });
         }
 
-        var btn = new Button
+        var selectBtn = new Button
         {
             Content = row,
             Height = 31,
             MinHeight = 31,
-            Padding = new Thickness(12, 0),
+            Padding = new Thickness(10, 0, onClose is not null ? 4 : 10, 0),
+            Background = Brushes.Transparent,
+            BorderBrush = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+        };
+        selectBtn.Click += (_, _) => onClick();
+
+        var containerRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        containerRow.Children.Add(selectBtn);
+        if (onClose is not null)
+        {
+            var closeBtn = new Button
+            {
+                Content = "×",
+                Width = 18,
+                Height = 18,
+                MinHeight = 18,
+                Padding = new Thickness(0),
+                Margin = new Thickness(0, 0, 5, 0),
+                FontSize = 12,
+                Foreground = UiEditorTheme.Subtle,
+                Background = Brushes.Transparent,
+                BorderBrush = Brushes.Transparent,
+                HorizontalContentAlignment = HorizontalAlignment.Center,
+                VerticalContentAlignment = VerticalAlignment.Center,
+                CornerRadius = new CornerRadius(4),
+            };
+            ToolTip.SetTip(closeBtn, "Close tab");
+            closeBtn.Click += (_, _) => onClose();
+            containerRow.Children.Add(closeBtn);
+        }
+
+        return new Border
+        {
+            Height = 31,
             Background = active ? UiEditorTheme.ToolbarBg : Brushes.Transparent,
             BorderBrush = active ? UiEditorTheme.Line : Brushes.Transparent,
             BorderThickness = new Thickness(1, 1, 1, 0),
             CornerRadius = new CornerRadius(7, 7, 0, 0),
+            Child = containerRow,
         };
-        btn.Click += (_, _) => onClick();
-        return btn;
     }
 
     private static Button MakeGhostTool(string iconPath, string label, Action onClick)

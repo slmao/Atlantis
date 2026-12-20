@@ -28,6 +28,7 @@ internal static class M7ProductionStabilityTests
         TestP108BadBindingsRejectedAcrossSessionAndPackager(repoRoot, cliDll);
         TestP201SessionIdempotencyAndCliFileDigestCas(cliDll);
         UiM71HardeningTests.Run(repoRoot, cliDll);
+        UiM72HardeningTests.Run(repoRoot);
         Console.WriteLine("PASS ui-m7-stability");
     }
 

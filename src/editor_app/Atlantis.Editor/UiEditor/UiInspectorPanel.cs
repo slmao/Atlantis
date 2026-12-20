@@ -256,6 +256,43 @@ public sealed class UiInspectorPanel : Border
         var body = new StackPanel { Spacing = 7 };
         foreach (UiInspectorFieldRow field in appear) body.Children.Add(BuildPropertyRow(snap.NodeId, field));
         foreach (UiInspectorFieldRow field in other) body.Children.Add(BuildPropertyRow(snap.NodeId, field));
+
+        // Inline bilingual EN/zh-CN string editor when textKey or labelKey is authored (Scenario A).
+        UiInspectorFieldRow? locKeyField = appear.FirstOrDefault(static f => f.Name is "textKey" or "labelKey" && f.Value.Kind == UiPropKind.String && !string.IsNullOrWhiteSpace(f.Value.AsString()));
+        if (locKeyField is not null)
+        {
+            string key = locKeyField.Value.AsString();
+            string curEn = _workspace.ProjectCatalog?.ResolveLocalizedText("en", key) ?? "";
+            string curZh = _workspace.ProjectCatalog?.ResolveLocalizedText("zh-CN", key) ?? "";
+            if (curEn == key) curEn = "";
+            if (curZh == key) curZh = "";
+
+            body.Children.Add(new Border { Height = 1, Background = UiEditorTheme.LineSubtle, Margin = new Thickness(0, 2) });
+            body.Children.Add(new TextBlock { Text = $"i18n · {key}", FontSize = 10.5, FontFamily = UiEditorTheme.MonoFont, Foreground = UiEditorTheme.CyanText });
+            var enBox = new TextBox { Text = curEn, PlaceholderText = "English (en)", FontSize = 11, MinHeight = 24, Height = 24, Padding = new Thickness(6, 2), Background = UiEditorTheme.InsetBg, BorderBrush = UiEditorTheme.Line };
+            var zhBox = new TextBox { Text = curZh, PlaceholderText = "中文 (zh-CN)", FontSize = 11, MinHeight = 24, Height = 24, Padding = new Thickness(6, 2), Background = UiEditorTheme.InsetBg, BorderBrush = UiEditorTheme.Line };
+            var saveLoc = new Button
+            {
+                Content = "Save EN / 中文",
+                Height = 24,
+                MinHeight = 24,
+                Padding = new Thickness(8, 0),
+                FontSize = 10.5,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Background = UiEditorTheme.RaisedBg,
+                BorderBrush = UiEditorTheme.LineStrong,
+                CornerRadius = new CornerRadius(5),
+            };
+            saveLoc.Click += (_, _) =>
+            {
+                if (!string.IsNullOrWhiteSpace(enBox.Text)) _workspace.SetCatalogLocalizationEntry("en", key, enBox.Text.Trim(), out _);
+                if (!string.IsNullOrWhiteSpace(zhBox.Text)) _workspace.SetCatalogLocalizationEntry("zh-CN", key, zhBox.Text.Trim(), out _);
+            };
+            body.Children.Add(enBox);
+            body.Children.Add(zhBox);
+            body.Children.Add(saveLoc);
+        }
+
         string themeTag = _workspace.Document?.Theme?.Specifier ?? "Theme";
         return UiEditorTheme.CreateCard("APPEARANCE & TYPOGRAPHY", themeTag, UiEditorTheme.SuccessText, body);
     }

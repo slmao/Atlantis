@@ -303,9 +303,16 @@ public static partial class Program
                 UiCommitReceipt menuBtnRec = studioWs.InsertComponent("root", "MenuButton@1.0.0");
                 Check(menuBtnRec.Ok && menuBtnRec.MintedRefs.ContainsKey("$new") && studioWs.SelectedNodeId == menuBtnRec.MintedRefs["$new"],
                     "ui-0250: InsertComponent creates and selects MenuButton@1.0.0");
-                UiCommitReceipt counterRec = studioWs.InsertComponent("root", "Counter@1.0.0");
+                // Spec 0254 (72-P0-03): ambiguous Counter@1.0.0 without explicit binding fails cleanly; explicit binding succeeds in 1 tx.
+                int childrenBeforeAmbig = studioWs.Document!.Root.Children.Count;
+                UiCommitReceipt ambigCounter = studioWs.InsertComponent("root", "Counter@1.0.0");
+                Check(!ambigCounter.Ok && ambigCounter.Diagnostics.Any(d => d.Code == UiErrorCode.MissingBinding) &&
+                      studioWs.Document!.Root.Children.Count == childrenBeforeAmbig,
+                    "ui-0254(72-P0-03): InsertComponent refuses ambiguous required Counter@1.0.0 binding with 0 nodes created");
+                UiCommitReceipt counterRec = studioWs.InsertComponent("root", "Counter@1.0.0",
+                    bindings: new Dictionary<string, string>(StringComparer.Ordinal) { ["value"] = "race.remainingGates" });
                 Check(counterRec.Ok && counterRec.MintedRefs.ContainsKey("$new") && studioWs.SelectedNodeId == counterRec.MintedRefs["$new"],
-                    "ui-0250: InsertComponent auto-binds required Counter@1.0.0 port atomically");
+                    "ui-0254(72-P0-03): InsertComponent with explicit race.remainingGates binding succeeds in 1 tx");
 
                 // Spec 0252 B1: canvas pick, Inspector projection, drag-snap OCC, and override reset on expanded component part (race/timer).
                 using var partWs = new UiEditorWorkspaceModel();
@@ -333,13 +340,142 @@ public static partial class Program
                 Check(resetPart.Ok && !partWs.Document!.Root.Overrides.ContainsKey("timer"),
                     "ui-0252(B1): ResetProperty on 'race/timer' removes instance override");
 
-                // Spec 0252 B2: slot discovery, auto-slot Counter@1.0.0 insert, ExtractSelectionToComponent, theme switch, and controller preview.
+                // Spec 0252 B2 + Spec 0254 (72-P0-03): slot discovery, explicit Counter@1.0.0 binding, ExtractSelectionToComponent.
                 Check(partWs.GetAvailableSlots("race").Contains("stats"), "ui-0252(B2): GetAvailableSlots exposes 'stats' on RaceHUD@1.2.0");
                 string existingCounterId = partWs.Document!.Root.Slots["stats"][0].Id;
                 partWs.DeleteNode(existingCounterId);
-                UiCommitReceipt slotIns = partWs.InsertComponent("race", "Counter@1.0.0");
+                IReadOnlyList<UiRequiredBindingCandidate> counterCands = partWs.GetRequiredBindingCandidates("Counter@1.0.0");
+                Check(counterCands.Count == 1 && counterCands[0].BindingPort == "value" && counterCands[0].UniqueDefaultPort is null &&
+                      counterCands[0].CompatiblePorts.Any(static p => p.Name == "race.remainingGates") &&
+                      counterCands[0].CompatiblePorts.Any(static p => p.Name == "race.lapSeconds"),
+                    "ui-0254(72-P0-03): GetRequiredBindingCandidates flags ambiguous numeric Counter.value ports");
+                UiCommitReceipt slotAmbig = partWs.InsertComponent("race", "Counter@1.0.0");
+                Check(!slotAmbig.Ok && slotAmbig.Diagnostics.Any(d => d.Code == UiErrorCode.MissingBinding) &&
+                      partWs.Document!.Root.Slots["stats"].Count == 0,
+                    "ui-0254(72-P0-03): Counter@1.0.0 without explicit binding refused with 0 slot children");
+                UiCommitReceipt slotIns = partWs.InsertComponent("race", "Counter@1.0.0",
+                    props: new Dictionary<string, UiPropValue> { ["labelKey"] = UiPropValue.FromString("race.remaining") },
+                    bindings: new Dictionary<string, string>(StringComparer.Ordinal) { ["value"] = "race.remainingGates" });
                 Check(slotIns.Ok && partWs.Document!.Root.Slots["stats"].Count == 1,
-                    "ui-0252(B2): InsertComponent onto RaceHUD instance auto-targets 'stats' slot and binds required value port");
+                    "ui-0254(72-P0-03): explicit Counter@1.0.0 binding onto RaceHUD 'stats' succeeds in 1 tx");
+                partWs.SetMockData("race.remainingGates", "2");
+                string insCounterId = slotIns.MintedRefs["$new"];
+                Check(partWs.PreviewInstance!.FindNode($"{insCounterId}/value")!.GetEffectiveText() == "REMAINING 2",
+                    "ui-0254(72-P0-03): bound Counter@1.0.0 displays EN 'REMAINING 2'");
+                partWs.SetLocale("zh-CN");
+                Check(partWs.PreviewInstance!.FindNode($"{insCounterId}/value")!.GetEffectiveText() == "剩余 2",
+                    "ui-0254(72-P0-03): bound Counter@1.0.0 displays zh-CN '剩余 2'");
+                partWs.SetLocale("en");
+
+                // Spec 0254 (72-P0-01 & 72-P0-02): multi-tab draft/history isolation + live scoped AI authorization.
+                string pauseMenuPath = Path.Combine(timedRacingUiDir, "pause_menu.ui.json");
+                using var m72Ws = new UiEditorWorkspaceModel();
+                Check(m72Ws.OpenOrActivateFile(raceHudPath, out _), "ui-0254(72-P0-01): open race_hud.ui.json");
+                UiRect origTimer = m72Ws.PreviewInstance!.FindNode("race/timer")!.ScreenRect;
+                m72Ws.SelectNode("race/timer");
+                Check(m72Ws.BeginCanvasDrag("race/timer", origTimer.X + 20f, origTimer.Y + 12f, out _), "ui-0254(72-P0-01): begin drag race/timer");
+                m72Ws.UpdateCanvasDrag(origTimer.X + 240f, origTimer.Y + 20f);
+                UiCommitReceipt? m72Drag = m72Ws.CommitCanvasDrag();
+                Check(m72Drag is { Ok: true, Revision: 2 } && m72Ws.HasUnsavedChanges, "ui-0254(72-P0-01): race_hud reaches dirty r2");
+                UiRect movedTimer = m72Ws.PreviewInstance!.FindNode("race/timer")!.ScreenRect;
+                string raceDocId = m72Ws.DocumentId!;
+
+                // Grant AI authorization on race_hud selected target, then switch tab to pause_menu.
+                Check(m72Ws.SetAiAuthorization(UiAiAuthorizationMode.SelectedTarget, allowDiskSave: false),
+                    "ui-0254(72-P0-02): grant SelectedTarget AI auth on race/timer");
+                Check(m72Ws.AiAuthorizedDocumentId == raceDocId && !m72Ws.AiDiskSaveAuthorized &&
+                      m72Ws.GetAiAuthorizationSummary().Contains("race/timer", StringComparison.Ordinal),
+                    "ui-0254(72-P0-02): auth summary reflects active document and selected target");
+
+                Check(m72Ws.OpenOrActivateFile(pauseMenuPath, out _), "ui-0254(72-P0-01): open pause_menu.ui.json tab");
+                Check(m72Ws.Revision == 1 && !m72Ws.HasUnsavedChanges && m72Ws.GetOpenTabs().Count == 2,
+                    "ui-0254(72-P0-01): pause_menu opens clean at r1 while race_hud stays open");
+                Check(m72Ws.GetAiAuthorizationSummary().StartsWith("Preview-Only", StringComparison.Ordinal),
+                    "ui-0254(72-P0-02): switching to pause_menu does not transfer AI authorization");
+
+                // Edit & undo pause_menu -> race_hud remains r2 with its own history!
+                m72Ws.SetProperty(m72Ws.Document!.Root.Id, "opacity", UiPropValue.FromDouble(0.85));
+                Check(m72Ws.Undo(out _), "ui-0254(72-P0-01): undo in pause_menu succeeds");
+
+                // Switch back to race_hud -> r2, dirty, selection, rect, and 1 history entry ALL preserved!
+                Check(m72Ws.OpenOrActivateFile(raceHudPath, out _), "ui-0254(72-P0-01): switch back to race_hud");
+                Check(m72Ws.DocumentId == raceDocId && m72Ws.Revision == 2 && m72Ws.HasUnsavedChanges &&
+                      m72Ws.SelectedNodeId == "race/timer" && m72Ws.GetHistory().Count == 1,
+                    "ui-0254(72-P0-01): race_hud preserved r2, dirty state, selection, and history across tab switch");
+                Check(MathF.Abs(m72Ws.PreviewInstance!.FindNode("race/timer")!.ScreenRect.X - movedTimer.X) < 0.5f,
+                    "ui-0254(72-P0-01): race/timer moved position preserved across tab switch");
+
+                // Dirty close refused without forceDiscard; repeated NewDocument produces unique IDs.
+                Check(!m72Ws.CloseDocument(raceDocId, forceDiscard: false), "ui-0254(72-P0-01): dirty close refused when forceDiscard=false");
+                m72Ws.NewDocument("untitled-ui");
+                string u1 = m72Ws.DocumentId!;
+                m72Ws.NewDocument("untitled-ui");
+                string u2 = m72Ws.DocumentId!;
+                Check(u1 == "untitled-ui" && u2 == "untitled-ui-2", "ui-0254(72-P0-01): repeated NewDocument allocates unique IDs");
+                m72Ws.RevokeAiAuthorization();
+                Check(!m72Ws.Session.Policy.AllowAiDraftWrites && !m72Ws.AiDiskSaveAuthorized, "ui-0254(72-P0-02): RevokeAiAuthorization restores Preview-Only");
+                Check(m72Ws.CloseDocument(raceDocId, forceDiscard: true), "ui-0254(72-P0-01): dirty close succeeds with forceDiscard=true");
+
+                // Spec 0254 (72-P1-01): transactional .afont.json + PNG page import & rollback on missing page / raw .ttf.
+                string impProj = Path.Combine(tempDir, "imp_project");
+                string impSrc = Path.Combine(tempDir, "imp_src");
+                Directory.CreateDirectory(impProj);
+                Directory.CreateDirectory(impSrc);
+                string initImpCat = """{"schema":"atlantis.ui_catalog/1","dataPorts":[],"actions":[],"fonts":[]}""" + "\n";
+                File.WriteAllText(Path.Combine(impProj, "ui_catalog.json"), initImpCat, new UTF8Encoding(false));
+                string realFontDir = Path.Combine(timedRacingUiDir, "fonts");
+                string realAfont = Directory.GetFiles(realFontDir, "*.afont.json")[0];
+                string realAfontName = Path.GetFileName(realAfont);
+                File.Copy(realAfont, Path.Combine(impSrc, realAfontName));
+                // Missing PNG page -> must fail & roll back cleanly!
+                using var impWs = new UiEditorWorkspaceModel();
+                Check(impWs.LoadProjectCatalog(impProj, out _), "ui-0254(72-P1-01): loaded empty import project");
+                Check(!impWs.ImportAssetFile(Path.Combine(impSrc, realAfontName), "fonts", out _, out string? missErr) &&
+                      !string.IsNullOrEmpty(missErr),
+                    "ui-0254(72-P1-01): importing .afont.json with missing PNG page fails cleanly");
+                Check(!File.Exists(Path.Combine(impProj, "fonts", realAfontName)) &&
+                      File.ReadAllText(Path.Combine(impProj, "ui_catalog.json")) == initImpCat,
+                    "ui-0254(72-P1-01): failed font import rolls back manifest and ui_catalog.json completely");
+                // Raw .ttf refused with baker guidance.
+                string fakeTtf = Path.Combine(impSrc, "raw.ttf");
+                File.WriteAllBytes(fakeTtf, new byte[] { 0, 1, 0, 0 });
+                Check(!impWs.ImportAssetFile(fakeTtf, "fonts", out _, out string? ttfErr) &&
+                      ttfErr is not null && ttfErr.Contains("atlantis_font_baker", StringComparison.Ordinal),
+                    "ui-0254(72-P1-01): raw .ttf rejected with atlantis_font_baker guidance");
+                // Complete .afont.json + atlas PNGs imports transactionally & loads into ProjectCatalog.Fonts!
+                foreach (string png in Directory.GetFiles(realFontDir, "*.png"))
+                    File.Copy(png, Path.Combine(impSrc, Path.GetFileName(png)));
+                Check(impWs.ImportAssetFile(Path.Combine(impSrc, realAfontName), "fonts", out string? relFont, out string? okErr) &&
+                      okErr is null && relFont is not null && impWs.ProjectCatalog!.HasBakedFonts,
+                    "ui-0254(72-P1-01): complete .afont.json + PNG atlas imports and reloads cleanly");
+
+                // Spec 0254 Scenario A: minimal bilingual noSave/hasSave menu authored via workspace APIs without editing JSON.
+                impWs.NewDocument("scen-a-menu", 1280, 720);
+                var contRec = impWs.InsertWidget("root", "Button", new Dictionary<string, UiPropValue>
+                {
+                    ["anchor"] = UiPropValue.FromString("center"),
+                    ["size"] = UiPropValue.FromVec2(240, 48),
+                    ["labelKey"] = UiPropValue.FromString("menu.continue"),
+                });
+                string contId = contRec.MintedRefs["$new"];
+                Check(impWs.SetCatalogLocalizationEntry("en", "menu.continue", "CONTINUE", out _) &&
+                      impWs.SetCatalogLocalizationEntry("zh-CN", "menu.continue", "继续存档", out _),
+                    "ui-0254(Scenario A): bilingual localization authored via SetCatalogLocalizationEntry");
+                var saveCtrl = new Atlantis.Ui.Core.Controllers.UiControllerDefinition { Name = "saveState", DefaultPage = "noSave" };
+                saveCtrl.Pages.AddRange(new[] { "noSave", "hasSave" });
+                var gear = new Atlantis.Ui.Core.Controllers.UiControllerGear { Target = contId, Property = "visible" };
+                gear.PageValues["noSave"] = UiPropValue.FromBool(false);
+                gear.PageValues["hasSave"] = UiPropValue.FromBool(true);
+                saveCtrl.Gears.Add(gear);
+                Check(impWs.SetControllerDefinition(saveCtrl), "ui-0254(Scenario A): saveState controller authored via workspace API");
+                impWs.SetLocale("zh-CN");
+                impWs.SetPreviewControllerPage("saveState", "hasSave");
+                Check(impWs.PreviewInstance!.FindNode(contId)!.IsVisible &&
+                      impWs.PreviewInstance!.FindNode(contId)!.GetEffectiveText() == "继续存档",
+                    "ui-0254(Scenario A): saveState=hasSave + zh-CN shows localized button");
+                impWs.SetPreviewControllerPage("saveState", "noSave");
+                Check(!impWs.PreviewInstance!.FindNode(contId)!.IsVisible,
+                    "ui-0254(Scenario A): saveState=noSave hides Continue button");
 
                 string b2Dir = Path.Combine(tempDir, "b2_project");
                 Directory.CreateDirectory(b2Dir);

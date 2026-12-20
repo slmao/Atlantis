@@ -95,8 +95,19 @@ public sealed class UiVirtualList
         UpdateContentHeight();
         _scrollOffsetY = Math.Clamp(_scrollOffsetY, 0f, MaxScrollY);
         _container.ScrollOffsetY = _scrollOffsetY;
-        if (_focusedIndex >= _itemCount) { _focusedIndex = -1; _focusedItemKey = null; }
-        SyncVisibleWindow(forceRebind: true);
+        bool clearedFocus = false;
+        if (_focusedIndex >= _itemCount)
+        {
+            _focusedIndex = -1;
+            _focusedItemKey = null;
+            clearedFocus = true;
+            for (int i = 0; i < _pool.Length; ++i)
+            {
+                _pool[i].IsFocused = false;
+                _instance.ClearFocusIfNode(_pool[i]);
+            }
+        }
+        SyncVisibleWindow(forceRebind: true, captureRouterFocus: !clearedFocus);
     }
 
     public void SetScrollOffset(float offsetY)
@@ -105,16 +116,17 @@ public sealed class UiVirtualList
         if (MathF.Abs(clamped - _scrollOffsetY) < 0.01f) return;
         _scrollOffsetY = clamped;
         _container.ScrollOffsetY = clamped;
-        SyncVisibleWindow(forceRebind: false);
+        SyncVisibleWindow(forceRebind: false, captureRouterFocus: true);
     }
 
     public void ScrollBy(float deltaY) => SetScrollOffset(_scrollOffsetY + deltaY);
 
-    // Focuses a logical item index and auto-scrolls minimally to bring it inside the clipped viewport.
+    // Focuses a logical item index explicitly without letting prior router focus overwrite the request (Spec 0254 R7).
     public bool FocusIndex(int index)
     {
         if (index < 0 || index >= _itemCount) return false;
         _focusedIndex = index;
+        _focusedItemKey = null;
         float stride = _itemHeight + _gap;
         float rowTop = index * stride;
         float rowBottom = rowTop + _itemHeight;
@@ -124,7 +136,7 @@ public sealed class UiVirtualList
         else if (rowBottom > nextScroll + viewH) nextScroll = rowBottom - viewH;
         _scrollOffsetY = Math.Clamp(nextScroll, 0f, MaxScrollY);
         _container.ScrollOffsetY = _scrollOffsetY;
-        SyncVisibleWindow(forceRebind: false);
+        SyncVisibleWindow(forceRebind: false, captureRouterFocus: false);
 
         UiRuntimeNode? focusedRow = null;
         for (int i = 0; i < _pool.Length; ++i)
@@ -147,14 +159,16 @@ public sealed class UiVirtualList
         return null;
     }
 
-    public void SyncVisibleWindow(bool forceRebind)
+    public void SyncVisibleWindow(bool forceRebind) => SyncVisibleWindow(forceRebind, captureRouterFocus: true);
+
+    public void SyncVisibleWindow(bool forceRebind, bool captureRouterFocus)
     {
         UiRect cr = _container.CanvasRect;
         UiRect clip = _container.ClipRect;
         UiViewportTransform transform = _instance.ViewportTransform;
         float stride = _itemHeight + _gap;
 
-        // Capture logical focus from currently focused pool row before any slot is rebound (Spec 0252 R5).
+        // Capture logical focus from currently focused pool row only on non-explicit scroll/refresh (Spec 0254 R7).
         bool hadPoolFocus = false;
         string? routerFocusId = _instance.FocusedNodeId;
         for (int i = 0; i < _pool.Length; ++i)
@@ -162,7 +176,7 @@ public sealed class UiVirtualList
             if (routerFocusId is not null && string.Equals(routerFocusId, _pool[i].Id, StringComparison.Ordinal))
             {
                 hadPoolFocus = true;
-                if (_pool[i].BoundVirtualIndex >= 0)
+                if (captureRouterFocus && _pool[i].BoundVirtualIndex >= 0 && _pool[i].BoundVirtualIndex < _itemCount)
                 {
                     _focusedIndex = _pool[i].BoundVirtualIndex;
                     _focusedItemKey = _pool[i].RuntimeItemKey;
@@ -175,6 +189,8 @@ public sealed class UiVirtualList
         {
             _firstVisibleIndex = 0;
             _lastVisibleIndex = -1;
+            _focusedIndex = -1;
+            _focusedItemKey = null;
             for (int i = 0; i < _pool.Length; ++i)
             {
                 _instance.CancelNodeInteraction(_pool[i]);
@@ -219,11 +235,15 @@ public sealed class UiVirtualList
 
             if (forceRebind || row.BoundVirtualIndex != idx)
             {
-                // Cancel stale press/touch capture before recycling this row onto a different item (Spec 0252 R5).
-                if (row.BoundVirtualIndex != idx)
+                int prevIdx = row.BoundVirtualIndex;
+                string? prevKey = row.RuntimeItemKey;
+                // Cancel stale press/touch capture before recycling onto a different index or replaced business key (Spec 0254 R7).
+                if (prevIdx != idx)
                     _instance.CancelNodeInteraction(row);
                 row.BoundVirtualIndex = idx;
                 _bindRow(row, idx);
+                if (prevIdx == idx && !string.Equals(prevKey, row.RuntimeItemKey, StringComparison.Ordinal))
+                    _instance.CancelNodeInteraction(row);
                 string text = row.GetEffectiveText();
                 UiFontAsset font = _fonts.Resolve("default");
                 UiTextLayout.Layout(text, _fonts, font, 16f, MathF.Max(1f, rect.Width - 16f), UiWrapMode.None, UiTextAlign.Left, 1.2f, row.Id, row.TextLayout);
@@ -237,9 +257,15 @@ public sealed class UiVirtualList
         }
 
         if (nextFocusedRow is not null && (hadPoolFocus || _focusedIndex >= 0))
+        {
+            _focusedIndex = nextFocusedRow.BoundVirtualIndex;
+            _focusedItemKey = nextFocusedRow.RuntimeItemKey;
             _instance.SetFocusedNodeDirect(nextFocusedRow);
+        }
         else if (hadPoolFocus)
+        {
             for (int i = 0; i < _pool.Length; ++i) _instance.ClearFocusIfNode(_pool[i]);
+        }
 
         _instance.NotifyExternalVisualChange();
     }
