@@ -29,6 +29,9 @@ struct FrameDrawStats {
   std::uint32_t primaryCulled = 0;
   std::uint32_t shadowCasterDrawn = 0;
   std::uint32_t shadowCasterCulled = 0;
+  // Spec 0247 / ADR 0288 D4: actual GPU draw calls submitted (<= primaryDrawn / shadowCasterDrawn when instanced).
+  std::uint32_t mainPassDrawCalls = 0;
+  std::uint32_t shadowPassDrawCalls = 0;
 };
 
 // Plan 0066 P3 (ADR-0133 D3, extending ADR-0022): the states drawFrame() left
@@ -198,6 +201,24 @@ struct PlanarReflectionInput {
   std::span<const DrawItem> reflectedItems;
 };
 
+// Spec 0247 / ADR 0288: optional per-frame static-mesh hardware instancing bindings.
+// Borrowed for a single Renderer::drawFrame() call; nullptr executes the single-draw path.
+struct InstancingInput {
+  // Caller-owned BufferPurpose::Vertex host-visible buffer receiving 64-byte column-major matrices.
+  rhi::Buffer* instanceBuffer = nullptr;
+  // Capacity in 64-byte matrix slots (maxInstances * 64 <= instanceBuffer->sizeBytes()).
+  std::uint32_t maxInstances = 0;
+  // Parallel to FrameRenderParams::drawItems (empty or drawItems.size()):
+  // non-null selects the instanced Pipeline matching the item's effective main/deferred pass pipeline.
+  std::span<rhi::Pipeline* const> mainPipelinesByDrawItem{};
+  // Optional instanced single-map directional shadow caster pipeline.
+  rhi::Pipeline* shadowCastPipeline = nullptr;
+  // Optional instanced 4-cascade CSM opaque shadow caster pipeline (64 B viewProjection push constant).
+  rhi::Pipeline* cascadeOpaquePipeline = nullptr;
+  // Parallel to FrameRenderParams::shadowCasterDrawItems: non-null selects instanced CSM Mask pipeline.
+  std::span<rhi::Pipeline* const> cascadeMaskPipelinesByDrawItem{};
+};
+
 // Spec 0196 / ADR 0237 D2: typed per-frame parameter bundle for Renderer::drawFrame().
 // All pointers and references are non-owning borrows valid for the single drawFrame() call.
 struct FrameRenderParams {
@@ -243,6 +264,8 @@ struct FrameRenderParams {
   // Spec 0230 / ADR 0271: when non-null, renders 4 cascades into directionalCascades->atlas
   // instead of the legacy single shadowMap/shadowCastPipeline pass.
   const DirectionalShadowCascadeInput* directionalCascades = nullptr;
+  // Spec 0247 / ADR 0288: optional hardware instancing stream and pre-selected instanced pipelines.
+  const InstancingInput* instancing = nullptr;
 };
 
 [[nodiscard]] bool intersectsPointLightRange(const DrawItem& item, const std::array<float, 3>& position,

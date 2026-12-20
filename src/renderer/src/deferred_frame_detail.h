@@ -7,6 +7,7 @@
 namespace atlantis::rhi {
 class Buffer;
 class CommandList;
+class Pipeline;
 class Sampler;
 class ShadowMap;
 class Texture;
@@ -17,12 +18,19 @@ namespace atlantis::renderer {
 struct AmbientOcclusionInput;
 struct DrawItem;
 struct EnvironmentLighting;
+struct InstancingInput;
 struct LocalShadowInput;
 
 void recordOpaqueMaterial(rhi::CommandList& commands, rhi::Buffer& camera, const DrawItem& item,
                           bool excludesAmbientOcclusion = false);
-void recordOpaqueMaterials(rhi::CommandList& commands, rhi::Buffer& camera, std::span<const DrawItem> items,
-                           std::span<const std::uint32_t> drawOrder);
+void recordOpaqueMaterialBatch(rhi::CommandList& commands, rhi::Buffer& camera, rhi::Pipeline& instancedPipeline,
+                               rhi::Buffer& instanceBuffer, const DrawItem& representative,
+                               std::uint32_t instanceCount, std::uint32_t firstInstance,
+                               bool excludesAmbientOcclusion = false);
+std::uint32_t recordOpaqueMaterials(rhi::CommandList& commands, rhi::Buffer& camera, std::span<const DrawItem> items,
+                                    std::span<const std::uint32_t> drawOrder,
+                                    const InstancingInput* instancing = nullptr,
+                                    std::uint32_t* instanceCursor = nullptr);
 void resolveOpaqueMaterials(rhi::CommandList& commands, const DeferredFrameInput& deferred,
                             rhi::Buffer& camera, rhi::Texture& depth, rhi::ShadowMap& shadow,
                             rhi::Sampler& shadowSampler, const LocalShadowInput* local,

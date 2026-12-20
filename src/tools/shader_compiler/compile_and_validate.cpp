@@ -659,6 +659,55 @@ void logDiagnostics(const std::string& toolLabel, const std::string& diagnostics
   return !stampRenameError;
 }
 
+[[nodiscard]] bool publishVertexOnlyArtifacts(const CompileAndValidateRequest& request,
+                                              const std::filesystem::path& tempDir,
+                                              const StageResult& vertexResult) {
+  const std::string name = request.stampPath.filename().stem().string();
+  const std::filesystem::path vertSpirvFinal = request.outputDir / (name + ".vert.spv");
+  const std::filesystem::path vertReflFinal = request.outputDir / (name + ".vert.refl.json");
+
+  const std::filesystem::path tempVertRefl = tempDir / "vert.refl.json";
+  if (saveReflectionMetadata(vertexResult.metadata, tempVertRefl).isErr()) {
+    std::cerr << "atlantis_shader_compiler: failed to write vertex reflection metadata to temp dir\n";
+    std::filesystem::remove_all(tempDir);
+    return false;
+  }
+
+  const std::vector<std::pair<std::filesystem::path, std::filesystem::path>> renames = {
+      {vertexResult.tempSpirvPath, vertSpirvFinal},
+      {tempVertRefl, vertReflFinal},
+  };
+  std::vector<std::filesystem::path> published;
+  for (const auto& [from, to] : renames) {
+    std::error_code renameError;
+    std::filesystem::rename(from, to, renameError);
+    if (renameError) {
+      std::cerr << "atlantis_shader_compiler: failed to publish artifact " << to.string() << "\n";
+      for (const auto& alreadyPublished : published) {
+        std::error_code removeError;
+        std::filesystem::remove(alreadyPublished, removeError);
+      }
+      std::filesystem::remove_all(tempDir);
+      return false;
+    }
+    published.push_back(to);
+  }
+
+  const std::filesystem::path tempStamp = tempDir / "stamp.tmp";
+  {
+    std::ofstream stampFile(tempStamp, std::ios::binary | std::ios::trunc);
+    stampFile << "sdkProvenance: " << vertexResult.metadata.sdkProvenance << "\n";
+    if (!stampFile.good()) {
+      std::filesystem::remove_all(tempDir);
+      return false;
+    }
+  }
+  std::error_code stampRenameError;
+  std::filesystem::rename(tempStamp, request.stampPath, stampRenameError);
+  std::filesystem::remove_all(tempDir);
+  return !stampRenameError;
+}
+
 }  // namespace
 
 int compileAndValidate(const CompileAndValidateRequest& request) {
@@ -672,6 +721,12 @@ int compileAndValidate(const CompileAndValidateRequest& request) {
   const std::string sdkProvenanceText = sdkProvenance.value_or(std::string("unknown"));
 
   const bool fragmentOnly = !request.vertexReflectionPath.empty();
+  const bool vertexOnly = !request.fragmentReflectionPath.empty();
+  if (fragmentOnly && vertexOnly) {
+    std::cerr << "atlantis_shader_compiler: --vertex-reflection and --fragment-reflection cannot both be set\n";
+    std::filesystem::remove_all(tempDir);
+    return 1;
+  }
   std::optional<StageResult> vertexResult;
   std::optional<ReflectionMetadata> loadedVertexMetadata;
   if (fragmentOnly) {
@@ -686,14 +741,27 @@ int compileAndValidate(const CompileAndValidateRequest& request) {
   } else {
     vertexResult = compileStage(request, tempDir, request.vertexEntry, ShaderStage::Vertex, sdkProvenanceText);
   }
-  auto fragmentResult =
-      compileStage(request, tempDir, request.fragmentEntry, ShaderStage::Fragment, sdkProvenanceText);
-  if ((!fragmentOnly && !vertexResult.has_value()) || !fragmentResult.has_value()) {
+  std::optional<StageResult> fragmentResult;
+  std::optional<ReflectionMetadata> loadedFragmentMetadata;
+  if (vertexOnly) {
+    auto loaded = loadReflectionMetadata(request.fragmentReflectionPath);
+    if (loaded.isErr()) {
+      std::cerr << "atlantis_shader_compiler: failed to load base fragment reflection '"
+                << request.fragmentReflectionPath.string() << "'\n";
+      std::filesystem::remove_all(tempDir);
+      return 1;
+    }
+    loadedFragmentMetadata = std::move(loaded.value());
+  } else {
+    fragmentResult = compileStage(request, tempDir, request.fragmentEntry, ShaderStage::Fragment, sdkProvenanceText);
+  }
+  if ((!fragmentOnly && !vertexResult.has_value()) || (!vertexOnly && !fragmentResult.has_value())) {
     std::filesystem::remove_all(tempDir);
     return 1;
   }
 
   const ReflectionMetadata& vertexMeta = fragmentOnly ? *loadedVertexMetadata : vertexResult->metadata;
+  const ReflectionMetadata& fragmentMeta = vertexOnly ? *loadedFragmentMetadata : fragmentResult->metadata;
   bool validationOk = true;
 
   if (request.explicitContract.has_value()) {
@@ -704,11 +772,12 @@ int compileAndValidate(const CompileAndValidateRequest& request) {
                      validateUniqueVertexInputLocations(vertexMeta);
     }
     if (validationOk) {
-      validationOk = validateExplicitDescriptorContract(fragmentResult->metadata, ShaderStage::Fragment, contract) &&
-                     validateCrossStageInterface(vertexMeta, fragmentResult->metadata);
+      validationOk =
+          (vertexOnly || validateExplicitDescriptorContract(fragmentMeta, ShaderStage::Fragment, contract)) &&
+          validateCrossStageInterface(vertexMeta, fragmentMeta);
     }
-    if (validationOk && contract.validateFragmentPushConstants) {
-      validationOk = validateExplicitPushConstants(fragmentResult->metadata, ShaderStage::Fragment,
+    if (validationOk && !vertexOnly && contract.validateFragmentPushConstants) {
+      validationOk = validateExplicitPushConstants(fragmentMeta, ShaderStage::Fragment,
                                                    contract.fragmentPushConstantBytes);
     }
   } else {
@@ -731,17 +800,18 @@ int compileAndValidate(const CompileAndValidateRequest& request) {
     }
     if (validationOk) {
       validationOk =
-          validateDescriptorContractForStage(fragmentResult->metadata, ShaderStage::Fragment, request.expectedContract) &&
-          validateCrossStageInterface(vertexMeta, fragmentResult->metadata);
+          (vertexOnly ||
+           validateDescriptorContractForStage(fragmentMeta, ShaderStage::Fragment, request.expectedContract)) &&
+          validateCrossStageInterface(vertexMeta, fragmentMeta);
     }
-    if (validationOk &&
+    if (validationOk && !vertexOnly &&
         (layoutContract.starts_with("deferred-records-") || layoutContract.starts_with("deferred-resolve-") ||
          layoutContract.starts_with("deferred-ssgi-"))) {
       const auto size = layoutContract.starts_with("deferred-ssgi-")
                             ? 48U
                             : (layoutContract.starts_with("deferred-records-") ? 112U : 80U);
-      validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, size);
-    } else if (validationOk &&
+      validationOk = validatePushConstantsForFragmentStage(fragmentMeta, size);
+    } else if (validationOk && !vertexOnly &&
                (layoutContract == "pbr-direct-lit" || layoutContract == "pbr-ibl" ||
                 layoutContract == "pbr-ibl-occlusion" || layoutContract == "pbr-ibl-occlusion-packed" ||
                 layoutContract == "pbr-ibl-normal-map-occlusion" ||
@@ -751,30 +821,30 @@ int compileAndValidate(const CompileAndValidateRequest& request) {
                 layoutContract == "pbr-direct-lit-normal-map" || layoutContract == "pbr-ibl-normal-map" ||
                 layoutContract == "pbr-clearcoat-ibl" || layoutContract == "pbr-clearcoat-ibl-normal-map" ||
                 layoutContract == "pbr-anisotropic-ibl" || layoutContract == "pbr-anisotropic-ibl-normal-map")) {
-      validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 112);
-    } else if (validationOk &&
+      validationOk = validatePushConstantsForFragmentStage(fragmentMeta, 112);
+    } else if (validationOk && !vertexOnly &&
                (layoutContract == "pbr-sheen-ibl" || layoutContract == "pbr-sheen-ibl-normal-map")) {
-      validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 128);
-    } else if (validationOk &&
+      validationOk = validatePushConstantsForFragmentStage(fragmentMeta, 128);
+    } else if (validationOk && !vertexOnly &&
                (layoutContract == "output-transform-unorm" || layoutContract == "output-transform-srgb")) {
-      validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 32);
-    } else if (validationOk && layoutContract == "taa_resolve") {
-      validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 112);
-    } else if (validationOk && (layoutContract == "ssgi_trace" || layoutContract == "ssgi_compose")) {
-      validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 48);
-    } else if (validationOk &&
+      validationOk = validatePushConstantsForFragmentStage(fragmentMeta, 32);
+    } else if (validationOk && !vertexOnly && layoutContract == "taa_resolve") {
+      validationOk = validatePushConstantsForFragmentStage(fragmentMeta, 112);
+    } else if (validationOk && !vertexOnly && (layoutContract == "ssgi_trace" || layoutContract == "ssgi_compose")) {
+      validationOk = validatePushConstantsForFragmentStage(fragmentMeta, 48);
+    } else if (validationOk && !vertexOnly &&
                (layoutContract == "ambient_occlusion" || layoutContract == "ambient_occlusion_resolve" ||
                 layoutContract == "depth_of_field")) {
-      validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 48);
-    } else if (validationOk && (layoutContract == "look_lut" || layoutContract == "shadow_look_lut")) {
+      validationOk = validatePushConstantsForFragmentStage(fragmentMeta, 48);
+    } else if (validationOk && !vertexOnly && (layoutContract == "look_lut" || layoutContract == "shadow_look_lut")) {
       validationOk =
-          validatePushConstantsForFragmentStage(fragmentResult->metadata, layoutContract == "look_lut" ? 36 : 48);
-    } else if (validationOk && layoutContract == "shadow-grade-output") {
-      validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 44);
-    } else if (validationOk && layoutContract == "editor-ui") {
-      validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 16);
-    } else if (validationOk && layoutContract == "selection-outline") {
-      validationOk = validatePushConstantsForFragmentStage(fragmentResult->metadata, 32);
+          validatePushConstantsForFragmentStage(fragmentMeta, layoutContract == "look_lut" ? 36 : 48);
+    } else if (validationOk && !vertexOnly && layoutContract == "shadow-grade-output") {
+      validationOk = validatePushConstantsForFragmentStage(fragmentMeta, 44);
+    } else if (validationOk && !vertexOnly && layoutContract == "editor-ui") {
+      validationOk = validatePushConstantsForFragmentStage(fragmentMeta, 16);
+    } else if (validationOk && !vertexOnly && layoutContract == "selection-outline") {
+      validationOk = validatePushConstantsForFragmentStage(fragmentMeta, 32);
     }
   }
   if (!validationOk) {
@@ -783,7 +853,8 @@ int compileAndValidate(const CompileAndValidateRequest& request) {
   }
 
   const bool published = fragmentOnly ? publishFragmentOnlyArtifacts(request, tempDir, *fragmentResult)
-                                      : publishArtifacts(request, tempDir, *vertexResult, *fragmentResult);
+                                      : (vertexOnly ? publishVertexOnlyArtifacts(request, tempDir, *vertexResult)
+                                                    : publishArtifacts(request, tempDir, *vertexResult, *fragmentResult));
   return published ? 0 : 1;
 }
 

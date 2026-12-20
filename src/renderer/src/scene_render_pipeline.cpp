@@ -1049,6 +1049,7 @@ FrameEndStates SceneRenderPipeline::recordLiveView(SceneRenderView& view, const 
   }
   const DeferredFrameInput* deferredInput =
       bindings.deferredOverride ? bindings.deferredOverride : (deferredBuilt ? &*deferredBuilt : nullptr);
+  const std::optional<InstancingInput> instancing = prepareInstancing(view, prepared, bindings);
   return renderer_.drawFrame(commandList, FrameRenderParams{
       .colorTarget = colorTarget,
       .depthTarget = *view.depthTexture,
@@ -1086,6 +1087,7 @@ FrameEndStates SceneRenderPipeline::recordLiveView(SceneRenderView& view, const 
       .primaryFrustumClip = prepared.primaryFrustumClip,
       .shadowFrustumClip = bindings.shadowFrustumClip,
       .directionalCascades = bindings.directionalCascades,
+      .instancing = instancing ? &*instancing : nullptr,
   });
 }
 
@@ -1141,6 +1143,10 @@ bool SceneRenderPipeline::resetViewForSceneReload(SceneRenderView& view, bool ha
   view.maskShadowCasters.clear();
   view.maskShadowPipelinesByDrawItem.clear();
   view.directionalCascadeUnavailable = false;
+  view.instancedMaterialPipelines.clear();
+  view.instancedMainPipelinesByDrawItem.clear();
+  view.instancedMaskShadowCasters.clear();
+  view.instancedMaskShadowPipelinesByDrawItem.clear();
   view.ambientOcclusion.retire();
   view.diffuseGi = {};
   view.diffuseGiDraws.clear();
@@ -1184,6 +1190,18 @@ void SceneRenderPipeline::shutdown() noexcept {
   ambientOcclusionDepthPipeline_.reset();
   ambientOcclusionPipelines_ = {};
   shadowCastPipeline_.reset();
+  instancedShadowCastPipeline_.reset();
+  instancedCascadeOpaquePipeline_.reset();
+  instancedShadowCastAttempted_ = false;
+  instancedCascadeOpaqueAttempted_ = false;
+  instancedMinimalMeshVertSpirv_.clear();
+  instancedUnlitTexturedVertSpirv_.clear();
+  instancedLitPbrVertSpirv_.clear();
+  instancedLitPbrNormalMapVertSpirv_.clear();
+  instancedShadowCastVertSpirv_.clear();
+  instancedShadowCastClipVertSpirv_.clear();
+  instancedShadowCastMaskVertSpirv_.clear();
+  instancedVertLoadAttempted_ = {};
   shadowMapSampler_.reset();
   shadowMap_.reset();
   skyPipeline_.reset();

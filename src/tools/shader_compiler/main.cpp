@@ -48,8 +48,8 @@ int main(int argc, char** argv) {
   ExplicitShaderContract explicitContract{};
   bool sawAllRequiredFlags = true;
   bool sawSlangcPath = false, sawSpirvValPath = false, sawSource = false, sawVertexEntry = false,
-       sawVertexReflection = false, sawFragmentEntry = false, sawOutputDir = false, sawExpectedContract = false,
-       sawExplicitContract = false, sawStamp = false;
+       sawVertexReflection = false, sawFragmentEntry = false, sawFragmentReflection = false, sawOutputDir = false,
+       sawExpectedContract = false, sawExplicitContract = false, sawStamp = false;
 
   for (int i = 1; i < argc; ++i) {
     const std::string_view arg = argv[i];
@@ -71,6 +71,9 @@ int main(int argc, char** argv) {
     } else if (auto fragmentEntryValue = valueAfterEquals(arg, "--fragment-entry=")) {
       request.fragmentEntry = *fragmentEntryValue;
       sawFragmentEntry = true;
+    } else if (auto fragmentReflectionValue = valueAfterEquals(arg, "--fragment-reflection=")) {
+      request.fragmentReflectionPath = *fragmentReflectionValue;
+      sawFragmentReflection = true;
     } else if (auto outputDirValue = valueAfterEquals(arg, "--output-dir=")) {
       request.outputDir = *outputDirValue;
       sawOutputDir = true;
@@ -133,12 +136,15 @@ int main(int argc, char** argv) {
   if (sawExplicitContract) request.explicitContract = explicitContract;
 
   const bool validVertexMode = (sawVertexEntry != sawVertexReflection);
+  const bool validFragmentMode = (sawFragmentEntry != sawFragmentReflection);
+  const bool validStageCombo = !(sawVertexReflection && sawFragmentReflection);
   const bool validContractMode = (sawExpectedContract != sawExplicitContract);
   sawAllRequiredFlags = sawAllRequiredFlags && sawSlangcPath && sawSpirvValPath && sawSource && validVertexMode &&
-                        sawFragmentEntry && sawOutputDir && validContractMode && sawStamp;
+                        validFragmentMode && validStageCombo && sawOutputDir && validContractMode && sawStamp;
   if (!sawAllRequiredFlags) {
     std::cerr << "usage: atlantis_shader_compiler --slangc-path=<path> --spirv-val-path=<path> --source=<path> "
-                 "(--vertex-entry=<name> | --vertex-reflection=<path>) --fragment-entry=<name> --output-dir=<dir> "
+                 "(--vertex-entry=<name> | --vertex-reflection=<path>) "
+                 "(--fragment-entry=<name> | --fragment-reflection=<path>) --output-dir=<dir> "
                  "(--expected-contract=<name> | --uniform-stages=<none|vertex|fragment|vertex+fragment> "
                  "--sampler-count=<N> [--vertex-push-bytes=<N>] [--fragment-push-bytes=<N>]) "
                  "[--define=<NAME[=VALUE]>]... --stamp=<path>\n";

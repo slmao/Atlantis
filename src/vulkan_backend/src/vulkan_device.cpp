@@ -1440,14 +1440,36 @@ VulkanDevice::createPipeline(const atlantis::rhi::PipelineCreateParams& params) 
   stages[1].pName = "main";
   stages[1].pSpecializationInfo = fragmentSpecialization.build(params.fragmentSpecializationConstants);
 
-  VkVertexInputBindingDescription bindingDescription{};
-  bindingDescription.binding = 0;
-  bindingDescription.stride = params.vertexInputLayout.strideBytes;
-  bindingDescription.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
+  const bool hasInstanceStream = !params.vertexInputLayout.instanceAttributes.empty();
+  if (hasInstanceStream && params.vertexInputLayout.instanceStrideBytes == 0) {
+    vkDestroyPipelineLayout(device_, pipelineLayout, nullptr);
+    if (descriptorSet != VK_NULL_HANDLE) {
+      const VkResult freeResult = vkFreeDescriptorSets(device_, originPool, 1, &descriptorSet);
+      ATLANTIS_CHECK(freeResult == VK_SUCCESS);
+    }
+    vkDestroyDescriptorSetLayout(device_, descriptorSetLayout, nullptr);
+    vkDestroyShaderModule(device_, fragmentModule, nullptr);
+    vkDestroyShaderModule(device_, vertexModule, nullptr);
+    return ResultT::Err(atlantis::rhi::PipelineCreateError::PipelineCreationFailed);
+  }
+
+  VkVertexInputBindingDescription bindingDescriptions[2]{};
+  bindingDescriptions[0].binding = 0;
+  bindingDescriptions[0].stride = params.vertexInputLayout.strideBytes;
+  bindingDescriptions[0].inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
+  if (hasInstanceStream) {
+    bindingDescriptions[1].binding = 1;
+    bindingDescriptions[1].stride = params.vertexInputLayout.instanceStrideBytes;
+    bindingDescriptions[1].inputRate = VK_VERTEX_INPUT_RATE_INSTANCE;
+  }
 
   std::vector<VkVertexInputAttributeDescription> attributeDescriptions;
-  attributeDescriptions.reserve(params.vertexInputLayout.attributes.size());
+  attributeDescriptions.reserve(params.vertexInputLayout.attributes.size() +
+                                params.vertexInputLayout.instanceAttributes.size());
+  std::unordered_set<std::uint32_t> seenAttributeLocations;
+  bool duplicateLocation = false;
   for (const auto& attribute : params.vertexInputLayout.attributes) {
+    if (!seenAttributeLocations.insert(attribute.location).second) duplicateLocation = true;
     VkVertexInputAttributeDescription description{};
     description.location = attribute.location;
     description.binding = 0;
@@ -1455,11 +1477,31 @@ VulkanDevice::createPipeline(const atlantis::rhi::PipelineCreateParams& params) 
     description.offset = attribute.offsetBytes;
     attributeDescriptions.push_back(description);
   }
+  for (const auto& attribute : params.vertexInputLayout.instanceAttributes) {
+    if (!seenAttributeLocations.insert(attribute.location).second) duplicateLocation = true;
+    VkVertexInputAttributeDescription description{};
+    description.location = attribute.location;
+    description.binding = 1;
+    description.format = vertexAttributeFormatToVkFormat(attribute.format);
+    description.offset = attribute.offsetBytes;
+    attributeDescriptions.push_back(description);
+  }
+  if (duplicateLocation) {
+    vkDestroyPipelineLayout(device_, pipelineLayout, nullptr);
+    if (descriptorSet != VK_NULL_HANDLE) {
+      const VkResult freeResult = vkFreeDescriptorSets(device_, originPool, 1, &descriptorSet);
+      ATLANTIS_CHECK(freeResult == VK_SUCCESS);
+    }
+    vkDestroyDescriptorSetLayout(device_, descriptorSetLayout, nullptr);
+    vkDestroyShaderModule(device_, fragmentModule, nullptr);
+    vkDestroyShaderModule(device_, vertexModule, nullptr);
+    return ResultT::Err(atlantis::rhi::PipelineCreateError::PipelineCreationFailed);
+  }
 
   VkPipelineVertexInputStateCreateInfo vertexInputState{};
   vertexInputState.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-  vertexInputState.vertexBindingDescriptionCount = 1;
-  vertexInputState.pVertexBindingDescriptions = &bindingDescription;
+  vertexInputState.vertexBindingDescriptionCount = hasInstanceStream ? 2U : 1U;
+  vertexInputState.pVertexBindingDescriptions = bindingDescriptions;
   vertexInputState.vertexAttributeDescriptionCount = static_cast<std::uint32_t>(attributeDescriptions.size());
   vertexInputState.pVertexAttributeDescriptions = attributeDescriptions.data();
 

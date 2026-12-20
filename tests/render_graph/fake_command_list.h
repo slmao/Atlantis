@@ -464,6 +464,25 @@ class FakeCommandList final : public atlantis::rhi::CommandList {
     events.push_back(EventKind::DrawIndexedRange);
   }
 
+  struct RecordedInstancedDraw {
+    std::uint32_t indexCount;
+    std::uint32_t instanceCount;
+    std::uint32_t firstIndex;
+    std::int32_t vertexOffset;
+    std::uint32_t firstInstance;
+  };
+
+  void bindInstanceBuffer(atlantis::rhi::Buffer& buffer) override {
+    boundInstanceBuffers.push_back(&buffer);
+    events.push_back(EventKind::BindInstanceBuffer);
+  }
+
+  void drawIndexedInstanced(std::uint32_t indexCount, std::uint32_t instanceCount, std::uint32_t firstIndex,
+                            std::int32_t vertexOffset, std::uint32_t firstInstance) override {
+    instancedDraws.push_back(RecordedInstancedDraw{indexCount, instanceCount, firstIndex, vertexOffset, firstInstance});
+    events.push_back(EventKind::DrawIndexedInstanced);
+  }
+
   // Spec 0010: records source/destination identity only, exact mirror of
   // clearColor()'s own recording shape -- no real GPU resource, no copy
   // actually performed.
@@ -517,6 +536,8 @@ class FakeCommandList final : public atlantis::rhi::CommandList {
     BindRenderTargetTexture,  // Plan 0056 P4
     SetScissor,               // Plan 0056 P4
     DrawIndexedRange,         // Plan 0056 P4
+    BindInstanceBuffer,       // Spec 0247
+    DrawIndexedInstanced,     // Spec 0247
   };
 
   std::vector<RecordedTransition> transitions;
@@ -530,6 +551,7 @@ class FakeCommandList final : public atlantis::rhi::CommandList {
   std::vector<RecordedBeginRenderingShadowMap> beginRenderingShadowMapCalls;  // Plan 0027 Milestone 2
   std::vector<const atlantis::rhi::Pipeline*> boundPipelines;
   std::vector<const atlantis::rhi::Buffer*> boundVertexBuffers;
+  std::vector<const atlantis::rhi::Buffer*> boundInstanceBuffers;
   std::vector<const atlantis::rhi::Buffer*> boundIndexBuffers;
   std::vector<const atlantis::rhi::Buffer*> boundUniformBuffers;
   std::vector<RecordedBindTexture> boundTextures;
@@ -544,6 +566,7 @@ class FakeCommandList final : public atlantis::rhi::CommandList {
   std::vector<RecordedRenderTargetBindTexture> boundRenderTargetTextures;  // Plan 0056 P4
   std::vector<atlantis::rhi::Rect2D> scissors;                             // Plan 0056 P4
   std::vector<RecordedRangedDraw> rangedDraws;                             // Plan 0056 P4
+  std::vector<RecordedInstancedDraw> instancedDraws;                       // Spec 0247
   std::vector<EventKind> events;  // interleaved order across all recorded calls
   std::vector<RecordedRegionEvent> regionLog;                              // Spec 0059
   std::string debugName;                                                   // Spec 0059

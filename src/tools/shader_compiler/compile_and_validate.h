@@ -25,15 +25,17 @@ struct ExplicitShaderContract {
   bool validateFragmentPushConstants = false;
 };
 
-// One shader pair (vertexEntry + fragmentEntry) or fragment-only variant
-// (vertexReflectionPath + fragmentEntry, Spec 0197 / ADR 0238 D2).
+// One shader pair (vertexEntry + fragmentEntry), fragment-only variant
+// (vertexReflectionPath + fragmentEntry, Spec 0197 / ADR 0238 D2), or
+// vertex-only variant (vertexEntry + fragmentReflectionPath, Spec 0247 / ADR 0288 D3).
 struct CompileAndValidateRequest {
   std::filesystem::path slangcPath;
   std::filesystem::path spirvValPath;
   std::filesystem::path sourcePath;
   std::string vertexEntry;
-  std::filesystem::path vertexReflectionPath;  // Non-empty => fragment-only variant mode.
+  std::filesystem::path vertexReflectionPath;    // Non-empty => fragment-only variant mode.
   std::string fragmentEntry;
+  std::filesystem::path fragmentReflectionPath;  // Non-empty => vertex-only variant mode.
   std::filesystem::path outputDir;
   std::string expectedContract;  // Legacy named contract; ignored when explicitContract is set.
   std::optional<ExplicitShaderContract> explicitContract;

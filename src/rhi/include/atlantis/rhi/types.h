@@ -349,7 +349,10 @@ struct VertexAttribute {
 
 struct VertexInputLayout {
   std::uint32_t strideBytes = 0;
-  std::vector<VertexAttribute> attributes;  // this round: exactly 2 (position @0, color @1)
+  std::vector<VertexAttribute> attributes;
+  // Spec 0247 / ADR 0288 D1-D2: optional per-instance vertex stream at binding 1.
+  std::uint32_t instanceStrideBytes = 0;
+  std::vector<VertexAttribute> instanceAttributes{};
 };
 
 [[nodiscard]] bool operator==(const VertexInputLayout& lhs, const VertexInputLayout& rhs);
