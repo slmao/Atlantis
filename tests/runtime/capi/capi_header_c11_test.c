@@ -7,8 +7,16 @@ int atlantis_capi_c11_check_abi_header(void) {
   uint32_t major = 0, minor = 0, patch = 0;
   atlantis_rt_abi_version(&major, &minor, &patch);
   if (major != ATLANTIS_CAPI_VERSION_MAJOR) return 1;
-  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 5u) return 6;
+  if (minor != ATLANTIS_CAPI_VERSION_MINOR || minor < 11u) return 6;
   if (sizeof(AtlantisGuid) != 16u) return 2;
+  if (sizeof(AtlantisAnimationPlayBatchItem) != 36u) return 68;
+  if (offsetof(AtlantisAnimationPlayBatchItem, entity) != 0u) return 69;
+  if (offsetof(AtlantisAnimationPlayBatchItem, clip_index) != 16u) return 70;
+  if (offsetof(AtlantisAnimationPlayBatchItem, start_time_seconds) != 20u) return 71;
+  if (offsetof(AtlantisAnimationPlayBatchItem, speed) != 24u) return 72;
+  if (offsetof(AtlantisAnimationPlayBatchItem, blend_duration_seconds) != 28u) return 73;
+  if (offsetof(AtlantisAnimationPlayBatchItem, loop) != 32u) return 74;
+  if (offsetof(AtlantisAnimationPlayBatchItem, restart_if_same_clip) != 33u) return 75;
   if (offsetof(AtlantisRuntimeConfig, struct_size) != 0u) return 3;
   if (offsetof(AtlantisTransform, struct_size) != 0u) return 4;
   if (offsetof(AtlantisInputSnapshot, struct_size) != 0u) return 5;
@@ -74,5 +82,6 @@ int atlantis_capi_c11_check_abi_header(void) {
   if (&atlantis_rt_set_gpu_timing_enabled == NULL) return 65;
   if (&atlantis_rt_get_render_stats == NULL) return 66;
   if (&atlantis_rt_capture_frame_png == NULL) return 67;
+  if (&atlantis_rt_play_animation_batch == NULL) return 76;
   return 0;
 }

@@ -502,6 +502,7 @@ void VulkanCommandList::resetPassBindState() noexcept {
   activeVkPipeline_ = VK_NULL_HANDLE;
   activeVertexBuffer_ = VK_NULL_HANDLE;
   activeInstanceBuffer_ = VK_NULL_HANDLE;
+  activeSecondaryVertexBuffer_ = VK_NULL_HANDLE;
   activeIndexBuffer_ = VK_NULL_HANDLE;
   activeIndexType_ = VK_INDEX_TYPE_UINT16;
   hasActiveIndexBuffer_ = false;
@@ -543,6 +544,7 @@ void VulkanCommandList::bindPipeline(atlantis::rhi::Pipeline& pipeline) {
   boundDescriptorSet_ = descriptor;
   boundSampledTextureFirstBinding_ = vulkanPipeline.sampledTextureFirstBinding();
   boundSampledTextureBindingCount_ = vulkanPipeline.sampledTextureBindingCount();
+  boundHasVertexStorageBuffer_ = vulkanPipeline.hasVertexStorageBuffer();
   // Switching pipelines invalidates pass-scoped descriptor bind tracking
   // (Vulkan Spec 14.2.2 pipeline layout compatibility).
   activeDescriptorSet_ = VK_NULL_HANDLE;
@@ -573,6 +575,29 @@ void VulkanCommandList::setIsolatedUniform(VkBuffer buffer) {
   isolatedSet_->uniform = buffer;
 }
 
+void VulkanCommandList::setIsolatedStorage(VkBuffer buffer) {
+  if (!recordingValid_) return;
+  if (isolatedSet_ == nullptr || !boundHasVertexStorageBuffer_) {
+    recordingValid_ = false;
+    return;
+  }
+  if (isolatedSet_->storage == buffer) return;
+  if (isolatedSet_->sealed) {
+    recordingValid_ = false;
+    return;
+  }
+  const VkDescriptorBufferInfo info{buffer, 0, VK_WHOLE_SIZE};
+  VkWriteDescriptorSet write{};
+  write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+  write.dstSet = isolatedSet_->descriptor;
+  write.dstBinding = atlantis::rhi::kVertexStorageBufferBinding;
+  write.descriptorCount = 1;
+  write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+  write.pBufferInfo = &info;
+  vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
+  isolatedSet_->storage = buffer;
+}
+
 void VulkanCommandList::setIsolatedImage(std::uint32_t binding, const VkDescriptorImageInfo& image) {
   if (!recordingValid_) return;
   if (isolatedSet_ == nullptr || !isSampledTextureBindingInRange(
@@ -601,7 +626,8 @@ void VulkanCommandList::setIsolatedImage(std::uint32_t binding, const VkDescript
 bool VulkanCommandList::bindIsolatedDrawSet() {
   if (!recordingValid_) return false;
   if (!isolated()) return true;
-  if (isolatedSet_ == nullptr || (boundSampledTextureFirstBinding_ == 1 && isolatedSet_->uniform == VK_NULL_HANDLE)) {
+  if (isolatedSet_ == nullptr || (boundSampledTextureFirstBinding_ == 1 && isolatedSet_->uniform == VK_NULL_HANDLE) ||
+      (boundHasVertexStorageBuffer_ && isolatedSet_->storage == VK_NULL_HANDLE)) {
     recordingValid_ = false;
     return false;
   }
@@ -654,6 +680,51 @@ void VulkanCommandList::bindInstanceBuffer(atlantis::rhi::Buffer& buffer) {
   vkCmdBindVertexBuffers(commandBuffer_, 1, 1, &vkBuffer, &offset);
   ATL_PROFILE_ADD("instance_buffer_binds", 1);
   activeInstanceBuffer_ = vkBuffer;
+}
+
+void VulkanCommandList::bindSecondaryVertexBuffer(atlantis::rhi::Buffer& buffer) {
+  ATLANTIS_CHECK(buffer.purpose() == atlantis::rhi::BufferPurpose::Vertex);
+  auto& vulkanBuffer = static_cast<VulkanBuffer&>(buffer);
+  const VkBuffer vkBuffer = vulkanBuffer.vkBuffer();
+  if (vkBuffer == activeSecondaryVertexBuffer_) return;
+  const VkDeviceSize offset = 0;
+  vkCmdBindVertexBuffers(commandBuffer_, 2, 1, &vkBuffer, &offset);
+  ATL_PROFILE_ADD("secondary_vertex_buffer_binds", 1);
+  activeSecondaryVertexBuffer_ = vkBuffer;
+}
+
+void VulkanCommandList::bindStorageBuffer(atlantis::rhi::Buffer& buffer) {
+  if (!recordingValid_) return;
+  ATLANTIS_CHECK(buffer.purpose() == atlantis::rhi::BufferPurpose::Storage);
+  ATLANTIS_CHECK(boundDescriptorSet_ != VK_NULL_HANDLE);
+  ATLANTIS_CHECK(boundHasVertexStorageBuffer_);
+  auto& vulkanBuffer = static_cast<VulkanBuffer&>(buffer);
+  const VkBuffer vkBuffer = vulkanBuffer.vkBuffer();
+  if (isolated()) {
+    setIsolatedStorage(vkBuffer);
+    return;
+  }
+  if (auto [it, inserted] = storageBufferMemo_.try_emplace(boundDescriptorSet_, vkBuffer);
+      inserted || it->second != vkBuffer) {
+    VkDescriptorBufferInfo bufferInfo{};
+    bufferInfo.buffer = vkBuffer;
+    bufferInfo.offset = 0;
+    bufferInfo.range = VK_WHOLE_SIZE;
+
+    VkWriteDescriptorSet write{};
+    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    write.dstSet = boundDescriptorSet_;
+    write.dstBinding = atlantis::rhi::kVertexStorageBufferBinding;
+    write.descriptorCount = 1;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    write.pBufferInfo = &bufferInfo;
+
+    vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
+    ATL_PROFILE_ADD("descriptor_writes", 1);
+    it->second = vkBuffer;
+    descriptorWritesDirty_ = true;
+  }
+  descriptorBindRequested_ = true;
 }
 
 void VulkanCommandList::bindIndexBuffer(atlantis::rhi::Buffer& buffer) {

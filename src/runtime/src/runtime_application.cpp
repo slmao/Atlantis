@@ -1546,6 +1546,10 @@ std::uint64_t temporalContent(std::span<const renderer::DrawItem> draws, const F
     mix(reinterpret_cast<std::uintptr_t>(draw.mesh));
     mix(reinterpret_cast<std::uintptr_t>(draw.material));
     for (const float value : draw.objectToWorld) mix(std::bit_cast<std::uint32_t>(value));
+    if (draw.skinBuffer != nullptr) {
+      mix(reinterpret_cast<std::uintptr_t>(draw.skinBuffer));
+      mix(draw.skinJointPaletteOffset);
+    }
   }
   for (const auto byte : std::as_bytes(std::span(&lights, 1))) mix(std::to_integer<unsigned>(byte));
   for (const auto byte : std::as_bytes(std::span(&fog, 1))) mix(std::to_integer<unsigned>(byte));
@@ -2179,6 +2183,7 @@ void RuntimeApplication::runFrame() {
   ATL_PROFILE_VALUE("materials_realized", realizedCandidates.size());
   ATL_PROFILE_SCOPE_END(runtimeZone2);
   ATL_PROFILE_SCOPE_NAMED(extractionZone3, "RenderExtraction");
+  atlantis::rhi::Buffer* skinJointPaletteBuffer = animationHost_.prepareGpuPalette(*device_);
   std::vector<DrawItem> drawItems;
   // Realize resources from the full scene above so ordinary captures remain complete.
   const bool filterViewport = !gameView && filteredViewportDraw();
@@ -2264,6 +2269,11 @@ void RuntimeApplication::runFrame() {
       item.mesh = &resolveMeshForEntity(renderable.entity, renderable.renderable.meshAsset);
       item.material = resolvedMaterial;
       item.objectToWorld = renderable.worldMatrix;
+      if (skinJointPaletteBuffer != nullptr) {
+        const EntitySkinBinding skinBinding = animationHost_.skinBindingForEntity(renderable.entity);
+        item.skinBuffer = skinBinding.skinBuffer;
+        item.skinJointPaletteOffset = skinBinding.jointPaletteOffset;
+      }
       if constexpr (selectReceiver) item.planarReceiver = isPlanarReceiver(renderable);
       drawItems.push_back(item);
     }
@@ -2432,6 +2442,7 @@ void RuntimeApplication::runFrame() {
               hasDirectionalLight ? std::optional(renderer::cameraViewProjection(lightSpaceView, lightSpaceProjection))
                                   : std::nullopt,
           .directionalCascades = directionalCascades ? &*directionalCascades : nullptr,
+          .skinJointPaletteBuffer = skinJointPaletteBuffer,
       });
   ATL_PROFILE_VALUE("renderables_drawn", sceneEnd.stats.primaryDrawn);
   ATL_PROFILE_VALUE("renderables_culled", sceneEnd.stats.primaryCulled);
@@ -3607,11 +3618,26 @@ std::optional<RuntimeAnimationClipInfo> RuntimeApplication::animationClipInfo(
 
 bool RuntimeApplication::playAnimation(const atlantis::asset_system::EntityGuid& entityGuid, std::string_view clipName,
                                        bool loop, float speed, float blendDurationSeconds) {
-  if (!scene_ || !device_ || !renderPipeline_) return false;
+  if (!scene_ || !device_) return false;
   std::optional<world::ecs::EntityId> resolved;
   if (const auto it = entityLifecycle_.find(entityGuid); it != entityLifecycle_.end()) resolved = it->second.entityId;
-  return animationHost_.playAnimation(*scene_, *device_, renderPipeline_->shaders().minimalMesh.layout, entityGuid,
-                                      clipName, loop, speed, blendDurationSeconds, resolved);
+  return animationHost_.playAnimation(*scene_, *device_, entityGuid, clipName, loop, speed, blendDurationSeconds,
+                                      resolved);
+}
+
+bool RuntimeApplication::playAnimationBatch(std::span<const PlayAnimationBatchItem> items) {
+  if (!scene_ || !device_) return false;
+  if (items.empty()) return true;
+  std::vector<std::optional<world::ecs::EntityId>> resolved;
+  resolved.reserve(items.size());
+  for (const PlayAnimationBatchItem& item : items) {
+    if (const auto it = entityLifecycle_.find(item.entity); it != entityLifecycle_.end()) {
+      resolved.push_back(it->second.entityId);
+    } else {
+      resolved.push_back(std::nullopt);
+    }
+  }
+  return animationHost_.playAnimationBatch(*scene_, *device_, items, resolved);
 }
 
 bool RuntimeApplication::stopAnimation(const atlantis::asset_system::EntityGuid& entityGuid) noexcept {
@@ -3941,7 +3967,6 @@ Result<std::monostate, EntityLifecycleError> RuntimeApplication::destroyEntity(
   }
 
   const world::ecs::EntityId entityId = it->second.entityId;
-  if (animationHost_.skinnedMeshForEntity(entityId) != nullptr && device_) (void)device_->waitIdle();
   animationHost_.removeEntity(entityId);
   inactiveEntities_.erase(entityId);
   entityLifecycle_.erase(it);
@@ -4112,7 +4137,6 @@ Result<std::monostate, EntityLifecycleError> RuntimeApplication::executeLifecycl
       while (j < ops.size() && ops[j].kind == LifecycleBatchOpKind::Destroy) ++j;
       batchGuids.clear();
       destroyIds.clear();
-      bool anySkinned = false;
       for (std::size_t k = i; k < j; ++k) {
         const LifecycleBatchOp& op = ops[k];
         if (op.entity == asset_system::EntityGuid{}) return R::Err(EntityLifecycleError::InvalidArgument);
@@ -4121,14 +4145,12 @@ Result<std::monostate, EntityLifecycleError> RuntimeApplication::executeLifecycl
         if (op.expectedGeneration != 0 && it->second.generation != op.expectedGeneration) continue;
         if (scene_->activeCamera.has_value() && *scene_->activeCamera == it->second.entityId) continue;
         const world::ecs::EntityId id = it->second.entityId;
-        if (animationHost_.skinnedMeshForEntity(id) != nullptr) anySkinned = true;
         batchGuids.push_back(op.entity);
         destroyIds.push_back(id);
         entityLifecycle_.erase(it);
         outApplied[k] = 1u;
       }
       if (!destroyIds.empty()) {
-        if (anySkinned && device_) (void)device_->waitIdle();
         for (const world::ecs::EntityId id : destroyIds) {
           animationHost_.removeEntity(id);
           inactiveEntities_.erase(id);

@@ -166,7 +166,7 @@ endfunction()
 # producer. Compiles and validates ONLY the vertex stage, cross-checking
 # varying outputs against FRAGMENT_REFLECTION (produced by FRAGMENT_TARGET).
 function(atlantis_add_slang_vertex_variant)
-  set(options EXCLUDE_FROM_ALL)
+  set(options EXCLUDE_FROM_ALL VERTEX_STORAGE_BUFFER)
   set(oneValueArgs NAME SOURCE VERTEX_ENTRY FRAGMENT_REFLECTION FRAGMENT_TARGET FRAGMENT_SOURCE OUTPUT_DIR
                    UNIFORM_STAGES SAMPLER_COUNT VERTEX_PUSH_BYTES)
   set(multiValueArgs SOURCE_DEPENDENCY DEFINES)
@@ -186,6 +186,9 @@ function(atlantis_add_slang_vertex_variant)
   )
   if(DEFINED ARG_VERTEX_PUSH_BYTES)
     list(APPEND cmd_args "--vertex-push-bytes=${ARG_VERTEX_PUSH_BYTES}")
+  endif()
+  if(ARG_VERTEX_STORAGE_BUFFER)
+    list(APPEND cmd_args "--vertex-storage-buffer")
   endif()
   foreach(def IN LISTS ARG_DEFINES)
     list(APPEND cmd_args "--define=${def}")

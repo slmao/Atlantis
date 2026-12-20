@@ -359,3 +359,56 @@ TEST_CASE("transformSlangReflectionJson() push-constant offset/size regression (
   REQUIRE(result.value().pushConstantRanges[0].offsetBytes == 0);
   REQUIRE(result.value().pushConstantRanges[0].sizeBytes == 64);
 }
+
+TEST_CASE("transformSlangReflectionJson() parses read-only StructuredBuffer and uint/uint4 attributes and rejects RWStructuredBuffer",
+          "[shader_system][slang_json_transform][skinning]") {
+  const auto okPath = writeTempFixture("skinned_vertex_reflection", R"({
+    "parameters": [{
+      "name": "skinJointMatrices",
+      "binding": {"kind": "descriptorTableSlot", "index": 9},
+      "type": {"kind": "resource", "baseShape": "structuredBuffer"}
+    }],
+    "entryPoints": [{
+      "name": "vertexMain", "stage": "vertex",
+      "parameters": [{
+        "name": "input",
+        "binding": {"kind": "varyingInput", "index": 0, "count": 11},
+        "type": {
+          "kind": "struct", "name": "VertexInput",
+          "fields": [
+            {"name": "jointBase", "type": {"kind": "scalar", "scalarType": "uint32"}, "binding": {"kind": "varyingInput", "index": 8}},
+            {"name": "skinJoints", "type": {"kind": "vector", "elementCount": 4, "elementType": {"kind": "scalar", "scalarType": "uint32"}}, "binding": {"kind": "varyingInput", "index": 9}}
+          ]
+        }
+      }],
+      "bindings": [{"name": "skinJointMatrices", "binding": {"kind": "descriptorTableSlot", "index": 9, "used": 1}}]
+    }]
+  })");
+  const auto okRes = transformSlangReflectionJson(okPath, "vertexMain", ShaderStage::Vertex, "test-provenance");
+  REQUIRE(okRes.isOk());
+  REQUIRE(okRes.value().descriptorBindings.size() == 1);
+  CHECK((okRes.value().descriptorBindings[0] ==
+         DescriptorBinding{.set = 0, .binding = 9, .type = DescriptorType::StorageBuffer, .stage = ShaderStage::Vertex}));
+  REQUIRE(okRes.value().vertexInputAttributes.size() == 2);
+  CHECK(okRes.value().vertexInputAttributes[0].location == 8);
+  CHECK(okRes.value().vertexInputAttributes[0].type == VertexAttributeType::Uint);
+  CHECK(okRes.value().vertexInputAttributes[1].location == 9);
+  CHECK(okRes.value().vertexInputAttributes[1].type == VertexAttributeType::Uint4);
+  std::filesystem::remove(okPath);
+
+  const auto rwPath = writeTempFixture("rw_structured_buffer", R"({
+    "parameters": [{
+      "name": "rwBuf",
+      "binding": {"kind": "descriptorTableSlot", "index": 9},
+      "type": {"kind": "resource", "baseShape": "structuredBuffer", "access": "readWrite"}
+    }],
+    "entryPoints": [{
+      "name": "vertexMain", "stage": "vertex",
+      "bindings": [{"name": "rwBuf", "binding": {"kind": "descriptorTableSlot", "index": 9, "used": 1}}]
+    }]
+  })");
+  const auto rwRes = transformSlangReflectionJson(rwPath, "vertexMain", ShaderStage::Vertex, "test-provenance");
+  REQUIRE(rwRes.isErr());
+  CHECK(rwRes.error() == TransformError::UnexpectedStructure);
+  std::filesystem::remove(rwPath);
+}

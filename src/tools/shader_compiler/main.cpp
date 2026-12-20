@@ -124,6 +124,9 @@ int main(int argc, char** argv) {
         explicitContract.validateFragmentPushConstants = true;
         sawExplicitContract = true;
       }
+    } else if (arg == "--vertex-storage-buffer") {
+      explicitContract.hasVertexStorageBuffer = true;
+      sawExplicitContract = true;
     } else if (auto stampValue = valueAfterEquals(arg, "--stamp=")) {
       request.stampPath = *stampValue;
       sawStamp = true;

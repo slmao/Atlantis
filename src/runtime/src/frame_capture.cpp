@@ -93,6 +93,7 @@ struct RenderLookResources {
   renderer::AmbientOcclusionResources ao;
   renderer::DepthOfFieldResources dof;
   std::unique_ptr<rhi::Texture> sampledDofDepth;
+  renderer::SceneRenderView skinView;
 #ifdef ATLANTIS_DEFERRED_FRAME
   renderer::DeferredTargets deferred;
   std::unique_ptr<rhi::Buffer> overlayCamera;
@@ -696,6 +697,12 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
     std::optional<renderer::ScreenSpaceDiffuseGiInput> input;
   };
   std::vector<PreparedDiffuseGi> preparedGi;
+  struct PreparedSkinning {
+    std::optional<renderer::SkinningInput> input;
+    std::vector<rhi::Pipeline*> mainPipelines;
+    std::vector<rhi::Pipeline*> maskPipelines;
+  };
+  std::vector<PreparedSkinning> preparedSkinning(variants.size());
   if (std::ranges::any_of(variants, [](const auto& variant) { return variant.camera.camera.screenSpaceDiffuseGi; }))
     preparedGi.resize(variants.size());
   renderer::TemporalResources captureTemporal;
@@ -917,6 +924,67 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
       add(selectionOutlinePipeline_.get());
     }
 #endif
+    if (rhi::Buffer* skinPalette = animationHost_.jointPaletteBuffer();
+        skinPalette != nullptr &&
+        std::ranges::any_of(variant.items, [](const DrawItem& item) { return item.skinBuffer != nullptr; })) {
+      const auto variantIdx = static_cast<std::size_t>(&variant - variants.data());
+      const auto fullVariantItems =
+          variant.beforePlanarCulling.empty() ? std::span(variant.items) : std::span(variant.beforePlanarCulling);
+      const auto variantLocalCasters =
+          variant.originalShadowCasters.empty() ? fullVariantItems : variant.originalShadowCasters;
+      const auto variantCasters = (variant.omitDirectionalShadowCasters || variant.lighting.directionalLightCount == 0)
+                                      ? std::span<const DrawItem>{}
+                                      : variantLocalCasters;
+      renderer::PreparedLiveView skinPrepared{};
+#ifdef ATLANTIS_DEFERRED_FRAME
+      skinPrepared.deferredActive = scratch->deferred.resolve != nullptr;
+#endif
+      if (const auto variantLocalLight = toRendererLocalShadowLight(variant.lighting)) {
+        if (const auto builtLocalShadow =
+                renderPipeline_->localShadowInput(*variantLocalLight, scratch->localShadow.get(), variantLocalCasters)) {
+          skinPrepared.localShadow.emplace(*builtLocalShadow);
+        }
+      }
+      if (ao && ao->input) skinPrepared.ambientOcclusion.emplace(*ao->input);
+      if (gi && gi->input) skinPrepared.diffuseGi.emplace(*gi->input);
+
+      std::optional<renderer::DirectionalShadowCascadeInput> skinCascades;
+      if (scratch->cascadeShadow && variant.lighting.directionalLightCount != 0 && variant.shadowCascadeDistance > 0.0f &&
+          renderPipeline_->localShadowCaster() != nullptr) {
+        skinCascades.emplace(renderer::DirectionalShadowCascadeInput{
+            .atlas = *scratch->cascadeShadow,
+            .opaquePipeline = *renderPipeline_->localShadowCaster(),
+            .tileSize = scratch->cascadeTileSize,
+            .maskPipelinesByDrawItem =
+                variantCasters.empty() ? std::span<rhi::Pipeline* const>{}
+                                       : std::span<rhi::Pipeline* const>(variant.maskShadowPipelines),
+        });
+      }
+      std::optional<renderer::PlanarReflectionInput> skinPlanar;
+      if (planarView) skinPlanar.emplace(renderer::SceneRenderPipeline::buildPlanarReflectionInput(scratch->planar));
+      const renderer::LiveViewRecordBindings skinBindings{
+          .cameraUniformBuffer = *cameraBuffer_,
+          .outputTransformPipeline = *output,
+          .drawItems = variant.items,
+          .shadowCasterDrawItems = variantCasters,
+          .planar = skinPlanar ? &*skinPlanar : nullptr,
+          .directionalCascades = skinCascades ? &*skinCascades : nullptr,
+          .skinJointPaletteBuffer = skinPalette,
+      };
+      if (auto builtSkin = renderPipeline_->prepareSkinning(scratch->skinView, skinPrepared, skinBindings)) {
+        auto& dst = preparedSkinning[variantIdx];
+        dst.mainPipelines.assign(builtSkin->mainPipelinesByDrawItem.begin(), builtSkin->mainPipelinesByDrawItem.end());
+        dst.maskPipelines.assign(builtSkin->cascadeMaskPipelinesByDrawItem.begin(),
+                                 builtSkin->cascadeMaskPipelinesByDrawItem.end());
+        builtSkin->mainPipelinesByDrawItem = dst.mainPipelines;
+        builtSkin->cascadeMaskPipelinesByDrawItem = dst.maskPipelines;
+        for (rhi::Pipeline* p : dst.mainPipelines) add(p);
+        add(builtSkin->shadowCastPipeline);
+        add(builtSkin->cascadeOpaquePipeline);
+        for (rhi::Pipeline* p : dst.maskPipelines) add(p);
+        dst.input.emplace(*builtSkin);
+      }
+    }
     const auto checked = device_->checkIsolatedBindings(variant.pipelines);
 #ifdef ATLANTIS_DEFERRED_FRAME
     if (checked.isErr() && sceneScreenshot && (planarView || scratch->deferred.resolve)) {
@@ -1203,6 +1271,7 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
         .primaryFrustumClip = primaryClip,
         .shadowFrustumClip = casters.empty() ? std::nullopt : shadowClip,
         .directionalCascades = directionalCascades ? &*directionalCascades : nullptr,
+        .skinning = (!preparedSkinning.empty() && preparedSkinning[i].input) ? &*preparedSkinning[i].input : nullptr,
     });
 #ifdef ATLANTIS_DEFERRED_FRAME
     if (screenshotOverlay) {
@@ -1889,6 +1958,11 @@ std::vector<DrawItem> RuntimeApplication::assembleCaptureDrawItems(
       if constexpr (selectReceiver) item.planarReceiver = isPlanarReceiver(renderable);
       item.material = resolvedMaterial;
       item.objectToWorld = renderable.worldMatrix;
+      if (animationHost_.jointPaletteBuffer() != nullptr) {
+        const EntitySkinBinding skinBinding = animationHost_.skinBindingForEntity(renderable.entity);
+        item.skinBuffer = skinBinding.skinBuffer;
+        item.skinJointPaletteOffset = skinBinding.jointPaletteOffset;
+      }
       if (inputOrdinal && &renderable == &renderables[*inputOrdinal]) *trackedOrdinal = drawItems.size();
       drawItems.push_back(item);
     }
@@ -1987,6 +2061,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
     variant.shadowDepthOffset = shadowDepthOffset;
     variant.shadowWidth = shadowWidth;
     variant.shadowCascadeDistance = shadowCascadeDistance;
+    static_cast<void>(animationHost_.prepareGpuPalette(*device_));
     variant.items = assembleCaptureDrawItems(collectRenderables(*scene_));
     const auto overlayList = overlay ? viewportOverlayDrawList(*overlay, *lastSeenFormat_) : std::nullopt;
     std::vector<std::uint8_t> png;
@@ -2020,6 +2095,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
 #endif
 
   if (device_->waitIdle().isErr()) return ResultT::Err(connection::ControlError::CaptureFailed);
+  atlantis::rhi::Buffer* skinJointPaletteBuffer = animationHost_.prepareGpuPalette(*device_);
   auto drawItems = assembleCaptureDrawItems(collectRenderables(*scene_));
   std::unique_ptr<rhi::ShadowMap> localShadowAtlas;
   std::optional<renderer::LocalShadowInput> localShadow;
@@ -2178,6 +2254,23 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
       outputTransformPipeline = lensPipe;
     }
   }
+  std::optional<renderer::SkinningInput> captureSkinning;
+  if (skinJointPaletteBuffer != nullptr) {
+    renderer::PreparedLiveView capturePrepared{};
+    if (localShadow) capturePrepared.localShadow.emplace(*localShadow);
+    if (ao) capturePrepared.ambientOcclusion.emplace(*ao);
+    if (gi) capturePrepared.diffuseGi.emplace(*gi);
+    const renderer::LiveViewRecordBindings captureBindings{
+        .cameraUniformBuffer = *cameraBuffer_,
+        .outputTransformPipeline = *outputTransformPipeline,
+        .drawItems = drawItems,
+        .shadowCasterDrawItems = hasDirectionalLight ? std::span<const DrawItem>(drawItems) : std::span<const DrawItem>(),
+        .planar = planar ? &*planar : nullptr,
+        .directionalCascades = directionalCascades ? &*directionalCascades : nullptr,
+        .skinJointPaletteBuffer = skinJointPaletteBuffer,
+    };
+    captureSkinning = renderPipeline_->prepareSkinning(liveView_, capturePrepared, captureBindings);
+  }
   const atlantis::renderer::FrameEndStates sceneEnd = renderPipeline_->renderer().drawFrame(
       *commandList.value(), renderer::FrameRenderParams{
       .colorTarget = *target,
@@ -2215,6 +2308,7 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
                                ? std::optional(renderer::cameraViewProjection(lightSpaceView, lightSpaceProjection))
                                : std::nullopt,
       .directionalCascades = directionalCascades ? &*directionalCascades : nullptr,
+      .skinning = captureSkinning ? &*captureSkinning : nullptr,
   });
   if (overlayList) {
     static_cast<void>(drawViewportOverlayInto(*commandList.value(), *target, sceneEnd,

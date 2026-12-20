@@ -310,3 +310,45 @@ TEST_CASE("VertexInputLayout defaults instance stream empty and compares instanc
   differentAttr.instanceAttributes[0].location = 8;
   REQUIRE_FALSE(instanced == differentAttr);
 }
+
+TEST_CASE("Spec 0249 RHI types: Storage purpose, Uint/Uint16x4 attributes, secondary vertex stream, and vertex SSBO default",
+          "[rhi][skinning]") {
+  using atlantis::rhi::BufferCreateParams;
+  using atlantis::rhi::BufferPurpose;
+  using atlantis::rhi::PipelineCreateParams;
+  using atlantis::rhi::VertexAttributeFormat;
+  using atlantis::rhi::VertexInputLayout;
+
+  const BufferCreateParams storageBuf{.purpose = BufferPurpose::Storage, .sizeBytes = 48 * 64};
+  REQUIRE(storageBuf == BufferCreateParams{.purpose = BufferPurpose::Storage, .sizeBytes = 48 * 64});
+  REQUIRE_FALSE(storageBuf == BufferCreateParams{.purpose = BufferPurpose::Uniform, .sizeBytes = 48 * 64});
+
+  const PipelineCreateParams pipeDefaults{};
+  REQUIRE_FALSE(pipeDefaults.hasVertexStorageBuffer);
+  REQUIRE(atlantis::rhi::kVertexStorageBufferBinding == 9U);
+
+  const VertexInputLayout skinned{
+      60,
+      {{0, 0, VertexAttributeFormat::Float3}},
+      80,
+      {
+          {4, 0, VertexAttributeFormat::Float4},
+          {5, 16, VertexAttributeFormat::Float4},
+          {6, 32, VertexAttributeFormat::Float4},
+          {7, 48, VertexAttributeFormat::Float4},
+          {8, 64, VertexAttributeFormat::Uint},
+      },
+      24,
+      {
+          {9, 0, VertexAttributeFormat::Uint16x4},
+          {10, 8, VertexAttributeFormat::Float4},
+      },
+  };
+  REQUIRE(skinned == skinned);
+  VertexInputLayout differentSecStride = skinned;
+  differentSecStride.secondaryVertexStrideBytes = 16;
+  REQUIRE_FALSE(skinned == differentSecStride);
+  VertexInputLayout differentSecAttr = skinned;
+  differentSecAttr.secondaryVertexAttributes[0].location = 11;
+  REQUIRE_FALSE(skinned == differentSecAttr);
+}

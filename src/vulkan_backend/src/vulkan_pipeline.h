@@ -30,7 +30,8 @@ class VulkanPipeline final : public atlantis::rhi::Pipeline {
   VulkanPipeline(VkDevice device, VkDescriptorPool descriptorPool, VkPipeline pipeline,
                  VkPipelineLayout pipelineLayout, VkDescriptorSetLayout descriptorSetLayout,
                  VkDescriptorSet descriptorSet, std::uint32_t sampledTextureFirstBinding,
-                 std::uint32_t sampledTextureBindingCount, bool hasThreeColorAttachments = false);
+                 std::uint32_t sampledTextureBindingCount, bool hasThreeColorAttachments = false,
+                 bool hasVertexStorageBuffer = false);
   ~VulkanPipeline() override;
 
   VulkanPipeline(const VulkanPipeline&) = delete;
@@ -49,6 +50,7 @@ class VulkanPipeline final : public atlantis::rhi::Pipeline {
   [[nodiscard]] std::uint32_t sampledTextureBindingCount() const noexcept { return sampledTextureBindingCount_; }
 
   [[nodiscard]] bool hasThreeColorAttachments() const noexcept { return hasThreeColorAttachments_; }
+  [[nodiscard]] bool hasVertexStorageBuffer() const noexcept { return hasVertexStorageBuffer_; }
 
  private:
   VkDevice device_;                  // non-owning; must outlive this object (caller-enforced)
@@ -60,6 +62,7 @@ class VulkanPipeline final : public atlantis::rhi::Pipeline {
   std::uint32_t sampledTextureFirstBinding_;
   std::uint32_t sampledTextureBindingCount_;
   bool hasThreeColorAttachments_;
+  bool hasVertexStorageBuffer_;
 };
 
 }  // namespace atlantis::vulkan_backend::detail

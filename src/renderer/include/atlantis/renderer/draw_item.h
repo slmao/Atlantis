@@ -23,6 +23,10 @@ struct DrawItem {
   rhi::Pipeline* localShadowPipeline = nullptr;
   std::uint32_t localShadowBinding = 0;
   bool omitEnvironmentSpecular = false;
+  // Spec 0249 / ADR 0290 D1: optional per-mesh GPU skin weights buffer (binding 2, 24 B/vert)
+  // and starting SkinMatrix3x4 index inside FrameRenderParams::skinning->jointPaletteBuffer.
+  const rhi::Buffer* skinBuffer = nullptr;
+  std::uint32_t skinJointPaletteOffset = 0;
 };
 
 }  // namespace atlantis::renderer

@@ -15,6 +15,10 @@ namespace {
       return atlantis::rhi::VertexAttributeFormat::Float2;
     case VertexAttributeType::Float4:
       return atlantis::rhi::VertexAttributeFormat::Float4;
+    case VertexAttributeType::Uint:
+      return atlantis::rhi::VertexAttributeFormat::Uint;
+    case VertexAttributeType::Uint4:
+      return atlantis::rhi::VertexAttributeFormat::Uint16x4;
   }
   return std::nullopt;
 }

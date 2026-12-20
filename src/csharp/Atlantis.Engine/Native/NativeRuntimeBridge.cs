@@ -24,6 +24,7 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
     private uint[] _uiIdxScratch = Array.Empty<uint>();
     private NativeUiBatchCommand[] _uiBatchScratch = Array.Empty<NativeUiBatchCommand>();
     private NativeHudCommand[] _hudScratch = Array.Empty<NativeHudCommand>();
+    private NativeAnimationPlayBatchItem[] _animPlayBatchScratch = Array.Empty<NativeAnimationPlayBatchItem>();
     private long _boundaryTicks;
     private long _boundaryCrossings;
 
@@ -330,6 +331,41 @@ internal sealed unsafe class NativeRuntimeBridge : IDisposable
         _boundaryCrossings++;
         if (rc != (int)NativeResult.Ok)
             throw new InvalidOperationException($"PlayAnimation({entity}, '{clipName}') failed ({(NativeResult)rc}): {LastError()}");
+    }
+
+    internal void PlayAnimationBatch(ReadOnlySpan<AnimationPlayCommand> commands)
+    {
+        if (commands.IsEmpty) return;
+        if (_animPlayBatchScratch.Length < commands.Length)
+            _animPlayBatchScratch = new NativeAnimationPlayBatchItem[commands.Length];
+
+        for (int i = 0; i < commands.Length; ++i)
+        {
+            ref readonly AnimationPlayCommand cmd = ref commands[i];
+            _animPlayBatchScratch[i] = new NativeAnimationPlayBatchItem
+            {
+                Entity = NativeGuid.FromEntity(cmd.Entity),
+                ClipIndex = cmd.ClipIndex,
+                StartTimeSeconds = cmd.StartTimeSeconds,
+                Speed = cmd.Speed,
+                BlendDurationSeconds = cmd.BlendDurationSeconds,
+                Loop = cmd.Loop ? (byte)1 : (byte)0,
+                RestartIfSameClip = cmd.RestartIfSameClip ? (byte)1 : (byte)0,
+                Reserved0 = 0,
+                Reserved1 = 0,
+            };
+        }
+
+        int rc;
+        fixed (NativeAnimationPlayBatchItem* ptr = _animPlayBatchScratch)
+        {
+            long t0 = Stopwatch.GetTimestamp();
+            rc = NativeMethods.atlantis_rt_play_animation_batch(_handle, ptr, (uint)commands.Length);
+            _boundaryTicks += Stopwatch.GetTimestamp() - t0;
+            _boundaryCrossings++;
+        }
+        if (rc != (int)NativeResult.Ok)
+            throw new InvalidOperationException($"PlayAnimationBatch(count={commands.Length}) failed ({(NativeResult)rc}): {LastError()}");
     }
 
     internal void StopAnimation(EntityGuid entity)

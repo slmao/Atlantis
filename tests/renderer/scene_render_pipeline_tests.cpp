@@ -340,3 +340,31 @@ TEST_CASE("Spec 0228 R1/R2: classifyDeferredAo includes Mask PbrDirectLit+Ibl on
   CHECK(draws.depthMode == atlantis::renderer::DeferredAoDepth::Filtered);
   CHECK(draws.depthCasters == std::vector<std::uint32_t>{0, 2});
 }
+
+TEST_CASE("SceneRenderPipeline::withSkinnedInstanceStream appends 80B binding 1 and 24B binding 2 layouts",
+          "[renderer][pipeline][skinning]") {
+  const atlantis::rhi::VertexInputLayout base{
+      60U,
+      {
+          {0U, 0U, atlantis::rhi::VertexAttributeFormat::Float3},
+          {1U, 24U, atlantis::rhi::VertexAttributeFormat::Float2},
+          {2U, 32U, atlantis::rhi::VertexAttributeFormat::Float3},
+          {3U, 44U, atlantis::rhi::VertexAttributeFormat::Float4},
+      }};
+  const auto skinned = SceneRenderPipeline::withSkinnedInstanceStream(base);
+  CHECK(skinned.strideBytes == 60U);
+  CHECK(skinned.attributes == base.attributes);
+  CHECK(skinned.instanceStrideBytes == sizeof(atlantis::renderer::SkinningInstanceRecord));
+  REQUIRE(skinned.instanceAttributes.size() == 5U);
+  CHECK(skinned.instanceAttributes[4].location == 8U);
+  CHECK(skinned.instanceAttributes[4].offsetBytes == 64U);
+  CHECK(skinned.instanceAttributes[4].format == atlantis::rhi::VertexAttributeFormat::Uint);
+  CHECK(skinned.secondaryVertexStrideBytes == 24U);
+  REQUIRE(skinned.secondaryVertexAttributes.size() == 2U);
+  CHECK(skinned.secondaryVertexAttributes[0].location == 9U);
+  CHECK(skinned.secondaryVertexAttributes[0].offsetBytes == 0U);
+  CHECK(skinned.secondaryVertexAttributes[0].format == atlantis::rhi::VertexAttributeFormat::Uint16x4);
+  CHECK(skinned.secondaryVertexAttributes[1].location == 10U);
+  CHECK(skinned.secondaryVertexAttributes[1].offsetBytes == 8U);
+  CHECK(skinned.secondaryVertexAttributes[1].format == atlantis::rhi::VertexAttributeFormat::Float4);
+}

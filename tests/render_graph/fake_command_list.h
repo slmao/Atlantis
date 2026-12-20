@@ -477,6 +477,16 @@ class FakeCommandList final : public atlantis::rhi::CommandList {
     events.push_back(EventKind::BindInstanceBuffer);
   }
 
+  void bindSecondaryVertexBuffer(atlantis::rhi::Buffer& buffer) override {
+    boundSecondaryVertexBuffers.push_back(&buffer);
+    events.push_back(EventKind::BindSecondaryVertexBuffer);
+  }
+
+  void bindStorageBuffer(atlantis::rhi::Buffer& buffer) override {
+    boundStorageBuffers.push_back(&buffer);
+    events.push_back(EventKind::BindStorageBuffer);
+  }
+
   void drawIndexedInstanced(std::uint32_t indexCount, std::uint32_t instanceCount, std::uint32_t firstIndex,
                             std::int32_t vertexOffset, std::uint32_t firstInstance) override {
     instancedDraws.push_back(RecordedInstancedDraw{indexCount, instanceCount, firstIndex, vertexOffset, firstInstance});
@@ -536,8 +546,10 @@ class FakeCommandList final : public atlantis::rhi::CommandList {
     BindRenderTargetTexture,  // Plan 0056 P4
     SetScissor,               // Plan 0056 P4
     DrawIndexedRange,         // Plan 0056 P4
-    BindInstanceBuffer,       // Spec 0247
-    DrawIndexedInstanced,     // Spec 0247
+    BindInstanceBuffer,         // Spec 0247
+    BindSecondaryVertexBuffer,  // Spec 0249
+    BindStorageBuffer,          // Spec 0249
+    DrawIndexedInstanced,       // Spec 0247
   };
 
   std::vector<RecordedTransition> transitions;
@@ -552,6 +564,8 @@ class FakeCommandList final : public atlantis::rhi::CommandList {
   std::vector<const atlantis::rhi::Pipeline*> boundPipelines;
   std::vector<const atlantis::rhi::Buffer*> boundVertexBuffers;
   std::vector<const atlantis::rhi::Buffer*> boundInstanceBuffers;
+  std::vector<const atlantis::rhi::Buffer*> boundSecondaryVertexBuffers;
+  std::vector<const atlantis::rhi::Buffer*> boundStorageBuffers;
   std::vector<const atlantis::rhi::Buffer*> boundIndexBuffers;
   std::vector<const atlantis::rhi::Buffer*> boundUniformBuffers;
   std::vector<RecordedBindTexture> boundTextures;

@@ -1075,6 +1075,7 @@ FrameEndStates SceneRenderPipeline::recordLiveView(SceneRenderView& view, const 
   const DeferredFrameInput* deferredInput =
       bindings.deferredOverride ? bindings.deferredOverride : (deferredBuilt ? &*deferredBuilt : nullptr);
   const std::optional<InstancingInput> instancing = prepareInstancing(view, prepared, bindings);
+  const std::optional<SkinningInput> skinning = prepareSkinning(view, prepared, bindings);
   return renderer_.drawFrame(commandList, FrameRenderParams{
       .colorTarget = colorTarget,
       .depthTarget = *view.depthTexture,
@@ -1113,6 +1114,7 @@ FrameEndStates SceneRenderPipeline::recordLiveView(SceneRenderView& view, const 
       .shadowFrustumClip = bindings.shadowFrustumClip,
       .directionalCascades = bindings.directionalCascades,
       .instancing = instancing ? &*instancing : nullptr,
+      .skinning = skinning ? &*skinning : nullptr,
   });
 }
 
@@ -1187,6 +1189,10 @@ bool SceneRenderPipeline::resetViewForSceneReload(SceneRenderView& view, bool ha
   view.instancedMainPipelinesByDrawItem.clear();
   view.instancedMaskShadowCasters.clear();
   view.instancedMaskShadowPipelinesByDrawItem.clear();
+  view.skinnedMaterialPipelines.clear();
+  view.skinnedMainPipelinesByDrawItem.clear();
+  view.skinnedMaskShadowCasters.clear();
+  view.skinnedMaskShadowPipelinesByDrawItem.clear();
   view.ambientOcclusion.retire();
   view.diffuseGi = {};
   view.diffuseGiDraws.clear();
@@ -1242,6 +1248,18 @@ void SceneRenderPipeline::shutdown() noexcept {
   instancedShadowCastClipVertSpirv_.clear();
   instancedShadowCastMaskVertSpirv_.clear();
   instancedVertLoadAttempted_ = {};
+  skinnedShadowCastPipeline_.reset();
+  skinnedCascadeOpaquePipeline_.reset();
+  skinnedShadowCastAttempted_ = false;
+  skinnedCascadeOpaqueAttempted_ = false;
+  skinnedMinimalMeshVertSpirv_.clear();
+  skinnedUnlitTexturedVertSpirv_.clear();
+  skinnedLitPbrVertSpirv_.clear();
+  skinnedLitPbrNormalMapVertSpirv_.clear();
+  skinnedShadowCastVertSpirv_.clear();
+  skinnedShadowCastClipVertSpirv_.clear();
+  skinnedShadowCastMaskVertSpirv_.clear();
+  skinnedVertLoadAttempted_ = {};
   shadowMapSampler_.reset();
   shadowMap_.reset();
   skyPipeline_.reset();

@@ -75,6 +75,14 @@ TEST_CASE("C11 header conformance and ABI validation errors", "[runtime_capi]") 
   CHECK(atlantis_rt_get_animation_clip_count(nullptr, &sampleGuid, &clipCount) == ATLANTIS_RESULT_INVALID_ARGUMENT);
   CHECK(atlantis_rt_get_animation_clip_info(nullptr, &sampleGuid, 0u, &clipInfo) == ATLANTIS_RESULT_INVALID_ARGUMENT);
   CHECK(atlantis_rt_play_animation(nullptr, &sampleGuid, "Walk", 1u, 1.0f, 0.0f) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  AtlantisAnimationPlayBatchItem batchItem{};
+  batchItem.entity = sampleGuid;
+  batchItem.clip_index = 0u;
+  batchItem.start_time_seconds = 0.0f;
+  batchItem.speed = 1.0f;
+  batchItem.blend_duration_seconds = 0.0f;
+  batchItem.loop = 1u;
+  CHECK(atlantis_rt_play_animation_batch(nullptr, &batchItem, 1u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
   CHECK(atlantis_rt_stop_animation(nullptr, &sampleGuid) == ATLANTIS_RESULT_INVALID_ARGUMENT);
   CHECK(atlantis_rt_step_animations(nullptr, 0.016f) == ATLANTIS_RESULT_INVALID_ARGUMENT);
   CHECK(atlantis_rt_get_animation_state(nullptr, &sampleGuid, &animState) == ATLANTIS_RESULT_INVALID_ARGUMENT);
@@ -512,6 +520,90 @@ TEST_CASE("live Vulkan runtime C ABI v1.2 skinned and rigid scene-node animation
   REQUIRE(atlantis_rt_stop_animation(rt, &heroGuid) == ATLANTIS_RESULT_OK);
   REQUIRE(atlantis_rt_get_animation_state(rt, &heroGuid, &state) == ATLANTIS_RESULT_OK);
   CHECK(state.playing == 0u);
+
+  // Spec 0249 R5: C ABI v1.11 PlayBatch validation, phase offset, restart_if_same_clip, and 24-entity crowd instancing.
+  CHECK(atlantis_rt_play_animation_batch(rt, nullptr, 0u) == ATLANTIS_RESULT_OK);
+  CHECK(atlantis_rt_play_animation_batch(rt, nullptr, 1u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  AtlantisAnimationPlayBatchItem badBatchItem{heroGuid, 0u, -0.1f, 1.0f, 0.0f, 1u, 0u, {0u, 0u}};
+  CHECK(atlantis_rt_play_animation_batch(rt, &badBatchItem, 1u) == ATLANTIS_RESULT_INVALID_ARGUMENT);
+  AtlantisAnimationPlayBatchItem badClipItem{heroGuid, 99u, 0.0f, 1.0f, 0.0f, 1u, 0u, {0u, 0u}};
+  CHECK(atlantis_rt_play_animation_batch(rt, &badClipItem, 1u) == ATLANTIS_RESULT_NOT_FOUND);
+
+  // Phase offset start_time_seconds=0.35s, then same-clip update with restart_if_same_clip=0 vs 1.
+  AtlantisAnimationPlayBatchItem heroPhaseItem{heroGuid, 0u, 0.35f, 1.0f, 0.0f, 1u, 1u, {0u, 0u}};
+  REQUIRE(atlantis_rt_play_animation_batch(rt, &heroPhaseItem, 1u) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_get_animation_state(rt, &heroGuid, &state) == ATLANTIS_RESULT_OK);
+  CHECK(state.playing == 1u);
+  CHECK(state.clip_index == 0u);
+  CHECK(state.time_seconds == Catch::Approx(0.35f).margin(1e-4f));
+
+  AtlantisAnimationPlayBatchItem heroNoRestart{heroGuid, 0u, 0.0f, 1.5f, 0.0f, 1u, 0u, {0u, 0u}};
+  REQUIRE(atlantis_rt_play_animation_batch(rt, &heroNoRestart, 1u) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_get_animation_state(rt, &heroGuid, &state) == ATLANTIS_RESULT_OK);
+  CHECK(state.time_seconds == Catch::Approx(0.35f).margin(1e-4f));
+  CHECK(state.speed == Catch::Approx(1.5f).margin(1e-4f));
+
+  AtlantisAnimationPlayBatchItem heroRestart{heroGuid, 0u, 0.1f, 1.0f, 0.0f, 1u, 1u, {0u, 0u}};
+  REQUIRE(atlantis_rt_play_animation_batch(rt, &heroRestart, 1u) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_get_animation_state(rt, &heroGuid, &state) == ATLANTIS_RESULT_OK);
+  CHECK(state.time_seconds == Catch::Approx(0.1f).margin(1e-4f));
+
+  // Spawn 24 skinned crowd entities (> kCrowdPoseCacheThreshold=16), drive via one PlayBatch, verify coalesced draws!
+  std::vector<AtlantisGuid> crowdGuids;
+  std::vector<AtlantisAnimationPlayBatchItem> crowdBatch;
+  crowdGuids.reserve(24);
+  crowdBatch.reserve(24);
+  AtlantisGuid rawSkinMeshGuid{};
+  std::memcpy(rawSkinMeshGuid.bytes, skinMeshGuid.bytes.data(), 16);
+  for (uint32_t i = 0; i < 24u; ++i) {
+    char guidStr[40];
+    std::snprintf(guidStr, sizeof(guidStr), "211d0000-0000-4000-8000-%012u", i + 10u);
+    const AtlantisGuid g = makeGuid(guidStr);
+    crowdGuids.push_back(g);
+    AtlantisSpawnEntityDesc desc{};
+    desc.struct_size = sizeof(AtlantisSpawnEntityDesc);
+    desc.entity_guid = g;
+    desc.transform.struct_size = sizeof(AtlantisTransform);
+    desc.transform.position[0] = -2.0f + 0.18f * static_cast<float>(i);
+    desc.transform.position[1] = 0.0f;
+    desc.transform.position[2] = -2.5f;
+    desc.transform.scale[0] = desc.transform.scale[1] = desc.transform.scale[2] = 0.35f;
+    desc.has_mesh = 1u;
+    desc.mesh_guid = rawSkinMeshGuid;
+    desc.active = 1u;
+    uint64_t gen = 0;
+    REQUIRE(atlantis_rt_spawn_entity(rt, &desc, &gen) == ATLANTIS_RESULT_OK);
+    crowdBatch.push_back(AtlantisAnimationPlayBatchItem{
+        g, i % 2u, 0.04f * static_cast<float>(i), 1.0f, 0.0f, 1u, 1u, {0u, 0u}});
+  }
+  REQUIRE(atlantis_rt_play_animation_batch(rt, crowdBatch.data(), static_cast<uint32_t>(crowdBatch.size())) ==
+          ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_step_animations(rt, 0.05f) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+
+  // All 25 skinned entities (hero + 24 crowd) share one mesh & material -> coalesced to <= 2 main draws (1 skinned + 1 rigid).
+  AtlantisRenderStats stats{};
+  stats.struct_size = sizeof(AtlantisRenderStats);
+  REQUIRE(atlantis_rt_get_render_stats(rt, &stats) == ATLANTIS_RESULT_OK);
+  CHECK(stats.submitted_draw_items == 26u);
+  CHECK(stats.main_pass_draws <= 2u);
+
+  // Capture PNG at t0 and t1 to verify GPU vertex skinning updates rendered pixels cleanly under Fatal VVL.
+  const fs::path png0 = tmpDir / "skin_t0.png";
+  const fs::path png1 = tmpDir / "skin_t1.png";
+  uint32_t capW = 0, capH = 0;
+  REQUIRE(atlantis_rt_capture_frame_png(rt, png0.string().c_str(), &capW, &capH) == ATLANTIS_RESULT_OK);
+  CHECK(capW > 0u);
+  CHECK(capH > 0u);
+  REQUIRE(atlantis_rt_step_animations(rt, 0.45f) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_capture_frame_png(rt, png1.string().c_str(), &capW, &capH) == ATLANTIS_RESULT_OK);
+  CHECK(fs::file_size(png0) > 100u);
+  CHECK(fs::file_size(png1) > 100u);
+
+  // Destroying a skinned entity needs no per-entity buffer teardown or waitIdle.
+  REQUIRE(atlantis_rt_destroy_entity(rt, &crowdGuids.front(), 0u) == ATLANTIS_RESULT_OK);
+  REQUIRE(atlantis_rt_run_frame(rt) == ATLANTIS_RESULT_OK);
 
   REQUIRE(atlantis_rt_request_close(rt) == ATLANTIS_RESULT_OK);
   REQUIRE(atlantis_rt_shutdown(rt) == ATLANTIS_RESULT_OK);

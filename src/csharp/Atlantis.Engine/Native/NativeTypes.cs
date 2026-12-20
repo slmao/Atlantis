@@ -140,6 +140,21 @@ internal struct NativeAnimationState
     public float Speed;
 }
 
+// Blittable 36-byte match for AtlantisAnimationPlayBatchItem (C ABI v1.11, Spec 0249 R5).
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeAnimationPlayBatchItem
+{
+    public NativeGuid Entity;
+    public uint ClipIndex;
+    public float StartTimeSeconds;
+    public float Speed;
+    public float BlendDurationSeconds;
+    public byte Loop;
+    public byte RestartIfSameClip;
+    public byte Reserved0;
+    public byte Reserved1;
+}
+
 [StructLayout(LayoutKind.Sequential)]
 internal unsafe struct NativeHudCommand
 {

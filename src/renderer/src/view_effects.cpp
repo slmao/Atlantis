@@ -1204,6 +1204,24 @@ rhi::VertexInputLayout SceneRenderPipeline::withInstanceStream(const rhi::Vertex
   return layout;
 }
 
+rhi::VertexInputLayout SceneRenderPipeline::withSkinnedInstanceStream(const rhi::VertexInputLayout& base) {
+  rhi::VertexInputLayout layout = base;
+  layout.instanceStrideBytes = sizeof(SkinningInstanceRecord);
+  layout.instanceAttributes = {
+      {.location = 4, .offsetBytes = 0, .format = rhi::VertexAttributeFormat::Float4},
+      {.location = 5, .offsetBytes = 16, .format = rhi::VertexAttributeFormat::Float4},
+      {.location = 6, .offsetBytes = 32, .format = rhi::VertexAttributeFormat::Float4},
+      {.location = 7, .offsetBytes = 48, .format = rhi::VertexAttributeFormat::Float4},
+      {.location = 8, .offsetBytes = 64, .format = rhi::VertexAttributeFormat::Uint},
+  };
+  layout.secondaryVertexStrideBytes = 24U;
+  layout.secondaryVertexAttributes = {
+      {.location = 9, .offsetBytes = 0, .format = rhi::VertexAttributeFormat::Uint16x4},
+      {.location = 10, .offsetBytes = 8, .format = rhi::VertexAttributeFormat::Float4},
+  };
+  return layout;
+}
+
 const std::vector<std::uint32_t>* SceneRenderPipeline::loadInstancedVertexSpirv(std::string_view shaderId,
                                                                                 std::vector<std::uint32_t>& cache,
                                                                                 bool& attempted) {
@@ -1220,7 +1238,8 @@ const std::vector<std::uint32_t>* SceneRenderPipeline::loadInstancedVertexSpirv(
 
 std::unique_ptr<rhi::Pipeline> SceneRenderPipeline::buildInstancedMaterialPipeline(const Material& material,
                                                                                    InstancedPassVariant variant,
-                                                                                   bool omitEnvironmentSpecular) {
+                                                                                   bool omitEnvironmentSpecular,
+                                                                                   bool skinned) {
   if (material.alphaMode() == MaterialAlphaMode::Blend) return {};
   using Layout = MaterialPushConstantLayout;
   using Words = std::vector<std::uint32_t>;
@@ -1230,22 +1249,28 @@ std::unique_ptr<rhi::Pipeline> SceneRenderPipeline::buildInstancedMaterialPipeli
   const bool occlusion = material.occlusionMap() != nullptr;
   const bool needsTangent = normal || material.pushConstantLayout() == Layout::PbrAnisotropic;
 
-  // Select instanced vertex SPIR-V + matching per-vertex layout.
+  // Select instanced or GPU-skinned vertex SPIR-V + matching per-vertex layout.
   const Words* vertex = nullptr;
   const rhi::VertexInputLayout* baseLayout = nullptr;
   switch (material.pushConstantLayout()) {
     case Layout::ObjectToWorldOnly:
       if (material.isLitTextured()) {
-        vertex = loadInstancedVertexSpirv("instanced/lit_pbr", instancedLitPbrVertSpirv_,
-                                          instancedVertLoadAttempted_[2]);
+        vertex = skinned ? loadInstancedVertexSpirv("skinned/lit_pbr", skinnedLitPbrVertSpirv_,
+                                                    skinnedVertLoadAttempted_[2])
+                         : loadInstancedVertexSpirv("instanced/lit_pbr", instancedLitPbrVertSpirv_,
+                                                    instancedVertLoadAttempted_[2]);
         baseLayout = &shaders_.litTextured.layout;
       } else if (material.sampledTexture()) {
-        vertex = loadInstancedVertexSpirv("instanced/unlit_textured", instancedUnlitTexturedVertSpirv_,
-                                          instancedVertLoadAttempted_[1]);
+        vertex = skinned ? loadInstancedVertexSpirv("skinned/unlit_textured", skinnedUnlitTexturedVertSpirv_,
+                                                    skinnedVertLoadAttempted_[1])
+                         : loadInstancedVertexSpirv("instanced/unlit_textured", instancedUnlitTexturedVertSpirv_,
+                                                    instancedVertLoadAttempted_[1]);
         baseLayout = &shaders_.unlitTextured.layout;
       } else {
-        vertex = loadInstancedVertexSpirv("instanced/minimal_mesh", instancedMinimalMeshVertSpirv_,
-                                          instancedVertLoadAttempted_[0]);
+        vertex = skinned ? loadInstancedVertexSpirv("skinned/minimal_mesh", skinnedMinimalMeshVertSpirv_,
+                                                    skinnedVertLoadAttempted_[0])
+                         : loadInstancedVertexSpirv("instanced/minimal_mesh", instancedMinimalMeshVertSpirv_,
+                                                    instancedVertLoadAttempted_[0]);
         baseLayout = &shaders_.minimalMesh.layout;
       }
       break;
@@ -1254,12 +1279,16 @@ std::unique_ptr<rhi::Pipeline> SceneRenderPipeline::buildInstancedMaterialPipeli
     case Layout::PbrSheen:
     case Layout::PbrAnisotropic:
       if (needsTangent) {
-        vertex = loadInstancedVertexSpirv("instanced/lit_pbr_normal_map", instancedLitPbrNormalMapVertSpirv_,
-                                          instancedVertLoadAttempted_[3]);
+        vertex = skinned ? loadInstancedVertexSpirv("skinned/lit_pbr_normal_map", skinnedLitPbrNormalMapVertSpirv_,
+                                                    skinnedVertLoadAttempted_[3])
+                         : loadInstancedVertexSpirv("instanced/lit_pbr_normal_map", instancedLitPbrNormalMapVertSpirv_,
+                                                    instancedVertLoadAttempted_[3]);
         baseLayout = ibl ? &shaders_.pbrIblNormalMap.layout : &shaders_.pbrDirectLitNormalMap.layout;
       } else {
-        vertex = loadInstancedVertexSpirv("instanced/lit_pbr", instancedLitPbrVertSpirv_,
-                                          instancedVertLoadAttempted_[2]);
+        vertex = skinned ? loadInstancedVertexSpirv("skinned/lit_pbr", skinnedLitPbrVertSpirv_,
+                                                    skinnedVertLoadAttempted_[2])
+                         : loadInstancedVertexSpirv("instanced/lit_pbr", instancedLitPbrVertSpirv_,
+                                                    instancedVertLoadAttempted_[2]);
         baseLayout = ibl ? &shaders_.pbrIbl.layout : &shaders_.pbrDirectLit.layout;
       }
       break;
@@ -1382,7 +1411,7 @@ std::unique_ptr<rhi::Pipeline> SceneRenderPipeline::buildInstancedMaterialPipeli
   auto created = device_->createPipeline({
       .vertexShader = {vertex->data(), vertex->size()},
       .fragmentShader = {fragment->data(), fragment->size()},
-      .vertexInputLayout = withInstanceStream(*baseLayout),
+      .vertexInputLayout = skinned ? withSkinnedInstanceStream(*baseLayout) : withInstanceStream(*baseLayout),
       .colorFormat = rhi::HdrFormat::Rgba16Float,
       .depthFormat = rhi::DepthFormat::D32Sfloat,
       .pushConstantSizeBytes = pushBytes,
@@ -1392,7 +1421,8 @@ std::unique_ptr<rhi::Pipeline> SceneRenderPipeline::buildInstancedMaterialPipeli
       .cullMode = rhi::CullMode::None,
       .colorAttachmentLayout = colorLayout,
       .fragmentSpecializationConstants = fragSpec,
-      .debugName = ATL_DEBUG_NAME("pipeline:instanced:material"),
+      .hasVertexStorageBuffer = skinned,
+      .debugName = skinned ? ATL_DEBUG_NAME("pipeline:skinned:material") : ATL_DEBUG_NAME("pipeline:instanced:material"),
   });
   return created.isOk() ? std::move(created.value()) : nullptr;
 }
@@ -1449,12 +1479,15 @@ rhi::Pipeline* SceneRenderPipeline::ensureInstancedCascadeOpaquePipeline() {
 }
 
 rhi::Pipeline* SceneRenderPipeline::ensureInstancedMaskShadowPipeline(MaskShadowCasterCache& cache,
-                                                                      const Material& material) {
+                                                                      const Material& material, bool skinned) {
   if (!material.sampledTexture() || !material.sampler()) return nullptr;
   const MaskShadowCasterKey key{material.sampledTexture(), material.sampler()};
   if (const auto it = cache.find(key); it != cache.end()) return it->second.get();
-  const auto* vert = loadInstancedVertexSpirv("instanced/shadow_cast_mask", instancedShadowCastMaskVertSpirv_,
-                                              instancedVertLoadAttempted_[6]);
+  const auto* vert = skinned
+                         ? loadInstancedVertexSpirv("skinned/shadow_cast_mask", skinnedShadowCastMaskVertSpirv_,
+                                                    skinnedVertLoadAttempted_[6])
+                         : loadInstancedVertexSpirv("instanced/shadow_cast_mask", instancedShadowCastMaskVertSpirv_,
+                                                    instancedVertLoadAttempted_[6]);
   if (!vert || shaders_.unlitTextured.layout.attributes.empty()) return nullptr;
   if (maskShadowFragmentSpirv_.empty()) {
     const auto* artifact = shaders_.findArtifact("shadow_cast/mask");
@@ -1466,7 +1499,8 @@ rhi::Pipeline* SceneRenderPipeline::ensureInstancedMaskShadowPipeline(MaskShadow
   auto created = device_->createPipeline({
       .vertexShader = {vert->data(), vert->size()},
       .fragmentShader = {maskShadowFragmentSpirv_.data(), maskShadowFragmentSpirv_.size()},
-      .vertexInputLayout = withInstanceStream(shaders_.unlitTextured.layout),
+      .vertexInputLayout = skinned ? withSkinnedInstanceStream(shaders_.unlitTextured.layout)
+                                   : withInstanceStream(shaders_.unlitTextured.layout),
       .depthFormat = rhi::DepthFormat::D32Sfloat,
       .pushConstantSizeBytes = 80,
       .sampledTextureBindingCount = 1,
@@ -1475,10 +1509,65 @@ rhi::Pipeline* SceneRenderPipeline::ensureInstancedMaskShadowPipeline(MaskShadow
       .depthWriteEnabled = true,
       .hasColorAttachment = false,
       .cullMode = rhi::CullMode::None,
-      .debugName = ATL_DEBUG_NAME("pipeline:instanced:shadow_cast_mask"),
+      .hasVertexStorageBuffer = skinned,
+      .debugName = skinned ? ATL_DEBUG_NAME("pipeline:skinned:shadow_cast_mask")
+                           : ATL_DEBUG_NAME("pipeline:instanced:shadow_cast_mask"),
   });
   if (created.isErr()) return nullptr;
   return cache.emplace(key, std::move(created.value())).first->second.get();
+}
+
+rhi::Pipeline* SceneRenderPipeline::ensureSkinnedShadowCastPipeline() {
+  if (skinnedShadowCastPipeline_) return skinnedShadowCastPipeline_.get();
+  if (skinnedShadowCastAttempted_) return nullptr;
+  skinnedShadowCastAttempted_ = true;
+  if (shaders_.shadowCast.layout.attributes.empty() || shaders_.shadowCast.fragmentSpirv.empty()) return nullptr;
+  const auto* vert = loadInstancedVertexSpirv("skinned/shadow_cast", skinnedShadowCastVertSpirv_,
+                                              skinnedVertLoadAttempted_[4]);
+  if (!vert) return nullptr;
+  auto created = device_->createPipeline({
+      .vertexShader = {vert->data(), vert->size()},
+      .fragmentShader = {shaders_.shadowCast.fragmentSpirv.data(), shaders_.shadowCast.fragmentSpirv.size()},
+      .vertexInputLayout = withSkinnedInstanceStream(shaders_.shadowCast.layout),
+      .depthFormat = rhi::DepthFormat::D32Sfloat,
+      .pushConstantSizeBytes = 0,
+      .hasCameraUniformBinding = true,
+      .hasDepthAttachment = true,
+      .depthWriteEnabled = true,
+      .hasColorAttachment = false,
+      .hasVertexStorageBuffer = true,
+      .debugName = ATL_DEBUG_NAME("pipeline:skinned:shadow_cast"),
+  });
+  if (created.isOk()) skinnedShadowCastPipeline_ = std::move(created.value());
+  return skinnedShadowCastPipeline_.get();
+}
+
+rhi::Pipeline* SceneRenderPipeline::ensureSkinnedCascadeOpaquePipeline() {
+  if (skinnedCascadeOpaquePipeline_) return skinnedCascadeOpaquePipeline_.get();
+  if (skinnedCascadeOpaqueAttempted_) return nullptr;
+  skinnedCascadeOpaqueAttempted_ = true;
+  if (shaders_.shadowCast.layout.attributes.empty()) return nullptr;
+  const auto* vert = loadInstancedVertexSpirv("skinned/shadow_cast_clip", skinnedShadowCastClipVertSpirv_,
+                                              skinnedVertLoadAttempted_[5]);
+  const auto* baseArtifact = shaders_.findArtifact("local_shadow/cast");
+  if (!vert || !baseArtifact) return nullptr;
+  const auto frag = readSpirvFile(baseArtifact->fragmentSpirv);
+  if (!frag || frag->empty()) return nullptr;
+  auto created = device_->createPipeline({
+      .vertexShader = {vert->data(), vert->size()},
+      .fragmentShader = {frag->data(), frag->size()},
+      .vertexInputLayout = withSkinnedInstanceStream(shaders_.shadowCast.layout),
+      .depthFormat = rhi::DepthFormat::D32Sfloat,
+      .pushConstantSizeBytes = sizeof(float) * 16,
+      .hasCameraUniformBinding = false,
+      .hasDepthAttachment = true,
+      .depthWriteEnabled = true,
+      .hasColorAttachment = false,
+      .hasVertexStorageBuffer = true,
+      .debugName = ATL_DEBUG_NAME("pipeline:skinned:shadow_cast_clip"),
+  });
+  if (created.isOk()) skinnedCascadeOpaquePipeline_ = std::move(created.value());
+  return skinnedCascadeOpaquePipeline_.get();
 }
 
 std::optional<InstancingInput> SceneRenderPipeline::prepareInstancing(SceneRenderView& view,
@@ -1493,6 +1582,7 @@ std::optional<InstancingInput> SceneRenderPipeline::prepareInstancing(SceneRende
   const bool hasCascades = bindings.directionalCascades != nullptr;
 
   const auto variantForMain = [&](std::size_t i, const DrawItem& item) -> std::optional<InstancedPassVariant> {
+    if (item.skinBuffer != nullptr) return std::nullopt;
     if (item.material->alphaMode() == MaterialAlphaMode::Blend) return std::nullopt;
     if (bindings.planar != nullptr && item.planarReceiver) return std::nullopt;
     if (deferredActive) {
@@ -1565,7 +1655,7 @@ std::optional<InstancingInput> SceneRenderPipeline::prepareInstancing(SceneRende
     FlatBatchCounter counter(view.instancingCountScratch, view.instancingCountStamp, shadowItems.size());
     if (!hasCascades) {
       for (const auto& item : shadowItems) {
-        if (item.material->alphaMode() == MaterialAlphaMode::Blend) continue;
+        if (item.skinBuffer != nullptr || item.material->alphaMode() == MaterialAlphaMode::Blend) continue;
         const auto count = counter.increment(makeBatchKey(reinterpret_cast<std::uintptr_t>(item.mesh), 0, 1ULL));
         if (count == 2) {
           neededShadowSlots += 2;
@@ -1580,7 +1670,7 @@ std::optional<InstancingInput> SceneRenderPipeline::prepareInstancing(SceneRende
       std::uint32_t perCascadeSlots = 0;
       for (std::size_t i = 0; i < shadowItems.size(); ++i) {
         const auto& item = shadowItems[i];
-        if (item.material->alphaMode() == MaterialAlphaMode::Blend) continue;
+        if (item.skinBuffer != nullptr || item.material->alphaMode() == MaterialAlphaMode::Blend) continue;
         const bool texturedMask =
             item.material->alphaMode() == MaterialAlphaMode::Mask &&
             i < cascades.maskPipelinesByDrawItem.size() && cascades.maskPipelinesByDrawItem[i] != nullptr &&
@@ -1612,6 +1702,7 @@ std::optional<InstancingInput> SceneRenderPipeline::prepareInstancing(SceneRende
         view.instancedMaskShadowPipelinesByDrawItem.assign(shadowItems.size(), nullptr);
         for (std::size_t i = 0; i < shadowItems.size(); ++i) {
           const auto& item = shadowItems[i];
+          if (item.skinBuffer != nullptr) continue;
           const bool texturedMask =
               item.material->alphaMode() == MaterialAlphaMode::Mask &&
               i < cascades.maskPipelinesByDrawItem.size() && cascades.maskPipelinesByDrawItem[i] != nullptr &&
@@ -1659,6 +1750,151 @@ std::optional<InstancingInput> SceneRenderPipeline::prepareInstancing(SceneRende
       .cascadeMaskPipelinesByDrawItem =
           anyRepeatedMaskShadow ? std::span<rhi::Pipeline* const>(view.instancedMaskShadowPipelinesByDrawItem)
                                 : std::span<rhi::Pipeline* const>{},
+  };
+}
+
+std::optional<SkinningInput> SceneRenderPipeline::prepareSkinning(SceneRenderView& view,
+                                                                  const PreparedLiveView& prepared,
+                                                                  const LiveViewRecordBindings& bindings) {
+  if (bindings.skinJointPaletteBuffer == nullptr) return std::nullopt;
+  const auto drawItems = bindings.drawItems;
+  const auto shadowItems = bindings.shadowCasterDrawItems;
+
+  const bool deferredActive = prepared.deferredActive || bindings.deferredOverride != nullptr;
+  const bool allowMainSkinning = !prepared.diffuseGi.has_value();
+  const bool hasCascades = bindings.directionalCascades != nullptr;
+
+  const auto variantForMain = [&](std::size_t i, const DrawItem& item) -> std::optional<InstancedPassVariant> {
+    if (item.skinBuffer == nullptr) return std::nullopt;
+    if (item.material->alphaMode() == MaterialAlphaMode::Blend) return std::nullopt;
+    if (bindings.planar != nullptr && item.planarReceiver) return std::nullopt;
+    if (deferredActive) {
+      if (item.material->pushConstantLayout() == MaterialPushConstantLayout::PbrDirectLit) {
+        return InstancedPassVariant::DeferredOpaqueRecords;
+      }
+      return (prepared.localShadow.has_value() && item.material->isLitTextured())
+                 ? InstancedPassVariant::DeferredPassthroughLocalShadow
+                 : InstancedPassVariant::DeferredPassthrough;
+    }
+    const bool hasAo = prepared.ambientOcclusion.has_value() &&
+                       i < prepared.ambientOcclusion->receivers.size() &&
+                       prepared.ambientOcclusion->receivers[i].pipeline != nullptr;
+    const bool hasLs = prepared.localShadow.has_value() && item.localShadowPipeline != nullptr;
+    if (hasAo) return hasLs ? InstancedPassVariant::ForwardAoLocalShadow : InstancedPassVariant::ForwardAo;
+    return hasLs ? InstancedPassVariant::ForwardLocalShadow : InstancedPassVariant::Forward;
+  };
+
+  std::uint32_t neededMainSlots = 0;
+  std::uint32_t neededShadowSlots = 0;
+  bool anySkinnedMain = false;
+  bool anyMainPipeline = false;
+  bool anySkinnedOpaqueShadow = false;
+  bool anySkinnedMaskShadow = false;
+  bool anyMaskPipeline = false;
+
+  if (allowMainSkinning) {
+    for (std::size_t i = 0; i < drawItems.size(); ++i) {
+      if (variantForMain(i, drawItems[i]).has_value()) {
+        ++neededMainSlots;
+        anySkinnedMain = true;
+      }
+    }
+    if (anySkinnedMain) {
+      view.skinnedMainPipelinesByDrawItem.assign(drawItems.size(), nullptr);
+      for (std::size_t i = 0; i < drawItems.size(); ++i) {
+        const auto& item = drawItems[i];
+        const auto variant = variantForMain(i, item);
+        if (!variant) continue;
+        const InstancedPipelineKey key{item.material, *variant, item.omitEnvironmentSpecular};
+        auto it = view.skinnedMaterialPipelines.find(key);
+        if (it == view.skinnedMaterialPipelines.end()) {
+          auto built = buildInstancedMaterialPipeline(*item.material, *variant, item.omitEnvironmentSpecular, true);
+          it = view.skinnedMaterialPipelines.emplace(key, std::move(built)).first;
+        }
+        view.skinnedMainPipelinesByDrawItem[i] = it->second.get();
+        if (it->second != nullptr) anyMainPipeline = true;
+      }
+    }
+  }
+
+  rhi::Pipeline* shadowCastPipeline = nullptr;
+  rhi::Pipeline* cascadeOpaquePipeline = nullptr;
+  if (!shadowItems.empty()) {
+    if (!hasCascades) {
+      for (const auto& item : shadowItems) {
+        if (item.skinBuffer == nullptr || item.material->alphaMode() == MaterialAlphaMode::Blend) continue;
+        ++neededShadowSlots;
+        anySkinnedOpaqueShadow = true;
+      }
+      if (anySkinnedOpaqueShadow) shadowCastPipeline = ensureSkinnedShadowCastPipeline();
+    } else {
+      const auto& cascades = *bindings.directionalCascades;
+      std::uint32_t perCascadeSlots = 0;
+      for (std::size_t i = 0; i < shadowItems.size(); ++i) {
+        const auto& item = shadowItems[i];
+        if (item.skinBuffer == nullptr || item.material->alphaMode() == MaterialAlphaMode::Blend) continue;
+        const bool texturedMask =
+            item.material->alphaMode() == MaterialAlphaMode::Mask &&
+            i < cascades.maskPipelinesByDrawItem.size() && cascades.maskPipelinesByDrawItem[i] != nullptr &&
+            item.material->sampledTexture() != nullptr && item.material->sampler() != nullptr;
+        ++perCascadeSlots;
+        if (texturedMask) {
+          anySkinnedMaskShadow = true;
+        } else {
+          anySkinnedOpaqueShadow = true;
+        }
+      }
+      neededShadowSlots = perCascadeSlots * 4U;
+      if (anySkinnedOpaqueShadow) cascadeOpaquePipeline = ensureSkinnedCascadeOpaquePipeline();
+      if (anySkinnedMaskShadow) {
+        view.skinnedMaskShadowPipelinesByDrawItem.assign(shadowItems.size(), nullptr);
+        for (std::size_t i = 0; i < shadowItems.size(); ++i) {
+          const auto& item = shadowItems[i];
+          if (item.skinBuffer == nullptr) continue;
+          const bool texturedMask =
+              item.material->alphaMode() == MaterialAlphaMode::Mask &&
+              i < cascades.maskPipelinesByDrawItem.size() && cascades.maskPipelinesByDrawItem[i] != nullptr &&
+              item.material->sampledTexture() != nullptr && item.material->sampler() != nullptr;
+          if (!texturedMask) continue;
+          view.skinnedMaskShadowPipelinesByDrawItem[i] =
+              ensureInstancedMaskShadowPipeline(view.skinnedMaskShadowCasters, *item.material, true);
+          if (view.skinnedMaskShadowPipelinesByDrawItem[i] != nullptr) anyMaskPipeline = true;
+        }
+      }
+    }
+  }
+
+  const bool hasAnyPipeline =
+      anyMainPipeline || shadowCastPipeline != nullptr || cascadeOpaquePipeline != nullptr || anyMaskPipeline;
+  const std::uint32_t totalNeeded =
+      (anyMainPipeline ? neededMainSlots : 0U) +
+      ((shadowCastPipeline != nullptr || cascadeOpaquePipeline != nullptr || anyMaskPipeline) ? neededShadowSlots : 0U);
+  if (!hasAnyPipeline || totalNeeded == 0) return std::nullopt;
+
+  if (!view.skinnedInstanceBuffer || view.skinnedInstanceCapacity < totalNeeded) {
+    std::uint32_t newCap = view.skinnedInstanceCapacity > 0 ? view.skinnedInstanceCapacity : 1024U;
+    while (newCap < totalNeeded) newCap *= 2U;
+    auto created = device_->createBuffer({
+        .purpose = rhi::BufferPurpose::Vertex,
+        .sizeBytes = static_cast<std::size_t>(newCap) * sizeof(SkinningInstanceRecord),
+        .debugName = ATL_DEBUG_NAME("skinned_instance_transforms"),
+    });
+    if (created.isErr()) return std::nullopt;
+    view.skinnedInstanceBuffer = std::move(created.value());
+    view.skinnedInstanceCapacity = newCap;
+  }
+
+  return SkinningInput{
+      .instanceBuffer = view.skinnedInstanceBuffer.get(),
+      .maxInstances = view.skinnedInstanceCapacity,
+      .jointPaletteBuffer = bindings.skinJointPaletteBuffer,
+      .mainPipelinesByDrawItem = anySkinnedMain ? std::span<rhi::Pipeline* const>(view.skinnedMainPipelinesByDrawItem)
+                                                : std::span<rhi::Pipeline* const>{},
+      .shadowCastPipeline = shadowCastPipeline,
+      .cascadeOpaquePipeline = cascadeOpaquePipeline,
+      .cascadeMaskPipelinesByDrawItem =
+          anySkinnedMaskShadow ? std::span<rhi::Pipeline* const>(view.skinnedMaskShadowPipelinesByDrawItem)
+                               : std::span<rhi::Pipeline* const>{},
   };
 }
 

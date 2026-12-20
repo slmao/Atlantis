@@ -696,3 +696,82 @@ TEST_CASE("drawFrame(): hardware instancing coalesces contiguous >=2 runs, prese
     }
   }
 }
+
+TEST_CASE("drawFrame(): GPU skeletal skinning coalesces single-hero and crowd runs with 80B records and separates static items",
+          "[renderer][skinning]") {
+  const Mesh sharedMesh = fakeMesh();
+  const Material opaqueMat = fakePbrMaterial(MaterialAlphaMode::Opaque);
+  FakeBuffer skinBufA(atlantis::rhi::BufferPurpose::Vertex, 24U * 4U);
+  FakeBuffer skinBufB(atlantis::rhi::BufferPurpose::Vertex, 24U * 4U);
+  FakeBuffer skinInstBuf(atlantis::rhi::BufferPurpose::Vertex, sizeof(atlantis::renderer::SkinningInstanceRecord) * 32U);
+  FakeBuffer jointPalette(atlantis::rhi::BufferPurpose::Storage, 48U * 64U);
+  FakePipeline skinMainPipe;
+  FakePipeline skinShadowPipe;
+
+  // Mix 3 skinned crowd entities (skinBufA, different jointBase offsets), 1 single skinned hero (skinBufB),
+  // and 1 static entity sharing the exact same Mesh* + Material*!
+  const std::vector<DrawItem> drawItems{
+      {.mesh = &sharedMesh, .material = &opaqueMat, .objectToWorld = translation(1, 0, -5), .skinBuffer = &skinBufA, .skinJointPaletteOffset = 13U},
+      {.mesh = &sharedMesh, .material = &opaqueMat, .objectToWorld = translation(2, 0, -5), .skinBuffer = nullptr, .skinJointPaletteOffset = 0U},
+      {.mesh = &sharedMesh, .material = &opaqueMat, .objectToWorld = translation(3, 0, -5), .skinBuffer = &skinBufA, .skinJointPaletteOffset = 26U},
+      {.mesh = &sharedMesh, .material = &opaqueMat, .objectToWorld = translation(4, 0, -5), .skinBuffer = &skinBufB, .skinJointPaletteOffset = 39U},
+      {.mesh = &sharedMesh, .material = &opaqueMat, .objectToWorld = translation(5, 0, -5), .skinBuffer = &skinBufA, .skinJointPaletteOffset = 52U},
+  };
+  const std::vector<atlantis::rhi::Pipeline*> skinMainPipes{
+      &skinMainPipe, nullptr, &skinMainPipe, &skinMainPipe, &skinMainPipe};
+  const atlantis::renderer::SkinningInput skinning{
+      .instanceBuffer = &skinInstBuf,
+      .maxInstances = 32U,
+      .jointPaletteBuffer = &jointPalette,
+      .mainPipelinesByDrawItem = skinMainPipes,
+      .shadowCastPipeline = &skinShadowPipe,
+  };
+
+  FakeCommandList cmd;
+  FrameResources resources;
+  Renderer renderer;
+  const auto end = renderer.drawFrame(cmd, atlantis::renderer::FrameRenderParams{
+      .colorTarget = resources.colorTarget,
+      .depthTarget = resources.depthTarget,
+      .cameraUniformBuffer = resources.cameraBuffer,
+      .drawItems = drawItems,
+      .finalColorState = atlantis::rhi::ResourceState::PresentSource,
+      .hdrColorTarget = resources.hdrColorTarget,
+      .fullscreenTriangleVertexBuffer = resources.fullscreenVertexBuffer,
+      .fullscreenTriangleIndexBuffer = resources.fullscreenIndexBuffer,
+      .outputTransformPipeline = resources.outputTransformPipeline,
+      .outputTransformSampler = resources.outputTransformSampler,
+      .shadowMap = resources.shadowMap,
+      .shadowMapSampler = resources.shadowMapSampler,
+      .shadowCastPipeline = resources.shadowCastPipeline,
+      .shadowLightSpaceBuffer = resources.shadowLightSpaceBuffer,
+      .shadowCasterDrawItems = drawItems,
+      .cameraWorldPosition = kCameraAtOrigin,
+      .skinning = &skinning,
+  });
+
+  // Each pass: 3x skinBufA (1 instanced draw) + 1x static (1 push-constant draw) + 1x skinBufB hero (1 instanced draw) = 3 draws.
+  CHECK(end.stats.primaryDrawn == 5U);
+  CHECK(end.stats.mainPassDrawCalls == 3U);
+  CHECK(end.stats.shadowCasterDrawn == 5U);
+  CHECK(end.stats.shadowPassDrawCalls == 3U);
+  REQUIRE(cmd.instancedDraws.size() == 4U);  // 2 shadow (3, 1) + 2 main (3, 1)
+  CHECK(cmd.instancedDraws[0].instanceCount == 3U);
+  CHECK(cmd.instancedDraws[1].instanceCount == 1U);
+  CHECK(cmd.instancedDraws[2].instanceCount == 3U);
+  CHECK(cmd.instancedDraws[3].instanceCount == 1U);
+  CHECK(cmd.boundSecondaryVertexBuffers.size() == 4U);
+  CHECK(cmd.boundStorageBuffers.size() >= 3U);
+
+  const auto* recs = static_cast<const atlantis::renderer::SkinningInstanceRecord*>(skinInstBuf.mappedData());
+  // First 3 shadow instances are the 3 skinBufA items with jointBase 13, 26, 52 and tx 1, 3, 5.
+  CHECK(recs[0].jointBase == 13U);
+  CHECK(recs[1].jointBase == 26U);
+  CHECK(recs[2].jointBase == 52U);
+  CHECK(recs[0].objectToWorld[12] == 1.0f);
+  CHECK(recs[1].objectToWorld[12] == 3.0f);
+  CHECK(recs[2].objectToWorld[12] == 5.0f);
+  // 4th shadow instance is the single skinBufB hero with jointBase 39 and tx 4.
+  CHECK(recs[3].jointBase == 39U);
+  CHECK(recs[3].objectToWorld[12] == 4.0f);
+}

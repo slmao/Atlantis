@@ -17,6 +17,8 @@ enum class VertexAttributeType {
   Float3,
   Float2,  // new (Spec 0016/D6) -- the interleaved Vertex layout's UV attribute
   Float4,  // new (Spec 0029/ADR-0073) -- the tangent attribute (xyz + handedness w)
+  Uint,    // new (Spec 0249/ADR 0290) -- scalar uint32 attribute (e.g., per-instance joint base)
+  Uint4,   // new (Spec 0249/ADR 0290) -- uint4 attribute (e.g., per-vertex skin joint indices)
 };
 
 enum class ShaderStage {
@@ -26,8 +28,9 @@ enum class ShaderStage {
 
 enum class DescriptorType {
   UniformBuffer,  // ADR-0030's narrow scope
-  Sampler,  // new (Spec 0016/D6) -- a combined image sampler, matching
-            // VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER's own shape
+  Sampler,        // new (Spec 0016/D6) -- a combined image sampler, matching
+                  // VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER's own shape
+  StorageBuffer,  // new (Spec 0249/ADR 0290) -- read-only StructuredBuffer (VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
 };
 
 // [JSON-verified against a real Slang reflection sample, per Spec 0008's
