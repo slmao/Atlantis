@@ -7,6 +7,7 @@
 #include <atlantis/renderer/temporal_reprojection.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <fstream>
 #include <string>
@@ -740,7 +741,8 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
       } else {
         view.temporal.sample = 0;
       }
-      out.temporal.emplace(temporalInput(view.temporal, out.beautyCamera));
+      out.temporal.emplace(
+          temporalInput(view.temporal, out.beautyCamera, std::exp2(input.effects.exposureCompensationEv)));
     }
   } else if (view.temporal.history[0] || view.temporal.unavailable) {
     view.temporal = {};
@@ -848,7 +850,8 @@ PreparedLiveView SceneRenderPipeline::prepareLiveView(SceneRenderView& view, con
     view.temporal.sample = 0;
     out.jitter = {};
     out.beautyCamera = input.camera;
-    out.temporal.emplace(temporalInput(view.temporal, out.beautyCamera));
+    out.temporal.emplace(
+          temporalInput(view.temporal, out.beautyCamera, std::exp2(input.effects.exposureCompensationEv)));
     const std::array offset{out.beautyCamera.projection[8], out.beautyCamera.projection[9]};
     if (out.ambientOcclusion) out.ambientOcclusion->constants.base.projectionOffset = offset;
     if (out.diffuseGi) out.diffuseGi->constants.projection.projectionOffset = offset;

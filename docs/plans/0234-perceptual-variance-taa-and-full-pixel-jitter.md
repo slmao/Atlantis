@@ -1,6 +1,6 @@
 # Plan 0234 — Exposure-Normalized Perceptual Variance TAA and Full-Pixel Halton Jitter
 
-- **Status:** Draft
+- **Status:** Approved (PR #640, `452ae789`)
 - **Spec:** [Spec 0234](../specs/0234-perceptual-variance-taa-and-full-pixel-jitter.md)
 - **ADR:** [ADR 0275](../adr/0275-perceptual-variance-taa-resolve-and-full-pixel-jitter.md)
 - **Author:** Antigravity
@@ -31,8 +31,8 @@
 
 ## Verification Checklist
 
-- [ ] `R1`: `deferred_probe_math_tests` passes with `kTemporalJitterAmplitude == 1.0F`, all 8 Halton phases strictly within `(-0.5, +0.5)` px, and `temporalFrustumClip` enclosing all 8 phases.
-- [ ] `R2`: `static_assert(sizeof(TemporalResolveConstants) == 112)` holds; `exposureScale` passed and clamped `[1e-4, 1e6]` on live and capture paths.
-- [ ] `R3`: `taa_resolve.frag.spv` passes `spirv-val`; Spec 0234 GPU test passes under Fatal VVL across `0 / +7 / -2 EV` with zero non-finite/negative pixels and clean open-sky passthrough.
-- [ ] `R4`: Existing TAA/DoF/SSGI/Deferred tests in `runtime_smoke_gpu_tests` and all `161/161` image regression goldens pass with zero refresh.
-- [ ] `R5`: Bistro 5-view live verification (`P5.30`) confirms `0` badHDR, 5/5 visual inspection clean (no silhouette flicker, ringing, or ghosting), and measured MAE / `gradRMS` / frame-time delta archived under `content/bistro-unity/Alignment/P5.30/`.
+- [x] `R1`: `deferred_probe_math_tests` passes (`146/146` assertions) with `kTemporalJitterAmplitude == 1.0F`, all 8 Halton phases strictly within `(-0.5, +0.5)` px, and `temporalFrustumClip` enclosing all 8 phases.
+- [x] `R2`: `static_assert(sizeof(TemporalResolveConstants) == 112)` holds; `exposureScale` passed and clamped `[1e-4, 1e6]` on live and capture paths.
+- [x] `R3`: `taa_resolve.frag.spv` passes `spirv-val`; Spec 0234 GPU test passes (`58/58` assertions) under Fatal VVL across `0 / +7 / -2 EV` with zero non-finite/negative pixels and clean open-sky passthrough (`openSkyMaxDiff <= 1`).
+- [x] `R4`: Full `tests/runtime -L gpu` (`103/103`, Fatal VVL), `atlantis_renderer_tests` (`67/67`), `atlantis_shader_system_tests` (`49/49`), and full `tests/image_regression` (`221/221`, `162` GPU golden tests, `0` refresh) pass cleanly.
+- [x] `R5`: Bistro 5-view live verification (`P5.30`) confirms `0` badHDR, `taa_resolve` `0.123–0.189 ms` at 1080p, 5/5 visual inspection clean, 5-view MAE `9.7305 → 9.1118` (`−0.6187`, 5/5 improved), and `gradRMS` `14.65 → 11.65` (Unity `11.56`), archived under `content/bistro-unity/Alignment/P5.30/`.

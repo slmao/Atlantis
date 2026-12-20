@@ -14,41 +14,106 @@ struct Constants {
     float4 projection;
     float2 projectionOffset;
     float2 inverseExtent;
-    uint4 history;
+    uint historyValid;
+    float exposureScale;
+    uint2 padding;
 };
 [[vk::push_constant]] ConstantBuffer<Constants> config;
 
 static const float invalidDepth = -65504.0;
+static const float kClampMax = 65472.0;
 
 float3 toYCoCg(float3 c) {
-    return float3((c.r + 2.0*c.g + c.b)*0.25, (c.r-c.b)*0.5, (-c.r+2.0*c.g-c.b)*0.25);
+    return float3((c.r + 2.0 * c.g + c.b) * 0.25, (c.r - c.b) * 0.5, (-c.r + 2.0 * c.g - c.b) * 0.25);
 }
 
 float3 toRgb(float3 c) {
-    return float3(c.x+c.y-c.z, c.x+c.z, c.x-c.y-c.z);
+    return float3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z);
+}
+
+// Spec 0234 / ADR 0275 D2: exposure-normalized Karis/Reinhard perceptual space.
+// History stays scene-linear; scaling the perceptual knee by exposureScale is algebraically identical
+// to pre-exposing before Karis compression and un-exposing after inversion.
+float perceptualWeight(float3 ycocg, float exposureScale) {
+    return rcp(max(ycocg.x, 0.0) * exposureScale + 1.0);
+}
+
+float perceptualInvWeight(float3 ycocg, float exposureScale) {
+    return rcp(max(1.0 - ycocg.x * exposureScale, 1e-4));
+}
+
+// Playdead ray-to-AABB clip toward box center.
+float3 directClipToAabb(float3 history, float3 minimum, float3 maximum) {
+    float3 center = 0.5 * (maximum + minimum);
+    float3 extents = max(0.5 * (maximum - minimum), float3(1e-6));
+    float3 offset = history - center;
+    float3 absUnit = abs(offset / extents);
+    float maxUnit = max(absUnit.x, max(absUnit.y, absUnit.z));
+    if (maxUnit > 1.0) return center + (offset / maxUnit);
+    return history;
+}
+
+// Jimenez 2016 / HDRP 5-tap Catmull-Rom bicubic history sampling with 5-tap anti-ringing clamp.
+float3 sampleHistoryBicubic5Tap(float2 uv, float2 invExtent, float2 halfTexel, float sharpening) {
+    float2 texSize = 1.0 / invExtent;
+    float2 samplePos = uv * texSize;
+    float2 tc1 = floor(samplePos - 0.5) + 0.5;
+    float2 f = samplePos - tc1;
+    float2 f2 = f * f;
+    float2 f3 = f * f2;
+
+    float c = sharpening;
+    float2 w0 = -c         * f3 + 2.0 * c         * f2 - c * f;
+    float2 w1 =  (2.0 - c) * f3 - (3.0 - c)       * f2 + 1.0;
+    float2 w2 = -(2.0 - c) * f3 + (3.0 - 2.0 * c) * f2 + c * f;
+    float2 w3 =  c         * f3 - c               * f2;
+
+    float2 w12 = w1 + w2;
+    float2 tc0  = invExtent * (tc1 - 1.0);
+    float2 tc3  = invExtent * (tc1 + 2.0);
+    float2 tc12 = invExtent * (tc1 + w2 / max(w12, float2(1e-5)));
+
+    float3 s0 = previousHistory.SampleLevel(clamp(float2(tc12.x, tc0.y),  halfTexel, 1.0 - halfTexel), 0).rgb;
+    float3 s1 = previousHistory.SampleLevel(clamp(float2(tc0.x,  tc12.y), halfTexel, 1.0 - halfTexel), 0).rgb;
+    float3 s2 = previousHistory.SampleLevel(clamp(float2(tc12.x, tc12.y), halfTexel, 1.0 - halfTexel), 0).rgb;
+    float3 s3 = previousHistory.SampleLevel(clamp(float2(tc3.x,  tc12.y), halfTexel, 1.0 - halfTexel), 0).rgb;
+    float3 s4 = previousHistory.SampleLevel(clamp(float2(tc12.x, tc3.y),  halfTexel, 1.0 - halfTexel), 0).rgb;
+
+    float cw0 = w12.x * w0.y;
+    float cw1 = w0.x  * w12.y;
+    float cw2 = w12.x * w12.y;
+    float cw3 = w3.x  * w12.y;
+    float cw4 = w12.x * w3.y;
+
+    float3 filtered = (s0 * cw0 + s1 * cw1 + s2 * cw2 + s3 * cw3 + s4 * cw4) * rcp(cw0 + cw1 + cw2 + cw3 + cw4);
+    float3 lo = min(min(s0, s1), min(s2, min(s3, s4)));
+    float3 hi = max(max(s0, s1), max(s2, max(s3, s4)));
+    return clamp(filtered, max(lo, 0.0), min(hi, kClampMax));
 }
 
 [shader("fragment")]
 float4 fragmentMain(float4 pixel : SV_Position) : SV_Target {
     float2 uv = pixel.xy * config.inverseExtent;
-    float3 color = currentColor.SampleLevel(uv, 0).rgb;
-    float depth = currentDepth.SampleLevel(uv, 0);
-    if (depth >= 1.0) return float4(color, invalidDepth);
-    // A thin foreground feature can cover a different raster sample at each phase. Use the nearest
-    // depth from the local cross for reprojection, while clear-depth sky still bypasses history.
+    float3 color = clamp(currentColor.SampleLevel(uv, 0).rgb, 0.0, kClampMax);
     float2 halfTexel = 0.5 * config.inverseExtent;
+
+    // Spec 0234 / ADR 0275 D3: dilate nearest depth across the 5-tap '+' cross before sky bypass
+    // so 1-pixel geometry silhouettes against sky antialias cleanly while open sky stays passthrough.
+    float depth = currentDepth.SampleLevel(uv, 0);
     [unroll] for (int axis = 0; axis < 2; ++axis) {
         float2 offset = (axis == 0 ? float2(1, 0) : float2(0, 1)) * config.inverseExtent;
-        depth = min(depth, currentDepth.SampleLevel(clamp(uv - offset, halfTexel, 1.0-halfTexel), 0));
-        depth = min(depth, currentDepth.SampleLevel(clamp(uv + offset, halfTexel, 1.0-halfTexel), 0));
+        depth = min(depth, currentDepth.SampleLevel(clamp(uv - offset, halfTexel, 1.0 - halfTexel), 0));
+        depth = min(depth, currentDepth.SampleLevel(clamp(uv + offset, halfTexel, 1.0 - halfTexel), 0));
     }
+    if (depth >= 1.0) return float4(color, invalidDepth);
+
     float distance = config.projection.w / (depth + config.projection.z);
     if (!isfinite(distance) || distance <= 0.0) return float4(color, invalidDepth);
     float encodedDepth = log2(distance);
-    if (config.history.x == 0) return float4(color, encodedDepth);
+    if (config.historyValid == 0) return float4(color, encodedDepth);
 
     // History pixels live on the unjittered grid. Project the current grid point into the jittered depth image.
-    // The offset is below half a texel, so the point depth lookup still selects the current raster texel.
+    // All 8 Halton (2,3) phases stay within +/-0.43 px (< 0.5 px), keeping lookup on the current raster texel.
     float2 rasterUv = uv - 0.5 * config.projectionOffset;
     float2 ndc = rasterUv * 2.0 - 1.0;
     float3 viewPosition = float3((ndc + config.projectionOffset) * config.projection.xy, -1.0) * distance;
@@ -61,29 +126,62 @@ float4 fragmentMain(float4 pixel : SV_Position) : SV_Target {
     float historyDepth = previousHistory.SampleLevel(nearestUv, 0).a;
     float expectedDepth = log2(previous.w);
     float motion = length((historyUv - uv) / config.inverseExtent);
-    const bool differentDepth = abs(historyDepth - expectedDepth) > 0.032 + 0.001*abs(expectedDepth);
+    const bool differentDepth = abs(historyDepth - expectedDepth) > 0.032 + 0.001 * abs(expectedDepth);
     if (!isfinite(historyDepth) || historyDepth == invalidDepth || (differentDepth && motion > 0.8))
         return float4(color, encodedDepth);
 
+    float3 histRgb = sampleHistoryBicubic5Tap(historyUv, config.inverseExtent, halfTexel, 0.35);
+    if (!all(isfinite(histRgb))) return float4(color, encodedDepth);
+
+    float exposureScale = clamp(config.exposureScale, 1e-4, 1e6);
+    float3 history = toYCoCg(histRgb);
+    history *= perceptualWeight(history, exposureScale);
+
     float3 center = toYCoCg(color);
-    float3 minimum = center;
-    float3 maximum = center;
-    float3 neighborhood = 0.0;
+    center *= perceptualWeight(center, exposureScale);
+
+    // 3x3 neighborhood moments in exposure-normalized perceptual YCoCg space.
+    float3 m1 = center;
+    float3 m2 = center * center;
     [unroll] for (int y = -1; y <= 1; ++y) {
         [unroll] for (int x = -1; x <= 1; ++x) {
-            float2 tap = clamp(uv + float2(x,y) * config.inverseExtent, halfTexel, 1.0-halfTexel);
-            float3 neighbor = toYCoCg(currentColor.SampleLevel(tap, 0).rgb);
-            neighborhood += neighbor;
-            minimum = min(minimum, neighbor);
-            maximum = max(maximum, neighbor);
+            if (x == 0 && y == 0) continue;
+            float2 tap = clamp(uv + float2(x, y) * config.inverseExtent, halfTexel, 1.0 - halfTexel);
+            float3 n = toYCoCg(clamp(currentColor.SampleLevel(tap, 0).rgb, 0.0, kClampMax));
+            n *= perceptualWeight(n, exposureScale);
+            m1 += n;
+            m2 += n * n;
         }
     }
-    float3 history = toYCoCg(previousHistory.SampleLevel(historyUv, 0).rgb);
-    if (!all(isfinite(history))) return float4(color, encodedDepth);
-    float3 clamped = clamp(history, minimum, maximum);
-    float disagreement = abs(history.x - clamped.x) / (abs(center.x) + 0.025);
-    float weight = 0.865 * exp2(-0.1 * motion - 2.0 * disagreement);
-    float3 resolved = lerp(center, clamped, weight);
-    resolved.x = clamp(resolved.x + 0.075*(center.x - neighborhood.x / 9.0), minimum.x, maximum.x);
-    return float4(max(toRgb(resolved), 0.0), encodedDepth);
+    m1 *= (1.0 / 9.0);
+    m2 *= (1.0 / 9.0);
+    float3 stdDev = sqrt(max(m2 - m1 * m1, float3(0.0)));
+
+    // Temporal-contrast anti-flicker (HDRP MEDIUM_QUALITY: antiFlicker=0.5 -> localized=1.75, contrastMax=0.7).
+    float histLumaE = history.x * exposureScale;
+    float centLumaE = center.x * exposureScale;
+    float m1LumaE = m1.x * exposureScale;
+    float stdLumaE = stdDev.x * exposureScale;
+    float aggClamped = clamp(histLumaE, m1LumaE - stdLumaE * 0.5, m1LumaE + stdLumaE * 0.5);
+    float temporalContrast = saturate(abs(centLumaE - aggClamped) / max(0.15, max(centLumaE, aggClamped)));
+    float stDevMult = 1.5 + lerp(0.0, 1.75, smoothstep(0.05, 0.7, temporalContrast));
+    stDevMult = lerp(stDevMult, 0.75, saturate(motion / 50.0));
+
+    float3 boxMin = m1 - stdDev * stDevMult;
+    float3 boxMax = m1 + stdDev * stDevMult;
+    float3 clipped = directClipToAabb(history, boxMin, boxMax);
+
+    // HistoryContrast blend modulation at rest, ramped up under camera motion.
+    float baseBlend = 0.125;
+    float lumaContrast = max((boxMax.x - boxMin.x) * exposureScale, 0.0) / max(aggClamped, 1e-4);
+    float contrastBlend = saturate(baseBlend * rcp(1.0 + lumaContrast));
+    float blendFactor = lerp(baseBlend, contrastBlend, 0.35);
+    blendFactor = lerp(blendFactor, saturate(2.0 * blendFactor), saturate(motion / 50.0));
+    blendFactor = clamp(blendFactor, 0.03, 0.98);
+
+    float3 resolved = lerp(clipped, center, blendFactor);
+    resolved *= perceptualInvWeight(resolved, exposureScale);
+    float3 outRgb = clamp(toRgb(resolved), 0.0, kClampMax);
+    if (!all(isfinite(outRgb))) outRgb = color;
+    return float4(outRgb, encodedDepth);
 }

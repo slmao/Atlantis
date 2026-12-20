@@ -1,9 +1,9 @@
 # ADR 0275: Exposure-Normalized Perceptual Variance TAA Resolve and Full-Pixel Halton Jitter
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-20
 - **Deciders:** slmao
-- **Acceptance:** Pending
+- **Acceptance:** Accepted in PR #640 (`452ae789`)
 - **Related Spec:** [Spec 0234](../specs/0234-perceptual-variance-taa-and-full-pixel-jitter.md)
 - **Supersedes (partially):** [ADR 0213](0213-camera-depth-reprojected-temporal-history.md) Decisions 2 & 3 (jitter amplitude and resolve filter/perceptual space; ownership, resource layout, depth reprojection, and blend composition remain unchanged)
 

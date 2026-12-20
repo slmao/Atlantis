@@ -668,7 +668,8 @@ class SceneRenderPipeline {
                                               rhi::Extent2D extent, bool blend,
                                               rhi::AllocationLimit* allocation = nullptr);
   [[nodiscard]] TemporalAntialiasingInput temporalInput(TemporalResources& resources,
-                                                        const ViewCameraState& camera) const;
+                                                        const ViewCameraState& camera,
+                                                        float exposureScale = 1.0f) const;
 
   [[nodiscard]] std::optional<ScreenSpaceDiffuseGiInput> prepareDiffuseGi(
       DiffuseGiResources& resources, std::vector<rhi::Pipeline*>& draws, std::unique_ptr<rhi::Texture>& depth,

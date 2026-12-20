@@ -1073,7 +1073,8 @@ std::optional<connection::RenderLookCaptureError> RuntimeApplication::captureNor
         std::ranges::any_of(variant.items, [](const auto& item) {
           return item.material->alphaMode() == renderer::MaterialAlphaMode::Blend;
         }))) {
-      temporal.emplace(renderPipeline_->temporalInput(captureTemporal, activeCam));
+      temporal.emplace(renderPipeline_->temporalInput(
+          captureTemporal, activeCam, std::exp2(activeEffects.exposureCompensationEv)));
     }
     const auto lookLut = prepareLookLutOutput(*lastSeenFormat_, active.camera);
     const auto* gi = !preparedGi.empty() && preparedGi[i].input ? &*preparedGi[i].input : nullptr;
@@ -2056,7 +2057,8 @@ atlantis::Result<connection::CapturedImage, connection::ControlError> RuntimeApp
       std::ranges::any_of(drawItems, [](const auto& item) {
         return item.material->alphaMode() == renderer::MaterialAlphaMode::Blend;
       }))) {
-    temporal.emplace(renderPipeline_->temporalInput(captureTemporal, activeCam));
+    temporal.emplace(renderPipeline_->temporalInput(
+          captureTemporal, activeCam, std::exp2(activeEffects.exposureCompensationEv)));
   }
   renderer::DiffuseGiResources captureGi;
   std::vector<rhi::Pipeline*> captureGiDraws;
