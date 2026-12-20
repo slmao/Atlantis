@@ -33,6 +33,8 @@ public sealed class UiEditorWindow : Window
     private readonly Button _enBtn;
     private readonly Button _zhBtn;
     private readonly ComboBox _presetCombo;
+    private readonly ComboBox _themeCombo;
+    private readonly ComboBox _controllerCombo;
     private readonly ToggleButton _safeToggle;
     private readonly ToggleButton _snapToggle;
     private readonly ToggleButton _gridToggle;
@@ -88,6 +90,49 @@ public sealed class UiEditorWindow : Window
             int idx = _presetCombo.SelectedIndex;
             if (idx >= 0 && idx < UiViewportPreset.BuiltIn.Count)
                 _workspace.SetViewportPreset(UiViewportPreset.BuiltIn[idx]);
+        };
+
+        _themeCombo = new ComboBox
+        {
+            Width = 126,
+            Height = 28,
+            MinHeight = 28,
+            FontSize = 11,
+            FontFamily = UiEditorTheme.MonoFont,
+            Background = UiEditorTheme.InsetBg,
+            BorderBrush = UiEditorTheme.LineStrong,
+            CornerRadius = new CornerRadius(6),
+            VerticalContentAlignment = VerticalAlignment.Center,
+            IsVisible = false,
+        };
+        _themeCombo.SelectionChanged += (_, _) =>
+        {
+            if (_syncingPreset) return;
+            if (_themeCombo.SelectedItem is string spec) _workspace.SetDocumentTheme(spec);
+        };
+
+        _controllerCombo = new ComboBox
+        {
+            Width = 132,
+            Height = 28,
+            MinHeight = 28,
+            FontSize = 11,
+            FontFamily = UiEditorTheme.MonoFont,
+            Background = UiEditorTheme.InsetBg,
+            BorderBrush = UiEditorTheme.LineStrong,
+            CornerRadius = new CornerRadius(6),
+            VerticalContentAlignment = VerticalAlignment.Center,
+            IsVisible = false,
+        };
+        _controllerCombo.SelectionChanged += (_, _) =>
+        {
+            if (_syncingPreset) return;
+            if (_controllerCombo.SelectedItem is string entry)
+            {
+                int sep = entry.IndexOf(':');
+                if (sep > 0 && sep + 1 < entry.Length)
+                    _workspace.SetPreviewControllerPage(entry.Substring(0, sep), entry.Substring(sep + 1));
+            }
         };
 
         _safeToggle = MakeOverlayToggle("Safe Area", _workspace.ShowSafeAreaOverlay, v => _workspace.SetShowSafeAreaOverlay(v));
@@ -207,6 +252,7 @@ public sealed class UiEditorWindow : Window
         leftGroup.Children.Add(MakeGhostTool(UiEditorTheme.IconNewFile, "New", () => _workspace.NewDocument("untitled-ui")));
         leftGroup.Children.Add(MakeGhostTool(UiEditorTheme.IconFolder, "Open…", async () => await OpenDocumentAsync()));
         leftGroup.Children.Add(MakeGhostTool(UiEditorTheme.IconSave, "Save", async () => await SaveDocumentAsync()));
+        leftGroup.Children.Add(MakeGhostTool(UiEditorTheme.IconFolder, "Asset", async () => await ImportAssetAsync()));
         leftGroup.Children.Add(UiEditorTheme.CreateSeparatorV());
         leftGroup.Children.Add(_undoBtn);
         leftGroup.Children.Add(_redoBtn);
@@ -215,6 +261,8 @@ public sealed class UiEditorWindow : Window
         centerGroup.Children.Add(WrapSegmented(_editModeBtn, _previewModeBtn));
         centerGroup.Children.Add(UiEditorTheme.CreateSeparatorV());
         centerGroup.Children.Add(_presetCombo);
+        centerGroup.Children.Add(_themeCombo);
+        centerGroup.Children.Add(_controllerCombo);
         centerGroup.Children.Add(WrapSegmented(_enBtn, _zhBtn));
         centerGroup.Children.Add(UiEditorTheme.CreateSeparatorV());
         centerGroup.Children.Add(_safeToggle);
@@ -333,6 +381,16 @@ public sealed class UiEditorWindow : Window
         if (files.FirstOrDefault()?.TryGetLocalPath() is { } path) _workspace.OpenFile(path, out _);
     }
 
+    private async System.Threading.Tasks.Task ImportAssetAsync()
+    {
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Import Font or Image Asset", AllowMultiple = false });
+        if (files.FirstOrDefault()?.TryGetLocalPath() is { } path)
+        {
+            string subdir = path.EndsWith(".afont.json", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".ttf", StringComparison.OrdinalIgnoreCase) ? "fonts" : "images";
+            _workspace.ImportAssetFile(path, subdir, out _, out _);
+        }
+    }
+
     private async System.Threading.Tasks.Task SaveDocumentAsync()
     {
         if (!string.IsNullOrWhiteSpace(_workspace.BackingPath))
@@ -400,6 +458,28 @@ public sealed class UiEditorWindow : Window
         _syncingPreset = true;
         int pIdx = UiViewportPreset.BuiltIn.ToList().FindIndex(p => string.Equals(p.Name, _workspace.ViewportPreset.Name, StringComparison.Ordinal));
         if (pIdx >= 0) _presetCombo.SelectedIndex = pIdx;
+
+        // Sync project theme selector & preview controller switcher (Spec 0252 R4).
+        var themes = _workspace.ProjectCatalog?.Themes.Themes.Keys.OrderBy(static k => k, StringComparer.Ordinal).ToList();
+        if (themes is { Count: > 0 })
+        {
+            _themeCombo.IsVisible = true;
+            _themeCombo.ItemsSource = themes;
+            string? curTheme = _workspace.Document?.Theme?.Specifier;
+            int tIdx = curTheme is not null ? themes.IndexOf(curTheme) : -1;
+            if (tIdx >= 0) _themeCombo.SelectedIndex = tIdx;
+        }
+        else
+        {
+            _themeCombo.IsVisible = false;
+        }
+
+        var ctrlEntries = new System.Collections.Generic.List<string>();
+        foreach (var kv in _workspace.GetPreviewControllers())
+            foreach (string page in kv.Value)
+                ctrlEntries.Add($"{kv.Key}:{page}");
+        _controllerCombo.IsVisible = ctrlEntries.Count > 0;
+        if (ctrlEntries.Count > 0) _controllerCombo.ItemsSource = ctrlEntries;
         _syncingPreset = false;
 
         _safeToggle.IsChecked = _workspace.ShowSafeAreaOverlay;

@@ -108,6 +108,17 @@ public sealed class UiInspectorPanel : Border
             Margin = new Thickness(0, 0, 8, 0),
         });
         stack.Children.Add(top);
+        if (snap.TargetInstanceId is not null && snap.TargetPartId is not null)
+        {
+            stack.Children.Add(new TextBlock
+            {
+                Text = $"Override: {snap.TargetInstanceId}.{snap.TargetPartId} (template preserved)",
+                FontSize = 10.5,
+                FontFamily = UiEditorTheme.MonoFont,
+                Foreground = UiEditorTheme.CyanText,
+                TextWrapping = TextWrapping.Wrap,
+            });
+        }
 
         var lockGrid = new UniformGrid { Columns = 4 };
         foreach (UiLockScope scope in new[] { UiLockScope.Position, UiLockScope.Content, UiLockScope.Style, UiLockScope.Subtree })

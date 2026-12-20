@@ -301,7 +301,7 @@ internal static class ComponentsThemesBindingsTests
         }, UiActorKind.Human));
         sessionA.TryRead("t05-hud", out UiDocument? docManual, out _, out _);
 
-        var sessionB = new UiAuthoringSession(ports: cat.BuildPortCatalog());
+        var sessionB = new UiAuthoringSession(ports: cat.BuildPortCatalog(), policy: new UiSessionPolicy(AllowAiDraftWrites: true, AllowAiDiskSave: true));
         sessionB.OpenJson(baseDocJson);
         UiCommitReceipt recB = sessionB.Commit(new UiCommitRequest("t05-hud", 1, "ai-1", new[]
         {

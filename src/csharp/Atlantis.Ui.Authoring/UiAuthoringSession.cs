@@ -152,6 +152,22 @@ public sealed class UiAuthoringSession
     public string? GetBackingPath(string documentId) =>
         _docs.TryGetValue(documentId, out DocumentState? state) ? state.BackingPath : null;
 
+    // Updates the active document's theme specifier inside the single-writer session (Spec 0252 R4).
+    public bool SetDocumentTheme(string documentId, UiThemeRef? theme, out ulong newRevision)
+    {
+        newRevision = 0;
+        if (!_docs.TryGetValue(documentId, out DocumentState? state) || state.Document.IsReadOnlyFutureVersion) return false;
+        if (string.Equals(state.Document.Theme?.Specifier, theme?.Specifier, StringComparison.Ordinal))
+        {
+            newRevision = state.Revision;
+            return false;
+        }
+        state.Document.Theme = theme;
+        state.Revision += 1;
+        newRevision = state.Revision;
+        return true;
+    }
+
     public UiProposalResult Propose(UiCommitRequest request)
     {
         TryProposeClone(request, out _, out UiProposalResult result);
@@ -181,7 +197,8 @@ public sealed class UiAuthoringSession
             return false;
         }
 
-        var outcome = ApplyOnCopy(state, request.Operations, request.Scope, request.Actor, isUndoOrRedo: false);
+        UiEditScope? ceiling = request.Actor == UiActorKind.Ai ? Policy.AiScopeCeiling : null;
+        var outcome = ApplyOnCopy(state, request.Operations, request.Scope, ceiling, request.Actor, isUndoOrRedo: false, checkProtectedLayout: false);
         result = new(outcome.Ok, state.Revision, outcome.Ok ? state.Revision + 1 : state.Revision, outcome.Diff, outcome.Diagnostics, outcome.Ok ? outcome.MintedRefs : new Dictionary<string, string>());
         if (outcome.Ok) projectedDocument = outcome.NextDocument;
         return outcome.Ok;
@@ -210,7 +227,7 @@ public sealed class UiAuthoringSession
         if (request.Actor == UiActorKind.Ai && !Policy.AllowAiDraftWrites)
             return FailedReceipt(request, state.Revision, UiDiagnostic.Error(UiErrorCode.AuthorizationRequired, "Session policy forbids AI draft writes.", currentRevision: state.Revision));
 
-        UiEditScope? effectiveScope = request.Actor == UiActorKind.Ai ? UiEditScope.Intersect(request.Scope, Policy.AiScopeCeiling) : request.Scope;
+        UiEditScope? ceiling = request.Actor == UiActorKind.Ai ? Policy.AiScopeCeiling : null;
         if (request.Actor == UiActorKind.Ai && request.Operations.Count > Policy.MaxAiOperations)
             return FailedReceipt(request, state.Revision, UiDiagnostic.Error(UiErrorCode.ScopeViolation, $"Operation count {request.Operations.Count} exceeds session ceiling {Policy.MaxAiOperations}.", currentRevision: state.Revision));
 
@@ -218,7 +235,7 @@ public sealed class UiAuthoringSession
             return FailedReceipt(request, state.Revision,
                 UiDiagnostic.Error(UiErrorCode.StaleRevision, $"Expected revision {request.ExpectedRevision}, current is {state.Revision}.", currentRevision: state.Revision, suggestion: "Re-read document at currentRevision and re-propose."));
 
-        var outcome = ApplyOnCopy(state, request.Operations, effectiveScope, request.Actor, isUndoOrRedo: false);
+        var outcome = ApplyOnCopy(state, request.Operations, request.Scope, ceiling, request.Actor, isUndoOrRedo: false, checkProtectedLayout: true);
         if (!outcome.Ok)
             return new(false, request.DocumentId, request.RequestId, state.Revision, false, Array.Empty<UiDiffEntry>(), outcome.Diagnostics, new Dictionary<string, string>());
 
@@ -278,7 +295,7 @@ public sealed class UiAuthoringSession
                 new[] { UiDiagnostic.Error(UiErrorCode.UndoDependencyConflict, $"Undoing r{target.Revision} conflicts with later edit r{conflictTx.Revision} on '{path.NodeId}'.", nodeId: path.NodeId, partId: path.PartId, property: path.Key, currentRevision: state.Revision, suggestion: "Keep later changes or confirm cascade undo.") },
                 new Dictionary<string, string>());
 
-        var outcome = ApplyOnCopy(state, target.InverseOps, scope: actor == UiActorKind.Ai ? Policy.AiScopeCeiling : null, actor: actor, isUndoOrRedo: actor != UiActorKind.Ai);
+        var outcome = ApplyOnCopy(state, target.InverseOps, callerScope: null, ceilingScope: actor == UiActorKind.Ai ? Policy.AiScopeCeiling : null, actor: actor, isUndoOrRedo: actor != UiActorKind.Ai, checkProtectedLayout: true);
         if (!outcome.Ok)
             return new(false, documentId, requestId, state.Revision, false, Array.Empty<UiDiffEntry>(), outcome.Diagnostics, new Dictionary<string, string>());
 
@@ -335,7 +352,7 @@ public sealed class UiAuthoringSession
                 new[] { UiDiagnostic.Error(UiErrorCode.RedoConflict, $"Redoing r{target.Revision} conflicts with later edit r{conflictTx.Revision} on '{conflictPath.NodeId}'.", nodeId: conflictPath.NodeId, partId: conflictPath.PartId, property: conflictPath.Key, currentRevision: state.Revision) },
                 new Dictionary<string, string>());
 
-        var outcome = ApplyOnCopy(state, target.ForwardOps, scope: actor == UiActorKind.Ai ? Policy.AiScopeCeiling : null, actor: actor, isUndoOrRedo: actor != UiActorKind.Ai);
+        var outcome = ApplyOnCopy(state, target.ForwardOps, callerScope: null, ceilingScope: actor == UiActorKind.Ai ? Policy.AiScopeCeiling : null, actor: actor, isUndoOrRedo: actor != UiActorKind.Ai, checkProtectedLayout: true);
         if (!outcome.Ok)
             return new(false, documentId, requestId, state.Revision, false, Array.Empty<UiDiffEntry>(), outcome.Diagnostics, new Dictionary<string, string>());
 
@@ -402,7 +419,7 @@ public sealed class UiAuthoringSession
         public required HashSet<string> DeletedNodeIds { get; init; }
     }
 
-    private ApplyOutcome ApplyOnCopy(DocumentState state, IReadOnlyList<UiOperation> operations, UiEditScope? scope, UiActorKind actor, bool isUndoOrRedo)
+    private ApplyOutcome ApplyOnCopy(DocumentState state, IReadOnlyList<UiOperation> operations, UiEditScope? callerScope, UiEditScope? ceilingScope, UiActorKind actor, bool isUndoOrRedo, bool checkProtectedLayout)
     {
         UiDocument draft = state.Document.DeepClone();
         UiLockSet locks = state.Locks.DeepClone();
@@ -436,7 +453,7 @@ public sealed class UiAuthoringSession
                     string parentId = ResolveId(op.Parent);
                     UiNode? parent = draft.Root.FindNode(parentId);
                     if (parent is null) { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.NodeNotFound, $"Parent '{parentId}' not found.", nodeId: parentId, currentRevision: state.Revision)); break; }
-                    if (!isUndoOrRedo && scope is not null && (!scope.AllowStructure || !scope.IsNodeAllowed(draft, parentId)))
+                    if (!isUndoOrRedo && (!UiEditScope.AllowsStructure(callerScope, ceilingScope) || !UiEditScope.IsNodeAllowed(draft, parentId, callerScope, ceilingScope)))
                     { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.ScopeViolation, $"Insert under '{parentId}' is outside allowed scope.", nodeId: parentId, currentRevision: state.Revision)); break; }
                     if (!isUndoOrRedo && locks.IsLockedForStructure(draft, parentId, out string? lockOwner))
                     { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.LockedTarget, $"Parent '{parentId}' is locked by '{lockOwner}'.", nodeId: parentId, currentRevision: state.Revision)); break; }
@@ -499,7 +516,7 @@ public sealed class UiAuthoringSession
                     { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.InvalidHierarchy, "Cannot delete document root.", nodeId: targetId, currentRevision: state.Revision)); break; }
                     if (!draft.Root.TryFindParent(targetId, out UiNode? parent, out string? slotName, out int oldIdx) || parent is null)
                     { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.NodeNotFound, $"Node '{targetId}' not found.", nodeId: targetId, currentRevision: state.Revision)); break; }
-                    if (!isUndoOrRedo && scope is not null && (!scope.AllowStructure || !scope.IsNodeAllowed(draft, targetId)))
+                    if (!isUndoOrRedo && (!UiEditScope.AllowsStructure(callerScope, ceilingScope) || !UiEditScope.IsNodeAllowed(draft, targetId, callerScope, ceilingScope)))
                     { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.ScopeViolation, $"Delete '{targetId}' is outside allowed scope.", nodeId: targetId, currentRevision: state.Revision)); break; }
                     if (!isUndoOrRedo && locks.IsNodeOrDescendantLockedForStructure(draft, targetId, out string? lockOwner))
                     { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.LockedTarget, $"Delete blocked by lock on '{lockOwner}'.", nodeId: targetId, currentRevision: state.Revision)); break; }
@@ -525,7 +542,7 @@ public sealed class UiAuthoringSession
                     UiNode? newParent = draft.Root.FindNode(newParentId);
                     if (newParent is null)
                     { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.NodeNotFound, $"New parent '{newParentId}' not found.", nodeId: newParentId, currentRevision: state.Revision)); break; }
-                    if (!isUndoOrRedo && scope is not null && (!scope.AllowStructure || !scope.IsNodeAllowed(draft, targetId) || !scope.IsNodeAllowed(draft, newParentId)))
+                    if (!isUndoOrRedo && (!UiEditScope.AllowsStructure(callerScope, ceilingScope) || !UiEditScope.IsNodeAllowed(draft, targetId, callerScope, ceilingScope) || !UiEditScope.IsNodeAllowed(draft, newParentId, callerScope, ceilingScope)))
                     { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.ScopeViolation, $"Move '{targetId}' is outside allowed scope.", nodeId: targetId, currentRevision: state.Revision)); break; }
                     if (!isUndoOrRedo && (locks.IsNodeOrDescendantLockedForStructure(draft, targetId, out string? l1) || locks.IsLockedForStructure(draft, newParentId, out l1)))
                     { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.LockedTarget, $"Move blocked by lock on '{l1}'.", nodeId: targetId, currentRevision: state.Revision)); break; }
@@ -553,7 +570,7 @@ public sealed class UiAuthoringSession
                     string targetId = ResolveId(op.Target);
                     if (!draft.Root.TryFindParent(targetId, out UiNode? parent, out string? slotName, out int oldIdx) || parent is null)
                     { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.NodeNotFound, $"Node '{targetId}' not found.", nodeId: targetId, currentRevision: state.Revision)); break; }
-                    if (!isUndoOrRedo && scope is not null && (!scope.AllowStructure || !scope.IsNodeAllowed(draft, targetId)))
+                    if (!isUndoOrRedo && (!UiEditScope.AllowsStructure(callerScope, ceilingScope) || !UiEditScope.IsNodeAllowed(draft, targetId, callerScope, ceilingScope)))
                     { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.ScopeViolation, $"Reorder '{targetId}' is outside allowed scope.", nodeId: targetId, currentRevision: state.Revision)); break; }
                     if (!isUndoOrRedo && locks.IsLockedForStructure(draft, targetId, out string? lockOwner))
                     { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.LockedTarget, $"Reorder blocked by lock on '{lockOwner}'.", nodeId: targetId, currentRevision: state.Revision)); break; }
@@ -576,9 +593,9 @@ public sealed class UiAuthoringSession
                     UiNode? node = draft.Root.FindNode(targetId);
                     if (node is null) { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.NodeNotFound, $"Node '{targetId}' not found.", nodeId: targetId, currentRevision: state.Revision)); break; }
                     if (string.IsNullOrEmpty(op.Property) || op.Value is null) { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.InvalidDocument, "SetProperty requires property and value.", nodeId: targetId, currentRevision: state.Revision)); break; }
-                    if (!isUndoOrRedo && scope is not null && (!scope.IsNodeAllowed(draft, targetId) || !scope.IsPropertyAllowed(op.Property)))
+                    if (!isUndoOrRedo && (!UiEditScope.IsNodeAllowed(draft, targetId, callerScope, ceilingScope, op.PartId) || !UiEditScope.IsPropertyAllowed(op.Property, callerScope, ceilingScope)))
                     { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.ScopeViolation, $"Property '{op.Property}' on '{targetId}' is outside allowed scope.", nodeId: targetId, partId: op.PartId, property: op.Property, currentRevision: state.Revision)); break; }
-                    if (!isUndoOrRedo && locks.IsLockedForProperty(draft, targetId, op.Property, out string? lockOwner))
+                    if (!isUndoOrRedo && locks.IsLockedForProperty(draft, targetId, op.Property, out string? lockOwner, op.PartId))
                     { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.LockedTarget, $"Property '{op.Property}' on '{targetId}' is locked by '{lockOwner}'.", nodeId: targetId, partId: op.PartId, property: op.Property, currentRevision: state.Revision)); break; }
                     if (!isUndoOrRedo && actor == UiActorKind.Ai && op.PartId is null && locks.HasLayoutLockedDescendant(draft, targetId, op.Property, out string? lockedChild))
                     { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.LockedTarget, $"Layout edit '{op.Property}' on '{targetId}' is blocked by locked descendant '{lockedChild}'.", nodeId: targetId, property: op.Property, currentRevision: state.Revision)); break; }
@@ -604,9 +621,9 @@ public sealed class UiAuthoringSession
                     UiNode? node = draft.Root.FindNode(targetId);
                     if (node is null) { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.NodeNotFound, $"Node '{targetId}' not found.", nodeId: targetId, currentRevision: state.Revision)); break; }
                     if (string.IsNullOrEmpty(op.Property)) { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.InvalidDocument, "ClearOverride requires property.", nodeId: targetId, currentRevision: state.Revision)); break; }
-                    if (!isUndoOrRedo && scope is not null && (!scope.IsNodeAllowed(draft, targetId) || !scope.IsPropertyAllowed(op.Property)))
+                    if (!isUndoOrRedo && (!UiEditScope.IsNodeAllowed(draft, targetId, callerScope, ceilingScope, op.PartId) || !UiEditScope.IsPropertyAllowed(op.Property, callerScope, ceilingScope)))
                     { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.ScopeViolation, $"ClearOverride '{op.Property}' on '{targetId}' is outside allowed scope.", nodeId: targetId, partId: op.PartId, property: op.Property, currentRevision: state.Revision)); break; }
-                    if (!isUndoOrRedo && locks.IsLockedForProperty(draft, targetId, op.Property, out string? lockOwner))
+                    if (!isUndoOrRedo && locks.IsLockedForProperty(draft, targetId, op.Property, out string? lockOwner, op.PartId))
                     { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.LockedTarget, $"Property '{op.Property}' on '{targetId}' is locked by '{lockOwner}'.", nodeId: targetId, partId: op.PartId, property: op.Property, currentRevision: state.Revision)); break; }
                     if (!isUndoOrRedo && actor == UiActorKind.Ai && op.PartId is null && locks.HasLayoutLockedDescendant(draft, targetId, op.Property, out string? lockedChild))
                     { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.LockedTarget, $"Layout edit '{op.Property}' on '{targetId}' is blocked by locked descendant '{lockedChild}'.", nodeId: targetId, property: op.Property, currentRevision: state.Revision)); break; }
@@ -631,7 +648,7 @@ public sealed class UiAuthoringSession
                     if (node is null) { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.NodeNotFound, $"Node '{targetId}' not found.", nodeId: targetId, currentRevision: state.Revision)); break; }
                     if (string.IsNullOrWhiteSpace(op.Port) || string.IsNullOrWhiteSpace(op.Source))
                     { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.MissingBinding, "BindData requires non-empty port and source.", nodeId: targetId, property: op.Port, currentRevision: state.Revision)); break; }
-                    if (!isUndoOrRedo && scope is not null && (!scope.AllowBindings || !scope.IsNodeAllowed(draft, targetId)))
+                    if (!isUndoOrRedo && (!UiEditScope.AllowsBindings(callerScope, ceilingScope) || !UiEditScope.IsNodeAllowed(draft, targetId, callerScope, ceilingScope)))
                     { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.ScopeViolation, $"BindData on '{targetId}' is outside allowed scope.", nodeId: targetId, property: op.Port, currentRevision: state.Revision)); break; }
                     if (!isUndoOrRedo && locks.IsLockedForContent(draft, targetId, out string? lockOwner))
                     { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.LockedTarget, $"Bindings on '{targetId}' are locked by '{lockOwner}'.", nodeId: targetId, property: op.Port, currentRevision: state.Revision)); break; }
@@ -654,7 +671,7 @@ public sealed class UiAuthoringSession
                     if (node is null) { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.NodeNotFound, $"Node '{targetId}' not found.", nodeId: targetId, currentRevision: state.Revision)); break; }
                     if (string.IsNullOrWhiteSpace(op.Event) || string.IsNullOrWhiteSpace(op.Action))
                     { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.MissingBinding, "BindAction requires non-empty event and action.", nodeId: targetId, property: op.Event, currentRevision: state.Revision)); break; }
-                    if (!isUndoOrRedo && scope is not null && (!scope.AllowBindings || !scope.IsNodeAllowed(draft, targetId)))
+                    if (!isUndoOrRedo && (!UiEditScope.AllowsBindings(callerScope, ceilingScope) || !UiEditScope.IsNodeAllowed(draft, targetId, callerScope, ceilingScope)))
                     { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.ScopeViolation, $"BindAction on '{targetId}' is outside allowed scope.", nodeId: targetId, property: op.Event, currentRevision: state.Revision)); break; }
                     if (!isUndoOrRedo && locks.IsLockedForContent(draft, targetId, out string? lockOwner))
                     { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.LockedTarget, $"Events on '{targetId}' are locked by '{lockOwner}'.", nodeId: targetId, property: op.Event, currentRevision: state.Revision)); break; }
@@ -675,7 +692,7 @@ public sealed class UiAuthoringSession
                     string targetId = ResolveId(op.Target);
                     UiNode? node = draft.Root.FindNode(targetId);
                     if (node is null) { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.NodeNotFound, $"Node '{targetId}' not found.", nodeId: targetId, currentRevision: state.Revision)); break; }
-                    if (!isUndoOrRedo && scope is not null && (!scope.AllowBindings || !scope.IsNodeAllowed(draft, targetId)))
+                    if (!isUndoOrRedo && (!UiEditScope.AllowsBindings(callerScope, ceilingScope) || !UiEditScope.IsNodeAllowed(draft, targetId, callerScope, ceilingScope)))
                     { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.ScopeViolation, $"Unbind on '{targetId}' is outside allowed scope.", nodeId: targetId, currentRevision: state.Revision)); break; }
                     if (!isUndoOrRedo && locks.IsLockedForContent(draft, targetId, out string? lockOwner))
                     { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.LockedTarget, $"Unbind on '{targetId}' blocked by '{lockOwner}'.", nodeId: targetId, currentRevision: state.Revision)); break; }
@@ -702,7 +719,9 @@ public sealed class UiAuthoringSession
                 case UiOpKind.SetLock:
                 {
                     string targetId = ResolveId(op.Target);
-                    if (draft.Root.FindNode(targetId) is null) { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.NodeNotFound, $"Node '{targetId}' not found.", nodeId: targetId, currentRevision: state.Revision)); break; }
+                    bool targetExists = draft.Root.FindNode(targetId) is not null ||
+                        (targetId.Contains('/') && draft.Root.FindNode(targetId[..targetId.IndexOf('/')]) is not null);
+                    if (!targetExists) { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.NodeNotFound, $"Node '{targetId}' not found.", nodeId: targetId, currentRevision: state.Revision)); break; }
                     if (actor == UiActorKind.Ai && op.Locked == false)
                     { diagnostics.Add(UiDiagnostic.Error(UiErrorCode.ScopeViolation, "AI actor cannot unlock author locks.", nodeId: targetId, currentRevision: state.Revision)); break; }
                     UiLockScope ls = op.LockScope ?? UiLockScope.Subtree;
@@ -722,6 +741,14 @@ public sealed class UiAuthoringSession
         {
             foreach (UiDiagnostic d in UiDocumentValidator.Validate(draft, Catalog, ProjectCatalog, Ports))
                 diagnostics.Add(d with { CurrentRevision = state.Revision });
+        }
+
+        // Enforce unified post-expansion locked-node shift (A2) and occlusion (A3) guard across Commit/Undo/Redo (Spec 0252 R2).
+        if (checkProtectedLayout && !diagnostics.Any(d => d.Severity == UiDiagnosticSeverity.Error))
+        {
+            UiLockSet persistentLocks = state.Locks.IntersectLocks(locks);
+            if (persistentLocks.All.Count > 0)
+                UiPreviewDiffEngine.ValidateProtectedNodes(state.Document, draft, persistentLocks, ProjectCatalog, null, "en", state.Revision, diagnostics);
         }
 
         inverse.Reverse();
@@ -745,13 +772,16 @@ public sealed class UiAuthoringSession
 
     internal string ComputeAutoRepairHash(UiCommitRequest request, UiEditGrant grant, IReadOnlyList<UiViewportSpec>? viewports, string locale)
     {
+        UiCommitRequest canonicalReq = request with { Scope = grant.Scope ?? request.Scope };
         var sb = new StringBuilder();
-        sb.Append("repair|").Append(ComputePayloadHash(request)).Append('|')
+        sb.Append("repair|").Append(ComputePayloadHash(canonicalReq)).Append('|')
           .Append(grant.MaxAttempts).Append('|').Append(grant.MaxOperations).Append('|')
-          .Append(grant.AutoCommit).Append('|').Append(locale);
+          .Append(grant.AutoCommit).Append('|').Append(Policy.AllowAiDraftWrites).Append('|').Append(locale);
         if (viewports is not null)
             foreach (UiViewportSpec vp in viewports)
-                sb.Append('|').Append(vp.Name).Append(':').Append(vp.Width).Append('x').Append(vp.Height);
+                sb.Append('|').Append(vp.Name).Append(':').Append(vp.Width).Append('x').Append(vp.Height)
+                  .Append('[').Append(vp.SafeArea.Left).Append(',').Append(vp.SafeArea.Top).Append(',')
+                  .Append(vp.SafeArea.Right).Append(',').Append(vp.SafeArea.Bottom).Append(']');
         return ComputeSha256(sb.ToString());
     }
 

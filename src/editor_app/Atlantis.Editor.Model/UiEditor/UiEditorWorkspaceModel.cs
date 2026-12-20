@@ -3,9 +3,13 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Atlantis.Ui.Authoring;
 using Atlantis.Ui.Core;
 using Atlantis.Ui.Core.Bindings;
+using Atlantis.Ui.Core.Components;
+using Atlantis.Ui.Core.Controllers;
 using Atlantis.Ui.Core.Layout;
 using Atlantis.Ui.Core.Runtime;
 using Atlantis.Ui.Core.Text;
@@ -110,7 +114,18 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
         string fullDir = Path.GetFullPath(uiDir);
         var (cat, diags) = UiProjectCatalog.LoadFromDirectory(fullDir);
         diagnostics = diags;
-        if (cat is null) return false;
+        // Reject malformed/failed catalogs transactionally without polluting active workspace state (Spec 0252 R7).
+        if (cat is null || diags.Any(static d => d.Severity == UiDiagnosticSeverity.Error))
+            return false;
+
+        ApplyLoadedCatalog(cat, fullDir);
+        RebuildPreview();
+        NotifyChanged();
+        return true;
+    }
+
+    private void ApplyLoadedCatalog(UiProjectCatalog cat, string fullDir)
+    {
         _projectCatalog = cat;
         _loadedCatalogDir = fullDir;
         _projectScreenFiles.Clear();
@@ -128,9 +143,6 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
         foreach (UiCatalogDataPort dp in cat.DataPorts.Values)
             if (dp.SampleValue is not null && !_mockData.ContainsKey(dp.Name))
                 _mockData[dp.Name] = dp.SampleValue;
-        RebuildPreview();
-        NotifyChanged();
-        return true;
     }
 
     public void ClearProjectCatalog()
@@ -178,20 +190,65 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
     public bool OpenFile(string path, out IReadOnlyList<UiDiagnostic> diagnostics)
     {
         _drag.Cancel();
-        // Auto-discover project ui_catalog.json before opening so cold-start opens resolve components/themes/fonts (Spec 0249 R7).
+        // Stage project catalog switch atomically; on malformed target catalog keep previous workspace untouched (Spec 0252 R7).
         string? discoveredDir = UiProjectDiscovery.TryFindCatalogDirectory(path);
+        UiProjectCatalog? stagedCatalog = _projectCatalog;
+        string? stagedCatalogDir = _loadedCatalogDir;
+        bool catalogChanged = false;
         var catalogDiags = new List<UiDiagnostic>();
+
         if (discoveredDir is not null)
         {
-            if (!string.Equals(_loadedCatalogDir, discoveredDir, StringComparison.OrdinalIgnoreCase))
+            string fullDiscovered = Path.GetFullPath(discoveredDir);
+            if (!string.Equals(_loadedCatalogDir, fullDiscovered, StringComparison.OrdinalIgnoreCase))
             {
-                LoadProjectCatalog(discoveredDir, out IReadOnlyList<UiDiagnostic> cDiags);
+                var (cat, cDiags) = UiProjectCatalog.LoadFromDirectory(fullDiscovered);
                 catalogDiags.AddRange(cDiags);
+                if (cat is null || cDiags.Any(static d => d.Severity == UiDiagnosticSeverity.Error))
+                {
+                    diagnostics = catalogDiags;
+                    _diagnostics.Clear();
+                    _diagnostics.AddRange(catalogDiags);
+                    NotifyChanged();
+                    return false;
+                }
+                stagedCatalog = cat;
+                stagedCatalogDir = fullDiscovered;
+                catalogChanged = true;
             }
         }
         else if (_loadedCatalogDir is not null)
         {
-            ClearProjectCatalog();
+            stagedCatalog = null;
+            stagedCatalogDir = null;
+            catalogChanged = true;
+        }
+
+        // Validate candidate document JSON before committing any catalog or workspace mutation.
+        if (!File.Exists(path))
+        {
+            diagnostics = new[] { UiDiagnostic.Error(UiErrorCode.InvalidDocument, $"UI document not found: {path}") };
+            _diagnostics.Clear();
+            _diagnostics.AddRange(diagnostics);
+            NotifyChanged();
+            return false;
+        }
+        UiParseResult probeParse = UiDocumentCodec.Parse(File.ReadAllText(path));
+        if (probeParse.Document is null || probeParse.HasErrors)
+        {
+            diagnostics = probeParse.Diagnostics;
+            _diagnostics.Clear();
+            _diagnostics.AddRange(diagnostics);
+            NotifyChanged();
+            return false;
+        }
+
+        if (catalogChanged)
+        {
+            if (stagedCatalog is not null && stagedCatalogDir is not null)
+                ApplyLoadedCatalog(stagedCatalog, stagedCatalogDir);
+            else
+                ClearProjectCatalog();
         }
 
         var (doc, rev, diags) = RunSession(s => s.OpenFile(path));
@@ -286,7 +343,20 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
         return receipt;
     }
 
-    // Inserts a reusable project component instance into a container or slot, supplying required catalog bindings atomically (Spec 0250 R1).
+    // Returns declared slot names for a component instance (or its enclosing instance if a part is selected) per Spec 0252 R4.
+    public IReadOnlyList<string> GetAvailableSlots(string? nodeId)
+    {
+        if (_cachedDocument is null || _projectCatalog is null) return Array.Empty<string>();
+        string targetId = nodeId ?? SelectedNodeId ?? _cachedDocument.Root.Id;
+        if (targetId.Contains('/')) targetId = targetId.Substring(0, targetId.IndexOf('/'));
+        UiNode? node = _cachedDocument.Root.FindNode(targetId) ?? _cachedDocument.Root;
+        if (!node.IsComponentInstance || node.Component is null) return Array.Empty<string>();
+        if (!_projectCatalog.Components.TryGet(node.Component.Specifier, out UiComponentDefinition? def) || def is null)
+            return Array.Empty<string>();
+        return def.Slots.Keys.OrderBy(static k => k, StringComparer.Ordinal).ToList();
+    }
+
+    // Inserts a reusable project component instance into a container or slot, auto-resolving open slots & required bindings (Spec 0252 R4).
     public UiCommitReceipt InsertComponent(
         string parentId,
         string componentSpecifier,
@@ -294,9 +364,21 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
         string? slot = null,
         IReadOnlyDictionary<string, string>? bindings = null)
     {
+        string resolvedParent = parentId.Contains('/') ? parentId.Substring(0, parentId.IndexOf('/')) : parentId;
+        string? resolvedSlot = slot;
+        if (string.IsNullOrEmpty(resolvedSlot) && _cachedDocument is not null && _projectCatalog is not null &&
+            _cachedDocument.Root.FindNode(resolvedParent) is { IsComponentInstance: true, Component: not null } parentInst &&
+            _projectCatalog.Components.TryGet(parentInst.Component.Specifier, out UiComponentDefinition? parentDef) && parentDef is not null)
+        {
+            resolvedSlot = parentDef.Slots
+                .OrderBy(static kv => kv.Key, StringComparer.Ordinal)
+                .FirstOrDefault(kv => kv.Value.AllowedTypes is null || kv.Value.AllowedTypes.Contains(componentSpecifier, StringComparer.Ordinal))
+                .Key;
+        }
+
         var ops = new List<UiOperation>
         {
-            new UiOperation { Op = UiOpKind.Insert, Parent = parentId, Component = componentSpecifier, Ref = "$new", Props = props, Slot = slot },
+            new UiOperation { Op = UiOpKind.Insert, Parent = resolvedParent, Component = componentSpecifier, Ref = "$new", Props = props, Slot = resolvedSlot },
         };
         var boundPorts = new HashSet<string>(StringComparer.Ordinal);
         if (bindings is not null)
@@ -330,6 +412,172 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
         return receipt;
     }
 
+    // Extracts a selected authored node subtree into a reusable .ui_component.json under the project catalog (Spec 0252 R4).
+    public bool ExtractSelectionToComponent(
+        string nodeId,
+        string componentId,
+        string version,
+        bool replaceWithInstance,
+        out string? savedPath,
+        out IReadOnlyList<UiDiagnostic> diagnostics,
+        IReadOnlyList<string>? exposedSlots = null)
+    {
+        savedPath = null;
+        if (_cachedDocument is null)
+        {
+            diagnostics = new[] { UiDiagnostic.Error(UiErrorCode.InvalidDocument, "No active UI document.") };
+            return false;
+        }
+        if (string.IsNullOrWhiteSpace(componentId))
+        {
+            diagnostics = new[] { UiDiagnostic.Error(UiErrorCode.InvalidDocument, "Component ID must be non-empty.") };
+            return false;
+        }
+        UiNode? srcNode = _cachedDocument.Root.FindNode(nodeId);
+        if (srcNode is null)
+        {
+            diagnostics = new[] { UiDiagnostic.Error(UiErrorCode.NodeNotFound, $"Cannot extract '{nodeId}': node not found in authored document.") };
+            return false;
+        }
+
+        string? baseDir = _loadedCatalogDir ?? (BackingPath is not null ? Path.GetDirectoryName(BackingPath) : null);
+        if (string.IsNullOrEmpty(baseDir))
+        {
+            diagnostics = new[] { UiDiagnostic.Error(UiErrorCode.InvalidDocument, "Save document or load a project catalog before extracting a component.") };
+            return false;
+        }
+
+        var def = new UiComponentDefinition
+        {
+            Id = componentId.Trim(),
+            Version = string.IsNullOrWhiteSpace(version) ? "1.0.0" : version.Trim(),
+            Root = srcNode.DeepClone(),
+        };
+        CollectComponentParts(def.Root, def.Parts);
+        if (exposedSlots is not null)
+            foreach (string sl in exposedSlots)
+                if (!string.IsNullOrWhiteSpace(sl)) def.Slots[sl.Trim()] = new UiSlotSchema(sl.Trim(), int.MaxValue, null);
+        def.Digest = def.ComputeCanonicalDigest();
+
+        string compDir = Path.Combine(baseDir, "components");
+        Directory.CreateDirectory(compDir);
+        string filePath = Path.Combine(compDir, $"{def.Id}.ui_component.json");
+        File.WriteAllText(filePath, UiComponentResolver.SerializeComponent(def), new System.Text.UTF8Encoding(false));
+        RegisterCatalogArrayEntry(baseDir, "components", $"components/{def.Id}.ui_component.json");
+        savedPath = filePath;
+
+        if (!LoadProjectCatalog(baseDir, out diagnostics))
+            return false;
+
+        if (replaceWithInstance && !string.Equals(nodeId, _cachedDocument.Root.Id, StringComparison.Ordinal) &&
+            _cachedDocument.Root.TryFindParent(nodeId, out UiNode? parent, out string? slotName, out int oldIdx) && parent is not null)
+        {
+            var ops = new List<UiOperation>
+            {
+                new UiOperation { Op = UiOpKind.Delete, Target = nodeId },
+                new UiOperation { Op = UiOpKind.Insert, Parent = parent.Id, Slot = slotName, Index = oldIdx, Component = def.Specifier, Ref = "$extracted" },
+            };
+            UiCommitReceipt receipt = CommitOperations(ops, $"Extract {def.Specifier}");
+            if (!receipt.Ok)
+            {
+                diagnostics = receipt.Diagnostics;
+                return false;
+            }
+            if (receipt.MintedRefs.TryGetValue("$extracted", out string? minted)) SelectedNodeId = minted;
+            NotifyChanged();
+        }
+        return true;
+    }
+
+    // Updates active document theme inside the single-writer session and refreshes preview (Spec 0252 R4).
+    public bool SetDocumentTheme(string? themeSpecifier)
+    {
+        if (_documentId is null) return false;
+        UiThemeRef? themeRef = null;
+        if (!string.IsNullOrWhiteSpace(themeSpecifier))
+        {
+            if (!UiThemeRef.TryParse(themeSpecifier.Trim(), null, out themeRef)) return false;
+        }
+        bool ok = RunSession(s => s.SetDocumentTheme(_documentId, themeRef, out _));
+        if (!ok) return false;
+        SyncFromSession();
+        return true;
+    }
+
+    // Copies an external font or image asset into the project UI folder and reloads the project catalog (Spec 0252 R4).
+    public bool ImportAssetFile(string sourcePath, string targetSubdir, out string? relativePath, out string? error)
+    {
+        relativePath = null;
+        error = null;
+        if (!File.Exists(sourcePath)) { error = $"Asset not found: {sourcePath}"; return false; }
+        string? baseDir = _loadedCatalogDir ?? (BackingPath is not null ? Path.GetDirectoryName(BackingPath) : null);
+        if (string.IsNullOrEmpty(baseDir)) { error = "Load a project catalog or save the document before importing assets."; return false; }
+
+        string cleanSub = string.IsNullOrWhiteSpace(targetSubdir) ? "images" : targetSubdir.Trim().Trim('/', '\\');
+        string destDir = Path.Combine(baseDir, cleanSub);
+        Directory.CreateDirectory(destDir);
+        string fileName = Path.GetFileName(sourcePath);
+        string destPath = Path.Combine(destDir, fileName);
+        if (!string.Equals(Path.GetFullPath(sourcePath), Path.GetFullPath(destPath), StringComparison.OrdinalIgnoreCase))
+            File.Copy(sourcePath, destPath, overwrite: true);
+        relativePath = $"{cleanSub.Replace('\\', '/')}/{fileName}";
+        if (fileName.EndsWith(".afont.json", StringComparison.OrdinalIgnoreCase))
+            RegisterCatalogArrayEntry(baseDir, "fonts", relativePath);
+        if (_loadedCatalogDir is not null) LoadProjectCatalog(_loadedCatalogDir, out _);
+        return true;
+    }
+
+    private static void RegisterCatalogArrayEntry(string baseDir, string arrayKey, string relativePath)
+    {
+        string catPath = Path.Combine(baseDir, "ui_catalog.json");
+        if (!File.Exists(catPath)) return;
+        JsonNode? root = JsonNode.Parse(File.ReadAllText(catPath));
+        if (root is not JsonObject obj) return;
+        if (obj[arrayKey] is not JsonArray arr)
+        {
+            arr = new JsonArray();
+            obj[arrayKey] = arr;
+        }
+        foreach (JsonNode? item in arr)
+            if (item is JsonValue v && string.Equals(v.GetValue<string>(), relativePath, StringComparison.OrdinalIgnoreCase))
+                return;
+        arr.Add(relativePath);
+        File.WriteAllText(catPath, obj.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n", new System.Text.UTF8Encoding(false));
+    }
+
+    public IReadOnlyDictionary<string, IReadOnlyList<string>> GetPreviewControllers()
+    {
+        var map = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+        if (_previewInstance is null) return map;
+        foreach (UiControllerDefinition ctrl in _previewInstance.ResolvedDocument.Controllers)
+            map[ctrl.Name] = ctrl.Pages;
+        return map;
+    }
+
+    public bool SetPreviewControllerPage(string controllerName, string pageName)
+    {
+        if (_previewInstance is null) return false;
+        bool ok = _previewInstance.SetControllerPage(controllerName, pageName);
+        if (ok)
+        {
+            _previewInstance.UpdateLayout();
+            RebuildPreviewBatchesOnly();
+            NotifyChanged();
+        }
+        return ok;
+    }
+
+    private static void CollectComponentParts(UiNode node, Dictionary<string, UiComponentPartSchema> parts)
+    {
+        if (!string.IsNullOrEmpty(node.Type))
+        {
+            var exposed = new HashSet<string>(StringComparer.Ordinal) { "anchor", "inset", "size", "visible", "opacity" };
+            if (node.Type is "Text" or "Button") { exposed.Add("text"); exposed.Add("label"); exposed.Add("fontSize"); }
+            parts[node.Id] = new UiComponentPartSchema(node.Id, node.Type, exposed);
+        }
+        foreach (UiNode child in node.Children) CollectComponentParts(child, parts);
+    }
+
     public UiCommitReceipt DeleteNode(string nodeId)
     {
         UiCommitReceipt receipt = CommitOperations(new[] { new UiOperation { Op = UiOpKind.Delete, Target = nodeId } }, $"Delete {nodeId}");
@@ -341,17 +589,40 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
     public UiCommitReceipt ReorderNode(string nodeId, int newIndex) =>
         CommitOperations(new[] { new UiOperation { Op = UiOpKind.Reorder, Target = nodeId, Index = newIndex } }, $"Reorder {nodeId}");
 
-    public UiCommitReceipt SetProperty(string nodeId, string property, UiPropValue value, string? partId = null) =>
-        CommitOperations(new[] { new UiOperation { Op = UiOpKind.SetProperty, Target = nodeId, Property = property, Value = value, PartId = partId } }, $"Set {nodeId}.{property}");
+    public UiCommitReceipt SetProperty(string nodeId, string property, UiPropValue value, string? partId = null)
+    {
+        (string target, string? resolvedPart) = ResolveTargetAndPart(nodeId, partId);
+        return CommitOperations(new[] { new UiOperation { Op = UiOpKind.SetProperty, Target = target, Property = property, Value = value, PartId = resolvedPart } }, $"Set {nodeId}.{property}");
+    }
 
-    public UiCommitReceipt ResetProperty(string nodeId, string property, string? partId = null) =>
-        CommitOperations(new[] { new UiOperation { Op = UiOpKind.ClearOverride, Target = nodeId, Property = property, PartId = partId } }, $"Reset {nodeId}.{property}");
+    public UiCommitReceipt ResetProperty(string nodeId, string property, string? partId = null)
+    {
+        (string target, string? resolvedPart) = ResolveTargetAndPart(nodeId, partId);
+        return CommitOperations(new[] { new UiOperation { Op = UiOpKind.ClearOverride, Target = target, Property = property, PartId = resolvedPart } }, $"Reset {nodeId}.{property}");
+    }
 
-    public UiCommitReceipt SetBinding(string nodeId, string port, string source) =>
-        CommitOperations(new[] { new UiOperation { Op = UiOpKind.BindData, Target = nodeId, Port = port, Source = source } }, $"Bind {nodeId}.{port}");
+    public UiCommitReceipt SetBinding(string nodeId, string port, string source)
+    {
+        (string target, string? resolvedPart) = ResolveTargetAndPart(nodeId, null);
+        string qualifiedPort = resolvedPart is null || port.Contains('.') ? port : $"{resolvedPart}.{port}";
+        return CommitOperations(new[] { new UiOperation { Op = UiOpKind.BindData, Target = target, Port = qualifiedPort, Source = source } }, $"Bind {nodeId}.{port}");
+    }
 
-    public UiCommitReceipt SetAction(string nodeId, string eventName, string action) =>
-        CommitOperations(new[] { new UiOperation { Op = UiOpKind.BindAction, Target = nodeId, Event = eventName, Action = action } }, $"Action {nodeId}.{eventName}");
+    public UiCommitReceipt SetAction(string nodeId, string eventName, string action)
+    {
+        (string target, string? resolvedPart) = ResolveTargetAndPart(nodeId, null);
+        string qualifiedEvent = resolvedPart is null || eventName.Contains('.') ? eventName : $"{resolvedPart}.{eventName}";
+        return CommitOperations(new[] { new UiOperation { Op = UiOpKind.BindAction, Target = target, Event = qualifiedEvent, Action = action } }, $"Action {nodeId}.{eventName}");
+    }
+
+    private (string Target, string? PartId) ResolveTargetAndPart(string nodeId, string? explicitPartId)
+    {
+        if (!string.IsNullOrEmpty(explicitPartId) || _cachedDocument is null) return (nodeId, explicitPartId);
+        if (_cachedDocument.Root.FindNode(nodeId) is not null) return (nodeId, null);
+        if (UiComponentResolver.TryResolveExpandedPart(_cachedDocument, _projectCatalog?.Components, nodeId, out UiExpandedPartTarget? part) && part is not null)
+            return (part.InstanceNode.Id, part.PartId);
+        return (nodeId, null);
+    }
 
     public UiCommitReceipt SetLock(string nodeId, UiLockScope scope, bool locked) =>
         CommitOperations(new[] { new UiOperation { Op = UiOpKind.SetLock, Target = nodeId, LockScope = scope, Locked = locked } }, $"{(locked ? "Lock" : "Unlock")} {nodeId}.{scope}");
@@ -364,7 +635,7 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
             refusalReason = "Canvas drag is only available in Edit mode with an open document.";
             return false;
         }
-        bool ok = _drag.TryBeginDrag(_cachedDocument, _previewInstance, _session.Catalog, _cachedLocks, nodeId, pointerScreenX, pointerScreenY, out refusalReason, _revision);
+        bool ok = _drag.TryBeginDrag(_cachedDocument, _previewInstance, _session.Catalog, _cachedLocks, nodeId, pointerScreenX, pointerScreenY, out refusalReason, _revision, _projectCatalog?.Components);
         if (!ok && refusalReason is not null)
         {
             _diagnostics.Clear();
@@ -562,17 +833,19 @@ public sealed class UiEditorWorkspaceModel : IUiUndoTarget, IDisposable
             return true;
         });
         if (!ok) return;
-        if (SelectedNodeId is not null && _cachedDocument?.Root.FindNode(SelectedNodeId) is null)
+        if (SelectedNodeId is not null &&
+            _cachedDocument?.Root.FindNode(SelectedNodeId) is null &&
+            !UiComponentResolver.TryResolveExpandedPart(_cachedDocument!, _projectCatalog?.Components, SelectedNodeId, out _))
             SelectedNodeId = _cachedDocument?.Root.Id;
         RebuildPreview();
         NotifyChanged();
     }
 
     public IReadOnlyList<UiHierarchyItem> GetHierarchy() =>
-        _cachedDocument is null ? Array.Empty<UiHierarchyItem>() : UiInspectorProjection.BuildHierarchy(_cachedDocument, _cachedLocks, _diagnostics);
+        _cachedDocument is null ? Array.Empty<UiHierarchyItem>() : UiInspectorProjection.BuildHierarchy(_cachedDocument, _cachedLocks, _diagnostics, _projectCatalog?.Components);
 
     public UiInspectorSnapshot? GetSelectedInspector() =>
-        _cachedDocument is null ? null : UiInspectorProjection.BuildInspector(_cachedDocument, _cachedLocks, _session.Catalog, SelectedNodeId);
+        _cachedDocument is null ? null : UiInspectorProjection.BuildInspector(_cachedDocument, _cachedLocks, _session.Catalog, SelectedNodeId, _projectCatalog?.Components);
 
     public IReadOnlyList<UiTransactionRecord> GetHistory() =>
         _documentId is null ? Array.Empty<UiTransactionRecord>() : RunSession(s => s.GetHistory(_documentId).ToList());

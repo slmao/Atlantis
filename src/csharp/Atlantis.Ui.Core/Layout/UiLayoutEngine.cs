@@ -44,6 +44,7 @@ public sealed class UiRuntimeNode
 
     public string? RuntimeTextOverride { get; internal set; }
     public double? RuntimeNumberOverride { get; internal set; }
+    public float? RuntimeOpacityOverride { get; internal set; }
     public bool? RuntimeVisibleOverride { get; internal set; }
     public bool? RuntimeDisabledOverride { get; internal set; }
     public UiPropValue? RuntimeColorOverride { get; internal set; }

@@ -196,43 +196,36 @@ public static class UiDocumentValidator
         string nodeId, string? partId, string widgetType, string targetProp, string sourcePort,
         UiProjectCatalog? projectCatalog, UiPortCatalog? ports, List<UiDiagnostic> diags)
     {
-        if (!TryGetExpectedBindingKinds(widgetType, targetProp, out BindingTargetKind targetKind))
+        // Shared bindable-property contract guarantees validator and runtime evaluator never diverge (Spec 0252 R6).
+        if (!UiBindableProperties.TryResolve(widgetType, targetProp, out UiBindingSemantic semantic, out _))
         {
             diags.Add(UiDiagnostic.Error(
                 UiErrorCode.UnknownProperty,
-                $"Unknown binding target '{targetProp}' on '{widgetType}' node '{nodeId}'.",
+                $"Unsupported binding target '{targetProp}' on '{widgetType}' node '{nodeId}'.",
                 nodeId: nodeId, partId: partId, property: targetProp));
             return;
         }
 
+        string portKey = sourcePort.StartsWith('!') ? sourcePort.Substring(1) : sourcePort;
         UiPropKind? sourceKind = null;
         string? format = null;
-        if (projectCatalog is not null && projectCatalog.DataPorts.TryGetValue(sourcePort, out UiCatalogDataPort? cdp))
+        if (projectCatalog is not null && projectCatalog.DataPorts.TryGetValue(portKey, out UiCatalogDataPort? cdp))
         {
             sourceKind = cdp.Kind;
             format = cdp.Format;
         }
-        else if (ports is not null && ports.DataPorts.TryGetValue(sourcePort, out UiDataPortSchema? ps))
+        else if (ports is not null && ports.DataPorts.TryGetValue(portKey, out UiDataPortSchema? ps))
         {
             sourceKind = ps.Kind;
         }
 
         if (sourceKind is null) return;
 
-        bool compatible = targetKind switch
-        {
-            BindingTargetKind.Numeric => sourceKind is UiPropKind.Int or UiPropKind.Double,
-            BindingTargetKind.Bool => sourceKind is UiPropKind.Bool,
-            BindingTargetKind.Color => sourceKind is UiPropKind.Vec4,
-            BindingTargetKind.Text => sourceKind is UiPropKind.String or UiPropKind.Int or UiPropKind.Double or UiPropKind.Bool,
-            _ => true,
-        };
-
-        if (!compatible)
+        if (!UiBindableProperties.IsSourceKindCompatible(semantic, sourceKind.Value))
         {
             diags.Add(UiDiagnostic.Error(
                 UiErrorCode.InvalidPropertyType,
-                $"Binding '{targetProp}' on '{nodeId}' ({widgetType}) expects {targetKind}, incompatible with data port '{sourcePort}' ({sourceKind}).",
+                $"Binding '{targetProp}' on '{nodeId}' ({widgetType}) expects {semantic}, incompatible with data port '{portKey}' ({sourceKind}).",
                 nodeId: nodeId, partId: partId, property: targetProp));
         }
 
@@ -253,47 +246,9 @@ public static class UiDocumentValidator
             {
                 diags.Add(UiDiagnostic.Error(
                     UiErrorCode.InvalidPropertyType,
-                    $"Data port '{sourcePort}' has invalid format string '{format}'.",
+                    $"Data port '{portKey}' has invalid format string '{format}'.",
                     nodeId: nodeId, partId: partId, property: targetProp));
             }
         }
-    }
-
-    private enum BindingTargetKind { Text, Numeric, Bool, Color }
-
-    private static bool TryGetExpectedBindingKinds(string widgetType, string prop, out BindingTargetKind kind)
-    {
-        switch (prop)
-        {
-            case "visible": kind = BindingTargetKind.Bool; return true;
-            case "opacity": kind = BindingTargetKind.Numeric; return true;
-            case "backgroundColor":
-            case "borderColor": kind = BindingTargetKind.Color; return true;
-        }
-
-        switch (widgetType)
-        {
-            case "Text":
-                if (prop is "text" or "value") { kind = BindingTargetKind.Text; return true; }
-                if (prop is "seconds") { kind = BindingTargetKind.Numeric; return true; }
-                if (prop is "color") { kind = BindingTargetKind.Color; return true; }
-                break;
-            case "Button":
-                if (prop is "label" or "text") { kind = BindingTargetKind.Text; return true; }
-                if (prop is "disabled") { kind = BindingTargetKind.Bool; return true; }
-                if (prop is "textColor") { kind = BindingTargetKind.Color; return true; }
-                break;
-            case "ProgressBar":
-                if (prop is "value" or "passed" or "total") { kind = BindingTargetKind.Numeric; return true; }
-                if (prop is "fillColor" or "trackColor") { kind = BindingTargetKind.Color; return true; }
-                break;
-            case "Image":
-                if (prop is "source") { kind = BindingTargetKind.Text; return true; }
-                if (prop is "tint") { kind = BindingTargetKind.Color; return true; }
-                break;
-        }
-
-        kind = BindingTargetKind.Text;
-        return false;
     }
 }

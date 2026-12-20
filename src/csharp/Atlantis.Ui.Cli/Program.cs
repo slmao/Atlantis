@@ -163,6 +163,7 @@ internal static class Program
                     if (doc is null) { Console.WriteLine(SerializeDiagnostics(false, 0, openDiags)); return 1; }
                     UiCommitRequest req = LoadTxRequest(doc.Id, txPath, args);
                     bool autoCommit = HasFlag(args, "--auto-commit") || saveToDisk;
+                    session.Policy = new UiSessionPolicy(AllowAiDraftWrites: autoCommit, AllowAiDiskSave: saveToDisk);
                     UiAutoRepairResult rep = UiAutoRepairEngine.ValidateAndRepair(session, req, new UiEditGrant(req.Scope, AutoCommit: autoCommit));
                     UiSaveResult? saved = rep.Committed && saveToDisk ? session.Save(doc.Id, path) : null;
                     Console.WriteLine(WriteJson(w =>
@@ -203,6 +204,7 @@ internal static class Program
                     var (doc, _, openDiags) = session.OpenFile(path);
                     if (doc is null) { Console.WriteLine(SerializeDiagnostics(false, 0, openDiags)); return 1; }
                     UiCommitRequest req = LoadTxRequest(doc.Id, txPath, args);
+                    session.Policy = new UiSessionPolicy(AllowAiDraftWrites: true, AllowAiDiskSave: saveToDisk);
                     UiCommitReceipt receipt = session.Commit(req);
                     UiSaveResult? saved = receipt.Ok && saveToDisk ? session.Save(doc.Id, path) : null;
                     Console.WriteLine(WriteJson(w =>

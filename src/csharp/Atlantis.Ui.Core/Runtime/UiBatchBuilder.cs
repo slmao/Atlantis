@@ -140,7 +140,7 @@ public static class UiBatchBuilder
     {
         if (!node.IsVisible || node.ScreenRect.IsEmpty || node.ClipRect.IsEmpty) return;
 
-        float baseOpacity = (float)UiLayoutEngine.GetDouble(node, "opacity", 1.0);
+        float baseOpacity = node.RuntimeOpacityOverride ?? (float)UiLayoutEngine.GetDouble(node, "opacity", 1.0);
         float opacity = parentOpacity * (node.AnimOpacity ?? baseOpacity);
         if (opacity <= 0f) return;
 

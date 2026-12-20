@@ -24,7 +24,7 @@ internal static class AiPreviewRepairTests
 
     private static void TestPreviewDiffAndT06ReplayWithSelectiveUndo()
     {
-        var session = new UiAuthoringSession();
+        var session = new UiAuthoringSession(policy: new UiSessionPolicy(AllowAiDraftWrites: true, AllowAiDiskSave: true));
         var (cat, _) = UiProjectCatalog.Parse("""
         {
           "schema": "atlantis.ui_catalog/1",
@@ -140,7 +140,7 @@ internal static class AiPreviewRepairTests
         }
         """;
 
-        var session = new UiAuthoringSession();
+        var session = new UiAuthoringSession(policy: new UiSessionPolicy(AllowAiDraftWrites: true, AllowAiDiskSave: true));
         session.OpenJson(menuJson);
         var viewports = new[]
         {

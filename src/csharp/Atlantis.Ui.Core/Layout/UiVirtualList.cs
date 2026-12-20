@@ -20,6 +20,7 @@ public sealed class UiVirtualList
     private int _firstVisibleIndex;
     private int _lastVisibleIndex = -1;
     private int _focusedIndex = -1;
+    private string? _focusedItemKey;
 
     public UiVirtualList(
         UiInstance instance,
@@ -93,6 +94,8 @@ public sealed class UiVirtualList
         _itemCount = Math.Max(0, count);
         UpdateContentHeight();
         _scrollOffsetY = Math.Clamp(_scrollOffsetY, 0f, MaxScrollY);
+        _container.ScrollOffsetY = _scrollOffsetY;
+        if (_focusedIndex >= _itemCount) { _focusedIndex = -1; _focusedItemKey = null; }
         SyncVisibleWindow(forceRebind: true);
     }
 
@@ -130,7 +133,8 @@ public sealed class UiVirtualList
             _pool[i].IsFocused = match;
             if (match) focusedRow = _pool[i];
         }
-        if (focusedRow is not null) _instance.SetFocus(focusedRow.Id);
+        _focusedItemKey = focusedRow?.RuntimeItemKey;
+        if (focusedRow is not null) _instance.SetFocusedNodeDirect(focusedRow);
         _instance.NotifyExternalVisualChange();
         return true;
     }
@@ -150,11 +154,35 @@ public sealed class UiVirtualList
         UiViewportTransform transform = _instance.ViewportTransform;
         float stride = _itemHeight + _gap;
 
+        // Capture logical focus from currently focused pool row before any slot is rebound (Spec 0252 R5).
+        bool hadPoolFocus = false;
+        string? routerFocusId = _instance.FocusedNodeId;
+        for (int i = 0; i < _pool.Length; ++i)
+        {
+            if (routerFocusId is not null && string.Equals(routerFocusId, _pool[i].Id, StringComparison.Ordinal))
+            {
+                hadPoolFocus = true;
+                if (_pool[i].BoundVirtualIndex >= 0)
+                {
+                    _focusedIndex = _pool[i].BoundVirtualIndex;
+                    _focusedItemKey = _pool[i].RuntimeItemKey;
+                }
+                break;
+            }
+        }
+
         if (_itemCount == 0 || cr.Height <= 0f)
         {
             _firstVisibleIndex = 0;
             _lastVisibleIndex = -1;
-            for (int i = 0; i < _pool.Length; ++i) { _pool[i].IsVisible = false; _pool[i].BoundVirtualIndex = -1; }
+            for (int i = 0; i < _pool.Length; ++i)
+            {
+                _instance.CancelNodeInteraction(_pool[i]);
+                if (hadPoolFocus) _instance.ClearFocusIfNode(_pool[i]);
+                _pool[i].IsVisible = false;
+                _pool[i].IsFocused = false;
+                _pool[i].BoundVirtualIndex = -1;
+            }
             _instance.NotifyExternalVisualChange();
             return;
         }
@@ -165,12 +193,15 @@ public sealed class UiVirtualList
         _firstVisibleIndex = first;
         _lastVisibleIndex = last;
 
+        UiRuntimeNode? nextFocusedRow = null;
         for (int slot = 0; slot < _pool.Length; ++slot)
         {
             UiRuntimeNode row = _pool[slot];
             int idx = first + slot;
             if (idx > last)
             {
+                if (row.BoundVirtualIndex != -1 || row.IsVisible)
+                    _instance.CancelNodeInteraction(row);
                 row.IsVisible = false;
                 row.IsFocused = false;
                 row.BoundVirtualIndex = -1;
@@ -185,17 +216,30 @@ public sealed class UiVirtualList
             row.CanvasRect = rect;
             row.ScreenRect = transform.CanvasRectToScreen(rect);
             row.ClipRect = clip;
-            row.IsFocused = idx == _focusedIndex;
 
             if (forceRebind || row.BoundVirtualIndex != idx)
             {
+                // Cancel stale press/touch capture before recycling this row onto a different item (Spec 0252 R5).
+                if (row.BoundVirtualIndex != idx)
+                    _instance.CancelNodeInteraction(row);
                 row.BoundVirtualIndex = idx;
                 _bindRow(row, idx);
                 string text = row.GetEffectiveText();
                 UiFontAsset font = _fonts.Resolve("default");
                 UiTextLayout.Layout(text, _fonts, font, 16f, MathF.Max(1f, rect.Width - 16f), UiWrapMode.None, UiTextAlign.Left, 1.2f, row.Id, row.TextLayout);
             }
+
+            bool isFocusedItem = _focusedItemKey is not null
+                ? string.Equals(row.RuntimeItemKey, _focusedItemKey, StringComparison.Ordinal)
+                : (idx == _focusedIndex);
+            row.IsFocused = isFocusedItem;
+            if (isFocusedItem) nextFocusedRow = row;
         }
+
+        if (nextFocusedRow is not null && (hadPoolFocus || _focusedIndex >= 0))
+            _instance.SetFocusedNodeDirect(nextFocusedRow);
+        else if (hadPoolFocus)
+            for (int i = 0; i < _pool.Length; ++i) _instance.ClearFocusIfNode(_pool[i]);
 
         _instance.NotifyExternalVisualChange();
     }

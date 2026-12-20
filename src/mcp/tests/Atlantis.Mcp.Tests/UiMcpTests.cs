@@ -59,7 +59,7 @@ internal static class UiMcpTests
             var (cat, catDiags) = UiProjectCatalog.LoadFromDirectory(racingUiDir);
             check(cat is not null && !catDiags.Any(static d => d.Severity == UiDiagnosticSeverity.Error), "Loaded TimedRacing ui_catalog.json");
 
-            var liveSession = new UiAuthoringSession();
+            var liveSession = new UiAuthoringSession(policy: new UiSessionPolicy(AllowAiDraftWrites: true, AllowAiDiskSave: true));
             liveSession.AttachProjectCatalog(cat!);
             string raceDocPath = Path.Combine(tmpDir, "race_hud.ui.json");
             const string initialRaceJson = """
@@ -234,18 +234,62 @@ internal static class UiMcpTests
 
     private static async Task TestStandaloneUiDirMode(string hostDll, string repoRoot, Action<bool, string> check)
     {
-        string ruinsUiDir = Path.Combine(repoRoot, "examples", "csharp", "RuinsAdventure", "assets", "ui");
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        await using McpClient client = await McpClient.CreateAsync(new StdioClientTransport(new StdioClientTransportOptions
+        // Copy RuinsAdventure UI into a temp directory so A1 write/save denial can also prove disk immutability.
+        string tmpDir = Path.Combine(Path.GetTempPath(), $"atlantis_mcp_a1_{Guid.NewGuid():N}");
+        CopyDirectory(Path.Combine(repoRoot, "examples", "csharp", "RuinsAdventure", "assets", "ui"), tmpDir);
+        try
         {
-            Name = "Atlantis UI MCP LocalDir",
-            Command = "dotnet",
-            Arguments = [hostDll, "--ui-dir", ruinsUiDir],
-        }), cancellationToken: cts.Token);
+            string titlePath = Path.Combine(tmpDir, "title_menu.ui.json");
+            string beforeDisk = File.ReadAllText(titlePath, Encoding.UTF8);
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 
-        JsonElement desc = await CallJson(client, "ui.describe", """{}""", expectError: false, cts.Token);
-        check(desc.GetProperty("ok").GetBoolean(), "--ui-dir standalone mode ui.describe succeeds without 3D Runtime");
-        check(desc.GetProperty("documents").EnumerateArray().Any(static e => e.GetString() == "ruins-title-menu"), "ruins-title-menu loaded from --ui-dir");
+            // 1. Default --ui-dir (no write flags) MUST be preview-only: ui.describe works, ui.commit & ui.save refused (Spec 0252 A1).
+            await using (McpClient roClient = await McpClient.CreateAsync(new StdioClientTransport(new StdioClientTransportOptions
+            {
+                Name = "Atlantis UI MCP LocalDir PreviewOnly",
+                Command = "dotnet",
+                Arguments = [hostDll, "--ui-dir", tmpDir],
+            }), cancellationToken: cts.Token))
+            {
+                JsonElement desc = await CallJson(roClient, "ui.describe", """{}""", expectError: false, cts.Token);
+                check(desc.GetProperty("ok").GetBoolean(), "--ui-dir standalone mode ui.describe succeeds without 3D Runtime");
+                check(desc.GetProperty("documents").EnumerateArray().Any(static e => e.GetString() == "ruins-title-menu"), "ruins-title-menu loaded from --ui-dir");
+
+                JsonElement deniedCommit = await CallJson(roClient, "ui.commit", """{"document":"ruins-title-menu","expectedRevision":1,"requestId":"a1-ro-c","operations":[{"op":"setProp","target":"backdrop","property":"opacity","value":0.6}]}""", expectError: true, cts.Token);
+                check(!deniedCommit.GetProperty("ok").GetBoolean() && HasDiag(deniedCommit, "AuthorizationRequired"), "A1: standalone --ui-dir refuses ui.commit by default");
+                JsonElement deniedSave = await CallJson(roClient, "ui.save", """{"document":"ruins-title-menu"}""", expectError: true, cts.Token);
+                check(!deniedSave.GetProperty("ok").GetBoolean() && HasDiag(deniedSave, "AuthorizationRequired"), "A1: standalone --ui-dir refuses ui.save by default");
+                check(File.ReadAllText(titlePath, Encoding.UTF8) == beforeDisk, "A1: standalone preview-only leaves disk untouched");
+            }
+
+            // 2. --ui-allow-writes alone permits draft commit while still refusing disk save (Spec 0252 A1).
+            await using (McpClient draftClient = await McpClient.CreateAsync(new StdioClientTransport(new StdioClientTransportOptions
+            {
+                Name = "Atlantis UI MCP LocalDir DraftOnly",
+                Command = "dotnet",
+                Arguments = [hostDll, "--ui-dir", tmpDir, "--ui-allow-writes"],
+            }), cancellationToken: cts.Token))
+            {
+                JsonElement okCommit = await CallJson(draftClient, "ui.commit", """{"document":"ruins-title-menu","expectedRevision":1,"requestId":"a1-draft-c","operations":[{"op":"setProp","target":"backdrop","property":"opacity","value":0.8}]}""", expectError: false, cts.Token);
+                check(okCommit.GetProperty("ok").GetBoolean() && okCommit.GetProperty("revision").GetUInt64() == 2, "A1: --ui-allow-writes permits draft commit");
+                JsonElement stillNoSave = await CallJson(draftClient, "ui.save", """{"document":"ruins-title-menu"}""", expectError: true, cts.Token);
+                check(!stillNoSave.GetProperty("ok").GetBoolean() && HasDiag(stillNoSave, "AuthorizationRequired"), "A1: --ui-allow-writes alone still refuses ui.save");
+                check(File.ReadAllText(titlePath, Encoding.UTF8) == beforeDisk, "A1: draft-only leaves disk untouched");
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, true); } catch { }
+        }
+    }
+
+    private static void CopyDirectory(string src, string dst)
+    {
+        Directory.CreateDirectory(dst);
+        foreach (string f in Directory.GetFiles(src))
+            File.Copy(f, Path.Combine(dst, Path.GetFileName(f)), overwrite: true);
+        foreach (string d in Directory.GetDirectories(src))
+            CopyDirectory(d, Path.Combine(dst, Path.GetFileName(d)));
     }
 
     // Spec 0249 Scenario C: suggest-only default, MissingComponent/bad-binding/lock refusal, authorized generation, and save policy.
@@ -302,14 +346,19 @@ internal static class UiMcpTests
             JsonElement badBind = await CallJson(client, "ui.commit", $$$"""{"document":"hud-scen-c","expectedRevision":2,"requestId":"c-bad-bind","operations":{{{badBindOps}}}}""", expectError: true, cts.Token);
             check(!badBind.GetProperty("ok").GetBoolean() && HasDiag(badBind, "InvalidPropertyType"), "Scenario C (P1-08): string bound to ProgressBar.value rejected");
 
-            // 3. Protected pauseBtn cannot be mutated by AI even if actor="Human" is spoofed!
+            // 3. Protected pauseBtn cannot be mutated OR occluded by an interactive button (Spec 0252 A3).
             JsonElement spoof = await CallJson(client, "ui.commit", """{"document":"hud-scen-c","expectedRevision":2,"requestId":"c-spoof","actor":"Human","operations":[{"op":"setProp","target":"pauseBtn","property":"inset","value":[500,500]}]}""", expectError: true, cts.Token);
             check(!spoof.GetProperty("ok").GetBoolean() && HasDiag(spoof, "LockedTarget"), "Scenario C (P1-02): MCP actor spoofing blocked and locked pauseBtn untouched");
+            const string occOps = """[{"op":"insert","parent":"root","type":"Button","ref":"$blk","props":{"anchor":"topRight","inset":[18,18],"size":[104,38],"label":"BLK"}}]""";
+            JsonElement occ = await CallJson(client, "ui.commit", $$$"""{"document":"hud-scen-c","expectedRevision":2,"requestId":"c-occ","operations":{{{occOps}}}}""", expectError: true, cts.Token);
+            check(!occ.GetProperty("ok").GetBoolean() && HasDiag(occ, "LockedTarget"), "Scenario C (A3): interactive occluder over locked pauseBtn refused over MCP");
 
-            // 4. Authorized HUD generation (timer top-right avoiding pauseBtn + progress left) succeeds in 1 tx.
+            // 4. Authorized HUD generation + C4 changed-scope RequestIdConflict check.
             const string goodOps = """[{"op":"insert","parent":"root","type":"Text","ref":"$tm","props":{"anchor":"topRight","inset":[140,22],"size":[220,28],"text":"TIME 0.00S"}},{"op":"bind","target":"$tm","port":"seconds","source":"race.lapSeconds"},{"op":"insert","parent":"root","type":"ProgressBar","ref":"$pb","props":{"anchor":"topLeft","inset":[24,24],"size":[260,18]}},{"op":"bind","target":"$pb","port":"value","source":"race.progress"}]""";
-            JsonElement gen = await CallJson(client, "ui.validate_and_repair", $$$"""{"document":"hud-scen-c","expectedRevision":2,"requestId":"c-gen-1","autoCommit":true,"operations":{{{goodOps}}}}""", expectError: false, cts.Token);
+            JsonElement gen = await CallJson(client, "ui.validate_and_repair", $$$"""{"document":"hud-scen-c","expectedRevision":2,"requestId":"c-gen-1","scope":{"allowedNodeIds":["root"]},"autoCommit":true,"operations":{{{goodOps}}}}""", expectError: false, cts.Token);
             check(gen.GetProperty("ok").GetBoolean() && gen.GetProperty("committed").GetBoolean() && gen.GetProperty("revision").GetUInt64() == 3, "Scenario C: authorized HUD generation committed at r3");
+            JsonElement diffScopeRetry = await CallJson(client, "ui.validate_and_repair", $$$"""{"document":"hud-scen-c","expectedRevision":2,"requestId":"c-gen-1","scope":{"allowedNodeIds":["pauseBtn"]},"autoCommit":true,"operations":{{{goodOps}}}}""", expectError: true, cts.Token);
+            check(!diffScopeRetry.GetProperty("ok").GetBoolean() && HasDiag(diffScopeRetry, "RequestIdConflict"), "Scenario C (C4): reusing requestId with different scope returns RequestIdConflict over MCP");
 
             // 5. Unauthorized disk save refused (AllowAiDiskSave=false); disk file stays untouched!
             JsonElement deniedSave = await CallJson(client, "ui.save", """{"document":"hud-scen-c"}""", expectError: true, cts.Token);

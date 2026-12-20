@@ -95,44 +95,173 @@ public static class UiPreviewDiffEngine
             foreach (UiDiagnostic d in p.Diagnostics)
                 if (d.Severity == UiDiagnosticSeverity.Error) allDiags.Add(d);
 
-        // Verify locked nodes did not shift screen rect or lose interactivity due to indirect parent/theme edits (Spec 0249 R5).
+        // Verify locked nodes did not shift, clip, or lose interactive hit/click behavior across viewports (Spec 0252 R2).
         if (session.TryRead(request.DocumentId, out UiDocument? baseDoc, out ulong baseRev, out UiLockSet? locks) &&
             baseDoc is not null && locks is not null && locks.All.Count > 0)
         {
-            IReadOnlyList<UiViewportProbeResult> baseProbes = QueryLayout(baseDoc, session.ProjectCatalog, viewports, locale);
-            for (int vi = 0; vi < Math.Min(baseProbes.Count, probes.Count); ++vi)
-            {
-                foreach (var kv in locks.All)
-                {
-                    if (!kv.Value.Contains(UiLockScope.Position) && !kv.Value.Contains(UiLockScope.Subtree)) continue;
-                    UiLayoutNodeReport? before = FindReport(baseProbes[vi].Nodes, kv.Key);
-                    UiLayoutNodeReport? after = FindReport(probes[vi].Nodes, kv.Key);
-                    if (before is null || after is null) continue;
-                    bool rectChanged =
-                        MathF.Abs(before.ScreenRect.X - after.ScreenRect.X) > 0.5f ||
-                        MathF.Abs(before.ScreenRect.Y - after.ScreenRect.Y) > 0.5f ||
-                        MathF.Abs(before.ScreenRect.Width - after.ScreenRect.Width) > 0.5f ||
-                        MathF.Abs(before.ScreenRect.Height - after.ScreenRect.Height) > 0.5f;
-                    if (rectChanged || (before.Focusable && after.Clipped && !before.Clipped))
-                    {
-                        allDiags.Add(UiDiagnostic.Error(
-                            UiErrorCode.LockedTarget,
-                            $"Candidate edit indirectly altered locked node '{kv.Key}' on viewport '{probes[vi].Viewport}'.",
-                            nodeId: kv.Key, currentRevision: baseRev));
-                    }
-                }
-            }
+            ValidateProtectedNodes(baseDoc, projected, locks, session.ProjectCatalog, viewports, locale, baseRev, allDiags);
         }
 
         bool previewOk = !allDiags.Exists(static d => d.Severity == UiDiagnosticSeverity.Error);
         return new UiPreviewDiffResult(previewOk, proposal.BaseRevision, previewOk ? proposal.ProjectedRevision : proposal.BaseRevision, proposal.Diff, proposal.MintedRefs, allDiags, probes);
     }
 
-    private static UiLayoutNodeReport? FindReport(IReadOnlyList<UiLayoutNodeReport> nodes, string id)
+    // Shared post-expansion protected-node layout shift (A2) and interactive occlusion (A3) guard used by Commit/Undo/Redo/Preview.
+    public static void ValidateProtectedNodes(
+        UiDocument baseDoc,
+        UiDocument nextDoc,
+        UiLockSet activeLocks,
+        UiProjectCatalog? catalog,
+        IReadOnlyList<UiViewportSpec>? viewports,
+        string locale,
+        ulong baseRev,
+        List<UiDiagnostic> outDiagnostics)
     {
-        for (int i = 0; i < nodes.Count; ++i)
-            if (string.Equals(nodes[i].Id, id, StringComparison.Ordinal)) return nodes[i];
-        return null;
+        if (activeLocks.All.Count == 0) return;
+
+        bool anyRelevant = false;
+        foreach (var kv in activeLocks.All)
+            if (kv.Value.Contains(UiLockScope.Position) || kv.Value.Contains(UiLockScope.Subtree) || kv.Value.Contains(UiLockScope.Content))
+            { anyRelevant = true; break; }
+        if (!anyRelevant) return;
+
+        IReadOnlyList<UiViewportSpec> targets = viewports is { Count: > 0 } ? viewports : DefaultViewports;
+        UiFontRegistry fonts = catalog is { HasBakedFonts: true } ? catalog.Fonts : new UiFontRegistry();
+
+        foreach (UiViewportSpec vp in targets)
+        {
+            using var beforeInst = new UiInstance(baseDoc, fonts: fonts, catalog: catalog, data: BuildSampleData(catalog), locale: locale);
+            beforeInst.AttachViewport(vp.Width, vp.Height, vp.SafeArea);
+            beforeInst.UpdateLayout();
+
+            using var afterInst = new UiInstance(nextDoc, fonts: fonts, catalog: catalog, data: BuildSampleData(catalog), locale: locale);
+            afterInst.AttachViewport(vp.Width, vp.Height, vp.SafeArea);
+            afterInst.UpdateLayout();
+
+            var checkedIds = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var kv in activeLocks.All)
+            {
+                bool protectPos = kv.Value.Contains(UiLockScope.Position) || kv.Value.Contains(UiLockScope.Subtree);
+                bool protectSubtree = kv.Value.Contains(UiLockScope.Subtree);
+                bool protectContent = kv.Value.Contains(UiLockScope.Content) || protectSubtree;
+                if (!protectPos && !protectContent) continue;
+
+                UiRuntimeNode? beforeRoot = beforeInst.FindNode(kv.Key);
+                if (beforeRoot is null) continue;
+
+                var targetsToCheck = new List<UiRuntimeNode>();
+                if (protectSubtree) CollectSubtree(beforeRoot, targetsToCheck);
+                else targetsToCheck.Add(beforeRoot);
+
+                foreach (UiRuntimeNode beforeNode in targetsToCheck)
+                {
+                    if (!checkedIds.Add(beforeNode.Id)) continue;
+                    UiRuntimeNode? afterNode = afterInst.FindNode(beforeNode.Id);
+                    if (afterNode is null)
+                    {
+                        outDiagnostics.Add(UiDiagnostic.Error(
+                            UiErrorCode.LockedTarget,
+                            $"Locked node '{beforeNode.Id}' disappeared on viewport '{vp.Name}'.",
+                            nodeId: beforeNode.Id, currentRevision: baseRev));
+                        continue;
+                    }
+
+                    if (protectPos)
+                    {
+                        bool rectChanged =
+                            MathF.Abs(beforeNode.ScreenRect.X - afterNode.ScreenRect.X) > 0.5f ||
+                            MathF.Abs(beforeNode.ScreenRect.Y - afterNode.ScreenRect.Y) > 0.5f ||
+                            MathF.Abs(beforeNode.ScreenRect.Width - afterNode.ScreenRect.Width) > 0.5f ||
+                            MathF.Abs(beforeNode.ScreenRect.Height - afterNode.ScreenRect.Height) > 0.5f;
+                        bool beforeClipped = IsClipped(beforeNode, vp.Width, vp.Height);
+                        bool afterClipped = IsClipped(afterNode, vp.Width, vp.Height);
+                        if (rectChanged || (!beforeClipped && afterClipped))
+                        {
+                            outDiagnostics.Add(UiDiagnostic.Error(
+                                UiErrorCode.LockedTarget,
+                                $"Candidate edit indirectly altered locked node '{beforeNode.Id}' on viewport '{vp.Name}'.",
+                                nodeId: beforeNode.Id, currentRevision: baseRev));
+                            continue;
+                        }
+                    }
+
+                    // A3: verify interactive locked nodes keep clickable hit region & action (decorative non-interactive layers pass through).
+                    if (beforeNode.IsVisible && beforeNode.IsInteractable)
+                    {
+                        if (!afterNode.IsVisible || !afterNode.IsInteractable)
+                        {
+                            outDiagnostics.Add(UiDiagnostic.Error(
+                                UiErrorCode.LockedTarget,
+                                $"Locked interactive node '{beforeNode.Id}' became non-interactive on viewport '{vp.Name}'.",
+                                nodeId: beforeNode.Id, currentRevision: baseRev));
+                            continue;
+                        }
+                        if (beforeNode.Source.Events.TryGetValue("click", out UiEventAction? bAct) &&
+                            (!afterNode.Source.Events.TryGetValue("click", out UiEventAction? aAct) || !string.Equals(bAct.Action, aAct.Action, StringComparison.Ordinal)))
+                        {
+                            outDiagnostics.Add(UiDiagnostic.Error(
+                                UiErrorCode.LockedTarget,
+                                $"Locked interactive node '{beforeNode.Id}' changed click action on viewport '{vp.Name}'.",
+                                nodeId: beforeNode.Id, currentRevision: baseRev));
+                            continue;
+                        }
+
+                        if (TryDetectHitOcclusion(beforeInst, afterInst, beforeNode, out string? occluderId))
+                        {
+                            outDiagnostics.Add(UiDiagnostic.Error(
+                                UiErrorCode.LockedTarget,
+                                $"Locked interactive node '{beforeNode.Id}' is occluded by '{occluderId}' on viewport '{vp.Name}'.",
+                                nodeId: beforeNode.Id, currentRevision: baseRev));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static bool TryDetectHitOcclusion(UiInstance beforeInst, UiInstance afterInst, UiRuntimeNode beforeNode, out string? occluderId)
+    {
+        occluderId = null;
+        UiRect eff = beforeNode.ScreenRect.Intersect(beforeNode.ClipRect);
+        if (eff.Width <= 1f || eff.Height <= 1f) return false;
+
+        float dx = MathF.Min(4f, eff.Width * 0.25f);
+        float dy = MathF.Min(4f, eff.Height * 0.25f);
+        ReadOnlySpan<(float X, float Y)> pts =
+        [
+            (eff.X + eff.Width * 0.5f, eff.Y + eff.Height * 0.5f),
+            (eff.X + dx, eff.Y + dy),
+            (eff.Right - dx, eff.Y + dy),
+            (eff.X + dx, eff.Bottom - dy),
+            (eff.Right - dx, eff.Bottom - dy),
+        ];
+
+        for (int i = 0; i < pts.Length; ++i)
+        {
+            UiRuntimeNode? beforeHit = beforeInst.HitTestInteractive(pts[i].X, pts[i].Y);
+            if (beforeHit is null || !string.Equals(beforeHit.Id, beforeNode.Id, StringComparison.Ordinal)) continue;
+            UiRuntimeNode? afterHit = afterInst.HitTestInteractive(pts[i].X, pts[i].Y);
+            if (afterHit is null || !string.Equals(afterHit.Id, beforeNode.Id, StringComparison.Ordinal))
+            {
+                occluderId = afterHit?.Id ?? "clip";
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void CollectSubtree(UiRuntimeNode node, List<UiRuntimeNode> list)
+    {
+        list.Add(node);
+        for (int i = 0; i < node.Children.Count; ++i) CollectSubtree(node.Children[i], list);
+    }
+
+    private static bool IsClipped(UiRuntimeNode node, float vpWidth, float vpHeight)
+    {
+        UiRect sr = node.ScreenRect;
+        UiRect cr = node.ClipRect;
+        return sr.X < -0.5f || sr.Y < -0.5f || sr.Right > vpWidth + 0.5f || sr.Bottom > vpHeight + 0.5f ||
+               sr.X < cr.X - 0.5f || sr.Y < cr.Y - 0.5f || sr.Right > cr.Right + 0.5f || sr.Bottom > cr.Bottom + 0.5f;
     }
 
     private static UiDataContext BuildSampleData(UiProjectCatalog? catalog)

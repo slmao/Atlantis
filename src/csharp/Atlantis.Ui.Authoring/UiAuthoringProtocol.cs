@@ -22,6 +22,11 @@ public static class UiAuthoringProtocol
             w.WriteString("document", req.DocumentId);
             w.WriteNumber("expectedRevision", req.ExpectedRevision);
             w.WriteString("actor", req.Actor.ToString());
+            if (req.Scope is not null)
+            {
+                w.WritePropertyName("scope");
+                WriteScope(w, req.Scope);
+            }
             w.WritePropertyName("operations");
             WriteOperations(w, req.Operations);
             w.WriteEndObject();
@@ -307,14 +312,14 @@ public static class UiAuthoringProtocol
     public static void WriteScope(Utf8JsonWriter w, UiEditScope scope)
     {
         w.WriteStartObject();
-        if (scope.AllowedNodeIds is { Count: > 0 })
+        if (scope.AllowedNodeIds is not null)
         {
             w.WritePropertyName("allowedNodeIds");
             w.WriteStartArray();
             foreach (string id in scope.AllowedNodeIds.OrderBy(static k => k, StringComparer.Ordinal)) w.WriteStringValue(id);
             w.WriteEndArray();
         }
-        if (scope.AllowedProperties is { Count: > 0 })
+        if (scope.AllowedProperties is not null)
         {
             w.WritePropertyName("allowedProperties");
             w.WriteStartArray();

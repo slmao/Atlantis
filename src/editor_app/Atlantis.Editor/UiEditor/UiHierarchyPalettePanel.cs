@@ -20,6 +20,7 @@ public sealed class UiHierarchyPalettePanel : Border
     private readonly UiEditorWorkspaceModel _workspace;
     private readonly TextBlock _catalogBadge = new() { FontSize = 10, FontFamily = UiEditorTheme.MonoFont, VerticalAlignment = VerticalAlignment.Center };
     private readonly StackPanel _componentsSection = new() { Spacing = 4, Margin = new Thickness(0, 8, 0, 0) };
+    private string? _selectedSlot;
     private readonly TextBox _searchBox = new()
     {
         PlaceholderText = "Filter node ID / type / slot...",
@@ -82,13 +83,14 @@ public sealed class UiHierarchyPalettePanel : Border
         paletteWrap.Child = paletteStack;
         topBlock.Children.Add(paletteWrap);
 
-        // Hierarchy header with compact reorder/delete actions.
+        // Hierarchy header with compact extract-component, reorder, and delete actions (Spec 0252 R4).
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3 };
+        actions.Children.Add(MakeMiniTool("+C", "Extract selected node to reusable component", ExtractSelectedToComponent));
         actions.Children.Add(MakeMiniTool("↑", "Move node up", () => MoveSelected(-1)));
         actions.Children.Add(MakeMiniTool("↓", "Move node down", () => MoveSelected(1)));
         actions.Children.Add(MakeMiniTool("✕", "Delete selected node", () =>
         {
-            if (_workspace.SelectedNodeId is { } id && id != _workspace.Document?.Root.Id)
+            if (_workspace.SelectedNodeId is { } id && id != _workspace.Document?.Root.Id && !id.Contains('/'))
                 _workspace.DeleteNode(id);
         }, danger: true));
         topBlock.Children.Add(UiEditorTheme.CreatePaneHeader("HIERARCHY", actions));
@@ -151,6 +153,38 @@ public sealed class UiHierarchyPalettePanel : Border
         subHead.Children.Add(new TextBlock { Text = "PROJECT COMPONENTS", FontSize = 10, FontWeight = FontWeight.SemiBold, Foreground = UiEditorTheme.Dim });
         _componentsSection.Children.Add(subHead);
 
+        // Slot selector when the target parent exposes named slots (e.g., RaceHUD.stats per Spec 0252 R4).
+        IReadOnlyList<string> availSlots = _workspace.GetAvailableSlots(ResolveComponentParentId());
+        if (availSlots.Count > 0)
+        {
+            if (_selectedSlot is null || !availSlots.Contains(_selectedSlot, StringComparer.Ordinal))
+                _selectedSlot = availSlots[0];
+            var slotRow = new DockPanel { Margin = new Thickness(0, 0, 0, 2) };
+            var lbl = new TextBlock { Text = "Target Slot:", FontSize = 10.5, Foreground = UiEditorTheme.Subtle, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 6, 0) };
+            DockPanel.SetDock(lbl, Dock.Left);
+            slotRow.Children.Add(lbl);
+            var slotCombo = new ComboBox
+            {
+                ItemsSource = availSlots,
+                SelectedItem = _selectedSlot,
+                Height = 22,
+                MinHeight = 22,
+                FontSize = 10.5,
+                FontFamily = UiEditorTheme.MonoFont,
+                Background = UiEditorTheme.InsetBg,
+                BorderBrush = UiEditorTheme.Line,
+                Padding = new Thickness(6, 1),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+            };
+            slotCombo.SelectionChanged += (_, _) => { if (slotCombo.SelectedItem is string s) _selectedSlot = s; };
+            slotRow.Children.Add(slotCombo);
+            _componentsSection.Children.Add(slotRow);
+        }
+        else
+        {
+            _selectedSlot = null;
+        }
+
         foreach (UiComponentDefinition comp in cat.Components.Components.Values.OrderBy(static c => c.Id, StringComparer.Ordinal))
         {
             string spec = $"{comp.Id}@{comp.Version}";
@@ -178,7 +212,7 @@ public sealed class UiHierarchyPalettePanel : Border
                 BorderBrush = UiEditorTheme.ComponentBorder,
                 CornerRadius = new CornerRadius(6),
             };
-            btn.Click += (_, _) => _workspace.InsertComponent(ResolveInsertParentId(), spec);
+            btn.Click += (_, _) => _workspace.InsertComponent(ResolveComponentParentId(), spec, slot: _selectedSlot);
             _componentsSection.Children.Add(btn);
         }
     }
@@ -233,17 +267,22 @@ public sealed class UiHierarchyPalettePanel : Border
             leftContent.Children.Add(dot);
             if (!string.IsNullOrEmpty(item.SlotName))
             {
-                Border slotPill = UiEditorTheme.CreatePill($"[{item.SlotName}]", UiEditorTheme.CyanSoft, UiEditorTheme.CyanBorder, UiEditorTheme.CyanText, 9.5);
+                Border slotPill = item.IsComponentPart
+                    ? UiEditorTheme.CreatePill("part", UiEditorTheme.ComponentSoft, UiEditorTheme.ComponentBorder, UiEditorTheme.ComponentText, 9.5)
+                    : UiEditorTheme.CreatePill($"[{item.SlotName}]", UiEditorTheme.CyanSoft, UiEditorTheme.CyanBorder, UiEditorTheme.CyanText, 9.5);
                 slotPill.Margin = new Thickness(0, 0, 5, 0);
                 DockPanel.SetDock(slotPill, Dock.Left);
                 leftContent.Children.Add(slotPill);
             }
+            string displayName = item.IsComponentPart && item.NodeId.Contains('/')
+                ? item.NodeId.Substring(item.NodeId.IndexOf('/') + 1)
+                : item.NodeId;
             leftContent.Children.Add(new TextBlock
             {
-                Text = item.NodeId,
+                Text = displayName,
                 FontSize = 12,
                 FontWeight = isSelected ? FontWeight.SemiBold : FontWeight.Normal,
-                Foreground = isSelected ? Brushes.White : UiEditorTheme.Ink,
+                Foreground = isSelected ? Brushes.White : (item.IsComponentPart ? UiEditorTheme.Muted : UiEditorTheme.Ink),
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 VerticalAlignment = VerticalAlignment.Center,
             });
@@ -299,11 +338,33 @@ public sealed class UiHierarchyPalettePanel : Border
         return _workspace.Document.Root.Id;
     }
 
+    private string ResolveComponentParentId()
+    {
+        if (_workspace.Document is null) return "root";
+        if (_workspace.SelectedNodeId is { } id)
+        {
+            string baseId = id.Contains('/') ? id.Substring(0, id.IndexOf('/')) : id;
+            if (_workspace.Document.Root.FindNode(baseId) is { } sel &&
+                (sel.IsComponentInstance || (sel.Type is not null && _workspace.Session.Catalog.TryGetWidget(sel.Type, out var schema) && schema is { AllowsChildren: true })))
+                return baseId;
+        }
+        return _workspace.Document.Root.Id;
+    }
+
+    private void ExtractSelectedToComponent()
+    {
+        if (_workspace.SelectedNodeId is not { } selId || selId.Contains('/')) return;
+        string cleanName = new string(selId.Where(char.IsLetterOrDigit).ToArray());
+        if (string.IsNullOrEmpty(cleanName)) cleanName = "CustomComponent";
+        string compId = char.ToUpperInvariant(cleanName[0]) + cleanName.Substring(1);
+        _workspace.ExtractSelectionToComponent(selId, compId, "1.0.0", replaceWithInstance: true, out _, out _);
+    }
+
     private void MoveSelected(int delta)
     {
-        if (_workspace.SelectedNodeId is not { } selId) return;
+        if (_workspace.SelectedNodeId is not { } selId || selId.Contains('/')) return;
         UiHierarchyItem? it = _allItems.FirstOrDefault(x => string.Equals(x.NodeId, selId, StringComparison.Ordinal));
-        if (it is null) return;
+        if (it is null || it.IsComponentPart) return;
         int target = Math.Clamp(it.ChildIndex + delta, 0, Math.Max(0, it.SiblingCount - 1));
         if (target != it.ChildIndex) _workspace.ReorderNode(it.NodeId, target);
     }
