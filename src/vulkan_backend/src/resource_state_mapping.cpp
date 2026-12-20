@@ -1,5 +1,7 @@
 #include "resource_state_mapping.h"
 
+#include <utility>
+
 #include <atlantis/assert.h>
 
 namespace atlantis::vulkan_backend::detail {
@@ -300,9 +302,133 @@ ImageBarrierPlan planTransition(ResourceState before, ResourceState after) {
   if (before == ResourceState::ShaderRead && after == ResourceState::TransferSource) {
     return shaderReadToTransferSource();
   }
+  // Spec 0256 / ADR 0294: compute sampled-image transitions (VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL).
+  if (before == ResourceState::ColorAttachmentOutput && after == ResourceState::ComputeShaderSampledRead) {
+    return {.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            .newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            .srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+            .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
+            .srcStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+            .dstStage = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT};
+  }
+  if (before == ResourceState::DepthAttachmentReadWrite && after == ResourceState::ComputeShaderSampledRead) {
+    return {.oldLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+            .newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            .srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+            .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
+            .srcStage = depthStages,
+            .dstStage = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT};
+  }
+  if (before == ResourceState::DepthAttachmentReadOnly && after == ResourceState::ComputeShaderSampledRead) {
+    return {.oldLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+            .newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            .srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT,
+            .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
+            .srcStage = depthStages,
+            .dstStage = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT};
+  }
+  if (before == ResourceState::TransferDestination && after == ResourceState::ComputeShaderSampledRead) {
+    return {.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            .newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+            .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
+            .srcStage = VK_PIPELINE_STAGE_TRANSFER_BIT,
+            .dstStage = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT};
+  }
+  if (before == ResourceState::ComputeShaderSampledRead && after == ResourceState::ShaderRead) {
+    return {.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            .newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            .srcAccessMask = VK_ACCESS_SHADER_READ_BIT,
+            .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
+            .srcStage = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            .dstStage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT};
+  }
+  if (before == ResourceState::ShaderRead && after == ResourceState::ComputeShaderSampledRead) {
+    return {.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            .newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            .srcAccessMask = VK_ACCESS_SHADER_READ_BIT,
+            .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
+            .srcStage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+            .dstStage = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT};
+  }
+  if (before == ResourceState::ComputeShaderSampledRead && after == ResourceState::ColorAttachmentOutput) {
+    return {.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            .newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            .srcAccessMask = VK_ACCESS_SHADER_READ_BIT,
+            .dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+            .srcStage = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            .dstStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT};
+  }
+  if (before == ResourceState::ComputeShaderSampledRead && after == ResourceState::DepthAttachmentReadWrite) {
+    return {.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            .newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+            .srcAccessMask = VK_ACCESS_SHADER_READ_BIT,
+            .dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+            .srcStage = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            .dstStage = depthStages};
+  }
+  if (before == ResourceState::ComputeShaderSampledRead && after == ResourceState::DepthAttachmentReadOnly) {
+    return {.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            .newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+            .srcAccessMask = VK_ACCESS_SHADER_READ_BIT,
+            .dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT,
+            .srcStage = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            .dstStage = depthStages};
+  }
+  if (before == ResourceState::ComputeShaderSampledRead && after == ResourceState::TransferSource) {
+    return {.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            .newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            .srcAccessMask = VK_ACCESS_SHADER_READ_BIT,
+            .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
+            .srcStage = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            .dstStage = VK_PIPELINE_STAGE_TRANSFER_BIT};
+  }
+  if (before == ResourceState::ComputeShaderSampledRead && after == ResourceState::TransferDestination) {
+    return {.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            .srcAccessMask = VK_ACCESS_SHADER_READ_BIT,
+            .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+            .srcStage = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            .dstStage = VK_PIPELINE_STAGE_TRANSFER_BIT};
+  }
 
   ATLANTIS_CHECK_MSG(false, "planTransition() called with a (before, after) pair this round does not define");
   return undefinedToColorAttachmentWrite();
+}
+
+BufferBarrierPlan planBufferTransition(ResourceState before, ResourceState after) {
+  auto stageAndAccess = [](ResourceState state, bool isSrc) -> std::pair<VkPipelineStageFlags, VkAccessFlags> {
+    switch (state) {
+      case ResourceState::Undefined:
+        return {VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0};
+      case ResourceState::TransferDestination:
+        return {VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT};
+      case ResourceState::TransferSource:
+        return {VK_PIPELINE_STAGE_TRANSFER_BIT, isSrc ? 0U : VK_ACCESS_TRANSFER_READ_BIT};
+      case ResourceState::ComputeShaderRead:
+        return {VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, isSrc ? 0U : VK_ACCESS_SHADER_READ_BIT};
+      case ResourceState::ComputeShaderWrite:
+        return {VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                isSrc ? VK_ACCESS_SHADER_WRITE_BIT : (VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT)};
+      case ResourceState::FragmentStorageRead:
+        return {VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, isSrc ? 0U : VK_ACCESS_SHADER_READ_BIT};
+      default:
+        return {0, 0};
+    }
+  };
+
+  const auto [srcStage, srcAccess] = stageAndAccess(before, true);
+  const auto [dstStage, dstAccess] = stageAndAccess(after, false);
+  const bool valid = srcStage != 0 && dstStage != 0 && after != ResourceState::Undefined &&
+                     !(before == ResourceState::Undefined && after == ResourceState::TransferSource);
+  ATLANTIS_CHECK_MSG(valid, "planBufferTransition() called with an unsupported buffer state transition");
+  if (!valid) {
+    return {.srcAccessMask = 0,
+            .dstAccessMask = 0,
+            .srcStage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+            .dstStage = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT};
+  }
+  return {.srcAccessMask = srcAccess, .dstAccessMask = dstAccess, .srcStage = srcStage, .dstStage = dstStage};
 }
 
 }  // namespace atlantis::vulkan_backend::detail

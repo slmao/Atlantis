@@ -10,6 +10,7 @@
 #include <array>
 #include <cstddef>
 #include <unordered_map>
+#include <vector>
 
 // Concrete Vulkan implementation of atlantis::rhi::CommandList
 // (ADR-0020). See vulkan_device.cpp for where this is constructed
@@ -22,6 +23,7 @@ class VulkanSampledTexture;
 class VulkanSampler;
 class VulkanHdrColorTarget;
 class VulkanShadowMap;
+class VulkanComputePipeline;
 
 // Spec 0059 / ADR-0115 D3: borrowed from the Device that creates the list; both
 // null in a build without ATLANTIS_PROFILING.
@@ -55,6 +57,7 @@ class VulkanCommandList final : public atlantis::rhi::CommandList {
     VkDescriptorSet descriptor = VK_NULL_HANDLE;
     VkBuffer uniform = VK_NULL_HANDLE;
     VkBuffer storage = VK_NULL_HANDLE;
+    std::array<VkBuffer, atlantis::rhi::kMaxFragmentStorageBuffers> fragmentStorage{};
     std::array<VkDescriptorImageInfo, 9> images{};
     bool sealed = false;
   };
@@ -157,6 +160,26 @@ class VulkanCommandList final : public atlantis::rhi::CommandList {
   void bindInstanceBuffer(atlantis::rhi::Buffer& buffer) override;
   void bindSecondaryVertexBuffer(atlantis::rhi::Buffer& buffer) override;
   void bindStorageBuffer(atlantis::rhi::Buffer& buffer) override;
+  void transitionResource(atlantis::rhi::Buffer& target, atlantis::rhi::ResourceState before,
+                          atlantis::rhi::ResourceState after) override;
+  void copyBuffer(atlantis::rhi::Buffer& source, atlantis::rhi::Buffer& destination, std::size_t sizeBytes,
+                  std::size_t sourceOffset = 0, std::size_t destinationOffset = 0) override;
+  void fillBuffer(atlantis::rhi::Buffer& destination, std::size_t offsetBytes, std::size_t sizeBytes,
+                  std::uint32_t value) override;
+  void bindFragmentStorageBuffer(std::uint32_t binding, atlantis::rhi::Buffer& buffer) override;
+  void bindComputePipeline(atlantis::rhi::ComputePipeline& pipeline) override;
+  void bindComputeUniformBuffer(std::uint32_t binding, atlantis::rhi::Buffer& buffer) override;
+  void bindComputeStorageBuffer(std::uint32_t binding, atlantis::rhi::Buffer& buffer) override;
+  void bindComputeTexture(std::uint32_t binding, const atlantis::rhi::SampledTexture& texture,
+                          const atlantis::rhi::Sampler& sampler) override;
+  void bindComputeTexture(std::uint32_t binding, const atlantis::rhi::HdrColorTarget& texture,
+                          const atlantis::rhi::Sampler& sampler) override;
+  void bindComputeTexture(std::uint32_t binding, const atlantis::rhi::ShadowMap& texture,
+                          const atlantis::rhi::Sampler& sampler) override;
+  void bindComputeDepthTexture(std::uint32_t binding, const atlantis::rhi::Texture& texture,
+                               const atlantis::rhi::Sampler& sampler) override;
+  void pushComputeConstant(const void* data, std::size_t sizeBytes) override;
+  void dispatch(std::uint32_t groupCountX, std::uint32_t groupCountY, std::uint32_t groupCountZ) override;
   void drawIndexedInstanced(std::uint32_t indexCount, std::uint32_t instanceCount, std::uint32_t firstIndex,
                             std::int32_t vertexOffset, std::uint32_t firstInstance) override;
 
@@ -183,9 +206,13 @@ class VulkanCommandList final : public atlantis::rhi::CommandList {
   void resetPassBindState() noexcept;
   void setIsolatedUniform(VkBuffer buffer);
   void setIsolatedStorage(VkBuffer buffer);
+  void setIsolatedFragmentStorage(std::uint32_t binding, VkBuffer buffer);
   void setIsolatedImage(std::uint32_t binding, const VkDescriptorImageInfo& image);
   [[nodiscard]] bool bindIsolatedDrawSet();
   [[nodiscard]] bool flushDrawDescriptors();
+  [[nodiscard]] std::size_t findComputeBindingSlot(std::uint32_t binding, atlantis::rhi::ComputeDescriptorType type) const;
+  void stageComputeImage(std::uint32_t binding, VkImageView view, VkSampler sampler);
+  [[nodiscard]] VkDescriptorSet allocateComputeDescriptorSet(VkDescriptorSetLayout layout);
 
   VkDevice device_;
   VkCommandPool commandPool_;
@@ -210,6 +237,7 @@ class VulkanCommandList final : public atlantis::rhi::CommandList {
   std::uint32_t boundSampledTextureFirstBinding_ = 0;
   std::uint32_t boundSampledTextureBindingCount_ = 0;
   bool boundHasVertexStorageBuffer_ = false;
+  std::uint32_t boundFragmentStorageBufferCount_ = 0;
   // Spec 0198 / ADR 0239 D3: pass-scoped active Vulkan bind state, reset at
   // every beginRendering*() and endRendering().
   VkPipeline activeVkPipeline_ = VK_NULL_HANDLE;
@@ -281,6 +309,19 @@ class VulkanCommandList final : public atlantis::rhi::CommandList {
   // simplicity" design).
   std::unordered_map<VkDescriptorSet, VkBuffer> uniformBufferMemo_;
   std::unordered_map<VkDescriptorSet, VkBuffer> storageBufferMemo_;
+  std::unordered_map<VkDescriptorSet, std::array<VkBuffer, atlantis::rhi::kMaxFragmentStorageBuffers>>
+      fragmentStorageMemos_;
+
+  // Spec 0256 / ADR 0294: per-CommandList compute state and lazy transient descriptor pools.
+  struct StagedComputeBinding {
+    bool bound = false;
+    atlantis::rhi::ComputeDescriptorType type = atlantis::rhi::ComputeDescriptorType::StorageBuffer;
+    VkDescriptorBufferInfo buffer{};
+    VkDescriptorImageInfo image{};
+  };
+  const VulkanComputePipeline* boundComputePipeline_ = nullptr;
+  std::array<StagedComputeBinding, atlantis::rhi::kMaxComputeBindings> stagedComputeBindings_{};
+  std::vector<VkDescriptorPool> computeDescriptorPools_;
 
   // Same memo pattern and the same 2026-09-14 fix as uniformBufferMemo_
   // above, for bindTexture() (Spec 0016/D3) -- a textured Material

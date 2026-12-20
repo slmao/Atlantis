@@ -33,3 +33,34 @@ target_link_libraries(atlantis_renderer_tests
     atlantis_compiler_warnings
 )
 catch_discover_tests(atlantis_renderer_tests DISCOVERY_MODE PRE_TEST)
+
+# Spec 0257: GPU-independent Cornell Box analytical GI reference & ROMA geometry oracle.
+add_library(atlantis_cornell_gi_oracle STATIC
+  diffuse_gi_oracle/cornell_scene.cpp
+  diffuse_gi_oracle/roma_geometry_oracle.cpp
+  diffuse_gi_oracle/cornell_lighting_reference.cpp
+)
+target_include_directories(atlantis_cornell_gi_oracle PUBLIC
+  ${CMAKE_CURRENT_SOURCE_DIR}/diffuse_gi_oracle
+)
+target_link_libraries(atlantis_cornell_gi_oracle PRIVATE atlantis_compiler_warnings)
+
+add_executable(atlantis_cornell_gi_oracle_tests
+  diffuse_gi_oracle/cornell_gi_oracle_tests.cpp
+)
+target_link_libraries(atlantis_cornell_gi_oracle_tests
+  PRIVATE
+    atlantis_cornell_gi_oracle
+    Catch2::Catch2WithMain
+    atlantis_compiler_warnings
+)
+catch_discover_tests(atlantis_cornell_gi_oracle_tests DISCOVERY_MODE PRE_TEST)
+
+add_executable(atlantis_cornell_gi_reference EXCLUDE_FROM_ALL
+  diffuse_gi_oracle/cornell_gi_reference_main.cpp
+)
+target_link_libraries(atlantis_cornell_gi_reference
+  PRIVATE
+    atlantis_cornell_gi_oracle
+    atlantis_compiler_warnings
+)

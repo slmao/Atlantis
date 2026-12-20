@@ -412,3 +412,40 @@ TEST_CASE("transformSlangReflectionJson() parses read-only StructuredBuffer and 
   CHECK(rwRes.error() == TransformError::UnexpectedStructure);
   std::filesystem::remove(rwPath);
 }
+
+TEST_CASE("transformSlangReflectionJson() parses compute threadGroupSize, RW/RO structured and byte-address buffers",
+          "[shader_system][slang_json_transform][compute]") {
+  const auto path = writeTempFixture("compute_reflection", R"({
+    "parameters": [
+      {"name": "roS", "binding": {"kind": "descriptorTableSlot", "index": 0},
+       "type": {"kind": "resource", "baseShape": "structuredBuffer"}},
+      {"name": "rwS", "binding": {"kind": "descriptorTableSlot", "index": 1},
+       "type": {"kind": "resource", "baseShape": "structuredBuffer", "access": "readWrite"}},
+      {"name": "roB", "binding": {"kind": "descriptorTableSlot", "index": 2},
+       "type": {"kind": "resource", "baseShape": "byteAddressBuffer"}},
+      {"name": "rwB", "binding": {"kind": "descriptorTableSlot", "index": 3},
+       "type": {"kind": "resource", "baseShape": "byteAddressBuffer", "access": "readWrite"}}
+    ],
+    "entryPoints": [{
+      "name": "computeMain", "stage": "compute",
+      "threadGroupSize": [64, 1, 1],
+      "bindings": [
+        {"name": "roS", "binding": {"kind": "descriptorTableSlot", "index": 0, "used": 1}},
+        {"name": "rwS", "binding": {"kind": "descriptorTableSlot", "index": 1, "used": 1}},
+        {"name": "roB", "binding": {"kind": "descriptorTableSlot", "index": 2, "used": 1}},
+        {"name": "rwB", "binding": {"kind": "descriptorTableSlot", "index": 3, "used": 1}}
+      ]
+    }]
+  })");
+  const auto res = transformSlangReflectionJson(path, "computeMain", ShaderStage::Compute, "test-provenance");
+  REQUIRE(res.isOk());
+  const auto& m = res.value();
+  CHECK(m.stage == ShaderStage::Compute);
+  CHECK(m.threadGroupSize == std::array<std::uint32_t, 3>{64, 1, 1});
+  REQUIRE(m.descriptorBindings.size() == 4);
+  CHECK(m.descriptorBindings[0].type == DescriptorType::StorageBuffer);
+  CHECK(m.descriptorBindings[1].type == DescriptorType::ReadWriteStorageBuffer);
+  CHECK(m.descriptorBindings[2].type == DescriptorType::StorageBuffer);
+  CHECK(m.descriptorBindings[3].type == DescriptorType::ReadWriteStorageBuffer);
+  std::filesystem::remove(path);
+}

@@ -352,3 +352,47 @@ TEST_CASE("Spec 0251 RHI types: Storage purpose, Uint/Uint16x4 attributes, secon
   differentSecAttr.secondaryVertexAttributes[0].location = 11;
   REQUIRE_FALSE(skinned == differentSecAttr);
 }
+
+TEST_CASE("Spec 0256 RHI types: compute states, device-local RW storage, and fragment SSBO defaults",
+          "[rhi][compute]") {
+  using atlantis::rhi::BufferMemoryUsage;
+  using atlantis::rhi::ComputeBindingDesc;
+  using atlantis::rhi::ComputeCapabilities;
+  using atlantis::rhi::ComputeDescriptorType;
+  using atlantis::rhi::ComputePipelineCreateParams;
+
+  const ResourceState computeStates[] = {ResourceState::ShaderRead, ResourceState::ComputeShaderRead,
+                                         ResourceState::ComputeShaderWrite, ResourceState::ComputeShaderSampledRead,
+                                         ResourceState::FragmentStorageRead};
+  for (std::size_t i = 0; i < std::size(computeStates); ++i) {
+    for (std::size_t j = 0; j < std::size(computeStates); ++j) {
+      REQUIRE((computeStates[i] == computeStates[j]) == (i == j));
+    }
+  }
+
+  const BufferCreateParams hostRw{.purpose = BufferPurpose::StorageReadWrite, .sizeBytes = 256};
+  const BufferCreateParams devRw{
+      .purpose = BufferPurpose::StorageReadWrite, .sizeBytes = 256, .memoryUsage = BufferMemoryUsage::DeviceLocal};
+  REQUIRE(hostRw.memoryUsage == BufferMemoryUsage::HostVisible);
+  REQUIRE(devRw.memoryUsage == BufferMemoryUsage::DeviceLocal);
+  REQUIRE_FALSE(hostRw == devRw);
+
+  const PipelineCreateParams pipeDefaults{};
+  REQUIRE(pipeDefaults.fragmentStorageBufferCount == 0U);
+  REQUIRE(atlantis::rhi::kFragmentStorageBufferBaseBinding == 10U);
+  REQUIRE(atlantis::rhi::kMaxFragmentStorageBuffers == 4U);
+  REQUIRE(atlantis::rhi::kMaxComputeBindings == 16U);
+
+  const ComputeCapabilities caps{};
+  REQUIRE_FALSE(caps.supported);
+  REQUIRE(caps == ComputeCapabilities{});
+
+  const ComputeBindingDesc b0{.binding = 0, .type = ComputeDescriptorType::UniformBuffer};
+  const ComputeBindingDesc b1{.binding = 1, .type = ComputeDescriptorType::StorageBuffer};
+  REQUIRE(b0 == ComputeBindingDesc{0, ComputeDescriptorType::UniformBuffer});
+  REQUIRE_FALSE(b0 == b1);
+
+  const ComputePipelineCreateParams cp{};
+  REQUIRE(cp.bindings.empty());
+  REQUIRE(cp.pushConstantSizeBytes == 0U);
+}

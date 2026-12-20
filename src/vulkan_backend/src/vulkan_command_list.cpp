@@ -9,6 +9,7 @@
 
 #include "resource_state_mapping.h"
 #include "vulkan_buffer.h"
+#include "vulkan_compute_pipeline.h"
 #include "vulkan_hdr_color_target.h"
 #include "vulkan_offscreen_render_target.h"
 #include "vulkan_pipeline.h"
@@ -61,6 +62,9 @@ VulkanCommandList::VulkanCommandList(VkDevice device, VkCommandPool commandPool,
 VulkanCommandList::~VulkanCommandList() {
   vkFreeCommandBuffers(device_, commandPool_, 1, &commandBuffer_);
   if (isolated()) vkDestroyDescriptorPool(device_, isolatedPool_, nullptr);
+  for (VkDescriptorPool pool : computeDescriptorPools_) {
+    vkDestroyDescriptorPool(device_, pool, nullptr);
+  }
 }
 
 void VulkanCommandList::takeIsolatedBindings(VkDescriptorPool pool, IsolatedSets sets) {
@@ -545,6 +549,7 @@ void VulkanCommandList::bindPipeline(atlantis::rhi::Pipeline& pipeline) {
   boundSampledTextureFirstBinding_ = vulkanPipeline.sampledTextureFirstBinding();
   boundSampledTextureBindingCount_ = vulkanPipeline.sampledTextureBindingCount();
   boundHasVertexStorageBuffer_ = vulkanPipeline.hasVertexStorageBuffer();
+  boundFragmentStorageBufferCount_ = vulkanPipeline.fragmentStorageBufferCount();
   // Switching pipelines invalidates pass-scoped descriptor bind tracking
   // (Vulkan Spec 14.2.2 pipeline layout compatibility).
   activeDescriptorSet_ = VK_NULL_HANDLE;
@@ -598,6 +603,31 @@ void VulkanCommandList::setIsolatedStorage(VkBuffer buffer) {
   isolatedSet_->storage = buffer;
 }
 
+void VulkanCommandList::setIsolatedFragmentStorage(std::uint32_t binding, VkBuffer buffer) {
+  if (!recordingValid_) return;
+  if (isolatedSet_ == nullptr || binding < atlantis::rhi::kFragmentStorageBufferBaseBinding ||
+      binding - atlantis::rhi::kFragmentStorageBufferBaseBinding >= boundFragmentStorageBufferCount_) {
+    recordingValid_ = false;
+    return;
+  }
+  const std::uint32_t slot = binding - atlantis::rhi::kFragmentStorageBufferBaseBinding;
+  if (isolatedSet_->fragmentStorage[slot] == buffer) return;
+  if (isolatedSet_->sealed) {
+    recordingValid_ = false;
+    return;
+  }
+  const VkDescriptorBufferInfo info{buffer, 0, VK_WHOLE_SIZE};
+  VkWriteDescriptorSet write{};
+  write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+  write.dstSet = isolatedSet_->descriptor;
+  write.dstBinding = binding;
+  write.descriptorCount = 1;
+  write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+  write.pBufferInfo = &info;
+  vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
+  isolatedSet_->fragmentStorage[slot] = buffer;
+}
+
 void VulkanCommandList::setIsolatedImage(std::uint32_t binding, const VkDescriptorImageInfo& image) {
   if (!recordingValid_) return;
   if (isolatedSet_ == nullptr || !isSampledTextureBindingInRange(
@@ -633,6 +663,12 @@ bool VulkanCommandList::bindIsolatedDrawSet() {
   }
   for (std::uint32_t i = 0; i < boundSampledTextureBindingCount_; ++i) {
     if (isolatedSet_->images[i].imageView == VK_NULL_HANDLE) {
+      recordingValid_ = false;
+      return false;
+    }
+  }
+  for (std::uint32_t i = 0; i < boundFragmentStorageBufferCount_; ++i) {
+    if (isolatedSet_->fragmentStorage[i] == VK_NULL_HANDLE) {
       recordingValid_ = false;
       return false;
     }
@@ -725,6 +761,256 @@ void VulkanCommandList::bindStorageBuffer(atlantis::rhi::Buffer& buffer) {
     descriptorWritesDirty_ = true;
   }
   descriptorBindRequested_ = true;
+}
+
+void VulkanCommandList::bindFragmentStorageBuffer(std::uint32_t binding, atlantis::rhi::Buffer& buffer) {
+  if (!recordingValid_) return;
+  ATLANTIS_CHECK(buffer.purpose() == atlantis::rhi::BufferPurpose::Storage ||
+                 buffer.purpose() == atlantis::rhi::BufferPurpose::StorageReadWrite);
+  ATLANTIS_CHECK(boundDescriptorSet_ != VK_NULL_HANDLE);
+  ATLANTIS_CHECK(binding >= atlantis::rhi::kFragmentStorageBufferBaseBinding &&
+                 binding - atlantis::rhi::kFragmentStorageBufferBaseBinding < boundFragmentStorageBufferCount_);
+  const VkBuffer vkBuffer = static_cast<VulkanBuffer&>(buffer).vkBuffer();
+  if (isolated()) {
+    setIsolatedFragmentStorage(binding, vkBuffer);
+    return;
+  }
+  const std::uint32_t slot = binding - atlantis::rhi::kFragmentStorageBufferBaseBinding;
+  auto& slots = fragmentStorageMemos_[boundDescriptorSet_];
+  if (slots[slot] != vkBuffer) {
+    const VkDescriptorBufferInfo bufferInfo{vkBuffer, 0, VK_WHOLE_SIZE};
+    VkWriteDescriptorSet write{};
+    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    write.dstSet = boundDescriptorSet_;
+    write.dstBinding = binding;
+    write.descriptorCount = 1;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    write.pBufferInfo = &bufferInfo;
+    vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
+    ATL_PROFILE_ADD("descriptor_writes", 1);
+    slots[slot] = vkBuffer;
+    descriptorWritesDirty_ = true;
+  }
+  descriptorBindRequested_ = true;
+}
+
+void VulkanCommandList::transitionResource(atlantis::rhi::Buffer& target, atlantis::rhi::ResourceState before,
+                                           atlantis::rhi::ResourceState after) {
+  ATLANTIS_CHECK_MSG(!renderingActive_, "transitionResource(Buffer&) cannot be recorded inside a rendering scope");
+  const BufferBarrierPlan plan = planBufferTransition(before, after);
+  VkBufferMemoryBarrier barrier{};
+  barrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+  barrier.srcAccessMask = plan.srcAccessMask;
+  barrier.dstAccessMask = plan.dstAccessMask;
+  barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+  barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+  barrier.buffer = static_cast<VulkanBuffer&>(target).vkBuffer();
+  barrier.offset = 0;
+  barrier.size = VK_WHOLE_SIZE;
+  vkCmdPipelineBarrier(commandBuffer_, plan.srcStage, plan.dstStage, 0, 0, nullptr, 1, &barrier, 0, nullptr);
+}
+
+void VulkanCommandList::copyBuffer(atlantis::rhi::Buffer& source, atlantis::rhi::Buffer& destination,
+                                   std::size_t sizeBytes, std::size_t sourceOffset, std::size_t destinationOffset) {
+  ATLANTIS_CHECK_MSG(!renderingActive_, "copyBuffer() cannot be recorded inside a rendering scope");
+  ATLANTIS_CHECK(sizeBytes > 0 && sourceOffset + sizeBytes <= source.sizeBytes() &&
+                 destinationOffset + sizeBytes <= destination.sizeBytes());
+  ATLANTIS_CHECK(source.purpose() == atlantis::rhi::BufferPurpose::Staging ||
+                 source.purpose() == atlantis::rhi::BufferPurpose::StorageReadWrite);
+  ATLANTIS_CHECK(destination.purpose() == atlantis::rhi::BufferPurpose::Readback ||
+                 destination.purpose() == atlantis::rhi::BufferPurpose::StorageReadWrite);
+  const VkBufferCopy region{sourceOffset, destinationOffset, sizeBytes};
+  vkCmdCopyBuffer(commandBuffer_, static_cast<VulkanBuffer&>(source).vkBuffer(),
+                  static_cast<VulkanBuffer&>(destination).vkBuffer(), 1, &region);
+}
+
+void VulkanCommandList::fillBuffer(atlantis::rhi::Buffer& destination, std::size_t offsetBytes, std::size_t sizeBytes,
+                                   std::uint32_t value) {
+  ATLANTIS_CHECK_MSG(!renderingActive_, "fillBuffer() cannot be recorded inside a rendering scope");
+  ATLANTIS_CHECK(sizeBytes > 0 && (offsetBytes % 4) == 0 && (sizeBytes % 4) == 0 &&
+                 offsetBytes + sizeBytes <= destination.sizeBytes());
+  ATLANTIS_CHECK(destination.purpose() == atlantis::rhi::BufferPurpose::StorageReadWrite ||
+                 destination.purpose() == atlantis::rhi::BufferPurpose::Readback);
+  vkCmdFillBuffer(commandBuffer_, static_cast<VulkanBuffer&>(destination).vkBuffer(), offsetBytes, sizeBytes, value);
+}
+
+std::size_t VulkanCommandList::findComputeBindingSlot(std::uint32_t binding,
+                                                      atlantis::rhi::ComputeDescriptorType type) const {
+  ATLANTIS_CHECK_MSG(boundComputePipeline_ != nullptr, "compute binding recorded before bindComputePipeline()");
+  const auto& bindings = boundComputePipeline_->bindings();
+  for (std::size_t i = 0; i < bindings.size(); ++i) {
+    if (bindings[i].binding == binding) {
+      ATLANTIS_CHECK_MSG(bindings[i].type == type, "compute descriptor type mismatch for binding");
+      return i;
+    }
+  }
+  ATLANTIS_CHECK_MSG(false, "compute binding index not declared by bound ComputePipeline");
+  return atlantis::rhi::kMaxComputeBindings;
+}
+
+void VulkanCommandList::stageComputeImage(std::uint32_t binding, VkImageView view, VkSampler sampler) {
+  const std::size_t slot = findComputeBindingSlot(binding, atlantis::rhi::ComputeDescriptorType::SampledTexture);
+  if (slot >= atlantis::rhi::kMaxComputeBindings) return;
+  stagedComputeBindings_[slot] = StagedComputeBinding{
+      .bound = true,
+      .type = atlantis::rhi::ComputeDescriptorType::SampledTexture,
+      .buffer = {},
+      .image = VkDescriptorImageInfo{sampler, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+  };
+}
+
+VkDescriptorSet VulkanCommandList::allocateComputeDescriptorSet(VkDescriptorSetLayout layout) {
+  auto tryAlloc = [&](VkDescriptorPool pool) -> VkDescriptorSet {
+    VkDescriptorSetAllocateInfo allocInfo{};
+    allocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+    allocInfo.descriptorPool = pool;
+    allocInfo.descriptorSetCount = 1;
+    allocInfo.pSetLayouts = &layout;
+    VkDescriptorSet set = VK_NULL_HANDLE;
+    return vkAllocateDescriptorSets(device_, &allocInfo, &set) == VK_SUCCESS ? set : VK_NULL_HANDLE;
+  };
+  if (!computeDescriptorPools_.empty()) {
+    if (VkDescriptorSet set = tryAlloc(computeDescriptorPools_.back()); set != VK_NULL_HANDLE) return set;
+  }
+  constexpr std::uint32_t kChunkSets = 32U;
+  const std::array<VkDescriptorPoolSize, 3> poolSizes = {{
+      {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kChunkSets * 4U},
+      {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kChunkSets * 10U},
+      {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kChunkSets * 12U},
+  }};
+  VkDescriptorPoolCreateInfo poolInfo{};
+  poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+  poolInfo.maxSets = kChunkSets;
+  poolInfo.poolSizeCount = static_cast<std::uint32_t>(poolSizes.size());
+  poolInfo.pPoolSizes = poolSizes.data();
+  VkDescriptorPool pool = VK_NULL_HANDLE;
+  if (vkCreateDescriptorPool(device_, &poolInfo, nullptr, &pool) != VK_SUCCESS) {
+    recordingValid_ = false;
+    return VK_NULL_HANDLE;
+  }
+  computeDescriptorPools_.push_back(pool);
+  VkDescriptorSet set = tryAlloc(pool);
+  if (set == VK_NULL_HANDLE) recordingValid_ = false;
+  return set;
+}
+
+void VulkanCommandList::bindComputePipeline(atlantis::rhi::ComputePipeline& pipeline) {
+  if (!recordingValid_) return;
+  ATLANTIS_CHECK_MSG(!renderingActive_, "bindComputePipeline() cannot be recorded inside a rendering scope");
+  boundComputePipeline_ = &static_cast<const VulkanComputePipeline&>(pipeline);
+  stagedComputeBindings_ = {};
+  vkCmdBindPipeline(commandBuffer_, VK_PIPELINE_BIND_POINT_COMPUTE, boundComputePipeline_->vkPipeline());
+  ATL_PROFILE_ADD("pipeline_binds", 1);
+}
+
+void VulkanCommandList::bindComputeUniformBuffer(std::uint32_t binding, atlantis::rhi::Buffer& buffer) {
+  if (!recordingValid_) return;
+  ATLANTIS_CHECK(buffer.purpose() == atlantis::rhi::BufferPurpose::Uniform);
+  const std::size_t slot = findComputeBindingSlot(binding, atlantis::rhi::ComputeDescriptorType::UniformBuffer);
+  if (slot >= atlantis::rhi::kMaxComputeBindings) return;
+  stagedComputeBindings_[slot] = StagedComputeBinding{
+      .bound = true,
+      .type = atlantis::rhi::ComputeDescriptorType::UniformBuffer,
+      .buffer = VkDescriptorBufferInfo{static_cast<VulkanBuffer&>(buffer).vkBuffer(), 0, VK_WHOLE_SIZE},
+      .image = {},
+  };
+}
+
+void VulkanCommandList::bindComputeStorageBuffer(std::uint32_t binding, atlantis::rhi::Buffer& buffer) {
+  if (!recordingValid_) return;
+  ATLANTIS_CHECK(buffer.purpose() == atlantis::rhi::BufferPurpose::Storage ||
+                 buffer.purpose() == atlantis::rhi::BufferPurpose::StorageReadWrite);
+  const std::size_t slot = findComputeBindingSlot(binding, atlantis::rhi::ComputeDescriptorType::StorageBuffer);
+  if (slot >= atlantis::rhi::kMaxComputeBindings) return;
+  stagedComputeBindings_[slot] = StagedComputeBinding{
+      .bound = true,
+      .type = atlantis::rhi::ComputeDescriptorType::StorageBuffer,
+      .buffer = VkDescriptorBufferInfo{static_cast<VulkanBuffer&>(buffer).vkBuffer(), 0, VK_WHOLE_SIZE},
+      .image = {},
+  };
+}
+
+void VulkanCommandList::bindComputeTexture(std::uint32_t binding, const atlantis::rhi::SampledTexture& texture,
+                                           const atlantis::rhi::Sampler& sampler) {
+  if (!recordingValid_) return;
+  stageComputeImage(binding, static_cast<const VulkanSampledTexture&>(texture).imageView(),
+                    static_cast<const VulkanSampler&>(sampler).sampler());
+}
+
+void VulkanCommandList::bindComputeTexture(std::uint32_t binding, const atlantis::rhi::HdrColorTarget& texture,
+                                           const atlantis::rhi::Sampler& sampler) {
+  if (!recordingValid_) return;
+  stageComputeImage(binding, static_cast<const VulkanHdrColorTarget&>(texture).imageView(),
+                    static_cast<const VulkanSampler&>(sampler).sampler());
+}
+
+void VulkanCommandList::bindComputeTexture(std::uint32_t binding, const atlantis::rhi::ShadowMap& texture,
+                                           const atlantis::rhi::Sampler& sampler) {
+  if (!recordingValid_) return;
+  stageComputeImage(binding, static_cast<const VulkanShadowMap&>(texture).imageView(),
+                    static_cast<const VulkanSampler&>(sampler).sampler());
+}
+
+void VulkanCommandList::bindComputeDepthTexture(std::uint32_t binding, const atlantis::rhi::Texture& texture,
+                                                const atlantis::rhi::Sampler& sampler) {
+  if (!recordingValid_) return;
+  const auto& depth = static_cast<const VulkanTexture&>(texture);
+  ATLANTIS_CHECK_MSG(depth.isSampleable(), "bindComputeDepthTexture() requires a sampleable depth texture");
+  stageComputeImage(binding, depth.imageView(), static_cast<const VulkanSampler&>(sampler).sampler());
+}
+
+void VulkanCommandList::pushComputeConstant(const void* data, std::size_t sizeBytes) {
+  if (!recordingValid_) return;
+  ATLANTIS_CHECK_MSG(!renderingActive_, "pushComputeConstant() cannot be recorded inside a rendering scope");
+  ATLANTIS_CHECK(boundComputePipeline_ != nullptr && sizeBytes <= boundComputePipeline_->pushConstantSizeBytes());
+  vkCmdPushConstants(commandBuffer_, boundComputePipeline_->pipelineLayout(), VK_SHADER_STAGE_COMPUTE_BIT, 0,
+                     static_cast<std::uint32_t>(sizeBytes), data);
+  ATL_PROFILE_ADD("push_constants", 1);
+}
+
+void VulkanCommandList::dispatch(std::uint32_t groupCountX, std::uint32_t groupCountY, std::uint32_t groupCountZ) {
+  if (!recordingValid_) return;
+  ATLANTIS_CHECK_MSG(!renderingActive_, "dispatch() cannot be recorded inside a rendering scope");
+  ATLANTIS_CHECK(boundComputePipeline_ != nullptr && groupCountX > 0 && groupCountY > 0 && groupCountZ > 0);
+  const auto& bindings = boundComputePipeline_->bindings();
+  if (!bindings.empty()) {
+    const VkDescriptorSet set = allocateComputeDescriptorSet(boundComputePipeline_->descriptorSetLayout());
+    if (set == VK_NULL_HANDLE) return;
+    std::array<VkWriteDescriptorSet, atlantis::rhi::kMaxComputeBindings> writes{};
+    for (std::size_t i = 0; i < bindings.size(); ++i) {
+      const auto& staged = stagedComputeBindings_[i];
+      ATLANTIS_CHECK_MSG(staged.bound, "dispatch() called with an unbound compute descriptor slot");
+      if (!staged.bound) {
+        recordingValid_ = false;
+        return;
+      }
+      auto& w = writes[i];
+      w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+      w.dstSet = set;
+      w.dstBinding = bindings[i].binding;
+      w.descriptorCount = 1;
+      switch (bindings[i].type) {
+        case atlantis::rhi::ComputeDescriptorType::UniformBuffer:
+          w.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+          w.pBufferInfo = &staged.buffer;
+          break;
+        case atlantis::rhi::ComputeDescriptorType::SampledTexture:
+          w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+          w.pImageInfo = &staged.image;
+          break;
+        case atlantis::rhi::ComputeDescriptorType::StorageBuffer:
+          w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+          w.pBufferInfo = &staged.buffer;
+          break;
+      }
+    }
+    vkUpdateDescriptorSets(device_, static_cast<std::uint32_t>(bindings.size()), writes.data(), 0, nullptr);
+    ATL_PROFILE_ADD("descriptor_writes", static_cast<double>(bindings.size()));
+    vkCmdBindDescriptorSets(commandBuffer_, VK_PIPELINE_BIND_POINT_COMPUTE, boundComputePipeline_->pipelineLayout(), 0,
+                            1, &set, 0, nullptr);
+    ATL_PROFILE_ADD("descriptor_set_binds", 1);
+  }
+  vkCmdDispatch(commandBuffer_, groupCountX, groupCountY, groupCountZ);
 }
 
 void VulkanCommandList::bindIndexBuffer(atlantis::rhi::Buffer& buffer) {

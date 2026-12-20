@@ -164,6 +164,17 @@ class VulkanDevice final : public atlantis::rhi::Device {
   [[nodiscard]] atlantis::Result<std::unique_ptr<atlantis::rhi::ShadowMap>, atlantis::rhi::ShadowMapCreateError>
   createShadowMap(const atlantis::rhi::ShadowMapCreateParams& params) override;
 
+  // Spec 0256 / ADR 0294: single-queue compute pipeline, capability query, and target-free submit.
+  void setComputeCapabilities(atlantis::rhi::ComputeCapabilities caps) noexcept { computeCapabilities_ = caps; }
+  [[nodiscard]] atlantis::rhi::ComputeCapabilities computeCapabilities() const noexcept override {
+    return computeCapabilities_;
+  }
+  [[nodiscard]] atlantis::Result<std::unique_ptr<atlantis::rhi::ComputePipeline>,
+                                 atlantis::rhi::ComputePipelineCreateError>
+  createComputePipeline(const atlantis::rhi::ComputePipelineCreateParams& params) override;
+  [[nodiscard]] atlantis::Result<std::monostate, atlantis::rhi::SubmitError> submitCompute(
+      std::unique_ptr<atlantis::rhi::CommandList> commandList) override;
+
   // Spec 0243 R2 / ADR 0284: opt-in lightweight 2-timestamp frame GPU timer.
   void setFrameTimestampProperties(std::uint32_t validBits, double periodNs) noexcept {
     timestampValidBits_ = validBits;
@@ -300,6 +311,7 @@ class VulkanDevice final : public atlantis::rhi::Device {
   // outside vulkan_pipeline.*/vulkan_device.*.
   std::array<DescriptorPoolEntry, kMaxDescriptorPoolCount> descriptorPools_{};
   std::size_t descriptorPoolCount_ = 0;
+  atlantis::rhi::ComputeCapabilities computeCapabilities_{};
 };
 
 }  // namespace atlantis::vulkan_backend::detail

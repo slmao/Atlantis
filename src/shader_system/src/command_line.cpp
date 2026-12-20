@@ -19,7 +19,13 @@ std::vector<std::string> buildSlangcArgv(const std::filesystem::path& slangcExec
   argv.push_back("-warnings-disable");
   argv.push_back("50011");
   argv.push_back("-stage");
-  argv.push_back(request.stage == SlangShaderStageArg::Vertex ? "vertex" : "fragment");
+  const char* stageText = "fragment";
+  if (request.stage == SlangShaderStageArg::Vertex) {
+    stageText = "vertex";
+  } else if (request.stage == SlangShaderStageArg::Compute) {
+    stageText = "compute";
+  }
+  argv.push_back(stageText);
   argv.push_back("-entry");
   argv.push_back(request.entryPointName);
   argv.push_back("-o");

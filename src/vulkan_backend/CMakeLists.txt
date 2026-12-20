@@ -22,6 +22,7 @@ add_library(atlantis_vulkan_backend STATIC
   src/sampled_texture_format_mapping.cpp
   src/vulkan_sampler.cpp
   src/vulkan_pipeline.cpp
+  src/vulkan_compute_pipeline.cpp
   src/vulkan_offscreen_target.cpp
   src/vulkan_offscreen_render_target.cpp
   src/vulkan_hdr_color_target.cpp

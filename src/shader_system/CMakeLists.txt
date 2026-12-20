@@ -50,7 +50,7 @@ target_link_libraries(atlantis_shader_system_rhi_integration
 function(atlantis_add_slang_shader_pair)
   set(options EXCLUDE_FROM_ALL)
   set(oneValueArgs NAME SOURCE VERTEX_ENTRY FRAGMENT_ENTRY OUTPUT_DIR EXPECTED_CONTRACT
-                   UNIFORM_STAGES SAMPLER_COUNT VERTEX_PUSH_BYTES FRAGMENT_PUSH_BYTES)
+                   UNIFORM_STAGES SAMPLER_COUNT VERTEX_PUSH_BYTES FRAGMENT_PUSH_BYTES FRAGMENT_STORAGE_BUFFER_COUNT)
   set(multiValueArgs SOURCE_DEPENDENCY DEFINES)
   cmake_parse_arguments(ARG "${options}" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
 
@@ -76,6 +76,9 @@ function(atlantis_add_slang_shader_pair)
     endif()
     if(DEFINED ARG_FRAGMENT_PUSH_BYTES)
       list(APPEND cmd_args "--fragment-push-bytes=${ARG_FRAGMENT_PUSH_BYTES}")
+    endif()
+    if(DEFINED ARG_FRAGMENT_STORAGE_BUFFER_COUNT)
+      list(APPEND cmd_args "--fragment-storage-buffer-count=${ARG_FRAGMENT_STORAGE_BUFFER_COUNT}")
     endif()
   endif()
   foreach(def IN LISTS ARG_DEFINES)
@@ -107,7 +110,7 @@ endfunction()
 function(atlantis_add_slang_fragment_variant)
   set(options EXCLUDE_FROM_ALL)
   set(oneValueArgs NAME SOURCE FRAGMENT_ENTRY VERTEX_REFLECTION VERTEX_TARGET VERTEX_SOURCE OUTPUT_DIR EXPECTED_CONTRACT
-                   UNIFORM_STAGES SAMPLER_COUNT FRAGMENT_PUSH_BYTES)
+                   UNIFORM_STAGES SAMPLER_COUNT FRAGMENT_PUSH_BYTES FRAGMENT_STORAGE_BUFFER_COUNT)
   set(multiValueArgs SOURCE_DEPENDENCY DEFINES)
   cmake_parse_arguments(ARG "${options}" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
 
@@ -130,6 +133,9 @@ function(atlantis_add_slang_fragment_variant)
     )
     if(DEFINED ARG_FRAGMENT_PUSH_BYTES)
       list(APPEND cmd_args "--fragment-push-bytes=${ARG_FRAGMENT_PUSH_BYTES}")
+    endif()
+    if(DEFINED ARG_FRAGMENT_STORAGE_BUFFER_COUNT)
+      list(APPEND cmd_args "--fragment-storage-buffer-count=${ARG_FRAGMENT_STORAGE_BUFFER_COUNT}")
     endif()
   endif()
   foreach(def IN LISTS ARG_DEFINES)
@@ -216,6 +222,48 @@ function(atlantis_add_slang_vertex_variant)
   endif()
   if(DEFINED ARG_FRAGMENT_TARGET)
     add_dependencies(${ARG_NAME}_shaders ${ARG_FRAGMENT_TARGET})
+  endif()
+  set(ATLANTIS_${ARG_NAME}_SHADER_OUTPUT_DIR "${ARG_OUTPUT_DIR}" PARENT_SCOPE)
+endfunction()
+
+# Spec 0256 / ADR 0294: standalone compute shader producer (.comp.spv + .comp.refl.json).
+function(atlantis_add_slang_compute_shader)
+  set(options EXCLUDE_FROM_ALL)
+  set(oneValueArgs NAME SOURCE COMPUTE_ENTRY OUTPUT_DIR COMPUTE_BINDINGS COMPUTE_PUSH_BYTES)
+  set(multiValueArgs SOURCE_DEPENDENCY DEFINES)
+  cmake_parse_arguments(ARG "${options}" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
+
+  set(stamp "${ARG_OUTPUT_DIR}/${ARG_NAME}.stamp")
+  set(cmd_args
+    --slangc-path=${ATLANTIS_SLANGC_EXECUTABLE}
+    --spirv-val-path=${ATLANTIS_SPIRV_VAL_EXECUTABLE}
+    --source=${ARG_SOURCE}
+    --compute-entry=${ARG_COMPUTE_ENTRY}
+    --compute-bindings=${ARG_COMPUTE_BINDINGS}
+    --output-dir=${ARG_OUTPUT_DIR}
+    --stamp=${stamp}
+  )
+  if(DEFINED ARG_COMPUTE_PUSH_BYTES)
+    list(APPEND cmd_args "--compute-push-bytes=${ARG_COMPUTE_PUSH_BYTES}")
+  endif()
+  foreach(def IN LISTS ARG_DEFINES)
+    list(APPEND cmd_args "--define=${def}")
+  endforeach()
+
+  add_custom_command(
+    OUTPUT "${stamp}"
+    BYPRODUCTS
+      "${ARG_OUTPUT_DIR}/${ARG_NAME}.comp.spv" "${ARG_OUTPUT_DIR}/${ARG_NAME}.comp.refl.json"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${ARG_OUTPUT_DIR}"
+    COMMAND atlantis_shader_compiler ${cmd_args}
+    DEPENDS ${ARG_SOURCE} ${ARG_SOURCE_DEPENDENCY} atlantis_shader_compiler
+    COMMENT "Compiling and validating Slang compute shader: ${ARG_NAME}"
+    VERBATIM
+  )
+  if(ARG_EXCLUDE_FROM_ALL)
+    add_custom_target(${ARG_NAME}_shaders DEPENDS "${stamp}")
+  else()
+    add_custom_target(${ARG_NAME}_shaders ALL DEPENDS "${stamp}")
   endif()
   set(ATLANTIS_${ARG_NAME}_SHADER_OUTPUT_DIR "${ARG_OUTPUT_DIR}" PARENT_SCOPE)
 endfunction()

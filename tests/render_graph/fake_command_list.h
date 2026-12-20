@@ -54,6 +54,12 @@ struct RecordedShadowMapTransition {
   atlantis::rhi::ResourceState after;
 };
 
+struct RecordedBufferTransition {
+  const atlantis::rhi::Buffer* target;
+  atlantis::rhi::ResourceState before;
+  atlantis::rhi::ResourceState after;
+};
+
 struct RecordedClear {
   const atlantis::rhi::RenderTarget* target;
   atlantis::rhi::ClearColorValue color;
@@ -345,6 +351,12 @@ class FakeCommandList final : public atlantis::rhi::CommandList {
     events.push_back(EventKind::ShadowMapTransition);
   }
 
+  void transitionResource(atlantis::rhi::Buffer& target, atlantis::rhi::ResourceState before,
+                          atlantis::rhi::ResourceState after) override {
+    bufferTransitions.push_back(RecordedBufferTransition{&target, before, after});
+    events.push_back(EventKind::BufferTransition);
+  }
+
   void clearColor(atlantis::rhi::RenderTarget& target, atlantis::rhi::ClearColorValue color) override {
     clears.push_back(RecordedClear{&target, color});
     events.push_back(EventKind::Clear);
@@ -550,6 +562,7 @@ class FakeCommandList final : public atlantis::rhi::CommandList {
     BindSecondaryVertexBuffer,  // Spec 0251
     BindStorageBuffer,          // Spec 0251
     DrawIndexedInstanced,       // Spec 0247
+    BufferTransition,           // Spec 0256
   };
 
   std::vector<RecordedTransition> transitions;
@@ -557,6 +570,7 @@ class FakeCommandList final : public atlantis::rhi::CommandList {
   std::vector<RecordedSampledTextureTransition> sampledTextureTransitions;
   std::vector<RecordedHdrColorTargetTransition> hdrColorTargetTransitions;  // Plan 0024 Milestone 2
   std::vector<RecordedShadowMapTransition> shadowMapTransitions;            // Plan 0027 Milestone 2
+  std::vector<RecordedBufferTransition> bufferTransitions;                  // Spec 0256
   std::vector<RecordedClear> clears;
   std::vector<RecordedBeginRendering> beginRenderingCalls;
   std::vector<RecordedBeginRenderingHdr> beginRenderingHdrCalls;              // Plan 0024 Milestone 2

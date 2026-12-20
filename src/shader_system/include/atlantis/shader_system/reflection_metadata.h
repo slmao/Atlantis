@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -24,6 +25,7 @@ enum class VertexAttributeType {
 enum class ShaderStage {
   Vertex,
   Fragment,
+  Compute,
 };
 
 enum class DescriptorType {
@@ -31,6 +33,7 @@ enum class DescriptorType {
   Sampler,        // new (Spec 0016/D6) -- a combined image sampler, matching
                   // VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER's own shape
   StorageBuffer,  // new (Spec 0251/ADR 0291) -- read-only StructuredBuffer (VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
+  ReadWriteStorageBuffer,  // Spec 0256 / ADR 0294 -- writable RWStructuredBuffer / RWByteAddressBuffer
 };
 
 // [JSON-verified against a real Slang reflection sample, per Spec 0008's
@@ -125,6 +128,7 @@ struct ReflectionMetadata {
                                                         // supplementary cross-stage check
   std::vector<std::uint32_t> varyingInputLocations;    // fragment stage only
   std::vector<SpecializationConstantReflection> specializationConstants;  // Spec 0197 / ADR 0238 D1
+  std::array<std::uint32_t, 3> threadGroupSize{0, 0, 0};  // Spec 0256 / ADR 0294: compute [numthreads]
   std::string sdkProvenance;  // e.g. "1.4.357.0 / slang-standard-module-2026.13.1" --
                                // see version_provenance.h; opaque to every consumer except
                                // diagnostics/logging, never parsed back

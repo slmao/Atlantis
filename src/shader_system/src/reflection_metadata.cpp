@@ -25,7 +25,8 @@ bool operator==(const ReflectionMetadata& lhs, const ReflectionMetadata& rhs) {
          lhs.vertexInputAttributes == rhs.vertexInputAttributes &&
          lhs.varyingOutputLocations == rhs.varyingOutputLocations &&
          lhs.varyingInputLocations == rhs.varyingInputLocations &&
-         lhs.specializationConstants == rhs.specializationConstants && lhs.sdkProvenance == rhs.sdkProvenance;
+         lhs.specializationConstants == rhs.specializationConstants &&
+         lhs.threadGroupSize == rhs.threadGroupSize && lhs.sdkProvenance == rhs.sdkProvenance;
 }
 
 }  // namespace atlantis::shader_system

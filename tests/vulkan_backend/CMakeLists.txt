@@ -90,6 +90,7 @@ add_executable(atlantis_vulkan_backend_gpu_tests
   specialization_constant_gpu_tests.cpp
   instancing_gpu_tests.cpp
   skinning_gpu_tests.cpp
+  compute_pipeline_gpu_tests.cpp
 )
 
 target_include_directories(atlantis_vulkan_backend_gpu_tests
@@ -218,8 +219,25 @@ atlantis_add_slang_shader_pair(
   OUTPUT_DIR ${CMAKE_BINARY_DIR}/shaders/spec_constant_fixture
   EXPECTED_CONTRACT local-shadow-cast
 )
-add_dependencies(atlantis_vulkan_backend_gpu_tests spec_constant_probe_shaders atlantis_runtime_shaders)
+add_dependencies(atlantis_vulkan_backend_gpu_tests spec_constant_probe_shaders atlantis_runtime_shaders
+  compute_smoke_buffer_add_shaders)
+
+atlantis_add_slang_shader_pair(
+  NAME compute_frag_ssbo_read SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/compute_frag_ssbo_read.slang
+  VERTEX_ENTRY vertexMain FRAGMENT_ENTRY fragmentMain
+  OUTPUT_DIR ${CMAKE_BINARY_DIR}/shaders/compute_fixture
+  UNIFORM_STAGES none SAMPLER_COUNT 0 FRAGMENT_STORAGE_BUFFER_COUNT 1
+)
+atlantis_add_slang_compute_shader(
+  NAME compute_sample_images SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/compute_sample_images.comp.slang
+  COMPUTE_ENTRY computeMain
+  OUTPUT_DIR ${CMAKE_BINARY_DIR}/shaders/compute_fixture
+  COMPUTE_BINDINGS "0:sampler,1:sampler,2:rw_ssbo"
+)
+add_dependencies(atlantis_vulkan_backend_gpu_tests compute_frag_ssbo_read_shaders compute_sample_images_shaders)
+
 target_compile_definitions(atlantis_vulkan_backend_gpu_tests PRIVATE
   ATLANTIS_THREE_COLOR_SHADER_DIR="${CMAKE_BINARY_DIR}/shaders/three_color_fixture"
   ATLANTIS_SPEC_CONSTANT_SHADER_DIR="${CMAKE_BINARY_DIR}/shaders/spec_constant_fixture"
+  ATLANTIS_COMPUTE_FIXTURE_SHADER_DIR="${CMAKE_BINARY_DIR}/shaders/compute_fixture"
   ATLANTIS_TEST_SHADER_MANIFEST_PATH="${ATLANTIS_SHADER_MANIFEST_PATH}")

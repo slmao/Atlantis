@@ -6,14 +6,15 @@ namespace atlantis::vulkan_backend::detail {
 
 VulkanBuffer::VulkanBuffer(VkDevice device, VkBuffer buffer, VkDeviceMemory memory, void* mappedData,
                             atlantis::rhi::BufferPurpose purpose, std::size_t sizeBytes,
-                            atlantis::rhi::IndexType indexType)
+                            atlantis::rhi::IndexType indexType, atlantis::rhi::BufferMemoryUsage memoryUsage)
     : device_(device),
       buffer_(buffer),
       memory_(memory),
       mappedData_(mappedData),
       purpose_(purpose),
       sizeBytes_(sizeBytes),
-      indexType_(indexType) {}
+      indexType_(indexType),
+      memoryUsage_(memoryUsage) {}
 
 atlantis::rhi::IndexType VulkanBuffer::indexType() const {
   // Spec 0039 ruling O2 / ADR-0086: a partial accessor by design. A

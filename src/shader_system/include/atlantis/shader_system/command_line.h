@@ -6,7 +6,7 @@
 
 namespace atlantis::shader_system {
 
-enum class SlangShaderStageArg { Vertex, Fragment };
+enum class SlangShaderStageArg { Vertex, Fragment, Compute };
 
 // Pure data -- describes ONE slangc invocation compiling ONE entry point
 // from ONE Slang source file. No process is spawned by this type or by
