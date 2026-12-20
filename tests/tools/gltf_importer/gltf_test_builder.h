@@ -191,4 +191,49 @@ inline float vertexFloat(const std::vector<std::byte>& vertexBytes, std::size_t 
   return value;
 }
 
+// Minimal valid 1x1 white RGBA PNG (68 bytes) for embedded GLB image fixtures (Spec 0240 R3).
+inline std::vector<std::uint8_t> tinyWhitePng() {
+  return {0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48,
+          0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+          0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0b, 0x49, 0x44, 0x41, 0x54, 0x78,
+          0x9c, 0x63, 0xf8, 0x0f, 0x04, 0x00, 0x09, 0xfb, 0x03, 0xfd, 0xfb, 0x5e, 0x6b, 0x2b,
+          0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82};
+}
+
+// Packs a glTF 2.0 JSON chunk and optional BIN chunk into a spec-compliant binary .glb container.
+inline std::vector<std::uint8_t> packGlb(std::string jsonChunk, std::vector<std::uint8_t> binChunk) {
+  while (jsonChunk.size() % 4 != 0) jsonChunk.push_back(' ');
+  while (binChunk.size() % 4 != 0) binChunk.push_back(0);
+  const std::uint32_t totalLength = static_cast<std::uint32_t>(
+      12 + 8 + jsonChunk.size() + (binChunk.empty() ? 0 : (8 + binChunk.size())));
+  std::vector<std::uint8_t> out;
+  out.reserve(totalLength);
+  auto putU32 = [&](std::uint32_t v) {
+    for (int b = 0; b < 4; ++b) out.push_back(static_cast<std::uint8_t>((v >> (8 * b)) & 0xFFu));
+  };
+  auto putTag = [&](const char tag[4]) {
+    for (int i = 0; i < 4; ++i) out.push_back(static_cast<std::uint8_t>(tag[i]));
+  };
+  putTag("glTF");
+  putU32(2u);
+  putU32(totalLength);
+  putU32(static_cast<std::uint32_t>(jsonChunk.size()));
+  putTag("JSON");
+  out.insert(out.end(), jsonChunk.begin(), jsonChunk.end());
+  if (!binChunk.empty()) {
+    putU32(static_cast<std::uint32_t>(binChunk.size()));
+    const char binTag[4] = {'B', 'I', 'N', '\0'};
+    putTag(binTag);
+    out.insert(out.end(), binChunk.begin(), binChunk.end());
+  }
+  return out;
+}
+
+inline std::filesystem::path writeBinaryFile(const std::filesystem::path& path,
+                                             const std::vector<std::uint8_t>& bytes) {
+  std::ofstream out(path, std::ios::binary | std::ios::trunc);
+  out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+  return path;
+}
+
 }  // namespace gltf_test

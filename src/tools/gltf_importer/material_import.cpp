@@ -41,18 +41,68 @@ using atlantis::asset_system::ParsedMaterialSource;
 using CheckResult = atlantis::Result<std::monostate, GltfImportError>;
 
 constexpr std::string_view kWhiteFallbackRelative = "_importer/white_4x4_bc7.dds";
+constexpr std::size_t kMaxEmbeddedImageBytes = 32u * 1024u * 1024u;
 
 enum class TextureUsage { Color, Data };
 
 // Where a referenced texture's file is and how the cooker must be told
 // about it. Texture logical paths are "<content-root dir name>/<uri>" and
 // are cooked with --asset-root=<content root's parent>, so the path the
-// cooker hashes is exactly the string the material names.
+// cooker hashes is exactly the string the material names. Embedded GLB
+// bufferView images (Spec 0240 R3) carry embeddedImageIndex instead of uri
+// and are staged under {import_dir}/<name>/_importer/embedded_image_<idx>.<ext>.
 struct ResolvedTexture {
-  std::string uri;  // decoded, relative to the content root
+  std::string uri;  // decoded, relative to the content root (empty when embedded)
+  std::optional<std::size_t> embeddedImageIndex;
+  const cgltf_image* embeddedImage = nullptr;
   bool isDds = false;
   const cgltf_sampler* sampler = nullptr;
 };
+
+struct EmbeddedImagePayload {
+  const unsigned char* bytes = nullptr;
+  std::size_t size = 0;
+  std::string_view extension;
+};
+
+[[nodiscard]] std::string embeddedImageSubKey(std::size_t imageIndex) {
+  return "embedded_image/" + std::to_string(imageIndex);
+}
+
+[[nodiscard]] atlantis::Result<EmbeddedImagePayload, GltfImportError> validateEmbeddedImage(
+    const cgltf_data& data, const cgltf_image& image) {
+  using R = atlantis::Result<EmbeddedImagePayload, GltfImportError>;
+  const cgltf_buffer_view* view = image.buffer_view;
+  if (view == nullptr || view->buffer == nullptr) return R::Err(GltfImportError::TextureWithoutSource);
+
+  const unsigned char* base = static_cast<const unsigned char*>(view->buffer->data);
+  std::size_t bufSize = view->buffer->size;
+  if (base == nullptr && data.bin != nullptr && data.buffers_count > 0 && view->buffer == &data.buffers[0]) {
+    base = static_cast<const unsigned char*>(data.bin);
+    bufSize = data.bin_size;
+  }
+  if (view->offset > bufSize || view->size > bufSize - view->offset) {
+    return R::Err(GltfImportError::OutOfRangeAccessor);
+  }
+  if (view->size == 0 || base == nullptr) return R::Err(GltfImportError::TextureWithoutSource);
+  if (view->size > kMaxEmbeddedImageBytes) return R::Err(GltfImportError::UnsupportedTextureFeature);
+
+  const unsigned char* bytes = base + view->offset;
+  const std::size_t size = view->size;
+  const std::string_view mime =
+      (image.mime_type != nullptr && image.mime_type[0] != '\0') ? std::string_view(image.mime_type) : std::string_view{};
+
+  static constexpr unsigned char kPngMagic[8] = {0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
+  if (size >= sizeof(kPngMagic) && std::memcmp(bytes, kPngMagic, sizeof(kPngMagic)) == 0) {
+    if (!mime.empty() && mime != "image/png") return R::Err(GltfImportError::UnsupportedTextureFeature);
+    return R::Ok(EmbeddedImagePayload{bytes, size, ".png"});
+  }
+  if (size >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF) {
+    if (!mime.empty() && mime != "image/jpeg") return R::Err(GltfImportError::UnsupportedTextureFeature);
+    return R::Ok(EmbeddedImagePayload{bytes, size, ".jpg"});
+  }
+  return R::Err(GltfImportError::UnsupportedTextureFeature);
+}
 
 [[nodiscard]] bool jsonIntMember(const char* json, const char* key, long long& out) {
   if (json == nullptr) return false;
@@ -98,12 +148,22 @@ struct ResolvedTexture {
     return resolved;
   }
   const auto uri = decodedUri(texture.image);
-  if (!uri) return std::nullopt;
-  resolved.uri = *uri;
-  std::string lower = resolved.uri;
-  std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-  resolved.isDds = lower.size() > 4 && lower.compare(lower.size() - 4, 4, ".dds") == 0;
-  return resolved;
+  if (uri) {
+    resolved.uri = *uri;
+    std::string lower = resolved.uri;
+    std::transform(lower.begin(), lower.end(), lower.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    resolved.isDds = lower.size() > 4 && lower.compare(lower.size() - 4, 4, ".dds") == 0;
+    return resolved;
+  }
+  if (texture.image != nullptr && texture.image->uri == nullptr && texture.image->buffer_view != nullptr &&
+      data.images != nullptr && texture.image >= data.images && texture.image < data.images + data.images_count) {
+    resolved.embeddedImageIndex = static_cast<std::size_t>(texture.image - data.images);
+    resolved.embeddedImage = texture.image;
+    resolved.isDds = false;
+    return resolved;
+  }
+  return std::nullopt;
 }
 
 // The only material extensions in scope are the three Spec 0037 found in
@@ -181,11 +241,16 @@ auto textureAssetGuid(const fs::path& contentRoot, const std::string& logicalPat
   if (view.texcoord != 0 || view.has_transform) return CheckResult::Err(GltfImportError::UnsupportedTextureFeature);
   const auto resolved = resolveTexture(data, *view.texture);
   if (!resolved) return CheckResult::Err(GltfImportError::TextureWithoutSource);
-  if (atlantis::asset_system::normalizeLogicalPath(textureLogicalPath(contentRoot, resolved->uri)).isErr()) {
-    return CheckResult::Err(GltfImportError::TextureWithoutSource);
+  if (resolved->embeddedImageIndex.has_value()) {
+    const auto payload = validateEmbeddedImage(data, *resolved->embeddedImage);
+    if (payload.isErr()) return CheckResult::Err(payload.error());
+  } else {
+    if (atlantis::asset_system::normalizeLogicalPath(textureLogicalPath(contentRoot, resolved->uri)).isErr()) {
+      return CheckResult::Err(GltfImportError::TextureWithoutSource);
+    }
+    std::error_code ec;
+    if (!fs::is_regular_file(contentRoot / resolved->uri, ec)) return CheckResult::Err(GltfImportError::MissingTextureFile);
   }
-  std::error_code ec;
-  if (!fs::is_regular_file(contentRoot / resolved->uri, ec)) return CheckResult::Err(GltfImportError::MissingTextureFile);
   if (const cgltf_sampler* s = resolved->sampler) {
     if (s->wrap_s != s->wrap_t || s->wrap_s == cgltf_wrap_mode_mirrored_repeat) {
       return CheckResult::Err(GltfImportError::UnsupportedSamplerWrap);
@@ -391,7 +456,10 @@ atlantis::Result<std::monostate, GltfImportError> checkMaterials(const cgltf_dat
       // path can only carry one; a DDS decides its own (DXGI) and is exempt.
       const auto resolved = resolveTexture(data, *view->texture);
       if (!resolved->isDds) {
-        const auto [it, inserted] = usageByUri.emplace(resolved->uri, usage);
+        const std::string usageKey = resolved->embeddedImageIndex.has_value()
+                                         ? ("#" + embeddedImageSubKey(*resolved->embeddedImageIndex))
+                                         : resolved->uri;
+        const auto [it, inserted] = usageByUri.emplace(usageKey, usage);
         if (!inserted && it->second != usage) return CheckResult::Err(GltfImportError::UnsupportedTextureFeature);
       }
     }
@@ -420,9 +488,15 @@ CheckResult collectMaterialAssetGuids(const cgltf_data& data, const fs::path& co
       if (!view) continue;
       const auto resolved = resolveTexture(data, *view->texture);
       if (!resolved) return CheckResult::Err(GltfImportError::TextureWithoutSource);
-      const auto guid = textureAssetGuid(contentRoot, textureLogicalPath(contentRoot, resolved->uri), root);
-      if (guid.isErr()) return CheckResult::Err(guid.error());
-      guids.push_back(guid.value());
+      if (resolved->embeddedImageIndex.has_value()) {
+        const auto guid = deriveImportAssetGuid(root, embeddedImageSubKey(*resolved->embeddedImageIndex));
+        if (guid.isErr()) return CheckResult::Err(guid.error());
+        guids.push_back(guid.value());
+      } else {
+        const auto guid = textureAssetGuid(contentRoot, textureLogicalPath(contentRoot, resolved->uri), root);
+        if (guid.isErr()) return CheckResult::Err(guid.error());
+        guids.push_back(guid.value());
+      }
     }
   }
   return CheckResult::Ok(std::monostate{});
@@ -445,23 +519,45 @@ atlantis::Result<std::monostate, GltfImportError> writeMaterials(const cgltf_dat
     TextureUsage usage = TextureUsage::Color;
     atlantis::asset_system::AssetGuid guid;
     std::string typedKey{};
+    std::string explicitSubKey{};
   };
   std::vector<TextureEntry> textures;
   std::map<std::string, std::size_t> textureIndex;
   auto addTexture = [&](TextureEntry entry) {
     if (textureIndex.emplace(entry.logicalPath, textures.size()).second) textures.push_back(std::move(entry));
   };
+  std::set<std::size_t> writtenEmbeddedImages;
+  auto bindResolvedTexture = [&](const ResolvedTexture& resolved, TextureUsage usage)
+      -> atlantis::Result<atlantis::asset_system::AssetGuid, GltfImportError> {
+    using GuidResult = atlantis::Result<atlantis::asset_system::AssetGuid, GltfImportError>;
+    if (resolved.embeddedImageIndex.has_value()) {
+      const std::size_t imgIdx = *resolved.embeddedImageIndex;
+      const auto payload = validateEmbeddedImage(data, *resolved.embeddedImage);
+      if (payload.isErr()) return GuidResult::Err(payload.error());
+      const std::string subKey = embeddedImageSubKey(imgIdx);
+      const auto guid = deriveImportAssetGuid(importRoot, subKey);
+      if (guid.isErr()) return GuidResult::Err(guid.error());
+      const std::string logical =
+          name + "/_importer/embedded_image_" + std::to_string(imgIdx) + std::string(payload.value().extension);
+      if (writtenEmbeddedImages.insert(imgIdx).second) {
+        if (!writeFile(stagingDir / logical, payload.value().bytes, payload.value().size)) {
+          return GuidResult::Err(GltfImportError::OutputWriteFailed);
+        }
+      }
+      addTexture({logical, "{import_dir}/" + logical, "{import_dir}", false, usage, guid.value(), {}, subKey});
+      return GuidResult::Ok(guid.value());
+    }
+    const std::string logical = textureLogicalPath(contentRoot, resolved.uri);
+    const auto guid = textureAssetGuid(contentRoot, logical, importRoot);
+    if (guid.isErr()) return GuidResult::Err(guid.error());
+    addTexture({logical, "{content_parent}/" + logical, "{content_parent}", resolved.isDds, usage, guid.value()});
+    return GuidResult::Ok(guid.value());
+  };
 
   std::vector<std::string> materialManifest;
   const std::string whiteLogical = name + "/" + std::string(kWhiteFallbackRelative);
   const auto whiteGuid = deriveImportAssetGuid(importRoot, "fallback/white");
   if (whiteGuid.isErr()) return CheckResult::Err(whiteGuid.error());
-  // Plan 0047 P5: a texture's sub-key is its URI as normalized under the
-  // content root, without the root's own name -- so moving the content root
-  // changes no GUID (Spec 0047 R14).
-  const auto textureGuid = [&](const std::string& logicalPath) {
-    return textureAssetGuid(contentRoot, logicalPath, importRoot);
-  };
   const bool texturedGroup = keys && keys->textured;
   const auto addTypedTexture = [&](const cgltf_texture_view& view, std::size_t role) {
     const std::string uri = view.texture->image->uri;
@@ -547,31 +643,25 @@ atlantis::Result<std::monostate, GltfImportError> writeMaterials(const cgltf_dat
       source.textureAsset = addTypedTexture(*used.baseColor, 0);
     } else if (used.baseColor != nullptr) {
       const ResolvedTexture resolved = *resolveTexture(data, *used.baseColor->texture);
-      const std::string logical = textureLogicalPath(contentRoot, resolved.uri);
-      const auto guid = textureGuid(logical);
+      const auto guid = bindResolvedTexture(resolved, TextureUsage::Color);
       if (guid.isErr()) return CheckResult::Err(guid.error());
       source.textureAsset = guid.value();
       sampler = resolved.sampler;
-      addTexture({logical, "{content_parent}/" + logical, "{content_parent}", resolved.isDds, TextureUsage::Color,
-                  guid.value()});
     } else {
       source.textureAsset = whiteGuid.value();
       summary.materialsWhiteFallback += 1;
       reportLines.push_back(label + ": no base-color texture; white 4x4 BC7 fallback (Ruling 7)");
       addTexture({whiteLogical, "{import_dir}/" + whiteLogical, "{import_dir}", true, TextureUsage::Color,
-                  whiteGuid.value()});
+                  whiteGuid.value(), {}, "fallback/white"});
     }
     if (texturedGroup && used.normal) {
       source.normalMapAsset = addTypedTexture(*used.normal, 1);
     } else if (used.normal != nullptr) {
       const ResolvedTexture resolved = *resolveTexture(data, *used.normal->texture);
-      const std::string logical = textureLogicalPath(contentRoot, resolved.uri);
-      const auto guid = textureGuid(logical);
+      const auto guid = bindResolvedTexture(resolved, TextureUsage::Data);
       if (guid.isErr()) return CheckResult::Err(guid.error());
       source.normalMapAsset = guid.value();
       if (sampler == nullptr) sampler = resolved.sampler;
-      addTexture({logical, "{content_parent}/" + logical, "{content_parent}", resolved.isDds, TextureUsage::Data,
-                  guid.value()});
       if (m.normal_texture.scale != 1.0f) dropped.push_back("normalTexture.scale=" + formatFloat(m.normal_texture.scale));
     }
     if (texturedGroup && m.pbr_metallic_roughness.metallic_roughness_texture.texture)
@@ -600,13 +690,13 @@ atlantis::Result<std::monostate, GltfImportError> writeMaterials(const cgltf_dat
         for (int c = 0; c < 3; ++c) source.emissiveFactor[c] = m.emissive_factor[c];
         if (used.emissive != nullptr) {
           const ResolvedTexture resolved = *resolveTexture(data, *used.emissive->texture);
-          const std::string logical = textureLogicalPath(contentRoot, resolved.uri);
-          const auto guid = textureGuid(logical);
+          const auto guid = bindResolvedTexture(resolved, TextureUsage::Color);
           if (guid.isErr()) return CheckResult::Err(guid.error());
           source.emissiveTextureAsset = guid.value();
-          addTexture({logical, "{content_parent}/" + logical, "{content_parent}", resolved.isDds,
-                      TextureUsage::Color, guid.value()});
-          reportLines.push_back(label + ": " + factorText + " mapped with emissiveTexture " + logical + " (ADR-0096)");
+          const std::string labelPath = resolved.embeddedImageIndex.has_value()
+                                            ? embeddedImageSubKey(*resolved.embeddedImageIndex)
+                                            : textureLogicalPath(contentRoot, resolved.uri);
+          reportLines.push_back(label + ": " + factorText + " mapped with emissiveTexture " + labelPath + " (ADR-0096)");
         } else {
           reportLines.push_back(label + ": " + factorText + " mapped (Spec 0041 R8)");
         }
@@ -708,7 +798,7 @@ atlantis::Result<std::monostate, GltfImportError> writeMaterials(const cgltf_dat
     // Plan 0047 P12: the sub-key the GUID was derived from (texture/<uri>
     // was already checked when the GUID was derived).
     const auto key = t.typedKey.empty()
-        ? (t.logicalPath == whiteLogical ? std::string("fallback/white") : *textureSubKey(contentRoot, t.logicalPath))
+        ? (!t.explicitSubKey.empty() ? t.explicitSubKey : *textureSubKey(contentRoot, t.logicalPath))
         : t.typedKey;
     line += " --catalog-id=" + importRootId + "#" + key;
     manifestLines.push_back(line);

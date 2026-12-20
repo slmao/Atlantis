@@ -439,6 +439,195 @@ TEST_CASE("parseScriptDiagnostics and serializeIterationReportJson (Spec 0223 R2
   CHECK(json.find("\"line\":64") != std::string::npos);
 }
 
+TEST_CASE("resolveStandaloneTextureColorSpace and buildCookPlan texture/environment rules (Spec 0240 R1/R2)",
+          "[project_cli][spec0240]") {
+  // Extension authority rules
+  auto dds = pcli::resolveStandaloneTextureColorSpace("textures/albedo.dds", true, false);
+  REQUIRE(dds.isOk());
+  CHECK(dds.value().empty());
+
+  auto ddsUpper = pcli::resolveStandaloneTextureColorSpace("textures/normal.DDS", false, true);
+  REQUIRE(ddsUpper.isOk());
+  CHECK(ddsUpper.value().empty());
+
+  auto cube = pcli::resolveStandaloneTextureColorSpace("textures/look.cube", false, false);
+  REQUIRE(cube.isOk());
+  CHECK(cube.value() == "unorm");
+
+  // Explicit filename suffix wins over material reference roles
+  auto explicitUnorm = pcli::resolveStandaloneTextureColorSpace("textures/packed_UNORM.png", true, true);
+  REQUIRE(explicitUnorm.isOk());
+  CHECK(explicitUnorm.value() == "unorm");
+
+  auto explicitLinear = pcli::resolveStandaloneTextureColorSpace("textures/rough_linear.png", false, false);
+  REQUIRE(explicitLinear.isOk());
+  CHECK(explicitLinear.value() == "unorm");
+
+  auto explicitSrgb = pcli::resolveStandaloneTextureColorSpace("textures/paint_srgb.png", false, true);
+  REQUIRE(explicitSrgb.isOk());
+  CHECK(explicitSrgb.value() == "srgb");
+
+  // Material-role inference when unsuffixed
+  auto colorOnly = pcli::resolveStandaloneTextureColorSpace("textures/albedo.png", true, false);
+  REQUIRE(colorOnly.isOk());
+  CHECK(colorOnly.value() == "srgb");
+
+  auto dataOnly = pcli::resolveStandaloneTextureColorSpace("textures/brick_n.png", false, true);
+  REQUIRE(dataOnly.isOk());
+  CHECK(dataOnly.value() == "unorm");
+
+  auto unreferenced = pcli::resolveStandaloneTextureColorSpace("textures/standalone.png", false, false);
+  REQUIRE(unreferenced.isOk());
+  CHECK(unreferenced.value() == "srgb");
+
+  auto conflict = pcli::resolveStandaloneTextureColorSpace("textures/shared.png", true, true);
+  REQUIRE(conflict.isErr());
+  CHECK(conflict.error().find("ambiguous") != std::string::npos);
+
+  // Full buildCookPlan check: multi-texture + HDR environment + material role inference + cache stamp
+  TempDir td("spec0240_plan");
+  const fs::path proj = td.path / "TexProj";
+  REQUIRE(writeFile(proj / "assets/textures/concrete_albedo.png", "png"));
+  REQUIRE(writeFile(proj / "assets/textures/concrete_normal.png", "png"));
+  REQUIRE(writeFile(proj / "assets/textures/white.dds", "dds"));
+  REQUIRE(writeFile(proj / "assets/environments/harbor.hdr", "hdr"));
+  REQUIRE(writeFile(proj / "assets/materials/concrete.material.txt",
+                    "atlantis_material_source_version: 10\n"
+                    "kind: pbr_direct_lit\n"
+                    "texture: 23700000-0000-4000-8000-000000000001\n"
+                    "filter: linear\n"
+                    "address_mode: repeat\n"
+                    "base_color_factor: 1.0 1.0 1.0 1.0\n"
+                    "metallic_factor: 0.0\n"
+                    "roughness_factor: 0.9\n"
+                    "normal_map: 23700000-0000-4000-8000-000000000002\n"));
+  REQUIRE(writeFile(proj / "assets/asset_catalog.txt",
+                    "atlantis_asset_catalog_source_version: 1\n"
+                    "entry_count: 5\n"
+                    "asset: guid=23700000-0000-4000-8000-000000000005 type=environment root=assets path=environments/harbor.hdr\n"
+                    "asset: guid=23700000-0000-4000-8000-000000000004 type=material root=assets path=materials/concrete.material.txt\n"
+                    "asset: guid=23700000-0000-4000-8000-000000000001 type=texture root=assets path=textures/concrete_albedo.png\n"
+                    "asset: guid=23700000-0000-4000-8000-000000000002 type=texture root=assets path=textures/concrete_normal.png\n"
+                    "asset: guid=23700000-0000-4000-8000-000000000003 type=texture root=assets path=textures/white.dds\n"));
+
+  pm::ProjectManifest manifest;
+  manifest.name = "TexProj";
+  manifest.assetsRoot = "assets";
+  manifest.catalogSource = "assets/asset_catalog.txt";
+  auto plan = pcli::buildCookPlan(proj, manifest);
+  REQUIRE(plan.isOk());
+  REQUIRE(plan.value().size() == 5);
+
+  const auto findStep = [&](std::string_view logical) -> const pcli::CookStep* {
+    for (const auto& s : plan.value()) {
+      if (s.logicalPath == logical) return &s;
+    }
+    return nullptr;
+  };
+  const auto* sAlbedo = findStep("textures/concrete_albedo.png");
+  const auto* sNormal = findStep("textures/concrete_normal.png");
+  const auto* sDds = findStep("textures/white.dds");
+  const auto* sEnv = findStep("environments/harbor.hdr");
+  REQUIRE(sAlbedo != nullptr);
+  REQUIRE(sNormal != nullptr);
+  REQUIRE(sDds != nullptr);
+  REQUIRE(sEnv != nullptr);
+  CHECK(sAlbedo->guid == "23700000-0000-4000-8000-000000000001");
+  CHECK(sAlbedo->colorSpace == "srgb");
+  CHECK(sNormal->guid == "23700000-0000-4000-8000-000000000002");
+  CHECK(sNormal->colorSpace == "unorm");
+  CHECK(sDds->guid == "23700000-0000-4000-8000-000000000003");
+  CHECK(sDds->colorSpace.empty());
+  CHECK(sEnv->guid == "23700000-0000-4000-8000-000000000005");
+
+  // Cook cache stamp must change when resolved colorSpace changes.
+  pm::SdkManifest sdk;
+  sdk.engineVersion = {0, 1, 0};
+  const std::string stamp1 = pcli::computeCookCacheStamp(proj, manifest, td.path, sdk, plan.value());
+  auto modifiedPlan = plan.value();
+  for (auto& s : modifiedPlan) {
+    if (s.logicalPath == "textures/concrete_albedo.png") s.colorSpace = "unorm";
+  }
+  const std::string stamp2 = pcli::computeCookCacheStamp(proj, manifest, td.path, sdk, modifiedPlan);
+  CHECK(stamp1 != stamp2);
+
+  // Dual color + data reference on same unsuffixed PNG fails buildCookPlan fast.
+  REQUIRE(writeFile(proj / "assets/materials/concrete.material.txt",
+                    "atlantis_material_source_version: 10\n"
+                    "kind: pbr_direct_lit\n"
+                    "texture: 23700000-0000-4000-8000-000000000001\n"
+                    "filter: linear\n"
+                    "address_mode: repeat\n"
+                    "base_color_factor: 1.0 1.0 1.0 1.0\n"
+                    "metallic_factor: 0.0\n"
+                    "roughness_factor: 0.9\n"
+                    "normal_map: 23700000-0000-4000-8000-000000000001\n"));
+  auto badPlan = pcli::buildCookPlan(proj, manifest);
+  REQUIRE(badPlan.isErr());
+  CHECK(badPlan.error().find("ambiguous") != std::string::npos);
+}
+
+TEST_CASE("extractGlbJsonChunk and import-gltf .glb CLI parsing (Spec 0240 R4)", "[project_cli][spec0240]") {
+  auto makeGlb = [](std::string json, std::string bin = {}) {
+    while (json.size() % 4 != 0) json.push_back(' ');
+    while (bin.size() % 4 != 0) bin.push_back('\0');
+    const std::uint32_t total =
+        static_cast<std::uint32_t>(12 + 8 + json.size() + (bin.empty() ? 0 : (8 + bin.size())));
+    std::string out;
+    auto putU32 = [&](std::uint32_t v) {
+      for (int b = 0; b < 4; ++b) out.push_back(static_cast<char>((v >> (8 * b)) & 0xFFu));
+    };
+    out += "glTF";
+    putU32(2u);
+    putU32(total);
+    putU32(static_cast<std::uint32_t>(json.size()));
+    out += "JSON";
+    out += json;
+    if (!bin.empty()) {
+      putU32(static_cast<std::uint32_t>(bin.size()));
+      out.append("BIN\0", 4);
+      out += bin;
+    }
+    return out;
+  };
+
+  // Valid GLB with fake "uri" bytes inside BIN chunk (must NOT leak into chunk 0 JSON).
+  const std::string validGlb = makeGlb("{\"asset\":{\"version\":\"2.0\"}}", "\"uri\":\"../evil.bin\"");
+  auto parsed = pcli::extractGlbJsonChunk(validGlb);
+  REQUIRE(parsed.isOk());
+  CHECK(parsed.value().find("\"version\":\"2.0\"") != std::string::npos);
+  CHECK(parsed.value().find("evil.bin") == std::string::npos);
+
+  // Rejection cases
+  CHECK(pcli::extractGlbJsonChunk("short").isErr());
+  std::string badMagic = validGlb;
+  badMagic[0] = 'X';
+  CHECK(pcli::extractGlbJsonChunk(badMagic).isErr());
+
+  std::string v1 = validGlb;
+  v1[4] = 1;
+  CHECK(pcli::extractGlbJsonChunk(v1).isErr());
+
+  std::string truncated = validGlb.substr(0, validGlb.size() - 4);
+  CHECK(pcli::extractGlbJsonChunk(truncated).isErr());
+
+  std::string badChunkType = validGlb;
+  badChunkType[16] = 'B';
+  CHECK(pcli::extractGlbJsonChunk(badChunkType).isErr());
+
+  // CLI argument parsing & help text advertise .glb
+  CHECK(pcli::usageText().find("<file.gltf|file.glb>") != std::string::npos);
+  const std::vector<std::string_view> argv = {"import-gltf", "C:/art/rifleman.glb", "--name", "rifleman", "--reimport",
+                                              "--json"};
+  auto cmd = pcli::parseProjectCliArgs(argv);
+  REQUIRE(cmd.isOk());
+  CHECK(cmd.value().kind == pcli::CommandKind::ImportGltf);
+  CHECK(cmd.value().sourcePath == fs::path("C:/art/rifleman.glb"));
+  CHECK(cmd.value().name == "rifleman");
+  CHECK(cmd.value().reimport);
+  CHECK(cmd.value().json);
+}
+
 TEST_CASE("src/tools/project_cli respects Atlantis Tools module boundaries", "[project_cli][module_boundary]") {
   const fs::path root(ATLANTIS_PROJECT_CLI_SOURCE_DIR);
   const std::vector<std::string_view> allowed = {
