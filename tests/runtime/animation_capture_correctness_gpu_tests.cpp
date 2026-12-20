@@ -1,0 +1,596 @@
+// Regression tests covering Atlantis runtime review fixes A1-A5:
+//   A1: Deferred/Forward capture drains GPU before writing shared GPU skin palette buffer.
+//   A2: Scene captures (captureFrameData / captureImage) filter inactive meshes and lights identically to runFrame().
+//   A3: Non-looping short clips ending mid-cross-fade clear blend state and settle cleanly to pure end-frame pose.
+//   A4: Same-scene mesh resource unregistration compacts static crowd palette host/GPU usage without corrupting survivors.
+//   A5: Crowd cache retention is decoupled from active-frame usage (16->17->1->17 and 1 playing + 16 stopped).
+
+#include <atlantis/asset_system/animation_artifact.h>
+#include <atlantis/asset_system/asset_catalog.h>
+#include <atlantis/asset_system/asset_guid.h>
+#include <atlantis/asset_system/cook.h>
+#include <atlantis/asset_system/cook_scene.h>
+#include <atlantis/asset_system/mesh_artifact.h>
+#include <atlantis/asset_system/scene_artifact.h>
+#include <atlantis/rhi/buffer.h>
+#include <atlantis/rhi/device.h>
+#include <atlantis/runtime/animation_host.h>
+#include <atlantis/runtime/bootstrap_config.h>
+#include <atlantis/runtime/runtime_application.h>
+#include <atlantis/vulkan_backend/vulkan_backend.h>
+#include <atlantis/world/ecs/world_components.h>
+#include <atlantis/world/renderable.h>
+#include <atlantis/world/scene_instantiation.h>
+
+#include "png_codec.h"
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <random>
+#include <string>
+#include <vector>
+
+namespace {
+
+namespace as = atlantis::asset_system;
+namespace fs = std::filesystem;
+namespace rt = atlantis::runtime;
+namespace world = atlantis::world;
+namespace ecs = atlantis::world::ecs;
+
+[[nodiscard]] as::EntityGuid makeGuid(std::uint32_t group, std::uint32_t seq) {
+  char text[40];
+  std::snprintf(text, sizeof(text), "251f%04x-0000-4000-8000-%012u", group, seq);
+  const auto parsed = as::parseEntityGuid(text);
+  REQUIRE(parsed.isOk());
+  return parsed.value();
+}
+
+[[nodiscard]] as::SkinAssetData makeTwoJointSkin(as::AssetId meshAsset) {
+  as::SkinAssetData skin;
+  skin.meshAssetId = meshAsset;
+  skin.joints.push_back(as::SkinJoint{.name = "Root", .parentIndex = -1});
+  as::SkinJoint tip{.name = "Tip", .parentIndex = 0, .bindTranslation = {0.0f, 1.0f, 0.0f}};
+  tip.inverseBindMatrix[13] = -1.0f;
+  skin.joints.push_back(tip);
+  skin.vertices = {
+      as::SkinVertexInfluence{{0, 0, 0, 0}, {1.0f, 0.0f, 0.0f, 0.0f}},
+      as::SkinVertexInfluence{{0, 0, 0, 0}, {1.0f, 0.0f, 0.0f, 0.0f}},
+      as::SkinVertexInfluence{{1, 0, 0, 0}, {1.0f, 0.0f, 0.0f, 0.0f}},
+      as::SkinVertexInfluence{{1, 0, 0, 0}, {1.0f, 0.0f, 0.0f, 0.0f}},
+  };
+  return skin;
+}
+
+[[nodiscard]] as::AnimationClip makeLinearTipXClip(std::string name, float duration, float startX, float endX) {
+  return as::AnimationClip{
+      .name = std::move(name),
+      .durationSeconds = duration,
+      .channels = {as::AnimationChannel{
+          .targetKind = as::AnimationTargetKind::SkinJoint,
+          .targetJointIndex = 1,
+          .property = as::AnimationProperty::Translation,
+          .interpolation = as::AnimationInterpolation::Linear,
+          .times = {0.0f, duration},
+          .values = {startX, 1.0f, 0.0f, endX, 1.0f, 0.0f},
+      }},
+  };
+}
+
+[[nodiscard]] float readJoint1TranslationX(const rt::AnimationHost& host, ecs::EntityId entity) {
+  const auto binding = host.skinBindingForEntity(entity);
+  REQUIRE(binding.skinBuffer != nullptr);
+  auto* paletteBuf = host.jointPaletteBuffer();
+  REQUIRE(paletteBuf != nullptr);
+  const auto* mapped = static_cast<const rt::SkinMatrix3x4*>(paletteBuf->mappedData());
+  REQUIRE(mapped != nullptr);
+  REQUIRE(binding.jointPaletteOffset + 1u < host.jointPaletteCapacityJoints());
+  // Row-major 3x4 affine matrix: row0 = [m00, m01, m02, tx].
+  return mapped[binding.jointPaletteOffset + 1u].row0[3];
+}
+
+[[nodiscard]] std::unique_ptr<atlantis::rhi::Device> createTestVulkanDevice() {
+  atlantis::vulkan_backend::DeviceCreateParams params{};
+  params.enableValidationLayers = true;
+  params.applicationName = "Atlantis Animation Correctness Test";
+  auto dev = atlantis::vulkan_backend::createDevice(params);
+  REQUIRE(dev.isOk());
+  return std::move(dev.value());
+}
+
+[[nodiscard]] std::uint8_t maxRgbDiff(const atlantis::image_regression::DecodedPng& a,
+                                      const atlantis::image_regression::DecodedPng& b) {
+  REQUIRE(a.pixels.width == b.pixels.width);
+  REQUIRE(a.pixels.height == b.pixels.height);
+  REQUIRE(a.pixels.rgba8.size() == b.pixels.rgba8.size());
+  std::uint8_t maxDiff = 0;
+  for (std::size_t i = 0; i + 3 < a.pixels.rgba8.size(); i += 4) {
+    for (std::size_t c = 0; c < 3; ++c) {
+      const int diff = std::abs(static_cast<int>(a.pixels.rgba8[i + c]) - static_cast<int>(b.pixels.rgba8[i + c]));
+      maxDiff = std::max(maxDiff, static_cast<std::uint8_t>(diff));
+    }
+  }
+  return maxDiff;
+}
+
+}  // namespace
+
+TEST_CASE("AnimationHost A3: non-looping short clip ending mid-cross-fade settles to pure end pose (1 and 17 entities)",
+          "[runtime][gpu][animation]") {
+  auto device = createTestVulkanDevice();
+  const as::AssetId meshAsset = 0x251a3001ULL;
+
+  for (const std::uint32_t entityCount : {1u, 17u}) {
+    INFO("entityCount=" << entityCount);
+    world::BakedScene scene;
+    rt::AnimationHost host;
+
+    as::AnimationClipSet clips;
+    clips.clips.push_back(makeLinearTipXClip("Walk", 1.0f, 0.0f, 2.0f));
+    clips.clips.push_back(makeLinearTipXClip("Attack", 0.125f, 0.0f, 10.0f));
+    host.registerMeshResource(meshAsset, makeTwoJointSkin(meshAsset), std::nullopt, std::move(clips));
+
+    std::vector<ecs::EntityId> entities;
+    std::vector<as::EntityGuid> guids;
+    entities.reserve(entityCount);
+    guids.reserve(entityCount);
+    for (std::uint32_t i = 0; i < entityCount; ++i) {
+      const ecs::EntityId e = scene.world.createEntity();
+      REQUIRE(scene.world.add<world::Renderable>(e, world::Renderable{meshAsset, std::nullopt}).isOk());
+      entities.push_back(e);
+      guids.push_back(makeGuid(0x00a3u, i + 1u));
+      REQUIRE(host.playAnimation(scene, *device, guids.back(), "Walk", true, 1.0f, 0.0f, e));
+    }
+    host.stepAnimations(scene, 0.2f);
+    REQUIRE(host.prepareGpuPalette(*device) != nullptr);
+
+    // Case 1: cross-fade from looping Walk to 0.125s non-looping Attack with 0.5s blend, then step 0.125s.
+    for (std::uint32_t i = 0; i < entityCount; ++i) {
+      REQUIRE(host.playAnimation(scene, *device, guids[i], "Attack", false, 1.0f, 0.5f, entities[i]));
+    }
+    host.stepAnimations(scene, 0.125f);
+    REQUIRE(host.prepareGpuPalette(*device) != nullptr);
+
+    // Step again without issuing a new clip: must NOT remain stuck at ~25% blended pose.
+    host.stepAnimations(scene, 0.5f);
+    REQUIRE(host.prepareGpuPalette(*device) != nullptr);
+    for (std::uint32_t i = 0; i < entityCount; ++i) {
+      const auto st = host.animationStateForEntity(scene, guids[i], entities[i]);
+      REQUIRE(st.has_value());
+      CHECK_FALSE(st->playing);
+      CHECK(st->timeSeconds == Catch::Approx(0.125f).margin(1e-5f));
+      CHECK(readJoint1TranslationX(host, entities[i]) == Catch::Approx(10.0f).margin(1e-4f));
+    }
+
+    // Case 2: restart Walk, then PlayBatch Attack starting near end (0.10s) with 0.5s blend and step past end in 1 step.
+    std::vector<rt::PlayAnimationBatchItem> batch;
+    std::vector<std::optional<ecs::EntityId>> resolved;
+    batch.reserve(entityCount);
+    resolved.reserve(entityCount);
+    for (std::uint32_t i = 0; i < entityCount; ++i) {
+      REQUIRE(host.playAnimation(scene, *device, guids[i], "Walk", true, 1.0f, 0.0f, entities[i]));
+      batch.push_back(rt::PlayAnimationBatchItem{guids[i], 1u, 0.10f, 1.0f, 0.5f, false, true});
+      resolved.push_back(entities[i]);
+    }
+    host.stepAnimations(scene, 0.3f);
+    REQUIRE(host.playAnimationBatch(scene, *device, batch, resolved));
+    host.stepAnimations(scene, 0.05f);  // crosses 0.125s in one step
+    REQUIRE(host.prepareGpuPalette(*device) != nullptr);
+    for (std::uint32_t i = 0; i < entityCount; ++i) {
+      const auto st = host.animationStateForEntity(scene, guids[i], entities[i]);
+      REQUIRE(st.has_value());
+      CHECK_FALSE(st->playing);
+      CHECK(readJoint1TranslationX(host, entities[i]) == Catch::Approx(10.0f).margin(1e-4f));
+    }
+  }
+}
+
+TEST_CASE("AnimationHost A4: 100-cycle same-scene mesh eviction reclaims static palette without corrupting survivors",
+          "[runtime][gpu][animation]") {
+  auto device = createTestVulkanDevice();
+  world::BakedScene scene;
+  rt::AnimationHost host;
+
+  constexpr std::uint32_t kCrowd = rt::AnimationHost::kCrowdPoseCacheThreshold + 1u;  // 17
+  const as::AssetId keepMesh = 0x251a4001ULL;
+  as::AnimationClipSet keepClips;
+  keepClips.clips.push_back(makeLinearTipXClip("KeepPose", 0.5f, 3.0f, 5.0f));
+  host.registerMeshResource(keepMesh, makeTwoJointSkin(keepMesh), std::nullopt, std::move(keepClips));
+
+  std::vector<ecs::EntityId> keepEntities;
+  std::vector<as::EntityGuid> keepGuids;
+  for (std::uint32_t i = 0; i < kCrowd; ++i) {
+    const ecs::EntityId e = scene.world.createEntity();
+    REQUIRE(scene.world.add<world::Renderable>(e, world::Renderable{keepMesh, std::nullopt}).isOk());
+    keepEntities.push_back(e);
+    keepGuids.push_back(makeGuid(0x00a4u, i + 1u));
+    REQUIRE(host.playAnimation(scene, *device, keepGuids.back(), "KeepPose", true, 1.0f, 0.0f, e));
+  }
+  host.stepAnimations(scene, 0.25f);  // midway -> X == 4.0
+  REQUIRE(host.prepareGpuPalette(*device) != nullptr);
+  const std::size_t keepOnlyStaticJoints = host.staticPaletteJointCount();
+  REQUIRE(keepOnlyStaticJoints > 0u);
+  REQUIRE(host.crowdCachedMeshCount() == 1u);
+
+  std::uint32_t peakCapAfterWarmup = 0u;
+  for (std::uint32_t cycle = 0; cycle < 100u; ++cycle) {
+    const as::AssetId tempMesh = 0x251a4100ULL + cycle;
+    as::AnimationClipSet tempClips;
+    tempClips.clips.push_back(makeLinearTipXClip("TempPose", 0.5f, 20.0f, 30.0f));
+    host.registerMeshResource(tempMesh, makeTwoJointSkin(tempMesh), std::nullopt, std::move(tempClips));
+
+    std::vector<ecs::EntityId> tempEntities;
+    tempEntities.reserve(kCrowd);
+    for (std::uint32_t i = 0; i < kCrowd; ++i) {
+      const ecs::EntityId e = scene.world.createEntity();
+      REQUIRE(scene.world.add<world::Renderable>(e, world::Renderable{tempMesh, std::nullopt}).isOk());
+      tempEntities.push_back(e);
+      const as::EntityGuid g = makeGuid(0x1000u + cycle, i + 1u);
+      REQUIRE(host.playAnimation(scene, *device, g, "TempPose", true, 1.0f, 0.0f, e));
+    }
+    REQUIRE(host.prepareGpuPalette(*device) != nullptr);
+    CHECK(host.crowdCachedMeshCount() == 2u);
+    CHECK(host.staticPaletteJointCount() == keepOnlyStaticJoints * 2u);
+    if (cycle == 1u) peakCapAfterWarmup = host.jointPaletteCapacityJoints();
+    if (cycle > 1u) CHECK(host.jointPaletteCapacityJoints() == peakCapAfterWarmup);
+
+    // Evict temp mesh and destroy its entities (matching RuntimeApplication mesh eviction).
+    for (const ecs::EntityId e : tempEntities) {
+      host.removeEntity(e);
+      REQUIRE(scene.world.destroyEntity(e).isOk());
+    }
+    host.unregisterMeshResource(tempMesh);
+    REQUIRE(host.prepareGpuPalette(*device) != nullptr);
+    CHECK(host.crowdCachedMeshCount() == 1u);
+    CHECK(host.staticPaletteJointCount() == keepOnlyStaticJoints);
+
+    // Surviving keepMesh entities must never read corrupted poses from evicted tempMesh (20..30).
+    CHECK(readJoint1TranslationX(host, keepEntities.front()) == Catch::Approx(4.0f).margin(0.2f));
+    CHECK(readJoint1TranslationX(host, keepEntities.back()) == Catch::Approx(4.0f).margin(0.2f));
+  }
+  CHECK(host.jointPaletteCapacityJoints() == peakCapAfterWarmup);
+  CHECK(host.crowdBakeCount() == 101u);  // 1 keep + 100 unique temp meshes
+}
+
+TEST_CASE("AnimationHost A5: crowd cache retention is decoupled from active usage (16->17->1->17 and 1 playing + 16 stopped)",
+          "[runtime][gpu][animation]") {
+  auto device = createTestVulkanDevice();
+  const as::AssetId meshAsset = 0x251a5001ULL;
+  // Off-grid time halfway between 60 Hz sample 0 (t=0, X=0) and sample 1 (t=1/60, X=0.1667): exact continuous X=0.083333.
+  constexpr float kMidSampleTime = 0.5f / 60.0f;
+  constexpr float kExpectedExactX = kMidSampleTime * 10.0f;
+
+  // Reference: standalone single hero evaluated continuously at kMidSampleTime.
+  float referenceSingleHeroX = 0.0f;
+  {
+    world::BakedScene refScene;
+    rt::AnimationHost refHost;
+    as::AnimationClipSet clips;
+    clips.clips.push_back(makeLinearTipXClip("Slide", 1.0f, 0.0f, 10.0f));
+    refHost.registerMeshResource(meshAsset, makeTwoJointSkin(meshAsset), std::nullopt, std::move(clips));
+    const ecs::EntityId hero = refScene.world.createEntity();
+    REQUIRE(refScene.world.add<world::Renderable>(hero, world::Renderable{meshAsset, std::nullopt}).isOk());
+    const as::EntityGuid g = makeGuid(0x00a5u, 1u);
+    REQUIRE(refHost.playAnimation(refScene, *device, g, "Slide", true, 1.0f, 0.0f, hero));
+    refHost.stepAnimations(refScene, kMidSampleTime);
+    REQUIRE(refHost.prepareGpuPalette(*device) != nullptr);
+    referenceSingleHeroX = readJoint1TranslationX(refHost, hero);
+    CHECK(referenceSingleHeroX == Catch::Approx(kExpectedExactX).margin(1e-5f));
+  }
+
+  // Scenario 1: 16 -> 17 -> 1 -> 17 transition.
+  {
+    world::BakedScene scene;
+    rt::AnimationHost host;
+    as::AnimationClipSet clips;
+    clips.clips.push_back(makeLinearTipXClip("Slide", 1.0f, 0.0f, 10.0f));
+    host.registerMeshResource(meshAsset, makeTwoJointSkin(meshAsset), std::nullopt, std::move(clips));
+
+    std::vector<ecs::EntityId> entities;
+    std::vector<as::EntityGuid> guids;
+    const auto spawnAndPlay = [&](std::uint32_t count) {
+      for (std::uint32_t i = 0; i < count; ++i) {
+        const ecs::EntityId e = scene.world.createEntity();
+        REQUIRE(scene.world.add<world::Renderable>(e, world::Renderable{meshAsset, std::nullopt}).isOk());
+        const as::EntityGuid g = makeGuid(0x01a5u, static_cast<std::uint32_t>(guids.size() + 1u));
+        entities.push_back(e);
+        guids.push_back(g);
+        const rt::PlayAnimationBatchItem item{g, 0u, kMidSampleTime, 1.0f, 0.0f, true, true};
+        const std::optional<ecs::EntityId> optE = e;
+        REQUIRE(host.playAnimationBatch(scene, *device, std::span(&item, 1), std::span(&optE, 1)));
+      }
+    };
+
+    // 16 playing: continuous, not baked.
+    spawnAndPlay(16u);
+    REQUIRE(host.prepareGpuPalette(*device) != nullptr);
+    CHECK(host.crowdCachedMeshCount() == 0u);
+    CHECK(host.crowdBakeCount() == 0u);
+    CHECK(readJoint1TranslationX(host, entities.front()) == Catch::Approx(referenceSingleHeroX).margin(1e-5f));
+
+    // 17 playing: bakes once and switches active crowd to 60 Hz cache.
+    spawnAndPlay(1u);
+    REQUIRE(host.prepareGpuPalette(*device) != nullptr);
+    CHECK(host.crowdCachedMeshCount() == 1u);
+    CHECK(host.crowdBakeCount() == 1u);
+    const float crowdQuantizedX = readJoint1TranslationX(host, entities.front());
+    CHECK(std::fabs(crowdQuantizedX - referenceSingleHeroX) > 0.05f);
+
+    // Drop back to 1 playing: cache stays retained, but hero immediately recovers exact continuous sampling.
+    while (entities.size() > 1u) {
+      const ecs::EntityId e = entities.back();
+      entities.pop_back();
+      host.removeEntity(e);
+      REQUIRE(scene.world.destroyEntity(e).isOk());
+    }
+    REQUIRE(host.prepareGpuPalette(*device) != nullptr);
+    CHECK(host.crowdCachedMeshCount() == 1u);
+    CHECK(readJoint1TranslationX(host, entities.front()) == Catch::Approx(referenceSingleHeroX).margin(1e-5f));
+
+    // Grow back to 17 playing: reuses retained cache with zero re-bake.
+    spawnAndPlay(16u);
+    REQUIRE(host.prepareGpuPalette(*device) != nullptr);
+    CHECK(host.crowdBakeCount() == 1u);
+  }
+
+  // Scenario 2: 1 playing + 16 stopped -> does NOT trigger crowd cache and preserves exact hero precision.
+  {
+    world::BakedScene scene;
+    rt::AnimationHost host;
+    as::AnimationClipSet clips;
+    clips.clips.push_back(makeLinearTipXClip("Slide", 1.0f, 0.0f, 10.0f));
+    host.registerMeshResource(meshAsset, makeTwoJointSkin(meshAsset), std::nullopt, std::move(clips));
+
+    std::vector<ecs::EntityId> entities;
+    std::vector<as::EntityGuid> guids;
+    for (std::uint32_t i = 0; i < 17u; ++i) {
+      const ecs::EntityId e = scene.world.createEntity();
+      REQUIRE(scene.world.add<world::Renderable>(e, world::Renderable{meshAsset, std::nullopt}).isOk());
+      const as::EntityGuid g = makeGuid(0x02a5u, i + 1u);
+      entities.push_back(e);
+      guids.push_back(g);
+      const rt::PlayAnimationBatchItem item{g, 0u, kMidSampleTime, 1.0f, 0.0f, true, true};
+      const std::optional<ecs::EntityId> optE = e;
+      REQUIRE(host.playAnimationBatch(scene, *device, std::span(&item, 1), std::span(&optE, 1)));
+    }
+    for (std::uint32_t i = 1; i < 17u; ++i) {
+      REQUIRE(host.stopAnimation(scene, guids[i], entities[i]));
+    }
+    REQUIRE(host.prepareGpuPalette(*device) != nullptr);
+    CHECK(host.crowdCachedMeshCount() == 0u);
+    CHECK(readJoint1TranslationX(host, entities.front()) == Catch::Approx(referenceSingleHeroX).margin(1e-5f));
+  }
+}
+
+void runCaptureCorrectnessCheck(rt::RenderPath renderPath) {
+  const std::string tag = (renderPath == rt::RenderPath::Deferred) ? "deferred" : "forward";
+  std::random_device rd;
+  char suffix[24];
+  std::snprintf(suffix, sizeof(suffix), "%08x%08x", rd(), rd());
+  const fs::path tmpDir = fs::temp_directory_path() / ("atlantis_anim_cap_fix_" + tag + "_" + std::string(suffix));
+  std::error_code ec;
+  fs::remove_all(tmpDir, ec);
+  REQUIRE(fs::create_directories(tmpDir, ec));
+  struct DirCleanup {
+    fs::path dir;
+    ~DirCleanup() {
+      std::error_code rmEc;
+      fs::remove_all(dir, rmEc);
+    }
+  } cleanup{tmpDir};
+
+  const auto writeBytes = [](const fs::path& p, std::span<const std::byte> data) {
+    std::ofstream out(p, std::ios::binary);
+    REQUIRE(out.is_open());
+    out.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
+    REQUIRE(out.good());
+  };
+  const auto writeText = [](const fs::path& p, const std::string& text) {
+    std::ofstream out(p, std::ios::binary);
+    REQUIRE(out.is_open());
+    out.write(text.data(), static_cast<std::streamsize>(text.size()));
+    REQUIRE(out.good());
+  };
+
+  const std::string quadSrc =
+      "atlantis_static_mesh_source_version: 3\n"
+      "vertex_count: 4\n"
+      "index_count: 6\n"
+      "vertex: -0.5 0.0 0.0 1.0 0.25 0.2 0.0 0.0 0.0 0.0 1.0\n"
+      "vertex: 0.5 0.0 0.0 1.0 0.25 0.2 1.0 0.0 0.0 0.0 1.0\n"
+      "vertex: 0.5 1.0 0.0 0.2 0.85 1.0 1.0 1.0 0.0 0.0 1.0\n"
+      "vertex: -0.5 1.0 0.0 0.2 0.85 1.0 0.0 1.0 0.0 0.0 1.0\n"
+      "index: 0 1 2\n"
+      "index: 0 2 3\n";
+  const fs::path quadSrcPath = tmpDir / "quad.mesh.txt";
+  writeText(quadSrcPath, quadSrc);
+
+  const as::AssetGuid skinMeshGuid = as::parseAssetGuid("251e0000-0000-4000-8000-000000000001").value();
+  const as::AssetGuid propMeshGuid = as::parseAssetGuid("251e0000-0000-4000-8000-000000000002").value();
+  const as::AssetGuid sceneGuid = as::parseAssetGuid("251e0000-0000-4000-8000-000000000003").value();
+  const fs::path skinMeshPath = tmpDir / "hero.amesh";
+  const fs::path skinMetaPath = tmpDir / "hero.amesh.meta.txt";
+  const fs::path propMeshPath = tmpDir / "prop.amesh";
+  const fs::path propMetaPath = tmpDir / "prop.amesh.meta.txt";
+  REQUIRE(as::cookStaticMesh(quadSrcPath.string(), "meshes/hero.mesh.txt", skinMeshGuid, skinMeshPath.string(),
+                             skinMetaPath.string())
+              .isOk());
+  REQUIRE(as::cookStaticMesh(quadSrcPath.string(), "meshes/prop.mesh.txt", propMeshGuid, propMeshPath.string(),
+                             propMetaPath.string())
+              .isOk());
+
+  const auto encodedSkin = as::encodeSkinArtifact(makeTwoJointSkin(as::assetKey(skinMeshGuid)));
+  REQUIRE(encodedSkin.isOk());
+  writeBytes(fs::path(skinMeshPath.string() + ".askin"), encodedSkin.value());
+
+  as::AnimationClipSet skinClips;
+  skinClips.clips.push_back(makeLinearTipXClip("Wave", 1.0f, 0.0f, 1.5f));
+  skinClips.clips.push_back(makeLinearTipXClip("Idle", 1.0f, 0.0f, 0.0f));
+  const auto encodedClips = as::encodeAnimationArtifact(skinClips);
+  REQUIRE(encodedClips.isOk());
+  writeBytes(fs::path(skinMeshPath.string() + ".aanim"), encodedClips.value());
+
+  const as::EntityGuid heroGuid = as::parseEntityGuid("251e0000-0000-4000-8000-000000000101").value();
+  const as::EntityGuid propGuid = as::parseEntityGuid("251e0000-0000-4000-8000-000000000102").value();
+  const as::EntityGuid pointLightGuid = as::parseEntityGuid("251e0000-0000-4000-8000-000000000104").value();
+
+  const std::string sceneSrc =
+      "atlantis_scene_source_version: 7\n"
+      "node_count: 5\n"
+      "active_camera: 5\n"
+      "node: node_id=1 guid=251e0000-0000-4000-8000-000000000101 parent=none position=-0.9 0.0 0.0 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0 mesh=251e0000-0000-4000-8000-000000000001\n"
+      "node: node_id=2 guid=251e0000-0000-4000-8000-000000000102 parent=none position=0.9 0.0 0.0 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0 mesh=251e0000-0000-4000-8000-000000000002\n"
+      "node: node_id=3 guid=251e0000-0000-4000-8000-000000000103 parent=none position=0.0 3.0 3.0 rotation=-0.5 0.0 0.0 scale=1.0 1.0 1.0 light=directional color=1.0 1.0 1.0 intensity=1.0\n"
+      "node: node_id=4 guid=251e0000-0000-4000-8000-000000000104 parent=none position=0.9 0.5 1.2 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0 light=point color=0.2 1.0 0.2 intensity=8.0 range=6.0\n"
+      "node: node_id=5 guid=251e0000-0000-4000-8000-000000000105 parent=none position=0.0 0.5 3.6 rotation=0.0 0.0 0.0 scale=1.0 1.0 1.0 camera_fov_y=1.04719758 camera_near_z=0.1 camera_far_z=100.0\n";
+  const auto cookedScene = as::cookSceneSource(sceneSrc, sceneGuid);
+  REQUIRE(cookedScene.isOk());
+  const fs::path sceneArtPath = tmpDir / "scene.ascene";
+  const fs::path sceneMetaPath = tmpDir / "scene.ascene.meta.txt";
+  REQUIRE(as::writeCookedScene(cookedScene.value(), sceneArtPath.string(), sceneMetaPath.string()).isOk());
+
+  const std::vector<as::AssetCatalogRecord> records = {
+      as::AssetCatalogRecord{
+          .guid = skinMeshGuid,
+          .assetId = as::assetKey(skinMeshGuid),
+          .type = as::CatalogAssetType::Mesh,
+          .source = as::CatalogSourceId{as::CatalogRoot::Assets, "meshes/hero.mesh.txt", ""},
+          .artifact = "hero.amesh",
+          .metadata = "hero.amesh.meta.txt",
+          .artifactSchema = as::kMeshArtifactSchemaVersion,
+          .tool = std::string(as::kImporterVersion),
+      },
+      as::AssetCatalogRecord{
+          .guid = propMeshGuid,
+          .assetId = as::assetKey(propMeshGuid),
+          .type = as::CatalogAssetType::Mesh,
+          .source = as::CatalogSourceId{as::CatalogRoot::Assets, "meshes/prop.mesh.txt", ""},
+          .artifact = "prop.amesh",
+          .metadata = "prop.amesh.meta.txt",
+          .artifactSchema = as::kMeshArtifactSchemaVersion,
+          .tool = std::string(as::kImporterVersion),
+      },
+      as::AssetCatalogRecord{
+          .guid = sceneGuid,
+          .assetId = as::assetKey(sceneGuid),
+          .type = as::CatalogAssetType::Scene,
+          .source = as::CatalogSourceId{as::CatalogRoot::Assets, "scenes/scene.scene.txt", ""},
+          .artifact = "scene.ascene",
+          .metadata = "scene.ascene.meta.txt",
+          .artifactSchema = as::kSceneArtifactSchemaVersion,
+          .tool = std::string(as::kSceneCookerVersion),
+      },
+  };
+  const fs::path catalogPath = tmpDir / "asset_catalog.txt";
+  writeText(catalogPath, as::serializeAssetCatalog(records));
+
+  rt::BootstrapConfig cfg{};
+  cfg.applicationName = "Atlantis A1+A2 Capture Test (" + tag + ")";
+  cfg.shaderManifestPath = ATLANTIS_RUNTIME_SHADER_MANIFEST_PATH;
+  cfg.assetCatalogPath = catalogPath.generic_string();
+  cfg.sceneAsset = sceneGuid;
+  cfg.environmentArtifactPath = ATLANTIS_RUNTIME_ENVIRONMENT_ARTIFACT_PATH;
+  cfg.environmentMetadataPath = ATLANTIS_RUNTIME_ENVIRONMENT_METADATA_PATH;
+  cfg.renderPath = renderPath;
+  if (renderPath == rt::RenderPath::Deferred) {
+    cfg.deferredShaderDirectory = (fs::path(ATLANTIS_RUNTIME_SHADER_DIR).parent_path() / "deferred_opaque_probe").string();
+  }
+
+  auto appResult = rt::createRuntimeApplication(cfg);
+  REQUIRE(appResult.isOk());
+  rt::RuntimeApplication app = std::move(appResult.value());
+
+  // Warm up skin palette buffer (no further reallocations), play Wave, and draw initial frame.
+  REQUIRE(app.playAnimation(heroGuid, "Wave", true, 1.0f, 0.0f));
+  app.runFrame();
+  REQUIRE(app.shouldContinue());
+
+  const auto capturePng = [&](const std::string& name) {
+    const fs::path outPath = tmpDir / (tag + "_" + name + ".png");
+    const auto res = app.captureImage(outPath.string());
+    REQUIRE(res.isOk());
+    const auto decoded = atlantis::image_regression::decodePng(outPath);
+    REQUIRE(decoded.isOk());
+    return decoded.value();
+  };
+
+  const auto imgT0 = capturePng("t0");
+
+  // A1: Immediately submit normal frame -> advance animation -> capture without intervening runFrame().
+  app.runFrame();
+  REQUIRE(app.shouldContinue());
+  app.stepAnimations(0.55f);
+  const auto imgT1Direct = capturePng("t1_direct");
+  const auto imgT1Ref = capturePng("t1_ref");
+  CHECK(maxRgbDiff(imgT0, imgT1Direct) > 16u);
+  CHECK(maxRgbDiff(imgT1Direct, imgT1Ref) == 0u);
+
+  // Cross-fade mid-flight directly before capture as well.
+  app.runFrame();
+  REQUIRE(app.shouldContinue());
+  REQUIRE(app.playAnimation(heroGuid, "Idle", true, 1.0f, 0.5f));
+  app.stepAnimations(0.25f);
+  const auto imgBlendDirect = capturePng("blend_direct");
+  const auto imgBlendRef = capturePng("blend_ref");
+  CHECK(maxRgbDiff(imgBlendDirect, imgBlendRef) == 0u);
+
+  // A2: Inactive static mesh, inactive skinned mesh, and inactive point light must be filtered from captureFrameData & captureImage.
+  const auto frameDataAll = app.captureFrameData();
+  REQUIRE(frameDataAll.isOk());
+  CHECK(frameDataAll.value().drawItemCount == 2u);
+  CHECK(frameDataAll.value().pointLights.size() == 1u);
+  const auto imgActiveAll = capturePng("active_all");
+
+  REQUIRE(app.setEntityActive(propGuid, false, 0u).isOk());
+  const auto frameDataNoProp = app.captureFrameData();
+  REQUIRE(frameDataNoProp.isOk());
+  CHECK(frameDataNoProp.value().drawItemCount == 1u);
+  const auto imgNoProp = capturePng("inactive_prop");
+  CHECK(maxRgbDiff(imgActiveAll, imgNoProp) > 16u);
+
+  REQUIRE(app.setEntityActive(pointLightGuid, false, 0u).isOk());
+  const auto frameDataNoLight = app.captureFrameData();
+  REQUIRE(frameDataNoLight.isOk());
+  CHECK(frameDataNoLight.value().pointLights.empty());
+
+  REQUIRE(app.setEntityActive(heroGuid, false, 0u).isOk());
+  const auto frameDataEmpty = app.captureFrameData();
+  REQUIRE(frameDataEmpty.isOk());
+  CHECK(frameDataEmpty.value().drawItemCount == 0u);
+  const auto imgEmpty = capturePng("inactive_all");
+  CHECK(maxRgbDiff(imgNoProp, imgEmpty) > 16u);
+
+  // Re-activating restores draw items, point light, and identical rendered capture.
+  REQUIRE(app.setEntityActive(propGuid, true, 0u).isOk());
+  REQUIRE(app.setEntityActive(pointLightGuid, true, 0u).isOk());
+  REQUIRE(app.setEntityActive(heroGuid, true, 0u).isOk());
+  const auto frameDataRestored = app.captureFrameData();
+  REQUIRE(frameDataRestored.isOk());
+  CHECK(frameDataRestored.value().drawItemCount == 2u);
+  CHECK(frameDataRestored.value().pointLights.size() == 1u);
+  const auto imgRestored = capturePng("restored_all");
+  CHECK(maxRgbDiff(imgActiveAll, imgRestored) == 0u);
+
+  REQUIRE(app.shutdown() == rt::RuntimeExitReason::Success);
+}
+
+TEST_CASE("RuntimeApplication A1+A2 (Forward): capture drains GPU before skin palette and filters inactive entities",
+          "[runtime][gpu][capture][animation]") {
+  runCaptureCorrectnessCheck(rt::RenderPath::Forward);
+}
+
+#ifdef ATLANTIS_DEFERRED_FRAME
+TEST_CASE("RuntimeApplication A1+A2 (Deferred): capture drains GPU before skin palette and filters inactive entities",
+          "[runtime][gpu][capture][animation]") {
+  runCaptureCorrectnessCheck(rt::RenderPath::Deferred);
+}
+#endif

@@ -3628,16 +3628,16 @@ bool RuntimeApplication::playAnimation(const atlantis::asset_system::EntityGuid&
 bool RuntimeApplication::playAnimationBatch(std::span<const PlayAnimationBatchItem> items) {
   if (!scene_ || !device_) return false;
   if (items.empty()) return true;
-  std::vector<std::optional<world::ecs::EntityId>> resolved;
-  resolved.reserve(items.size());
+  playAnimationBatchResolvedScratch_.clear();
+  playAnimationBatchResolvedScratch_.reserve(items.size());
   for (const PlayAnimationBatchItem& item : items) {
     if (const auto it = entityLifecycle_.find(item.entity); it != entityLifecycle_.end()) {
-      resolved.push_back(it->second.entityId);
+      playAnimationBatchResolvedScratch_.push_back(it->second.entityId);
     } else {
-      resolved.push_back(std::nullopt);
+      playAnimationBatchResolvedScratch_.push_back(std::nullopt);
     }
   }
-  return animationHost_.playAnimationBatch(*scene_, *device_, items, resolved);
+  return animationHost_.playAnimationBatch(*scene_, *device_, items, playAnimationBatchResolvedScratch_);
 }
 
 bool RuntimeApplication::stopAnimation(const atlantis::asset_system::EntityGuid& entityGuid) noexcept {

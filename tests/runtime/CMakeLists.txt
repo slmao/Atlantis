@@ -188,6 +188,8 @@ add_executable(atlantis_runtime_gpu_tests
   renderdoc_capture_gpu_tests.cpp
   # Plan 0194 M4 (ADR-0235): dynamic --catalog / --scene-guid & paired authoring tests.
   dynamic_catalog_gpu_tests.cpp
+  # Review A1-A5: animation short-clip/reclamation/crowd-cache & capture sync/inactive-filter tests.
+  animation_capture_correctness_gpu_tests.cpp
 )
 
 target_link_libraries(atlantis_runtime_gpu_tests
