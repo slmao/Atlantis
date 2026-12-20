@@ -1,0 +1,23 @@
+{
+  "schema": "atlantis.ui_theme/1",
+  "id": "Circuit",
+  "version": "2.0.0",
+  "colors": {
+    "Panel.Backdrop": [0.02, 0.03, 0.05, 0.58],
+    "Panel.Surface": [0.07, 0.10, 0.15, 0.90],
+    "Panel.Border": [0.18, 0.85, 0.98, 1],
+    "Text.Timer": [1, 1, 1, 1],
+    "Text.Primary": [1, 1, 1, 1],
+    "Text.Muted": [0.70, 0.76, 0.84, 1],
+    "Accent.Gold": [1, 0.82, 0.25, 1],
+    "Accent.Cyan": [0.18, 0.85, 0.98, 1],
+    "Button.Primary": [0.15, 0.22, 0.30, 1],
+    "Button.Hover": [0.22, 0.36, 0.48, 1],
+    "Button.Pressed": [0.11, 0.17, 0.25, 1]
+  },
+  "fontSizes": {
+    "Text.Title": 28,
+    "Text.Timer": 22,
+    "Text.Body": 16
+  }
+}

@@ -1,0 +1,56 @@
+{
+  "schema": "atlantis.ui/1",
+  "id": "race-pause-menu",
+  "canvas": {
+    "reference": [1280, 720],
+    "fit": "contain",
+    "respectSafeArea": true
+  },
+  "theme": "Circuit@2.0.0",
+  "root": {
+    "id": "backdrop",
+    "type": "Panel",
+    "props": { "anchor": "stretch", "backgroundColor": "$token:Panel.Backdrop" },
+    "children": [
+      {
+        "id": "card",
+        "type": "Stack",
+        "props": {
+          "anchor": "center",
+          "backgroundColor": "$token:Panel.Surface",
+          "borderColor": "$token:Panel.Border",
+          "borderWidth": 2,
+          "direction": "vertical",
+          "gap": 12,
+          "padding": [24, 24, 24, 24],
+          "size": [480, 280]
+        },
+        "children": [
+          {
+            "id": "title",
+            "type": "Text",
+            "props": { "align": "center", "color": "$token:Text.Primary", "fontSize": "$token:Text.Title", "size": [432, 40], "textKey": "race.paused" }
+          },
+          {
+            "id": "resumeBtn",
+            "component": "MenuButton@1.0.0",
+            "props": { "labelKey": "race.resume", "size": [432, 44] },
+            "events": { "click": { "action": "race.resume" } }
+          },
+          {
+            "id": "restartBtn",
+            "component": "MenuButton@1.0.0",
+            "props": { "labelKey": "race.restart", "size": [432, 44] },
+            "events": { "click": { "action": "race.restart" } }
+          },
+          {
+            "id": "titleBtn",
+            "component": "MenuButton@1.0.0",
+            "props": { "labelKey": "race.back_title", "size": [432, 44] },
+            "events": { "click": { "action": "race.title" } }
+          }
+        ]
+      }
+    ]
+  }
+}

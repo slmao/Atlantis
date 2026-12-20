@@ -1,36 +1,66 @@
 using System;
 using System.Collections.Generic;
+using Atlantis.Ui.Core.Bindings;
+using Atlantis.Ui.Core.Components;
+using Atlantis.Ui.Core.Controllers;
 using Atlantis.Ui.Core.Layout;
 using Atlantis.Ui.Core.Text;
+using Atlantis.Ui.Core.Themes;
 
 namespace Atlantis.Ui.Core.Runtime;
 
-// Retained per-viewport UI instance owning independent layout, focus, input, and cached draw batches (Spec 0238 R2).
+// Retained per-viewport UI instance owning independent layout, controllers, bindings, focus, input, and cached batches.
 public sealed class UiInstance : IDisposable
 {
     private readonly Dictionary<string, UiRuntimeNode> _nodesById = new(StringComparer.Ordinal);
+    private readonly List<UiDiagnostic> _resolveDiagnostics = new();
     private readonly List<UiDiagnostic> _diagnostics = new();
+    private readonly Func<string, UiRuntimeNode?> _findNode;
     private readonly UiFontRegistry _fonts;
     private readonly IUiTextureResolver _textures;
+    private readonly UiProjectCatalog? _catalog;
+    private readonly UiDataContext _data;
+    private readonly UiControllerState _controllers = new();
     private readonly UiInputRouter _inputRouter = new();
     private readonly UiBatchFrame _cachedBatches = new();
 
+    private UiDocument _resolvedDocument;
+    private UiBindingEvaluator _bindings;
     private UiViewportTransform _transform;
+    private string _locale;
+    private string _activeBreakpointSignature = string.Empty;
     private bool _layoutDirty = true;
     private bool _visualDirty = true;
     private bool _disposed;
 
-    public UiInstance(UiDocument document, UiFontRegistry? fonts = null, IUiTextureResolver? textures = null)
+    public UiInstance(
+        UiDocument document,
+        UiFontRegistry? fonts = null,
+        IUiTextureResolver? textures = null,
+        UiProjectCatalog? catalog = null,
+        UiDataContext? data = null,
+        string locale = "en")
     {
         Document = document ?? throw new ArgumentNullException(nameof(document));
+        _findNode = FindNode;
         _fonts = fonts ?? new UiFontRegistry();
         _textures = textures ?? NullUiTextureResolver.Instance;
-        Root = BuildTree(document.Root, null);
+        _catalog = catalog;
+        _data = data ?? new UiDataContext();
+        _locale = locale;
         _transform = UiViewportTransform.Create((float)document.Canvas.ReferenceWidth, (float)document.Canvas.ReferenceHeight, SafeAreaInsets.Zero, document.Canvas);
+        _resolvedDocument = document;
+        Root = new UiRuntimeNode(document.Root, null);
+        _bindings = new UiBindingEvaluator(Root, _data, _catalog, _locale, _diagnostics);
+        RebuildResolvedTree();
     }
 
     public UiDocument Document { get; }
-    public UiRuntimeNode Root { get; }
+    public UiDocument ResolvedDocument => _resolvedDocument;
+    public UiRuntimeNode Root { get; private set; }
+    public UiDataContext Data => _data;
+    public UiControllerState Controllers => _controllers;
+    public IReadOnlyDictionary<string, UiPropProvenance> Provenance { get; private set; } = new Dictionary<string, UiPropProvenance>();
     public UiActionQueue Actions { get; } = new();
     public UiViewportTransform ViewportTransform => _transform;
     public IReadOnlyList<UiDiagnostic> Diagnostics => _diagnostics;
@@ -48,7 +78,51 @@ public sealed class UiInstance : IDisposable
             _transform.SafeArea == safeArea)
             return;
         _transform = UiViewportTransform.Create(width, height, safeArea, Document.Canvas);
-        MarkLayoutDirty(Root);
+        string nextBp = ComputeBreakpointSignature(width);
+        if (!string.Equals(nextBp, _activeBreakpointSignature, StringComparison.Ordinal))
+            RebuildResolvedTree();
+        else
+            MarkLayoutDirty(Root);
+    }
+
+    public bool SetControllerPage(string controllerName, string pageName)
+    {
+        ThrowIfDisposed();
+        if (!_controllers.TrySetPage(controllerName, pageName, _findNode, out bool lc, out bool vc)) return false;
+        if (lc) { MarkLayoutDirty(Root); UpdateLayout(); }
+        if (vc) _visualDirty = true;
+        if (_inputRouter.EnsureValidFocus(Root)) _visualDirty = true;
+        return true;
+    }
+
+    public void SetLocale(string locale)
+    {
+        ThrowIfDisposed();
+        if (string.Equals(_locale, locale, StringComparison.OrdinalIgnoreCase)) return;
+        _locale = locale;
+        _bindings.SetLocale(locale);
+        bool ld = false;
+        _bindings.ApplyStaticLocalization(ref ld);
+        if (ld) MarkLayoutDirty(Root);
+        SyncBindings();
+    }
+
+    public bool SetFocus(string nodeId)
+    {
+        ThrowIfDisposed();
+        if (_layoutDirty) UpdateLayout();
+        bool changed = _inputRouter.TrySetFocus(Root, nodeId);
+        if (changed) _visualDirty = true;
+        return changed;
+    }
+
+    public void SyncBindings()
+    {
+        ThrowIfDisposed();
+        bool ld = false, vd = false;
+        _bindings.Evaluate(_data, _controllers, _findNode, ref ld, ref vd);
+        if (ld) MarkLayoutDirty(Root);
+        if (vd) _visualDirty = true;
     }
 
     public UiRuntimeNode? FindNode(string id) => _nodesById.TryGetValue(id, out UiRuntimeNode? n) ? n : null;
@@ -116,9 +190,12 @@ public sealed class UiInstance : IDisposable
     public void UpdateLayout()
     {
         ThrowIfDisposed();
+        SyncBindings();
         if (!_layoutDirty) return;
         _diagnostics.Clear();
+        for (int i = 0; i < _resolveDiagnostics.Count; ++i) _diagnostics.Add(_resolveDiagnostics[i]);
         UiLayoutEngine.ComputeLayout(Root, _transform, _fonts, _diagnostics);
+        _inputRouter.EnsureValidFocus(Root);
         _layoutDirty = false;
         _visualDirty = true;
         LayoutRebuildCount++;
@@ -127,6 +204,7 @@ public sealed class UiInstance : IDisposable
     public UiInputResult ProcessInput(in UiInputSnapshot input, ulong frameIndex)
     {
         ThrowIfDisposed();
+        SyncBindings();
         if (_layoutDirty) UpdateLayout();
         UiInputResult result = _inputRouter.Route(Root, _transform, in input, Actions, frameIndex, out bool visChanged);
         if (visChanged) _visualDirty = true;
@@ -136,6 +214,7 @@ public sealed class UiInstance : IDisposable
     public UiBatchFrame BuildBatches()
     {
         ThrowIfDisposed();
+        SyncBindings();
         if (_layoutDirty) UpdateLayout();
         if (_visualDirty)
         {
@@ -152,9 +231,43 @@ public sealed class UiInstance : IDisposable
         _disposed = true;
         _inputRouter.CancelAllCaptures();
         Actions.Clear();
+        _resolveDiagnostics.Clear();
         _diagnostics.Clear();
         _nodesById.Clear();
         _cachedBatches.Clear(0, 0);
+    }
+
+    private void RebuildResolvedTree()
+    {
+        _activeBreakpointSignature = ComputeBreakpointSignature(_transform.ViewportWidth);
+        _resolveDiagnostics.Clear();
+        _diagnostics.Clear();
+        UiResolvedDocument resolved = UiComponentResolver.Resolve(Document, _catalog?.Components, _catalog?.Themes, _transform.ViewportWidth);
+        _resolvedDocument = resolved.Resolved;
+        Provenance = resolved.Provenance;
+        _resolveDiagnostics.AddRange(resolved.Diagnostics);
+
+        _nodesById.Clear();
+        Root = BuildTree(_resolvedDocument.Root, null);
+        foreach (UiControllerDefinition ctrl in resolved.EffectiveControllers)
+            _controllers.Register(ctrl);
+        _controllers.ApplyAll(_findNode, out _, out _);
+
+        _bindings = new UiBindingEvaluator(Root, _data, _catalog, _locale, _resolveDiagnostics);
+        _diagnostics.AddRange(_resolveDiagnostics);
+        bool ld = false;
+        _bindings.ApplyStaticLocalization(ref ld);
+        _layoutDirty = true;
+        _visualDirty = true;
+    }
+
+    private string ComputeBreakpointSignature(float width)
+    {
+        if (Document.Breakpoints.Count == 0) return string.Empty;
+        string sig = string.Empty;
+        for (int i = 0; i < Document.Breakpoints.Count; ++i)
+            if (Document.Breakpoints[i].Matches(width)) sig += Document.Breakpoints[i].Id + ";";
+        return sig;
     }
 
     private UiRuntimeNode BuildTree(UiNode src, UiRuntimeNode? parent)

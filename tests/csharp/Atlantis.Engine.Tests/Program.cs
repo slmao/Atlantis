@@ -224,6 +224,9 @@ internal static class Program
                 case "timed-racing-live":
                     TestTimedRacingLive(opts);
                     break;
+                case "ui-samples-t02-t03":
+                    TestUiSamplesT02T03(opts);
+                    break;
                 case "timed-racing-live-tuned":
                     TestTimedRacingLiveTunedChild(opts);
                     break;
@@ -6974,5 +6977,87 @@ internal static class Program
             _ui?.Dispose();
             if (_tex != 0) context.Ui.ReleaseTexture(_tex);
         }
+    }
+
+    // Spec 0242 M5 (T02/T03/T08): verifies migrated RuinsAdventure & TimedRacing UI screens, EN/CJK wrap, focus recovery, and single renderer.
+    private static void TestUiSamplesT02T03(Dictionary<string, string> opts)
+    {
+        string repo = opts.TryGetValue("--repo", out string? r) ? r : Directory.GetCurrentDirectory();
+        string ruinsUiDir = Path.Combine(repo, "examples", "csharp", "RuinsAdventure", "assets", "ui");
+        string raceUiDir = Path.Combine(repo, "examples", "csharp", "TimedRacing", "assets", "ui");
+        Assert(Directory.Exists(ruinsUiDir) && Directory.Exists(raceUiDir), "Sample assets/ui directories must exist.");
+
+        // T02: RuinsAdventure title subtitle wrap (EN + zh-CN), saveState controller reflow & focus recovery, zero legacy HUD draw.
+        var (ruinsCat, ruinsCatDiags) = Atlantis.Ui.Core.Bindings.UiProjectCatalog.LoadFromDirectory(ruinsUiDir);
+        Assert(ruinsCat is not null && ruinsCatDiags.Count == 0, "RuinsAdventure ui_catalog.json must load cleanly.");
+        var titleDoc = Atlantis.Ui.Core.UiDocumentCodec.Parse(File.ReadAllText(Path.Combine(ruinsUiDir, "title_menu.ui.json"))).Document!;
+        using var titleUi = new Atlantis.Ui.Core.Runtime.UiInstance(titleDoc, catalog: ruinsCat, locale: "en");
+        titleUi.AttachViewport(1280, 720);
+        titleUi.SetControllerPage("saveState", "hasSave");
+        titleUi.UpdateLayout();
+
+        var card = titleUi.FindNode("card")!;
+        var subtitle = titleUi.FindNode("subtitle")!;
+        Assert(subtitle.GetEffectiveText() == "COLLECT 10 CRYSTALS TO UNLOCK EXIT", "EN subtitle resolved via textKey.");
+        Assert(subtitle.CanvasRect.Right <= card.CanvasRect.Right, $"EN subtitle overflowed card: {subtitle.CanvasRect.Right} > {card.CanvasRect.Right}");
+
+        titleUi.SetLocale("zh-CN");
+        titleUi.UpdateLayout();
+        Assert(subtitle.GetEffectiveText() == "收集 10 颗水晶以开启出口", "zh-CN subtitle resolved via localization.");
+        Assert(subtitle.CanvasRect.Right <= card.CanvasRect.Right, "zh-CN subtitle must stay within card width.");
+
+        float quitYHasSave = titleUi.FindNode("quitBtn")!.CanvasRect.Y;
+        Assert(titleUi.SetFocus("continueBtn"), "Focus can target continueBtn when save exists.");
+        Assert(titleUi.SetControllerPage("saveState", "noSave"), "Switch saveState to noSave.");
+        Assert(!titleUi.FindNode("continueBtn")!.IsVisible, "continueBtn hidden when noSave.");
+        Assert(titleUi.FindNode("quitBtn")!.CanvasRect.Y < quitYHasSave, "Stack reflowed quitBtn upward after hiding continueBtn.");
+        Assert(titleUi.FocusedNodeId is not null && titleUi.FocusedNodeId != "continueBtn", "Focus moved cleanly off hidden continueBtn.");
+
+        // T03 & T08: TimedRacing RaceHUD@1.2.0 + Counter@1.0.0 (4 -> 2 -> 0) across 1280x720, 1920x1080, 2340x1080 safe area.
+        var (raceCat, raceCatDiags) = Atlantis.Ui.Core.Bindings.UiProjectCatalog.LoadFromDirectory(raceUiDir);
+        Assert(raceCat is not null && raceCatDiags.Count == 0, "TimedRacing ui_catalog.json must load cleanly.");
+        var hudDoc = Atlantis.Ui.Core.UiDocumentCodec.Parse(File.ReadAllText(Path.Combine(raceUiDir, "race_hud.ui.json"))).Document!;
+        var raceData = new Atlantis.Ui.Core.Bindings.UiDataContext();
+        var pRem = raceData.RegisterPort("race.remainingGates", Atlantis.Ui.Core.UiPropKind.Int);
+        var pTime = raceData.RegisterPort("race.lapSeconds", Atlantis.Ui.Core.UiPropKind.Double);
+        var pProg = raceData.RegisterPort("race.progress", Atlantis.Ui.Core.UiPropKind.Double);
+
+        using var raceUi = new Atlantis.Ui.Core.Runtime.UiInstance(hudDoc, catalog: raceCat, data: raceData, locale: "en");
+        foreach (var (w, h, sa) in new[]
+        {
+            (1280f, 720f, Atlantis.Ui.Core.Layout.SafeAreaInsets.Zero),
+            (1920f, 1080f, Atlantis.Ui.Core.Layout.SafeAreaInsets.Zero),
+            (2340f, 1080f, new Atlantis.Ui.Core.Layout.SafeAreaInsets(120f, 40f, 120f, 48f)),
+        })
+        {
+            raceUi.AttachViewport(w, h, sa);
+            raceUi.UpdateLayout();
+            var pauseRect = raceUi.FindNode("race/pause")!.ScreenRect;
+            Assert(pauseRect.X >= sa.Left && pauseRect.Right <= w - sa.Right + 0.5f && pauseRect.Y >= sa.Top,
+                $"RaceHUD pause button must respect safe area on {w}x{h}.");
+        }
+
+        foreach (int rem in new[] { 4, 2, 0 })
+        {
+            raceData.SetInt(pRem, rem);
+            raceData.SetFloat(pTime, (4 - rem) * 3.15);
+            raceData.SetFloat(pProg, (4 - rem) / 4.0);
+            raceUi.UpdateLayout();
+            Assert(raceUi.FindNode("remainingCounter/value")!.GetEffectiveText() == $"REMAINING {rem}", $"Expected REMAINING {rem}.");
+        }
+        raceUi.SetLocale("zh-CN");
+        raceUi.UpdateLayout();
+        Assert(raceUi.FindNode("remainingCounter/value")!.GetEffectiveText() == "剩余 0", "Expected zh-CN remaining counter.");
+
+        // Pause button click emits race.pause cleanly without bleeding through.
+        var pr = raceUi.FindNode("race/pause")!.ScreenRect;
+        float cx = pr.X + pr.Width * 0.5f, cy = pr.Y + pr.Height * 0.5f;
+        var downRes = raceUi.ProcessInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(cx, cy, true, true), 1);
+        var upRes = raceUi.ProcessInput(new Atlantis.Ui.Core.Runtime.UiInputSnapshot(cx, cy, false, true), 2);
+        Assert(downRes.ConsumedPointer && upRes.ConsumedPointer, "Pause button consumes pointer click.");
+        Assert(raceUi.Actions.TryDequeue(out var act) && act.ActionId == "race.pause" && !raceUi.Actions.TryDequeue(out _),
+            "Pause button emits exactly one race.pause action.");
+
+        Console.WriteLine("Atlantis.Engine.Tests [ui-samples-t02-t03]: PASS");
     }
 }

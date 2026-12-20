@@ -1,0 +1,52 @@
+{
+  "schema": "atlantis.ui/1",
+  "id": "ruins-gameplay-hud",
+  "canvas": {
+    "reference": [1280, 720],
+    "fit": "contain",
+    "respectSafeArea": true
+  },
+  "theme": "Ruins@1.0.0",
+  "root": {
+    "id": "root",
+    "type": "Panel",
+    "props": { "anchor": "stretch" },
+    "children": [
+      {
+        "id": "hudCard",
+        "type": "Stack",
+        "props": {
+          "anchor": "topLeft",
+          "backgroundColor": "$token:Panel.Surface",
+          "borderColor": "$token:Panel.Border",
+          "borderWidth": 2,
+          "direction": "vertical",
+          "gap": 8,
+          "inset": [18, 18],
+          "padding": [14, 12, 14, 12],
+          "size": [320, 96]
+        },
+        "children": [
+          {
+            "id": "crystalsLabel",
+            "type": "Text",
+            "props": { "color": "$token:Text.Primary", "fontSize": 18, "size": [292, 24], "text": "CRYSTALS 0/10" },
+            "bindings": { "text": "ruins.crystalsLabel" }
+          },
+          {
+            "id": "crystalsBar",
+            "type": "ProgressBar",
+            "props": { "fillColor": "$token:Accent.Gold", "size": [292, 16], "value": 0 },
+            "bindings": { "value": "ruins.progress" }
+          },
+          {
+            "id": "statusLabel",
+            "type": "Text",
+            "props": { "color": "$token:Text.Muted", "fontSize": 16, "size": [292, 22], "text": "CP: START" },
+            "bindings": { "text": "ruins.statusLabel" }
+          }
+        ]
+      }
+    ]
+  }
+}

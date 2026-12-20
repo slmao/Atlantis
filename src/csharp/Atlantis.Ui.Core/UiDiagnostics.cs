@@ -37,6 +37,13 @@ public enum UiErrorCode
     ExternalFileModified,
     ReadOnlyDocument,
     MissingGlyph,
+    CyclicComponentReference,
+    ComponentDigestMismatch,
+    MissingComponent,
+    MissingThemeToken,
+    UpgradePartRemoved,
+    UpgradePropTypeChanged,
+    UpgradeSlotRemoved,
 }
 
 public sealed record UiDiagnostic(

@@ -168,10 +168,21 @@
       "atlantis.editor.model": {
         "type": "Project",
         "dependencies": {
-          "Atlantis.Gameplay": "[1.0.0, )"
+          "Atlantis.Gameplay": "[1.0.0, )",
+          "Atlantis.Ui.Authoring": "[1.0.0, )",
+          "Atlantis.Ui.Core": "[1.0.0, )"
         }
       },
       "atlantis.gameplay": {
+        "type": "Project"
+      },
+      "atlantis.ui.authoring": {
+        "type": "Project",
+        "dependencies": {
+          "Atlantis.Ui.Core": "[1.0.0, )"
+        }
+      },
+      "atlantis.ui.core": {
         "type": "Project"
       },
       "Avalonia": {

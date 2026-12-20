@@ -1,0 +1,84 @@
+{
+  "schema": "atlantis.ui_component/1",
+  "id": "RaceHUD",
+  "version": "1.2.0",
+  "parts": {
+    "timer": { "widgetType": "Text", "exposedProps": ["anchor", "inset", "color", "fontSize", "size"] },
+    "gates": { "widgetType": "ProgressBar", "exposedProps": ["fillColor", "trackColor", "size"] },
+    "pause": { "widgetType": "Button", "exposedProps": ["anchor", "inset", "label", "labelKey", "size"] }
+  },
+  "slots": {
+    "stats": { "maxCount": 1, "allowedTypes": ["Counter@1.0.0", "Text"] }
+  },
+  "events": ["pause.click"],
+  "root": {
+    "id": "raceRoot",
+    "type": "Panel",
+    "props": { "anchor": "stretch" },
+    "children": [
+      {
+        "id": "hudCard",
+        "type": "Stack",
+        "props": {
+          "anchor": "topLeft",
+          "backgroundColor": "$token:Panel.Surface",
+          "borderColor": "$token:Panel.Border",
+          "borderWidth": 2,
+          "direction": "vertical",
+          "gap": 6,
+          "inset": [18, 18],
+          "padding": [14, 10, 14, 10],
+          "size": [348, 168]
+        },
+        "children": [
+          {
+            "id": "timer",
+            "type": "Text",
+            "props": { "color": "$token:Text.Timer", "fontSize": "$token:Text.Timer", "size": [312, 26], "text": "TIME 0.00S" }
+          },
+          {
+            "id": "gateLabel",
+            "type": "Text",
+            "props": { "color": "$token:Accent.Gold", "fontSize": "$token:Text.Body", "size": [312, 20], "text": "GATES 0/4" }
+          },
+          {
+            "id": "gates",
+            "type": "ProgressBar",
+            "props": { "fillColor": "$token:Accent.Cyan", "size": [312, 14], "value": 0 }
+          },
+          {
+            "id": "statsSlot",
+            "slotTarget": "stats",
+            "type": "Stack",
+            "props": { "direction": "vertical", "gap": 4, "size": [312, 26] }
+          },
+          {
+            "id": "speed",
+            "type": "Text",
+            "props": { "color": "$token:Text.Primary", "fontSize": "$token:Text.Body", "size": [312, 20], "text": "SPEED 0.0 M/S" }
+          },
+          {
+            "id": "best",
+            "type": "Text",
+            "props": { "color": "$token:Text.Muted", "fontSize": "$token:Text.Body", "size": [312, 20], "text": "BEST --.--S" }
+          }
+        ]
+      },
+      {
+        "id": "pause",
+        "type": "Button",
+        "props": {
+          "anchor": "topRight",
+          "backgroundColor": "$token:Button.Primary",
+          "borderColor": "$token:Panel.Border",
+          "borderWidth": 1,
+          "focusable": false,
+          "inset": [18, 18],
+          "labelKey": "race.pauseBtn",
+          "size": [104, 38],
+          "textColor": "$token:Text.Primary"
+        }
+      }
+    ]
+  }
+}

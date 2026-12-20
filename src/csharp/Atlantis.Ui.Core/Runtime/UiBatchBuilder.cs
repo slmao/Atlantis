@@ -192,6 +192,8 @@ public static class UiBatchBuilder
             if ((node.IsHovered || node.IsFocused) && node.TryGetProp("hoverColor", out UiPropValue? hc) && hc is not null)
                 return ToColor(hc, 0.25f, 0.30f, 0.38f, 1f);
         }
+        if (node.RuntimeBackgroundColorOverride is not null)
+            return ToColor(node.RuntimeBackgroundColorOverride, 0f, 0f, 0f, 0f);
         if (node.RuntimeColorOverride is not null && type != "Text")
             return ToColor(node.RuntimeColorOverride, 0f, 0f, 0f, 0f);
         return UiLayoutEngine.GetVec4(node, "backgroundColor");

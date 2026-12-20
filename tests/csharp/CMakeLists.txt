@@ -113,7 +113,7 @@ if(ATLANTIS_CSHARP_ENABLED)
                 "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Ui.Core"
                 "${CMAKE_SOURCE_DIR}/src/csharp/Atlantis.Ui.Authoring"
     DEPENDS atlantis_csharp_ui_authoring atlantis_csharp_ui_cli)
-  foreach(suite IN ITEMS ui-codec-schema ui-session-concurrency ui-session-atomicity ui-loopback-cli ui-layout-cjk-input)
+  foreach(suite IN ITEMS ui-codec-schema ui-session-concurrency ui-session-atomicity ui-loopback-cli ui-layout-cjk-input ui-components-themes-bindings)
     add_test(NAME "csharp: ${suite}"
       COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_ui_tests_DLL}" ${suite}
               --fixtures "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Ui.Tests/Fixtures"
@@ -141,6 +141,11 @@ if(ATLANTIS_CSHARP_ENABLED)
     COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" timed-racing-headless
             --sample-dir "${CMAKE_SOURCE_DIR}/examples/csharp/TimedRacing")
   set_tests_properties("csharp: engine timed-racing-headless" PROPERTIES LABELS csharp TIMEOUT 300)
+
+  add_test(NAME "csharp: engine ui-samples-t02-t03"
+    COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" ui-samples-t02-t03
+            --repo "${CMAKE_SOURCE_DIR}")
+  set_tests_properties("csharp: engine ui-samples-t02-t03" PROPERTIES LABELS csharp TIMEOUT 300)
 
   add_test(NAME "csharp: engine gameplay-bench-smoke"
     COMMAND "${ATLANTIS_DOTNET}" "${atlantis_csharp_engine_tests_DLL}" gameplay-bench --mode smoke)

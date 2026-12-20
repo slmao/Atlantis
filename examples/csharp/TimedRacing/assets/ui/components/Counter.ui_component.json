@@ -1,0 +1,31 @@
+{
+  "schema": "atlantis.ui_component/1",
+  "id": "Counter",
+  "version": "1.0.0",
+  "params": {
+    "labelKey": { "kind": "String", "default": "race.remaining" },
+    "size": { "kind": "Vec2", "default": [312, 24] }
+  },
+  "parts": {
+    "value": { "widgetType": "Text", "exposedProps": ["text", "labelKey", "color", "fontSize", "size"] }
+  },
+  "requiredBindings": ["value"],
+  "root": {
+    "id": "counterRoot",
+    "type": "Panel",
+    "props": { "size": [312, 24] },
+    "children": [
+      {
+        "id": "value",
+        "type": "Text",
+        "props": {
+          "color": "$token:Accent.Gold",
+          "fontSize": "$token:Text.Body",
+          "labelKey": "race.remaining",
+          "size": [312, 24],
+          "text": "REMAINING 4"
+        }
+      }
+    ]
+  }
+}

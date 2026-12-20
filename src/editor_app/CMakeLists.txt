@@ -54,18 +54,19 @@ function(atlantis_add_editor_app_project)
   set(${ARG_NAME}_DLL "${_dll}" PARENT_SCOPE)
 endfunction()
 
-# Plan 0068 M1 (J5): the editor's models, a library with no Avalonia reference.
+# Plan 0068 M1 (J5) & Spec 0241 R1: editor models, headless library with no Avalonia reference.
 atlantis_add_editor_app_project(
   NAME atlantis_editor_model
   PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Editor.Model/Atlantis.Editor.Model.csproj"
   SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Editor.Model"
-  DEPENDS atlantis_csharp_gameplay)
+  DEPENDS atlantis_csharp_gameplay atlantis_csharp_ui_core atlantis_csharp_ui_authoring
+  INPUTS "${atlantis_csharp_ui_core_DLL}" "${atlantis_csharp_ui_authoring_DLL}")
 atlantis_add_editor_app_project(
   NAME atlantis_editor_app
   PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Editor/Atlantis.Editor.csproj"
   SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Atlantis.Editor"
-  DEPENDS atlantis_csharp_gameplay atlantis_editor_model
-  INPUTS "${atlantis_editor_model_DLL}")
+  DEPENDS atlantis_csharp_gameplay atlantis_csharp_ui_core atlantis_csharp_ui_authoring atlantis_editor_model
+  INPUTS "${atlantis_editor_model_DLL}" "${atlantis_csharp_ui_core_DLL}" "${atlantis_csharp_ui_authoring_DLL}")
 # After every other `dotnet build` that touches the C# SDK's project.
 foreach(_other IN ITEMS atlantis_csharp_tests atlantis_csharp_gameplay_demo)
   if(TARGET ${_other})

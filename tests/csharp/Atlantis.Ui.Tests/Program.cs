@@ -35,6 +35,9 @@ internal static class Program
                 case "ui-layout-cjk-input":
                     LayoutCjkInputTests.Run();
                     break;
+                case "ui-components-themes-bindings":
+                    ComponentsThemesBindingsTests.Run();
+                    break;
                 default:
                     Console.Error.WriteLine($"Unknown suite '{suite}'.");
                     return 2;

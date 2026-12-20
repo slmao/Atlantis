@@ -3,8 +3,14 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Numerics;
+using System.Text;
 using Atlantis.Engine;
 using Atlantis.Gameplay;
+using Atlantis.Ui.Core;
+using Atlantis.Ui.Core.Bindings;
+using Atlantis.Ui.Core.Layout;
+using Atlantis.Ui.Core.Runtime;
+using Atlantis.Ui.Core.Text;
 
 namespace TimedRacing.GameLogic;
 
@@ -40,6 +46,24 @@ public sealed class TimedRacingModule : IGameModule
     private readonly EntityGuid[] _syncGuids = { TimedRacingLevel.RacerEntity, TimedRacingLevel.CameraEntity };
     private readonly TransformData[] _syncTransforms = new TransformData[2];
     private readonly string? _audioRootOverride;
+    private readonly string? _uiRootOverride;
+    private readonly UiInputAdapter _uiInput = new();
+    private readonly UiFontRegistry _uiFonts = new();
+    private readonly UiDataContext _uiData = new();
+    private readonly Dictionary<string, UiDocument> _uiDocs = new(StringComparer.Ordinal);
+    private UiProjectCatalog? _uiCatalog;
+    private UiInstance? _activeUi;
+    private ulong _uiFrame;
+    private UiPortId _pLapSeconds = UiPortId.Invalid;
+    private UiPortId _pPassedGates = UiPortId.Invalid;
+    private UiPortId _pTotalGates = UiPortId.Invalid;
+    private UiPortId _pRemainingGates = UiPortId.Invalid;
+    private UiPortId _pProgress = UiPortId.Invalid;
+    private UiPortId _pGateLabel = UiPortId.Invalid;
+    private UiPortId _pSpeedLine = UiPortId.Invalid;
+    private UiPortId _pBestLine = UiPortId.Invalid;
+    private UiPortId _pTitleSubtitle = UiPortId.Invalid;
+    private UiPortId _pFinishedSummary = UiPortId.Invalid;
 
     private MenuScreen _titleMenu = new("TIMED RACING", "CLEAR 4 GATES IN ORDER", new MenuButton("start", "START RACE"), new MenuButton("quit", "QUIT"));
     private MenuScreen _pauseMenu = new("PAUSED", "ESC TO RESUME  R TO RESET", new MenuButton("resume", "RESUME"), new MenuButton("restart", "RESTART"), new MenuButton("title", "TITLE"));
@@ -55,9 +79,10 @@ public sealed class TimedRacingModule : IGameModule
     private bool _syncWorldNodes;
     private bool _expectCleanRestart;
 
-    public TimedRacingModule(string? audioRootDirectory = null)
+    public TimedRacingModule(string? audioRootDirectory = null, string? uiRootDirectory = null)
     {
         _audioRootOverride = audioRootDirectory;
+        _uiRootOverride = uiRootDirectory;
     }
 
     public RaceScreen Screen { get; private set; } = RaceScreen.Title;
@@ -76,6 +101,17 @@ public sealed class TimedRacingModule : IGameModule
     public float RacerYaw => _yaw;
     public Vector3 RacerPosition => _position;
     public RacerTuningConfig ActiveTuning => _tuning;
+    public int RemainingCheckpoints => Math.Max(0, TimedRacingLevel.TotalCheckpoints - Math.Clamp(NextGateIndex, 0, TimedRacingLevel.TotalCheckpoints));
+    public bool UsingManagedUi => _uiCatalog is not null;
+    public UiInstance? ActiveUiInstance => _activeUi;
+    public int UiDisposedCount { get; private set; }
+    public string UiLocale { get; private set; } = "en";
+
+    public void SetUiLocale(string locale)
+    {
+        UiLocale = locale;
+        _activeUi?.SetLocale(locale);
+    }
 
     public static InputActionMap CreateDefaultInputActions() =>
         new InputActionMap()
@@ -89,6 +125,7 @@ public sealed class TimedRacingModule : IGameModule
     public void OnStart(IGameContext context)
     {
         Atlantis.Generated.AtlantisGeneratedComponents.VerifyAllLayouts();
+        LoadUiAssets();
         LoadAudioAssets(context);
         LoadBestLapRecord(context);
 
@@ -138,6 +175,7 @@ public sealed class TimedRacingModule : IGameModule
 
     public void OnShutdown(IGameContext context)
     {
+        DisposeActiveUi(context);
         if (_checkpointClip.IsValid) context.Audio.Unload(_checkpointClip);
         if (_finishClip.IsValid) context.Audio.Unload(_finishClip);
         _checkpointClip = default;
@@ -173,6 +211,83 @@ public sealed class TimedRacingModule : IGameModule
         return null;
     }
 
+    private string? ResolveUiDirectory()
+    {
+        if (!string.IsNullOrWhiteSpace(_uiRootOverride) && Directory.Exists(_uiRootOverride)) return _uiRootOverride;
+        if (!string.IsNullOrWhiteSpace(_audioRootOverride))
+        {
+            string sibling = Path.GetFullPath(Path.Combine(_audioRootOverride, "..", "ui"));
+            if (Directory.Exists(sibling)) return sibling;
+        }
+        string basePath = Path.Combine(AppContext.BaseDirectory, "assets", "ui");
+        if (Directory.Exists(basePath)) return basePath;
+        string cwdPath = Path.Combine(Directory.GetCurrentDirectory(), "assets", "ui");
+        if (Directory.Exists(cwdPath)) return cwdPath;
+        return null;
+    }
+
+    private void LoadUiAssets()
+    {
+        string? uiDir = ResolveUiDirectory();
+        if (uiDir is null) return;
+        var (cat, _) = UiProjectCatalog.LoadFromDirectory(uiDir);
+        if (cat is null) return;
+        _uiCatalog = cat;
+        _uiDocs.Clear();
+        foreach (string name in new[] { "title_menu.ui.json", "race_hud.ui.json", "pause_menu.ui.json", "finished_menu.ui.json" })
+        {
+            string full = Path.Combine(uiDir, name);
+            if (!File.Exists(full)) continue;
+            UiParseResult parsed = UiDocumentCodec.Parse(File.ReadAllText(full, Encoding.UTF8));
+            if (parsed.Document is not null) _uiDocs[name] = parsed.Document;
+        }
+        _pLapSeconds = _uiData.RegisterPort("race.lapSeconds", UiPropKind.Double);
+        _pPassedGates = _uiData.RegisterPort("race.passedGates", UiPropKind.Int);
+        _pTotalGates = _uiData.RegisterPort("race.totalGates", UiPropKind.Int);
+        _pRemainingGates = _uiData.RegisterPort("race.remainingGates", UiPropKind.Int);
+        _pProgress = _uiData.RegisterPort("race.progress", UiPropKind.Double);
+        _pGateLabel = _uiData.RegisterPort("race.gateLabel", UiPropKind.String);
+        _pSpeedLine = _uiData.RegisterPort("race.speedLine", UiPropKind.String);
+        _pBestLine = _uiData.RegisterPort("race.bestLine", UiPropKind.String);
+        _pTitleSubtitle = _uiData.RegisterPort("race.titleSubtitle", UiPropKind.String);
+        _pFinishedSummary = _uiData.RegisterPort("race.finishedSummary", UiPropKind.String);
+    }
+
+    private void DisposeActiveUi(IGameContext context)
+    {
+        if (_activeUi is null) return;
+        _activeUi.Dispose();
+        _activeUi = null;
+        UiDisposedCount++;
+        context.Ui.Clear();
+    }
+
+    private bool ActivateUiScreen(IGameContext context, string fileName)
+    {
+        DisposeActiveUi(context);
+        if (_uiCatalog is null || !_uiDocs.TryGetValue(fileName, out UiDocument? doc)) return false;
+        _activeUi = new UiInstance(doc, _uiFonts, null, _uiCatalog, _uiData, UiLocale);
+        _activeUi.AttachViewport(Math.Max(1u, context.Ui.ViewportWidth), Math.Max(1u, context.Ui.ViewportHeight), context.Ui.SafeArea);
+        _activeUi.UpdateLayout();
+        context.Hud.Clear();
+        context.Ui.Submit(_activeUi.BuildBatches());
+        return true;
+    }
+
+    private string? StepMenuUi(IGameContext context, bool includeWasd = true)
+    {
+        if (_activeUi is null) return null;
+        context.Hud.Clear();
+        _activeUi.AttachViewport(Math.Max(1u, context.Ui.ViewportWidth), Math.Max(1u, context.Ui.ViewportHeight), context.Ui.SafeArea);
+        UiInputSnapshot snap = _uiInput.Capture(context.Input, includeWasdNavigation: includeWasd);
+        _activeUi.ProcessInput(in snap, ++_uiFrame);
+        string? action = null;
+        while (_activeUi.Actions.TryDequeue(out UiActionEvent ev))
+            action ??= ev.ActionId;
+        context.Ui.Submit(_activeUi.BuildBatches());
+        return action;
+    }
+
     private void LoadBestLapRecord(IGameContext context)
     {
         SaveLoadResult loaded = context.Saves.Load(TimedRacingLevel.SaveSlotName, allowBackupFallback: true);
@@ -204,6 +319,11 @@ public sealed class TimedRacingModule : IGameModule
         string subtitle = HasBestLap
             ? string.Format(CultureInfo.InvariantCulture, "BEST LAP {0:F2}S", BestLapTimeSeconds)
             : "CLEAR 4 GATES IN ORDER";
+        if (_uiCatalog is not null)
+        {
+            _uiData.SetString(_pTitleSubtitle, subtitle);
+            if (ActivateUiScreen(context, "title_menu.ui.json")) return;
+        }
         _titleMenu = new MenuScreen("TIMED RACING", subtitle,
             new MenuButton("start", "START RACE"),
             new MenuButton("quit", "QUIT"));
@@ -250,13 +370,23 @@ public sealed class TimedRacingModule : IGameModule
                           context.World.Exists(TimedRacingLevel.CameraEntity);
         Screen = RaceScreen.Playing;
         SyncTransforms(context);
+        ActivateUiScreen(context, "race_hud.ui.json");
         DrawGameplayHud(context);
     }
 
     private void TickTitleMenu(IGameContext context)
     {
-        context.Hud.Clear();
-        string? choice = _titleMenu.UpdateAndDraw(context.Hud, context.Input);
+        string? choice;
+        if (_activeUi is not null)
+        {
+            string? act = StepMenuUi(context);
+            choice = act switch { "race.start" => "start", "race.quit" => "quit", _ => null };
+        }
+        else
+        {
+            context.Hud.Clear();
+            choice = _titleMenu.UpdateAndDraw(context.Hud, context.Input);
+        }
         if (choice == "start")
             context.Scenes.LoadScene(TimedRacingLevel.CircuitSceneGuid);
         else if (choice == "quit")
@@ -265,9 +395,19 @@ public sealed class TimedRacingModule : IGameModule
 
     private void TickPlaying(IGameContext context, float fixedDeltaTime)
     {
-        if (context.Actions.WasActionJustPressed("Pause"))
+        // Deduplicate Esc Pause action and HUD pause button click into one single transition per tick.
+        bool pauseRequested = context.Actions.WasActionJustPressed("Pause");
+        if (_activeUi is not null)
+        {
+            UiInputSnapshot hudSnap = _uiInput.Capture(context.Input, includeWasdNavigation: false);
+            _activeUi.ProcessInput(in hudSnap, ++_uiFrame);
+            while (_activeUi.Actions.TryDequeue(out UiActionEvent ev))
+                if (ev.ActionId == "race.pause") pauseRequested = true;
+        }
+        if (pauseRequested)
         {
             Screen = RaceScreen.Paused;
+            if (ActivateUiScreen(context, "pause_menu.ui.json")) return;
             _pauseMenu.SelectedIndex = 0;
             context.Hud.Clear();
             _ = _pauseMenu.UpdateAndDraw(context.Hud, EmptyInput);
@@ -373,6 +513,11 @@ public sealed class TimedRacingModule : IGameModule
             string summary = IsNewRecord
                 ? string.Format(CultureInfo.InvariantCulture, "TIME {0:F2}S  NEW RECORD!", LastLapTimeSeconds)
                 : string.Format(CultureInfo.InvariantCulture, "TIME {0:F2}S  BEST {1:F2}S", LastLapTimeSeconds, BestLapTimeSeconds);
+            if (_uiCatalog is not null)
+            {
+                _uiData.SetString(_pFinishedSummary, summary);
+                if (ActivateUiScreen(context, "finished_menu.ui.json")) return;
+            }
             _finishedMenu = new MenuScreen("LAP COMPLETE!", summary,
                 new MenuButton("race_again", "RACE AGAIN"),
                 new MenuButton("title", "TITLE"));
@@ -390,15 +535,26 @@ public sealed class TimedRacingModule : IGameModule
         if (context.Actions.WasActionJustPressed("Pause"))
         {
             Screen = RaceScreen.Playing;
+            ActivateUiScreen(context, "race_hud.ui.json");
             DrawGameplayHud(context);
             return;
         }
 
-        context.Hud.Clear();
-        string? choice = _pauseMenu.UpdateAndDraw(context.Hud, context.Input);
+        string? choice;
+        if (_activeUi is not null)
+        {
+            string? act = StepMenuUi(context);
+            choice = act switch { "race.resume" => "resume", "race.restart" => "restart", "race.title" => "title", _ => null };
+        }
+        else
+        {
+            context.Hud.Clear();
+            choice = _pauseMenu.UpdateAndDraw(context.Hud, context.Input);
+        }
         if (choice == "resume")
         {
             Screen = RaceScreen.Playing;
+            ActivateUiScreen(context, "race_hud.ui.json");
             DrawGameplayHud(context);
         }
         else if (choice == "restart")
@@ -414,8 +570,17 @@ public sealed class TimedRacingModule : IGameModule
 
     private void TickFinishedMenu(IGameContext context)
     {
-        context.Hud.Clear();
-        string? choice = _finishedMenu.UpdateAndDraw(context.Hud, context.Input);
+        string? choice;
+        if (_activeUi is not null)
+        {
+            string? act = StepMenuUi(context);
+            choice = act switch { "race.race_again" => "race_again", "race.title" => "title", _ => null };
+        }
+        else
+        {
+            context.Hud.Clear();
+            choice = _finishedMenu.UpdateAndDraw(context.Hud, context.Input);
+        }
         if (choice == "race_again")
         {
             _expectCleanRestart = true;
@@ -485,22 +650,40 @@ public sealed class TimedRacingModule : IGameModule
 
     private void DrawGameplayHud(IGameContext context)
     {
+        int clampedGate = Math.Clamp(NextGateIndex, 0, TimedRacingLevel.TotalCheckpoints);
+        int remaining = TimedRacingLevel.TotalCheckpoints - clampedGate;
+        string speedLine = _boostExtra > 0.25f
+            ? string.Format(CultureInfo.InvariantCulture, "SPEED {0:F1} M/S BOOST!", MathF.Abs(_speed))
+            : string.Format(CultureInfo.InvariantCulture, "SPEED {0:F1} M/S", MathF.Abs(_speed));
+        string bestLine = HasBestLap
+            ? string.Format(CultureInfo.InvariantCulture, "BEST {0:F2}S", BestLapTimeSeconds)
+            : "BEST --.--S";
+
+        if (_activeUi is not null)
+        {
+            context.Hud.Clear();
+            _uiData.SetFloat(_pLapSeconds, LapTimeSeconds);
+            _uiData.SetInt(_pPassedGates, clampedGate);
+            _uiData.SetInt(_pTotalGates, TimedRacingLevel.TotalCheckpoints);
+            _uiData.SetInt(_pRemainingGates, remaining);
+            _uiData.SetFloat(_pProgress, clampedGate / (double)TimedRacingLevel.TotalCheckpoints);
+            _uiData.SetString(_pGateLabel, GateHudLabels[clampedGate]);
+            _uiData.SetString(_pSpeedLine, speedLine);
+            _uiData.SetString(_pBestLine, bestLine);
+            _activeUi.AttachViewport(Math.Max(1u, context.Ui.ViewportWidth), Math.Max(1u, context.Ui.ViewportHeight), context.Ui.SafeArea);
+            context.Ui.Submit(_activeUi.BuildBatches());
+            return;
+        }
+
         context.Hud.Clear();
         context.Hud.DrawRect(18.0f, 18.0f, 340.0f, 128.0f, HudColor.PanelDark);
         context.Hud.DrawOutline(18.0f, 18.0f, 340.0f, 128.0f, 2.0f, HudColor.AccentCyan);
         context.Hud.DrawText(32.0f, 28.0f,
             string.Format(CultureInfo.InvariantCulture, "TIME {0:F2}S", LapTimeSeconds), HudColor.White, 2.0f);
-        int clampedGate = Math.Clamp(NextGateIndex, 0, TimedRacingLevel.TotalCheckpoints);
         context.Hud.DrawText(32.0f, 52.0f, GateHudLabels[clampedGate], HudColor.AccentGold, 2.0f);
         context.Hud.DrawProgressBar(32.0f, 74.0f, 312.0f, 14.0f, clampedGate / (float)TimedRacingLevel.TotalCheckpoints,
             HudColor.Black, HudColor.AccentCyan, HudColor.MutedGray);
-        string speedLine = _boostExtra > 0.25f
-            ? string.Format(CultureInfo.InvariantCulture, "SPEED {0:F1} M/S BOOST!", MathF.Abs(_speed))
-            : string.Format(CultureInfo.InvariantCulture, "SPEED {0:F1} M/S", MathF.Abs(_speed));
         context.Hud.DrawText(32.0f, 96.0f, speedLine, _boostExtra > 0.25f ? HudColor.AccentGold : HudColor.White, 2.0f);
-        string bestLine = HasBestLap
-            ? string.Format(CultureInfo.InvariantCulture, "BEST {0:F2}S", BestLapTimeSeconds)
-            : "BEST --.--S";
         context.Hud.DrawText(32.0f, 120.0f, bestLine, HudColor.MutedGray, 2.0f);
     }
 

@@ -35,10 +35,13 @@
 using System;
 using System.IO;
 using Atlantis.Editor.Model;
+using Atlantis.Editor.Model.UiEditor;
+using Atlantis.Editor.UiEditor;
 using Atlantis.Gameplay.Remote;
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Themes.Fluent;
+using Avalonia.Threading;
 
 namespace Atlantis.Editor;
 
@@ -53,7 +56,13 @@ public static class Program
         bool Smoke = false,
         bool MeasureEdit = false,
         string SceneName = "integrated_showcase_demo",
-        string RuntimePath = "");
+        string RuntimePath = "",
+        bool UiMode = false,
+        bool UiSmoke = false,
+        bool UiListen = false,
+        string? UiFilePath = null,
+        string? UiSessionPath = null,
+        string? UiProjectRoot = null);
 
     internal static ParsedArgs ParseArgs(string[] args, string? defaultRuntime = null, string? processPath = null)
     {
@@ -77,6 +86,11 @@ public static class Program
         bool smoke = false;
         bool measureEdit = false;
         bool measureDrag = false;
+        bool uiMode = false;
+        bool uiSmoke = false;
+        bool uiListen = false;
+        string? uiFile = null;
+        string? uiSessionPath = null;
         string? attach = null;
         int drive = 0;
         bool exitAfter = false;
@@ -182,8 +196,32 @@ public static class Program
                                 int.Parse(wh[1], System.Globalization.CultureInfo.InvariantCulture));
                     break;
                 }
+                case "--ui":
+                    uiMode = true;
+                    if (i + 1 < args.Length && !args[i + 1].StartsWith("--", StringComparison.Ordinal))
+                        uiFile = args[++i];
+                    break;
+                case "--ui-listen":
+                    uiListen = true;
+                    if (i + 1 < args.Length && !args[i + 1].StartsWith("--", StringComparison.Ordinal))
+                        uiSessionPath = args[++i];
+                    break;
+                case "--ui-smoke":
+                    uiMode = true;
+                    uiSmoke = true;
+                    break;
                 default: return Err("unknown argument " + arg);
             }
+        }
+
+        if (uiMode)
+        {
+            string? uiProjectRoot = projectArg is null ? null : Path.GetFullPath(File.Exists(projectArg) ? Path.GetDirectoryName(projectArg)! : projectArg);
+            return new(null, null, outPath, sessionPath, 0, false, false, scene, "",
+                UiMode: true, UiSmoke: uiSmoke, UiListen: uiListen,
+                UiFilePath: uiFile is null ? null : Path.GetFullPath(uiFile),
+                UiSessionPath: uiSessionPath is null ? null : Path.GetFullPath(uiSessionPath),
+                UiProjectRoot: uiProjectRoot);
         }
 
         bool hasDynamicCatalog = catalog is not null || sceneGuid is not null || catalogSource is not null || assetsRoot is not null;
@@ -324,6 +362,12 @@ public static class Program
         }
         if (parsed.Smoke) return Smoke.Run(parsed.RuntimePath, parsed.SceneName, parsed.OutPath);
         if (parsed.MeasureEdit) return EditMeasurement.Run(parsed.RuntimePath, parsed.SceneName, parsed.OutPath);  // Plan 0068 M4 (P6)
+        if (parsed.UiMode)
+        {
+            return AppBuilder.Configure(() => new UiEditorApplication(parsed.UiFilePath, parsed.UiProjectRoot, parsed.UiListen, parsed.UiSessionPath, parsed.UiSmoke))
+                .UsePlatformDetect()
+                .StartWithClassicDesktopLifetime(Array.Empty<string>());
+        }
 
         return AppBuilder.Configure(() => new EditorApplication(parsed.Options!))
             .UsePlatformDetect()
@@ -374,6 +418,60 @@ public sealed class EditorApplication : Application
     public override void OnFrameworkInitializationCompleted()
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop) desktop.MainWindow = new MainWindow(_options);
+        base.OnFrameworkInitializationCompleted();
+    }
+}
+
+// Standalone Avalonia entry for --ui and --ui-smoke without requiring a 3D Vulkan runtime (Spec 0241 R4).
+public sealed class UiEditorApplication : Application
+{
+    private readonly string? _filePath;
+    private readonly string? _projectRoot;
+    private readonly bool _listen;
+    private readonly string? _sessionPath;
+    private readonly bool _smoke;
+
+    public UiEditorApplication(string? filePath, string? projectRoot, bool listen, string? sessionPath, bool smoke)
+    {
+        _filePath = filePath;
+        _projectRoot = projectRoot;
+        _listen = listen;
+        _sessionPath = sessionPath;
+        _smoke = smoke;
+    }
+
+    public override void Initialize()
+    {
+        Styles.Add(new FluentTheme());
+        EditorVisuals.Install(this);
+    }
+
+    public override void OnFrameworkInitializationCompleted()
+    {
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            var workspace = new UiEditorWorkspaceModel();
+            if (!string.IsNullOrWhiteSpace(_filePath) && File.Exists(_filePath))
+                workspace.OpenFile(_filePath, out _);
+            else
+                workspace.NewDocument("untitled-ui");
+
+            if (_listen) workspace.StartLoopbackServer(_projectRoot, _sessionPath);
+
+            var win = new UiEditorWindow(workspace);
+            win.Closed += (_, _) => workspace.Dispose();
+            desktop.MainWindow = win;
+
+            if (_smoke)
+            {
+                win.Opened += (_, _) =>
+                {
+                    workspace.InsertWidget("root", "Stack");
+                    workspace.InsertWidget(workspace.SelectedNodeId ?? "root", "Button");
+                    Dispatcher.UIThread.Post(() => win.Close(), DispatcherPriority.Background);
+                };
+            }
+        }
         base.OnFrameworkInitializationCompleted();
     }
 }

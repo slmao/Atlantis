@@ -1,0 +1,56 @@
+{
+  "schema": "atlantis.ui/1",
+  "id": "ruins-pause-menu",
+  "canvas": {
+    "reference": [1280, 720],
+    "fit": "contain",
+    "respectSafeArea": true
+  },
+  "theme": "Ruins@1.0.0",
+  "root": {
+    "id": "backdrop",
+    "type": "Panel",
+    "props": { "anchor": "stretch", "backgroundColor": "$token:Panel.Backdrop" },
+    "children": [
+      {
+        "id": "card",
+        "type": "Stack",
+        "props": {
+          "anchor": "center",
+          "backgroundColor": "$token:Panel.Surface",
+          "borderColor": "$token:Panel.Border",
+          "borderWidth": 2,
+          "direction": "vertical",
+          "gap": 12,
+          "padding": [24, 24, 24, 24],
+          "size": [480, 280]
+        },
+        "children": [
+          {
+            "id": "title",
+            "type": "Text",
+            "props": { "align": "center", "color": "$token:Text.Primary", "fontSize": "$token:Text.Title", "size": [432, 40], "textKey": "ruins.paused" }
+          },
+          {
+            "id": "resumeBtn",
+            "component": "MenuButton@1.0.0",
+            "props": { "labelKey": "ruins.resume", "size": [432, 44] },
+            "events": { "click": { "action": "menu.resume" } }
+          },
+          {
+            "id": "restartBtn",
+            "component": "MenuButton@1.0.0",
+            "props": { "labelKey": "ruins.restart", "size": [432, 44] },
+            "events": { "click": { "action": "menu.restart" } }
+          },
+          {
+            "id": "saveQuitBtn",
+            "component": "MenuButton@1.0.0",
+            "props": { "labelKey": "ruins.save_quit", "size": [432, 44] },
+            "events": { "click": { "action": "menu.save_quit" } }
+          }
+        ]
+      }
+    ]
+  }
+}

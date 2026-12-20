@@ -1,0 +1,28 @@
+{
+  "schema": "atlantis.ui_component/1",
+  "id": "MenuButton",
+  "version": "1.0.0",
+  "params": {
+    "label": { "kind": "String", "default": "BUTTON" },
+    "labelKey": { "kind": "String", "default": "" },
+    "size": { "kind": "Vec2", "default": [416, 44] }
+  },
+  "parts": {
+    "btn": { "widgetType": "Button", "exposedProps": ["label", "labelKey", "size", "backgroundColor", "hoverColor", "pressedColor", "visible", "disabled"] }
+  },
+  "events": ["click"],
+  "root": {
+    "id": "btn",
+    "type": "Button",
+    "props": {
+      "backgroundColor": "$token:Button.Primary",
+      "borderColor": "$token:Panel.Border",
+      "borderWidth": 1,
+      "fontSize": "$token:Text.Body",
+      "hoverColor": "$token:Button.Hover",
+      "pressedColor": "$token:Button.Pressed",
+      "size": [416, 44],
+      "textColor": "$token:Text.Primary"
+    }
+  }
+}

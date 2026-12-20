@@ -12,6 +12,8 @@ using Avalonia.Layout;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Atlantis.Editor.Model;
+using Atlantis.Editor.Model.UiEditor;
+using Atlantis.Editor.UiEditor;
 using Atlantis.Gameplay;
 
 namespace Atlantis.Editor;
@@ -30,6 +32,40 @@ public sealed partial class MainWindow
     private EditStateSnapshot? _projectPlaytestSnapshot;
     private string? _projectPlaytestTimingPath;
     private Action? _projectPlaytestAfterStop;
+    private UiEditorWindow? _uiEditorWindow;
+    private UiEditorWorkspaceModel? _uiWorkspace;
+
+    private void OpenUiEditorWindow()
+    {
+        if (_uiEditorWindow is { IsVisible: true } existing)
+        {
+            existing.Activate();
+            return;
+        }
+        _uiWorkspace ??= new UiEditorWorkspaceModel(undoRouter: _undoRouter);
+        if (_uiWorkspace.Document is null) _uiWorkspace.NewDocument("untitled-ui");
+        if (HasStandaloneProject && _options.ProjectManifest is { } manifest && _uiWorkspace.LoopbackServer is null)
+            _uiWorkspace.StartLoopbackServer(manifest.ProjectRoot, Path.Combine(manifest.ProjectRoot, ".atlantis", "ui-session.json"));
+
+        _uiEditorWindow = new UiEditorWindow(
+            _uiWorkspace,
+            HasStandaloneProject ? ToggleUiPlaytest : null);
+        _uiEditorWindow.Closed += (_, _) => _uiEditorWindow = null;
+        _uiEditorWindow.Show(this);
+    }
+
+    private void ToggleUiPlaytest(UiEditorWorkspaceModel workspace)
+    {
+        if (workspace.IsPlaytestActive)
+        {
+            if (ProjectPlaytestActive) RequestStandaloneProjectPlaytestStop();
+            workspace.EndPlaytest();
+            return;
+        }
+        workspace.BeginPlaytest();
+        _projectPlaytestAfterStop = () => workspace.EndPlaytest();
+        if (!ProjectPlaytestActive) StartStandaloneProjectPlaytest();
+    }
 
     private bool HasStandaloneProject => _options.ProjectManifest is not null;
     private bool ProjectPlaytestActive => _projectPlaytestPhase != ProjectPlaytestPhase.Idle;

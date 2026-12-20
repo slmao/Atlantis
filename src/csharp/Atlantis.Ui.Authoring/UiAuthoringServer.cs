@@ -42,6 +42,13 @@ public sealed class UiAuthoringServer : IDisposable
 
     public int Port { get; }
     public UiSessionDiscovery Discovery { get; }
+    public event Action<string, ulong>? DocumentChanged;
+
+    // Serializes in-process editor mutations against concurrent loopback client requests.
+    public T RunExclusive<T>(Func<UiAuthoringSession, T> action)
+    {
+        lock (_writerLock) return action(_session);
+    }
 
     public static UiSessionDiscovery LoadDiscoveryFile(string path)
     {
@@ -112,23 +119,27 @@ public sealed class UiAuthoringServer : IDisposable
             string method = UiAuthoringProtocol.GetString(req, "method") ?? string.Empty;
             JsonElement p = req.TryGetProperty("params", out JsonElement pe) && pe.ValueKind == JsonValueKind.Object ? pe : req;
 
+            string response;
+            (string Doc, ulong Rev)? changed = null;
             lock (_writerLock)
             {
-                return method switch
+                response = method switch
                 {
                     "ui.new" => HandleNew(p),
                     "ui.open" => HandleOpen(p),
                     "ui.describe" => HandleDescribe(),
                     "ui.read" => HandleRead(p),
                     "ui.propose" or "ui.validate" => HandlePropose(p),
-                    "ui.commit" => HandleCommit(p),
+                    "ui.commit" => HandleCommit(p, out changed),
                     "ui.receipt" => HandleReceipt(p),
-                    "ui.undo" => HandleUndo(p),
-                    "ui.redo" => HandleRedo(p),
+                    "ui.undo" => HandleUndo(p, out changed),
+                    "ui.redo" => HandleRedo(p, out changed),
                     "ui.save" => HandleSave(p),
                     _ => MakeSimpleError("UnknownMethod", $"Unsupported method '{method}'."),
                 };
             }
+            if (changed is { } c) DocumentChanged?.Invoke(c.Doc, c.Rev);
+            return response;
         }
         catch (Exception ex)
         {
@@ -217,9 +228,10 @@ public sealed class UiAuthoringServer : IDisposable
         });
     }
 
-    private string HandleCommit(JsonElement p)
+    private string HandleCommit(JsonElement p, out (string Doc, ulong Rev)? changed)
     {
         UiCommitReceipt receipt = _session.Commit(ParseCommitReq(p));
+        changed = receipt.Ok && !receipt.ReplayedFromCache ? (receipt.DocumentId, receipt.Revision) : null;
         return WriteJson(w => UiAuthoringProtocol.WriteReceipt(w, receipt));
     }
 
@@ -233,7 +245,7 @@ public sealed class UiAuthoringServer : IDisposable
             : WriteJson(w => UiAuthoringProtocol.WriteReceipt(w, receipt));
     }
 
-    private string HandleUndo(JsonElement p)
+    private string HandleUndo(JsonElement p, out (string Doc, ulong Rev)? changed)
     {
         string id = UiAuthoringProtocol.GetString(p, "document") ?? string.Empty;
         ulong expected = p.GetProperty("expectedRevision").GetUInt64();
@@ -241,16 +253,18 @@ public sealed class UiAuthoringServer : IDisposable
         ulong? targetRev = p.TryGetProperty("targetRevision", out JsonElement tr) && tr.ValueKind == JsonValueKind.Number ? tr.GetUInt64() : null;
         bool cascade = p.TryGetProperty("confirmCascade", out JsonElement cc) && cc.ValueKind == JsonValueKind.True;
         UiCommitReceipt receipt = _session.Undo(id, expected, reqId, targetRev, cascade);
+        changed = receipt.Ok && !receipt.ReplayedFromCache ? (receipt.DocumentId, receipt.Revision) : null;
         return WriteJson(w => UiAuthoringProtocol.WriteReceipt(w, receipt));
     }
 
-    private string HandleRedo(JsonElement p)
+    private string HandleRedo(JsonElement p, out (string Doc, ulong Rev)? changed)
     {
         string id = UiAuthoringProtocol.GetString(p, "document") ?? string.Empty;
         ulong expected = p.GetProperty("expectedRevision").GetUInt64();
         string reqId = UiAuthoringProtocol.GetString(p, "requestId") ?? string.Empty;
         ulong? targetRev = p.TryGetProperty("targetRevision", out JsonElement tr) && tr.ValueKind == JsonValueKind.Number ? tr.GetUInt64() : null;
         UiCommitReceipt receipt = _session.Redo(id, expected, reqId, targetRev);
+        changed = receipt.Ok && !receipt.ReplayedFromCache ? (receipt.DocumentId, receipt.Revision) : null;
         return WriteJson(w => UiAuthoringProtocol.WriteReceipt(w, receipt));
     }
 
