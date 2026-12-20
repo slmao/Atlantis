@@ -54,6 +54,7 @@
 #include <variant>
 #include <vector>
 
+#include "diffuse_gi_voxelizer.h"
 #include "scene_picking.h"
 #include "shader_manifest_bootstrap.h"
 #include <atlantis/shader_system/shader_manifest.h>
@@ -1063,6 +1064,7 @@ atlantis::Result<std::monostate, RuntimeInitError> RuntimeApplication::initializ
   materialDataMap_ = std::move(outcome.materialDataMap);
   textureDataMap_ = std::move(outcome.textureDataMap);
   pickGeometry_ = std::move(outcome.pickGeometry);  // Plan 0062 P5
+  diffuseGiSurfaceCache_ = std::move(outcome.diffuseGiSurfaceCache);
   pickGeometryRetained_ = config.retainPickGeometry;
   preferredPresentMode_ = config.presentMode;
   lastRenderStats_.activePresentMode = preferredPresentMode_;
@@ -1334,8 +1336,9 @@ Result<std::uint64_t, SceneSwitchError> RuntimeApplication::performSceneSwap(
 
   // Resolve, load what is missing and bake -- nothing of this application is touched yet.
   const LoadedSceneResources loaded{meshResourceMap_, materialDataMap_, textureDataMap_};
+  const bool retainForReload = pickGeometryRetained_ || (diffuseGiMode_ != DiffuseGiMode::Legacy);
   auto loadResult = loadSceneForReload(assetCatalogPath_, scene, loaded, device_.get(),
-                                       renderPipeline_->shaders().minimalMesh.layout, pickGeometryRetained_);
+                                       renderPipeline_->shaders().minimalMesh.layout, retainForReload);
   if (loadResult.isErr()) {
     return failed(connection::authoring::ReloadError::ScenePreparationFailed, toString(loadResult.error()));
   }
@@ -1448,6 +1451,13 @@ Result<std::uint64_t, SceneSwitchError> RuntimeApplication::performSceneSwap(
   blackSkyBackground_ = scene.blackSkyBackground();
   if (newSceneGuid) sceneGuid_ = *newSceneGuid;
   ++sceneGeneration_;
+  if (diffuseGiMode_ != DiffuseGiMode::Legacy && scene_) {
+    diffuseGiSurfaceCache_.emplace(detail::buildSceneSurfaceCacheUpload(
+        *scene_, pickGeometry_, materialDataMap_, textureDataMap_, sceneGeneration_ + 1U));
+    if (!pickGeometryRetained_) pickGeometry_.clear();
+  } else {
+    diffuseGiSurfaceCache_.reset();
+  }
   if (applyId) {
     reloadResult_.emplace(*applyId, Result<std::uint64_t, connection::authoring::ReloadError>::Ok(sceneGeneration_));
     ATLANTIS_LOG_INFO("apply {} applied generation {}", connection::authoring::toString(*applyId), sceneGeneration_);
@@ -2321,6 +2331,9 @@ void RuntimeApplication::runFrame() {
       .allowPlanar = true,
       .preserveSampleableDepth = false,
 #endif
+      .diffuseGiSurfaceCache = (diffuseGiSurfaceCache_ && !diffuseGiSurfaceCache_->bomWords.empty())
+                                   ? &*diffuseGiSurfaceCache_
+                                   : nullptr,
   };
   if (cameraComponent.temporalAntialiasing) {
     prepareInput.temporalContentDigest =

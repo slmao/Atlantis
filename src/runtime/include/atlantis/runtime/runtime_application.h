@@ -759,6 +759,7 @@ class RuntimeApplication {
 
   std::optional<RenderPath> renderPathRequest_;
   DiffuseGiMode diffuseGiMode_ = DiffuseGiMode::Legacy;
+  std::optional<atlantis::renderer::SceneSurfaceCacheUpload> diffuseGiSurfaceCache_;
   std::optional<PlanarReceiver> planarReceiver_;
   bool sceneWantsBloom_ = false;
   friend struct detail::RenderLookResources;

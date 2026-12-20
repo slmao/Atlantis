@@ -459,8 +459,8 @@ TEST_CASE("Spec 0260 GPU R3: constant-field L0 and black-field World Probe invar
       c.bindComputeStorageBuffer(0, input.paramsBuffer);
       c.bindComputeStorageBuffer(1, input.axisBuffer);
       c.bindComputeStorageBuffer(2, input.romaBuffer);
-      c.bindComputeStorageBuffer(3, input.surfaceRectBuffer);
-      c.bindComputeStorageBuffer(4, input.surfaceAtlasBuffer);
+      c.bindComputeStorageBuffer(3, *input.surfaceRectBuffer);
+      c.bindComputeStorageBuffer(4, *input.surfaceAtlasBuffer);
       c.bindComputeStorageBuffer(5, input.prevProbeBuffer);
       c.bindComputeStorageBuffer(6, input.currProbeBuffer);
       c.dispatch(input.probeSlotCount, 1U, 1U);

@@ -513,7 +513,8 @@ bool SceneRenderPipeline::prepareDeferredLive(SceneRenderView& view, const ViewE
                                               rhi::Extent2D extent, std::span<const DrawItem> items, unsigned lighting,
                                               bool materialsAdded, bool missingLocalShadow,
                                               const ViewCameraState& camera, std::uint64_t sceneGeneration,
-                                              bool& outFatalRestoreFailure) {
+                                              bool& outFatalRestoreFailure,
+                                              const SceneSurfaceCacheUpload* diffuseGiSurfaceCache) {
   outFatalRestoreFailure = false;
   auto refusal = deferredRefusal(effects, extent);
   if (refusal.empty() && missingLocalShadow) refusal = "variant-point-shadow";
@@ -537,6 +538,7 @@ bool SceneRenderPipeline::prepareDeferredLive(SceneRenderView& view, const ViewE
   const bool wantsProbeHybrid = effects.diffuseGiMode == DiffuseGiMode::ProbeHybrid;
   const bool wantsProbeGi = effects.diffuseGiMode == DiffuseGiMode::ProbeWorld || wantsProbeHybrid;
   const bool wantsGi = (effects.screenSpaceDiffuseGi && !wantsProbeGi) || wantsProbeGi;
+  const bool hasSurfaceCache = wantsProbeGi && diffuseGiSurfaceCache != nullptr && !diffuseGiSurfaceCache->bomWords.empty();
   const DeferredKey key{extent,
                         sceneGeneration,
                         blend,
@@ -547,6 +549,8 @@ bool SceneRenderPipeline::prepareDeferredLive(SceneRenderView& view, const ViewE
                         wantsDof,
                         wantsGi,
                         effects.diffuseGiMode,
+                        hasSurfaceCache,
+                        hasSurfaceCache ? diffuseGiSurfaceCache->config.romaResolution : 0U,
                         refusal};
   const bool stateChanged = view.deferredKey != key;
   if (!stateChanged && !materialsAdded && (view.deferredLive.resolve ? !missingMaterial : true)) {
@@ -633,13 +637,14 @@ bool SceneRenderPipeline::prepareDeferredLive(SceneRenderView& view, const ViewE
       view.depthTexture.reset();
       view.deferredFallbackDepthBytes = 0;
       const auto room = sharedBytes < kDeferredExtendedPeakBudget ? (kDeferredExtendedPeakBudget - sharedBytes) : 0ULL;
-      const WorldProbeGridConfig defaultCfg{};
-      if (candidate.probeWorld.prepare(*device_, shaders_, extent, defaultCfg, ao != DeferredAoDepth::None, room,
+      const WorldProbeGridConfig cfg = hasSurfaceCache ? diffuseGiSurfaceCache->config : WorldProbeGridConfig{};
+      if (candidate.probeWorld.prepare(*device_, shaders_, extent, cfg, ao != DeferredAoDepth::None, room,
                                        wantsProbeHybrid)) {
         preparationPeak = std::max(preparationPeak, sharedBytes + candidate.probeWorld.bytes);
       }
-      ATLANTIS_LOG_INFO("Deferred {} GI preparation gi_bytes={} peak_bytes={} reason={}",
+      ATLANTIS_LOG_INFO("Deferred {} GI preparation gi_bytes={} peak_bytes={} surface_cache={} reason={}",
                         wantsProbeHybrid ? "ProbeHybrid" : "ProbeWorld", candidate.probeWorld.bytes, preparationPeak,
+                        hasSurfaceCache ? "on" : "off",
                         candidate.probeWorld.refusal.empty() ? "ready" : candidate.probeWorld.refusal);
     } else if (refusal.empty() && wantsGi) {
       if (supportsDeferredGi(items)) {

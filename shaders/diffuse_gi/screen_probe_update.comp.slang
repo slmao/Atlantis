@@ -1,12 +1,27 @@
 #include "../deferred_opaque_probe/records.slang"
 #include "roma_common.slang"
 #include "roma_trace.slang"
+#if !WORLD_PROBE_SURFACE_CACHE
 #include "surface_radiance_cornell.slang"
+#endif
 
 [[vk::binding(0, 0)]] Sampler2D<float> sceneDepth;
 [[vk::binding(1, 0)]] Sampler2D<float4> sceneShading;
 [[vk::binding(2, 0)]] Sampler2D<float4> scenePayload;
 
+#if WORLD_PROBE_SURFACE_CACHE
+[[vk::binding(3, 0)]] SamplerCube skyEnvCube;
+[[vk::binding(4, 0)]] StructuredBuffer<WorldProbeParams> worldParamsBuf;
+[[vk::binding(5, 0)]] StructuredBuffer<ScreenProbeParams> screenParamsBuf;
+[[vk::binding(6, 0)]] StructuredBuffer<RomaAxisGpu> axes;
+[[vk::binding(7, 0)]] StructuredBuffer<uint> bomWords;
+[[vk::binding(8, 0)]] StructuredBuffer<uint> romaWords;
+[[vk::binding(9, 0)]] StructuredBuffer<uint> columnOffsets;
+[[vk::binding(10, 0)]] StructuredBuffer<SurfaceVoxelStatic> surfaceStatic;
+[[vk::binding(11, 0)]] StructuredBuffer<uint> surfaceLitRadiance;
+[[vk::binding(12, 0)]] StructuredBuffer<ScreenProbeAnchor> prevAnchors;
+[[vk::binding(13, 0)]] RWStructuredBuffer<ScreenProbeAnchor> currAnchors;
+#else
 [[vk::binding(3, 0)]] StructuredBuffer<WorldProbeParams> worldParamsBuf;
 [[vk::binding(4, 0)]] StructuredBuffer<ScreenProbeParams> screenParamsBuf;
 [[vk::binding(5, 0)]] StructuredBuffer<RomaAxisGpu> axes;
@@ -15,6 +30,7 @@
 [[vk::binding(8, 0)]] StructuredBuffer<uint2> surfaceAtlas;
 [[vk::binding(9, 0)]] StructuredBuffer<ScreenProbeAnchor> prevAnchors;
 [[vk::binding(10, 0)]] RWStructuredBuffer<ScreenProbeAnchor> currAnchors;
+#endif
 
 groupshared float4 gAnchorPosAndDepth;
 groupshared float4 gAnchorNormalAndClass;
@@ -124,6 +140,27 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                 rad = float3(constOverride);
                 weight = totalW;
             } else {
+#if WORLD_PROBE_SURFACE_CACHE
+                float3 halfExtents = wp.volumeHalfExtentsAndBeta.x > 0.0 ? wp.volumeHalfExtentsAndBeta.xyz
+                                                                         : float3(axis.centerAndHalf.w);
+                RomaTraceHit hit = (wp.surfaceCacheInfo.z != 0u)
+                    ? traceBomDda(bomWords, axis.centerAndHalf.xyz, halfExtents, wp.romaInfo.x, wp.romaInfo.y,
+                                  rayOrigin, dir)
+                    : traceRomaAxis(romaWords, axis, tid, wp.romaInfo.x, wp.romaInfo.y, rayOrigin, signDir);
+                if (hit.status == kTraceHit) {
+                    float4 s = evaluateSurfaceCacheHit(wp, axis, hit, signDir, dir, bomWords, columnOffsets,
+                                                       surfaceStatic, surfaceLitRadiance);
+                    rad = s.rgb;
+                    weight = totalW * saturate(s.a);
+                } else if (hit.status == kTraceEscape) {
+                    rad = (wp.surfaceCacheInfo.y != 0u) ? max(skyEnvCube.SampleLevel(dir, 0.0).rgb, float3(0.0))
+                                                        : float3(0.0);
+                    weight = totalW;
+                } else {
+                    rad = float3(0.0);
+                    weight = 0.0;
+                }
+#else
                 RomaTraceHit hit = traceRomaAxis(romaWords, axis, tid, wp.romaInfo.x, wp.romaInfo.y,
                                                  rayOrigin, signDir);
                 if (hit.status == kTraceHit) {
@@ -138,6 +175,7 @@ void computeMain(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID) {
                     rad = float3(0.0);
                     weight = 0.0;
                 }
+#endif
             }
         }
     }

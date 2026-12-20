@@ -50,10 +50,10 @@ Bring `ProbeWorld` and `ProbeHybrid` to real Atlantis scenes (`bistro`, `bistro-
 
 ## Verification Checklist
 
-- [ ] `R1`: Non-cubic `96³` voxelizer builds deterministic BOM + `columnOffsets` + `16 B` `SurfaceVoxelStaticGpu` (`Legacy` = `0 ms` / `0 B`); overflow falls back to `64³` or refuses cleanly (`probe-gi-surface-overflow`).
-- [ ] `R2`: `light_surfaces.comp.slang` builds clean Vulkan 1.0 SPIR-V (`OpCapability Shader` only), relights occupied voxels with derivative-free CSM + point lights + optional `β ∈ {0, 0.5, 1.0}`, and encodes valid finite `RGB9E5`.
-- [ ] `R3`: Surface-cache `ProbeWorld`/`ProbeHybrid` verifies 2Z hits via BOM `popcount`, samples `SamplerCube` directional sky on escape (zero on black sky), matches BOM-DDA ablation, and converges under `1/4` staggered cadence.
-- [ ] `R4`: `96³` 1080p `ProbeHybrid` stays `< 26 MiB`; real `bistro` 1080p benchmark records Legacy / `ProbeWorld` / `ProbeHybrid` (ROMA-2Z vs. BOM-DDA) per-pass GPU timings; Windows Debug/Release, Android `arm64-v8a`, `tests/vulkan_backend -L gpu`, `tests/runtime -L gpu`, and `tests/image_regression` (`163/163`) all pass under Fatal VVL.
+- [x] `R1`: Non-cubic `96³` voxelizer builds deterministic BOM + `columnOffsets` + `16 B` `SurfaceVoxelStaticGpu` (`Legacy` = `0 ms` / `0 B`); overflow falls back to `64³` or refuses cleanly (`probe-gi-surface-overflow`).
+- [x] `R2`: `light_surfaces.comp.slang` builds clean Vulkan 1.0 SPIR-V (`OpCapability Shader` only), relights occupied voxels with derivative-free CSM + point lights + optional `β ∈ {0, 0.5, 1.0}`, and encodes valid finite `RGB9E5`.
+- [x] `R3`: Surface-cache `ProbeWorld`/`ProbeHybrid` verifies 2Z hits via BOM `popcount`, samples `SamplerCube` directional sky on escape (zero on black sky), matches BOM-DDA ablation, and converges under `1/4` staggered cadence.
+- [x] `R4`: `96³` 1080p `ProbeHybrid` stays `< 26 MiB`; real `bistro` 1080p benchmark records Legacy / `ProbeWorld` / `ProbeHybrid` (ROMA-2Z vs. BOM-DDA) per-pass GPU timings; Windows Debug/Release, Android `arm64-v8a`, `tests/vulkan_backend -L gpu`, `tests/runtime -L gpu`, and `tests/image_regression` (`163/163`) all pass under Fatal VVL.
 
 ## Rollback Plan
 

@@ -16,6 +16,7 @@
 #include <atlantis/renderer/mesh.h>
 #include <atlantis/world/scene_instantiation.h>
 
+#include "diffuse_gi_voxelizer.h"
 #include "scene_picking.h"
 
 #include <algorithm>
@@ -539,7 +540,8 @@ namespace {
   auto& scene = *decoded;
 
   // (c)-(e), with nothing loaded yet.
-  auto dependencies = loadDependencies(*catalog, scene, nullptr, device, vertexInputLayout, config.retainPickGeometry);
+  const bool retainMeshGeom = config.retainPickGeometry || (config.diffuseGiMode != DiffuseGiMode::Legacy);
+  auto dependencies = loadDependencies(*catalog, scene, nullptr, device, vertexInputLayout, retainMeshGeom);
   if (dependencies.isErr()) return ResultT::Err(dependencies.error());
   LoadedDependencies& parts = dependencies.value();
   return ResultT::Ok(LoadedScene{std::move(scene), parts.planarSurface, std::move(parts.meshResourceMap), std::move(parts.materialDataMap),
@@ -562,14 +564,17 @@ atlantis::Result<SceneLoadOutcome, RuntimeInitError> loadAndBakeScene(
   const auto localShadowLight = resolveLocalShadowLight(parts.scene, baked);
   const auto receiver = resolvePlanarReceiver(parts.scene, baked, parts.planarSurface);
 
-  // (g) Publish -- the caller (RuntimeApplication::initializeSteps())
-  //     performs the actual scene_.emplace()/meshResourceMap_ = ...
-  //     publish; this function's own return, by value, is itself
-  //     already the transactional boundary -- nothing is written to
-  //     any caller-owned state until this Ok() is actually consumed.
+  std::optional<atlantis::renderer::SceneSurfaceCacheUpload> giCache;
+  if (config.diffuseGiMode != DiffuseGiMode::Legacy) {
+    giCache.emplace(detail::buildSceneSurfaceCacheUpload(baked, parts.pickGeometry, parts.materialDataMap,
+                                                         parts.textureDataMap, 1U));
+    if (!config.retainPickGeometry) parts.pickGeometry.clear();
+  }
+
   return ResultT::Ok(SceneLoadOutcome{std::move(baked), std::move(parts.meshResourceMap),
                                        std::move(parts.materialDataMap), std::move(parts.textureDataMap),
-                                       config.sceneAsset, std::move(parts.pickGeometry), localShadowLight, receiver});
+                                       config.sceneAsset, std::move(parts.pickGeometry), localShadowLight, receiver,
+                                       std::move(giCache)});
 }
 
 atlantis::Result<SceneReloadOutcome, RuntimeInitError> loadSceneForReload(

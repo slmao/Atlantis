@@ -53,80 +53,6 @@ bool receivesWorldGi(float materialClass, float metallic, float depth) {
     return standard && metallic <= 0.95 && isfinite(depth) && depth > 0.0 && depth <= 65000.0;
 }
 
-float4 evaluateWorldProbeIrradiance(WorldProbeParams params, float3 worldPos, float3 worldN, float3 viewDir) {
-    float spacing = max(params.gridOriginAndSpacing.w, 1e-4);
-    float3 gridOrigin = params.gridOriginAndSpacing.xyz;
-    int3 dims = int3(params.gridDimsAndTotal.xyz);
-    if (dims.x <= 1 || dims.y <= 1 || dims.z <= 1) return float4(0.0);
-
-    float3 biasedPos = worldPos + worldN * params.biasAndTemporal.x + viewDir * params.biasAndTemporal.y;
-    float3 gridCoord = (biasedPos - gridOrigin) / spacing;
-    float3 maxGrid = float3(dims - 1);
-
-    // Controlled extrapolation up to 0.75 cell beyond the outermost probe layer; smooth falloff outside.
-    float3 over = max(max(-gridCoord, gridCoord - maxGrid), float3(0.0));
-    float maxOver = max(over.x, max(over.y, over.z));
-    float domainFade = saturate(1.0 - max(maxOver - 0.75, 0.0) / 0.5);
-    if (domainFade <= 0.0) return float4(0.0);
-
-    float3 clampedCoord = clamp(gridCoord, float3(0.0), maxGrid - 1e-4);
-    int3 baseCell = int3(floor(clampedCoord));
-    float3 alpha = clampedCoord - float3(baseCell);
-
-    float dMax = max(params.probeTuning.x, 1e-3);
-    float gamma = max(params.probeTuning.z, 0.5);
-    float varianceFloor = max(params.probeTuning.w, 1e-5);
-
-    float3 sumIrr = float3(0.0);
-    float sumWeight = 0.0;
-    float sumValidSlotWeight = 0.0;
-
-    [unroll]
-    for (int i = 0; i < 8; ++i) {
-        int3 off = int3(i & 1, (i >> 1) & 1, (i >> 2) & 1);
-        int3 cell = clamp(baseCell + off, int3(0), dims - 1);
-        uint slotIdx = uint(cell.x + dims.x * (cell.y + dims.y * cell.z));
-        WorldProbeSlot slot = probeSlots[slotIdx];
-        uint flags = asuint(slot.posAndFlags.w);
-        if ((flags & 3u) != 3u) continue;
-
-        float3 trilin3 = lerp(1.0 - alpha, alpha, float3(off));
-        float trilin = trilin3.x * trilin3.y * trilin3.z;
-        if (trilin <= 1e-6) continue;
-
-        float3 probePos = slot.posAndFlags.xyz;
-        float3 toPoint = biasedPos - probePos;
-        float dist = length(toPoint);
-        float3 probeToPoint = dist > 1e-5 ? (toPoint / dist) : -worldN;
-
-        // Soft back-face suppression against probes behind the receiving plane.
-        float3 toProbe = -probeToPoint;
-        float normalFacing = pow(saturate(dot(worldN, toProbe) * 0.5 + 0.5), 2.0) + 0.05;
-
-        // Chebyshev visibility from 8x8 octahedral distance moments.
-        float r = saturate(dist / dMax);
-        float2 mom = sampleProbeMoments(probeSlots, slotIdx, probeToPoint);
-        float vis = 1.0;
-        if (r > mom.x) {
-            float variance = max(mom.y - mom.x * mom.x, varianceFloor);
-            float diff = r - mom.x;
-            vis = variance / (variance + diff * diff);
-        }
-        float visW = pow(saturate(vis), gamma);
-
-        float4 irrAndConf = sampleProbeIrradiance(probeSlots, slotIdx, worldN);
-        float w = trilin * normalFacing * visW * saturate(irrAndConf.a);
-        sumIrr += irrAndConf.rgb * w;
-        sumWeight += w;
-        sumValidSlotWeight += trilin * saturate(irrAndConf.a);
-    }
-
-    if (sumWeight <= 1e-6) return float4(0.0);
-    float3 irr = sumIrr / sumWeight;
-    float confidence = saturate(sumValidSlotWeight * domainFade);
-    return float4(max(irr, float3(0.0)), confidence);
-}
-
 #if WORLD_PROBE_HYBRID
 float4 evaluateScreenProbeIrradiance(ScreenProbeParams sp, int2 pixel, float3 worldPos, float3 worldN, float depth) {
     int2 tiles = int2(sp.screenAndTiles.zw);
@@ -235,7 +161,7 @@ float4 fragmentMain(float4 position : SV_Position) : SV_Target {
     float3 viewDir = normalize(-relativePos);
 
     WorldProbeParams params = probeParamsBuf[0];
-    float4 worldIrr = evaluateWorldProbeIrradiance(params, worldPos, worldN, viewDir);
+    float4 worldIrr = evaluateWorldProbeIrradiance(probeSlots, params, worldPos, worldN, viewDir);
     float ws = 0.0;
     float3 screenIrrRgb = float3(0.0);
 #if WORLD_PROBE_HYBRID

@@ -12,15 +12,13 @@ StructuredBuffer<RomaAxisGpu> axes;
 [[vk::binding(2, 0)]]
 RWStructuredBuffer<uint> romaWords;
 
-bool sampleBom(float3 p, float3 center, float halfExtent, uint n, uint wpc) {
+bool sampleBom(float3 p, float3 center, float3 halfExtents, uint n, uint wpc) {
     float3 q = p - center;
-    if (abs(q.x) >= halfExtent || abs(q.y) >= halfExtent || abs(q.z) >= halfExtent) return false;
-    float invH = float(n) / (2.0 * halfExtent);
-    int x = clamp(int((q.x + halfExtent) * invH), 0, int(n) - 1);
-    int y = clamp(int((q.y + halfExtent) * invH), 0, int(n) - 1);
-    int z = clamp(int((q.z + halfExtent) * invH), 0, int(n) - 1);
-    uint base = (uint(x) + n * uint(y)) * wpc;
-    return ((bomWords[base + (uint(z) >> 5u)] >> (uint(z) & 31u)) & 1u) != 0u;
+    if (any(abs(q) >= halfExtents)) return false;
+    float3 uvw = (q + halfExtents) / (2.0 * halfExtents) * float(n);
+    int3 v = clamp(int3(uvw), int3(0), int3(int(n) - 1));
+    uint base = (uint(v.x) + n * uint(v.y)) * wpc;
+    return ((bomWords[base + (uint(v.z) >> 5u)] >> (uint(v.z) & 31u)) & 1u) != 0u;
 }
 
 [shader("compute")]
@@ -42,7 +40,7 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
     float dv = axis.vAndDv.w;
     float dw = axis.wAndDw.w;
     float3 center = axis.centerAndHalf.xyz;
-    float halfExtent = axis.centerAndHalf.w;
+    float3 halfExtents = push.halfExtentsAndPad.x > 0.0 ? push.halfExtentsAndPad.xyz : float3(axis.centerAndHalf.w);
 
     float halfN = 0.5 * float(n);
     float3 xy = center + u * ((float(tid.x) + 0.5 - halfN) * du) + v * ((float(tid.y) + 0.5 - halfN) * dv);
@@ -55,9 +53,9 @@ void computeMain(uint3 tid : SV_DispatchThreadID) {
         uint z = zBase + bit;
         if (z >= n) break;
         float3 a = xy + w * ((float(z) + 0.5 - halfN) * dw);
-        bool occ = dualZ ? (sampleBom(a - dzOff, center, halfExtent, n, wpc) ||
-                            sampleBom(a + dzOff, center, halfExtent, n, wpc))
-                         : sampleBom(a, center, halfExtent, n, wpc);
+        bool occ = dualZ ? (sampleBom(a - dzOff, center, halfExtents, n, wpc) ||
+                            sampleBom(a + dzOff, center, halfExtents, n, wpc))
+                         : sampleBom(a, center, halfExtents, n, wpc);
         if (occ) outWord |= (1u << bit);
     }
 

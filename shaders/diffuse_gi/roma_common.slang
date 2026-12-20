@@ -13,7 +13,8 @@ struct RomaRotatePush {
     uint resolution;
     uint wordsPerColumn;
     uint axisMask;
-    uint flags;  // bit 0: dualZ (1 = ROMA-2Z, 0 = ROMA-1Z)
+    uint flags;                // bit 0: dualZ (1 = ROMA-2Z, 0 = ROMA-1Z)
+    float4 halfExtentsAndPad;  // xyz = volumeHalfExtents (<=0 falls back to axis.centerAndHalf.w)
 };
 
 struct CornellRectGpu {
@@ -32,16 +33,26 @@ struct WorldProbeSlot {
 };
 
 struct WorldProbeParams {
-    float4 gridOriginAndSpacing;   // xyz = gridOrigin, w = spacing
-    uint4 gridDimsAndTotal;        // xyz = (gx, gy, gz), w = totalSlots
-    float4 volumeCenterAndHalf;    // xyz = bomCenter, w = bomHalfExtent
-    uint4 romaInfo;                // x = resolution, y = wordsPerColumn, z = surfaceRectCount, w = surfaceAtlasRes
-    float4 emitterCenterAndHalfU;  // xyz = lightCenter, w = halfU
-    float4 emitterUAndHalfV;       // xyz = lightU, w = halfV
-    float4 emitterVAndScale;       // xyz = lightV, w = lightIntensityScale
-    float4 probeTuning;            // x = dMax, y = momentExponent, z = chebyshevGamma, w = varianceFloor
-    float4 biasAndTemporal;        // x = normalBias, y = viewBias, z = temporalBlend, w = constantOverride (<0 off)
-    uint4 frameState;              // x = frameIndex, y = lightingVersion, z = updateStride, w = updatePhase
+    float4 gridOriginAndSpacing;      // xyz = gridOrigin, w = spacing
+    uint4 gridDimsAndTotal;           // xyz = (gx, gy, gz), w = totalSlots
+    float4 volumeCenterAndHalf;       // xyz = bomCenter, w = bomHalfExtent (max half extent)
+    uint4 romaInfo;                   // x = resolution, y = wordsPerColumn, z = surfaceRectCount, w = surfaceAtlasRes
+    float4 emitterCenterAndHalfU;     // xyz = lightCenter, w = halfU
+    float4 emitterUAndHalfV;          // xyz = lightU, w = halfV
+    float4 emitterVAndScale;          // xyz = lightV, w = lightIntensityScale
+    float4 probeTuning;               // x = dMax, y = momentExponent, z = chebyshevGamma, w = varianceFloor
+    float4 biasAndTemporal;           // x = normalBias, y = viewBias, z = temporalBlend, w = constantOverride (<0 off)
+    uint4 frameState;                 // x = frameIndex, y = lightingVersion, z = updateStride, w = updatePhase
+    float4 volumeHalfExtentsAndBeta;  // xyz = volumeHalfExtents, w = multiBounceBeta (0 = single-bounce)
+    uint4 surfaceCacheInfo;           // x = surfaceRecordCount, y = hasSkyEnv, z = traceMode (0=ROMA,1=DDA), w = pad
+};
+
+// Spec 0265 / ADR 0302 D2: 16-byte static occupied-voxel record paired with 4-byte RGB9E5 lit exitant radiance.
+struct SurfaceVoxelStatic {
+    uint octNormal;         // packOctNormal16(geometricNormal)
+    uint albedoAndFlags;    // R8 | (G8<<8) | (B8<<16) | (flags<<24): bit0=doubleSided, bit1=conflict
+    uint emissiveRgb9e5;    // RGB9E5 linear emissive exitance
+    uint packedVoxelCoord;  // x | (y<<8) | (z<<16) | (conf8<<24)
 };
 
 // Spec 0263 / ADR 0300: 48-byte Screen Probe anchor (16x16 tile, 0.747 MiB double-buffered @ 1080p).
@@ -188,4 +199,101 @@ float2 sampleProbeMoments(StructuredBuffer<WorldProbeSlot> slots, uint slotIndex
     float2 v01 = unpackHalf2(slots[slotIndex].distanceMoments[c01.y * 8 + c01.x]);
     float2 v11 = unpackHalf2(slots[slotIndex].distanceMoments[c11.y * 8 + c11.x]);
     return lerp(lerp(v00, v10, frac.x), lerp(v01, v11, frac.x), frac.y);
+}
+
+uint packRgb9e5(float3 rgb) {
+    float3 c = clamp(max(rgb, float3(0.0)), float3(0.0), float3(65408.0));
+    float maxC = max(c.r, max(c.g, c.b));
+    if (maxC <= 1e-7) return 0u;
+    int expShared = clamp(max(-16, int(floor(log2(maxC)))) + 16, 0, 31);
+    float denom = exp2(float(expShared - 24));
+    int maxM = int(floor(maxC / denom + 0.5));
+    if (maxM == 512 && expShared < 31) {
+        expShared += 1;
+        denom *= 2.0;
+    }
+    uint rm = min(uint(floor(c.r / denom + 0.5)), 511u);
+    uint gm = min(uint(floor(c.g / denom + 0.5)), 511u);
+    uint bm = min(uint(floor(c.b / denom + 0.5)), 511u);
+    return rm | (gm << 9u) | (bm << 18u) | (uint(expShared) << 27u);
+}
+
+float3 unpackRgb9e5(uint bits) {
+    int expShared = int((bits >> 27u) & 31u);
+    float scale = exp2(float(expShared - 24));
+    return float3(float(bits & 511u), float((bits >> 9u) & 511u), float((bits >> 18u) & 511u)) * scale;
+}
+
+float3 unpackRgb8(uint bits) {
+    return float3(float(bits & 0xFFu), float((bits >> 8u) & 0xFFu), float((bits >> 16u) & 0xFFu)) / 255.0;
+}
+
+float4 evaluateWorldProbeIrradiance(StructuredBuffer<WorldProbeSlot> probeSlots, WorldProbeParams params,
+                                    float3 worldPos, float3 worldN, float3 viewDir) {
+    float spacing = max(params.gridOriginAndSpacing.w, 1e-4);
+    float3 gridOrigin = params.gridOriginAndSpacing.xyz;
+    int3 dims = int3(params.gridDimsAndTotal.xyz);
+    if (dims.x <= 1 || dims.y <= 1 || dims.z <= 1) return float4(0.0);
+
+    float3 biasedPos = worldPos + worldN * params.biasAndTemporal.x + viewDir * params.biasAndTemporal.y;
+    float3 gridCoord = (biasedPos - gridOrigin) / spacing;
+    float3 maxGrid = float3(dims - 1);
+
+    float3 over = max(max(-gridCoord, gridCoord - maxGrid), float3(0.0));
+    float maxOver = max(over.x, max(over.y, over.z));
+    float domainFade = saturate(1.0 - max(maxOver - 0.75, 0.0) / 0.5);
+    if (domainFade <= 0.0) return float4(0.0);
+
+    float3 clampedCoord = clamp(gridCoord, float3(0.0), maxGrid - 1e-4);
+    int3 baseCell = int3(floor(clampedCoord));
+    float3 alpha = clampedCoord - float3(baseCell);
+
+    float dMax = max(params.probeTuning.x, 1e-3);
+    float gamma = max(params.probeTuning.z, 0.5);
+    float varianceFloor = max(params.probeTuning.w, 1e-5);
+
+    float3 sumIrr = float3(0.0);
+    float sumWeight = 0.0;
+    float sumValidSlotWeight = 0.0;
+
+    [unroll]
+    for (int i = 0; i < 8; ++i) {
+        int3 off = int3(i & 1, (i >> 1) & 1, (i >> 2) & 1);
+        int3 cell = clamp(baseCell + off, int3(0), dims - 1);
+        uint slotIdx = uint(cell.x + dims.x * (cell.y + dims.y * cell.z));
+        WorldProbeSlot slot = probeSlots[slotIdx];
+        uint flags = asuint(slot.posAndFlags.w);
+        if ((flags & 3u) != 3u) continue;
+
+        float3 trilin3 = lerp(1.0 - alpha, alpha, float3(off));
+        float trilin = trilin3.x * trilin3.y * trilin3.z;
+        if (trilin <= 1e-6) continue;
+
+        float3 probePos = slot.posAndFlags.xyz;
+        float3 toPoint = biasedPos - probePos;
+        float dist = length(toPoint);
+        float3 probeToPoint = dist > 1e-5 ? (toPoint / dist) : -worldN;
+
+        float3 toProbe = -probeToPoint;
+        float normalFacing = pow(saturate(dot(worldN, toProbe) * 0.5 + 0.5), 2.0) + 0.05;
+
+        float r = saturate(dist / dMax);
+        float2 mom = sampleProbeMoments(probeSlots, slotIdx, probeToPoint);
+        float vis = 1.0;
+        if (r > mom.x) {
+            float variance = max(mom.y - mom.x * mom.x, varianceFloor);
+            float diff = r - mom.x;
+            vis = variance / (variance + diff * diff);
+        }
+        float visW = pow(saturate(vis), gamma);
+
+        float4 irrAndConf = sampleProbeIrradiance(probeSlots, slotIdx, worldN);
+        float w = trilin * normalFacing * visW * saturate(irrAndConf.a);
+        sumIrr += irrAndConf.rgb * w;
+        sumWeight += w;
+        sumValidSlotWeight += trilin * saturate(irrAndConf.a);
+    }
+
+    if (sumWeight <= 1e-6) return float4(0.0);
+    return float4(max(sumIrr / sumWeight, float3(0.0)), saturate(sumValidSlotWeight * domainFade));
 }

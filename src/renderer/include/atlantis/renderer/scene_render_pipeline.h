@@ -363,6 +363,8 @@ struct DeferredKey {
   bool dof = false;
   bool gi = false;
   DiffuseGiMode giMode = DiffuseGiMode::Legacy;
+  bool giSurfaceCache = false;
+  std::uint32_t giRomaResolution = 0;
   std::string_view refusal;
   bool operator==(const DeferredKey&) const = default;
 };
@@ -598,6 +600,7 @@ struct LiveViewPrepareInput {
   bool enableDeferredPath = true;
   bool allowPlanar = true;
   bool preserveSampleableDepth = false;
+  const SceneSurfaceCacheUpload* diffuseGiSurfaceCache = nullptr;
 };
 
 struct PreparedLiveView {
@@ -763,7 +766,8 @@ class SceneRenderPipeline {
   [[nodiscard]] bool prepareDeferredLive(SceneRenderView& view, const ViewEffectsSettings& effects,
                                          rhi::Extent2D extent, std::span<const DrawItem> items, unsigned lighting,
                                          bool materialsAdded, bool missingLocalShadow, const ViewCameraState& camera,
-                                         std::uint64_t sceneGeneration, bool& outFatalRestoreFailure);
+                                         std::uint64_t sceneGeneration, bool& outFatalRestoreFailure,
+                                         const SceneSurfaceCacheUpload* diffuseGiSurfaceCache = nullptr);
   [[nodiscard]] bool restoreForwardMaterials(SceneRenderView& view);
 
   [[nodiscard]] std::string_view prepareAmbientOcclusionTargets(AmbientOcclusionResources& resources,

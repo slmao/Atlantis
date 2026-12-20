@@ -1305,7 +1305,7 @@ if(WIN32)
     SUBDIR diffuse_gi
     SOURCE "${_diffuse_gi_src}/roma_rotate.comp.slang"
     COMPUTE_BINDINGS "0:ro_ssbo,1:ro_ssbo,2:rw_ssbo"
-    COMPUTE_PUSH_BYTES 16
+    COMPUTE_PUSH_BYTES 32
     SOURCE_DEPENDENCY "${_diffuse_gi_src}/roma_common.slang"
     GROUPS windows_compute runtime
   )
@@ -1313,6 +1313,7 @@ if(WIN32)
     ID "diffuse_gi/world_probe_update" NAME "diffuse_gi_world_probe_update"
     SUBDIR diffuse_gi
     SOURCE "${_diffuse_gi_src}/world_probe_update.comp.slang"
+    DEFINES WORLD_PROBE_SURFACE_CACHE=0
     COMPUTE_BINDINGS "0:ro_ssbo,1:ro_ssbo,2:ro_ssbo,3:ro_ssbo,4:ro_ssbo,5:ro_ssbo,6:rw_ssbo"
     SOURCE_DEPENDENCY
       "${_diffuse_gi_src}/roma_common.slang"
@@ -1350,11 +1351,48 @@ if(WIN32)
     ID "diffuse_gi/screen_probe_update" NAME "diffuse_gi_screen_probe_update"
     SUBDIR diffuse_gi
     SOURCE "${_diffuse_gi_src}/screen_probe_update.comp.slang"
+    DEFINES WORLD_PROBE_SURFACE_CACHE=0
     COMPUTE_BINDINGS "0:sampler,1:sampler,2:sampler,3:ro_ssbo,4:ro_ssbo,5:ro_ssbo,6:ro_ssbo,7:ro_ssbo,8:ro_ssbo,9:ro_ssbo,10:rw_ssbo"
     SOURCE_DEPENDENCY
       "${_diffuse_gi_src}/roma_common.slang"
       "${_diffuse_gi_src}/roma_trace.slang"
       "${_diffuse_gi_src}/surface_radiance_cornell.slang"
+      "${_deferred_src}/records.slang"
+    GROUPS windows_compute runtime
+  )
+  # Spec 0265 / ADR 0302: real-scene surface-cache relighting + sky-cube ROMA/DDA variants.
+  atlantis_declare_compute_shader(
+    ID "diffuse_gi/light_surfaces" NAME "diffuse_gi_light_surfaces"
+    SUBDIR diffuse_gi
+    SOURCE "${_diffuse_gi_src}/light_surfaces.comp.slang"
+    COMPUTE_BINDINGS "0:ubo,1:sampler,2:sampler,3:ro_ssbo,4:ro_ssbo,5:ro_ssbo,6:rw_ssbo"
+    SOURCE_DEPENDENCY
+      "${_diffuse_gi_src}/roma_common.slang"
+      "${_deferred_src}/camera.slang"
+      "${_atlantis_common_directional}"
+      "${_atlantis_common_ls}"
+    GROUPS windows_compute runtime
+  )
+  atlantis_declare_compute_shader(
+    ID "diffuse_gi/world_probe_update_scene" NAME "diffuse_gi_world_probe_update_scene"
+    SUBDIR diffuse_gi
+    SOURCE "${_diffuse_gi_src}/world_probe_update.comp.slang"
+    DEFINES WORLD_PROBE_SURFACE_CACHE=1
+    COMPUTE_BINDINGS "0:sampler,1:ro_ssbo,2:ro_ssbo,3:ro_ssbo,4:ro_ssbo,5:ro_ssbo,6:ro_ssbo,7:ro_ssbo,8:ro_ssbo,9:rw_ssbo"
+    SOURCE_DEPENDENCY
+      "${_diffuse_gi_src}/roma_common.slang"
+      "${_diffuse_gi_src}/roma_trace.slang"
+    GROUPS windows_compute runtime
+  )
+  atlantis_declare_compute_shader(
+    ID "diffuse_gi/screen_probe_update_scene" NAME "diffuse_gi_screen_probe_update_scene"
+    SUBDIR diffuse_gi
+    SOURCE "${_diffuse_gi_src}/screen_probe_update.comp.slang"
+    DEFINES WORLD_PROBE_SURFACE_CACHE=1
+    COMPUTE_BINDINGS "0:sampler,1:sampler,2:sampler,3:sampler,4:ro_ssbo,5:ro_ssbo,6:ro_ssbo,7:ro_ssbo,8:ro_ssbo,9:ro_ssbo,10:ro_ssbo,11:ro_ssbo,12:ro_ssbo,13:rw_ssbo"
+    SOURCE_DEPENDENCY
+      "${_diffuse_gi_src}/roma_common.slang"
+      "${_diffuse_gi_src}/roma_trace.slang"
       "${_deferred_src}/records.slang"
     GROUPS windows_compute runtime
   )

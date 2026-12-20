@@ -1,0 +1,85 @@
+// Spec 0265 / ADR 0302 D3: Derivative-free GPU surface-cache relighting (CSM + unculled point lights + optional beta).
+#define ATLANTIS_COMPUTE_SHADOW_ONLY 1
+#define ATLANTIS_LOCAL_SHADOW_BINDING 2
+
+#include "../deferred_opaque_probe/camera.slang"
+
+[[vk::binding(1, 0)]] Sampler2D<float> shadowMapSampler;
+
+#include "../common/directional_shadow.slang"
+#include "../common/local_shadow.slang"
+#include "roma_common.slang"
+
+[[vk::binding(3, 0)]] StructuredBuffer<WorldProbeParams> paramsBuf;
+[[vk::binding(4, 0)]] StructuredBuffer<SurfaceVoxelStatic> surfaceStatic;
+[[vk::binding(5, 0)]] StructuredBuffer<WorldProbeSlot> prevSlots;
+[[vk::binding(6, 0)]] RWStructuredBuffer<uint> surfaceLitRadiance;
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void computeMain(uint3 tid : SV_DispatchThreadID) {
+    WorldProbeParams params = paramsBuf[0];
+    uint idx = tid.x;
+    if (idx >= params.surfaceCacheInfo.x) return;
+
+    SurfaceVoxelStatic st = surfaceStatic[idx];
+    uint n = max(params.romaInfo.x, 1u);
+    float3 center = params.volumeCenterAndHalf.xyz;
+    float3 halfExtents = params.volumeHalfExtentsAndBeta.x > 0.0 ? params.volumeHalfExtentsAndBeta.xyz
+                                                                 : float3(params.volumeCenterAndHalf.w);
+    uint vx = st.packedVoxelCoord & 0xFFu;
+    uint vy = (st.packedVoxelCoord >> 8u) & 0xFFu;
+    uint vz = (st.packedVoxelCoord >> 16u) & 0xFFu;
+    float3 uvw = (float3(float(vx), float(vy), float(vz)) + 0.5) / float(n);
+    float3 worldPos = center - halfExtents + uvw * (2.0 * halfExtents);
+
+    float3 surfN = unpackOctNormal16(st.octNormal);
+    float3 albedo = unpackRgb8(st.albedoAndFlags);
+    uint flags = (st.albedoAndFlags >> 24u) & 0xFFu;
+    bool doubleSided = (flags & 1u) != 0u;
+    float3 emissive = unpackRgb9e5(st.emissiveRgb9e5);
+
+    float3 directIrr = float3(0.0);
+
+    // 1. Directional sun/fill light with derivative-free 4-cascade CSM shadow.
+    if (camera.directionalLightCount > 0u) {
+        float3 lightDir = -camera.directionalLights[0].direction;
+        float rawDot = dot(surfN, lightDir);
+        float ndotl = doubleSided ? abs(rawDot) : max(rawDot, 0.0);
+        if (ndotl > 0.0) {
+            float3 shadowN = (doubleSided && rawDot < 0.0) ? -surfN : surfN;
+            float vis = computeShadowFactorNoDeriv(worldPos, shadowN, ndotl);
+            directIrr += camera.directionalLights[0].color * camera.directionalLights[0].intensity * (ndotl * vis);
+        }
+    }
+
+    // 2. Unculled point lights (camera-frustum independent) + optional local point shadow atlas.
+    uint ptCount = min(camera.pointLightCount, 64u);
+    for (uint i = 0u; i < ptCount; ++i) {
+        PointLightGpu pt = camera.pointLights[i];
+        if (pt.intensity <= 0.0 || pt.range <= 1e-4) continue;
+        float3 toLight = pt.position - worldPos;
+        float dist = max(length(toLight), 1e-4);
+        if (dist >= pt.range) continue;
+        float3 lDir = toLight / dist;
+        float rawDot = dot(surfN, lDir);
+        float ndotl = doubleSided ? abs(rawDot) : max(rawDot, 0.0);
+        if (ndotl <= 0.0) continue;
+        float atten = clamp(1.0 - dist / pt.range, 0.0, 1.0);
+        if (camera._pad1.x != 0u) {
+            atten *= pointShadowVisibility(camera._pad1.x, i, -toLight, pt.range, ndotl);
+        }
+        directIrr += pt.color * (pt.intensity * atten * ndotl);
+    }
+
+    // 3. Single-bounce diffuse exitant radiance + optional WorldPrev multi-bounce beta.
+    float3 rad = emissive + (albedo / kRomaPi) * directIrr;
+    float beta = saturate(params.volumeHalfExtentsAndBeta.w);
+    if (beta > 0.0) {
+        float4 prevIrr = evaluateWorldProbeIrradiance(prevSlots, params, worldPos, surfN, surfN);
+        rad += beta * (albedo / kRomaPi) * (prevIrr.rgb * prevIrr.a);
+    }
+
+    if (!all(isfinite(rad))) rad = float3(0.0);
+    surfaceLitRadiance[idx] = packRgb9e5(max(rad, float3(0.0)));
+}

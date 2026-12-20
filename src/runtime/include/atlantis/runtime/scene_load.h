@@ -7,6 +7,7 @@
 #include <atlantis/asset_system/material_types.h>
 #include <atlantis/asset_system/texture_types.h>
 #include <atlantis/asset_system/validated_scene_data.h>
+#include <atlantis/renderer/diffuse_gi.h>
 #include <atlantis/renderer/mesh.h>
 #include <atlantis/result.h>
 #include <atlantis/rhi/device.h>
@@ -82,6 +83,8 @@ struct SceneLoadOutcome {
   std::unordered_map<atlantis::asset_system::AssetId, PickMeshGeometry> pickGeometry;
   std::optional<atlantis::world::ecs::EntityId> localShadowLight;
   std::optional<PlanarReceiver> planarReceiver;
+  // Spec 0265 / ADR 0302: populated only when BootstrapConfig::diffuseGiMode != Legacy.
+  std::optional<atlantis::renderer::SceneSurfaceCacheUpload> diffuseGiSurfaceCache;
 };
 
 // Plan 0015 Section D10, steps (a)-(g) -- factored out of
