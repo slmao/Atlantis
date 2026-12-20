@@ -5,7 +5,8 @@
 
 namespace atlantis::renderer {
 
-inline constexpr float kTemporalJitterAmplitude = 0.22f;
+// Spec 0234 / ADR 0275 D1: full-pixel mean-centered 8-phase Halton (2,3) span (max |x|=0.430, max |y|=0.389 < 0.5 px).
+inline constexpr float kTemporalJitterAmplitude = 1.0f;
 
 inline std::array<float, 16> temporalFrustumClip(std::array<float, 16> clip, float width, float height) noexcept {
   // The centered sequence stays within half the amplitude in raster pixels.

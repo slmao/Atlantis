@@ -322,6 +322,15 @@ struct RuntimeSmokeTestAccess {
     REQUIRE(app.scene_->world.set(*app.scene_->activeCamera, settings).isOk());
   }
 
+  static void setCameraExposureEv(RuntimeApplication& app, float exposureEv) {
+    const auto camera = collectActiveCamera(*app.scene_);
+    REQUIRE(camera);
+    REQUIRE(app.scene_->activeCamera);
+    auto settings = camera->camera;
+    settings.exposureCompensationEv = exposureEv;
+    REQUIRE(app.scene_->world.set(*app.scene_->activeCamera, settings).isOk());
+  }
+
   static void enableDepthOfField(RuntimeApplication& app) {
     const auto camera = collectActiveCamera(*app.scene_);
     REQUIRE(camera);
@@ -2752,6 +2761,92 @@ TEST_CASE("Spec 0214 R3: 2D physical SSGI executes cleanly with visible response
   }
 
   REQUIRE(app.shutdown() == RuntimeExitReason::Success);
+}
+
+TEST_CASE("Spec 0234 R1-R5: Exposure-normalized perceptual variance TAA converges cleanly across EVs under Fatal VVL",
+          "[runtime][gpu][deferred][taa][spec0234]") {
+  namespace fs = std::filesystem;
+  auto config = buildSmokeConfig();
+  config.renderPath = atlantis::runtime::RenderPath::Deferred;
+  config.deferredShaderDirectory =
+      (fs::path(ATLANTIS_RUNTIME_SHADER_DIR).parent_path() / "deferred_opaque_probe").string();
+  const auto dir = fs::temp_directory_path() / "atlantis_spec0234_taa" / std::to_string(std::random_device{}());
+  fs::create_directories(dir);
+
+  auto result = createRuntimeApplication(config);
+  REQUIRE(result.isOk());
+  auto app = std::move(result.value());
+  FakeOverlay overlay;
+  overlay.extent = {640, 360};
+  REQUIRE(app.attachOverlay(overlay, overlayShaders()).isOk());
+
+  auto meanLuma = [](const RuntimeSmokeTestAccess::Readback& img, std::uint32_t yBegin, std::uint32_t yEnd) {
+    double sum = 0.0;
+    std::size_t count = 0;
+    for (std::uint32_t y = yBegin; y < yEnd; ++y) {
+      for (std::uint32_t x = 0; x < 640; ++x) {
+        const std::size_t idx = (static_cast<std::size_t>(y) * 640 + x) * 4;
+        sum += 0.2126 * img.pixels[idx] + 0.7152 * img.pixels[idx + 1] + 0.0722 * img.pixels[idx + 2];
+        ++count;
+      }
+    }
+    return sum / static_cast<double>(count);
+  };
+
+  // 1. Baseline TAA Off at 0 EV.
+  RuntimeSmokeTestAccess::disableTemporalCamera(app);
+  RuntimeSmokeTestAccess::setCameraExposureEv(app, 0.0F);
+  app.runFrame();
+  app.runFrame();
+  REQUIRE(app.shouldContinue());
+  const auto off0 = RuntimeSmokeTestAccess::readViewport(app);
+
+  // 2. TAA On across 8 full-pixel Halton phases at 0 EV: open sky stays passthrough and history advances.
+  const auto pose = RuntimeSmokeTestAccess::enableTemporalCamera(app);
+  app.setControlViewportCamera(pose);
+  for (int i = 0; i < 8; ++i) app.runFrame();
+  REQUIRE(app.shouldContinue());
+  const auto on0 = RuntimeSmokeTestAccess::readViewport(app);
+  const auto stamp0 = RuntimeSmokeTestAccess::historyStamp(app);
+  CHECK(std::get<3>(stamp0) >= 7U);
+
+  int openSkyMaxDiff = 0;
+  for (std::uint32_t y = 0; y < 20; ++y) {
+    for (std::uint32_t x = 0; x < 640; ++x) {
+      const std::size_t idx = (static_cast<std::size_t>(y) * 640 + x) * 4;
+      for (std::size_t c = 0; c < 3; ++c) {
+        openSkyMaxDiff = std::max(openSkyMaxDiff, std::abs(int{off0.pixels[idx + c]} - int{on0.pixels[idx + c]}));
+      }
+    }
+  }
+  CHECK(openSkyMaxDiff <= 1);
+  const double luma0 = meanLuma(on0, 120, 360);
+  CHECK(luma0 > 5.0);
+
+  // 3. Cold capture preserves live temporal history cleanly.
+  const auto isolated = RuntimeSmokeTestAccess::captureAtExtent(app, (dir / "cold.png").string(), {640, 360});
+  REQUIRE(isolated.isOk());
+  CHECK(RuntimeSmokeTestAccess::historyStamp(app) == stamp0);
+
+  // 4. High (+7 EV) and low (-2 EV) exposure scale cleanly without NaN/inversion under exposure-normalized Karis.
+  RuntimeSmokeTestAccess::setCameraExposureEv(app, 7.0F);
+  for (int i = 0; i < 8; ++i) app.runFrame();
+  REQUIRE(app.shouldContinue());
+  const auto onPlus7 = RuntimeSmokeTestAccess::readViewport(app);
+  const double lumaPlus7 = meanLuma(onPlus7, 120, 360);
+  CHECK(lumaPlus7 > luma0 + 20.0);
+
+  RuntimeSmokeTestAccess::setCameraExposureEv(app, -2.0F);
+  for (int i = 0; i < 8; ++i) app.runFrame();
+  REQUIRE(app.shouldContinue());
+  const auto onMinus2 = RuntimeSmokeTestAccess::readViewport(app);
+  const double lumaMinus2 = meanLuma(onMinus2, 120, 360);
+  CHECK(lumaMinus2 > 0.5);
+  CHECK(lumaMinus2 < luma0 - 5.0);
+
+  REQUIRE(app.shutdown() == RuntimeExitReason::Success);
+  std::error_code ec;
+  fs::remove_all(dir, ec);
 }
 #endif
 

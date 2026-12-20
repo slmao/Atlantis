@@ -6,6 +6,7 @@
 #include <atlantis/renderer/temporal_reprojection.h>
 
 #include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <string>
 
@@ -540,9 +541,12 @@ bool SceneRenderPipeline::prepareTemporalResources(TemporalResources& resources,
 }
 
 TemporalAntialiasingInput SceneRenderPipeline::temporalInput(TemporalResources& resources,
-                                                             const ViewCameraState& camera) const {
+                                                             const ViewCameraState& camera,
+                                                             float exposureScale) const {
   const auto& p = camera.projection;
   const auto index = resources.next;
+  const float safeExposureScale =
+      std::isfinite(exposureScale) ? std::clamp(exposureScale, 1e-4f, 1e6f) : 1.0f;
   return {
       resources.valid ? resources.history[1U - index].get() : nullptr,
       *resources.history[index],
@@ -556,7 +560,8 @@ TemporalAntialiasingInput SceneRenderPipeline::temporalInput(TemporalResources& 
        {1.0f / p[0], 1.0f / p[5], p[10], p[14]},
        {p[8], p[9]},
        {1.0f / static_cast<float>(resources.extent.width), 1.0f / static_cast<float>(resources.extent.height)},
-       resources.valid ? 1U : 0U},
+       resources.valid ? 1U : 0U,
+       safeExposureScale},
   };
 }
 

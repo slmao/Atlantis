@@ -1,11 +1,11 @@
 # Spec 0234 — Exposure-Normalized Perceptual Variance TAA and Full-Pixel Halton Jitter
 
-- **Status:** Draft
+- **Status:** Approved
 - **Author:** Antigravity
 - **Created:** 2026-12-20
 - **Related Plan(s):** [Plan 0234](../plans/0234-perceptual-variance-taa-and-full-pixel-jitter.md)
-- **Approval:** Pending joint human review
-- **Related ADR(s):** [ADR 0275](../adr/0275-perceptual-variance-taa-resolve-and-full-pixel-jitter.md) (Proposed)
+- **Approval:** Approved in PR #640 (`452ae789`)
+- **Related ADR(s):** [ADR 0275](../adr/0275-perceptual-variance-taa-resolve-and-full-pixel-jitter.md) (Accepted)
 
 ## Summary
 

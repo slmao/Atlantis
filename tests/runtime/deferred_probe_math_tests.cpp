@@ -1,4 +1,5 @@
 #include <atlantis/renderer/planar_reflection.h>
+#include <atlantis/renderer/renderer.h>
 #include <atlantis/renderer/temporal_reprojection.h>
 #include <atlantis/runtime/scene_extraction.h>
 
@@ -60,14 +61,20 @@ TEST_CASE("Deferred reprojection and AO coverage enclose every TAA phase", "[run
                    -0.3590992F, 0.2002669F, 0.9115596F, 0.0F, -1.3811182F, 2.3853681F, 3.1399017F, 1.0F};
   const auto camera = extractCameraMatrices(world, 0.80285146F, 0.05F, 100.0F, width / height);
   REQUIRE(camera.isOk());
+  static_assert(sizeof(atlantis::renderer::TemporalResolveConstants) == 112);
+  CHECK(atlantis::renderer::kTemporalJitterAmplitude == 1.0F);
   const auto padded = atlantis::renderer::temporalFrustumClip(camera.value().projection, width, height);
 
   for (unsigned phase = 1; phase <= 8; ++phase) {
     auto current = camera.value();
-    current.projection[8] -= 2.0F * atlantis::renderer::kTemporalJitterAmplitude *
-        (atlantis::renderer::temporalHalton(phase, 2) - 0.4453125F) / width;
-    current.projection[9] -= 2.0F * atlantis::renderer::kTemporalJitterAmplitude *
-        (atlantis::renderer::temporalHalton(phase, 3) - 0.5000000F) / height;
+    const float jx = atlantis::renderer::kTemporalJitterAmplitude *
+                     (atlantis::renderer::temporalHalton(phase, 2) - 0.4453125F);
+    const float jy = atlantis::renderer::kTemporalJitterAmplitude *
+                     (atlantis::renderer::temporalHalton(phase, 3) - 0.5000000F);
+    CHECK(std::abs(jx) < 0.5F);
+    CHECK(std::abs(jy) < 0.5F);
+    current.projection[8] -= 2.0F * jx / width;
+    current.projection[9] -= 2.0F * jy / height;
     const auto inverse = atlantis::renderer::offsetRelativeProjection(
         atlantis::renderer::inverseRelativeProjection(current.view, current.projection), current.projection);
     for (float x : {-1.0F, 1.0F}) {

@@ -85,7 +85,8 @@ struct TemporalResolveConstants {
   std::array<float, 2> projectionOffset;
   std::array<float, 2> inverseExtent;
   std::uint32_t historyValid;
-  std::array<std::uint32_t, 3> padding{};
+  float exposureScale = 1.0f;
+  std::array<std::uint32_t, 2> padding{};
 };
 static_assert(sizeof(TemporalResolveConstants) == 112);
 
